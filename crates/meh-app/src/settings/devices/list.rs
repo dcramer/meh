@@ -420,6 +420,7 @@ impl Shell {
     fn warning(&self, of: &str, warnings: Warnings, cx: &App) -> Option<Stateful<Div>> {
         let look = look(cx);
         let (tone, lines) = warnings.worst_first()?;
+        let sentences: Vec<_> = lines.iter().map(|it| it.trim_end_matches('.')).collect();
         let colour = match tone {
             Tone::Note => look.faint,
             Tone::Short => look.text,
@@ -429,7 +430,7 @@ impl Shell {
         let warning = div()
             .id(SharedString::from(format!("warning-{of}")))
             .role(Role::Image)
-            .named(lines.join(". "))
+            .named(sentences.join(". "))
             .flex_none()
             .tooltip(ui::tip(lines.join("\n"), &self.holes))
             .child(ui::icon("triangle-alert").text_color(colour));

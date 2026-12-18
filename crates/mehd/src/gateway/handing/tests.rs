@@ -17,6 +17,7 @@ struct Group {
     handed: BTreeMap<DeviceId, Handed>,
     sending: Option<(DeviceId, Percent)>,
     arriving: Vec<(String, String, Percent)>,
+    turned_down: Option<TurnedDown>,
     now: u64,
 }
 
@@ -60,6 +61,7 @@ impl Group {
             handed: BTreeMap::new(),
             sending: None,
             arriving: vec![],
+            turned_down: None,
             now: START,
         };
         group.add(group.gateway, kind, version);
@@ -134,6 +136,7 @@ impl Group {
             arriving: arriving
                 .map(|(kind, version, percent)| (kind.as_str(), (version.as_str(), *percent)))
                 .collect(),
+            turned_down: self.turned_down.as_ref(),
             now: self.now,
         }
     }
@@ -493,6 +496,57 @@ fn whats_arriving_shows_on_the_devices_its_for() {
     assert_eq!(shown[&group.gateway].step, Step::Arriving);
     assert_eq!(shown[&group.gateway].percent, 40);
     assert!(!shown.contains_key(&mac));
+}
+
+#[test]
+fn the_gateway_says_why_it_turned_one_down_unless_theres_more_to_say() {
+    let mut group = Group::new("linux-x64", "1.0.0");
+    let same = group.worker("linux-x64", "1.0.0");
+    let gateway = group.gateway;
+    group.turned_down = Some(TurnedDown {
+        build: signed(build("linux-x64", "1.2.0")),
+        why: "it doesn't answer".into(),
+    });
+    let shown = |group: &Group| {
+        let shown = group.fleet().handouts().remove(&gateway);
+        shown.map(|it| (it.version, it.problem))
+    };
+    let why = "it doesn't answer".to_owned();
+    let turned_down = Some(("1.2.0".to_owned(), Some(why.clone())));
+    assert_eq!(shown(&group), turned_down);
+    assert_eq!(group.fleet().ask(gateway), Err(why));
+    assert_eq!(group.step(same), None);
+    assert_eq!(group.next(), None);
+
+    group.is_released();
+    assert_eq!(shown(&group), turned_down);
+    let looks_itself = group.fleet().ask(gateway);
+    assert_eq!(looks_itself, Ok(Asking::Start), "it may be downloading one");
+
+    group.arriving = vec![("mehd-linux-x64".into(), "1.3.0".into(), 40)];
+    assert_eq!(shown(&group), Some(("1.3.0".into(), None)));
+    group.arriving.clear();
+
+    group.tells(gateway, Some(told("1.1.0")));
+    assert_eq!(shown(&group), None, "that one is on its way");
+    assert_eq!(group.fleet().ask(gateway), Ok(Asking::Start));
+    let couldnt_download = NewVersion {
+        problem: Some("couldn't reach meh.tools".into()),
+        failed_ms: Some(group.now),
+        ..told("1.1.0")
+    };
+    group.tells(gateway, Some(couldnt_download));
+    assert_eq!(shown(&group), None, "that one can be tried again");
+    let went_back = NewVersion {
+        was_sent: true,
+        rolled_back: Some("crashed".into()),
+        ..told("1.1.0")
+    };
+    group.tells(gateway, Some(went_back));
+    assert_eq!(shown(&group), turned_down);
+
+    group.now_runs(gateway, "1.3.0");
+    assert_eq!(shown(&group), None, "it's older");
 }
 
 #[test]

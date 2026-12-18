@@ -795,7 +795,7 @@ fn program(kind: &str, says: &str, version: &str) -> New {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn one_that_isnt_what_it_says_isnt_kept_and_blocks_nothing() {
+async fn one_that_isnt_what_it_says_shows_why_until_another_works() {
     let updates = Updates::default();
     let kind = updates.look_at_itself().unwrap().file;
     let group = Handed::with(|_| updates).await;
@@ -806,14 +806,26 @@ async fn one_that_isnt_what_it_says_isnt_kept_and_blocks_nothing() {
     assert_eq!(offer(&group.app, &[&lies], None).await.len(), 1);
     let error = part(&group.app, &lies, 0).await.unwrap_err();
     assert!(error.to_string().contains("1.0.5"), "{error}");
+    let why = "the new version can't be used: it's 1.0.5, not 99.0.0";
+    let shown = group.own.shows(|it| it.problem.is_some()).await.unwrap();
+    assert_eq!(
+        (&*shown.version, shown.problem.as_deref()),
+        ("99.0.0", Some(why))
+    );
+    let answers = ask(&group.app, &[group.own.id]).await;
+    assert_eq!(answers[&group.own.id].problem.as_deref(), Some(why));
     assert!(offer(&group.app, &[&lies], None).await.is_empty());
+    assert!(group.own.handout().is_some(), "it's still not used");
     let asked = offer(&group.app, &[&lies], Some(group.own.id)).await;
     assert_eq!(asked.len(), 1, "someone can still try again");
 
+    group.own.is_on(How::RollsBack);
     let real = program(&kind, "1.1.0", "1.1.0");
     assert_eq!(offer(&group.app, &[&real], None).await.len(), 1);
     send(&group.app, &real).await;
     group.own.gets(&["1.1.0"]).await;
+    group.is_done().await;
+    assert_eq!(group.own.handout(), None, "even once that one went back");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -33,7 +33,8 @@ Your agents depend on mehd, so it takes its time.
 **The app brings one too.** Each app comes with a mehd, and gives it to your gateway if anything of yours has an older
 one. The gateway checks it, updates itself first, and then sends it to the others, one after another. A device that's off
 gets it when it's back. If that fails, the gateway tries again after 10 minutes, and then waits longer each time, up to
-a day.
+a day. If your gateway can't use the one an app brings, such as when it doesn't start, its row in
+**Settings > Devices** says why until an app brings one that works, or its mehd restarts.
 
 Once the gateway has it, you can close the app. If you quit while it's still sending, it shows how far it is and closes
 when that's done, or right away if you choose **Close anyway**. Then the gateway gets it the next time an app is open.

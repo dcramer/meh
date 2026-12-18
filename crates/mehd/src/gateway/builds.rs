@@ -1,6 +1,6 @@
 use super::{
     Core, Gateway, GatewayError, Result,
-    handing::{Asking, Ended, Fleet, Handed, KeptBuild, Next, Percent, is_whole},
+    handing::{Asking, Ended, Fleet, Handed, KeptBuild, Next, Percent, TurnedDown, is_whole},
     moving::Moving,
     store::Store,
 };
@@ -46,6 +46,7 @@ pub(super) struct Builds {
     handed: BTreeMap<DeviceId, Handed>,
     wanted: BTreeMap<String, Wanted>,
     broken: BTreeSet<String>,
+    turned_down: Option<TurnedDown>,
     sending: Option<(DeviceId, Percent)>,
     asks: Vec<oneshot::Sender<()>>,
 }
@@ -112,6 +113,7 @@ impl Builds {
             handed: readable(store, HANDED)?,
             wanted: BTreeMap::new(),
             broken: BTreeSet::new(),
+            turned_down: None,
             sending: None,
             asks: Vec::new(),
         })
@@ -156,6 +158,10 @@ impl Core {
             handed: &builds.handed,
             sending: builds.sending,
             arriving: arriving.collect(),
+            turned_down: builds
+                .turned_down
+                .as_ref()
+                .filter(|it| updates.allows(&it.build).is_ok()),
             now: now_ms(),
         }
     }
@@ -338,7 +344,9 @@ impl Gateway {
                 if let Err(error) = self.updates().starts_here(&build, file.path()).await {
                     let mut core = self.core();
                     core.builds.wanted.remove(&build.file);
-                    core.builds.broken.insert(build.sum);
+                    core.builds.broken.insert(build.sum.clone());
+                    let why = error.to_string();
+                    core.builds.turned_down = Some(TurnedDown { build, why });
                     drop(core);
                     self.0.builds_changed.notify_one();
                     return Err(say(error));
@@ -384,6 +392,8 @@ impl Gateway {
         if let Some(before) = before.filter(|before| before.name != kept.name) {
             let _ = aside(|| std::fs::remove_file(core.builds.folder.join(before.name)));
         }
+        let is_its_kind = |it: &mut TurnedDown| it.build.file == kept.build.file;
+        core.builds.turned_down.take_if(is_its_kind);
         let version = kept.build.version.clone();
         tracing::info!(version, kind = kept.build.file, "an app brought a new mehd");
         let build_kind = kept.build.file.clone();

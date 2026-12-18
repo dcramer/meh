@@ -445,7 +445,7 @@ and `is_proving` in its `info`.
 | --- | --- |
 | `arriving` | The gateway is being given it. `percent` is how much it has |
 | `ready` | The gateway has it, but automatic updates are off. Ask with `/v1/updates` |
-| `waiting` | For the device in `after`, until `again_ms`, or to be online |
+| `waiting` | For the device in `after`, until `again_ms`, or to be online. On the gateway, with a `problem`, for one that works |
 | `sending` | On its way. `percent` is how much the device has |
 
 A `problem` says why the last try failed. A gateway without `handouts` is older than this. Update that one with

@@ -26,6 +26,12 @@ pub struct KeptBuild {
     pub had: BTreeSet<String>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct TurnedDown {
+    pub build: Build,
+    pub why: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Handed {
@@ -185,6 +191,7 @@ pub struct Fleet<'a> {
     pub handed: &'a BTreeMap<DeviceId, Handed>,
     pub sending: Option<(DeviceId, Percent)>,
     pub arriving: BTreeMap<&'a str, (&'a str, Percent)>,
+    pub turned_down: Option<&'a TurnedDown>,
     pub now: u64,
 }
 
@@ -351,7 +358,15 @@ impl<'a> Fleet<'a> {
             ..Handout::default()
         };
         let Some(build) = self.for_device(id) else {
-            return self.arriving_for(id).or_else(|| self.downloads_after(id));
+            let arriving = self.arriving_for(id);
+            let arriving = arriving.or_else(|| self.downloads_after(id));
+            return arriving.or_else(|| {
+                let TurnedDown { build, why } = self.turned_down_by(id)?;
+                Some(Handout {
+                    problem: Some(why.clone()),
+                    ..of(&build.version, Step::Waiting)
+                })
+            });
         };
         if let Some((_, percent)) = self.sending.filter(|(to, _)| *to == id) {
             let step = Step::Sending;
@@ -388,6 +403,13 @@ impl<'a> Fleet<'a> {
             after,
             ..of(&build.version, Step::Waiting)
         })
+    }
+
+    fn turned_down_by(&self, id: DeviceId) -> Option<&'a TurnedDown> {
+        let new = self.info(id)?.update.as_ref();
+        let has_no_other = new.is_none_or(|new| new.was_sent && new.went_wrong());
+        self.turned_down
+            .filter(|it| id == self.gateway && has_no_other && self.takes(id, &it.build))
     }
 
     fn arriving_for(&self, id: DeviceId) -> Option<Handout> {
@@ -474,7 +496,10 @@ impl<'a> Fleet<'a> {
 
     pub fn ask(&self, id: DeviceId) -> Result<Asking, String> {
         let Some(build) = self.for_device(id) else {
-            return Ok(Asking::Start);
+            return match self.turned_down_by(id).filter(|_| !self.downloads(id)) {
+                Some(it) => Err(it.why.clone()),
+                None => Ok(Asking::Start),
+            };
         };
         let version = build.version.clone();
         if id == self.gateway || self.is_proven_here(build) {
