@@ -29,7 +29,9 @@ pub struct Board {
     is_online: bool,
     is_looking: bool,
     happens: UnboundedSender<Happened>,
+    times_back: u64,
     unread_again: Vec<u64>,
+    has_changed: bool,
 }
 
 pub struct Happened(What);
@@ -45,6 +47,7 @@ struct Answered {
     change: Change,
     failed: String,
     shown: Option<u64>,
+    times_back: u64,
     answer: Result<(), ClientError>,
 }
 
@@ -89,7 +92,9 @@ impl Board {
             is_online: false,
             is_looking: false,
             happens,
+            times_back: 0,
             unread_again: vec![],
+            has_changed: false,
         };
         (board, happened)
     }
@@ -166,6 +171,7 @@ impl Board {
     pub fn hears(&mut self, news: News) {
         self.is_online = true;
         if matches!(news, News::All { .. }) {
+            self.times_back += 1;
             for number in std::mem::take(&mut self.unread_again) {
                 self.index.forget(number);
             }
@@ -187,9 +193,18 @@ impl Board {
         self.send_what_waits();
     }
 
+    pub fn starts_over(&mut self) {
+        self.index.start_over();
+        self.unread_again.clear();
+    }
+
+    pub fn has_changed(&mut self) -> bool {
+        std::mem::take(&mut self.has_changed)
+    }
+
     pub fn forgets(&mut self) {
         (self.link, self.is_online) = (None, false);
-        self.index = Shown::default();
+        self.starts_over();
         self.outbox.forget_all();
     }
 
@@ -287,7 +302,7 @@ impl Board {
             self.notice(Notice::Problem(Problem::once(what, error)));
         }
         let outbox = &mut self.outbox;
-        self.index.beneath(|index| outbox.show(index));
+        self.has_changed |= self.index.beneath(|index| outbox.show(index));
     }
 
     fn send_one(&self, errand: Errand, link: &Link) {
@@ -333,7 +348,7 @@ impl Board {
     fn show_early<T: Send + 'static>(&mut self, link: &Link, asked: Asked<T>, change: Change) {
         let failed = change.didnt_happen(&self.index);
         let shown = self.index.add(change.clone(), now_ms());
-        let happens = self.happens.clone();
+        let (happens, times_back) = (self.happens.clone(), self.times_back);
         link.spawn(async move {
             let answer = asked.await.map(drop);
             if answer.is_ok() && shown.is_some() {
@@ -343,12 +358,14 @@ impl Board {
                 change,
                 failed,
                 shown,
+                times_back,
                 answer,
             })));
         });
     }
 
     pub fn happened(&mut self, Happened(what): Happened) -> Vec<Notice> {
+        self.has_changed |= matches!(what, What::Answered(_) | What::Went(..));
         match what {
             What::Answered(answered) => self.answered(answered),
             What::Went(id, outcome) => self.went(id, outcome),
@@ -366,6 +383,7 @@ impl Board {
             change,
             failed,
             shown,
+            times_back,
             answer,
         } = answered;
         let is_reading = matches!(
@@ -376,7 +394,10 @@ impl Board {
             } | Change::Notifications(ForNotifications::Seen)
         );
         if is_reading && answer.is_err() {
-            self.unread_again.extend(shown);
+            match shown {
+                Some(shown) if times_back < self.times_back => drop(self.index.forget(shown)),
+                shown => self.unread_again.extend(shown),
+            }
             return vec![];
         }
         let was_there = shown.is_some_and(|it| self.index.forget(it));
@@ -496,6 +517,35 @@ mod tests {
             index: Box::new(index),
         });
         assert!(board.read(thread), "it can go again");
+    }
+
+    #[tokio::test]
+    async fn a_read_that_fails_after_the_gateway_is_back_can_go_again_at_once() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("a", |summary| summary.unread = Some(3));
+        let (mut board, mut happened) = board(bench);
+        board.read(thread);
+        let index = Box::new(board.index.beneath(|index| index.clone()));
+        board.hears(News::All { index });
+        assert_eq!(board.index.threads[&thread].summary.unread, None);
+        assert_eq!(board.happened(happened.recv().await.unwrap()), []);
+        assert!(board.read(thread));
+    }
+
+    #[tokio::test]
+    async fn an_answer_from_before_it_started_over_changes_nothing() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("a", |summary| summary.unread = Some(3));
+        let (mut board, mut happened) = board(bench);
+        let index = board.index.beneath(|index| index.clone());
+        board.read(thread);
+        board.starts_over();
+        board.index.beneath(|it| *it = index);
+        board.tell(thread, ThreadCommand::Pin { pinned: true });
+        board.happened(happened.recv().await.unwrap());
+        let index = Box::new(board.index.beneath(|index| index.clone()));
+        board.hears(News::All { index });
+        assert!(board.index.threads[&thread].summary.pinned);
     }
 
     #[tokio::test]

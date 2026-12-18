@@ -101,8 +101,10 @@ struct SettingsScreen: View {
         }
         .background(look.ink)
         .onAppear {
+            gateway.trouble = nil
             if Shot.asked?.screen == .devices { makeCode() }
         }
+        .onDisappear { gateway.trouble = nil }
     }
 
     private func remove(_ device: DeviceInfo) {

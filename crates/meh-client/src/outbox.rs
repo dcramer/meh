@@ -211,22 +211,6 @@ pub struct Row {
     pub version: u32,
 }
 
-impl Row {
-    pub fn on_its_way(id: MessageId, summary: &Summary, at_ms: u64) -> Self {
-        Self {
-            id,
-            at_ms,
-            queued: will_queue(summary),
-            starts: false,
-            goes_back: false,
-            busy: true,
-            waits: None,
-            not_sent: None,
-            version: 0,
-        }
-    }
-}
-
 fn will_queue(summary: &Summary) -> bool {
     let now = summary.now();
     now.is_in_a_turn()
@@ -319,7 +303,7 @@ impl Outbox {
         self.add(gateway, to, Some(chosen), content, false, now_ms)
     }
 
-    pub fn take_over(&mut self, before: Before, now_ms: u64) {
+    pub fn take_over(&mut self, before: Before, now_ms: u64) -> Result<(), String> {
         let too_late = now_ms.saturating_sub(GOES_BY_ITSELF_FOR_MS + 1);
         let at_ms = match before.is_yours_to_send {
             true => before.at_ms.min(too_late),
@@ -345,10 +329,14 @@ impl Outbox {
             known.id == unsent.id || is_same_start
         };
         if self.all.iter().any(is_known) {
-            return;
+            return Ok(());
         }
         keep(&self.shelf, &mut unsent);
+        if let Some(error) = unsent.now.unsaved {
+            return Err(error);
+        }
         self.all.push(unsent);
+        Ok(())
     }
 
     fn add(
@@ -399,6 +387,11 @@ impl Outbox {
 
     pub fn is_unsent(&self, id: MessageId) -> bool {
         self.holds(id) && self.get(id).is_some_and(|unsent| unsent.owed.is_none())
+    }
+
+    pub fn is_kept(&self, id: MessageId) -> bool {
+        let its = self.get(id);
+        its.is_some_and(|unsent| unsent.now.unsaved.is_none())
     }
 
     pub fn is_going(&self, id: MessageId) -> bool {

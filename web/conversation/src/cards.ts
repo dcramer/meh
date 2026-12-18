@@ -30,7 +30,7 @@ export function drawCard(block: Block, ref: BlockRef, by: Node[], context: CardC
   };
   if (openItself ? context.hasPanel : canOpen(block, context)) action("Open", openItself ?? (() => openBlock(block, ref, context.send)));
   if (block.type !== "resource_link") {
-    if (block.type !== "audio") action("Copy", (button) => copied(button, send, { call: "copyBlock", block: ref }));
+    if (canCopy(block)) action("Copy", (button) => copied(button, send, { call: "copyBlock", block: ref }));
     action("Save", () => send({ call: "saveBlock", block: ref }));
   }
 
@@ -164,6 +164,10 @@ export function address(mime: string, data: Data): string {
   return "base64" in data
     ? `data:${type};base64,${data.base64}`
     : `data:${type};charset=utf-8,${encodeURIComponent(data.text)}`;
+}
+
+function canCopy(block: Block): boolean {
+  return block.type !== "audio" && (block.type !== "resource" || /^image\//.test(block.mime) || isText(block));
 }
 
 function isText(block: Extract<Block, { type: "resource" }>): boolean {

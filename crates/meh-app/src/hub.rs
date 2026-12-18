@@ -6,7 +6,7 @@ use gpui_kit::*;
 use meh_client::{
     board::{Board, Changed, Happened, Notice, Problem},
     cache::{Cache, Shelf, pack, unpack},
-    changes::{Change, Shown},
+    changes::Change,
     concerns,
     copies::{Copies, Limits},
     crowd::Crowd,
@@ -273,7 +273,7 @@ impl Hub {
         (self.device, self.key) = (paired.device, key);
         self.prefs.device = Some(self.device);
         (self.prefs.wsl, self.prefs.thread) = (wsl, None);
-        self.board.index = Shown::default();
+        self.board.starts_over();
         self.forget_copies();
         self.pair(paired, cx);
         Ok(())

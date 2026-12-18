@@ -697,7 +697,7 @@ fn what_another_outbox_left_is_taken_over_and_never_sent_twice() {
             content: vec![Block::text(text)],
             is_yours_to_send,
         };
-        outbox.take_over(before, now_ms());
+        outbox.take_over(before, now_ms()).unwrap();
     }
     let mut driven = Driven::open(link, outbox);
     driven.until("only one is left", |it| {

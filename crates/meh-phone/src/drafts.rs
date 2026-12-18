@@ -17,19 +17,22 @@ pub const NEW: &str = meh_client::compose::NEW;
 #[serde(default)]
 pub struct Drafts {
     pub typed: BTreeMap<String, String>,
-    #[serde(flatten, skip_serializing)]
+    #[serde(flatten)]
     before: BeforeTheOutbox,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct BeforeTheOutbox {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     outbox: Vec<Outgoing>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     returned: BTreeMap<ThreadId, Vec<Outgoing>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     starting: Option<StartThread>,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Outgoing {
     thread: ThreadId,
     message: MessageId,
@@ -41,7 +44,7 @@ struct Outgoing {
 }
 
 impl Outgoing {
-    fn before(self, gateway: DeviceId, is_yours_to_send: bool) -> Before {
+    fn before(&self, gateway: DeviceId, is_yours_to_send: bool) -> Before {
         Before {
             gateway,
             id: self.message,
@@ -51,7 +54,7 @@ impl Outgoing {
                 after: self.after,
                 seen: self.after,
             },
-            content: vec![Block::Text { text: self.text }],
+            content: vec![Block::text(&*self.text)],
             is_yours_to_send,
         }
     }
@@ -85,26 +88,31 @@ impl Drafts {
         replace_private(file, &serde_json::to_vec(self)?)
     }
 
-    pub fn hand_over(&mut self, outbox: &mut Outbox, gateway: DeviceId, now_ms: u64) -> bool {
-        let before = std::mem::take(&mut self.before);
-        if before == BeforeTheOutbox::default() {
-            return false;
-        }
-        for (thread, back) in before.returned {
-            if self.clear(&thread.to_string(), &joined(&back)) {
+    pub fn hand_over(
+        &mut self,
+        outbox: &mut Outbox,
+        gateway: DeviceId,
+        now_ms: u64,
+    ) -> Result<(), String> {
+        while let Some((thread, back)) = self.before.returned.first_key_value() {
+            let (key, words) = (thread.to_string(), joined(back));
+            if self.is_typed(&key, &words) {
                 for outgoing in back {
-                    outbox.take_over(outgoing.before(gateway, true), now_ms);
+                    outbox.take_over(outgoing.before(gateway, true), now_ms)?;
                 }
+                self.typed.remove(&key);
             }
+            self.before.returned.pop_first();
         }
-        for outgoing in before.outbox {
-            outbox.take_over(outgoing.before(gateway, false), now_ms);
+        while let Some(outgoing) = self.before.outbox.first() {
+            outbox.take_over(outgoing.before(gateway, false), now_ms)?;
+            self.before.outbox.remove(0);
         }
-        if let Some(start) = before.starting
+        if let Some(start) = &self.before.starting
             && matches!(start.on, Where::Computer { .. })
-            && self.clear(NEW, says(&start))
+            && self.is_typed(NEW, says(start))
         {
-            let mut start = start;
+            let mut start = start.clone();
             let started = Before {
                 gateway,
                 id: MessageId::made_at(start.id.created_ms()),
@@ -113,9 +121,16 @@ impl Drafts {
                 to: To::NewThread(Box::new(start)),
                 is_yours_to_send: true,
             };
-            outbox.take_over(started, now_ms);
+            outbox.take_over(started, now_ms)?;
+            self.typed.remove(NEW);
         }
-        true
+        self.before.starting = None;
+        Ok(())
+    }
+
+    fn is_typed(&self, key: &str, text: &str) -> bool {
+        let typed = self.typed.get(key);
+        typed.is_some_and(|typed| typed.trim() == text.trim())
     }
 
     pub fn type_in(&mut self, key: String, text: String) -> bool {
@@ -129,8 +144,7 @@ impl Drafts {
     }
 
     pub fn clear(&mut self, key: &str, text: &str) -> bool {
-        let typed = self.typed.get(key);
-        let is_it = typed.is_some_and(|typed| typed.trim() == text.trim());
+        let is_it = self.is_typed(key, text);
         if is_it {
             self.typed.remove(key);
         }
@@ -184,8 +198,10 @@ mod tests {
             std::fs::write(self.file(), old.to_string()).unwrap();
             let mut drafts = Drafts::load(&self.file());
             let mut outbox = Outbox::open(outbox::folder(&self.0));
-            assert!(drafts.hand_over(&mut outbox, self.1, NOW));
-            assert!(!drafts.hand_over(&mut outbox, self.1, NOW));
+            drafts.hand_over(&mut outbox, self.1, NOW).unwrap();
+            let handed_over = drafts.clone();
+            drafts.hand_over(&mut outbox, self.1, NOW).unwrap();
+            assert_eq!(drafts, handed_over);
             (drafts, outbox)
         }
     }
@@ -242,6 +258,35 @@ mod tests {
             drafts.typed,
             BTreeMap::from([(changed.to_string(), "Not this".into())])
         );
+    }
+
+    #[test]
+    fn what_couldnt_be_moved_stays_where_it_was_until_it_can() {
+        let home = Home::new();
+        let (back, going) = (ThreadId::made_at(1), ThreadId::made_at(2));
+        let [one, two] = [1, 2].map(|_| MessageId::made_at(NOW));
+        let outgoing = |thread, message, text| json!({"thread": thread, "message": message, "text": text, "since_ms": NOW, "after": 4});
+        let old = json!({
+            "typed": {back.to_string(): "One", NEW: "Mine"},
+            "outbox": [outgoing(going, two, "Two")],
+            "returned": {back.to_string(): [outgoing(back, one, "One")]},
+        });
+        std::fs::write(home.file(), old.to_string()).unwrap();
+        let mut drafts = Drafts::load(&home.file());
+        let was = drafts.clone();
+        let folder = outbox::folder(&home.0);
+        std::fs::write(&folder, "a file, so nothing can be kept in it").unwrap();
+        let mut outbox = Outbox::open(folder.clone());
+        assert!(drafts.hand_over(&mut outbox, home.1, NOW).is_err());
+        assert_eq!(drafts, was);
+        assert_eq!(outbox.waiting(home.1), 0);
+        drafts.save(&home.file()).unwrap();
+        assert_eq!(Drafts::load(&home.file()), was);
+
+        std::fs::remove_file(&folder).unwrap();
+        drafts.hand_over(&mut outbox, home.1, NOW).unwrap();
+        assert_eq!([one, two].map(|id| outbox.holds(id)), [true, true]);
+        assert_eq!(drafts.typed, BTreeMap::from([(NEW.into(), "Mine".into())]));
     }
 
     #[test]

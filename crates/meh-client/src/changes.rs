@@ -55,6 +55,13 @@ impl Deref for Shown {
 }
 
 impl Shown {
+    pub fn start_over(&mut self) {
+        *self = Self {
+            last: self.last,
+            ..Self::default()
+        };
+    }
+
     pub fn add(&mut self, change: Change, now_ms: u64) -> Option<u64> {
         if !self.real.lay(&mut self.index, &change, now_ms) {
             return None;

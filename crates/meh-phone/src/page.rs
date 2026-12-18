@@ -182,6 +182,12 @@ impl Page {
         }
     }
 
+    pub fn isnt_there(&mut self) {
+        if self.starts && self.waiting != Waiting::Gone {
+            self.set_waiting(Waiting::Gone);
+        }
+    }
+
     pub fn summary(&self) -> Option<&Summary> {
         self.copy.as_ref().map(|copy| &copy.summary)
     }

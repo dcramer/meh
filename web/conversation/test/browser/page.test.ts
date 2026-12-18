@@ -318,6 +318,17 @@ test("a picture that can't be had says so", async () => {
   await tab.until("return [...document.querySelectorAll('.tile .still')].some((n) => n.textContent.startsWith(\"Couldn't load this\"))");
 });
 
+test("a file that isn't text can be saved but not copied", async () => {
+  const { tab, scene } = await host.open("finished");
+  const seq = scene.summary.seq + 1;
+  const file = (uri: string, mime: string, data: object) => ({ type: "resource", uri, mime, data });
+  const content = [file("a.zip", "application/zip", { base64: "aGk=" }), file("a.json", "application/json", { base64: "e30=" })];
+  await append(tab, { seq, at_ms: Date.now(), kind: "shown", by: "show", content }, { ...scene.summary, seq });
+  const offers = "return ['a.zip', 'a.json'].map((name) => ['Copy', 'Save'].filter((label) => document.querySelector(`[aria-label='${label} ${name}']`)).join())";
+  await tab.until("return document.querySelector(\"[aria-label='Save a.zip']\")");
+  assert.deepEqual(await tab.run(offers), ["Save", "Copy,Save"]);
+});
+
 test("one block on its own fills the page, and an app knows it", async () => {
   const { tab, scene } = await host.open("finished");
   const seq = seqOf(scene, (event) => event.kind === "step");

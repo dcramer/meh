@@ -28,7 +28,7 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    blocks,
+    blocks::{self, Clip},
     board::Problem,
     compose, frames, holds,
     link::{Asked, Link},
@@ -1162,13 +1162,15 @@ impl Shell {
 
     #[expect(clippy::disallowed_methods, reason = "the page shows it was copied")]
     fn copy_block(&mut self, block: Block, bytes: Vec<u8>, _: &mut Window, cx: &mut Context<Self>) {
-        let image = match &block {
-            Block::Image { mime, .. } => ImageFormat::from_mime_type(mime),
-            _ => None,
-        };
-        let item = match image {
-            Some(format) => ClipboardItem::new_image(&Image::from_bytes(format, bytes)),
-            None => ClipboardItem::new_string(String::from_utf8_lossy(&bytes).into_owned()),
+        let item = match blocks::clip(&block, bytes) {
+            Clip::Text(text) => ClipboardItem::new_string(text),
+            Clip::Picture { mime, bytes } => {
+                let Some(format) = ImageFormat::from_mime_type(&mime) else {
+                    let why = format!("meh can't copy {mime}. Save it instead");
+                    return self.failed("Couldn't copy that picture", &why, cx);
+                };
+                ClipboardItem::new_image(&Image::from_bytes(format, bytes))
+            }
         };
         cx.write_to_clipboard(item);
     }
