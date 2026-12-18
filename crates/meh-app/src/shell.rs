@@ -20,6 +20,7 @@ use crate::{
     tips::Tips,
     toasts::Toasts,
     ui::{self, Holes, Spots, Weight, heading, sentence},
+    zoom,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -191,7 +192,7 @@ impl Shell {
         let titlebar = TitlebarOptions {
             title: Some("meh".into()),
             appears_transparent: cfg!(target_os = "macos"),
-            traffic_light_position: Some(point(px(17.), px(25.))),
+            traffic_light_position: Some(zoom::lights(cx)),
         };
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -1239,7 +1240,7 @@ impl Shell {
             .items_center()
             .gap(px(12.))
             .h(px(48.))
-            .pl(room_for_lights(window, px(16.)))
+            .pl(zoom::room_for_lights(window, px(16.), cx))
             .pr(px(16.))
             .child(wordmark())
             .child(div().flex_1())
@@ -1324,7 +1325,7 @@ impl Shell {
                 .gap(px(10.))
                 .h(px(48.))
                 .pl(if hidden {
-                    room_for_lights(window, left)
+                    zoom::room_for_lights(window, left, cx)
                 } else {
                     left
                 })
@@ -1730,15 +1731,16 @@ impl Render for Shell {
             move |_: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
                 window.defer(cx, move |window, cx| {
                     let holes = holes.0.borrow();
+                    let (scale, zoom) = (window.scale_factor(), zoom::zoom(cx));
                     if let Some(page) = page {
                         page.update(cx, |page, _| {
                             page.set_inset(under.get(), can_join);
                         });
                         let web = page.read(cx).web();
-                        web.place(region.get(), &holes, window.scale_factor());
+                        web.place(region.get(), &holes, scale, zoom);
                     }
                     for (web, bounds) in side {
-                        web.place(bounds.get(), &holes, window.scale_factor());
+                        web.place(bounds.get(), &holes, scale, zoom);
                     }
                 });
             }
@@ -1746,8 +1748,8 @@ impl Render for Shell {
         let watch = {
             let (away, shell) = (self.away.clone(), cx.entity_id());
             let page_at = self.region.clone();
-            move |_: Bounds<Pixels>, (): (), window: &mut Window, _: &mut App| {
-                names::tell(window, page_at.get());
+            move |_: Bounds<Pixels>, (): (), window: &mut Window, cx: &mut App| {
+                names::tell(window, page_at.get(), cx);
                 window.on_mouse_event({
                     let away = away.clone();
                     move |_: &MouseExitEvent, _, _, cx| {
@@ -1867,14 +1869,6 @@ pub fn wordmark() -> Div {
         .text_size(px(18.))
         .font_weight(FontWeight::EXTRA_BOLD)
         .child("meh")
-}
-
-pub fn room_for_lights(window: &Window, usual: Pixels) -> Pixels {
-    if cfg!(target_os = "macos") && !window.is_fullscreen() {
-        px(84.)
-    } else {
-        usual
-    }
 }
 
 impl Shell {

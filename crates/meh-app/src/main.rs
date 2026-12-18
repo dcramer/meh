@@ -42,6 +42,7 @@ mod tunnel;
 mod ui;
 mod updates;
 mod web;
+mod zoom;
 
 use base64::prelude::*;
 use gpui_kit::*;
@@ -62,6 +63,9 @@ actions!(
         PreviousThread,
         ToggleTerminal,
         ShowKeys,
+        ZoomIn,
+        ZoomOut,
+        ActualSize,
         CloseWindow,
         Quit,
         Up,
@@ -130,6 +134,11 @@ fn menus() -> Vec<Menu> {
         Menu::new("View").items([
             item("Show or hide the sidebar", Box::new(ToggleSidebar)),
             item("Show or hide the terminal", Box::new(ToggleTerminal)),
+            MenuItem::Separator,
+            item("Zoom in", Box::new(ZoomIn)),
+            item("Zoom out", Box::new(ZoomOut)),
+            item("Actual size", Box::new(ActualSize)),
+            MenuItem::Separator,
             item("Back", Box::new(Back)),
             item("Forward", Box::new(Forward)),
             MenuItem::Separator,
@@ -138,7 +147,7 @@ fn menus() -> Vec<Menu> {
     ]
 }
 
-fn start(openings: Option<Openings>, cx: &mut App) -> anyhow::Result<()> {
+fn start(openings: Option<Openings>, zoom: zoom::Zoom, cx: &mut App) -> anyhow::Result<()> {
     gpui_kit::init(cx);
     look::load_fonts(cx)?;
     #[cfg(debug_assertions)]
@@ -158,6 +167,7 @@ fn start(openings: Option<Openings>, cx: &mut App) -> anyhow::Result<()> {
     let hub = hub::Hub::start(cx)?;
     look::apply(hub.read(cx).prefs.look, cx);
     let prefs = hub.read(cx).prefs.clone();
+    zoom::start(zoom, prefs.zoom, cx);
     cx.set_reduce_motion(prefs.system_less_motion);
     cx.on_action(|_: &Quit, cx| leaving::quit(cx));
     cx.set_menus(menus());
@@ -260,10 +270,11 @@ fn main() {
         eprintln!("meh is open already. Quit it first to run this one.");
         return;
     };
-    let app = gpui_kit::application().with_assets(logos::Assets);
+    let zoom = zoom::Zoom::default();
+    let app = zoom.application().with_assets(logos::Assets);
     app.on_reopen(|cx| shell::come_back(None, cx));
     app.run(|cx| {
-        if let Err(error) = start(openings, cx) {
+        if let Err(error) = start(openings, zoom, cx) {
             let _kind = meh_telemetry::kind_of(error.root_cause());
             tracing::error!("exception.message" = format!("{error:#}"), "couldn't start");
             cx.quit();

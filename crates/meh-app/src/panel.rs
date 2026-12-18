@@ -10,10 +10,11 @@ use crate::{
     over::then,
     page::{BlockRef, Page, Waiting},
     preview::{Preview, read_url},
-    shell::{At, Shell, room_for_lights},
+    shell::{At, Shell},
     terminal::Terminal,
     ui::{self, Ring as _, Weight, mono, sentence},
     web::Web,
+    zoom,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -611,7 +612,7 @@ impl Shell {
         let deep = !self.side.looking.is_null();
         let lone = wide && self.kept.sidebar_hidden;
         let start = if lone {
-            room_for_lights(window, px(10.))
+            zoom::room_for_lights(window, px(10.), cx)
         } else {
             px(10.)
         };

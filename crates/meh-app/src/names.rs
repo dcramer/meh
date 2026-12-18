@@ -1,3 +1,4 @@
+use crate::zoom::zoom;
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -47,6 +48,7 @@ struct Drawn {
     page: Vec<Spot>,
     region: Option<Bounds<Pixels>>,
     corner: Point<Pixels>,
+    zoom: f32,
     written: String,
 }
 
@@ -60,7 +62,9 @@ impl Drawn {
             inside.map(|spot| spot.moved(region.origin))
         });
         let all = page.chain(self.window.iter().cloned());
-        let all: Vec<_> = all.map(|spot| spot.moved(self.corner)).collect();
+        let all: Vec<_> = all
+            .map(|spot| spot.zoomed(self.zoom).moved(self.corner))
+            .collect();
         let text = serde_json::to_string(&all).unwrap_or_default();
         let half = file.with_extension("half");
         if text != self.written
@@ -73,6 +77,14 @@ impl Drawn {
 }
 
 impl Spot {
+    fn zoomed(mut self, zoom: f32) -> Self {
+        let Place { at, beyond } = &mut self.place;
+        for area in [Some(at), beyond.as_mut()].into_iter().flatten() {
+            *area = area.map(|side| side * zoom);
+        }
+        self
+    }
+
     fn moved(mut self, by: Point<Pixels>) -> Self {
         let Place { at, beyond } = &mut self.place;
         for area in [Some(at), beyond.as_mut()].into_iter().flatten() {
@@ -150,9 +162,10 @@ pub fn forget() {
     DRAWN.with_borrow_mut(|drawn| drawn.window.clear());
 }
 
-pub fn tell(window: &Window, page: Option<Bounds<Pixels>>) {
+pub fn tell(window: &Window, page: Option<Bounds<Pixels>>, cx: &App) {
     DRAWN.with_borrow_mut(|drawn| {
         drawn.region = page;
+        drawn.zoom = zoom(cx);
         drawn.corner = window.bounds().origin;
         drawn.write();
     });

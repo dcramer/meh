@@ -5244,11 +5244,13 @@ dependencies = [
 name = "meh-app"
 version = "0.1.0"
 dependencies = [
+ "accesskit 0.24.1",
  "alacritty_terminal",
  "anyhow",
  "base64 0.23.1",
  "embed-resource",
  "flate2",
+ "futures-channel",
  "gpui-kit",
  "gtk",
  "ksni",
@@ -5269,6 +5271,7 @@ dependencies = [
  "rust-embed",
  "serde",
  "serde_json",
+ "smallvec",
  "tokio",
  "tracing",
  "tray-icon",

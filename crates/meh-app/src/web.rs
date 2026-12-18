@@ -62,7 +62,13 @@ impl Web {
         self.cutter.let_go(&self.view);
     }
 
-    pub fn place(&self, bounds: Option<Bounds<Pixels>>, over: &[Bounds<Pixels>], scale: f32) {
+    pub fn place(
+        &self,
+        bounds: Option<Bounds<Pixels>>,
+        over: &[Bounds<Pixels>],
+        scale: f32,
+        zoom: f32,
+    ) {
         let physical = |value: Pixels| (f32::from(value) * scale).round() as i32;
         let shape = match bounds {
             Some(bounds) if bounds.size.width > px(1.) && bounds.size.height > px(1.) => {
@@ -95,7 +101,7 @@ impl Web {
         };
         if self.scale.get() != scale {
             self.scale.set(scale);
-            let _ = self.view.zoom(cutter::zoom(scale));
+            let _ = self.view.zoom(cutter::zoom(scale, zoom));
         }
         let was = self.shape.replace(shape.clone());
         if was == shape {
@@ -187,7 +193,7 @@ mod cutter {
         gtk::gdk::error_trap_pop_ignored();
     }
 
-    pub fn zoom(scale: f32) -> f64 {
+    pub fn zoom(scale: f32, _: f32) -> f64 {
         let whole = gtk::gdk::Display::default()
             .and_then(|d| d.monitor(0))
             .map_or(1, |m| {
@@ -288,8 +294,8 @@ mod cutter {
         Ok((builder.build_as_child(window)?, Cutter))
     }
 
-    pub fn zoom(_: f32) -> f64 {
-        1.0
+    pub fn zoom(_: f32, zoom: f32) -> f64 {
+        zoom.into()
     }
 
     impl Cutter {
@@ -420,8 +426,8 @@ mod cutter {
         Ok((view, Cutter { holder }))
     }
 
-    pub fn zoom(_: f32) -> f64 {
-        1.0
+    pub fn zoom(_: f32, zoom: f32) -> f64 {
+        zoom.into()
     }
 
     impl Drop for Cutter {
@@ -497,8 +503,8 @@ mod cutter {
         Ok((builder.build_as_child(window)?, Cutter))
     }
 
-    pub fn zoom(_: f32) -> f64 {
-        1.0
+    pub fn zoom(_: f32, zoom: f32) -> f64 {
+        zoom.into()
     }
 
     impl Cutter {

@@ -5,9 +5,10 @@ use crate::{
     names::Named as _,
     over::{Line, then},
     rows::needs_you,
-    shell::{At, Shell, room_for_lights, wordmark},
+    shell::{At, Shell, wordmark},
     ui::{self, Lit as _, Ring as _, shortcut},
     updates::Standing,
+    zoom,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -246,7 +247,7 @@ impl Shell {
             .items_center()
             .gap(px(2.))
             .h(px(48.))
-            .pl(room_for_lights(window, px(17.)))
+            .pl(zoom::room_for_lights(window, px(17.), cx))
             .pr(px(8.))
             .child(
                 div()

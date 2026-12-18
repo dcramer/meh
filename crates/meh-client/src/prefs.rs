@@ -68,6 +68,7 @@ pub struct Prefs {
     pub wsl: Option<InWsl>,
     pub awake: Vec<Awake>,
     pub look: Look,
+    pub zoom: Option<u16>,
     pub system_less_motion: bool,
     pub notify: Notify,
     pub window: Window,

@@ -1,7 +1,7 @@
 use crate::{
-    Back, CloseWindow, Confirm, Dismiss, Down, Forward, GoIn, GoOut, Jump, NewThread, NextThread,
-    NextWaiting, OpenSettings, Pick, PreviousThread, Quit, ShowKeys, ToggleSidebar, ToggleTerminal,
-    Up,
+    ActualSize, Back, CloseWindow, Confirm, Dismiss, Down, Forward, GoIn, GoOut, Jump, NewThread,
+    NextThread, NextWaiting, OpenSettings, Pick, PreviousThread, Quit, ShowKeys, ToggleSidebar,
+    ToggleTerminal, Up, ZoomIn, ZoomOut,
 };
 use gpui_kit::*;
 
@@ -22,12 +22,32 @@ macro_rules! pressed {
             concat!("ctrl-", $key)
         }
     };
+    (anywhere $key:literal) => {
+        pressed!(main $key)
+    };
     (ctrl $key:literal) => {
         concat!("ctrl-", $key)
     };
     (alone $key:literal) => {
         $key
     };
+}
+
+const ALSO_ZOOM_IN: [&str; 4] = [
+    pressed!(main "="),
+    pressed!(main "shift-="),
+    pressed!(main "shift-+"),
+    pressed!(main "add"),
+];
+const ALSO_ZOOM_OUT: &str = pressed!(main "subtract");
+
+fn more_ways_to_zoom() -> Vec<KeyBinding> {
+    let mut all = vec![];
+    for context in ["Shell", "Shell > Input"] {
+        all.extend(ALSO_ZOOM_IN.map(|keys| KeyBinding::new(keys, ZoomIn, Some(context))));
+        all.push(KeyBinding::new(ALSO_ZOOM_OUT, ZoomOut, Some(context)));
+    }
+    all
 }
 
 macro_rules! shortcuts {
@@ -41,7 +61,7 @@ macro_rules! shortcuts {
         }
 
         pub fn bindings() -> Vec<KeyBinding> {
-            let mut all = vec![];
+            let mut all = more_ways_to_zoom();
             $(
                 let keys = pressed!($with $key);
                 all.push(KeyBinding::new(keys, $action, Some("Shell")));
@@ -83,6 +103,9 @@ shortcuts! {
     main "b" => ToggleSidebar, "Show or hide the sidebar";
     main "[" => Back, "Back";
     main "]" => Forward, "Forward";
+    anywhere "+" => ZoomIn, "Zoom in";
+    anywhere "-" => ZoomOut, "Zoom out";
+    anywhere "0" => ActualSize, "Actual size";
     main "," => OpenSettings, "Settings";
     main "/" => ShowKeys, "Keyboard shortcuts";
     main "w" => CloseWindow, "Close window";
@@ -90,13 +113,18 @@ shortcuts! {
 }
 
 pub fn shown(keys: &str) -> String {
-    let names = keys.split('-').map(|key| match (key, IS_MAC) {
-        ("cmd", _) => "⌘".to_owned(),
-        ("ctrl", true) => "⌃".to_owned(),
-        ("shift", true) => "⇧".to_owned(),
-        ("escape", _) => "Esc".to_owned(),
-        (key, _) => key[..1].to_uppercase() + &key[1..],
-    });
+    let last = keys[..keys.len() - 1].rfind('-').map_or(0, |at| at + 1);
+    let (held, key) = keys.split_at(last);
+    let names = held
+        .split_terminator('-')
+        .chain([key])
+        .map(|key| match (key, IS_MAC) {
+            ("cmd", _) => "⌘".to_owned(),
+            ("ctrl", true) => "⌃".to_owned(),
+            ("shift", true) => "⇧".to_owned(),
+            ("escape", _) => "Esc".to_owned(),
+            (key, _) => key[..1].to_uppercase() + &key[1..],
+        });
     names
         .collect::<Vec<_>>()
         .join(if IS_MAC { "" } else { "+" })
@@ -181,6 +209,25 @@ mod tests {
     }
 
     #[test]
+    fn it_zooms_from_anywhere_however_plus_is_typed() {
+        let places: [&[&str]; 3] = [
+            &["Root", "Shell"],
+            &["Root", "Shell", "Input"],
+            &["Root", "Shell", "Terminal"],
+        ];
+        for inside in places {
+            for keys in ALSO_ZOOM_IN.into_iter().chain([pressed!(main "+")]) {
+                assert_eq!(runs(keys, inside)[0], "meh::ZoomIn", "{keys} {inside:?}");
+            }
+            for keys in [pressed!(main "-"), ALSO_ZOOM_OUT] {
+                assert_eq!(runs(keys, inside)[0], "meh::ZoomOut", "{keys} {inside:?}");
+            }
+            let usual = runs(pressed!(main "0"), inside);
+            assert_eq!(usual[0], "meh::ActualSize", "{inside:?}");
+        }
+    }
+
+    #[test]
     fn every_shortcut_does_what_the_list_says() {
         for shortcut in shortcuts() {
             let does = runs(shortcut.keys, &["Root", "Shell"]);
@@ -197,5 +244,7 @@ mod tests {
         };
         assert_eq!(shown("ctrl-shift-tab"), written);
         assert_eq!(shown("escape"), "Esc");
+        assert_eq!(shown("ctrl--"), if IS_MAC { "⌃-" } else { "Ctrl+-" });
+        assert_eq!(shown("ctrl-+"), if IS_MAC { "⌃+" } else { "Ctrl++" });
     }
 }
