@@ -146,7 +146,7 @@ test("under a reply is what changed, the pull request with its checks, and subth
 });
 
 test("a subthread's time is in minutes, or seconds once it's done", () => {
-  const thread = { thread: "t", title: "T", began: 0, ended: null, end: "finished" as const, said: "", now: null, shownIn: "" };
+  const thread = { thread: "t", title: "T", began: 0, ended: null, end: "finished" as const, waitsForYou: false, said: "", now: null, shownIn: "" };
   const times = [[null, 40_000], [null, 4.5 * MINUTE], [40_000, 0], [72 * MINUTE, 0]] as const;
   assert.deepEqual(times.map(([ended, now]) => took({ ...thread, ended }, now)), ["", "4m", "40s", "1h 12m"]);
 });

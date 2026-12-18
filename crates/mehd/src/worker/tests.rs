@@ -2755,6 +2755,7 @@ async fn a_new_session_knows_the_others_and_what_is_still_open() {
         title: title.into(),
         summary: summary.into(),
         end,
+        waits_for_you: false,
     };
     let finished_as = |title, summary| ended(title, summary, SubthreadEnd::Finished);
     let pr = PullRequest {

@@ -258,7 +258,7 @@ export class Turns {
         break;
       case "subthread_started": {
         const { thread, title } = event;
-        const subthread = { is: { thread, title, began: at, ended: null, end: "finished" as const, said: "", now: this.#now[thread] ?? null, shownIn: key }, shown: [] };
+        const subthread = { is: { thread, title, began: at, ended: null, end: "finished" as const, waitsForYou: false, said: "", now: this.#now[thread] ?? null, shownIn: key }, shown: [] };
         this.#subthreads.set(thread, subthread);
         this.#showSubthread(subthread, this.#working(), key, at);
         break;
@@ -266,7 +266,7 @@ export class Turns {
       case "subthread_finished": {
         const subthread = this.#subthreads.get(event.thread);
         if (!subthread) break;
-        Object.assign(subthread.is, { ended: at, end: event.end, said: event.summary });
+        Object.assign(subthread.is, { ended: at, end: event.end, waitsForYou: event.waits_for_you ?? false, said: event.summary });
         for (const { turn, item } of subthread.shown) this.#touch(turn, item);
         if (this.last?.state === "done" || this.last?.state === "ahead") this.#showSubthread(subthread, this.#between(seq), key, at);
         this.#leaveOutWhatResultsSay();

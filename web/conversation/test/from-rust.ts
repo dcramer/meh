@@ -42,7 +42,7 @@ export const events: Event[] = [
   {"seq":39,"at_ms":1,"kind":"answered","id":"00000000000000000000000001","answer":"text","device":"00000000000000000000000001","queued":true},
   {"seq":40,"at_ms":1,"kind":"answered","id":"00000000000000000000000001","answer":"text","device":"00000000000000000000000001"},
   {"seq":41,"at_ms":1,"kind":"subthread_started","thread":"00000000000000000000000001","title":"text"},
-  {"seq":42,"at_ms":1,"kind":"subthread_finished","thread":"00000000000000000000000001","title":"text","summary":"text","end":"stopped"},
+  {"seq":42,"at_ms":1,"kind":"subthread_finished","thread":"00000000000000000000000001","title":"text","summary":"text","end":"stopped","waits_for_you":true},
   {"seq":43,"at_ms":1,"kind":"subthread_finished","thread":"00000000000000000000000001","title":"","summary":"text","end":"finished"},
   {"seq":44,"at_ms":1,"kind":"thread_told","thread":"00000000000000000000000001","title":"text","message":"text"},
   {"seq":45,"at_ms":1,"kind":"thread_read","thread":"00000000000000000000000001","title":"text"},

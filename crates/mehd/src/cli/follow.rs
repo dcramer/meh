@@ -176,6 +176,11 @@ fn say(kind: &EventKind, name: &str) -> Option<String> {
             format!("  started \"{title}\" in its own thread")
         }
         EventKind::SubthreadStarted { title, .. } => format!("  started \"{title}\""),
+        EventKind::SubthreadFinished {
+            summary,
+            waits_for_you: true,
+            ..
+        } => format!("  a subthread needs you: {summary}"),
         EventKind::SubthreadFinished { summary, end, .. } => match end {
             SubthreadEnd::Finished => format!("  a subthread finished: {summary}"),
             SubthreadEnd::Stopped => "  a subthread was stopped".to_owned(),

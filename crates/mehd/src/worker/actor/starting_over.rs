@@ -303,6 +303,7 @@ impl Actor {
                 title,
                 summary,
                 end,
+                ..
             } => {
                 let is_news = format!("\n\n{}\n", news_of(&title, end, &summary));
                 if !news.contains(&is_news) {

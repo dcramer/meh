@@ -136,6 +136,7 @@ impl Desk {
                     title: title.to_owned(),
                     summary,
                     end,
+                    waits_for_you: false,
                 },
             )
             .await

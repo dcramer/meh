@@ -275,6 +275,7 @@ pub fn every_kind() -> Vec<EventKind> {
             title: text(),
             summary: text(),
             end: SubthreadEnd::Stopped,
+            waits_for_you: true,
         },
         EventKind::ThreadTold {
             thread,

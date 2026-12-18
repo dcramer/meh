@@ -169,6 +169,7 @@ impl Desk {
             title,
             summary,
             end,
+            waits_for_you: false,
         };
         self.worker().record(parent, kind).await.map_err(say)?;
         Ok(())

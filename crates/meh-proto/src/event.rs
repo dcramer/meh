@@ -224,6 +224,12 @@ pub enum Awaited {
     Unknown,
 }
 
+impl Wait {
+    pub fn is_for(&self, thread: ThreadId) -> bool {
+        matches!(&self.what, Awaited::Threads { threads } if threads.contains(&thread))
+    }
+}
+
 impl Awaited {
     pub fn is_same_as(&self, other: &Self) -> bool {
         match (self, other) {
@@ -408,6 +414,8 @@ pub enum EventKind {
         summary: String,
         #[serde(default)]
         end: SubthreadEnd,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        waits_for_you: bool,
     },
     ThreadTold {
         thread: ThreadId,

@@ -144,11 +144,13 @@ impl Summary {
     pub fn goes_on_by_itself(&self) -> bool {
         let now = self.now();
         let doing = match now.doing {
-            Doing::Working(Work::Background) if now.failed => self.between_turns(now.needs),
+            Doing::Working(Work::Background) if now.failed || now.needs.is_some() => {
+                self.between_turns(now.needs)
+            }
             doing => doing,
         };
         match doing {
-            Doing::Working(work) => work != Work::HeldUp,
+            Doing::Working(_) => !(self.running && self.blocked),
             Doing::Starting | Doing::Later(Later::Waiting { .. }) => true,
             Doing::Later(Later::Paused(pause)) => pause.goes_on,
             Doing::Later(Later::WakeUp { .. }) => !now.failed,

@@ -918,4 +918,192 @@ mod tests {
         assert_eq!(log.push(EventKind::Archived { why }), Mark::Idle);
         assert!(log.0.background.is_empty());
     }
+
+    #[test]
+    fn what_goes_on_by_itself_and_what_waits_for_someone_or_is_done() {
+        let (wait, question) = (WaitId::made_at(1), QuestionId::made_at(1));
+        let message = || EventKind::UserMessage {
+            id: MessageId::made_at(1),
+            content: vec![],
+            device: None,
+            queued: false,
+            from: None,
+        };
+        let asked = |blocks| EventKind::Asked {
+            id: question,
+            question: "Which?".into(),
+            choices: vec![],
+            pick: None,
+            blocks,
+            offer: None,
+        };
+        let paused = |auto_resume| EventKind::Paused {
+            window: "5-hour".into(),
+            until_ms: 99,
+            auto_resume,
+            tries_again: false,
+            cut_off: None,
+        };
+        let runs = |subjects: &[&str]| EventKind::Background {
+            tasks: subjects
+                .iter()
+                .map(|subject| BackgroundTask {
+                    id: (*subject).into(),
+                    subject: (*subject).into(),
+                    since_ms: None,
+                })
+                .collect(),
+        };
+        let plans = |ids: &[&str]| EventKind::WakeUps {
+            wake_ups: ids
+                .iter()
+                .map(|id| WakeUp {
+                    id: (*id).into(),
+                    text: String::new(),
+                    at_ms: None,
+                })
+                .collect(),
+        };
+        let waiting = EventKind::Waiting(Wait {
+            id: wait,
+            what: Awaited::Review,
+            text: "a review".into(),
+            until_ms: 99,
+        });
+        let wait_over = EventKind::WaitOver {
+            id: wait,
+            end: WaitEnd::Happened,
+            note: String::new(),
+        };
+        let sign_in = EventKind::SignInNeeded {
+            text: "Sign in".into(),
+            told: false,
+        };
+        let start = || EventKind::TurnStarted;
+        let done = || finished(TurnEnd::Finished);
+        let failed = || finished(TurnEnd::Failed { error: "no".into() });
+        let stopped = || finished(TurnEnd::Interrupted);
+        let archived = EventKind::Archived {
+            why: Archived::ByHand,
+        };
+        let answered = EventKind::Answered {
+            id: question,
+            answer: "A".into(),
+            device: DeviceId::made_at(1),
+            queued: false,
+        };
+        let cases: Vec<(&str, Vec<(EventKind, bool)>)> = vec![
+            ("a new one", vec![(message(), true), (start(), true)]),
+            ("a turn", vec![(start(), true), (done(), false)]),
+            ("a failure", vec![(start(), true), (failed(), false)]),
+            ("a stop", vec![(start(), true), (stopped(), false)]),
+            (
+                "over, on, and over again",
+                vec![
+                    (start(), true),
+                    (done(), false),
+                    (message(), true),
+                    (start(), true),
+                    (done(), false),
+                ],
+            ),
+            (
+                "a queued message starts the next turn",
+                vec![(start(), true), (message(), true), (done(), true)],
+            ),
+            (
+                "something in the background",
+                vec![
+                    (start(), true),
+                    (runs(&["tests"]), true),
+                    (done(), true),
+                    (runs(&[]), false),
+                ],
+            ),
+            (
+                "a failure, whatever is in the background or planned",
+                vec![
+                    (start(), true),
+                    (runs(&["tests"]), true),
+                    (plans(&["c1"]), true),
+                    (failed(), false),
+                    (runs(&[]), false),
+                    (start(), true),
+                ],
+            ),
+            (
+                "a failure beside a wait",
+                vec![(start(), true), (waiting.clone(), true), (failed(), true)],
+            ),
+            (
+                "a wait",
+                vec![
+                    (start(), true),
+                    (waiting.clone(), true),
+                    (done(), true),
+                    (wait_over, false),
+                ],
+            ),
+            (
+                "a planned wake-up",
+                vec![
+                    (start(), true),
+                    (plans(&["c1"]), true),
+                    (done(), true),
+                    (plans(&[]), false),
+                ],
+            ),
+            (
+                "a pause that ends by itself",
+                vec![(start(), true), (paused(true), true), (stopped(), true)],
+            ),
+            (
+                "a pause someone has to end",
+                vec![(start(), true), (paused(false), false), (message(), false)],
+            ),
+            (
+                "a sign-in, whatever else it waits for",
+                vec![
+                    (start(), true),
+                    (waiting.clone(), true),
+                    (sign_in, false),
+                    (stopped(), false),
+                ],
+            ),
+            (
+                "a question between turns",
+                vec![
+                    (start(), true),
+                    (asked(false), true),
+                    (done(), false),
+                    (start(), true),
+                ],
+            ),
+            (
+                "a question that blocks its turn",
+                vec![(start(), true), (asked(true), false), (answered, true)],
+            ),
+            (
+                "a question beside a wait",
+                vec![
+                    (start(), true),
+                    (waiting.clone(), true),
+                    (asked(false), true),
+                    (done(), true),
+                ],
+            ),
+            (
+                "an archived one",
+                vec![(message(), true), (waiting, true), (archived, false)],
+            ),
+        ];
+        assert!(!Log::new().0.goes_on_by_itself());
+        for (what, events) in cases {
+            let mut log = Log::new();
+            for (at, (kind, goes_on)) in events.into_iter().enumerate() {
+                log.push(kind);
+                assert_eq!(log.0.goes_on_by_itself(), goes_on, "{what}, event {at}");
+            }
+        }
+    }
 }

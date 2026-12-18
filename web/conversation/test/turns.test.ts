@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Item, type ItemOf, type Turn, lead, stillIn, stretches } from "../src/items.ts";
+import { type Item, type ItemOf, type Turn, lead, stateOf, stillIn, stretches } from "../src/items.ts";
 import type { Block, Event, EventKind, PrCard, SubthreadEnd, SubthreadNow } from "../src/proto.ts";
 import { Turns } from "../src/turns.ts";
 import { Log } from "../src/log.ts";
@@ -195,6 +195,20 @@ test("a stopped subthread is over, and one that failed stays in sight", () => {
     return [rows(shown(all[0]!)), made(all[0]!).length, hasRunningSubthread];
   };
   assert.deepEqual([after(), after("stopped"), after("failed")], [[[], 1, false], [[], 1, false], [[["t So."]], 0, false]]);
+});
+
+test("a subthread that waits for you says so until it goes on", () => {
+  const waits: EventKind = { ...end("t", "Which?"), waits_for_you: true } as EventKind;
+  const states = (...kinds: EventKind[]) => {
+    const turns = turnsOf(you("a"), started, begin("t"), ...kinds, finished);
+    const now = (state: SubthreadNow["state"]) => ({ t: { state, is_working: state === "working", asks: null, device: null, pr: null } });
+    return [{}, now("quiet"), now("working")].map((now) => {
+      turns.showSubthreads(now);
+      return turns.last!.items.flatMap((item) => (item.is === "subthreads" ? item.threads : [])).map(stateOf);
+    });
+  };
+  assert.deepEqual(states(waits), [["needs-you"], ["needs-you"], ["running"]]);
+  assert.deepEqual(states(waits, end("t")), [["finished"], ["finished"], ["running"]]);
 });
 
 test("a subthread that's over is back in sight when it goes on or needs you", () => {

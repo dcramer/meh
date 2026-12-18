@@ -61,7 +61,7 @@ export type EventKind =
   | { "kind": "suggestion_over", id: Id } & ({ "end": "started", thread: Id } | { "end": "here" } | { "end": "dismissed" } | { "end": "withdrawn" } | { "end": "unknown" })
   | { "kind": "thread_split_off", thread: Id, title: string }
   | { "kind": "subthread_started", thread: Id, title: string }
-  | { "kind": "subthread_finished", thread: Id, title: string, summary: string, end: SubthreadEnd }
+  | { "kind": "subthread_finished", thread: Id, title: string, summary: string, end: SubthreadEnd, waits_for_you?: boolean }
   | { "kind": "thread_told", thread: Id, title: string, message: string }
   | { "kind": "thread_read", thread: Id, title: string }
   | { "kind": "thread_stopped", thread: Id, title: string }

@@ -75,7 +75,7 @@ class Row {
 
   update(now: number) {
     const state = stateOf(this.#thread);
-    const said = state === "needs-you" ? (this.#thread.now?.asks ?? "") : this.#thread.said;
+    const said = state === "needs-you" ? (this.#thread.now?.asks ?? this.#thread.said) : this.#thread.said;
     const worksOn = state === "needs-you" && this.#thread.now?.is_working === true;
     const drawn = `${state} ${worksOn} ${said}`;
     if (drawn !== this.#drawn) {
