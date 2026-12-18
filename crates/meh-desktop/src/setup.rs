@@ -4,7 +4,7 @@ use crate::{
     standing::{self, Standing},
 };
 use meh_link::{
-    api::FoundRepository,
+    api::{FoundRepository, GitHubRepository},
     client::{self, ClientError, Paired},
     keys::DeviceKey,
     pairing::{Code, DeviceKind, Introduction},
@@ -371,55 +371,96 @@ pub fn read_repository(typed: &str) -> Option<(String, String)> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Offer {
     Found(FoundRepository),
+    GitHub(GitHubRepository),
     Clone { name: String, remote: String },
     Folder { name: String, path: String },
 }
 
-pub fn offers(found: &[FoundRepository], state: &State, typed: &str) -> Vec<Offer> {
+impl Offer {
+    fn remote(&self) -> Option<&str> {
+        match self {
+            Self::Found(repository) => repository.remote.as_deref(),
+            Self::GitHub(repository) => Some(&repository.remote),
+            Self::Clone { remote, .. } => Some(remote),
+            Self::Folder { .. } => None,
+        }
+    }
+
+    pub fn last_used_ms(&self) -> u64 {
+        match self {
+            Self::Found(repository) => repository.touched_ms,
+            Self::GitHub(repository) => repository.pushed_ms,
+            Self::Clone { .. } | Self::Folder { .. } => 0,
+        }
+    }
+}
+
+pub fn offers(
+    found: &[FoundRepository],
+    on_github: &[GitHubRepository],
+    state: &State,
+    typed: &str,
+) -> Vec<Offer> {
     let typed = typed.trim();
     let is_path = typed.starts_with('/') || typed.starts_with("~/");
     let wanted = read_repository(typed).filter(|_| !is_path);
-    let is_wanted = |repo: &FoundRepository| match (&wanted, &repo.remote) {
-        (Some((_, wanted)), Some(remote)) => same_remote(wanted, remote),
-        _ => false,
-    };
-    let is_project = |repo: &FoundRepository| {
+    let path = typed.trim_end_matches('/');
+    let is_project = |offer: &Offer| {
         let mut projects = state.projects.values();
-        projects.any(|project| match (&project.remote, &repo.remote) {
-            (Some(a), Some(b)) => same_remote(a, b),
-            (None, None) => project.name == repo.name,
-            _ => false,
+        projects.any(|project| match (&project.remote, offer) {
+            (Some(its), _) => offer.remote().is_some_and(|it| same_remote(its, it)),
+            (None, Offer::Found(it)) => it.remote.is_none() && project.name == it.name,
+            (None, _) => false,
         })
     };
-    let part = typed.strip_prefix('~').unwrap_or(typed).to_lowercase();
-    let part = if is_path {
-        part.trim_end_matches('/')
-    } else {
-        &part
+    let is_wanted = |offer: &Offer| match offer {
+        Offer::Found(it) if is_path => it.path == path || it.shown == path,
+        _ => {
+            let both = wanted.as_ref().zip(offer.remote());
+            both.is_some_and(|((_, wanted), remote)| same_remote(wanted, remote))
+        }
     };
-    let matches =
-        |repo: &FoundRepository| repo.path.to_lowercase().contains(part) || is_wanted(repo);
-    let listed: Vec<_> = found
-        .iter()
-        .filter(|repo| !is_project(repo) && matches(repo))
+    let part = match is_path {
+        true => path.strip_prefix('~').unwrap_or(path),
+        false => typed,
+    };
+    let part = part.to_lowercase();
+    let matches = |offer: &Offer| {
+        let name = match offer {
+            Offer::Found(it) => &it.path,
+            Offer::GitHub(it) if !is_path || part.is_empty() => &it.name,
+            _ => return false,
+        };
+        name.to_lowercase().contains(&part) || is_wanted(offer)
+    };
+    let is_found = |repository: &&GitHubRepository| {
+        let mut remotes = found.iter().filter_map(|it| it.remote.as_deref());
+        remotes.any(|remote| same_remote(remote, &repository.remote))
+    };
+    let only_there = on_github.iter().filter(|it| !is_found(it)).cloned();
+    let listed = found.iter().cloned().map(Offer::Found);
+    let listed = listed.chain(only_there.map(Offer::GitHub));
+    let mut offers: Vec<_> = listed
+        .filter(|offer| !is_project(offer) && matches(offer))
         .collect();
-    let is_here = listed.iter().any(|repo| is_wanted(repo));
-    let is_listed = listed
-        .iter()
-        .any(|repo| repo.path.to_lowercase().ends_with(part));
-    let mut offers: Vec<_> = listed.into_iter().cloned().map(Offer::Found).collect();
-    if let Some((name, remote)) = wanted.filter(|_| !is_here) {
+    offers.sort_by_key(|offer| (!is_wanted(offer), std::cmp::Reverse(offer.last_used_ms())));
+    if offers.first().is_some_and(is_wanted) {
+        return offers;
+    }
+    let name = path.rsplit('/').next().unwrap_or_default();
+    if is_path && !["", "~"].contains(&name) {
+        let (name, path) = (name.to_owned(), path.to_owned());
+        offers.insert(0, Offer::Folder { name, path });
+    }
+    if let Some((name, remote)) = wanted {
         offers.push(Offer::Clone { name, remote });
     }
-    let path = typed.trim_end_matches('/');
-    let name = path.rsplit('/').next().unwrap_or_default();
-    if is_path && !is_listed && !["", "~"].contains(&name) {
-        offers.push(Offer::Folder {
-            name: name.to_owned(),
-            path: path.to_owned(),
-        });
-    }
     offers
+}
+
+pub fn name_of(owner_and_name: &str) -> String {
+    let name = owner_and_name.rsplit('/').next();
+    name.unwrap_or(owner_and_name).to_owned()
 }
 
 pub fn owner_and_name(remote: &str) -> String {
@@ -431,14 +472,11 @@ pub fn owner_and_name(remote: &str) -> String {
     }
 }
 
-pub fn folder_of(path: &str) -> String {
-    let folder = path.rsplit_once('/').map_or(path, |(folder, _)| folder);
-    let mut parts = folder.splitn(4, '/').skip(1);
-    match (parts.next(), parts.next(), parts.next()) {
-        (Some("home" | "Users"), Some(_), None) => "~".into(),
-        (Some("home" | "Users"), Some(_), Some(rest)) => format!("~/{rest}"),
-        _ if folder.is_empty() => "/".into(),
-        _ => folder.to_owned(),
+pub fn folder_of(found: &FoundRepository) -> String {
+    match found.shown.rsplit_once('/') {
+        Some(("", _)) => "/".into(),
+        Some((folder, _)) => folder.to_owned(),
+        None => found.shown.clone(),
     }
 }
 
@@ -547,7 +585,7 @@ case $* in *far*) echo '{"error":{"exit":"unreachable","text":"it is far"}}' >&2
         let docs = repository("/home/dana/src/docs", None);
         let found = [api.clone(), docs.clone()];
         let state = State::default();
-        let offers = |typed: &str| super::offers(&found, &state, typed);
+        let offers = |typed: &str| super::offers(&found, &[], &state, typed);
         let clone = |name: &str| Offer::Clone {
             name: name.into(),
             remote: format!("https://github.com/acme/{name}.git"),
@@ -569,10 +607,81 @@ case $* in *far*) echo '{"error":{"exit":"unreachable","text":"it is far"}}' >&2
             "it's already there"
         );
         assert_eq!(offers("src/docs"), [has_docs, clone_of("src", "docs")]);
+        assert_eq!(
+            offers("/home/dana/src/api/"),
+            std::slice::from_ref(&has_api)
+        );
         assert_eq!(offers("~/src/api/"), [has_api]);
         assert_eq!(offers("/srv/web/"), [folder("web", "/srv/web")]);
         assert_eq!(offers("~/work/web"), [folder("web", "~/work/web")]);
         assert_eq!(offers("/"), offers(""));
+    }
+
+    #[test]
+    fn a_repository_here_and_on_github_is_offered_once_and_the_latest_comes_first() {
+        let there = |name: &str, pushed_ms| GitHubRepository {
+            name: format!("acme/{name}"),
+            remote: format!("https://github.com/acme/{name}.git"),
+            pushed_ms,
+        };
+        let here = |name: &str, touched_ms| FoundRepository {
+            touched_ms,
+            ..repository(
+                &format!("/home/dana/src/{name}"),
+                Some(&format!("git@github.com:acme/{name}")),
+            )
+        };
+        let found = [here("api", 30), here("docs", 10)];
+        let on_github = [
+            there("api-client", 40),
+            there("api", 35),
+            there("web", 20),
+            there("done", 5),
+        ];
+        let mut state = State::default();
+        let project = meh_link::shared::Project {
+            remote: Some("git@github.com:acme/done.git".into()),
+            ..Default::default()
+        };
+        state.projects.insert(ProjectId::made_at(1), project);
+        let offers = |typed: &str| super::offers(&found, &on_github, &state, typed);
+        let [api, docs] = found.clone().map(Offer::Found);
+        let [client, _, web, _] = on_github.clone().map(Offer::GitHub);
+        let all = [client.clone(), api.clone(), web.clone(), docs];
+        assert_eq!(offers(""), all);
+        assert_eq!(offers("api"), [client.clone(), api.clone()]);
+        assert_eq!(
+            offers("acme/api"),
+            [api.clone(), client],
+            "what was typed is first"
+        );
+        assert_eq!(offers("https://github.com/acme/web"), [web]);
+        assert_eq!(offers("~/src/api"), [api]);
+    }
+
+    #[test]
+    fn a_path_can_be_typed_whatever_else_has_its_name() {
+        let found = [
+            repository("/home/bob/src/api", None),
+            repository("/home/dana/Documents/api-old", None),
+        ];
+        for typed in [
+            "~/src/api",
+            "~/api",
+            "~/Documents/api",
+            "/home/dana/api",
+            "/srv/api/",
+        ] {
+            let first = offers(&found, &[], &State::default(), typed).remove(0);
+            let path = typed.trim_end_matches('/').to_owned();
+            assert_eq!(
+                first,
+                Offer::Folder {
+                    name: "api".into(),
+                    path
+                }
+            );
+        }
     }
 
     fn clone_of(owner: &str, name: &str) -> Offer {
@@ -594,18 +703,19 @@ case $* in *far*) echo '{"error":{"exit":"unreachable","text":"it is far"}}' >&2
             ..Default::default()
         };
         state.projects.insert(ProjectId::made_at(1), project);
-        assert_eq!(offers(&found, &state, ""), []);
+        assert_eq!(offers(&found, &[], &state, ""), []);
     }
 
     #[test]
     fn places_are_said_the_way_people_say_them() {
         for (path, folder) in [
             ("/home/dana/src/api", "~/src"),
-            ("/Users/dana/api", "~"),
+            ("/home/dana/api", "~"),
+            ("/home/bob/src/api", "/home/bob/src"),
             ("/srv/work/api", "/srv/work"),
             ("/api", "/"),
         ] {
-            assert_eq!(folder_of(path), folder);
+            assert_eq!(folder_of(&repository(path, None)), folder);
         }
         for remote in ["https://github.com/acme/api.git", "git@github.com:acme/api"] {
             assert_eq!(owner_and_name(remote), "acme/api");

@@ -757,7 +757,7 @@ impl Shell {
     }
 
     pub fn is_covered(&self) -> bool {
-        self.setup.as_ref().is_some_and(|setup| !setup.is_dialog())
+        self.page_of_setup().is_some()
     }
 
     pub fn reopen(&mut self, cx: &mut Context<Self>) {
@@ -1777,7 +1777,7 @@ impl Render for Shell {
             bounds.set(None);
         }
         let alone = self.is_side_alone(window);
-        let is_first_run = self.setup.as_ref().is_some_and(Setup::is_first_run);
+        let is_first_run = self.page_of_setup().is_some_and(Setup::is_first_run);
         let body = if self.is_covered() {
             self.render_setup(window, cx)
         } else {

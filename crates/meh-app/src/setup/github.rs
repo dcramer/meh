@@ -48,7 +48,14 @@ impl Shell {
             _waiting: waiting,
         };
         let step = Step::GitHub(signing_in);
-        self.setup = Some(Setup::new(step, "http://127.0.0.1:…", window, cx));
+        let before = self.setup.take().and_then(|setup| match setup.step {
+            Step::Project { .. } => Some(Box::new(setup)),
+            _ => setup.before,
+        });
+        self.setup = Some(Setup {
+            before,
+            ..Setup::new(step, "http://127.0.0.1:…", window, cx)
+        });
         cx.notify();
     }
 

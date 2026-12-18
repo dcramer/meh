@@ -6,7 +6,7 @@ use crate::{
     names::{self, Named as _},
     over::Line,
     setup::{
-        Pick, Setup, Step,
+        OnGitHub, Pick, Setup, Step,
         let_in::{ANOTHER_WAY_IN, LetIn, place_name},
         online,
         reach::NAME_OR_LINK,
@@ -33,6 +33,7 @@ const ROOM_FOR_A_FACE: Pixels = px(900.);
 const ROOM_TO_SPARE: Pixels = px(700.);
 const CORNER: Pixels = px(10.);
 const MANY_SYSTEMS: usize = 4;
+const MOST_OFFERS: usize = 100;
 
 pub fn own_name() -> &'static str {
     if cfg!(target_os = "macos") {
@@ -117,7 +118,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(setup) = &self.setup else {
+        let Some(setup) = self.page_of_setup() else {
             return div().into_any_element();
         };
         let content = match &setup.step {
@@ -535,12 +536,13 @@ impl Shell {
         title: &'static str,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let Some(setup) = &self.setup else {
+        let Some(setup) = self.page_of_setup() else {
             return vec![];
         };
         let Step::Project {
             worker,
             found,
+            on_github,
             chosen,
         } = &setup.step
         else {
@@ -578,54 +580,105 @@ impl Shell {
         content.extend(problems.map(|problem| trouble_line(problem, cx)));
 
         let typed = setup.field.read(cx).value();
-        let offers = self.project_offers(cx);
-        if found.is_none() && offers.is_empty() {
-            content.push(busy("Looking for git repos", cx));
-            return content;
-        }
-        if offers.is_empty() {
-            let has_some = found.as_ref().is_some_and(|found| !found.is_empty());
+        let mut offers = self.project_offers(cx);
+        let more = offers.len().saturating_sub(MOST_OFFERS);
+        offers.truncate(MOST_OFFERS);
+        let looking = match (worker, found) {
+            (None, _) => Some("Waiting for a device"),
+            (Some(_), None) => Some("Looking for git repos"),
+            _ if matches!(on_github, OnGitHub::Asked) => Some("Asking GitHub for your repos"),
+            _ => None,
+        };
+        let waiting = setup.waiting;
+        let trouble = on_github.trouble();
+        let is_sure = setup.trouble.is_none() && trouble.is_none();
+        if offers.is_empty() && looking.is_none() && is_sure {
+            let has_some = found.as_ref().is_some_and(|found| !found.is_empty())
+                || !on_github.all().is_empty();
             let words = match (typed.trim().is_empty(), has_some) {
                 (true, true) => "Every repo here is a project already.",
                 (true, false) => "No repos here yet.",
                 (false, _) => "No matches.",
             };
             content.push(text(words, cx).into_any_element());
-            return content;
         }
-        let waiting = setup.waiting;
+        if !offers.is_empty() {
+            let rows = self.offer_rows(offers, !typed.trim().is_empty(), waiting, chosen, cx);
+            let more = (more > 0).then(|| {
+                let words = format!("{more} more. Type to find them.");
+                text(words, cx).px(px(15.)).py(px(10.))
+            });
+            content.push(
+                div()
+                    .id("offers")
+                    .h_auto()
+                    .max_h(px(380.))
+                    .overflow_y_scrollbar()
+                    .id(format!("offers for {typed}"))
+                    .child(rows)
+                    .children(more)
+                    .into_any_element(),
+            );
+        }
+        content.extend(looking.map(|words| busy(words, cx)));
+        let trouble = trouble.filter(|why| setup.trouble.as_deref() != Some(*why));
+        content.extend(trouble.map(|why| trouble_line(why, cx)));
+        content.extend(self.offer_to_sign_in(waiting, cx));
+        content
+    }
+
+    fn offer_rows(
+        &self,
+        offers: Vec<Offer>,
+        is_typed: bool,
+        waiting: bool,
+        chosen: &Option<Offer>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let look = look(cx);
         let now = meh_client::now_ms();
         let rows = offers.into_iter().enumerate().map(|(at, offer)| {
             let is_chosen = waiting && chosen.as_ref() == Some(&offer);
-            let (title, detail, touched_ms) = described(&offer);
-            let touched = (touched_ms > 0).then(|| {
+            let (title, detail) = described(&offer);
+            let used_ms = offer.last_used_ms();
+            let used = (used_ms > 0).then(|| {
                 div()
                     .flex_none()
                     .text_color(look.quiet)
                     .text_size(px(12.))
-                    .child(words::ago(touched_ms, now))
+                    .child(words::ago(used_ms, now))
             });
-            let is_next = at == 0 && !typed.trim().is_empty();
+            let is_next = at == 0 && is_typed;
             answer(("offer", at), title, detail, waiting, cx)
                 .when(is_next, |row| row.bg(look.raise_2))
                 .when(waiting && !is_chosen, |row| row.opacity(0.5))
-                .when(!is_chosen, |row| row.children(touched))
+                .when(!is_chosen, |row| row.children(used))
                 .when(is_chosen, |row| row.child(ui::spinner("adding", &look)))
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.take_offer(offer.clone(), window, cx)
                 }))
         });
-        let rows = group(rows.collect());
-        content.push(
-            div()
-                .id("offers")
-                .max_h(px(380.))
-                .overflow_y_scrollbar()
-                .child(rows)
-                .into_any_element(),
-        );
-        content
+        group(rows.collect())
+    }
+
+    fn offer_to_sign_in(&self, waiting: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let github = &self.hub.read(cx).index.github;
+        if github.is_signed_in() || github.cannot_sign_in {
+            return None;
+        }
+        let why = match github.is_over {
+            true => "Its sign-in ran out.",
+            false => "Lists your repos here.",
+        };
+        let row = answer("github", "Sign in to GitHub", why, waiting, cx)
+            .when(waiting, |row| row.opacity(0.5))
+            .child(chevron(cx))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                if !waiting {
+                    shell.sign_in_to_github(window, cx);
+                }
+            }));
+        Some(group(vec![row]).into_any_element())
     }
 
     fn which_device(&self, on: Option<DeviceId>, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -667,13 +720,13 @@ impl Shell {
     }
 }
 
-fn described(offer: &Offer) -> (String, String, u64) {
+fn described(offer: &Offer) -> (String, String) {
     match offer {
-        Offer::Found(found) => (
-            found.name.clone(),
-            setup::folder_of(&found.path),
-            found.touched_ms,
-        ),
+        Offer::Found(found) => (found.name.clone(), setup::folder_of(found)),
+        Offer::GitHub(there) => {
+            let from = format!("{} on GitHub", there.name);
+            (setup::name_of(&there.name), from)
+        }
         Offer::Clone { remote, .. } => {
             let from = if remote.contains("github.com") {
                 "From GitHub, when its first thread starts"
@@ -681,8 +734,8 @@ fn described(offer: &Offer) -> (String, String, u64) {
                 "When its first thread starts"
             };
             let title = format!("Clone {}", setup::owner_and_name(remote));
-            (title, from.into(), 0)
+            (title, from.into())
         }
-        Offer::Folder { name, path } => (format!("Add {name}"), path.clone(), 0),
+        Offer::Folder { name, path } => (format!("Add {name}"), path.clone()),
     }
 }

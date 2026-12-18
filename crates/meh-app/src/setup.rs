@@ -41,14 +41,15 @@ use meh_desktop::{
 };
 use meh_link::{
     api::{
-        CloneFolders, FoundAccount, FoundRepository, Index, ProjectSource, WorkerInfo, for_worker,
+        CloneFolders, FoundAccount, FoundRepository, GitHub, GitHubRepository, Index,
+        ProjectSource, WorkerInfo, for_worker,
     },
     client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
     pairing::Code,
     problem::Reason,
 };
-use meh_proto::{id::DeviceId, profile::Harness};
+use meh_proto::{id::DeviceId, known::Known, profile::Harness};
 use std::{
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
@@ -86,6 +87,7 @@ pub enum Step {
     Project {
         worker: Option<DeviceId>,
         found: Option<Vec<FoundRepository>>,
+        on_github: OnGitHub,
         chosen: Option<Offer>,
     },
     Computer(Box<NewDevice>),
@@ -96,6 +98,43 @@ pub enum Step {
     Profile(Adding),
     Connector,
     GitHub(SigningIn),
+}
+
+#[derive(Default)]
+pub enum OnGitHub {
+    #[default]
+    NotAsked,
+    Asked,
+    Known(Known<Vec<GitHubRepository>>),
+    Failed(String),
+}
+
+impl OnGitHub {
+    fn asks(&mut self, github: &GitHub) -> bool {
+        if !github.is_signed_in() {
+            *self = Self::NotAsked;
+        }
+        let asks = github.is_signed_in() && matches!(self, Self::NotAsked);
+        if asks {
+            *self = Self::Asked;
+        }
+        asks
+    }
+
+    fn all(&self) -> &[GitHubRepository] {
+        match self {
+            Self::Known(known) => &known.is,
+            Self::NotAsked | Self::Asked | Self::Failed(_) => &[],
+        }
+    }
+
+    fn trouble(&self) -> Option<&str> {
+        match self {
+            Self::Known(known) => known.trouble.as_deref(),
+            Self::Failed(why) => Some(why),
+            Self::NotAsked | Self::Asked => None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -154,7 +193,10 @@ pub enum Moved {
     Connected(DeviceId),
     AskAccounts(DeviceId),
     Installed,
-    AskRepositories(DeviceId),
+    AskRepositories {
+        worker: Option<DeviceId>,
+        on_github: bool,
+    },
     Joined(DeviceId),
     Paired(Vec<DeviceId>),
 }
@@ -356,11 +398,17 @@ impl Setup {
                 false => Moved::No,
             },
             Step::Project {
-                worker: worker @ None,
-                ..
+                worker, on_github, ..
             } => {
-                *worker = online(hub).first().copied();
-                worker.map_or(Moved::No, Moved::AskRepositories)
+                let new = match worker {
+                    Some(_) => None,
+                    None => online(hub).first().copied(),
+                };
+                *worker = worker.or(new);
+                Moved::AskRepositories {
+                    worker: new,
+                    on_github: on_github.asks(&hub.index.github),
+                }
             }
             _ => Moved::No,
         }
@@ -418,7 +466,14 @@ impl Shell {
             }
             Moved::AskAccounts(worker) => self.find_accounts(worker, window, cx),
             Moved::Installed => self.agent_installed(window, cx),
-            Moved::AskRepositories(worker) => self.find_repositories(worker, window, cx),
+            Moved::AskRepositories { worker, on_github } => {
+                if on_github {
+                    self.list_github(window, cx);
+                }
+                if let Some(worker) = worker {
+                    self.find_repositories(worker, window, cx);
+                }
+            }
             Moved::Joined(worker) => {
                 self.hub.update(cx, |hub, cx| hub.added_here(worker, cx));
                 if let Some(setup) = &mut self.setup {
@@ -543,7 +598,7 @@ impl Shell {
         let Some(link) = self.link(cx) else { return };
         let asked = link.ask_worker(worker, for_worker::KnownRepositories {});
         self.ask_either(asked, window, cx, move |shell, repositories, _, _| {
-            let Some(setup) = &mut shell.setup else {
+            let Some(setup) = shell.project_page() else {
                 return;
             };
             if let Step::Project {
@@ -564,6 +619,27 @@ impl Shell {
         });
     }
 
+    fn project_page(&mut self) -> Option<&mut Setup> {
+        let setup = self.setup.as_mut()?;
+        match setup.step {
+            Step::Project { .. } => Some(setup),
+            _ => setup.before.as_deref_mut(),
+        }
+    }
+
+    fn list_github(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(link) = self.link(cx) else { return };
+        let asked = link.repositories();
+        self.ask_either(asked, window, cx, |shell, listed, _, _| {
+            if let Some(page) = shell.project_page()
+                && let Step::Project { on_github, .. } = &mut page.step
+                && matches!(on_github, OnGitHub::Asked)
+            {
+                *on_github = listed.map_or_else(OnGitHub::Failed, OnGitHub::Known);
+            }
+        });
+    }
+
     pub fn add_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.setup = Some(self.project_step(window, cx));
         self.setup_shown(window, cx);
@@ -573,10 +649,17 @@ impl Shell {
         let step = Step::Project {
             worker: None,
             found: None,
+            on_github: OnGitHub::default(),
             chosen: None,
         };
         let like = "Search, or paste a GitHub URL or a folder's path";
         Setup::new(step, like, window, cx)
+    }
+
+    pub fn page_of_setup(&self) -> Option<&Setup> {
+        let setup = self.setup.as_ref()?;
+        let all = [Some(setup), setup.before.as_deref()];
+        all.into_iter().flatten().find(|setup| !setup.is_dialog())
     }
 
     pub fn stay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -615,7 +698,7 @@ impl Shell {
             .and_then(|setup| setup.before)
             .map(|it| *it);
         if self.setup.is_some() {
-            return cx.notify();
+            return self.setup_shown(window, cx);
         }
         if self.at == At::Nothing {
             self.new_thread(window, cx);
@@ -951,16 +1034,18 @@ impl Shell {
 
     pub fn project_offers(&self, cx: &App) -> Vec<Offer> {
         let Some(Setup {
-            step: Step::Project { found, .. },
+            step: Step::Project {
+                found, on_github, ..
+            },
             field,
             ..
-        }) = &self.setup
+        }) = self.page_of_setup()
         else {
             return vec![];
         };
         let state = &self.hub.read(cx).index.state;
         let found = found.as_deref().unwrap_or_default();
-        setup::offers(found, state, &field.read(cx).value())
+        setup::offers(found, on_github.all(), state, &field.read(cx).value())
     }
 
     pub fn take_offer(&mut self, offer: Offer, window: &mut Window, cx: &mut Context<Self>) {
@@ -973,15 +1058,19 @@ impl Shell {
         *chosen = Some(offer.clone());
         let worker = *worker;
         setup.trouble = None;
-        let path = match offer {
-            Offer::Clone { remote, .. } => {
-                return self.finish_project(ProjectSource::Remote { remote }, window, cx);
+        let from = match (offer, worker) {
+            (Offer::Clone { remote, .. }, _) => ProjectSource::Remote { remote },
+            (Offer::GitHub(GitHubRepository { remote, .. }), _) => ProjectSource::Remote { remote },
+            (Offer::Folder { path, .. }, Some(worker)) => ProjectSource::Folder { worker, path },
+            (Offer::Found(FoundRepository { path, .. }), Some(worker)) => {
+                ProjectSource::Folder { worker, path }
             }
-            Offer::Folder { path, .. } => path,
-            Offer::Found(repository) => repository.path,
+            (Offer::Folder { .. } | Offer::Found(_), None) => {
+                setup.trouble = Some("No device is online.".into());
+                return cx.notify();
+            }
         };
-        let Some(worker) = worker else { return };
-        self.finish_project(ProjectSource::Folder { worker, path }, window, cx);
+        self.finish_project(from, window, cx);
     }
 
     pub fn look_for_projects_on(
@@ -990,12 +1079,16 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(setup) = &mut self.setup {
-            setup.step = Step::Project {
-                worker: Some(worker),
-                found: None,
-                chosen: None,
-            };
+        if let Some(setup) = &mut self.setup
+            && let Step::Project {
+                worker: on,
+                found,
+                chosen,
+                ..
+            } = &mut setup.step
+        {
+            (*on, *found, *chosen) = (Some(worker), None, None);
+            setup.trouble = None;
             setup.field.update(cx, |field, cx| field.focus(window, cx));
         }
         self.find_repositories(worker, window, cx);
@@ -1024,7 +1117,7 @@ impl Shell {
 
     pub fn render_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
-        let Some(setup) = &self.setup else {
+        let Some(setup) = self.page_of_setup() else {
             return div().into_any_element();
         };
         let says_it_itself = matches!(setup.step, Step::Project { .. });

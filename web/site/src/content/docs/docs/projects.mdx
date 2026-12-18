@@ -13,6 +13,14 @@ The settings are on the [gateway](/docs/gateway/), and any checkout with the sam
 The code never goes through the gateway. Each worker clones it with its own access. A repository without a
 remote only works on the device it's on.
 
+## Adding one
+
+**Add a project** lists the repositories on that device that agents have worked in, and yours on GitHub, latest first.
+One that's in both shows once. You can also paste a GitHub URL or a folder's path.
+
+- For those on GitHub, [sign in](/docs/pull-requests/#signing-in) once. You can do it right there.
+- GitHub's list has the 500 that were pushed to last, without archived ones. Paste the URL of any other.
+
 ## Where it's cloned
 
 meh never searches your disk. For a project that isn't on a device yet, it looks in the folders where Claude Code
@@ -28,7 +36,8 @@ that project uses it from then on.
 - Changing the folder doesn't move what's there already.
 - **Folders that macOS asks about are only opened if you choose them:** `Desktop`, `Documents`, `Downloads`, iCloud
   Drive, other disks and the like, on every system. meh may list one an agent worked in, going by its path, but it
-  doesn't look inside, or use the checkout there, until you pick it.
+  doesn't look inside, or use the checkout there, until you pick it. Until then it can't tell that it's also on GitHub,
+  so both show.
 
 ## What you can set
 

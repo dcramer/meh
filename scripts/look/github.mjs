@@ -60,6 +60,12 @@ export async function serve() {
       const pr = prs.get(Number(/\d+$/.exec(input.pullRequestId ?? input.subjectId ?? '')?.[0]));
       return { data: { [what]: change[what](input, pr) ?? {} } };
     }
+    if (query.includes('viewer {')) {
+      const day = 24 * 60 * 60 * 1000;
+      const there = (name, days) => ({ nameWithOwner: name, url: `https://github.com/${name}`, pushedAt: new Date(Date.now() - days * day).toISOString(), isArchived: false });
+      const nodes = [there('acme/storefront', 0.1), there(repository, 1), there('acme/billing', 3), there('dana/dotfiles', 40), ...Array.from({ length: Number(process.env.LOOK_REPOS ?? 0) }, (_, at) => there(`acme/service-${at + 1}`, 50 + at))];
+      return { data: { viewer: { repositories: { totalCount: nodes.length, nodes, pageInfo: { hasNextPage: false } } } } };
+    }
     if (query.includes('defaultBranchRef')) return { data: { into: { id: 'R_1', defaultBranchRef: { name: 'main' } }, from: { id: 'R_1' } } };
     const errors = [];
     const each = [...query.matchAll(/(p\d+): repository.*?pullRequest\(number: (\d+)\)/gs)].map(([, at, number]) => {
@@ -107,6 +113,7 @@ export async function serve() {
   const server = createServer(async (request, response) => {
     const { pathname, searchParams } = new URL(request.url, 'http://github');
     if (pathname === '/login/oauth/authorize') return response.writeHead(302, { location: sendBack(searchParams) }).end();
+    if (pathname === '/graphql' && process.env.LOOK_GITHUB === 'down') return response.writeHead(502).end();
     let body = '';
     for await (const part of request.setEncoding('utf8')) body += part;
     response.setHeader('content-type', 'application/json');
