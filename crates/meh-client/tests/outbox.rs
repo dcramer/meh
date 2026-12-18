@@ -21,13 +21,10 @@ use meh_proto::{
     id::{MessageId, ThreadId},
 };
 use serde_json::json;
-use std::{
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::path::PathBuf;
 use tokio::task::JoinSet;
 
-const LONG_ENOUGH_TO_SEND_IT_AGAIN: Duration = Duration::from_secs(4);
+const LONG_ENOUGH_TO_SEND_IT_AGAIN_MS: u64 = 4_000;
 
 struct App<'a> {
     atlas: &'a Atlas,
@@ -36,6 +33,8 @@ struct App<'a> {
     index: Index,
     news: Following<Told>,
     is_online: bool,
+    has_heard: bool,
+    later_ms: u64,
     outbox: Outbox,
     going: JoinSet<(MessageId, Outcome)>,
     said: Vec<Notice>,
@@ -61,6 +60,8 @@ impl<'a> App<'a> {
             link,
             index: Index::default(),
             is_online: false,
+            has_heard: false,
+            later_ms: 0,
             going: JoinSet::new(),
             said: vec![],
             gone: vec![],
@@ -83,7 +84,9 @@ impl<'a> App<'a> {
     }
 
     fn goes_on(&mut self) {
+        let now = now_ms() + self.later_ms;
         while let Ok(told) = self.news.news.try_recv() {
+            self.has_heard = true;
             if let Told::News(news) = told {
                 self.is_online = true;
                 if matches!(news, News::All { .. }) {
@@ -96,13 +99,13 @@ impl<'a> App<'a> {
         }
         while let Some(went) = self.going.try_join_next() {
             let (id, outcome) = went.unwrap();
-            self.said.extend(self.outbox.went(id, outcome, now_ms()));
+            self.said.extend(self.outbox.went(id, outcome, now));
         }
         if self.is_online {
             let (own, gateway) = (self.link.paired().device, self.link.paired().gateway);
             self.gone
-                .extend(self.outbox.tidy(&self.index, gateway, now_ms()));
-            for errand in self.outbox.next(&self.index, own, now_ms()) {
+                .extend(self.outbox.tidy(&self.index, gateway, now));
+            for errand in self.outbox.next(&self.index, own, now) {
                 let (id, link) = (errand.id, self.link.clone());
                 let going = async move { (id, errand.run(link).await) };
                 self.going.spawn_on(going, self.atlas.handle());
@@ -125,12 +128,11 @@ impl<'a> App<'a> {
         self.until("it's offline", |app| !app.is_online);
     }
 
-    fn goes_on_for(&mut self, how_long: Duration) {
-        let end = Instant::now() + how_long;
-        while Instant::now() < end {
-            self.goes_on();
-            std::thread::sleep(Duration::from_millis(20));
-        }
+    fn has_nothing_to_do_later_either(&mut self) {
+        self.until("it's online", |app| app.is_online);
+        self.later_ms += LONG_ENOUGH_TO_SEND_IT_AGAIN_MS;
+        self.goes_on();
+        self.until("nothing is on its way", |app| app.going.is_empty());
     }
 
     fn say(&mut self, thread: ThreadId, text: &str) -> MessageId {
@@ -231,11 +233,11 @@ fn a_message_goes_once_when_the_gateway_is_back_after_a_quit() {
     let atlas = Atlas::new();
     let (app, thread) = left_waiting(&atlas, "Now the tests");
     let mut app = app.quit_and_open();
-    app.goes_on_for(Duration::from_secs(1));
+    app.until("it knows that it's offline", |app| app.has_heard);
     assert_eq!(app.files().len(), 1);
     atlas.is_back();
     app.has_nothing_left();
-    app.goes_on_for(LONG_ENOUGH_TO_SEND_IT_AGAIN);
+    app.has_nothing_to_do_later_either();
     assert_eq!(atlas.told(thread), ["First", "Now the tests"]);
 }
 
@@ -250,7 +252,7 @@ fn a_message_whose_reply_was_lost_isnt_sent_twice() {
     let mut app = app.quit_and_open();
     atlas.is_back();
     app.has_nothing_left();
-    app.goes_on_for(LONG_ENOUGH_TO_SEND_IT_AGAIN);
+    app.has_nothing_to_do_later_either();
     assert_eq!(atlas.told(thread), ["First", "Now the tests"]);
     assert_eq!(app.said, []);
 }
@@ -264,7 +266,7 @@ fn a_new_thread_starts_once_when_the_gateway_is_back_after_a_quit() {
     let mut app = app.quit_and_open();
     atlas.is_back();
     app.has_nothing_left();
-    app.goes_on_for(LONG_ENOUGH_TO_SEND_IT_AGAIN);
+    app.has_nothing_to_do_later_either();
     assert_eq!(atlas.threads(), [thread]);
     assert_eq!(atlas.told(thread), ["Fix the race"]);
 }
@@ -280,7 +282,7 @@ fn a_new_thread_whose_reply_was_lost_isnt_started_twice() {
     let mut app = app.quit_and_open();
     atlas.is_back();
     app.has_nothing_left();
-    app.goes_on_for(LONG_ENOUGH_TO_SEND_IT_AGAIN);
+    app.has_nothing_to_do_later_either();
     assert_eq!(atlas.threads(), [thread]);
     assert_eq!(atlas.told(thread), ["Fix the race"]);
 }
@@ -322,7 +324,7 @@ fn a_message_to_a_deleted_thread_goes_with_it() {
     atlas.is_back();
     app.has_nothing_left();
     assert_eq!(app.gone, [Gone::Thread]);
-    app.goes_on_for(LONG_ENOUGH_TO_SEND_IT_AGAIN);
+    app.has_nothing_to_do_later_either();
     assert_eq!(atlas.threads(), []);
 }
 
@@ -404,7 +406,7 @@ fn a_message_that_waits_can_be_changed_or_removed() {
     app.outbox.remove(second, now_ms());
     atlas.is_back();
     app.has_nothing_left();
-    app.goes_on_for(LONG_ENOUGH_TO_SEND_IT_AGAIN);
+    app.has_nothing_to_do_later_either();
     assert_eq!(atlas.told(thread), ["First", "Use spaces"]);
 }
 
@@ -525,7 +527,7 @@ fn a_new_thread_that_never_went_can_be_thrown_away() {
     app.put_away(thread, &archive());
     assert_eq!(app.files(), [""; 0]);
     atlas.is_back();
-    app.goes_on_for(LONG_ENOUGH_TO_SEND_IT_AGAIN);
+    app.has_nothing_to_do_later_either();
     assert_eq!(atlas.threads(), []);
 }
 
@@ -545,7 +547,7 @@ fn two_messages_edited_and_removed_while_replies_are_lost() {
     let mut app = app.quit_and_open();
     atlas.is_back();
     app.has_nothing_left();
-    app.goes_on_for(LONG_ENOUGH_TO_SEND_IT_AGAIN);
+    app.has_nothing_to_do_later_either();
     let log = atlas.log(thread);
     assert!(log.contains(&EventKind::MessageRemoved { id: one }));
     assert_eq!(atlas.told(thread)[2..], ["Two, changed"]);
@@ -571,7 +573,7 @@ fn an_edit_whose_own_reply_is_lost_isnt_repeated_harmfully() {
     let is_edit = |kind: &EventKind| matches!(kind, EventKind::MessageEdited { .. });
     app.until("edited", |_| atlas.log(thread).iter().any(is_edit));
     app.has_nothing_left();
-    app.goes_on_for(LONG_ENOUGH_TO_SEND_IT_AGAIN);
+    app.has_nothing_to_do_later_either();
     assert_eq!(
         atlas
             .log(thread)

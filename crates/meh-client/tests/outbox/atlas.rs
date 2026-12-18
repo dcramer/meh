@@ -33,7 +33,6 @@ use std::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
-    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _},
@@ -44,11 +43,8 @@ use tokio::{
 
 #[track_caller]
 pub fn until(what: &str, mut is_so: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(20);
-    while !is_so() {
-        assert!(Instant::now() < end, "waited too long until {what}");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let look = || is_so().then_some(()).ok_or(what);
+    meh_testing::blocks_until(look, Result::is_ok).unwrap();
 }
 
 pub const TAKES_LONG: &str = "Take your time";

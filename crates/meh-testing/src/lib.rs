@@ -47,6 +47,26 @@ pub fn until<T: Debug>(
 }
 
 #[track_caller]
+pub fn blocks_until<T: Debug>(
+    mut look: impl FnMut() -> T,
+    mut is_wanted: impl FnMut(&T) -> bool,
+) -> T {
+    let began = Instant::now();
+    loop {
+        let seen = look();
+        if is_wanted(&seen) {
+            return seen;
+        }
+        let asked_at = Location::caller();
+        assert!(
+            began.elapsed() < IS_STUCK,
+            "what {asked_at} waits for never came. Last: {seen:#?}"
+        );
+        std::thread::sleep(LEAST_BETWEEN_LOOKS);
+    }
+}
+
+#[track_caller]
 pub fn hears<T: Debug>(
     so_far: &mut T,
     mut next: impl AsyncFnMut(&mut T) -> Option<()>,
@@ -123,7 +143,7 @@ mod tests {
     #[test]
     fn news_that_never_says_it_doesnt_keep_a_wait_going() {
         let next = async |ticks: &mut u32| {
-            sleep(IS_STUCK / 3 + LEAST_BETWEEN_LOOKS).await;
+            pretend_it_takes(IS_STUCK / 3 + LEAST_BETWEEN_LOOKS).await;
             *ticks += 1;
             Some(())
         };

@@ -93,7 +93,7 @@ const together = async (jobs) => {
 
 const quickChecks = () => [
   run('format', ['cargo', 'fmt', '--all', '--check']),
-  run('no comments', ['web/conversation/node_modules/.bin/ast-grep', 'scan', '--no-ignore', 'hidden']),
+  run('rules for code', ['web/conversation/node_modules/.bin/ast-grep', 'scan', '--no-ignore', 'hidden']),
   run('conversation types', ['npm', '--prefix', 'web/conversation', 'run', 'check']),
   run('extension types', ['web/conversation/node_modules/.bin/tsc', '-p', 'crates/meh-extensions']),
   run('conversation', ['npm', '--prefix', 'web/conversation', 'test']),

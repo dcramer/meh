@@ -977,11 +977,11 @@ esac
     async fn a_profile_that_leaves_something_running_doesnt_hold_it_up() {
         let place = Place::new();
         place.mehd("there/.local/bin/mehd", "0.1.0-dev.1");
-        let profile = "sleep 60 &\necho hello\nPATH=/own/tools:$PATH\n";
+        let profile = "sleep 90 &\necho hello\nPATH=/own/tools:$PATH\n";
         std::fs::write(place.0.join("there/.profile"), profile).unwrap();
         let joining = place.set_up(join(&["atlas:7433"]), &[]);
-        let joined = tokio::time::timeout(Duration::from_secs(20), joining).await;
-        assert!(matches!(joined, Ok(Ok(Reached::Joined(_)))));
+        let joined = meh_testing::soon(joining).await;
+        assert!(matches!(joined, Ok(Reached::Joined(_))));
         assert!(place.read("path").starts_with("/own/tools:"));
     }
 

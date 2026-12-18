@@ -131,11 +131,9 @@ async fn run(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     async fn next(heard: &mut UnboundedReceiver<Heard>) -> Heard {
-        let next = tokio::time::timeout(Duration::from_secs(20), heard.recv()).await;
-        next.unwrap().unwrap()
+        meh_testing::soon(heard.recv()).await.unwrap()
     }
 
     fn pretend(text: &str) -> PathBuf {

@@ -65,11 +65,13 @@ impl Absence {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::{sync::mpsc::unbounded_channel, time::sleep};
+    use meh_testing::pretend_it_takes;
+    use tokio::sync::mpsc::unbounded_channel;
 
     async fn away_for(absence: &mut Absence, seconds: u64) {
         absence.goes_on(&ClientError::Lost);
-        absence.during(sleep(Duration::from_secs(seconds))).await;
+        let away = pretend_it_takes(Duration::from_secs(seconds));
+        absence.during(away).await;
     }
 
     #[tokio::test(start_paused = true)]

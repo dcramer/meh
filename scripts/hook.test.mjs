@@ -45,7 +45,7 @@ test('a comment or bad format stops a commit, and says which', (context) => {
   git('add', '.');
   const commented = commit();
   assert.equal(commented.status, 1);
-  assert.match(commented.stderr, /What to fix: comments$/m);
+  assert.match(commented.stderr, /What to fix: rules$/m);
 
   write('src/lib.rs', 'pub fn one(){}\n');
   git('add', '.');
@@ -72,6 +72,6 @@ test('a worktree without packages gets them, and is checked', (context) => {
   fs.writeFileSync(join(tree, 'src/lib.rs'), '// why\npub fn one() {}\n');
   const commit = spawnSync('git', ['commit', '--quiet', '-am', 'Try it'], { cwd: tree, env, encoding: 'utf8' });
   assert.equal(commit.status, 1);
-  assert.match(commit.stderr, /What to fix: comments$/m);
+  assert.match(commit.stderr, /What to fix: rules$/m);
   assert.ok(fs.existsSync(join(tree, 'web/conversation/node_modules')));
 });

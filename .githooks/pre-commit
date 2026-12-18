@@ -12,6 +12,6 @@ unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GIT_PREFIX
 cd "$staged"
 
 failed=''
-"$scanner" scan --no-ignore hidden >&2 || failed="$failed comments"
+"$scanner" scan --no-ignore hidden >&2 || failed="$failed rules"
 cargo fmt --all --check >&2 || failed="$failed format"
 [ -z "$failed" ] || { echo "not committed. What to fix:$failed" >&2; exit 1; }
