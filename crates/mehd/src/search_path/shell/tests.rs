@@ -34,7 +34,8 @@ impl Person {
             program: self.0.join("me hd"),
             folder: self.0.clone(),
             environment: vec![home, ("SECRET".into(), "given".into())],
-            given: GIVEN.to_owned(),
+            given: Given::all_stays(GIVEN.to_owned()),
+            began: Instant::now(),
             limit,
         };
         let (answer, left) = question.ask();

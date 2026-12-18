@@ -240,7 +240,10 @@ impl Agents {
 
     async fn start(&self, launch: Launch) -> Result<Running, NotStarted> {
         let (harness, sign_in) = self.profile(launch.profile)?;
-        let (program, path) = tokio::join!(self.programs.need(harness), search_path::now());
+        let (program, path) = tokio::join!(
+            self.programs.need(harness),
+            search_path::to_start(launch.thread)
+        );
         let program = program?;
         let mut environment = self.door.environment(launch.thread, launch.port);
         environment.extend(path);

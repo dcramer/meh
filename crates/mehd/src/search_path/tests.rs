@@ -1,5 +1,5 @@
 use super::*;
-use std::{os::unix::fs::PermissionsExt, path::Path, time::Instant};
+use std::{os::unix::fs::PermissionsExt, path::Path};
 
 struct Folder(PathBuf);
 
@@ -71,14 +71,72 @@ async fn each_start_hears_what_the_shell_says_by_then() {
     assert_eq!(found(&path).await, "/two");
 }
 
+async fn is_asked(folder: &Folder, times: usize) {
+    while folder.times_asked() < times {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+const SLOWLY_SAYS_WHAT_IT_READ: &str = r#"
+read -r path < "${0%/*}/startup"
+sleep 0.5
+echo "{\"shell\":\"zsh\",\"path\":\"$path\",\"problem\":null}"
+"#;
+
 #[tokio::test]
-async fn many_starts_at_once_ask_once() {
+async fn a_start_never_shares_a_question_that_began_before_it() {
     let folder = Folder::new();
-    folder.runs("sleep 0.5; echo '{\"shell\":\"zsh\",\"path\":\"/one\",\"problem\":null}'");
+    let startup = |path: &str| std::fs::write(folder.0.join("startup"), path).unwrap();
+    startup("/one\n");
+    folder.runs(SLOWLY_SAYS_WHAT_IT_READ);
     let path = SearchPath::new(folder.program());
-    let (one, two, three) = tokio::join!(found(&path), found(&path), found(&path));
-    assert_eq!([one, two, three], ["/one"; 3]);
+    let threads = [1, 2, 3, 4].map(ThreadId::made_at);
+    let starts = async |thread| path.to_start(thread).await.unwrap().1;
+    let first = starts(threads[0]);
+    let later = async {
+        is_asked(&folder, 1).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        startup("/two\n");
+        tokio::join!(starts(threads[1]), starts(threads[2]), starts(threads[3]))
+    };
+    let (first, later) = tokio::join!(first, later);
+    assert_eq!(first, "/one");
+    let two = || "/two".to_owned();
+    assert_eq!(later, (two(), two(), two()));
+    assert_eq!(folder.times_asked(), 2, "those that wait share the next");
+}
+
+#[tokio::test]
+async fn one_start_asks_once_and_the_next_hears_what_changed() {
+    let folder = Folder::new();
+    folder.says("/one", None);
+    let path = SearchPath::new(folder.program());
+    let (first, second) = (ThreadId::made_at(1), ThreadId::made_at(2));
+    let starts = async |thread| path.to_start(thread).await.unwrap().1;
+    assert_eq!(starts(first).await, "/one");
+    folder.says("/two", None);
+    assert_eq!(starts(first).await, "/one");
     assert_eq!(folder.times_asked(), 1);
+    assert_eq!(starts(second).await, "/two");
+
+    folder.says("/three", None);
+    path.starting.lock().unwrap().remove(&second);
+    assert_eq!(starts(second).await, "/three");
+    let long_ago = Instant::now().checked_sub(ONE_START);
+    path.known.send_modify(|known| known.heard_at = long_ago);
+    folder.says("/four", None);
+    assert_eq!(starts(first).await, "/four");
+    assert_eq!(path.starting.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_slow_answer_is_new_when_it_arrives() {
+    let mut known = Known::default();
+    assert!(known.is_for_a_start_that_wants(1), "it's on its way");
+    known.hear(Answer::default());
+    assert!(known.is_for_a_start_that_wants(1));
+    known.heard_at = Instant::now().checked_sub(ONE_START);
+    assert!(!known.is_for_a_start_that_wants(1));
 }
 
 #[tokio::test]

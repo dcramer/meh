@@ -42,7 +42,8 @@ mehd takes only `PATH`. It doesn't hand on or keep anything else your startup fi
 starts itself still read some of them, such as `.zshenv`. What a startup file leaves running in this shell is stopped
 again.
 
-An agent waits for this as long as a terminal takes to open, and 10 seconds at most. If your shell doesn't answer, agents
+An agent waits for this as long as a terminal takes to open, or up to twice that if another thread started just before
+it. mehd gives your shell 10 seconds. If it doesn't answer, agents
 get the `PATH` it gave before, or else the one mehd was started with, and `meh doctor` says so. From then on they wait
 a second at most.
 

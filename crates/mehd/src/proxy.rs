@@ -487,7 +487,7 @@ impl Server {
         let starting = async {
             let link = match &setup.serving.server {
                 McpServer::Command { command, args, .. } => {
-                    let path = search_path::now().await;
+                    let path = search_path::to_start(thread).await;
                     let mut environment = processes::environment(thread, setup.port);
                     environment.extend(path);
                     environment.extend(setup.secrets.clone());

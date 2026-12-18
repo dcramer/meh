@@ -6,7 +6,7 @@ use meh_link::{
 };
 use std::{
     net::{IpAddr, SocketAddr},
-    process::Command,
+    process::{Command, Stdio},
     sync::LazyLock,
 };
 
@@ -25,6 +25,14 @@ pub fn system() -> Option<String> {
     let named = std::env::var("WSL_DISTRO_NAME").ok();
     let named = named.filter(|name| !name.is_empty());
     named.or_else(|| system_in(&said("wslpath", &["-w", "/"])?))
+}
+
+pub fn path_of_a_new_session() -> Option<String> {
+    let wsl = said("wslpath", &["-u", r"C:\Windows\System32\wsl.exe"])?;
+    let line = ["-d", &system()?, "-e", "printenv", "PATH"];
+    let path = said(wsl.trim(), &line)?.trim().to_owned();
+    let is_a_path = path.starts_with('/') && !path.contains(char::is_control);
+    is_a_path.then_some(path)
 }
 
 pub fn here() -> Option<InWsl> {
@@ -84,7 +92,11 @@ fn system_in(root: &str) -> Option<String> {
 }
 
 fn said(program: &str, arguments: &[&str]) -> Option<String> {
-    let output = Command::new(program).args(arguments).output().ok()?;
+    let output = Command::new(program)
+        .args(arguments)
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
     let is_fine = output.status.success();
     is_fine.then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }

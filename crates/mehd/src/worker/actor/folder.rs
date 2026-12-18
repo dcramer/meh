@@ -199,7 +199,7 @@ impl Actor {
     pub(super) async fn unpack(&mut self) -> Result<()> {
         if self.local.removed {
             let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
-            search_path::now().await;
+            search_path::to_start(self.thread).await;
             meh_telemetry::blocking(move || worktree::restore(&repo, &tree)).await??;
             (self.local.removed, self.local.forgotten) = (false, false);
             self.local.setup = self.local.made_with.clone();
@@ -228,7 +228,11 @@ impl Actor {
                 .map_err(|e| e.to_string())?
                 .map_err(|e| format!("couldn't copy the project's files: {e}"))?;
             match setup.script {
-                Some(script) => run_script(&script, &folder, thread, port, SETUP_LIMIT).await,
+                Some(script) => {
+                    let done = run_script(&script, &folder, thread, port, SETUP_LIMIT).await;
+                    search_path::may_have_changed(thread);
+                    done
+                }
                 None => Ok(()),
             }
         }));
@@ -295,7 +299,7 @@ async fn run_script(
     command
         .args(["-c", &format!("exec 2>&1\n{script}")])
         .current_dir(folder)
-        .envs(search_path::now().await)
+        .envs(search_path::to_start(thread).await)
         .envs(processes::environment(thread, port))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())

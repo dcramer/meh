@@ -84,11 +84,7 @@ async fn tools(programs: &Programs, info: Option<WorkerInfo>, path: Option<&str>
 }
 
 pub async fn problems() -> Vec<String> {
-    let path = match search_path::latest() {
-        None => search_path::now().await,
-        known => known,
-    };
-    let path = path.map(|(_, path)| path);
+    let path = search_path::first().await.map(|(_, path)| path);
     let git = version(Path::new("git"), path.as_deref()).await;
     let mut problems = vec![];
     if git.is_none_or(|git| !git_is_recent(&git)) {

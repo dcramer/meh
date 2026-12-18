@@ -654,7 +654,7 @@ impl Desk {
         {
             self.use_agent(harness, true);
         }
-        search_path::now().await;
+        search_path::to_start(start.id).await;
         let repo = self.checkout(start.project).await?;
         let at = repo.clone();
         let from = match (start.parent.map(|parent| self.0.worker.local(parent)), from) {

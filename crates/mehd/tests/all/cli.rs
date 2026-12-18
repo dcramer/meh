@@ -3,7 +3,7 @@ use meh_link::{
     client::{Client, Paired},
     keys::DeviceKey,
     pairing::DeviceKind,
-    shared::{Change, Op, Signed},
+    shared::{Change, Op, Setup, Signed},
 };
 use meh_proto::{
     hlc::Clock,
@@ -214,6 +214,10 @@ impl Place {
     }
 
     async fn with_a_project(self) -> Self {
+        self.with_a_project_set_up_by(None).await
+    }
+
+    async fn with_a_project_set_up_by(self, script: Option<&str>) -> Self {
         let (folder, said) = self.join_as_script("furnisher");
         assert_eq!(said.code, 0, "{}", said.problem);
         let app = std::fs::read(folder.join("app.json")).unwrap();
@@ -244,6 +248,13 @@ impl Place {
             Op::Project {
                 id: project,
                 name: "api".into(),
+            },
+            Op::ProjectSetup {
+                id: project,
+                setup: Setup {
+                    script: script.map(str::to_owned),
+                    ..Setup::default()
+                },
             },
             Op::Profile {
                 id: profile,
@@ -923,6 +934,95 @@ fn a_service_from_before_forgets_the_path_its_file_has() {
     let now = path();
     assert!(!now.contains("/stale"), "{now}");
     assert!(now.contains("/from-systemd"), "{now}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_service_in_wsl_has_the_windows_folders_of_a_new_session() {
+    let place = Place::new();
+    let program = |name: &str, does: &str| {
+        let text = format!("#!/bin/sh\n{does}\n");
+        std::fs::write(place.folder.join("bin").join(name), text).unwrap();
+        let mode = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(place.folder.join("bin").join(name), mode).unwrap();
+    };
+    let bin = place.folder.join("bin").display().to_string();
+    let services = format!("{bin}:/only/systemd:/usr/bin:/bin");
+    let session = format!("{bin}:/usr/bin:/bin:/drives/c/Windows/System32:/drives/c/VS Code/bin");
+    let asked = r#"[ "$1 $2" = '-u C:\Windows\System32\wsl.exe' ] || exit 1"#;
+    let path_of = |own: &str| {
+        let wsl = [
+            ("PATH", own),
+            ("MEH_PRETEND", "desk"),
+            ("WSL_DISTRO_NAME", "Ubuntu 24"),
+        ];
+        let started = std::time::Instant::now();
+        let answer = place.run_with("mehd path", &wsl).json();
+        assert_eq!(answer["problem"], Value::Null);
+        assert!(started.elapsed() < Duration::from_secs(8));
+        answer["path"].as_str().unwrap().to_owned()
+    };
+    program("systemctl", &format!("echo 'PATH={services}'"));
+    program("wslpath", &format!("{asked}\necho '{bin}/wsl.exe'"));
+    let wants = "[ \"$*\" = '-d Ubuntu 24 -e printenv PATH' ] || exit 1";
+    program("wsl.exe", &format!("{wants}\necho '{session}'"));
+    let path = path_of(&services);
+    assert!(path.contains(":/drives/c/VS Code/bin"), "{path}");
+    assert!(path.contains(":/only/systemd"), "{path}");
+
+    let own = format!("{bin}:/mine:/usr/bin:/bin");
+    let kept = path_of(&own);
+    assert!(
+        kept.contains("/mine") && !kept.contains("/drives"),
+        "{kept}"
+    );
+
+    let without_them = "PATH=$(printf %s \"$PATH\" | sed 's/:.drives.*//')\n";
+    let profile = place.folder.join("home/.profile");
+    std::fs::write(&profile, without_them).unwrap();
+    assert!(
+        !path_of(&services).contains("/drives"),
+        "a terminal wouldn't"
+    );
+    std::fs::remove_file(&profile).unwrap();
+
+    for cant in [
+        "exit 1",
+        "echo 'There is no distribution'",
+        "echo '/ is not a path'",
+        "printf '/\\0u\\0s\\0r\\0'",
+        "sleep 600",
+    ] {
+        program("wsl.exe", cant);
+        let path = path_of(&services);
+        assert!(
+            path.contains("/usr/bin") && !path.contains("/drives"),
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_thread_asks_the_shell_once() {
+    let place = Place::with_a_gateway().await.with_a_project().await;
+    let profile = place.folder.join("home/.profile");
+    std::fs::write(profile, "echo >> ~/asked\n").unwrap();
+    place.done("meh thread start 'Look once' --title Once");
+    until_heard(&place, "Look once", 1).await;
+    let asked = std::fs::read_to_string(place.folder.join("home/asked")).unwrap();
+    assert_eq!(asked.lines().count(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_setup_script_installs_is_found_by_the_agent_after_it() {
+    let installs = "mkdir ~/new && touch ~/new/just-installed";
+    let place = Place::with_a_gateway().await;
+    let place = place.with_a_project_set_up_by(Some(installs)).await;
+    let profile = place.folder.join("home/.profile");
+    std::fs::write(profile, "[ ! -d ~/new ] || PATH=~/new:$PATH\n").unwrap();
+    place.done("meh thread start 'Look at once' --title Look");
+    until_heard(&place, "Look at once", 1).await;
+    assert!(found_by_the_last_agent(&place, "just-installed"));
 }
 
 fn times_heard(place: &Place, text: &str) -> usize {

@@ -1,12 +1,14 @@
 pub mod shell;
 
+use meh_proto::id::ThreadId;
 use serde::{Deserialize, Serialize};
 use shell::LIMIT;
 use std::{
+    collections::HashMap,
     path::PathBuf,
     process::Stdio,
-    sync::{Arc, OnceLock},
-    time::Duration,
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
@@ -19,6 +21,7 @@ use tracing::Instrument;
 const VARIABLE: &str = "PATH";
 const FOR_THE_ANSWER_TO_ARRIVE: Duration = Duration::from_secs(2);
 const IF_IT_FAILED_LAST_TIME: Duration = Duration::from_secs(1);
+const ONE_START: Duration = Duration::from_secs(5);
 
 type Variable = (String, String);
 
@@ -35,7 +38,8 @@ pub struct Answer {
 struct Known {
     answer: Option<Answer>,
     answers: u64,
-    is_asking: bool,
+    wanted: u64,
+    heard_at: Option<Instant>,
 }
 
 impl Known {
@@ -49,7 +53,12 @@ impl Known {
         }
         self.answer = Some(answer);
         self.answers += 1;
-        self.is_asking = false;
+        self.heard_at = Some(Instant::now());
+    }
+
+    fn is_for_a_start_that_wants(&self, wanted: u64) -> bool {
+        let is_new = self.heard_at.is_some_and(|at| at.elapsed() < ONE_START);
+        self.answers < wanted || is_new
     }
 
     fn problem(&self) -> Option<&str> {
@@ -61,6 +70,7 @@ impl Known {
 struct SearchPath {
     program: PathBuf,
     known: Arc<watch::Sender<Known>>,
+    starting: Arc<Mutex<HashMap<ThreadId, u64>>>,
 }
 
 static OF_THIS_DEVICE: OnceLock<SearchPath> = OnceLock::new();
@@ -71,8 +81,22 @@ pub fn ask_with(program: PathBuf) {
     let _ = OF_THIS_DEVICE.set(path);
 }
 
+pub async fn first() -> Option<Variable> {
+    OF_THIS_DEVICE.get()?.heard(1).await
+}
+
 pub async fn now() -> Option<Variable> {
     OF_THIS_DEVICE.get()?.now().await
+}
+
+pub async fn to_start(thread: ThreadId) -> Option<Variable> {
+    OF_THIS_DEVICE.get()?.to_start(thread).await
+}
+
+pub fn may_have_changed(thread: ThreadId) {
+    if let Some(path) = OF_THIS_DEVICE.get() {
+        path.starting.lock().unwrap().remove(&thread);
+    }
 }
 
 pub fn latest() -> Option<Variable> {
@@ -97,6 +121,7 @@ impl SearchPath {
         Self {
             program,
             known: Arc::default(),
+            starting: Arc::default(),
         }
     }
 
@@ -106,33 +131,51 @@ impl SearchPath {
     }
 
     async fn now(&self) -> Option<Variable> {
-        let wanted = self.ask();
-        let mut known = self.known.subscribe();
-        let patience = if known.borrow().problem().is_some() {
-            IF_IT_FAILED_LAST_TIME
-        } else {
-            LIMIT + FOR_THE_ANSWER_TO_ARRIVE
+        self.heard(self.ask()).await
+    }
+
+    async fn to_start(&self, thread: ThreadId) -> Option<Variable> {
+        let wanted = {
+            let mut starting = self.starting.lock().unwrap();
+            starting.retain(|_, wanted| self.known.borrow().is_for_a_start_that_wants(*wanted));
+            *starting.entry(thread).or_insert_with(|| self.ask())
         };
-        let _ = timeout(patience, known.wait_for(|known| known.answers >= wanted)).await;
+        self.heard(wanted).await
+    }
+
+    async fn heard(&self, wanted: u64) -> Option<Variable> {
+        let mut known = self.known.subscribe();
+        let is_in = |known: &Known| known.answers >= wanted;
+        let is_in_or_failed = |known: &Known| is_in(known) || known.problem().is_some();
+        let _ = known.wait_for(is_in_or_failed).await;
+        let _ = timeout(IF_IT_FAILED_LAST_TIME, known.wait_for(is_in)).await;
         self.latest()
     }
 
     fn ask(&self) -> u64 {
-        let (mut wanted, mut is_first) = (0, false);
+        let (mut wanted, mut is_idle) = (0, false);
         self.known.send_modify(|known| {
-            wanted = known.answers + 1;
-            is_first = !std::mem::replace(&mut known.is_asking, true);
+            is_idle = known.wanted == known.answers;
+            let begins_from_now_on = if is_idle { 1 } else { 2 };
+            known.wanted = known.answers + begins_from_now_on;
+            wanted = known.wanted;
         });
-        if is_first {
-            let span = meh_telemetry::process("mehd", "path");
+        if is_idle {
             let its = self.clone();
-            let asking = async move {
-                let answer = its.ask_the_shell().await;
-                its.hear(answer);
-            };
-            tokio::spawn(asking.instrument(span));
+            tokio::spawn(async move {
+                while its.is_wanted() {
+                    let span = meh_telemetry::process("mehd", "path");
+                    let answer = its.ask_the_shell().instrument(span).await;
+                    its.hear(answer);
+                }
+            });
         }
         wanted
+    }
+
+    fn is_wanted(&self) -> bool {
+        let known = self.known.borrow();
+        known.answers < known.wanted
     }
 
     fn hear(&self, answer: Answer) {

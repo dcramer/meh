@@ -348,7 +348,7 @@ impl Linking {
 }
 
 async fn look_for_programs(desk: Desk) {
-    search_path::now().await;
+    search_path::first().await;
     desk.show_agents();
     let mut shown = None;
     loop {

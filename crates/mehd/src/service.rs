@@ -131,17 +131,18 @@ pub fn was_given_by_an_older_setup(path: &str) -> bool {
     text.is_some_and(|text| text.contains(&line))
 }
 
-pub fn path_without_a_shell() -> String {
-    if cfg!(target_os = "macos") {
-        return "/usr/bin:/bin:/usr/sbin:/sbin".to_owned();
-    }
+pub const PATH_WITHOUT_A_SHELL: &str = if cfg!(target_os = "macos") {
+    "/usr/bin:/bin:/usr/sbin:/sbin"
+} else {
+    "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+};
+
+pub fn path_from_systemd() -> Option<String> {
     let asked = Command::new("systemctl")
         .args(["--user", "show-environment"])
         .stdin(Stdio::null())
         .output();
-    let said = asked.map(|asked| String::from_utf8_lossy(&asked.stdout).into_owned());
-    path_in(&said.unwrap_or_default())
-        .unwrap_or_else(|| "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".into())
+    path_in(&String::from_utf8_lossy(&asked.ok()?.stdout))
 }
 
 fn path_in(environment: &str) -> Option<String> {

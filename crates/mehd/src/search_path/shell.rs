@@ -1,5 +1,5 @@
 use super::{Answer, VARIABLE};
-use crate::{home::home_folder, processes, service};
+use crate::{home::home_folder, pc, processes, service};
 use portable_pty::CommandBuilder;
 use serde_json::json;
 use std::{
@@ -14,6 +14,7 @@ use std::{
 
 pub const LIMIT: Duration = Duration::from_secs(10);
 pub const ASKING: &str = "MEH_ASKS_FOR_PATH";
+const ANSWERS_WITHIN: Duration = Duration::from_secs(2);
 const LOOK: Duration = Duration::from_millis(20);
 const LAST_WORDS: Duration = Duration::from_millis(200);
 const ENDS_WITHIN: Duration = Duration::from_millis(500);
@@ -45,6 +46,7 @@ pub fn may_miss(why: &str) -> String {
 pub fn answer() -> io::Result<()> {
     let _ = rustix::process::setsid();
     processes::adopt_what_is_orphaned();
+    let began = Instant::now();
     let given = given(std::env::var(VARIABLE).unwrap_or_default());
     let shell = PathBuf::from(CommandBuilder::new_default_prog().get_shell());
     let question = Question {
@@ -52,6 +54,7 @@ pub fn answer() -> io::Result<()> {
         folder: home_folder(),
         environment: std::env::vars_os().collect(),
         limit: LIMIT,
+        began,
         given,
         shell,
     };
@@ -75,12 +78,46 @@ fn around(word: &str) -> (String, String) {
     (format!("{word}["), format!("]{word}"))
 }
 
-fn given(own: String) -> String {
-    if own.is_empty() || service::was_given_by_an_older_setup(&own) {
-        service::path_without_a_shell()
-    } else {
-        own
+struct Given {
+    path: String,
+    stays: String,
+}
+
+impl Given {
+    fn all_stays(path: String) -> Self {
+        let stays = path.clone();
+        Self { path, stays }
     }
+}
+
+fn given(own: String) -> Given {
+    let is_old = own.is_empty() || service::was_given_by_an_older_setup(&own);
+    let is_wsl = pc::is_wsl();
+    if !is_old && !is_wsl {
+        return Given::all_stays(own);
+    }
+    let systemds = within(ANSWERS_WITHIN, service::path_from_systemd);
+    if !is_old && systemds.as_ref() != Some(&own) {
+        return Given::all_stays(own);
+    }
+    let systemds = systemds.unwrap_or_else(|| service::PATH_WITHOUT_A_SHELL.to_owned());
+    let windows_adds_its_folders = || within(ANSWERS_WITHIN, pc::path_of_a_new_session);
+    match is_wsl.then(windows_adds_its_folders).flatten() {
+        Some(session) => Given {
+            path: with_what_it_lacks(&session, &systemds),
+            stays: systemds,
+        },
+        None => Given::all_stays(systemds),
+    }
+}
+
+fn within<T: Send + 'static>(
+    limit: Duration,
+    ask: impl FnOnce() -> Option<T> + Send + 'static,
+) -> Option<T> {
+    let (tell, told) = mpsc::channel();
+    std::thread::spawn(move || tell.send(ask()));
+    told.recv_timeout(limit).ok().flatten()
 }
 
 struct Question {
@@ -88,7 +125,8 @@ struct Question {
     program: PathBuf,
     folder: PathBuf,
     environment: Vec<(OsString, OsString)>,
-    given: String,
+    given: Given,
+    began: Instant,
     limit: Duration,
 }
 
@@ -103,7 +141,7 @@ impl Question {
         let name = name.to_string_lossy().into_owned();
         if ["nologin", "false"].contains(&&*name) {
             let answer = Answer {
-                path: self.given,
+                path: self.given.path,
                 ..Answer::default()
             };
             return (answer, None);
@@ -112,8 +150,8 @@ impl Question {
         let problem = said.as_ref().err().map(|silence| silence.about(&name));
         let answer = Answer {
             path: match said {
-                Ok(path) => with_what_a_login_dropped(&path, &self.given),
-                Err(_) => self.given,
+                Ok(path) => with_what_it_lacks(&path, &self.given.stays),
+                Err(_) => self.given.path,
             },
             shell: name,
             problem,
@@ -138,11 +176,10 @@ impl Question {
         if self.folder.is_dir() {
             command.current_dir(&self.folder);
         }
-        let started = Instant::now();
         let shell = command
             .env_clear()
             .envs(self.environment.iter().map(|(name, value)| (name, value)))
-            .env(VARIABLE, &self.given)
+            .env(VARIABLE, &self.given.path)
             .env("TERM", "xterm-256color")
             .env(ASKING, &mark)
             .stdin(Stdio::null())
@@ -164,7 +201,7 @@ impl Question {
                 Ok(_) | Err(RecvTimeoutError::Disconnected) => break Err(Silence::Ended),
                 Err(RecvTimeoutError::Timeout) => {}
             }
-            if started.elapsed() >= self.limit {
+            if self.began.elapsed() >= self.limit {
                 break Err(Silence::TookTooLong(self.limit));
             }
             if ended.is_none() && matches!(shell.try_wait(), Ok(Some(_))) {
@@ -178,9 +215,9 @@ impl Question {
     }
 }
 
-fn with_what_a_login_dropped(path: &str, given: &str) -> String {
+fn with_what_it_lacks(path: &str, stays: &str) -> String {
     let mut all: Vec<_> = path.split(':').collect();
-    for folder in given.split(':') {
+    for folder in stays.split(':') {
         if !all.contains(&folder) {
             all.push(folder);
         }
