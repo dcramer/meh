@@ -39,14 +39,15 @@ use meh_proto::{
     profile::Model,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     path::PathBuf,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const LONG_PASTE: usize = 2_000;
 const MOST_ROWS: usize = 14;
 const MODELS_AGAIN_AFTER: Duration = Duration::from_secs(10);
+const MODELS_STAY_FRESH: Duration = Duration::from_secs(60);
 
 #[derive(Clone)]
 pub struct Attached {
@@ -61,7 +62,7 @@ pub struct Composer {
     attached: Vec<Attached>,
     pub start: Start,
     pub choice: Option<ModelChoice>,
-    asked: BTreeSet<(DeviceId, ProfileId)>,
+    asked: BTreeMap<(DeviceId, ProfileId), Instant>,
     put_away: BTreeMap<String, Vec<Attached>>,
     skills: skills::Skills,
 }
@@ -97,7 +98,7 @@ impl Composer {
             attached: vec![],
             start: Start::default(),
             choice: None,
-            asked: BTreeSet::new(),
+            asked: BTreeMap::new(),
             put_away: BTreeMap::new(),
             skills: skills::Skills::default(),
         }
@@ -290,7 +291,15 @@ impl Shell {
     }
 
     pub fn know_models(&mut self, profile: ProfileId, models: Vec<Model>, cx: &mut Context<Self>) {
+        if self.models.get(&profile) == Some(&models) {
+            return;
+        }
+        let before = self.model_lines(cx);
         self.models.insert(profile, models.clone());
+        if self.is_picking_a_model() {
+            let after = self.model_lines(cx);
+            self.follow_choice(&before, &after);
+        }
         self.hub.update(cx, |hub, cx| {
             let profiles = hub.index.state.profiles.clone();
             hub.remember(cx, |prefs| {
@@ -308,6 +317,16 @@ impl Shell {
         }
     }
 
+    pub fn ask_for_new_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(of) = self.worker(cx).zip(self.profile(cx)) {
+            let asked = self.composer.asked.get(&of);
+            if asked.is_some_and(|asked| asked.elapsed() >= MODELS_STAY_FRESH) {
+                self.composer.asked.remove(&of);
+            }
+            self.ask_for_models(window, cx);
+        }
+    }
+
     pub fn ask_for_models_of(
         &mut self,
         profile: ProfileId,
@@ -321,9 +340,12 @@ impl Shell {
         let ready = hub.cut_off().is_none()
             && index.workers.get(&worker).is_some_and(|info| info.online)
             && compose::is_signed_in(index, worker, profile);
-        if !ready || !self.composer.asked.insert((worker, profile)) {
+        if !ready || self.composer.asked.contains_key(&(worker, profile)) {
             return;
         }
+        self.composer
+            .asked
+            .insert((worker, profile), Instant::now());
         let asked = link.ask_worker(worker, for_worker::Models { profile });
         self.ask_either(
             asked,

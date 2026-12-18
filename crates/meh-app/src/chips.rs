@@ -359,6 +359,9 @@ impl Shell {
         if matches!(kind, Kind::Profiles) {
             self.ask_past(window, cx);
         }
+        if matches!(kind, Kind::Models) {
+            self.ask_for_new_models(window, cx);
+        }
         self.show_list(kind, window, cx);
     }
 

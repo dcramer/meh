@@ -411,6 +411,33 @@ impl Shell {
         }
     }
 
+    pub fn is_picking_a_model(&self) -> bool {
+        matches!(&self.over, Some(Over::List(list)) if matches!(list.kind, Kind::Models))
+    }
+
+    pub fn follow_choice(&mut self, before: &[Line], after: &[Line]) {
+        let Some(Over::List(list)) = &mut self.over else {
+            return;
+        };
+        list.pointed = None;
+        if let Some(inside) = &mut list.inside {
+            let lines = |all: &[Line], at: usize| all.get(at).map(|line| line.inside.clone());
+            let was = lines(before, inside.of).unwrap_or_default();
+            match moved_to(before, after, inside.of) {
+                Some(of) => {
+                    let now = lines(after, of).unwrap_or_default();
+                    inside.of = of;
+                    inside.chosen = inside.chosen.and_then(|at| moved_to(&was, &now, at));
+                }
+                None => list.inside = None,
+            }
+        }
+        let first = || first_on(after).or_else(|| next(after, None, 1));
+        list.chosen = moved_to(before, after, list.chosen)
+            .or_else(first)
+            .unwrap_or(0);
+    }
+
     fn open_inside(&mut self, of: usize, chosen: Option<usize>, cx: &mut Context<Self>) {
         let opened = self.next_opened();
         let Some(Over::List(list)) = &mut self.over else {
@@ -1627,6 +1654,11 @@ fn first_on(lines: &[Line]) -> Option<usize> {
         .position(|line| line.on && line.can_be_chosen())
 }
 
+fn moved_to(before: &[Line], after: &[Line], at: usize) -> Option<usize> {
+    let was = before.get(at)?;
+    after.iter().position(|line| line.is_same(was))
+}
+
 pub fn next(lines: &[Line], from: Option<usize>, by: isize) -> Option<usize> {
     let count = lines.len() as isize;
     let start = from.map_or(if by > 0 { -1 } else { count }, |at| at as isize);
@@ -1658,6 +1690,16 @@ mod tests {
 
     fn titles(lines: &[Line]) -> Vec<&str> {
         lines.iter().map(|line| line.title.as_str()).collect()
+    }
+
+    #[test]
+    fn a_choice_stays_on_its_line_when_others_come_and_go() {
+        let before = ["Fable", "Opus", "Haiku"].map(named);
+        let after = ["Fable", "Early", "Opus"].map(named);
+        assert_eq!(moved_to(&before, &after, 0), Some(0));
+        assert_eq!(moved_to(&before, &after, 1), Some(2));
+        assert_eq!(moved_to(&before, &after, 2), None);
+        assert_eq!(moved_to(&before, &after, 3), None);
     }
 
     #[test]
