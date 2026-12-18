@@ -15,7 +15,8 @@ struct NoMicrophone: Error, LocalizedError {
 }
 
 final class Microphone: @unchecked Sendable {
-    private let hearer: Hearer
+    typealias Hears = @Sendable (AVAudioPCMBuffer) -> Void
+
     private let queue = DispatchQueue(label: "meh-microphone", qos: .userInitiated)
     private var engine: AVAudioEngine?
     private var changes: (any NSObjectProtocol)?
@@ -28,21 +29,20 @@ final class Microphone: @unchecked Sendable {
         #endif
     }()
 
-    init(hearer: Hearer) {
-        self.hearer = hearer
-    }
-
-    func start(failed: @escaping @Sendable (String) -> Void) {
+    func start(hears: @escaping Hears, failed: @escaping @Sendable (String) -> Void) {
         queue.async { [self] in
             do {
-                if let recording = Self.pretended { return try play(recording) }
+                if let recording = Self.pretended { return try play(recording, hears: hears) }
                 let session = AVAudioSession.sharedInstance()
                 try session.setCategory(.record, mode: .default, options: .allowBluetoothHFP)
                 try session.setActive(true)
-                try listen(failed: failed)
+                try listen(hears: hears, failed: failed)
             } catch {
                 letGo()
-                failed(error is NoMicrophone ? error.localizedDescription : "Couldn't use the microphone: \(error.localizedDescription)")
+                failed(
+                    error is NoMicrophone
+                        ? error.localizedDescription
+                        : "Couldn't use the microphone: \(error.localizedDescription)")
             }
         }
     }
@@ -60,26 +60,25 @@ final class Microphone: @unchecked Sendable {
         }
     }
 
-    private func listen(failed: @escaping @Sendable (String) -> Void) throws {
+    private func listen(hears: @escaping Hears, failed: @escaping @Sendable (String) -> Void) throws {
         let engine = AVAudioEngine()
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw NoMicrophone() }
-        let hearer = hearer
-        input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in hearer.pickUp(buffer) }
+        input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in hears(buffer) }
         engine.prepare()
         try engine.start()
         self.engine = engine
         changes = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
-        ) { [weak self] _ in self?.listenAgain(failed: failed) }
+        ) { [weak self] _ in self?.listenAgain(hears: hears, failed: failed) }
     }
 
-    private func listenAgain(failed: @escaping @Sendable (String) -> Void) {
+    private func listenAgain(hears: @escaping Hears, failed: @escaping @Sendable (String) -> Void) {
         queue.async { [self] in
             guard engine != nil else { return }
             forget()
-            do { try listen(failed: failed) } catch {
+            do { try listen(hears: hears, failed: failed) } catch {
                 letGo()
                 failed(error.localizedDescription)
             }
@@ -105,18 +104,21 @@ final class Microphone: @unchecked Sendable {
 
     private var playing = 0
 
-    private func play(_ recording: URL) throws {
+    private func play(_ recording: URL, hears: @escaping Hears) throws {
         let file = try AVAudioFile(forReading: recording)
         playing += 1
-        playNext(of: file, playing)
+        playNext(of: file, playing, hears: hears)
     }
 
-    private func playNext(of file: AVAudioFile, _ which: Int) {
+    private func playNext(of file: AVAudioFile, _ which: Int, hears: @escaping Hears) {
         let aTenth = AVAudioFrameCount(file.processingFormat.sampleRate / 10)
-        guard which == playing, let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: aTenth),
+        guard which == playing,
+            let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: aTenth),
             (try? file.read(into: buffer, frameCount: aTenth)) != nil, buffer.frameLength > 0
         else { return }
-        hearer.pickUp(buffer)
-        queue.asyncAfter(deadline: .now() + .milliseconds(100)) { [self] in playNext(of: file, which) }
+        hears(buffer)
+        queue.asyncAfter(deadline: .now() + .milliseconds(100)) { [self] in
+            playNext(of: file, which, hears: hears)
+        }
     }
 }
