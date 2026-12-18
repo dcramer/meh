@@ -14,6 +14,9 @@ pub enum Look {
     Read {
         path: String,
     },
+    Find {
+        link: String,
+    },
     Branch,
     Screen {
         #[serde(default)]
@@ -45,6 +48,13 @@ pub struct Watched {
 pub struct Entry {
     pub name: String,
     pub folder: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

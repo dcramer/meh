@@ -34,6 +34,8 @@ pub enum View {
     Code {
         path: String,
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        line: Option<u32>,
     },
     Buttons {
         buttons: Vec<Button>,

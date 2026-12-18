@@ -262,6 +262,8 @@ function foldFrom(lines: string[], from: number, start: number): { end: number; 
 
 const indentOf = (line: string) => line.length - line.trimStart().length;
 
+const WINDOWS_PATH = /^(?:[a-z]:[\\/]|\\\\wsl(?:\.localhost|\$)\\)/i;
+
 const ESCAPABLE = /[!-/:-@[-`{-~]/;
 const WORD = /[\p{L}\p{N}_]/u;
 
@@ -528,7 +530,8 @@ export function target(address: string): Target | null {
       return null;
     }
   }
-  if (!clean || /^[^/?#.]*:/.test(clean) || /^[^/]*:(?!\d+(?::\d+)?$)/.test(clean) || /^(?:\/\/|#|\\\\)/.test(clean)) return null;
+  const isElsewhere = /^[^/?#.]*:/.test(clean) || /^[^/]*:(?!\d+(?:[:-]\d+)*$)/.test(clean) || /^(?:\/\/|#|\\\\)/.test(clean);
+  if (!clean || (isElsewhere && !WINDOWS_PATH.test(clean))) return null;
   return { path: unescaped(address).replace(/[\u0000-\u001f\u007f]/g, "").trim() };
 }
 

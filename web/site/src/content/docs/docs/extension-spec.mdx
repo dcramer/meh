@@ -51,7 +51,7 @@ The code is one TypeScript file that can only import `"meh"`. There's nothing to
 | `panel.name` | What its tab says |
 | `panel.icon` | A name from [Lucide](https://lucide.dev/icons/) |
 | `may` | Its [scopes](#scopes). Leave it out if it needs none |
-| `opens` | `"file"` or `"change"`, if it should open when one is clicked elsewhere in the app. `at` is then `{ file: "src/a.ts" }` or `{ change: "src/a.ts" }`. Files and Changes come first while they're on |
+| `opens` | `"file"` or `"change"`, if it should open when one is clicked elsewhere in the app. `at` is then `{ file: "src/a.ts" }` or `{ change: "src/a.ts" }`. A file also has the `line` of the link that was clicked, if there is one: `{ file: "src/a.ts", line: 41 }`. Files and Changes come first while they're on |
 
 ## main.ts
 
@@ -284,7 +284,7 @@ With meh's own parts, so it looks like the rest and works by keyboard:
 | `ui.markdown(text)` | Markdown, without what you couldn't see. Pictures become links |
 | `ui.facts({ Branch: "main" })` | Names and values |
 | `ui.rows(rows, { find })` | A list. `find` puts a search box above it, with that as its hint |
-| `ui.diff(path, text)`, `ui.code(path, text)` | A diff or a file, in colour |
+| `ui.diff(path, text)`, `ui.code(path, text, { line })` | A diff or a file, in colour. With `line`, the file opens at that line and marks it. An older meh opens it at the start |
 | `ui.meter(label, percent)` | A bar, from 0 to 100 |
 | `ui.buttons(…)` | `ui.button(label, action, { about, primary, confirm })` or `ui.link(label, url)`. `confirm` is a question to ask first |
 | `ui.screen()` | [The live screen](#a-live-screen) of its own server. Return it by itself, not in a column |

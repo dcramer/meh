@@ -1,13 +1,13 @@
 import { extension, ui, type Entry, type Row, type Thread } from "meh";
 
-type At = { file: string };
+type At = { file: string; line?: number };
 
 const above = (path: string) => path.split("/").slice(0, -1).join("/");
 const inside = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
 
-const show = async (thread: Thread, path: string) => {
+const show = async (thread: Thread, path: string, line?: number) => {
   const file = await thread.read(path);
-  if ("text" in file) return ui.code(path, file.text);
+  if ("text" in file) return ui.code(path, file.text, { line });
   return ui.nothing(path, "too_big" in file ? "Too big to show here." : "Not a text file.");
 };
 
@@ -20,7 +20,7 @@ export default extension<At>({
     const path = at?.file ?? "";
     const up = { file: above(path) };
     const entries = await thread.list(path);
-    if (!entries) return ui.under(up, await show(thread, path));
+    if (!entries) return ui.under(up, await show(thread, path, at?.line));
     const changed = (await thread.changes()).map((change) => change.path);
     const row = ({ name, folder }: Entry): Row<At> => {
       const its = inside(path, name);

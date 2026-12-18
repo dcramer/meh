@@ -1938,6 +1938,10 @@ mod tests {
         assert_eq!(by_link, std::slice::from_ref(&goes));
         let subthread = json!({"call": "openPanel", "name": "thread", "detail": other});
         assert_eq!(opens(subthread), [goes]);
+        let file = json!({"call": "openPanel", "name": "file", "detail": "./src/a.rs:4"});
+        let elsewhere = "Open that in meh on your computer";
+        let trouble = json!({"heard": "trouble", "text": elsewhere});
+        assert_eq!(opens(file), [trouble]);
         let gone = ThreadId::made_at(9);
         assert_eq!(opens(link(meh_client::link_to(gone))), [] as [Value; 0]);
     }

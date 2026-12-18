@@ -65,7 +65,7 @@ declare module "meh" {
     facts(facts: Record<string, string>): View;
     rows<At>(rows: Row<At>[], more?: { find?: string }): View;
     diff(path: string, text: string): View;
-    code(path: string, text: string): View;
+    code(path: string, text: string, more?: { line?: number }): View;
     meter(label: string, percent: number): View;
     screen(): View;
     nothing(title: string, text: string): View;

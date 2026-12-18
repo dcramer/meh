@@ -102,6 +102,7 @@ test("links go to the web, to mail or to a file", () => {
   assert.equal(md("see https://x.test/a?b=1&c=2). ok"), "<p>see <a https://x.test/a?b=1&c=2>https://x.test/a?b=1&c=2</a>). ok</p>");
   assert.equal(md("<https://x.test> [b](src/refresh.rs:41)"), "<p><a https://x.test/>https://x.test</a> <a file src/refresh.rs:41>b</a></p>");
   assert.equal(md("[a](<my docs/a b.md>) [c](my%20docs/100%.md)"), "<p><a file my docs/a b.md>a</a> <a file my%20docs/100%.md>c</a></p>");
+  assert.equal(md("[a](C:\\work\\_a\\a.rs:41)"), "<p><a file C:\\work\\_a\\a.rs:41>a</a></p>");
   assert.equal(md("[a](my%20docs/a.md)"), "<p><a file my docs/a.md>a</a></p>");
 });
 
@@ -117,10 +118,13 @@ test("only http, https, mailto and relative paths are targets", () => {
   const url = (address: string) => target(address) as { url?: string; path?: string } | null;
   assert.equal(url("HTTPS://X.test/a")?.url, "https://x.test/a");
   assert.equal(url("mailto:a@x.test")?.url, "mailto:a@x.test");
-  assert.equal(url("./src/a.rs:4:2")?.path, "./src/a.rs:4:2");
+  for (const path of [
+    "./src/a.rs:4:2", "src/a.rs:10-20", "a.rs:41", "a.rs:10-20", "a.rs#L10-L20", "/work/src/a.rs:4",
+    "C:\\work\\src\\a.rs", "c:/work/src/a.rs:4", "\\\\wsl.localhost\\Ubuntu\\work\\a.rs:4", "\\\\wsl$\\Ubuntu\\a.rs",
+  ]) assert.equal(url(path)?.path, path);
   for (const bad of [
     "javascript:alert(1)", "JaVaScRiPt:alert(1)", "java\nscript:alert(1)", "\u0001javascript:alert(1)", " javascript:alert(1)",
-    "data:text/html,x", "vbscript:x", "blob:http://x/1", "file:///etc/passwd", "meh-app://x/", "//evil.test/x", "\\\\evil\\x",
+    "data:text/html,x", "vbscript:x", "blob:http://x/1", "file:///etc/passwd", "meh-app://x/", "//evil.test/x", "\\\\evil\\x", "\\\\wsl.localhost.evil\\x", "C:", "C:x",
     "https://", "#top", "", "x.y:javascript",
   ]) assert.equal(target(bad), null, bad);
 });

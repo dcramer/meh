@@ -104,6 +104,7 @@ impl May {
             Look::Changes | Look::Diff { .. } => self.changes,
             Look::List { path } | Look::Read { path } => self.read.has(path),
             Look::Branch | Look::Screen { .. } => true,
+            Look::Find { .. } => false,
         }
     }
 }
@@ -247,6 +248,8 @@ mod tests {
             assert!(!reads(&may(json!(false)), path), "{path}");
         }
         assert!(!some.looks(&Look::Changes) && some.looks(&Look::Branch));
+        let link = "coverage/a:4".to_owned();
+        assert!(!may(json!(true)).looks(&Look::Find { link }));
     }
 
     #[test]

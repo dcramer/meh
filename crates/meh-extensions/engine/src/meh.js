@@ -42,7 +42,7 @@ export const ui = {
   facts: (facts) => view("facts")({ rows: Object.entries(facts) }),
   rows: (rows, { find } = {}) => view("rows")({ rows, find }),
   diff: (path, text) => view("diff")({ path, text }),
-  code: (path, text) => view("code")({ path, text }),
+  code: (path, text, { line } = {}) => view("code")({ path, text, line }),
   meter: (label, percent) => view("meter")({ label, percent }),
   screen: () => view("screen")(),
   nothing: (title, text) => view("nothing")({ title, text }),

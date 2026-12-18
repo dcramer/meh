@@ -70,6 +70,7 @@ What you type decides what the pretend agents do:
 | `elsewhere office` | A subthread on the device called office. Nobody is signed in on one you add with `--ssh`, so it asks for that. Needs `--github`, so that calc can go there. From Claude only |
 | `nest` | Two subthreads: one that finishes after it starts the three of `split`, and one that keeps running. From Claude only |
 | `pictures` | Seven pictures in one turn. From Claude only |
+| `links` | Links to files: with a line, with a full path, and some that shouldn't open. From Claude only |
 | `show` | A table, a drawing and a page, for the side panel's tabs. From Claude only |
 | `connector` | A connector's app, which calls its tool and asks to open a link. Only with `./dev ios look`. From Claude only |
 | `wide` | A page wider than a phone, with a button that makes it taller. From Claude only |

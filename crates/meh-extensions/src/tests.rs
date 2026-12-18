@@ -304,9 +304,14 @@ async fn files_shows_folders_first_and_what_was_edited() {
         view,
         View::Code {
             path: "src/b.rs".into(),
-            text: "fn b() {}".into()
+            text: "fn b() {}".into(),
+            line: None,
         }
     );
+    let at = json!({"file": "src/b.rs", "line": 7});
+    let drawn = it.panel(&thread(), &Call::Panel { at }, host).await;
+    let view = drawn.unwrap().view;
+    assert!(matches!(view, View::Code { line: Some(7), .. }), "{view:?}");
 }
 
 #[tokio::test]

@@ -9,7 +9,7 @@ use meh_link::{
 };
 use meh_proto::{
     extension::{By, May, Package, is_own, name_of},
-    folder::{Found, Look, Watched},
+    folder::{Found, Look, Place, Watched},
     id::ThreadId,
     pr::github_repository,
     ui::{Glance, Tab as Plugin, View},
@@ -142,6 +142,30 @@ pub struct Drawn {
     pub watched: Vec<Watched>,
     pub said: Vec<Say>,
     pub asked: bool,
+}
+
+pub async fn place_of(link: &Link, thread: ThreadId, written: String) -> Result<Value, String> {
+    let look = Look::Find {
+        link: written.clone(),
+    };
+    let seen = link.look(thread, look).await;
+    opening(written, seen.ok().map(|seen| seen.found))
+}
+
+fn opening(written: String, found: Option<Found>) -> Result<Value, String> {
+    let place = match found {
+        Some(Found::Failed(why)) => return Err(why),
+        Some(Found::Answer(place)) => serde_json::from_value(place).ok(),
+        Some(Found::Gone) | None => None,
+    };
+    Ok(match place {
+        Some(Place {
+            path,
+            line: Some(line),
+        }) => json!({"file": path, "line": line}),
+        Some(Place { path, line: None }) => json!({"file": path}),
+        None => json!({"file": written}),
+    })
 }
 
 pub async fn draw(link: Link, it: &Extension, thread: Known, call: Call) -> Drawn {
@@ -416,6 +440,20 @@ mod tests {
         );
         assert_eq!(loaded.all(&kept).len(), 1);
         assert!(loaded.all(&BTreeMap::new()).is_empty());
+    }
+
+    #[test]
+    fn a_link_opens_where_the_worker_found_it_or_as_written_if_it_cant_look() {
+        let opens = |found| opening("./a.rs:4".to_owned(), found);
+        let answer = |place| opens(Some(Found::Answer(place)));
+        let found = json!({"file": "a.rs", "line": 4});
+        assert_eq!(answer(json!({"path": "a.rs", "line": 4})), Ok(found));
+        assert_eq!(answer(json!({"path": "a.rs"})), Ok(json!({"file": "a.rs"})));
+        let written = Ok(json!({"file": "./a.rs:4"}));
+        assert_eq!(opens(None), written);
+        assert_eq!(opens(Some(Found::Gone)), written);
+        let outside = "that's outside this thread's folder".to_owned();
+        assert_eq!(opens(Some(Found::Failed(outside.clone()))), Err(outside));
     }
 
     #[test]

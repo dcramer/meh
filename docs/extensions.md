@@ -195,6 +195,9 @@ or an editor shows too, and nothing has to watch a whole folder. Only the thread
 the button that opens it, from the extension that opens changes, and one you're trying, since the agent waits for that.
 
 "Open this" is a line in the manifest, `"opens": "file"`. The panel is then drawn with `{ file: "src/a.ts" }`.
+A link in a message can also have a line, start with `./`, or be a full path, also one from Windows. The app asks the
+worker where it leads, as `Look::Find`, since only that knows the folder. So an extension always gets a path from the
+folder, and the `line` by itself. With a `mehd` that doesn't know the question, it gets the link as it was written.
 
 If two extensions open files, you choose which one does. With only ours there's nothing to choose.
 

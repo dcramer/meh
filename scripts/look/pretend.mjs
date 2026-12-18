@@ -10,7 +10,7 @@ export function title(exchange) {
   return asked[0].toUpperCase() + asked.slice(1, 60);
 }
 
-export const kind = (words) => /\b(quick|meanwhile|fail|long|slow|huge|wait|later|background|reply|pull|split|elsewhere|nest|pictures|show|wide|escape|connector|browser|offer|suggest|panel|low|out|rounds|tells)\b/i.exec(words)?.[1].toLowerCase();
+export const kind = (words) => /\b(quick|meanwhile|fail|long|slow|huge|wait|later|background|reply|pull|split|elsewhere|nest|pictures|show|wide|escape|connector|browser|offer|suggest|panel|low|out|rounds|tells|links)\b/i.exec(words)?.[1].toLowerCase();
 
 export function fix(folder) {
   const file = join(folder, 'calc.py');
@@ -32,6 +32,30 @@ export function skills(packs = []) {
     });
   });
   return [...own, ...named];
+}
+
+const refresh = Array.from({ length: 300 }, (_, at) => `const LINE_${at + 1}: usize = ${at + 1};`).join('\n');
+
+export function links(folder) {
+  fs.mkdirSync(join(folder, 'src'), { recursive: true });
+  fs.writeFileSync(join(folder, 'src/refresh.rs'), `${refresh}\n`);
+  fs.writeFileSync(join(folder, 'src/short.rs'), `${refresh.split('\n').slice(0, 40).join('\n')}\n`);
+  fs.rmSync(join(folder, 'away'), { force: true });
+  fs.symlinkSync('/etc', join(folder, 'away'));
+  const inside = {
+    bare: 'src/refresh.rs',
+    line: 'src/refresh.rs:41',
+    lines: 'src/refresh.rs:10-20',
+    hash: 'src/refresh.rs#L10',
+    dotted: './src/refresh.rs',
+    full: `${folder}/src/refresh.rs:150`,
+    last: 'src/refresh.rs:299',
+    short: 'src/short.rs:35',
+    windows: `\\\\wsl.localhost\\Ubuntu${folder.replaceAll('/', '\\')}\\src\\refresh.rs:41`,
+  };
+  const outside = { above: '../secret.rs:3', elsewhere: '/etc/hostname:1', through: 'away/hostname:1', drive: 'C:\\work\\secret.rs:3', gone: 'src/gone.rs:4' };
+  const list = (all) => Object.entries(all).map(([name, to]) => `- [${name}](${to})`).join('\n');
+  return `These should open:\n\n${list(inside)}\n\nThese shouldn't:\n\n${list(outside)}`;
 }
 
 export const long = [

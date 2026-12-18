@@ -1,4 +1,5 @@
 mod extensions;
+mod line;
 mod overview;
 mod permissions;
 mod strip;
@@ -10,7 +11,8 @@ pub use self::{
     trial::Agreed,
 };
 use self::{
-    extensions::{draw, glances, in_order, is_an_extension, services},
+    extensions::{draw, glances, in_order, is_an_extension, place_of, services},
+    line::Line,
     trial::Trial,
 };
 use crate::{
@@ -93,6 +95,9 @@ pub struct Side {
     left: BTreeMap<String, (Value, View)>,
     trouble: Option<String>,
     looking: Value,
+    clicked: Option<String>,
+    shown_at: Value,
+    line: Line,
     up: Value,
     missing: Option<(String, Missing)>,
     watched: Vec<Watched>,
@@ -159,9 +164,21 @@ impl Side {
         }
     }
 
+    fn show(&mut self, view: View) {
+        if self.shown_at != self.looking {
+            self.shown_at = self.looking.clone();
+            self.scroll = ScrollHandle::new();
+            self.line = Line::default();
+        }
+        self.line.show_in(&view);
+        self.view = Some(view);
+    }
+
     fn leave(&mut self) {
         let tool = self.tool();
         let looking = std::mem::take(&mut self.looking);
+        self.clicked = None;
+        self.line = Line::default();
         self.up = Value::Null;
         self.missing = None;
         self.watched.clear();
@@ -415,7 +432,8 @@ impl Shell {
             "" => Value::Null,
             path => json!({ what: path }),
         };
-        self.open_tool(&it.id, at, window, cx);
+        let clicked = (what == "file").then(|| path.to_owned());
+        self.open_clicked(&it.id, at, clicked, window, cx);
     }
 
     pub fn side_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -522,6 +540,17 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_clicked(id, action, None, window, cx);
+    }
+
+    fn open_clicked(
+        &mut self,
+        id: &str,
+        action: Value,
+        clicked: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.side.thread.is_none() {
             return;
         }
@@ -540,6 +569,7 @@ impl Shell {
         self.side.tabs.open(tab);
         self.side.left.remove(&plugin.id);
         self.side.looking = action;
+        self.side.clicked = clicked;
         self.show_side(window, cx);
     }
 
@@ -660,7 +690,7 @@ impl Shell {
             && let Some((looking, view)) = self.side.left.remove(&tool)
         {
             self.side.looking = looking;
-            self.side.view = Some(view);
+            self.side.show(view);
         }
         self.fill_tab(window, cx);
         self.show_tool(self.side.looking.clone(), window, cx);
@@ -784,6 +814,9 @@ impl Shell {
     }
 
     fn show_tool(&mut self, action: Value, window: &mut Window, cx: &mut Context<Self>) {
+        if self.side.looking != action {
+            self.side.clicked = None;
+        }
         self.side.looking = action.clone();
         self.run_tool(action, window, cx);
     }
@@ -881,14 +914,33 @@ impl Shell {
         };
         let host = link.clone();
         let id = it.id.clone();
-        let asked =
-            opening.within(|| link.run(async move { Ok(draw(host, &it, known, call).await) }));
+        let clicked = self.side.clicked.clone();
+        let written = clicked.clone();
+        let asked = opening.within(|| {
+            link.run(async move {
+                let call = match written {
+                    Some(written) => match place_of(&host, thread, written).await {
+                        Ok(at) => Call::Panel { at },
+                        Err(why) => return Ok(Err(why)),
+                    },
+                    None => call,
+                };
+                let drawn = draw(host, &it, known, call.clone()).await;
+                Ok(Ok((call, drawn)))
+            })
+        });
         self.ask_either(asked, window, cx, move |shell, drawn, window, cx| {
             if shell.side.thread != Some(thread) || shell.side.tool().as_ref() != Some(&id) {
                 return;
             }
+            if clicked.is_some() && shell.side.clicked != clicked {
+                return;
+            }
             shell.side.waiting = false;
-            let view = drawn.and_then(|drawn| {
+            let view = drawn.flatten().and_then(|(call, drawn)| {
+                if let (Some(_), Call::Panel { at }) = (shell.side.clicked.take(), call) {
+                    shell.side.looking = at;
+                }
                 if shell.is_side_open() {
                     (shell.side.up, shell.side.watched) = (drawn.up, drawn.watched);
                     shell.side.asking_again = drawn.asked.then(|| ask_again(window, cx));
@@ -983,7 +1035,7 @@ impl Shell {
                 open.focus_handle(cx).focus(window, cx);
             }
         }
-        self.side.view = Some(view);
+        self.side.show(view);
     }
 
     pub fn open_from_page(
@@ -1277,7 +1329,13 @@ impl Shell {
                     .into_any_element()
             }
             View::Diff { path, text } => render_diff(path, text, &key, &look),
-            View::Code { path, text } => render_code(path, text, &key, &look),
+            View::Code { path, text, line } => {
+                let line = line.map(|line| {
+                    let shown = Some(&self.side.line).filter(|it| it.is_at(path, line));
+                    (line, shown.map(|it| (it, &self.side.scroll)))
+                });
+                render_code(path, text, line, &key, &look)
+            }
             View::Buttons { buttons } => {
                 div()
                     .flex()
@@ -1653,13 +1711,32 @@ fn render_diff(path: &str, text: &str, key: &str, look: &Look) -> AnyElement {
         .into_any_element()
 }
 
-fn render_code(path: &str, text: &str, key: &str, look: &Look) -> AnyElement {
-    let lines = text
+fn render_code(
+    path: &str,
+    text: &str,
+    line: Option<(u32, Option<(&Line, &ScrollHandle)>)>,
+    key: &str,
+    look: &Look,
+) -> AnyElement {
+    let marked = line.map(|(line, _)| line as usize);
+    let lines: Vec<_> = text
         .lines()
-        .map(|line| (line.replace('\t', "    "), None, look.code))
+        .zip(1..)
+        .map(|(line, number)| {
+            let is_marked = Some(number) == marked;
+            let (back, front) = match is_marked {
+                true => (Some(look.raise_2), look.text),
+                false => (None, look.code),
+            };
+            (line.replace('\t', "    "), back, front)
+        })
         .collect();
+    let shown = line.and_then(|(_, shown)| shown);
+    let goes = shown.and_then(|(line, panel)| line.brings_into_view(lines.len(), panel));
+    let list =
+        line_list(key, lines).when_some(shown, |list, (line, _)| list.track_scroll(&line.list));
     code_box(path, key, look)
-        .child(line_list(key, lines))
+        .child(div().relative().children(goes).child(list))
         .into_any_element()
 }
 
@@ -1677,10 +1754,10 @@ fn code_box(path: &str, key: &str, look: &Look) -> Stateful<Div> {
         )
 }
 
-fn line_list(key: &str, lines: Vec<(String, Option<Rgba>, Rgba)>) -> impl IntoElement {
+fn line_list(key: &str, lines: Vec<(String, Option<Rgba>, Rgba)>) -> UniformList {
     let count = lines.len();
     let lines = Rc::new(lines);
-    let height = px((count as f32 * 19.).min(2400.));
+    let height = px((count as f32 * line::HEIGHT).min(2400.));
     uniform_list(
         SharedString::from(format!("lines-{key}")),
         count,
@@ -1689,7 +1766,7 @@ fn line_list(key: &str, lines: Vec<(String, Option<Rgba>, Rgba)>) -> impl IntoEl
                 .map(|at| {
                     let (text, back, front) = &lines[at];
                     div()
-                        .h(px(19.))
+                        .h(px(line::HEIGHT))
                         .px(px(16.))
                         .whitespace_nowrap()
                         .font_family(crate::look::MONO)

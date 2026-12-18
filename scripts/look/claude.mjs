@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { escape, wide } from './escape.mjs';
-import { fix, kind, long, picture, skills, sleep, title } from './pretend.mjs';
+import { fix, kind, links, long, picture, skills, sleep, title } from './pretend.mjs';
 
 if (process.argv.includes('--version')) {
   console.log('2.1.0 (Claude Code)');
@@ -308,6 +308,10 @@ async function turn(run, words) {
         await step('Read', { file_path: 'calc.py' }, 'def add(a, b):\n    return a - b\n', 100);
         await say(text);
       }
+      return end();
+    }
+    if (what === 'links') {
+      await say(links(folders.get(run)));
       return end();
     }
     if (what === 'show') {

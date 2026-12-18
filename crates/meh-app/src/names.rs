@@ -14,7 +14,7 @@ if (window === top) {
   let said = "";
   setInterval(() => {
     const names = [];
-    for (const control of document.querySelectorAll("button, a[href], summary, input, textarea")) {
+    for (const control of document.querySelectorAll("button, a[href], [role=link], summary, input, textarea")) {
       const { x, y, width, height } = control.getBoundingClientRect();
       const words = control.getAttribute("aria-label") || control.textContent;
       if (!width || !height) continue;

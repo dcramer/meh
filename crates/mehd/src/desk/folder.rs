@@ -4,7 +4,7 @@ use crate::{
     worktree::{self, Worktree},
 };
 use meh_proto::{
-    folder::{Entry, File, Found, Look, Seen, Watched},
+    folder::{Entry, File, Found, Look, Place, Seen, Watched},
     id::ThreadId,
 };
 use serde_json::{Value, json};
@@ -87,6 +87,7 @@ fn answer(tree: &Worktree, look: &Look) -> Result<Value, String> {
         }
         Look::List { path } => json!(entries(&there(tree, path)?)?),
         Look::Read { path } => json!(file(&there(tree, path)?)?),
+        Look::Find { link } => json!(find(tree, link)?),
         Look::Branch => json!(worktree::checked_out(tree).map_err(say)?),
         Look::Screen { .. } => Value::Null,
     })
@@ -107,6 +108,71 @@ pub fn within(tree: &Worktree, path: &str) -> Result<PathBuf, String> {
     } else {
         Err(outside())
     }
+}
+
+fn find(tree: &Worktree, link: &str) -> Result<Place, String> {
+    let written = inside(tree, link);
+    if let Ok(path) = &written
+        && tree.path.join(path).exists()
+    {
+        let path = path.clone();
+        return Ok(Place { path, line: None });
+    }
+    let (path, line) = match without_line(link) {
+        Some((path, line)) => (inside(tree, path)?, Some(line)),
+        None => (written?, None),
+    };
+    Ok(Place { path, line })
+}
+
+fn without_line(link: &str) -> Option<(&str, u32)> {
+    link.match_indices([':', '#']).find_map(|(at, mark)| {
+        let after = &link[at + 1..];
+        let (after, more) = match mark {
+            "#" => (after.strip_prefix('L')?, "LC-"),
+            _ => (after, ":-"),
+        };
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        let (line, rest) = after.split_at(digits);
+        let is_a_line = rest.chars().all(|c| c.is_ascii_digit() || more.contains(c));
+        let line = line.parse().ok().filter(|line| *line > 0)?;
+        is_a_line.then_some((&link[..at], line))
+    })
+}
+
+fn inside(tree: &Worktree, path: &str) -> Result<String, String> {
+    let path = in_wsl(path).unwrap_or_else(|| path.to_owned());
+    let path = Path::new(&path);
+    let root = tree.path.canonicalize().map_err(say)?;
+    let relative = [&tree.path, &root]
+        .iter()
+        .find_map(|root| path.strip_prefix(root).ok())
+        .unwrap_or(path);
+    let parts = relative.components().filter(|it| *it != Component::CurDir);
+    let parts = parts.map(|it| it.as_os_str().to_string_lossy());
+    let relative = parts.collect::<Vec<_>>().join("/");
+    within(tree, &relative)?;
+    Ok(relative)
+}
+
+fn in_wsl(path: &str) -> Option<String> {
+    let of_a_drive = |path: &str| {
+        let (drive, rest) = path.split_once(':')?;
+        let is_a_drive = drive.len() == 1 && drive.bytes().all(|it| it.is_ascii_alphabetic());
+        let is_full = is_a_drive && rest.starts_with(['\\', '/']);
+        is_full.then(|| format!("/mnt/{}{rest}", drive.to_ascii_lowercase()))
+    };
+    let of_a_system = |path: &str| {
+        let shares = [r"\\wsl.localhost\", r"\\wsl$\"];
+        let share = shares.iter().find(|share| {
+            let start = path.get(..share.len());
+            start.is_some_and(|start| start.eq_ignore_ascii_case(share))
+        })?;
+        let (_, rest) = path[share.len()..].split_once('\\')?;
+        Some(format!("/{rest}"))
+    };
+    let path = of_a_drive(path).or_else(|| of_a_system(path))?;
+    Some(path.replace('\\', "/"))
 }
 
 fn there(tree: &Worktree, path: &str) -> Result<PathBuf, String> {
@@ -180,6 +246,7 @@ mod tests {
         let paths = [
             "../secret",
             "/etc/passwd",
+            "//etc/passwd",
             "link",
             "links/secret",
             "links/none",
@@ -188,17 +255,93 @@ mod tests {
         ];
         for path in paths {
             let path = path.to_owned();
+            let relative = path.trim_start_matches('/');
+            let mut links = vec![path.clone(), format!("{path}:4")];
+            if relative == path {
+                links.push(format!("./{path}:4"));
+                links.push(format!("{}/{path}#L4", tree.path.display()));
+            }
             let looks = [
                 Look::Diff { path: path.clone() },
                 Look::List { path: path.clone() },
-                Look::Read { path: path.clone() },
+                Look::Read { path },
             ];
+            let looks = looks.into_iter();
+            let looks = looks.chain(links.into_iter().map(|link| Look::Find { link }));
             for look in looks {
                 let why = answer(&tree, &look).unwrap_err();
-                assert!(why.starts_with("that's outside"), "{path}: {why}");
+                assert!(why.starts_with("that's outside"), "{look:?}: {why}");
             }
         }
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_link_finds_its_file_and_line_however_it_is_written() {
+        let dir = std::env::temp_dir().join(format!("meh-folder-{}", rand::random::<u64>()));
+        fs::create_dir_all(dir.join("tree/src")).unwrap();
+        for file in ["tree/src/a.rs", "tree/odd:41"] {
+            fs::write(dir.join(file), "").unwrap();
+        }
+        std::os::unix::fs::symlink(dir.join("tree"), dir.join("also")).unwrap();
+        let tree = Worktree {
+            path: dir.join("also"),
+            ..Worktree::default()
+        };
+        let found = |link: &str| {
+            let place = find(&tree, link).unwrap();
+            (place.path, place.line)
+        };
+        let a = |line| ("src/a.rs".to_owned(), line);
+        let ways = [
+            ("", None),
+            (":41", Some(41)),
+            (":41:7", Some(41)),
+            (":10-20", Some(10)),
+            ("#L10", Some(10)),
+            ("#L10-L20", Some(10)),
+            ("#L10C3-L20C1", Some(10)),
+        ];
+        let really = dir.canonicalize().unwrap().join("tree");
+        for (written, line) in ways {
+            let starts = ["", "./"].map(str::to_owned).into_iter();
+            let full = [&tree.path, &really].map(|root| format!("{}/", root.display()));
+            for start in starts.chain(full) {
+                let link = format!("{start}src/a.rs{written}");
+                assert_eq!(found(&link), a(line), "{link}");
+            }
+            let shares = [r"\\wsl.localhost\Ubuntu", r"\\WSL$\Ubuntu"];
+            for share in shares {
+                let path = tree.path.display().to_string().replace('/', r"\");
+                let link = format!(r"{share}{path}\src\a.rs{written}");
+                assert_eq!(found(&link), a(line), "{link}");
+            }
+        }
+        assert_eq!(found("odd:41"), ("odd:41".to_owned(), None));
+        assert_eq!(found("gone.rs:4"), ("gone.rs".to_owned(), Some(4)));
+        assert_eq!(found("src/a.rs:0"), ("src/a.rs:0".to_owned(), None));
+        assert_eq!(found("./"), (String::new(), None));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_windows_path_is_where_wsl_has_it() {
+        let ways = [
+            (r"C:\work\api\a.rs:4", Some("/mnt/c/work/api/a.rs:4")),
+            ("d:/work/a.rs", Some("/mnt/d/work/a.rs")),
+            (r"\\wsl$\Debian\home\me\a.rs", Some("/home/me/a.rs")),
+            (r"\\server\share\a.rs", None),
+            ("C:a.rs", None),
+            ("src/a.rs:4", None),
+        ];
+        for (path, there) in ways {
+            assert_eq!(in_wsl(path).as_deref(), there, "{path}");
+        }
+        let tree = Worktree {
+            path: std::env::temp_dir(),
+            ..Worktree::default()
+        };
+        assert!(find(&tree, r"C:\work\a.rs:4").is_err());
     }
 
     #[test]
