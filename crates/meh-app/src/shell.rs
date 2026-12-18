@@ -428,6 +428,7 @@ impl Shell {
             Status::Online => self.launching = launching.connected(),
             Status::Offline(_) => launching.couldnt_connect("offline"),
             Status::Refused(_) => launching.couldnt_connect("refused"),
+            Status::Suspended => launching.couldnt_connect("suspended"),
             Status::TooOld => launching.couldnt_connect("too_old"),
         }
     }
@@ -530,7 +531,7 @@ impl Shell {
             self.shows_trouble = false;
         }
         let known = match hub.status {
-            Status::Refused(_) | Status::TooOld => false,
+            Status::Refused(_) | Status::Suspended | Status::TooOld => false,
             Status::Online => true,
             Status::Connecting | Status::Offline(_) => !hub.index.state.devices.is_empty(),
         };
@@ -1634,10 +1635,14 @@ impl Shell {
             Status::Connecting => format!("Connecting to {}.", hub.gateway_name()),
             Status::Offline(_) => String::new(),
             Status::Refused(why) => format!("{} won't let this app in: {why}.", hub.gateway_name()),
+            Status::Suspended => format!(
+                "This app is suspended. Resume it in another app, or on {} with meh device resume.",
+                hub.gateway_name()
+            ),
             Status::TooOld => format!("{} needs a newer version of this app.", hub.gateway_name()),
             Status::Online => "Add a project to start a thread in it.".into(),
         };
-        let refused = matches!(hub.status, Status::Refused(_));
+        let refused = matches!(hub.status, Status::Refused(_) | Status::Suspended);
         let online = hub.status == Status::Online;
         div()
             .size_full()
@@ -1675,7 +1680,7 @@ impl Shell {
     fn render_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let refused = matches!(
             self.hub.read(cx).status,
-            Status::Refused(_) | Status::TooOld
+            Status::Refused(_) | Status::Suspended | Status::TooOld
         );
         let (content, composer) = match self.at {
             _ if refused || self.shows_trouble => (self.render_nothing(cx), false),

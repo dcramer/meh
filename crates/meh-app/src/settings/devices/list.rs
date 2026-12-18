@@ -199,7 +199,9 @@ impl Shell {
         if self.gateway(cx) == Some(id) {
             about.push("Gateway".to_owned());
         }
-        if !info.online {
+        if device.suspended.is_some() {
+            about.push("Suspended".to_owned());
+        } else if !info.online {
             about.push(offline(&info, meh_client::now_ms()));
         }
         if device.no_threads {

@@ -9,7 +9,7 @@ use meh_link::{
         ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, WantCode, WorkerCommand,
         for_thread, for_worker, order,
     },
-    client::{Client, ClientError, Paired},
+    client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
     pairing::Bytes,
     search::{Results, Search},
@@ -28,6 +28,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 use tokio::{
     runtime::{Handle, Runtime},
@@ -35,6 +36,8 @@ use tokio::{
     task::{AbortHandle, JoinHandle},
 };
 use tracing::{Instrument, Span, field::Empty};
+
+const SUSPENDED_RETRY: Duration = Duration::from_secs(10);
 
 mod absence;
 mod patience;
@@ -74,6 +77,7 @@ pub enum Told {
     News(News),
     Offline(String),
     Refused(String),
+    Suspended(String),
     TooOld,
     Moved(Box<Paired>),
 }
@@ -249,6 +253,14 @@ impl Link {
                     message,
                 } => Told::Refused(message),
                 ClientError::TooOld => Told::TooOld,
+                ClientError::Refused {
+                    status: client::SUSPENDED,
+                    message,
+                } => {
+                    let _ = out.send(Told::Suspended(message));
+                    tokio::time::sleep(SUSPENDED_RETRY).await;
+                    continue;
+                }
                 error => {
                     absence.goes_on(&error);
                     absence.during(patience.wait(&self.client)).await;

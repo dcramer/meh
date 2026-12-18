@@ -51,6 +51,31 @@ another one of yours that did: `meh audit` lists what each one did.
 
 The iPhone app doesn't show this yet.
 
+## When a key was copied
+
+No two devices should have the same key. If the gateway notices two that do, the app says so in the same place:
+**gpu-01's key was copied**. The gateway can't tell which of them is yours, so it cuts off neither by itself. Choose
+**Suspend**, which cuts off both, or **Ignore** if you know why, such as a virtual machine you cloned.
+
+A copied key stays copied. To give the device a new one, remove it and pair it again.
+
+It's noticed once both have signed in a few times, so within about half an hour if both stay connected. An agent
+that uses the key on the device itself isn't noticed.
+
+## Suspending a device
+
+This cuts a device off at once, until you resume it. It keeps its name, group, tags and threads. Use it when you
+aren't sure yet, and remove the device when you are.
+
+Choose **Suspend** or **Resume** in the device's menu in **Settings > Devices**, or run
+[`meh device suspend`](/docs/command/#running-a-device) on the gateway. Only a client or the gateway can. No device can suspend or resume
+itself, and your gateway can't be suspended.
+
+- **A worker** gets no new threads and forgets the keys it was lent. What's already running there carries on, but
+  you can't see or stop it from elsewhere.
+- **An app** erases its copies of your threads, and shows that it's suspended. If it was your only one, resume it on
+  the gateway with `meh device resume`.
+
 ## Removing a device
 
 Choose it in **Settings > Devices**. It's cut off at once and for good. To let it back in, pair it again.

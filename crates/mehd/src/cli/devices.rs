@@ -74,6 +74,34 @@ pub async fn run(what: Option<Device>, out: Out) -> Result<()> {
             });
             out.data(&json!({"device": id, "tag": tag, "on": on}));
         }
+        Some(Device::Suspend { device: wanted }) => {
+            let (id, device) = reach.any_device(&wanted)?;
+            let name = &device.name;
+            if id == reach.gateway() {
+                let why = format!("{name} is your gateway, so it can't be suspended");
+                return Err(Problem::refused(why).hint("meh stop, on that device"));
+            }
+            let suspended = Some(device.suspended_at(now_ms()));
+            if device.suspended.is_none() {
+                reach.change(Op::DeviceSuspended { id, suspended }).await?;
+            }
+            out.say(format!(
+                "{name} is suspended. To let it back in: meh device resume '{wanted}'"
+            ));
+            out.data(&json!({"device": id, "suspended": true}));
+        }
+        Some(Device::Resume { device }) => {
+            let (id, device) = reach.any_device(&device)?;
+            let name = &device.name;
+            let suspended = None;
+            if device.suspended.is_some() {
+                reach.change(Op::DeviceSuspended { id, suspended }).await?;
+                out.say(format!("Resumed {name}. It's back in a few seconds."));
+            } else {
+                out.say(format!("{name} isn't suspended."));
+            }
+            out.data(&json!({"device": id, "suspended": false}));
+        }
         Some(Device::Remove { device, yes }) => {
             let id = reach.device(&device)?;
             let name = reach.device_name(id);
@@ -124,10 +152,14 @@ fn list(reach: &Reach, tag: Option<&str>, out: Out) {
         let is_gateway = id == reach.gateway();
         let device = reach.index.state.devices.get(&id);
         let group = device.and_then(|device| device.group.clone());
+        let suspended = device.is_some_and(|device| device.suspended.is_some());
         let load = reach.index.loads.get(&id);
         rows.push(vec![
             name.clone(),
-            state(info),
+            match suspended {
+                true => "suspended".to_owned(),
+                false => state(info),
+            },
             if info.online {
                 format!("{running} running")
             } else {
@@ -145,7 +177,7 @@ fn list(reach: &Reach, tag: Option<&str>, out: Out) {
             group.clone().unwrap_or_default(),
         ]);
         data.push(json!({
-            "device": id, "name": name, "online": info.online, "gone_ms": info.gone_ms,
+            "device": id, "name": name, "online": info.online, "suspended": suspended, "gone_ms": info.gone_ms,
             "running": running, "tags": tags, "group": group, "gateway": is_gateway,
             "this": reach.own() == Some(id), "release": info.release, "system": info.system,
             "problems": info.all_problems().collect::<Vec<_>>(), "update": info.update, "load": load,

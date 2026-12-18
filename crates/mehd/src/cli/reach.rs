@@ -8,10 +8,10 @@ use crate::{
 use meh_link::{
     answer::Request,
     api::{ForThread, Index, WorkerCommand},
-    client::{Client, ClientError, Paired, Stream},
+    client::{Client, ClientError, Paired, SUSPENDED, Stream},
     keys::DeviceKey,
     pairing::Bytes,
-    shared::{Change, Op, Signed},
+    shared::{Change, Device, Op, Signed},
     tls::GatewayCertificate,
 };
 use meh_proto::{
@@ -134,7 +134,7 @@ pub fn problem(error: ClientError, gateway_is_here: bool) -> Problem {
             Problem::unreachable(text).hint("meh doctor")
         }
         ClientError::Refused { status, .. } => match status {
-            401 | 403 => Problem::refused(text),
+            401 | 403 | SUSPENDED => Problem::refused(text),
             503 => Problem::unreachable(text),
             504 => Problem::timed_out(text),
             _ => text.into(),
@@ -276,6 +276,12 @@ impl Reach {
         one(all, wanted, "device")
     }
 
+    pub fn any_device(&self, wanted: &str) -> Result<(DeviceId, &Device)> {
+        let all = self.index.state.devices.iter();
+        let id = one(all.map(|(&id, it)| (id, it.name.clone())), wanted, "device")?;
+        Ok((id, &self.index.state.devices[&id]))
+    }
+
     pub fn project(&self, wanted: &str) -> Result<ProjectId> {
         let all = self.index.state.projects.iter();
         one(
@@ -344,6 +350,10 @@ mod tests {
             (ClientError::Lost, Exit::Unreachable),
             (refused(503, "gpu-01 is offline"), Exit::Unreachable),
             (refused(403, "this device was removed"), Exit::Refused),
+            (
+                refused(SUSPENDED, "this device is suspended"),
+                Exit::Refused,
+            ),
             (
                 refused(504, "gpu-01 took too long to answer"),
                 Exit::TimedOut,

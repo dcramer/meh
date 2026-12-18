@@ -1,5 +1,8 @@
 use super::*;
-use meh_link::client::Paired;
+use meh_link::{
+    client::Paired,
+    concern::{Concern, Suspended},
+};
 use std::path::Path;
 use tokio::task::JoinSet;
 
@@ -14,6 +17,14 @@ async fn joined(net: &Net, folder: &Path) -> Paired {
     let app = net.join("laptop", DeviceKind::App).await;
     let _kept = app.key().replace(&folder.join("device.key")).unwrap();
     app.paired().clone()
+}
+
+impl Net {
+    fn is_asked_about(&self, paired: &Paired) -> bool {
+        let devices = self.gateway.index().state.devices;
+        let concerns = &devices[&paired.device].concerns;
+        concerns.contains_key(&Concern::CopiedKey)
+    }
 }
 
 fn copied(from: &Path, to: &Path) {
@@ -60,5 +71,25 @@ async fn a_copied_key_is_noticed_and_still_let_in() {
     for (who, odd) in [(&own, 0), (&copy, 1), (&own, 2), (&copy, 3)] {
         signs_in(&paired, who).await;
         assert_eq!(net.gateway.odd_sign_ins(paired.device), odd);
+        assert_eq!(net.is_asked_about(&paired), odd >= 2);
+    }
+
+    let id = paired.device;
+    let why = Some(Concern::CopiedKey);
+    let suspended = Some(Suspended { since_ms: 1, why });
+    net.gateway
+        .set(Op::DeviceSuspended { id, suspended })
+        .unwrap();
+    assert!(!net.is_asked_about(&paired), "that was the answer");
+    let device = net.gateway.index().state.devices[&id].clone();
+    assert_eq!(device.suspended, suspended, "it still says why");
+    let suspended = None;
+    net.gateway
+        .set(Op::DeviceSuspended { id, suspended })
+        .unwrap();
+    for (who, odd) in [(&copy, 0), (&own, 1), (&copy, 2)] {
+        signs_in(&paired, who).await;
+        assert_eq!(net.gateway.odd_sign_ins(id), odd, "it's watched afresh");
+        assert_eq!(net.is_asked_about(&paired), odd >= 2);
     }
 }

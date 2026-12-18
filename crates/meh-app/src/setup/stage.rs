@@ -17,7 +17,7 @@ impl Stage {
         match status {
             _ if !self.is_let_in() => self,
             Status::Offline(_) => Self::CutOff,
-            Status::Refused(_) => Self::Asking,
+            Status::Refused(_) | Status::Suspended => Self::Asking,
             Status::Connecting | Status::Online | Status::TooOld => self,
         }
     }

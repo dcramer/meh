@@ -1,4 +1,5 @@
 use crate::{
+    concern::{Concern, Suspended},
     keys::{DeviceKey, PublicKey, Purpose},
     pairing::{Bytes, DeviceKind, Fingerprint, Introduction},
 };
@@ -50,9 +51,16 @@ pub enum Op {
         id: DeviceId,
         most: Option<u32>,
     },
-    DeviceNew {
+    #[serde(alias = "device_new")]
+    DeviceConcern {
         id: DeviceId,
+        #[serde(default)]
+        concern: Concern,
         since_ms: Option<u64>,
+    },
+    DeviceSuspended {
+        id: DeviceId,
+        suspended: Option<Suspended>,
     },
 
     Diagnostics {
@@ -146,7 +154,8 @@ impl State {
             | Op::Gateway { id, .. }
             | Op::DeviceThreads { id, .. }
             | Op::DeviceTurns { id, .. }
-            | Op::DeviceNew { id, .. } => self.devices.contains_key(id),
+            | Op::DeviceConcern { id, .. }
+            | Op::DeviceSuspended { id, .. } => self.devices.contains_key(id),
             Op::Diagnostics { .. }
             | Op::AutomaticUpdates { .. }
             | Op::Extension { .. }
@@ -324,7 +333,10 @@ impl Op {
             Self::Gateway { id, .. } => format!("device/{id}/gateway"),
             Self::DeviceThreads { id, .. } => format!("device/{id}/threads"),
             Self::DeviceTurns { id, .. } => format!("device/{id}/turns"),
-            Self::DeviceNew { id, .. } => format!("device/{id}/new"),
+            Self::DeviceConcern { id, concern, .. } => {
+                format!("device/{id}/concern/{}", concern.name())
+            }
+            Self::DeviceSuspended { id, .. } => format!("device/{id}/suspended"),
             Self::Diagnostics { .. } => "diagnostics".to_owned(),
             Self::AutomaticUpdates { .. } => "automatic-updates".to_owned(),
             Self::Extension { id, .. } => format!("extension/{id}"),
@@ -404,8 +416,21 @@ impl Op {
                 let most = most.map_or_else(|| "an automatic number of".into(), |n| n.to_string());
                 format!("let {} run {most} agents at once", device(id))
             }
-            Self::DeviceNew { id, since_ms: None } => format!("said {} is theirs", device(id)),
-            Self::DeviceNew { id, .. } => format!("noted that {} is new", device(id)),
+            Self::DeviceConcern {
+                id,
+                concern,
+                since_ms: None,
+            } => match concern {
+                Concern::Joined => format!("said {} is theirs", device(id)),
+                Concern::CopiedKey => format!("said the key of {} is fine", device(id)),
+                Concern::Unknown => format!("settled a question about {}", device(id)),
+            },
+            Self::DeviceConcern { id, .. } => format!("raised a question about {}", device(id)),
+            Self::DeviceSuspended {
+                id,
+                suspended: Some(_),
+            } => format!("suspended {}", device(id)),
+            Self::DeviceSuspended { id, .. } => format!("resumed {}", device(id)),
 
             Self::Diagnostics { diagnostics } => {
                 let to = match (diagnostics.is_on(), &diagnostics.dsn) {
@@ -518,7 +543,21 @@ pub struct Device {
     #[serde(default)]
     pub most_turns: Option<u32>,
     #[serde(default)]
-    pub new_since_ms: Option<u64>,
+    pub concerns: BTreeMap<Concern, u64>,
+    #[serde(default)]
+    pub suspended: Option<Suspended>,
+}
+
+impl Device {
+    pub fn suspended_at(&self, since_ms: u64) -> Suspended {
+        let mut reasons = self.concerns.keys().copied();
+        let why = reasons.find(|concern| *concern != Concern::Joined);
+        Suspended { since_ms, why }
+    }
+
+    pub fn takes_threads(&self) -> bool {
+        !self.no_threads && self.suspended.is_none()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -629,7 +668,11 @@ impl Shared {
             let Ok(change) = serde_json::from_str::<Change>(&signed.change) else {
                 continue;
             };
-            slots.insert(change.op.slot(), (change, signed));
+            let slot = change.op.slot();
+            let is_older = |(held, _): &(Change, Signed)| held.stamp >= change.stamp;
+            if !slots.get(&slot).is_some_and(is_older) {
+                slots.insert(slot, (change, signed));
+            }
         }
         let newest = slots.values().map(|(change, _)| change.stamp).max();
         let mut shared = Self {
@@ -786,7 +829,8 @@ fn apply(state: &mut State, op: Op) {
                     group: None,
                     no_threads: false,
                     most_turns: None,
-                    new_since_ms: None,
+                    concerns: Default::default(),
+                    suspended: None,
                 },
             );
         }
@@ -813,7 +857,17 @@ fn apply(state: &mut State, op: Op) {
         }
         Op::DeviceThreads { id, on } => with!(devices, id, |it| it.no_threads = !on),
         Op::DeviceTurns { id, most } => with!(devices, id, |it| it.most_turns = most),
-        Op::DeviceNew { id, since_ms } => with!(devices, id, |it| it.new_since_ms = since_ms),
+        Op::DeviceConcern {
+            id,
+            concern,
+            since_ms,
+        } => with!(devices, id, |it| match since_ms {
+            Some(since_ms) => drop(it.concerns.insert(concern, since_ms)),
+            None => drop(it.concerns.remove(&concern)),
+        }),
+        Op::DeviceSuspended { id, suspended } => {
+            with!(devices, id, |it| it.suspended = suspended);
+        }
         Op::Diagnostics { diagnostics } => state.diagnostics = diagnostics,
         Op::AutomaticUpdates { on } => state.no_updates = !on,
         Op::Extension { id, on: true } => drop(state.extensions_off.remove(&id)),
@@ -920,6 +974,7 @@ pub fn certificate(bytes: &Bytes) -> Option<Fingerprint> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
     #[test]
     fn an_extension_is_kept_replaced_and_removed_and_never_too_big() {
         let mut state = State::default();
@@ -941,6 +996,71 @@ mod tests {
             package: None,
         });
         assert_eq!(state, State::default());
+    }
+
+    #[test]
+    fn what_was_kept_as_new_is_a_device_that_joined_until_its_settled() {
+        let (own, id) = (DeviceId::made_at(1), DeviceId::made_at(2));
+        let key = DeviceKey::generate();
+        let mut clock = Clock::new(own);
+        let mut kept = |mut change: serde_json::Value| {
+            change["stamp"] = json!(clock.tick(1));
+            let change = change.to_string();
+            let signature = Bytes(key.sign(Purpose::Change, change.as_bytes()));
+            Signed { change, signature }
+        };
+        let device = Introduction {
+            id,
+            key: key.public(),
+            name: "gpu-01".into(),
+            kind: DeviceKind::Computer,
+        };
+        let joined = kept(serde_json::to_value(Op::Device { device }).unwrap());
+        let new = kept(json!({"set": "device_new", "id": id, "since_ms": 7}));
+        let mine = kept(json!({
+            "set": "device_concern", "id": id, "concern": "joined", "since_ms": null,
+        }));
+        let concerns = |stored: &[&Signed]| {
+            let stored = stored.iter().copied().cloned().collect();
+            let shared = Shared::load(own, stored).unwrap();
+            shared.state().devices[&id].concerns.clone()
+        };
+        assert_eq!(concerns(&[&joined, &new]), [(Concern::Joined, 7)].into());
+        for stored in [[&joined, &new, &mine], [&joined, &mine, &new]] {
+            assert!(concerns(&stored).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_suspension_says_what_was_wrong_but_not_that_the_device_was_new() {
+        let mut device = Device {
+            name: "gpu-01".into(),
+            kind: DeviceKind::Computer,
+            key: DeviceKey::generate().public(),
+            gateway: None,
+            tags: BTreeSet::new(),
+            group: None,
+            no_threads: false,
+            most_turns: None,
+            concerns: [(Concern::Joined, 1)].into(),
+            suspended: None,
+        };
+        assert_eq!(device.suspended_at(2).why, None);
+        device.concerns.insert(Concern::CopiedKey, 1);
+        assert_eq!(device.suspended_at(2).why, Some(Concern::CopiedKey));
+    }
+
+    #[test]
+    fn a_concern_from_a_newer_gateway_is_still_a_concern() {
+        let concerns = json!({"joined": 1, "left_the_country": 2});
+        let concerns: BTreeMap<Concern, u64> = serde_json::from_value(concerns).unwrap();
+        assert_eq!(
+            concerns,
+            [(Concern::Joined, 1), (Concern::Unknown, 2)].into()
+        );
+        let text = r#"{"left_the_country": 2}"#;
+        let concerns: BTreeMap<Concern, u64> = serde_json::from_str(text).unwrap();
+        assert_eq!(concerns, [(Concern::Unknown, 2)].into());
     }
 
     #[test]

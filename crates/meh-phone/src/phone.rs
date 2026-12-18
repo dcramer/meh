@@ -737,6 +737,7 @@ impl Actor {
             }
             Told::Offline(why) => self.set_standing(Standing::Offline(why)),
             Told::Refused(why) => self.set_standing(Standing::Removed(why)),
+            Told::Suspended(why) => self.set_standing(Standing::Offline(why)),
             Told::TooOld => self.set_standing(Standing::TooOld),
             Told::Moved(paired) => {
                 self.save(&paired);

@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 const KIND: &str = "receipt";
 const KEY_KIND: &str = "receipt-key";
 const OWN: &str = "own";
+const TWICE_ISNT_CHANCE: u32 = 2;
 
 pub struct Receipts {
     key: hmac::Key,
@@ -46,6 +47,7 @@ impl Odd {
 pub struct Checked {
     pub receipt: Option<String>,
     pub odd: Option<(Odd, u32)>,
+    pub is_copied: bool,
 }
 
 impl Receipts {
@@ -74,14 +76,11 @@ impl Receipts {
         let before = self.held.get(&device);
         let was_shown_one = before.is_some_and(|held| held.shown.is_some());
         let Some(shown) = shown else {
-            if !was_shown_one {
-                return Ok(Checked::default());
-            }
-            let mut held = before.cloned().unwrap_or_default();
-            held.odd_in_a_row += 1;
-            let odd = Some((Odd::TooOldToSay, held.odd_in_a_row));
-            self.put(store, device, held)?;
-            return Ok(Checked { receipt: None, odd });
+            let in_a_row = self.odd_in_a_row(device);
+            return Ok(Checked {
+                odd: was_shown_one.then_some((Odd::TooOldToSay, in_a_row)),
+                ..Checked::default()
+            });
         };
         let mut held = before.cloned().unwrap_or_default();
         let odd = match before {
@@ -92,9 +91,7 @@ impl Receipts {
         if let Some(number) = self.number(device, shown) {
             held.number = held.number.max(number);
         }
-        if !shown.is_empty() {
-            held.shown = Some(shown.to_owned());
-        }
+        held.shown = (!shown.is_empty()).then(|| shown.to_owned());
         held.number += 1;
         held.given = self.made(device, held.number);
         held.odd_in_a_row = match odd {
@@ -104,6 +101,7 @@ impl Receipts {
         let checked = Checked {
             receipt: Some(held.given.clone()),
             odd: odd.map(|odd| (odd, held.odd_in_a_row)),
+            is_copied: held.odd_in_a_row == TWICE_ISNT_CHANCE,
         };
         self.put(store, device, held)?;
         Ok(checked)
@@ -236,7 +234,7 @@ mod tests {
         assert_eq!(bench.shows(None), Checked::default(), "an older meh");
         let first = bench.right("");
         let has = bench.right(&first);
-        assert_eq!(bench.shows(None).odd, Some((Odd::TooOldToSay, 1)));
+        assert_eq!(bench.shows(None).odd, Some((Odd::TooOldToSay, 0)));
         let has = bench.right(&has);
         assert_eq!(bench.odd(""), (Odd::Lost, 1));
         assert_eq!(bench.odd(&has), (Odd::Replaced, 2));

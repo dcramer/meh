@@ -15,11 +15,14 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    compose, connectors, folders,
+    compose, concerns, connectors, folders,
     sidebar::{self, Group, Page, Row, Section, State},
     words,
 };
-use meh_link::api::{ThreadCommand, UnsavedFolder};
+use meh_link::{
+    api::{ThreadCommand, UnsavedFolder},
+    concern::Concern,
+};
 use meh_proto::id::{ProjectId, ThreadId};
 
 const BETWEEN: Pixels = px(1.);
@@ -132,7 +135,7 @@ impl Shell {
                     .children(pages),
             )
             .child(div().flex_1())
-            .children(self.render_joined_line(cx))
+            .children(self.render_concerns(cx))
             .children(self.render_trouble_line(cx))
             .child(div().h(px(8.)))
             .child(self.render_edge(Edge::Sidebar, cx))
@@ -210,7 +213,7 @@ impl Shell {
                     ),
                 )
             }))
-            .children(self.render_joined_line(cx))
+            .children(self.render_concerns(cx))
             .children(self.render_trouble_line(cx))
             .child(
                 div()
@@ -268,21 +271,24 @@ impl Shell {
             .child(self.render_sidebar_toggle(cx))
     }
 
-    fn render_joined_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_concerns(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         if self.at.page() == Some(Page::Devices) {
-            return None;
+            return vec![];
         }
-        let new = self.joined(cx);
-        let hub = self.hub.read(cx);
-        let icon = logos::device(hub, *new.first()?);
-        let who = match new[..] {
-            [only] => hub.device_name(only),
-            _ => words::count(new.len() as u64, "device"),
-        };
-        let line = line("joined", icon, format!("{who} joined"), "", false, cx).on_click(
-            cx.listener(|shell, _, window, cx| shell.go(At::Settings(Page::Devices), window, cx)),
-        );
-        Some(div().px(px(8.)).pt(px(6.)).child(line).into_any_element())
+        let all = concerns::by_concern(&self.concerns(cx)).into_iter();
+        let lines = all.map(|(concern, devices)| {
+            let hub = self.hub.read(cx);
+            let icon = match concern {
+                Concern::Joined => logos::device(hub, devices[0]),
+                Concern::CopiedKey | Concern::Unknown => "triangle-alert",
+            };
+            let words = hub.concern_line(concern, &devices);
+            let line = line(concern.name(), icon, words, "", false, cx).on_click(cx.listener(
+                |shell, _, window, cx| shell.go(At::Settings(Page::Devices), window, cx),
+            ));
+            div().px(px(8.)).pt(px(6.)).child(line).into_any_element()
+        });
+        lines.collect()
     }
 
     fn render_trouble_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

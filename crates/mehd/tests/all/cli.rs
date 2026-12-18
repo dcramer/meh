@@ -541,6 +541,31 @@ async fn joining_again_brings_a_device_back_unless_it_was_removed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_suspended_script_is_refused_until_its_resumed() {
+    let place = Place::with_a_gateway().await;
+    let (robot, joined) = place.join_as_script("robot");
+    assert_eq!(joined.code, 0, "{}", joined.problem);
+    let robot = robot.display().to_string();
+    let as_robot = [("MEH_APP_HOME", robot.as_str())];
+    let asks = || place.run_with("meh thread", &as_robot);
+    assert_eq!(asks().code, 0);
+
+    let early = place.done("meh device resume robot").out;
+    assert!(early.contains("robot isn't suspended"), "{early}");
+    for _ in 0..2 {
+        let said = place.done("meh device suspend robot").out;
+        assert!(said.contains("robot is suspended"), "{said}");
+    }
+    let refused = asks();
+    assert_eq!(refused.code, 3, "{}", refused.problem);
+    assert!(refused.problem.contains("suspended"), "{}", refused.problem);
+    let gateway = place.run("meh device suspend atlas");
+    assert_eq!(gateway.code, 3, "{}", gateway.problem);
+    place.done("meh device resume robot");
+    assert_eq!(asks().code, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_app_can_be_let_in_without_interrupting_a_gateway() {
     let place = Place::with_a_gateway().await;
     let running = || std::fs::read_to_string(place.folder.join("home/.meh/run/mehd.pid")).unwrap();

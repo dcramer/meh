@@ -17,7 +17,7 @@ Running a device
   meh start           Start mehd. Also: stop, restart
   meh audit           What your devices did
   meh device          List your devices
-                      rename, tag, remove
+                      rename, tag, suspend, resume, remove
 
 Setting up, once
   meh setup gateway   Make this device your gateway

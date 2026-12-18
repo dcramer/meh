@@ -6,7 +6,7 @@ use crate::{
 };
 use meh_link::{
     api::{Linked, Moved, Order, Report, Reports, What, order},
-    client::{Client, ClientError},
+    client::{self, Client, ClientError},
 };
 use serde_json::Value;
 use std::time::Duration;
@@ -15,6 +15,7 @@ use tokio::sync::mpsc;
 const HEARTBEAT: Duration = Duration::from_secs(15);
 const SLOWEST_RETRY: Duration = Duration::from_secs(30);
 const REMOVED_RETRY: Duration = Duration::from_secs(10 * 60);
+const SUSPENDED_RETRY: Duration = Duration::from_secs(10);
 const BATCH: usize = 100;
 
 async fn batch(reports: &mut mpsc::Receiver<Report>) -> Option<Vec<Report>> {
@@ -80,12 +81,19 @@ pub async fn stay_linked(
         let error = match ended {
             Ok(()) => "the link was replaced".to_owned(),
             Err(ClientError::Refused {
-                status: 403,
+                status: status @ (403 | client::SUSPENDED),
                 message,
             }) => {
-                tracing::warn!("the gateway refused this device: {message}");
+                if message != last_error {
+                    tracing::warn!("the gateway refused this device: {message}");
+                    last_error = message;
+                }
                 desk.forget_lent();
-                tokio::time::sleep(REMOVED_RETRY).await;
+                let again = match status {
+                    client::SUSPENDED => SUSPENDED_RETRY,
+                    _ => REMOVED_RETRY,
+                };
+                tokio::time::sleep(again).await;
                 continue;
             }
             Err(ClientError::Moved(to)) => return *to,

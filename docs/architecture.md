@@ -54,6 +54,25 @@ Then:
   `meh-client/src/changes.rs` does this. When nobody can know what comes of it, such as an update or a sign-in, the app
   shows that it's under way instead. `docs/motion.md` has the rest.
 
+## When something may be wrong with a device
+
+There's one way to say it and one way to act on it, whatever noticed it.
+
+| | Where | Does |
+| --- | --- | --- |
+| **`Concern`** | `meh-link/src/concern.rs` | Names what there is to ask about a device |
+| **`Gateway::raise`** | `gateway/concerns.rs` | Keeps it in the shared settings until it's answered, and logs it. Only the gateway raises one |
+| **`Suspended`** | `gateway/suspending.rs` | Cuts a device off until it's resumed, and settles its questions. It doesn't know who asked, or care why |
+| **Words and answers** | `meh-client/src/concerns.rs` | The line, the detail, the notification, and what to choose from |
+
+What notices something reports a fact, as `gateway/receipts.rs` does, and neither asks nor suspends by itself. A new
+concern is a name in `Concern`, a call to `raise`, and its words. It won't compile without the words. The apps draw
+whatever is there, and an older app says that something needs a look.
+
+A device can't answer a question about itself, or resume another while it has one.
+
+This is for devices. A connector or profile that needs you says so in its own state.
+
 ## What clients do on purpose
 
 These look like the gateway's job, and aren't:

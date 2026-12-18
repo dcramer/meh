@@ -332,7 +332,10 @@ impl Setup {
                     gateway.map_or(Moved::No, Moved::Connected)
                 }
                 Status::TooOld => Moved::Done,
-                Status::Connecting | Status::Offline(_) | Status::Refused(_) => Moved::No,
+                Status::Connecting
+                | Status::Offline(_)
+                | Status::Refused(_)
+                | Status::Suspended => Moved::No,
             },
             Step::Choose | Step::Another { .. } if was_let_in => {
                 self.waiting = false;

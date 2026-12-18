@@ -8,6 +8,7 @@ use clap_complete::{
     CompletionCandidate,
     env::{CompleteEnv, Shells},
 };
+use meh_link::shared::Device;
 use std::{
     ffi::{OsStr, OsString},
     io::Write,
@@ -84,6 +85,23 @@ pub fn devices(typed: &OsStr) -> Vec<CompletionCandidate> {
         let all = reach.index.workers.iter();
         let state = |online| if online { "online" } else { "offline" };
         all.map(|(&id, info)| (reach.device_name(id), state(info.online).to_owned()))
+            .collect()
+    })
+}
+
+pub fn devices_to_suspend(typed: &OsStr) -> Vec<CompletionCandidate> {
+    among(typed, |device| device.suspended.is_none())
+}
+
+pub fn suspended_devices(typed: &OsStr) -> Vec<CompletionCandidate> {
+    among(typed, |device| device.suspended.is_some())
+}
+
+fn among(typed: &OsStr, fits: fn(&Device) -> bool) -> Vec<CompletionCandidate> {
+    ask(typed, |reach| {
+        let all = reach.index.state.devices.iter();
+        let all = all.filter(|(id, device)| **id != reach.gateway() && fits(device));
+        all.map(|(_, device)| (device.name.clone(), String::new()))
             .collect()
     })
 }

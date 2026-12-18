@@ -76,6 +76,7 @@ impl IntoResponse for GatewayError {
             Self::Refused(Refused::NotAMember | Refused::Removed | Refused::BadSignature) => {
                 StatusCode::FORBIDDEN
             }
+            Self::Suspended => StatusCode::LOCKED,
             Self::Pairing(PairError::Expired) => StatusCode::GONE,
             Self::Pairing(PairError::BadCode) | Self::Refused(_) => StatusCode::BAD_REQUEST,
             Self::NoThread => StatusCode::NOT_FOUND,

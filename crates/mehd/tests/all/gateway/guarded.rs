@@ -1,5 +1,10 @@
 use super::*;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header::CONTENT_TYPE};
+use meh_link::{
+    client,
+    concern::{Concern, Suspended},
+    shared::Device,
+};
 use std::{
     convert::Infallible,
     pin::Pin,
@@ -125,9 +130,12 @@ async fn only_the_gateway_says_where_it_is() {
 }
 
 impl Net {
-    fn is_new(&self, id: DeviceId) -> bool {
-        let devices = self.gateway.index().state.devices;
-        devices[&id].new_since_ms.is_some()
+    fn device(&self, who: &Client) -> Device {
+        self.gateway.index().state.devices[&who.paired().device].clone()
+    }
+
+    fn is_new(&self, who: &Client) -> bool {
+        self.device(who).concerns.contains_key(&Concern::Joined)
     }
 }
 
@@ -137,36 +145,69 @@ async fn says(who: &Client, op: Op) -> Result<Value, ClientError> {
 }
 
 fn mine(who: &Client) -> Op {
-    let (id, since_ms) = (who.paired().device, None);
-    Op::DeviceNew { id, since_ms }
+    settled(who, Concern::Joined)
+}
+
+fn settled(who: &Client, concern: Concern) -> Op {
+    Op::DeviceConcern {
+        id: who.paired().device,
+        concern,
+        since_ms: None,
+    }
+}
+
+fn suspends(who: &Client) -> Op {
+    let suspended = Some(Suspended {
+        since_ms: 1,
+        why: None,
+    });
+    let id = who.paired().device;
+    Op::DeviceSuspended { id, suspended }
+}
+
+fn resumes(who: &Client) -> Op {
+    Op::DeviceSuspended {
+        id: who.paired().device,
+        suspended: None,
+    }
+}
+
+fn is_suspended<T>(answer: &Result<T, ClientError>) -> bool {
+    let status = client::SUSPENDED;
+    matches!(answer, Err(ClientError::Refused { status: it, .. }) if *it == status)
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_is_new_until_one_you_had_says_its_yours() {
     let net = Net::new().await;
     let laptop = net.join("laptop", DeviceKind::App).await;
-    assert!(
-        !net.is_new(laptop.paired().device),
-        "nobody was there to ask"
-    );
+    assert!(!net.is_new(&laptop), "nobody was there to ask");
     let worker = net.join("gpu-01", DeviceKind::Computer).await;
     let phone = net.join("phone", DeviceKind::Phone).await;
     for new in [&worker, &phone] {
-        assert!(net.is_new(new.paired().device));
+        assert!(net.is_new(new));
     }
 
     let itself = says(&phone, mine(&phone)).await;
-    assert!(refusal(itself).contains("new itself"));
+    assert!(refusal(itself).contains("this device itself"));
     let another = says(&phone, mine(&worker)).await;
-    assert!(refusal(another).contains("new itself"));
+    assert!(refusal(another).contains("this device itself"));
     let by_a_worker = says(&worker, mine(&phone)).await;
-    assert!(refusal(by_a_worker).contains("new itself"));
+    assert!(refusal(by_a_worker).contains("this device itself"));
     let (id, since_ms) = (laptop.paired().device, Some(1));
-    let blamed = says(&laptop, Op::DeviceNew { id, since_ms }).await;
+    let blamed = says(
+        &laptop,
+        Op::DeviceConcern {
+            id,
+            concern: Concern::Joined,
+            since_ms,
+        },
+    )
+    .await;
     assert!(refusal(blamed).contains("only the gateway"));
 
     says(&laptop, mine(&worker)).await.unwrap();
-    assert!(!net.is_new(worker.paired().device));
+    assert!(!net.is_new(&worker));
     let by_a_worker = says(&worker, mine(&phone)).await;
     assert!(refusal(by_a_worker).contains("only a client"));
     says(&laptop, mine(&phone)).await.unwrap();
@@ -180,12 +221,9 @@ async fn whoever_is_left_can_be_told_again() {
     let phone = net.join("phone", DeviceKind::Phone).await;
     let id = laptop.paired().device;
     says(&laptop, Op::DeviceGone { id }).await.unwrap();
-    assert!(
-        !net.is_new(phone.paired().device),
-        "there's no other to ask"
-    );
+    assert!(!net.is_new(&phone), "there's no other to ask");
     let worker = net.join("gpu-01", DeviceKind::Computer).await;
-    assert!(net.is_new(worker.paired().device));
+    assert!(net.is_new(&worker));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -199,4 +237,79 @@ async fn a_worker_cant_remove_your_devices_but_can_leave() {
     let id = worker.paired().device;
     says(&worker, Op::DeviceGone { id }).await.unwrap();
     assert!(!net.gateway.index().state.devices.contains_key(&id));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_suspended_device_is_out_until_its_resumed() {
+    let net = Net::new().await;
+    let laptop = net.join("laptop", DeviceKind::App).await;
+    let phone = net.join("phone", DeviceKind::Phone).await;
+    let mut news = phone.stream::<News>("/v1/news").await.unwrap();
+    news.next().await.unwrap();
+    let signed_before = signed(&phone, [mine(&phone)]).await;
+    says(&laptop, suspends(&phone)).await.unwrap();
+    let ends = async { while news.next().await.is_ok() {} };
+    soon(ends).await;
+    assert!(is_suspended(&phone.get::<Index>("/v1/index").await));
+    let handed_on = laptop.post::<Value>("/v1/changes", &signed_before).await;
+    assert!(is_suspended(&handed_on), "its signature still counts");
+    assert!(
+        net.device(&phone).concerns.is_empty(),
+        "there's nothing left to ask"
+    );
+
+    says(&laptop, resumes(&phone)).await.unwrap();
+    phone.get::<Index>("/v1/index").await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_suspended_worker_is_away_and_takes_no_threads() {
+    let net = Net::new().await;
+    let laptop = net.join("laptop", DeviceKind::App).await;
+    let worker = net.join("gpu-01", DeviceKind::Computer).await;
+    let id = worker.paired().device;
+    assert!(net.device(&worker).takes_threads());
+    says(&laptop, suspends(&worker)).await.unwrap();
+    assert!(!net.device(&worker).takes_threads());
+    assert!(is_suspended(&worker.get::<Index>("/v1/index").await));
+    net.gateway
+        .set(Op::DeviceSuspended {
+            id,
+            suspended: None,
+        })
+        .unwrap();
+    assert!(net.device(&worker).takes_threads());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_client_beyond_doubt_suspends_and_resumes() {
+    let net = Net::new().await;
+    let laptop = net.join("laptop", DeviceKind::App).await;
+    let worker = net.join("gpu-01", DeviceKind::Computer).await;
+    let phone = net.join("phone", DeviceKind::Phone).await;
+    let by_a_worker = says(&worker, suspends(&laptop)).await;
+    assert!(refusal(by_a_worker).contains("only a client"));
+    let itself = says(&laptop, suspends(&laptop)).await;
+    assert!(refusal(itself).contains("itself"));
+    let mut the_gateway = suspends(&worker);
+    if let Op::DeviceSuspended { id, .. } = &mut the_gateway {
+        *id = net.gateway.id();
+    }
+    let the_gateway = says(&laptop, the_gateway).await;
+    assert!(refusal(the_gateway).contains("your gateway"));
+
+    says(&laptop, suspends(&worker)).await.unwrap();
+    let by_a_new_one = says(&phone, resumes(&worker)).await;
+    assert!(refusal(by_a_new_one).contains("this device itself"));
+    says(&laptop, mine(&phone)).await.unwrap();
+    says(&phone, resumes(&worker)).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_suspended_app_isnt_somebody_to_tell() {
+    let net = Net::new().await;
+    let laptop = net.join("laptop", DeviceKind::App).await;
+    net.gateway.set(suspends(&laptop)).unwrap();
+    let phone = net.join("phone", DeviceKind::Phone).await;
+    assert!(!net.is_new(&phone), "nobody could answer");
 }

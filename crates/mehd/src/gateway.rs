@@ -2,6 +2,7 @@ mod adding;
 mod builds;
 mod challenges;
 mod chatgpt;
+mod concerns;
 mod connectors;
 mod git;
 pub mod github;
@@ -13,6 +14,7 @@ mod receipts;
 mod search;
 mod sign_in;
 mod store;
+mod suspending;
 
 pub use builds::folder as builds_folder;
 pub use store::{Audited, StoreError};
@@ -43,6 +45,7 @@ use meh_link::{
         ask::{self, KnownComputer, KnownThread},
         family, for_worker, order, proof_of_key,
     },
+    concern::Concern,
     keys::{DeviceKey, Purpose},
     pairing::{Attempt, Bytes, Code, DeviceKind, Introduction, Offer, PairError, Welcome},
     place::{self, Computer},
@@ -70,6 +73,7 @@ use std::{
     time::{Duration, Instant},
 };
 use store::{Gone, Store};
+use suspending::suspended;
 use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use tracing::{Instrument, Span, field::Empty};
 
@@ -88,6 +92,8 @@ pub enum GatewayError {
     SignedOut,
     #[error("this device isn't paired with the gateway, or was removed")]
     NotPaired,
+    #[error("this device is suspended. Resume it on another one of yours")]
+    Suspended,
     #[error("{0} is offline")]
     Offline(String),
     #[error(
@@ -264,11 +270,6 @@ impl Core {
         }
         let why = format!("only a client can {what}. Open meh, then Settings");
         Err(GatewayError::Worker(why.into()))
-    }
-
-    fn has_somebody_to_tell(&self) -> bool {
-        let mut devices = self.shared.state().devices.values();
-        devices.any(|device| has_a_screen(device) && device.new_since_ms.is_none())
     }
 
     fn only_an_app(&self, id: DeviceId) -> Result<()> {
@@ -850,9 +851,11 @@ impl Gateway {
         let what = op.describe(&core.index.state);
         let mut ops = vec![op];
         ops.extend(another.map(|name| Op::DeviceName { id, name }));
-        let since_ms = core.has_somebody_to_tell().then(now_ms);
-        ops.extend(since_ms.map(|_| Op::DeviceNew { id, since_ms }));
+        let is_asked_about = core.has_somebody_to_tell();
         self.decide(&mut core, ops)?;
+        if is_asked_about {
+            self.raise(&mut core, id, Concern::Joined)?;
+        }
         core.offer = None;
         core.attempts.clear();
         self.note(&core, id, &what, false);
@@ -882,6 +885,7 @@ impl Gateway {
         let proof = proof_of_key(self.0.own, &sign_in.challenge);
         key.verify(Purpose::SignIn, &proof, &sign_in.signature.0)
             .map_err(|_| GatewayError::NotPaired)?;
+        core.not_suspended(sign_in.device)?;
         if !core.used_challenges.is_new(&sign_in.challenge.0) {
             return Err(GatewayError::SignedOut);
         }
@@ -914,7 +918,18 @@ impl Gateway {
         if let Some((odd, in_a_row)) = checked.odd {
             tracing::warn!(%device, in_a_row, "{}", odd.words());
         }
+        if checked.is_copied
+            && let Err(error) = self.raise(core, device, Concern::CopiedKey)
+        {
+            meh_telemetry::report!(error, "couldn't say that a key is in two places");
+        }
         checked.receipt
+    }
+
+    fn forget_receipt(&self, core: &mut Core, device: DeviceId) {
+        if let Err(error) = core.receipts.forget(&core.store, device) {
+            meh_telemetry::report!(&error, "couldn't forget a device's receipt");
+        }
     }
 
     fn who_has(&self, token: &str) -> Result<(DeviceId, watch::Receiver<()>)> {
@@ -997,7 +1012,7 @@ impl Gateway {
 
     fn may_send(&self, core: &Core, change: &Change) -> Result<()> {
         let author = change.stamp.device;
-        let devices = &core.shared.state().devices;
+        core.not_suspended(author)?;
         let why = match &change.op {
             Op::Device { .. } => "a device can only be added with a code",
             Op::Gateway { .. } => "only the gateway says where it is",
@@ -1007,18 +1022,11 @@ impl Gateway {
             Op::DeviceGone { id } if author != self.0.own && author != *id => {
                 return core.only_clients(author, "remove a device");
             }
-            Op::DeviceNew { since_ms, .. } if since_ms.is_some() => {
-                "only the gateway says that a device is new"
+            Op::DeviceConcern { since_ms, .. } => {
+                return self.may_settle(core, author, *since_ms);
             }
-            Op::DeviceNew { .. }
-                if devices
-                    .get(&author)
-                    .is_some_and(|it| it.new_since_ms.is_some()) =>
-            {
-                "this device is new itself. Another one of yours has to say so"
-            }
-            Op::DeviceNew { .. } => {
-                return core.only_clients(author, "say that a device is yours");
+            Op::DeviceSuspended { id, suspended } => {
+                return self.may_suspend(core, author, *id, *suspended);
             }
             _ => return Ok(()),
         };
@@ -1035,24 +1043,13 @@ impl Gateway {
         for what in self.accept(&mut core, changes, Shared::accept)? {
             self.audit(&mut core, device, &what, false);
         }
-        self.trust_who_is_left(&mut core)
-    }
-
-    fn trust_who_is_left(&self, core: &mut Core) -> Result<()> {
-        if core.has_somebody_to_tell() {
-            return Ok(());
-        }
-        let devices = core.shared.state().devices.iter();
-        let left = devices.filter(|(_, it)| has_a_screen(it) && it.new_since_ms.is_some());
-        let since_ms = None;
-        let ops: Vec<_> = left
-            .map(|(id, _)| Op::DeviceNew { id: *id, since_ms })
-            .collect();
-        self.decide(core, ops)
+        self.settle_what_is_moot(&mut core)
     }
 
     pub fn set(&self, op: Op) -> Result<()> {
-        self.decide(&mut self.core(), vec![op])
+        let mut core = self.core();
+        self.decide(&mut core, vec![op])?;
+        self.settle_what_is_moot(&mut core)
     }
 
     fn decide(&self, core: &mut Core, ops: Vec<Op>) -> Result<()> {
@@ -1100,6 +1097,7 @@ impl Gateway {
         let gone = core.gone_in(next.state());
         core.secrets.keep(next.state(), &core.new_secrets)?;
         core.store.put_changes(&newer, &gone)?;
+        let were_suspended = suspended(core.shared.state());
         core.shared = next;
         core.index.state = core.shared.state().clone();
         for profile in &gone.profiles {
@@ -1111,6 +1109,7 @@ impl Gateway {
         for thread in gone.threads {
             self.unlist(core, thread);
         }
+        self.follow_suspensions(core, &were_suspended);
         core.index.newest = core.shared.newest();
         let (state, newest) = (Box::new(core.index.state.clone()), core.index.newest);
         for worker in core.links.keys().copied().collect::<Vec<_>>() {
@@ -1279,16 +1278,9 @@ impl Gateway {
     }
 
     fn cut_off(&self, core: &mut Core, device: DeviceId) {
-        core.tokens.retain(|_, (holder, _)| *holder != device);
-        core.offer = None;
-        core.attempts.clear();
-        core.sessions.remove(&device);
-        if let Err(error) = core.receipts.forget(&core.store, device) {
-            meh_telemetry::report!(&error, "couldn't forget a device's receipt");
-        }
-        core.links.remove(&device);
-        core.adding.remove(&device);
         let gone = core.index.workers.remove(&device);
+        self.shut_out(core, device);
+        self.forget_receipt(core, device);
         core.index.loads.remove(&device);
         if let Some(machine) = gone.and_then(|gone| gone.machine) {
             let took_its_place = core.index.workers.iter();
@@ -1367,7 +1359,13 @@ impl Gateway {
         {
             return;
         }
-        core.links.remove(&worker);
+        self.went_offline(&mut core, worker);
+    }
+
+    fn went_offline(&self, core: &mut Core, worker: DeviceId) {
+        if core.links.remove(&worker).is_none() {
+            return;
+        }
         core.index.loads.remove(&worker);
         if let Some(info) = core.index.workers.get_mut(&worker) {
             (info.online, info.gone_ms) = (false, Some(now_ms()));
@@ -1381,7 +1379,7 @@ impl Gateway {
             });
             self.0.builds_changed.notify_one();
         }
-        self.wake(&core, worker, &Wake::News(ThreadNews::Offline));
+        self.wake(core, worker, &Wake::News(ThreadNews::Offline));
     }
 
     pub fn drop_silent(&self) {

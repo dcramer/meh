@@ -111,6 +111,7 @@ const SILENCE: Duration = Duration::from_secs(40);
 const QUIET_STREAM: Duration = Duration::from_secs(45);
 const SLOWEST_READ: Duration = Duration::from_secs(60);
 const SLOWEST_WORK: Duration = Duration::from_secs(16 * 60);
+pub const SUSPENDED: u16 = 423;
 const SIGN_IN: Duration = Duration::from_secs(20);
 const BIG: usize = 256 * 1024;
 const KEEP_ALIVE: Duration = Duration::from_secs(15);

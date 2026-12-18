@@ -70,7 +70,8 @@ mod tests {
                 group: None,
                 no_threads: false,
                 most_turns: None,
-                new_since_ms: None,
+                concerns: Default::default(),
+                suspended: None,
             };
             bench.index.state.devices.insert(id, device);
         }

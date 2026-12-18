@@ -46,6 +46,7 @@ pub fn tags(index: &Index, id: DeviceId) -> BTreeSet<String> {
 
 pub fn may_run(device: &Device, project: &Project) -> Result<(), String> {
     match &device.group {
+        _ if device.suspended.is_some() => Err(format!("{} is suspended", device.name)),
         _ if device.no_threads => Err(format!("{} doesn't run threads", device.name)),
         Some(group) if !shares(&project.group, &device.group) => {
             Err(format!("{} is only for {group} projects", device.name))
@@ -64,7 +65,7 @@ pub fn runs(index: &Index, id: DeviceId, project: ProjectId) -> Result<(), Strin
 pub fn could_use(state: &State, id: DeviceId, profile: ProfileId) -> bool {
     let both = state.devices.get(&id).zip(state.profiles.get(&profile));
     both.is_some_and(|(device, profile)| {
-        !device.no_threads && (device.group.is_none() || shares(&device.group, &profile.group))
+        device.takes_threads() && (device.group.is_none() || shares(&device.group, &profile.group))
     })
 }
 
@@ -104,7 +105,7 @@ pub fn matching(index: &Index, on: &Where) -> Vec<DeviceId> {
         .copied()
         .filter(|id| match index.state.devices.get(id) {
             Some(device) => {
-                fits(id) && (!device.no_threads || matches!(on, Where::Computer { .. }))
+                fits(id) && (device.takes_threads() || matches!(on, Where::Computer { .. }))
             }
             None => false,
         })
@@ -379,7 +380,8 @@ mod tests {
                 group: None,
                 no_threads: false,
                 most_turns: None,
-                new_since_ms: None,
+                concerns: Default::default(),
+                suspended: None,
             };
             self.index.state.devices.insert(id, device);
             let info = WorkerInfo {

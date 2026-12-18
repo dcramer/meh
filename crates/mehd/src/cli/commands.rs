@@ -235,6 +235,16 @@ pub enum Device {
         #[arg(help = "Take the tag off again", long)]
         remove: bool,
     },
+    #[command(about = "Cut one off until you resume it. Also an app, phone or script")]
+    Suspend {
+        #[arg(add = ArgValueCompleter::new(completions::devices_to_suspend))]
+        device: String,
+    },
+    #[command(about = "Let a suspended one back in")]
+    Resume {
+        #[arg(add = ArgValueCompleter::new(completions::suspended_devices))]
+        device: String,
+    },
     #[command(about = "Cut one off from your gateway. Its threads stay on it")]
     Remove {
         #[arg(add = ArgValueCompleter::new(completions::devices))]
