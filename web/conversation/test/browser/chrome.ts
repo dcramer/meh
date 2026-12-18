@@ -4,6 +4,8 @@ import { IS_STUCK_MS } from "./rest.ts";
 import { temporary } from "./temporary.ts";
 
 type Point = { x: number; y: number };
+
+const HAS_A_MOUSE = "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4";
 type Reply = { result: any } | { error: { message: string } };
 
 export class Tab {
@@ -105,8 +107,15 @@ export class Tab {
     return until(code, async () => (this.#frames.size ? this.inFrame<T>(code) : (null as T)));
   }
 
+  #isTouched = false;
+
   async size(width: number, height: number) {
-    await this.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    await this.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: this.#isTouched });
+  }
+
+  async isTouched() {
+    this.#isTouched = true;
+    await this.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
   }
 
   async clickInFrame(button: string) {
@@ -179,7 +188,7 @@ export async function launch(): Promise<{ tab(): Promise<Tab>; close(): Promise<
   const profile = await temporary("meh-chrome-");
   const chrome: ChildProcess = spawn(
     process.env.CHROME ?? "google-chrome",
-    ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile.path}`, "--no-first-run", "--password-store=basic", "--disable-gpu", "--disable-background-networking", "--proxy-server=direct://", "about:blank"],
+    ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile.path}`, "--no-first-run", "--password-store=basic", "--disable-gpu", HAS_A_MOUSE, "--disable-background-networking", "--proxy-server=direct://", "about:blank"],
     { stdio: ["ignore", "ignore", "pipe"], detached: true, env: { ...process.env, TMPDIR: profile.path } },
   );
   profile.usedBy(chrome);

@@ -16,7 +16,7 @@ function watch(longestSoon: number, isStuck: number) {
   const waiting = new Map<string, Waiting>();
   const loaded = new WeakSet<EventTarget>();
   const answers = new Map<number, (steps: number) => void>();
-  const real = { setTimeout: window.setTimeout.bind(window), requestAnimationFrame: window.requestAnimationFrame.bind(window) };
+  const real = { setTimeout: window.setTimeout.bind(window), setInterval: window.setInterval.bind(window), clearInterval: window.clearInterval.bind(window), requestAnimationFrame: window.requestAnimationFrame.bind(window) };
   let steps = 0;
   let asked = 0;
 
@@ -69,7 +69,15 @@ function watch(longestSoon: number, isStuck: number) {
 
   const frames = () => [...document.querySelectorAll("iframe")];
   const stepsIn = (frame: HTMLIFrameElement) => new Promise<number>((answer) => {
-    answers.set(++asked, answer);
+    const isGone = real.setInterval(() => {
+      if (frame.isConnected) return;
+      real.clearInterval(isGone);
+      answer(0);
+    }, 50);
+    answers.set(++asked, (its) => {
+      real.clearInterval(isGone);
+      answer(its);
+    });
     frame.contentWindow!.postMessage({ asksIfAtRest: asked }, "*");
   });
   const drawn = async () => {

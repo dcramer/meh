@@ -14,6 +14,7 @@ export async function start() {
 
   async function open(name: string, options: { before?: string; theme?: Theme; motion?: Motion; width?: number; height?: number; device?: Capabilities["device"]; edit?: (scene: Scene) => void } = {}) {
     const tab = await chrome.tab();
+    if (options.device === "phone") await tab.isTouched();
     await tab.size(options.width ?? 1000, options.height ?? 900);
     await tab.inject(WATCH);
     await tab.inject(

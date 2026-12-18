@@ -386,6 +386,7 @@ test("a thread opens where you left it, or at the end if that's gone", async () 
   await tab.run("document.querySelector('.scroll').scrollTop -= 3000");
   await tab.until("return posted.some((m) => m.call === 'place' && m.place)");
   const place = await tab.run<{ key: string; offset: number }>("return posted.findLast((m) => m.call === 'place').place");
+  assert.ok(place.offset < 900, `it remembers something ${place.offset} down a window of 900`);
   const box = "document.querySelector('.scroll')";
   const load = (at: object | null) => tab.run(`meh.load(${JSON.stringify(scene.thread)}, ${JSON.stringify(scene.summary)}, ${JSON.stringify(scene.events)}, ${JSON.stringify(at)})`);
   const top = `return document.querySelector('.entry[data-key="${place.key}"], .turn[data-key="${place.key}"]').getBoundingClientRect().top - document.querySelector('.scroll').getBoundingClientRect().top`;

@@ -85,8 +85,8 @@ export class Scroll {
 
   #holdsBadly(node: Element): boolean {
     const { top, bottom } = node.getBoundingClientRect();
-    const start = this.#box.getBoundingClientRect().top;
-    return bottom <= start || (top < start && node.matches(".turn"));
+    const { top: start, bottom: end, height } = this.#box.getBoundingClientRect();
+    return bottom <= start || (height > 0 && top >= end) || (top < start && node.matches(".turn"));
   }
 
   keep(node: Element, change: () => void, isGrowing = false) {
