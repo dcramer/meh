@@ -99,6 +99,10 @@ impl Agent for Started {
     fn is_signed_in(&self) -> bool {
         self.agent.is_signed_in()
     }
+
+    fn can_rest(&self) -> bool {
+        self.agent.can_rest()
+    }
 }
 
 type Incomings = mpsc::UnboundedReceiver<Incoming>;

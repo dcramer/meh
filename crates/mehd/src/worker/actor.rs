@@ -1,5 +1,6 @@
 pub(super) mod cut_off;
 pub(super) mod folder;
+mod resting;
 pub(super) mod starting_over;
 
 use super::{
@@ -103,6 +104,7 @@ impl Shared {
             out_of_room: false,
             is_quitting: false,
             settling: vec![],
+            rests_at: None,
         })
     }
 
@@ -176,6 +178,7 @@ pub(super) struct Actor {
     out_of_room: bool,
     is_quitting: bool,
     settling: Vec<oneshot::Sender<Result<()>>>,
+    rests_at: Option<tokio::time::Instant>,
 }
 
 impl Actor {
@@ -190,6 +193,7 @@ impl Actor {
             }
             let is_behind = self.is_behind();
             let resume = self.resume_in();
+            let rests_at = self.when_to_rest();
             tokio::select! {
                 command = commands.recv() => {
                     let Some((command, reply)) = command else { return };
@@ -216,7 +220,11 @@ impl Actor {
                     let _ = reply.send(result);
                     self.deliver().await;
                 }
-                output = next_output(&mut self.agent) => self.output(output).await,
+                output = next_output(&mut self.agent) => {
+                    self.rests_at = None;
+                    self.output(output).await;
+                }
+                () = resting::comes(rests_at) => self.rest().await,
                 () = sleep(resume), if resume.is_some() => self.resume(self.why_now()).await,
                 () = tokio::time::sleep(WRITE_AGAIN), if is_behind => {
                     if self.write_rest().is_ok() {
@@ -713,12 +721,8 @@ impl Actor {
     }
 
     async fn stop_background(&mut self) {
-        if let Some((agent, _)) = self.agent.take() {
-            let stopped = tokio::time::timeout(CLOSES_WITHIN, agent.close()).await;
-            if !matches!(stopped, Ok(Ok(()))) {
-                tracing::warn!("gen_ai.conversation.id" = %self.thread, "an agent didn't close");
-            }
-        }
+        self.close_agent().await;
+        self.agent = None;
         self.cut_off_background("Stopped this in the background");
     }
 

@@ -82,6 +82,9 @@ pub trait Agent: Send + Sync {
     fn is_signed_in(&self) -> bool {
         true
     }
+    fn can_rest(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

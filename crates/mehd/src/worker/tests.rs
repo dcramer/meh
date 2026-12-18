@@ -29,6 +29,8 @@ use meh_proto::{
 };
 use std::{path::Path, process::Command as Process, time::Duration};
 
+mod resting;
+
 const TURNS_ALONE: usize = MOST_WAKES as usize;
 
 #[derive(Default)]
@@ -48,6 +50,8 @@ struct Script {
     has_no_accounts: bool,
     names_threads: bool,
     titles: Vec<Option<String>>,
+    is_busy: bool,
+    closes_after: Option<Arc<tokio::sync::Notify>>,
 }
 
 #[derive(Clone, Default)]
@@ -133,7 +137,16 @@ impl Agent for Fake {
     }
     fn close(&self) -> Reply<'_, ()> {
         self.hear("close", &[]);
-        Box::pin(async { Ok(()) })
+        let closes_after = self.0.lock().unwrap().closes_after.clone();
+        Box::pin(async move {
+            if let Some(closes_after) = closes_after {
+                closes_after.notified().await;
+            }
+            Ok(())
+        })
+    }
+    fn can_rest(&self) -> bool {
+        !self.0.lock().unwrap().is_busy
     }
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()> {
         self.hear("stop_task", &[Block::text(task)]);
@@ -188,6 +201,13 @@ fn finished(end: TurnEnd) -> EventKind {
     EventKind::TurnFinished {
         end,
         usage: Usage::default(),
+    }
+}
+
+fn one_turn() -> Limits {
+    Limits {
+        turns: 1,
+        ..Limits::default()
     }
 }
 
@@ -488,7 +508,7 @@ async fn one_thing_in_the_background_can_be_stopped_by_itself() {
 async fn an_update_puts_off_new_turns_and_lets_the_others_finish() {
     let mut bench = Bench::new();
     let store = Store::open(&bench.dir.join("threads.db")).unwrap();
-    bench.worker = Worker::start_with(store, Arc::new(bench.fake.clone()), 1).unwrap();
+    bench.worker = Worker::start_with(store, Arc::new(bench.fake.clone()), one_turn()).unwrap();
     bench.updates = bench.worker.updates();
     let is_over = |kind: &EventKind| matches!(kind, EventKind::TurnFinished { .. });
     bench.thread("one").await;
@@ -557,7 +577,7 @@ async fn a_turn_can_start_anyway_while_an_update_holds_the_others() {
 async fn one_that_starts_anyway_still_waits_for_a_free_place() {
     let mut bench = Bench::new();
     let store = Store::open(&bench.dir.join("threads.db")).unwrap();
-    bench.worker = Worker::start_with(store, Arc::new(bench.fake.clone()), 1).unwrap();
+    bench.worker = Worker::start_with(store, Arc::new(bench.fake.clone()), one_turn()).unwrap();
     bench.updates = bench.worker.updates();
     bench.thread("one").await;
     bench.started().await;
@@ -836,7 +856,7 @@ async fn a_slow_database_holds_up_nothing_else() {
 async fn a_busy_computer_runs_threads_in_turn() {
     let mut bench = Bench::new();
     let store = Store::open(&bench.dir.join("threads.db")).unwrap();
-    bench.worker = Worker::start_with(store, Arc::new(bench.fake.clone()), 1).unwrap();
+    bench.worker = Worker::start_with(store, Arc::new(bench.fake.clone()), one_turn()).unwrap();
     bench.updates = bench.worker.updates();
     bench.thread("one").await;
     bench.started().await;

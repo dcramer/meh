@@ -43,6 +43,8 @@ pub struct Translator {
     jobs: Vec<Job>,
     has_asked: bool,
     just_ended: bool,
+    watches: bool,
+    says_what_it_plans: bool,
     wake_ups: Vec<WakeUp>,
     told_wake_ups: Vec<WakeUp>,
 }
@@ -66,6 +68,8 @@ impl Translator {
             jobs: vec![],
             has_asked: false,
             just_ended: false,
+            watches: false,
+            says_what_it_plans: false,
             wake_ups: vec![],
             told_wake_ups: vec![],
         }
@@ -110,6 +114,12 @@ impl Translator {
 
     pub fn may_go_on(&self) -> bool {
         self.just_ended
+    }
+
+    pub fn can_rest(&self) -> bool {
+        let is_at_work = self.in_turn || self.just_ended || !self.background.is_empty();
+        let goes_on = self.watches || !self.wake_ups.is_empty();
+        self.says_what_it_plans && !is_at_work && !goes_on
     }
 
     pub fn did_not_go_on(&mut self) -> Vec<Output> {
@@ -206,6 +216,7 @@ impl Translator {
     }
 
     pub fn plans(&mut self, wake_ups: &Value) -> Vec<Output> {
+        self.says_what_it_plans = true;
         self.wake_ups = wake_ups
             .as_array()
             .into_iter()
@@ -225,11 +236,12 @@ impl Translator {
     }
 
     fn background(&mut self, tasks: &Value) -> Vec<Output> {
+        let is_watcher = |task: &&Value| task["ambient"] == true;
+        let tasks = tasks.as_array().map_or(&[][..], Vec::as_slice);
+        self.watches = tasks.iter().any(|task| is_watcher(&task));
         let tasks: Vec<_> = tasks
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|task| task["ambient"] != true)
+            .iter()
+            .filter(|task| !is_watcher(task))
             .filter_map(|task| {
                 Some(BackgroundTask {
                     id: task["task_id"].as_str()?.to_owned(),
@@ -908,6 +920,36 @@ mod tests {
             events(claude.message(&changed(json!([watcher])), NOW)),
             [EventKind::Background { tasks: vec![] }]
         );
+    }
+
+    #[test]
+    fn can_rest_once_nothing_runs_and_it_has_said_that_nothing_is_planned() {
+        let mut claude = Translator::new("/work");
+        assert!(!claude.can_rest(), "a resumed one may still plan something");
+        claude.begin();
+        claude.plans(&json!([]));
+        assert!(!claude.can_rest(), "a turn");
+        claude.message(&over("human"), NOW);
+        assert!(claude.can_rest());
+
+        claude.message(&runs(&["tests"]), NOW);
+        assert!(!claude.can_rest(), "something in the background");
+        claude.message(&runs(&[]), NOW);
+        assert!(!claude.can_rest(), "it may go on with what ended");
+        claude.did_not_go_on();
+        assert!(claude.can_rest());
+
+        let watcher = json!({"task_id": "w1", "description": "Watch the log", "ambient": true});
+        let watches = |tasks: Value| json!({"type": "system", "subtype": "background_tasks_changed", "tasks": tasks});
+        claude.message(&watches(json!([watcher])), NOW);
+        assert!(!claude.can_rest(), "a watcher nobody sees");
+        claude.message(&watches(json!([])), NOW);
+        assert!(claude.can_rest());
+
+        claude.plans(&json!([{"id": "c1", "prompt": "Look again"}]));
+        assert!(!claude.can_rest(), "it goes on by itself later");
+        claude.plans(&json!([]));
+        assert!(claude.can_rest());
     }
 
     #[test]

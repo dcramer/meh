@@ -2,7 +2,8 @@ use crate::{
     network::without_the_internet,
     offline::{Offline, ends, processes_of},
 };
-use meh_proto::{event::TurnEnd, profile::Harness, thread::Mark};
+use meh_proto::{event::TurnEnd, id::ThreadId, profile::Harness, thread::Mark};
+use mehd::worker::Limits;
 use serde_json::json;
 use std::{process::Command, time::Duration};
 
@@ -31,6 +32,70 @@ async fn goes_on_after_its_idle_agent_exits(harness: Harness) {
         assert_eq!(now.as_ref(), Some(&session), "{harness:?}");
     }
     worker.delete(thread).await.unwrap();
+}
+
+const SOON: Duration = Duration::from_secs(1);
+
+fn names_of(thread: ThreadId) -> Vec<String> {
+    let name = |pid: &String| std::fs::read_to_string(format!("/proc/{pid}/comm")).ok();
+    let mut names: Vec<_> = processes_of(thread).iter().filter_map(name).collect();
+    names.sort();
+    names.iter().map(|name| name.trim().to_owned()).collect()
+}
+
+async fn only_the_server_is_left(thread: ThreadId) {
+    for _ in 0..200 {
+        if names_of(thread) == ["sleep"] {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the agent never stopped: {:?}", names_of(thread));
+}
+
+async fn stops_while_idle_and_comes_back(harness: Harness) {
+    let offline = Offline::new(harness, false).await;
+    let limits = Limits {
+        rests_after: SOON,
+        ..Limits::default()
+    };
+    let (_agents, worker) = offline.start_with(limits);
+    let mut updates = worker.updates();
+    let serve = "setsid nohup sleep 60 < /dev/null > /dev/null 2>&1 &";
+    let (serve, runs_on) = match harness {
+        Harness::ClaudeCode => (
+            format!("Use Bash {}", json!({"command": serve})),
+            json!({"command": "sleep 9", "run_in_background": true}),
+        ),
+        _ => (
+            format!("Use exec_command {}", json!({"cmd": serve})),
+            json!({"cmd": "sleep 9", "yield_time_ms": 300}),
+        ),
+    };
+    let thread = offline.thread(&worker, &serve).await;
+    assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
+    let session = worker.local(thread).unwrap().session.unwrap();
+    for said in ["Is it dry?", "Is it dry now?"] {
+        only_the_server_is_left(thread).await;
+        offline.say(&worker, thread, said).await;
+        assert_eq!(ends(&mut updates).await, TurnEnd::Finished, "{harness:?}");
+        let heard = offline.last_heard(said);
+        assert_eq!(heard.matches(said).count(), 1, "{heard}");
+        assert!(heard.contains("setsid nohup"), "{heard}");
+        assert_eq!(worker.local(thread).unwrap().session, Some(session.clone()));
+    }
+
+    let tool = serve.split(' ').nth(1).unwrap();
+    let runs_on = format!("Use {tool} {runs_on}");
+    offline.say(&worker, thread, &runs_on).await;
+    assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
+    tokio::time::sleep(SOON * 4).await;
+    let names = names_of(thread);
+    let sleeps = names.iter().filter(|name| *name == "sleep").count();
+    assert_eq!(sleeps, 2, "what it left running died: {names:?}");
+    only_the_server_is_left(thread).await;
+    worker.delete(thread).await.unwrap();
+    assert!(names_of(thread).is_empty());
 }
 
 async fn says_what_it_goes_on_with() {
@@ -85,4 +150,16 @@ fn claude_goes_on_after_it_exits_while_idle() {
 #[ignore = "needs `npm ci` in agents/"]
 fn codex_goes_on_after_it_exits_while_idle() {
     without_the_internet(goes_on_after_its_idle_agent_exits(Harness::Codex));
+}
+
+#[test]
+#[ignore = "needs `npm ci` in agents/"]
+fn claude_stops_while_idle_and_comes_back() {
+    without_the_internet(stops_while_idle_and_comes_back(Harness::ClaudeCode));
+}
+
+#[test]
+#[ignore = "needs `npm ci` in agents/"]
+fn codex_stops_while_idle_and_comes_back() {
+    without_the_internet(stops_while_idle_and_comes_back(Harness::Codex));
 }

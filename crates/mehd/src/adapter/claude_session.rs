@@ -540,6 +540,10 @@ impl Agent for Claude {
     fn answer(&self, _: QuestionId, _: &str) -> Result<(), String> {
         Err("Claude isn't waiting for an answer".to_owned())
     }
+
+    fn can_rest(&self) -> bool {
+        self.translator.lock().unwrap().can_rest()
+    }
 }
 
 #[cfg(test)]

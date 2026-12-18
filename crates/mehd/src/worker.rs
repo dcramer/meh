@@ -41,6 +41,7 @@ use std::{
         Arc, Mutex, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
+    time::Duration,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
@@ -229,6 +230,7 @@ type Ask = (Command, oneshot::Sender<Result<()>>);
 struct Shared {
     store: Aside<Store>,
     slots: Slots,
+    rests_after: Duration,
     name: Mutex<String>,
     launcher: Arc<dyn Launcher>,
     updates: broadcast::Sender<Update>,
@@ -273,6 +275,21 @@ fn turns_here(chosen: Option<u32>) -> u32 {
     chosen.unwrap_or_else(|| usual_turns(u32::try_from(cores).unwrap_or(u32::MAX)))
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    pub turns: u32,
+    pub rests_after: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            turns: turns_here(None),
+            rests_after: Duration::from_secs(10 * 60),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Worker {
     shared: Arc<Shared>,
@@ -292,15 +309,20 @@ pub fn news_of(title: &str, end: SubthreadEnd, summary: &str) -> String {
 impl Worker {
     pub fn start(store: Store, launcher: Arc<dyn Launcher>) -> Result<Self> {
         let most = store.setting(MOST_TURNS)?;
-        Self::start_with(store, launcher, turns_here(most))
+        let limits = Limits {
+            turns: turns_here(most),
+            ..Limits::default()
+        };
+        Self::start_with(store, launcher, limits)
     }
 
-    pub fn start_with(store: Store, launcher: Arc<dyn Launcher>, most: u32) -> Result<Self> {
+    pub fn start_with(store: Store, launcher: Arc<dyn Launcher>, limits: Limits) -> Result<Self> {
         let (updates, _) = broadcast::channel(1024);
         let threads = store.all()?;
         let shared = Arc::new(Shared {
             store: Aside::new(store),
-            slots: Slots::new(most),
+            slots: Slots::new(limits.turns),
+            rests_after: limits.rests_after,
             name: Mutex::new("this device".to_owned()),
             launcher,
             updates,

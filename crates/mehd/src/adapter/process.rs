@@ -1,20 +1,22 @@
 use std::{
     process::{Command, Stdio},
+    sync::Mutex,
     time::Duration,
 };
 use tokio::process::{Child, ChildStdin, ChildStdout};
 
-pub struct Process(Option<Child>);
+pub struct Process(Mutex<Option<Child>>);
 
 const GRACE: Duration = Duration::from_secs(5);
 
 impl Process {
     pub fn new(child: Child) -> Self {
-        Self(Some(child))
+        Self(Mutex::new(Some(child)))
     }
 
-    pub async fn end(mut self) {
-        if let Some(child) = self.0.take() {
+    pub async fn end(&self) {
+        let child = self.0.lock().unwrap().take();
+        if let Some(child) = child {
             signal(&child, "-TERM");
             insist(child).await;
         }
@@ -23,7 +25,7 @@ impl Process {
 
 impl Drop for Process {
     fn drop(&mut self) {
-        let Some(child) = self.0.take() else {
+        let Some(child) = self.0.lock().unwrap().take() else {
             return;
         };
         signal(&child, "-TERM");
@@ -36,6 +38,7 @@ impl Drop for Process {
 async fn insist(mut child: Child) {
     if tokio::time::timeout(GRACE, child.wait()).await.is_err() {
         signal(&child, "-KILL");
+        let _ = child.wait().await;
     }
 }
 

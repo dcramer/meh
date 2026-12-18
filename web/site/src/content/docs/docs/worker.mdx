@@ -32,9 +32,13 @@ A thread has one turn at a time, so two clients can't start two. What you write 
 
 A worker runs as many turns at once as it has cores, from 4 to 16. **Agent limit** on the device's page under
 **Settings > Devices** sets another number, up to 100. A higher one starts threads that wait right away. With a lower
-one, what's running gets to finish. Threads that wait say how many start before them.
+one, what's running gets to finish. Threads that wait say how many start before them. A thread that's waiting for you
+gives up its place.
 
-A thread that's waiting for you gives up its place, but its agent stays in memory until the thread is archived.
+An agent that has had nothing to do for 10 minutes stops, so it doesn't take up memory. Your next message starts it
+again in the same session, and what it left running on its own, such as a dev server, carries on. It doesn't stop while
+it has asked you something, runs something in the background or plans to carry on by itself. Antigravity always stays,
+because it doesn't say what it still runs.
 
 ## How busy it is
 

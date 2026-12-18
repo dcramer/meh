@@ -18,7 +18,7 @@ use meh_proto::{
 };
 use serde_json::{Map, Value, json};
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex},
@@ -97,6 +97,51 @@ struct State {
     turn: Option<String>,
     last_finished: Option<String>,
     asking: Option<Asking>,
+    commands: HashSet<String>,
+    helpers: HashSet<String>,
+}
+
+impl State {
+    fn can_rest(&self) -> bool {
+        let is_at_work = self.turn.is_some() || self.asking.is_some();
+        let has_left_something = !self.commands.is_empty() || !self.helpers.is_empty();
+        self.last_finished.is_some() && !is_at_work && !has_left_something
+    }
+
+    fn saw(&mut self, main: &str, thread: &str, method: &str, params: &Value) {
+        let item = &params["item"];
+        let command = item["id"]
+            .as_str()
+            .filter(|_| item["type"] == "commandExecution");
+        match (method, command) {
+            ("item/started", Some(id)) => drop(self.commands.insert(id.to_owned())),
+            ("item/completed", Some(id)) => drop(self.commands.remove(id)),
+            _ => {}
+        }
+        if thread != main {
+            return self.saw_helper(thread, method, params);
+        }
+        let turn = params["turn"]["id"].as_str().map(str::to_owned);
+        match method {
+            "turn/started" => self.turn = turn,
+            "turn/completed" => {
+                (self.turn, self.last_finished, self.asking) = (None, turn, None);
+            }
+            _ => {}
+        }
+    }
+
+    fn saw_helper(&mut self, helper: &str, method: &str, params: &Value) {
+        match (method, params["status"]["type"].as_str()) {
+            ("turn/started", _) | ("thread/status/changed", Some("active")) => {
+                self.helpers.insert(helper.to_owned());
+            }
+            ("turn/completed" | "thread/closed", _) | ("thread/status/changed", Some(_)) => {
+                self.helpers.remove(helper);
+            }
+            _ => {}
+        }
+    }
 }
 
 pub struct Session {
@@ -494,6 +539,10 @@ impl Session {
         Ok(())
     }
 
+    pub fn can_rest(&self) -> bool {
+        self.state.lock().unwrap().can_rest()
+    }
+
     fn running(&self) -> Result<String> {
         self.state
             .lock()
@@ -536,7 +585,10 @@ impl Agent for Codex {
     }
 
     fn close(&self) -> Reply<'_, ()> {
-        Box::pin(async { Ok(()) })
+        Box::pin(async {
+            self.process.end().await;
+            Ok(())
+        })
     }
 
     fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
@@ -547,6 +599,10 @@ impl Agent for Codex {
         self.session
             .answer(question, answer)
             .map_err(|e| e.to_string())
+    }
+
+    fn can_rest(&self) -> bool {
+        self.session.can_rest()
     }
 }
 
@@ -621,16 +677,9 @@ impl Pump {
     }
 
     fn notification(&mut self, method: &str, params: &Value) {
-        if params["threadId"] == self.thread.as_str() {
-            let turn = params["turn"]["id"].as_str().map(str::to_owned);
+        if let Some(thread) = params["threadId"].as_str() {
             let mut state = self.state.lock().unwrap();
-            match method {
-                "turn/started" => state.turn = turn,
-                "turn/completed" => {
-                    (state.turn, state.last_finished, state.asking) = (None, turn, None);
-                }
-                _ => {}
-            }
+            state.saw(&self.thread, thread, method, params);
         }
         for output in self.translator.notification(method, params, now_ms()) {
             let _ = self.outputs.send(output);
@@ -960,6 +1009,32 @@ mod tests {
         assert_eq!(outputs.recv().await, None);
         let sent = session.send(&[Block::text("hello")]).await;
         assert_eq!(NotSent::from(sent.unwrap_err()), NotSent::Stopped);
+    }
+
+    #[test]
+    fn codex_can_rest_once_nothing_it_or_a_helper_started_still_runs() {
+        let mut state = State::default();
+        assert!(!state.can_rest(), "it hasn't had a turn yet");
+        let mut saw = |thread: &str, method: &str, params: Value| {
+            state.saw("main", thread, method, &params);
+            state.can_rest()
+        };
+        let command = json!({"item": {"type": "commandExecution", "id": "c1"}});
+        let says = json!({"item": {"type": "agentMessage", "id": "m1"}});
+        let turn = json!({"turn": {"id": "t1"}});
+        let status = |kind: &str| json!({"status": {"type": kind}});
+        assert!(!saw("main", "turn/started", turn.clone()));
+        assert!(!saw("main", "item/started", command.clone()));
+        assert!(!saw("main", "item/started", says));
+        assert!(!saw("main", "turn/completed", turn.clone()), "it left c1");
+        assert!(saw("main", "item/completed", command.clone()));
+
+        assert!(!saw("helper", "turn/started", turn.clone()));
+        assert!(!saw("helper", "item/started", command.clone()));
+        assert!(!saw("helper", "turn/completed", turn), "it left c1");
+        assert!(saw("helper", "item/completed", command));
+        assert!(!saw("helper", "thread/status/changed", status("active")));
+        assert!(saw("helper", "thread/status/changed", status("idle")));
     }
 
     #[tokio::test]

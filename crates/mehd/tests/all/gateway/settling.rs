@@ -1,6 +1,6 @@
 use super::*;
 use meh_link::shared::Setup;
-use mehd::worker::NewThread;
+use mehd::worker::{Limits, NewThread};
 
 fn new(net: &Net, n: u64, text: &str, script: Option<&str>) -> NewThread {
     NewThread {
@@ -37,7 +37,11 @@ fn is_over(worker: &Worker, thread: ThreadId) {
 async fn once_a_worker_is_settled_nothing_is_left_to_happen() {
     let net = Net::new().await;
     let store = Store::open(&net.dir.join("threads.db")).unwrap();
-    let worker = Worker::start_with(store, net.echoes.clone(), 1).unwrap();
+    let one_turn = Limits {
+        turns: 1,
+        ..Limits::default()
+    };
+    let worker = Worker::start_with(store, net.echoes.clone(), one_turn).unwrap();
     let mut threads = vec![];
     for n in (1..10).rev() {
         let script = (n == 9).then_some("sleep 0.3");

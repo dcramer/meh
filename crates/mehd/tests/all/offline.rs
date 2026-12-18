@@ -23,7 +23,7 @@ use mehd::{
     door::Door,
     install::Installer,
     store::Store,
-    worker::{NewThread, Update, Worker},
+    worker::{Limits, NewThread, Update, Worker},
 };
 use serde_json::{Value, json};
 use std::{
@@ -36,10 +36,21 @@ use tokio::sync::broadcast::Receiver;
 
 type Heard = Arc<Mutex<Vec<String>>>;
 
+fn tool_to_use(request: &Value) -> Option<(&str, &str)> {
+    let last = request["input"].as_array()?.last()?;
+    let text = last["content"][0]["text"].as_str()?;
+    text.strip_prefix("Use ")?.split_once(' ')
+}
+
 async fn as_openai(State(heard): State<Heard>, Json(request): Json<Value>) -> Response {
     heard.lock().unwrap().push(request["input"].to_string());
-    let said = json!({"type": "message", "role": "assistant", "id": "m",
-        "content": [{"type": "output_text", "text": "Done."}]});
+    let said = match tool_to_use(&request) {
+        Some((name, input)) => json!({"type": "function_call", "id": "f",
+            "call_id": format!("call_{}", rand::random::<u32>()), "name": name,
+            "arguments": input}),
+        None => json!({"type": "message", "role": "assistant", "id": "m",
+            "content": [{"type": "output_text", "text": "Done."}]}),
+    };
     let usage = json!({"input_tokens": 3, "output_tokens": 1, "total_tokens": 4});
     let events = [
         json!({"type": "response.created", "response": {"id": "r"}}),
@@ -134,6 +145,10 @@ impl Offline {
     }
 
     pub fn start(&self) -> (Arc<Agents>, Worker) {
+        self.start_with(Limits::default())
+    }
+
+    pub fn start_with(&self, limits: Limits) -> (Arc<Agents>, Worker) {
         let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../agents");
         let programs = Programs {
             openai: String::new(),
@@ -148,7 +163,7 @@ impl Offline {
         };
         agents.set_profile(self.profile, self.harness, sign_in);
         let store = Store::open(&self.dir.join("threads.db")).unwrap();
-        let worker = Worker::start(store, agents.clone()).unwrap();
+        let worker = Worker::start_with(store, agents.clone(), limits).unwrap();
         (agents, worker)
     }
 
