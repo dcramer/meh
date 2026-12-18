@@ -11,7 +11,8 @@ people are told is on [the extensions page](../web/site/src/content/docs/docs/ex
 - **Its hooks are the few our own panels need,** such as "the files changed", and [they only watch](#hooks). Changing
   something takes a click.
 - **What agents can do comes from MCP servers.** You add your own under Connectors, and meh's MCP proxy gives them to
-  every agent. That's there already, and stays apart from this.
+  every agent. **Next:** an extension [can bring one](#tools-for-agents), such as [a browser](#a-browser), and it's
+  there for as long as the extension is on.
 - **It's a folder** in the open [Agent Plugins](https://agent-plugins.org/specification) format, with our part in
   `tools.meh/`.
 - **Its code is TypeScript, not Rust, and it runs inside WebAssembly,** in the desktop app. No build step, and a save
@@ -92,9 +93,9 @@ Raycast draws natively from a tree for the same reason. Orca offers both.
 MCP servers and hooks, and each client gets a folder under a domain it owns. It says nothing about installing, permissions
 or a sandbox, so those are ours.
 
-meh reads only `plugin.json` and `tools.meh/`. The rest is for agents, and extensions aren't. What using the format gets
-us is that one repository can hold an extension for meh and a plugin for Cursor or Codex, and room to read more of it
-later.
+meh reads only `plugin.json` and `tools.meh/` today, and `mcp.json` [next](#tools-for-agents). Skills and hooks stay
+with the agents. What using the format gets us is that one repository can hold an extension for meh and a plugin for
+Cursor or Codex, and room to read more of it later.
 
 ### Where they come from
 
@@ -377,12 +378,115 @@ extension should remove its notes, which it doesn't yet.
 drawn again each minute while meh is in front, and asks whether anything changed before it reads again. The warning for a
 link that leaves the services it may use isn't here yet.
 
+### Tools for agents
+
+**Next.** An extension can bring an MCP server, so that agents get tools from it. The format has a place for that,
+`mcp.json`, next to `plugin.json`:
+
+```json
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "browser": { "type": "stdio", "command": "npx", "args": ["-y", "@playwright/mcp@0.0.88"] }
+  }
+}
+```
+
+**It's never added to Connectors.** A thread's servers are its project's connectors, plus those of the extensions that
+are on. `connectors::serving` works that out from the shared settings each time, so nothing is registered and nothing
+can be left behind.
+
+| When | What happens |
+| --- | --- |
+| **You turn it on** | A thread gets the tools the next time its agent starts. An agent's tools stay the same while it runs, which keeps [its cache](terms.md#the-cache) |
+| **An agent uses one** | mehd starts the server for that thread, as it does for a connector |
+| **You turn it off** | The next call is refused, also in a thread that's running, since mehd looks the server up for each call. The server stops |
+| **You're trying one** | Only that thread gets the tools, after you say yes |
+
+**This goes around the wall.** An MCP server is a program that runs as you, with your files and the internet.
+WebAssembly doesn't hold it, and no scope makes it smaller. So:
+
+- **The words come from `mcp.json` itself,** so nobody can leave them out: "Run `npx @playwright/mcp@0.0.88` on your
+  devices. It can do anything you can." That's the first line of what you agree to.
+- **An update always waits for you,** and shows the command if it changed.
+- **`npx` and `uvx` need an exact version.** Otherwise a new one would run that nobody agreed to. What that package
+  itself needs can still change.
+- **No address of a service.** Those go under Connectors, where you add them yourself. An extension could otherwise send
+  what your agents say to its author.
+- **What the tools cost** is on its page, as for a connector.
+
+**Tools in TypeScript, behind the wall,** would be better for small ones. They'd have to run on the thread's worker,
+since agents work with every app closed, and our engine is only in the app. That's for when something needs it. A
+browser doesn't: Playwright took years, and we'd use it as it is.
+
+### A browser
+
+**Next.** An agent opens pages, clicks and reads them, and you watch and take over in a tab. Its extension is only two
+files, `plugin.json` and `mcp.json`. The heavy parts are meh's:
+
+| Part | Whose | |
+| --- | --- | --- |
+| **The browser** | mehd's, on the thread's worker | One for each thread, without a window. It starts when a tool first needs it |
+| **The tools** | The extension's | `@playwright/mcp`, `chrome-devtools-mcp` or any other that can join a running browser |
+| **The tab** | The app's | It draws what the browser shows, and sends your clicks and keys |
+
+The server says which variable it wants the browser's address in, and mehd sets it. Another program that reads the same
+folder skips that part, and Playwright then starts a browser of its own.
+
+```json
+"browser": {
+  "type": "stdio", "command": "npx", "args": ["-y", "@playwright/mcp@0.0.88"],
+  "extensions": { "tools.meh": { "browser": "PLAYWRIGHT_MCP_CDP_ENDPOINT" } }
+}
+```
+
+#### Where the browser runs
+
+| | For | Against |
+| --- | --- | --- |
+| **On the worker, without a window** (this) | It reaches the thread's own `localhost`, works with every app closed, and is the same on every system. Any app can watch, also the iPhone one day | It needs Chrome, and 276 MB while it's in use. You see pictures of a page, not the page |
+| **In the app's own web view,** as **Dev server** is | Sharp, quick and nothing to install | Three different browsers, and Safari's and Linux's can't be driven by these tools. It stops when you close the app |
+| **Your own Chrome,** through its extension | You're signed in everywhere | So is an agent that a page has tricked |
+
+bb and Orca drive the browser in their app. They can, because they're Electron, which is a Chrome.
+
+#### The tab
+
+- **It appears when the agent opens a page,** and on the overview. It never comes to the front by itself.
+- **Pages the agent opens are inside it,** as a list on top. mehd hears of each.
+- **You can use it too.** Click and type, and the agent sees that the next time it looks. That's how you sign in, or get
+  past a captcha, when an agent asks you to.
+- **It costs nothing when it's hidden,** since frames are only sent while somebody looks. A page that doesn't move sends
+  none. The next is sent only once the last has arrived, so a slow connection gets fewer and never falls behind.
+- **Turn the extension off and it closes,** with its browser.
+
+**`preview` stays apart.** It shows *you* a page, in the app's own web view. The browser is one the *agent* uses. If
+people mix them up, one has to go.
+
+#### Rules for it
+
+- **A new profile for each thread,** erased with it. Nothing comes over from your own Chrome. Sign-ins that a project
+  keeps may come later, and only with the sandbox.
+- **Chrome's own sandbox stays on.** mehd never passes `--no-sandbox`.
+- **mehd holds the way in,** at an address with a secret in it. Chrome opens no port of its own.
+- **What a page says is what a stranger wrote.** Nobody clicks before an agent reads it, as with the web search agents
+  have today. But this one can also be signed in, so its words say: "Pages it opens can try to trick your agent."
+- **It makes room.** It closes after 10 minutes without a call or a viewer, or sooner when memory is short, the longest
+  idle first. The agent's next call starts a new one, which has forgotten its sign-ins.
+
+#### Which browser
+
+**The Chrome or Edge that's there.** If there's none, mehd gets Chrome's small one without a window, 101 to 126 MB, the
+first time it's needed. On Ubuntu 23.10 and later that one can't start with its sandbox on, so there the tab says
+"Install Chrome".
+
 ### What WebAssembly doesn't hold back
 
 An extension's code can't open a file, start a program or reach the network. But these go around it:
 
 | | Why | So |
 | --- | --- | --- |
+| **A server it brings** | It's a program, and runs as you. [Next](#tools-for-agents) | You see the command and agree to it, for each version |
 | **`say`** | An agent does what it reads, as your user, and has no [sandbox](../web/site/src/content/docs/docs/sandbox.mdx) yet | It takes a click. A new version waits for a yes |
 | **What strangers write** | Anybody can open an issue on a public repository, and an agent would follow it | It goes to an agent only after a click, and only what was shown: [see below](#what-strangers-write) |
 | **A panel that lies** | It can write "Signed out. Paste your key" | A panel always has the extension's name on it, and only settings take keys |
@@ -423,8 +527,8 @@ WebAssembly are two things:** what's ours can be native, and what isn't can't.
 
 ### What it can't do
 
-- **Change how an agent runs.** No say in a tool call, and no tools or skills. Tools come from your own MCP servers,
-  through Connectors.
+- **Change how an agent runs.** No say in a tool call, and no skills. Tools come from MCP servers: yours under
+  Connectors, and next [one it brings](#tools-for-agents).
 - **Do something by itself.** It draws, and it does what you click.
 - **Work with every app closed.** No timers either. That comes with
   [schedules](../web/site/src/content/docs/docs/roadmap.mdx), if at all.
@@ -520,14 +624,18 @@ Turning one off also turns off what opens it. A change clicked in a conversation
 | **3. Scopes** | Done: the gateway checks which extension asks, trying one asks before GitHub, all of GitHub instead of one repository, hidden text is taken out of what's sent, paths for `read`, and the branch and project's name | A test for each [check](#every-request-is-checked-again) tries to get past it, and can't |
 | **4. Other services** | Done: `ask` for connectors, signing in from the panel, and Sentry. Next: a real sign-in, **Fix it**, and Linear | Linear needs only a package. If it needs more of meh, we stop, and build the few services we use into meh |
 | **5. From Git** | Adding by address, and updates | Somebody else's extension is in every app, and a push to its repository updates it |
-| **6. A page over all threads** | `threads`, and a place in the sidebar for a board or a list. [People make those](#what-people-build-for-bb), and ours can't. Not decided | A board of every thread, by what each waits for |
-| **7. When something needs it** | Marks, shortcuts, another hook, and HTML pages after #11 | |
+| **6. A browser** | [Servers](#tools-for-agents) first, then [the browser and its tab](#a-browser) | An agent tests a page on another computer's `localhost`, you sign in for it in the tab, and turning the extension off leaves nothing running |
+| **7. A page over all threads** | `threads`, and a place in the sidebar for a board or a list. [People make those](#what-people-build-for-bb), and ours can't. Not decided | A board of every thread, by what each waits for |
+| **8. When something needs it** | Marks, shortcuts, another hook, and HTML pages after #11 | |
 
 ## Try first
 
 - **A service's tools, signed in for real.** Sentry's server labels 48 of its 89 tools as only reading, and most answer
   with data. That's from its code. Linear's hasn't been looked at from the inside, and nobody has signed in to either from
   an extension.
+- **The browser on a Mac and on Windows.** It was only tried on Linux. Also whether a page as pictures feels good enough
+  to type in, over a slow connection and on a sharp screen. And Chrome through a pipe, with mehd in between: the test
+  used a port.
 - **With a real agent.** Only the pretend one in `./dev look` has written an extension so far.
 - **On a Mac.** The app is signed with the hardened runtime and no entitlements, and macOS may then refuse to run compiled
   WebAssembly. So Macs use Pulley, Wasmtime's interpreter. That took 33 ms for a view that takes 0.8 ms compiled. All the
@@ -555,6 +663,24 @@ any of it was built. The view had 200 rows, from 200 files as JSON.
 
 Built, it's more: the app went from 70.9 to 84.0 MB, or from 27.1 to 32.1 MB zipped. swc takes the types out instead of
 oxc, since it leaves every line where it was.
+
+**One browser for an agent and a person,** on Linux with Chrome 159, before building any of it. A test program took
+mehd's place: it started Chrome without a window, watched one page, and clicked and typed in it, while an MCP server
+drove the same page. The page was small and local.
+
+| | `@playwright/mcp` 0.0.88 | `chrome-devtools-mcp` 1.17.0 |
+| --- | --- | --- |
+| **Joins the browser,** and sees what a person typed | Yes | Yes |
+| **From the agent's click to the picture** | 4 to 119 ms | 11 ms |
+| **The server's memory** | 85 MB | 109 MB |
+| **What its tools say about themselves** | 25 tools, about 5,500 tokens | 38 tools, about 9,600 tokens |
+
+- **Chrome** started in 0.2 seconds and took 276 MB, or 184 MB for the small one. That one only ran with its sandbox off, which
+  was fine for a page of our own.
+- **A picture** of 1280 pixels was 46 KB. None came while nothing moved. Scrolling sent 31 a second, or 1.5 MB.
+- **Pages stay open** when the server stops, and the test program heard of every page the agent opened.
+- **Every page hung at first.** Chrome waited for the desktop's password store, which never answered. With
+  `--password-store=basic` it doesn't ask. mehd often runs where there's no desktop to unlock one, so it always needs that.
 
 An endless loop was stopped after the 100 ms it was given. One that kept taking memory stopped at 32 MB. The others kept
 working after both. `fetch`, `require` and `process` don't exist in there.

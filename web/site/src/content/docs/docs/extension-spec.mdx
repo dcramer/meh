@@ -145,7 +145,8 @@ author can't make it sound milder.
 | `"say": true` | Message a thread or start one when you click | |
 
 There's no scope for sending without a click, changing anything in a service, reading a conversation, starting a program
-or seeing a sign-in. A meh that doesn't know a scope doesn't load the extension, and says which one it is.
+or seeing a sign-in. [A server it brings](#tools-for-agents) is asked about apart from these. A meh that doesn't know a
+scope doesn't load the extension, and says which one it is.
 
 ## Services and sign-ins
 
@@ -191,6 +192,38 @@ has the same connector.
 you turned off, removed or replaced gets nothing from then on.
 
 **One you're trying asks first.** The panel says "Let it use GitHub?", once in each thread.
+
+## Tools for agents
+
+**Next.** An extension can bring an MCP server, in an `mcp.json` next to `plugin.json`. Agents have its tools while the
+extension is on, and lose them when it's turned off or removed. It never shows up under
+[Connectors](/docs/mcp/).
+
+```json
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "browser": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@playwright/mcp@0.0.88"],
+      "extensions": { "tools.meh": { "browser": "PLAYWRIGHT_MCP_CDP_ENDPOINT" } }
+    }
+  }
+}
+```
+
+| | |
+| --- | --- |
+| `type` | `"stdio"`, for a command on the thread's device. An address goes under Connectors, where people add it themselves |
+| `command`, `args` | What runs, once for each thread, in its folder, when an agent first uses it. `npx` and `uvx` need an exact version |
+| `browser` | The environment variable that gets the address of the thread's browser. Leave it out if it needs none |
+
+A server isn't held back like `main.ts` is: it runs as the person who installs it. So they see the command, and that it
+can do anything they can. Each update asks again.
+
+**With `browser`,** meh runs a Chrome without a window for the thread, and shows it in a tab. The person can click and
+type in it too. An extension with only a server needs no `panel` and no `main.ts`.
 
 ## What it draws
 
