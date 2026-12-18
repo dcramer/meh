@@ -1,9 +1,16 @@
 import type { Call } from "./bridge.ts";
 import { patchInto, el, grows, icon, patch } from "./dom.ts";
 import { type Inline, type Md, type Options, type Target, inline, parse } from "./markdown.ts";
+import { open as opens } from "./motion.ts";
 import { whose } from "./place.ts";
 
 export type Send = (call: Call) => void;
+
+export interface Folds {
+  key: string;
+  opened: Set<string>;
+  keep(node: Element, change: () => void): void;
+}
 
 export class MarkdownView {
   readonly el = el("div", { class: "md" });
@@ -12,10 +19,12 @@ export class MarkdownView {
   #settled = { at: 0, blocks: 0 };
   #send: Send;
   #options: Options;
+  #folds: Folds;
 
-  constructor(send: Send, options: Options = {}) {
+  constructor(send: Send, options: Options = {}, folds: Folds = { key: "", opened: new Set(), keep: (_, change) => change() }) {
     this.#send = send;
     this.#options = options;
+    this.#folds = folds;
   }
 
   update(text: string, live = false) {
@@ -29,7 +38,7 @@ export class MarkdownView {
     blocks.forEach((block, i) => {
       if (this.#raw[first + i] === block.raw) return;
       this.#raw[first + i] = block.raw;
-      const node = drawBlock(block, this.#send);
+      const node = drawBlock(block, this.#send, within(this.#folds, first + i));
       const old = this.el.children[first + i];
       if (!old) this.el.append(node);
       else if (!patchInto(old, node)) old.replaceWith(node);
@@ -47,7 +56,11 @@ function offset(text: string, line: number): number {
   return at;
 }
 
-function drawBlock(block: Md, send: Send): HTMLElement {
+const within = (folds: Folds, at: number | string): Folds => ({ ...folds, key: `${folds.key} ${at}` });
+
+const drawBlocks = (blocks: Md[], send: Send, folds: Folds) => blocks.map((block, i) => drawBlock(block, send, within(folds, i)));
+
+function drawBlock(block: Md, send: Send, folds: Folds): HTMLElement {
   switch (block.is) {
     case "p":
       return el("p", {}, ...drawInline(block.of, send));
@@ -56,14 +69,16 @@ function drawBlock(block: Md, send: Send): HTMLElement {
     case "code":
       return codeBlock(block.text, block.lang, send);
     case "quote":
-      return el("blockquote", {}, ...block.of.map((inner) => drawBlock(inner, send)));
+      return el("blockquote", {}, ...drawBlocks(block.of, send, folds));
+    case "fold":
+      return fold(drawInline(block.head, send), drawBlocks(block.of, send, folds), block.open, folds);
     case "rule":
       return el("hr");
     case "list": {
       const list = block.start === null ? el("ul") : el("ol");
       if (list instanceof HTMLOListElement && block.start !== null) list.start = block.start;
-      for (const item of block.items) {
-        const li = el("li", {}, ...item.of.map((inner) => drawBlock(inner, send)));
+      for (const [i, item] of block.items.entries()) {
+        const li = el("li", {}, ...drawBlocks(item.of, send, within(folds, i)));
         if (item.done !== null) {
           const mark = el("span", { class: "mark", label: item.done ? "Done" : "Not done" }, icon(item.done ? "done" : "pending"));
           mark.setAttribute("role", "img");
@@ -90,6 +105,32 @@ function drawBlock(block: Md, send: Send): HTMLElement {
       return el("div", { class: "wide" }, table);
     }
   }
+}
+
+const openers = new WeakMap<Element, () => void>();
+
+function fold(head: Node[], inside: Node[], isOpenAtFirst: boolean, { key, opened, keep }: Folds): HTMLElement {
+  const changed = `fold ${key}`;
+  const body = el("div", { class: "md" }, ...inside);
+  const show = () => {
+    body.hidden = opened.has(changed) === isOpenAtFirst;
+    button.setAttribute("aria-expanded", String(!body.hidden));
+  };
+  const toggle = () => {
+    if (!opened.delete(changed)) opened.add(changed);
+    show();
+  };
+  const button = el("button", { onclick: () => keep(button, () => {
+    toggle();
+    if (!body.hidden) opens(body);
+  }) }, el("span", {}, ...head), icon("opens"));
+  openers.set(body, toggle);
+  show();
+  return el("div", { class: "details" }, button, body);
+}
+
+export function openAround(node: Element) {
+  for (let at = node.closest(".details > [hidden]"); at; at = at.closest(".details > [hidden]")) openers.get(at)!();
 }
 
 export function drawInline(nodes: Inline[], send: Send): Node[] {

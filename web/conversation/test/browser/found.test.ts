@@ -12,13 +12,14 @@ after(() => host.close());
 const usage = { input: 0, output: 0, cache_read: 0, cache_write: 0 };
 const text = (words: string) => [{ type: "text" as const, text: words }];
 const filler = "A line that says nothing much.\n\n".repeat(40);
+const folded = "<details><summary>Log</summary>\n\n<details><summary>Errors</summary>\n\nIt timed out on SQLx.\n\n</details>\n</details>";
 const told: EventKind[] = [
   { kind: "user_message", id: "asked", device: "laptop", content: text(`${filler}Look at the **refresh token** too.\n\n${filler}`) },
   { kind: "turn_started" },
   { kind: "agent_message", id: "looking", content: text("Looking.") },
   { kind: "step", id: "one", action: "read", subject: "due.rs", status: "done" },
   { kind: "step", id: "two", action: "run", subject: "cargo test refresh_token", status: "done" },
-  { kind: "agent_message", id: "answer", content: text(`${filler}- The Refresh Token is shared.\n- The rest isn't.\n\n${filler}`) },
+  { kind: "agent_message", id: "answer", content: text(`${filler}- The Refresh Token is shared.\n- The rest isn't.\n\n${filler}${folded}`) },
   { kind: "turn_finished", outcome: "finished", usage },
 ];
 
@@ -49,6 +50,7 @@ test("a found line is in view with its words marked, wherever it was hidden", as
   const { tab } = await open();
   assert.deepEqual(await find(tab, 6, ["refresh", "token"]), { marked: ["Refresh", "Token"], inView: true }, "in a long answer");
   assert.deepEqual(await find(tab, 1, ["refresh", "token"]), { marked: ["refresh", "token"], inView: true }, "in a message that was cut");
+  assert.deepEqual(await find(tab, 6, ["sqlx"]), { marked: ["SQLx"], inView: true }, "in a fold inside another");
   const step = await find(tab, 5, ["refresh"]);
   assert.ok(step.inView && step.marked.length >= 1, "in work that was folded");
   await tab.run("document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");

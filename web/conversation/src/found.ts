@@ -1,4 +1,4 @@
-const LINES = "p, li, h1, h2, h3, h4, h5, h6, td, th, pre, blockquote, .step-line, .file";
+const LINES = "p, li, .details > button, h1, h2, h3, h4, h5, h6, td, th, pre, blockquote, .step-line, .file";
 
 const lower = (words: string[]) => [...new Set(words.map((word) => word.toLowerCase()))].filter(Boolean);
 

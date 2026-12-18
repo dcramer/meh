@@ -40,10 +40,11 @@ export class MessageView implements ItemView {
     const texts = content.flatMap(({ block }) => (block.type === "text" ? [block.text] : []));
     this.#said = texts.join("\n\n");
     const plain = what.is === "message" && what.from === "you";
+    const { opened, keep } = this.#context;
     texts.forEach((text, i) => {
       let view = this.#texts[i];
       if (!view) {
-        view = this.#texts[i] = new MarkdownView(this.#context.send, { plain });
+        view = this.#texts[i] = new MarkdownView(this.#context.send, { plain }, { key: `${this.#key} ${i}`, opened, keep });
         this.#words.append(view.el);
       }
       view.update(text, what.is === "said" && what.live);

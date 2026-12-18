@@ -83,11 +83,17 @@ fn sentences(text: &str) -> Vec<String> {
 fn paragraphs(text: &str) -> Vec<String> {
     let mut all = vec![String::new()];
     let mut in_code = false;
+    let mut folds = 0_usize;
     for line in text.lines().map(str::trim) {
         let is_fence = line.starts_with("```") || line.starts_with("~~~");
         in_code ^= is_fence;
+        let is_folded = folds > 0 || line.starts_with("<details");
+        if is_folded && !in_code {
+            folds += line.matches("<details").count();
+            folds = folds.saturating_sub(line.matches("</details>").count());
+        }
         let is_rule = line.len() > 2 && line.chars().all(|c| matches!(c, '-' | '*' | '_'));
-        if is_fence || in_code || line.is_empty() || line.starts_with('|') || is_rule {
+        if is_fence || in_code || is_folded || line.is_empty() || line.starts_with('|') || is_rule {
             all.push(String::new());
             continue;
         }
@@ -216,6 +222,14 @@ mod tests {
         assert_eq!(gist("Done:\n1. One thing\n2. Another"), "Another");
         assert_eq!(gist("One line\nwrapped here"), "One line wrapped here");
         assert_eq!(last("| a | b |\n| - | - |\n"), None, "only a table");
+        assert_eq!(
+            gist("It works.\n\n<details><summary>Log</summary>\n\nA line.\n\n</details>"),
+            "It works."
+        );
+        assert_eq!(
+            gist("<details>\n```\n</details>\n```\nA line.\n</details>\nDone."),
+            "Done."
+        );
     }
 
     #[test]

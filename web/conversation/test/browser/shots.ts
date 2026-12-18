@@ -65,6 +65,8 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "offer-settled", scene: "settled", height: 640 },
   { name: "answered", scene: "answered", height: 900, inset: 96 },
   { name: "shown-page", scene: "shownPages", height: 900 },
+  { name: "folded", scene: "folded", height: 760 },
+  { name: "folded-open", scene: "folded", height: 1000, do: `document.querySelectorAll(".details > button").forEach((b) => b.click())` },
   { name: "failure", scene: "failure", height: 560 },
   { name: "queue", scene: "queue", height: 900, inset: 96, joined: true },
   { name: "editing", scene: "queue", height: 900, inset: 96, joined: true, do: `[...document.querySelectorAll(".tray button")].find((b) => b.title === "Edit").click()` },

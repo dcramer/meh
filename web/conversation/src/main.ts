@@ -9,6 +9,7 @@ import { HeldLine } from "./held.ts";
 import { Log } from "./log.ts";
 import type { ViewContext } from "./item-view.ts";
 import { onSystemMotion } from "./motion.ts";
+import { openAround } from "./markdown-view.ts";
 import { setPlace } from "./place.ts";
 import type { Event, Id, PrCard, SubthreadNow, Summary } from "./proto.ts";
 import { lineWith, pointOut } from "./found.ts";
@@ -336,6 +337,7 @@ function goToWanted() {
   const spot = turns.spot(event);
   if (!spot) return;
   const line = lineWith(conversation.reveal(spot), words);
+  openAround(line);
   scroll.goTo(line, box.clientHeight / 4);
   pointOut(line, words);
   fill();

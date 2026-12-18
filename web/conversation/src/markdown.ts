@@ -1,7 +1,7 @@
 export type Inline =
   | { is: "text"; text: string }
   | { is: "code"; text: string }
-  | { is: "strong" | "em" | "del"; of: Inline[] }
+  | { is: "strong" | "em" | "del" | "kbd" | "sub" | "sup"; of: Inline[] }
   | { is: "link"; to: Target; of: Inline[] }
   | { is: "break" };
 
@@ -12,6 +12,7 @@ export type Md = { raw: string; line: number } & (
   | { is: "heading"; level: number; of: Inline[] }
   | { is: "code"; lang: string; text: string }
   | { is: "quote"; of: Md[] }
+  | { is: "fold"; head: Inline[]; open: boolean; of: Md[] }
   | { is: "list"; start: number | null; items: { done: boolean | null; of: Md[] }[] }
   | { is: "table"; align: Align[]; head: Inline[][]; rows: Inline[][][] }
   | { is: "rule" }
@@ -30,6 +31,10 @@ const HEADING = /^ {0,3}(#{1,6})(?:\s+(.*?))?(?:\s+#+)?\s*$/;
 const RULE = /^ {0,3}(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(?:(\s+)(.*))?$/;
 const QUOTE = /^ {0,3}> ?/;
+const CALLOUT = /^\s*\[!(note|tip|important|warning|caution)\][-+]?\s*(.*)$/i;
+const FOLD = /^ {0,3}<details(?:\s[^<>]*)?>/i;
+const FOLD_MARKS = /<(\/?)details(?:\s[^<>]*)?>/gi;
+const SUMMARY = /^\s*<summary(?:\s[^<>]*)?>([\s\S]*?)<\/summary>/i;
 const DIVIDER = /^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$/;
 
 export function parse(source: string, options: Options = {}): Md[] {
@@ -40,6 +45,7 @@ function blocks(lines: string[], options: Options, depth: number): Md[] {
   const out: Md[] = [];
   const plain = options.plain ?? false;
   let i = 0;
+  let isCommentOpen = false;
   const raw = (from: number) => lines.slice(from, i).join("\n");
 
   while (i < lines.length) {
@@ -52,17 +58,28 @@ function blocks(lines: string[], options: Options, depth: number): Md[] {
 
     const fence = FENCE.exec(line);
     if (fence) {
-      const mark = fence[1]!;
-      const close = new RegExp(`^ {0,3}${mark[0]}{${mark.length},}\\s*$`);
-      const text: string[] = [];
-      i++;
-      while (i < lines.length && !close.test(lines[i]!)) text.push(lines[i++]!);
-      i++;
+      const end = fenceEnd(lines, i, fence[1]!);
+      const text = lines.slice(i + 1, end);
+      i = end + 1;
       out.push({ raw: raw(from), line: from, is: "code", lang: fence[2]!.trim().split(/\s/)[0]!, text: text.join("\n") });
       continue;
     }
 
+    if (!plain && !isCommentOpen && /^ {0,3}<!--/.test(line)) {
+      let end = i;
+      while (end < lines.length && !lines[end]!.includes("-->")) end++;
+      isCommentOpen = end === lines.length;
+      if (!isCommentOpen && /-->\s*$/.test(lines[end]!)) {
+        i = end + 1;
+        continue;
+      }
+    }
+
     if (!plain && depth < DEEPEST) {
+      if (FOLD.test(line)) {
+        out.push(fold());
+        continue;
+      }
       const heading = HEADING.exec(line);
       if (heading) {
         i++;
@@ -79,7 +96,14 @@ function blocks(lines: string[], options: Options, depth: number): Md[] {
         while (i < lines.length && (QUOTE.test(lines[i]!) || (lines[i]!.trim() && !startsBlock(lines, i)))) {
           inner.push(lines[i++]!.replace(QUOTE, ""));
         }
-        out.push({ raw: raw(from), line: from, is: "quote", of: blocks(inner, options, depth + 1) });
+        const callout = CALLOUT.exec(inner[0]!);
+        const of = blocks(callout ? inner.slice(1) : inner, options, depth + 1);
+        if (callout) {
+          const [first, kind, title] = callout;
+          const name: Inline[] = title ? inline(title, options) : [{ is: "text", text: kind![0]!.toUpperCase() + kind!.slice(1).toLowerCase() }];
+          of.unshift({ raw: first, line: 0, is: "p", of: [{ is: "strong", of: name }] });
+        }
+        out.push({ raw: raw(from), line: from, is: "quote", of });
         continue;
       }
       if (ITEM.test(line)) {
@@ -101,6 +125,23 @@ function blocks(lines: string[], options: Options, depth: number): Md[] {
     out.push({ raw: raw(from), line: from, is: "p", of: inline(joined, options) });
   }
   return out;
+
+  function fold(): Md {
+    const from = i;
+    const [opening] = FOLD.exec(lines[from]!)!;
+    const { end, inside } = foldFrom(lines, from, opening.length);
+    i = end + 1;
+    const summary = SUMMARY.exec(inside);
+    const head = summary ? inline(summary[1]!.trim(), options).flatMap(unlinked) : [];
+    return {
+      raw: raw(from),
+      line: from,
+      is: "fold",
+      head: head.length ? head : [{ is: "text", text: "Details" }],
+      open: /\sopen\b/i.test(opening),
+      of: blocks(inside.slice(summary?.[0].length ?? 0).split("\n"), options, depth + 1),
+    };
+  }
 
   function list(): Md {
     const from = i;
@@ -153,7 +194,7 @@ function blocks(lines: string[], options: Options, depth: number): Md[] {
     const rows: Inline[][][] = [];
     i += 2;
     while (i < lines.length && lines[i]!.trim() && lines[i]!.includes("|")) {
-      const row = cells(lines[i++]!);
+      const row = cellsFor(lines[i++]!, head.length);
       rows.push(head.map((_, at) => inline(row[at] ?? "", options)));
     }
     return { raw: raw(from), line: from, is: "table", align, head: head.map((cell) => inline(cell, options)), rows };
@@ -165,6 +206,7 @@ function startsBlock(lines: string[], i: number): boolean {
   const item = ITEM.exec(line);
   return (
     FENCE.test(line) ||
+    FOLD.test(line) ||
     HEADING.test(line) ||
     RULE.test(line) ||
     QUOTE.test(line) ||
@@ -184,10 +226,68 @@ function cells(line: string): string[] {
   return trimmed.split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|"));
 }
 
+function cellsFor(line: string, columns: number): string[] {
+  const row = cells(line);
+  if (row.length <= columns) return row;
+  const whole = cells(line.replace(/(`+)(?!`).*?(?<!`)\1(?!`)/g, (code) => code.replace(/(?<!\\)\|/g, "\\|")));
+  return whole.length === columns ? whole : row;
+}
+
+function fenceEnd(lines: string[], from: number, mark: string): number {
+  const close = new RegExp(`^ {0,3}${mark[0]}{${mark.length},}\\s*$`);
+  let end = from + 1;
+  while (end < lines.length && !close.test(lines[end]!)) end++;
+  return end;
+}
+
+function foldFrom(lines: string[], from: number, start: number): { end: number; inside: string } {
+  let depth = 0;
+  for (let end = from; end < lines.length; end++) {
+    const line = lines[end]!;
+    const fence = FENCE.exec(line);
+    if (fence) {
+      end = fenceEnd(lines, end, fence[1]!);
+      continue;
+    }
+    const withoutCode = line.replace(/`[^`]*`/g, (code) => " ".repeat(code.length));
+    for (const mark of withoutCode.matchAll(FOLD_MARKS)) {
+      depth += mark[1] ? -1 : 1;
+      if (depth) continue;
+      const last = line.slice(0, mark.index) + line.slice(mark.index + mark[0].length);
+      return { end, inside: [...lines.slice(from, end), last].join("\n").slice(start) };
+    }
+  }
+  return { end: lines.length, inside: lines.slice(from).join("\n").slice(start) };
+}
+
 const indentOf = (line: string) => line.length - line.trimStart().length;
 
 const ESCAPABLE = /[!-/:-@[-`{-~]/;
 const WORD = /[\p{L}\p{N}_]/u;
+
+const BREAK = /^<br\s*\/?>[ \t]*\n?/i;
+const TAG = /^<(b|strong|i|em|s|del|code|kbd|sub|sup)>/;
+const TAGS = { b: "strong", strong: "strong", i: "em", em: "em", s: "del", del: "del", kbd: "kbd", sub: "sub", sup: "sup" } as const;
+const ENTITY = /^&(?:#(\d{1,7})|#x([\da-f]{1,6})|([a-z]{2,8}));/i;
+const ENTITIES: Record<string, string> = {
+  amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: "\u00a0", ndash: "–", mdash: "—", hellip: "…", middot: "·", bull: "•",
+  lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", larr: "←", rarr: "→", uarr: "↑", darr: "↓", harr: "↔", times: "×", divide: "÷",
+  plusmn: "±", ne: "≠", le: "≤", ge: "≥", asymp: "≈", deg: "°", micro: "µ", check: "✓", cross: "✗", copy: "©", reg: "®", trade: "™",
+};
+
+function character([, decimal, hex, name]: RegExpExecArray): string | null {
+  if (name) return Object.hasOwn(ENTITIES, name) ? ENTITIES[name]! : null;
+  const code = decimal ? parseInt(decimal, 10) : parseInt(hex!, 16);
+  const isLetter = code >= 0x20 && code <= 0x10ffff && !(code >= 0x7f && code < 0xa0) && !(code >= 0xd800 && code < 0xe000);
+  return isLetter ? String.fromCodePoint(code) : null;
+}
+
+function decoded(text: string): string {
+  return text.replace(/&[^&;\s]{2,8};/g, (entity) => {
+    const found = ENTITY.exec(entity);
+    return (found && character(found)) ?? entity;
+  });
+}
 
 export function inline(source: string, options: Options = {}, depth = 0): Inline[] {
   const plain = options.plain ?? false;
@@ -264,7 +364,42 @@ export function inline(source: string, options: Options = {}, depth = 0): Inline
       continue;
     }
 
+    if (char === "&") {
+      const entity = ENTITY.exec(source.slice(i, i + 12));
+      const said = entity && character(entity);
+      if (said) {
+        text += said;
+        i += entity[0].length;
+        continue;
+      }
+    }
+
     if (char === "<") {
+      const start = source.slice(i, i + 16);
+      const line = BREAK.exec(start);
+      if (line) {
+        text = text.trimEnd();
+        push({ is: "break" });
+        i += line[0].length;
+        continue;
+      }
+      const comment = start.startsWith("<!--") && !absent.has("-->") ? source.indexOf("-->", i) : -1;
+      if (comment >= 0) {
+        i = comment + 3;
+        continue;
+      }
+      if (start.startsWith("<!--")) absent.add("-->");
+      const tag = TAG.exec(start);
+      const close = tag ? `</${tag[1]}>` : "";
+      const end = !tag || absent.has(close) ? -1 : source.indexOf(close, i);
+      if (tag && end >= 0) {
+        const inner = source.slice(i + tag[0].length, end);
+        const name = tag[1] as keyof typeof TAGS | "code";
+        push(name === "code" ? { is: "code", text: decoded(inner) } : { is: TAGS[name], of: inline(inner, options, depth + 1) });
+        i = end + close.length;
+        continue;
+      }
+      if (tag) absent.add(close);
       const auto = /^<((?:https?:\/\/|mailto:)[^\s<>]+)>/i.exec(source.slice(i, i + 2048));
       const to = auto && target(auto[1]!);
       if (auto && to) {
@@ -277,7 +412,7 @@ export function inline(source: string, options: Options = {}, depth = 0): Inline
     if (char === "[" || (char === "!" && source[i + 1] === "[")) {
       const link = readLink(source, char === "!" ? i + 1 : i);
       if (link) {
-        const to = target(link.to);
+        const to = target(decoded(link.to));
         const label = inline(link.label, options, depth + 1).flatMap(unlinked);
         if (to) push({ is: "link", to, of: label.length ? label : [{ is: "text", text: link.to }] });
         else push({ is: "text", text: source.slice(i, link.end) });
@@ -394,5 +529,13 @@ export function target(address: string): Target | null {
     }
   }
   if (!clean || /^[^/?#.]*:/.test(clean) || /^[^/]*:(?!\d+(?::\d+)?$)/.test(clean) || /^(?:\/\/|#|\\\\)/.test(clean)) return null;
-  return { path: clean };
+  return { path: unescaped(address).replace(/[\u0000-\u001f\u007f]/g, "").trim() };
+}
+
+function unescaped(path: string): string {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
 }

@@ -12,6 +12,7 @@ function one(node: Md | Inline): string {
     case "link": return `<a ${"url" in node.to ? node.to.url : `file ${node.to.path}`}>${show(node.of)}</a>`;
     case "heading": return `<h${node.level}>${show(node.of)}</h>`;
     case "rule": return "<hr>";
+    case "fold": return `<fold${node.open ? " open" : ""} ${show(node.head)}>${show(node.of)}</fold>`;
     case "list": return `<${node.start ?? "ul"}>${node.items.map((item) => `<li${item.done === null ? "" : item.done ? " x" : " o"}>${show(item.of)}`).join("")}</>`;
     case "table": return `<table>${[node.head, ...node.rows].map((row) => row.map(show).join("|")).join("/")}</table>`;
     default: return `<${node.is}>${show(node.of)}</${node.is}>`;
@@ -54,10 +55,54 @@ test("quotes, rules and tables", () => {
   assert.equal(md("a | b\nnot a table"), "<p>a | b not a table</p>");
 });
 
+test("details fold, with whatever is in them", () => {
+  assert.equal(md("<details><summary>All of `it`</summary>\n\n```\nlog\n```\n\n</details>\n\nafter"), "<fold All of <code>it</code>><pre >log</pre></fold><p>after</p>");
+  assert.equal(md("Before\n<details>\n<summary>\n<b>More</b>\n</summary>\ntext\n</details>"), "<p>Before</p><fold <strong>More</strong>><p>text</p></fold>");
+  assert.equal(md("<details open><summary>a</summary>b</details>"), "<fold open a><p>b</p></fold>");
+  assert.equal(md("<details>\n\nb\n</details> c"), "<fold Details><p>b c</p></fold>");
+  assert.equal(md("<details><summary>a</summary>\n<details><summary>b</summary>\nc\n</details>\nd\n</details>\ne"), "<fold a><fold b><p>c</p></fold><p>d</p></fold><p>e</p>");
+  assert.equal(md("<details><summary>a</summary>\n```\n</details>\n```\n`</details>`\n</details>\nb"), "<fold a><pre ></details></pre><p><code></details></code></p></fold><p>b</p>");
+  assert.equal(md("- a\n  <details><summary>b</summary>\n\n  c\n  </details>\n- d"), "<ul><li><p>a</p><fold b><p>c</p></fold><li><p>d</p></>");
+  assert.equal(md("<details><summary>[a](https://x.test)</summary>b"), "<fold a><p>b</p></fold>", "one that never ends");
+  assert.equal(md("Use `<details>` or <detailsview>."), "<p>Use <code><details></code> or <detailsview>.</p>");
+});
+
+test("the tags that only change how words look, and no others", () => {
+  assert.equal(md("| a |\n|---|\n| x<br>y<br/>z |"), "<table>a/x⏎y⏎z</table>");
+  assert.equal(md("<kbd>Ctrl</kbd> H<sub>2</sub>O <b>b *c*</b> <code>&lt;T&gt;</code>"), "<p><kbd>Ctrl</kbd> H<sub>2</sub>O <strong>b <em>c</em></strong> <code><T></code></p>");
+  assert.equal(md("Vec<T>, Map<b> and <name>"), "<p>Vec<T>, Map<b> and <name></p>");
+  assert.equal(md("<b onclick=x>y</b> <u>z</u>"), "<p><b onclick=x>y</b> <u>z</u></p>");
+});
+
+test("comments don't show, unless they never end", () => {
+  assert.equal(md("<!-- one\n\ntwo -->\nthree <!-- four -->five"), "<p>three five</p>");
+  assert.equal(md("<!-- one\n\ntwo"), "<p><!-- one</p><p>two</p>");
+  assert.equal(md("`<!-- a -->`"), "<p><code><!-- a --></code></p>");
+});
+
+test("named and numbered characters, but not in code", () => {
+  assert.equal(md("a &lt;b&gt; &amp;amp; &#8594; &#x2192; &hellip;"), "<p>a <b> &amp; → → …</p>");
+  assert.equal(md("`&lt;` &nope; &constructor; &#0; &#xd800; &#x110000; AT&T;"), "<p><code>&lt;</code> &nope; &constructor; &#0; &#xd800; &#x110000; AT&T;</p>");
+  assert.equal(md("[a](https://x.test/?b=1&amp;c=2)"), "<p><a https://x.test/?b=1&c=2>a</a></p>");
+});
+
+test("a callout says what it is", () => {
+  assert.equal(md("> [!WARNING]\n> Mind this."), "<quote><p><strong>Warning</strong></p><p>Mind this.</p></quote>");
+  assert.equal(md("> [!note] Before you `start`\n> - a"), "<quote><p><strong>Before you <code>start</code></strong></p><ul><li><p>a</p></></quote>");
+  assert.equal(md("> [!nothing] a"), "<quote><p>[!nothing] a</p></quote>");
+});
+
+test("a pipe in code doesn't start another cell when that would lose one", () => {
+  assert.equal(md("| a | b |\n|---|---|\n| `x | y` | z |"), "<table>a|b/<code>x | y</code>|z</table>");
+  assert.equal(md("| a | b |\n|---|---|\n| ` | ` |"), "<table>a|b/`|`</table>");
+});
+
 test("links go to the web, to mail or to a file", () => {
   assert.equal(md("[a](https://x.test/a_(b) \"t\")"), "<p><a https://x.test/a_(b)>a</a></p>");
   assert.equal(md("see https://x.test/a?b=1&c=2). ok"), "<p>see <a https://x.test/a?b=1&c=2>https://x.test/a?b=1&c=2</a>). ok</p>");
   assert.equal(md("<https://x.test> [b](src/refresh.rs:41)"), "<p><a https://x.test/>https://x.test</a> <a file src/refresh.rs:41>b</a></p>");
+  assert.equal(md("[a](<my docs/a b.md>) [c](my%20docs/100%.md)"), "<p><a file my docs/a b.md>a</a> <a file my%20docs/100%.md>c</a></p>");
+  assert.equal(md("[a](my%20docs/a.md)"), "<p><a file my docs/a.md>a</a></p>");
 });
 
 test("an image is a link, because loading it would tell someone you looked", () => {
@@ -103,6 +148,8 @@ test("text made to be slow isn't", () => {
     `# ${" ".repeat(n)}x`, `|\n${"-".repeat(n)}x`, `|\n${" ".repeat(n)}-x`, "a|b\n".repeat(n), "- a\n".repeat(n), "* * ".repeat(n) + "x",
     "(".repeat(n), `[a](${"(".repeat(n)}`, "https://x.test/" + ")".repeat(2000), "\\".repeat(n), "<https://".repeat(n), "1. a\n\n".repeat(n / 4),
     `[a](${"a(".repeat(2000)}`, "- a\n" + "\n".repeat(n) + "b",
+    "<details>\n".repeat(n), "<details><summary>".repeat(n), "<details>a</details>\n".repeat(n), "<details ".repeat(n), "<b>".repeat(n), "<b>".repeat(n) + "</b>".repeat(n),
+    "<!--".repeat(n), "<!--\n".repeat(n), "<!-- a -->\n".repeat(n), "&lt".repeat(n), "&lt;".repeat(n), "> [!note]\n".repeat(n), `|a|\n|-|\n|${"`a ``b |".repeat(n / 4)}`,
   ];
   for (const source of slow) {
     const took = Math.min(...[1, 2].map(() => {

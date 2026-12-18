@@ -20,6 +20,9 @@ import Thread from "../../../drawings/Thread.astro";
 The line above the answer opens everything the agent did, in order. The buttons under it are from meh, not from
 the agent, so they're facts: what changed, the pull request, and subthreads.
 
+An agent can fold away what's long, such as a log, with `<details>`. It starts closed, and search opens it if what you
+looked for is inside. Tags that could load or run something show as text.
+
 ## While it works
 
 <Thread name="working" alt="A thread at work. What the agent said and did is in order, with a subthread that's running, and the last line is the command it's running now." />

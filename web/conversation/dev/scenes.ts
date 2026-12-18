@@ -28,6 +28,38 @@ export const names: Names = {
 
 export const CHART = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="260" viewBox="0 0 640 260"><rect width="640" height="260" fill="#fff"/><g fill="none" stroke="#dcdad5"><path d="M50 40h560M50 100h560M50 160h560"/></g><path d="M50 60 130 72 210 58 290 80 370 190 450 198 530 201 610 200" fill="none" stroke="#1b7a99" stroke-width="3"/><g font-family="sans-serif" font-size="13" fill="#5e5c57"><text x="50" y="24">Token refreshes per second</text><text x="50" y="240">before</text><text x="560" y="240">after</text></g></svg>`;
 
+const FOLDED = `It works. The second build keeps up with live speech, and **Ctrl** isn't taken by anything else.
+
+| Build | Result |
+| --- | --- |
+| First | Too slow<br>9.5 s for 11 s of audio |
+| Second | <b>Keeps up</b>, with \`cat log | tail\` running |
+
+<details><summary>Second build: full output</summary>
+
+\`\`\`
+ready {"runs_on":"CPU"} 0.52s
+   1.25s  Can you
+   1.75s  Can you check why the test
+   2.36s  Can you check why the test timeout
+\`\`\`
+
+It ended with exit code 0, and nothing was blocked.
+
+<details>
+<summary>What <code>parakeet</code> logged</summary>
+
+- sched buffer CPU &rarr; 24.2 MB
+- sched buffer CPU &rarr; 56.4 MB
+
+</details>
+</details>
+
+> [!WARNING]
+> SmartScreen is still untested.
+
+Press <kbd>Ctrl</kbd> <kbd>M</kbd> to try it. It needs 10<sup>6</sup> samples.<!-- measured twice -->`;
+
 const screen = (n: number, width: number, height: number) => {
   const rows = Array.from({ length: 5 }, (_, i) => `<rect x="${width * 0.3}" y="${height * (0.2 + i * 0.14)}" width="${width * (i === n % 5 ? 0.62 : 0.5)}" height="${height * 0.08}" rx="6" fill="${i === n % 5 ? "#1b7a99" : "#dcdad5"}"/>`).join("");
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="${width}" height="${height}" fill="#fff"/><rect width="${width * 0.24}" height="${height}" fill="#f0efec"/><text x="${width * 0.3}" y="${height * 0.13}" font-family="sans-serif" font-weight="700" font-size="${height * 0.06}" fill="#1b1c1e">Settings ${n + 1}</text>${rows}</svg>`;
@@ -565,6 +597,12 @@ export function scenes(now: number): Record<string, Scene> {
 
     long: long(now),
 
+    folded: scene("Check the Windows build", [
+      [9, { kind: "user_message", id: "m1", device: DESK, content: text("Does the second build work on Windows?") }],
+      [9, { kind: "turn_started" }],
+      [2, { kind: "agent_message", id: "m2", content: text(FOLDED) }],
+      [1, { kind: "turn_finished", outcome: "finished", usage }],
+    ], now),
     hostile: scene("<img src=x onerror=pwned()> <script>pwned()</script>", [
       [9, { kind: "user_message", id: "m1", device: DESK, content: text(HOSTILE_MARKDOWN) }],
       [9, { kind: "turn_started" }],

@@ -206,6 +206,12 @@ strong { font-weight: 600; color: var(--text); }
 .md li.task { list-style: none; margin-left: calc(-1 * var(--indent)); padding-left: var(--indent); position: relative; }
 .md li.task > .mark { position: absolute; left: 0; top: 5px; display: flex; }
 .md blockquote { padding-left: var(--indent); color: var(--quiet); display: flex; flex-direction: column; gap: 8px; }
+.details > button { display: block; width: fit-content; max-width: 100%; color: var(--quiet); border-radius: 4px; }
+.details > button:hover { color: var(--text); }
+.details > button > span { padding-right: 18px; }
+.details > .md { margin: 8px 0 4px; padding-left: var(--indent); }
+.md :is(sub, sup) { font-size: 0.75em; line-height: 0; }
+.md kbd { display: inline-block; min-width: 20px; padding: 0 5px; }
 .md hr { width: 100%; border: 0; height: 1px; background: var(--line); margin: 8px 0; }
 
 .wide { overflow-x: auto; max-width: 100%; overflow-wrap: break-word; }
