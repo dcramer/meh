@@ -246,7 +246,7 @@ struct Answering {
 }
 
 fn is_certain(error: &ClientError) -> bool {
-    matches!(error, ClientError::Refused { status, .. } if *status < 500)
+    matches!(error, ClientError::Refused { code, .. } if code.is_certain())
 }
 
 async fn next<T>(following: Option<&mut Following<T>>) -> Option<T> {
@@ -1254,7 +1254,10 @@ impl Actor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::{api::ThreadNews, tls::GatewayCertificate};
+    use meh_link::{
+        api::{ErrorCode, ThreadNews},
+        tls::GatewayCertificate,
+    };
     use meh_proto::event::Event;
     use std::sync::mpsc::{Receiver, channel};
 
@@ -1432,9 +1435,9 @@ mod tests {
         }
     }
 
-    fn refused(status: u16) -> ClientError {
+    fn refused(code: ErrorCode) -> ClientError {
         ClientError::Refused {
-            status,
+            code,
             message: "the worker is offline".into(),
         }
     }
@@ -1613,9 +1616,11 @@ mod tests {
         assert_eq!(drafts.starts(project, "Fix it", || None).unwrap().id, id);
 
         bench.ask(again);
-        bench
-            .actor
-            .finished(Done::Started(Some(1), id, Err(refused(400))));
+        bench.actor.finished(Done::Started(
+            Some(1),
+            id,
+            Err(refused(ErrorCode::ChangeRefused)),
+        ));
         let drafts = &mut bench.actor.drafts;
         assert_eq!(drafts.starts(project, "Fix it", || None), None);
         assert_eq!(bench.typed("new"), Some("Fix it"));
@@ -1661,14 +1666,14 @@ mod tests {
         let key = thread.to_string();
         bench.say(thread, "One");
         let one = bench.actor.drafts.outbox[0].message;
-        let refuse = Done::Sent(thread, one, Err(refused(503)));
+        let refuse = Done::Sent(thread, one, Err(refused(ErrorCode::Offline)));
         bench.actor.finished(refuse);
         assert_eq!(bench.typed(&key), Some("One"));
         assert_eq!(bench.trouble(), "The worker is offline");
         bench.say(thread, "One");
         assert_eq!(bench.actor.drafts.outbox[0].message, one);
         bench.say(thread, "Two");
-        let refuse = Done::Sent(thread, one, Err(refused(409)));
+        let refuse = Done::Sent(thread, one, Err(refused(ErrorCode::Refused)));
         bench.actor.finished(refuse);
         assert_eq!(bench.typed(&key), Some("One\n\nTwo"));
         assert!(bench.actor.drafts.outbox.is_empty());

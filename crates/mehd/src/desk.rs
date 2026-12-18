@@ -1418,8 +1418,9 @@ impl Session {
 
     pub async fn refuse(&self, order: &Value) {
         if let Some(id) = order["id"].as_u64() {
-            self.answer(id, Err("that device's meh needs an update first".into()))
-                .await;
+            let why = "that device's meh needs an update first";
+            let failure = Failure::new(FailureKind::TooOld, why);
+            self.answer(id, Err(failure)).await;
         }
     }
 

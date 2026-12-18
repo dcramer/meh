@@ -104,6 +104,14 @@ pub enum GatewayError {
     SetUpAlready(String),
     #[error("no such thread")]
     NoThread,
+    #[error("the gateway doesn't know that request. It may need an update")]
+    UnknownRequest,
+    #[error("the gateway can't read that request: {0}")]
+    Unreadable(String),
+    #[error("that's more than the gateway takes at once")]
+    TooLarge,
+    #[error("this app is too old for the gateway. Update meh")]
+    TooOld,
     #[error("{0} is taking over as your gateway. Give it a minute")]
     Moving(String),
     #[error("{} is your gateway now", .0.name)]
@@ -2528,8 +2536,11 @@ mod tests {
         assert_eq!(means(&|| GatewayError::TooSlow("atlas".into())), slow);
         assert_eq!(worker(FailureKind::TimedOut), slow);
         let refused = (StatusCode::CONFLICT, Exit::Failed);
-        assert_eq!(worker(FailureKind::NoThread), refused);
         assert_eq!(worker(FailureKind::Other), refused);
+        assert_eq!(worker(FailureKind::TooOld), refused);
+        let gone = (StatusCode::NOT_FOUND, Exit::Failed);
+        assert_eq!(means(&|| GatewayError::NoThread), gone);
+        assert_eq!(worker(FailureKind::NoThread), gone);
     }
 
     #[test]

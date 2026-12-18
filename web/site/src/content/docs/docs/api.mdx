@@ -44,21 +44,33 @@ part of this API.
   and messages you create, so sending one again after a lost reply does nothing twice. Send it unchanged, with the same
   ID.
 - Times end in `_ms`: milliseconds since 1970.
-- An error has a status of 400 or higher and `{"error": "a sentence to show as it is"}`.
+- An error has a status of 400 or higher and `{"error": "a sentence to show as it is", "code": "no_thread"}`. Decide by
+  `code`, never by the sentence, which can change. A newer gateway may send a code you don't know, and an older one
+  sends none. Go by the status then.
 
-| Status | Means |
-| --- | --- |
-| 400 | The request makes no sense, or the change was refused |
-| 401 | The token is missing or has run out. Sign in again |
-| 403 | This device isn't paired, or was removed. Pair again, as a new device |
-| 404 | No such thread, or no such request in this release |
-| 409 | The worker said no. `error` says why |
-| 410 | The pairing code was used, or has run out |
-| 421 | Another device is the gateway now. `moved` says which |
-| 423 | This device is suspended. Ask again now and then: it may be resumed |
-| 426 | Your client is too old for this gateway |
-| 503 | The thread's device is offline, or the gateway is moving. Nothing is queued |
-| 504 | The thread's device took too long to answer. It may still do what you asked |
+| Code | Status | Means |
+| --- | --- | --- |
+| `unreadable` | 400 | The gateway can't read the request. It may be older than your client |
+| `bad_code` | 400 | That isn't a pairing code |
+| `change_refused` | 400 | The change was refused. `error` says why |
+| `signed_out` | 401 | The token is missing or has run out. Sign in again |
+| `not_paired` | 403 | This device isn't paired, or was removed. Pair again, as a new device |
+| `bad_signature` | 403 | The change's signature is wrong |
+| `wrong_code` | 403 | The pairing code didn't match |
+| `unknown_request` | 404 | No such request in this release |
+| `no_thread` | 404 | No such thread |
+| `refused` | 409 | The device said no. `error` says why |
+| `device_too_old` | 409 | The device needs a newer `mehd` for this |
+| `already_set_up` | 409 | That computer is paired already, as another device |
+| `code_over` | 410 | The pairing code was used, or has run out |
+| `too_large` | 413 | The request is bigger than the gateway takes |
+| `moved` | 421 | Another device is the gateway now. `moved` says which |
+| `suspended` | 423 | This device is suspended. Ask again now and then: it may be resumed |
+| `too_old` | 426 | Your client is too old for this gateway |
+| `failed` | 500 | The gateway couldn't do it, such as save something |
+| `offline` | 503 | The device is offline. Nothing is queued |
+| `moving` | 503 | The gateway is moving to another device. Try again in a minute |
+| `too_slow` | 504 | The device took too long to answer. It may still do what you asked |
 
 ## Pairing
 

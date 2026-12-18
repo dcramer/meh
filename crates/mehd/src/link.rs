@@ -5,8 +5,8 @@ use crate::{
     update::Updates,
 };
 use meh_link::{
-    api::{Linked, Moved, Order, Report, Reports, What, order},
-    client::{self, Client, ClientError},
+    api::{ErrorCode, Linked, Moved, Order, Report, Reports, What, order},
+    client::{Client, ClientError},
 };
 use serde_json::Value;
 use std::time::Duration;
@@ -81,7 +81,7 @@ pub async fn stay_linked(
         let error = match ended {
             Ok(()) => "the link was replaced".to_owned(),
             Err(ClientError::Refused {
-                status: status @ (403 | client::SUSPENDED),
+                code: code @ (ErrorCode::NotPaired | ErrorCode::Suspended),
                 message,
             }) => {
                 if message != last_error {
@@ -89,8 +89,8 @@ pub async fn stay_linked(
                     last_error = message;
                 }
                 desk.forget_lent();
-                let again = match status {
-                    client::SUSPENDED => SUSPENDED_RETRY,
+                let again = match code {
+                    ErrorCode::Suspended => SUSPENDED_RETRY,
                     _ => REMOVED_RETRY,
                 };
                 tokio::time::sleep(again).await;

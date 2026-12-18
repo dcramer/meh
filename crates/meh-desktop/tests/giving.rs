@@ -4,7 +4,7 @@ use meh_desktop::{
     giving::{self, Give},
 };
 use meh_link::{
-    api::{Order, Report, What, WorkerCommand, WorkerInfo, for_worker::TakePart, order},
+    api::{ErrorCode, Order, Report, What, WorkerCommand, WorkerInfo, for_worker::TakePart, order},
     build::{Build, PART, Running, sum_of, unpack},
     client::{self, ClientError},
     keys::DeviceKey,
@@ -124,7 +124,13 @@ async fn an_app_gives_what_the_gateway_wants_and_can_go() {
     let refused = giving::give(&link, old, Some(own), |_| {})
         .await
         .unwrap_err();
-    let is_no = matches!(refused, ClientError::Refused { status: 409, .. });
+    let is_no = matches!(
+        refused,
+        ClientError::Refused {
+            code: ErrorCode::Refused,
+            ..
+        }
+    );
     assert!(is_no, "{refused}");
 
     let carried = [KIND, "mehd-darwin-x64"].map(|kind| place.carries(kind, "1.1.0"));

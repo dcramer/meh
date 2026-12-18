@@ -1,7 +1,6 @@
 use super::*;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header::CONTENT_TYPE};
 use meh_link::{
-    client,
     concern::{Concern, Suspended},
     shared::Device,
 };
@@ -173,8 +172,8 @@ fn resumes(who: &Client) -> Op {
 }
 
 fn is_suspended<T>(answer: &Result<T, ClientError>) -> bool {
-    let status = client::SUSPENDED;
-    matches!(answer, Err(ClientError::Refused { status: it, .. }) if *it == status)
+    let suspended = ErrorCode::Suspended;
+    matches!(answer, Err(ClientError::Refused { code, .. }) if *code == suspended)
 }
 
 #[tokio::test(flavor = "multi_thread")]

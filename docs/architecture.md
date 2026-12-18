@@ -49,6 +49,8 @@ Then:
   together, it should be one, or closing the app halfway leaves half of it.
 - **A client never reads meaning out of a sentence.** Words are for people. If a client has to act on it, it's a field.
   What a command says went wrong is a `Problem` with a `Reason`, which `--json` prints. A shell script uses its exit code.
+  What the gateway's API says went wrong has an `ErrorCode`. Only `ErrorCode::guessed` reads a status, for an older
+  gateway that sends no code.
 - **What you change shows before it's confirmed.** The app sends it and shows what will come of it meanwhile. News from the
   gateway takes the guess's place, and the app never keeps one. If it's refused, the app puts things back and says so.
   `meh-client/src/changes.rs` does this. When nobody can know what comes of it, such as an update or a sign-in, the app

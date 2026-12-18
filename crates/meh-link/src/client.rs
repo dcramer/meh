@@ -1,6 +1,6 @@
 use crate::{
     api::{
-        Challenge, DEFAULT_PORT, ForThread, Moved, PairFinish, PairFinished, PairStart,
+        Challenge, DEFAULT_PORT, ErrorCode, ForThread, Moved, PairFinish, PairFinished, PairStart,
         PairStarted, Problem, SignIn, TakeIn, Token, WorkerCommand, proof_of_key,
     },
     keys::{DeviceKey, PublicKey, Purpose},
@@ -87,7 +87,9 @@ pub enum ClientError {
     #[error("the gateway at {address} isn't the one you paired with, so nothing was sent to it")]
     WrongGateway { address: String },
     #[error("{message}")]
-    Refused { status: u16, message: String },
+    Refused { code: ErrorCode, message: String },
+    #[error("{0}")]
+    GaveUp(String),
     #[error("this version of meh is too old for your gateway")]
     TooOld,
     #[error("{} is your gateway now", .0.name)]
@@ -111,7 +113,6 @@ const SILENCE: Duration = Duration::from_secs(40);
 const QUIET_STREAM: Duration = Duration::from_secs(45);
 const SLOWEST_READ: Duration = Duration::from_secs(60);
 const SLOWEST_WORK: Duration = Duration::from_secs(16 * 60);
-pub const SUSPENDED: u16 = 423;
 const SIGN_IN: Duration = Duration::from_secs(20);
 const BIG: usize = 256 * 1024;
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
@@ -190,12 +191,13 @@ fn refused_certificate(error: &(dyn std::error::Error + 'static)) -> bool {
 
 struct Answer {
     response: Response,
+    route: String,
     span: Span,
 }
 
 impl Answer {
     async fn body(self) -> Result<Vec<u8>> {
-        let Self { response, span } = self;
+        let Self { response, span, .. } = self;
         let body = response.bytes().await.map_err(|_| {
             meh_telemetry::failed(&span, "_OTHER");
             ClientError::Lost
@@ -215,21 +217,25 @@ async fn check(answer: Answer) -> Result<Answer> {
     if status.is_success() {
         return Ok(answer);
     }
-    if status == StatusCode::UPGRADE_REQUIRED {
-        return Err(ClientError::TooOld);
-    }
+    let guess = ErrorCode::guessed(status.as_u16(), &answer.route);
     let body = answer.body().await.unwrap_or_default();
-    let problem = serde_json::from_slice(&body).unwrap_or_else(|_| Problem {
+    Err(refusal(status, guess, &body))
+}
+
+fn refusal(status: StatusCode, guess: ErrorCode, body: &[u8]) -> ClientError {
+    let problem = serde_json::from_slice(body).unwrap_or_else(|_| Problem {
         error: format!("the gateway answered {status}"),
+        code: None,
         moved: None,
     });
-    Err(match problem.moved {
-        Some(moved) => ClientError::Moved(moved),
-        None => ClientError::Refused {
-            status: status.as_u16(),
+    match (problem.moved, problem.code.unwrap_or(guess)) {
+        (Some(moved), _) => ClientError::Moved(moved),
+        (None, ErrorCode::TooOld) => ClientError::TooOld,
+        (None, code) => ClientError::Refused {
+            code,
             message: problem.error,
         },
-    })
+    }
 }
 
 async fn send(
@@ -239,12 +245,12 @@ async fn send(
     path: &str,
     does: Option<&str>,
 ) -> Result<Answer> {
-    let template = template(path);
+    let route = template(path);
     let (host, port) = address.rsplit_once(':').unwrap_or((address, ""));
     let span = tracing::info_span!(
         "http.client",
         sentry.op = "http.client",
-        sentry.name = format!("{method} {template}"),
+        sentry.name = format!("{method} {route}"),
         otel.kind = "client",
         otel.status_code = Empty,
         "error.type" = Empty,
@@ -254,7 +260,7 @@ async fn send(
         rpc.method = does,
         server.address = host,
         server.port = port.parse::<u16>().ok(),
-        url.template = template,
+        url.template = route,
         meh.gateway_ms = Empty,
     );
     let send = async {
@@ -279,7 +285,11 @@ async fn send(
         Err(_) => meh_telemetry::failed(&span, "_OTHER"),
     }
     let response = result.map_err(|error| failed(&error, address))?;
-    Ok(Answer { response, span })
+    Ok(Answer {
+        response,
+        route,
+        span,
+    })
 }
 
 fn gateway_took(headers: &HeaderMap) -> Option<f64> {
@@ -454,7 +464,8 @@ pub async fn pair_once_let_in(
         let (introduction, machine) = (introduction.clone(), machine.clone());
         match pair_machine(address, code, true, introduction, machine).await {
             Err(ClientError::Refused {
-                status: 403 | 410, ..
+                code: ErrorCode::WrongCode | ErrorCode::CodeOver,
+                ..
             }) if Instant::now() < until => tokio::time::sleep(ASKS_EVERY).await,
             done => return done,
         }
@@ -791,6 +802,33 @@ fn merge(held: &[String], told: &[String]) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_gateway_says_went_wrong_goes_before_its_status() {
+        let said = |status: u16, route: &str, body: &str| {
+            let guess = ErrorCode::guessed(status, route);
+            let status = StatusCode::from_u16(status).unwrap();
+            match refusal(status, guess, body.as_bytes()) {
+                ClientError::Refused { code, message } => (code, message),
+                other => panic!("{other}"),
+            }
+        };
+        let (log, no) = ("/v1/threads/{thread}/log", "no".to_owned());
+        let newer = r#"{"error": "no", "code": "unknown_request"}"#;
+        assert_eq!(
+            said(404, log, newer),
+            (ErrorCode::UnknownRequest, no.clone())
+        );
+        let older = r#"{"error": "no"}"#;
+        assert_eq!(said(404, log, older), (ErrorCode::NoThread, no.clone()));
+        let newest = r#"{"error": "no", "code": "on_fire"}"#;
+        assert_eq!(said(503, log, newest), (ErrorCode::Offline, no));
+        let (code, words) = said(422, "/v1/workers/{worker}", "Failed to deserialize");
+        assert_eq!(code, ErrorCode::Unreadable);
+        assert!(words.starts_with("the gateway answered 422"), "{words}");
+        let too_old = refusal(StatusCode::UPGRADE_REQUIRED, ErrorCode::TooOld, b"");
+        assert!(matches!(too_old, ClientError::TooOld), "{too_old:?}");
+    }
 
     #[test]
     fn a_gateway_that_moved_is_looked_for_where_it_says_first() {

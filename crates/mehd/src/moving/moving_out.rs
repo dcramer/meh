@@ -131,7 +131,7 @@ async fn tell(to: &Paired, key: &DeviceKey, stays: bool) -> bool {
     };
     match client.post("/v1/gateway/settle", &Settle { stays }).await {
         Ok(()) | Err(ClientError::Moved(_) | ClientError::WrongGateway { .. }) => true,
-        Err(ClientError::Refused { status, .. }) => status < 500,
+        Err(ClientError::Refused { code, .. }) => code.is_certain(),
         Err(_) => false,
     }
 }

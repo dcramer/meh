@@ -7,7 +7,7 @@ use crate::{
 };
 use meh_client::link::Link;
 use meh_link::{
-    api::{Index, WorkerInfo, for_worker},
+    api::{ErrorCode, Index, WorkerInfo, for_worker},
     client::ClientError,
 };
 use meh_proto::id::DeviceId;
@@ -36,7 +36,7 @@ impl From<ClientError> for Stuck {
 impl From<Stuck> for ClientError {
     fn from(stuck: Stuck) -> Self {
         match stuck {
-            Stuck::Older { name, .. } => refused(format!(
+            Stuck::Older { name, .. } => ClientError::GaveUp(format!(
                 "{name} has an older mehd that can't do this. Update it first"
             )),
             Stuck::Other(error) => error,
@@ -91,16 +91,12 @@ impl CatchUp {
             let caught_up = catch_up(link, name, &self.carried, self.here.get(gateway)).await;
             let _ = self.updating.send(None);
             caught_up.map_err(|error| {
-                refused(format!(
+                ClientError::GaveUp(format!(
                     "{name} needs a newer mehd for this, and couldn't be updated: {error}"
                 ))
             })?;
         }
     }
-}
-
-fn refused(message: String) -> ClientError {
-    ClientError::Refused { status: 0, message }
 }
 
 async fn catch_up(
@@ -112,7 +108,7 @@ async fn catch_up(
     let own = link.paired().gateway;
     let index = once_it_knows_its_build(link, own).await?;
     if let Some(why) = why_not_now(&index, own, name) {
-        return Err(refused(why));
+        return Err(ClientError::GaveUp(why));
     }
     let before = index.workers.get(&own).cloned().unwrap_or_default();
     let packed = newer::unpacks(&index, own);
@@ -127,7 +123,7 @@ async fn catch_up(
         Some(give) => match giving::give(link, give, Some(own), |_| {}).await {
             Ok(()) => true,
             Err(ClientError::Refused {
-                status: 409,
+                code: ErrorCode::Refused | ErrorCode::DeviceTooOld,
                 message,
             }) => {
                 why = message;
@@ -146,7 +142,7 @@ async fn catch_up(
         return in_time(changed(link, own, &before)).await;
     }
     let Some(here) = here else {
-        return Err(refused(why));
+        return Err(ClientError::GaveUp(why));
     };
     start_here(here.clone()).await?;
     in_time(answers(link, own)).await
@@ -154,13 +150,17 @@ async fn catch_up(
 
 async fn in_time(back: impl Future<Output = Result<(), ClientError>>) -> Result<(), ClientError> {
     let back = tokio::time::timeout(LONGEST, back).await;
-    back.unwrap_or_else(|_| Err(refused("it took too long to start again".into())))
+    back.unwrap_or_else(|_| {
+        Err(ClientError::GaveUp(
+            "it took too long to start again".into(),
+        ))
+    })
 }
 
 async fn start_here(here: Here) -> Result<(), ClientError> {
     let started = meh_telemetry::blocking(move || here.start_the_newest()).await;
-    let started = started.map_err(|error| refused(error.to_string()))?;
-    started.map_err(|error| refused(error.to_string()))
+    let started = started.map_err(|error| ClientError::GaveUp(error.to_string()))?;
+    started.map_err(|error| ClientError::GaveUp(error.to_string()))
 }
 
 async fn answers(link: &Link, own: DeviceId) -> Result<(), ClientError> {
@@ -218,10 +218,10 @@ async fn changed(link: &Link, own: DeviceId, before: &WorkerInfo) -> Result<(), 
             return Ok(());
         }
         if let Some(why) = why_it_failed_again(now, &mut failed) {
-            return Err(refused(why));
+            return Err(ClientError::GaveUp(why));
         }
         if let Some(why) = why_it_wasnt_handed_out(&index, own) {
-            return Err(refused(why));
+            return Err(ClientError::GaveUp(why));
         }
     }
 }

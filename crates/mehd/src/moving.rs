@@ -13,7 +13,7 @@ use crate::{
     words::say,
 };
 use meh_link::{
-    api::{Index, Lent, Moved, for_worker},
+    api::{ErrorCode, Index, Lent, Moved, for_worker},
     client::{Client, ClientError, Paired},
     keys::{DeviceKey, replace_private},
     listen,
@@ -181,7 +181,11 @@ async fn is_it_me(before: &Paired, own: DeviceId, key: &DeviceKey) -> bool {
             }
         };
         match answer {
-            Ok(()) | Err(ClientError::Refused { status: 403, .. }) => return false,
+            Ok(())
+            | Err(ClientError::Refused {
+                code: ErrorCode::NotPaired,
+                ..
+            }) => return false,
             Err(ClientError::Moved(to)) => return to.gateway == own,
             Err(ClientError::Refused { .. }) => wait = Duration::from_millis(200),
             Err(_) => wait = (wait * 2).min(Duration::from_secs(10)),

@@ -4,7 +4,7 @@ use crate::{
     ports::{self, PORTS},
 };
 use meh_link::{
-    api::{DEFAULT_PORT, Index},
+    api::{DEFAULT_PORT, ErrorCode, Index},
     client::{self, Client, ClientError, Paired},
     keys::{DeviceKey, replace_private},
     listen::addresses,
@@ -182,7 +182,7 @@ impl Config {
                     | ClientError::WrongGateway { .. }
                     | ClientError::Lost
                     | ClientError::Refused {
-                        status: 401 | 403,
+                        code: ErrorCode::SignedOut | ErrorCode::NotPaired,
                         ..
                     }
             ),

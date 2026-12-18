@@ -1,9 +1,11 @@
 pub mod ask;
+pub mod error;
 pub mod for_thread;
 pub mod for_worker;
 pub mod order;
 
 pub use ask::Ask;
+pub use error::{ErrorCode, Problem};
 pub use for_thread::{ForThread, ThreadCommand};
 pub use for_worker::WorkerCommand;
 pub use order::{Order, What};
@@ -100,13 +102,6 @@ pub struct Token {
 
 pub fn proof_of_key(gateway: DeviceId, challenge: &Bytes) -> Vec<u8> {
     [gateway.to_string().as_bytes(), b"\0", &challenge.0].concat()
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Problem {
-    pub error: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub moved: Option<Box<Moved>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

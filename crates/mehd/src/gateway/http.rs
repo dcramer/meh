@@ -5,11 +5,9 @@ use crate::{
     ports,
 };
 use axum::{
-    Extension, Json, Router,
+    Extension, Router,
     body::Bytes as Body,
-    extract::{
-        ConnectInfo, DefaultBodyLimit, FromRequestParts, MatchedPath, Path, Query, Request, State,
-    },
+    extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, MatchedPath, Request, State},
     http::{HeaderMap, StatusCode, Uri, Version, header, request::Parts},
     middleware::{Next, from_fn, from_fn_with_state},
     response::{
@@ -22,10 +20,10 @@ use meh_link::{
     answer::{Failure, FailureKind},
     api::{
         AddProfiles, AddProject, AskOutside, AskedUpdate, BecomeWorker, BuildPart, BuildTaken,
-        ChatGptStarted, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread, Linked,
-        MoveGateway, Moved, News, OLDEST_API, OfferBuilds, Offered, PairFinish, PairStart, Problem,
-        Report, SetSecret, Settle, SignIn, SignInStarted, StartChatGpt, StartSignIn, StartThread,
-        TakeIn, TakeSecrets, TurnPage, UpdateDevices, WantCode, WorkerCommand,
+        ChatGptStarted, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
+        Linked, MoveGateway, Moved, News, OLDEST_API, OfferBuilds, Offered, PairFinish, PairStart,
+        Problem, Report, SetSecret, Settle, SignIn, SignInStarted, StartChatGpt, StartSignIn,
+        StartThread, TakeIn, TakeSecrets, TurnPage, UpdateDevices, WantCode, WorkerCommand,
     },
     client::{SYSTEM, USER_AGENT},
     listen::{Guest, Limits, Strangers, encrypt},
@@ -57,6 +55,10 @@ use tokio::sync::{broadcast, mpsc, watch};
 use tokio_rustls::TlsAcceptor;
 use tracing::{Instrument, Span, field::Empty};
 
+mod extract;
+
+use extract::{Json, Path, Query};
+
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
 const SMALL: usize = 16 * 1024;
 const LARGE: usize = 64 * 1024 * 1024;
@@ -68,41 +70,55 @@ const STRANGERS: Limits = Limits {
 
 type Result<T> = std::result::Result<T, GatewayError>;
 
+impl GatewayError {
+    fn code(&self) -> ErrorCode {
+        match self {
+            Self::UnknownRequest => ErrorCode::UnknownRequest,
+            Self::Unreadable(_) => ErrorCode::Unreadable,
+            Self::TooLarge => ErrorCode::TooLarge,
+            Self::TooOld => ErrorCode::TooOld,
+            Self::SignedOut => ErrorCode::SignedOut,
+            Self::NotPaired | Self::Refused(Refused::NotAMember | Refused::Removed) => {
+                ErrorCode::NotPaired
+            }
+            Self::Suspended => ErrorCode::Suspended,
+            Self::Refused(Refused::BadSignature) => ErrorCode::BadSignature,
+            Self::Refused(Refused::Unreadable | Refused::OnlyApps | Refused::Clock(_)) => {
+                ErrorCode::ChangeRefused
+            }
+            Self::Pairing(PairError::BadCode) => ErrorCode::BadCode,
+            Self::Pairing(PairError::Mismatch) => ErrorCode::WrongCode,
+            Self::Pairing(PairError::Expired) => ErrorCode::CodeOver,
+            Self::SetUpAlready(_) => ErrorCode::AlreadySetUp,
+            Self::NoThread => ErrorCode::NoThread,
+            Self::Offline(_) => ErrorCode::Offline,
+            Self::Moving(_) => ErrorCode::Moving,
+            Self::Moved(_) => ErrorCode::Moved,
+            Self::TooSlow(_) => ErrorCode::TooSlow,
+            Self::Worker(failure) => match failure.kind {
+                FailureKind::NoThread => ErrorCode::NoThread,
+                FailureKind::Unreachable => ErrorCode::Offline,
+                FailureKind::TimedOut => ErrorCode::TooSlow,
+                FailureKind::TooOld => ErrorCode::DeviceTooOld,
+                FailureKind::Other => ErrorCode::Refused,
+            },
+            Self::ChatGpt(_) | Self::SignIn(_) => ErrorCode::Refused,
+            Self::Store(_) | Self::Io(_) => ErrorCode::Failed,
+        }
+    }
+}
+
 impl IntoResponse for GatewayError {
     fn into_response(self) -> Response {
-        let status = match &self {
-            Self::SignedOut => StatusCode::UNAUTHORIZED,
-            Self::NotPaired | Self::Pairing(PairError::Mismatch) => StatusCode::FORBIDDEN,
-            Self::Refused(Refused::NotAMember | Refused::Removed | Refused::BadSignature) => {
-                StatusCode::FORBIDDEN
-            }
-            Self::Suspended => StatusCode::LOCKED,
-            Self::Pairing(PairError::Expired) => StatusCode::GONE,
-            Self::Pairing(PairError::BadCode) | Self::Refused(_) => StatusCode::BAD_REQUEST,
-            Self::NoThread => StatusCode::NOT_FOUND,
-            Self::Offline(_)
-            | Self::Moving(_)
-            | Self::Worker(Failure {
-                kind: FailureKind::Unreachable,
-                ..
-            }) => StatusCode::SERVICE_UNAVAILABLE,
-            Self::Moved(_) => StatusCode::MISDIRECTED_REQUEST,
-            Self::TooSlow(_)
-            | Self::Worker(Failure {
-                kind: FailureKind::TimedOut,
-                ..
-            }) => StatusCode::GATEWAY_TIMEOUT,
-            Self::Worker(_) | Self::ChatGpt(_) | Self::SignIn(_) | Self::SetUpAlready(_) => {
-                StatusCode::CONFLICT
-            }
-            Self::Store(_) | Self::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
-        };
-        let error = self.to_string();
+        let (error, code) = (self.to_string(), self.code());
+        let status = StatusCode::from_u16(code.status());
+        let status = status.expect("each code has a real status");
         let moved = match self {
             Self::Moved(to) => Some(to),
             _ => None,
         };
-        (status, Json(Problem { error, moved })).into_response()
+        let code = Some(code);
+        (status, Json(Problem { error, code, moved })).into_response()
     }
 }
 
@@ -239,6 +255,7 @@ pub fn router(gateway: Gateway) -> Router {
     open.merge(members)
         .merge(expected)
         .fallback(nothing_here)
+        .method_not_allowed_fallback(nothing_here)
         .layer(from_fn(traced))
         .with_state(gateway)
 }
@@ -282,16 +299,11 @@ async fn traced(request: Request, next: Next) -> Response {
     response
 }
 
-async fn nothing_here(uri: Uri) -> Response {
-    let (status, error) = if api_version(uri.path()).is_some_and(|asked| asked < OLDEST_API) {
-        let error = "this app is too old for the gateway. Update meh";
-        (StatusCode::UPGRADE_REQUIRED, error)
-    } else {
-        let error = "the gateway doesn't know that request. It may need an update";
-        (StatusCode::NOT_FOUND, error)
-    };
-    let (error, moved) = (error.to_owned(), None);
-    (status, Json(Problem { error, moved })).into_response()
+async fn nothing_here(uri: Uri) -> GatewayError {
+    match api_version(uri.path()) {
+        Some(asked) if asked < OLDEST_API => GatewayError::TooOld,
+        _ => GatewayError::UnknownRequest,
+    }
 }
 
 fn api_version(path: &str) -> Option<u32> {
@@ -1001,5 +1013,28 @@ pub async fn renew_sign_ins(gateway: Gateway) {
         gateway.renew_sign_ins().await;
         gateway.renew_github().await;
         tokio::time::sleep(Duration::from_secs(60)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const DOCS: &str = include_str!("../../../../web/site/src/content/docs/docs/api.mdx");
+
+    #[test]
+    fn the_docs_say_what_each_code_is() {
+        let rows = DOCS.lines().filter_map(|line| {
+            let mut cells = line.strip_prefix("| `")?.split('|');
+            let code = cells.next()?.trim().strip_suffix('`')?;
+            Some((code.to_owned(), cells.next()?.trim().parse::<u16>().ok()?))
+        });
+        let codes = ErrorCode::ALL.iter().map(|code| {
+            let name = json!(code).as_str().unwrap().to_owned();
+            (name, code.status())
+        });
+        let (rows, codes): (BTreeMap<_, _>, BTreeMap<_, _>) = (rows.collect(), codes.collect());
+        assert_eq!(rows, codes);
     }
 }

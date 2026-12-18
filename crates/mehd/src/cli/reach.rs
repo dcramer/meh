@@ -7,8 +7,8 @@ use crate::{
 };
 use meh_link::{
     answer::Request,
-    api::{ForThread, Index, WorkerCommand},
-    client::{Client, ClientError, Paired, SUSPENDED, Stream},
+    api::{ErrorCode, ForThread, Index, WorkerCommand},
+    client::{Client, ClientError, Paired, Stream},
     keys::DeviceKey,
     pairing::Bytes,
     shared::{Change, Device, Op, Signed},
@@ -133,14 +133,19 @@ pub fn problem(error: ClientError, gateway_is_here: bool) -> Problem {
         ClientError::Unreachable { .. } | ClientError::WrongGateway { .. } | ClientError::Lost => {
             Problem::unreachable(text).hint("meh doctor")
         }
-        ClientError::Refused { status, .. } => match status {
-            401 | 403 | SUSPENDED => Problem::refused(text),
-            503 => Problem::unreachable(text),
-            504 => Problem::timed_out(text),
+        ClientError::Refused { code, .. } => match code {
+            ErrorCode::SignedOut
+            | ErrorCode::NotPaired
+            | ErrorCode::Suspended
+            | ErrorCode::BadSignature
+            | ErrorCode::WrongCode => Problem::refused(text),
+            ErrorCode::Offline | ErrorCode::Moving => Problem::unreachable(text),
+            ErrorCode::TooSlow => Problem::timed_out(text),
             _ => text.into(),
         },
         ClientError::TooOld => Problem::from(text).hint(INSTALL_AGAIN),
-        ClientError::Moved(_)
+        ClientError::GaveUp(_)
+        | ClientError::Moved(_)
         | ClientError::Pairing(_)
         | ClientError::Unreadable(_)
         | ClientError::NoBuild(_)
@@ -338,8 +343,8 @@ mod tests {
 
     #[test]
     fn what_went_wrong_decides_the_exit_code() {
-        let refused = |status, message: &str| ClientError::Refused {
-            status,
+        let refused = |code, message: &str| ClientError::Refused {
+            code,
             message: message.to_owned(),
         };
         let away = || ClientError::Unreachable {
@@ -348,18 +353,27 @@ mod tests {
         for (error, exit) in [
             (away(), Exit::Unreachable),
             (ClientError::Lost, Exit::Unreachable),
-            (refused(503, "gpu-01 is offline"), Exit::Unreachable),
-            (refused(403, "this device was removed"), Exit::Refused),
             (
-                refused(SUSPENDED, "this device is suspended"),
+                refused(ErrorCode::Offline, "gpu-01 is offline"),
+                Exit::Unreachable,
+            ),
+            (
+                refused(ErrorCode::NotPaired, "this device was removed"),
                 Exit::Refused,
             ),
             (
-                refused(504, "gpu-01 took too long to answer"),
+                refused(ErrorCode::Suspended, "this device is suspended"),
+                Exit::Refused,
+            ),
+            (
+                refused(ErrorCode::TooSlow, "gpu-01 took too long to answer"),
                 Exit::TimedOut,
             ),
-            (refused(409, "it has no question"), Exit::Failed),
-            (refused(404, "no such thread"), Exit::Failed),
+            (
+                refused(ErrorCode::Refused, "it has no question"),
+                Exit::Failed,
+            ),
+            (refused(ErrorCode::NoThread, "no such thread"), Exit::Failed),
         ] {
             let text = error.to_string();
             assert_eq!(problem(error, false).exit, exit, "{text}");

@@ -3,13 +3,13 @@ use meh_link::{
     answer::Request,
     api::{
         AddProfiles, AddProject, AskOutside, AskedUpdate, BecomeWorker, BuildPart, BuildTaken,
-        ChatGptStarted, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread, FoundAccount,
-        Index, MoveGateway, Moved, NewAccount, NewCode, News, OfferBuilds, Offered, ProjectSource,
-        PutAway, SetSecret, SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeSecrets,
-        TerminalChunk, ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, WantCode,
-        WorkerCommand, for_thread, for_worker, order,
+        ChatGptStarted, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
+        FoundAccount, Index, MoveGateway, Moved, NewAccount, NewCode, News, OfferBuilds, Offered,
+        ProjectSource, PutAway, SetSecret, SignInStarted, StartChatGpt, StartSignIn, StartThread,
+        TakeSecrets, TerminalChunk, ThreadCommand, ThreadNews, TurnPage, UnsavedFolder,
+        UpdateDevices, WantCode, WorkerCommand, for_thread, for_worker, order,
     },
-    client::{self, Client, ClientError, Paired},
+    client::{Client, ClientError, Paired},
     keys::DeviceKey,
     pairing::Bytes,
     search::{Results, Search},
@@ -50,10 +50,9 @@ use patience::Patience;
 
 fn didnt_add(error: ClientError, at: &Paired) -> ClientError {
     match error {
-        ClientError::Refused { status: 404, .. } => ClientError::Refused {
-            status: 404,
-            message: format!("{} needs a newer mehd for this", at.gateway_name),
-        },
+        ClientError::Refused { code, .. } if code.needs_a_newer_gateway() => {
+            ClientError::GaveUp(format!("{} needs a newer mehd for this", at.gateway_name))
+        }
         error => error,
     }
 }
@@ -251,12 +250,12 @@ impl Link {
             let final_word = match ended {
                 ClientError::Moved(to) => Told::Moved(Box::new(self.paired().with(&to))),
                 ClientError::Refused {
-                    status: 403,
+                    code: ErrorCode::NotPaired,
                     message,
                 } => Told::Refused(message),
                 ClientError::TooOld => Told::TooOld,
                 ClientError::Refused {
-                    status: client::SUSPENDED,
+                    code: ErrorCode::Suspended,
                     message,
                 } => {
                     let _ = out.send(Told::Suspended(message));
@@ -371,7 +370,10 @@ impl Link {
                             meh_telemetry::failed(&receiving.span, "_OTHER");
                         }
                     }
-                    Err(ClientError::Refused { status: 404, .. }) => {
+                    Err(ClientError::Refused {
+                        code: ErrorCode::NoThread,
+                        ..
+                    }) => {
                         let _ = out.send(ThreadNews::Gone);
                         return;
                     }
@@ -414,7 +416,12 @@ impl Link {
                     .await;
                 let is_away = match ended {
                     Ok(()) => return,
-                    Err(ClientError::Refused { status, .. }) => matches!(status, 502..=504),
+                    Err(ClientError::Refused { code, .. }) => {
+                        matches!(
+                            code,
+                            ErrorCode::Offline | ErrorCode::Moving | ErrorCode::TooSlow
+                        )
+                    }
                     Err(ClientError::Unreachable { .. } | ClientError::Lost) => true,
                     Err(_) => false,
                 };
@@ -836,12 +843,15 @@ mod tests {
 
     #[test]
     fn an_older_gateway_that_cant_add_is_named() {
-        let said = |status| {
+        let said = |code| {
             let message = "no".into();
-            didnt_add(ClientError::Refused { status, message }, &maximus()).to_string()
+            didnt_add(ClientError::Refused { code, message }, &maximus()).to_string()
         };
-        assert_eq!(said(404), "maximus needs a newer mehd for this");
-        assert_eq!(said(409), "no");
+        assert_eq!(
+            said(ErrorCode::UnknownRequest),
+            "maximus needs a newer mehd for this"
+        );
+        assert_eq!(said(ErrorCode::Refused), "no");
     }
 
     #[test]

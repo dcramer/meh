@@ -8,7 +8,7 @@ use meh_desktop::{
     setup,
     standing::{ItsGateway, Standing},
 };
-use meh_link::{client::ClientError, keys::DeviceKey, pairing::Code};
+use meh_link::{api::ErrorCode, client::ClientError, keys::DeviceKey, pairing::Code};
 use meh_proto::id::DeviceId;
 use std::{collections::BTreeSet, time::Duration};
 use tokio::task::JoinSet;
@@ -140,7 +140,10 @@ impl Shell {
                         });
                         return;
                     }
-                    Err(ClientError::Refused { .. }) => None,
+                    Err(ClientError::Refused {
+                        code: ErrorCode::WrongCode | ErrorCode::CodeOver,
+                        ..
+                    }) => None,
                     Err(error) => Some(error.to_string()),
                 };
                 let is_new = trouble.is_none();

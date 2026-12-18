@@ -17,7 +17,7 @@ pub fn move_gateway(link: &Link, to: DeviceId, name: String) -> Asked<Moved> {
         if !can_reach(&there.addresses).await {
             let at = there.addresses.join(" or ");
             let message = format!("this app can't reach {name} at {at}, so nothing changed");
-            return Err(ClientError::Refused { status: 0, message });
+            return Err(ClientError::GaveUp(message));
         }
         own.hand_gateway_to(to).await
     })
@@ -93,7 +93,7 @@ const WAITS: [u64; 5] = [0, 1, 2, 5, 10];
 fn didnt_move(error: ClientError, at: &Paired) -> Stuck {
     let name = at.gateway_name.clone();
     let message = match error {
-        ClientError::Refused { status: 404, .. } => {
+        ClientError::Refused { code, .. } if code.needs_a_newer_gateway() => {
             let gateway = at.gateway;
             return Stuck::Older { gateway, name };
         }
@@ -103,7 +103,7 @@ fn didnt_move(error: ClientError, at: &Paired) -> Stuck {
         ClientError::Lost => format!("the connection to {name} was lost"),
         error => return error.into(),
     };
-    ClientError::Refused { status: 0, message }.into()
+    ClientError::GaveUp(message).into()
 }
 
 async fn release_of(link: &Link) -> Result<Option<Version>, Stuck> {
@@ -151,7 +151,7 @@ async fn who_is_it_now(old: &Link) -> Result<Option<Moved>, ClientError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::pairing::Bytes;
+    use meh_link::{api::ErrorCode, pairing::Bytes};
 
     fn maximus() -> Paired {
         Paired {
@@ -169,7 +169,7 @@ mod tests {
         let at = maximus();
         let said = |error| ClientError::from(didnt_move(error, &at)).to_string();
         let old = ClientError::Refused {
-            status: 404,
+            code: ErrorCode::UnknownRequest,
             message: "the gateway doesn't know that request".into(),
         };
         assert!(said(old).starts_with("maximus has an older mehd"));
@@ -179,7 +179,7 @@ mod tests {
             "this app can't reach maximus at 10.9.0.2:7433"
         );
         let busy = ClientError::Refused {
-            status: 409,
+            code: ErrorCode::Refused,
             message: "atlas is running a thread".into(),
         };
         assert_eq!(said(busy), "atlas is running a thread");

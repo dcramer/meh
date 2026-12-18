@@ -1,7 +1,7 @@
 use meh_link::{
     answer::FailureKind,
     api::{
-        FoundAccount, FoundServer, Index, Moved, NewCode, News, PutAway, StartThread,
+        ErrorCode, FoundAccount, FoundServer, Index, Moved, NewCode, News, PutAway, StartThread,
         ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, Why, WorkerCommand, for_worker,
     },
     client::{self, Client, ClientError, Paired, Stream},
@@ -885,7 +885,13 @@ async fn a_removed_computer_is_cut_off_at_once() {
     soon(async { while own.next().await.is_ok() {} }).await;
     let refused = remote.client.get::<Index>("/v1/index").await.unwrap_err();
     assert!(
-        matches!(refused, ClientError::Refused { status: 403, .. }),
+        matches!(
+            refused,
+            ClientError::Refused {
+                code: ErrorCode::NotPaired,
+                ..
+            }
+        ),
         "{refused}"
     );
 }
@@ -1436,9 +1442,39 @@ async fn an_app_from_before_this_api_is_told_to_update() {
     assert!(matches!(too_old, Err(ClientError::TooOld)), "{too_old:?}");
     let too_new = remote.app.get::<Value>("/v2/index").await;
     assert!(
-        matches!(too_new, Err(ClientError::Refused { status: 404, .. })),
+        matches!(
+            too_new,
+            Err(ClientError::Refused {
+                code: ErrorCode::UnknownRequest,
+                ..
+            })
+        ),
         "{too_new:?}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_from_a_newer_app_isnt_taken_for_a_missing_thread() {
+    let remote = remote().await;
+    let (app, thread) = (&remote.app, ThreadId::made_at(9));
+    let code = |result: Result<Value, ClientError>| match result.unwrap_err() {
+        ClientError::Refused { code, .. } => code,
+        other => panic!("{other}"),
+    };
+    let newer = json!({"do": "something_newer"});
+    let its = format!("/v1/threads/{thread}");
+    assert_eq!(code(app.post(&its, &newer).await), ErrorCode::Unreadable);
+    let worker = format!("/v1/workers/{}", remote.worker);
+    assert_eq!(code(app.post(&worker, &newer).await), ErrorCode::Unreadable);
+    let odd = "/v1/threads/not-an-id/log";
+    assert_eq!(code(app.get(odd).await), ErrorCode::Unreadable);
+    let odd = format!("{its}/log?after=soon");
+    assert_eq!(code(app.get(&odd).await), ErrorCode::Unreadable);
+    let nowhere = format!("{its}/something-newer");
+    assert_eq!(code(app.get(&nowhere).await), ErrorCode::UnknownRequest);
+    assert_eq!(code(app.get(&its).await), ErrorCode::UnknownRequest);
+    let gone = format!("{its}/log");
+    assert_eq!(code(app.get(&gone).await), ErrorCode::NoThread);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1471,7 +1507,13 @@ async fn strangers_get_nothing() {
     let thief = Client::new(paired.clone(), DeviceKey::generate()).unwrap();
     let refused = thief.get::<Index>("/v1/index").await.unwrap_err();
     assert!(
-        matches!(refused, ClientError::Refused { status: 403, .. }),
+        matches!(
+            refused,
+            ClientError::Refused {
+                code: ErrorCode::NotPaired,
+                ..
+            }
+        ),
         "{refused}"
     );
     let other = Paired {
@@ -3099,7 +3141,7 @@ async fn an_app_that_only_looks_on_is_notified_too() {
 fn refusal(result: Result<Value, ClientError>) -> String {
     match result.unwrap_err() {
         ClientError::Refused {
-            status: 409,
+            code: ErrorCode::Refused,
             message,
         } => message,
         other => panic!("{other}"),
@@ -3126,7 +3168,13 @@ async fn only_workers_are_lent_keys() {
         let client = net.join("one", kind).await;
         let refused = client.stream::<Value>("/link/orders").await.err();
         assert!(
-            matches!(refused, Some(ClientError::Refused { status: 409, .. })),
+            matches!(
+                refused,
+                Some(ClientError::Refused {
+                    code: ErrorCode::Refused,
+                    ..
+                })
+            ),
             "{kind:?}"
         );
     }

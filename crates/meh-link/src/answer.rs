@@ -8,6 +8,7 @@ pub enum FailureKind {
     NoThread,
     Unreachable,
     TimedOut,
+    TooOld,
     #[default]
     #[serde(other)]
     Other,

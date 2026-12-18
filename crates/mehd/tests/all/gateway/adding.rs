@@ -320,8 +320,12 @@ async fn a_worker_from_before_folders_could_be_looked_at_needs_an_update() {
         }
     });
     let folder = at(worker, &net.folder("api", Some(API)));
-    let why = refusal(soon(app.post("/v1/projects", &folder)).await);
-    assert_eq!(why, "that device's meh needs an update first");
+    let refused = soon(app.post::<Value>("/v1/projects", &folder)).await;
+    let Err(ClientError::Refused { code, message }) = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(code, ErrorCode::DeviceTooOld);
+    assert_eq!(message, "that device's meh needs an update first");
     assert!(net.projects().is_empty());
     let away = at(DeviceId::made_at(9), "/srv/api");
     let error = app.post::<Value>("/v1/projects", &away).await.unwrap_err();

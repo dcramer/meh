@@ -1,7 +1,7 @@
 use meh_link::{
     api::{
-        Expected, Index, Linked, Moved, Order, Report, Reports, What, WorkerCommand, for_worker,
-        order,
+        ErrorCode, Expected, Index, Linked, Moved, Order, Report, Reports, What, WorkerCommand,
+        for_worker, order,
     },
     client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
@@ -751,7 +751,13 @@ async fn everything_moves_to_another_gateway() {
     );
     let forgotten = other.app.get::<Index>("/v1/index").await.unwrap_err();
     assert!(
-        matches!(forgotten, ClientError::Refused { status: 403, .. }),
+        matches!(
+            forgotten,
+            ClientError::Refused {
+                code: ErrorCode::NotPaired,
+                ..
+            }
+        ),
         "{forgotten}"
     );
 }
@@ -769,7 +775,7 @@ async fn a_gateway_becomes_a_worker_of_another_and_brings_no_settings() {
 
     let wrong = asks(ask(&there, "AAAAAA")).await.unwrap_err();
     assert!(
-        matches!(&wrong, ClientError::Refused { status, .. } if *status < 500),
+        matches!(&wrong, ClientError::Refused { code, .. } if code.is_certain()),
         "{wrong}"
     );
     let nowhere = asks(ask(&["127.0.0.1:1".into()], "AAAAAA")).await;
