@@ -13,7 +13,7 @@ use crate::{
     motion::{News, pace},
     names,
     opening::Launching,
-    over::{Kind, Over, then},
+    over::{Answer, Kind, Over, Wait, then},
     page::{self, HeldThread, PageEvent, Said, Subthreads, ThreadsPr, Waiting},
     panel::{Loaded, Region, Side},
     peek::Peek,
@@ -1596,6 +1596,11 @@ impl Shell {
                 ))
             });
         let title = heading(format!("Can't reach {}", hub.gateway_name()));
+        let can_have_moved = !hub.hosted_here && hub.link.is_some();
+        let change = can_have_moved.then(|| {
+            ui::button("change-address", "Change address", Weight::Plain, cx)
+                .on_click(cx.listener(|shell, _, window, cx| shell.change_address(window, cx)))
+        });
         let words = ui::quiet(words, cx).pt(px(6.)).line_height(relative(1.5));
         let another = self.another_gateway_button(cx);
         let waiting = waiting.map(|words| ui::quiet(words, cx).pt(px(6.)));
@@ -1610,9 +1615,35 @@ impl Shell {
                 .flex_wrap()
                 .gap(px(8.))
                 .children(start)
+                .children(change)
                 .child(another)
                 .into_any_element(),
         ]
+    }
+
+    fn change_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let hub = self.hub.read(cx);
+        let title = format!("What's {}'s address now?", hub.gateway_name());
+        let last = hub.link.as_ref().and_then(Link::address);
+        self.ask_for(
+            title,
+            &last.unwrap_or_default(),
+            "Connect",
+            |shell, typed, _, cx| {
+                let Some(link) = shell.link(cx).filter(|_| !typed.trim().is_empty()) else {
+                    return Answer::Done;
+                };
+                Answer::Waits(Wait {
+                    on: link.find_at(typed),
+                    to: "connect".into(),
+                    then: then(|shell, _, cx| {
+                        shell.hub.update(cx, |hub, cx| hub.keep_addresses(cx));
+                    }),
+                })
+            },
+            window,
+            cx,
+        );
     }
 
     fn another_gateway_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {

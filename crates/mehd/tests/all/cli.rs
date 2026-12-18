@@ -542,6 +542,20 @@ async fn joining_again_brings_a_device_back_unless_it_was_removed() {
     }
 
     assert_eq!(place.run_with("meh stop", &on_worker).code, 0);
+    let file = home.join("meh.json");
+    let settings = std::fs::read_to_string(&file).unwrap();
+    let here = format!("127.0.0.1:{}", place.port.number);
+    assert!(settings.contains(&here), "{settings}");
+    let nowhere = crate::Port::reserve();
+    let elsewhere = format!("127.0.0.1:{}", nowhere.number);
+    std::fs::write(&file, settings.replace(&here, &elsewhere)).unwrap();
+    join("");
+    is_linked().await;
+    assert_eq!(device(), first, "it only has a new address");
+    let settings = std::fs::read_to_string(&file).unwrap();
+    assert!(settings.contains(&here), "it remembers: {settings}");
+
+    assert_eq!(place.run_with("meh stop", &on_worker).code, 0);
     let name = place.run_with("meh setup join", &on_worker);
     assert_ne!(name.code, 0, "it still has to know where");
     let settings = std::fs::read_to_string(home.join("meh.json")).unwrap();

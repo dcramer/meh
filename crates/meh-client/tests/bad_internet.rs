@@ -302,6 +302,43 @@ async fn a_hint_finds_a_new_connection_at_once_and_nobody_is_bothered() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_gateway_that_moved_is_found_at_the_address_someone_types() {
+    let gateway = Gateway::open(false).await;
+    let other = Gateway::open(false).await;
+    let (_old, old) = silent().await;
+    let link = gateway.link(&[&old]);
+    let mut following = link.follow();
+
+    let wrong = link.find_at(other.address.clone()).await.unwrap_err();
+    assert!(matches!(wrong, ClientError::WrongGateway { .. }), "{wrong}");
+    let nobody = link.find_at("127.0.0.1:1".into()).await.unwrap_err();
+    assert!(
+        matches!(nobody, ClientError::Unreachable { .. }),
+        "{nobody}"
+    );
+    let nonsense = link.find_at("not an address".into()).await.unwrap_err();
+    assert!(
+        matches!(nonsense, ClientError::Unreachable { .. }),
+        "{nonsense}"
+    );
+    assert_eq!(link.addresses(), std::slice::from_ref(&old));
+
+    let typed = format!(" https://{}/ ", gateway.address);
+    link.find_at(typed).await.unwrap();
+    assert_eq!(link.addresses(), [gateway.address.clone(), old]);
+    let back = async {
+        loop {
+            match following.news.recv().await {
+                Some(Told::News(News::All { .. })) => return,
+                Some(_) => {}
+                None => panic!("it stopped"),
+            }
+        }
+    };
+    timeout(Duration::from_secs(5), back).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_dead_connection_is_noticed_without_a_hint() {
     let gateway = Gateway::open(false).await;
     let between = Between::open(&gateway).await;

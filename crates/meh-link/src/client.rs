@@ -52,7 +52,19 @@ impl Moved {
     }
 }
 
+const MOST_ADDRESSES: usize = 8;
+
+fn put_first(addresses: &mut Vec<String>, address: String) {
+    addresses.retain(|known| *known != address);
+    addresses.insert(0, address);
+    addresses.truncate(MOST_ADDRESSES);
+}
+
 impl Paired {
+    pub fn is_now_at(&mut self, address: String) {
+        put_first(&mut self.addresses, address);
+    }
+
     pub fn with(&self, moved: &Moved) -> Self {
         let mut new = moved.paired(self.device);
         let carried = self.addresses.iter();
@@ -510,6 +522,10 @@ impl Client {
         self.0.ways.look_again().await;
     }
 
+    pub async fn find_at(&self, typed: &str) -> Result<()> {
+        self.0.ways.find_at(read_address(typed)).await
+    }
+
     pub fn hints(&self) -> watch::Receiver<u64> {
         self.0.ways.hints()
     }
@@ -795,7 +811,7 @@ fn merge(held: &[String], told: &[String]) -> Option<Vec<String>> {
             all.push(address.clone());
         }
     }
-    all.truncate(8);
+    all.truncate(MOST_ADDRESSES);
     Some(all)
 }
 

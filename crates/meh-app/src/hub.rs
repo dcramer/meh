@@ -659,6 +659,14 @@ impl Hub {
         }
     }
 
+    pub fn keep_addresses(&mut self, cx: &mut Context<Self>) {
+        let addresses = self.link.as_ref().map(Link::addresses);
+        if let (Some(addresses), Some(paired)) = (addresses, &mut self.prefs.paired) {
+            paired.addresses = addresses;
+            self.save(cx);
+        }
+    }
+
     fn start_here(&mut self, cx: &mut Context<Self>) {
         if !self.tried && self.hosted_here {
             self.start_gateway(cx);

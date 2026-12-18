@@ -22,7 +22,7 @@ Run `meh doctor` on the device with the problem. It says what's wrong and what t
 | | Why | What to do |
 | --- | --- | --- |
 | **“atlas is offline”** | It's off, asleep, or can't reach the gateway | Wake it, then run `meh doctor` there. If mehd is gone or won't start, [bring it back](/docs/setup/#bring-a-device-back) |
-| **“Can't reach atlas”** | Your gateway is off, or you're on another network | Turn on the gateway or your VPN, and the app connects by itself. It only says this after 8 seconds, so a short drop goes by unseen. Until then you can [read what it has](/docs/desktop/#without-your-gateway). If the gateway is on the same device, choose **Start it**. If it's gone, see [Losing it](/docs/moving/#losing-it) |
+| **“Can't reach atlas”** | Your gateway is off, or you're on another network | Turn on the gateway or your VPN, and the app connects by itself. It only says this after 8 seconds, so a short drop goes by unseen. Until then you can [read what it has](/docs/desktop/#without-your-gateway). If the gateway is on the same device, choose **Start it**. If it has a new address, choose **Change address**. If it's gone, see [Losing it](/docs/moving/#losing-it) |
 | **“Waiting for atlas”** beside your message | The gateway or the thread's device can't be reached | Nothing. It goes by itself once that's back, if that's within 10 minutes |
 | **“Not sent”** beside your message | It says why, such as **“It waited over 10 minutes”** | Send, change or remove it there |
 | **Offline after a restart, or once you log out** | mehd only runs there while you're logged in, or nothing starts it | Linux: `sudo loginctl enable-linger $USER`. Mac: log in. Without systemd: `meh start` each time |

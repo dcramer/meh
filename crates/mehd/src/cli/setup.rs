@@ -246,7 +246,7 @@ async fn join_as_computer(
             return Err(cant_reach(&[at]));
         }
         if config.still_belongs_at(home, &at).await? {
-            return bring_back(home, &config, out).await;
+            return bring_back(home, &mut config, at, out).await;
         }
         leave_to_join(home, &mut config, leave).await?;
     }
@@ -258,9 +258,13 @@ async fn join_as_computer(
     Ok(())
 }
 
-async fn bring_back(home: &Home, config: &Config, out: Out) -> Result<()> {
+async fn bring_back(home: &Home, config: &mut Config, at: String, out: Out) -> Result<()> {
     let status = owner(home, "status", Value::Null).await;
     if !status.is_ok_and(|status| status["linked"] == true) {
+        if let Role::Worker { paired, .. } = &mut config.role {
+            paired.is_now_at(at);
+        }
+        config.save(home)?;
         start_service(home, out)?;
     }
     let gateway = config.belongs_to().unwrap_or_default();

@@ -212,7 +212,16 @@ impl Link {
     }
 
     pub fn address(&self) -> Option<String> {
-        self.client.addresses().into_iter().next()
+        self.addresses().into_iter().next()
+    }
+
+    pub fn addresses(&self) -> Vec<String> {
+        self.client.addresses()
+    }
+
+    pub fn find_at(&self, typed: String) -> Asked<()> {
+        let client = self.client.clone();
+        self.ask(async move { client.find_at(&typed).await })
     }
 
     pub fn learn(&self, state: &State) -> Option<Vec<String>> {

@@ -49,6 +49,10 @@ There's nothing to set in meh. The gateway finds its Tailscale address, and devi
 do this while you're still at home. The gateway's page in **Settings > Devices** says **On Tailscale, from anywhere**, or
 that it's only on its network.
 
+Without Tailscale, your router may give the gateway another address. A device that was off when that happened can't
+find it any more. In the app, click **Can't reach atlas**, then **Change address**. On a worker, run
+`meh setup join <address>`. Both keep the key they had, and neither accepts a different gateway there.
+
 If your Tailscale network has access rules, let your devices connect to the gateway on port 7433.
 
 ## When a side is gone

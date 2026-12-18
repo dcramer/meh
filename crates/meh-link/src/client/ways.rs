@@ -1,4 +1,4 @@
-use super::{ClientError, Result, builder, built, send, way_to};
+use super::{ClientError, Result, builder, built, put_first, send, way_to};
 use reqwest::Method;
 use std::{
     sync::{
@@ -169,6 +169,19 @@ impl Ways {
                 Some(Err(_)) | None => {}
             }
         }
+    }
+
+    pub async fn find_at(&self, address: String) -> Result<()> {
+        let http = self.http()?;
+        match timeout(RACE, answers(&http, &address)).await {
+            Ok(Err(ClientError::Lost)) | Err(_) => {
+                return Err(ClientError::Unreachable { address });
+            }
+            Ok(answer) => answer?,
+        }
+        self.change_addresses(|addresses| put_first(addresses, address));
+        self.hints.send_modify(|hints| *hints += 1);
+        Ok(())
     }
 
     pub async fn look_again(&self) {
