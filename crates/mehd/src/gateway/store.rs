@@ -30,7 +30,7 @@ pub enum StoreError {
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 6] = [
+const STEPS: [Step; 7] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -78,6 +78,10 @@ const STEPS: [Step; 6] = [
          CREATE INDEX notifications_by_thread ON notifications (thread);
          CREATE INDEX notifications_by_time ON notifications (at_ms, id);",
     ),
+    Step::Sql(
+        "UPDATE changes SET slot = substr(slot, 1, length(slot) - length('kept')) || 'gone'
+             WHERE slot LIKE 'extension/%/kept' AND json_extract(change, '$.package') IS NULL;",
+    ),
 ];
 const STRETCH_MS: i64 = 5 * 60 * 1000;
 const AUDIT_ROWS: i64 = 50_000;
@@ -99,6 +103,7 @@ pub struct Gone {
     pub devices: Vec<DeviceId>,
     pub profiles: Vec<ProfileId>,
     pub threads: Vec<ThreadId>,
+    pub slots: Vec<String>,
 }
 
 struct Database(Connection);
@@ -205,6 +210,9 @@ impl Store {
                     "INSERT OR REPLACE INTO changes (slot, change, signature) VALUES (?1, ?2, ?3)",
                     params![slot, signed.change, signed.signature.0],
                 )?;
+            }
+            for slot in &gone.slots {
+                db.execute("DELETE FROM changes WHERE slot = ?1", [slot])?;
             }
             for profile in &gone.profiles {
                 let id = profile.to_string();
@@ -463,17 +471,68 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::notification::{Happened, Notification};
+    use meh_link::{
+        keys::DeviceKey,
+        notification::{Happened, Notification},
+        shared::{Change, Op, Shared},
+    };
+    use meh_proto::{extension::Package, hlc::Clock};
 
     #[test]
     fn steps_that_shipped_stay_as_they_were() {
         assert_eq!(
             crate::migrate::tests::shapes(&STEPS),
             [
-                "819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d", "8afb712b", "6ec1e2f3"
+                "819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d", "8afb712b", "6ec1e2f3", "6ec1e2f3"
             ],
             "add a step instead of changing one, and its shape here"
         );
+    }
+
+    #[test]
+    fn an_extension_an_older_gateway_removed_stays_removed_once_its_added_again() {
+        let folder = std::env::temp_dir().join(format!("meh-older-{:x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("gateway.db");
+        let mut old = open(&path, "FULL").unwrap();
+        migrate(&mut old, None, &STEPS[..6]).unwrap();
+        let key = DeviceKey::generate();
+        let mut clock = Clock::new(DeviceId::made_at(1));
+        let mut signed = |op| {
+            let stamp = clock.tick(1);
+            Signed::new(&Change { stamp, op }, &key)
+        };
+        let kept = |id: &str, package| Op::ExtensionKept {
+            id: id.into(),
+            package,
+        };
+        let package = || Some(Package::new("{}", "a"));
+        for (id, package) in [("own:one", None), ("own:two", package())] {
+            let its = signed(kept(id, package));
+            old.execute(
+                "INSERT INTO changes VALUES (?1, ?2, ?3)",
+                params![format!("extension/{id}/kept"), its.change, its.signature.0],
+            )
+            .unwrap();
+        }
+        drop(old);
+
+        let store = Store::open(&path).unwrap();
+        for id in ["own:one", "own:two"] {
+            let again = signed(kept(id, package()));
+            let slot = format!("extension/{id}/kept");
+            store
+                .put_changes(&[(slot, &again)], &Gone::default())
+                .unwrap();
+        }
+        let shared = Shared::load(DeviceId::made_at(1), store.changes().unwrap()).unwrap();
+        let state = shared.state();
+        assert_eq!(state.extensions.len(), 2);
+        assert_eq!(
+            state.extensions_gone.keys().collect::<Vec<_>>(),
+            ["own:one"]
+        );
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

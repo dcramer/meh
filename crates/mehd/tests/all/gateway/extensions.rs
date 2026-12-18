@@ -197,3 +197,111 @@ async fn a_new_version_takes_over_and_a_screen_that_ends_is_closed() {
     change(&remote.app, [kept(None)]).await;
     remote.serves(thread, false).await;
 }
+
+impl Remote {
+    fn stays_linked(&mut self) {
+        self.link = tokio::spawn(link::stay_linked(
+            self.client.clone(),
+            self.desk.clone(),
+            Default::default(),
+            |_| {},
+        ));
+    }
+
+    async fn is_offline(&self) {
+        let is_offline = async || !self.net.gateway.index().workers[&self.worker].online;
+        meh_testing::until(is_offline, |is_offline| *is_offline).await;
+    }
+
+    async fn has_heard_all(&self) {
+        let is_heard = async || self.desk.state() == self.net.gateway.index().state;
+        meh_testing::until(is_heard, |is_heard| *is_heard).await;
+    }
+
+    async fn notes(&self, thread: ThreadId, note: Value) {
+        let by = TOY.to_owned();
+        let path = format!("/v1/threads/{thread}");
+        let note = ThreadCommand::Note { by, note };
+        self.app.post::<Value>(&path, &note).await.unwrap();
+    }
+
+    fn noted(&self, thread: ThreadId) -> Option<Value> {
+        let summary = self.desk.worker().summary(thread).unwrap();
+        summary.notes.get(TOY).cloned()
+    }
+
+    async fn has_forgotten(&self, threads: &[ThreadId]) {
+        let all = async || threads.iter().all(|it| self.noted(*it).is_none());
+        meh_testing::until(all, |all| *all).await;
+        let listed = async || self.net.gateway.index().threads;
+        let is_empty = |all: &BTreeMap<_, meh_link::api::Listed>| {
+            threads.iter().all(|it| all[it].summary.notes.is_empty())
+        };
+        meh_testing::until(listed, is_empty).await;
+    }
+
+    fn chosen(&self) -> Option<Value> {
+        let state = self.net.gateway.index().state;
+        state.projects[&self.project].choices.get(TOY).cloned()
+    }
+
+    fn chooses(&self, what: &str) -> Op {
+        Op::ProjectChoice {
+            id: self.project,
+            by: TOY.to_owned(),
+            choice: Some(json!(what)),
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_an_extension_kept_goes_when_its_removed_and_only_then() {
+    let mut remote = remote().await;
+    remote.ready().await;
+    change(&remote.app, [kept(Some(package("1")))]).await;
+    change(&remote.app, [remote.chooses("acme/calc")]).await;
+    let (one, two) = (remote.start("One").await, remote.start("Two").await);
+    remote.notes(one, json!(1)).await;
+    remote.notes(two, json!(2)).await;
+    let archive = json!({"do": "archive"});
+    let path = format!("/v1/threads/{two}");
+    remote.app.post::<Value>(&path, &archive).await.unwrap();
+
+    for op in [kept(Some(package("2"))), turned(false), turned(true)] {
+        change(&remote.app, [op]).await;
+        remote.has_heard_all().await;
+    }
+    assert_eq!(remote.noted(one), Some(json!(1)));
+    assert_eq!(remote.noted(two), Some(json!(2)));
+    assert_eq!(remote.chosen(), Some(json!("acme/calc")));
+
+    change(&remote.app, [kept(None)]).await;
+    remote.has_forgotten(&[one, two]).await;
+    assert_eq!(remote.chosen(), None);
+    let summary = remote.desk.worker().summary(two).unwrap();
+    assert!(summary.archived.is_some());
+
+    change(&remote.app, [kept(Some(package("2")))]).await;
+    assert_eq!(remote.chosen(), None);
+    remote.notes(one, json!(3)).await;
+    remote.link.abort();
+    remote.is_offline().await;
+    change(&remote.app, [kept(None)]).await;
+    change(&remote.app, [kept(Some(package("2")))]).await;
+    assert_eq!(remote.noted(one), Some(json!(3)));
+    remote.stays_linked();
+    remote.has_forgotten(&[one]).await;
+
+    remote.notes(one, json!(4)).await;
+    remote.link.abort();
+    remote.is_offline().await;
+    change(&remote.app, [remote.chooses("acme/web")]).await;
+    remote.stays_linked();
+    remote.has_heard_all().await;
+    assert_eq!(
+        remote.noted(one),
+        Some(json!(4)),
+        "it's forgotten only once"
+    );
+    assert_eq!(remote.chosen(), Some(json!("acme/web")));
+}

@@ -870,6 +870,21 @@ impl Worker {
         answer.await.ok()?
     }
 
+    pub async fn forget_notes(&self, is_gone: impl Fn(&str) -> bool) -> Result<()> {
+        let mut forgetting = vec![];
+        for (thread, (_, summary)) in self.all()? {
+            for by in summary.notes.into_keys().filter(|by| is_gone(by)) {
+                let note = serde_json::Value::Null;
+                let forget = Command::Record(EventKind::Noted { by, note });
+                forgetting.push(self.order(thread, forget)?);
+            }
+        }
+        for forgotten in forgetting {
+            forgotten.await.map_err(|_| WorkerError::Gone)??;
+        }
+        Ok(())
+    }
+
     pub async fn note(&self, thread: ThreadId, text: String) -> Result<()> {
         self.ask(thread, Command::Note(text)).await
     }
@@ -950,13 +965,18 @@ impl Worker {
     }
 
     async fn ask(&self, thread: ThreadId, command: Command) -> Result<()> {
+        let wait = self.order(thread, command)?;
+        wait.await.map_err(|_| WorkerError::Gone)?
+    }
+
+    fn order(&self, thread: ThreadId, command: Command) -> Result<oneshot::Receiver<Result<()>>> {
         let sender = self.threads.lock().unwrap().get(&thread).cloned();
         let (reply, wait) = oneshot::channel();
         sender
             .ok_or(StoreError::NoThread)?
             .send((command, reply))
             .map_err(|_| WorkerError::Gone)?;
-        wait.await.map_err(|_| WorkerError::Gone)?
+        Ok(wait)
     }
 
     fn run(&self, thread: ThreadId, actor: Actor) {

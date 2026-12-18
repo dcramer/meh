@@ -197,7 +197,7 @@ impl Shell {
             let id = id.clone();
             shell.confirm_removal(
                 format!("Remove {name}?"),
-                "It goes from every thread, on all your computers.",
+                "It goes from every thread, on all your computers, and so do its notes.",
                 vec![],
                 "Remove extension",
                 then(move |shell, _, cx| {

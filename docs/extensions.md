@@ -375,8 +375,16 @@ with it. Each is a package of its own, and tests something the others don't:
 #### Notes
 
 **A note** is JSON of at most 1 KB, one for each extension on a thread, 16 at most. It's in the thread's log and its
-summary, so every app has it without asking. An extension sees only its own, and needs no scope for it. Removing the
-extension should remove its notes, which it doesn't yet.
+summary, so every app has it without asking. An extension sees only its own, and needs no scope for it.
+
+**Removing the extension removes its notes, and its choices for projects.** Replacing it, updating it or turning it off
+keeps both. Each goes where it's decided:
+
+- **The gateway** forgets the choices as it takes the removal, in `meh-link/src/shared.rs`. It keeps when that was, in
+  `State.extensions_gone`, also once the extension is added again.
+- **A worker** forgets the notes on its own threads, archived ones too, for each removal it hasn't dealt with:
+  `forget_notes_of_removed` in `mehd/src/desk/extensions.rs`. It hears of all of them each time it reaches the gateway, so
+  one that was off catches up, and an extension that came back meanwhile starts clean.
 
 #### What's here today
 

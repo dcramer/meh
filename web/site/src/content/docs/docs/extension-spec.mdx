@@ -126,6 +126,8 @@ What it can call. Each returns a promise. When one that reads fails, its error s
 | `thread.keep(what)` | A click | Keeps JSON of up to 1 KB about this thread, on all your devices. `undefined` removes it |
 | `thread.choose(what)` | A click | The same for the project, such as which of a service's projects goes with it |
 
+Removing the extension removes what it kept and chose, everywhere. Replacing it or turning it off doesn't.
+
 Paths start at the thread's folder. Anything outside it is refused, also through a link, and so is `.git`.
 
 **"A click" means it only works in `actions`.** An extension never sends or starts anything by itself. These four happen

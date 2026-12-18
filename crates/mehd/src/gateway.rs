@@ -375,6 +375,7 @@ impl Core {
             profiles: profiles.collect(),
             threads: threads.map(|(id, _)| *id).collect(),
             devices,
+            slots: vec![],
         }
     }
 
@@ -1212,7 +1213,16 @@ impl Gateway {
         if newer.is_empty() {
             return Ok(did);
         }
-        let gone = core.gone_in(next.state());
+        let slots: BTreeSet<_> = next.changes().map(|(slot, _)| slot).collect();
+        newer.retain(|(slot, _)| slots.contains(&**slot));
+        let before = core.shared.changes().map(|(slot, _)| slot);
+        let gone = Gone {
+            slots: before
+                .filter(|slot| !slots.contains(slot))
+                .map(str::to_owned)
+                .collect(),
+            ..core.gone_in(next.state())
+        };
         core.secrets.keep(next.state(), &core.new_secrets)?;
         core.store.put_changes(&newer, &gone)?;
         let were_suspended = suspended(core.shared.state());

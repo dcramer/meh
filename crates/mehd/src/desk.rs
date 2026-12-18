@@ -109,6 +109,7 @@ struct Inner {
     agents: Notify,
     cloning: tokio::sync::Mutex<()>,
     making: tokio::sync::Mutex<()>,
+    forgetting: tokio::sync::Mutex<()>,
     way: Mutex<Option<Way>>,
     skills: skills::Skills,
     trials: Trials,
@@ -263,6 +264,7 @@ impl Desk {
             agents: Notify::new(),
             cloning: tokio::sync::Mutex::default(),
             making: tokio::sync::Mutex::default(),
+            forgetting: tokio::sync::Mutex::default(),
             way: Mutex::default(),
             skills,
             trials: Trials::default(),
@@ -1489,10 +1491,17 @@ impl Session {
         let (desk, device) = (&self.desk, order.device);
         let worker = desk.worker();
         match order.what {
-            What::State(state) => answer_now(state, |its| {
-                desk.set_state(*its.state);
-                fine(())
-            }),
+            What::State(state) => {
+                answer(state, async |its| {
+                    desk.set_state(*its.state);
+                    log_error(
+                        "couldn't forget what removed extensions noted",
+                        desk.forget_notes_of_removed().await,
+                    );
+                    fine(())
+                })
+                .await
+            }
             What::Skills(skills) => answer_now(skills, |its| {
                 desk.use_packs(its.packs);
                 fine(())

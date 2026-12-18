@@ -392,7 +392,11 @@ impl Op {
             Self::Diagnostics { .. } => "diagnostics".to_owned(),
             Self::AutomaticUpdates { .. } => "automatic-updates".to_owned(),
             Self::Extension { id, .. } => format!("extension/{id}"),
-            Self::ExtensionKept { id, .. } => format!("extension/{id}/kept"),
+            Self::ExtensionKept {
+                id,
+                package: Some(_),
+            } => format!("extension/{id}/kept"),
+            Self::ExtensionKept { id, package: None } => gone_slot(id),
             Self::Skills { repository, .. } => format!("skills/{repository}"),
             Self::SkillsGroup { repository, .. } => format!("skills/{repository}/group"),
             Self::Connector { id, .. } => format!("connector/{id}"),
@@ -713,6 +717,8 @@ pub struct State {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extensions: BTreeMap<String, Package>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extensions_gone: BTreeMap<String, Stamp>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skills: BTreeMap<String, Skills>,
     #[serde(default)]
     pub install: Option<Uuid>,
@@ -734,10 +740,38 @@ pub enum Refused {
     Clock(#[from] TooFarAhead),
 }
 
+type Slots = BTreeMap<String, (Change, Signed)>;
+
+fn gone_slot(extension: &str) -> String {
+    format!("extension/{extension}/gone")
+}
+
+fn went_with_its_extension(change: &Change, slots: &Slots) -> bool {
+    let extension = match &change.op {
+        Op::ExtensionKept {
+            id,
+            package: Some(_),
+        } => id,
+        Op::ProjectChoice { by, .. } => by,
+        _ => return false,
+    };
+    let gone = slots.get(&gone_slot(extension));
+    gone.is_some_and(|(gone, _)| gone.stamp >= change.stamp)
+}
+
+fn forget_what_went(slots: &mut Slots) {
+    let went = slots.iter();
+    let went = went.filter(|(_, (change, _))| went_with_its_extension(change, slots));
+    let went: Vec<_> = went.map(|(slot, _)| slot.clone()).collect();
+    for slot in went {
+        slots.remove(&slot);
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Shared {
     clock: Clock,
-    slots: BTreeMap<String, (Change, Signed)>,
+    slots: Slots,
     state: State,
 }
 
@@ -754,6 +788,7 @@ impl Shared {
                 slots.insert(slot, (change, signed));
             }
         }
+        forget_what_went(&mut slots);
         let newest = slots.values().map(|(change, _)| change.stamp).max();
         let mut shared = Self {
             clock: Clock::resume(own, newest),
@@ -847,10 +882,12 @@ impl Shared {
             .slots
             .get(&slot)
             .is_some_and(|(held, _)| held.stamp >= change.stamp)
+            || went_with_its_extension(&change, &self.slots)
         {
             return Ok(None);
         }
         self.slots.insert(slot, (change.clone(), signed.clone()));
+        forget_what_went(&mut self.slots);
         self.state = self.fold();
         Ok(Some(change))
     }
@@ -874,6 +911,9 @@ impl Shared {
         };
         for (change, _) in self.slots.values() {
             apply(&mut state, change.op.clone());
+            if let Op::ExtensionKept { id, package: None } = &change.op {
+                state.extensions_gone.insert(id.clone(), change.stamp);
+            }
         }
         state.share_connectors();
         state
@@ -1121,6 +1161,62 @@ mod tests {
             package: None,
         });
         assert!(state.projects[&id].choices.is_empty());
+    }
+
+    #[test]
+    fn a_removed_extension_leaves_nothing_behind_for_when_its_added_again() {
+        let (mut shared, gateway, mut app) = paired();
+        let id = a_project(&mut shared, &mut app, "calc");
+        let by = || "own:errors".to_owned();
+        let kept = |code: &str| Op::ExtensionKept {
+            id: by(),
+            package: Some(Package::new("{}", code)),
+        };
+        let gone = || Op::ExtensionKept {
+            id: by(),
+            package: None,
+        };
+        let on = |on| Op::Extension { id: by(), on };
+        let chosen = |what: &str| Op::ProjectChoice {
+            id,
+            by: by(),
+            choice: Some(json!(what)),
+        };
+        let choices = |shared: &Shared| shared.state().projects[&id].choices.clone();
+        let mut does = |shared: &mut Shared, op| {
+            let signed = app.sign(op, NOW);
+            shared.accept(&signed, NOW).unwrap();
+            signed
+        };
+        let first = does(&mut shared, kept("a"));
+        let choice = does(&mut shared, chosen("acme/calc"));
+        for op in [kept("b"), on(false), on(true)] {
+            does(&mut shared, op);
+            assert_eq!(choices(&shared)["own:errors"], "acme/calc");
+        }
+        assert!(shared.state().extensions_gone.is_empty());
+
+        does(&mut shared, gone());
+        assert!(choices(&shared).is_empty() && shared.state().extensions.is_empty());
+        let removed = shared.state().extensions_gone["own:errors"];
+        let has = |shared: &Shared, what: &str| {
+            let mut slots = shared.changes().map(|(slot, _)| slot);
+            slots.any(|slot| slot.ends_with(what))
+        };
+        assert!(!has(&shared, "/kept") && !has(&shared, "/choice/own:errors"));
+        for late in [&first, &choice] {
+            assert_eq!(shared.accept(late, NOW), Ok(None));
+        }
+
+        does(&mut shared, kept("a"));
+        let mut stored: Vec<_> = shared.changes().map(|(_, it)| it.clone()).collect();
+        stored.push(choice);
+        let mut shared = Shared::load(gateway.id, stored).unwrap();
+        assert!(choices(&shared).is_empty());
+        assert!(shared.state().extensions.contains_key("own:errors"));
+        assert_eq!(shared.state().extensions_gone["own:errors"], removed);
+        does(&mut shared, chosen("acme/web"));
+        assert_eq!(choices(&shared)["own:errors"], "acme/web");
     }
 
     #[test]

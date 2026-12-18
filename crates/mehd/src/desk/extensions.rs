@@ -8,16 +8,18 @@ use crate::{
 };
 use meh_proto::{
     extension::{Package, in_root, is_name, is_own, name_of},
+    hlc::Stamp,
     id::ThreadId,
 };
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
 };
 
 const CODE: &str = "code";
 const DATA: &str = "data";
+const GONE: &str = "extensions-gone";
 
 pub struct Ready {
     pub root: PathBuf,
@@ -66,6 +68,18 @@ impl Desk {
         });
         unpacking.await.map_err(say)?.map_err(say)?;
         Ok(ready)
+    }
+
+    pub(super) async fn forget_notes_of_removed(&self) -> Result<(), WorkerError> {
+        let _only_one = self.0.forgetting.lock().await;
+        let gone = self.state().extensions_gone;
+        let known: BTreeMap<String, Stamp> = self.worker().setting(GONE)?;
+        if gone == known {
+            return Ok(());
+        }
+        let is_news = |by: &str| gone.get(by).is_some_and(|at| known.get(by) != Some(at));
+        self.worker().forget_notes(is_news).await?;
+        self.worker().set_setting(GONE, &gone)
     }
 
     pub(super) async fn tidy_extensions(&self) -> Result<(), WorkerError> {
