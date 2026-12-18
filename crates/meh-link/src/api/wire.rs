@@ -84,6 +84,7 @@ fn thread_commands() -> Vec<Value> {
             {"do": "wheel", "x": 1.0, "y": 2.0, "dx": 0.0, "dy": -3.0, "held": {}},
             {"do": "key", "key": "a", "text": "A", "held": {"shift": true}},
             {"do": "text", "text": "a"},
+            {"do": "copy", "cut": true},
         ]}),
         json!({"do": "unsaved_folders"}),
         json!({"do": "say_tried", "tried": {"read": [{"look": {"look": "changes"}, "stamp": "0f"}], "problem": "a"}}),

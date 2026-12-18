@@ -126,6 +126,7 @@ async function check(changes) {
   const { crates, browser } = changedBy(changes, cratesHere());
   await together([...(crates.size ? [buildTests()] : []), ...quickChecks()]);
   const tests = crates.size ? [run('Rust tests', [...NEXTEST, '-E', andWhatUsesThem(crates)])] : [];
+  if (crates.has('meh-extensions') && has('google-chrome')) tests.push(run('the browser extension', ['node', '--test', 'crates/meh-extensions/examples/browser/server.test.mjs']));
   if (browser && has(process.env.CHROME || 'google-chrome')) tests.push(run('conversation in a browser', ['npm', '--prefix', 'web/conversation', 'run', 'test:browser']));
   else if (browser) console.log('skipped the browser tests, which need Chrome. CHROME can say where it is');
   await together(tests);

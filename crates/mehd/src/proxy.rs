@@ -17,7 +17,10 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tokio::task::{AbortHandle, JoinSet};
@@ -117,6 +120,7 @@ struct Server {
     serving: Serving,
     client: Client,
     pages: tokio::sync::Mutex<HashMap<String, Page>>,
+    was_used: AtomicBool,
     _screen: Option<Listening>,
 }
 
@@ -217,13 +221,34 @@ impl Proxy {
         let changed = self
             .running(&setup, thread)
             .is_some_and(|server| server.client.tools_changed());
-        let is_current = !changed && !learned.is_old();
+        let never_changes = matches!(setup.serving.source, Source::Extension { .. });
+        let is_current = !changed && (never_changes || !learned.is_old());
         Some((learned, is_current))
     }
 
     async fn look_up(desk: Desk, thread: ThreadId, name: String) -> Result<Learned, String> {
         let server = desk.proxy().server(&desk, thread, &name).await?;
-        Ok(server.learn(&desk).await?)
+        let learned = server.learn(&desk).await;
+        desk.proxy().end_if_unused(thread, server).await;
+        Ok(learned?)
+    }
+
+    async fn end_if_unused(&self, thread: ThreadId, server: Arc<Server>) {
+        let serving = &server.serving;
+        let Source::Extension { .. } = serving.source else {
+            return;
+        };
+        let key = (Some(thread), serving.source.clone(), serving.name.clone());
+        let slot = self.slots.lock().unwrap().get(&key).cloned();
+        let Some(slot) = slot else { return };
+        let mut slot = slot.lock().await;
+        let is_it = |(_, held): &(Setup, Arc<Server>)| Arc::ptr_eq(held, &server);
+        let only_ours_and_its = Arc::strong_count(&server) == 2;
+        let was_used = server.was_used.load(Ordering::Relaxed);
+        if slot.as_ref().is_some_and(is_it) && only_ours_and_its && !was_used {
+            *slot = None;
+            server.client.end().await;
+        }
     }
 
     async fn learned(&self, desk: &Desk, thread: ThreadId, name: &str) -> Result<Learned, String> {
@@ -349,6 +374,7 @@ impl Proxy {
     ) -> Answer {
         let params = agents_side::without_its_protocol(params);
         let server = self.server(desk, thread, name).await?;
+        server.was_used.store(true, Ordering::Relaxed);
         let first = server.client.request(method, params.clone()).await;
         if first.is_ok() || !server.client.should_greet_again() {
             return first;
@@ -608,6 +634,7 @@ impl Server {
             serving: setup.serving.clone(),
             client,
             pages: Default::default(),
+            was_used: AtomicBool::new(false),
             _screen: screen,
         })
     }

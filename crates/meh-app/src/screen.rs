@@ -236,7 +236,16 @@ impl Screen {
             let _ = screen.update(cx, |screen, cx| {
                 screen.is_sending = false;
                 match sent {
-                    Ok(()) => screen.send(cx),
+                    Ok(copied) => {
+                        if let Some(text) = copied {
+                            #[expect(
+                                clippy::disallowed_methods,
+                                reason = "the text is still selected"
+                            )]
+                            cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        }
+                        screen.send(cx);
+                    }
                     Err(why) => {
                         screen.waiting.clear();
                         tracing::warn!("couldn't use a screen: {why}");
@@ -302,14 +311,20 @@ impl Screen {
 
     fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
-        let pastes = keystroke.modifiers.secondary(cx) && keystroke.key == "v";
         cx.stop_propagation();
-        if !pastes {
-            return self.does(pressed(keystroke), cx);
-        }
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.does(Input::Text { text }, cx);
-        }
+        let modifiers = keystroke.modifiers;
+        let is_plain = modifiers.secondary(cx) && modifiers.number_of_modifiers() == 1;
+        let input = match keystroke.key.as_str() {
+            "c" if is_plain => Input::Copy { cut: false },
+            "x" if is_plain => Input::Copy { cut: true },
+            "v" if modifiers.secondary(cx) => {
+                let its = cx.read_from_clipboard().and_then(|item| item.text());
+                let Some(text) = its else { return };
+                Input::Text { text }
+            }
+            _ => pressed(keystroke),
+        };
+        self.does(input, cx);
     }
 }
 

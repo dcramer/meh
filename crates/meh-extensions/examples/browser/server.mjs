@@ -7,6 +7,7 @@ import { createInterface } from "node:readline";
 
 const IDLE_MS = 10 * 60 * 1000;
 const STARTS_WITHIN_MS = 20_000;
+const COPIES_WITHIN_MS = 300;
 const IS_MAC = process.platform === "darwin";
 const SIZE = { width: 1280, height: 800 };
 const NAMES = [
@@ -37,6 +38,206 @@ const CODES = {
   Delete: 46,
 };
 const COMMANDS = { a: "selectAll", c: "copy", x: "cut", z: "undo" };
+
+const WORLD = "meh";
+
+const inPage = () => {
+  const isMac = navigator.platform.startsWith("Mac");
+  const tell = (what) => globalThis.meh(JSON.stringify(what));
+  let open;
+
+  const close = () => {
+    if (!open) return;
+    open.box.remove();
+    open = undefined;
+    tell({ list: false });
+  };
+  globalThis.close = close;
+
+  const mark = (at) => {
+    if (open.at === at) return;
+    open.rows.get(open.at)?.classList.remove("at");
+    open.at = at;
+    const row = open.rows.get(at);
+    row?.classList.add("at");
+    row?.scrollIntoView({ block: "nearest" });
+  };
+
+  const choose = () => {
+    const { select, at } = open;
+    close();
+    if (at < 0 || at === select.selectedIndex) return;
+    select.selectedIndex = at;
+    select.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+
+  const show = (select) => {
+    const its = getComputedStyle(select);
+    const box = document.createElement("div");
+    box.popover = "manual";
+    box.ariaHidden = "true";
+    const root = box.attachShadow({ mode: "closed" });
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(`
+      div { padding: 3px 10px; white-space: pre; border-radius: 3px; }
+      .head { font-weight: bold; }
+      .in { padding-left: 22px; }
+      .off { opacity: 0.5; }
+      .at { background: Highlight; color: HighlightText; }
+      hr { margin: 4px 0; border: 0; border-top: 1px solid; opacity: 0.3; }
+    `);
+    root.adoptedStyleSheets = [sheet];
+    const rows = new Map();
+    const add = (text, names) => {
+      const row = document.createElement("div");
+      row.textContent = text || " ";
+      row.className = names.filter(Boolean).join(" ");
+      root.append(row);
+      return row;
+    };
+    const hides = (it) => it.hidden || getComputedStyle(it).display === "none";
+    for (const it of select.querySelectorAll("option, optgroup, hr")) {
+      const group = it.parentElement.closest("optgroup");
+      if (hides(it) || (group && hides(group))) continue;
+      if (it.localName === "hr") root.append(document.createElement("hr"));
+      else if (it.localName === "optgroup") add(it.label, ["head", it.disabled && "off"]);
+      else {
+        const isOff = it.disabled || group?.disabled;
+        const row = add(it.label, [group && "in", isOff && "off"]);
+        if (!isOff) rows.set(it.index, row);
+      }
+    }
+    const around = select.getBoundingClientRect();
+    const style = {
+      all: "initial",
+      position: "fixed",
+      inset: "auto",
+      left: `${Math.max(0, around.left)}px`,
+      "min-width": `${around.width}px`,
+      "max-width": `${innerWidth - Math.max(0, around.left)}px`,
+      "box-sizing": "border-box",
+      padding: "4px",
+      "overflow-x": "hidden",
+      "overflow-y": "auto",
+      "scrollbar-width": "thin",
+      "overscroll-behavior": "contain",
+      border: "1px solid GrayText",
+      "border-radius": "6px",
+      "box-shadow": "0 4px 16px rgb(0 0 0 / 0.3)",
+      background: "Field",
+      color: "FieldText",
+      cursor: "default",
+      font: its.font,
+      direction: its.direction,
+      "color-scheme": its.colorScheme,
+    };
+    const put = (all) => Object.entries(all).forEach(([name, value]) => box.style.setProperty(name, value, "important"));
+    put(style);
+    (select.closest("dialog") ?? document.documentElement).append(box);
+    box.showPopover();
+    const [above, below] = [around.top - 8, innerHeight - around.bottom - 8];
+    const wants = Math.min(400, box.offsetHeight);
+    const isBelow = wants <= below || below >= above;
+    put({
+      [isBelow ? "top" : "bottom"]: `${isBelow ? around.bottom + 2 : innerHeight - around.top + 2}px`,
+      "max-height": `${Math.min(400, Math.max(60, isBelow ? below : above))}px`,
+    });
+    if (box.scrollHeight > box.clientHeight) put({ "overflow-y": "scroll" });
+    open = { select, box, root, rows, at: undefined, typed: "", typedAt: 0 };
+    mark(select.selectedIndex);
+    tell({ list: true });
+  };
+
+  const opens = (event) => {
+    const it = event.composedPath()[0];
+    if (event.defaultPrevented || !event.isTrusted || it?.localName !== "select") return;
+    if (it.multiple || it.size > 1 || it.matches(":disabled") || getComputedStyle(it).appearance === "base-select") return;
+    event.preventDefault();
+    it.focus({ preventScroll: true });
+    show(it);
+  };
+
+  const step = (by) => {
+    const all = [...open.rows.keys()];
+    const now = all.indexOf(open.at);
+    mark(all[Math.min(all.length - 1, Math.max(0, now + by))] ?? -1);
+  };
+
+  const finds = (letter) => {
+    const isNew = Date.now() - open.typedAt > 1000;
+    open.typed = (isNew ? "" : open.typed) + letter.toLowerCase();
+    open.typedAt = Date.now();
+    const all = [...open.rows.keys()];
+    const from = all.indexOf(open.at) + (isNew ? 1 : 0);
+    const starts = (at) => open.select.options[at].label.trim().toLowerCase().startsWith(open.typed);
+    const found = [...all.slice(from), ...all.slice(0, from)].find(starts);
+    if (found !== undefined) mark(found);
+  };
+
+  const KEYS = {
+    ArrowDown: () => step(1),
+    ArrowUp: () => step(-1),
+    PageDown: () => step(10),
+    PageUp: () => step(-10),
+    Home: () => step(-Infinity),
+    End: () => step(Infinity),
+    Escape: close,
+    Enter: choose,
+    Tab: choose,
+    " ": choose,
+  };
+
+  const stop = (event) => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+
+  const mouse = (event) => {
+    if (!open) return;
+    if (!event.composedPath().includes(open.box)) {
+      if (event.type !== "mousedown") return;
+      if (event.composedPath()[0] === open.select) stop(event);
+      return close();
+    }
+    stop(event);
+    const row = open.root.elementFromPoint(event.clientX, event.clientY);
+    const at = [...open.rows].find(([, its]) => its === row)?.[0];
+    if (at === undefined) return;
+    mark(at);
+    if (event.type === "click") choose();
+  };
+  for (const type of ["pointerdown", "pointerup", "pointermove", "mousedown", "mouseup", "mousemove", "click"]) {
+    addEventListener(type, mouse, true);
+  }
+
+  const key = (event) => {
+    if (!open || event.ctrlKey || event.metaKey) return;
+    if (KEYS[event.key]) KEYS[event.key]();
+    else if (event.key.length === 1) finds(event.key);
+    if (event.key !== "Tab") stop(event);
+  };
+  addEventListener("keydown", key, true);
+  addEventListener("scroll", (event) => event.target !== open?.box && close(), true);
+  addEventListener("resize", close);
+
+  addEventListener("mousedown", (event) => event.button === 0 && opens(event));
+  addEventListener("keydown", (event) => {
+    const isArrow = event.key === "ArrowDown" || event.key === "ArrowUp";
+    if (event.key === " " || event.key === "F4" || (isArrow && (event.altKey || isMac))) opens(event);
+  });
+
+  const picked = (it) => {
+    if (it?.localName !== "input" && it?.localName !== "textarea") return getSelection().toString();
+    return it.type === "password" ? "" : it.value.slice(it.selectionStart ?? 0, it.selectionEnd ?? 0);
+  };
+  const copied = (event) => {
+    const its = event.defaultPrevented ? event.clipboardData.getData("text/plain") : picked(event.composedPath()[0]);
+    tell({ copied: its });
+  };
+  addEventListener("copy", copied);
+  addEventListener("cut", copied);
+};
 
 const data = process.env.PLUGIN_DATA;
 const [command, ...args] = process.argv.slice(2);
@@ -72,6 +273,8 @@ let page;
 let isWatched = false;
 let wantsNext = true;
 let unanswered;
+let list;
+let isCopying = false;
 let lastUsed = Date.now();
 
 const devtools = (url) =>
@@ -81,6 +284,7 @@ const devtools = (url) =>
     let last = 0;
     const link = {
       hears: () => {},
+      sessions: new Map(),
       close: () => socket.close(),
       ask: (method, params = {}, sessionId) =>
         new Promise((done, failed) => {
@@ -119,16 +323,59 @@ const cast = (link) => {
   return quietly(link.ask("Page.startScreencast", how, page?.session));
 };
 
+const isOurs = async (link, session) => {
+  const how = { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: "iframe" }] };
+  await Promise.all([
+    link.ask("Target.setAutoAttach", how, session),
+    link.ask("Page.enable", {}, session),
+    link.ask("Runtime.enable", {}, session),
+    link.ask("Runtime.addBinding", { name: "meh", executionContextName: WORLD }, session),
+    link.ask(
+      "Page.addScriptToEvaluateOnNewDocument",
+      { source: `(${inPage})()`, worldName: WORLD, runImmediately: true },
+      session,
+    ),
+  ]);
+};
+
+const attached = async (link, target) => {
+  const { sessionId } = await link.ask("Target.attachToTarget", { targetId: target, flatten: true });
+  await isOurs(link, sessionId);
+  return sessionId;
+};
+
 const follow = async (link, target) => {
-  const before = page;
+  if (page?.target === target) return;
+  const before = page?.session;
   page = { target, session: undefined };
   const its = page;
-  if (before?.session) quietly(link.ask("Target.detachFromTarget", { sessionId: before.session }));
-  const { sessionId } = await link.ask("Target.attachToTarget", { targetId: target, flatten: true });
+  if (before && isWatched) quietly(link.ask("Page.stopScreencast", {}, before));
+  if (!link.sessions.has(target)) link.sessions.set(target, attached(link, target));
+  const session = await link.sessions.get(target);
   if (page !== its) return;
-  page.session = sessionId;
-  await link.ask("Page.enable", {}, sessionId);
+  page.session = session;
   if (isWatched) await cast(link);
+};
+
+const followFront = async (link) => {
+  const all = await fetch(`${at}/json/list`).then((known) => known.json());
+  const front = all.find(({ type }) => type === "page");
+  if (!front || page?.target === front.id) return;
+  show({ says: words(front.url) });
+  await follow(link, front.id);
+};
+
+const hasCopied = (text) => {
+  if (!isCopying) return;
+  isCopying = false;
+  show({ copied: text });
+};
+
+const closeList = () => {
+  if (!list) return;
+  const { session, contextId } = list;
+  list = undefined;
+  return quietly(chrome?.link.ask("Runtime.evaluate", { expression: "close()", contextId }, session));
 };
 
 const hears = (link) => {
@@ -140,21 +387,24 @@ const hears = (link) => {
       unanswered = params.sessionId;
       show({ picture: params.data, width: Math.round(width), height: Math.round(height) });
       if (wantsNext) next(link);
+    } else if (method === "Runtime.bindingCalled") {
+      const told = JSON.parse(params.payload);
+      if (told.list !== undefined) list = told.list ? { session, contextId: params.executionContextId } : undefined;
+      if (told.copied !== undefined) hasCopied(told.copied);
     } else if (method === "Target.targetDestroyed") {
       pages.delete(params.targetId);
-      const left = [...pages.keys()].at(-1);
+      link.sessions.delete(params.targetId);
       if (page?.target !== params.targetId) return;
       page = undefined;
-      if (left) {
-        show({ says: words(pages.get(left)) });
-        quietly(follow(link, left));
-      }
+      if (pages.size) quietly(followFront(link));
+    } else if (its?.type === "iframe" && method === "Target.attachedToTarget") {
+      quietly(isOurs(link, params.sessionId));
     } else if (its?.type === "page") {
       const isMoved = pages.get(its.targetId) !== its.url;
       pages.set(its.targetId, its.url);
       if (!isMoved) return;
       show({ says: words(its.url) });
-      if (page?.target !== its.targetId) quietly(follow(link, its.targetId));
+      quietly(follow(link, its.targetId));
     }
   };
 };
@@ -201,6 +451,7 @@ const start = async () => {
     if (chrome?.its !== its) return;
     chrome = undefined;
     page = undefined;
+    list = undefined;
     show({ says: null });
   });
   const by = Date.now() + STARTS_WITHIN_MS;
@@ -256,6 +507,11 @@ const inputs = {
     ];
   },
   text: ({ text }) => [["Input.insertText", { text }]],
+  copy: ({ cut }) => {
+    isCopying = true;
+    setTimeout(hasCopied, COPIES_WITHIN_MS, "");
+    return inputs.key({ key: cut ? "x" : "c", held: { [IS_MAC ? "meta" : "ctrl"]: true } });
+  },
 };
 
 createInterface({ input: screen }).on("line", (line) => {
@@ -275,7 +531,28 @@ createInterface({ input: screen }).on("line", (line) => {
 });
 
 const tools = spawn(command, [...args, "--cdp-endpoint", at, "--output-dir", join(data, "output")], {
-  stdio: ["pipe", "inherit", "inherit"],
+  stdio: ["pipe", "pipe", "inherit"],
+});
+
+const closeChrome = async () => {
+  if (!chrome) return;
+  const { its } = chrome;
+  const isGone = new Promise((done) => its.once("exit", done));
+  its.kill();
+  await isGone;
+};
+
+const calls = new Map();
+createInterface({ input: tools.stdout }).on("line", async (line) => {
+  const { id, method } = JSON.parse(line);
+  const tool = method ? undefined : calls.get(id);
+  if (tool) {
+    calls.delete(id);
+    lastUsed = Date.now();
+    if (tool === "browser_close") await closeChrome();
+    else if (chrome) await quietly(followFront(chrome.link));
+  }
+  process.stdout.write(`${line}\n`);
 });
 
 const end = () => {
@@ -292,20 +569,22 @@ for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) process.once(signal, end);
 
 createInterface({ input: process.stdin })
   .on("line", async (line) => {
-    const { id, method } = JSON.parse(line);
+    const { id, method, params } = JSON.parse(line);
     if (method === "tools/call") {
       lastUsed = Date.now();
       try {
         await ready();
+        await closeList();
       } catch ({ message }) {
         const result = { content: [{ type: "text", text: message }], isError: true };
         return process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`);
       }
     }
+    if (method === "tools/call") calls.set(id, params.name);
     tools.stdin.write(`${line}\n`);
   })
   .on("close", end);
 
 setInterval(() => {
-  if (chrome && !isWatched && Date.now() - lastUsed > IDLE_MS) chrome.its.kill();
+  if (!isWatched && !calls.size && Date.now() - lastUsed > IDLE_MS) end();
 }, 30_000);

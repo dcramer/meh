@@ -1,12 +1,18 @@
+import { appendFileSync } from "node:fs";
 import { connect } from "node:net";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
+
+appendFileSync(join(process.env.PLUGIN_DATA, "started"), `${process.pid}\n`);
 
 const screen = connect(process.env.MEH_SCREEN);
 const send = (message) => screen.write(`${JSON.stringify(message)}\n`);
 const heard = [];
 let waiting = () => {};
 createInterface({ input: screen }).on("line", (line) => {
-  heard.push(JSON.parse(line));
+  const said = JSON.parse(line);
+  heard.push(said);
+  if (said.do === "copy") send({ copied: said.cut ? "" : "words" });
   waiting();
 });
 

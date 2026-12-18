@@ -682,7 +682,12 @@ impl Link {
         self.ask_thread(thread, for_thread::SeeScreen { by, after })
     }
 
-    pub fn use_screen(&self, thread: ThreadId, by: String, inputs: Vec<Input>) -> Asked<()> {
+    pub fn use_screen(
+        &self,
+        thread: ThreadId,
+        by: String,
+        inputs: Vec<Input>,
+    ) -> Asked<Option<String>> {
         self.ask_thread(thread, for_thread::UseScreen { by, inputs })
     }
 

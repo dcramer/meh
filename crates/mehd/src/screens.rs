@@ -27,6 +27,7 @@ const LARGEST: u64 = 8 * 1024 * 1024;
 const LONGEST_WORDS: usize = 200;
 const MOST_WAITING: usize = 256;
 const ANSWERS_WITHIN: Duration = Duration::from_secs(25);
+const COPIES_WITHIN: Duration = Duration::from_secs(2);
 const STILL_WATCHED: Duration = Duration::from_secs(3);
 const ENDS_WITH: &str = ".screen";
 
@@ -39,6 +40,9 @@ enum FromProgram {
         picture: Bytes,
         width: u32,
         height: u32,
+    },
+    Copied {
+        copied: String,
     },
     Says {
         says: Option<String>,
@@ -70,6 +74,7 @@ struct Shows {
 struct Screen {
     shows: watch::Sender<Shows>,
     to: mpsc::Sender<ToProgram>,
+    copied: watch::Sender<String>,
     watchers: Mutex<Watchers>,
 }
 
@@ -188,13 +193,25 @@ impl Screens {
         }
     }
 
-    pub fn use_it(&self, thread: ThreadId, by: &str, inputs: Vec<Input>) -> Result<(), String> {
+    pub async fn use_it(
+        &self,
+        thread: ThreadId,
+        by: &str,
+        inputs: Vec<Input>,
+    ) -> Result<Option<String>, String> {
         let screen = self.of(thread, by).ok_or("that closed")?;
+        let copies = |input: &Input| matches!(input, Input::Copy { .. });
+        let mut copied = inputs.iter().any(copies).then(|| screen.copied.subscribe());
         for input in inputs {
             let sent = screen.to.try_send(ToProgram::Input(input));
             sent.map_err(|_| "it's too busy to take that")?;
         }
-        Ok(())
+        let Some(copied) = &mut copied else {
+            return Ok(None);
+        };
+        let answered = tokio::time::timeout(COPIES_WITHIN, copied.changed()).await;
+        let text = matches!(answered, Ok(Ok(()))).then(|| copied.borrow().clone());
+        Ok(text.filter(|text| !text.is_empty()))
     }
 }
 
@@ -247,6 +264,7 @@ async fn serve(stream: UnixStream, all: &All, key: &Key) {
     let screen = Arc::new(Screen {
         shows: watch::Sender::default(),
         to,
+        copied: watch::Sender::default(),
         watchers: Mutex::default(),
     });
     let _leaves = Leaves {
@@ -297,6 +315,9 @@ async fn read(reader: impl tokio::io::AsyncRead + Unpin, screen: &Screen) {
                     shows.at = LAST.fetch_add(1, Ordering::Relaxed) + 1;
                     shows.picture = Some(Arc::new(picture));
                 });
+            }
+            Ok(FromProgram::Copied { copied }) => {
+                screen.copied.send_replace(copied);
             }
             Ok(FromProgram::Says { says }) => {
                 let says = says.map(|says| says.chars().take(LONGEST_WORDS).collect());

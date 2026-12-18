@@ -92,10 +92,17 @@ async fn an_extension_brings_tools_and_a_screen_for_as_long_as_it_is_on() {
 
     let text = "hi".to_owned();
     let used = json!({"do": "use_screen", "by": TOY, "inputs": [Input::Text { text }]});
-    remote.app.post::<()>(&path, &used).await.unwrap();
+    let copied: Option<String> = remote.app.post(&path, &used).await.unwrap();
+    assert_eq!(copied, None);
     let heard = remote.calls(thread, "heard", json!({"what": "text"})).await;
     let heard: Vec<Value> = serde_json::from_str(&heard.unwrap()).unwrap();
     assert!(heard.contains(&json!({"do": "text", "text": "hi"})));
+
+    for (cut, words) in [(false, Some("words")), (true, None)] {
+        let used = json!({"do": "use_screen", "by": TOY, "inputs": [Input::Copy { cut }]});
+        let copied: Option<String> = remote.app.post(&path, &used).await.unwrap();
+        assert_eq!(copied.as_deref(), words);
+    }
 
     change(&remote.app, [turned(false)]).await;
     remote.serves(thread, false).await;
@@ -111,6 +118,46 @@ async fn an_extension_brings_tools_and_a_screen_for_as_long_as_it_is_on() {
     remote.serves(thread, true).await;
     remote.calls(thread, "show", show("four")).await.unwrap();
     remote.sees_a_page(thread).await;
+}
+
+fn is_running(process: &str) -> bool {
+    let asked = std::process::Command::new("kill")
+        .args(["-0", process])
+        .stderr(std::process::Stdio::null())
+        .status();
+    asked.unwrap().success()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_only_runs_for_a_thread_that_uses_it() {
+    let remote = remote().await;
+    remote.ready().await;
+    let code = include_str!("toy.mjs");
+    change(&remote.app, [kept(Some(package(code)))]).await;
+    let [asks, uses] = [remote.start("One").await, remote.start("Two").await];
+    remote.serves(asks, true).await;
+    let tools = async |thread| {
+        let proxy = remote.desk.proxy();
+        let listed = proxy.agent(&remote.desk, thread, "toy", "tools/list", json!({}));
+        listed.await.unwrap()["tools"].as_array().unwrap().len()
+    };
+    assert_eq!(tools(asks).await, 4);
+    let show = json!({"jpeg": "one", "says": "a"});
+    let data = remote.calls(uses, "show", show).await.unwrap();
+    assert_eq!(tools(uses).await, 4);
+    let started = |thread: ThreadId| {
+        let its = data.replace(&uses.to_string(), &thread.to_string());
+        let all = std::fs::read_to_string(std::path::Path::new(&its).join("started"));
+        let all = all.unwrap_or_default();
+        all.lines().map(str::to_owned).collect::<Vec<_>>()
+    };
+    let asked = started(asks);
+    assert_eq!((asked.len(), started(uses).len()), (1, 1));
+    assert!(!is_running(&asked[0]) && is_running(&started(uses)[0]));
+
+    let later = remote.start("Three").await;
+    assert_eq!(tools(later).await, 4);
+    assert!(started(later).is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -45,7 +45,7 @@ const signIn = `<!doctype html><title>Sign in</title>
   <body style="font:20px system-ui;height:1800px;margin:0;background:linear-gradient(#eef,#fee)">
   <form style="position:absolute;top:240px;left:0;right:0;text-align:center" onsubmit="event.preventDefault();said.textContent='Hello '+who.value">
     <h1>Calculator</h1><input id="who" placeholder="Your name" style="font:inherit;padding:14px;width:420px">
-    <p><button style="font:inherit;padding:10px 30px">Sign in</button></p><p id="said"></p></form>`;
+    <p><select style="font:inherit;padding:10px;margin-right:10px"><option>Personal</option><optgroup label="Teams"><option>Calculators</option><option>Abacus</option></optgroup></select><button style="font:inherit;padding:10px 30px">Sign in</button></p><p id="said"></p></form>`;
 let served;
 const site = () => {
   served ??= new Promise((resolve) => {

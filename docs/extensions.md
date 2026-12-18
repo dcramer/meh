@@ -495,14 +495,23 @@ people mix them up, one has to go.
 - **Chrome's own sandbox stays on.** Never `--no-sandbox`.
 - **What's on the screen is what a stranger wrote.** Nobody clicks before an agent reads it, so
   [its page](../web/site/src/content/docs/docs/extensions.mdx#the-browser) says that a page can try to trick an agent.
-- **It makes room.** One that's idle for 10 minutes and that nobody watches is closed. **Next:** sooner when memory is
-  short.
+- **It makes room.** `browser_close` ends Chrome. Playwright's own only lets go of it. After 10 idle minutes that nobody
+  watches, the server ends too. **Next:** sooner when memory is short.
+- **A thread that doesn't browse runs nothing.** Every agent asks for the tools as it starts, and a server with Playwright
+  takes about 135 MB. So mehd asks once for each version of an extension, stops that server, and starts one with the first
+  call. A connector that's a command still stays on once it was asked.
+- **Drop-downs are the extension's own.** Chrome draws the choices outside the page, where no picture has them. So
+  `server.mjs` draws the list inside the page, in a world of its own that the page's code can't reach. It goes away before
+  an agent's next step, so it's never in its way.
+- **It follows the agent.** After each tool, the picture goes to the tab Chrome used last.
+- **Only you copy to your clipboard.** The app asks for what's selected when you press the keys, and only that app gets the
+  answer. A page or an agent can't put anything there.
 
 #### What the browser can't do yet
 
-- **Copy out of the page** to your clipboard. Pasting into it works.
-- **Show the choices of a drop-down.** Chrome draws them outside the page, and they aren't in the picture.
-- **Follow the agent to another tab** that was already open. It follows a new one, and one that goes to another address.
+- **Show a calendar, a colour picker or the menu of a right-click.** Chrome draws those outside the page too.
+- **Copy with a page's own Copy button.** That stays in the browser. Selecting the text and copying it works.
+- **Go to another tab yourself.** You see the one the agent is in.
 - **Keep others on that computer out.** Playwright reaches Chrome over a port on `127.0.0.1`, which any user of the
   device can open. A pipe would close that, but Playwright's server can't take one.
 
@@ -669,7 +678,7 @@ Turning one off also turns off what opens it. A change clicked in a conversation
 | **3. Scopes** | Done: the gateway checks which extension asks, trying one asks before GitHub, all of GitHub instead of one repository, hidden text is taken out of what's sent, paths for `read`, and the branch and project's name | A test for each [check](#every-request-is-checked-again) tries to get past it, and can't |
 | **4. Other services** | Done: `ask` for connectors, signing in from the panel, and Sentry. Next: a real sign-in, **Fix it**, and Linear | Linear needs only a package. If it needs more of meh, we stop, and build the few services we use into meh |
 | **5. From Git** | Adding by address, and updates | Somebody else's extension is in every app, and a push to its repository updates it |
-| **6. Live screens** | Done: [servers](#tools-for-agents), [the tab](#live-screens) and the browser. Next: a real agent with it, then the iOS simulator and Android | An agent tests a page on another computer's `localhost`, you sign in for it in the tab, and turning the extension off leaves nothing running. The iOS simulator then needs no change to meh |
+| **6. Live screens** | Done: [servers](#tools-for-agents), [the tab](#live-screens) and the browser, tried by real agents on Linux and a Mac. Next: the iOS simulator and Android | An agent tests a page on another computer's `localhost`, you sign in for it in the tab, and turning the extension off leaves nothing running. The iOS simulator then needs no change to meh |
 | **7. A page over all threads** | `threads`, and a place in the sidebar for a board or a list. [People make those](#what-people-build-for-bb), and ours can't. Not decided | A board of every thread, by what each waits for |
 | **8. When something needs it** | Marks, shortcuts, another hook, and HTML pages after #11 | |
 

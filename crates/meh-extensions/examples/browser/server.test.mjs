@@ -1,0 +1,160 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer as createSite } from "node:http";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { after, before, test } from "node:test";
+
+const PATIENCE_MS = 20_000;
+const at = (top) => `position: fixed; left: 0; top: ${top}px; width: 200px; height: 30px; margin: 0; box-sizing: border-box`;
+const PAGE = `<!doctype html><title>ready</title>
+<select style="${at(0)}" id="list"><option>one<option selected>two<option disabled>off<option>three</select>
+<input style="${at(300)}" value="some words">
+<input style="${at(340)}" type="password" value="a secret">
+<button style="${at(380)}" onclick="getSelection().selectAllChildren(document.body); document.execCommand('copy'); document.title = 'pressed'">Copy</button>
+<script>new MutationObserver(() => document.title = list.value + (document.querySelector("[popover]") ? " open" : " closed")).observe(document.documentElement, { childList: true })</script>`;
+
+const pretendTools = (endpoint) => {
+  const ask = async (path, method) => (await fetch(`${endpoint}/json/${path}`, { method })).text();
+  const does = {
+    open: ({ url }) => ask(`new?${url}`, "PUT"),
+    select: ({ id }) => ask(`activate/${id}`),
+    list: () => ask("list"),
+    browser_close: () => "closed",
+  };
+  createInterface({ input: process.stdin }).on("line", async (line) => {
+    const { id, params } = JSON.parse(line);
+    const text = await does[params.name](params.arguments);
+    process.stdout.write(`${JSON.stringify({ id, result: { content: [{ text }] } })}\n`);
+  });
+};
+
+const tests = () => {
+  const folder = mkdtempSync(join(tmpdir(), "meh-browser-"));
+  const said = [];
+  const answers = new Map();
+  let site;
+  let screen;
+  let server;
+  let last = 0;
+
+  before(async () => {
+    site = createSite((_, answer) => answer.setHeader("content-type", "text/html").end(PAGE));
+    await new Promise((done) => site.listen(0, "127.0.0.1", done));
+    const listening = createServer();
+    await new Promise((done) => listening.listen(join(folder, "screen"), done));
+    const connected = new Promise((done) => listening.once("connection", done));
+    server = spawn(process.execPath, [join(import.meta.dirname, "server.mjs"), process.execPath, import.meta.filename, "tools"], {
+      env: { ...process.env, NODE_TEST_CONTEXT: "", PLUGIN_DATA: folder, MEH_SCREEN: join(folder, "screen") },
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    createInterface({ input: server.stdout }).on("line", (line) => {
+      const { id, result } = JSON.parse(line);
+      answers.get(id)(result);
+    });
+    screen = await connected;
+    listening.close();
+    createInterface({ input: screen }).on("line", (line) => {
+      const it = JSON.parse(line);
+      if (it.picture) use({ do: "next" });
+      said.push(it);
+    });
+    use({ do: "watch" });
+  });
+
+  after(async () => {
+    const isOver = new Promise((done) => server.once("exit", done));
+    server.stdin.end();
+    await isOver;
+    site.close();
+    rmSync(folder, { recursive: true, force: true, maxRetries: 10 });
+  });
+
+  const use = (...inputs) => inputs.forEach((input) => screen.write(`${JSON.stringify(input)}\n`));
+  const call = async (name, its = {}) => {
+    last += 1;
+    const answered = new Promise((done) => answers.set(last, done));
+    server.stdin.write(`${JSON.stringify({ id: last, method: "tools/call", params: { name, arguments: its } })}\n`);
+    const { content } = await answered;
+    return content[0].text;
+  };
+  const until = async (what, is) => {
+    const by = Date.now() + PATIENCE_MS;
+    for (;;) {
+      const now = await what();
+      if (is(now)) return now;
+      assert.ok(Date.now() < by, `still ${JSON.stringify(now)}`);
+      await new Promise((done) => setTimeout(done, 50));
+    }
+  };
+  const titled = (id, title) => {
+    const its = async () => JSON.parse(await call("list")).find((page) => page.id === id)?.title;
+    return until(its, (now) => now === title);
+  };
+  const shows = (path) => until(() => said.findLast((it) => "says" in it)?.says, (now) => (path === null ? now === null : now?.endsWith(path)));
+  const open = async (path) => {
+    const { id } = JSON.parse(await call("open", { url: `http://127.0.0.1:${site.address().port}/${path}` }));
+    await titled(id, "ready");
+    const isAbout = (it) => it.says?.endsWith(`/${path}`);
+    await until(() => said.findLastIndex((it) => it.picture) > said.findIndex(isAbout), Boolean);
+    await shows(`/${path}`);
+    return id;
+  };
+  const mouse = (is, y) => ({ do: "mouse", is, x: 20, y, button: "left", clicks: 1, held: {} });
+  const click = (y) => use(mouse("down", y), mouse("up", y));
+  const key = (key, held = {}) => use({ do: "key", key, held });
+  const copies = async (y) => {
+    const before = said.length;
+    click(y);
+    key("a", { ctrl: true, meta: true });
+    use({ do: "copy" });
+    const answer = await until(() => said.slice(before).find((it) => "copied" in it), Boolean);
+    return answer.copied;
+  };
+
+  test("you can pick from a list, with the mouse and with keys", async () => {
+    const page = await open("list");
+    click(15);
+    click(46);
+    await titled(page, "one closed");
+    click(15);
+    for (const name of ["ArrowDown", "ArrowDown", "Enter"]) key(name);
+    await titled(page, "three closed");
+  });
+
+  test("a list you left open is gone before an agent goes on", async () => {
+    const page = await open("left");
+    const pages = async () => JSON.parse(await call("list")).find(({ id }) => id === page).title;
+    click(15);
+    await until(pages, (title) => title === "two closed");
+  });
+
+  test("you see the tab an agent goes back to", async () => {
+    const first = await open("first");
+    await open("second");
+    await call("select", { id: first });
+    await shows("/first");
+  });
+
+  test("you get what you copy, and nothing a page copies by itself", async () => {
+    const page = await open("copy");
+    assert.equal(await copies(315), "some words");
+    assert.equal(await copies(355), "");
+    const before = said.length;
+    click(395);
+    await titled(page, "pressed");
+    assert.deepEqual(said.slice(before).filter((it) => "copied" in it), []);
+  });
+
+  test("closing it ends the browser, and the next page starts one", async () => {
+    await call("browser_close");
+    await shows(null);
+    await open("again");
+  });
+};
+
+if (process.argv[2] === "tools") pretendTools(process.argv[process.argv.indexOf("--cdp-endpoint") + 1]);
+else tests();

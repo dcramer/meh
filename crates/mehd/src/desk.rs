@@ -931,7 +931,7 @@ impl Desk {
             }
             ForThread::UseScreen(used) => {
                 answer(used, async |used| {
-                    self.screens().use_it(thread, &used.by, used.inputs)
+                    self.screens().use_it(thread, &used.by, used.inputs).await
                 })
                 .await
             }

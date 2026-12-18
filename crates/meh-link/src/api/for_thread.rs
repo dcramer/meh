@@ -128,7 +128,7 @@ requests! {
         LookInFolder { look: Look } => Seen;
         WatchFolder { watched: Vec<Watched> } => bool;
         SeeScreen { by: String, after: u64 } => Sight;
-        UseScreen { by: String, inputs: Vec<Input> } => ();
+        UseScreen { by: String, inputs: Vec<Input> } => Option<String>;
         UnsavedFolders {} => Vec<UnsavedFolder>;
         SayTried { tried: Tried } => ();
         #[serde(untagged)]

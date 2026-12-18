@@ -218,8 +218,9 @@ on, and lose them when it's turned off or removed. It never shows up under [Conn
 | `type` | `"stdio"`, for a command. An address goes under Connectors, where people add it themselves |
 | `command`, `args` | 200 characters at most, together. `npx`, `bunx`, `pnpx` and `uvx` need an exact version |
 | **Its own files** | Name each in the command, as `${PLUGIN_ROOT}/server.mjs`. Only those come along, and they count for the 64 KB |
-| **Where it runs** | On the thread's device, in the thread's folder, once for each thread. It starts when an agent first needs it |
-| **When it stops** | When the thread is archived, or the extension is turned off, replaced or removed |
+| **Where it runs** | On the thread's device, in the thread's folder, once for each thread. It starts when an agent first uses one of its tools |
+| **What its tools are** | meh starts it once to ask, stops it, and remembers them until the extension's files change |
+| **When it stops** | When it ends by itself, and then it starts again with the next tool. Also when the thread is archived, or the extension is turned off, replaced or removed |
 
 It gets these as environment variables:
 
@@ -254,6 +255,7 @@ The server connects to the Unix socket at `MEH_SCREEN`. Both sides send JSON, on
 | It sends | |
 | --- | --- |
 | `{"says": "localhost:3000"}` | There's something to see, and what it is in a few words. `null` when there no longer is |
+| `{"copied": "…"}` | The answer to `copy`, and `""` if nothing was selected. Without one within 2 seconds, nothing is copied |
 | `{"picture": "…", "width": 1280, "height": 800}` | A JPEG as base64. The size is the one that clicks are counted in, so the picture itself can be sharper. 8 MB at most |
 
 | It gets | |
@@ -264,6 +266,7 @@ The server connects to the Unix socket at `MEH_SCREEN`. Both sides send JSON, on
 | `{"do": "wheel"}` | `x`, `y`, `dx`, `dy` and `held` |
 | `{"do": "key"}` | `key`, named as in [a browser](https://developer.mozilla.org/en-US/docs/Web/API/UI_Events/Keyboard_event_key_values), the `text` it types if any, and `held` |
 | `{"do": "text"}` | `text` that was pasted |
+| `{"do": "copy"}` | Somebody pressed Ctrl+C or ⌘C, or X with `cut`. Send what's selected. meh puts it on the clipboard of whoever asked, and drops any it didn't ask for |
 
 `held` has `alt`, `ctrl`, `meta` and `shift`. [The browser](https://github.com/dcramer/meh/tree/main/crates/meh-extensions/examples/browser)
 is a whole example.

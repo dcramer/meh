@@ -77,4 +77,8 @@ pub enum Input {
     Text {
         text: String,
     },
+    Copy {
+        #[serde(default)]
+        cut: bool,
+    },
 }
