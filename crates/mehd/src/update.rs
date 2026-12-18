@@ -586,6 +586,7 @@ pub fn go_back(trial: &Trial, home: &Home, own: &Path, did: &str) -> io::Error {
 pub fn start_over(own: &Path) -> io::Error {
     let mut command = std::process::Command::new(own);
     ports::not_handed_on(&mut command);
+    ports::stop_listening();
     command.exec()
 }
 

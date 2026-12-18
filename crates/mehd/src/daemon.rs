@@ -83,7 +83,7 @@ impl Daemon {
             gateway.has_worker(desk.worker().clone());
             gateway.has_updates(desk.updates().clone());
             if gateway.is_known_to_nobody() {
-                config.leave_a_taken_port(&home)?;
+                config.hold_a_port(&home)?;
             }
         }
         if let Role::Gateway {

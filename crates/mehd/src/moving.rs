@@ -3,11 +3,12 @@ mod reach;
 pub(crate) mod stepping_in;
 
 use crate::{
-    config::{self, Before, Config, PORTS, Role},
+    config::{self, Before, Config, Role},
     desk::Desk,
     gateway::{Gateway, GatewayError},
     home::Home,
-    log_error, ports,
+    log_error,
+    ports::{self, PORTS},
     update::trial,
     words::say,
 };
@@ -110,21 +111,11 @@ pub fn could_host(home: &Home, own: DeviceId) -> Result<Moved, String> {
         let addresses: Vec<_> = addresses.collect::<io::Result<_>>().map_err(say)?;
         return Ok(there(&addresses, config.name));
     }
-    let mut last = None;
-    for port in PORTS {
-        let addresses = listen::addresses(&[], port);
-        let bound = addresses.iter().map(TcpListener::bind);
-        match bound.collect::<io::Result<Vec<_>>>() {
-            Ok(sockets) => {
-                let until = Instant::now();
-                held.insert(Held { until, sockets }).keep_for(TRY_IT);
-                return Ok(there(&addresses, config.name));
-            }
-            Err(error) => last = Some(error),
-        }
-    }
-    let why = last.map_or_else(String::new, |error| error.to_string());
-    Err(format!("couldn't listen on a port there: {why}"))
+    let (port, sockets) = ports::bind_first(&[], PORTS)
+        .map_err(|error| format!("couldn't listen on a port there: {error}"))?;
+    let until = Instant::now();
+    held.insert(Held { until, sockets }).keep_for(TRY_IT);
+    Ok(there(&listen::addresses(&[], port), config.name))
 }
 
 pub fn reachable(addresses: &[SocketAddr]) -> Vec<String> {

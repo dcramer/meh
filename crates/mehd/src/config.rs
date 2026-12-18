@@ -1,4 +1,8 @@
-use crate::{home::Home, machine, moving, pc, ports};
+use crate::{
+    home::Home,
+    machine, moving, pc,
+    ports::{self, PORTS},
+};
 use meh_link::{
     api::{DEFAULT_PORT, Index},
     client::{self, Client, ClientError, Paired},
@@ -9,16 +13,10 @@ use meh_link::{
 use meh_proto::id::DeviceId;
 use serde::{Deserialize, Serialize};
 use std::{
-    ffi::OsString,
-    io,
-    net::{IpAddr, TcpListener},
-    os::unix::fs::PermissionsExt,
-    path::PathBuf,
-    time::Duration,
+    ffi::OsString, io, net::IpAddr, os::unix::fs::PermissionsExt, path::PathBuf, time::Duration,
 };
 
 const ANSWERS: Duration = Duration::from_secs(15);
-pub const PORTS: std::ops::Range<u16> = DEFAULT_PORT..DEFAULT_PORT + 10;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Config {
@@ -225,14 +223,17 @@ impl Config {
         Ok(self.save(home)?)
     }
 
-    pub fn leave_a_taken_port(&mut self, home: &Home) -> io::Result<()> {
+    pub fn hold_a_port(&mut self, home: &Home) -> io::Result<()> {
         let Role::Gateway { listen, port, .. } = &mut self.role else {
             return Ok(());
         };
-        let is_taken = addresses(listen, *port).into_iter().any(ports::is_taken);
-        let Some(free) = first_free(PORTS, listen).filter(|_| is_taken) else {
-            return Ok(());
-        };
+        let is_taken = |error: &io::Error| error.kind() == io::ErrorKind::AddrInUse;
+        match ports::bind(listen, *port) {
+            Err(error) if is_taken(&error) => {}
+            sockets => return sockets.map_or(Ok(()), ports::hold),
+        }
+        let (free, sockets) = ports::bind_first(listen, PORTS)?;
+        ports::hold(sockets)?;
         tracing::warn!(from = *port, to = free, "took another port");
         *port = free;
         self.save(home)
@@ -285,20 +286,12 @@ impl Config {
 }
 
 fn free_port(listen: &[IpAddr]) -> u16 {
-    first_free(PORTS, listen).unwrap_or(DEFAULT_PORT)
-}
-
-fn first_free(ports: impl IntoIterator<Item = u16>, listen: &[IpAddr]) -> Option<u16> {
-    ports.into_iter().find(|port| {
-        let addresses = addresses(listen, *port);
-        addresses.iter().all(|at| TcpListener::bind(at).is_ok())
-    })
+    ports::bind_first(listen, PORTS).map_or(DEFAULT_PORT, |(port, _)| port)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::Ipv4Addr;
 
     #[test]
     fn a_home_that_is_named_but_empty_is_the_usual_one() {
@@ -306,15 +299,6 @@ mod tests {
         assert_eq!(home_from(None).0, usual);
         assert_eq!(home_from(Some("".into())).0, usual);
         assert_eq!(home_from(Some("/a".into())).0, PathBuf::from("/a"));
-    }
-
-    #[test]
-    fn a_second_gateway_on_one_network_gets_another_port() {
-        let first = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let taken = first.local_addr().unwrap().port();
-        let ports = std::iter::once(taken).chain(PORTS);
-        let second = first_free(ports, &[Ipv4Addr::LOCALHOST.into()]);
-        assert!(second.is_some_and(|port| port != taken), "{second:?}");
     }
 
     #[test]

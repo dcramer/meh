@@ -151,6 +151,9 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             Some(error) => Err(error.into()),
             None => Ok(()),
         },
-        Next::Stop => Ok(()),
+        Next::Stop => {
+            ports::stop_listening();
+            Ok(())
+        }
     }
 }
