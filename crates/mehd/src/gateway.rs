@@ -67,7 +67,7 @@ use meh_link::{
     keys::DeviceKey,
     pairing::{Attempt, DeviceKind, Introduction, PairError},
     release::Version,
-    shared::{Device, Op, Refused, Shared},
+    shared::{Op, Refused, Shared},
     tls::GatewayCertificate,
 };
 use meh_proto::{
@@ -223,10 +223,6 @@ struct Core {
 fn secret() -> String {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
     URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
-}
-
-fn has_a_screen(device: &Device) -> bool {
-    matches!(device.kind, DeviceKind::App | DeviceKind::Phone)
 }
 
 impl Core {

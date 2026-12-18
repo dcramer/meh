@@ -1,10 +1,11 @@
-use super::{Core, Gateway, GatewayError, Result, has_a_screen, links::ORDER_LIMIT, store::Store};
+use super::{Core, Gateway, GatewayError, Result, links::ORDER_LIMIT, store::Store};
 use crate::now_ms;
 use meh_link::{
     answer::Answer,
     api::{News, ThreadCommand, Threads, Why, order, read_with},
     notification::{ForNotifications, Happened, Notification},
     pairing::DeviceKind,
+    shared::Device,
 };
 use meh_proto::{
     event::Archived,
@@ -634,6 +635,10 @@ impl Core {
         let mut rung = self.rows.unread.iter().filter(|(_, row)| row.rang);
         rung.any(|(id, row)| is_sign_in(&row.is.what) && account(id) == own)
     }
+}
+
+fn has_a_screen(device: &Device) -> bool {
+    matches!(device.kind, DeviceKind::App | DeviceKind::Phone)
 }
 
 #[cfg(test)]
