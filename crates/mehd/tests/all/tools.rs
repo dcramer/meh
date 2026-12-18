@@ -1,0 +1,123 @@
+use crate::place::{Place, until_heard};
+use meh_proto::{
+    event::{EventKind, SubthreadEnd},
+    thread::Mark,
+};
+use serde_json::json;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agents_reach_meh_through_mcp() {
+    let place = Place::with_a_gateway().await.with_a_project().await;
+    let race = place.start_a_thread("Fix the race", "Race").await;
+    place.until_in_a_turn(race).await;
+    let own = place.key_of_the_last_thread();
+
+    assert_eq!(place.use_tool(&own, "thread_list", json!({})), "None.");
+    let started = place.use_tool(
+        &own,
+        "thread_start",
+        json!({"prompt": "Write a test", "title": "Test"}),
+    );
+    assert_eq!(
+        started,
+        "Started \"Test\" as test. Use wait to hear when it's finished."
+    );
+    let children = place.use_tool(&own, "thread_list", json!({}));
+    assert!(children.starts_with("test \"Test\": "), "{children}");
+    let waiting = json!({"for": "threads", "threads": ["test"], "minutes": 60});
+    place.use_tool(&own, "wait", waiting);
+    let elsewhere = place.use_tool(&own, "thread_read", json!({"thread": "nobody"}));
+    assert_eq!(
+        elsewhere,
+        "no thread in this project is called nobody\n  Try: thread_list, with the scope project"
+    );
+
+    let question = json!({"question": "Keep the old API?", "choices": ["Yes", "No"], "pick": 2});
+    place.use_tool(&own, "ask_user", question);
+    let (question, choices, pick) = place.until_it_asks(race).await;
+    assert_eq!((choices, pick), (vec!["Yes".into(), "No".into()], Some(1)));
+    place.answer(race, question, "No").await;
+    let answered = place.index().await.threads[&race].summary.mark();
+    assert_ne!(answered, Mark::NeedsYou);
+
+    let threads = place.index().await.threads;
+    let mut below = threads
+        .iter()
+        .filter(|(_, its)| its.summary.title == "Test");
+    let (&test, _) = below.next().unwrap();
+    place.archive(test).await;
+    let was_stopped = |kind: &EventKind| {
+        let EventKind::SubthreadFinished { end, .. } = kind else {
+            return false;
+        };
+        *end == SubthreadEnd::Stopped
+    };
+    place.until_event(race, was_stopped).await;
+
+    let message = json!({"thread": "test", "message": "Test the refresh too"});
+    place.use_tool(&own, "thread_send", message);
+    let was_told = |kind: &EventKind| {
+        let EventKind::ThreadTold { title, message, .. } = kind else {
+            return false;
+        };
+        title == "Test" && message == "Test the refresh too"
+    };
+    place.until_event(race, was_told).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_task_gets_its_own_thread_when_the_person_says_so() {
+    let place = Place::with_a_gateway().await.with_a_project().await;
+    let race = place.start_a_thread("Fix the race", "Race").await;
+    place.until_in_a_turn(race).await;
+    let own = place.key_of_the_last_thread();
+
+    let step = |status: &str| json!([{"content": "Fix the footer", "status": status}]);
+    let plan = json!({"items": step("in_progress"), "scope": "new_task"});
+    let refused = place.use_tool(&own, "update_plan", plan);
+    assert!(refused.contains("thread_offer"), "{refused}");
+    let plan = json!({"items": step("in_progress"), "scope": "first_task"});
+    let planned = place.use_tool(&own, "update_plan", plan);
+    assert_eq!(planned, "Step 1 of 1 is in progress.");
+    let done = place.use_tool(&own, "update_plan", json!({"done": [1]}));
+    assert_eq!(done, "Every step is done.");
+
+    let task = json!({"title": "Fix the footer", "prompt": "Fix the footer on phones"});
+    let asked = place.use_tool(&own, "thread_offer", task);
+    assert!(asked.starts_with("Asked."), "{asked}");
+    let (question, choices, _) = place.until_it_asks(race).await;
+    assert_eq!(choices[0], "New thread");
+    place.answer(race, question, "New thread").await;
+    until_heard(&place, "Fix the footer on phones", 1).await;
+    let threads = place.index().await.threads;
+    let mut its = threads.values().map(|its| &its.summary);
+    let footer = its.find(|its| its.title == "Fix the footer").unwrap();
+    assert!(footer.parent.is_none(), "{footer:?}");
+    let is_split_off = |kind: &EventKind| {
+        let EventKind::ThreadSplitOff { title, .. } = kind else {
+            return false;
+        };
+        title == "Fix the footer"
+    };
+    place.until_event(race, is_split_off).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_suggests_a_few_things_and_may_take_them_back() {
+    let place = Place::with_a_gateway().await.with_a_project().await;
+    let race = place.start_a_thread("Fix the race", "Race").await;
+    place.until_in_a_turn(race).await;
+    let own = place.key_of_the_last_thread();
+    let suggest = |title: &str| {
+        let what = json!({"title": title, "why": "It's broken.", "prompt": "Fix it"});
+        place.use_tool(&own, "thread_suggest", what)
+    };
+    for title in ["One", "Two", "Three"] {
+        assert!(suggest(title).starts_with("Suggested."));
+    }
+    assert!(suggest("one").starts_with("You suggested that already"));
+    assert!(suggest("Four").starts_with("3 suggestions in a turn"));
+    let take_back = || place.use_tool(&own, "thread_unsuggest", json!({"title": "Two"}));
+    assert_eq!(take_back(), "Taken back.");
+    assert!(take_back().starts_with("no suggestion called \"Two\" is open"));
+}

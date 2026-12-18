@@ -1,4 +1,4 @@
-use crate::{an_agent_worked_in, cli::Place};
+use crate::{an_agent_worked_in, place::Place};
 use meh_link::{client::Client, shared::Op};
 use meh_proto::id::{DeviceId, ProjectId};
 use serde_json::{Value, json};

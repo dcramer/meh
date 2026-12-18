@@ -1,16 +1,22 @@
-use super::*;
+use crate::place::{Place, until_heard};
 use axum::{Json, Router, routing::post};
 use meh_link::{
     api::{ForThread, for_thread},
-    shared::McpServer,
+    client::Client,
+    shared::{McpServer, Op},
 };
-use meh_proto::id::ConnectorId;
+use meh_proto::{event::EventKind, id::ConnectorId};
+use serde_json::{Value, json};
 use std::{
-    process::{ChildStdin, ChildStdout},
+    collections::BTreeMap,
+    io::{BufRead, BufReader, Write},
+    os::unix::fs::PermissionsExt,
+    path::PathBuf,
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     sync::{Arc, Mutex},
 };
 
-const PRETEND: &str = include_str!("../../data/mcp.sh");
+const PRETEND: &str = include_str!("../data/mcp.sh");
 const NEW: &str = "2026-07-28";
 const NO_SUCH_METHOD: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;

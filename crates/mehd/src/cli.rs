@@ -5,6 +5,8 @@ mod manual;
 mod out;
 mod plumbing;
 mod reach;
+mod sending;
+mod service;
 mod setup;
 mod standing;
 mod updates;
@@ -92,7 +94,7 @@ async fn perform(command: Option<Command>, out: Out) -> Result<()> {
             from,
         }) => {
             if let Some(from) = from {
-                return updates::send(device.as_deref(), &from, out).await;
+                return sending::send(device.as_deref(), &from, out).await;
             }
             let wanted = match (device, all) {
                 (Some(device), _) => updates::Whose::Named(device),
@@ -101,8 +103,8 @@ async fn perform(command: Option<Command>, out: Out) -> Result<()> {
             };
             updates::run(wanted, check, yes, out).await
         }
-        Some(Command::Start | Command::Restart) => setup::start(out).await,
-        Some(Command::Stop) => setup::stop(out),
+        Some(Command::Start | Command::Restart) => service::start(out).await,
+        Some(Command::Stop) => service::stop(out),
         Some(Command::Audit { limit }) => logs::audit(limit, out).await,
         Some(Command::Setup { what: None }) => help(&["setup".to_owned()], out),
         Some(Command::Setup { what: Some(what) }) => setup::run(what, out).await,

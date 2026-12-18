@@ -1,7 +1,7 @@
 use super::{
     out::Out,
     reach::{self, Reach},
-    setup::owner,
+    service::owner,
     updates,
 };
 use crate::{

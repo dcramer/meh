@@ -1,6 +1,7 @@
 mod claude;
 mod cli;
 mod codex;
+mod connectors;
 mod gateway;
 mod gone;
 mod host;
@@ -11,7 +12,12 @@ mod moving;
 mod network;
 mod news;
 mod offline;
+mod place;
 mod real;
+mod running;
+mod search_path;
+mod signing_in;
+mod tools;
 
 use rustix::io::{FdFlags, fcntl_setfd};
 use std::{
