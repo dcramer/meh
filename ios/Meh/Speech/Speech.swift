@@ -27,6 +27,7 @@ final class Speech {
     private(set) var size = ""
     private(set) var talk: Talk?
     private(set) var levels = Speech.silence
+    private(set) var networkCosts = false
     var trouble: String?
 
     @ObservationIgnored private weak var gateway: Gateway?
@@ -49,7 +50,9 @@ final class Speech {
             let costs = path.isExpensive || path.isConstrained
             let isOnline = path.status == .satisfied
             MainActor.assumeIsolated {
-                if isOnline { self?.does(["does": "network", "costs": costs]) }
+                guard isOnline else { return }
+                self?.networkCosts = costs
+                self?.does(["does": "network", "costs": costs])
             }
         }
         network.start(queue: .main)
