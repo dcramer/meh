@@ -1,6 +1,7 @@
-use super::{Core, Gateway, GatewayError, ORDER_LIMIT, Result, has_a_screen, store::Store};
+use super::{Core, Gateway, GatewayError, Result, has_a_screen, links::ORDER_LIMIT, store::Store};
 use crate::now_ms;
 use meh_link::{
+    answer::Answer,
     api::{News, ThreadCommand, Threads, Why, order, read_with},
     notification::{ForNotifications, Happened, Notification},
     pairing::DeviceKind,
@@ -15,6 +16,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
 };
+use tokio::sync::oneshot;
 
 const LOOK: Duration = Duration::from_secs(5);
 const MINUTE_MS: u64 = 60 * 1000;
@@ -365,7 +367,7 @@ impl Gateway {
         device: DeviceId,
         thread: ThreadId,
         upto: u64,
-    ) -> Result<Option<super::oneshot::Receiver<super::Answer>>> {
+    ) -> Result<Option<oneshot::Receiver<Answer>>> {
         let listed = core.index.threads.get(&thread);
         let mut listed = listed.ok_or(GatewayError::NoThread)?.clone();
         let unread = listed.summary.unread;

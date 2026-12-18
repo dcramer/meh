@@ -20,6 +20,7 @@ pub mod http;
 mod its_projects;
 pub mod kept;
 mod lending;
+mod links;
 mod moving;
 mod new_projects;
 mod notifications;
@@ -52,13 +53,14 @@ use builds::Builds;
 use challenges::{Challenges, Used};
 use following::{Wake, Watched};
 use kept::{Held, Kept};
+use links::Link;
 use meh_link::{
     answer::{Answer, Failure, FailureKind, Request, answer, answer_now, fine, read, written},
     api::{
         AddProfiles, AddProject, AppInfo, Ask, Challenge, Commits, ForThread, Index, KnownProject,
-        Lent, Listed, Moved, NewAccount, NewCode, News, Order, PairFinish, PairFinished, PairStart,
-        PairStarted, ProjectSource, Report, SeenFolder, SignIn, StartThread, TerminalChunk,
-        ThreadCommand, ThreadNews, Token, UsableProfile, What, WorkerCommand, WorkerInfo,
+        Listed, Moved, NewAccount, NewCode, News, PairFinish, PairFinished, PairStart, PairStarted,
+        ProjectSource, Report, SeenFolder, SignIn, StartThread, TerminalChunk, ThreadCommand,
+        ThreadNews, Token, UsableProfile, What, WorkerCommand, WorkerInfo,
         ask::{self, KnownComputer, KnownThread},
         family, for_worker, order, proof_of_key,
     },
@@ -90,11 +92,9 @@ use std::{
 };
 use store::{Gone, Store};
 use suspending::suspended;
-use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
+use tokio::sync::{Notify, broadcast, watch};
 
 const TOKEN_LIFE: Duration = Duration::from_secs(10 * 60);
-const WORKER_SILENCE: Duration = Duration::from_secs(45);
-const ORDER_LIMIT: Duration = Duration::from_secs(15 * 60);
 const MODELS_LIMIT: Duration = Duration::from_secs(30);
 const FOLDER_LIMIT: Duration = Duration::from_secs(60);
 
@@ -247,15 +247,6 @@ impl Drop for OpenApp {
     }
 }
 
-struct Link {
-    id: u64,
-    orders: mpsc::UnboundedSender<Order>,
-    pending: HashMap<u64, oneshot::Sender<Answer>>,
-    heard: Instant,
-    lent: Option<Lent>,
-    packs: Option<BTreeMap<String, String>>,
-}
-
 fn secret() -> String {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
     URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
@@ -266,11 +257,6 @@ fn has_a_screen(device: &Device) -> bool {
 }
 
 impl Core {
-    fn next(&mut self) -> u64 {
-        self.next += 1;
-        self.next
-    }
-
     fn device_name(&self, id: DeviceId) -> String {
         let device = self.shared.state().devices.get(&id);
         device.map_or_else(|| "that device".to_owned(), |d| d.name.clone())
@@ -297,41 +283,6 @@ impl Core {
         }
         let why = "only an app can choose the gateway";
         Err(GatewayError::Worker(why.into()))
-    }
-
-    fn send(
-        &mut self,
-        worker: DeviceId,
-        device: Option<DeviceId>,
-        what: impl Into<What>,
-    ) -> Result<oneshot::Receiver<Answer>> {
-        let id = self.next();
-        let offline = GatewayError::Offline(self.device_name(worker));
-        let Some(link) = self.links.get_mut(&worker) else {
-            return Err(offline);
-        };
-        link.orders
-            .send(Order {
-                id,
-                device,
-                traceparent: meh_telemetry::here(),
-                what: what.into(),
-            })
-            .map_err(|_| offline)?;
-        let (reply, wait) = oneshot::channel();
-        link.pending.insert(id, reply);
-        Ok(wait)
-    }
-
-    fn pass_on(&mut self, worker: DeviceId) {
-        if let Some(notice) = self.notice.clone() {
-            let _ = self.send(worker, None, order::Notice { notice });
-        }
-    }
-
-    fn offer_release(&mut self, worker: DeviceId) {
-        let release = Version::own().to_string();
-        let _ = self.send(worker, None, order::Release { release });
     }
 
     fn gone_in(&self, next: &State) -> Gone {
@@ -543,16 +494,6 @@ impl Gateway {
 
     pub fn folder(&self) -> &Path {
         &self.0.folder
-    }
-
-    pub fn other_workers(&self) -> Vec<(DeviceId, String)> {
-        let core = self.core();
-        let others = core.links.keys().filter(|id| **id != self.0.own);
-        others.map(|id| (*id, core.device_name(*id))).collect()
-    }
-
-    pub fn is_linked(&self, worker: DeviceId) -> bool {
-        self.core().links.contains_key(&worker)
     }
 
     pub fn has_worker(&self, worker: Worker) {
@@ -999,106 +940,6 @@ impl Gateway {
         Ok(self.core().store.audited(limit)?)
     }
 
-    pub fn link(&self, worker: DeviceId) -> (u64, mpsc::UnboundedReceiver<Order>) {
-        let mut core = self.core();
-        let id = core.next();
-        let (orders, received) = mpsc::unbounded_channel();
-        let link = Link {
-            id,
-            orders,
-            pending: HashMap::new(),
-            heard: Instant::now(),
-            lent: None,
-            packs: None,
-        };
-        core.links.insert(worker, link);
-        let state = Box::new(core.index.state.clone());
-        let _ = core.send(worker, None, order::State { state });
-        core.send_skills(worker);
-        core.pass_on(worker);
-        core.tell_newest_agents(worker);
-        if core.offers_release {
-            core.offer_release(worker);
-        }
-        core.lend();
-        (id, received)
-    }
-
-    pub fn pass_on(&self, notice: String) {
-        let mut core = self.core();
-        core.notice = Some(notice);
-        self.0.builds_changed.notify_one();
-        for worker in core.links.keys().copied().collect::<Vec<_>>() {
-            core.pass_on(worker);
-        }
-    }
-
-    pub fn offer_release(&self) {
-        let mut core = self.core();
-        core.offers_release = true;
-        for worker in core.links.keys().copied().collect::<Vec<_>>() {
-            core.offer_release(worker);
-        }
-    }
-
-    pub fn unlink(&self, worker: DeviceId, link: u64) {
-        let mut core = self.core();
-        if core
-            .links
-            .get(&worker)
-            .is_none_or(|current| current.id != link)
-        {
-            return;
-        }
-        self.went_offline(&mut core, worker);
-    }
-
-    fn went_offline(&self, core: &mut Core, worker: DeviceId) {
-        if core.links.remove(&worker).is_none() {
-            return;
-        }
-        core.index.loads.remove(&worker);
-        if let Some(info) = core.index.workers.get_mut(&worker) {
-            (info.online, info.gone_ms) = (false, Some(now_ms()));
-            let info = info.clone();
-            if let Err(error) = core.store.put_worker(worker, &info) {
-                meh_telemetry::report!(error, "couldn't save when a device left");
-            }
-            self.tell(News::Worker {
-                worker,
-                info: Box::new(info),
-            });
-            self.0.builds_changed.notify_one();
-        }
-        self.wake(core, worker, &Wake::News(ThreadNews::Offline));
-    }
-
-    pub fn drop_silent(&self) {
-        let silent = |link: &Link| link.heard.elapsed() > WORKER_SILENCE;
-        let gone: Vec<_> = {
-            let core = self.core();
-            core.links
-                .iter()
-                .filter(|(_, l)| silent(l))
-                .map(|(id, l)| (*id, l.id))
-                .collect()
-        };
-        gone.into_iter()
-            .for_each(|(worker, link)| self.unlink(worker, link));
-    }
-
-    pub fn report(&self, worker: DeviceId, link: u64, reports: Vec<Report>) -> Result<bool> {
-        let mut core = self.core();
-        match core.links.get_mut(&worker) {
-            Some(current) if current.id == link => current.heard = Instant::now(),
-            _ => return Ok(false),
-        }
-        for report in reports {
-            self.take(&mut core, worker, report)?;
-        }
-        Ok(true)
-    }
-
     fn take(&self, core: &mut Core, worker: DeviceId, report: Report) -> Result<()> {
         let owns = |core: &Core, thread: ThreadId| {
             core.index
@@ -1482,36 +1323,6 @@ impl Gateway {
             meh_telemetry::report!(error, "couldn't save a quota");
         }
         self.tell(News::Quota { profile, readings });
-    }
-
-    async fn order<R: Request + Into<What>>(
-        &self,
-        worker: DeviceId,
-        device: impl Into<Option<DeviceId>>,
-        request: R,
-    ) -> Result<R::Reply> {
-        let answer = self.relay(worker, device, request).await?;
-        Ok(read::<R>(answer)?)
-    }
-
-    async fn relay(
-        &self,
-        worker: DeviceId,
-        device: impl Into<Option<DeviceId>>,
-        what: impl Into<What>,
-    ) -> Result<Value> {
-        let (wait, name) = {
-            let mut core = self.core();
-            (
-                core.send(worker, device.into(), what)?,
-                core.device_name(worker),
-            )
-        };
-        match tokio::time::timeout(ORDER_LIMIT, wait).await {
-            Ok(Ok(answer)) => Ok(answer?),
-            Ok(Err(_)) => Err(GatewayError::Offline(name)),
-            Err(_) => Err(GatewayError::TooSlow(name)),
-        }
     }
 
     fn worker_of(&self, thread: ThreadId) -> Result<DeviceId> {
