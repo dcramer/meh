@@ -47,8 +47,6 @@ use tokio::{sync::mpsc, task::JoinHandle, time::timeout};
 mod github;
 mod search;
 
-const TAKES_LONG: &str = "Fix the race in token refresh, however long it takes. Then test it";
-
 struct Echo(mpsc::UnboundedSender<Output>);
 
 impl Agent for Echo {
@@ -68,10 +66,8 @@ impl Agent for Echo {
     }
     fn send<'a>(&'a mut self, content: &'a [Block], _: &'a ModelChoice) -> Reply<'a, ()> {
         let content = content.to_vec();
-        let goes_on = content
-            .iter()
-            .any(|block| *block == Block::text(TAKES_LONG));
-        let answer = [
+        for kind in [
+            EventKind::TurnStarted,
             EventKind::AgentMessage {
                 id: MessageId::made_at(1),
                 content,
@@ -80,9 +76,7 @@ impl Agent for Echo {
                 end: TurnEnd::Finished,
                 usage: Usage::default(),
             },
-        ];
-        let answer = answer.into_iter().filter(|_| !goes_on);
-        for kind in [EventKind::TurnStarted].into_iter().chain(answer) {
+        ] {
             let _ = self.0.send(Output::Event(kind));
         }
         Box::pin(async { Ok(()) })
@@ -113,8 +107,6 @@ fn echo() -> Reply<'static, Running> {
 struct Echoes {
     way: Mutex<Option<&'static str>>,
     agents: Mutex<Option<install::Agents>>,
-    titles: Mutex<Vec<&'static str>>,
-    titled: Mutex<Vec<String>>,
 }
 
 impl Launcher for Echoes {
@@ -123,15 +115,6 @@ impl Launcher for Echoes {
     }
     fn agents(&self) -> Option<install::Agents> {
         self.agents.lock().unwrap().clone()
-    }
-    fn title<'a>(&'a self, _: ProfileId, exchange: &'a str) -> Reply<'a, String> {
-        self.titled.lock().unwrap().push(exchange.to_owned());
-        let title = self.titles.lock().unwrap().pop();
-        Box::pin(async move {
-            title
-                .map(str::to_owned)
-                .ok_or_else(|| "no title".to_owned())
-        })
     }
     fn harness(&self, _: ProfileId) -> Option<Harness> {
         self.agents().map(|_| Harness::Codex)
@@ -3002,47 +2985,4 @@ async fn a_newer_commit_that_fails_wakes_the_agent_again() {
     let log = remote.desk.worker().after(thread, 0, 100).unwrap();
     let is_news = |kind: &EventKind| matches!(kind, EventKind::PrChanged { note, .. } if note == "Checks failed: test.");
     assert_eq!(log.iter().filter(|event| is_news(&event.kind)).count(), 2);
-}
-
-impl Remote {
-    async fn is_called(&self, thread: ThreadId, title: &str) {
-        soon(async {
-            while self.desk.worker().summary(thread).unwrap().title != title {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await;
-    }
-
-    fn titled(&self) -> Vec<String> {
-        self.net.echoes.titled.lock().unwrap().clone()
-    }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_thread_gets_its_title_while_its_first_turn_goes_on() {
-    let remote = remote().await;
-    tokio::spawn(remote.desk.clone().follow());
-    let _ready = remote.ready().await;
-    *remote.net.echoes.titles.lock().unwrap() = vec!["Fix token refresh race"];
-    let thread = remote.start(TAKES_LONG).await;
-    remote.is_called(thread, "Fix token refresh race").await;
-    assert!(remote.desk.worker().summary(thread).unwrap().running);
-    assert_eq!(
-        remote.titled(),
-        [format!("<asked>\n{TAKES_LONG}\n</asked>")]
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_thread_that_starts_vaguely_gets_its_title_from_the_answer() {
-    let remote = remote().await;
-    tokio::spawn(remote.desk.clone().follow());
-    let _ready = remote.ready().await;
-    *remote.net.echoes.titles.lock().unwrap() = vec!["Fix token refresh race", "?"];
-    let thread = remote.start("Fix this").await;
-    remote.is_called(thread, "Fix token refresh race").await;
-    let titled = remote.titled();
-    assert_eq!(titled.len(), 2);
-    assert!(titled[1].contains("<answered>"), "{}", titled[1]);
 }

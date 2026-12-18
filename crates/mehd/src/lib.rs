@@ -17,7 +17,6 @@ mod machine;
 mod migrate;
 pub mod moving;
 mod names;
-mod one_each;
 mod panels;
 mod panics;
 mod passage;

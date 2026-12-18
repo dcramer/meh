@@ -4,7 +4,6 @@ use crate::{
     adapter::Launcher,
     aside::Aside,
     log_error, now_ms,
-    one_each::OneEach,
     store::{Local, Store, StoreError},
     worktree::{self, GitError},
 };
@@ -29,7 +28,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -214,7 +213,7 @@ struct Shared {
     updates: broadcast::Sender<Update>,
     traces: Mutex<HashMap<ThreadId, String>>,
     signed_out: Mutex<HashSet<ProfileId>>,
-    starting: OneEach,
+    starting: Mutex<HashMap<ThreadId, Weak<tokio::sync::Mutex<()>>>>,
     knows_accounts: AtomicBool,
     without_account: Mutex<HashSet<ThreadId>>,
 }
@@ -233,6 +232,17 @@ impl Shared {
                 .to_lowercase()
         };
         Ok(said.is_none_or(|said| letters(&said) == letters(NOTHING_FOR_YOU)))
+    }
+
+    fn starts(&self, thread: ThreadId) -> Arc<tokio::sync::Mutex<()>> {
+        let mut starting = self.starting.lock().unwrap();
+        starting.retain(|_, start| start.strong_count() > 0);
+        let known = starting.get(&thread).and_then(Weak::upgrade);
+        known.unwrap_or_else(|| {
+            let start = Arc::default();
+            starting.insert(thread, Arc::downgrade(&start));
+            start
+        })
     }
 }
 
@@ -264,7 +274,7 @@ impl Worker {
             updates,
             traces: Mutex::default(),
             signed_out: Mutex::default(),
-            starting: OneEach::default(),
+            starting: Mutex::default(),
             knows_accounts: AtomicBool::default(),
             without_account: Mutex::default(),
         });
@@ -433,7 +443,7 @@ impl Worker {
             return Err(WorkerError::Empty);
         }
         let thread = new.id;
-        let start = self.shared.starting.of(thread);
+        let start = self.shared.starts(thread);
         let _only_one = start.lock().await;
         if self.summary(thread).is_ok() {
             let was_told = self

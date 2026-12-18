@@ -1,7 +1,6 @@
 use crate::{
     desk::Desk,
     log_error,
-    one_each::OneEach,
     worker::{Update, WorkerError},
 };
 use meh_link::api::Finished;
@@ -11,10 +10,9 @@ use meh_proto::{
     id::ThreadId,
     thread::Summary,
 };
-use std::sync::Arc;
 use tokio::sync::broadcast::error::RecvError;
 
-const TURNS_TO_TITLE: usize = 3;
+const TITLE_TRIES: usize = 3;
 
 fn end_of(kind: EventKind, summary: &Summary) -> Option<TurnEnd> {
     match kind {
@@ -49,7 +47,6 @@ pub fn news_of(title: &str, end: SubthreadEnd, summary: &str) -> String {
 impl Desk {
     pub async fn follow(self) {
         let mut updates = self.worker().updates();
-        let titling = Arc::new(OneEach::default());
         loop {
             match updates.recv().await {
                 Ok(Update::Event {
@@ -58,18 +55,7 @@ impl Desk {
                     summary,
                     ..
                 }) => {
-                    let starts = event.kind == EventKind::TurnStarted;
-                    let end = end_of(event.kind, &summary);
-                    if starts || end == Some(TurnEnd::Finished) {
-                        let (desk, titling) = (self.clone(), titling.clone());
-                        tokio::spawn(async move {
-                            let only_one = titling.of(thread);
-                            let _only_one = only_one.lock().await;
-                            let titled = desk.write_title(thread).await;
-                            log_error("couldn't write a title", titled);
-                        });
-                    }
-                    let Some(end) = end else {
+                    let Some(end) = end_of(event.kind, &summary) else {
                         continue;
                     };
                     if let Some(parent) = summary.parent.filter(|_| is_over(&end, &summary)) {
@@ -77,6 +63,11 @@ impl Desk {
                         log_error("couldn't tell a thread its subthread finished", told);
                     }
                     if end == TurnEnd::Finished {
+                        let desk = self.clone();
+                        tokio::spawn(async move {
+                            let titled = desk.write_title(thread).await;
+                            log_error("couldn't write a title", titled);
+                        });
                         let desk = self.clone();
                         tokio::spawn(async move {
                             let told = desk.tell_if_checks_still_fail(thread).await;
@@ -147,25 +138,16 @@ impl Desk {
     async fn write_title(&self, thread: ThreadId) -> Result<(), String> {
         let say = |error: WorkerError| error.to_string();
         let worker = self.worker();
-        let turns = worker.turns(thread).map_err(say)?.len();
-        if worker.local(thread).map_err(say)?.titled || turns > TURNS_TO_TITLE {
+        if worker.local(thread).map_err(say)?.titled
+            || worker.turns(thread).map_err(say)?.len() > TITLE_TRIES
+        {
             return Ok(());
         }
-        let is_answered = turns > 0;
-        let answer = if is_answered {
-            worker.last_message(thread).map_err(say)?
-        } else {
-            None
-        };
-        let asked = asked(&worker.after(thread, 0, 20).map_err(say)?);
-        let Some(text) = exchange(asked, answer) else {
-            return Ok(());
-        };
+        let exchange = exchange(&worker.after(thread, 0, 200).map_err(say)?);
         let profile = worker.summary(thread).map_err(say)?.profile;
-        let title = self.launcher().title(profile, &text).await?;
+        let title = self.launcher().title(profile, &exchange).await?;
         match clean(&title) {
             Some(title) => worker.suggest_title(thread, title).await.map_err(say),
-            None if !is_answered => Ok(()),
             None => Err(format!("the model answered {title:?}")),
         }
     }
@@ -183,24 +165,22 @@ fn text(content: &[Block]) -> impl Iterator<Item = &str> {
     })
 }
 
-fn asked(events: &[Event]) -> Option<String> {
-    events.iter().find_map(|event| match &event.kind {
-        EventKind::UserMessage { content, .. } => {
-            Some(text(content).collect::<Vec<_>>().join("\n"))
-        }
-        _ => None,
-    })
-}
-
-fn exchange(asked: Option<String>, answered: Option<String>) -> Option<String> {
+fn exchange(events: &[Event]) -> String {
     const MOST: usize = 2000;
-    let part = |name: &str, words: Option<String>| {
-        let words: String = words?.trim().chars().take(MOST).collect();
-        (!words.is_empty()).then(|| format!("<{name}>\n{words}\n</{name}>"))
-    };
-    let parts = [part("asked", asked), part("answered", answered)];
-    let parts: Vec<_> = parts.into_iter().flatten().collect();
-    (!parts.is_empty()).then(|| parts.join("\n"))
+    let cut = |parts: Vec<&str>| parts.join("\n").chars().take(MOST).collect::<String>();
+    let asked = events.iter().find_map(|event| match &event.kind {
+        EventKind::UserMessage { content, .. } => Some(cut(text(content).collect())),
+        _ => None,
+    });
+    let answered = events.iter().rev().find_map(|event| match &event.kind {
+        EventKind::AgentMessage { content, .. } => Some(cut(text(content).collect())),
+        _ => None,
+    });
+    format!(
+        "<asked>\n{}\n</asked>\n<answered>\n{}\n</answered>",
+        asked.unwrap_or_default(),
+        answered.unwrap_or_default()
+    )
 }
 
 fn clean(title: &str) -> Option<String> {
@@ -209,8 +189,7 @@ fn clean(title: &str) -> Option<String> {
     let line = line
         .trim_matches(['"', '\'', '*', '`', '#', ' '])
         .trim_end_matches('.');
-    let is_named = line.chars().any(char::is_alphanumeric);
-    (is_named && line.chars().count() <= 60).then(|| line.to_owned())
+    (!line.is_empty() && line.chars().count() <= 60).then(|| line.to_owned())
 }
 
 fn first_line(said: &str) -> Option<String> {
@@ -317,24 +296,7 @@ mod tests {
             Some("Bump sqlx to 0.9")
         );
         assert_eq!(clean("\n\n"), None);
-        assert_eq!(clean("?"), None);
         assert_eq!(clean(&"I can't tell what this is about. ".repeat(3)), None);
-    }
-
-    #[test]
-    fn a_title_comes_from_what_was_asked_and_what_came_of_it() {
-        let of = |asked: &str, answered: Option<&str>| {
-            exchange(Some(asked.to_owned()), answered.map(str::to_owned))
-        };
-        let question = "<asked>\nFix it\n</asked>";
-        let answer = "<answered>\nFixed\n</answered>";
-        assert_eq!(of("", None), None, "only a picture, say");
-        assert_eq!(of(" Fix it\n", None).as_deref(), Some(question));
-        assert_eq!(of("", Some("Fixed")).as_deref(), Some(answer));
-        assert_eq!(
-            of("Fix it", Some("Fixed")),
-            Some(format!("{question}\n{answer}"))
-        );
     }
 
     #[test]
