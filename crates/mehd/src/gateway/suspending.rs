@@ -20,6 +20,11 @@ impl Core {
 }
 
 impl Gateway {
+    pub(super) fn why_its_out(&self, id: DeviceId) -> GatewayError {
+        let suspended = self.core().not_suspended(id).err();
+        suspended.unwrap_or(GatewayError::NotPaired)
+    }
+
     pub(super) fn may_suspend(
         &self,
         core: &Core,

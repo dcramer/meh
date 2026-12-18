@@ -145,11 +145,11 @@ async fn only_members(
         Ok(member) => member,
         Err(error) => return error.into_response(),
     };
-    let mut session = member.session.clone();
+    let (device, mut session) = (member.device, member.session.clone());
     parts.extensions.insert(member);
     tokio::select! {
         biased;
-        _ = session.changed() => GatewayError::NotPaired.into_response(),
+        _ = session.changed() => gateway.why_its_out(device).into_response(),
         response = next.run(Request::from_parts(parts, body)) => response,
     }
 }

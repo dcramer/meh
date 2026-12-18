@@ -29,10 +29,11 @@ fn json_type() -> HeaderMap {
         .collect()
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_request_begun_before_its_device_was_removed_does_nothing() {
-    let net = Net::new().await;
-    let app = net.join("laptop", DeviceKind::App).await;
+async fn asks_for_a_code_while(
+    net: &Net,
+    app: Client,
+    happens: impl FnOnce(DeviceId) -> Op,
+) -> StatusCode {
     app.get::<Index>("/v1/index").await.unwrap();
     let (say, body) = mpsc::channel(1);
     let device = app.paired().device;
@@ -49,15 +50,22 @@ async fn a_request_begun_before_its_device_was_removed_does_nothing() {
         }
     };
     soon(is_let_in).await;
-    net.gateway.set(Op::DeviceGone { id: device }).unwrap();
+    net.gateway.set(happens(device)).unwrap();
     let _ = soon(say.send("}".to_owned())).await;
     drop(say);
-    let answer = soon(asking).await.unwrap();
-    let status = answer.map(|answer| answer.status());
-    assert!(
-        !matches!(status, Ok(StatusCode::OK)),
-        "it got a code to come back with"
-    );
+    soon(asking).await.unwrap().unwrap().status()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_that_was_under_way_says_what_happened_to_its_device() {
+    let net = Net::new().await;
+    let app = net.join("laptop", DeviceKind::App).await;
+    let gone = asks_for_a_code_while(&net, app, |id| Op::DeviceGone { id });
+    assert_eq!(gone.await, StatusCode::FORBIDDEN);
+    let app = net.join("phone", DeviceKind::Phone).await;
+    let suspended = suspends(&app);
+    let suspended = asks_for_a_code_while(&net, app, |_| suspended);
+    assert_eq!(suspended.await, StatusCode::LOCKED, "it may come back");
 }
 
 #[tokio::test(flavor = "multi_thread")]
