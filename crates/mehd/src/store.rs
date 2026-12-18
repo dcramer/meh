@@ -789,24 +789,25 @@ mod tests {
 
     #[test]
     fn two_connections_never_share_a_number() {
-        let dir = std::env::temp_dir().join(format!("meh-store-{}", ThreadId::made_at(1)));
+        let dir = std::env::temp_dir().join(format!("meh-store-{:x}", rand::random::<u64>()));
         std::fs::create_dir(&dir).unwrap();
         let path = dir.join("threads.db");
-        let (thread, _) = with_thread(&mut Store::open(&path).unwrap());
-        std::thread::scope(|scope| {
-            for _ in 0..4 {
-                scope.spawn(|| {
-                    let mut store = Store::open(&path).unwrap();
-                    for _ in 0..25 {
-                        store
-                            .append(thread, 2, EventKind::Note { text: "x".into() })
-                            .unwrap();
-                    }
-                });
-            }
-        });
-        let all = Store::open(&path).unwrap().after(thread, 0, 1000).unwrap();
-        assert_eq!(seqs(&all), (1..=101).collect::<Vec<_>>());
+        let mut first = Store::open(&path).unwrap();
+        let mut second = Store::open(&path).unwrap();
+        let (thread, _) = with_thread(&mut first);
+        let note = || EventKind::Note { text: "x".into() };
+
+        first.db.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let gets_ahead = move |_| {
+            first.db.execute_batch("ROLLBACK").unwrap();
+            first.append(thread, 2, note()).unwrap().0.seq == 2
+        };
+        second.db.busy_handler(Some(gets_ahead)).unwrap();
+        let (event, summary) = second.append(thread, 3, note()).unwrap();
+        assert_eq!((event.seq, summary.seq), (3, 3));
+        assert_eq!(seqs(&second.after(thread, 0, 10).unwrap()), [1, 2, 3]);
+
+        drop(second);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
