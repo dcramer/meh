@@ -46,7 +46,8 @@ The desktop app says so at the bottom of the sidebar, and it stays there until y
 **It's mine** or **Remove…**. If meh isn't in front, you get a notification too.
 
 You're only asked about devices this app didn't add itself. One answer counts in all your apps, and only a client you
-already had can give it: a new one can't vouch for itself. If you didn't add the device, remove it, then look for
+already had can give it: a new one can't vouch for itself. If you have none left, connect an app with a link from
+`meh setup code`, run on the gateway. That one is trusted. If you didn't add the device, remove it, then look for
 another one of yours that did: `meh audit` lists what each one did.
 
 The iPhone app doesn't show this yet.
@@ -58,6 +59,11 @@ No two devices should have the same key. If the gateway notices two that do, the
 **Suspend**, which cuts off both, or **Ignore** if you know why, such as a virtual machine you cloned.
 
 A copied key stays copied. To give the device a new one, remove it and pair it again.
+
+**If it's the key of your only app,** the app says so itself and offers **Remove…**. That cuts off both copies. Then choose
+**Connect again**: the app connects by itself if the gateway is on the same computer, and otherwise asks for a link. Run
+`meh setup code` on the gateway to get one. Afterwards, look through `meh audit` there for devices the other copy may
+have added.
 
 It's noticed once both have signed in a few times, so within about half an hour if both stay connected. An agent
 that uses the key on the device itself isn't noticed.
@@ -73,8 +79,8 @@ itself, and your gateway can't be suspended.
 
 - **A worker** gets no new threads and forgets the keys it was lent. What's already running there carries on, but
   you can't see or stop it from elsewhere.
-- **An app** erases its copies of your threads, and shows that it's suspended. Messages it hasn't sent stay. If it was your only one, resume it on
-  the gateway with `meh device resume`.
+- **An app** erases its copies of your threads, and shows that it's suspended. Messages it hasn't sent stay. If it was
+  your only one, resume it on the gateway with `meh device resume`, or choose **Connect again**.
 
 ## Removing a device
 

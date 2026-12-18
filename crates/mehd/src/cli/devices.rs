@@ -12,6 +12,7 @@ use crate::{
 use meh_link::{
     api::{Diagnosis, WorkerInfo, for_worker},
     load::Load,
+    pairing::DeviceKind,
     place,
     shared::Op,
 };
@@ -103,22 +104,29 @@ pub async fn run(what: Option<Device>, out: Out) -> Result<()> {
             out.data(&json!({"device": id, "suspended": false}));
         }
         Some(Device::Remove { device, yes }) => {
-            let id = reach.device(&device)?;
-            let name = reach.device_name(id);
+            let (id, device) = reach.any_device(&device)?;
+            let name = &device.name;
             if id == reach.gateway() {
                 let why = format!("{name} is your gateway, so it can't be removed");
                 return Err(Problem::refused(why)
                     .hint("make another device the gateway first, under Settings, Devices"));
             }
-            let question =
-                format!("Remove {name}? Its threads stay on it, but nothing can reach them");
+            let (what_happens, again) = match device.kind {
+                DeviceKind::Computer => (
+                    "Its threads stay on it, but nothing can reach them",
+                    "run on it: meh setup reset, then meh setup join",
+                ),
+                _ => (
+                    "It's cut off right away",
+                    "connect it with a link from: meh setup code",
+                ),
+            };
+            let question = format!("Remove {name}? {what_happens}");
             if !confirm(&question, yes)? {
                 return Ok(());
             }
             reach.change(Op::DeviceGone { id }).await?;
-            out.say(format!(
-                "Removed {name}. To use it again, run on it: meh setup reset, then meh setup join"
-            ));
+            out.say(format!("Removed {name}. To use it again, {again}"));
             out.data(&json!({"device": id, "removed": true}));
         }
     }

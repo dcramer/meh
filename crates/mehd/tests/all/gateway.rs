@@ -389,7 +389,12 @@ impl Net {
     }
 
     async fn join(&self, name: &str, kind: DeviceKind) -> Client {
-        let code = self.gateway.new_code().code.parse().unwrap();
+        let code = self.gateway.new_code();
+        self.join_with(code, name, kind).await
+    }
+
+    async fn join_with(&self, code: NewCode, name: &str, kind: DeviceKind) -> Client {
+        let code = code.code.parse().unwrap();
         let key = DeviceKey::generate();
         let introduction = Introduction {
             id: DeviceId::made_at(1),

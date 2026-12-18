@@ -594,6 +594,26 @@ async fn a_suspended_script_is_refused_until_its_resumed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn at_the_gateway_you_can_cut_off_a_client_thats_called_the_same() {
+    let place = Place::with_a_gateway().await;
+    let (robot, joined) = place.join_as_script("atlas");
+    assert_eq!(joined.code, 0, "{}", joined.problem);
+    let robot = robot.display().to_string();
+    let as_robot = [("MEH_APP_HOME", robot.as_str())];
+    let asks = || place.run_with("meh thread", &as_robot).code;
+    assert_eq!(asks(), 0);
+    place.done("meh device suspend atlas");
+    assert_eq!(asks(), 3);
+    place.done("meh device resume atlas");
+    assert_eq!(asks(), 0);
+    let said = place.done("meh device remove atlas --yes").out;
+    assert!(said.contains("meh setup code"), "{said}");
+    assert_eq!(asks(), 3);
+    let gateway = place.run("meh device remove atlas --yes");
+    assert!(gateway.problem.contains("your gateway"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_app_can_be_let_in_without_interrupting_a_gateway() {
     let place = Place::with_a_gateway().await;
     let running = || std::fs::read_to_string(place.folder.join("home/.meh/run/mehd.pid")).unwrap();

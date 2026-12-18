@@ -245,9 +245,9 @@ pub enum Device {
         #[arg(add = ArgValueCompleter::new(completions::suspended_devices))]
         device: String,
     },
-    #[command(about = "Cut one off from your gateway. Its threads stay on it")]
+    #[command(about = "Cut one off from your gateway. Also an app, phone or script")]
     Remove {
-        #[arg(add = ArgValueCompleter::new(completions::devices))]
+        #[arg(add = ArgValueCompleter::new(completions::every_device))]
         device: String,
         #[arg(help = "Don't ask first", long)]
         yes: bool,

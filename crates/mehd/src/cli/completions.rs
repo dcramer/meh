@@ -89,6 +89,10 @@ pub fn devices(typed: &OsStr) -> Vec<CompletionCandidate> {
     })
 }
 
+pub fn every_device(typed: &OsStr) -> Vec<CompletionCandidate> {
+    among(typed, |_| true)
+}
+
 pub fn devices_to_suspend(typed: &OsStr) -> Vec<CompletionCandidate> {
     among(typed, |device| device.suspended.is_none())
 }

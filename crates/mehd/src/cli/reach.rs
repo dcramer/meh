@@ -10,7 +10,7 @@ use meh_link::{
     api::{ErrorCode, ForThread, Index, WorkerCommand},
     client::{Client, ClientError, Paired, Stream},
     keys::DeviceKey,
-    pairing::Bytes,
+    pairing::{Bytes, DeviceKind},
     shared::{Change, Device, Op, Signed},
     tls::GatewayCertificate,
 };
@@ -282,9 +282,26 @@ impl Reach {
     }
 
     pub fn any_device(&self, wanted: &str) -> Result<(DeviceId, &Device)> {
-        let all = self.index.state.devices.iter();
-        let id = one(all.map(|(&id, it)| (id, it.name.clone())), wanted, "device")?;
-        Ok((id, &self.index.state.devices[&id]))
+        let devices = &self.index.state.devices;
+        let is_it = |(id, device): &(&DeviceId, &Device)| is_called(wanted, id, &device.name);
+        let named: Vec<_> = devices.iter().filter(is_it).collect();
+        let others = named.iter().copied();
+        let others: Vec<_> = others.filter(|(id, _)| **id != self.gateway()).collect();
+        let fits = if others.is_empty() { named } else { others };
+        match fits[..] {
+            [(id, device)] => Ok((*id, device)),
+            [] => {
+                let all = devices.iter().map(|(&id, it)| (id, it.name.clone()));
+                one(all, wanted, "device").map(|id| (id, &devices[&id]))
+            }
+            _ => {
+                let several = format!("more than one device is called {wanted}. Use its ID");
+                let which = |(id, device): &(&DeviceId, &Device)| {
+                    format!("{id}  {}, {}", device.name, kind(device.kind))
+                };
+                Err(Problem::usage(several).details(fits.iter().map(which)))
+            }
+        }
     }
 
     pub fn project(&self, wanted: &str) -> Result<ProjectId> {
@@ -306,15 +323,26 @@ impl Reach {
     }
 }
 
+fn is_called(wanted: &str, id: &impl ToString, name: &str) -> bool {
+    name.eq_ignore_ascii_case(wanted) || id.to_string().eq_ignore_ascii_case(wanted)
+}
+
+fn kind(kind: DeviceKind) -> &'static str {
+    match kind {
+        DeviceKind::Computer => "runs threads",
+        DeviceKind::App => "app",
+        DeviceKind::Phone => "phone",
+        DeviceKind::Script => "script",
+    }
+}
+
 fn one<K: Copy + ToString>(
     all: impl Iterator<Item = (K, String)>,
     wanted: &str,
     what: &str,
 ) -> Result<K> {
     let all: Vec<_> = all.collect();
-    let is_it = |(id, name): &&(K, String)| {
-        name.eq_ignore_ascii_case(wanted) || id.to_string().eq_ignore_ascii_case(wanted)
-    };
+    let is_it = |(id, name): &&(K, String)| is_called(wanted, id, name);
     let mut fits = all.iter().filter(is_it);
     match (fits.next(), fits.next()) {
         (Some((id, _)), None) => Ok(*id),

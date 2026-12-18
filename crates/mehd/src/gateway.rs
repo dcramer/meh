@@ -175,11 +175,16 @@ struct Inner {
     news: broadcast::Sender<(Option<DeviceId>, News)>,
 }
 
+struct LetIn {
+    offer: Offer,
+    is_from_here: bool,
+}
+
 struct Core {
     shared: Shared,
     store: Store,
     index: Index,
-    offer: Option<Offer>,
+    offer: Option<LetIn>,
     attempts: HashMap<String, Attempt>,
     used_challenges: Used,
     receipts: Receipts,
@@ -789,16 +794,21 @@ impl Gateway {
     }
 
     pub fn offer(&self, code: Code) {
-        self.only_take(Offer::new(code, now_ms()));
+        self.only_take(Offer::new(code, now_ms()), true);
     }
 
-    pub fn accept_code(&self, code: Code) {
-        self.only_take(Offer::from_device(code, now_ms()));
+    pub fn accept_code(&self, device: DeviceId, code: Code) -> Result<()> {
+        self.asked_for_code(device)?;
+        self.only_take(Offer::from_device(code, now_ms()), false);
+        Ok(())
     }
 
-    fn only_take(&self, offer: Offer) {
+    fn only_take(&self, offer: Offer, is_from_here: bool) {
         let mut core = self.core();
-        core.offer = Some(offer);
+        core.offer = Some(LetIn {
+            offer,
+            is_from_here,
+        });
         core.attempts.clear();
     }
 
@@ -810,9 +820,18 @@ impl Gateway {
     }
 
     pub fn new_code(&self) -> NewCode {
+        self.shown_code(true)
+    }
+
+    pub fn new_code_for(&self, device: DeviceId) -> Result<NewCode> {
+        self.asked_for_code(device)?;
+        Ok(self.shown_code(false))
+    }
+
+    fn shown_code(&self, is_from_here: bool) -> NewCode {
         let code = Code::generate();
         let shown = code.reveal().to_owned();
-        self.offer(code);
+        self.only_take(Offer::new(code, now_ms()), is_from_here);
         let core = self.core();
         let addresses = core
             .shared
@@ -831,8 +850,10 @@ impl Gateway {
 
     pub fn pair_start(&self, start: &PairStart) -> Result<PairStarted> {
         let mut core = self.changing()?;
-        let offer = core.offer.as_mut().ok_or(PairError::Expired)?;
-        let (attempt, message) = offer.answer(&start.message, start.own_code, now_ms())?;
+        let let_in = core.offer.as_mut().ok_or(PairError::Expired)?;
+        let (attempt, message) = let_in
+            .offer
+            .answer(&start.message, start.own_code, now_ms())?;
         let id = secret();
         core.attempts.insert(id.clone(), attempt);
         Ok(PairStarted {
@@ -847,9 +868,7 @@ impl Gateway {
             .attempts
             .remove(&finish.attempt)
             .ok_or(PairError::Expired)?;
-        if core.offer.is_none() {
-            return Err(PairError::Expired.into());
-        }
+        let is_from_here = core.offer.as_ref().ok_or(PairError::Expired)?.is_from_here;
         let own = self.0.certificate.fingerprint();
         let (gateway, key) = (self.0.own, self.0.key.public());
         let device = finish.introduction.clone();
@@ -869,7 +888,7 @@ impl Gateway {
         let what = op.describe(&core.index.state);
         let mut ops = vec![op];
         ops.extend(another.map(|name| Op::DeviceName { id, name }));
-        let is_asked_about = core.has_somebody_to_tell();
+        let is_asked_about = !is_from_here || core.has_somebody_to_tell();
         self.decide(&mut core, ops)?;
         if is_asked_about {
             self.raise(&mut core, id, Concern::Joined)?;

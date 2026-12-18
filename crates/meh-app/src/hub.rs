@@ -270,6 +270,13 @@ impl Hub {
         wsl.filter(|wsl| wsl.gateway == gateway)
     }
 
+    pub fn gateway_here(&self) -> Option<Pick> {
+        let gateway = self.prefs.paired.as_ref()?.gateway;
+        let system = self.in_wsl(gateway).map(|wsl| wsl.system.clone());
+        self.hosted_here
+            .then(|| system.map_or(Pick::Here, Pick::Wsl))
+    }
+
     pub fn pair(&mut self, paired: Paired, cx: &mut Context<Self>) {
         self.prefs.paired = Some(paired.clone());
         self.save(cx);

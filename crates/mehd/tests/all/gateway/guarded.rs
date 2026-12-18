@@ -1,6 +1,7 @@
 use super::*;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header::CONTENT_TYPE};
 use meh_link::{
+    api::WantCode,
     concern::{Concern, Suspended},
     shared::Device,
 };
@@ -167,6 +168,14 @@ fn settled(who: &Client, concern: Concern) -> Op {
     }
 }
 
+fn asks(who: &Client, concern: Concern) -> Op {
+    Op::DeviceConcern {
+        id: who.paired().device,
+        concern,
+        since_ms: Some(1),
+    }
+}
+
 fn suspends(who: &Client) -> Op {
     let suspended = Some(Suspended {
         since_ms: 1,
@@ -226,15 +235,54 @@ async fn a_device_is_new_until_one_you_had_says_its_yours() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn whoever_is_left_can_be_told_again() {
+async fn a_thief_isnt_trusted_once_your_only_app_is_gone() {
     let net = Net::new().await;
     let laptop = net.join("laptop", DeviceKind::App).await;
-    let phone = net.join("phone", DeviceKind::Phone).await;
+    let code = |by: &Client| {
+        let by = by.clone();
+        async move { by.post("/v1/codes", &WantCode::default()).await.unwrap() }
+    };
+    let thief = net
+        .join_with(code(&laptop).await, "thief", DeviceKind::App)
+        .await;
+    assert!(net.is_new(&thief));
     let id = laptop.paired().device;
     says(&laptop, Op::DeviceGone { id }).await.unwrap();
-    assert!(!net.is_new(&phone), "there's no other to ask");
-    let worker = net.join("gpu-01", DeviceKind::Computer).await;
-    assert!(net.is_new(&worker));
+    assert!(net.is_new(&thief), "nobody said it's yours");
+
+    let friend = net
+        .join_with(code(&thief).await, "friend", DeviceKind::App)
+        .await;
+    assert!(net.is_new(&friend), "it can't bring in one that's trusted");
+    let itself = says(&friend, mine(&thief)).await;
+    assert!(refusal(itself).contains("a code from your gateway"));
+
+    let laptop = net.join("laptop", DeviceKind::App).await;
+    assert!(!net.is_new(&laptop), "only you can be at the gateway");
+    for bad in [&thief, &friend] {
+        let id = bad.paired().device;
+        says(&laptop, Op::DeviceGone { id }).await.unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn your_only_app_gets_a_new_key_from_the_gateway() {
+    let net = Net::new().await;
+    let laptop = net.join("laptop", DeviceKind::App).await;
+    let id = laptop.paired().device;
+    net.gateway.set(asks(&laptop, Concern::CopiedKey)).unwrap();
+    for refused in [
+        says(&laptop, settled(&laptop, Concern::CopiedKey)).await,
+        says(&laptop, suspends(&laptop)).await,
+    ] {
+        assert!(refusal(refused).contains("itself"));
+    }
+
+    let again = net.join("laptop", DeviceKind::App).await;
+    assert!(!net.is_new(&again), "the old one is in no place to say");
+    says(&again, suspends(&laptop)).await.unwrap();
+    assert!(is_suspended(&laptop.get::<Index>("/v1/index").await));
+    says(&again, Op::DeviceGone { id }).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

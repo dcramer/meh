@@ -339,11 +339,10 @@ async fn new_code(
     Caller(device): Caller,
     Json(want): Json<WantCode>,
 ) -> Result<Response> {
-    gateway.asked_for_code(device)?;
     let Some(code) = want.code else {
-        return Ok(Json(gateway.new_code()).into_response());
+        return Ok(Json(gateway.new_code_for(device)?).into_response());
     };
-    gateway.accept_code(code.parse()?);
+    gateway.accept_code(device, code.parse()?)?;
     Ok(Json(()).into_response())
 }
 

@@ -1621,6 +1621,18 @@ impl Shell {
         ]
     }
 
+    fn connect_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let here = self.hub.read(cx).gateway_here();
+        self.setup = Some(match here {
+            Some(_) => Setup::another_gateway(&self.hub, window, cx),
+            None => Setup::again(&self.hub, window, cx),
+        });
+        self.setup_shown(window, cx);
+        if let Some(here) = here {
+            self.set_up_here(here, cx);
+        }
+    }
+
     fn change_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let hub = self.hub.read(cx);
         let title = format!("What's {}'s address now?", hub.gateway_name());
@@ -1714,10 +1726,7 @@ impl Shell {
             .when(refused, |here| {
                 here.child(
                     ui::button("set-up-again", "Connect again", Weight::Main, cx).on_click(
-                        cx.listener(|shell, _, window, cx| {
-                            shell.setup = Some(Setup::again(&shell.hub, window, cx));
-                            shell.setup_shown(window, cx);
-                        }),
+                        cx.listener(|shell, _, window, cx| shell.connect_again(window, cx)),
                     ),
                 )
             })

@@ -1,19 +1,12 @@
 use super::{Core, Gateway, GatewayError, Result, has_a_screen};
 use crate::now_ms;
-use meh_link::{
-    concern::Concern,
-    shared::{Device, Op},
-};
+use meh_link::{concern::Concern, shared::Op};
 use meh_proto::id::DeviceId;
-
-fn is_new(device: &Device) -> bool {
-    device.concerns.contains_key(&Concern::Joined)
-}
 
 impl Core {
     pub fn has_somebody_to_tell(&self) -> bool {
         let mut devices = self.shared.state().devices.values();
-        devices.any(|it| has_a_screen(it) && !is_new(it) && it.suspended.is_none())
+        devices.any(|it| has_a_screen(it) && it.concerns.is_empty() && it.suspended.is_none())
     }
 
     pub fn only_beyond_doubt(&self, author: DeviceId) -> Result<()> {
@@ -21,7 +14,7 @@ impl Core {
         if device.is_some_and(|device| device.concerns.is_empty()) {
             return Ok(());
         }
-        let why = "there's a question about this device itself. Answer it on another one of yours";
+        let why = "there's a question about this device itself. Answer it on another one of yours, or connect this one again with a code from your gateway";
         Err(GatewayError::Worker(why.into()))
     }
 }
@@ -61,23 +54,15 @@ impl Gateway {
     }
 
     pub(super) fn settle_what_is_moot(&self, core: &mut Core) -> Result<()> {
-        let nobody_to_tell = !core.has_somebody_to_tell();
-        let is_moot = |device: &Device, concern: Concern| {
-            let is_trusted_by_default =
-                nobody_to_tell && has_a_screen(device) && concern == Concern::Joined;
-            device.suspended.is_some() || is_trusted_by_default
-        };
         let devices = core.shared.state().devices.iter();
-        let all = devices.flat_map(|(id, device)| {
-            let concerns = device.concerns.keys().copied();
-            concerns.map(move |concern| (*id, device, concern))
-        });
-        let moot = all.filter(|(_, device, concern)| is_moot(device, *concern));
-        let settled: Vec<_> = moot
-            .map(|(id, _, concern)| Op::DeviceConcern {
-                id,
-                concern,
-                since_ms: None,
+        let out = devices.filter(|(_, device)| device.suspended.is_some());
+        let settled: Vec<_> = out
+            .flat_map(|(id, device)| {
+                device.concerns.keys().map(|concern| Op::DeviceConcern {
+                    id: *id,
+                    concern: *concern,
+                    since_ms: None,
+                })
             })
             .collect();
         self.decide(core, settled)
