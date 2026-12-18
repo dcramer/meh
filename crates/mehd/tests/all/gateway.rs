@@ -1345,6 +1345,7 @@ async fn how_busy_a_device_is_reaches_apps_and_is_forgotten_when_it_leaves() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_app_can_ask_a_device_for_its_day_and_what_its_threads_use() {
     let remote = remote().await;
+    remote.ready().await;
     let moment = Moment {
         at_ms: 900_000,
         cpu_percent: 40,
