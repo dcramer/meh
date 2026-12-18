@@ -3317,8 +3317,10 @@ async fn you_hear_of_failed_checks_once_the_agent_gives_up() {
     fail().await;
     remote.idle_after(thread, 2).await;
     desk.tell_if_checks_still_fail(thread).await.unwrap();
-    fail().await;
-    remote.idle_after(thread, 3).await;
+    for wakes in 3..=8 {
+        fail().await;
+        remote.idle_after(thread, wakes).await;
+    }
     fail().await;
     let gave_up = alerted(&mut news).await;
     assert!(

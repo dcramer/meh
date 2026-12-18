@@ -33,7 +33,7 @@ use std::{
 use tokio::sync::mpsc;
 use tracing::Instrument;
 
-pub(super) const MOST_WAKES: u32 = 3;
+pub(super) const MOST_WAKES: u32 = 8;
 const CLOSES_WITHIN: Duration = Duration::from_secs(10);
 const INTERRUPTS_WITHIN: Duration = Duration::from_secs(5);
 pub(super) const WRITE_AGAIN: Duration = Duration::from_secs(5);

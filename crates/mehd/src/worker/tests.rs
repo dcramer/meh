@@ -27,6 +27,8 @@ use meh_proto::{
 };
 use std::{path::Path, process::Command as Process, time::Duration};
 
+const TURNS_ALONE: usize = MOST_WAKES as usize;
+
 #[derive(Default)]
 struct Script {
     heard: Vec<String>,
@@ -838,7 +840,7 @@ async fn a_pull_request_wakes_a_thread_a_few_times_at_most() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
-    for n in 1..=3 {
+    for n in 1..=MOST_WAKES {
         bench.fake.say(finished(TurnEnd::Finished));
         bench
             .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
@@ -850,17 +852,22 @@ async fn a_pull_request_wakes_a_thread_a_few_times_at_most() {
     bench
         .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
         .await;
-    bench.worker.wake(thread, "fix 4".into()).await.unwrap();
+    bench
+        .worker
+        .wake(thread, "one too many".into())
+        .await
+        .unwrap();
     let log = bench.worker.after(thread, 0, 100).unwrap();
     assert_eq!(log.last().unwrap().kind, held());
-    let told = format!("fix 4 {}", waits_for_you());
+    let told = format!("one too many {}", waits_for_you());
     assert_eq!(bench.told_that_it_waits().await, told);
     bench.say_as_a_person(thread, "two").await;
     bench.started().await;
     let heard = bench.fake.heard();
-    let fixes = [1, 2, 3].map(|n| format!("send fix {n}\n\n{NOBODY_ASKED}"));
-    assert_eq!(heard[1..4], fixes);
-    assert_eq!(heard[4], "send two+<meh-note>\nfix 4\n</meh-note>");
+    let fixes = (1..=MOST_WAKES).map(|n| format!("send fix {n}\n\n{NOBODY_ASKED}"));
+    assert_eq!(heard[1..=TURNS_ALONE], fixes.collect::<Vec<_>>());
+    let expected = "send two+<meh-note>\none too many\n</meh-note>";
+    assert_eq!(heard[TURNS_ALONE + 1], expected);
 }
 
 #[tokio::test]
@@ -896,14 +903,18 @@ async fn threads_start_a_few_turns_in_a_row_at_most() {
     let summary = bench.worker.summary(thread).unwrap();
     assert_eq!(summary.mark(), Mark::Idle);
     assert!(!summary.due && summary.unread.is_some());
-    assert_eq!(bench.fake.heard().len(), 4);
+    assert_eq!(bench.fake.heard().len(), TURNS_ALONE + 1);
 
     bench.say_as_a_person(thread, "go on").await;
     bench.started().await;
     let expected = "send go on+<meh-note>\none too many\n</meh-note>";
-    assert_eq!(bench.fake.heard()[4], expected);
+    assert_eq!(bench.fake.heard()[TURNS_ALONE + 1], expected);
     bench.use_up_turns_without_a_person(thread).await;
-    assert_eq!(bench.fake.heard().len(), 8, "it starts counting again");
+    assert_eq!(
+        bench.fake.heard().len(),
+        2 * (TURNS_ALONE + 1),
+        "it starts counting again"
+    );
 }
 
 #[tokio::test]
@@ -922,12 +933,12 @@ async fn messages_between_busy_threads_count_too() {
         .until(|kind| matches!(kind, EventKind::Note { .. }))
         .await;
     assert!(!summary.due && !summary.running);
-    assert_eq!(bench.fake.heard().len(), 4);
+    assert_eq!(bench.fake.heard().len(), TURNS_ALONE + 1);
 
     bench.say_as_a_person(thread, "go on").await;
     bench.started().await;
     let expected = "send go on+<meh-note>\none too many\n</meh-note>";
-    assert_eq!(bench.fake.heard()[4], expected);
+    assert_eq!(bench.fake.heard()[TURNS_ALONE + 1], expected);
 }
 
 #[tokio::test]
@@ -940,7 +951,10 @@ async fn a_persons_message_starts_a_turn_whatever_else_is_queued() {
     bench.tell(thread, "from a thread").await;
     bench.fake.say(finished(TurnEnd::Finished));
     bench.started().await;
-    assert_eq!(bench.fake.heard()[4], "send from you+from a thread");
+    assert_eq!(
+        bench.fake.heard()[TURNS_ALONE + 1],
+        "send from you+from a thread"
+    );
     assert_eq!(bench.worker.local(thread).unwrap().wakes, 0);
 }
 
@@ -991,12 +1005,12 @@ async fn news_that_comes_during_a_turn_counts_if_it_starts_another() {
     bench.fake.say(finished(TurnEnd::Finished));
     let is_note = |kind: &EventKind| matches!(kind, EventKind::Note { .. });
     assert!(!bench.until(is_note).await.running);
-    assert_eq!(bench.fake.heard().len(), 4);
+    assert_eq!(bench.fake.heard().len(), TURNS_ALONE + 1);
 
     bench.say_as_a_person(thread, "go on").await;
     bench.started().await;
     let expected = "send go on+<meh-note>\ntoo late\n</meh-note>";
-    assert_eq!(bench.fake.heard()[4], expected);
+    assert_eq!(bench.fake.heard()[TURNS_ALONE + 1], expected);
 }
 
 #[tokio::test]
@@ -1009,7 +1023,7 @@ async fn news_heard_during_a_turn_isnt_counted() {
         bench.worker.wake(thread, n.to_string()).await.unwrap();
         bench.worker.tool_done(thread).await.unwrap();
     }
-    assert_eq!(bench.fake.heard().len(), 5);
+    assert_eq!(bench.fake.heard().len(), TURNS_ALONE + 2);
     assert_eq!(bench.worker.local(thread).unwrap().wakes, 0);
 }
 
@@ -1026,7 +1040,7 @@ async fn your_answer_starts_a_turn_that_isnt_counted() {
     let answered = bench.worker.answer(thread, question, answer, person);
     answered.await.unwrap();
     bench.started().await;
-    assert!(bench.fake.heard()[4].contains("This"));
+    assert!(bench.fake.heard()[TURNS_ALONE + 1].contains("This"));
     assert_eq!(bench.worker.local(thread).unwrap().wakes, 0);
 }
 
