@@ -1,5 +1,8 @@
 use super::Actor;
-use crate::{now_ms, processes, store::Unheard};
+use crate::{
+    now_ms, processes,
+    store::{Unheard, inbox::ItemChange},
+};
 use meh_proto::{
     event::{CutOff, EventKind, StepStatus, TurnEnd, Usage},
     words,
@@ -55,9 +58,17 @@ impl Actor {
 
     pub(super) fn take_back(&mut self) {
         let unheard = self.local.unheard.take();
+        self.items_come_back(false);
         let notes = unheard.map_or_else(Vec::new, |unheard| unheard.notes);
         self.local.notes.splice(0..0, notes);
-        self.save();
+        self.save_with_the_next_event();
+    }
+
+    pub(super) fn items_come_back(&mut self, is_doubtful: bool) {
+        if self.handover.take().is_some() {
+            self.unsaved_items
+                .push(ItemChange::ComeBack { is_doubtful });
+        }
     }
 
     pub(super) fn account_is_ready(&self) -> bool {
@@ -279,6 +290,7 @@ impl Actor {
     }
 
     pub(super) fn put_back(&mut self, by: CutOff) {
+        self.items_come_back(true);
         let unheard = self.local.unheard.take();
         let may_be_known = unheard.is_some();
         if let Some(unheard) = unheard {

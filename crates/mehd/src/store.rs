@@ -1,4 +1,6 @@
 mod counted;
+pub mod inbox;
+pub mod news;
 mod search;
 mod turns;
 
@@ -8,6 +10,7 @@ use crate::{
     worktree::Worktree,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use inbox::{ItemChange, Told};
 use meh_link::shared::Setup;
 use meh_proto::{
     content::{Block, Data, INLINE_LIMIT, Size},
@@ -73,7 +76,7 @@ impl StoreError {
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 7] = [
+const STEPS: [Step; 8] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -104,6 +107,7 @@ const STEPS: [Step; 7] = [
     Step::Sql(turns::TABLE),
     Step::Code(turns::outline_whats_there),
     Step::Code(counted::count_whats_there),
+    Step::Sql(inbox::begin::STEP),
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -118,6 +122,8 @@ pub struct Local {
     pub made_with: Option<Setup>,
     #[serde(default)]
     pub held_at: u64,
+    #[serde(default)]
+    pub held_items: u64,
     #[serde(default)]
     pub port: Option<u16>,
     #[serde(default)]
@@ -179,6 +185,27 @@ pub struct Unheard {
     pub in_a_new_session: bool,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct Change {
+    pub events: Vec<EventKind>,
+    pub local: Option<Local>,
+    pub items: Vec<ItemChange>,
+    pub settles: bool,
+}
+
+pub struct Written {
+    pub events: Vec<Event>,
+    pub summary: Summary,
+    pub told: Option<Told>,
+}
+
+pub fn ends_a_turn(kind: &EventKind) -> bool {
+    matches!(
+        kind,
+        EventKind::TurnFinished { .. } | EventKind::Archived { .. }
+    )
+}
+
 pub struct Store {
     db: Connection,
     spare: Option<Spare>,
@@ -211,6 +238,15 @@ impl Store {
     }
 
     #[cfg(test)]
+    pub fn after_each_commit(&mut self, mut then: impl FnMut() + Send + 'static) {
+        let hook = move |_: &mut rusqlite::hooks::Wal, _| {
+            then();
+            Ok(())
+        };
+        self.db.wal_hook(Some(hook)).unwrap();
+    }
+
+    #[cfg(test)]
     pub fn fill(&self) {
         let pages: i64 = self
             .db
@@ -221,6 +257,11 @@ impl Store {
             let key = |n| format!("fill-{size}-{n}");
             (0..).find(|n| self.set_setting(&key(*n), &"x".repeat(size)).is_err());
         }
+    }
+
+    #[cfg(test)]
+    pub fn gives_up_on_locks(&self) {
+        self.db.busy_timeout(std::time::Duration::ZERO).unwrap();
     }
 
     #[cfg(test)]
@@ -262,33 +303,73 @@ impl Store {
         Ok((event, summary))
     }
 
+    #[cfg(test)]
     pub fn append(
         &mut self,
         thread: ThreadId,
         at_ms: u64,
         kind: EventKind,
     ) -> Result<(Event, Summary)> {
+        let change = Change {
+            events: vec![kind],
+            ..Change::default()
+        };
+        let mut written = self.commit(thread, at_ms, &change)?;
+        Ok((written.events.remove(0), written.summary))
+    }
+
+    pub fn commit(&mut self, thread: ThreadId, at_ms: u64, change: &Change) -> Result<Written> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let id = thread.to_string();
         let mut summary = read_summary(&tx, thread)?.ok_or(StoreError::NoThread)?;
-        let mut event = Event {
-            seq: summary.seq + 1,
-            at_ms,
-            kind,
-        };
-        summary.apply(&event)?;
-        measure(&mut event);
-        lift(&tx, thread, &mut event)?;
-        insert_event(&tx, thread, &event)?;
-        search::note(&tx, thread, &event)?;
-        turns::note(&tx, thread, &event)?;
-        tx.execute(
-            "UPDATE threads SET summary = ?2 WHERE id = ?1",
-            params![thread.to_string(), serde_json::to_string(&summary)?],
-        )?;
+        let mut events = vec![];
+        for kind in &change.events {
+            let mut event = Event {
+                seq: summary.seq + 1,
+                at_ms,
+                kind: kind.clone(),
+            };
+            summary.apply(&event)?;
+            measure(&mut event);
+            lift(&tx, thread, &mut event)?;
+            insert_event(&tx, thread, &event)?;
+            search::note(&tx, thread, &event)?;
+            turns::note(&tx, thread, &event)?;
+            events.push(event);
+        }
+        if let Some(local) = &change.local {
+            write_local(&tx, thread, local)?;
+        }
+        let lines: Vec<_> = events.iter().map(|event| event.seq).collect();
+        for item in &change.items {
+            inbox::change(&tx, thread, item, &lines)?;
+        }
+        if change.events.iter().any(ends_a_turn) {
+            inbox::hear(&tx, &id)?;
+        }
+        let mut told = None;
+        let (was_due, mut now) = (summary.due, summary);
+        inbox::note_whats_coming(&tx, thread, &mut now)?;
+        if events.is_empty() && !change.settles {
+            now.due |= was_due;
+            if now.goes_on_by_itself() {
+                inbox::tell_the_parent(&tx, thread, &now, &[])?;
+            }
+        } else {
+            told = inbox::tell_the_parent(&tx, thread, &now, &change.events)?;
+        }
+        let summary = now;
+        if !events.is_empty() || summary.due != was_due {
+            write_summary(&tx, thread, &summary)?;
+        }
         tx.commit()?;
-        Ok((event, summary))
+        Ok(Written {
+            events,
+            summary,
+            told,
+        })
     }
 
     pub fn after(&self, thread: ThreadId, after: u64, limit: usize) -> Result<Vec<Event>> {
@@ -306,15 +387,7 @@ impl Store {
     }
 
     pub fn last_message(&self, thread: ThreadId) -> Result<Option<String>> {
-        let mut query = self.db.prepare_cached(
-            "SELECT body FROM events
-             WHERE thread = ?1 AND body ->> '$.kind' IN ('agent_message', 'replied')
-             ORDER BY body ->> '$.kind' = 'replied' AND seq > coalesce((
-                 SELECT max(seq) FROM events
-                 WHERE thread = ?1 AND body ->> '$.kind' = 'turn_started'
-             ), 0) DESC, seq DESC LIMIT 1",
-        )?;
-        said(&mut query, thread)
+        last_message(&self.db, thread)
     }
 
     pub fn last_answer(&self, thread: ThreadId) -> Result<Option<String>> {
@@ -351,14 +424,7 @@ impl Store {
     }
 
     pub fn last_of(&self, thread: ThreadId, kind: &str) -> Result<Option<Event>> {
-        let mut query = self.db.prepare_cached(
-            "SELECT body FROM events WHERE thread = ?1 AND body ->> '$.kind' = ?2
-             ORDER BY seq DESC LIMIT 1",
-        )?;
-        let body: Option<String> = query
-            .query_row([thread.to_string().as_str(), kind], |row| row.get(0))
-            .optional()?;
-        Ok(body.map(|body| serde_json::from_str(&body)).transpose()?)
+        last_of(&self.db, thread, kind)
     }
 
     pub fn suggestions(&self, thread: ThreadId) -> Result<Vec<(u64, Suggestion)>> {
@@ -494,23 +560,7 @@ impl Store {
     }
 
     pub fn local(&self, thread: ThreadId) -> Result<Local> {
-        let body: Option<String> = self
-            .db
-            .query_row(
-                "SELECT local FROM threads WHERE id = ?1",
-                [thread.to_string()],
-                |r| r.get(0),
-            )
-            .optional()?;
-        Ok(serde_json::from_str(&body.ok_or(StoreError::NoThread)?)?)
-    }
-
-    pub fn set_local(&self, thread: ThreadId, local: &Local) -> Result<()> {
-        self.db.execute(
-            "UPDATE threads SET local = ?2 WHERE id = ?1",
-            params![thread.to_string(), serde_json::to_string(local)?],
-        )?;
-        Ok(())
+        read_local(&self.db, thread)
     }
 
     pub fn whole(&self, thread: ThreadId, content: &mut [Block]) -> Result<()> {
@@ -541,12 +591,15 @@ impl Store {
             .optional()?)
     }
 
-    pub fn delete(&mut self, thread: ThreadId, now_ms: u64) -> Result<()> {
+    pub fn delete(&mut self, thread: ThreadId, now_ms: u64) -> Result<Option<Told>> {
         let mut deleted: BTreeSet<ThreadId> = self.setting(DELETED)?;
         deleted.insert(thread);
         deleted.retain(|id| now_ms.saturating_sub(id.created_ms()) < MAY_START_AGAIN_FOR_MS);
         let deleted = serde_json::to_string(&deleted)?;
-        let tx = self.db.transaction()?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let told = inbox::tell_of_deleting(&tx, thread)?;
         let count = tx.execute("DELETE FROM threads WHERE id = ?1", [thread.to_string()])?;
         if count == 0 {
             return Err(StoreError::NoThread);
@@ -555,7 +608,8 @@ impl Store {
             "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
             [DELETED, &deleted],
         )?;
-        Ok(tx.commit()?)
+        tx.commit()?;
+        Ok(told)
     }
 
     pub fn was_deleted(&self, thread: ThreadId) -> Result<bool> {
@@ -678,6 +732,53 @@ fn read_summary(db: &Connection, thread: ThreadId) -> Result<Option<Summary>> {
     Ok(body.map(|body| serde_json::from_str(&body)).transpose()?)
 }
 
+fn write_summary(db: &Connection, thread: ThreadId, summary: &Summary) -> Result<()> {
+    db.execute(
+        "UPDATE threads SET summary = ?2 WHERE id = ?1",
+        params![thread.to_string(), serde_json::to_string(summary)?],
+    )?;
+    Ok(())
+}
+
+fn read_local(db: &Connection, thread: ThreadId) -> Result<Local> {
+    let body: Option<String> = db
+        .prepare_cached("SELECT local FROM threads WHERE id = ?1")?
+        .query_row([thread.to_string()], |row| row.get(0))
+        .optional()?;
+    Ok(serde_json::from_str(&body.ok_or(StoreError::NoThread)?)?)
+}
+
+fn write_local(db: &Connection, thread: ThreadId, local: &Local) -> Result<()> {
+    db.execute(
+        "UPDATE threads SET local = ?2 WHERE id = ?1",
+        params![thread.to_string(), serde_json::to_string(local)?],
+    )?;
+    Ok(())
+}
+
+fn last_message(db: &Connection, thread: ThreadId) -> Result<Option<String>> {
+    let mut query = db.prepare_cached(
+        "SELECT body FROM events
+         WHERE thread = ?1 AND body ->> '$.kind' IN ('agent_message', 'replied')
+         ORDER BY body ->> '$.kind' = 'replied' AND seq > coalesce((
+             SELECT max(seq) FROM events
+             WHERE thread = ?1 AND body ->> '$.kind' = 'turn_started'
+         ), 0) DESC, seq DESC LIMIT 1",
+    )?;
+    said(&mut query, thread)
+}
+
+fn last_of(db: &Connection, thread: ThreadId, kind: &str) -> Result<Option<Event>> {
+    let mut query = db.prepare_cached(
+        "SELECT body FROM events WHERE thread = ?1 AND body ->> '$.kind' = ?2
+         ORDER BY seq DESC LIMIT 1",
+    )?;
+    let body: Option<String> = query
+        .query_row([thread.to_string().as_str(), kind], |row| row.get(0))
+        .optional()?;
+    Ok(body.map(|body| serde_json::from_str(&body)).transpose()?)
+}
+
 fn said(query: &mut rusqlite::CachedStatement, thread: ThreadId) -> Result<Option<String>> {
     let body = query
         .query_row([thread.to_string()], |row| row.get::<_, String>(0))
@@ -744,7 +845,8 @@ pub mod tests {
         assert_eq!(
             crate::migrate::tests::shapes(&STEPS),
             [
-                "3d826390", "3d826390", "d9e10c28", "d9e10c28", "3a166ab7", "3a166ab7", "3a166ab7"
+                "3d826390", "3d826390", "d9e10c28", "d9e10c28", "3a166ab7", "3a166ab7", "3a166ab7",
+                "1d2cacb0"
             ],
             "add a step instead of changing one, and its shape here"
         );

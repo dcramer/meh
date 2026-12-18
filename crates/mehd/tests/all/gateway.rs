@@ -60,6 +60,7 @@ mod ages;
 mod builds;
 mod github;
 mod guarded;
+mod news;
 mod notifications;
 mod receipts;
 mod search;
@@ -1633,6 +1634,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         remote.net.gateway.clone(),
     );
     tokio::spawn(there.clone().follow());
+    tokio::spawn(there.clone().post());
     let origin = remote.net.dir.join("origin.git");
     git(&remote.net.dir, "clone -q --bare repo origin.git");
     git(&remote.net.dir, "clone -q origin.git own-repo");

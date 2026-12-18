@@ -1,8 +1,9 @@
 use super::{Actor, Result, answered};
 use crate::{
     adapter::{NotStarted, Running},
-    worker::news_of,
+    store::inbox::news_of,
 };
+use meh_link::api::Finished;
 use meh_proto::{
     content::Block,
     event::{EventKind, Offer, PlanStatus, SETUP_STEP, Step, StepKind, StepStatus, TurnEnd},
@@ -50,6 +51,7 @@ struct Record {
     question: String,
     offer: Option<Offer>,
     plan: Option<String>,
+    not_heard: Vec<u64>,
 }
 
 #[derive(Default)]
@@ -201,7 +203,11 @@ impl Actor {
             .chain(self.local.notes.iter().cloned())
             .collect();
         let news = format!("\n\n{}\n\n", news.join("\n\n"));
-        let mut record = Record::default();
+        let store = &self.shared.store;
+        let mut record = Record {
+            not_heard: store.with(|store| store.lines_not_heard(self.thread))?,
+            ..Record::default()
+        };
         let mut after = 0;
         loop {
             let page = self
@@ -298,17 +304,32 @@ impl Actor {
             EventKind::SubthreadStarted { thread, title } => {
                 record.done(seq, format!("You started the thread {thread}"), &title);
             }
+            EventKind::SubthreadFinished { .. } if record.not_heard.contains(&seq) => {}
             EventKind::SubthreadFinished {
                 thread,
                 title,
                 summary,
                 end,
-                ..
+                waits_for_you,
             } => {
-                let is_news = format!("\n\n{}\n", news_of(&title, end, &summary));
+                let finished = Finished {
+                    thread,
+                    parent: self.thread,
+                    title,
+                    summary,
+                    end,
+                    waits_for_you,
+                    line: None,
+                };
+                let is_news = format!("\n\n{}\n", news_of(&finished));
                 if !news.contains(&is_news) {
-                    let who = format!("The thread {thread} ended");
-                    record.said(seq, who, &[Block::text(summary)]);
+                    let did = if waits_for_you {
+                        "needs the person"
+                    } else {
+                        "ended"
+                    };
+                    let who = format!("The thread {thread} {did}");
+                    record.said(seq, who, &[Block::text(finished.summary)]);
                 }
             }
             EventKind::ThreadTold {

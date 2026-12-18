@@ -7,12 +7,15 @@ use crate::{
     adapter::Launcher,
     aside::Aside,
     log_error, now_ms,
-    store::{Local, Store, StoreError},
+    store::{
+        Local, Store, StoreError,
+        inbox::{Body, Letter, Letters, Seen, Told},
+    },
     worktree::{self, GitError},
 };
 use actor::{Actor, folder::nothing_lost};
 use meh_link::{
-    api::{TurnPage, UnsavedFolder},
+    api::{Finished, TurnPage, UnsavedFolder},
     load::usual_turns,
     search::{Hit, Search},
     shared::Setup,
@@ -21,7 +24,7 @@ use meh_proto::{
     content::Block,
     event::{
         Archived, CutOff, Event, EventKind, Live, ModelChoice, Offer, PrState, Sender,
-        SubthreadEnd, SuggestionEnd, Usage, Wait, WaitEnd,
+        SuggestionEnd, Usage, Wait, WaitEnd,
     },
     extension::Notes,
     gist,
@@ -43,7 +46,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 
 #[derive(Debug, thiserror::Error)]
 pub enum WorkerError {
@@ -95,6 +98,11 @@ pub enum Update {
         thread: ThreadId,
         project: ProjectId,
         event: Event,
+        summary: Box<Summary>,
+    },
+    Summary {
+        thread: ThreadId,
+        project: ProjectId,
         summary: Box<Summary>,
     },
     Live {
@@ -225,9 +233,11 @@ pub struct Over {
     pub end: WaitEnd,
     pub note: String,
     pub detail: String,
+    pub covers: BTreeMap<ThreadId, Seen>,
 }
 
 type Ask = (Command, oneshot::Sender<Result<()>>);
+type Threads = Mutex<HashMap<ThreadId, mpsc::UnboundedSender<Ask>>>;
 
 struct Shared {
     store: Aside<Store>,
@@ -242,9 +252,28 @@ struct Shared {
     knows_accounts: AtomicBool,
     without_account: Mutex<HashSet<ThreadId>>,
     steps_done: AtomicU64,
+    threads: Weak<Threads>,
+    letters: Notify,
 }
 
 impl Shared {
+    fn tell(&self, told: Option<Told>) {
+        match told {
+            Some(Told::Here { parent, .. }) => self.look_again(parent),
+            Some(Told::Elsewhere) => self.letters.notify_one(),
+            None => {}
+        }
+    }
+
+    fn look_again(&self, thread: ThreadId) {
+        let Some(threads) = self.threads.upgrade() else {
+            return;
+        };
+        if let Some(thread) = threads.lock().unwrap().get(&thread) {
+            let _ = thread.send((Command::Ready, oneshot::channel().0));
+        }
+    }
+
     fn had_nothing_for_you(&self, thread: ThreadId) -> Result<bool> {
         let said = self.store.with(|store| {
             let was_woken = store.local(thread)?.wakes > 0;
@@ -295,17 +324,7 @@ impl Default for Limits {
 #[derive(Clone)]
 pub struct Worker {
     shared: Arc<Shared>,
-    threads: Arc<Mutex<HashMap<ThreadId, mpsc::UnboundedSender<Ask>>>>,
-}
-
-pub fn news_of(title: &str, end: SubthreadEnd, summary: &str) -> String {
-    match end {
-        SubthreadEnd::Finished => format!("Your subthread \"{title}\" finished: {summary}"),
-        SubthreadEnd::Stopped => format!("Your subthread \"{title}\" was stopped."),
-        SubthreadEnd::Failed => {
-            format!("Your subthread \"{title}\" didn't finish. {summary}")
-        }
-    }
+    threads: Arc<Threads>,
 }
 
 impl Worker {
@@ -320,7 +339,9 @@ impl Worker {
 
     pub fn start_with(store: Store, launcher: Arc<dyn Launcher>, limits: Limits) -> Result<Self> {
         let (updates, _) = broadcast::channel(1024);
+        store.doubt_whats_handed()?;
         let threads = store.all()?;
+        let running = Arc::<Threads>::default();
         let shared = Arc::new(Shared {
             store: Aside::new(store),
             slots: Slots::new(limits.turns),
@@ -334,10 +355,12 @@ impl Worker {
             knows_accounts: AtomicBool::default(),
             without_account: Mutex::default(),
             steps_done: AtomicU64::default(),
+            threads: Arc::downgrade(&running),
+            letters: Notify::new(),
         });
         let worker = Self {
             shared,
-            threads: Arc::default(),
+            threads: running,
         };
         for thread in threads.into_keys() {
             let mut actor = worker.shared.actor(thread)?;
@@ -716,6 +739,55 @@ impl Worker {
 
     pub async fn wake(&self, thread: ThreadId, why: String) -> Result<()> {
         self.ask(thread, Command::Wake(why)).await
+    }
+
+    pub fn put_news(&self, finished: Finished, work: Option<String>) -> Result<()> {
+        let (parent, store) = (finished.parent, &self.shared.store);
+        if store.with(|store| store.put_news(finished, work))? {
+            self.shared.look_again(parent);
+        }
+        Ok(())
+    }
+
+    pub fn waits_for_you_too(&self, parent: ThreadId) -> Result<BTreeSet<ThreadId>> {
+        let items = self.shared.store.with(|store| store.waiting(parent))?;
+        let news = items.into_iter().filter_map(|item| match item.body {
+            Body::Over { finished, .. } => Some((finished.thread, finished.waits_for_you)),
+            Body::WaitOver { .. } => None,
+        });
+        let newest: BTreeMap<_, _> = news.collect();
+        let asked = newest
+            .into_iter()
+            .filter(|(_, waits_for_you)| *waits_for_you);
+        Ok(asked.map(|(thread, _)| thread).collect())
+    }
+
+    pub fn has_news(&self, finished: &Finished) -> Result<bool> {
+        Ok(self.shared.store.with(|store| store.has_news(finished))?)
+    }
+
+    pub fn letters(&self) -> Result<Letters> {
+        Ok(self.shared.store.with(|store| store.letters())?)
+    }
+
+    pub fn letter_arrived(&self, letter: &Letter) -> Result<()> {
+        let store = &self.shared.store;
+        Ok(store.with(|store| store.letter_arrived(letter.n))?)
+    }
+
+    pub fn try_letter_again(&self, letter: &Letter, at_ms: u64) -> Result<()> {
+        let store = &self.shared.store;
+        Ok(store.with(|store| store.try_letter_again(letter.n, at_ms))?)
+    }
+
+    pub fn try_letters_now(&self) -> Result<()> {
+        self.shared.store.with(|store| store.try_letters_now())?;
+        self.shared.letters.notify_one();
+        Ok(())
+    }
+
+    pub async fn more_letters(&self) {
+        self.shared.letters.notified().await;
     }
 
     pub async fn wait(&self, thread: ThreadId, wait: Wait) -> Result<()> {

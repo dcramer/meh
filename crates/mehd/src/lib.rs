@@ -24,6 +24,7 @@ mod panics;
 mod passage;
 mod pc;
 pub mod ports;
+mod post;
 pub use meh_link::problem;
 mod process;
 mod processes;
@@ -41,6 +42,8 @@ pub mod update;
 mod words;
 pub mod worker;
 mod worktree;
+#[cfg(test)]
+mod world;
 
 use meh_proto::id::ThreadId;
 use std::fmt::{Debug, Display};

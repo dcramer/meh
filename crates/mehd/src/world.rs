@@ -1,0 +1,556 @@
+mod crashes;
+mod news;
+mod starts;
+
+use crate::{
+    adapter::{
+        Agent, Capabilities, Command, Inspected, Launch, Launcher, NotSent, NotStarted, Output,
+        Reply, Running, SignIn, codex,
+    },
+    desk::Desk,
+    home::Home,
+    now_ms,
+    store::{Store, inbox::Body},
+    worker::{NewThread, Worker},
+};
+use meh_link::shared::Setup;
+use meh_proto::{
+    content::Block,
+    event::{EventKind, ModelChoice, SubthreadEnd, TurnEnd, Usage},
+    id::{DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
+    profile::Harness,
+};
+use meh_testing::soon_or_say;
+use rusqlite::Connection;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    process::Command as Process,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{sync::mpsc, task::JoinSet};
+
+const DATABASE: &str = "threads.db";
+const MAY_REPEAT: &str = "(You may already have heard this.";
+const HERE: usize = 0;
+const THERE: usize = 1;
+
+#[derive(Default)]
+struct Room {
+    heard: Vec<(ThreadId, String)>,
+    outputs: HashMap<ThreadId, mpsc::UnboundedSender<Output>>,
+    is_led: bool,
+    cant_start: bool,
+}
+
+#[derive(Clone, Default)]
+struct Crowd(Arc<Mutex<Room>>);
+
+struct Member {
+    thread: ThreadId,
+    title: String,
+    crowd: Crowd,
+}
+
+fn turn_ends(end: TurnEnd) -> EventKind {
+    EventKind::TurnFinished {
+        end,
+        usage: Usage::default(),
+    }
+}
+
+impl Crowd {
+    fn led() -> Self {
+        let crowd = Self::default();
+        crowd.is_led(true);
+        crowd
+    }
+
+    fn say(&self, thread: ThreadId, kind: EventKind) {
+        let room = self.0.lock().unwrap();
+        let _ = room.outputs[&thread].send(Output::Event(kind));
+    }
+
+    fn finish(&self, thread: ThreadId, title: &str) {
+        let said = EventKind::AgentMessage {
+            id: MessageId::made_at(now_ms()),
+            content: vec![Block::text(format!("result of {title}"))],
+        };
+        self.say(thread, said);
+        self.say(thread, turn_ends(TurnEnd::Finished));
+    }
+
+    fn hears(&self, thread: ThreadId, content: &[Block]) {
+        let texts = content.iter().filter_map(|block| match block {
+            Block::Text { text } => Some(text.as_str()),
+            _ => None,
+        });
+        let text = texts.collect::<Vec<_>>().join("\n");
+        self.0.lock().unwrap().heard.push((thread, text));
+    }
+
+    fn times_heard(&self) -> usize {
+        self.0.lock().unwrap().heard.len()
+    }
+
+    fn is_led(&self, is_led: bool) {
+        self.0.lock().unwrap().is_led = is_led;
+    }
+
+    fn cant_start(&self, cant_start: bool) {
+        self.0.lock().unwrap().cant_start = cant_start;
+    }
+
+    fn heard_by(&self, thread: ThreadId) -> Vec<String> {
+        let room = self.0.lock().unwrap();
+        let its = room.heard.iter().filter(|(who, _)| *who == thread);
+        its.map(|(_, text)| text.clone()).collect()
+    }
+}
+
+impl Agent for Member {
+    fn session(&self) -> String {
+        format!("session of {}", self.title)
+    }
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            steer: true,
+            steers_at_once: false,
+            names_threads: false,
+            ..codex::CAPABILITIES
+        }
+    }
+    fn send<'a>(&'a mut self, content: &'a [Block], _: &'a ModelChoice) -> Reply<'a, (), NotSent> {
+        self.crowd.hears(self.thread, content);
+        self.crowd.say(self.thread, EventKind::TurnStarted);
+        if !self.crowd.0.lock().unwrap().is_led {
+            self.crowd.finish(self.thread, &self.title);
+        }
+        Box::pin(async { Ok(()) })
+    }
+    fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, (), NotSent> {
+        self.crowd.hears(self.thread, content);
+        Box::pin(async { Ok(()) })
+    }
+    fn interrupt(&self) -> Reply<'_, ()> {
+        self.crowd.say(self.thread, turn_ends(TurnEnd::Interrupted));
+        Box::pin(async { Ok(()) })
+    }
+    fn close(&self) -> Reply<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn answer(&self, _: QuestionId, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+impl Launcher for Crowd {
+    fn launch(&self, launch: Launch) -> Reply<'_, Running, NotStarted> {
+        if self.0.lock().unwrap().cant_start {
+            return Box::pin(async { Err("It can't start".to_owned().into()) });
+        }
+        let (say, outputs) = mpsc::unbounded_channel();
+        let thread = launch.thread;
+        self.0.lock().unwrap().outputs.insert(thread, say);
+        let title = launch.title.unwrap_or_default();
+        let crowd = self.clone();
+        let member = Member {
+            thread,
+            title,
+            crowd,
+        };
+        Box::pin(async { Ok((Box::new(member) as Box<dyn Agent>, outputs)) })
+    }
+    fn set_profile(&self, _: ProfileId, _: Harness, _: SignIn) {}
+    fn inspect<'a>(&'a self, _: Harness, _: &'a SignIn) -> Reply<'a, Inspected> {
+        Box::pin(async { Ok((None, vec![])) })
+    }
+    fn sign_in(&self, _: Harness, _: Option<&Path>) -> Result<Command, String> {
+        Err("nothing to sign in to".into())
+    }
+}
+
+type News = (SubthreadEnd, bool, String);
+
+struct Stop {
+    folder: PathBuf,
+    heard_so_far: usize,
+}
+
+struct World {
+    dir: PathBuf,
+    folder: PathBuf,
+    setup: Setup,
+    project: ProjectId,
+    crowd: Crowd,
+    devices: Vec<Desk>,
+    stops: Arc<Mutex<Vec<Stop>>>,
+    running: JoinSet<()>,
+}
+
+fn copy_databases(from: &[PathBuf], to: &Path) {
+    for (device, database) in from.iter().enumerate() {
+        let to = to.join(device.to_string());
+        std::fs::create_dir_all(&to).unwrap();
+        let log = database.with_extension("db-wal");
+        let _ = std::fs::copy(&log, to.join(log.file_name().unwrap()));
+        std::fs::copy(database, to.join(DATABASE)).unwrap();
+    }
+}
+
+async fn carry_letters(from: Desk, to: Vec<Desk>) {
+    loop {
+        for (letter, _) in from.worker().letters().unwrap().next {
+            let Body::Over { finished, .. } = &letter.body else {
+                continue;
+            };
+            let has_it = |to: &&Desk| to.worker().summary(letter.to).is_ok();
+            if let Some(to) = to.iter().find(has_it) {
+                let sent = to.worker().put_news(finished.clone(), None);
+                sent.unwrap();
+            }
+            from.worker().letter_arrived(&letter).unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+}
+
+impl World {
+    fn new(devices: usize) -> Self {
+        let mut world = Self::not_started(devices);
+        world.start(&world.folder.clone(), true);
+        world
+    }
+
+    fn not_started(devices: usize) -> Self {
+        let dir = std::env::temp_dir().join(format!("meh-crashes-{}", ThreadId::made_at(1)));
+        let repo = dir.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = "git init -q -b main && git -c user.name=T -c user.email=t@example.com \
+                   -c commit.gpgsign=false commit -q --allow-empty -m first";
+        let status = Process::new("sh")
+            .args(["-c", git])
+            .current_dir(&repo)
+            .status();
+        assert!(status.unwrap().success());
+        let folder = dir.join("live");
+        for device in 0..devices {
+            std::fs::create_dir_all(folder.join(device.to_string())).unwrap();
+        }
+        Self {
+            dir,
+            folder,
+            setup: Setup::default(),
+            project: ProjectId::made_at(1),
+            crowd: Crowd::led(),
+            devices: vec![],
+            stops: Arc::default(),
+            running: JoinSet::new(),
+        }
+    }
+
+    fn after(&self, stop: &Stop) -> Self {
+        let crowd = Crowd::default();
+        let so_far = self.crowd.0.lock().unwrap().heard[..stop.heard_so_far].to_vec();
+        crowd.0.lock().unwrap().heard = so_far;
+        let mut world = Self {
+            dir: stop.folder.clone(),
+            folder: stop.folder.clone(),
+            setup: Setup::default(),
+            project: self.project,
+            crowd,
+            devices: vec![],
+            stops: Arc::default(),
+            running: JoinSet::new(),
+        };
+        world.start(&stop.folder, false);
+        world
+    }
+
+    fn start(&mut self, folder: &Path, is_copied: bool) {
+        let count = std::fs::read_dir(folder).unwrap().count();
+        let homes: Vec<_> = (0..count).map(|at| folder.join(at.to_string())).collect();
+        let databases: Vec<_> = homes.iter().map(|home| home.join(DATABASE)).collect();
+        for (at, home) in homes.into_iter().enumerate() {
+            let mut store = Store::open(&databases[at]).unwrap();
+            if is_copied {
+                let (stops, crowd) = (self.stops.clone(), self.crowd.clone());
+                let (databases, dir) = (databases.clone(), self.dir.join("stops"));
+                store.after_each_commit(move || {
+                    let mut stops = stops.lock().unwrap();
+                    let folder = dir.join(stops.len().to_string());
+                    let heard_so_far = crowd.times_heard();
+                    copy_databases(&databases, &folder);
+                    stops.push(Stop {
+                        folder,
+                        heard_so_far,
+                    });
+                });
+            }
+            let launcher = Arc::new(self.crowd.clone());
+            let worker = Worker::start(store, launcher.clone()).unwrap();
+            let own = DeviceId::made_at(at as u64 + 1);
+            let desk = Desk::new(own, Home(home), self.dir.join("user"), worker, launcher).unwrap();
+            self.running.spawn(desk.clone().watch_waits());
+            self.devices.push(desk);
+        }
+        for desk in &self.devices {
+            let from = desk.clone();
+            self.running
+                .spawn(carry_letters(from, self.devices.clone()));
+        }
+    }
+
+    async fn restart(&mut self) {
+        self.running.shutdown().await;
+        self.devices.clear();
+        self.start(&self.folder.clone(), false);
+    }
+
+    async fn thread(&self, on: usize, title: &str, parent: Option<ThreadId>) -> ThreadId {
+        let thread = self.create(on, title, parent).await;
+        self.until_heard(thread, 1).await;
+        thread
+    }
+
+    async fn create(&self, on: usize, title: &str, parent: Option<ThreadId>) -> ThreadId {
+        let new = NewThread {
+            id: ThreadId::made_at(now_ms()),
+            title: Some(title.to_owned()),
+            setup: self.setup.clone(),
+            project: self.project,
+            profile: ProfileId::made_at(1),
+            choice: ModelChoice {
+                model: "m".into(),
+                effort: None,
+            },
+            repo: self.dir.join("repo"),
+            root: self.dir.join("trees"),
+            from: "main".into(),
+            parent,
+            sender: None,
+            content: vec![Block::text(format!("do {title}"))],
+            notes: Default::default(),
+            device: Some(DeviceId::made_at(1)),
+        };
+        self.devices[on].worker().create(new).await.unwrap()
+    }
+
+    async fn tell(&self, on: usize, thread: ThreadId, text: &str) {
+        let times = self.crowd.heard_by(thread).len();
+        let (content, person) = (vec![Block::text(text)], Some(DeviceId::made_at(1)));
+        let worker = self.devices[on].worker();
+        worker.send(thread, content, person).await.unwrap();
+        self.until_heard(thread, times + 1).await;
+    }
+
+    async fn until_heard(&self, thread: ThreadId, times: usize) {
+        let what = format!("{thread} should have heard {times} messages");
+        self.until(&what, || self.crowd.heard_by(thread).len() >= times)
+            .await;
+    }
+
+    async fn until_over(&self, on: usize, thread: ThreadId) {
+        let worker = self.devices[on].worker();
+        let is_over = || !worker.summary(thread).unwrap().goes_on_by_itself();
+        self.until("a thread should be over", is_over).await;
+    }
+
+    async fn until(&self, what: &str, is_so: impl Fn() -> bool) {
+        let wait = async {
+            while !is_so() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        let state = || {
+            let heard = self.crowd.0.lock().unwrap().heard.clone();
+            (what.to_owned(), &self.dir, heard)
+        };
+        soon_or_say(wait, state).await;
+    }
+
+    async fn ends(&self, on: usize, thread: ThreadId, title: &str) {
+        let before = self.turns_over(on, thread);
+        self.crowd.finish(thread, title);
+        let is_over = || self.turns_over(on, thread) > before;
+        self.until("a turn should end", is_over).await;
+    }
+
+    fn turns_over(&self, on: usize, thread: ThreadId) -> usize {
+        let log = self.devices[on].worker().after(thread, 0, 1000).unwrap();
+        let ends = |kind: &EventKind| matches!(kind, EventKind::TurnFinished { .. });
+        log.iter().filter(|event| ends(&event.kind)).count()
+    }
+
+    async fn until_idle(&self, on: usize, thread: ThreadId) {
+        let worker = self.devices[on].worker();
+        let is_idle = || !worker.summary(thread).unwrap().running;
+        self.until("a turn should end", is_idle).await;
+    }
+
+    fn news(&self, parent: ThreadId) -> Vec<News> {
+        let log = self.devices[HERE].worker().after(parent, 0, 1000).unwrap();
+        let news = log.into_iter().filter_map(|event| match event.kind {
+            EventKind::SubthreadFinished {
+                summary,
+                end,
+                waits_for_you,
+                ..
+            } => Some((end, waits_for_you, summary)),
+            _ => None,
+        });
+        news.collect()
+    }
+
+    async fn settles(&self) {
+        let is_settled = || self.devices.iter().all(is_settled);
+        self.until("it should settle", is_settled).await;
+    }
+
+    async fn finds_everything_told(&self, parent: ThreadId) {
+        self.settles().await;
+        if self.devices[HERE].worker().summary(parent).is_err() {
+            return;
+        }
+        self.tell(HERE, parent, "anything else?").await;
+        self.settles().await;
+        for desk in &self.devices {
+            for (thread, (_, summary)) in desk.worker().all().unwrap() {
+                if summary.parent == Some(parent) {
+                    self.was_told_once(parent, desk, thread, &summary.title);
+                }
+            }
+        }
+        let rows = rows(&self.devices[HERE], parent);
+        let order: Vec<_> = rows.iter().filter_map(|row| row.heard_as).collect();
+        assert!(order.is_sorted(), "{}: {rows:?}", self.dir.display());
+        let is_open = |row: &Row| matches!(row.state.as_str(), "waiting" | "handed");
+        assert!(
+            !rows.iter().any(is_open),
+            "{}: {rows:?}",
+            self.dir.display()
+        );
+        let heard = self.crowd.heard_by(parent);
+        for row in rows.iter().filter(|row| row.id.starts_with("wait:")) {
+            let ends = heard
+                .iter()
+                .filter(|text| text.contains("You were waiting for"));
+            let sure = ends.filter(|text| !text.contains(MAY_REPEAT)).count();
+            assert!(sure <= 1, "{}: {row:?}\n{heard:#?}", self.dir.display());
+        }
+    }
+
+    fn was_told_once(&self, parent: ThreadId, desk: &Desk, child: ThreadId, title: &str) {
+        let place = self.dir.display();
+        let log = desk.worker().after(child, 0, 1000).unwrap();
+        let lines = |wanted: fn(&EventKind) -> bool| {
+            let its = log.iter().filter(move |event| wanted(&event.kind));
+            its.map(|event| event.seq).collect::<Vec<_>>()
+        };
+        let starts = lines(|kind| *kind == EventKind::TurnStarted);
+        let ends = lines(|kind| matches!(kind, EventKind::TurnFinished { .. }));
+        let news = rows(&self.devices[HERE], parent);
+        let prefix = format!("over:{child}:");
+        let told: Vec<u64> = news
+            .iter()
+            .filter_map(|row| row.id.strip_prefix(&prefix)?.parse().ok())
+            .collect();
+        if let Some(last) = ends.last() {
+            let is_told = told.last().is_some_and(|told| told >= last);
+            assert!(
+                is_told,
+                "{place}: \"{title}\" ended, and {told:?}\n{log:#?}"
+            );
+        }
+        for two in told.windows(2) {
+            let went_on = starts.iter().any(|at| (two[0]..two[1]).contains(at));
+            assert!(went_on, "{place}: \"{title}\" was told twice, {told:?}");
+        }
+        let parents = self.devices[HERE].worker().after(parent, 0, 1000).unwrap();
+        let shown = parents.iter().filter(|event| {
+            matches!(&event.kind, EventKind::SubthreadFinished { thread, .. } if *thread == child)
+        });
+        assert_eq!(shown.count(), told.len(), "{place}: \"{title}\"");
+        let heard = self.crowd.heard_by(parent);
+        let name = format!("\"{title}\"");
+        let mentions = heard.iter().filter(|text| text.contains(&name));
+        let (again, first): (Vec<_>, Vec<_>) = mentions.partition(|text| text.contains(MAY_REPEAT));
+        let all = first.len() + again.len();
+        let news = format!("subthread \"{title}\"");
+        let times: usize = first.iter().map(|text| text.matches(&news).count()).sum();
+        assert!(
+            times <= told.len(),
+            "{place}: \"{title}\" is in it twice\n{heard:#?}"
+        );
+        assert!(
+            first.len() <= told.len() && all >= told.len(),
+            "{place}: \"{title}\" ended {} times\n{heard:#?}",
+            told.len()
+        );
+    }
+
+    async fn survives_every_stop(mut self, parent: ThreadId) {
+        self.finds_everything_told(parent).await;
+        self.running.shutdown().await;
+        self.devices.clear();
+        let stops = std::mem::take(&mut *self.stops.lock().unwrap());
+        assert!(stops.len() > 20, "only {} commits", stops.len());
+        for stop in &stops {
+            let world = self.after(stop);
+            world.finds_everything_told(parent).await;
+        }
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Row {
+    id: String,
+    state: String,
+    heard_as: Option<i64>,
+}
+
+fn database(desk: &Desk) -> Connection {
+    Connection::open(desk.home().0.join(DATABASE)).unwrap()
+}
+
+fn rows(desk: &Desk, thread: ThreadId) -> Vec<Row> {
+    let db = database(desk);
+    let mut query = db
+        .prepare("SELECT id, state, heard_as FROM inbox WHERE thread = ?1 ORDER BY place")
+        .unwrap();
+    let rows = query.query_map([thread.to_string()], |row| {
+        Ok(Row {
+            id: row.get(0)?,
+            state: row.get(1)?,
+            heard_as: row.get(2)?,
+        })
+    });
+    rows.unwrap().collect::<Result<_, _>>().unwrap()
+}
+
+fn is_settled(desk: &Desk) -> bool {
+    let all = desk.worker().all().unwrap();
+    let goes_on = all
+        .values()
+        .any(|(_, summary)| summary.goes_on_by_itself() || summary.running);
+    let open = "SELECT (SELECT count(*) FROM outbox)
+             + (SELECT count(*) FROM threads WHERE owes_news)
+             + (SELECT count(*) FROM inbox WHERE state = 'handed')
+             + (SELECT count(*) FROM inbox WHERE state = 'waiting' AND event IS NULL)";
+    let open: i64 = database(desk)
+        .query_row(open, [], |row| row.get(0))
+        .unwrap();
+    !goes_on && open == 0
+}

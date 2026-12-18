@@ -100,7 +100,6 @@ struct Inner {
     watched: Mutex<Vec<Weak<Mutex<HashSet<ThreadId>>>>>,
     gateways: Mutex<Vec<mpsc::WeakSender<Report>>>,
     asked: Mutex<Asked>,
-    untold: tokio::sync::Mutex<()>,
     heard_prs: tokio::sync::Mutex<HashMap<ThreadId, u64>>,
     agents: Notify,
     cloning: tokio::sync::Mutex<()>,
@@ -247,7 +246,6 @@ impl Desk {
             watched,
             gateways: Mutex::default(),
             asked: Mutex::default(),
-            untold: tokio::sync::Mutex::default(),
             heard_prs: tokio::sync::Mutex::default(),
             agents: Notify::new(),
             cloning: tokio::sync::Mutex::default(),
@@ -334,10 +332,6 @@ impl Desk {
         if let (Some(reply), Some(result)) = (reply, result) {
             let _ = reply.send(result);
         }
-    }
-
-    pub async fn untold(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.0.untold.lock().await
     }
 
     fn hello(&self) -> Result<Report, String> {
@@ -427,6 +421,10 @@ impl Desk {
             gateways.retain(|gateway| gateway.upgrade().is_some());
             gateways.push(out.downgrade());
         }
+        log_error(
+            "couldn't tell other devices what they missed",
+            self.0.worker.try_letters_now(),
+        );
         let session = Session {
             desk: self.clone(),
             out: out.clone(),
@@ -509,6 +507,15 @@ impl Desk {
                 }
                 reports
             }
+            Update::Summary {
+                thread,
+                project,
+                summary,
+            } => vec![Report::Thread {
+                thread,
+                project,
+                summary,
+            }],
             Update::Live { thread, live } if watching(thread) => {
                 vec![Report::Live { thread, live }]
             }
@@ -1487,7 +1494,7 @@ impl Session {
             What::Search(search) => answer_now(search, |its| worker.search(&its.search)),
             What::Commits(commits) => answer(commits, |its| desk.commits(its.thread)).await,
             What::Finished(finished) => {
-                pin!(answer(finished, |its| desk.child_finished(its.finished))).await
+                pin!(answer(finished, |its| desk.take_news(its.finished))).await
             }
             What::ArchiveWithParent(archive) => {
                 answer(archive, |its| {

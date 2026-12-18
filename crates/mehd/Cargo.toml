@@ -41,6 +41,7 @@ url.workspace = true
 meh-client.workspace = true
 meh-testing.workspace = true
 rcgen.workspace = true
+rusqlite = { workspace = true, features = ["hooks"] }
 tokio = { workspace = true, features = ["test-util"] }
 meh-telemetry = { workspace = true, features = ["test"] }
 

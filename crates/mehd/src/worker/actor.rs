@@ -1,22 +1,27 @@
 pub(super) mod cut_off;
 pub(super) mod folder;
+mod inbox;
 mod resting;
 pub(super) mod starting_over;
 
 use super::{
-    Ask, Command, MOST_WAITS, Over, Result, Shared, Update, WorkerError, offers, plans, slots::Slot,
+    Ask, Command, MOST_WAITS, Result, Shared, Update, WorkerError, offers, plans, slots::Slot,
 };
 use crate::{
     adapter::{Agent, Launch, NotSent, Output, Running},
     now_ms,
     panics::{Panics, panicked},
     processes,
-    store::{Local, Store, StoreError},
+    store::{
+        Change, Local, Store, StoreError, Written, ends_a_turn,
+        inbox::{Item, ItemChange, Told},
+    },
     traced::Traced,
     worktree,
 };
 use cut_off::shows_it_heard;
 use folder::{Cleaning, SettingUp, finished};
+use inbox::{Along, words_of};
 use meh_proto::{
     content::{Block, Data},
     event::{CutOff, Event, EventKind, Offer, StepStatus, TurnEnd, Usage, WaitEnd},
@@ -105,6 +110,10 @@ impl Shared {
             tries_again: false,
             unwritten: VecDeque::new(),
             is_unsaved: false,
+            unsaved_items: vec![],
+            handover: None,
+            has_missed_news: false,
+            may_owe_news: false,
             out_of_room: false,
             is_quitting: false,
             settling: vec![],
@@ -117,6 +126,8 @@ impl Shared {
     async fn after_a_panic(self: &Arc<Self>, thread: ThreadId, goes_on: bool) -> Result<Actor> {
         processes::stop_soon(thread).await;
         self.trace(thread, None);
+        self.store
+            .with(|store| store.doubt_whats_handed_to(thread))?;
         let mut actor = self.actor(thread)?;
         if goes_on {
             actor.was_cut_off(CutOff::Meh, None);
@@ -179,8 +190,12 @@ pub(super) struct Actor {
     starts_anyway: bool,
     traced: Traced,
     tries_again: bool,
-    unwritten: VecDeque<(u64, EventKind)>,
+    unwritten: VecDeque<(u64, Change)>,
     is_unsaved: bool,
+    unsaved_items: Vec<ItemChange>,
+    handover: Option<String>,
+    has_missed_news: bool,
+    may_owe_news: bool,
     out_of_room: bool,
     is_quitting: bool,
     settling: Vec<oneshot::Sender<Result<()>>>,
@@ -192,6 +207,7 @@ pub(super) struct Actor {
 impl Actor {
     async fn run(mut self, commands: &mut mpsc::UnboundedReceiver<Ask>) {
         self.deliver().await;
+        self.tell_if_its_over();
         self.end_step().await;
         loop {
             let rests_at = self.when_to_rest();
@@ -221,7 +237,7 @@ impl Actor {
                         let _ = reply.send(Ok(()));
                         return;
                     }
-                    if matches!(command, Command::Ask { .. } | Command::Record(_)) {
+                    if matches!(command, Command::Ask { .. } | Command::Record(_) | Command::Ready) {
                         self.catch_up().await;
                     }
                     let result = self.command(command).await;
@@ -237,6 +253,9 @@ impl Actor {
                 () = comes(writes_at) => {
                     self.writes_at = None;
                     if self.write_rest().is_ok() {
+                        if self.may_owe_news {
+                            self.tell_if_its_over();
+                        }
                         self.deliver().await;
                     }
                 }
@@ -271,31 +290,89 @@ impl Actor {
         has_output || may_start || has_time_come || self.setup.is_some() || self.cleaning.is_some()
     }
 
-    fn log(&mut self, kind: EventKind) -> Result<u64> {
-        self.write_rest()?;
+    fn log(&mut self, kind: EventKind) -> Result<()> {
+        self.log_all(vec![kind])
+    }
+
+    fn log_all(&mut self, kinds: Vec<EventKind>) -> Result<()> {
+        let change = self.change(kinds);
+        self.commit(change)
+    }
+
+    fn commit(&mut self, change: Change) -> Result<()> {
+        self.write_unwritten()?;
+        let change = self.with_what_changed(change);
         let (thread, at_ms) = (self.thread, now_ms());
-        let written = self
-            .shared
-            .store
-            .with(|store| store.append(thread, at_ms, kind))?;
-        Ok(self.logged(written))
+        let store = &self.shared.store;
+        let written = store.with(|store| store.commit(thread, at_ms, &change))?;
+        self.all_is_saved();
+        self.logged(written);
+        Ok(())
+    }
+
+    fn save_with_the_next_event(&mut self) {
+        self.is_unsaved = true;
+    }
+
+    fn all_is_saved(&mut self) {
+        self.is_unsaved = false;
+        self.unsaved_items.clear();
+    }
+
+    fn with_what_changed(&self, mut change: Change) -> Change {
+        if self.is_unsaved {
+            change.local.get_or_insert_with(|| self.local.clone());
+            change.items.splice(0..0, self.unsaved_items.clone());
+        }
+        change
+    }
+
+    fn change(&self, events: Vec<EventKind>) -> Change {
+        let ends = events.iter().any(ends_a_turn);
+        let local = ends.then(|| Local {
+            unheard: None,
+            is_stopping: false,
+            ..self.local.clone()
+        });
+        Change {
+            events,
+            local,
+            ..Change::default()
+        }
     }
 
     fn write_rest(&mut self) -> std::result::Result<(), StoreError> {
-        let thread = self.thread;
-        while let Some((at_ms, kind)) = self.unwritten.front().cloned() {
-            let written = self.shared.store.with(|store| {
-                store.at_all_costs(|store| store.append(thread, at_ms, kind.clone()))
-            });
-            match written {
-                Err(error) if error.may_pass() => return Err(error),
-                Err(error) => self.couldnt_log(&error),
-                Ok(written) => drop(self.logged(written)),
-            }
-            self.unwritten.pop_front();
-        }
+        self.write_unwritten()?;
         if self.is_unsaved {
             self.save();
+        }
+        Ok(())
+    }
+
+    fn write_unwritten(&mut self) -> std::result::Result<(), StoreError> {
+        let thread = self.thread;
+        while let Some((at_ms, change)) = self.unwritten.front().cloned() {
+            let is_last = self.unwritten.len() == 1;
+            let write = |store: &mut Store| store.commit(thread, at_ms, &change);
+            let written = if is_last {
+                self.at_all_costs(write)
+            } else {
+                self.shared.store.with(|store| store.at_all_costs(write))
+            };
+            match written {
+                Err(error) if error.may_pass() => return Err(error),
+                Err(error) => {
+                    self.couldnt_log(&error);
+                    self.unsaved_items.splice(0..0, change.items);
+                    self.is_unsaved = true;
+                }
+                Ok(written) => {
+                    self.unwritten.pop_front();
+                    self.logged(written);
+                    continue;
+                }
+            }
+            self.unwritten.pop_front();
         }
         Ok(())
     }
@@ -315,7 +392,8 @@ impl Actor {
     }
 
     async fn stop_if_full(&mut self) {
-        let has_ended = self.unwritten.iter().any(|(_, kind)| {
+        let mut unwritten = self.unwritten.iter().flat_map(|(_, change)| &change.events);
+        let has_ended = unwritten.any(|kind| {
             matches!(
                 kind,
                 EventKind::TurnFinished { .. }
@@ -330,7 +408,8 @@ impl Actor {
         }
         let queued = self.queued().ok().flatten();
         let was_running = self.summary.running;
-        if !was_running && queued.is_none() && self.local.nudge.is_none() {
+        let has_item = self.waiting_items().iter().any(|item| self.starts(item));
+        if !was_running && queued.is_none() && self.local.nudge.is_none() && !has_item {
             return;
         }
         self.hold(queued.as_ref());
@@ -348,9 +427,39 @@ impl Actor {
         self.out_of_room = false;
     }
 
-    fn logged(&mut self, (event, summary): (Event, Summary)) -> u64 {
-        let seq = event.seq;
-        self.summary = summary.clone();
+    fn logged(&mut self, written: Written) {
+        let is_news = written.events.is_empty() && self.summary.due != written.summary.due;
+        self.summary.clone_from(&written.summary);
+        if is_news {
+            self.show_summary();
+        }
+        for event in written.events {
+            self.has_logged(event, written.summary.clone());
+        }
+        self.shared.tell(written.told);
+        if matches!(written.told, Some(Told::Here { is_for_you, .. }) if is_for_you) {
+            self.record(EventKind::Unread {
+                unread: true,
+                because: None,
+            });
+        }
+    }
+
+    fn show_summary(&self) {
+        let (thread, summary) = (self.thread, Box::new(self.summary.clone()));
+        match self.shared.store.with(|store| store.project(thread)) {
+            Ok(project) => {
+                let _ = self.shared.updates.send(Update::Summary {
+                    thread,
+                    project,
+                    summary,
+                });
+            }
+            Err(error) => self.couldnt_log(&error),
+        }
+    }
+
+    fn has_logged(&mut self, event: Event, summary: Summary) {
         if event.kind == EventKind::TurnStarted {
             self.begin_trace(&[]);
             if self.slot.is_none() {
@@ -360,13 +469,9 @@ impl Actor {
         if matches!(event.kind, EventKind::Asked { .. }) {
             self.outlived = false;
         }
-        if matches!(
-            event.kind,
-            EventKind::TurnFinished { .. } | EventKind::Archived { .. }
-        ) && (self.local.unheard.is_some() || self.local.is_stopping)
-        {
+        if ends_a_turn(&event.kind) {
             (self.local.unheard, self.local.is_stopping) = (None, false);
-            self.save();
+            self.handover = None;
         }
         self.traced.saw(&event.kind);
         self.shared.trace(self.thread, self.traced.here());
@@ -389,7 +494,6 @@ impl Actor {
             }
             Err(error) => self.couldnt_log(&error),
         }
-        seq
     }
 
     async fn command(&mut self, command: Command) -> Result<()> {
@@ -412,21 +516,26 @@ impl Actor {
                 }
                 self.traced.asked_by(traceparent);
                 let needs_sign_in = self.summary.sign_in.is_some();
+                let mut said = vec![];
                 if device.is_some() && (needs_sign_in || self.summary.goes_on_when_told()) {
                     self.pick_up();
-                    self.log(EventKind::Resumed)?;
-                    self.tries_again |= needs_sign_in;
+                    said.push(EventKind::Resumed);
                 }
                 let id = id.unwrap_or_else(|| MessageId::made_at(now_ms()));
                 let has_no_turns_left = device.is_none() && self.local.wakes >= MOST_WAKES;
-                let queued = self.cant_hear_yet() || has_no_turns_left;
-                self.log(EventKind::UserMessage {
+                let resumes = !said.is_empty();
+                let is_busy = self.summary.running || self.waiting.is_some();
+                let cant_hear_yet = is_busy || (!resumes && self.cant_hear_yet());
+                let queued = cant_hear_yet || has_no_turns_left;
+                said.push(EventKind::UserMessage {
                     id,
                     content,
                     device,
                     queued,
                     from,
-                })?;
+                });
+                self.log_all(said)?;
+                self.tries_again |= resumes && needs_sign_in;
                 if device.is_some() {
                     self.local.wakes = 0;
                     self.local.new_task_is_settled = false;
@@ -550,29 +659,7 @@ impl Actor {
                     self.log(EventKind::WaitOver { id, end, note })?;
                 }
             }
-            Command::WaitsOver(mut over) => {
-                over.retain(|over| self.summary.waits.iter().any(|wait| wait.id == over.id));
-                let (mut notes, mut details) = (vec![], vec![]);
-                for Over {
-                    id,
-                    end,
-                    note,
-                    detail,
-                } in over
-                {
-                    let kind = EventKind::WaitOver {
-                        id,
-                        end,
-                        note: note.clone(),
-                    };
-                    self.log(kind)?;
-                    notes.push(note);
-                    details.push(detail);
-                }
-                if !notes.is_empty() {
-                    self.wake(details.join("\n\n"), &notes.join(" "));
-                }
-            }
+            Command::WaitsOver(over) => self.waits_are_over(over)?,
             Command::CancelWait(id) => {
                 let found = self.summary.waits.iter().find(|wait| wait.id == id);
                 let text = &found.ok_or(WorkerError::NoWait)?.text;
@@ -680,6 +767,9 @@ impl Actor {
             }
             Command::Archive(why) if self.summary.archived.is_none() => {
                 let queued = self.queued()?;
+                if self.summary.paused_until_ms.is_some() {
+                    self.items_come_back(true);
+                }
                 self.hold(queued.as_ref());
                 self.stop(TurnEnd::Interrupted).await;
                 self.log(EventKind::Archived { why })?;
@@ -753,7 +843,8 @@ impl Actor {
             meh_telemetry::blocking(move || launcher.forget(profile, &session)).await?;
         }
         let delete = |store: &mut Store| store.delete(self.thread, now_ms());
-        self.shared.store.with(delete)?;
+        let told = self.shared.store.with(delete)?;
+        self.shared.tell(told);
         let _ = self.shared.updates.send(Update::Gone {
             thread: self.thread,
         });
@@ -761,12 +852,22 @@ impl Actor {
     }
 
     fn save(&mut self) {
-        let (thread, local) = (self.thread, self.local.clone());
-        let saved = self.at_all_costs(|store| store.set_local(thread, &local));
-        self.is_unsaved = saved.as_ref().is_err_and(StoreError::may_pass);
-        if let Err(error) = saved {
-            meh_telemetry::report!(error, "gen_ai.conversation.id" = %self.thread, "couldn't save a thread");
+        self.is_unsaved = true;
+        if self.write_unwritten().is_err() {
+            return;
         }
+        let (thread, change) = (self.thread, self.with_what_changed(Change::default()));
+        let error = match self.at_all_costs(|store| store.commit(thread, now_ms(), &change)) {
+            Ok(written) => {
+                self.all_is_saved();
+                return self.logged(written);
+            }
+            Err(error) => error,
+        };
+        if !error.may_pass() {
+            self.all_is_saved();
+        }
+        meh_telemetry::report!(error, "gen_ai.conversation.id" = %self.thread, "couldn't save a thread");
     }
 
     fn cant_hear_yet(&self) -> bool {
@@ -777,6 +878,7 @@ impl Actor {
     }
 
     async fn deliver(&mut self) {
+        self.take_in();
         self.hand_over(false).await;
     }
 
@@ -795,19 +897,24 @@ impl Actor {
         if is_held || has_no_room || (working && !between) {
             return;
         }
+        let mut items = self.waiting_items();
+        items.retain(|item| item.event.is_some() && !item.is_awaited(&self.summary));
+        let has_news = self.local.nudge.is_some()
+            || items.iter().any(|item| self.starts(item))
+            || (working && !items.is_empty());
         let queued = match self.queued() {
-            Ok(None) if self.local.nudge.is_none() => return,
+            Ok(None) if !has_news => return,
             Ok(queued) => queued,
             Err(error) => return self.fail(error.to_string()),
         };
         let is_new = |queued: &Queued| queued.last > self.local.held_at;
-        if self.local.nudge.is_none() && !queued.as_ref().is_some_and(is_new) {
+        if !has_news && !queued.as_ref().is_some_and(is_new) {
             return;
         }
         let from_a_person = queued.as_ref().is_some_and(|queued| queued.from_a_person);
         let nobody_asked = !from_a_person && !self.local.next_turn_is_free;
         if nobody_asked && !working && self.local.wakes >= MOST_WAKES {
-            return self.set_aside(queued.as_ref());
+            return self.set_aside(queued.as_ref(), &items);
         }
         let is_first_turn = queued.is_some() && self.local.session.is_none();
         if !self.summary.running && !(self.account_is_ready() && self.has_slot()) {
@@ -825,9 +932,17 @@ impl Actor {
                 .as_ref()
                 .map_or_else(Vec::new, |queued| queued.content.clone());
             content.extend(self.local.nudge.as_deref().map(note));
+            content.extend(words_of(&items).as_deref().map(note));
             if !agent.capabilities().steer {
                 return;
             }
+            let ids: Vec<_> = items.into_iter().map(|item| item.id).collect();
+            if !self.hand(ids.clone()) {
+                return;
+            }
+            let Some((agent, _)) = &self.agent else {
+                return;
+            };
             match agent.steer(&content).await {
                 Ok(()) => {
                     self.traced.told(&content);
@@ -839,10 +954,18 @@ impl Actor {
                 }
                 Err(NotSent::Unsure) => {
                     self.is_being_told([]);
-                    self.save();
+                    self.come_back(ids, true);
                 }
+                Err(_) if !ids.is_empty() => self.come_back(ids, false),
                 Err(_) => {}
             }
+            return;
+        }
+        let (starting, along): (Vec<_>, Vec<_>) = items
+            .into_iter()
+            .partition(|item| queued.is_none() && self.starts(item));
+        let ids = starting.iter().chain(&along).map(|item| item.id.clone());
+        if !self.hand(ids.collect()) {
             return;
         }
         self.local.wakes += u32::from(nobody_asked && !is_first_turn);
@@ -853,13 +976,12 @@ impl Actor {
         } else {
             let nudge = self.local.nudge.take();
             self.is_being_told(nudge.clone());
-            nudge
-                .map(|news| Block::text(self.with_a_quiet_end(cut(&news, MOST_NOTED))))
-                .into_iter()
-                .collect()
+            let news: Vec<_> = nudge.into_iter().chain(words_of(&starting)).collect();
+            let news = cut(&news.join("\n\n"), MOST_NOTED);
+            vec![Block::text(self.with_a_quiet_end(news))]
         };
         self.save();
-        self.start_turn(&content, queued).await;
+        self.start_turn(&content, queued, Along::new(&along)).await;
     }
 
     fn has_slot(&mut self) -> bool {
@@ -961,17 +1083,25 @@ impl Actor {
         self.shared.trace(self.thread, self.traced.here());
     }
 
-    async fn start_turn(&mut self, content: &[Block], queued: Option<Queued>) {
+    async fn start_turn(&mut self, content: &[Block], queued: Option<Queued>, along: Along) {
         self.begin_trace(content);
         let span = self.traced.span();
-        self.launch_and_send(content, queued).instrument(span).await;
+        self.launch_and_send(content, queued, along)
+            .instrument(span)
+            .await;
     }
 
-    async fn launch_and_send(&mut self, content: &[Block], queued: Option<Queued>) {
+    async fn launch_and_send(
+        &mut self,
+        content: &[Block],
+        queued: Option<Queued>,
+        mut along: Along,
+    ) {
         let queued = queued.as_ref();
         let mut content = content.to_vec();
         let news = queued.and_then(|_| self.local.nudge.take());
         self.local.notes.extend(news.clone());
+        along.join(&mut content, queued.is_none());
         if self.agent_is_gone() {
             self.leave_agent();
         }
@@ -1019,12 +1149,17 @@ impl Actor {
                 "exception.message" = %error,
                 "an agent didn't take a message"
             );
+            let mut first = None;
             match error {
                 NotSent::Stopped if was_running => {
                     self.leave_agent();
                     continue;
                 }
                 NotSent::Unsure => return self.agent_was_cut_off(None),
+                NotSent::Never(_) if along.leave(&mut content) => {
+                    self.come_back(std::mem::take(&mut along.ids), false);
+                    continue;
+                }
                 NotSent::Never(_) if queued.is_some() && self.take_notes_out(&mut content) => {
                     notes_wait = true;
                     continue;
@@ -1036,11 +1171,10 @@ impl Actor {
                 NotSent::Never(_) if queued.is_some() => {
                     self.take_back();
                     let answers = std::mem::take(&mut self.local.answers);
-                    self.handed(queued);
+                    first = self.take_note_of(queued);
                     self.local.answers = answers;
-                    self.save();
                 }
-                NotSent::Never(_) => {}
+                NotSent::Never(_) => self.unsaved_items.push(ItemChange::Refuse),
                 NotSent::Stopped | NotSent::Refused(_) => {
                     self.take_back();
                     self.hold(queued);
@@ -1048,9 +1182,9 @@ impl Actor {
             }
             if is_new {
                 (self.agent, self.local.session) = (None, None);
-                self.save();
             }
-            return self.fail(error.to_string());
+            self.save_with_the_next_event();
+            return self.fail_after(first, error.to_string());
         };
         self.tell_next(news);
         self.handed(queued);
@@ -1154,12 +1288,20 @@ impl Actor {
         if let Some(queued) = queued {
             self.local.held_at = queued.last;
         }
-        self.save();
+        self.hold_items();
+        self.save_with_the_next_event();
     }
 
     fn handed(&mut self, queued: Option<&Queued>) {
+        match self.take_note_of(queued) {
+            Some(delivered) => self.record(delivered),
+            None => self.save(),
+        }
+    }
+
+    fn take_note_of(&mut self, queued: Option<&Queued>) -> Option<EventKind> {
         if queued.is_none() && self.local.answers.is_empty() {
-            return;
+            return None;
         }
         let answers = if self.local.nudge.is_none() {
             std::mem::take(&mut self.local.answers)
@@ -1170,10 +1312,9 @@ impl Actor {
         if let Some(queued) = queued {
             self.local.delivered = queued.last;
         }
-        self.save();
-        if !messages.is_empty() || !answers.is_empty() {
-            self.record(EventKind::Delivered { messages, answers });
-        }
+        self.save_with_the_next_event();
+        let has_any = !messages.is_empty() || !answers.is_empty();
+        has_any.then_some(EventKind::Delivered { messages, answers })
     }
 
     fn wake(&mut self, why: String, note: &str) {
@@ -1183,19 +1324,24 @@ impl Actor {
             self.nudge(why);
         } else {
             self.local.notes.push(why);
-            self.wait_for_you(note);
+            self.save_with_the_next_event();
+            return self.wait_for_you(None, note);
         }
         self.save();
     }
 
-    fn set_aside(&mut self, queued: Option<&Queued>) {
+    fn set_aside(&mut self, queued: Option<&Queued>, items: &[Item]) {
         let said = queued.into_iter().flat_map(|queued| texts(&queued.content));
         self.local.notes.extend(said);
         self.local.notes.extend(self.local.nudge.take());
-        self.handed(queued);
-        self.save();
+        self.hold_items();
+        self.save_with_the_next_event();
+        let delivered = self.take_note_of(queued);
         let senders = queued.map_or(&[][..], |queued| &queued.senders);
-        self.wait_for_you(&wrote(senders));
+        let wrote = wrote(senders);
+        let news = items.iter().filter_map(Item::note).chain([wrote.as_str()]);
+        let news = news.collect::<Vec<_>>().join(" ");
+        self.wait_for_you(delivered, &news);
     }
 
     fn had_nothing_for_you(&self) -> bool {
@@ -1203,16 +1349,14 @@ impl Actor {
         nothing.unwrap_or(false)
     }
 
-    fn wait_for_you(&mut self, news: &str) {
-        let text = format!("{news} {}", waits_for_you()).trim().to_owned();
-        self.record(EventKind::Unread {
-            unread: true,
-            because: Some(text.clone()),
-        });
-        self.record(EventKind::Note {
-            text: waits_for_you(),
-            waits_for_you: true,
-        });
+    fn wait_for_you(&mut self, first: Option<EventKind>, news: &str) {
+        let [unread, note] = now_waits_for_you(news);
+        self.record_all(first.into_iter().chain([unread, note]).collect());
+        self.alert_that_it_waits(news);
+    }
+
+    fn alert_that_it_waits(&self, news: &str) {
+        let text = why_it_waits(news);
         let thread = self.thread;
         let _ = self
             .shared
@@ -1221,13 +1365,16 @@ impl Actor {
     }
 
     fn fail(&mut self, error: String) {
+        self.fail_after(None, error);
+    }
+
+    fn fail_after(&mut self, first: Option<EventKind>, error: String) {
         let end = TurnEnd::Failed {
             error: sentence(&error),
         };
-        self.record(EventKind::TurnFinished {
-            end,
-            usage: Usage::default(),
-        });
+        let usage = Usage::default();
+        let failed = EventKind::TurnFinished { end, usage };
+        self.record_all(first.into_iter().chain([failed]).collect());
     }
 
     pub(super) fn cut_off_background(&mut self, why: &str) {
@@ -1241,19 +1388,17 @@ impl Actor {
     }
 
     pub(super) fn record(&mut self, kind: EventKind) {
-        let (thread, at_ms) = (self.thread, now_ms());
-        let written = self
-            .write_rest()
-            .and_then(|()| self.at_all_costs(|store| store.append(thread, at_ms, kind.clone())));
-        match written {
-            Ok(written) => drop(self.logged(written)),
-            Err(error) => {
-                self.couldnt_log(&error);
-                if error.may_pass() {
-                    self.out_of_room |= matches!(error, StoreError::Full);
-                    self.unwritten.push_back((at_ms, kind));
-                }
-            }
+        self.record_all(vec![kind]);
+    }
+
+    fn record_all(&mut self, kinds: Vec<EventKind>) {
+        let at_ms = now_ms();
+        let change = self.with_what_changed(self.change(kinds));
+        self.all_is_saved();
+        self.unwritten.push_back((at_ms, change));
+        if let Err(error) = self.write_unwritten() {
+            self.out_of_room |= matches!(error, StoreError::Full);
+            self.couldnt_log(&error);
         }
     }
 
@@ -1287,8 +1432,8 @@ impl Actor {
                 if let EventKind::Asked { id, .. } = &kind {
                     self.native = Some(*id);
                 }
-                if shows_it_heard(&kind) && self.local.unheard.take().is_some() {
-                    self.save();
+                if shows_it_heard(&kind) {
+                    self.has_heard();
                 }
                 let had_unread = self.summary.unread.is_some();
                 let has_started = kind == EventKind::TurnStarted;
@@ -1378,7 +1523,7 @@ impl Actor {
     }
 
     fn is_behind(&self) -> bool {
-        !self.unwritten.is_empty() || self.is_unsaved
+        !self.unwritten.is_empty() || self.is_unsaved || self.has_missed_news || self.may_owe_news
     }
 
     fn when_to_write_again(&mut self) -> Option<Instant> {
@@ -1419,7 +1564,9 @@ impl Actor {
     async fn resume(&mut self, why: &str) {
         self.local.next_turn_is_free = true;
         let was_cut_off = self.pick_up();
-        let has_news = self.local.nudge.is_some() || !matches!(self.queued(), Ok(None));
+        let has_news = self.local.nudge.is_some()
+            || self.waiting_items().iter().any(|item| self.starts(item))
+            || !matches!(self.queued(), Ok(None));
         if !was_cut_off && !has_news {
             self.nudge(format!("{why} Carry on where you left off."));
         }
@@ -1451,6 +1598,22 @@ fn wrote(senders: &[String]) -> String {
 
 pub(super) fn waits_for_you() -> String {
     format!("It had {MOST_WAKES} turns without you, so now it waits for you.")
+}
+
+fn why_it_waits(news: &str) -> String {
+    format!("{news} {}", waits_for_you()).trim().to_owned()
+}
+
+fn now_waits_for_you(news: &str) -> [EventKind; 2] {
+    let unread = EventKind::Unread {
+        unread: true,
+        because: Some(why_it_waits(news)),
+    };
+    let note = EventKind::Note {
+        text: waits_for_you(),
+        waits_for_you: true,
+    };
+    [unread, note]
 }
 
 pub(super) const MOST_NOTED: usize = 200_000;

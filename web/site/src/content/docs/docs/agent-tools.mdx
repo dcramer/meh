@@ -12,7 +12,7 @@ Every agent gets the same tools, over MCP. [The `meh` command](/docs/command/) i
 | --- | --- |
 | `reply` | Tell you something before its turn is over. Without it, its last message is the answer |
 | `ask_user` | Ask you something. Your answer comes as its next message |
-| `wait` | Be told when threads finish, checks are done, a review comes or time is up |
+| `wait` | Be told when threads finish or need you, checks are done, a review comes or time is up |
 | `update_plan` | Keep the plan you see, and say if what you asked for is [a new task](#a-new-task) |
 | `notify` | Leave a note in the conversation |
 | `show` | Show Markdown, a table, a chart or a page |
@@ -110,6 +110,22 @@ what it's low on, and asks it to look there first. Nothing stops an agent that p
 
 It also gets the same profile, model and effort, unless the agent names others. `profile_list` tells it which it can
 name, also for profiles that are only signed in on another device.
+
+### What it reports
+
+The thread that started it hears once, each time the subthread is done:
+
+- **It finished, failed or was stopped.** It isn't finished while something still runs in the background, or while it
+  waits or plans to carry on by itself. A failure is told at once, whatever still runs. Deleting it before it's done
+  counts as stopping it.
+- **It needs you.** It asked something, was signed out, used up its turns without you, or is paused until you resume
+  it. That's told at once too, even if something still runs in the background.
+
+An agent that's working hears it at its next step. Otherwise it hears it with its next message, because news alone
+doesn't start a turn. To be started by it, an agent [waits](#waiting) for the subthread. It isn't told again then.
+
+News isn't lost when mehd or a device stops. If the other device is off, the worker keeps the news and sends it, in
+order, once that's back. If the agent stopped and may have heard something already, it's told again with a warning.
 
 ## What keeps them in check
 

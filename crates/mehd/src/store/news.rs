@@ -1,0 +1,172 @@
+use super::{Result, last_message, last_of};
+use meh_link::api::Finished;
+use meh_proto::{
+    event::{EventKind, SubthreadEnd, TurnEnd},
+    id::ThreadId,
+    thread::Summary,
+};
+use rusqlite::{Connection, params};
+
+const LONGEST: usize = 200;
+
+pub fn of(
+    db: &Connection,
+    thread: ThreadId,
+    parent: ThreadId,
+    summary: &Summary,
+    why: &[EventKind],
+) -> Result<Finished> {
+    let needs_someone = what_it_needs(db, thread, summary, why)?;
+    let waits_for_you = needs_someone.is_some();
+    let (end, said) = match needs_someone {
+        Some(what) => (SubthreadEnd::Finished, what),
+        None => how_it_ended(db, thread, summary)?,
+    };
+    Ok(Finished {
+        thread,
+        parent,
+        title: summary.title.clone(),
+        summary: said,
+        end,
+        waits_for_you,
+        line: Some(summary.seq),
+    })
+}
+
+pub fn is_for_you(finished: &Finished, parent: &Summary) -> bool {
+    let is_at_rest = !parent.running && !parent.waits.iter().any(|it| it.is_for(finished.thread));
+    is_at_rest && !finished.waits_for_you && finished.end != SubthreadEnd::Stopped
+}
+
+pub fn of_deleted(thread: ThreadId, parent: ThreadId, summary: &Summary) -> Finished {
+    Finished {
+        thread,
+        parent,
+        title: summary.title.clone(),
+        summary: "Stopped.".to_owned(),
+        end: SubthreadEnd::Stopped,
+        waits_for_you: false,
+        line: Some(summary.seq + 1),
+    }
+}
+
+pub fn has_used_up_its_turns(
+    db: &Connection,
+    thread: ThreadId,
+    summary: &Summary,
+    why: &[EventKind],
+) -> Result<bool> {
+    if !why.iter().any(has_no_turns_left) {
+        return Ok(false);
+    }
+    let first = (summary.seq + 1).saturating_sub(why.len() as u64);
+    let said_before = "SELECT EXISTS (
+             SELECT 1 FROM events
+             WHERE thread = ?1 AND seq < ?2 AND body ->> '$.kind' = 'note'
+             AND body ->> '$.waits_for_you' AND seq > coalesce((
+                 SELECT seq FROM events
+                 WHERE thread = ?1 AND body ->> '$.kind' = 'turn_started'
+                 ORDER BY seq DESC LIMIT 1
+             ), 0)
+         )";
+    let its = params![thread.to_string(), first as i64];
+    let was_told: bool = db.query_row(said_before, its, |row| row.get(0))?;
+    Ok(!was_told)
+}
+
+fn has_no_turns_left(kind: &EventKind) -> bool {
+    matches!(
+        kind,
+        EventKind::Note {
+            waits_for_you: true,
+            ..
+        }
+    )
+}
+
+fn what_it_needs(
+    db: &Connection,
+    thread: ThreadId,
+    summary: &Summary,
+    why: &[EventKind],
+) -> Result<Option<String>> {
+    if summary.archived.is_some() {
+        return Ok(None);
+    }
+    if summary.question.is_some() {
+        let asked = last_of(db, thread, "asked")?.map(|event| event.kind);
+        let question = match asked {
+            Some(EventKind::Asked { question, .. }) => first_line(&question),
+            _ => None,
+        };
+        let question = question.unwrap_or_default();
+        return Ok(Some(format!("It asks: {question}").trim().to_owned()));
+    }
+    if let Some(sign_in) = &summary.sign_in {
+        return Ok(Some(format!("It's signed out. {sign_in}")));
+    }
+    if summary.paused_until_ms.is_some() {
+        return Ok(Some(
+            "It was interrupted, and goes on once someone writes to it.".to_owned(),
+        ));
+    }
+    Ok(why.iter().any(has_no_turns_left).then(|| {
+        "It used up its turns without the person, and goes on once they write to it.".to_owned()
+    }))
+}
+
+fn how_it_ended(
+    db: &Connection,
+    thread: ThreadId,
+    summary: &Summary,
+) -> Result<(SubthreadEnd, String)> {
+    let stopped = || (SubthreadEnd::Stopped, "Stopped.".to_owned());
+    if summary.archived.is_some() {
+        return Ok(stopped());
+    }
+    let last = last_of(db, thread, "turn_finished")?.map(|event| event.kind);
+    Ok(match last {
+        Some(EventKind::TurnFinished {
+            end: TurnEnd::Failed { error },
+            ..
+        }) => (SubthreadEnd::Failed, format!("Failed: {error}")),
+        Some(EventKind::TurnFinished {
+            end: TurnEnd::Interrupted,
+            ..
+        }) => stopped(),
+        _ => {
+            let said = last_message(db, thread)?.unwrap_or_default();
+            let said = first_line(&said).unwrap_or_else(|| "Finished.".to_owned());
+            (SubthreadEnd::Finished, said)
+        }
+    })
+}
+
+fn first_line(said: &str) -> Option<String> {
+    let line = said.lines().map(str::trim).find(|line| !line.is_empty())?;
+    let line = line.trim_start_matches(['#', ' ']);
+    if line.chars().count() <= LONGEST {
+        return Some(line.to_owned());
+    }
+    let cut: String = line.chars().take(LONGEST).collect();
+    let words = cut
+        .rsplit_once(' ')
+        .map_or(cut.as_str(), |(words, _)| words);
+    Some(format!("{words}…"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_parent_hears_one_line() {
+        assert_eq!(first_line("\n## Done\nMore").as_deref(), Some("Done"));
+        assert_eq!(first_line(""), None);
+        let long = first_line(&"word ".repeat(100)).unwrap();
+        assert!(
+            long.ends_with("word…") && long.chars().count() <= LONGEST,
+            "{long}"
+        );
+    }
+}

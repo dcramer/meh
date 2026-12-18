@@ -2037,10 +2037,7 @@ impl Gateway {
             }
             Ask::Describe(describe) => self.relay_to_thread(describe.thread, describe).await,
             Ask::Commits(commits) => self.relay_to_thread(commits.thread, commits).await,
-            Ask::Finished(finished) => match self.worker_of(finished.finished.parent) {
-                Ok(worker) => Ok(self.relay(worker, None, finished).await?),
-                Err(_) => written::<order::Finished>(()),
-            },
+            Ask::Finished(finished) => self.pass_on_news(finished).await,
             Ask::Search(search) => {
                 answer(search, async |its| {
                     let mut answers = self.search(None, &its.search);
@@ -2070,8 +2067,33 @@ impl Gateway {
         }
     }
 
+    async fn pass_on_news(&self, news: order::Finished) -> Answer {
+        let gives_up_when_told = news.finished.line.is_some();
+        match self.relay_to_thread(news.finished.parent, news).await {
+            Err(gone) if gone.kind == FailureKind::NoThread && !gives_up_when_told => {
+                written::<order::Finished>(())
+            }
+            answer => answer,
+        }
+    }
+
+    fn has_heard_from_all(&self) -> bool {
+        let core = self.core();
+        let mut devices = core.index.state.devices.iter();
+        devices.all(|(id, device)| {
+            device.kind != DeviceKind::Computer || core.index.workers.contains_key(id)
+        })
+    }
+
     async fn relay_to_thread(&self, thread: ThreadId, what: impl Into<What>) -> Answer {
-        Ok(self.relay(self.worker_of(thread)?, None, what).await?)
+        match self.worker_of(thread) {
+            Ok(worker) => Ok(self.relay(worker, None, what).await?),
+            Err(_) if !self.has_heard_from_all() => Err(Failure::new(
+                FailureKind::Unreachable,
+                "a device that may have that thread hasn't linked yet",
+            )),
+            Err(gone) => Err(gone.into()),
+        }
     }
 
     fn known_computers(&self, project: ProjectId) -> Vec<KnownComputer> {

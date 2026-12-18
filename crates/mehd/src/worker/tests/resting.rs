@@ -233,6 +233,7 @@ async fn an_agent_whose_wait_meh_keeps_can_stop_and_hears_how_it_ended() {
         end: WaitEnd::Happened,
         note: "The checks passed.".into(),
         detail: "The checks passed.".into(),
+        covers: BTreeMap::new(),
     };
     bench.worker.waits_over(thread, vec![over]).await.unwrap();
     bench.started().await;

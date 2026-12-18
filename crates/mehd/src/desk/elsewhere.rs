@@ -1,22 +1,15 @@
 use crate::{
-    desk::{Desk, follow::awaits},
+    desk::Desk,
     log_error,
     words::say,
-    worker::{WorkerError, news_of},
     worktree::{self, Toward},
 };
 use meh_link::{
     answer::{Failure, FailureKind, Request, read},
-    api::{Ask, Commits, Finished, Listed, Report, Threads, ask, family, order},
+    api::{Ask, Commits, Listed, Report, Threads, ask, family, order},
 };
-use meh_proto::{
-    event::EventKind,
-    id::{ProjectId, ThreadId},
-};
+use meh_proto::id::{ProjectId, ThreadId};
 use tokio::sync::oneshot;
-
-const UNTOLD: &str = "untold";
-const MOST_UNTOLD: usize = 100;
 
 impl Desk {
     pub async fn ask<R: Request + Into<Ask>>(&self, request: R) -> Result<R::Reply, Failure> {
@@ -106,73 +99,6 @@ impl Desk {
             .map_err(say)?
             .map_err(say)?;
         Ok(name)
-    }
-
-    pub async fn tell_elsewhere(&self, finished: Finished) -> Result<(), WorkerError> {
-        {
-            let _one_at_a_time = self.untold().await;
-            let mut untold: Vec<Finished> = self.worker().setting(UNTOLD)?;
-            untold.retain(|other| other.thread != finished.thread);
-            untold.push(finished);
-            let extra = untold.len().saturating_sub(MOST_UNTOLD);
-            untold.drain(..extra);
-            self.worker().set_setting(UNTOLD, &untold)?;
-        }
-        self.tell_untold().await
-    }
-
-    pub async fn tell_untold(&self) -> Result<(), WorkerError> {
-        let _one_at_a_time = self.untold().await;
-        let untold: Vec<Finished> = self.worker().setting(UNTOLD)?;
-        if untold.is_empty() {
-            return Ok(());
-        }
-        let mut left = vec![];
-        for finished in untold {
-            if self
-                .ask(order::Finished {
-                    finished: finished.clone(),
-                })
-                .await
-                .is_err()
-            {
-                left.push(finished);
-            }
-        }
-        self.worker().set_setting(UNTOLD, &left)
-    }
-
-    pub async fn child_finished(&self, finished: Finished) -> Result<(), String> {
-        let Finished {
-            thread,
-            parent,
-            title,
-            summary,
-            end,
-        } = finished;
-        let own = self.worker().summary(parent).map_err(say)?;
-        if !own.running && !awaits(&own, thread) {
-            let project = self.worker().project(parent).map_err(say)?;
-            let listed = self.project_threads(project).await?.remove(&thread);
-            let work = match &listed {
-                Some(listed) => match self.bring(parent, thread, listed).await {
-                    Ok(branch) => format!("\nIts commits are here as {branch}."),
-                    Err(error) => format!("\nIts commits couldn't be fetched: {error}"),
-                },
-                None => String::new(),
-            };
-            let note = format!("{}{work}", news_of(&title, end, &summary));
-            self.worker().note(parent, note).await.map_err(say)?;
-        }
-        let kind = EventKind::SubthreadFinished {
-            thread,
-            title,
-            summary,
-            end,
-            waits_for_you: false,
-        };
-        self.worker().record(parent, kind).await.map_err(say)?;
-        Ok(())
     }
 
     pub async fn has_busy_family(&self, thread: ThreadId) -> bool {

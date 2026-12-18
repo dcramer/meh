@@ -31,6 +31,7 @@ use meh_testing::passes;
 use std::{path::Path, process::Command as Process, time::Duration};
 
 mod histories;
+mod news;
 mod resting;
 
 const TURNS_ALONE: usize = MOST_WAKES as usize;
@@ -60,6 +61,7 @@ struct Script {
     has_no_plans: Vec<bool>,
     longest: Option<usize>,
     wont_steer: Option<NotSent>,
+    while_steered: Option<Box<dyn FnOnce() + Send>>,
 }
 
 #[derive(Clone, Default)]
@@ -148,6 +150,8 @@ impl Agent for Fake {
         Box::pin(async { Ok(()) })
     }
     fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, (), NotSent> {
+        let while_steered = self.0.lock().unwrap().while_steered.take();
+        while_steered.into_iter().for_each(|happens| happens());
         let wont_steer = self.0.lock().unwrap().wont_steer.clone();
         if !matches!(wont_steer, Some(NotSent::Refused(_))) {
             self.hear("steer", content);
@@ -1393,6 +1397,7 @@ fn over(wait: &Wait) -> Over {
         end: WaitEnd::Happened,
         note: format!("{} is over.", wait.text),
         detail: format!("{} came", wait.text),
+        covers: BTreeMap::new(),
     }
 }
 
@@ -2810,9 +2815,9 @@ async fn a_new_session_knows_the_others_and_what_is_still_open() {
         .await
         .unwrap();
     bench.lose_the_session();
-    let stopped = news_of("Slow", SubthreadEnd::Stopped, "Stopped.");
+    let stopped = "Your subthread \"Slow\" was stopped.".to_owned();
     bench.worker.note(thread, stopped).await.unwrap();
-    let news = news_of("Kid", SubthreadEnd::Finished, "All green.");
+    let news = "Your subthread \"Kid\" finished: All green.";
     let news = format!("{news}\nIts commits are here as kid.");
     bench.worker.wake(thread, news).await.unwrap();
     bench.started().await;
@@ -3202,8 +3207,15 @@ async fn make_room(bench: &Bench) {
     bench.is_settled().await;
     let store = &bench.worker.shared.store;
     store.with(|store| store.limit(1_000_000));
-    passes(WRITE_AGAIN).await;
-    bench.is_settled().await;
+    bench.writes_again().await;
+}
+
+impl Bench {
+    async fn writes_again(&self) {
+        self.is_settled().await;
+        passes(WRITE_AGAIN).await;
+        self.is_settled().await;
+    }
 }
 
 fn says_the_disk_is_full(kind: &EventKind) -> bool {

@@ -842,6 +842,10 @@ pub struct Finished {
     pub summary: String,
     #[serde(default)]
     pub end: SubthreadEnd,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waits_for_you: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1031,6 +1035,37 @@ mod wire;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn news_goes_to_and_from_older_devices() {
+        #[derive(Debug, PartialEq, Serialize, Deserialize)]
+        struct Older {
+            thread: ThreadId,
+            parent: ThreadId,
+            title: String,
+            summary: String,
+            #[serde(default)]
+            end: SubthreadEnd,
+        }
+        let theirs = Older {
+            thread: ThreadId::made_at(1),
+            parent: ThreadId::made_at(2),
+            title: "Tests".into(),
+            summary: "Added 2 tests".into(),
+            end: SubthreadEnd::Failed,
+        };
+        let read: Finished =
+            serde_json::from_value(serde_json::to_value(&theirs).unwrap()).unwrap();
+        assert_eq!((read.line, read.waits_for_you), (None, false));
+        assert_eq!((read.thread, read.end), (theirs.thread, theirs.end));
+        let ours = Finished {
+            line: Some(12),
+            waits_for_you: true,
+            ..read
+        };
+        let read: Older = serde_json::from_value(serde_json::to_value(&ours).unwrap()).unwrap();
+        assert_eq!(read, theirs);
+    }
 
     #[test]
     fn an_agent_that_failed_says_why() {

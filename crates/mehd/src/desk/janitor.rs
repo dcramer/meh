@@ -111,10 +111,6 @@ impl Desk {
                 log_error("couldn't keep space for when the disk is full", kept);
             }
             log_error("couldn't look for old threads", self.find_stale());
-            log_error(
-                "couldn't tell a thread its subthread finished",
-                self.tell_untold().await,
-            );
             if measured.is_none_or(|at| at.elapsed() >= MEASURE) {
                 measured = Some(Instant::now());
                 log_error("couldn't measure the folders", self.measure_folders().await);

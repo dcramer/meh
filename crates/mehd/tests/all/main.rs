@@ -9,6 +9,7 @@ mod idle;
 mod known_folders;
 mod moving;
 mod network;
+mod news;
 mod offline;
 mod real;
 

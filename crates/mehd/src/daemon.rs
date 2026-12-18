@@ -265,6 +265,8 @@ impl Daemon {
         let its = desk.clone();
         keep("following threads", move || its.clone().follow());
         let its = desk.clone();
+        keep("telling other devices", move || its.clone().post());
+        let its = desk.clone();
         keep("showing which threads wait for room", move || {
             its.clone().follow_room()
         });

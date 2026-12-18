@@ -1,0 +1,284 @@
+use super::*;
+use meh_link::{api::Finished, shared::Setup};
+use meh_proto::event::SubthreadEnd;
+use mehd::{store::inbox::Body, worker::NewThread};
+use tokio::task::AbortHandle;
+
+struct Apart {
+    net: Net,
+    here: Desk,
+    there: Desk,
+    project: ProjectId,
+    client: Client,
+    link: Option<AbortHandle>,
+}
+
+impl Apart {
+    async fn new() -> Self {
+        let net = Net::new().await;
+        net.join("laptop", DeviceKind::App).await;
+        let client = net.join("gpu-01", DeviceKind::Computer).await;
+        let there = net.desk(client.paired().device, "gpu-01");
+        let here = net.own_desk();
+        for desk in [&here, &there] {
+            tokio::spawn(desk.clone().post());
+        }
+        net.repository();
+        Self {
+            net,
+            here,
+            there,
+            project: ProjectId::made_at(1),
+            client,
+            link: None,
+        }
+    }
+
+    async fn is_online(&self, is_online: bool) {
+        let id = self.there.own();
+        let online = async || {
+            let index = self.net.gateway.index();
+            index.workers.get(&id).is_some_and(|its| its.online)
+        };
+        meh_testing::until(online, |online| *online == is_online).await;
+    }
+
+    async fn links(&mut self) {
+        let (client, desk) = (self.client.clone(), self.there.clone());
+        let link = link::stay_linked(client, desk, Default::default(), |_| {});
+        self.link = Some(tokio::spawn(async move { drop(link.await) }).abort_handle());
+        self.is_online(true).await;
+    }
+
+    async fn goes_away(&mut self) {
+        self.link.take().unwrap().abort();
+        self.is_online(false).await;
+    }
+
+    async fn starts(&self, on: &Desk, title: &str, parent: Option<ThreadId>) -> ThreadId {
+        let new = NewThread {
+            id: ThreadId::made_at(1),
+            title: Some(title.into()),
+            setup: Setup::default(),
+            project: self.project,
+            profile: ProfileId::made_at(1),
+            choice: ModelChoice {
+                model: "m".into(),
+                effort: None,
+            },
+            repo: self.net.dir.join("repo"),
+            root: self.net.dir.join("trees"),
+            from: "main".into(),
+            parent,
+            sender: None,
+            content: vec![Block::text(title)],
+            notes: Default::default(),
+            device: None,
+        };
+        on.worker().create(new).await.unwrap()
+    }
+
+    async fn knows(&self, thread: ThreadId) {
+        let is_known = async || self.net.gateway.index().threads.contains_key(&thread);
+        meh_testing::until(is_known, |is| *is).await;
+    }
+
+    async fn hears(&self, on: &Desk, parent: ThreadId, titles: &[&str]) {
+        meh_testing::until(async || news(on, parent), |news| news == titles).await;
+    }
+}
+
+fn news(desk: &Desk, parent: ThreadId) -> Vec<String> {
+    let log = desk.worker().after(parent, 0, 1000).unwrap();
+    let news = log.into_iter().filter_map(|event| match event.kind {
+        EventKind::SubthreadFinished { title, .. } => Some(title),
+        _ => None,
+    });
+    news.collect()
+}
+
+async fn letters(desk: &Desk, are: impl Fn(&[(Finished, u32)]) -> bool) {
+    let letters = async || {
+        let letters = desk.worker().letters().unwrap().next.into_iter();
+        let letters = letters.filter_map(|(letter, _)| match letter.body {
+            Body::Over { finished, .. } => Some((finished, letter.tries)),
+            Body::WaitOver { .. } => None,
+        });
+        letters.collect::<Vec<_>>()
+    };
+    meh_testing::until(letters, |letters| are(letters)).await;
+}
+
+fn a_wait_thats_over() -> Wait {
+    Wait {
+        id: WaitId::made_at(1),
+        what: Awaited::Time,
+        text: "a minute".into(),
+        until_ms: 0,
+    }
+}
+
+fn is_waiting(letters: &[(Finished, u32)]) -> bool {
+    letters.first().is_some_and(|(_, tries)| *tries > 0)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn news_waits_for_a_device_thats_off_and_comes_once_and_in_order() {
+    let mut apart = Apart::new().await;
+    apart.links().await;
+    let parent = apart.starts(&apart.there, "Parent", None).await;
+    apart.knows(parent).await;
+    apart.goes_away().await;
+    for title in ["One", "Two"] {
+        let child = apart.starts(&apart.here, title, Some(parent)).await;
+        let summary = async || apart.here.worker().summary(child).unwrap();
+        meh_testing::until(summary, |its| !its.goes_on_by_itself()).await;
+    }
+    letters(&apart.here, is_waiting).await;
+    let first = apart.here.worker().letters().unwrap().next.remove(0).0;
+    assert!(news(&apart.there, parent).is_empty());
+
+    apart.links().await;
+    let titles = ["One", "Two"];
+    apart.hears(&apart.there, parent, &titles).await;
+    letters(&apart.here, <[_]>::is_empty).await;
+
+    let Body::Over { finished, .. } = first.body else {
+        unreachable!()
+    };
+    apart.there.take_news(finished).await.unwrap();
+    apart.hears(&apart.there, parent, &titles).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_gateway_waits_for_the_device_that_may_have_the_parent() {
+    let mut apart = Apart::new().await;
+    let parent = apart.starts(&apart.there, "Parent", None).await;
+    apart.starts(&apart.here, "Child", Some(parent)).await;
+    letters(&apart.here, is_waiting).await;
+    apart.links().await;
+    apart.hears(&apart.there, parent, &["Child"]).await;
+    letters(&apart.here, <[_]>::is_empty).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn news_for_a_device_you_removed_is_dropped() {
+    let apart = Apart::new().await;
+    let parent = apart.starts(&apart.there, "Parent", None).await;
+    apart.starts(&apart.here, "Child", Some(parent)).await;
+    letters(&apart.here, is_waiting).await;
+    let id = apart.there.own();
+    apart.net.gateway.set(Op::DeviceGone { id }).unwrap();
+    letters(&apart.here, <[_]>::is_empty).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn news_for_a_parent_you_deleted_is_dropped() {
+    let mut apart = Apart::new().await;
+    apart.links().await;
+    let parent = apart.starts(&apart.there, "Parent", None).await;
+    apart.knows(parent).await;
+    apart.there.worker().delete(parent).await.unwrap();
+    apart.starts(&apart.here, "Child", Some(parent)).await;
+    let threads = async || apart.here.worker().all().unwrap();
+    meh_testing::until(threads, |all| {
+        !all.values().any(|(_, its)| its.goes_on_by_itself())
+    })
+    .await;
+    letters(&apart.here, <[_]>::is_empty).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_device_sends_news_without_a_line_and_isnt_asked_to_keep_it() {
+    let mut apart = Apart::new().await;
+    apart.links().await;
+    let parent = apart.starts(&apart.there, "Parent", None).await;
+    apart.knows(parent).await;
+    let older = |parent| Finished {
+        thread: ThreadId::made_at(7),
+        parent,
+        title: "Old".into(),
+        summary: "It works.".into(),
+        end: SubthreadEnd::Finished,
+        waits_for_you: false,
+        line: None,
+    };
+    let send = |parent| {
+        let finished = older(parent);
+        apart.here.ask(meh_link::api::order::Finished { finished })
+    };
+    send(parent).await.unwrap();
+    apart.hears(&apart.there, parent, &["Old"]).await;
+    let nobody = ThreadId::made_at(9);
+    send(nobody).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_woken_in_line_is_about_to_start_for_other_devices_too() {
+    let mut apart = Apart::new().await;
+    apart.links().await;
+    let thread = apart.starts(&apart.there, "Woken", None).await;
+    let worker = apart.there.worker();
+    let known = async || {
+        let index = apart.net.gateway.index();
+        index.threads.get(&thread).map(|its| its.summary.clone())
+    };
+    let is_over = |its: &Summary| its.seq > 2 && !its.goes_on_by_itself();
+    meh_testing::until(known, |its| its.as_ref().is_some_and(is_over)).await;
+    assert!(worker.hold_turns());
+    worker
+        .wake(thread, "The checks failed.".into())
+        .await
+        .unwrap();
+    worker.settled().await;
+    assert!(worker.summary(thread).unwrap().goes_on_by_itself());
+    let goes_on = |its: &Option<Summary>| its.as_ref().unwrap().goes_on_by_itself();
+    meh_testing::until(known, goes_on).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_a_subthread_that_a_wait_is_for_is_told_once() {
+    let mut apart = Apart::new().await;
+    apart.links().await;
+    let worker = apart.here.worker();
+    let parent = apart.starts(&apart.here, "Parent", None).await;
+    apart.knows(parent).await;
+    worker.settled().await;
+    assert!(worker.hold_turns());
+    let child = apart.starts(&apart.here, "In line", Some(parent)).await;
+    apart.knows(child).await;
+    let wait = Wait {
+        id: WaitId::made_at(1),
+        what: Awaited::Threads {
+            threads: vec![child],
+        },
+        text: "\"In line\"".into(),
+        until_ms: u64::MAX,
+    };
+    worker.wait(parent, wait).await.unwrap();
+    let watching = tokio::spawn(apart.here.clone().watch_waits());
+    worker.delete(child).await.unwrap();
+    let waits = async || worker.summary(parent).unwrap().waits;
+    meh_testing::until(waits, |waits| waits.is_empty()).await;
+    worker.let_turns();
+    let heard = async || worker.last_message(parent).unwrap().unwrap_or_default();
+    let is_told = |heard: &String| heard.contains("You were waiting for");
+    let heard = meh_testing::until(heard, is_told).await;
+    watching.abort();
+    let is_stopped = heard.contains("subthread \"In line\" was stopped");
+    assert!(!(heard.contains("it was deleted") && is_stopped), "{heard}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subthread_on_another_device_is_unread_if_nobody_waits_for_it() {
+    let mut apart = Apart::new().await;
+    apart.links().await;
+    let parent = apart.starts(&apart.there, "Parent", None).await;
+    apart.knows(parent).await;
+    let known = async || apart.net.gateway.index().threads[&parent].summary.clone();
+    meh_testing::until(known, |its| its.seq > 2 && !its.goes_on_by_itself()).await;
+    let child = apart.starts(&apart.here, "Child", Some(parent)).await;
+    let unread = async || apart.here.worker().summary(child).unwrap().unread;
+    meh_testing::until(unread, Option::is_some).await;
+    apart.hears(&apart.there, parent, &["Child"]).await;
+}
