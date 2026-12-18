@@ -31,7 +31,7 @@ export class MessageView implements ItemView {
     this.#key = item.key;
     this.#whose = item.is !== "message" ? "agents" : item.from === "you" ? "yours" : "theirs";
     const answers = answersOf(item);
-    this.#copy = copyButton(context.send, () => this.#said, "Copy message");
+    this.#copy = copyButton(() => context.send({ call: "copy", text: this.#said }), "Copy message");
     const stamp = el("div", { class: "stamp" }, this.#copy, this.#time);
     const from = item.is === "message" && item.from === "thread" && el("div", { class: "from" }, el("span", { class: "mark" }, icon("heard")), el("span", {}, ...drawSender(item.sender, context.send)), stamp);
     this.el = row(item, from, answers !== null && this.#asked(answers.question), this.#words);

@@ -187,7 +187,7 @@ export function codeBlock(text: string, lang: string, send: Send): HTMLElement {
   const isDiff = /^(?:diff|patch|udiff)$/.test(lang);
   const pre = isDiff ? diff(text) : el("pre", { class: "code" }, el("code", {}, text));
   pre.tabIndex = 0;
-  const box: HTMLElement = el("div", { class: "codebox" }, pre, copyButton(send, () => codes.get(box)!));
+  const box: HTMLElement = el("div", { class: "codebox" }, pre, copyButton(() => send({ call: "copy", text: codes.get(box)! })));
   codes.set(box, text);
   return grows(box, (next) => {
     codes.set(box, codes.get(next)!);
@@ -200,13 +200,13 @@ export function codeBlock(text: string, lang: string, send: Send): HTMLElement {
   });
 }
 
-export function copyButton(send: Send, text: () => string, label = "Copy"): HTMLButtonElement {
+export function copyButton(copy: () => void, label = "Copy"): HTMLButtonElement {
   const show = (mark: IconName, says: string) => {
     setIcon(button, mark);
     name(button, says);
   };
   const button = iconButton("copy", label, () => {
-    send({ call: "copy", text: text() });
+    copy();
     show("done", "Copied");
     setTimeout(() => show("copy", label), COPIED_MS);
   });

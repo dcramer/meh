@@ -641,13 +641,15 @@ test("pictures take their place before they arrive, and a click looks at them", 
   assert.equal(await tab.run("return document.querySelector('.more-pictures').textContent"), "+4");
 
   await tab.run("window.tile = [...document.querySelectorAll('.tile')].at(-1); tile.focus(); tile.click()");
-  const about = () => tab.run<string>("return document.querySelector('.viewer-about').innerText");
-  assert.equal(await about(), "settings-4.png, 4 of 8, from Preview");
+  const about = () => tab.run<string>("return ['.viewer-name', '.viewer-count'].map((part) => document.querySelector(part).innerText).join(', ')");
+  assert.equal(await about(), "settings-4.png, 4 of 8");
   await tab.key("ArrowRight");
-  assert.equal(await about(), "settings-5.png, 5 of 8, from Preview");
+  assert.equal(await about(), "settings-5.png, 5 of 8");
   await tab.key("+");
   assert.equal(await tab.run("return document.querySelector('.viewer-stage').classList.contains('zoomed')"), true);
-  await tab.run(`[...document.querySelectorAll(".viewer button")].filter((b) => /Copy|Save/.test(b.textContent)).forEach((b) => b.click())`);
+  await tab.key("-");
+  assert.deepEqual(await tab.run("return [document.querySelector('.viewer-stage').classList.contains('zoomed'), document.querySelector('.viewer [aria-label=\"Zoom out\"]').disabled]"), [false, true]);
+  await tab.run("for (const label of ['Copy', 'Save']) document.querySelector(`.viewer [aria-label=${label}]`).click()");
   const asked = (await calls(tab)).filter((call) => call.call === "copyBlock" || call.call === "saveBlock");
   assert.deepEqual(asked.map((call) => [call.call, "block" in call && call.block]), [["copyBlock", { seq: 19, index: 0 }], ["saveBlock", { seq: 19, index: 0 }]]);
   await tab.key("Escape");

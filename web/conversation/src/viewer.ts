@@ -1,50 +1,48 @@
 import { NOT_LOADED } from "./cards.ts";
-import { el, icon, patch } from "./dom.ts";
+import { el, iconButton } from "./dom.ts";
 import { nameOf, src } from "./gallery.ts";
-import { drawParts } from "./item-view.ts";
 import type { Picture } from "./items.ts";
-import { type Send, copied } from "./markdown-view.ts";
-import * as words from "./words.ts";
+import { type Send, copyButton } from "./markdown-view.ts";
 
 const ZOOM_STEP = 1.5;
 const MOST_ZOOM = 8;
 
 export class Viewer {
   readonly el = el("dialog", { class: "viewer", label: "Image" });
-  #send: Send;
   #pictures: Picture[] = [];
   #at = 0;
   #zoom: number | null = null;
   #stage = el("div", { class: "viewer-stage" });
   #image = el("img");
-  #about = el("p", { class: "viewer-about" });
-  #before = el("button", { class: "button", label: "Previous image", onclick: () => this.#go(-1) }, icon("left"));
-  #after = el("button", { class: "button", label: "Next image", onclick: () => this.#go(1) }, icon("right"));
+  #name = el("p", { class: "viewer-name" });
+  #count = el("span", { class: "viewer-count" });
+  #before = iconButton("left", "Previous image", () => this.#go(-1));
+  #after = iconButton("right", "Next image", () => this.#go(1));
+  #turn = el("div", { class: "viewer-turn" }, this.#before, this.#count, this.#after);
+  #smaller = iconButton("smaller", "Zoom out", () => this.#scale(1 / ZOOM_STEP));
+  #larger = iconButton("larger", "Zoom in", () => this.#scale(ZOOM_STEP));
   #from: HTMLElement | null = null;
   #changed: () => void;
 
   constructor(send: Send, changed: () => void) {
-    this.#send = send;
     this.#changed = changed;
     const block = () => this.#pictures[this.#at]!.ref;
-    const copy = el("button", { class: "button", onclick: () => copied(copy, send, { call: "copyBlock", block: block() }) }, "Copy");
     const bar = el(
       "div",
       { class: "viewer-bar" },
-      this.#about,
-      this.#before,
-      this.#after,
-      el("button", { class: "button", label: "Zoom out", onclick: () => this.#scale(1 / ZOOM_STEP) }, "−"),
-      el("button", { class: "button", label: "Zoom in", onclick: () => this.#scale(ZOOM_STEP) }, "+"),
-      copy,
-      el("button", { class: "button", onclick: () => this.#send({ call: "saveBlock", block: block() }) }, "Save"),
-      el("button", { class: "button main", onclick: () => this.close() }, "Close"),
+      this.#name,
+      this.#turn,
+      this.#smaller,
+      this.#larger,
+      copyButton(() => send({ call: "copyBlock", block: block() })),
+      iconButton("save", "Save", () => send({ call: "saveBlock", block: block() })),
+      iconButton("remove", "Close", () => this.close()),
     );
     this.#stage.append(this.#image);
     this.#stage.addEventListener("click", (event) => event.target === this.#stage && this.close());
-    this.#image.addEventListener("click", () => this.#to(this.#zoom === null ? 1 : null));
+    this.#image.addEventListener("click", () => this.#to(this.#zoom === null ? this.#closer() : null));
     this.#image.onerror = () => this.#stage.replaceChildren(el("p", { class: "still" }, NOT_LOADED));
-    this.el.append(this.#stage, bar);
+    this.el.append(bar, this.#stage);
     this.el.addEventListener("close", () => {
       this.#image.removeAttribute("src");
       if (this.#from?.isConnected) this.#from.focus({ preventScroll: true });
@@ -90,25 +88,41 @@ export class Viewer {
     this.#image.alt = nameOf(picture);
     this.#image.src = src(picture);
     this.#stage.replaceChildren(this.#image);
-    const many = this.#pictures.length > 1;
-    const name = nameOf(picture);
-    const about: words.Part[] = [name || (many ? `Image ${at + 1}` : "Image"), many && name ? `, ${at + 1}` : "", many ? ` of ${this.#pictures.length}` : ""];
-    const from = words.source(picture.by);
-    patch(this.#about, drawParts([...about, ...(from ? [", from ", from] : [])], this.#send));
-    this.#before.hidden = this.#after.hidden = !many;
+    this.#name.textContent = nameOf(picture) || "Image";
+    this.#name.title = typeof picture.by !== "string" && picture.by.action === "read" ? picture.by.subject : this.#name.textContent;
+    this.#count.textContent = `${at + 1} of ${this.#pictures.length}`;
+    this.#turn.hidden = this.#pictures.length === 1;
     this.#before.disabled = at === 0;
     this.#after.disabled = at === this.#pictures.length - 1;
   }
 
+  #whole(): number {
+    const { naturalWidth, naturalHeight } = this.#image;
+    const { clientWidth, clientHeight } = this.#stage;
+    const { paddingLeft, paddingRight, paddingTop, paddingBottom } = getComputedStyle(this.#stage);
+    const across = clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight);
+    const down = clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom);
+    return Math.min(1, across / naturalWidth, down / naturalHeight);
+  }
+
+  #closer(): number {
+    const whole = this.#whole();
+    return whole * ZOOM_STEP < 1 ? 1 : whole * ZOOM_STEP;
+  }
+
   #scale(by: number) {
-    const { naturalWidth, clientWidth } = this.#image;
-    if (naturalWidth) this.#to(Math.min(MOST_ZOOM, Math.max(0.1, (this.#zoom ?? clientWidth / naturalWidth) * by)));
+    if (!this.#image.naturalWidth) return;
+    const whole = this.#whole();
+    const zoom = Math.min(MOST_ZOOM, (this.#zoom ?? whole) * by);
+    this.#to(zoom > whole * 1.01 ? zoom : null);
   }
 
   #to(zoom: number | null) {
     const stage = this.#stage;
     const middle = [(stage.scrollLeft + stage.clientWidth / 2) / stage.scrollWidth, (stage.scrollTop + stage.clientHeight / 2) / stage.scrollHeight] as const;
     this.#zoom = zoom;
+    this.#smaller.disabled = zoom === null;
+    this.#larger.disabled = zoom === MOST_ZOOM;
     stage.classList.toggle("zoomed", zoom !== null);
     this.#image.style.width = zoom === null ? "" : `${this.#image.naturalWidth * zoom}px`;
     if (zoom === null) return;
