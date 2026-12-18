@@ -268,9 +268,9 @@ and `npm ci` in `web/site`.
 | `wordmark-on-dark.svg`, `wordmark-on-light.svg` | The name alone |
 | `face.svg` | One colour or small: a menu bar, a stamp, beside the name in the app's sidebar |
 | `moon.svg`, `sun.svg` | Pictures, from about 100 pixels. Smaller, their lines run together |
-| `banner.png` | The top of a profile. `ios/icon.png` is its picture |
-| `ios/icon.png` | The app and the App Store. iOS rounds it |
-| `ios/icon-dark.png`, `ios/icon-tinted.png` | The same for a dark or tinted home screen. The dark one is also the front layer in Icon Composer |
+| `banner.png` | The top of a profile. `android/play-icon.png` is its picture |
+| `ios/icon.png` | The app by day, and the App Store: the sun. iOS rounds it |
+| `ios/icon-dark.png`, `ios/icon-tinted.png` | The app on a dark or tinted home screen: the moon, with the sun's face, size and place. The dark one is also the front layer in Icon Composer |
 | `android/foreground.png` | In front of `primary`, at 108 dp. Android cuts the shape |
 | `android/monochrome.svg` | Themed icons |
 | `android/notification.svg` | Notifications, which only use its shape |
