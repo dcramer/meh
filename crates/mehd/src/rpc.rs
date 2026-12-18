@@ -11,6 +11,8 @@ use tokio::{
 };
 
 pub const INTERNAL: i64 = -32603;
+pub const INVALID: i64 = -32600;
+pub const NOT_FOUND: i64 = -32002;
 
 pub fn log_errors(name: &str, child: &mut Child) {
     let Some(stderr) = child.stderr.take() else {

@@ -35,6 +35,17 @@ turns what it says into events. Past that point, nothing in meh needs to know wh
 meh knows which session belongs to which thread. That's how an agent goes on where it left off after a
 restart, a pause or a week.
 
+Sessions can go missing. Claude Code, for one, deletes its own after 30 days. The next message then starts a new
+session, which first gets what the log has:
+
+| It hears | It doesn't |
+| --- | --- |
+| What you, it and other threads said | What it read, and what its commands printed |
+| What it ran and edited | Pictures, only that there were some |
+| Its plan, its pull request, its open question and what it waits for | In a long thread, what came between the first message and the latest |
+
+The thread says when that happened. Other trouble, such as a sign-in that stopped working or files it can't read, leaves the session alone.
+
 ## How they differ
 
 | | Claude Code | Codex | Antigravity |

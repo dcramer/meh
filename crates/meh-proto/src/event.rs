@@ -263,6 +263,8 @@ pub enum EventKind {
     },
     SubthreadFinished {
         thread: ThreadId,
+        #[serde(default)]
+        title: String,
         summary: String,
         #[serde(default)]
         end: SubthreadEnd,
@@ -499,6 +501,7 @@ mod tests {
             },
             EventKind::SubthreadFinished {
                 thread,
+                title: text(),
                 summary: text(),
                 end: SubthreadEnd::Stopped,
             },

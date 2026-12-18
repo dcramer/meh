@@ -23,7 +23,10 @@ put('node_modules/@anthropic-ai/claude-agent-sdk/sdk.js', `
   });
   export const query = ({ options }) => ({
     accountInfo: async () => {
-      if (options.resume === 'gone') throw new Error('no such session');
+      if (options.resume === 'broken') throw new Error('it crashed');
+      if (options.resume === 'gone') {
+        throw Object.assign(new Error('no such session'), { startupFailureReason: 'resume_target_not_found' });
+      }
       return options;
     },
     supportedModels: async () => [],
@@ -202,20 +205,22 @@ test('a plan token on the device keeps paying, whatever else is set up', async (
   assert.equal((await given({}, { claude, as_it_is: true })).settings, undefined);
 });
 
-test('a thread that could not start can be started again', async () => {
+test('a thread that could not start says if its session is gone, and can be started again', async () => {
   const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], { stdio: ['pipe', 'pipe', 'inherit'] });
   const start = (id, resume) =>
-    sidecar.stdin.write(JSON.stringify({ id, method: 'start', params: { claude, thread: 'one', resume } }) + '\n');
+    sidecar.stdin.write(JSON.stringify({ id, method: 'start', params: { claude, thread: 'one', resume, as_it_is: true } }) + '\n');
   const replies = [];
   start(1, 'gone');
   for await (const line of createInterface({ input: sidecar.stdout })) {
     const reply = JSON.parse(line);
     if (!reply.id) continue;
-    replies.push(reply.error?.message ?? 'started');
-    if (replies.length === 2) sidecar.stdin.end();
-    else start(2);
+    replies.push(reply.error ?? reply.result);
+    if (replies.length === 1) start(2, 'broken');
+    else if (replies.length === 2) start(3);
+    else sidecar.stdin.end();
   }
-  assert.deepEqual(replies, ['no such session', 'started']);
+  const gone = { code: -32002, message: 'no such session' };
+  assert.deepEqual(replies, [gone, { message: 'it crashed' }, { account: null }]);
 });
 
 test('a key is never put on the command line of an older Claude Code', async () => {

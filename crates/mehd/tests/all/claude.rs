@@ -1,6 +1,7 @@
-mod network;
-
-use crate::host::Meh;
+use crate::{
+    host::Meh,
+    network::{Asked, Certificate, PretendAnthropic, is_for_a_name, without_the_internet},
+};
 use meh_proto::{
     content::Block,
     event::{EventKind, ModelChoice, TurnEnd},
@@ -18,7 +19,6 @@ use mehd::{
     tools::definitions::INSTRUCTIONS,
     worker::{NewThread, Update, Worker},
 };
-use network::{Asked, Certificate, PretendAnthropic, is_for_a_name, without_the_internet};
 use serde_json::{Value, json};
 use std::{
     os::unix::fs::PermissionsExt,

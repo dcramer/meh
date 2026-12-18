@@ -45,6 +45,7 @@ pub const ANTIGRAVITY: Rules = &[
     ("authenticate", &["methodId"]),
     ("session/new", &["cwd", "mcpServers"]),
     ("session/resume", &["sessionId", "cwd", "mcpServers"]),
+    ("session/load", &["sessionId", "cwd", "mcpServers"]),
     (
         "session/set_config_option",
         &["sessionId", "configId", "value"],

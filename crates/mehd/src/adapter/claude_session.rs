@@ -1,10 +1,10 @@
 use super::{
-    Agent, Capabilities, Host, Output, Reply, SignIn,
+    Agent, Capabilities, Host, NotStarted, Output, Reply, SignIn,
     background::{LOOKS_EVERY, Watching},
     claude::{CAPABILITIES, Translator},
     title,
 };
-use crate::rpc::{self, Incoming, Peer, RpcError};
+use crate::rpc::{self, Incoming, NOT_FOUND, Peer, RpcError};
 use crate::{
     install::{
         Program,
@@ -147,7 +147,7 @@ impl Sidecar {
         environment: &BTreeMap<String, String>,
         instructions: &str,
         program: &std::path::Path,
-    ) -> Result<(Claude, mpsc::UnboundedReceiver<Output>), String> {
+    ) -> Result<(Claude, mpsc::UnboundedReceiver<Output>), NotStarted> {
         let (notes, inbox) = mpsc::unbounded_channel();
         self.routes.lock().unwrap().insert(launch.thread, notes);
         let session = launch.resume.clone().unwrap_or_else(new_session_id);
@@ -175,7 +175,10 @@ impl Sidecar {
             Ok(started) => started,
             Err(error) => {
                 self.routes.lock().unwrap().remove(&launch.thread);
-                return Err(error.to_string());
+                return Err(match error {
+                    RpcError::Refused(NOT_FOUND, _) => NotStarted::SessionGone,
+                    error => error.to_string().into(),
+                });
             }
         };
         let (outputs, receiver) = mpsc::unbounded_channel();
@@ -189,7 +192,7 @@ impl Sidecar {
             outputs,
         };
         match pays_instead(&started["account"], sign_in) {
-            Some(way) => Err(paid_by_another(&way)),
+            Some(way) => Err(paid_by_another(&way).into()),
             None => Ok((claude, receiver)),
         }
     }

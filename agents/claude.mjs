@@ -6,6 +6,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
+const NOT_FOUND = -32002;
+
 const threads = new Map();
 
 const write = process.stdout.write.bind(process.stdout);
@@ -341,12 +343,13 @@ const methods = {
     session.choice = { model: params.model, effort: params.effort };
     threads.set(params.thread, session);
     try {
-      const account = keepsToOneAccount(params) ? await session.claude.accountInfo() : null;
+      const account = await session.claude.accountInfo();
       session.over = pump(params, session);
-      return { account };
+      return { account: keepsToOneAccount(params) ? account : null };
     } catch (cause) {
       threads.delete(params.thread);
       session.claude.close();
+      if (cause.startupFailureReason === 'resume_target_not_found') cause.code = NOT_FOUND;
       throw cause;
     }
   },
@@ -416,7 +419,7 @@ createInterface({ input: process.stdin })
       if (!Object.hasOwn(methods, method)) throw new Error(`no such method: ${method}`);
       send({ id, result: await methods[method](params) });
     } catch (cause) {
-      send({ id, error: { message: cause.message } });
+      send({ id, error: { code: cause.code, message: cause.message } });
     }
   })
   .on('close', () => {

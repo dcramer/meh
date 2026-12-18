@@ -1,5 +1,5 @@
 use super::{
-    Agent, Capabilities, Cloud, Output, Reply, SignIn,
+    Agent, Capabilities, Cloud, NotStarted, Output, Reply, SignIn,
     acp::{CAPABILITIES, SIGN_IN_NEEDED, Translator},
     process::Process,
     terms,
@@ -8,7 +8,7 @@ use crate::{
     install::Program,
     now_ms,
     processes::Environment,
-    rpc::{self, INTERNAL, Incoming, Peer, RpcError},
+    rpc::{self, INTERNAL, Incoming, NOT_FOUND, Peer, RpcError},
 };
 use meh_proto::{
     content::{Block, Data},
@@ -38,6 +38,8 @@ pub enum SessionError {
     Rpc(#[from] RpcError),
     #[error("Antigravity sent a reply meh doesn't understand: {0}")]
     Unexpected(&'static str),
+    #[error("Antigravity doesn't have that session anymore")]
+    Gone,
     #[error("Antigravity didn't answer")]
     Silent,
     #[error("nothing is running")]
@@ -45,6 +47,15 @@ pub enum SessionError {
 }
 
 type Result<T> = std::result::Result<T, SessionError>;
+
+impl From<SessionError> for NotStarted {
+    fn from(error: SessionError) -> Self {
+        match error {
+            SessionError::Gone => Self::SessionGone,
+            error => Self::Because(error.to_string()),
+        }
+    }
+}
 
 const HOOK: &str = "MEH_HOOK";
 
@@ -289,6 +300,17 @@ fn refuse(peer: &Peer, id: Value, method: &str) {
     };
 }
 
+async fn resume(peer: &Peer, session: Value) -> Result<Value> {
+    let refused = match peer.request("session/resume", session.clone()).await {
+        Err(refused @ RpcError::Refused(INTERNAL | NOT_FOUND, _)) => refused,
+        resumed => return Ok(resumed?),
+    };
+    match peer.request("session/load", session).await {
+        Err(RpcError::Refused(NOT_FOUND, _)) => Err(SessionError::Gone),
+        _ => Err(refused.into()),
+    }
+}
+
 pub struct Options {
     pub folder: PathBuf,
     pub resume: Option<String>,
@@ -333,7 +355,7 @@ impl Session {
         let (mut opened, id) = match options.resume {
             Some(id) => {
                 asked["sessionId"] = json!(id);
-                (peer.request("session/resume", asked).await?, id)
+                (resume(&peer, asked).await?, id)
             }
             None => {
                 let opened = peer.request("session/new", asked).await?;
@@ -781,6 +803,41 @@ mod tests {
         };
         let (session, ()) = tokio::join!(start, agys);
         assert_eq!(session.unwrap().0.id, SESSION);
+    }
+
+    #[tokio::test]
+    async fn only_a_session_antigravity_says_isnt_there_is_gone() {
+        let unreadable = "Failed to read session; retry, or load it with session/load";
+        let resumed = async |refused: (i64, &str), loaded: std::result::Result<Value, i64>| {
+            let (mut agy, reader, writer) = wires();
+            let options = options(Some(SESSION), choice("", None));
+            let start = Session::start(reader, writer, options);
+            let agys = async {
+                let hello = agy.hears("initialize").await;
+                agy.answer(&hello, json!({})).await;
+                let resume = agy.hears("session/resume").await;
+                agy.refuse(&resume, refused.0, refused.1).await;
+                if refused.0 == SIGN_IN_NEEDED {
+                    return;
+                }
+                let load = agy.hears("session/load").await;
+                assert_eq!(load["params"], resume["params"]);
+                match loaded {
+                    Ok(opened) => agy.answer(&load, opened).await,
+                    Err(code) => agy.refuse(&load, code, "no").await,
+                }
+            };
+            tokio::join!(start, agys).0.map(drop).unwrap_err()
+        };
+        let gone = resumed((INTERNAL, unreadable), Err(NOT_FOUND)).await;
+        assert_eq!(NotStarted::from(gone), NotStarted::SessionGone);
+        for loaded in [Err(INTERNAL), Err(SIGN_IN_NEEDED), Ok(json!({}))] {
+            let trouble = resumed((INTERNAL, unreadable), loaded).await;
+            let because = NotStarted::Because(unreadable.to_owned());
+            assert_eq!(NotStarted::from(trouble), because);
+        }
+        let signed_out = resumed((SIGN_IN_NEEDED, "Sign in"), Ok(json!({}))).await;
+        assert_eq!(signed_out.to_string(), "Sign in");
     }
 
     #[tokio::test]

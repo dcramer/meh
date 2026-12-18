@@ -140,6 +140,8 @@ pub struct Local {
     pub is_stopping: bool,
     #[serde(default)]
     pub cut_offs: Vec<u64>,
+    #[serde(default)]
+    pub starts_over: bool,
 }
 
 impl Local {

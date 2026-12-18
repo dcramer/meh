@@ -1,5 +1,5 @@
 use super::{
-    Agent, Capabilities, Output, Reply, SignIn,
+    Agent, Capabilities, NotStarted, Output, Reply, SignIn,
     codex::{CAPABILITIES, Translator},
     process::Process,
     terms,
@@ -7,7 +7,7 @@ use super::{
 use crate::{
     now_ms,
     processes::Environment,
-    rpc::{self, Incoming, Peer, RpcError},
+    rpc::{self, INVALID, Incoming, Peer, RpcError},
 };
 use meh_proto::{
     content::{Block, Data},
@@ -39,6 +39,8 @@ pub enum SessionError {
     Unexpected(&'static str),
     #[error("{0}")]
     Refused(String),
+    #[error("Codex doesn't have that session anymore")]
+    Gone,
     #[error("nothing is running")]
     NotRunning,
     #[error("that question was already answered or withdrawn")]
@@ -47,7 +49,21 @@ pub enum SessionError {
 
 type Result<T> = std::result::Result<T, SessionError>;
 
+impl From<SessionError> for NotStarted {
+    fn from(error: SessionError) -> Self {
+        match error {
+            SessionError::Gone => Self::SessionGone,
+            error => Self::Because(error.to_string()),
+        }
+    }
+}
+
 const LET_GO: Duration = Duration::from_secs(20);
+
+fn says_its_gone(error: &RpcError, session: &str) -> bool {
+    let words = format!("no rollout found for thread id {session}");
+    *error == RpcError::Refused(INVALID, words)
+}
 
 pub struct Options {
     pub folder: PathBuf,
@@ -355,9 +371,9 @@ impl Session {
             "sandbox": "danger-full-access",
             "config": instead_of(&theirs, options.config),
         });
-        let method = match options.resume {
+        let method = match &options.resume {
             Some(id) => {
-                params["threadId"] = id.into();
+                params["threadId"] = json!(id);
                 "thread/resume"
             }
             None => "thread/start",
@@ -369,6 +385,11 @@ impl Session {
                     if error.to_string().contains("active writer") && Instant::now() < patience =>
                 {
                     tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+                Err(error)
+                    if (options.resume.as_ref()).is_some_and(|id| says_its_gone(&error, id)) =>
+                {
+                    return Err(SessionError::Gone);
                 }
                 reply => break reply?,
             }
@@ -727,6 +748,23 @@ mod tests {
 
     fn turn(method: &str, status: &str) -> Value {
         json!({"method": method, "params": {"threadId": "main", "turn": {"id": "t1", "status": status}}})
+    }
+
+    #[test]
+    fn only_a_session_codex_cant_find_is_gone() {
+        let is_gone = |code, words: &str| {
+            says_its_gone(&RpcError::Refused(code, words.to_owned()), "019da681")
+        };
+        assert!(is_gone(INVALID, "no rollout found for thread id 019da681"));
+        let unreadable = "failed to read thread: no rollout found for thread id 019da681";
+        assert!(!is_gone(INVALID, unreadable));
+        assert!(!is_gone(INVALID, "no rollout found for thread id 019d9c14"));
+        let internal = rpc::INTERNAL;
+        assert!(!is_gone(
+            internal,
+            "no rollout found for thread id 019da681"
+        ));
+        assert!(!says_its_gone(&RpcError::Closed, "019da681"));
     }
 
     #[test]

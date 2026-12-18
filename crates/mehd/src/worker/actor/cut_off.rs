@@ -205,15 +205,19 @@ impl Actor {
         true
     }
 
-    fn put_back(&mut self, by: CutOff) {
+    pub(super) fn put_back(&mut self, by: CutOff) {
         let unheard = self.local.unheard.take();
         let may_be_known = unheard.is_some();
         if let Some(unheard) = unheard {
             self.local.delivered = self.local.delivered.min(unheard.delivered);
-            self.local.notes.splice(0..0, unheard.notes);
             if unheard.in_a_new_session {
                 self.local.session = None;
+                let told = unheard.notes.into_iter().chain(self.local.nudge.take());
+                let told = told.collect::<Vec<_>>().join("\n\n");
+                self.local.nudge = (!told.is_empty()).then_some(told);
+                return;
             }
+            self.local.notes.splice(0..0, unheard.notes);
         }
         if self.local.session.is_none() {
             return;
@@ -242,14 +246,17 @@ impl Actor {
         if may_be_known {
             words.push("You may already have had what comes with this.".to_owned());
         }
-        if self.summary.question.is_some() {
-            words.push(format!(
-                "Your question \"{}\" is still open. The answer comes as a message, so don't \
-                 ask it again.",
-                asked.unwrap_or_default()
-            ));
-        }
+        words.extend(self.what_is_open(asked.as_deref()));
         words.join(" ")
+    }
+
+    pub(super) fn what_is_open(&self, asked: Option<&str>) -> Option<String> {
+        self.summary.question?;
+        Some(format!(
+            "Your question \"{}\" is still open. The answer comes as a message, so don't ask it \
+             again.",
+            asked.unwrap_or_default()
+        ))
     }
 
     fn nudge_once(&mut self, key: &str, text: String) {

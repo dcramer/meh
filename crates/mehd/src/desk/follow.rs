@@ -1,7 +1,7 @@
 use crate::{
     desk::Desk,
     log_error,
-    worker::{Update, WorkerError},
+    worker::{Update, WorkerError, news_of},
 };
 use meh_link::api::Finished;
 use meh_proto::{
@@ -33,16 +33,6 @@ fn is_over(end: &TurnEnd, summary: &Summary) -> bool {
             TurnEnd::Failed { .. } => true,
             TurnEnd::Interrupted => !summary.is_busy() && !goes_on,
         }
-}
-
-pub fn news_of(title: &str, end: SubthreadEnd, summary: &str) -> String {
-    match end {
-        SubthreadEnd::Finished => format!("Your subthread \"{title}\" finished: {summary}"),
-        SubthreadEnd::Stopped => format!("Your subthread \"{title}\" was stopped."),
-        SubthreadEnd::Failed => {
-            format!("Your subthread \"{title}\" didn't finish. {summary}")
-        }
-    }
 }
 
 impl Desk {
@@ -135,6 +125,7 @@ impl Desk {
                 parent,
                 EventKind::SubthreadFinished {
                     thread,
+                    title: title.to_owned(),
                     summary,
                     end,
                 },

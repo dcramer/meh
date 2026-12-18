@@ -2,8 +2,10 @@ mod claude;
 mod cli;
 mod codex;
 mod gateway;
+mod gone;
 mod host;
 mod moving;
+mod network;
 mod real;
 
 use std::path::Path;

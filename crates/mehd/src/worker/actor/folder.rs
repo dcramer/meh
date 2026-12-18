@@ -268,9 +268,11 @@ pub(super) async fn finished(script: Option<&mut SettingUp>) -> std::result::Res
     }
 }
 
+pub(super) const SETUP_STEP: &str = "setup";
+
 fn setup_step(script: &str, status: StepStatus, error: Option<String>) -> EventKind {
     EventKind::Step(Step {
-        id: "setup".to_owned(),
+        id: SETUP_STEP.to_owned(),
         kind: StepKind::Run,
         subject: script.to_owned(),
         status,

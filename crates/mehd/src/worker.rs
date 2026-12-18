@@ -16,8 +16,8 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     event::{
-        Archived, CutOff, Event, EventKind, Live, ModelChoice, PrState, Sender, Usage, Wait,
-        WaitEnd,
+        Archived, CutOff, Event, EventKind, Live, ModelChoice, PrState, Sender, SubthreadEnd,
+        Usage, Wait, WaitEnd,
     },
     gist,
     id::{BlobId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
@@ -253,6 +253,16 @@ impl Shared {
 pub struct Worker {
     shared: Arc<Shared>,
     threads: Arc<Mutex<HashMap<ThreadId, mpsc::UnboundedSender<Ask>>>>,
+}
+
+pub fn news_of(title: &str, end: SubthreadEnd, summary: &str) -> String {
+    match end {
+        SubthreadEnd::Finished => format!("Your subthread \"{title}\" finished: {summary}"),
+        SubthreadEnd::Stopped => format!("Your subthread \"{title}\" was stopped."),
+        SubthreadEnd::Failed => {
+            format!("Your subthread \"{title}\" didn't finish. {summary}")
+        }
+    }
 }
 
 impl Worker {

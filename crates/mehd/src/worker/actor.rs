@@ -1,5 +1,6 @@
 pub(super) mod cut_off;
 pub(super) mod folder;
+pub(super) mod starting_over;
 
 use super::{Ask, Command, MOST_WAITS, Over, Result, Shared, Update, WorkerError};
 use crate::{
@@ -44,11 +45,15 @@ struct Queued {
     from_a_person: bool,
 }
 
-fn texts(content: &[Block]) -> impl Iterator<Item = String> {
+pub(super) fn texts(content: &[Block]) -> impl Iterator<Item = String> {
     content.iter().filter_map(|block| match block {
         Block::Text { text } => Some(text.clone()),
         _ => None,
     })
+}
+
+fn answered(asked: &str, answer: &str) -> String {
+    format!("The person answered your question \"{asked}\": {answer}")
 }
 
 fn sentence(error: &str) -> String {
@@ -433,7 +438,7 @@ impl Actor {
                     .store
                     .with(|store| store.question(self.thread))?;
                 let asked = asked.unwrap_or_default();
-                let answered = format!("The person answered your question \"{asked}\": {answer}");
+                let answered = answered(&asked, &answer);
                 if native {
                     let (agent, _) = self.agent.as_ref().ok_or(WorkerError::NoQuestion)?;
                     agent
@@ -888,24 +893,17 @@ impl Actor {
     async fn launch_and_send(&mut self, content: &[Block], queued: Option<Queued>) {
         let model = &self.summary.choice.model;
         self.agent.take_if(|(agent, _)| !agent.can_run(model));
+        let (mut is_new, mut so_far) = (false, None);
         if self.agent.is_none() {
-            let title = self.summary.title.clone();
-            let launch = Launch {
-                thread: self.thread,
-                title: self.local.titled.then_some(title),
-                profile: self.summary.profile,
-                folder: self.local.worktree.path.clone(),
-                resume: self.local.session.clone(),
-                choice: self.summary.choice.clone(),
-                port: self.local.port,
-            };
-            match self.shared.launcher.launch(launch).await {
-                Ok((agent, _)) if !agent.is_signed_in() => {
+            match self.start_agent(content, queued.is_none()).await {
+                Ok(((agent, _), _)) if !agent.is_signed_in() => {
                     return self.start_unheard(content, queued.as_ref());
                 }
-                Ok(running) => {
+                Ok((running, before)) => {
+                    (is_new, so_far) = (self.local.session.is_none(), before);
                     self.local.session = Some(running.0.session());
                     self.agent = Some(running);
+                    self.save();
                 }
                 Err(error) => {
                     meh_telemetry::report!(
@@ -923,12 +921,19 @@ impl Actor {
         }
         self.handed(queued.as_ref());
         let choice = self.summary.choice.clone();
-        let content = self.with_notes(content, queued.is_none());
+        let mut content = self.with_notes(content, queued.is_none());
+        content.splice(0..0, so_far.as_deref().map(note));
         let Some((agent, _)) = &mut self.agent else {
             return;
         };
         let names_threads = agent.capabilities().names_threads;
         if let Err(error) = agent.send(&content, &choice).await {
+            if is_new {
+                self.agent = None;
+                self.put_back(CutOff::Agent);
+                let queued = self.queued().ok().flatten();
+                self.hold(queued.as_ref());
+            }
             return self.fail(error);
         }
         if !self.local.titled && !names_threads {
@@ -946,6 +951,19 @@ impl Actor {
             }
         }
         Ok(())
+    }
+
+    fn how_to_launch(&self) -> Launch {
+        let title = self.summary.title.clone();
+        Launch {
+            thread: self.thread,
+            title: self.local.titled.then_some(title),
+            profile: self.summary.profile,
+            folder: self.local.worktree.path.clone(),
+            resume: self.local.session.clone(),
+            choice: self.summary.choice.clone(),
+            port: self.local.port,
+        }
     }
 
     fn start_unheard(&mut self, content: &[Block], queued: Option<&Queued>) {
@@ -1111,7 +1129,11 @@ impl Actor {
                     self.save();
                 }
                 let had_unread = self.summary.unread.is_some();
+                let has_started = kind == EventKind::TurnStarted;
                 self.record(kind);
+                if has_started {
+                    self.say_it_started_over();
+                }
                 if went_well && !had_unread && self.had_nothing_for_you() {
                     self.record(EventKind::Unread { unread: false });
                 }

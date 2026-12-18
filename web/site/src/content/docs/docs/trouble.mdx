@@ -27,6 +27,8 @@ Run `meh doctor` on the device with the problem. It says what's wrong and what t
 | **Offline after a restart, or once you log out** | mehd only runs there while you're logged in, or nothing starts it | Linux: `sudo loginctl enable-linger $USER`. Mac: log in. Without systemd: `meh start` each time |
 | **A thread won't start** | No worker fits | The message says why. See [Where a thread runs](/docs/placement/) |
 | **“It keeps being cut off, so now it waits for you”** | mehd or the agent stopped more than three times in an hour while this ran | Look at what the turn was doing, such as using up the device's memory. Then send a message |
+| **“…own record of this thread is gone, so it started over from meh's”** | The agent's own files for it were deleted | Nothing. If it forgot a detail, say it again. See [what it hears](/docs/agents/#two-records-of-one-conversation) |
+| **“…can't find this thread's session, but it may still be there”** | meh can't look in one of the agent's folders, so it doesn't start over yet | Make the folder in the message readable for your user, or mount its drive. Then send a message |
 | **“Something in this thread keeps going wrong in meh”** | The same bug came up more than three times in 10 minutes | Run `meh restart` on that device, then send a message |
 | **“The disk on atlas is full”** | meh can't write the thread's log, so it stopped the agent | Make some room there. Deleting threads you're done with helps. Then send a message |
 | **A thread is paused** | The account's limit ran out | Wait. It goes on by itself |

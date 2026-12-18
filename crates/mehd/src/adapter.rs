@@ -63,7 +63,7 @@ pub struct Capabilities {
     pub names_threads: bool,
 }
 
-pub type Reply<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
+pub type Reply<'a, T, E = String> = Pin<Box<dyn Future<Output = Result<T, E>> + Send + 'a>>;
 
 pub trait Agent: Send + Sync {
     fn session(&self) -> String;
@@ -138,6 +138,20 @@ pub struct Launch {
     pub port: Option<u16>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum NotStarted {
+    #[error("the agent's own session is gone")]
+    SessionGone,
+    #[error("{0}")]
+    Because(String),
+}
+
+impl From<String> for NotStarted {
+    fn from(error: String) -> Self {
+        Self::Because(error)
+    }
+}
+
 pub type Running = (Box<dyn Agent>, mpsc::UnboundedReceiver<Output>);
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -197,7 +211,7 @@ pub trait Host: Send + Sync {
 pub type Work<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
 pub trait Launcher: Send + Sync {
-    fn launch(&self, launch: Launch) -> Reply<'_, Running>;
+    fn launch(&self, launch: Launch) -> Reply<'_, Running, NotStarted>;
     fn harness(&self, _: ProfileId) -> Option<Harness> {
         None
     }

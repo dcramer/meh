@@ -3,12 +3,13 @@ use super::{
         MOST_WAKES, NOBODY_ASKED, WRITE_AGAIN,
         cut_off::MOST_CUT_OFFS,
         folder::{CLEANUP_LIMIT, SETUP_LIMIT},
+        starting_over::{MOST_DONE, MOST_SAID},
         waits_for_you,
     },
     *,
 };
 use crate::adapter::{
-    Agent, Capabilities, Inspected, Launch, NotSignedIn, Output, Reply, Running, SignIn,
+    Agent, Capabilities, Inspected, Launch, NotSignedIn, NotStarted, Output, Reply, Running, SignIn,
 };
 use crate::aside::tests::goes_on_while_locked;
 use crate::spare::Spare;
@@ -16,7 +17,10 @@ use crate::update::hold::Hold;
 use meh_link::api::UnsavedFolder;
 use meh_proto::{
     content::Data,
-    event::{BackgroundTask, Step, StepKind, StepStatus, TurnEnd},
+    event::{
+        BackgroundTask, Checks, PlanItem, PlanStatus, PrState, PullRequest, Sender, Step, StepKind,
+        StepStatus, SubthreadEnd, TurnEnd,
+    },
     profile::Harness,
     thread::Mark,
 };
@@ -31,6 +35,8 @@ struct Script {
     steers_at_once: bool,
     signed_out: bool,
     broken: bool,
+    wont_listen: bool,
+    gone: Vec<String>,
     too_old_for: Option<String>,
     panics: usize,
     wont_stop: bool,
@@ -82,7 +88,7 @@ impl Fake {
 
 impl Agent for Fake {
     fn session(&self) -> String {
-        "session-1".into()
+        format!("session-{}", self.0.lock().unwrap().gone.len() + 1)
     }
     fn capabilities(&self) -> Capabilities {
         let script = self.0.lock().unwrap();
@@ -96,6 +102,9 @@ impl Agent for Fake {
     fn send<'a>(&'a mut self, content: &'a [Block], _: &'a ModelChoice) -> Reply<'a, ()> {
         self.hear("send", content);
         self.panic_if_told_to();
+        if self.0.lock().unwrap().wont_listen {
+            return Box::pin(async { Err("it won't listen".to_owned()) });
+        }
         self.say(EventKind::TurnStarted);
         Box::pin(async { Ok(()) })
     }
@@ -128,12 +137,18 @@ impl Agent for Fake {
 }
 
 impl Launcher for Fake {
-    fn launch(&self, launch: Launch) -> Reply<'_, Running> {
+    fn launch(&self, launch: Launch) -> Reply<'_, Running, NotStarted> {
         let mut script = self.0.lock().unwrap();
-        script.launches.push(launch.resume);
+        script.launches.push(launch.resume.clone());
         script.titles.push(launch.title);
+        if launch
+            .resume
+            .is_some_and(|session| script.gone.contains(&session))
+        {
+            return Box::pin(async { Err(NotStarted::SessionGone) });
+        }
         if script.broken {
-            return Box::pin(async { Err("Codex isn't signed in here".to_owned()) });
+            return Box::pin(async { Err("Codex isn't signed in here".to_owned().into()) });
         }
         if script.signed_out {
             return Box::pin(async { Ok(NotSignedIn::running()) });
@@ -1667,6 +1682,483 @@ async fn a_turn_whose_agent_died_carries_on_with_a_new_one() {
     );
     assert_eq!(bench.launches(), [None, Some("session-1".into())]);
     assert_eq!(bench.times(thread, is_over), 0);
+}
+
+fn says_it_started_over(kind: &EventKind) -> bool {
+    says(kind, "own record of this thread is gone")
+}
+
+impl Bench {
+    async fn started_over(&mut self) {
+        self.until(says_it_started_over).await;
+    }
+
+    async fn says(&mut self, text: &str) {
+        let said = EventKind::AgentMessage {
+            id: MessageId::made_at(1),
+            content: vec![Block::text(text)],
+        };
+        self.fake.say(said.clone());
+        self.until(|kind| *kind == said).await;
+    }
+
+    fn lose_the_session(&mut self) {
+        let mut script = self.fake.0.lock().unwrap();
+        let next = script.gone.len() + 1;
+        script.gone.push(format!("session-{next}"));
+        drop(script);
+        self.restart();
+    }
+
+    async fn thread_that_lost_its_session(&mut self) -> ThreadId {
+        let thread = self.thread("What colour is the shed?").await;
+        self.started().await;
+        self.says("It's teal.").await;
+        self.finish().await;
+        self.lose_the_session();
+        thread
+    }
+}
+
+fn so_far(heard: &str) -> &str {
+    let (so_far, _) = heard.split_once("\n</meh-note>").expect(heard);
+    so_far.strip_prefix("send <meh-note>\n").expect(heard)
+}
+
+#[tokio::test]
+async fn a_thread_whose_session_is_gone_starts_over_from_mehs_log() {
+    let mut bench = Bench::new();
+    let thread = bench.thread_that_lost_its_session().await;
+    bench.say_as_a_person(thread, "Paint the door too.").await;
+    bench.started().await;
+    bench.started_over().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    let past = "The person: What colour is the shed?\n\nYou: It's teal.";
+    assert!(so_far(&heard).ends_with(past), "{heard}");
+    assert!(
+        heard.ends_with("</meh-note>+Paint the door too."),
+        "{heard}"
+    );
+    let first = Some("session-1".to_owned());
+    assert_eq!(bench.launches(), [None, first, None]);
+    let title = bench.fake.0.lock().unwrap().titles.pop().unwrap();
+    let kept = Some("What colour is the shed?");
+    assert_eq!(title.as_deref(), kept, "it isn't named after the note");
+    assert_eq!(bench.times(thread, says_it_started_over), 1);
+    assert_eq!(bench.times(thread, is_cut_off), 0);
+    bench.says("Done.").await;
+    assert_eq!(bench.finish().await.mark(), Mark::Idle);
+
+    bench.restart();
+    bench.say_as_a_person(thread, "And the fence.").await;
+    bench.started().await;
+    assert_eq!(bench.fake.heard().pop().unwrap(), "send And the fence.");
+    let second = Some("session-2".to_owned());
+    assert_eq!(bench.launches().pop().unwrap(), second);
+    assert_eq!(bench.times(thread, says_it_started_over), 1);
+}
+
+#[tokio::test]
+async fn any_other_trouble_leaves_the_session_alone() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.says("Done.").await;
+    bench.finish().await;
+    bench.restart();
+    bench.fake.0.lock().unwrap().broken = true;
+    bench.say_as_a_person(thread, "two").await;
+    bench.until(is_over).await;
+    bench.fake.0.lock().unwrap().broken = false;
+    bench.say_as_a_person(thread, "three").await;
+    bench.started().await;
+    assert_eq!(bench.fake.heard().pop().unwrap(), "send two+three");
+    let first = Some("session-1".to_owned());
+    assert_eq!(bench.launches(), [None, first.clone(), first]);
+    assert_eq!(bench.times(thread, says_it_started_over), 0);
+}
+
+#[tokio::test]
+async fn starting_over_can_fail_and_be_tried_again() {
+    for wont_start in [true, false] {
+        let mut bench = Bench::new();
+        let thread = bench.thread_that_lost_its_session().await;
+        bench
+            .worker
+            .note(thread, "The checks passed.".into())
+            .await
+            .unwrap();
+        let trouble = |bench: &Bench, is_on| {
+            let mut script = bench.fake.0.lock().unwrap();
+            script.broken = is_on && wont_start;
+            script.wont_listen = is_on && !wont_start;
+        };
+        trouble(&bench, true);
+        bench.say_as_a_person(thread, "two").await;
+        bench.until(is_over).await;
+        bench.rests().await;
+        trouble(&bench, false);
+        let tries = bench.launches().len();
+        bench.restart();
+        bench.rests().await;
+        assert_eq!(bench.launches().len(), tries, "it waits for a person");
+        bench.say_as_a_person(thread, "three").await;
+        bench.started().await;
+        bench.started_over().await;
+        let heard = bench.fake.heard().pop().unwrap();
+        let new = "</meh-note>+two+three+<meh-note>\nThe checks passed.\n</meh-note>";
+        assert!(heard.ends_with(new), "{heard}");
+        assert_eq!(heard.matches("What colour is the shed?").count(), 1);
+        assert_eq!(bench.launches().pop().unwrap(), None);
+        assert_eq!(bench.times(thread, says_it_started_over), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_new_thread_that_couldnt_be_told_isnt_told_it_worked_before() {
+    let mut bench = Bench::new();
+    bench.fake.0.lock().unwrap().wont_listen = true;
+    let thread = bench.thread("one").await;
+    bench.until(is_over).await;
+    bench.fake.0.lock().unwrap().wont_listen = false;
+    bench.say_as_a_person(thread, "two").await;
+    bench.started().await;
+    assert_eq!(bench.fake.heard().pop().unwrap(), "send one+two");
+    assert_eq!(bench.launches(), [None, None]);
+    assert_eq!(bench.times(thread, says_it_started_over), 0);
+}
+
+#[tokio::test]
+async fn starting_over_is_cut_off_and_nothing_is_lost_or_said_twice() {
+    for is_news in [true, false] {
+        let mut bench = Bench::new();
+        let thread = bench.thread_that_lost_its_session().await;
+        if is_news {
+            let news = "The checks passed.".to_owned();
+            bench.worker.wake(thread, news).await.unwrap();
+        } else {
+            bench.say_as_a_person(thread, "The checks passed.").await;
+        }
+        bench.started().await;
+        bench.started_over().await;
+        let first = bench.fake.heard().pop().unwrap();
+        bench.restart();
+        bench.started().await;
+        assert_eq!(bench.fake.heard().pop().unwrap(), first);
+        for once in ["What colour is the shed?", "The checks passed."] {
+            assert_eq!(first.matches(once).count(), 1, "{once}: {first}");
+        }
+        assert_eq!(bench.launches().pop().unwrap(), None);
+        assert_eq!(bench.times(thread, says_it_started_over), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_turn_that_was_cut_off_goes_on_without_its_session() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.runs("make").await;
+    bench.lose_the_session();
+    bench.started().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    assert!(so_far(&heard).ends_with("The person: one"), "{heard}");
+    assert!(heard.contains("in the middle of: make."), "{heard}");
+    assert_eq!(bench.times(thread, is_over), 0);
+}
+
+#[tokio::test]
+async fn a_new_session_hears_what_was_done_but_not_what_it_gets_anyway() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let id = QuestionId::made_at(1);
+    bench.fake.say(EventKind::Asked {
+        id,
+        question: "Which?".into(),
+        choices: vec![],
+        pick: None,
+        blocks: false,
+    });
+    for (subject, kind, status) in [
+        ("cargo test", StepKind::Run, StepStatus::Failed),
+        ("src/shed.rs", StepKind::Edit, StepStatus::Done),
+        ("src/shed.rs", StepKind::Edit, StepStatus::Done),
+        ("README.md", StepKind::Read, StepStatus::Done),
+    ] {
+        let EventKind::Step(step) = runs(subject) else {
+            unreachable!()
+        };
+        let result = vec![Block::text("a long result")];
+        bench.fake.say(EventKind::Step(Step {
+            kind,
+            status,
+            result,
+            ..step
+        }));
+    }
+    bench.tell(thread, "Never mind.").await;
+    let log = bench.worker.after(thread, 0, 100).unwrap();
+    let [taken_back] = queued(&log)[..] else {
+        panic!("{log:?}")
+    };
+    bench.worker.remove(thread, taken_back).await.unwrap();
+    bench.finish().await;
+    bench.lose_the_session();
+    let device = DeviceId::made_at(1);
+    let answered = bench.worker.answer(thread, id, "The left".into(), device);
+    answered.await.unwrap();
+    bench.started().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    let past = "The person: one\n\nYou asked: Which?\n\nYou ran, and it failed: cargo test\n\n\
+                You edited: src/shed.rs";
+    assert!(so_far(&heard).ends_with(past), "{heard}");
+    assert_eq!(heard.matches("The left").count(), 1, "{heard}");
+}
+
+impl Bench {
+    async fn records(&self, thread: ThreadId, kind: EventKind) {
+        self.worker.record(thread, kind).await.unwrap();
+    }
+
+    async fn is_told_so_far(&mut self, thread: ThreadId, message: &str) -> String {
+        self.lose_the_session();
+        self.say_as_a_person(thread, message).await;
+        self.started().await;
+        let heard = self.fake.heard().pop().unwrap();
+        let (_, past) = so_far(&heard).split_once("\n\n").expect(&heard);
+        past.to_owned()
+    }
+}
+
+#[tokio::test]
+async fn a_new_session_hears_messages_in_the_order_the_last_one_did() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    for text in ["two", "three", "never mind"] {
+        bench.say_as_a_person(thread, text).await;
+    }
+    let log = bench.worker.after(thread, 0, 100).unwrap();
+    let [two, _, never_mind] = queued(&log)[..] else {
+        panic!("{log:?}")
+    };
+    let better = vec![Block::text("two, but better")];
+    bench.worker.edit(thread, two, better).await.unwrap();
+    bench.worker.remove(thread, never_mind).await.unwrap();
+    bench.says("First.").await;
+    bench.finish().await;
+    bench.started().await;
+    bench.says("Second.").await;
+    bench.finish().await;
+    let past = bench.is_told_so_far(thread, "four").await;
+    let expected = "The person: one\n\nYou: First.\n\nThe person: two, but better\n\n\
+                    The person: three\n\nYou: Second.";
+    assert_eq!(past, expected);
+}
+
+#[tokio::test]
+async fn a_new_session_hears_an_answer_where_the_last_one_did() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let ask = bench.worker.ask_user(thread, "Which?".into(), vec![], None);
+    ask.await.unwrap();
+    let question = bench.worker.summary(thread).unwrap().question.unwrap();
+    let device = DeviceId::made_at(1);
+    let answer = bench.worker.answer(thread, question, "Left".into(), device);
+    answer.await.unwrap();
+    bench.says("I'll take the right one meanwhile.").await;
+    bench.finish().await;
+    bench.started().await;
+    bench.finish().await;
+    let past = bench.is_told_so_far(thread, "Left").await;
+    let expected = "The person: one\n\nYou asked: Which?\n\n\
+                    You: I'll take the right one meanwhile.\n\nThe person answered: Left";
+    assert_eq!(past, expected);
+}
+
+#[tokio::test]
+async fn a_new_session_knows_the_others_and_what_is_still_open() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let (kid, sender) = (ThreadId::made_at(7), ThreadId::made_at(8));
+    let title = || "Kid".to_owned();
+    let from = Sender {
+        thread: sender,
+        title: "Other".into(),
+    };
+    let told = EventKind::UserMessage {
+        id: MessageId::made_at(5),
+        content: vec![Block::text("ok")],
+        device: None,
+        queued: true,
+        from: Some(from),
+    };
+    let EventKind::Step(step) = runs("a helper's") else {
+        unreachable!()
+    };
+    let helper = EventKind::Step(Step {
+        status: StepStatus::Done,
+        helper: Some("h".into()),
+        ..step.clone()
+    });
+    let setup = EventKind::Step(Step {
+        id: "setup".into(),
+        status: StepStatus::Done,
+        ..step
+    });
+    let plan = |text: &str, status| EventKind::Plan {
+        items: vec![PlanItem {
+            text: text.into(),
+            status,
+        }],
+    };
+    let ended = |title: &str, summary: &str, end| EventKind::SubthreadFinished {
+        thread: kid,
+        title: title.into(),
+        summary: summary.into(),
+        end,
+    };
+    let finished_as = |title, summary| ended(title, summary, SubthreadEnd::Finished);
+    let pr = PullRequest {
+        number: 7,
+        url: "https://github.com/acme/api/pull/7".into(),
+        state: PrState::Open,
+        checks: Checks::Pending,
+        changes_requested: false,
+    };
+    bench.records(thread, told).await;
+    bench.fake.say(finished(TurnEnd::Interrupted));
+    bench.until(is_over).await;
+    bench.started().await;
+    for kind in [
+        helper,
+        setup,
+        EventKind::SubthreadStarted {
+            thread: kid,
+            title: title(),
+        },
+        EventKind::ThreadTold {
+            thread: kid,
+            title: title(),
+            message: "Hurry.".into(),
+        },
+        finished_as("Kid", "Half of it."),
+        finished_as("First", "All green."),
+        plan("Old", PlanStatus::Pending),
+        plan("Paint", PlanStatus::Doing),
+        EventKind::PrChanged {
+            pr,
+            note: String::new(),
+        },
+        EventKind::Asked {
+            id: QuestionId::made_at(1),
+            question: "Which?".into(),
+            choices: vec![],
+            pick: None,
+            blocks: false,
+        },
+        EventKind::Waiting(wait("checks on #7")),
+        finished_as("Kid", "All green."),
+        ended("Slow", "Stopped.", SubthreadEnd::Stopped),
+    ] {
+        bench.records(thread, kind).await;
+    }
+    bench.finish().await;
+    bench
+        .worker
+        .note(thread, "Look at the book.".into())
+        .await
+        .unwrap();
+    bench.lose_the_session();
+    let stopped = news_of("Slow", SubthreadEnd::Stopped, "Stopped.");
+    bench.worker.note(thread, stopped).await.unwrap();
+    let news = news_of("Kid", SubthreadEnd::Finished, "All green.");
+    let news = format!("{news}\nIts commits are here as kid.");
+    bench.worker.wake(thread, news).await.unwrap();
+    bench.started().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    let (_, past) = so_far(&heard).split_once("\n\n").expect(&heard);
+    let expected = [
+        "The person: one".to_owned(),
+        "You were stopped here".into(),
+        format!("The thread \"Other\" ({sender}): ok"),
+        format!("You started the thread {kid}: Kid"),
+        format!("You told the thread \"Kid\" ({kid}): Hurry."),
+        format!("The thread {kid} ended: Half of it."),
+        format!("The thread {kid} ended: All green."),
+        "You asked: Which?".into(),
+        "Your plan:\n- Paint (doing)".into(),
+        "Your pull request: https://github.com/acme/api/pull/7".into(),
+        "Your question \"Which?\" is still open. The answer comes as a message, so don't ask it \
+         again."
+            .into(),
+        "You're still waiting for checks on #7. meh tells you, so don't wait again.".into(),
+    ];
+    assert_eq!(past, expected.join("\n\n"));
+    assert_eq!(heard.matches("All green.").count(), 2, "{heard}");
+}
+
+#[tokio::test]
+async fn hundreds_of_steps_dont_push_out_what_was_said_and_long_messages_are_cut() {
+    let mut bench = Bench::new();
+    let thread = bench.thread(&"long ".repeat(10_000)).await;
+    bench.started().await;
+    bench.says("Early.").await;
+    for n in 0..500 {
+        let EventKind::Step(step) = runs(&format!("step {n} {}", "x".repeat(100))) else {
+            unreachable!()
+        };
+        let status = StepStatus::Done;
+        bench.fake.say(EventKind::Step(Step { status, ..step }));
+    }
+    bench.finish().await;
+    let past = bench.is_told_so_far(thread, "two").await;
+    assert!(past.contains("You: Early.") && past.contains("step 499 "));
+    assert!(past.contains("(cut short)") && !past.contains("step 3 "));
+    assert!(past.len() < MOST_DONE + 8_000, "{}", past.len());
+}
+
+#[tokio::test]
+async fn a_long_thread_is_told_with_its_first_message_and_its_latest() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("The very first thing.").await;
+    bench.started().await;
+    let long = "word ".repeat(1_000);
+    for n in 0..20 {
+        bench.says(&format!("Report {n}. {long}")).await;
+        for step in 0..20 {
+            let EventKind::Step(step) = runs(&format!("make {n}-{step} {long}")) else {
+                unreachable!()
+            };
+            let status = StepStatus::Done;
+            bench.fake.say(EventKind::Step(Step { status, ..step }));
+        }
+    }
+    bench.finish().await;
+    bench.lose_the_session();
+    bench.say_as_a_person(thread, "Go on.").await;
+    bench.started().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    assert!(
+        heard.len() < MOST_SAID + MOST_DONE + 4_000,
+        "{}",
+        heard.len()
+    );
+    assert!(heard.contains("The person: The very first thing."));
+    assert!(heard.contains("You: Report 19. ") && heard.contains("You ran: make 19-19 "));
+    assert!(!heard.contains("Report 5. ") && !heard.contains("make 5-"));
+    let log = bench.worker.after(thread, 0, 1000).unwrap();
+    let is_left_out = |event: &&Event| match &event.kind {
+        EventKind::AgentMessage { content, .. } => {
+            super::actor::texts(content).all(|text| !heard.contains(&text))
+        }
+        _ => false,
+    };
+    let last = log.iter().rfind(is_left_out).unwrap().seq;
+    assert!(heard.contains(&format!("with thread \"{thread}\" and at {last} or lower")));
 }
 
 #[tokio::test]

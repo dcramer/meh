@@ -1,6 +1,6 @@
 use super::{
-    Agent, Capabilities, Command, Host, Inspected, Launch, Launcher, NotSignedIn, Plan, Reply,
-    Running, SignIn,
+    Agent, Capabilities, Command, Host, Inspected, Launch, Launcher, NotSignedIn, NotStarted, Plan,
+    Reply, Running, SignIn,
     acp::SIGN_IN_NEEDED,
     acp_session::{self, Antigravity},
     claude_session::Sidecar,
@@ -246,7 +246,7 @@ impl Agents {
         Ok(slot.insert(Arc::new(sidecar)).clone())
     }
 
-    async fn start(&self, launch: Launch) -> Result<Running, String> {
+    async fn start(&self, launch: Launch) -> Result<Running, NotStarted> {
         let (harness, sign_in) = self.profile(launch.profile)?;
         let model = Some(launch.choice.model.as_str());
         let program = self.programs.need(harness, model).await?;
@@ -288,9 +288,8 @@ impl Agents {
                     on_plan: sign_in.plan.is_some(),
                     api_key: sign_in.api_key,
                 };
-                let (session, outputs) = codex_session::Session::start(stdout, stdin, options)
-                    .await
-                    .map_err(|e| e.to_string())?;
+                let (session, outputs) =
+                    codex_session::Session::start(stdout, stdin, options).await?;
                 (Box::new(Codex { session, process }), outputs)
             }
             Harness::Antigravity => {
@@ -318,12 +317,29 @@ impl Agents {
                     Err(acp_session::SessionError::Rpc(RpcError::Refused(SIGN_IN_NEEDED, _))) => {
                         NotSignedIn::running()
                     }
-                    Err(error) => return Err(error.to_string()),
+                    Err(error) => return Err(error.into()),
                 }
             }
         };
         let of = harness;
         Ok((Box::new(Started { agent, of, program }), outputs))
+    }
+
+    async fn is_really_gone(
+        &self,
+        profile: ProfileId,
+        session: String,
+    ) -> Result<NotStarted, String> {
+        let (harness, sign_in) = self.profile(profile)?;
+        let folder = settings_folder(harness, &sign_in);
+        let looked =
+            meh_telemetry::blocking(move || sessions::why_unreadable(harness, &folder, &session));
+        let why = looked.await.map_err(|error| error.to_string())?;
+        let agent = harness.name();
+        Ok(why.map_or(NotStarted::SessionGone, |why| {
+            format!("{agent} can't find this thread's session, but it may still be there. {why}")
+                .into()
+        }))
     }
 
     async fn vouch(
@@ -408,8 +424,16 @@ async fn check_key(harness: Harness, key: &str) -> Result<(), String> {
 }
 
 impl Launcher for Agents {
-    fn launch(&self, launch: Launch) -> Reply<'_, Running> {
-        Box::pin(self.start(launch))
+    fn launch(&self, launch: Launch) -> Reply<'_, Running, NotStarted> {
+        Box::pin(async move {
+            let (profile, session) = (launch.profile, launch.resume.clone());
+            match (self.start(launch).await, session) {
+                (Err(NotStarted::SessionGone), Some(session)) => {
+                    Err(self.is_really_gone(profile, session).await?)
+                }
+                (started, _) => started,
+            }
+        })
     }
 
     fn set_profile(&self, id: ProfileId, harness: Harness, sign_in: SignIn) {

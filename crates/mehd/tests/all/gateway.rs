@@ -22,7 +22,8 @@ use meh_proto::{
 };
 use mehd::{
     adapter::{
-        Agent, Capabilities, Cloud, Inspected, Launch, Launcher, Output, Reply, Running, SignIn,
+        Agent, Capabilities, Cloud, Inspected, Launch, Launcher, NotStarted, Output, Reply,
+        Running, SignIn,
     },
     config::{Config, Role},
     desk::Desk,
@@ -103,7 +104,7 @@ impl Agent for Echo {
     }
 }
 
-fn echo() -> Reply<'static, Running> {
+fn echo() -> Reply<'static, Running, NotStarted> {
     let (say, outputs) = mpsc::unbounded_channel();
     Box::pin(async { Ok((Box::new(Echo(say)) as Box<dyn Agent>, outputs)) })
 }
@@ -117,7 +118,7 @@ struct Echoes {
 }
 
 impl Launcher for Echoes {
-    fn launch(&self, _: Launch) -> Reply<'_, Running> {
+    fn launch(&self, _: Launch) -> Reply<'_, Running, NotStarted> {
         echo()
     }
     fn title<'a>(&'a self, _: ProfileId, asked: &'a str) -> Reply<'a, String> {
@@ -181,7 +182,7 @@ impl Launcher for Echoes {
 struct Stocked(Mutex<install::Agents>);
 
 impl Launcher for Stocked {
-    fn launch(&self, _: Launch) -> Reply<'_, Running> {
+    fn launch(&self, _: Launch) -> Reply<'_, Running, NotStarted> {
         echo()
     }
     fn set_profile(&self, _: ProfileId, _: Harness, _: SignIn) {}

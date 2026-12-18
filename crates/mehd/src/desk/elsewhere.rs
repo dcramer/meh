@@ -1,11 +1,8 @@
 use crate::{
-    desk::{
-        Answer, Desk,
-        follow::{awaits, news_of},
-    },
+    desk::{Answer, Desk, follow::awaits},
     log_error,
     words::say,
-    worker::WorkerError,
+    worker::{WorkerError, news_of},
     worktree::{self, Toward},
 };
 use meh_link::api::{Ask, Commits, Finished, Listed, Report, Threads, family};
@@ -169,6 +166,7 @@ impl Desk {
         }
         let kind = EventKind::SubthreadFinished {
             thread,
+            title,
             summary,
             end,
         };
