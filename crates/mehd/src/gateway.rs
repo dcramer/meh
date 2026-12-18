@@ -1,3 +1,4 @@
+mod adding;
 mod challenges;
 mod chatgpt;
 mod connectors;
@@ -27,11 +28,11 @@ use kept::{Held, Kept};
 use meh_link::{
     answer::{Answer, Failure, FailureKind, Request, answer, answer_now, fine, read, written},
     api::{
-        AppInfo, Ask, BlobReply, Challenge, ChatGptStarted, Commits, Expected, FinishChatGpt,
-        ForThread, Index, KnownProject, Lent, Listed, Moved, NewCode, News, Order, PairFinish,
-        PairFinished, PairStart, PairStarted, Report, SignIn, StartChatGpt, StartThread,
-        TerminalChunk, ThreadCommand, ThreadNews, Token, TurnPage, UsableProfile, What, Why,
-        WorkerCommand, WorkerInfo,
+        AddProfiles, AddProject, AppInfo, Ask, BlobReply, Challenge, ChatGptStarted, Commits,
+        Expected, FinishChatGpt, ForThread, Index, KnownProject, Lent, Listed, Moved, NewAccount,
+        NewCode, News, Order, PairFinish, PairFinished, PairStart, PairStarted, ProjectSource,
+        Report, SeenFolder, SignIn, StartChatGpt, StartThread, TerminalChunk, ThreadCommand,
+        ThreadNews, Token, TurnPage, UsableProfile, What, Why, WorkerCommand, WorkerInfo,
         ask::{self, KnownComputer, KnownThread},
         family, for_worker, order, proof_of_key,
     },
@@ -40,9 +41,7 @@ use meh_link::{
     place::{self, Computer},
     release::Version,
     search::Searched,
-    shared::{
-        Change, Device, Op, Profile, Project, Refused, Shared, Signed, State, Where, same_remote,
-    },
+    shared::{Change, Device, Op, Profile, Refused, Shared, Signed, State, Where, repository_name},
     tls::GatewayCertificate,
 };
 use meh_proto::{
@@ -71,6 +70,7 @@ const TICKET_LIFE: Duration = Duration::from_secs(10 * 60);
 const WORKER_SILENCE: Duration = Duration::from_secs(45);
 const ORDER_LIMIT: Duration = Duration::from_secs(15 * 60);
 const MODELS_LIMIT: Duration = Duration::from_secs(30);
+const FOLDER_LIMIT: Duration = Duration::from_secs(60);
 const PAGE: usize = 200;
 const MOST_TURNS: usize = 100;
 
@@ -161,6 +161,7 @@ struct Core {
     terminals: HashMap<String, broadcast::Sender<TerminalChunk>>,
     used: HashMap<DeviceId, Instant>,
     placed: HashMap<ThreadId, DeviceId>,
+    adding: HashMap<DeviceId, Arc<tokio::sync::Mutex<()>>>,
     secrets: Secrets,
     new_secrets: BTreeMap<String, String>,
     chatgpts: HashMap<DeviceId, chatgpt::Attempt>,
@@ -432,6 +433,7 @@ impl Gateway {
             terminals: HashMap::new(),
             used: HashMap::new(),
             placed: HashMap::new(),
+            adding: HashMap::new(),
             secrets,
             new_secrets: BTreeMap::new(),
             chatgpts: HashMap::new(),
@@ -980,7 +982,7 @@ impl Gateway {
                 self.may_send(&core, &change)?;
             }
         }
-        for what in self.accept(&mut core, changes)? {
+        for what in self.accept(&mut core, changes, Shared::accept)? {
             self.audit(&mut core, device, &what, false);
         }
         self.trust_who_is_left(&mut core)
@@ -1004,17 +1006,38 @@ impl Gateway {
     }
 
     fn decide(&self, core: &mut Core, ops: Vec<Op>) -> Result<()> {
-        let sign = |op| core.shared.sign(op, &self.0.key, now_ms());
-        let changes: Vec<_> = ops.into_iter().map(sign).collect();
-        self.accept(core, &changes).map(drop)
+        let changes = self.signed(core, ops);
+        self.accept(core, &changes, Shared::accept).map(drop)
     }
 
-    fn accept(&self, core: &mut Core, changes: &[Signed]) -> Result<Vec<String>> {
+    fn add(&self, core: &mut Core, ops: Vec<Op>) -> Result<Vec<String>> {
+        let changes = self.signed(core, ops);
+        self.accept(core, &changes, Shared::accept_added)
+    }
+
+    fn add_for(&self, core: &mut Core, device: DeviceId, ops: Vec<Op>) -> Result<()> {
+        for what in self.add(core, ops)? {
+            self.audit(core, device, &what, false);
+        }
+        Ok(())
+    }
+
+    fn signed(&self, core: &mut Core, ops: Vec<Op>) -> Vec<Signed> {
+        let sign = |op| core.shared.sign(op, &self.0.key, now_ms());
+        ops.into_iter().map(sign).collect()
+    }
+
+    fn accept(
+        &self,
+        core: &mut Core,
+        changes: &[Signed],
+        by: fn(&mut Shared, &Signed, u64) -> std::result::Result<Option<Change>, Refused>,
+    ) -> Result<Vec<String>> {
         let mut next = core.shared.clone();
         let (mut newer, mut did) = (vec![], vec![]);
         for signed in changes {
             let before = next.state().clone();
-            if let Some(change) = next.accept(signed, now_ms())? {
+            if let Some(change) = by(&mut next, signed, now_ms())? {
                 newer.push((change.op.slot(), signed));
                 if *next.state() != before {
                     did.push(change.op.describe(&before));
@@ -1210,6 +1233,7 @@ impl Gateway {
         core.attempts.clear();
         core.sessions.remove(&device);
         core.links.remove(&device);
+        core.adding.remove(&device);
         let gone = core.index.workers.remove(&device);
         core.index.loads.remove(&device);
         if let Some(machine) = gone.and_then(|gone| gone.machine) {
@@ -1536,21 +1560,15 @@ impl Gateway {
     }
 
     fn take_in(&self, core: &mut Core, known: BTreeMap<ProjectId, KnownProject>) -> Result<()> {
-        for (id, KnownProject { name, remote }) in known {
-            let projects = &core.index.state.projects;
-            let is_known = projects.contains_key(&id) || core.shared.is_project_gone(id);
-            let is_same = |project: &Project| match (&project.remote, &remote) {
-                (Some(its), Some(remote)) => same_remote(its, remote),
-                _ => false,
-            };
-            if is_known || name.trim().is_empty() || projects.values().any(is_same) {
+        for (id, repository) in known {
+            let state = &core.index.state;
+            let is_known = adding::project_there(state, id, None, &repository).is_some();
+            let is_gone = core.shared.is_project_gone(id);
+            if is_known || is_gone || repository.name.trim().is_empty() {
                 continue;
             }
-            let mut ops = vec![Op::Project { id, name }];
-            if remote.is_some() {
-                ops.push(Op::ProjectRemote { id, remote });
-            }
-            self.decide(core, ops)?;
+            let ops = adding::new_project(state, id, repository);
+            self.add(core, ops)?;
         }
         Ok(())
     }
@@ -1563,29 +1581,131 @@ impl Gateway {
         used: &BTreeSet<ProfileId>,
     ) -> Result<()> {
         for (id, profile) in known {
-            let profiles = &core.index.state.profiles;
-            if profiles.contains_key(&id) || core.shared.is_profile_gone(id) {
+            let state = &core.index.state;
+            if state.profiles.contains_key(&id) || core.shared.is_profile_gone(id) {
                 continue;
             }
-            let is_there_already = profiles
-                .values()
-                .any(|its| its.harness == profile.harness && its.account.is(&profile.account));
-            if is_there_already && !used.contains(&id) {
+            let there = state.profile_of(profile.harness, &profile.account);
+            if there.is_some() && !used.contains(&id) {
                 continue;
             }
-            let name = match is_there_already {
-                true => format!("{}, on {}", profile.name, core.device_name(worker)),
-                false => profile.name,
+            let name = match there {
+                Some(_) => format!("{}, on {}", profile.name, core.device_name(worker)),
+                None => adding::free_name(state, &profile),
             };
             let (harness, account) = (profile.harness, profile.account);
-            let add = Op::Profile {
+            let new = NewAccount {
                 id,
                 harness,
                 account,
             };
-            self.decide(core, vec![add, Op::ProfileName { id, name }])?;
+            self.add(core, adding::new_profile(new, name))?;
         }
         Ok(())
+    }
+
+    pub async fn add_project(&self, device: DeviceId, add: AddProject) -> Result<ProjectId> {
+        let AddProject { id, from } = add;
+        match from {
+            ProjectSource::Folder { worker, path } => {
+                self.add_folder(device, id, worker, path).await
+            }
+            ProjectSource::Remote { remote } => {
+                let remote = remote.trim().to_owned();
+                let name = repository_name(&remote).to_owned();
+                if name.is_empty() || !remote.contains(['/', ':']) {
+                    return Err(Failure::from("that isn't a repository's address").into());
+                }
+                let remote = Some(remote);
+                let repository = KnownProject { name, remote };
+                let mut core = self.changing()?;
+                core.only_clients(device, "add a project")?;
+                match adding::project_there(&core.index.state, id, None, &repository) {
+                    Some(there) => Ok(there),
+                    None => self.add_repository(&mut core, device, id, repository),
+                }
+            }
+        }
+    }
+
+    async fn add_folder(
+        &self,
+        device: DeviceId,
+        id: ProjectId,
+        worker: DeviceId,
+        path: String,
+    ) -> Result<ProjectId> {
+        let turn = {
+            let mut core = self.changing()?;
+            core.only_clients(device, "add a project")?;
+            if !core.is_worker(worker) {
+                return Err(GatewayError::Offline(core.device_name(worker)));
+            }
+            core.adding.entry(worker).or_default().clone()
+        };
+        let _one_at_a_time = turn.lock().await;
+        let look = order::LookAtFolder { path };
+        let SeenFolder {
+            path,
+            repository,
+            used_for,
+        } = self.soon(worker, self.order(worker, device, look)).await?;
+        let mut told = None;
+        loop {
+            let project = {
+                let mut core = self.changing()?;
+                core.only_clients(device, "add a project")?;
+                let there = adding::project_there(&core.index.state, id, used_for, &repository);
+                match there {
+                    Some(there) if told == Some(there) => return Ok(there),
+                    None if told == Some(id) => {
+                        return self.add_repository(&mut core, device, id, repository);
+                    }
+                    there => there.unwrap_or(id),
+                }
+            };
+            let path = path.clone();
+            let checkout = for_worker::Checkout { project, path };
+            let telling = self.command_worker(device, worker, checkout.into());
+            self.soon(worker, telling).await?;
+            told = Some(project);
+        }
+    }
+
+    async fn soon<T>(
+        &self,
+        worker: DeviceId,
+        answer: impl Future<Output = Result<T>>,
+    ) -> Result<T> {
+        let answered = tokio::time::timeout(FOLDER_LIMIT, answer).await;
+        answered.map_err(|_| GatewayError::TooSlow(self.core().device_name(worker)))?
+    }
+
+    fn add_repository(
+        &self,
+        core: &mut Core,
+        device: DeviceId,
+        id: ProjectId,
+        repository: KnownProject,
+    ) -> Result<ProjectId> {
+        if core.shared.is_project_gone(id) {
+            return Err(Failure::from("that project was removed. Add it again").into());
+        }
+        let ops = adding::new_project(&core.index.state, id, repository);
+        self.add_for(core, device, ops)?;
+        Ok(id)
+    }
+
+    pub fn add_profiles(&self, device: DeviceId, add: AddProfiles) -> Result<Vec<ProfileId>> {
+        let mut core = self.changing()?;
+        core.only_clients(device, "add a profile")?;
+        let is_gone = |new: &NewAccount| core.shared.is_profile_gone(new.id);
+        if add.accounts.iter().any(is_gone) {
+            return Err(Failure::from("that profile was removed. Add it again").into());
+        }
+        let (ids, ops) = adding::new_profiles(&core.index.state, add);
+        self.add_for(&mut core, device, ops)?;
+        Ok(ids)
     }
 
     fn forget(&self, core: &mut Core, thread: ThreadId) -> Result<()> {

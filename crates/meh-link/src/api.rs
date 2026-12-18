@@ -24,7 +24,7 @@ use meh_proto::{
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     outline::Turn,
     pr::{PrCard, PrId},
-    profile::{Harness, Model},
+    profile::{Account, Harness, Model},
     quota::Reading,
     thread::Summary,
 };
@@ -585,7 +585,7 @@ pub struct Fetched {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FoundAccount {
     pub harness: Harness,
-    pub account: meh_proto::profile::Account,
+    pub account: Account,
     pub models: Vec<Model>,
 }
 
@@ -655,6 +655,41 @@ pub struct KnownProject {
     pub name: String,
     #[serde(default)]
     pub remote: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SeenFolder {
+    pub path: String,
+    pub repository: KnownProject,
+    #[serde(default)]
+    pub used_for: Option<ProjectId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AddProject {
+    pub id: ProjectId,
+    pub from: ProjectSource,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ProjectSource {
+    Remote { remote: String },
+    Folder { worker: DeviceId, path: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AddProfiles {
+    pub accounts: Vec<NewAccount>,
+    #[serde(default)]
+    pub group: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NewAccount {
+    pub id: ProfileId,
+    pub harness: Harness,
+    pub account: Account,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

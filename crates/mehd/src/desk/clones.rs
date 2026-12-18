@@ -1,7 +1,7 @@
 use crate::worktree;
 use meh_link::{
     api::{CloneFolder, FoundRepository},
-    shared::same_remote,
+    shared::{self, same_remote},
 };
 use std::{
     collections::BTreeMap,
@@ -67,9 +67,7 @@ pub fn make_ready(folder: &Path, user: &Path, own: &Path) -> Result<(), String> 
 }
 
 pub fn repository_name(remote: &str, project: &str) -> String {
-    let last = remote.trim_end_matches('/').rsplit(['/', ':']).next();
-    let last = last.unwrap_or_default();
-    let last = last.strip_suffix(".git").unwrap_or(last);
+    let last = shared::repository_name(remote);
     let is_plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
     let is_fine = !last.is_empty() && !last.starts_with(['.', '-']) && last.chars().all(is_plain);
     match is_fine {

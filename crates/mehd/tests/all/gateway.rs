@@ -53,6 +53,7 @@ use std::{
 };
 use tokio::{sync::mpsc, task::JoinHandle, time::timeout};
 
+mod adding;
 mod github;
 mod guarded;
 mod search;

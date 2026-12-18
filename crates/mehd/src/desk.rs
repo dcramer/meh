@@ -41,8 +41,8 @@ use meh_link::{
     answer::{Answer, Failure, FailureKind, answer, answer_now, fine},
     api::{
         BlobReply, CloneFolders, Commits, ConnectorUse, FoundRepository, KnownProject, Lent, Order,
-        PutAway, Report, StartThread, TerminalAction, TerminalChunk, ThreadCommand, UnsavedFolder,
-        UsageReport, UsedTurn, What, Why, WorkerCommand, WorkerInfo,
+        PutAway, Report, SeenFolder, StartThread, TerminalAction, TerminalChunk, ThreadCommand,
+        UnsavedFolder, UsageReport, UsedTurn, What, Why, WorkerCommand, WorkerInfo,
         for_thread::{self, ForThread},
         order,
     },
@@ -372,11 +372,7 @@ impl Desk {
             let Some(remote) = held.knows(id).and_then(|project| project.remote) else {
                 continue;
             };
-            let same = held.state.projects.iter().find(|(_, project)| {
-                let its = project.remote.as_deref();
-                its.is_some_and(|its| shared::same_remote(its, &remote))
-            });
-            let Some(to) = same.map(|(to, _)| *to) else {
+            let Some(to) = held.state.project_at(&remote) else {
                 continue;
             };
             self.0.worker.move_threads(id, to)?;
@@ -1090,16 +1086,28 @@ impl Desk {
     }
 
     async fn use_checkout(&self, project: ProjectId, path: String) -> Result<(), String> {
-        let path = match path.strip_prefix("~/") {
-            Some(rest) => home_folder().join(rest),
-            None => PathBuf::from(path),
-        };
-        let at = path.clone();
-        let top = meh_telemetry::blocking(move || worktree::top(&at))
-            .await
-            .map_err(say)?;
-        let top = top.map_err(|_| format!("{} isn't a git repository", path.display()))?;
-        self.set_checkout(project, top)
+        let top = meh_telemetry::blocking(move || repository_at(&path));
+        self.set_checkout(project, top.await.map_err(say)??)
+    }
+
+    async fn look_at_folder(&self, path: String) -> Result<SeenFolder, String> {
+        let looking = meh_telemetry::blocking(move || {
+            let top = repository_at(&path)?;
+            let remote = worktree::remote(&top);
+            Ok::<_, String>((top, remote))
+        });
+        let (top, remote) = looking.await.map_err(say)??;
+        let name = top.file_name().unwrap_or(top.as_os_str());
+        let name = name.to_string_lossy().into_owned();
+        let held = self.0.held.lock().unwrap();
+        let is_live = |id: &ProjectId| held.state.projects.contains_key(id);
+        let mut checkouts = held.checkouts.iter();
+        let used_for = checkouts.find(|(id, path)| **path == top && is_live(id));
+        Ok(SeenFolder {
+            path: top.display().to_string(),
+            repository: KnownProject { name, remote },
+            used_for: used_for.map(|(id, _)| *id),
+        })
     }
 
     pub fn proxy(&self) -> &Proxy {
@@ -1264,6 +1272,14 @@ impl Desk {
     }
 }
 
+fn repository_at(path: &str) -> Result<PathBuf, String> {
+    let path = match path.strip_prefix("~/") {
+        Some(rest) => home_folder().join(rest),
+        None => PathBuf::from(path),
+    };
+    worktree::top(&path).map_err(|_| format!("{} isn't a git repository", path.display()))
+}
+
 fn readings_name(profile: ProfileId) -> String {
     format!("readings/{profile}")
 }
@@ -1418,6 +1434,7 @@ impl Session {
             What::TryChatGpt(trial) => {
                 answer(trial, |its| desk.try_chatgpt(its.account, its.lent)).await
             }
+            What::LookAtFolder(look) => answer(look, |its| desk.look_at_folder(its.path)).await,
             What::SecretsOfFound(secrets) => {
                 answer(secrets, async |its| desk.secrets_of_found(&its.found).await).await
             }

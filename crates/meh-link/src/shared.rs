@@ -168,6 +168,21 @@ impl State {
         }
     }
 
+    pub fn project_at(&self, remote: &str) -> Option<ProjectId> {
+        let is_at = |project: &Project| {
+            let its = project.remote.as_deref();
+            its.is_some_and(|its| same_remote(its, remote))
+        };
+        let mut projects = self.projects.iter();
+        projects.find(|(_, it)| is_at(it)).map(|(id, _)| *id)
+    }
+
+    pub fn profile_of(&self, harness: Harness, account: &Account) -> Option<ProfileId> {
+        let is_of = |it: &Profile| it.harness == harness && it.account.is(account);
+        let mut profiles = self.profiles.iter();
+        profiles.find(|(_, it)| is_of(it)).map(|(id, _)| *id)
+    }
+
     fn share_connectors(&mut self) {
         let connectors = &self.connectors;
         for project in self.projects.values_mut() {
@@ -657,11 +672,31 @@ impl Shared {
     }
 
     pub fn accept(&mut self, signed: &Signed, now_ms: u64) -> Result<Option<Change>, Refused> {
+        self.accept_if(signed, now_ms, |op| !op.is_for_apps())
+    }
+
+    pub fn accept_added(
+        &mut self,
+        signed: &Signed,
+        now_ms: u64,
+    ) -> Result<Option<Change>, Refused> {
+        self.accept_if(signed, now_ms, |op| {
+            let groups = matches!(op, Op::ProjectGroup { .. } | Op::ProfileGroup { .. });
+            groups || !op.is_for_apps()
+        })
+    }
+
+    fn accept_if(
+        &mut self,
+        signed: &Signed,
+        now_ms: u64,
+        a_computer_may: fn(&Op) -> bool,
+    ) -> Result<Option<Change>, Refused> {
         let change: Change =
             serde_json::from_str(&signed.change).map_err(|_| Refused::Unreadable)?;
         let author = change.stamp.device;
         let is_computer = |device: &Device| device.kind == DeviceKind::Computer;
-        if change.op.is_for_apps() && self.state.devices.get(&author).is_some_and(is_computer) {
+        if !a_computer_may(&change.op) && self.state.devices.get(&author).is_some_and(is_computer) {
             return Err(Refused::OnlyApps);
         }
         let key = match (&change.op, self.state.devices.get(&author)) {
@@ -857,6 +892,16 @@ fn plain_remote(remote: &str) -> String {
 
 pub fn same_remote(a: &str, b: &str) -> bool {
     plain_remote(a) == plain_remote(b)
+}
+
+pub fn repository_name(remote: &str) -> &str {
+    let last = remote
+        .trim()
+        .trim_end_matches('/')
+        .rsplit(['/', ':'])
+        .next();
+    let last = last.unwrap_or_default();
+    last.strip_suffix(".git").unwrap_or(last)
 }
 
 pub fn same_owner(a: &str, b: &str) -> bool {
@@ -1186,6 +1231,13 @@ mod tests {
         let change = Op::DeviceGroup { id, group };
         let its_own = shared.accept(&computer.sign(change.clone(), NOW), NOW);
         assert_eq!(its_own, Err(Refused::OnlyApps), "it could let itself in");
+        let its_own = shared.accept_added(&computer.sign(change.clone(), NOW), NOW);
+        assert_eq!(its_own, Err(Refused::OnlyApps));
+        let id = a_project(&mut shared, &mut computer, "api");
+        let group = Some("Work".to_owned());
+        let grouped = computer.sign(Op::ProjectGroup { id, group }, NOW);
+        assert_eq!(shared.accept(&grouped, NOW), Err(Refused::OnlyApps));
+        assert!(shared.accept_added(&grouped, NOW).unwrap().is_some());
         assert!(shared.accept(&app.sign(change, NOW), NOW).is_ok());
         let updates = Op::AutomaticUpdates { on: false };
         shared.accept(&computer.sign(updates, NOW), NOW).unwrap();

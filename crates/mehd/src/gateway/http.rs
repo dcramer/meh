@@ -21,10 +21,10 @@ use axum::{
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        BecomeWorker, ChatGptStarted, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
-        Linked, MoveGateway, Moved, News, OLDEST_API, PairFinish, PairStart, Problem, Report,
-        SetSecret, Settle, SignIn, SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeIn,
-        TakeSecrets, TurnPage, WantCode, WorkerCommand,
+        AddProfiles, AddProject, BecomeWorker, ChatGptStarted, Expect, Expected, FinishChatGpt,
+        FinishSignIn, ForThread, Linked, MoveGateway, Moved, News, OLDEST_API, PairFinish,
+        PairStart, Problem, Report, SetSecret, Settle, SignIn, SignInStarted, StartChatGpt,
+        StartSignIn, StartThread, TakeIn, TakeSecrets, TurnPage, WantCode, WorkerCommand,
     },
     client::{SYSTEM, USER_AGENT},
     listen::{Guest, Limits, Strangers, encrypt},
@@ -35,7 +35,7 @@ use meh_link::{
 };
 use meh_proto::{
     event::Event,
-    id::{BlobId, ConnectorId, DeviceId, ProjectId, ThreadId},
+    id::{BlobId, ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     known::Known,
     outline::Turn,
     pr::{PrDetail, PrId},
@@ -194,6 +194,8 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/threads/{thread}/blobs/{blob}", get(blob))
         .route("/v1/search", get(search))
         .route("/v1/workers/{worker}", post(worker))
+        .route("/v1/projects", post(add_project))
+        .route("/v1/profiles", post(add_profiles))
         .route("/v1/projects/{project}/secrets", post(set_secret))
         .route(
             "/v1/connectors/{connector}/secrets",
@@ -380,6 +382,24 @@ async fn worker(
         .command_worker(device, worker, command)
         .await
         .map(Json)
+}
+
+async fn add_project(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Json(add): Json<AddProject>,
+) -> Result<Json<ProjectId>> {
+    let adding = async move { gateway.add_project(device, add).await };
+    let added = tokio::spawn(adding.in_current_span()).await;
+    added.map_err(io::Error::other)?.map(Json)
+}
+
+async fn add_profiles(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Json(add): Json<AddProfiles>,
+) -> Result<Json<Vec<ProfileId>>> {
+    gateway.add_profiles(device, add).map(Json)
 }
 
 async fn move_gateway(

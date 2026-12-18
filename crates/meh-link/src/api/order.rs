@@ -45,6 +45,7 @@ requests! {
         Lend { lent: Lent } => ();
         TryChatGpt { account: Account, lent: Lent } => FoundAccount;
         LookAtConnector { connector: ConnectorId, lent: Lent } => ConnectorUse;
+        LookAtFolder { path: String } => super::SeenFolder;
         SecretsOfFound { found: String } => BTreeMap<String, String>;
         TakeOver { to: Box<super::Moved>, database: Bytes, secrets: Lent } => ();
         Moved { to: Box<super::Moved> } => ();

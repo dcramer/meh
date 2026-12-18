@@ -259,6 +259,20 @@ newer than `newest` in the index: use the later of your clock and its `ms`, and 
 A list happens whole or not at all: if one change in it is refused or can't be saved, none of them
 is made. Then you can send the same list again.
 
+### Adding projects and accounts
+
+Say what to add, and the gateway decides the rest: whether you have it already, what it's called, and which
+[group](/docs/profiles/#keeping-work-and-personal-apart) it joins. Nothing here is signed. For clients only.
+
+| Request | Answers |
+| --- | --- |
+| `POST /v1/projects` `{"id", "from": {"remote"}}` | The project's ID. A device clones it once a thread needs it |
+| `POST /v1/projects` `{"id", "from": {"worker", "path"}}` | The same, for the repository that folder is in. The device has to be online |
+| `POST /v1/profiles` `{"accounts": [{"id", "harness", "account"}], "group"}` | A list with a profile's ID for each account, in order. `group` is optional |
+
+You make up each `id`, a ULID like a thread's. If what you add is there already, nothing changes and you get
+the ID it has. So use the ID in the answer, and send the same request again if you missed it.
+
 `POST /v1/codes` `{}` makes a pairing code, for clients only: `{"code", "expires_ms", "addresses"}`. With
 `{"code"}` it accepts the code a new device is showing.
 
