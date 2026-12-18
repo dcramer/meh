@@ -14,7 +14,8 @@ export const kind = (words) => /\b(quick|meanwhile|fail|long|slow|huge|wait|late
 
 export function fix(folder) {
   const file = join(folder, 'calc.py');
-  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('a - b', 'a + b'));
+  const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : 'def add(a, b):\n    return a - b\n';
+  fs.writeFileSync(file, text.replace('a - b', 'a + b'));
 }
 
 export const long = [
