@@ -209,6 +209,12 @@ async fn a_gateway(name: &str) -> (Computer, String, Client, DeviceKey) {
     computer.run(&[]);
     let (code, key) = (computer.code().await, DeviceKey::generate());
     let address = format!("127.0.0.1:{port}");
+    let listens = async {
+        while !client::can_reach(std::slice::from_ref(&address)).await {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    timeout(Duration::from_secs(20), listens).await.unwrap();
     let introduction = Introduction {
         id: DeviceId::made_at(1),
         key: key.public(),
