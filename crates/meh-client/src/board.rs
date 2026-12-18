@@ -1,4 +1,5 @@
 use crate::{
+    answers::{self, Answer, Answers, Found, Why, Writing},
     changes::{Change, Shown},
     link::{Asked, Link},
     now_ms,
@@ -15,13 +16,11 @@ use meh_proto::{
     content::Block,
     id::{DeviceId, MessageId, ProjectId, QuestionId, ThreadId},
 };
-use std::{collections::BTreeMap, time::Duration};
+use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::Instrument as _;
 
 const NEWS_FOLLOWS_WITHIN: Duration = Duration::from_secs(5);
-const MAY_HAVE_ARRIVED: &str =
-    ". Your answer may have arrived. You can send it again: an agent takes only one";
 const LOOKS_AT_WHAT_WAITS_EVERY: Duration = Duration::from_secs(1);
 
 pub struct Board {
@@ -33,7 +32,7 @@ pub struct Board {
     happens: UnboundedSender<Happened>,
     times_back: u64,
     unread_again: Vec<u64>,
-    answers: BTreeMap<ThreadId, QuestionId>,
+    answers: Answers,
     has_changed: bool,
 }
 
@@ -42,6 +41,8 @@ pub struct Happened(What);
 enum What {
     Answered(Answered),
     Went(MessageId, Outcome),
+    AnswerWent(u64, Result<(), ClientError>),
+    AnswerLooked(u64, Result<Found, ClientError>),
     Looks,
     Notice(Notice),
 }
@@ -58,8 +59,8 @@ struct Answered {
 pub enum Notice {
     Problem(Problem),
     NotSent(ThreadId, Problem),
-    Answered(ThreadId),
-    NotAnswered(ThreadId, Problem),
+    Answered(Answer),
+    NotAnswered(Answer, Problem),
     SettingsAreBack,
 }
 
@@ -88,7 +89,7 @@ pub enum Changed {
 }
 
 impl Board {
-    pub fn new(outbox: Outbox) -> (Self, UnboundedReceiver<Happened>) {
+    pub fn new(outbox: Outbox, answers: Answers) -> (Self, UnboundedReceiver<Happened>) {
         let (happens, happened) = unbounded_channel();
         let board = Self {
             index: Shown::default(),
@@ -99,7 +100,7 @@ impl Board {
             happens,
             times_back: 0,
             unread_again: vec![],
-            answers: BTreeMap::new(),
+            answers,
             has_changed: false,
         };
         (board, happened)
@@ -131,21 +132,109 @@ impl Board {
 
     #[expect(clippy::disallowed_methods, reason = "this is what shows it")]
     pub fn tell(&mut self, thread: ThreadId, command: ThreadCommand) {
+        if let ThreadCommand::Answer { question, answer } = command {
+            self.answer(thread, question, answer, None);
+            return;
+        }
         if let Some(link) = self.link.clone() {
             let outbox = &mut self.outbox;
             if outbox.put_away(thread, &command, &self.index, now_ms()) {
                 return self.send_what_waits();
-            }
-            if let ThreadCommand::Answer { question, .. } = &command {
-                self.answers.insert(thread, *question);
             }
             let asked = link.tell_thread(thread, command.clone());
             self.show_early(&link, asked, Change::Thread { thread, command });
         }
     }
 
-    pub fn is_answering(&self, thread: ThreadId, question: QuestionId) -> bool {
-        self.answers.get(&thread) == Some(&question)
+    #[expect(clippy::disallowed_methods, reason = "this is what shows it")]
+    pub fn answer(
+        &mut self,
+        thread: ThreadId,
+        question: QuestionId,
+        text: String,
+        typed: Option<String>,
+    ) -> bool {
+        let Some(link) = self
+            .link
+            .clone()
+            .filter(|_| !self.answers.is_going(question))
+        else {
+            return false;
+        };
+        let listed = self.index.threads.get(&thread);
+        let writing = Writing {
+            gateway: link.paired().gateway,
+            thread,
+            question,
+            after: listed.map_or(0, |listed| listed.summary.seq),
+            text: text.clone(),
+            typed,
+        };
+        let number = self.answers.add(writing, now_ms());
+        let answer = text;
+        let asked = link.tell_thread(thread, ThreadCommand::Answer { question, answer });
+        let happens = self.happens.clone();
+        let going = async move {
+            let went = What::AnswerWent(number, asked.await.map(drop));
+            let _ = happens.send(Happened(went));
+        };
+        link.spawn(going.in_current_span());
+        self.has_changed = true;
+        true
+    }
+
+    pub fn answers(&self) -> &Answers {
+        &self.answers
+    }
+
+    fn settle_answers(&mut self, link: &Link) {
+        let now = now_ms();
+        for notice in self.answers.gives_back(now) {
+            let notice = self.about_an_answer(notice);
+            self.notice(notice);
+        }
+        if !self.is_online {
+            return;
+        }
+        let (own, gateway) = (link.paired().device, link.paired().gateway);
+        self.answers.tidy(&self.index, gateway, now);
+        for look in self.answers.looks(gateway, own, now) {
+            let (number, happens) = (look.number, self.happens.clone());
+            let looking = look.run(link.clone());
+            link.spawn(async move {
+                let looked = What::AnswerLooked(number, looking.await);
+                let _ = happens.send(Happened(looked));
+            });
+        }
+    }
+
+    fn about_an_answer(&mut self, notice: answers::Notice) -> Notice {
+        self.has_changed = true;
+        let (answer, why) = match notice {
+            answers::Notice::Arrived(answer) => return Notice::Answered(answer),
+            answers::Notice::Back(answer, why) => (answer, why),
+        };
+        let change = Change::Thread {
+            thread: answer.thread,
+            command: ThreadCommand::Answer {
+                question: answer.question,
+                answer: answer.text.clone(),
+            },
+        };
+        let problem = Problem {
+            what: change.didnt_happen(&self.index),
+            why: match why {
+                Why::Closed => "the app was closed before it heard back".into(),
+                Why::AnsweredAlready => "it was answered already".into(),
+                Why::Failed {
+                    why,
+                    is_certain: true,
+                } => why,
+                Why::Failed { why, .. } => format!("{why}. It may have arrived"),
+            },
+            again: answer.typed.is_none().then_some(change),
+        };
+        Notice::NotAnswered(answer, problem)
     }
 
     #[expect(clippy::disallowed_methods, reason = "this is what shows it")]
@@ -189,6 +278,7 @@ impl Board {
                 self.index.forget(number);
             }
             self.outbox.is_back();
+            self.answers.is_back();
         }
         self.index.beneath(|index| index.apply(news));
         self.send_what_waits();
@@ -202,6 +292,7 @@ impl Board {
         self.is_online = false;
         if let Some(link) = &self.link {
             self.outbox.was_refused_by(link.paired().gateway);
+            self.answers.was_refused_by(link.paired().gateway);
         }
         self.send_what_waits();
     }
@@ -209,7 +300,6 @@ impl Board {
     pub fn starts_over(&mut self) {
         self.index.start_over();
         self.unread_again.clear();
-        self.answers.clear();
     }
 
     pub fn has_changed(&mut self) -> bool {
@@ -220,6 +310,7 @@ impl Board {
         (self.link, self.is_online) = (None, false);
         self.starts_over();
         self.outbox.forget_all();
+        self.answers.forget_all();
     }
 
     pub fn write(&mut self, thread: ThreadId, content: Vec<Block>) -> Option<MessageId> {
@@ -312,6 +403,9 @@ impl Board {
             for errand in self.outbox.next(&self.index, own, now) {
                 self.send_one(errand, &link);
             }
+        }
+        if let Some(link) = self.link.clone() {
+            self.settle_answers(&link);
             self.look_again_soon(&link);
         }
         if let Some(error) = self.outbox.couldnt_keep() {
@@ -331,7 +425,8 @@ impl Board {
     }
 
     fn look_again_soon(&mut self, link: &Link) {
-        if self.is_looking || !self.outbox.is_waiting() {
+        let waits = self.is_online && self.outbox.is_waiting();
+        if self.is_looking || !(waits || self.answers.waits(self.is_online)) {
             return;
         }
         self.is_looking = true;
@@ -367,13 +462,8 @@ impl Board {
         let failed = change.didnt_happen(&self.index);
         let shown = self.index.add(change.clone(), now_ms());
         let (happens, times_back) = (self.happens.clone(), self.times_back);
-        let answers = change.answers();
         link.spawn(async move {
             let answer = asked.await.map(drop);
-            if let Some(thread) = answers.filter(|_| answer.is_ok()) {
-                let answered = Happened(What::Notice(Notice::Answered(thread)));
-                let _ = happens.send(answered);
-            }
             if answer.is_ok() && shown.is_some() {
                 tokio::time::sleep(NEWS_FOLLOWS_WITHIN).await;
             }
@@ -392,6 +482,16 @@ impl Board {
         match what {
             What::Answered(answered) => self.answered(answered),
             What::Went(id, outcome) => self.went(id, outcome),
+            What::AnswerWent(number, answer) => {
+                let words = answer.as_ref().err().map(|error| self.why(error));
+                let why = |_: &ClientError| words.unwrap_or_default();
+                let notice = self.answers.went(number, answer, why, now_ms());
+                self.settled(notice)
+            }
+            What::AnswerLooked(number, found) => {
+                let notice = self.answers.looked(number, found, now_ms());
+                self.settled(notice)
+            }
             What::Notice(notice) => vec![notice],
             What::Looks => {
                 self.is_looking = false;
@@ -399,6 +499,12 @@ impl Board {
                 vec![]
             }
         }
+    }
+
+    fn settled(&mut self, notice: Option<answers::Notice>) -> Vec<Notice> {
+        let notice = notice.map(|notice| self.about_an_answer(notice));
+        self.send_what_waits();
+        notice.into_iter().collect()
     }
 
     fn answered(&mut self, answered: Answered) -> Vec<Notice> {
@@ -426,24 +532,6 @@ impl Board {
         let was_there = shown.is_some_and(|it| self.index.forget(it));
         if was_there && answer.is_ok() {
             tracing::warn!("a change was made, but no news of it came");
-        }
-        if let Some(thread) = change.answers()
-            && let Err(error) = answer
-        {
-            self.answers.remove(&thread);
-            let is_certain =
-                matches!(&error, ClientError::Refused { code, .. } if code.is_certain());
-            let mut why = self.why(&error);
-            if !is_certain {
-                why.push_str(MAY_HAVE_ARRIVED);
-            }
-            let again = Some(change);
-            let problem = Problem {
-                what: failed,
-                why,
-                again,
-            };
-            return vec![Notice::NotAnswered(thread, problem)];
         }
         let is_setting = matches!(change, Change::Settings(_));
         let settings = (was_there && is_setting).then_some(Notice::SettingsAreBack);
@@ -506,7 +594,8 @@ pub(crate) mod tests {
 
     pub fn board(bench: Bench) -> (Board, UnboundedReceiver<Happened>) {
         let nowhere = std::env::temp_dir().join("meh-board-writes-nothing-here");
-        let (mut board, happened) = Board::new(Outbox::open(nowhere));
+        let answers = Answers::open(nowhere.join("answers.json"), now_ms());
+        let (mut board, happened) = Board::new(Outbox::open(nowhere), answers);
         board.index.beneath(|index| *index = bench.index);
         board.link = Some(link());
         (board, happened)
@@ -609,26 +698,28 @@ pub(crate) mod tests {
         let thread = bench.thread("a", |summary| summary.question = Some(question));
         let (mut board, mut happened) = board(bench);
         board.has_changed();
-        let answer = ThreadCommand::Answer {
-            question,
-            answer: "Yes".into(),
-        };
-        board.tell(thread, answer);
-        assert!(board.has_changed() && !board.has_changed());
-        let asks = |board: &Board| board.index.threads[&thread].summary.question;
-        assert_eq!(
-            asks(&board),
-            Some(question),
-            "it asks until the agent has it"
-        );
-        assert!(board.is_answering(thread, question));
-        assert!(!board.is_answering(thread, QuestionId::made_at(6)));
-        let notices = board.happened(happened.recv().await.unwrap());
-        let [Notice::NotAnswered(of, problem)] = &notices[..] else {
-            panic!("{notices:?}");
-        };
-        assert_eq!(*of, thread);
-        assert!(problem.why.contains("may have arrived"), "{problem:?}");
-        assert!(!board.is_answering(thread, question));
+        for typed in [Some("Yes".to_owned()), None] {
+            assert!(board.answer(thread, question, "Yes".into(), typed.clone()));
+            assert!(board.has_changed() && !board.has_changed());
+            let asks = board.index.threads[&thread].summary.question;
+            assert_eq!(asks, Some(question), "it asks until the agent has it");
+            assert!(board.answers().is_going(question));
+            assert!(
+                !board.answer(thread, question, "No".into(), None),
+                "one at a time"
+            );
+            let notices = board.happened(happened.recv().await.unwrap());
+            let [Notice::NotAnswered(answer, problem)] = &notices[..] else {
+                panic!("{notices:?}");
+            };
+            assert_eq!((answer.question, &answer.typed), (question, &typed));
+            assert_eq!(problem.why, "can't reach atlas");
+            assert_eq!(
+                problem.again.is_some(),
+                typed.is_none(),
+                "its words are back"
+            );
+            assert!(!board.answers().is_going(question));
+        }
     }
 }

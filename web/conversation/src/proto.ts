@@ -23,7 +23,7 @@ export type BlockRef = { seq: number, index: number };
 export type Brief = { exit_code?: number, tests?: Tests };
 
 export type Call =
-  | { "call": "answer", question: Id, text: string }
+  | { "call": "answer", question: Id, text: string, typed?: string }
   | { "call": "openPanel", name: Opens, detail: string }
   | { "call": "openLink", url: string }
   | { "call": "dontResume" }

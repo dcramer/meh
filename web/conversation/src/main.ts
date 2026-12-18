@@ -550,6 +550,9 @@ const page: Page = {
     });
   },
   place: setPlace,
+  answering(answer) {
+    dock.sending(answer);
+  },
   reply(text) {
     scroll.toBottom();
     dock.answer(text);

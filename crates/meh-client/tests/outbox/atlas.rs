@@ -48,6 +48,7 @@ pub fn until(what: &str, mut is_so: impl FnMut() -> bool) {
 }
 
 pub const TAKES_LONG: &str = "Take your time";
+pub const ASKS: &str = "Ask me first";
 
 struct Echo(mpsc::UnboundedSender<Output>);
 
@@ -76,7 +77,20 @@ impl Agent for Echo {
             end: TurnEnd::Finished,
             usage: Usage::default(),
         };
-        for kind in [EventKind::TurnStarted, finished] {
+        let asked = EventKind::Asked {
+            id: QuestionId::made_at(meh_client::now_ms()),
+            question: "In place?".into(),
+            choices: vec!["Yes".into()],
+            pick: None,
+            blocks: false,
+            offer: None,
+        };
+        let asked = content.contains(&Block::text(ASKS)).then_some(asked);
+        for kind in [EventKind::TurnStarted]
+            .into_iter()
+            .chain(asked)
+            .chain([finished])
+        {
             let _ = self.0.send(Output::Event(kind));
         }
         Box::pin(async { Ok(()) })
@@ -361,6 +375,14 @@ impl Atlas {
         let events = self.gateway.events(own, thread, 0, 1000, false);
         let events = self.runtime.block_on(events).unwrap_or_default();
         events.into_iter().map(|event| event.kind).collect()
+    }
+
+    pub fn answers(&self, thread: ThreadId) -> Vec<String> {
+        let said = self.log(thread).into_iter().filter_map(|kind| match kind {
+            EventKind::Answered { answer, .. } => Some(answer),
+            _ => None,
+        });
+        said.collect()
     }
 
     pub fn content(&self, thread: ThreadId) -> Vec<Vec<Block>> {

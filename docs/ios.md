@@ -22,8 +22,9 @@ library. Swift talks to it in JSON through C functions: `meh_phone_start` hands 
 callback, and `meh_phone_ask` sends it an `Ask`. `meh_phone_raise_fence` starts the proxy described below, and three more are for [speech](#speech-to-text). It answers with what it heard: `standing`, `view` for the
 sidebar, `page` for JavaScript to run in the conversation, `reply`, `alert` and `trouble`. So the phone sorts
 the sidebar, matches an answer to a choice and drives the conversation page exactly as the desktop does.
-It keeps only `paired.json`, its key, `drafts.json`, `diagnostics.json`, the speech model and the folder `outbox`, in a
-folder in Application Support that stays out of backups: the key is this phone's alone, and an old outbox mustn't come back with a restored phone.
+It keeps only `paired.json`, its key, `drafts.json`, `answers.json`, `diagnostics.json`, the speech model and the folder
+`outbox`, in a folder in Application Support that stays out of backups: the key is this phone's alone, and an old outbox
+mustn't come back with a restored phone.
 
 ## How it looks
 
@@ -98,9 +99,10 @@ The first design was made as screenshots in December 2026. These are its decisio
 - **What an older app left waiting is taken over once.** It had an outbox of its own in `drafts.json`. `Drafts::hand_over`
   moves it, with the same IDs, before anything is sent. The words that app had put back in the message box become a
   message that wasn't sent.
-- **An answer is never sent later.** It leaves the composer at once. If the gateway didn't take it, or the app was closed
-  before it said so, it's back there, above what was typed since. A question can have changed by then, so it goes again
-  only when someone sends it again.
+- **An answer is never sent again by itself.** It leaves the composer at once. If the app can't tell whether it arrived,
+  or was closed before it heard back, it looks in the thread. What you typed is back in the composer, above what was typed
+  since, if it isn't there or the app couldn't look for 15 seconds. If it turns out to have arrived after all, it leaves
+  again. A question can have changed by then, so only a person sends it again.
 - **No tab bar, no sideways swipe between threads, no pull to refresh.** The sidebar is the only top
   level. Since iOS 26, Back works from anywhere on the screen, and the conversation scrolls code sideways.
 - **Sentence case everywhere,** notification actions too, though Apple asks for title case there.
@@ -137,7 +139,7 @@ Only these differ, on purpose:
 
 | | Desktop | iPhone |
 | --- | --- | --- |
-| **An answer while the gateway or the worker can't be reached** | It's refused, and says why | It's tried, and comes back if it failed. The app has often only just been opened, and connects while you type |
+| **A typed answer while the gateway or the worker can't be reached** | It stays in the composer, which says why | It's tried, and comes back if it failed. The app has often only just been opened, and connects while you type |
 | **Open changes, a file or a large block** | In the panel | Says that it's on your computer |
 | **Sign in, Update now and Change limit** | Goes there | Says that it's on your computer |
 | **Keys and where you were in a thread** | Yes | No. A thread opens at its end |

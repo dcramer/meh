@@ -381,16 +381,6 @@ fn means(command: &ThreadCommand, summary: &Summary) -> Option<EventKind> {
 }
 
 impl Change {
-    pub fn answers(&self) -> Option<ThreadId> {
-        match self {
-            Self::Thread {
-                thread,
-                command: ThreadCommand::Answer { .. },
-            } => Some(*thread),
-            _ => None,
-        }
-    }
-
     pub fn didnt_happen(&self, index: &Index) -> String {
         let (thread, command) = match self {
             Self::Thread { thread, command } => (thread, command),

@@ -4,6 +4,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
+    answers::Answer,
     board::{Changed, Problem},
     outbox::{To, Unsent},
 };
@@ -31,27 +32,38 @@ impl Shell {
         }
     }
 
+    fn is_mine(&self, answer: &Answer, window: &Window, cx: &App) -> bool {
+        let from = self.hub.read(cx).answered_in.get(&answer.question).copied();
+        let is_open = |id: &WindowId| cx.windows().iter().any(|it| it.window_id() == *id);
+        match from.filter(is_open) {
+            Some(from) => from == window.window_handle().window_id(),
+            None => self.is_the_last_used(window, cx),
+        }
+    }
+
+    pub fn answered(&mut self, answer: &Answer, window: &mut Window, cx: &mut Context<Self>) {
+        let words = answer.typed.as_ref().filter(|_| answer.is_back);
+        if let Some(words) = words.filter(|_| self.is_mine(answer, window, cx)) {
+            self.take_words(At::Thread(answer.thread), words, window, cx);
+            self.keep_now(cx);
+        }
+    }
+
     pub fn answer_failed(
         &mut self,
-        thread: ThreadId,
+        answer: &Answer,
         problem: &Problem,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let typed = self.answering.remove(&thread);
-        let again = problem.again.clone().filter(|_| typed.is_none());
-        let is_ours = typed.is_some() || self.is_the_last_used(window, cx);
-        if let Some(typed) = typed {
-            self.put_back(At::Thread(thread), typed, vec![], window, cx);
+        if !self.is_mine(answer, window, cx) {
+            return;
+        }
+        if let Some(words) = answer.typed.clone() {
+            self.put_back(At::Thread(answer.thread), &words, vec![], window, cx);
             self.keep_now(cx);
         }
-        if is_ours {
-            let problem = Problem {
-                again,
-                ..problem.clone()
-            };
-            self.show_problem(&problem, cx);
-        }
+        self.show_problem(problem, cx);
     }
 
     pub fn unsent_changed(
@@ -84,7 +96,7 @@ impl Shell {
         self.composer.start.on = Some(unsent.chosen.clone().unwrap_or_else(|| start.on.clone()));
         self.composer.choice = Some(start.choice.clone());
         let at = At::New(Some(start.project));
-        self.put_back(at, text.join("\n\n"), attached, window, cx);
+        self.put_back(at, &text.join("\n\n"), attached, window, cx);
         self.keep_now(cx);
         self.hub.update(cx, |hub, cx| hub.went_back(unsent.id, cx));
     }

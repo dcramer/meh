@@ -2,6 +2,7 @@ import { el, icon } from "./dom.ts";
 import type { ItemOf } from "./items.ts";
 import { type Send, drawSaid } from "./markdown-view.ts";
 import { arrive } from "./motion.ts";
+import type { Id } from "./proto.ts";
 import { QuestionCard } from "./question.ts";
 import { count } from "./time.ts";
 import { asks } from "./words.ts";
@@ -19,6 +20,7 @@ export class Dock {
   #following = true;
   #held = false;
   #number: number | null = null;
+  #going: { question: Id; text: string } | null = null;
   #sizes = new ResizeObserver(() => this.#measure());
 
   constructor(send: Send, resized: (full: number, seen: number) => void, changed: () => void) {
@@ -52,6 +54,7 @@ export class Dock {
       this.el.replaceChildren(this.#line, this.#card.el, this.#fold);
       this.#sizes.observe(this.#card.el);
       this.choose(this.#number);
+      this.sending(this.#going);
       if (news) arrive(this.#card.el);
     } else this.el.replaceChildren();
     this.#show();
@@ -66,7 +69,12 @@ export class Dock {
 
   answer(text: string) {
     const choice = /^[1-9]$/.test(text) ? this.#card?.choices[Number(text) - 1] : undefined;
-    this.#card?.answer(choice ?? text);
+    this.#card?.answer(choice ?? text, text);
+  }
+
+  sending(going: { question: Id; text: string } | null) {
+    this.#going = going;
+    this.#card?.sending(going?.question === this.#card.id ? going.text : null);
   }
 
   choose(number: number | null) {

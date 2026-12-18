@@ -1,4 +1,5 @@
 use crate::{
+    answers::Answer,
     asking::Asking,
     blocks::{self, decode},
     board::{Board, Changed},
@@ -62,11 +63,27 @@ pub enum Waiting {
     Gone,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize)]
+struct Answering {
+    question: QuestionId,
+    text: String,
+}
+
+impl From<&Answer> for Answering {
+    fn from(answer: &Answer) -> Self {
+        Self {
+            question: answer.question,
+            text: answer.text.clone(),
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Wants {
     Unsent(Changed),
     Answers {
-        typed: Option<String>,
+        question: QuestionId,
+        typed: String,
     },
     Thread(ThreadId),
     Link(String),
@@ -252,7 +269,7 @@ pub struct Conversation<V> {
     held: Option<(ThreadId, Option<Held>)>,
     updating: BTreeSet<DeviceId>,
     only: Option<(BlockRef, Block)>,
-    replying: Option<String>,
+    answering: Option<Answering>,
     opening: Option<Opening>,
     starting_view: Option<Span>,
     drawing: Option<Span>,
@@ -302,7 +319,7 @@ impl<V: View> Conversation<V> {
             held: None,
             updating: BTreeSet::new(),
             only: None,
-            replying: None,
+            answering: None,
             opening: None,
             starting_view: None,
             drawing: None,
@@ -387,6 +404,7 @@ impl<V: View> Conversation<V> {
         self.tell_pr();
         self.tell_subthreads();
         self.tell_held();
+        self.tell_answering();
     }
 
     pub fn set_inset(&mut self, bottom: f32, can_join: bool) {
@@ -464,16 +482,40 @@ impl<V: View> Conversation<V> {
             self.tell_held();
         }
         self.show_unsent(thread, board);
+        self.show_answering(thread, board);
         match listed {
             Some(listed) if is_starting(listed) => {}
             Some(listed) => {
                 self.listed = Some(listed.summary.clone());
+                self.goes_by_the_list();
                 self.tell_summary();
                 self.starts_now(thread);
             }
             None if self.starts => self.waiting = Waiting::Gone,
             None => {}
         }
+    }
+
+    fn show_answering(&mut self, thread: ThreadId, board: &Board) {
+        let answering = board.answers().on_its_way(thread).map(Answering::from);
+        let asks = self.read(|copy| copy.summary.question).flatten();
+        let is_still_here = self
+            .answering
+            .as_ref()
+            .is_some_and(|it| asks == Some(it.question));
+        let listed = board.index.threads.get(&thread);
+        let is_over = listed.is_none_or(|listed| listed.summary.question != asks);
+        if answering.is_none() && is_still_here && is_over {
+            return;
+        }
+        if self.answering != answering {
+            self.answering = answering;
+            self.tell_answering();
+        }
+    }
+
+    fn tell_answering(&self) {
+        self.call("answering", &[&self.answering]);
     }
 
     fn show_unsent(&mut self, thread: ThreadId, board: &Board) {
@@ -498,6 +540,18 @@ impl<V: View> Conversation<V> {
             self.started = Some(thread);
             self.follow(thread, Since::Start);
         }
+    }
+
+    fn goes_by_the_list(&mut self) {
+        let Some(listed) = self.listed.take() else {
+            return;
+        };
+        self.change(|copy| {
+            if copy.summary.seq == listed.seq {
+                copy.summary = listed.clone();
+            }
+        });
+        self.listed = Some(listed);
     }
 
     fn tell_summary(&mut self) {
@@ -646,7 +700,7 @@ impl<V: View> Conversation<V> {
 
     pub fn close(&mut self) {
         self.opened += 1;
-        (self.following, self.asking, self.replying) = (None, None, None);
+        (self.following, self.asking, self.answering) = (None, None, None);
         drop(self.stops_opening());
         (self.finds, self.asked_before) = (None, None);
         (self.listed, self.told) = (None, None);
@@ -727,6 +781,7 @@ impl<V: View> Conversation<V> {
         match news {
             ThreadNews::Turns { page } => {
                 self.lock().copy = Some(Copy::from(*page));
+                self.goes_by_the_list();
                 if self.shown {
                     self.load();
                 }
@@ -778,6 +833,7 @@ impl<V: View> Conversation<V> {
                 None => Copy::start(event.clone()).map(|started| *copy = Some(started)),
             }
         };
+        self.goes_by_the_list();
         if added.is_ok() && self.shown {
             let now = self.on_page();
             self.call("append", &[&event, &now]);
@@ -794,11 +850,7 @@ impl<V: View> Conversation<V> {
     }
 
     fn on_page(&self) -> Option<OnPage> {
-        self.read(|copy| {
-            let listed = self.listed.as_ref();
-            let listed = listed.filter(|listed| listed.seq == copy.summary.seq);
-            OnPage::from(listed.unwrap_or(&copy.summary))
-        })
+        self.read(|copy| OnPage::from(&copy.summary))
     }
 
     fn bring_older(&mut self) {
@@ -873,10 +925,18 @@ impl<V: View> Conversation<V> {
         }
         let link = self.link()?;
         Some(match said {
-            Said::Answer { .. } => {
-                self.tell(thread, &said, board);
+            Said::Answer {
+                question,
+                text,
+                typed,
+            } => {
+                if !board.answer(thread, question, text, typed.clone()) {
+                    return None;
+                }
+                self.shows(board);
                 Wants::Answers {
-                    typed: self.replying.take(),
+                    question,
+                    typed: typed?,
                 }
             }
             Said::StartAnyway
@@ -1041,22 +1101,21 @@ impl<V: View> Conversation<V> {
         }
     }
 
-    pub fn reply(&mut self, board: &Board, text: &str) -> Result<(), String> {
+    pub fn reply(&self, board: &Board, text: &str) -> Result<(), String> {
         let asked = self.thread().and_then(|thread| {
             let listed = board.index.threads.get(&thread)?;
-            Some((thread, listed.summary.question?))
+            listed.summary.question
         });
         let is_here = self.read(|copy| copy.summary.question).flatten();
-        let Some((thread, question)) = asked.filter(|(_, asked)| is_here == Some(*asked)) else {
+        let Some(question) = asked.filter(|asked| is_here == Some(*asked)) else {
             return Err("This thread is still loading. Try again in a moment".into());
         };
         if !self.is_shown() {
             return Err("This thread is still loading. Try again in a moment".into());
         }
-        if board.is_answering(thread, question) {
+        if board.answers().is_going(question) {
             return Err("Your answer is on its way".into());
         }
-        self.replying = Some(text.to_owned());
         self.call("reply", &[&text]);
         Ok(())
     }

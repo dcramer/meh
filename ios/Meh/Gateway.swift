@@ -379,11 +379,10 @@ final class Gateway {
                 ))
         case "drafts":
             drafts = (said["drafts"] as? [String: String] ?? [:]).merging(unsaved) { _, typed in typed }
-        case "draft":
-            if let key = said["key"] as? String, let text = said["text"] as? String {
-                drafts[key] = text
-                unsaved.removeValue(forKey: key)
-            }
+        case "put_back":
+            changeDraft(said) { words, typed in Words.above(words, typed) }
+        case "take":
+            changeDraft(said) { words, typed in Words.without(words, typed) }
         case "attached":
             guard let key = said["key"] as? String, let files = said["attached"] as? [[String: String]] else { return }
             let back = files.compactMap { file -> Attached? in
@@ -399,6 +398,16 @@ final class Gateway {
             if let thread = said["thread"] as? String { answered.insert(thread) }
         default: break
         }
+    }
+
+    private func changeDraft(_ said: [String: Any], _ change: (String, String) -> String) {
+        guard let key = said["key"] as? String, let words = said["words"] as? String else { return }
+        let typed = drafts[key] ?? ""
+        let text = change(words, typed)
+        guard text != typed else { return }
+        drafts[key] = text
+        unsaved[key] = text
+        keepDrafts()
     }
 
     private func hearStanding(_ said: [String: Any]) {
@@ -462,5 +471,27 @@ final class Gateway {
 
     func nextAfter(_ thread: String) -> String? {
         needsYou.first { $0 != thread }
+    }
+}
+
+private enum Words {
+    static func above(_ words: String, _ typed: String) -> String {
+        if isBlank(typed) { return words }
+        return isBlank(words) ? typed : "\(words)\n\n\(typed)"
+    }
+
+    static func without(_ words: String, _ typed: String) -> String {
+        let words = trimmed(words)
+        if trimmed(typed) == words { return "" }
+        let start = typed.drop(while: \.isWhitespace)
+        return start.hasPrefix(words + "\n\n") ? String(start.dropFirst(words.count + 2)) : typed
+    }
+
+    private static func trimmed(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func isBlank(_ text: String) -> Bool {
+        trimmed(text).isEmpty
     }
 }

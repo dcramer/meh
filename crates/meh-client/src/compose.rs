@@ -13,6 +13,24 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const NEW: &str = "new";
 
+pub fn above(words: &str, typed: &str) -> String {
+    match (words.trim().is_empty(), typed.trim().is_empty()) {
+        (_, true) => words.to_owned(),
+        (true, false) => typed.to_owned(),
+        (false, false) => format!("{words}\n\n{typed}"),
+    }
+}
+
+pub fn without(words: &str, typed: &str) -> String {
+    let words = words.trim();
+    if typed.trim() == words {
+        return String::new();
+    }
+    let rest = typed.trim_start().strip_prefix(words);
+    let rest = rest.and_then(|rest| rest.strip_prefix("\n\n"));
+    rest.unwrap_or(typed).to_owned()
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Start {
     pub on: Option<Where>,

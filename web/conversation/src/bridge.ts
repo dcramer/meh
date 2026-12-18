@@ -65,6 +65,7 @@ export interface Page {
   inset(bottom: number, joined?: boolean): void;
   round(corners: boolean): void;
   place(computer: string | null): void;
+  answering(answer: { question: Id; text: string } | null): void;
   reply(text: string): void;
   choose(number: number | null): void;
   latest(): void;

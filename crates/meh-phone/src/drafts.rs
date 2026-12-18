@@ -1,4 +1,7 @@
-use meh_client::outbox::{Before, Outbox, To};
+use meh_client::{
+    compose,
+    outbox::{Before, Outbox, To},
+};
 use meh_link::{api::StartThread, keys::replace_private, shared::Where};
 use meh_proto::{
     content::Block,
@@ -11,14 +14,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const NEW: &str = meh_client::compose::NEW;
+pub const NEW: &str = compose::NEW;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Drafts {
     pub typed: BTreeMap<String, String>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub answering: BTreeMap<ThreadId, String>,
     #[serde(flatten)]
     before: BeforeTheOutbox,
 }
@@ -82,11 +83,7 @@ impl Drafts {
     pub fn load(file: &Path) -> Self {
         let kept = std::fs::read(file).ok();
         let kept = kept.and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok());
-        let mut drafts = kept.unwrap_or_default();
-        for (thread, words) in std::mem::take(&mut drafts.answering) {
-            drafts.above(&thread.to_string(), words);
-        }
-        drafts
+        kept.unwrap_or_default()
     }
 
     pub fn save(&self, file: &Path) -> io::Result<()> {
@@ -148,25 +145,14 @@ impl Drafts {
         self.typed.get(&key) != was.as_ref()
     }
 
-    pub fn clear(&mut self, key: &str, text: &str) -> bool {
-        let is_it = self.is_typed(key, text);
-        if is_it {
-            self.typed.remove(key);
-        }
-        is_it
+    pub fn take(&mut self, key: &str, words: &str) {
+        let typed = self.typed.remove(key).unwrap_or_default();
+        self.type_in(key.to_owned(), compose::without(words, &typed));
     }
 
-    pub fn above(&mut self, key: &str, text: String) -> String {
+    pub fn put_back(&mut self, key: &str, words: &str) {
         let typed = self.typed.remove(key).unwrap_or_default();
-        let joined = match (text.trim().is_empty(), typed.trim().is_empty()) {
-            (_, true) => text,
-            (true, false) => typed,
-            (false, false) => format!("{text}\n\n{typed}"),
-        };
-        if !joined.trim().is_empty() {
-            self.typed.insert(key.to_owned(), joined.clone());
-        }
-        joined
+        self.type_in(key.to_owned(), compose::above(words, &typed));
     }
 }
 
@@ -321,24 +307,18 @@ mod tests {
     }
 
     #[test]
-    fn words_go_above_what_was_typed_since() {
+    fn words_that_come_back_go_above_what_was_typed_since_and_leave_it_there() {
         let mut drafts = Drafts::default();
-        assert_eq!(drafts.above(NEW, "First".into()), "First");
-        assert_eq!(drafts.above(NEW, "Before".into()), "Before\n\nFirst");
-        assert_eq!(drafts.above(NEW, " ".into()), "Before\n\nFirst");
-    }
-
-    #[test]
-    fn an_answer_nobody_heard_back_about_is_in_the_message_box_after_a_restart() {
-        let home = Home::new();
-        let thread = ThreadId::made_at(1);
-        let mut drafts = Drafts::default();
-        drafts.answering.insert(thread, "Yes".into());
-        drafts.typed.insert(thread.to_string(), "And this".into());
-        drafts.save(&home.file()).unwrap();
-        let drafts = Drafts::load(&home.file());
-        assert_eq!(drafts.typed[&thread.to_string()], "Yes\n\nAnd this");
-        assert!(drafts.answering.is_empty());
+        let typed = |drafts: &Drafts| drafts.typed.get(NEW).cloned();
+        drafts.put_back(NEW, "First");
+        drafts.put_back(NEW, "Before");
+        assert_eq!(typed(&drafts).as_deref(), Some("Before\n\nFirst"));
+        drafts.take(NEW, "First");
+        assert_eq!(typed(&drafts).as_deref(), Some("Before\n\nFirst"));
+        drafts.take(NEW, "Before");
+        assert_eq!(typed(&drafts).as_deref(), Some("First"));
+        drafts.take(NEW, " First");
+        assert_eq!(typed(&drafts), None);
     }
 
     #[test]

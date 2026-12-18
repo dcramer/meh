@@ -113,7 +113,6 @@ pub struct Shell {
     pub hub: Entity<Hub>,
     pub page: Entity<page::Page>,
     page_failed: Option<String>,
-    pub answering: BTreeMap<ThreadId, String>,
     pub holes: Holes,
     pub spots: Spots,
     pub room: Rc<Cell<Pixels>>,
@@ -277,8 +276,9 @@ impl Shell {
                             shell.say_it_wasnt_sent(*thread, problem, cx);
                         }
                     }
-                    HubEvent::NotAnswered(thread, problem) => {
-                        shell.answer_failed(*thread, problem, window, cx);
+                    HubEvent::Answered(answer) => shell.answered(answer, window, cx),
+                    HubEvent::NotAnswered(answer, problem) => {
+                        shell.answer_failed(answer, problem, window, cx);
                     }
                     HubEvent::Open(at) => {
                         window.activate_window();
@@ -353,7 +353,6 @@ impl Shell {
             hub,
             page,
             page_failed: None,
-            answering: BTreeMap::new(),
             holes: Holes::default(),
             spots: Spots::default(),
             room: Rc::default(),
@@ -923,10 +922,12 @@ impl Shell {
         }
         match wants {
             Wants::Unsent(changed) => self.unsent_changed(thread, changed, window, cx),
-            Wants::Answers { typed } => {
-                self.answering.remove(&thread);
-                self.answering
-                    .extend(typed.clone().map(|typed| (thread, typed)));
+            Wants::Answers { question, typed } => {
+                let from = window.window_handle().window_id();
+                self.hub
+                    .update(cx, |hub, _| hub.answered_in.insert(*question, from));
+                self.take_words(At::Thread(thread), typed, window, cx);
+                self.keep_now(cx);
             }
             Wants::State | Wants::Queues(_) => cx.notify(),
             Wants::Thread(thread) => self.go(At::Thread(*thread), window, cx),

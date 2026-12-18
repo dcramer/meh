@@ -5,8 +5,6 @@ import { MarkdownView, type Send, drawSaid } from "./markdown-view.ts";
 import type { Id } from "./proto.ts";
 import { looksSecret } from "./secret.ts";
 
-const ANSWER_MS = 10_000;
-
 export class QuestionCard {
   readonly el: HTMLElement;
   readonly id: Id;
@@ -67,12 +65,12 @@ export class QuestionCard {
     if (!this.#sending) this.#label(null);
   }
 
-  answer(text: string) {
+  answer(text: string, typed?: string) {
     if (!text.trim() || this.#sending) return;
-    if (!looksSecret(text)) return this.#go(text);
+    if (!looksSecret(text)) return this.#go(text, typed);
     this.#warning.replaceChildren(
       el("p", {}, "That looks like a password or a key. The agent would see it, and it would stay in this thread."),
-      el("button", { class: "button", onclick: () => this.#go(text) }, "Send it anyway"),
+      el("button", { class: "button", onclick: () => this.#go(text, typed) }, "Send it anyway"),
       el("button", { class: "button main", onclick: () => this.dontSend() }, "Don't send it"),
     );
     this.#warned(true);
@@ -98,16 +96,12 @@ export class QuestionCard {
     this.#changed();
   }
 
-  #go(text: string) {
+  #go(text: string, typed?: string) {
     this.#warned(false);
-    this.#busy(text);
-    this.#send({ call: "answer", question: this.id, text });
-    setTimeout(() => {
-      if (this.el.isConnected) this.#busy(null);
-    }, ANSWER_MS);
+    this.#send({ call: "answer", question: this.id, text, typed });
   }
 
-  #busy(text: string | null) {
+  sending(text: string | null) {
     this.el.classList.toggle("sending", text !== null);
     for (const { button } of this.#options) button.disabled = text !== null;
     this.#label(text);

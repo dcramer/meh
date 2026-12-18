@@ -104,10 +104,5 @@ These look like the gateway's job, and aren't:
   app.
 - **Keeping a message that couldn't be sent.** The gateway never got it, so only the app can send it once it's back, or
   say why it didn't. Both apps have the outbox of `meh-client/src/outbox.rs`, and `Board` sends what's in it.
-
-## Where it isn't so yet
-
-- [An open conversation](https://github.com/dcramer/meh/issues/212) works out from events whether its thread is about to
-  start, so it can differ from the sidebar.
-
-The commit that fixes one takes it off this list.
+- **Keeping an answer until it's known to have arrived.** It's sent once. When the app can't tell what came of it,
+  `meh-client/src/answers.rs` looks for it in its thread. If it isn't there, what you typed goes back in the message box.

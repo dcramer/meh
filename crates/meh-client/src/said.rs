@@ -46,6 +46,9 @@ pub enum Said {
     Answer {
         question: QuestionId,
         text: String,
+        #[serde(default)]
+        #[cfg_attr(test, ts(optional = nullable))]
+        typed: Option<String>,
     },
     OpenPanel {
         name: Opens,
@@ -186,10 +189,6 @@ pub fn hear(message: Value, token: &str, open: Option<ThreadId>) -> Option<Heard
 impl Said {
     pub fn command(&self, events: &[Event]) -> Option<ThreadCommand> {
         Some(match self {
-            Self::Answer { question, text } => ThreadCommand::Answer {
-                question: *question,
-                answer: text.clone(),
-            },
             Self::StartAnyway => ThreadCommand::StartAnyway,
             Self::DontResume => ThreadCommand::DontResume,
             Self::StopAndSend => ThreadCommand::Interrupt,

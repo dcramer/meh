@@ -111,14 +111,6 @@ fn blocks(files: &[Attached], text: &str) -> Vec<Block> {
     attached::with_text(files.iter().map(|file| file.block.clone()), text)
 }
 
-fn above(text: String, typed: &str) -> String {
-    match (text.is_empty(), typed.trim().is_empty()) {
-        (_, true) => text,
-        (true, false) => typed.to_owned(),
-        (false, false) => format!("{text}\n\n{typed}"),
-    }
-}
-
 impl Shell {
     pub fn composer_changed(&mut self, cx: &mut Context<Self>) {
         let Some(key) = draft_key(self.at) else {
@@ -402,8 +394,7 @@ impl Shell {
             if let Err(why) = replied {
                 return self.cant(why, cx);
             }
-            self.remember_project(project, cx);
-            return self.clear_composer(window, cx);
+            return self.remember_project(project, cx);
         }
         let (worker, summary) = (listed.worker, listed.summary.clone());
         let profile = summary.profile;
@@ -594,32 +585,50 @@ impl Shell {
     pub fn put_back(
         &mut self,
         at: At,
-        text: String,
+        words: &str,
         mut attached: Vec<Attached>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(key) = draft_key(at) else { return };
         if draft_key(self.at).as_ref() == Some(&key) {
-            let text = above(text, &self.composer.field.read(cx).value());
+            let text = compose::above(words, &self.composer.field.read(cx).value());
             attached.append(&mut self.composer.attached);
             self.composer.attached = attached;
-            self.composer
-                .field
-                .update(cx, |field, cx| field.set_value(text, window, cx));
+            self.change_above(text, window, cx);
             return self.composer_changed(cx);
         }
         if !attached.is_empty() {
             self.composer.put_away.insert(key.clone(), attached);
         }
         self.hub.update(cx, |hub, cx| {
-            hub.remember(cx, |prefs| {
-                let typed = prefs.drafts.remove(&key).unwrap_or_default();
-                let text = above(text, &typed);
-                if !text.is_empty() {
-                    prefs.drafts.insert(key, text);
-                }
-            });
+            hub.change_draft(key, |typed| compose::above(words, typed), cx);
+        });
+    }
+
+    fn change_above(&self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer.field.update(cx, |field, cx| {
+            let (selected, before) = (field.selected_range(), field.value().len());
+            let now = text.len();
+            field.set_value(text, window, cx);
+            let moved = |at: usize| now.saturating_sub(before - at);
+            field.set_selected_range(moved(selected.start)..moved(selected.end), cx);
+        });
+    }
+
+    pub fn take_words(&mut self, at: At, words: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = draft_key(at) else { return };
+        if draft_key(self.at).as_ref() == Some(&key) {
+            let typed = self.composer.field.read(cx).value();
+            let left = compose::without(words, &typed);
+            if left != *typed {
+                self.change_above(left, window, cx);
+                self.composer_changed(cx);
+            }
+            return;
+        }
+        self.hub.update(cx, |hub, cx| {
+            hub.change_draft(key, |typed| compose::without(words, typed), cx);
         });
     }
 

@@ -19,7 +19,7 @@ struct Bench {
     page: Conversation<Page>,
     board: Board,
     _came: UnboundedReceiver<Came>,
-    _happened: UnboundedReceiver<Happened>,
+    happened: UnboundedReceiver<Happened>,
 }
 
 fn bench(threads: Threads) -> Bench {
@@ -36,7 +36,7 @@ fn bench(threads: Threads) -> Bench {
         page,
         board,
         _came: came,
-        _happened: happened,
+        happened,
     };
     bench.page.set_up("dark", 1., json!({}));
     bench
@@ -216,8 +216,38 @@ async fn a_thread_thats_about_to_start_says_so_when_only_the_list_knows() {
     };
     bench.lists(thread, |summary| summary.waiting_since_ms = Some(7));
     assert!(has_begun(&bench.told("summary")));
-    bench.lists(thread, |summary| summary.seq = 4);
-    assert!(!has_begun(&bench.told("summary")), "its events come first");
+    bench.lists(thread, |summary| {
+        (summary.seq, summary.waiting_since_ms) = (4, None);
+    });
+    assert_eq!(
+        bench.told("summary"),
+        [] as [String; 0],
+        "its events come first"
+    );
+}
+
+#[tokio::test]
+async fn an_event_the_list_doesnt_have_yet_leaves_what_only_it_knew() {
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |summary| summary.seq = 3);
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.shows(thread, vec![skips(1, 3)]);
+    bench.lists(thread, |summary| summary.pretend("due", true));
+    let is_starting = |calls: &[String]| {
+        let [call] = calls else { panic!("{calls:?}") };
+        call.contains(r#""is":"starting""#)
+    };
+    assert!(is_starting(&bench.told("summary")));
+    let comes = |bench: &mut Bench, seq: u64, kind: Value| {
+        let event = event(seq, kind);
+        bench.comes(What::News(ThreadNews::Event { event }));
+        bench.told("append")
+    };
+    let renamed = json!({"kind": "renamed", "title": "b"});
+    assert!(is_starting(&comes(&mut bench, 4, renamed)));
+    let started = json!({"kind": "turn_started"});
+    assert!(!is_starting(&comes(&mut bench, 5, started)));
 }
 
 #[tokio::test]
@@ -228,19 +258,54 @@ async fn an_answer_goes_through_the_page_once() {
     let mut bench = bench(threads);
     bench.ready();
     bench.page.open(&bench.board, thread, None);
-    let loading = bench.page.reply(&bench.board, "Yes").unwrap_err();
+    let loading = bench.page.reply(&bench.board, "1").unwrap_err();
     assert!(loading.contains("still loading"));
     bench.page.close();
     bench.shows(thread, vec![skips(1, 1)]);
-    assert_eq!(bench.page.reply(&bench.board, "Yes"), Ok(()));
-    assert_eq!(bench.told("reply"), [r#"meh.reply("Yes")"#]);
-    let answer = json!({"call": "answer", "question": question, "text": "Yes"});
-    let typed = Some("Yes".into());
-    assert_eq!(bench.says(answer.clone()), Some(Wants::Answers { typed }));
-    assert!(bench.board.is_answering(thread, question));
-    assert!(bench.page.reply(&bench.board, "Yes").is_err());
+    assert_eq!(bench.page.reply(&bench.board, "1"), Ok(()));
+    assert_eq!(bench.told("reply"), [r#"meh.reply("1")"#]);
+    let answer = json!({"call": "answer", "question": question, "text": "Yes", "typed": "1"});
+    let typed = "1".into();
+    let wants = bench.says(answer.clone());
+    assert_eq!(wants, Some(Wants::Answers { question, typed }));
+    let going = format!(r#"meh.answering({{"question":"{question}","text":"Yes"}})"#);
+    assert_eq!(bench.told("answering"), std::slice::from_ref(&going));
+    assert!(bench.page.reply(&bench.board, "1").is_err());
     assert_eq!(bench.told("reply"), [] as [String; 0]);
-    assert_eq!(bench.says(answer), Some(Wants::Answers { typed: None }));
+    assert_eq!(bench.says(answer), None, "it's on its way");
+    bench.ready();
+    assert_eq!(bench.told("answering"), [going], "a new page hears it");
+}
+
+#[tokio::test]
+async fn a_choice_leaves_what_was_typed_alone() {
+    let question = QuestionId::made_at(5);
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |summary| summary.question = Some(question));
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.shows(thread, vec![skips(1, 1)]);
+    assert_eq!(bench.page.reply(&bench.board, "a password"), Ok(()));
+    let tapped = json!({"call": "answer", "question": question, "text": "Yes"});
+    assert_eq!(bench.says(tapped), None);
+    assert!(bench.board.answers().is_going(question));
+}
+
+#[tokio::test]
+async fn an_answer_that_didnt_get_there_can_be_given_again() {
+    let question = QuestionId::made_at(5);
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |summary| summary.question = Some(question));
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.shows(thread, vec![skips(1, 1)]);
+    let tapped = json!({"call": "answer", "question": question, "text": "Yes"});
+    bench.says(tapped);
+    bench.told("");
+    let happened = bench.happened.recv().await.expect("it failed");
+    bench.board.happened(happened);
+    bench.page.shows(&bench.board);
+    assert_eq!(bench.told("answering"), ["meh.answering(null)"]);
 }
 
 #[tokio::test]

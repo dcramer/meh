@@ -1,9 +1,10 @@
 #[path = "outbox/atlas.rs"]
 mod atlas;
 
-use atlas::{Atlas, TAKES_LONG, until};
+use atlas::{ASKS, Atlas, TAKES_LONG, until};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_client::{
+    answers::{self, Answers},
     board::{self, Board, Changed, Happened},
     link::{Following, Link, Told},
     now_ms,
@@ -20,11 +21,11 @@ use meh_proto::{
     content::{Block, Data},
     event::{EventKind, ModelChoice},
     extension::Notes,
-    id::{MessageId, ThreadId},
+    id::{MessageId, QuestionId, ThreadId},
     thread::Doing,
 };
 use serde_json::json;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tokio::{sync::mpsc::UnboundedReceiver, task::JoinSet};
 
 const LONG_ENOUGH_TO_SEND_IT_AGAIN_MS: u64 = 4_000;
@@ -596,8 +597,13 @@ struct Driven {
 }
 
 impl Driven {
-    fn open(link: Link, outbox: Outbox) -> Self {
-        let (mut board, happened) = Board::new(outbox);
+    fn open(link: Link, home: &Path) -> Self {
+        Self::open_with(link, home, Outbox::open(outbox::folder(home)))
+    }
+
+    fn open_with(link: Link, home: &Path, outbox: Outbox) -> Self {
+        let answers = Answers::open(answers::file(home), now_ms());
+        let (mut board, happened) = Board::new(outbox, answers);
         let news = link.follow();
         board.connects(link);
         Self {
@@ -627,12 +633,71 @@ impl Driven {
     }
 }
 
+fn asked(atlas: &Atlas) -> (Driven, PathBuf, ThreadId, QuestionId) {
+    let mut app = App::new(atlas);
+    let thread = app.start(ASKS);
+    let question = |index: &Index| index.threads.get(&thread)?.summary.question;
+    app.until("it asks", |app| question(&app.index).is_some());
+    app.has_nothing_left();
+    let question = question(&app.index).unwrap();
+    let App { link, home, .. } = app;
+    let mut driven = Driven::open(link, &home);
+    driven.until("it's online", |it| {
+        it.board.index.threads.contains_key(&thread)
+    });
+    (driven, home, thread, question)
+}
+
+#[test]
+fn an_answer_whose_reply_was_lost_is_found_in_its_thread() {
+    for quits in [false, true] {
+        let atlas = Atlas::new();
+        let (mut driven, home, thread, question) = asked(&atlas);
+        atlas.lose_replies();
+        let yes = || "Yes".to_owned();
+        assert!(driven.board.answer(thread, question, yes(), Some(yes())));
+        driven.until("it arrives", |_| atlas.answers(thread) == ["Yes"]);
+        assert!(answers::file(&home).exists(), "its words are kept");
+        if quits {
+            let paired = driven.board.link.as_ref().unwrap().paired().clone();
+            let key = DeviceKey::load_or_create(&home.join("app.key")).unwrap();
+            driven = Driven::open(atlas.link_to(paired, key), &home);
+        }
+        atlas.is_back();
+        driven.until("it's found", |it| !it.said.is_empty());
+        let [board::Notice::Answered(answer)] = &driven.said[..] else {
+            panic!("{:?}", driven.said);
+        };
+        assert_eq!((answer.question, answer.is_back), (question, false));
+        assert!(!answers::file(&home).exists());
+        assert_eq!(atlas.answers(thread), ["Yes"]);
+    }
+}
+
+#[test]
+fn an_answer_another_device_was_quicker_with_comes_back() {
+    let atlas = Atlas::new();
+    let (mut driven, _, thread, question) = asked(&atlas);
+    atlas.tell(
+        thread,
+        &json!({"do": "answer", "question": question, "answer": "No"}),
+    );
+    let yes = || "Yes".to_owned();
+    assert!(driven.board.answer(thread, question, yes(), Some(yes())));
+    driven.until("it says so", |it| !it.said.is_empty());
+    let [board::Notice::NotAnswered(answer, _)] = &driven.said[..] else {
+        panic!("{:?}", driven.said);
+    };
+    assert_eq!(answer.typed, Some(yes()));
+    assert_eq!(atlas.answers(thread), ["No"]);
+}
+
 #[test]
 fn a_board_sends_what_was_written_offline_and_says_what_wasnt_sent() {
     let atlas = Atlas::new();
     let (app, thread) = with_a_thread(&atlas);
     let App { link, home, .. } = app;
-    let mut driven = Driven::open(link, Outbox::open(outbox::folder(&home)));
+    let mut driven = Driven::open(link, &home);
     driven.until("it's online", |it| {
         it.board.index.threads.contains_key(&thread)
     });
@@ -700,7 +765,7 @@ fn what_another_outbox_left_is_taken_over_and_never_sent_twice() {
         };
         outbox.take_over(before, now_ms()).unwrap();
     }
-    let mut driven = Driven::open(link, outbox);
+    let mut driven = Driven::open_with(link, &home, outbox);
     driven.until("only one is left", |it| {
         let rows = it.board.unsent(thread);
         rows.iter().any(|row| row.not_sent.is_some())
