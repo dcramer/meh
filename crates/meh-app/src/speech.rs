@@ -73,6 +73,10 @@ impl Speech {
         self.program.is_some()
     }
 
+    pub fn has(&self, listener: Listener) -> bool {
+        self.there.contains(&listener)
+    }
+
     pub fn download(&self) -> Option<&Download> {
         self.download.as_ref()
     }

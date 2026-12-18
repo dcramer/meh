@@ -14,7 +14,7 @@ use std::{
 };
 
 const SAMPLES_PER_LEVEL: usize = SAMPLES_PER_SECOND as usize / 20;
-const QUIETEST_DB: f32 = -54.0;
+const QUIETEST_DB: f32 = -62.0;
 const LOUDEST_DB: f32 = -12.0;
 
 pub struct Microphone {

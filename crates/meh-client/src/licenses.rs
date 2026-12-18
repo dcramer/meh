@@ -160,14 +160,14 @@ pub const DOWNLOADED: [Credit; 2] = [
     Credit {
         name: "Parakeet Ultra",
         by: "Moondream, from NVIDIA's Parakeet v3",
-        does: "Speech to text, when it's Accurate.",
+        does: "Speech to text, when you pick it.",
         license: "CC-BY-4.0",
         packages: &[],
     },
     Credit {
         name: "Nemotron Labs Unified ASR",
         by: "NVIDIA",
-        does: "Speech to text, when it's Live.",
+        does: "Speech to text, when you pick it.",
         license: "OpenMDW-1.1",
         packages: &[],
     },

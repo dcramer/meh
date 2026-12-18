@@ -191,6 +191,7 @@ pub enum Kind {
     Profiles,
     Models,
     Choices,
+    Listeners,
 }
 
 pub struct List {
@@ -696,6 +697,7 @@ impl Shell {
             Kind::Profiles => self.profile_lines(cx),
             Kind::Models => self.model_lines(cx),
             Kind::Choices => self.choice_lines(cx),
+            Kind::Listeners => self.listener_lines(cx),
         }
     }
 
@@ -877,13 +879,14 @@ impl Shell {
             Kind::Profiles => (px(400.), px(420.)),
             Kind::Projects | Kind::Computers => (px(340.), px(420.)),
             Kind::Choices => (px(300.), px(420.)),
+            Kind::Listeners => (px(380.), px(420.)),
             Kind::Models => {
                 let says_whats_left = |line: &Line| line.then.is_some() && !line.right.is_empty();
                 let roomy = lines.iter().any(says_whats_left);
                 (if roomy { px(290.) } else { ui::MENU }, px(420.))
             }
         };
-        let tall = matches!(list.kind, Kind::Profiles);
+        let tall = matches!(list.kind, Kind::Profiles | Kind::Listeners);
         let typed = list.field.as_ref().map(|field| field.read(cx).value());
         let is_searching = typed.is_some_and(|typed| !typed.trim().is_empty());
         let most = match list.kind {
@@ -967,6 +970,12 @@ impl Shell {
                 .child(box_)
                 .into_any_element(),
             Kind::Jump | Kind::Keys => centred(px(80.), box_).into_any_element(),
+            Kind::Listeners => anchored()
+                .anchor(Anchor::TopRight)
+                .position(self.spots.menu("speech") + point(ui::MENU, px(0.)))
+                .snap_to_window_with_margin(px(8.))
+                .child(box_)
+                .into_any_element(),
             kind => {
                 let chip = match kind {
                     Kind::Projects => "project",
@@ -1377,7 +1386,7 @@ impl Kind {
             Self::Profiles => "profiles",
             Self::Models => "models",
             Self::Menu { of, .. } => (*of)?,
-            Self::Keys | Self::Choices => return None,
+            Self::Keys | Self::Choices | Self::Listeners => return None,
         };
         is_long(lines).then(|| format!("Search {what}"))
     }

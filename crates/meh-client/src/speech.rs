@@ -26,14 +26,14 @@ impl Listener {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::ParakeetUltra => "Accurate",
-            Self::NemotronUnified => "Live",
+            Self::ParakeetUltra => "Parakeet Ultra",
+            Self::NemotronUnified => "Nemotron Unified",
         }
     }
 
     pub fn about(self) -> &'static str {
         match self {
-            Self::ParakeetUltra => "Writes when you stop, in 25 languages.",
+            Self::ParakeetUltra => "Writes when you stop. The most accurate.",
             Self::NemotronUnified => "Writes while you talk. Best at English.",
         }
     }

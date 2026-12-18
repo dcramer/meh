@@ -973,7 +973,7 @@ impl Shell {
         let chips = div()
             .flex()
             .items_center()
-            .gap(px(2.))
+            .gap(px(6.))
             .child(
                 div()
                     .relative()
