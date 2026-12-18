@@ -1,5 +1,8 @@
 pub mod hold;
+mod starting;
 pub mod trial;
+
+pub use starting::{Broken, build_at};
 
 use crate::{
     arriving::{self, Arriving, SentFile},
@@ -14,9 +17,10 @@ use meh_link::{
     notice::{Notice, Notices},
     release::{Feed, KEYS, LOOK, ReleaseError, Version},
 };
+use starting::starts;
 use std::{
     io,
-    os::unix::{fs::PermissionsExt, process::CommandExt},
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -25,7 +29,6 @@ use tokio::{sync::watch, time::Instant};
 use trial::Trial;
 
 const QUIET: Duration = Duration::from_secs(5);
-const ANSWERS_WITHIN: Duration = Duration::from_secs(60);
 const PATIENCE: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub const CANT_REPLACE: &str = "this meh can't replace its own file, so update it there";
@@ -34,10 +37,19 @@ pub const CANT_REPLACE: &str = "this meh can't replace its own file, so update i
 pub enum UpdateError {
     #[error(transparent)]
     Release(#[from] ReleaseError),
-    #[error("the new version doesn't start: {0}")]
-    Broken(String),
+    #[error("the new version can't be used: {0}")]
+    Broken(Broken),
     #[error(transparent)]
     Io(#[from] io::Error),
+}
+
+impl From<Broken> for UpdateError {
+    fn from(broken: Broken) -> Self {
+        match broken {
+            Broken::Io(error) => Self::Io(error),
+            broken => Self::Broken(broken),
+        }
+    }
 }
 
 pub fn file_name() -> String {
@@ -184,7 +196,7 @@ impl Updates {
         let running = self.running.borrow().clone();
         let is_our_kind = running.is_some_and(|running| running.file == build.file);
         match build.version().filter(|_| is_our_kind) {
-            Some(version) => starts(file, version).await,
+            Some(version) => Ok(starts(file, version).await?),
             None => Ok(()),
         }
     }
@@ -208,7 +220,7 @@ impl Updates {
             .version()
             .ok_or("it doesn't say which version it is")?;
         let started = starts(file.path(), version).await;
-        started.map_err(|error| error.to_string())?;
+        started.map_err(|broken| UpdateError::from(broken).to_string())?;
         if self.is_withdrawn(version) {
             return Err(format!("{} was withdrawn", version.name()));
         }
@@ -492,53 +504,6 @@ async fn turned_off(desk: &Desk) {
     }
 }
 
-async fn says_its_version(program: &Path) -> io::Result<std::process::Output> {
-    const TRIES: u32 = 20;
-    let mut tries = 1..TRIES;
-    loop {
-        let mut asked = tokio::process::Command::new(program);
-        let said = asked.arg("--version").kill_on_drop(true).output();
-        match tokio::time::timeout(ANSWERS_WITHIN, said).await? {
-            Err(error)
-                if error.kind() == io::ErrorKind::ExecutableFileBusy && tries.next().is_some() =>
-            {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-            said => return said,
-        }
-    }
-}
-
-pub async fn build_at(program: &Path) -> io::Result<Build> {
-    let program = &program.canonicalize()?;
-    let output = says_its_version(program).await?;
-    let said = String::from_utf8_lossy(&output.stdout);
-    let version = said.trim().strip_prefix("mehd ");
-    let version = version.filter(|said| said.parse::<Version>().is_ok());
-    let version = version.ok_or_else(|| io::Error::other("it isn't mehd"))?;
-    Ok(Build {
-        file: file_name(),
-        version: version.to_owned(),
-        sum: sum_of(program)?,
-        size: program.metadata()?.len(),
-        proof: None,
-    })
-}
-
-async fn starts(program: &Path, version: Version) -> Result<(), UpdateError> {
-    tokio::fs::set_permissions(program, PermissionsExt::from_mode(0o755)).await?;
-    let output = says_its_version(program).await?;
-    let said = String::from_utf8_lossy(&output.stdout);
-    if output.status.success() && says_it_is(&said, version) {
-        return Ok(());
-    }
-    let why = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-    Err(UpdateError::Broken(match why.is_empty() {
-        true => format!("it says it's {}, not {version}", said.trim()),
-        false => why,
-    }))
-}
-
 fn not_installed(error: &UpdateError) -> NewVersion {
     NewVersion {
         problem: Some(format!("Update failed: {error}")),
@@ -554,11 +519,6 @@ fn rolled_back(failed: trial::Failed) -> NewVersion {
         failed_ms: Some(failed.at_ms),
         ..NewVersion::default()
     }
-}
-
-fn says_it_is(said: &str, version: Version) -> bool {
-    let last = said.split_whitespace().last();
-    last.and_then(|last| last.parse().ok()) == Some(version)
 }
 
 pub fn become_new(ready: &Ready, home: &Home, own: &Path) -> io::Error {
@@ -700,7 +660,10 @@ mod tests {
         };
         updates.take_build(&home, lies).unwrap();
         let said = updates.take_part(0, &bytes).await.unwrap_err();
-        assert!(said.contains("doesn't start"), "{said}");
+        assert_eq!(
+            said,
+            "the new version can't be used: it's build 7, not build 8"
+        );
         let wanted = updates.wanted.borrow().clone().unwrap();
         let waiting = std::fs::read(wanted.sent.unwrap().path()).unwrap();
         assert_eq!(waiting, bytes, "the good one is still there");
@@ -743,7 +706,10 @@ mod tests {
 
         assert!(updates.take_part(5, &slow.1[5..]).await.is_err());
         let ended = updates.take_part(9, &other.1[9..]).await.unwrap_err();
-        assert!(ended.contains("doesn't start"), "it went on: {ended}");
+        assert_eq!(
+            ended,
+            "the new version can't be used: it stopped with code 1"
+        );
         updates.wanted.send_replace(None);
         assert!(path.exists(), "it's about to start");
         drop(wanted);
@@ -848,20 +814,6 @@ mod tests {
         std::fs::remove_dir_all(home.0).unwrap();
     }
 
-    #[tokio::test]
-    #[cfg(target_os = "linux")]
-    async fn a_program_thats_still_being_closed_is_tried_again() {
-        let home = new_home();
-        let program = home.0.join("new");
-        std::fs::write(&program, "#!/bin/sh\necho mehd 99.0.0\n").unwrap();
-        std::fs::set_permissions(&program, PermissionsExt::from_mode(0o755)).unwrap();
-        let open = std::fs::OpenOptions::new().append(true).open(&program);
-        let closes = async { drop(open) };
-        let (said, ()) = tokio::join!(biased; says_its_version(&program), closes);
-        assert_eq!(said.unwrap().stdout, b"mehd 99.0.0\n");
-        std::fs::remove_dir_all(home.0).unwrap();
-    }
-
     #[test]
     fn a_program_is_replaced_whole() {
         let folder = std::env::temp_dir().join(format!("meh-replace-{:x}", rand::random::<u64>()));
@@ -903,7 +855,7 @@ mod tests {
     #[test]
     fn an_update_that_couldnt_be_installed_says_when() {
         let before = now_ms();
-        let told = not_installed(&UpdateError::Broken("no".into()));
+        let told = not_installed(&UpdateError::Broken(Broken::Silent));
         assert!(told.failed_ms.is_some_and(|at| at >= before));
         assert_eq!(told.rolled_back, None);
     }
