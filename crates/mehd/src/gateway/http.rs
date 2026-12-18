@@ -428,7 +428,9 @@ async fn start(
     Caller(device): Caller,
     Json(start): Json<StartThread>,
 ) -> Result<Json<ThreadId>> {
-    gateway.start(device, start).await.map(Json)
+    let starting = async move { gateway.start(device, start).await };
+    let started = tokio::spawn(starting.in_current_span()).await;
+    started.map_err(io::Error::other)?.map(Json)
 }
 
 async fn command(
@@ -438,7 +440,9 @@ async fn command(
     Json(command): Json<ForThread>,
 ) -> Result<Json<Value>> {
     Span::current().record("rpc.method", command.method());
-    gateway.command(device, thread, command).await.map(Json)
+    let telling = async move { gateway.command(device, thread, command).await };
+    let told = tokio::spawn(telling.in_current_span()).await;
+    told.map_err(io::Error::other)?.map(Json)
 }
 
 async fn worker(
@@ -1068,6 +1072,7 @@ pub async fn drop_silent(gateway: Gateway) {
     loop {
         tokio::time::sleep(KEEP_ALIVE).await;
         gateway.drop_silent();
+        gateway.give_up_on_restarts(crate::now_ms());
         gateway.look_at_ages(crate::now_ms());
     }
 }

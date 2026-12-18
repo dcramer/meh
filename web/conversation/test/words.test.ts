@@ -268,6 +268,8 @@ test("the line under the title says what the thread needs, then what it does", (
   assert.equal(line({ failed: true }), "The last turn failed. Started at 13:46.");
   assert.equal(line({ doing: { is: "working", how: "turn" } }), "Running for 14 minutes.");
   assert.equal(line({ doing: { is: "starting" }, failed: true }), "About to start.");
+  assert.equal(line({ doing: { is: "later", how: { held: "update" } }, failed: true }), "Starts after an update.");
+  assert.equal(line({ doing: { is: "later", how: { held: "limit" } } }), "Starts after another thread.");
 
   const since = { waiting_since_ms: at(13, 54) };
   assert.equal(line({ needs: "answer", doing: { is: "working", how: "turn" } }, since), "Waiting for you since 13:54.");

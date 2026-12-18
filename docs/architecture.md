@@ -71,6 +71,15 @@ The worker says what happened in a thread, and the gateway makes a notification 
 There's no way to send one. What you should hear of is something the summary says, so it's right after a restart, and
 reading the thread takes it away. Clients say when they're used, and what was read.
 
+## When a turn has to wait
+
+A worker puts off its new turns for an update or its limit of agents, and says so in its `WorkerInfo`. The gateway writes
+`held` on each `Summary` it's about, so every client shows the same wait, also with an older worker.
+
+Messages stay in the worker's database, never on the gateway. While a worker starts again for an update, the gateway
+holds requests for its threads in memory, in `gateway/restarting.rs`, and answers once the worker has saved them. If the
+gateway stops too, there's no answer, and the app that sent it still has it.
+
 ## What clients do on purpose
 
 These look like the gateway's job, and aren't:

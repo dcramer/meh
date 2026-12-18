@@ -32,7 +32,7 @@ use meh_proto::{
     extension::Notes,
     gist,
     id::{MessageId, ThreadId},
-    thread::{Doing, Later, Mark, Need, PausedBy, Summary},
+    thread::{Doing, HeldBy, Later, Mark, Need, PausedBy, Summary},
 };
 use search::search;
 use serde::Deserialize;
@@ -123,6 +123,8 @@ pub fn state(summary: &Summary) -> &'static str {
             _ if pause.goes_on => "paused until its usage limit resets",
             _ => "out of usage, until someone sends a message",
         },
+        (Doing::Later(Later::Held(HeldBy::Update)), _) => "waiting for its device to update",
+        (Doing::Later(Later::Held(HeldBy::Limit)), _) => "waiting for another thread to finish",
         (_, Mark::Failed) => "failed",
         (Doing::Later(_), _) => "waiting for something, and then it carries on",
         (Doing::Over, Mark::Done) => "merged",

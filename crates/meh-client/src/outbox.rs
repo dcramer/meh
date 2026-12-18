@@ -1,6 +1,6 @@
 use crate::words::sentence;
 use meh_link::{
-    api::{Index, Listed, StartThread, ThreadCommand},
+    api::{Index, Listed, StartThread, ThreadCommand, WorkerInfo},
     place,
     shared::Where,
 };
@@ -143,7 +143,7 @@ impl Unsent {
 
     fn is_reachable(&self, index: &Index) -> bool {
         let worker = self.worker(index).and_then(|id| index.workers.get(&id));
-        worker.is_none_or(|info| info.online)
+        worker.is_none_or(WorkerInfo::takes_messages)
     }
 
     fn can_be_taken(&self, index: &Index) -> bool {
@@ -755,7 +755,9 @@ impl Outbox {
         let all = self.all.iter().filter(|unsent| !unsent.is_taken_away());
         let its = all.filter(|unsent| unsent.thread() == thread);
         its.map(|unsent| {
-            let device = unsent.worker(index).filter(|_| !unsent.can_be_taken(index));
+            let is_away = |id: &DeviceId| index.workers.get(id).is_some_and(|info| !info.online);
+            let device = unsent.worker(index);
+            let device = device.filter(|id| is_away(id) || !unsent.can_be_taken(index));
             let device = device.and_then(|id| index.state.devices.get(&id));
             let who = match device {
                 Some(device) if is_online => Some(&*device.name),

@@ -69,7 +69,7 @@ part of this API.
 | `suspended` | 423 | This device is suspended. Ask again now and then: it may be resumed |
 | `too_old` | 426 | Your client is too old for this gateway |
 | `failed` | 500 | The gateway couldn't do it, such as save something |
-| `offline` | 503 | The device is offline. Nothing is queued |
+| `offline` | 503 | The device is offline. Nothing is queued. While it starts again for an update, starting a thread and sending to one wait for it instead, up to 6 minutes |
 | `moving` | 503 | The gateway is moving to another device. Try again in a minute |
 | `too_slow` | 504 | The device took too long to answer. It may still do what you asked |
 

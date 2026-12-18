@@ -38,6 +38,8 @@ export interface Sending {
 
 export type Held =
   | { by: "update"; device: string; left: number; of: number; until_ms: number; can_start_anyway: boolean }
+  | { by: "updating"; device: string }
+  | { by: "away"; device: string }
   | { by: "limit"; device: string; most: number; ahead: number };
 
 export type AppReply = { result: unknown } | { error: string };

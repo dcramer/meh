@@ -17,7 +17,7 @@ use meh_proto::{
     event::{Event, EventKind, FileChange},
     folder::{Found, Look},
     id::{QuestionId, ThreadId},
-    thread::{Doing, Later, Mark, Need, Pause, PausedBy, Summary, Work},
+    thread::{Doing, HeldBy, Later, Mark, Need, Pause, PausedBy, Summary, Work},
 };
 use serde_json::json;
 
@@ -126,6 +126,7 @@ pub fn state(summary: &Summary, now: u64) -> String {
         (Doing::Working(Work::Background), _) => "running in the background",
         (Doing::Working(_), _) => "running",
         (Doing::Later(Later::Paused(pause)), _) => return paused(pause),
+        (Doing::Later(Later::Held(by)), _) => return format!("waiting for {}", what_holds(by)),
         (_, Mark::Failed) => "failed",
         (Doing::Later(_), _) => return format!("waiting for {}", waits(summary, now)),
         (Doing::Over, Mark::Done) => "merged",
@@ -135,7 +136,17 @@ pub fn state(summary: &Summary, now: u64) -> String {
     words.to_owned()
 }
 
+fn what_holds(by: HeldBy) -> &'static str {
+    match by {
+        HeldBy::Update => "its device to update",
+        HeldBy::Limit => "another thread to finish",
+    }
+}
+
 pub fn waits(summary: &Summary, now: u64) -> String {
+    if let Doing::Later(Later::Held(by)) = summary.now().doing {
+        return what_holds(by).to_owned();
+    }
     let own = (!summary.wake_ups.is_empty()).then(|| "its own wake-up".to_owned());
     let on = summary.waits.iter().map(|wait| wait.text.clone());
     let on: Vec<_> = on.chain(own).collect();
@@ -560,6 +571,13 @@ mod tests {
         for before in befores {
             assert_eq!(says(&[before, due]), starts);
         }
+        let updates = |it: &mut Summary| it.held = Some(HeldBy::Update);
+        let in_line = |it: &mut Summary| it.held = Some(HeldBy::Limit);
+        let held = "Later \"waiting for an update\" / waiting for its device to update / waiting for its device to update";
+        assert_eq!(says(&[due, updates]), held);
+        assert_eq!(says(&[failed, due, updates]), held);
+        let held = "Later \"in line\" / waiting for another thread to finish / waiting for another thread to finish";
+        assert_eq!(says(&[due, in_line]), held);
         let later = "Later \"waiting\" / waiting for checks / waiting for something, and then it carries on";
         assert_eq!(says(&[waits]), later);
         assert_eq!(says(&[waits, merged]), later);

@@ -572,7 +572,7 @@ impl Actor {
         self.page
             .set_up(&self.theme, view::names(&self.board.index, own));
         let thread = self.page.thread;
-        let held = |thread| (thread, holds::of(&self.board.index, thread, now_ms()));
+        let held = |thread| (thread, holds::of(&self.board.index, thread, |_| false));
         self.page.set_held(thread.map(held));
         self.show_unsent();
     }

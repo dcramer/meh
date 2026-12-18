@@ -664,6 +664,29 @@ async fn nothing_starts_just_to_be_cut_off_by_an_update() {
 }
 
 #[tokio::test]
+async fn what_an_update_holds_outlives_the_restart_and_starts_once() {
+    let mut bench = Bench::new();
+    let old = bench.thread("one").await;
+    bench.started().await;
+    bench.finish().await;
+    let hold = Hold::new(&bench.worker, 100);
+    bench.tell(old, "two").await;
+    let new = bench.thread("three").await;
+    bench.line(|room| room.put_off().len() == 2).await;
+    hold.until_it_restarts();
+    bench.worker.stop().await;
+    bench.restart();
+    bench.started().await;
+    bench.started().await;
+    let mut heard = bench.fake.heard();
+    heard.retain(|it| it.starts_with("send"));
+    heard[1..].sort();
+    assert_eq!(heard, ["send one", "send three", "send two"]);
+    assert_eq!(people_said(&bench, old), ["one", "two"]);
+    assert_eq!(people_said(&bench, new), ["three"]);
+}
+
+#[tokio::test]
 async fn an_update_waits_for_what_runs_in_the_background() {
     let mut bench = Bench::new();
     leaves_tests_running(&mut bench).await;

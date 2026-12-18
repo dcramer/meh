@@ -694,8 +694,8 @@ impl Shell {
         let At::Thread(thread) = self.at else {
             return None;
         };
-        let index = &self.hub.read(cx).index;
-        let held = holds::of(index, thread, meh_client::now_ms());
+        let hub = self.hub.read(cx);
+        let held = holds::of(&hub.index, thread, |id| hub.updates.is_asked(id));
         Some(HeldThread { thread, held })
     }
 
@@ -1437,7 +1437,7 @@ impl Shell {
         }
         if let notes::Note::Restarting { device, .. } = note {
             let now = ui::button("restart-now", "Update now", Weight::Quiet, cx);
-            row = row.child(match hub.updates.is_asked(device) {
+            row = row.child(match hub.is_updating(device) {
                 true => ui::busy("Updating", cx),
                 false => now
                     .on_click(cx.listener(move |shell, _, window, cx| {

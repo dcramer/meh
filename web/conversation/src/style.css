@@ -40,6 +40,7 @@ button, .link { transition: background-color var(--quick), color var(--quick), o
 
 @keyframes arrive { from { opacity: 0; translate: 0 var(--rise); } }
 @keyframes ripple { from { opacity: 0.8; } to { inset: -7px; opacity: 0; } }
+@keyframes turn { to { rotate: 270deg; } }
 @keyframes flash { 50% { opacity: var(--dimmest); } }
 
 :root[data-motion="less"] *, :root[data-motion="less"] ::before, :root[data-motion="less"] ::after { animation: none !important; transition: none !important; }
@@ -117,6 +118,9 @@ main { max-width: min(var(--reading), 100vw - 2 * var(--margin)); margin-left: c
 .entry.line { display: grid; grid-template-columns: var(--mark) minmax(0, 1fr); gap: 6px; margin-left: calc(-6px - var(--mark)); font-size: 13px; line-height: 20px; color: var(--quiet); overflow-wrap: anywhere; }
 :is(.line, .from) .mark { display: flex; padding-top: 3px; }
 .line .button { height: 26px; margin: -3px 0 -3px 6px; }
+.held .held-by { color: var(--text); }
+.held .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.held .button { margin: 0; }
 .line .code { margin: 8px var(--hang) 0; }
 
 .act, .step-line { font-size: 13px; line-height: 20px; color: var(--quiet); border-radius: 4px; }
@@ -187,6 +191,7 @@ main:has(> .log > .turn:last-child > .now-line:last-child):has(> .sending[hidden
 .icon { flex: none; fill: none; stroke: var(--faint); stroke-linecap: round; stroke-linejoin: round; }
 .icon.is-failed { stroke: var(--failed); }
 .ring { rotate: -90deg; }
+.ring.turns { animation: turn 1600ms linear infinite; }
 .ring .whole { stroke: var(--line); }
 .ring .so-far { stroke: var(--quiet); stroke-linecap: butt; stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset var(--slow) var(--curve); }
 .icon:is(.is-pending, .is-later) { stroke-dasharray: 0.093 0.032; stroke-dashoffset: 0.0465; stroke-linecap: butt; }

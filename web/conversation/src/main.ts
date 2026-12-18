@@ -212,9 +212,10 @@ function drawSending() {
   onItsWay.update(sending.filter((message) => !goesInTray(message)), summary!.seq === 0);
 }
 
+let saidHeld = "";
 function drawHeld() {
   const isWaiting = turns.last?.state !== "running" && held?.of === thread;
-  heldLine.update(isWaiting ? held!.now : null, !opening, capabilities.device === "desktop");
+  saidHeld = heldLine.update(isWaiting ? held!.now : null, !opening, capabilities.device === "desktop");
 }
 
 function dropWhatLanded() {
@@ -244,7 +245,7 @@ function tellState() {
   const now = Date.now();
   const [begin] = log.events;
   const times = { created: begin?.kind === "created" ? begin.at_ms : null, started, background: turns.background[0]?.since ?? null };
-  const said = stateLine(summary, times, now);
+  const said = saidHeld || stateLine(summary, times, now);
   if (document.title !== summary.title) document.title = summary.title;
   if (said === toldState) return;
   toldState = said;
@@ -271,7 +272,7 @@ function keepTime() {
   clearTimeout(ticking);
   const { last } = turns;
   const since = (last?.state === "running" ? last.workingSince : null) ?? turns.background[0]?.since ?? null;
-  if (document.hidden || (since === null && !turns.hasRunningSubthread)) return;
+  if (document.hidden || (since === null && !turns.hasRunningSubthread && !saidHeld)) return;
   ticking = setTimeout(() => {
     tick();
     tellState();
@@ -279,6 +280,7 @@ function keepTime() {
   }, since === null ? MINUTES_CHANGE_MS : 1000 - ((Date.now() - since) % 1000));
 }
 function tick() {
+  drawHeld();
   conversation.tick(Date.now());
   background.tick(Date.now());
 }

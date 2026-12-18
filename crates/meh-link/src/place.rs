@@ -205,7 +205,7 @@ pub fn pick(
         });
     }
     let signed_in = |id: &DeviceId| index.workers[id].profiles.contains(&profile);
-    let online = |id: &DeviceId| index.workers[id].online;
+    let online = |id: &DeviceId| index.workers[id].takes_messages();
     if !left.iter().any(online) {
         return Err(if one {
             format!("{} is offline", name(first))
@@ -229,7 +229,8 @@ pub fn pick(
     };
     let best = left.into_iter().min_by_key(|id| {
         let has_checkout = index.workers[id].projects.contains(&project);
-        (!has_checkout, running(*id), name(*id))
+        let is_away = !index.workers[id].online;
+        (is_away, !has_checkout, running(*id), name(*id))
     });
     best.ok_or_else(|| {
         format!(
@@ -575,6 +576,9 @@ mod tests {
         assert_eq!(bench.pick(codex, "anywhere"), Ok(b));
         assert_eq!(bench.pick(codex, "C"), Ok(c), "a device by its name");
         assert_eq!(bench.pick(codex, "a"), refused("a is offline"));
+        bench.info(a).is_restarting = true;
+        assert_eq!(bench.pick(codex, "a"), Ok(a), "it's back in a moment");
+        assert_eq!(bench.pick(codex, "anywhere"), Ok(b), "that one's here");
     }
 
     #[test]

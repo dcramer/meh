@@ -1,6 +1,6 @@
 mod now;
 
-pub use now::{Doing, Later, Need, Now, Pause, PausedBy, Work};
+pub use now::{Doing, HeldBy, Later, Need, Now, Pause, PausedBy, Work};
 
 use crate::{
     event::{
@@ -57,6 +57,8 @@ pub struct Summary {
     pub restored: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub due: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<HeldBy>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waits: Vec<Wait>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -133,6 +135,7 @@ impl Summary {
             archived_at_ms: None,
             restored: false,
             due: false,
+            held: None,
             waits: vec![],
             wake_ups: vec![],
             sign_in: None,
@@ -163,6 +166,7 @@ impl Summary {
                 self.running = true;
                 self.blocked = false;
                 self.due = false;
+                self.held = None;
                 self.failed = false;
                 self.go_on();
                 self.restored = false;

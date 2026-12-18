@@ -17,6 +17,7 @@ mod outside;
 mod prs;
 mod receipts;
 mod repositories;
+mod restarting;
 mod search;
 mod services;
 mod sign_in;
@@ -65,7 +66,7 @@ use meh_link::{
 use meh_proto::{
     brief::in_brief,
     event::{Archived, Event},
-    id::{BlobId, ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
+    id::{BlobId, ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, ThreadId},
     outline::Turn,
     pr::{PrDetail, PrId},
     profile::{Account, Model},
@@ -171,6 +172,7 @@ struct Inner {
     updates: OnceLock<Updates>,
     arriving: tokio::sync::Mutex<BTreeMap<String, Arriving>>,
     builds_changed: Notify,
+    restarted: watch::Sender<()>,
     openai: chatgpt::OpenAi,
     github: github::GitHub,
     prs: prs::Prs,
@@ -513,6 +515,7 @@ impl Gateway {
             updates: OnceLock::new(),
             arriving: tokio::sync::Mutex::default(),
             builds_changed: Notify::new(),
+            restarted: watch::Sender::new(()),
             openai: chatgpt::OpenAi::new(openai),
             prs: Kept::new(github.clone(), held, {
                 let gateway = gateway.clone();
@@ -1620,6 +1623,8 @@ impl Gateway {
         (info.online, info.gone_ms) = (true, None);
         core.store.put_worker(worker, &info)?;
         core.index.workers.insert(worker, info.clone());
+        self.show_whats_held(core, worker)?;
+        self.0.restarted.send_replace(());
         core.heard_of_builds(worker, &info);
         self.settle_if_current(core, worker, now_ms())?;
         self.0.builds_changed.notify_one();
@@ -1648,7 +1653,8 @@ impl Gateway {
         Ok(())
     }
 
-    fn list(&self, core: &mut Core, thread: ThreadId, listed: Listed) -> Result<()> {
+    fn list(&self, core: &mut Core, thread: ThreadId, mut listed: Listed) -> Result<()> {
+        listed.summary.held = core.held(listed.worker, thread);
         if core.index.threads.get(&thread) == Some(&listed) {
             return Ok(());
         }
@@ -1936,20 +1942,16 @@ impl Gateway {
             worker
         };
         start.on = Where::Computer { id: worker };
-        let result = self
-            .order(
-                worker,
-                device,
-                order::Start {
-                    start: Box::new(start),
-                    from,
-                },
-            )
-            .await;
+        let order = order::Start {
+            start: Box::new(start),
+            from,
+        };
+        let result = self.relay_once_its_back(worker, device, order).await;
         if let Err(GatewayError::Worker(_)) = &result {
             self.core().placed.remove(&id);
         }
-        result.map(|_| worker)
+        read::<order::Start>(result?)?;
+        Ok(worker)
     }
 
     async fn profiles(
@@ -2031,9 +2033,10 @@ impl Gateway {
                 .await
             }
             Ask::Thread(ask::Thread { thread, command }) => {
-                let command = command.into();
-                self.relay_to_thread(thread, order::Thread { thread, command })
-                    .await
+                let worker = self.worker_of(thread)?;
+                Ok(self
+                    .pass_to_thread(worker, None, thread, command.into())
+                    .await?)
             }
             Ask::Describe(describe) => self.relay_to_thread(describe.thread, describe).await,
             Ask::Commits(commits) => self.relay_to_thread(commits.thread, commits).await,
@@ -2188,10 +2191,7 @@ impl Gateway {
         command: ForThread,
     ) -> Result<Value> {
         let deleting = command == ThreadCommand::Delete.into();
-        match self
-            .relay(worker, device, order::Thread { thread, command })
-            .await
-        {
+        match self.pass_to_thread(worker, device, thread, command).await {
             Err(GatewayError::Offline(_)) if deleting => {
                 let mut core = self.core();
                 core.store.delete_later(thread, worker)?;
@@ -2199,6 +2199,28 @@ impl Gateway {
                 Ok(Value::Null)
             }
             result => result,
+        }
+    }
+
+    async fn pass_to_thread(
+        &self,
+        worker: DeviceId,
+        device: impl Into<Option<DeviceId>>,
+        thread: ThreadId,
+        mut command: ForThread,
+    ) -> Result<Value> {
+        let is_said = match &mut command {
+            ForThread::ThreadCommand(ThreadCommand::Send { id, .. }) => {
+                id.get_or_insert_with(|| MessageId::made_at(now_ms()));
+                true
+            }
+            _ => false,
+        };
+        let device = device.into();
+        let order = order::Thread { thread, command };
+        match is_said {
+            true => self.relay_once_its_back(worker, device, order).await,
+            false => self.relay(worker, device, order).await,
         }
     }
 

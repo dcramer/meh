@@ -1,6 +1,6 @@
 use super::{Mark, Summary};
 use crate::event::{Checks, PrState, PullRequest};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -43,9 +43,18 @@ pub enum Work {
 #[serde(rename_all = "snake_case")]
 pub enum Later {
     AfterYou,
+    Held(HeldBy),
     Paused(Pause),
     Waiting { first_ms: Option<u64> },
     WakeUp { first_ms: Option<u64> },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum HeldBy {
+    Update,
+    Limit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -85,7 +94,11 @@ impl Now {
     }
 
     pub fn is_working_or_about_to(self) -> bool {
-        matches!(self.doing, Doing::Working(_) | Doing::Starting)
+        self.is_running() || self.is_about_to_start()
+    }
+
+    fn is_about_to_start(self) -> bool {
+        matches!(self.doing, Doing::Starting | Doing::Later(Later::Held(_)))
     }
 }
 
@@ -125,6 +138,9 @@ impl Summary {
         if let Some(pause) = self.pause() {
             return Doing::Later(Later::Paused(pause));
         }
+        if let Some(by) = self.held {
+            return Doing::Later(Later::Held(by));
+        }
         if self.due {
             return Doing::Starting;
         }
@@ -151,7 +167,7 @@ impl Summary {
         };
         match doing {
             Doing::Working(_) => !(self.running && self.blocked),
-            Doing::Starting | Doing::Later(Later::Waiting { .. }) => true,
+            Doing::Starting | Doing::Later(Later::Held(_) | Later::Waiting { .. }) => true,
             Doing::Later(Later::Paused(pause)) => pause.goes_on,
             Doing::Later(Later::WakeUp { .. }) => !now.failed,
             Doing::Later(Later::AfterYou) | Doing::Over | Doing::Archived => false,
@@ -176,6 +192,7 @@ impl Summary {
             _ if now.needs.is_some() => Mark::NeedsYou,
             Doing::Working(_) | Doing::Starting => Mark::Running,
             Doing::Later(Later::Paused(_)) => Mark::Paused,
+            Doing::Later(Later::Held(_)) => Mark::Waiting,
             Doing::Later(_) if now.failed => Mark::Failed,
             Doing::Later(_) => Mark::Waiting,
             Doing::Over | Doing::Archived => match &self.pr {

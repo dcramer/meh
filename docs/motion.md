@@ -38,7 +38,7 @@ For the conversation page, run `npm run dev` in `web/conversation` and choose th
 | A list's order changes | `Places` | `slide` |
 | A thread needs you | `ui::live_mark` | in the styles already |
 | An agent is working | `flash`, which `ui::mark` does when you say it works | in the styles already |
-| You wait for meh itself | `ui::spinner` | `ring`, which fills as it gets there |
+| You wait for meh itself | `ui::spinner` | `ring`, which fills as it gets there, or turns when nobody can say how far it is |
 | Something finished | `pop` | |
 | Something needs you | `ripple` | in the styles already |
 

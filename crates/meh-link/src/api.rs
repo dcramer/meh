@@ -30,7 +30,7 @@ use meh_proto::{
     pr::{PrCard, PrId},
     profile::{Account, Harness, Model},
     quota::Reading,
-    thread::Summary,
+    thread::{HeldBy, Summary},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -375,6 +375,20 @@ pub struct WorkerInfo {
 }
 
 impl WorkerInfo {
+    pub fn takes_messages(&self) -> bool {
+        self.online || self.is_restarting
+    }
+
+    pub fn holds(&self, thread: ThreadId) -> Option<HeldBy> {
+        let by_an_update = self.hold.as_ref();
+        if by_an_update.is_some_and(|hold| hold.threads.contains(&thread)) {
+            return Some(HeldBy::Update);
+        }
+        let line = self.line.as_ref();
+        line.is_some_and(|line| line.threads.contains(&thread))
+            .then_some(HeldBy::Limit)
+    }
+
     pub fn agent_failure(&self, harness: Harness) -> Option<String> {
         let failure = self.failed_agents.as_ref()?.get(harness.name())?;
         Some(failure.words(harness.name()))

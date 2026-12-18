@@ -586,37 +586,43 @@ test("what it waits for can be cancelled", async () => {
   assert.match(await tab.run("return document.querySelector('.log').innerText"), /Stopped waiting for checks/);
 });
 
-test("a thread that waits for an update says how far that is, until its turn starts", async () => {
+test("a thread that waits for an update follows it, until its turn starts", async () => {
   const { tab, scene } = await host.open("held");
   const line = "document.querySelector('.held')";
   const hold = (held: object | null, thread = scene.thread) => tab.run(`meh.held(${JSON.stringify(thread)}, ${JSON.stringify(held)}); ${frame}`);
-  const shown = () => tab.run<[boolean, string, string]>(`return [!${line}.hidden, ${line}.innerText, ${line}.querySelector(".so-far").style.strokeDashoffset]`);
-  const [isShown, said, left] = await shown();
-  assert.match(said, /^Waiting for linux-02 to update, until \d\d:\d\d( tomorrow)? at most\. 2 threads still running\. Start anyway and the update waits for this too, or Update now$/);
-  assert.deepEqual([isShown, Number(left)], [true, 0.4]);
+  const shown = () => tab.run<{ isShown: boolean; said: string; left: number; turns: boolean }>(`
+    const ring = ${line}.querySelector(".ring");
+    return { isShown: !${line}.hidden, said: ${line}.innerText.replace(/\\s+/g, " "), left: Number(ring.querySelector(".so-far").style.strokeDashoffset), turns: ring.checkVisibility() && ring.classList.contains("turns") };`);
+  const first = await shown();
+  assert.match(first.said, /^Starts after linux-02 updates 2 running threads finish first\. It updates by \d\d:\d\d( tomorrow)? either way\. Start anyway Update now$/);
+  assert.deepEqual([first.isShown, first.left, first.turns], [true, 0.4, false]);
   await tab.run(`${button("Start anyway")}.click()`);
   await tab.run(`${button("Update now")}.click()`);
   assert.deepEqual((await calls(tab)).map((call) => call.call), ["startAnyway", "updateNow"]);
-  await hold({ ...scene.held!, can_start_anyway: false });
-  assert.match((await shown())[1], /still running\. Update now$/, "a mehd that can't yet isn't asked to");
+  await hold({ ...scene.held!, left: 1, can_start_anyway: false });
+  assert.match((await shown()).said, /1 running thread finishes first\. .* either way\. Update now$/, "a mehd that can't yet isn't asked to");
   await hold(null, "another");
-  assert.equal((await shown())[0], false, "that's about another thread");
-  await hold({ ...scene.held!, left: 0 });
-  assert.deepEqual((await shown()).slice(1), ["linux-02 is updating. This starts right after.", "0"]);
+  assert.equal((await shown()).isShown, false, "that's about another thread");
+  await hold({ by: "updating", device: "linux-02" });
+  const updating = await shown();
+  assert.deepEqual([updating.said, updating.turns], ["Updating linux-02 This starts right after.", true]);
+  await hold({ by: "away", device: "linux-02" });
+  const away = await shown();
+  assert.deepEqual([away.said, away.turns], ["linux-02 is offline This starts when it's back.", false]);
   await teller(tab, scene)({ kind: "turn_started" }, WORKING);
-  assert.equal((await shown())[0], false);
-  assert.doesNotMatch(await tab.run("return document.querySelector('.log').innerText"), /update/, "nothing of it stays");
+  assert.equal((await shown()).isShown, false);
+  assert.doesNotMatch(await tab.run("return document.querySelector('.log').innerText"), /offline|updat/i, "nothing of it stays");
 });
 
 test("a thread in line says how many start before it, and leads to the limit", async () => {
   const { tab, scene } = await host.open("limited");
   const line = "document.querySelector('.held')";
-  const said = () => tab.run<string>(`return ${line}.innerText`);
-  assert.equal(await said(), "linux-02 is at its limit of 16 agents. This starts after 2 other threads. Change limit");
+  const said = () => tab.run<string>(`return ${line}.innerText.replace(/\\s+/g, " ")`);
+  assert.equal(await said(), "linux-02 is at its limit of 16 agents This starts after 2 other threads. Change limit");
   await tab.run(`${button("Change limit")}.click()`);
   assert.deepEqual((await calls(tab)).map((call) => call.call), ["changeLimit"]);
   await tab.run(`meh.held(${JSON.stringify(scene.thread)}, ${JSON.stringify({ ...scene.held!, most: 1, ahead: 0 })}); ${frame}`);
-  assert.equal(await said(), "linux-02 is at its limit of 1 agent. This starts next. Change limit");
+  assert.equal(await said(), "linux-02 is at its limit of 1 agent This starts next. Change limit");
   await teller(tab, scene)({ kind: "turn_started" }, WORKING);
   assert.equal(await tab.run(`return ${line}.hidden`), true);
 });

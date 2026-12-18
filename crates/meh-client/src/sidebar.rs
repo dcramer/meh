@@ -8,7 +8,7 @@ use crate::{
 use meh_link::api::{Index, Listed, family};
 use meh_proto::{
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
-    thread::{Doing, Mark, PausedBy, Summary, Work},
+    thread::{Doing, HeldBy, Later, Mark, PausedBy, Summary, Work},
 };
 use serde::Serialize;
 use std::{
@@ -317,7 +317,11 @@ fn says(summary: &Summary) -> &'static str {
         Mark::Paused => "paused",
         Mark::Failed if summary.is_unread() => "failed, unread",
         Mark::Failed => "failed",
-        Mark::Waiting => "waiting",
+        Mark::Waiting => match now.doing {
+            Doing::Later(Later::Held(HeldBy::Update)) => "waiting for an update",
+            Doing::Later(Later::Held(HeldBy::Limit)) => "in line",
+            _ => "waiting",
+        },
         _ if summary.is_unread() => "unread",
         Mark::Done => "merged",
         Mark::Idle => "",
@@ -329,7 +333,16 @@ fn detail(index: &Index, listed: &Listed) -> String {
     if summary.archived.is_some() {
         return "archived".into();
     }
-    if State::of(summary) == State::Working && !is_online(index, listed) {
+    let held = match summary.now().doing {
+        Doing::Later(Later::Held(by)) => Some(by),
+        _ => None,
+    };
+    let goes_on_there = held.is_some() || State::of(summary) == State::Working;
+    let info = index.workers.get(&listed.worker);
+    if goes_on_there && info.is_some_and(|info| info.is_restarting) {
+        return "updating".into();
+    }
+    if goes_on_there && !is_online(index, listed) {
         return "offline".into();
     }
     if let Some(pause) = summary.pause() {
@@ -339,6 +352,13 @@ fn detail(index: &Index, listed: &Listed) -> String {
             PausedBy::CutOff => "resuming".into(),
             PausedBy::Limit | PausedBy::LimitWithoutATime => at,
         };
+    }
+    if let Some(by) = held {
+        return match by {
+            HeldBy::Update => "after update",
+            HeldBy::Limit => "in line",
+        }
+        .into();
     }
     if summary.mark() == Mark::Waiting {
         let first = summary.goes_on_at_ms();
@@ -468,7 +488,7 @@ pub fn archiving_stops(index: &Index, thread: ThreadId) -> Option<String> {
     let subthreads = words::count(below, "subthread");
     let are = if below == 1 { "is" } else { "are" };
     let its = index.threads.get(&thread);
-    let starts = its.is_some_and(|listed| listed.summary.now().doing == Doing::Starting);
+    let starts = its.is_some_and(|listed| !listed.summary.now().is_running());
     match (stops(&thread), below) {
         (false, 0) => None,
         (true, 0) if starts => Some("It's about to start.".into()),
@@ -682,6 +702,7 @@ pub(crate) mod tests {
             archived_at_ms: None,
             restored: false,
             due: false,
+            held: None,
             waits: vec![],
             wake_ups: vec![],
             sign_in: None,
@@ -1350,6 +1371,27 @@ pub(crate) mod tests {
         };
         assert_eq!(says(Some(9)), ("waiting", State::Later, words::clock(9)));
         assert_eq!(says(None), ("waiting", State::Later, "later".into()));
+    }
+
+    #[test]
+    fn a_thread_that_cant_start_yet_waits_and_says_for_what() {
+        let mut bench = Bench::new();
+        let mut shown = |held, online, is_restarting| {
+            let info = bench.index.workers.entry(bench.worker).or_default();
+            (info.online, info.is_restarting) = (online, is_restarting);
+            let thread = bench.thread("t", |s| (s.due, s.held) = (true, Some(held)));
+            let listed = &bench.index.threads[&thread];
+            let state = State::of(&listed.summary);
+            assert!(!State::is_working(&listed.summary), "nothing flashes");
+            (state, detail(&bench.index, listed))
+        };
+        let later = |detail: &str| (State::Later, detail.to_owned());
+        let (update, limit) = (HeldBy::Update, HeldBy::Limit);
+        assert_eq!(shown(update, true, false), later("after update"));
+        assert_eq!(shown(update, true, true), later("updating"));
+        assert_eq!(shown(update, false, true), later("updating"));
+        assert_eq!(shown(update, false, false), later("offline"));
+        assert_eq!(shown(limit, true, false), later("in line"));
     }
 
     #[test]

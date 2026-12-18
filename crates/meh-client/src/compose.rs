@@ -30,7 +30,9 @@ impl Start {
     pub fn usual(index: &Index, project: ProjectId, last: Option<&Where>) -> Self {
         let could_run = |on: &Where| {
             let may = place::may(index, project, on).unwrap_or_default();
-            let mut online = may.into_iter().filter(|id| index.workers[id].online);
+            let mut online = may
+                .into_iter()
+                .filter(|id| index.workers[id].takes_messages());
             online.any(|id| place::can_have(index, id, project).is_ok())
         };
         let recent = recent::device(index, project).map(|id| Where::Computer { id });
@@ -195,7 +197,7 @@ pub fn computers(index: &Index, project: ProjectId, last: Option<&Where>) -> Vec
             Some(Computer {
                 worker,
                 name: index.state.devices.get(&worker)?.name.clone(),
-                online: info.online,
+                online: info.takes_messages(),
                 has_checkout: info.projects.contains(&project),
                 last_used: last == Some(&Where::Computer { id: worker }),
             })
@@ -256,7 +258,7 @@ pub fn places(index: &Index, project: ProjectId, last: Option<&Where>) -> [Vec<P
     let online = |on: &Where| {
         place::matching(index, on)
             .iter()
-            .any(|id| index.workers[id].online)
+            .any(|id| index.workers[id].takes_messages())
     };
     let place = |on: Where, about: String, refused: Option<String>| {
         let used_last = (last == Some(&on)).then(|| "Last used here".to_owned());

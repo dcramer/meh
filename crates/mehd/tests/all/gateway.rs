@@ -63,6 +63,7 @@ mod guarded;
 mod news;
 mod notifications;
 mod receipts;
+mod restarting;
 mod search;
 mod services;
 mod settling;

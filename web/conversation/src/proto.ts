@@ -123,10 +123,13 @@ export type EventKind =
 
 export type FileChange = { path: string, added: number, removed: number };
 
+export type HeldBy = "update" | "limit";
+
 export type Id = string;
 
 export type Later =
   | "after_you"
+  | { "held": HeldBy }
   | { "paused": Pause }
   | { "waiting": { first_ms: number | null } }
   | { "wake_up": { first_ms: number | null } };

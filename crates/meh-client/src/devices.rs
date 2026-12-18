@@ -21,6 +21,7 @@ pub enum Act {
 pub struct Update {
     pub words: String,
     pub act: Option<Act>,
+    pub is_restarting: bool,
     pub is_proving: bool,
     pub sending: Option<Percent>,
     pub went_wrong: bool,
@@ -31,6 +32,12 @@ pub fn update(index: &Index, id: DeviceId, now: u64) -> Update {
     let Some(info) = index.workers.get(&id) else {
         return Update::default();
     };
+    if info.is_restarting {
+        return Update {
+            is_restarting: true,
+            ..Update::default()
+        };
+    }
     if info.is_proving && info.online {
         return Update {
             is_proving: true,
@@ -195,6 +202,9 @@ pub fn sign(update: &Update, sending: Option<Sending>, name: &str) -> Option<Sig
         _ if update.is_proving => {
             return still(Shows::Updating, "Updating. Making sure it works.");
         }
+        _ if update.is_restarting => {
+            return still(Shows::Updating, "Updating. It'll restart itself.");
+        }
         Some(Sending::Asked) => return still(Shows::Updating, "Updating. It'll restart itself."),
         None => {}
     }
@@ -240,10 +250,9 @@ fn from_itself(index: &Index, info: &WorkerInfo, now: u64) -> Update {
             false => WHEN_ITS_BACK.to_owned(),
         },
         act: act.filter(|_| info.online),
-        is_proving: false,
-        sending: None,
         went_wrong,
         starts_itself: info.online && !went_wrong && (is_automatic || new.was_sent),
+        ..Update::default()
     }
 }
 
@@ -550,6 +559,14 @@ mod tests {
         let (shows, act, words) = shown(&bench, first).unwrap();
         assert_eq!((shows, act), (Shows::Ready, Some(Act::TryAgain)));
         assert_eq!(words, "Try again on linux-01");
+
+        bench.at(first).is_restarting = true;
+        let updating = Some((Shows::Updating, None));
+        let sign = |bench: &Bench| shown(bench, first).map(|(shows, act, _)| (shows, act));
+        assert_eq!(sign(&bench), updating, "whoever asked for it");
+        bench.at(first).online = false;
+        assert_eq!(sign(&bench), updating);
+        (bench.at(first).online, bench.at(first).is_restarting) = (true, false);
 
         bench.at(first).is_proving = true;
         let (shows, act, _) = shown(&bench, first).unwrap();

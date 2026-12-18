@@ -354,11 +354,21 @@ export function goesOn({ text, at_ms }: WakeUp, now: number): string {
   return `Carries on ${when}${text ? `: ${text}` : "."}`;
 }
 
-export function held(held: Held, now: number): string {
-  if (held.by === "limit") return `${held.device} is at its limit of ${count(held.most, "agent")}. ${turnInLine(held.ahead)}`;
-  const { device, left, until_ms } = held;
-  if (!left) return `${device} is updating. This starts right after.`;
-  return `Waiting for ${device} to update, until ${clockOn(until_ms, now)} at most. ${count(left, "thread")} still running.`;
+export function held(held: Held, now: number): { what: string; next: string } {
+  const { device } = held;
+  switch (held.by) {
+    case "update":
+      return {
+        what: `Starts after ${device} updates`,
+        next: `${count(held.left, "running thread")} ${held.left === 1 ? "finishes" : "finish"} first. It updates by ${clockOn(held.until_ms, now)} either way.`,
+      };
+    case "updating":
+      return { what: `Updating ${device}`, next: "This starts right after." };
+    case "away":
+      return { what: `${device} is offline`, next: "This starts when it's back." };
+    case "limit":
+      return { what: `${device} is at its limit of ${count(held.most, "agent")}`, next: turnInLine(held.ahead) };
+  }
 }
 
 function turnInLine(ahead: number): string {
@@ -420,6 +430,7 @@ export function stateLine(summary: Summary, times: { created: number | null; sta
       return "About to start.";
     case "later":
       if (doing.how === "after_you") return "Waiting for you.";
+      if ("held" in doing.how) return doing.how.held === "update" ? "Starts after an update." : "Starts after another thread.";
       if ("paused" in doing.how) return pauseLine(doing.how.paused, now);
       said.unshift(later("waiting" in doing.how ? doing.how.waiting.first_ms : doing.how.wake_up.first_ms, now));
   }

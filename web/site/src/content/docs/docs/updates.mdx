@@ -38,14 +38,17 @@ Once the gateway has it, you can close the app. If you quit while it's still sen
 when that's done, or right away if you choose **Close anyway**. Then the gateway gets it the next time an app is open.
 
 **New turns wait for it too,** so there's a moment when nothing is running. That goes for every turn on that device, also
-those agents start and those that go on after a wait. Their threads show how many others still have to finish, with two
-ways to not wait:
+those agents start and those that go on after a wait. Every client shows those threads as waiting, how many others still
+have to finish, and when the update starts. There are two ways to not wait:
 
 - **Start anyway** starts that one turn. The update then waits for it too, and everything else stays held.
 - **Update now** stops what's running, and it goes on after the update.
 
 What you send to a turn that's already running still gets there. Something left in the background, such as a dev server,
 holds up the update like a turn does. Stop it, or choose **Update now**.
+
+**You can keep sending meanwhile,** new threads too. The device saves what waits, so it's still there after the update.
+While its mehd starts again, the gateway holds what you send and passes it on once the device is back.
 
 After a day it stops whatever is still running. The app warns you an hour before, and the threads
 [pick up by themselves](/docs/threads/#when-a-turn-is-cut-off) once mehd is back.

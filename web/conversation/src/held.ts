@@ -4,38 +4,46 @@ import type { Send } from "./markdown-view.ts";
 import { arrive } from "./motion.ts";
 import { held as say } from "./words.ts";
 
+const TURNS = 0.3;
+
 export class HeldLine {
   readonly el: HTMLElement;
   #ring = ring();
   #clock = icon("wait");
-  #said = el("span");
-  #anyway: HTMLElement;
-  #or = el("span", {}, ", or ");
+  #what = el("p", { class: "held-by" });
+  #next = el("p");
+  #anyway: HTMLButtonElement;
   #now: HTMLButtonElement;
   #limit: HTMLButtonElement;
+  #acts: HTMLElement;
 
   constructor(send: Send) {
-    const anyway = el("button", { class: "link", onclick: () => send({ call: "startAnyway" }) }, "Start anyway");
-    this.#anyway = el("span", {}, anyway, " and the update waits for this too");
-    this.#now = el("button", { class: "link", onclick: () => send({ call: "updateNow" }) }, "Update now");
-    this.#limit = el("button", { class: "link", onclick: () => send({ call: "changeLimit" }) }, "Change limit");
+    this.#anyway = el("button", { class: "button", title: "The update waits for this one too", onclick: () => send({ call: "startAnyway" }) }, "Start anyway");
+    this.#now = el("button", { class: "button", onclick: () => send({ call: "updateNow" }) }, "Update now");
+    this.#limit = el("button", { class: "button", onclick: () => send({ call: "changeLimit" }) }, "Change limit");
+    this.#acts = el("div", { class: "acts" }, this.#anyway, this.#now, this.#limit);
     const mark = el("span", { class: "mark" }, this.#ring.el, this.#clock);
-    this.el = el("div", { class: "entry line held", hidden: true }, mark, el("div", {}, this.#said, " ", this.#anyway, this.#or, this.#now, this.#limit));
+    this.el = el("div", { class: "entry line held", hidden: true }, mark, el("div", {}, this.#what, this.#next, this.#acts));
   }
 
-  update(held: Held | null, news: boolean, isDesktop: boolean) {
+  update(held: Held | null, news: boolean, isDesktop: boolean): string {
     const isNew = held !== null && this.el.hidden;
     this.el.hidden = held === null;
-    if (!held) return;
-    const update = held.by === "update" ? held : null;
-    this.#said.textContent = say(held, Date.now());
-    this.#now.hidden = !isDesktop || !update?.left;
-    this.#anyway.hidden = !update?.can_start_anyway || !update.left;
-    this.#or.hidden = this.#now.hidden || this.#anyway.hidden;
-    this.#limit.hidden = !isDesktop || update !== null;
-    this.#ring.el.toggleAttribute("hidden", !update);
-    this.#clock.toggleAttribute("hidden", update !== null);
-    if (update) this.#ring.fill(update.of ? (update.of - update.left) / update.of : 1);
+    if (!held) return "";
+    const { what, next } = say(held, Date.now());
+    if (this.#what.textContent !== what) this.#what.textContent = what;
+    if (this.#next.textContent !== next) this.#next.textContent = next;
+    this.#anyway.hidden = held.by !== "update" || !held.can_start_anyway;
+    this.#now.hidden = !isDesktop || held.by !== "update";
+    this.#limit.hidden = !isDesktop || held.by !== "limit";
+    this.#acts.hidden = this.#anyway.hidden && this.#now.hidden && this.#limit.hidden;
+    const isMoving = held.by === "update" || held.by === "updating";
+    this.#ring.el.toggleAttribute("hidden", !isMoving);
+    this.#clock.toggleAttribute("hidden", isMoving);
+    this.#ring.el.classList.toggle("turns", held.by === "updating");
+    if (held.by === "update") this.#ring.fill((held.of - held.left) / held.of);
+    if (held.by === "updating") this.#ring.fill(TURNS);
     if (isNew && news) arrive(this.el);
+    return `${what}. ${next}`;
   }
 }
