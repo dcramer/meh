@@ -594,7 +594,7 @@ test("a thread that waits for an update follows it, until its turn starts", asyn
     const ring = ${line}.querySelector(".ring");
     return { isShown: !${line}.hidden, said: ${line}.innerText.replace(/\\s+/g, " "), left: Number(ring.querySelector(".so-far").style.strokeDashoffset), turns: ring.checkVisibility() && ring.classList.contains("turns") };`);
   const first = await shown();
-  assert.match(first.said, /^Starts after linux-02 updates 2 running threads finish first\. It updates by \d\d:\d\d( tomorrow)? either way\. Start anyway Update now$/);
+  assert.match(first.said, /^Starts after linux-02 updates 2 running threads finish first\. It updates by \d\d:\d\d( tomorrow)? either way\. Update now Start anyway$/);
   assert.deepEqual([first.isShown, first.left, first.turns], [true, 0.4, false]);
   await tab.run(`${button("Start anyway")}.click()`);
   await tab.run(`${button("Update now")}.click()`);

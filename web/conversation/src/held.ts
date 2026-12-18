@@ -21,7 +21,7 @@ export class HeldLine {
     this.#anyway = el("button", { class: "button", title: "The update waits for this one too", onclick: () => send({ call: "startAnyway" }) }, "Start anyway");
     this.#now = el("button", { class: "button", onclick: () => send({ call: "updateNow" }) }, "Update now");
     this.#limit = el("button", { class: "button", onclick: () => send({ call: "changeLimit" }) }, "Change limit");
-    this.#acts = el("div", { class: "acts" }, this.#anyway, this.#now, this.#limit);
+    this.#acts = el("div", { class: "acts" }, this.#now, this.#anyway, this.#limit);
     const mark = el("span", { class: "mark" }, this.#ring.el, this.#clock);
     this.el = el("div", { class: "entry line held", hidden: true }, mark, el("div", {}, this.#what, this.#next, this.#acts));
   }
