@@ -28,6 +28,7 @@ use meh_link::{
     },
     client::{SYSTEM, USER_AGENT},
     listen::{Guest, Limits, Strangers, encrypt},
+    notification::ForNotifications,
     pairing::PairError,
     release::Version as Release,
     search::{Results, Search},
@@ -205,6 +206,11 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/news", get(news))
         .route("/v1/changes", post(change))
         .route("/v1/audit", get(audit))
+        .route(
+            "/v1/notifications",
+            get(notifications).post(change_notifications),
+        )
+        .route("/v1/here", post(here))
         .route("/v1/threads", post(start))
         .route("/v1/threads/{thread}", post(command))
         .route("/v1/threads/{thread}/ask", post(ask_outside))
@@ -376,6 +382,41 @@ async fn audit(
     Query(Limit { limit }): Query<Limit>,
 ) -> Result<Response> {
     Ok(Json(gateway.audited(limit)?).into_response())
+}
+
+#[derive(Deserialize)]
+struct Older {
+    before: Option<String>,
+    #[serde(default = "Older::usual")]
+    limit: usize,
+}
+
+impl Older {
+    fn usual() -> usize {
+        50
+    }
+}
+
+async fn notifications(
+    State(gateway): State<Gateway>,
+    _: Caller,
+    Query(older): Query<Older>,
+) -> Result<Response> {
+    let page = gateway.notifications(older.before.as_deref(), older.limit)?;
+    Ok(Json(page).into_response())
+}
+
+async fn change_notifications(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Json(change): Json<ForNotifications>,
+) -> Result<Json<()>> {
+    gateway.change_notifications(device, change).await.map(Json)
+}
+
+async fn here(State(gateway): State<Gateway>, Caller(device): Caller) -> Json<()> {
+    gateway.is_here(device);
+    Json(())
 }
 
 async fn start(

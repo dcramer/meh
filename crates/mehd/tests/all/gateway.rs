@@ -59,6 +59,7 @@ mod ages;
 mod builds;
 mod github;
 mod guarded;
+mod notifications;
 mod receipts;
 mod search;
 mod settling;

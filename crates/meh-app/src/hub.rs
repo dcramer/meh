@@ -22,7 +22,7 @@ use meh_desktop::{
     wsl,
 };
 use meh_link::{
-    api::{Index, News, StartThread, ThreadCommand, Why},
+    api::{Index, News, StartThread, ThreadCommand, Why, read_with},
     client::{ClientError, Paired},
     concern::Concern,
     keys::DeviceKey,
@@ -41,6 +41,7 @@ use std::{
 use tracing::Instrument as _;
 
 const NEWS_FOLLOWS_WITHIN: Duration = Duration::from_secs(5);
+const USED_FOR: Duration = Duration::from_secs(60);
 const LOOKS_AT_WHAT_WAITS_EVERY: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Debug, PartialEq)]
@@ -105,6 +106,7 @@ pub struct Hub {
     following: Option<Task<()>>,
     saving: Option<Task<()>>,
     notified: BTreeSet<ThreadId>,
+    used: Option<Instant>,
     added_here: BTreeSet<DeviceId>,
     announced: BTreeSet<(DeviceId, Concern)>,
     pub last_used: Option<WindowId>,
@@ -171,6 +173,7 @@ impl Hub {
             following: None,
             saving: None,
             notified: BTreeSet::new(),
+            used: None,
             added_here: BTreeSet::new(),
             announced: BTreeSet::new(),
             last_used: None,
@@ -398,7 +401,15 @@ impl Hub {
 
     fn told(&mut self, told: Told, cx: &mut Context<Self>) {
         match told {
-            Told::News(News::Alert { thread, why, text }) => self.alert(thread, why, &text, cx),
+            Told::News(News::Alert {
+                thread,
+                why,
+                text,
+                threads,
+            }) => match threads.len() {
+                0 | 1 => self.alert(thread, why, &text, cx),
+                many => self.alert_of_many(many, &text, cx),
+            },
             Told::News(news) => {
                 let settings = matches!(news, News::All { .. } | News::State { .. });
                 let is_back = matches!(news, News::All { .. });
@@ -720,8 +731,27 @@ impl Hub {
             body: text.to_owned().into(),
             actions: vec![],
         });
-        if why == Why::NeedsYou {
+        if why == Why::NeedsYou || self.index.notifications.unread.contains_key(&thread) {
             self.notified.insert(thread);
+        }
+    }
+
+    fn alert_of_many(&mut self, many: usize, titles: &str, cx: &mut Context<Self>) {
+        if self.prefs.notify.finished {
+            cx.show_system_notification(SystemNotification {
+                tag: "finished".into(),
+                title: format!("{many} threads finished").into(),
+                body: titles.to_owned().into(),
+                actions: vec![],
+            });
+        }
+    }
+
+    pub fn is_used(&mut self) {
+        let is_known = self.used.is_some_and(|at| at.elapsed() < USED_FOR);
+        if let Some(link) = self.link.as_ref().filter(|_| !is_known) {
+            link.say_its_used();
+            self.used = Some(Instant::now());
         }
     }
 
@@ -777,10 +807,9 @@ impl Hub {
 
     fn clear_answered(&mut self, cx: &mut Context<Self>) {
         let waits = |thread: &ThreadId| {
-            self.index
-                .threads
-                .get(thread)
-                .is_some_and(|t| t.summary.now().needs.is_some())
+            let listed = self.index.threads.get(thread);
+            let needs_you = listed.is_some_and(|it| it.summary.now().needs.is_some());
+            needs_you || self.index.notifications.unread.contains_key(thread)
         };
         let (still, answered) = self.notified.iter().copied().partition(waits);
         self.notified = still;
@@ -799,9 +828,11 @@ impl Hub {
     }
 
     pub fn read(&mut self, thread: ThreadId, cx: &mut Context<Self>) -> Option<State> {
-        let summary = &self.index.threads.get(&thread)?.summary;
-        let (was, upto) = (State::of(summary), summary.unread?);
         self.link.as_ref()?;
+        let unread = read_with(&self.index, thread);
+        unread.first()?;
+        let summary = &self.index.threads.get(&thread)?.summary;
+        let (was, upto) = (State::of(summary), summary.unread.unwrap_or(summary.seq));
         self.tell(thread, ThreadCommand::Read { upto }, cx);
         Some(was)
     }

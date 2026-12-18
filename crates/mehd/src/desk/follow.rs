@@ -86,6 +86,7 @@ impl Desk {
         title: &str,
         end: &TurnEnd,
     ) -> Result<(), WorkerError> {
+        let is_news = *end != TurnEnd::Interrupted;
         let (end, summary) = match end {
             TurnEnd::Finished => {
                 let said = self.worker().last_message(thread)?;
@@ -101,6 +102,10 @@ impl Desk {
         if self.worker().summary(parent).is_err() {
             let (desk, title) = (self.clone(), title.to_owned());
             tokio::spawn(async move {
+                if is_news && desk.is_at_rest_elsewhere(parent, thread).await {
+                    let marked = desk.worker().unread(thread).await;
+                    log_error("couldn't mark a subthread as unread", marked);
+                }
                 let told = desk
                     .tell_elsewhere(Finished {
                         thread,
@@ -119,6 +124,9 @@ impl Desk {
             self.worker()
                 .note(parent, news_of(title, end, &summary))
                 .await?;
+            if is_news {
+                self.worker().unread(thread).await?;
+            }
         }
         self.worker()
             .record(
@@ -131,6 +139,15 @@ impl Desk {
                 },
             )
             .await
+    }
+
+    async fn is_at_rest_elsewhere(&self, parent: ThreadId, thread: ThreadId) -> bool {
+        let Ok(project) = self.worker().project(thread) else {
+            return false;
+        };
+        let all = self.project_threads(project).await.unwrap_or_default();
+        all.get(&parent)
+            .is_some_and(|own| !own.summary.running && !awaits(&own.summary, thread))
     }
 
     async fn write_title(&self, thread: ThreadId) -> Result<(), String> {

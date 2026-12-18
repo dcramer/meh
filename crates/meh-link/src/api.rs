@@ -15,6 +15,7 @@ use crate::{
     build::{Build, Running},
     keys::PublicKey,
     load::Load,
+    notification::{Notification, Notifications},
     pairing::{Bytes, Introduction, Welcome},
     release::{Version, name as version_name},
     shared::{McpServer, Profile, State, Where},
@@ -169,6 +170,8 @@ pub struct Index {
     pub github: GitHub,
     #[serde(default)]
     pub handouts: Option<Handouts>,
+    #[serde(default)]
+    pub notifications: Notifications,
 }
 
 pub type Handouts = BTreeMap<DeviceId, Handout>;
@@ -273,6 +276,22 @@ pub fn family(all: &Threads, thread: ThreadId) -> Vec<ThreadId> {
     }
     found.remove(0);
     found
+}
+
+pub fn read_with(index: &Index, thread: ThreadId) -> Vec<(ThreadId, u64)> {
+    let has_news = |id: &ThreadId| {
+        let news = index.notifications.unread.get(id);
+        news.is_some_and(|news| !news.what.needs_you())
+    };
+    let its = index.threads.iter().filter(|(id, listed)| {
+        let summary = &listed.summary;
+        let is_below = summary.parent == Some(thread) && summary.is_unread();
+        let is_it = **id == thread && summary.unread.is_some();
+        let is_near = **id == thread || summary.parent == Some(thread);
+        is_it || is_below || (is_near && has_news(id))
+    });
+    its.map(|(id, listed)| (*id, listed.summary.unread.unwrap_or(listed.summary.seq)))
+        .collect()
 }
 
 pub fn root(all: &Threads, thread: ThreadId) -> Option<&Listed> {
@@ -538,6 +557,12 @@ impl Index {
             },
             News::GitHub { github } => self.github = github,
             News::Handouts { handouts } => self.handouts = Some(handouts),
+            News::Notified {
+                thread,
+                notification: Some(is),
+            } => drop(self.notifications.unread.insert(thread, *is)),
+            News::Notified { thread, .. } => drop(self.notifications.unread.remove(&thread)),
+            News::NotificationsSeen { at_ms } => self.notifications.seen_ms = at_ms,
             News::Alert { .. } | News::Moved { .. } => {}
         }
     }
@@ -594,6 +619,15 @@ pub enum News {
         thread: ThreadId,
         why: Why,
         text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        threads: Vec<ThreadId>,
+    },
+    Notified {
+        thread: ThreadId,
+        notification: Option<Box<Notification>>,
+    },
+    NotificationsSeen {
+        at_ms: u64,
     },
     Moved {
         to: Box<Moved>,

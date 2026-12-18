@@ -18,7 +18,7 @@ use meh_client::{
     now_ms, sidebar,
 };
 use meh_link::{
-    api::{Index, News, StartThread, ThreadCommand, TurnPage, Why, for_thread},
+    api::{Index, News, StartThread, ThreadCommand, TurnPage, Why, for_thread, read_with},
     client::{self, ClientError, Paired},
     keys::DeviceKey,
     pairing::{Code, DeviceKind, Introduction},
@@ -55,6 +55,7 @@ const COPIES: Limits = Limits {
 };
 
 const TRY_AGAIN: Duration = Duration::from_secs(5);
+const SAY_ITS_USED: Duration = Duration::from_secs(60);
 
 pub type Ear = Arc<dyn Fn(String) + Send + Sync>;
 
@@ -84,6 +85,10 @@ enum Ask {
     },
     Forget,
     InFront,
+    InBack,
+    Covered {
+        on: bool,
+    },
     Theme {
         theme: String,
     },
@@ -182,6 +187,9 @@ impl Phone {
             going: BTreeMap::new(),
             answering: BTreeMap::new(),
             dirty: false,
+            in_front: false,
+            covered: false,
+            reading: None,
             theme: "dark".into(),
         };
         network.handle().spawn(actor.run(heard, finished));
@@ -229,6 +237,9 @@ struct Actor {
     going: BTreeMap<ThreadId, MessageId>,
     answering: BTreeMap<ThreadId, Answering>,
     dirty: bool,
+    in_front: bool,
+    covered: bool,
+    reading: Option<(ThreadId, Vec<(ThreadId, u64)>)>,
     theme: String,
 }
 
@@ -591,6 +602,8 @@ impl Actor {
         let mut tick = tokio::time::interval(Duration::from_millis(80));
         let mut again = tokio::time::interval(TRY_AGAIN);
         again.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut used = tokio::time::interval(SAY_ITS_USED);
+        used.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 asked = asks.recv() => match asked {
@@ -613,6 +626,7 @@ impl Actor {
                     }
                 }
                 _ = tick.tick(), if self.dirty => self.flush(),
+                _ = used.tick(), if self.in_front => self.say_its_used(),
             }
         }
     }
@@ -643,6 +657,32 @@ impl Actor {
         let thread = self.page.thread;
         let held = |thread| (thread, holds::of(&self.index, thread, now_ms()));
         self.page.set_held(thread.map(held));
+        self.read_open();
+    }
+
+    fn read_open(&mut self) {
+        let is_seen = self.in_front && !self.covered && self.standing == Standing::Online;
+        let open = self.page.thread.filter(|_| is_seen);
+        let unread = open.map(|thread| (thread, read_with(&self.index, thread)));
+        let unread = unread.filter(|(_, unread)| !unread.is_empty());
+        if unread == self.reading {
+            return;
+        }
+        if let (Some((thread, all)), Some(link)) = (&unread, &self.link) {
+            let own = all.iter().find(|(id, _)| id == thread);
+            let seq = || Some(self.index.threads.get(thread)?.summary.seq);
+            if let Some(upto) = own.map(|(_, upto)| *upto).or_else(seq) {
+                let asked = link.tell_thread(*thread, ThreadCommand::Read { upto });
+                self.runtime.spawn(async move { drop(asked.await) });
+            }
+        }
+        self.reading = unread;
+    }
+
+    fn say_its_used(&self) {
+        if let Some(link) = &self.link {
+            link.say_its_used();
+        }
     }
 
     fn resume(&mut self) {
@@ -683,7 +723,9 @@ impl Actor {
                 match &news {
                     News::All { .. } if self.standing == Standing::Online => self.send_next(),
                     News::All { .. } => self.set_standing(Standing::Online),
-                    News::Alert { thread, why, text } => {
+                    News::Alert {
+                        thread, why, text, ..
+                    } => {
                         let why = match why {
                             Why::NeedsYou => "needs_you",
                             Why::Failed => "failed",
@@ -721,6 +763,7 @@ impl Actor {
                 self.index.apply(news);
                 self.started();
                 if is_back {
+                    self.reading = None;
                     self.copies.is_back(&self.index);
                 }
                 if let Some(link) = &self.link {
@@ -848,10 +891,20 @@ impl Actor {
             }
             return self.reply(id, Ok(Value::Null));
         }
+        if let Ask::InBack = ask {
+            self.in_front = false;
+            return self.reply(id, Ok(Value::Null));
+        }
+        if let Ask::Covered { on } = ask {
+            (self.covered, self.dirty) = (on, true);
+            return self.reply(id, Ok(Value::Null));
+        }
         if matches!(ask, Ask::InFront) {
             if let Some(link) = &self.link {
                 link.look_again();
             }
+            (self.in_front, self.dirty) = (true, true);
+            self.say_its_used();
             return self.reply(id, Ok(Value::Null));
         }
         let Some(link) = self.link.clone() else {
@@ -860,6 +913,8 @@ impl Actor {
         match ask {
             Ask::Pair { .. }
             | Ask::InFront
+            | Ask::InBack
+            | Ask::Covered { .. }
             | Ask::Theme { .. }
             | Ask::PageSaid { .. }
             | Ask::Draft { .. } => {}
@@ -1424,6 +1479,9 @@ mod tests {
             going: BTreeMap::new(),
             answering: BTreeMap::new(),
             dirty: false,
+            in_front: false,
+            covered: false,
+            reading: None,
             theme: "dark".into(),
         };
         Bench {
@@ -1751,6 +1809,28 @@ mod tests {
         bench.actor.finished(Done::Answered(answer, Ok(())));
         assert_eq!(bench.typed(&key), None);
         assert!(bench.heard().iter().any(|said| said["heard"] == "answered"));
+    }
+
+    #[test]
+    fn a_thread_you_see_is_read_once_and_one_behind_the_sidebar_isnt() {
+        let mut bench = bench();
+        let thread = bench.thread(None);
+        bench.show(thread);
+        let unread = |bench: &mut Bench, seq| {
+            let listed = bench.actor.index.threads.get_mut(&thread);
+            listed.expect("it's there").summary.unread = Some(seq);
+            bench.actor.flush();
+            bench.actor.reading.clone().map(|(_, unread)| unread)
+        };
+        assert_eq!(unread(&mut bench, 1), None, "the app isn't in front");
+        bench.ask(json!({"ask": "covered", "on": true}));
+        bench.ask(json!({"ask": "in_front"}));
+        assert_eq!(unread(&mut bench, 1), None);
+        bench.ask(json!({"ask": "covered", "on": false}));
+        assert_eq!(unread(&mut bench, 1), Some(vec![(thread, 1)]));
+        assert_eq!(unread(&mut bench, 4), Some(vec![(thread, 4)]));
+        bench.ask(json!({"ask": "in_back"}));
+        assert_eq!(unread(&mut bench, 5), None);
     }
 
     #[test]

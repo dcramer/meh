@@ -309,7 +309,10 @@ pub fn every_kind() -> Vec<EventKind> {
         },
         EventKind::PrChanged { pr, note: text() },
         EventKind::Pinned { pinned: true },
-        EventKind::Unread { unread: true },
+        EventKind::Unread {
+            unread: true,
+            because: None,
+        },
         EventKind::Archived {
             why: Archived::Merged,
         },

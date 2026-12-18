@@ -72,6 +72,8 @@ pub struct Summary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unread: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unread_because: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trying: Option<Trying>,
     #[serde(default, skip_serializing_if = "Notes::is_empty")]
     pub notes: Notes,
@@ -140,6 +142,7 @@ impl Summary {
             trying: None,
             notes: Notes::new(),
             unread: None,
+            unread_because: None,
         })
     }
 
@@ -191,7 +194,7 @@ impl Summary {
             }
             EventKind::Answered { id, .. } if self.question == Some(*id) => {
                 self.stop_waiting();
-                self.unread = None;
+                self.read();
             }
             EventKind::ModelChanged { choice } => self.choice = choice.clone(),
             EventKind::Paused {
@@ -233,6 +236,7 @@ impl Summary {
                 let says_something = *end != TurnEnd::Interrupted && self.question.is_none();
                 if says_something && self.parent.is_none() {
                     self.unread = Some(event.seq);
+                    self.unread_because = None;
                 }
                 self.usage.add(usage);
             }
@@ -241,7 +245,10 @@ impl Summary {
                 self.restored = false;
             }
             EventKind::Pinned { pinned } => self.pinned = *pinned,
-            EventKind::Unread { unread } => self.unread = unread.then_some(event.seq),
+            EventKind::Unread { unread, because } => {
+                self.unread = unread.then_some(event.seq);
+                self.unread_because.clone_from(because);
+            }
             EventKind::Trying { folder } => {
                 self.trying = folder.clone().map(|folder| Trying {
                     folder,
@@ -259,7 +266,7 @@ impl Summary {
                 self.hush();
                 self.waits.clear();
                 self.wake_ups.clear();
-                self.unread = None;
+                self.read();
                 self.background.clear();
                 self.trying = None;
             }
@@ -275,7 +282,7 @@ impl Summary {
             EventKind::UserMessage { device, .. } => {
                 self.restore();
                 if device.is_some() {
-                    self.unread = None;
+                    self.read();
                 }
                 self.due = true;
                 if !self.running {
@@ -356,6 +363,10 @@ impl Summary {
         if self.sign_in.is_none() {
             self.waiting_since_ms = None;
         }
+    }
+
+    fn read(&mut self) {
+        (self.unread, self.unread_because) = (None, None);
     }
 
     fn hush(&mut self) {
@@ -539,12 +550,21 @@ mod tests {
         assert_eq!(log.0.unread, None, "you did when you wrote back");
 
         let last = log.0.last_active_ms;
-        log.push(EventKind::Unread { unread: true });
+        log.push(EventKind::Unread {
+            unread: true,
+            because: None,
+        });
         log.push(EventKind::TurnStarted);
         log.push(finished(failed()));
-        log.push(EventKind::Unread { unread: false });
+        log.push(EventKind::Unread {
+            unread: false,
+            because: None,
+        });
         assert_eq!((log.0.is_unread(), log.0.mark()), (false, Mark::Failed));
-        log.push(EventKind::Unread { unread: true });
+        log.push(EventKind::Unread {
+            unread: true,
+            because: None,
+        });
         assert!(log.0.is_unread());
         assert!(log.0.last_active_ms < last + 60, "reading isn't activity");
     }

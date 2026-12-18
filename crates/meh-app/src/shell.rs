@@ -594,6 +594,10 @@ impl Shell {
         was.is_some()
     }
 
+    fn is_used(&self, cx: &mut Context<Self>) {
+        self.hub.update(cx, |hub, _| hub.is_used());
+    }
+
     pub fn leave_unread(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
         self.left_unread = Some(thread);
         self.tell(thread, ThreadCommand::Unread, cx);
@@ -938,6 +942,12 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if matches!(
+            said,
+            Said::Pressed | Said::Entered | Said::Place { .. } | Said::Key { .. }
+        ) {
+            self.is_used(cx);
+        }
         if self.change_unsent(thread, said, window, cx) {
             return;
         }
@@ -1974,6 +1984,7 @@ impl Render for Shell {
                 shell.modifiers_were_released(event.modifiers, cx);
             }))
             .capture_key_down(cx.listener(|shell, event: &KeyDownEvent, window, cx| {
+                shell.is_used(cx);
                 if shell.takes_while_talking(&event.keystroke, window, cx) {
                     cx.stop_propagation();
                 }
@@ -1986,7 +1997,12 @@ impl Render for Shell {
                 shell.pick_by_key(*key, window, cx)
             }))
             .on_action(cx.listener(|shell, _: &Confirm, window, cx| shell.take_choice(window, cx)))
-            .capture_any_mouse_down(cx.listener(|shell, _, _, cx| shell.let_go_of_page(cx)))
+            .capture_any_mouse_down(cx.listener(|shell, _, _, cx| {
+                shell.is_used(cx);
+                shell.let_go_of_page(cx);
+            }))
+            .on_mouse_move(cx.listener(|shell, _, _, cx| shell.is_used(cx)))
+            .on_scroll(cx.listener(|shell, _, _, cx| shell.is_used(cx)))
             .when(self.is_covered() && !is_first_run, |shell| {
                 shell.child(self.render_setup_top(window, cx))
             })

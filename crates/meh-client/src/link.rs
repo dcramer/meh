@@ -241,6 +241,11 @@ impl Link {
         self.spawn(async move { client.look_again().await });
     }
 
+    pub fn say_its_used(&self) {
+        let client = self.client.clone();
+        self.spawn(async move { drop(client.post::<()>("/v1/here", &()).await) });
+    }
+
     pub fn follow(&self) -> Following<Told> {
         let link = self.clone();
         self.following(move |out| async move {

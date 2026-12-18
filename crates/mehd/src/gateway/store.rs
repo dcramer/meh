@@ -1,3 +1,4 @@
+use super::notifications::Row;
 use crate::{
     aside::aside,
     migrate::{MigrateError, Step, migrate},
@@ -29,7 +30,7 @@ pub enum StoreError {
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 5] = [
+const STEPS: [Step; 6] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -65,6 +66,17 @@ const STEPS: [Step; 5] = [
              held TEXT NOT NULL,
              PRIMARY KEY (kind, id)
          ) STRICT, WITHOUT ROWID;",
+    ),
+    Step::Sql(
+        "CREATE TABLE notifications (
+             id TEXT PRIMARY KEY,
+             thread TEXT NOT NULL,
+             at_ms INTEGER NOT NULL,
+             is_read INTEGER NOT NULL,
+             row TEXT NOT NULL
+         ) STRICT, WITHOUT ROWID;
+         CREATE INDEX notifications_by_thread ON notifications (thread);
+         CREATE INDEX notifications_by_time ON notifications (at_ms, id);",
     ),
 ];
 const STRETCH_MS: i64 = 5 * 60 * 1000;
@@ -205,7 +217,9 @@ impl Store {
                 db.execute("DELETE FROM apps WHERE id = ?1", [&id])?;
             }
             for thread in &gone.threads {
-                db.execute("DELETE FROM threads WHERE id = ?1", [thread.to_string()])?;
+                let id = thread.to_string();
+                db.execute("DELETE FROM threads WHERE id = ?1", [&id])?;
+                db.execute("DELETE FROM notifications WHERE thread = ?1", [&id])?;
             }
             Ok(())
         })?;
@@ -227,6 +241,75 @@ impl Store {
     pub fn remove_thread(&self, thread: ThreadId) -> Result<()> {
         self.fast
             .execute("DELETE FROM threads WHERE id = ?1", [thread.to_string()])?;
+        Ok(())
+    }
+
+    pub fn unread_notifications(&self) -> Result<Vec<Row>> {
+        self.rows("SELECT row FROM notifications WHERE is_read = 0", [])
+    }
+
+    pub fn notification(&self, id: &str) -> Result<Option<Row>> {
+        let found = self.rows("SELECT row FROM notifications WHERE id = ?1", [id])?;
+        Ok(found.into_iter().next())
+    }
+
+    pub fn last_notification(&self, thread: ThreadId) -> Result<Option<Row>> {
+        let sql = "SELECT row FROM notifications WHERE thread = ?1
+                   ORDER BY at_ms DESC, id DESC LIMIT 1";
+        let found = self.rows(sql, [thread.to_string()])?;
+        Ok(found.into_iter().next())
+    }
+
+    pub fn notifications(&self, before: Option<&str>, limit: usize) -> Result<Vec<Row>> {
+        let sql = "SELECT row FROM notifications
+                   WHERE ?1 IS NULL OR (at_ms, id) < (
+                       SELECT at_ms, id FROM notifications WHERE id = ?1)
+                   ORDER BY at_ms DESC, id DESC LIMIT ?2";
+        self.rows(sql, params![before, limit as i64])
+    }
+
+    fn rows(&self, sql: &str, params: impl Params) -> Result<Vec<Row>> {
+        let mut query = self.fast.prepare(sql)?;
+        let rows = query.query_map(params, |row| row.get::<_, String>(0))?;
+        rows.map(|row| parse(&row?)).collect()
+    }
+
+    pub fn put_notification(&self, row: &Row) -> Result<()> {
+        let is = &row.is;
+        self.fast.execute(
+            "INSERT OR REPLACE INTO notifications (id, thread, at_ms, is_read, row)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                is.id,
+                is.thread.to_string(),
+                is.at_ms as i64,
+                is.read_ms.is_some(),
+                json(row)
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_notification(&self, id: &str) -> Result<()> {
+        self.fast
+            .execute("DELETE FROM notifications WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn remove_notifications_of(&self, thread: ThreadId) -> Result<()> {
+        self.fast.execute(
+            "DELETE FROM notifications WHERE thread = ?1",
+            [thread.to_string()],
+        )?;
+        Ok(())
+    }
+
+    pub fn prune_notifications(&self, before_ms: u64, most: usize) -> Result<()> {
+        self.fast.execute(
+            "DELETE FROM notifications WHERE at_ms < ?1 OR id IN (
+                 SELECT id FROM notifications ORDER BY at_ms DESC, id DESC LIMIT -1 OFFSET ?2)",
+            params![before_ms as i64, most as i64],
+        )?;
         Ok(())
     }
 
@@ -380,12 +463,15 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_link::notification::{Happened, Notification};
 
     #[test]
     fn steps_that_shipped_stay_as_they_were() {
         assert_eq!(
             crate::migrate::tests::shapes(&STEPS),
-            ["819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d", "8afb712b"],
+            [
+                "819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d", "8afb712b", "6ec1e2f3"
+            ],
             "add a step instead of changing one, and its shape here"
         );
     }
@@ -426,6 +512,32 @@ mod tests {
         };
         store.put_changes(&[], &gone).unwrap();
         assert!(store.quotas().unwrap().is_empty());
+        assert!(store.unread_notifications().unwrap().is_empty());
+        let thread = ThreadId::made_at(1);
+        let row = |id: &str, at_ms| Row {
+            rang: false,
+            is: Notification {
+                id: id.into(),
+                thread,
+                at_ms,
+                came_ms: at_ms,
+                read_ms: None,
+                what: Happened::Finished,
+            },
+        };
+        for (id, at_ms) in [("a", 1), ("b", 2), ("c", 2)] {
+            store.put_notification(&row(id, at_ms)).unwrap();
+        }
+        let ids = |before| {
+            let rows = store.notifications(before, 2).unwrap();
+            rows.into_iter().map(|row| row.is.id).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            (ids(None), ids(Some("b"))),
+            (vec!["c".into(), "b".into()], vec!["a".into()])
+        );
+        store.prune_notifications(2, 1).unwrap();
+        assert_eq!(ids(None), ["c"]);
         for (kind, held) in [("book", "one"), ("film", "two")] {
             store.keep(kind, &7, Some(&held)).unwrap();
         }

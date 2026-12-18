@@ -92,6 +92,7 @@ struct Shell: View {
             .simultaneousGesture(drag(width: width))
             pullStrip(width: width)
         }
+        .onChange(of: sidebarOut, initial: true) { gateway.tell(["ask": "covered", "on": sidebarOut]) }
     }
 
     private func columns(_ layout: Layout) -> some View {
@@ -115,6 +116,7 @@ struct Shell: View {
                 pullStrip(width: layout.sidebarWidth)
             }
         }
+        .onAppear { gateway.tell(["ask": "covered", "on": false]) }
     }
 
     private func pullStrip(width: CGFloat) -> some View {

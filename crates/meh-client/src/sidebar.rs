@@ -715,6 +715,7 @@ pub(crate) mod tests {
             step: None,
             background: vec![],
             unread: None,
+            unread_because: None,
             trying: None,
             notes: Default::default(),
         }

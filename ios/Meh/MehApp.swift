@@ -21,6 +21,7 @@ struct MehApp: App {
                     if phase == .active {
                         gateway.tell(["ask": "in_front"])
                     } else {
+                        gateway.tell(["ask": "in_back"])
                         gateway.keepDrafts()
                     }
                 }

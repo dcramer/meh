@@ -63,16 +63,17 @@ what's running. Click a project's name to fold it. That hides only its quiet thr
 project, its project is beside it, unless there's a pull request or a time to show. Point at it to see the project then.
 
 [Subthreads](/docs/agent-tools/#handing-work-on) are under the thread that started them, until they finish, and so has
-all they started. Click the thread you have open to fold them, and again to unfold them. One that needs you, or that
-you have open, still shows. Once they finish, open one from that thread's conversation, or jump to it with **Mod+K**.
+all they started. Click the thread you have open to fold them, and again to unfold them. One that needs you, is unread,
+or that you have open, still shows. Once they finish, open one from that thread's conversation, or jump to it with **Mod+K**.
 
 ### Read and unread
 
 - **Opening a thread reads it,** on all your devices. So does writing to it. It keeps its place in the sidebar until you
   open another one.
 - **If it finishes while you're looking at it,** it's never unread. If the app is behind another window, it is.
-- **What isn't news:** a turn you stopped, a subthread that finished, since that's for its parent, and an agent that
-  woke up and had nothing for you.
+- **A subthread that finished is unread** if the thread above it won't tell you: it isn't running, and doesn't wait for
+  that subthread. Reading the thread above reads it too, since the result is in there.
+- **What isn't news:** a turn you stopped, and an agent that woke up and had nothing for you.
 - **Right-click a thread** to mark it as unread again.
 
 ## When a limit runs out

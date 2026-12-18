@@ -160,8 +160,12 @@ impl Daemon {
                 });
                 let listening_to = gateway.clone();
                 let watching = gateway.clone();
+                let noticing = gateway.clone();
                 keep("watching pull requests", move || {
                     watching.clone().watch_prs()
+                });
+                keep("sending notifications", move || {
+                    noticing.clone().watch_notifications()
                 });
                 keep("dropping silent devices", move || {
                     http::drop_silent(listening_to.clone())

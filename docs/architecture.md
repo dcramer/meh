@@ -7,9 +7,9 @@ in [the docs](../web/site/src/content/docs/docs/index.mdx). This is about where 
 
 | | Decides | Such as |
 | --- | --- | --- |
-| **Gateway** | What's shared, or takes more than one device to know | Who's let in, settings, which worker gets a thread, sign-ins, what other services say, which device rings |
+| **Gateway** | What's shared, or takes more than one device to know | Who's let in, settings, which worker gets a thread, sign-ins, what other services say, notifications, which device rings |
 | **Worker** | Everything about its own threads | What a message does, when a turn starts and ends, folders, when a thread is archived |
-| **Client** | What this person sees on this screen, and what belongs to this device | Layout, order, words, drafts, notifications it was sent, its microphone, its window |
+| **Client** | What this person sees on this screen, and what belongs to this device | Layout, order, words, drafts, showing the notifications it was sent, its microphone, its window |
 
 So the logic isn't all on the gateway. It passes on what happens in a thread, and doesn't decide it. That's why threads
 carry on when the gateway is off.
@@ -57,6 +57,19 @@ Then:
   gateway takes the guess's place, and the app never keeps one. If it's refused, the app puts things back and says so.
   `meh-client/src/changes.rs` does this. When nobody can know what comes of it, such as an update or a sign-in, the app
   shows that it's under way instead. `docs/motion.md` has the rest.
+
+## When you should hear of something
+
+The worker says what happened in a thread, and the gateway makes a notification of it.
+
+| | Where | Does |
+| --- | --- | --- |
+| **`Summary`** | `meh-proto/src/thread.rs` | Says if a thread is unread, and why, from its events |
+| **`next`** | `gateway/notifications.rs` | Compares a thread before and after, and says what becomes of its notification. Everything it needs is passed in |
+| **`ring`** | `gateway/notifications.rs` | Which ones ring, when, together or by themselves, and on which device |
+
+There's no way to send one. What you should hear of is something the summary says, so it's right after a restart, and
+reading the thread takes it away. Clients say when they're used, and what was read.
 
 ## What clients do on purpose
 

@@ -179,7 +179,7 @@ impl Desk {
             && !hears_reviews
             && before.archived.is_none()
         {
-            self.tell_you(thread, news.clone());
+            self.tell_you(thread, news.clone()).await?;
         }
         let checks = pr.has_new_results_since(&old);
         if waits.iter().any(|wait| match wait.what {
@@ -198,9 +198,11 @@ impl Desk {
         Ok(())
     }
 
-    fn tell_you(&self, thread: ThreadId, text: String) {
+    async fn tell_you(&self, thread: ThreadId, text: String) -> Result<(), WorkerError> {
+        self.worker().unread_because(thread, text.clone()).await?;
         let why = Why::Failed;
         self.report(Report::Alert { thread, why, text });
+        Ok(())
     }
 
     fn untold_failure(&self, thread: ThreadId) -> Result<Option<PrDetail>, WorkerError> {
@@ -231,8 +233,7 @@ impl Desk {
         self.worker().set_setting(&told(thread), &Some(&pr.head))?;
         let failed = pr.failed_checks().join(", ");
         let text = format!("Checks still fail on #{}: {failed}.", pr.number);
-        self.tell_you(thread, text);
-        Ok(())
+        self.tell_you(thread, text).await
     }
 }
 

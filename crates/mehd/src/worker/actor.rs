@@ -666,11 +666,17 @@ impl Actor {
             }
             Command::Pin(_) => {}
             Command::Read(upto) if self.summary.unread.is_some_and(|seq| seq <= upto) => {
-                self.log(EventKind::Unread { unread: false })?;
+                self.log(EventKind::Unread {
+                    unread: false,
+                    because: None,
+                })?;
             }
             Command::Read(_) => {}
-            Command::Unread => {
-                self.log(EventKind::Unread { unread: true })?;
+            Command::Unread(because) => {
+                self.log(EventKind::Unread {
+                    unread: true,
+                    because,
+                })?;
             }
             Command::Archive(why) if self.summary.archived.is_none() => {
                 let queued = self.queued()?;
@@ -1198,12 +1204,15 @@ impl Actor {
     }
 
     fn wait_for_you(&mut self, news: &str) {
-        self.record(EventKind::Unread { unread: true });
+        let text = format!("{news} {}", waits_for_you()).trim().to_owned();
+        self.record(EventKind::Unread {
+            unread: true,
+            because: Some(text.clone()),
+        });
         self.record(EventKind::Note {
             text: waits_for_you(),
             waits_for_you: true,
         });
-        let text = format!("{news} {}", waits_for_you()).trim().to_owned();
         let thread = self.thread;
         let _ = self
             .shared
@@ -1299,7 +1308,10 @@ impl Actor {
                     self.say_it_started_over();
                 }
                 if went_well && !had_unread && self.had_nothing_for_you() {
-                    self.record(EventKind::Unread { unread: false });
+                    self.record(EventKind::Unread {
+                        unread: false,
+                        because: None,
+                    });
                 }
                 if done {
                     self.hand_over(true).await;

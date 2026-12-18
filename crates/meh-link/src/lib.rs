@@ -8,6 +8,7 @@ pub mod large;
 pub mod listen;
 pub mod load;
 pub mod notice;
+pub mod notification;
 pub mod pairing;
 pub mod place;
 pub mod pretend;

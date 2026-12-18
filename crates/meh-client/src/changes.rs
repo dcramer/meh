@@ -1,5 +1,6 @@
 use meh_link::{
-    api::{Index, Listed, SuggestionAct, ThreadCommand, UnsavedFolder, family},
+    api::{Index, Listed, SuggestionAct, ThreadCommand, UnsavedFolder, family, read_with},
+    notification::Notifications,
     shared::{Op, State},
 };
 use meh_proto::{
@@ -41,6 +42,7 @@ struct Real {
     stale: BTreeMap<DeviceId, BTreeSet<ThreadId>>,
     unsaved: BTreeMap<DeviceId, Vec<UnsavedFolder>>,
     state: Option<State>,
+    notifications: Option<Notifications>,
 }
 
 impl Deref for Shown {
@@ -105,6 +107,9 @@ impl Real {
         }
         if let Some(state) = self.state.take() {
             index.state = state;
+        }
+        if let Some(notifications) = self.notifications.take() {
+            index.notifications = notifications;
         }
     }
 
@@ -174,6 +179,16 @@ impl Real {
                 }
                 was_unsaved
             }
+            ThreadCommand::Read { upto } => {
+                let below = read_with(index, thread).into_iter();
+                let below = below.filter(|(id, _)| *id != thread);
+                let mut changed = false;
+                for (id, upto) in below.chain([(thread, *upto)]).collect::<Vec<_>>() {
+                    changed |= self.happens(index, id, at_ms, |summary| read(summary, upto));
+                    changed |= self.put_away_news(index, id);
+                }
+                changed
+            }
             ThreadCommand::Archive { .. } => {
                 let mut changed = self.happens(index, thread, at_ms, |summary| {
                     archive(summary, Archived::ByHand)
@@ -200,6 +215,17 @@ impl Real {
                 means(command, summary).into_iter().collect()
             }),
         }
+    }
+
+    fn put_away_news(&mut self, index: &mut Index, thread: ThreadId) -> bool {
+        let news = index.notifications.unread.get(&thread);
+        if news.is_none_or(|news| news.what.needs_you()) {
+            return false;
+        }
+        self.notifications
+            .get_or_insert_with(|| index.notifications.clone());
+        index.notifications.unread.remove(&thread);
+        true
     }
 
     fn happens(
@@ -251,6 +277,17 @@ fn archive(summary: &Summary, why: Archived) -> Vec<EventKind> {
         .collect()
 }
 
+fn read(summary: &Summary, upto: u64) -> Vec<EventKind> {
+    let is_new = summary.unread.is_some_and(|seq| seq <= upto);
+    is_new
+        .then_some(EventKind::Unread {
+            unread: false,
+            because: None,
+        })
+        .into_iter()
+        .collect()
+}
+
 fn restore(is_archived: bool) -> Vec<EventKind> {
     is_archived
         .then_some(EventKind::Restored)
@@ -274,10 +311,6 @@ fn means(command: &ThreadCommand, summary: &Summary) -> Option<EventKind> {
                 choice: choice.clone(),
             })
         }
-        ThreadCommand::Read { upto } => {
-            let is_read = summary.unread.is_none_or(|seq| seq > *upto);
-            (!is_read).then_some(EventKind::Unread { unread: false })
-        }
         ThreadCommand::StopTrying => {
             (summary.trying.is_some()).then_some(EventKind::Trying { folder: None })
         }
@@ -289,9 +322,14 @@ fn means(command: &ThreadCommand, summary: &Summary) -> Option<EventKind> {
             })
         }
         ThreadCommand::Unread => {
-            (summary.unread.is_none()).then_some(EventKind::Unread { unread: true })
+            let is_new = summary.unread.is_none() && summary.archived.is_none();
+            is_new.then_some(EventKind::Unread {
+                unread: true,
+                because: None,
+            })
         }
         ThreadCommand::Archive { .. }
+        | ThreadCommand::Read { .. }
         | ThreadCommand::DropFolder
         | ThreadCommand::Restore
         | ThreadCommand::Keep
@@ -358,6 +396,7 @@ impl Change {
 mod tests {
     use super::*;
     use crate::sidebar::tests::Bench;
+    use meh_link::notification::{Happened, Notification};
     use meh_proto::event::ModelChoice;
 
     const ARCHIVE: ThreadCommand = ThreadCommand::Archive {
@@ -507,6 +546,49 @@ mod tests {
         assert_eq!(app.sees(thread).unread, None);
         app.hears(thread, |summary| summary.unread = Some(upto + 3));
         assert_eq!(app.sees(thread).unread, Some(upto + 3), "that's newer");
+    }
+
+    #[test]
+    fn reading_a_thread_reads_what_finished_below_it_and_its_notifications() {
+        let mut bench = Bench::new();
+        let parent = bench.thread("a", |_| {});
+        let child = bench.thread("b", |s| (s.parent, s.unread) = (Some(parent), Some(1)));
+        let merged = bench.thread("c", |s| {
+            (s.parent, s.archived) = (Some(parent), Some(Archived::Merged));
+        });
+        let asks = bench.thread("d", |s| s.parent = Some(parent));
+        for (thread, what) in [
+            (child, Happened::Finished),
+            (merged, Happened::Finished),
+            (
+                asks,
+                Happened::NeedsYou {
+                    text: "Which?".into(),
+                    sign_in: false,
+                },
+            ),
+        ] {
+            let is = Notification {
+                id: thread.to_string(),
+                thread,
+                at_ms: 1,
+                came_ms: 1,
+                read_ms: None,
+                what,
+            };
+            bench.index.notifications.unread.insert(thread, is);
+        }
+        let mut app = App::new(bench);
+        let upto = app.sees(parent).seq;
+        let number = app.tell(parent, ThreadCommand::Read { upto }).unwrap();
+        assert_eq!(app.sees(child).unread, None);
+        let left = |app: &App| -> Vec<_> {
+            let unread = &app.shown.notifications.unread;
+            unread.keys().copied().collect()
+        };
+        assert_eq!(left(&app), [asks]);
+        app.shown.forget(number);
+        assert_eq!((app.sees(child).unread, left(&app).len()), (Some(1), 3));
     }
 
     #[test]

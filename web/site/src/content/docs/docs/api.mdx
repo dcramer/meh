@@ -18,6 +18,7 @@ use too.
 | `/v1/threads/…/events` | One thread, as it happens |
 | `/v1/threads/…/turns` | One thread, a page of turns at a time |
 | `/v1/threads/…` | To send, answer or stop |
+| `/v1/notifications` | What came of your threads |
 | `/v1/search` | To find what was said and done |
 
 The types are in [`api.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-link/src/api.rs),
@@ -121,7 +122,7 @@ Send the token as `Authorization: Bearer …` with everything below. It lasts 10
 
 `GET /v1/index` is one `Index`: the shared settings, every thread's summary, what each device
 says about itself and how busy it is, each profile's limits, each app's version and when it was last connected, the card of every pull request a thread has, and
-who's signed in to GitHub.
+who's signed in to GitHub. It has the unread [notifications](#notifications) too.
 
 `GET /v1/news` streams the same as server-sent events, one JSON object in each. The first is
 `{"news": "all", "index"}`. It can come again if you fall behind, and then it replaces
@@ -141,7 +142,9 @@ nothing for 40. After it:
 | `pr` | `pr`, `card`: a pull request changed. `pr` is like `acme/api#482`, in lower case. `card` has `number`, `url`, `title`, `state`, `size` and `trouble`, which says why it may be old. Without a `card`, forget it |
 | `github` | `github`: `who` is signed in, `is_over` if they have to sign in again, and `cannot_sign_in` if the gateway was built without a GitHub app |
 | `handouts` | `handouts`: how far each device is with [a newer mehd](#updating-mehd) |
-| `alert` | `thread`, `why`, `text`: worth a notification. `why` is `needs_you`, `failed` or `finished`. Only one client gets it |
+| `notified` | `thread`, `notification`: its unread [notification](#notifications). Without one, it's read |
+| `notifications_seen` | `at_ms`: when someone last looked at the list |
+| `alert` | `thread`, `why`, `text`: show it to them now. `why` is `needs_you`, `failed` or `finished`. With several in one, all of them are in `threads`, and `text` has their titles. Only one client gets it |
 | `moved` | `to`: another device is the gateway now. It's the last news from this one |
 
 ## Threads
@@ -232,7 +235,7 @@ A blob never changes. Agents make them, so never trust one as a page of your own
 | `cancel_wait` | `wait` | Stop waiting for something |
 | `stop_task` | `task` | Stop one thing that runs in the background |
 | `pin` | `pinned` | |
-| `read` | `upto` | You've read up to that event. What ended after it stays unread |
+| `read` | `upto` | You've read up to that event, and what finished in its subthreads. What ended after it stays unread. Works while the device is offline |
 | `unread` | | Mark it as unread |
 | `archive` | `drop_folders`, if you like: what `unsaved_folders` said of each worktree to delete too | Stops it, with its subthreads. Answers with `unsaved`: the threads whose worktree stays, since work in it isn't committed or pushed. One you agreed to stays too if it has uncommitted changes that weren't there when you asked |
 | `unsaved_folders` | | What `archive` would leave: each `thread` of it and its subthreads with unsaved work in its worktree, if there's something `uncommitted`, and how many commits are `unpushed`. Changes nothing |
@@ -253,6 +256,30 @@ A blob never changes. Agents make them, so never trust one as a page of your own
 `{"url", "at_most_s", "by": {"id", "mark", "tried"}}`, where `url` is under `https://api.github.com/`. `mark` is a SHA-256 of
 the extension's manifest and code, and has to be that of the one somebody kept. With `tried`, the thread has to be trying
 one. The answer is like that of [a pull request](#pull-requests). Only the desktop app can ask.
+
+## Notifications
+
+The gateway keeps one unread notification for each thread, and newer news takes its place:
+
+```json
+{ "id": "…", "thread": "…", "at_ms": 1790000000000, "came_ms": 1790000300000, "read_ms": null,
+  "what": { "is": "archived", "why": "merged", "pr": 482 } }
+```
+
+| `is` | Has | When |
+| --- | --- | --- |
+| `needs_you` | `text`, `sign_in` | At once, until it's answered |
+| `failed` | `text` | At once. Also when checks still fail or someone asks for changes |
+| `finished` | | If it's still unread after 5 minutes, or at once if nobody uses an app |
+| `archived` | `why`, `pr` | At once, when it archived itself |
+
+- Opening the thread reads it, so there's nothing here to do for that. `POST /v1/notifications`
+  `{"do": "read", "ids": […]}` reads several, with their threads, but never one that needs you.
+- `{"do": "seen"}` says that someone looked at the list. The unread ones stay.
+- `GET /v1/notifications?limit=50` has all of the last 30 days, read or not, the newest first. For older ones, send the
+  last one's `id` as `before`.
+- `POST /v1/here` says that someone uses your client. Send it at most once a minute. After 5 minutes without one, the
+  gateway takes them to be away.
 
 ## Search
 

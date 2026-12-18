@@ -204,7 +204,7 @@ enum Command {
     },
     Pin(bool),
     Read(u64),
-    Unread,
+    Unread(Option<String>),
     Archive(Archived),
     Restore,
     Clean {
@@ -808,7 +808,11 @@ impl Worker {
     }
 
     pub async fn unread(&self, thread: ThreadId) -> Result<()> {
-        self.ask(thread, Command::Unread).await
+        self.ask(thread, Command::Unread(None)).await
+    }
+
+    pub async fn unread_because(&self, thread: ThreadId, why: String) -> Result<()> {
+        self.ask(thread, Command::Unread(Some(why))).await
     }
 
     pub async fn archive(&self, thread: ThreadId, why: Archived) -> Result<()> {

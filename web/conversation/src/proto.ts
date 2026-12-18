@@ -72,7 +72,7 @@ export type EventKind =
   | { "kind": "turn_finished", usage: Usage } & ({ "outcome": "finished" } | { "outcome": "interrupted" } | { "outcome": "failed", error: string })
   | { "kind": "pr_changed", pr: PullRequest, note: string }
   | { "kind": "pinned", pinned: boolean }
-  | { "kind": "unread", unread: boolean }
+  | { "kind": "unread", unread: boolean, because?: string }
   | { "kind": "archived", why: Archived }
   | { "kind": "trying", folder?: string }
   | { "kind": "noted", by: string, note?: unknown }

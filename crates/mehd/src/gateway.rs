@@ -10,6 +10,7 @@ pub mod github;
 mod handing;
 pub mod http;
 pub mod kept;
+mod notifications;
 mod outside;
 mod prs;
 mod receipts;
@@ -45,7 +46,7 @@ use meh_link::{
         Expected, FinishChatGpt, ForThread, Index, KnownProject, Lent, Listed, Moved, NewAccount,
         NewCode, News, Order, PairFinish, PairFinished, PairStart, PairStarted, ProjectSource,
         Report, SeenFolder, SignIn, StartChatGpt, StartThread, TerminalChunk, ThreadCommand,
-        ThreadNews, Token, TurnPage, UsableProfile, What, Why, WorkerCommand, WorkerInfo,
+        ThreadNews, Token, TurnPage, UsableProfile, What, WorkerCommand, WorkerInfo,
         ask::{self, KnownComputer, KnownThread},
         family, for_worker, order, proof_of_key,
     },
@@ -197,7 +198,8 @@ struct Core {
     open_apps: HashMap<DeviceId, usize>,
     watches: HashMap<ThreadId, Watched>,
     terminals: HashMap<String, broadcast::Sender<TerminalChunk>>,
-    used: HashMap<DeviceId, Instant>,
+    used: HashMap<DeviceId, u64>,
+    rows: notifications::Rows,
     placed: HashMap<ThreadId, DeviceId>,
     adding: HashMap<DeviceId, Arc<tokio::sync::Mutex<()>>>,
     secrets: Secrets,
@@ -441,6 +443,7 @@ impl Gateway {
             .iter()
             .map(|(id, held)| (id.clone(), held.known.is.card()));
         let prs = cards.collect();
+        let rows = notifications::Rows::open(&store)?;
         let index = Index {
             state: shared.state().clone(),
             newest: shared.newest(),
@@ -453,6 +456,7 @@ impl Gateway {
             prs,
             github: github.account(session.as_ref()),
             handouts: Some(BTreeMap::new()),
+            notifications: rows.shown(&store, now_ms())?,
         };
         let builds = Builds::open(dir, &store)?;
         let receipts = Receipts::open(&store)?;
@@ -473,6 +477,7 @@ impl Gateway {
             watches: HashMap::new(),
             terminals: HashMap::new(),
             used: HashMap::new(),
+            rows,
             placed: HashMap::new(),
             adding: HashMap::new(),
             secrets,
@@ -1347,7 +1352,7 @@ impl Gateway {
     }
 
     fn audit(&self, core: &mut Core, device: DeviceId, what: &str, ongoing: bool) {
-        core.used.insert(device, Instant::now());
+        core.used.insert(device, now_ms());
         self.note(core, device, what, ongoing);
     }
 
@@ -1578,9 +1583,6 @@ impl Gateway {
                 }
             }
             Report::Quota { profile, readings } => self.quota(core, profile, readings),
-            Report::Alert { thread, why, text } if owns(core, thread) => {
-                self.alert(core, thread, why, text);
-            }
             Report::Ask { ask, what } => {
                 let gateway = self.clone();
                 tokio::spawn(async move {
@@ -1639,15 +1641,13 @@ impl Gateway {
         core.store.put_thread(thread, &listed)?;
         let archived = |listed: &Listed| listed.summary.archived.is_some();
         let is = archived(&listed);
-        let was = core
-            .index
-            .threads
-            .insert(thread, listed.clone())
-            .is_some_and(|before| archived(&before));
+        let before = core.index.threads.insert(thread, listed.clone());
+        let was = before.as_ref().is_some_and(archived);
         self.tell(News::Thread {
             thread,
             listed: Box::new(listed),
         });
+        self.thread_changed(core, thread, before.as_ref().map(|before| &before.summary))?;
         if is && !was {
             self.archive_along(core, |parent, _| parent == thread);
         }
@@ -1825,6 +1825,7 @@ impl Gateway {
 
     fn unlist(&self, core: &mut Core, thread: ThreadId) {
         core.index.threads.remove(&thread);
+        self.forget_notifications(core, thread);
         if let Some(watched) = core.watches.get(&thread) {
             let _ = watched.wake.send(Wake::News(ThreadNews::Gone));
         }
@@ -1848,19 +1849,6 @@ impl Gateway {
             meh_telemetry::report!(error, "couldn't save a quota");
         }
         self.tell(News::Quota { profile, readings });
-    }
-
-    fn alert(&self, core: &Core, thread: ThreadId, why: Why, text: String) {
-        let devices = &core.index.state.devices;
-        let connected = core.open_apps.keys();
-        let connected = connected.filter(|id| devices.get(id).is_some_and(has_a_screen));
-        let app = connected.max_by_key(|id| core.used.get(id));
-        if let Some(app) = app {
-            let _ = self
-                .0
-                .news
-                .send((Some(*app), News::Alert { thread, why, text }));
-        }
     }
 
     async fn order<R: Request + Into<What>>(
@@ -2103,11 +2091,18 @@ impl Gateway {
         command: ForThread,
     ) -> Result<Value> {
         let worker = self.worker_of(thread)?;
-        if matches!(
-            command,
-            ForThread::ThreadCommand(ThreadCommand::Send { .. })
-        ) {
-            self.core().only_up_to_date(worker)?;
+        match command {
+            ForThread::ThreadCommand(ThreadCommand::Send { .. }) => {
+                self.core().only_up_to_date(worker)?;
+            }
+            ForThread::ThreadCommand(ThreadCommand::Read { upto }) => {
+                self.read_thread(device, thread, upto).await?;
+                return Ok(Value::Null);
+            }
+            ForThread::ThreadCommand(ThreadCommand::Unread) if self.put_back(thread)? => {
+                return Ok(Value::Null);
+            }
+            _ => {}
         }
         if let Some(did) = command.describe() {
             let core = &mut self.core();
