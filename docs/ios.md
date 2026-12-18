@@ -107,8 +107,12 @@ The first design was made as screenshots in December 2026. These are its decisio
 
 What it reports to Sentry, and why that has no traces, is in [telemetry.md](telemetry.md#the-iphone-app).
 
-Not decided: the push relay that [phone.mdx](../web/site/src/content/docs/docs/phone.mdx) describes.
-Without it an iPhone doesn't ring.
+A suspended app can't ring, and its connection can look alive for a while. So 20 seconds after it leaves the screen, the
+app ends its connection with `falls_asleep`. The gateway then keeps what came for the next app that connects, instead of
+ringing a phone that doesn't hear it.
+
+Not decided: the push relay that [phone.mdx](../web/site/src/content/docs/docs/phone.mdx) describes, with a spec in
+[#219](https://github.com/dcramer/meh/issues/219). Without it a locked iPhone doesn't ring.
 
 ## Speech to text
 
