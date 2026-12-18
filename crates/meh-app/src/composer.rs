@@ -16,6 +16,7 @@ use gpui_kit::{
     *,
 };
 use meh_client::{
+    attached,
     blocks::decode,
     compose::{self, Start},
     limits,
@@ -42,7 +43,6 @@ use std::{
     time::Duration,
 };
 
-const MOST_BYTES: u64 = 20 * 1024 * 1024;
 const LONG_PASTE: usize = 2_000;
 const MOST_ROWS: usize = 14;
 const WIDEST: f32 = 700.;
@@ -109,10 +109,8 @@ pub fn draft_key(at: At) -> Option<String> {
     }
 }
 
-fn blocks(attached: &[Attached], text: &str) -> Vec<Block> {
-    let files = attached.iter().map(|attached| attached.block.clone());
-    let text = (!text.is_empty()).then(|| Block::text(text));
-    files.chain(text).collect()
+fn blocks(files: &[Attached], text: &str) -> Vec<Block> {
+    attached::with_text(files.iter().map(|file| file.block.clone()), text)
 }
 
 fn above(text: String, typed: &str) -> String {
@@ -1123,16 +1121,7 @@ impl Shell {
 }
 
 pub fn attach(block: Block) -> Attached {
-    let name = match &block {
-        Block::Image {
-            name: Some(name), ..
-        } => name.clone(),
-        Block::Resource { uri, .. } => {
-            let name = uri.rsplit('/').next().unwrap_or_default();
-            name.to_owned()
-        }
-        _ => "attachment".to_owned(),
-    };
+    let name = attached::name(&block);
     let picture = match &block {
         Block::Image {
             mime,
@@ -1170,61 +1159,12 @@ fn read_file(path: &std::path::Path) -> Result<Attached, String> {
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned();
-    let failed = |why: String| format!("Couldn't attach {name}: {why}");
-    let size = std::fs::metadata(path).map_err(|e| failed(e.to_string()))?;
-    if size.is_dir() {
-        return Err(failed("it's a folder".into()));
+    let failed = |why: &dyn std::fmt::Display| attached::failed(&name, &why.to_string());
+    let about = std::fs::metadata(path).map_err(|error| failed(&error))?;
+    if about.is_dir() {
+        return Err(failed(&"it's a folder"));
     }
-    if size.len() > MOST_BYTES {
-        return Err(failed(format!(
-            "it's {}, and the limit is 20 MB",
-            words::bytes(size.len())
-        )));
-    }
-    let bytes = std::fs::read(path).map_err(|e| failed(e.to_string()))?;
-    let ending = path
-        .extension()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_lowercase();
-    let image = match ending.as_str() {
-        "png" => Some(ImageFormat::Png),
-        "jpg" | "jpeg" => Some(ImageFormat::Jpeg),
-        "webp" => Some(ImageFormat::Webp),
-        "gif" => Some(ImageFormat::Gif),
-        _ => None,
-    };
-    if let Some(format) = image {
-        return Ok(attach_image(name, format, bytes));
-    }
-    let (mime, data) = match String::from_utf8(bytes) {
-        Ok(text) => {
-            let mime = match ending.as_str() {
-                "html" | "htm" => "text/html",
-                "md" => "text/markdown",
-                "json" => "application/json",
-                "csv" => "text/csv",
-                _ => "text/plain",
-            };
-            (mime, Data::Text(text))
-        }
-        Err(bytes) => {
-            let mime = if ending == "pdf" {
-                "application/pdf"
-            } else {
-                "application/octet-stream"
-            };
-            (mime, Data::Base64(BASE64_STANDARD.encode(bytes.as_bytes())))
-        }
-    };
-    let block = Block::Resource {
-        uri: format!("file:///{name}"),
-        mime: mime.into(),
-        data,
-    };
-    Ok(Attached {
-        name,
-        block,
-        picture: None,
-    })
+    attached::fits(&name, about.len())?;
+    let bytes = std::fs::read(path).map_err(|error| failed(&error))?;
+    Ok(attach(attached::block(&name, bytes)))
 }

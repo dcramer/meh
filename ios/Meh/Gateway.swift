@@ -212,6 +212,7 @@ final class Gateway {
     var trouble: String?
     var answered: Set<String> = []
     var drafts: [String: String] = [:]
+    var attached: [String: [Attached]] = [:]
     var dragged = 0
     var invited: String?
     var open: String?
@@ -307,6 +308,16 @@ final class Gateway {
         }
     }
 
+    func went(_ files: [Attached], from key: String) {
+        let gone = Set(files.map(\.id))
+        attached[key]?.removeAll { gone.contains($0.id) }
+    }
+
+    func isEmpty(_ key: String) -> Bool {
+        attached[key, default: []].isEmpty
+            && drafts[key, default: ""].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     func keepDrafts() {
         saving?.cancel()
         saving = nil
@@ -373,6 +384,13 @@ final class Gateway {
                 drafts[key] = text
                 unsaved.removeValue(forKey: key)
             }
+        case "attached":
+            guard let key = said["key"] as? String, let files = said["attached"] as? [[String: String]] else { return }
+            let back = files.compactMap { file -> Attached? in
+                guard let name = file["name"], let data = file["data"].flatMap({ Data(base64Encoded: $0) }) else { return nil }
+                return .file(data, name: name)
+            }
+            attached[key] = back + attached[key, default: []]
         case "trouble":
             trouble = said["text"] as? String
         case "speech_model": speech.hear(model: said)
@@ -393,6 +411,7 @@ final class Gateway {
             hasView = false
             sections = []
             threads = [:]
+            attached = [:]
             start = nil
         case "connecting": standing = .connecting
         case "online": standing = .online

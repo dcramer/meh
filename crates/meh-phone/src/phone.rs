@@ -7,6 +7,7 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_client::{
+    attached::{self, File},
     blocks::{self, Clip},
     board::{Board, Changed, Happened, Notice, Problem},
     compose,
@@ -110,6 +111,8 @@ enum Ask {
     Say {
         thread: ThreadId,
         text: String,
+        #[serde(default)]
+        attached: Vec<File>,
     },
     Compose {
         project: ProjectId,
@@ -124,6 +127,8 @@ enum Ask {
     Start {
         project: ProjectId,
         text: String,
+        #[serde(default)]
+        attached: Vec<File>,
     },
     BeforeArchiving {
         thread: ThreadId,
@@ -278,6 +283,11 @@ struct Answering {
     typed: String,
     question: Option<QuestionId>,
     on_its_way: bool,
+}
+
+fn content(attached: &[File], text: &str) -> Result<Vec<Block>, String> {
+    let files: Result<Vec<_>, _> = attached.iter().map(File::block).collect();
+    Ok(attached::with_text(files?, text))
 }
 
 fn is_certain(error: &ClientError) -> bool {
@@ -904,8 +914,16 @@ impl Actor {
                 self.page.set_joined(on);
                 self.reply(id, Ok(Value::Null));
             }
-            Ask::Say { thread, text } => self.say(id, thread, text),
-            Ask::Start { project, text } => self.start(id, project, &text),
+            Ask::Say {
+                thread,
+                text,
+                attached,
+            } => self.say(id, thread, text, &attached),
+            Ask::Start {
+                project,
+                text,
+                attached,
+            } => self.start(id, project, &text, &attached),
             Ask::Tell { thread, command } => {
                 self.show(|board| board.tell(thread, command));
                 self.reply(id, Ok(Value::Null));
@@ -1223,6 +1241,10 @@ impl Actor {
         let typed = self.drafts.above(drafts::NEW, words);
         self.keep_drafts();
         self.tell_draft(drafts::NEW, &typed);
+        let attached: Vec<_> = unsent.content.iter().filter_map(File::of).collect();
+        if !attached.is_empty() {
+            self.tell(json!({"heard": "attached", "key": drafts::NEW, "attached": attached}));
+        }
         self.start_over(start.project);
         self.board.went_back(unsent.id);
     }
@@ -1241,9 +1263,9 @@ impl Actor {
         self.send_what_waits();
     }
 
-    fn say(&mut self, id: Option<u64>, thread: ThreadId, text: String) {
+    fn say(&mut self, id: Option<u64>, thread: ThreadId, text: String, attached: &[File]) {
         let text = text.trim().to_owned();
-        if text.is_empty() {
+        if text.is_empty() && attached.is_empty() {
             return self.reply(id, Ok(Value::Null));
         }
         let listed = self.board.index.threads.get(&thread);
@@ -1251,7 +1273,7 @@ impl Actor {
             let why = "This thread hasn't started yet. Give it a second";
             return self.reply(id, Err(why.into()));
         }
-        if self.page.has_question(thread) {
+        if attached.is_empty() && self.page.has_question(thread) {
             if self.answering.get(&thread).is_some_and(|it| it.on_its_way) {
                 return self.reply(id, Ok(json!({"answered": true})));
             }
@@ -1270,16 +1292,20 @@ impl Actor {
             self.page.reply(&text);
             return self.reply(id, Ok(json!({"answered": true})));
         }
-        let Some(message) = self.board.write(thread, vec![Block::Text { text }]) else {
+        let content = match content(attached, &text) {
+            Ok(content) => content,
+            Err(why) => return self.reply(id, Err(why)),
+        };
+        let Some(message) = self.board.write(thread, content) else {
             return self.reply(id, Err("That thread isn't there any more".into()));
         };
         self.send_from(&thread.to_string(), message);
         self.reply(id, Ok(json!({"answered": false})));
     }
 
-    fn start(&mut self, id: Option<u64>, project: ProjectId, text: &str) {
+    fn start(&mut self, id: Option<u64>, project: ProjectId, text: &str, attached: &[File]) {
         let text = text.trim();
-        if text.is_empty() {
+        if text.is_empty() && attached.is_empty() {
             return self.reply(id, Err("Say what it should do first".into()));
         }
         let index = &self.board.index;
@@ -1293,13 +1319,17 @@ impl Actor {
             Ok(worker) => worker,
             Err(why) => return self.reply(id, Err(sentence(&why))),
         };
+        let content = match content(attached, text) {
+            Ok(content) => content,
+            Err(why) => return self.reply(id, Err(why)),
+        };
         let start = StartThread {
             id: ThreadId::made_at(now_ms()),
             on,
             project,
             profile,
             choice: compose::choice(index, project, profile, &[]),
-            content: vec![Block::text(text)],
+            content,
             parent: None,
             sender: None,
             title: None,
@@ -1759,6 +1789,46 @@ mod tests {
         let over = json!({"heard": "start_over", "project": project});
         assert!(bench.heard().contains(&over));
         assert!(!bench.actor.board.index.threads.contains_key(&thread));
+    }
+
+    #[test]
+    fn a_picture_goes_along_with_or_without_words() {
+        let mut bench = bench();
+        let thread = bench.thread(None);
+        bench.show(thread);
+        let photo = json!({"name": "photo.jpg", "data": "/9j/"});
+        bench.ask(json!({"ask": "say", "thread": thread, "text": " ", "attached": [photo]}));
+        let sending = bench.last_call("meh.sending(");
+        assert!(sending.contains(r#""mime":"image/jpeg""#), "{sending}");
+        let message = bench.actor.board.unsent(thread)[0].id;
+        let sent = bench.actor.board.outbox().get(message).expect("it's sent");
+        assert_eq!(sent.content.len(), 1, "no empty words beside it");
+    }
+
+    #[test]
+    fn a_file_comes_back_with_the_words_of_a_thread_that_never_started() {
+        let mut bench = bench();
+        let project = bench.can_start();
+        let file = json!({"name": "notes.md", "data": "aGk="});
+        bench.ask(
+            json!({"ask": "start", "project": project, "text": "Read this", "attached": [file]}),
+        );
+        let heard = bench.heard();
+        let thread = heard.last().expect("a reply")["ok"].clone();
+        let thread: ThreadId = serde_json::from_value(thread).expect("a thread");
+        bench.actor.page.heard(json!({"call": "ready"}));
+        bench.ask(json!({"ask": "open", "thread": thread}));
+        bench.actor.flush();
+        let message = bench.actor.board.unsent(thread)[0].id;
+        bench.happens();
+        says(
+            &mut bench,
+            thread,
+            json!({"call": "takeBack", "message": message}),
+        );
+        let back = json!({"heard": "attached", "key": "new", "attached": [file]});
+        assert!(bench.heard().contains(&back));
+        assert_eq!(bench.typed("new"), Some("Read this"));
     }
 
     #[test]
