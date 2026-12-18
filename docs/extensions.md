@@ -8,11 +8,13 @@ what people are told is on [the plugins page](../web/site/src/content/docs/docs/
 
 - **An extension is a folder** in the open [Agent Plugins](https://agent-plugins.org/specification) format, with our part in
   `tools.meh/`. Cursor, Codex and others can use the rest of it.
-- **Its code is TypeScript, not Rust, and it runs inside WebAssembly,** in mehd on the thread's worker. No build step, and a save shows
-  up in milliseconds. It can reach only what mehd hands it.
+- **Its code is TypeScript, not Rust, and it runs inside WebAssembly,** in mehd on the thread's worker. No build step, and a
+  save shows up in milliseconds. It can reach only what mehd hands it.
 - **It draws with meh's own parts.** It returns a `View`, as our panels do today, and each client draws that.
-- **The gateway owns everything shared:** the catalog, what's installed, what each may do, its keys and its requests.
-- **Settings > Extensions lists them.** First ours, then a catalog we review.
+- **People write their own, or add one from Git.** There's no catalog and nobody reviews them, so the wall and what a person
+  agreed to are all there is.
+- **The gateway owns everything shared:** what's installed, what each may do, its keys and its requests.
+- **Settings > Extensions lists them,** ours and yours.
 - **WebAssembly holds back code. It doesn't hold back words.** An extension that gives agents a tool or a skill can talk
   an agent into anything, and agents have no [sandbox](../web/site/src/content/docs/docs/sandbox.mdx) yet. So panels come first.
 
@@ -66,13 +68,13 @@ permissions or a sandbox, so those are ours. Claude Code has its own layout, whi
 A format of our own would be simpler, but then nothing that exists would work in meh, and nothing written for meh anywhere
 else.
 
-### Where listings come from
+### Where they come from
 
 | | For | Against |
 | --- | --- | --- |
-| **A signed list on meh.tools, from a repository** (this) | A pull request adds one, so somebody reads it. Nothing to run | We're the bottleneck |
-| **A service with accounts** | Scales | Uploads, moderation and stolen accounts. Open VSX was hit through [what looked like a publisher's stolen access](https://socket.dev/blog/glassworm-loader-hits-open-vsx-via-suspected-developer-account-compromise) |
-| **Anyone's list, by URL,** as in Claude Code and Codex | Teams can have their own | Each is one more to trust. Later, if a team asks |
+| **A Git address, or a thread that wrote one** (this) | Nothing to run or review. A private repository works like any other | Nobody has read it. People hear of one the way they hear of any repository |
+| **A list we review** | Somebody has read it | That's a job, for every version of every one. We won't |
+| **A service with accounts** | One place to look | Uploads, moderation and stolen accounts. Open VSX was hit through [what looked like a publisher's stolen access](https://socket.dev/blog/glassworm-loader-hits-open-vsx-via-suspected-developer-account-compromise) |
 
 ## How it works
 
@@ -115,7 +117,8 @@ export default extension({
 const report = async (thread: Thread) => JSON.parse(await thread.read("coverage/summary.json"));
 ```
 
-An extension is named after the repository it's from, `acme/coverage`, so nobody can use a name that isn't theirs.
+An extension is named after the repository it's from, `acme/coverage`, so nobody can use a name that isn't theirs. One
+that was kept from a thread has only its own name.
 
 ### What it can add
 
@@ -123,7 +126,7 @@ An extension is named after the repository it's from, `acme/coverage`, so nobody
 | --- | --- | --- |
 | **A panel** and its line on the overview | The panel | First |
 | **Settings** of its own | Its page in settings | First |
-| **A connector,** from `mcp.json` | Connectors | With the catalog. Addresses first |
+| **A connector,** from `mcp.json` | Connectors | With installing from Git. Addresses first |
 | **A tool** for agents | The MCP proxy, under the extension's name | After panels |
 | **A skill** | meh's MCP server, as in [#125](https://github.com/dcramer/meh/issues/125) | With #125 |
 | **A page** in HTML | The locked frame | After #11 |
@@ -236,15 +239,17 @@ A tool's code reloads too, but its name and description don't, since a thread's 
 
 ### Installing and updating
 
-1. The gateway fetches the list from meh.tools, the whole of it, so we don't learn what anyone looks at. That's a second thing
-   meh asks us for, after new versions, and the docs have to say so.
-2. A listing has a repository, a commit and a checksum, and the list is signed like a release. The gateway fetches the folder and
-   checks it. Workers get it from the gateway.
-3. **An update that only draws, and wants nothing new, installs itself.** One that wants more, or that agents listen to,
-   waits. The old one keeps working meanwhile.
-4. **A listing can be stopped.** Then it's off everywhere the next time the gateway looks, and its page says why.
+1. **Add extension** takes a Git address, or `acme/coverage` for GitHub. A branch, a tag or a folder in the repository can
+   follow it.
+2. The gateway gets that commit, with its own GitHub sign-in if it needs one. It runs nothing from it, and refuses links that
+   leave the folder.
+3. The person sees what it may do, and says yes. That commit is what's installed, and workers get it from the gateway.
+4. **An update that no agent reads, and that wants nothing new, installs itself.** At worst it does what was already agreed to.
+   One that wants more, or that agents listen to, waits, and the old one keeps working.
 
-**From a Git address** works too, for your own and your team's. Nobody has looked at those, so each update waits for a yes.
+**From a thread,** **Keep it** does the same without Git. To change it later, any thread can try a new one and keep that.
+
+Nobody can stop a bad one for everybody. Turning it off does that for you, on every worker at once.
 
 In the shared settings it's `Op::Extension { id, from, pin, may }`, and one each for on, group, setting and gone. All
 of them are `is_for_apps`, so an agent can write an extension but not install one.
@@ -253,8 +258,8 @@ of them are `is_for_apps`, so an agent can write an extension but not install on
 
 **Extensions** goes last, below Connectors.
 
-- **The list** has what's installed, each with an icon, a line about it and a switch. One that waits for you is on top. Below
-  it, **More** has the rest, with **Add**. From nine on there's a search, as everywhere.
+- **The list** has each with an icon, a line about it and a switch. One that waits for you is on top. **Add extension** is
+  where Add connector is on its page. From nine on there's a search, as everywhere.
 - **Its page** has what it adds, what it may do, its settings and its group. The version and where it's from are at the
   bottom, small.
 - **Ours are in the same list:** Changes, Pull request, Terminal, Files and Usage. Turned off, one is gone from every thread's
@@ -262,7 +267,7 @@ of them are `is_for_apps`, so an agent can write an extension but not install on
 - **Connectors stay a page.** One that came with an extension says which, and goes with it.
 
 Usage moves to TypeScript first, because it only reads and draws. If that comes out worse than the Rust, the API isn't
-ready. Files, Changes and Pull request follow, one at a time. They still come with mehd, so they work without the catalog.
+ready. Files, Changes and Pull request follow, one at a time. They still come with mehd, so nobody has to add them.
 Terminal and Dev server stay in Rust, behind the same trait.
 
 The app knows three of them by name: a file in a conversation opens Files, a change opens Changes, and a shortcut opens
@@ -275,15 +280,12 @@ Each step is useful by itself.
 | | What | It's done when |
 | --- | --- | --- |
 | **1. The page** | `Panel` with owned names, on and off in the shared settings, the list and a page for each, and `View` that survives what it doesn't know | Turning off Terminal on one computer takes it out of the panel on another |
-| **2. The engine** | `engine.wasm`, the `meh` module, `meh extension try`, `News` for panels, and Usage in TypeScript | An agent writes a panel in a thread and it redraws on save |
-| **3. The catalog** | The signed list, installing, `may`, requests through the gateway, keys and updates | Somebody else's panel is one click away, on every worker |
+| **2. The engine** | `engine.wasm`, the `meh` module, `may`, `meh extension try` and **Keep it**, `News` for panels, and Usage in TypeScript | An agent writes a panel in a thread, it redraws on save, and once kept it's in every thread |
+| **3. From Git** | Adding by address, updates, requests through the gateway, and keys | Somebody else's panel is on every worker, and a push to its repository updates it |
 | **4. For agents** | Tools through the proxy, and skills with #125 | One extension gives all three agents the same tool |
 | **5. The rest** | HTML pages after #11. Stepping in and commands after the sandbox | |
 
-Step 1 alone is five switches that nobody needs. It's worth shipping with a few listings that only have an address in
-`mcp.json`, such as an issue tracker. They're the safest kind, since nothing of theirs runs here, and connectors do all of the
-work already. Servers that [can't be signed in to](https://github.com/dcramer/meh/issues/21) have to be left out until
-that's fixed.
+Step 1 alone is five switches that nobody needs, so 1 and 2 go out together.
 
 ## Try first
 
@@ -293,14 +295,14 @@ that's fixed.
 - **On ARM and with musl,** where releases run. Only x86-64 Linux with glibc is measured.
 - **Waiting.** `await thread.read()` has to give way to other work inside mehd. The test only called straight through.
 - **Errors.** That a mistake names the line in the `.ts` file, after the types are taken out.
+- **Git on the gateway.** It passes on what workers ask of GitHub today, and may not have `git` itself.
 - **Building it.** The engine needs the WASI SDK to compile QuickJS, which `./dev setup` and the release would have to get.
 
 ## To decide
 
-1. **Do updates that agents listen to wait for a yes?** Yes, until there's a sandbox. It's the one place meh asks about an
-   update, and that's a price.
-2. **Who reads what's submitted?** We do, for every version. If that's too much, list only our own and connectors.
-3. **"Extensions" or "Plugins"?** Extensions, everywhere people look. The page and the roadmap change with it.
+1. **Do updates that agents listen to wait for a yes?** Yes, until there's a sandbox. Except from your own GitHub account, since
+   you pushed it.
+2. **"Extensions" or "Plugins"?** Extensions, everywhere people look. The page and the roadmap change with it.
 
 ## What was measured
 
@@ -331,6 +333,6 @@ working after both. `fetch`, `require` and `process` don't exist in there.
 | --- | --- | --- | --- |
 | [**Orca**](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-authoring.md) | A sandboxed page, or a Node worker with full access | Its own parts, or HTML | The closest to this. TypeScript without a build, and reload that keeps the last good one. But its workers run on the desktop, not where the agent is |
 | [**Zed**](https://zed.dev/docs/extensions/developing-extensions) | Rust in WebAssembly | Nothing yet | The wall works. No panels after years |
-| [**Raycast**](https://www.raycast.com/blog/how-raycast-api-extensions-work) | Node, no sandbox | Native, from a tree | People can't tell an extension from the app. They review every one instead of a wall |
+| [**Raycast**](https://www.raycast.com/blog/how-raycast-api-extensions-work) | Node, no sandbox | Native, from a tree | People can't tell an extension from the app. They review every one instead of a wall. We have the wall instead |
 | [**Pi**](https://pi.dev/docs/latest/extensions) | In its own process, as your user | Its terminal | One file and a reload is why people write them |
-| **VS Code** | Node, as your user | HTML and set places | [Extensions that turned bad in an update](https://socket.dev/blog/glassworm-sleeper-extensions-activated-on-open-vsx). It's why ours are pinned, and can be stopped |
+| **VS Code** | Node, as your user | HTML and set places | [Extensions that turned bad in an update](https://socket.dev/blog/glassworm-sleeper-extensions-activated-on-open-vsx). It's why an update can't do more than was agreed to |
