@@ -1,5 +1,6 @@
 use crate::{
     logos,
+    opening::{Opening, Screen},
     over::{Kind, Line, Over, Quote, Sits, next},
     shell::{At, Shell},
     ui::sentence,
@@ -61,12 +62,19 @@ impl Shell {
         };
         let asking = cx.spawn(async move |shell, cx| {
             cx.background_executor().timer(TYPING_RESTS).await;
-            let mut answers = link.search(&search);
+            let opening = Opening::of(Screen::Search);
+            let mut answers = opening.within(|| link.search(&search));
+            let mut failed = false;
             while let Some(results) = answers.news.recv().await {
+                failed |= results.is_err();
                 let told = shell.update(cx, |shell, cx| shell.found(results, cx));
                 if told.is_err() {
                     return;
                 }
+            }
+            match failed {
+                true => opening.failed("refused"),
+                false => opening.shown(),
             }
         });
         list.search = Some(Search {

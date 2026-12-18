@@ -1,4 +1,13 @@
-use crate::{fence, look::look, page::origin, panel::Region, shell::Shell, ui, web::Web};
+use crate::{
+    fence,
+    look::look,
+    opening::{Opening, Screen},
+    page::origin,
+    panel::Region,
+    shell::Shell,
+    ui,
+    web::Web,
+};
 use gpui_kit::{
     component::input::{Input, InputEvent, InputState},
     *,
@@ -9,10 +18,15 @@ use meh_client::{
 };
 use meh_link::{api::Fetch, pairing::Bytes};
 use meh_proto::id::ThreadId;
-use std::rc::Rc;
-use wry::{RequestAsyncResponder, http::Response};
+use std::{
+    rc::Rc,
+    sync::{Arc, Mutex},
+};
+use wry::{PageLoadEvent, RequestAsyncResponder, http::Response};
 
 const SCHEME: &str = "meh-preview";
+
+type Loading = Arc<Mutex<Option<Opening>>>;
 
 pub struct Preview {
     web: Rc<Web>,
@@ -30,13 +44,24 @@ impl Preview {
     ) -> Self {
         let web = Rc::<Web>::default();
         let (making, first) = (Rc::downgrade(&web), inside(url));
+        let loading: Loading = Arc::new(Mutex::new(Some(Opening::of(Screen::Page))));
         cx.spawn_in(window, async move |shell, cx| {
             let mut context = None;
             let builder = fence::outside(&mut context)
                 .with_incognito(true)
                 .with_background_color((0xff, 0xff, 0xff, 0xff))
                 .with_devtools(true)
-                .with_asynchronous_custom_protocol(SCHEME.into(), serve(link, thread))
+                .with_asynchronous_custom_protocol(
+                    SCHEME.into(),
+                    serve(link, thread, loading.clone()),
+                )
+                .with_on_page_load_handler(move |event, _| {
+                    if matches!(event, PageLoadEvent::Finished)
+                        && let Some(opening) = loading.lock().ok().and_then(|mut it| it.take())
+                    {
+                        opening.shown();
+                    }
+                })
                 .with_navigation_handler(|url| is_page(&url))
                 .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
                 .with_url(first);
@@ -207,6 +232,7 @@ fn is_page(url: &str) -> bool {
 fn serve(
     link: Link,
     thread: ThreadId,
+    loading: Loading,
 ) -> impl Fn(&str, wry::http::Request<Vec<u8>>, RequestAsyncResponder) + Send + Sync {
     move |_, request, responder| {
         let say = |status: u16, text: String| {
@@ -243,16 +269,17 @@ fn serve(
             .filter_map(|(name, value)| Some((name.to_string(), value.to_str().ok()?.to_owned())))
             .collect();
         let method = request.method().to_string();
-        let asked = link.fetch(
-            thread,
-            Fetch {
-                port,
-                method,
-                path,
-                headers,
-                body: Bytes(request.into_body()),
-            },
-        );
+        let fetch = Fetch {
+            port,
+            method,
+            path,
+            headers,
+            body: Bytes(request.into_body()),
+        };
+        let asked = match loading.lock().ok().as_deref() {
+            Some(Some(opening)) => opening.within(|| link.fetch(thread, fetch)),
+            _ => link.fetch(thread, fetch),
+        };
         link.spawn(async move {
             responder.respond(match asked.await {
                 Ok(fetched) => {

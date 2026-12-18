@@ -7,6 +7,7 @@ use crate::{
     look::{Look, look},
     motion,
     names::Named as _,
+    opening::Opening,
     over::then,
     page::{BlockRef, Page, Waiting},
     preview::{Preview, read_url},
@@ -523,7 +524,8 @@ impl Shell {
             return;
         };
         self.side.waiting = true;
-        let asked = link.panel(thread, tool.clone(), action);
+        let opening = Opening::of_panel(&tool, self.side.view.is_none());
+        let asked = opening.within(|| link.panel(thread, tool.clone(), action));
         self.ask_either(asked, window, cx, move |shell, shown, window, cx| {
             if shell.side.thread != Some(thread) || shell.side.tool().as_ref() != Some(&tool) {
                 return;
@@ -535,12 +537,17 @@ impl Shell {
                         shell.done_unseen(toast, cx);
                     }
                     shell.side.trouble = None;
-                    shell.set_view(shown.view, window, cx);
+                    opening.within(|| shell.set_view(shown.view, window, cx));
+                    opening.shown_once_drawn(window);
                 }
-                Err(error) if shell.side.view.is_some() => {
-                    shell.failed("Couldn't do that", &error, cx)
+                Err(error) => {
+                    opening.failed("refused");
+                    if shell.side.view.is_some() {
+                        shell.failed("Couldn't do that", &error, cx);
+                    } else {
+                        shell.side.trouble = Some(sentence(&error));
+                    }
                 }
-                Err(error) => shell.side.trouble = Some(sentence(&error)),
             }
         });
         cx.notify();

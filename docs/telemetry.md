@@ -102,6 +102,28 @@ http.client          POST /v1/threads/{thread}        the app
         mcp.server           tools/call ask_user      what it asked of meh
 ```
 
+Another covers opening something in the app, from the click until it's on screen:
+
+```
+ui.load              open thread                      the app, with how many events it has
+  ui.load.step       start web view                   only the first time
+  http.client        GET /v1/threads/{thread}/events  ends once the stream is open
+    meh.catch_up     catch up                         the gateway, reading the thread from its device
+      rpc.server     read                             200 events at a time
+  meh.receive        receive events                   until the thread is up to date
+  ui.load.step       hand over                        giving them to the conversation page
+  ui.load.step       draw                             until they're painted. `meh.script_ms` is its script alone
+```
+
+`open panel` says which in `meh.panel`, and `update panel` is one that was already there. `open page`, `open block`
+and `open search` are a web page in the panel, something large from a thread, and a search. What's left before it
+shows ends as `cancelled`. In an `open thread` whose events the app still had, it's drawn first and caught up after.
+
+Anything that takes over 500 ms also logs `slow to show`, with `meh.took_ms`. To see those:
+`./dev trace --log slow to show`. A new screen gets this from `Opening` in
+[`opening.rs`](../crates/meh-app/src/opening.rs). Start what it needs inside `within`, because Sentry's layer
+nests a span in the one that's active and ignores any other parent.
+
 Programs that meh runs, such as git, are `process` spans. The names are from OpenTelemetry's
 conventions for [HTTP](https://opentelemetry.io/docs/specs/semconv/http/),
 [RPC](https://opentelemetry.io/docs/specs/semconv/rpc/) and
@@ -109,7 +131,8 @@ conventions for [HTTP](https://opentelemetry.io/docs/specs/semconv/http/),
 What they have no word for starts with `meh.`. Devices pass a trace on with W3C's
 `traceparent`.
 
-The metrics are `gen_ai.client.invoke_agent.duration` and `gen_ai.execute_tool.duration`.
+The metrics are `gen_ai.client.invoke_agent.duration`, `gen_ai.execute_tool.duration` and
+`meh.ui.open.duration`, which leaves out updates and what was cancelled.
 Errors have a type, a message and a stack, and those of the conversation page have the
 page's own stack.
 

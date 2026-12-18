@@ -46,7 +46,7 @@ export async function calls(tab: Tab): Promise<Extract<Posted, { token: string }
   const all: Extract<Posted, { token: string }>[] = await tab.run(
     `return posted.filter((m) => m.token === ${JSON.stringify(TOKEN)})`,
   );
-  return all.filter((said) => !["system", "entered", "state", "place"].includes(said.call));
+  return all.filter((said) => !["system", "entered", "state", "place", "drawn"].includes(said.call));
 }
 
 export const frame = "await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame);";

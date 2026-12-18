@@ -5,7 +5,7 @@ use std::sync::{LazyLock, RwLock};
 
 const LONGEST: usize = 400;
 
-const FACTS: [&str; 34] = [
+const FACTS: [&str; 39] = [
     "code.file.path",
     "code.function.name",
     "code.line.number",
@@ -22,10 +22,15 @@ const FACTS: [&str; 34] = [
     "gen_ai.usage.input_tokens",
     "gen_ai.usage.output_tokens",
     "http.request.method",
+    "http.response.body.size",
     "http.response.status_code",
     "http.route",
     "mcp.method.name",
     "meh.effort",
+    "meh.events",
+    "meh.panel",
+    "meh.screen",
+    "meh.script_ms",
     "network.protocol.version",
     "otel.kind",
     "otel.status_code",
@@ -479,8 +484,8 @@ fn facts(data: &mut Map<String, Value>) {
         let Value::String(said) = value else { continue };
         *said = match name.as_str() {
             "gen_ai.tool.name" if !is_built_in(said) => "mcp".to_owned(),
-            "gen_ai.tool.name" | "http.route" | "mcp.method.name" | "rpc.method"
-            | "url.template" => continue,
+            "gen_ai.tool.name" | "http.route" | "mcp.method.name" | "meh.panel" | "meh.screen"
+            | "rpc.method" | "url.template" => continue,
             "code.file.path" => path(said),
             _ => text(said),
         };
@@ -834,6 +839,30 @@ mod tests {
                 "tools/call"
             ]
         );
+    }
+
+    #[test]
+    fn what_opening_took_is_sent_with_the_panels_name_and_not_whose_it_is() {
+        let sent = item(
+            "transaction",
+            json!({
+                "transaction": "open panel",
+                "contexts": {"trace": {"op": "ui.load", "data": {
+                    "meh.panel": "pull_request", "meh.screen": "panel", "meh.events": 667,
+                    "gen_ai.conversation.id": "secret",
+                }}},
+                "spans": [{
+                    "op": "ui.load.step", "description": "draw",
+                    "data": {"meh.script_ms": 19.5, "url.path": "secret"},
+                }],
+            }),
+        )
+        .unwrap();
+        assert!(!sent.to_string().contains("secret"), "{sent:#}");
+        let data = &sent["contexts"]["trace"]["data"];
+        assert_eq!(data["meh.panel"], "pull_request");
+        assert_eq!(data["meh.events"], 667);
+        assert_eq!(sent["spans"][0]["data"]["meh.script_ms"], 19.5);
     }
 
     #[test]

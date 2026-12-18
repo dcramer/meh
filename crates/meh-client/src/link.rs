@@ -36,6 +36,7 @@ use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     task::{AbortHandle, JoinHandle},
 };
+use tracing::{Instrument, Span, field::Empty};
 
 async fn step_in(old: &Client, new: &Client) -> std::result::Result<DeviceId, Stuck> {
     let code = new.post::<NewCode>("/v1/codes", &WantCode::default()).await;
@@ -194,6 +195,31 @@ pub struct Following<T> {
     task: AbortHandle,
 }
 
+struct Receiving {
+    span: Span,
+    events: u64,
+}
+
+impl Receiving {
+    fn start() -> Self {
+        let span = tracing::info_span!(
+            "receive",
+            sentry.op = "meh.receive",
+            sentry.name = "receive events",
+            otel.status_code = Empty,
+            "error.type" = Empty,
+            meh.events = Empty,
+        );
+        Self { span, events: 0 }
+    }
+}
+
+impl Drop for Receiving {
+    fn drop(&mut self) {
+        self.span.record("meh.events", self.events);
+    }
+}
+
 impl<T: Send + 'static> Following<T> {
     pub(crate) fn start<F: Future<Output = ()> + Send + 'static>(
         runtime: &Handle,
@@ -312,26 +338,45 @@ impl Link {
 
     pub fn follow_thread(&self, thread: ThreadId, after: u64) -> Following<ThreadNews> {
         let link = self.clone();
+        let mut opening = Some(Span::current()).filter(|span| !span.is_none());
         self.following(move |out| async move {
             let (mut after, mut tries) = (after, 0);
             loop {
                 let path = format!("/v1/threads/{thread}/events?after={after}");
-                match link.client.stream::<ThreadNews>(&path).await {
-                    Ok(mut stream) => loop {
-                        let news = match stream.next().await {
-                            Ok(news) => news,
-                            Err(ClientError::Unreadable(_)) => continue,
-                            Err(_) => break,
-                        };
-                        tries = 0;
-                        if let ThreadNews::Event { event } = &news {
-                            after = after.max(event.seq);
+                let connecting = link.client.stream::<ThreadNews>(&path);
+                let within = opening.clone().unwrap_or_else(Span::none);
+                match connecting.instrument(within).await {
+                    Ok(mut stream) => {
+                        let receive = |opening: &Span| opening.in_scope(Receiving::start);
+                        let mut receiving = opening.as_ref().map(receive);
+                        loop {
+                            let news = match stream.next().await {
+                                Ok(news) => news,
+                                Err(ClientError::Unreadable(_)) => continue,
+                                Err(_) => break,
+                            };
+                            tries = 0;
+                            match &news {
+                                ThreadNews::Event { event } => {
+                                    after = after.max(event.seq);
+                                    if let Some(receiving) = &mut receiving {
+                                        receiving.events += 1;
+                                    }
+                                }
+                                ThreadNews::Live { .. } => {}
+                                ThreadNews::CaughtUp | ThreadNews::Offline | ThreadNews::Gone => {
+                                    (receiving, opening) = (None, None);
+                                }
+                            }
+                            let gone = matches!(news, ThreadNews::Gone);
+                            if out.send(news).is_err() || gone {
+                                return;
+                            }
                         }
-                        let gone = matches!(news, ThreadNews::Gone);
-                        if out.send(news).is_err() || gone {
-                            return;
+                        if let Some(receiving) = &receiving {
+                            meh_telemetry::failed(&receiving.span, "_OTHER");
                         }
-                    },
+                    }
                     Err(ClientError::Refused { status: 404, .. }) => {
                         let _ = out.send(ThreadNews::Gone);
                         return;
@@ -346,7 +391,8 @@ impl Link {
 
     pub fn search(&self, search: &Search) -> Following<Result<Results>> {
         let (client, path) = (self.client.clone(), search.path());
-        self.following(move |out| async move {
+        let opening = Span::current();
+        let ask = move |out: UnboundedSender<Result<Results>>| async move {
             let mut stream = match client.stream::<Results>(&path).await {
                 Ok(stream) => stream,
                 Err(error) => return drop(out.send(Err(error))),
@@ -361,7 +407,8 @@ impl Link {
                     return;
                 }
             }
-        })
+        };
+        self.following(move |out| ask(out).instrument(opening))
     }
 
     pub fn follow_terminal(&self, worker: DeviceId, terminal: String) -> Following<TerminalChunk> {
@@ -411,7 +458,7 @@ impl Link {
         &self,
         work: impl Future<Output = Result<T>> + Send + 'static,
     ) -> Asked<T> {
-        Asked(self.runtime.spawn(work))
+        Asked(self.runtime.spawn(work.in_current_span()))
     }
 
     fn post<T: DeserializeOwned + Send + 'static>(

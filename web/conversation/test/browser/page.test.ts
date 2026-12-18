@@ -57,6 +57,12 @@ test("an answer that looks like a key is held until you say so", async () => {
   assert.equal(await answers(), 1);
 });
 
+test("the app hears when a thread is on screen, and how long its script took", async () => {
+  const { tab } = await host.open("finished");
+  const { script } = await tab.until<any>("return posted.find((m) => m.call === 'drawn')");
+  assert.ok(script > 0, `${script}`);
+});
+
 test("a gap asks for what's missing and shows nothing past it until then", async () => {
   const { tab, scene } = await host.open("finished");
   const note = (seq: number) => ({ seq, at_ms: Date.now(), kind: "note", text: `note ${seq}` });

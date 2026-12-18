@@ -47,6 +47,12 @@ test('routine requests only show when asked for', () => {
   assert.deepEqual(names(['--home', 'meh-moving-02']), []);
 });
 
+test('a panel is listed by name, and one that only updates is routine', () => {
+  const panel = (trace, name) => sent('meh-app', '', { ...span(trace, undefined, name, 0, 0.2), trace_id: trace, data: { 'meh.panel': 'files' } });
+  const { traces } = collect([panel('dd44', 'open panel'), panel('ee55', 'update panel')]);
+  assert.deepEqual(pick(traces, read([])).shown.map(({ name }) => name), ['open panel files']);
+});
+
 test('a log line outside any trace is kept', () => {
   assert.deepEqual(collect([logged('cc33', undefined, 'ready')]).alone.map(({ text }) => text), ['ready']);
 });

@@ -54,6 +54,7 @@ use std::{
 };
 use store::Store;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tracing::{Instrument, Span, field::Empty};
 
 const TOKEN_LIFE: Duration = Duration::from_secs(10 * 60);
 const TICKET_LIFE: Duration = Duration::from_secs(10 * 60);
@@ -1997,14 +1998,23 @@ impl Gateway {
         thread: ThreadId,
         mut last: u64,
         out: mpsc::Sender<ThreadNews>,
+        mut asked_by: Option<String>,
     ) -> Result<()> {
         let mut watching = self.watch(thread)?;
         loop {
-            let state = match self.catch_up(device, thread, &mut last, &out).await {
+            let (span, from) = (catching_up(asked_by.take().as_deref()), last);
+            let caught_up = self.catch_up(device, thread, &mut last, &out);
+            let caught_up = caught_up.instrument(span.clone()).await;
+            span.record("meh.events", last - from);
+            let state = match caught_up {
                 Ok(()) => ThreadNews::CaughtUp,
-                Err(GatewayError::Offline(_)) => ThreadNews::Offline,
+                Err(GatewayError::Offline(_)) => {
+                    meh_telemetry::failed(&span, "offline");
+                    ThreadNews::Offline
+                }
                 Err(error) => return Err(error),
             };
+            drop(span);
             if out.send(state).await.is_err() {
                 return Ok(());
             }
@@ -2055,6 +2065,18 @@ impl Gateway {
             }
         }
     }
+}
+
+fn catching_up(asked_by: Option<&str>) -> Span {
+    tracing::info_span!(
+        "catch_up",
+        sentry.op = "meh.catch_up",
+        sentry.name = "catch up",
+        sentry.trace = meh_telemetry::resume(asked_by),
+        otel.status_code = Empty,
+        "error.type" = Empty,
+        meh.events = Empty,
+    )
 }
 
 struct Watching {
@@ -2110,6 +2132,17 @@ mod tests {
     use super::*;
     use crate::aside::tests::goes_on_while_locked;
     use meh_proto::profile::{Account, Harness};
+
+    #[test]
+    fn reading_a_thread_belongs_to_the_trace_of_who_opened_it() {
+        let (trace, parent) = ("0af7651916cd43dd8448eb211c80319c", "b7ad6b7169203331");
+        let spans = meh_telemetry::testing::spans(false, || {
+            catching_up(Some(&format!("00-{trace}-{parent}-01"))).record("meh.events", 667);
+        });
+        assert_eq!(spans[0].trace.to_string(), trace);
+        assert_eq!(spans[0].parent.unwrap().to_string(), parent);
+        assert_eq!(spans[0].data["meh.events"], 667);
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn a_slow_database_holds_up_nothing_else() {
