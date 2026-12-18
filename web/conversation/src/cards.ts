@@ -15,9 +15,10 @@ let most = PREVIEW;
 export interface CardContext {
   send: Send;
   frames: AppFrames;
+  readonly hasPanel: boolean;
 }
 
-export function drawCard(block: Block, ref: BlockRef, by: Node[], context: CardContext, open = () => openBlock(block, ref, context.send)): HTMLElement {
+export function drawCard(block: Block, ref: BlockRef, by: Node[], context: CardContext, openItself?: () => void): HTMLElement {
   if (block.type === "app") return appCard(block, ref, context);
   const { send } = context;
   const name = nameOf(block);
@@ -28,7 +29,7 @@ export function drawCard(block: Block, ref: BlockRef, by: Node[], context: CardC
     const button = el("button", { onclick: () => onclick(button), label: `${label} ${name}` }, label);
     actions.push(button);
   };
-  action("Open", open);
+  if (openItself ? context.hasPanel : canOpen(block, context)) action("Open", openItself ?? (() => openBlock(block, ref, context.send)));
   if (block.type !== "resource_link") {
     if (block.type !== "audio") action("Copy", (button) => copied(button, send, { call: "copyBlock", block: ref }));
     action("Save", () => send({ call: "saveBlock", block: ref }));
@@ -65,10 +66,16 @@ function appCard(block: Extract<Block, { type: "app" }>, ref: BlockRef, context:
       "figcaption",
       {},
       el("span", { class: "about" }, el("span", { class: "name" }, nameOf(block)), el("span", {}, `App from ${block.server}`)),
-      el("span", { class: "actions" }, el("button", { onclick: () => openBlock(block, ref, context.send), label: `Open ${nameOf(block)}` }, "Open")),
+      canOpen(block, context) && el("span", { class: "actions" }, el("button", { onclick: () => openBlock(block, ref, context.send), label: `Open ${nameOf(block)}` }, "Open")),
     ),
     context.frames.create(block, ref),
   );
+}
+
+function canOpen(block: Block, context: CardContext): boolean {
+  if (context.hasPanel) return true;
+  const to = block.type === "resource_link" ? target(block.uri) : null;
+  return to !== null && "url" in to;
 }
 
 function openBlock(block: Block, ref: BlockRef, send: Send) {

@@ -16,6 +16,7 @@ export interface AppHost {
   readonly theme: Theme;
   readonly capabilities: Capabilities;
   readonly whole: boolean;
+  readonly hasPanel: boolean;
   frameUrl(ref: BlockRef): string | null;
   callApp(ref: BlockRef, method: AppMethod, params: unknown): Promise<AppReply>;
   openLink(url: string): void;
@@ -153,7 +154,7 @@ class AppFrame {
     return {
       theme: this.#host.theme,
       displayMode: this.#mode,
-      availableDisplayModes: ["inline", "fullscreen"],
+      availableDisplayModes: this.#host.hasPanel ? ["inline", "fullscreen"] : ["inline"],
       containerDimensions: this.#host.whole ? { width, height } : { width, maxHeight: HEIGHT.most },
       platform: this.#host.capabilities.device === "phone" ? "mobile" : "desktop",
     };
@@ -237,7 +238,7 @@ class AppFrame {
       }
       case "ui/request-display-mode": {
         const mode = (params as { mode?: unknown } | undefined)?.mode;
-        if (mode === "fullscreen" && !this.#host.whole && this.#clicked()) this.#host.openPanel(this.#ref);
+        if (mode === "fullscreen" && this.#host.hasPanel && !this.#host.whole && this.#clicked()) this.#host.openPanel(this.#ref);
         return { result: { mode: this.#mode } };
       }
       case "ui/message": {

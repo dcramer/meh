@@ -19,7 +19,7 @@ It's a SwiftUI app in `ios/`, with one target for iPhone and one for Mac Catalys
 
 SwiftUI only draws. Everything else is the desktop's own Rust, in `crates/meh-phone`, built as a static
 library. Swift talks to it in JSON through two C functions: `meh_phone_start` hands it a folder and a
-callback, and `meh_phone_ask` sends it an `Ask`. It answers with what it heard: `standing`, `view` for the
+callback, and `meh_phone_ask` sends it an `Ask`. A third, `meh_phone_raise_fence`, starts the proxy described below. It answers with what it heard: `standing`, `view` for the
 sidebar, `page` for JavaScript to run in the conversation, `reply`, `alert` and `trouble`. So the phone sorts
 the sidebar, matches an answer to a choice and drives the conversation page exactly as the desktop does.
 It keeps only `paired.json`, its key and `drafts.json`, in a folder in Application Support that stays out of
@@ -64,9 +64,11 @@ The first design was made as screenshots in December 2026. These are its decisio
   test in `meh-phone` checks that.
 - **The composer lines up with the page.** Its ground goes as far as a card's and its words start where the
   conversation's do. `Layout.bleed` follows `--bleed` in the page's styles.
-- **Dragging the conversation puts the keyboard away,** as soon as the drag starts. The page scrolls in a
-  box of its own, which WebKit scrolls with a view the app can't reach, so the page says `dragged` and the
-  app lets go of the composer. The keyboard can't follow the finger, as it does in Messages.
+- **Dragging the conversation puts the keyboard away,** as soon as the drag starts. The page can't see a touch
+  inside a frame, so the app listens for the drag beside WebKit's own gestures. The keyboard can't follow the
+  finger, as it does in Messages.
+- **Pages an agent shows and connectors' apps run in the conversation,** as on the desktop and as tall as what's in
+  them. One wider than the screen scrolls sideways inside its frame. There's no panel, so there's no Open.
 - **Nothing typed is lost to a crash.** `meh-phone` keeps drafts in `drafts.json`, under the desktop's
   keys: a thread's ID, or `new`. Swift saves what's typed 400 ms after the last key, at once before sending,
   and when the app leaves the screen. Drafts stay on the phone: they're never sent to the
@@ -86,6 +88,26 @@ The first design was made as screenshots in December 2026. These are its decisio
 
 Not decided: the push relay that [phone.mdx](../web/site/src/content/docs/docs/phone.mdx) describes.
 Without it an iPhone doesn't ring.
+
+## Pages in the conversation aren't trusted
+
+An agent or a connector wrote them, so what holds them on the desktop has to hold them here. `meh-phone` finds the
+page and its policy with the desktop's own `meh_client::frames`, and Swift passes the bytes on at `meh-app://frame/`.
+WebKit leaves some ways out that the policy doesn't close, and `PageView.swift` closes them:
+
+| Way out | What closes it |
+| --- | --- |
+| `preconnect` ignores the policy, and looking up a name is enough to carry data out | The web view's only way to the network is `meh_client::fence`, a proxy in the app that refuses every host a connector didn't name. There's no failover |
+| iOS goes around the proxy to the device's own addresses, unlike macOS | A content rule refuses every address that's a number. If the rule won't compile, no such page shows. So a connector can name a host on the phone, but not an IP address |
+| WebRTC ignores the proxy | It's deleted in every frame before its scripts run |
+| A frame can post to the app | Only the main frame on the page's own address is listened to. The page's token is a second lock |
+| A frame can navigate itself | It loads only what the conversation gave it. A navigation never opens the browser, only the page's `openLink` does |
+| Clipboard, sharing, downloads, camera, microphone, motion, files | Deleted or refused |
+
+iOS closes the sockets of an app that sleeps, so the proxy is raised again, on another port, each time the app comes back.
+`FrameTests` shows a page that tries all of it, with [`escape.mjs`](../scripts/look/escape.mjs), while the test listens for
+anything that gets out. Add to that page when you find another way. To see that the test still catches something, leave out
+the content rules and run it.
 
 ## Where agents work: the Mac build
 

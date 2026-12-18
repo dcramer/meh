@@ -1,9 +1,10 @@
+import Network
 import SwiftUI
 import UIKit
 import WebKit
 
 @MainActor
-final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNavigationDelegate {
+final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelegate, UIGestureRecognizerDelegate {
     private(set) var webView: WKWebView!
     private let gateway: Gateway
     private var stopped: Set<ObjectIdentifier> = []
@@ -11,19 +12,47 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
 
     static let bridge = "window.ipc = { postMessage: (said) => window.webkit.messageHandlers.ipc.postMessage(said) };"
 
+    static let withoutWaysOut = """
+        delete window.RTCPeerConnection;
+        delete window.webkitRTCPeerConnection;
+        delete window.WebTransport;
+        if (window !== window.top) {
+          delete Navigator.prototype.clipboard;
+          delete Navigator.prototype.share;
+          delete Document.prototype.execCommand;
+        }
+        """
+
+    private static let address = URL(string: "meh://page/")!
+
+    private static let notByNumber = """
+        [
+          { "trigger": { "url-filter": "^[a-z]+://([^/]*@)?[0-9.]+[:/]" }, "action": { "type": "block" } },
+          { "trigger": { "url-filter": "^[a-z]+://([^/]*@)?\\\\[" }, "action": { "type": "block" } }
+        ]
+        """
+
+    private let store = WKWebsiteDataStore.nonPersistent()
+    private var blocksNumbers = false
+
     init(gateway: Gateway) {
         self.gateway = gateway
         super.init()
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
+        configuration.websiteDataStore = store
+        raiseFence()
         let controller = WKUserContentController()
         controller.addUserScript(
             WKUserScript(source: Self.bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        controller.addUserScript(
+            WKUserScript(source: Self.withoutWaysOut, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         controller.add(self, name: "ipc")
         configuration.userContentController = controller
         configuration.setURLSchemeHandler(self, forURLScheme: "meh")
+        configuration.setURLSchemeHandler(self, forURLScheme: "meh-app")
         webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = self
+        webView.uiDelegate = self
         webView.isOpaque = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.allowsLinkPreview = false
@@ -35,7 +64,63 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         gateway.runPage = { [weak self] js in
             self?.webView.evaluateJavaScript(js, completionHandler: nil)
         }
-        webView.load(URLRequest(url: URL(string: "meh://page/")!))
+        let drag = UIPanGestureRecognizer(target: self, action: #selector(dragged))
+        drag.cancelsTouchesInView = false
+        drag.delegate = self
+        webView.addGestureRecognizer(drag)
+        gateway.pageSaid = { [weak self] said in self?.heard(said) }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(raiseFence), name: UIApplication.willEnterForegroundNotification, object: nil)
+        Task {
+            await blockNumbers()
+            webView.load(URLRequest(url: Self.address))
+        }
+    }
+
+    private func blockNumbers() async {
+        do {
+            let rules = try await WKContentRuleListStore.default().compileContentRuleList(
+                forIdentifier: "not-by-number", encodedContentRuleList: Self.notByNumber)
+            guard let rules else { return }
+            webView.configuration.userContentController.add(rules)
+            blocksNumbers = true
+        } catch {
+            FileHandle.standardError.write(Data("pages in a conversation won't show: \(error)\n".utf8))
+        }
+    }
+
+    @objc private func raiseFence() {
+        var fence = ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: gateway.raiseFence()))
+        fence.allowFailover = false
+        store.proxyConfigurations = [fence]
+    }
+
+    @objc private func dragged(_ drag: UIPanGestureRecognizer) {
+        guard drag.state == .began else { return }
+        let speed = drag.velocity(in: webView)
+        if abs(speed.y) > abs(speed.x) { gateway.dragged += 1 }
+    }
+
+    func gestureRecognizer(_ one: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        true
+    }
+
+    private func heard(_ said: [String: Any]) {
+        switch said["call"] as? String {
+        case "openLink":
+            guard let url = (said["url"] as? String).flatMap(URL.init(string:)),
+                ["http", "https"].contains(url.scheme?.lowercased())
+            else { return }
+            UIApplication.shared.open(url)
+        case "copy":
+            UIPasteboard.general.string = said["text"] as? String
+        default: break
+        }
+    }
+
+    private static func isOwn(_ frame: WKFrameInfo) -> Bool {
+        frame.isMainFrame && frame.securityOrigin.protocol == address.scheme
+            && frame.securityOrigin.host == address.host()
     }
 
     func setGround(_ look: Look) {
@@ -44,14 +129,7 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let raw = message.body as? String else { return }
-        if let data = raw.data(using: .utf8),
-            let said = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-            said["call"] as? String == "dragged"
-        {
-            gateway.dragged += 1
-            return
-        }
+        guard Self.isOwn(message.frameInfo), let raw = message.body as? String else { return }
         if raw.contains("\"ready\"") { loaded = true }
         gateway.passOn(pageSaid: raw)
     }
@@ -59,32 +137,43 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
         let url = task.request.url
         let path = url?.path ?? "/"
-        if path == "/" || path.isEmpty {
+        if url?.scheme == "meh-app" {
+            guard blocksNumbers else { return missing(task) }
+            answer(task, asking: ["ask": "frame", "path": path]) { found in
+                (found["policy"] as? String).map { ("text/html; charset=utf-8", $0) }
+            }
+        } else if path == "/" || path.isEmpty {
             let page = Bundle.main.url(forResource: "conversation", withExtension: "html")
             let body = page.flatMap { try? Data(contentsOf: $0) } ?? Data("No page.".utf8)
             respond(task, status: 200, mime: "text/html; charset=utf-8", body: body, policy: nil)
-            return
+        } else if path.hasPrefix("/blob/"), let thread = gateway.open {
+            let blob = String(path.dropFirst("/blob/".count))
+            answer(task, asking: ["ask": "blob", "thread": thread, "blob": blob]) { found in
+                (found["mime"] as? String).map { ($0, "default-src 'none'; sandbox") }
+            }
+        } else {
+            missing(task)
         }
-        guard path.hasPrefix("/blob/"), let thread = gateway.open else {
-            respond(task, status: 404, mime: "text/plain", body: Data("Not here.".utf8), policy: nil)
-            return
-        }
-        let blob = String(path.dropFirst("/blob/".count))
+    }
+
+    private func answer(
+        _ task: any WKURLSchemeTask, asking: [String: Any],
+        as kind: @escaping ([String: Any]) -> (mime: String, policy: String)?
+    ) {
         let id = ObjectIdentifier(task)
         Task {
-            let found = try? await gateway.askObject(["ask": "blob", "thread": thread, "blob": blob])
-            guard !stopped.contains(id) else {
-                stopped.remove(id)
-                return
-            }
-            if let found, let mime = found["mime"] as? String, let text = found["bytes"] as? String,
-                let bytes = Data(base64Encoded: text)
-            {
-                respond(task, status: 200, mime: mime, body: bytes, policy: "default-src 'none'; sandbox")
+            let found = try? await gateway.askObject(asking)
+            guard stopped.remove(id) == nil else { return }
+            if let found, let kind = kind(found), let bytes = (found["bytes"] as? String).flatMap({ Data(base64Encoded: $0) }) {
+                respond(task, status: 200, mime: kind.mime, body: bytes, policy: kind.policy)
             } else {
-                respond(task, status: 404, mime: "text/plain", body: Data("Not here.".utf8), policy: nil)
+                missing(task)
             }
         }
+    }
+
+    private func missing(_ task: any WKURLSchemeTask) {
+        respond(task, status: 404, mime: "text/plain", body: Data("Not here.".utf8), policy: nil)
     }
 
     func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
@@ -115,15 +204,62 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         decidePolicyFor action: WKNavigationAction,
         decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
     ) {
-        let url = action.request.url
-        if url?.scheme == "meh" {
-            decisionHandler(.allow)
-            return
-        }
-        decisionHandler(.cancel)
-        if let url, ["http", "https"].contains(url.scheme ?? "") {
-            UIApplication.shared.open(url)
-        }
+        decisionHandler(Self.allows(action) ? .allow : .cancel)
+    }
+
+    private static func allows(_ action: WKNavigationAction) -> Bool {
+        guard let url = action.request.url, let target = action.targetFrame, !action.shouldPerformDownload else { return false }
+        if target.isMainFrame { return url == address }
+        return url.scheme == "meh-app" && isOwn(action.sourceFrame)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor response: WKNavigationResponse,
+        decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void
+    ) {
+        decisionHandler(response.canShowMIMEType ? .allow : .cancel)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        loaded = false
+        webView.load(URLRequest(url: Self.address))
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runOpenPanelWith parameters: WKOpenPanelParameters,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @MainActor ([URL]?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+        initiatedByFrame frame: WKFrameInfo,
+        type: WKMediaCaptureType,
+        decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void
+    ) {
+        decisionHandler(.deny)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        requestDeviceOrientationAndMotionPermissionFor origin: WKSecurityOrigin,
+        initiatedByFrame frame: WKFrameInfo,
+        decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void
+    ) {
+        decisionHandler(.deny)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        contextMenuConfigurationForElement element: WKContextMenuElementInfo,
+        completionHandler: @escaping @MainActor (UIContextMenuConfiguration?) -> Void
+    ) {
+        completionHandler(nil)
     }
 }
 

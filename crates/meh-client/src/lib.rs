@@ -10,6 +10,7 @@ pub mod connectors;
 pub mod copies;
 pub mod crowd;
 pub mod devices;
+pub mod fence;
 pub mod find;
 pub mod folders;
 pub mod frames;

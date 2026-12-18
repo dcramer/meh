@@ -12,6 +12,7 @@ import * as words from "./words.ts";
 export interface ViewContext {
   send: Send;
   frames: AppFrames;
+  readonly hasPanel: boolean;
   readonly names: Names;
   readonly profile: string;
   readonly agent: string;

@@ -11,7 +11,7 @@ export async function start() {
   const server = await serve();
   const chrome = await launch();
 
-  async function open(name: string, options: { before?: string; theme?: Theme; motion?: Motion; width?: number; height?: number; edit?: (scene: Scene) => void } = {}) {
+  async function open(name: string, options: { before?: string; theme?: Theme; motion?: Motion; width?: number; height?: number; device?: Capabilities["device"]; edit?: (scene: Scene) => void } = {}) {
     const tab = await chrome.tab();
     await tab.size(options.width ?? 1000, options.height ?? 900);
     await tab.inject(
@@ -28,7 +28,7 @@ export async function start() {
     options.edit?.(scene);
     const steps = Object.fromEntries(scene.events.flatMap((event) => (event.kind === "step" ? [[event.seq, event]] : [])));
     scene.events = scene.events.map(inBrief);
-    const capabilities: Capabilities = { device: "desktop", frames: server.frames };
+    const capabilities: Capabilities = { device: options.device ?? "desktop", frames: server.frames };
     await tab.run(`Object.assign(window.steps, ${JSON.stringify(steps)});
       meh.start(${JSON.stringify({ token: TOKEN, theme: options.theme ?? "dark", motion: options.motion ?? "system", capabilities, names })});
       meh.pullRequest(${JSON.stringify(scene.thread)}, ${JSON.stringify(scene.card ?? null)});

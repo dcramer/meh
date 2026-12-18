@@ -12,19 +12,20 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_client::{
     apply, compose,
     copies::{Copies, Copy, Limits, OLDER_TURNS},
-    holds,
+    fence::Fence,
+    frames, holds,
     link::{Following, Link, Network, Told, forget_this_app},
     now_ms, sidebar,
 };
 use meh_link::{
-    api::{Index, News, StartThread, ThreadCommand, TurnPage, Why},
+    api::{Index, News, StartThread, ThreadCommand, TurnPage, Why, for_thread},
     client::{self, ClientError, Paired},
     keys::DeviceKey,
     pairing::{Code, DeviceKind, Introduction},
     shared::{Op, Where},
 };
 use meh_proto::{
-    content::Block,
+    content::{Block, Data},
     event::Step,
     id::{BlobId, DeviceId, MessageId, ProjectId, QuestionId, ThreadId},
     outline::Turn,
@@ -37,7 +38,7 @@ use std::{
     collections::BTreeMap,
     io,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 use tokio::{
@@ -59,6 +60,7 @@ pub type Ear = Arc<dyn Fn(String) + Send + Sync>;
 pub struct Phone {
     asks: UnboundedSender<Asked>,
     ear: Ear,
+    fence: Arc<Mutex<Fence>>,
     _network: Network,
 }
 
@@ -114,6 +116,9 @@ enum Ask {
         thread: ThreadId,
         blob: BlobId,
     },
+    Frame {
+        path: String,
+    },
     Jump {
         typed: String,
     },
@@ -137,6 +142,7 @@ enum Done {
     Step(ThreadId, u64, Option<Step>),
     Turn(ThreadId, u64, Option<Turn>),
     Older(ThreadId, Box<TurnPage>),
+    AppCalled(ThreadId, u64, Result<Value, String>),
 }
 
 #[derive(Clone, PartialEq)]
@@ -158,8 +164,10 @@ impl Phone {
         let token = format!("{:032x}", rand::rng().random::<u128>());
         let drafts = Drafts::load(&drafts::file(&home));
         let copies = Copies::new(COPIES);
+        let fence = Arc::new(Mutex::new(Fence::raise()));
         let actor = Actor {
             drafts,
+            fence: fence.clone(),
             home,
             ear: ear.clone(),
             runtime: network.handle(),
@@ -179,8 +187,15 @@ impl Phone {
         Ok(Self {
             asks,
             ear,
+            fence,
             _network: network,
         })
+    }
+
+    pub fn raise_fence(&self) -> u16 {
+        let mut fence = self.fence.lock().unwrap_or_else(PoisonError::into_inner);
+        fence.raise_again();
+        fence.port()
     }
 
     pub fn ask(&self, asked: &str) {
@@ -199,6 +214,7 @@ impl Phone {
 
 struct Actor {
     drafts: Drafts,
+    fence: Arc<Mutex<Fence>>,
     home: PathBuf,
     ear: Ear,
     runtime: Handle,
@@ -775,6 +791,7 @@ impl Actor {
                 self.page.older(thread, *page);
                 self.bring_older();
             }
+            Done::AppCalled(thread, call, reply) => self.page.app_reply(thread, call, &reply),
             Done::Forgot(id) => {
                 self.news = None;
                 self.link = None;
@@ -905,6 +922,7 @@ impl Actor {
                     Ok(json!({"mime": mime, "bytes": STANDARD.encode(bytes)}))
                 });
             }
+            Ask::Frame { path } => self.frame(&link, id, &path),
             Ask::Jump { typed } => {
                 let found: Vec<Value> = sidebar::jump(&self.index, &typed, now_ms())
                     .into_iter()
@@ -944,6 +962,43 @@ impl Actor {
             }
             Ask::RemoveDevice { device } => {
                 self.asking(id, link.change(vec![Op::DeviceGone { id: device }]))
+            }
+        }
+    }
+
+    fn frame(&self, link: &Link, id: Option<u64>, path: &str) {
+        let found = self
+            .page
+            .thread
+            .and_then(|thread| Some((thread, frames::at(path, thread, self.page.events())?)));
+        let Some((thread, frame)) = found else {
+            return self.reply(id, Err("There's no such page here".into()));
+        };
+        self.fence
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .open_to(frame.domains);
+        let policy = frames::policy(frame.domains);
+        let before = match frame.is_an_agents {
+            true => meh_pages::BEFORE_A_SHOWN_PAGE,
+            false => "",
+        };
+        let page = move |html: &[u8]| {
+            let whole = STANDARD.encode([before.as_bytes(), html].concat());
+            json!({"policy": policy, "bytes": whole})
+        };
+        match frame.html {
+            Data::Text(text) => self.reply(id, Ok(page(text.as_bytes()))),
+            Data::Base64(text) => self.reply(
+                id,
+                STANDARD
+                    .decode(text)
+                    .map(|html| page(&html))
+                    .map_err(|_| "That page is broken".into()),
+            ),
+            Data::Blob { id: blob, .. } => {
+                let asked = link.blob(thread, *blob);
+                self.asking(id, async move { Ok(page(&asked.await?.1)) });
             }
         }
     }
@@ -1010,6 +1065,21 @@ impl Actor {
                 });
                 None
             }
+            "app" => {
+                let call = said["id"].as_u64().unwrap_or_default();
+                let called = for_thread::App {
+                    seq: said["block"]["seq"].as_u64().unwrap_or_default(),
+                    index: said["block"]["index"].as_u64().unwrap_or_default() as usize,
+                    method: text("method"),
+                    params: said["params"].clone(),
+                };
+                let (asked, done) = (link.app(thread, called), self.done.clone());
+                self.runtime.spawn(async move {
+                    let reply = asked.await.map_err(|error| words(&error));
+                    let _ = done.send(Done::AppCalled(thread, call, reply));
+                });
+                None
+            }
             "copyBlock" => {
                 let block = &said["block"];
                 let found = self.page.block_text(
@@ -1021,8 +1091,9 @@ impl Actor {
                 }
                 None
             }
-            "broke" | "place" | "state" | "pressed" | "entered" | "dragged" | "drawn" | "key"
-            | "system" => None,
+            "broke" | "place" | "state" | "pressed" | "entered" | "drawn" | "key" | "system" => {
+                None
+            }
             _ => {
                 self.tell(json!({"heard": "said", "said": said}));
                 None
@@ -1332,6 +1403,7 @@ mod tests {
         let link = Link::new(paired, key, runtime.handle().clone()).expect("a link");
         let copies = Copies::new(COPIES);
         let actor = Actor {
+            fence: Arc::new(Mutex::new(Fence::raise())),
             drafts: Drafts::default(),
             home: home.clone(),
             ear: ear.clone(),

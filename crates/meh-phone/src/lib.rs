@@ -69,3 +69,12 @@ pub unsafe extern "C" fn meh_phone_ask(phone: *const Phone, asked: *const c_char
     };
     phone.ask(&asked);
 }
+
+#[unsafe(no_mangle)]
+#[expect(
+    clippy::missing_safety_doc,
+    reason = "only the iPhone app calls it, with what meh_phone_start gave it"
+)]
+pub unsafe extern "C" fn meh_phone_raise_fence(phone: *const Phone) -> u16 {
+    unsafe { phone.as_ref() }.map_or(0, Phone::raise_fence)
+}

@@ -5787,6 +5787,7 @@ dependencies = [
  "base64 0.23.1",
  "meh-client",
  "meh-link",
+ "meh-pages",
  "meh-proto",
  "rand 0.10.5",
  "serde",

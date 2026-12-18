@@ -263,6 +263,16 @@ test("a page an agent made wears the app's theme, and changes with it", async ()
   assert.deepEqual(await tab.inFrame(wears), ["rgb(222, 220, 215)", "Geist", "dark"]);
 });
 
+test("a phone runs a page in the thread's width, and offers no panel it doesn't have", async () => {
+  const opens = "return [...document.querySelectorAll('figure button')].filter((n) => n.innerText === 'Open').length";
+  const { tab } = await host.open("shownPages", { width: 390, device: "phone" });
+  await tab.until(`return ${stageHeight} !== 240`);
+  assert.equal(await tab.run(opens), 0);
+  assert.equal(await tab.run("return document.documentElement.scrollWidth"), 390);
+  const { tab: desktop } = await host.open("shownPages");
+  assert.ok((await desktop.run<number>(opens)) > 0);
+});
+
 test("a picture that can't be had says so", async () => {
   const { tab, scene } = await host.open("finished");
   const seq = scene.summary.seq + 1;

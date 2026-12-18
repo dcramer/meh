@@ -23,6 +23,8 @@ pub fn has_message(events: &[Event], message: MessageId) -> bool {
         .any(|event| matches!(&event.kind, EventKind::UserMessage { id, .. } if *id == message))
 }
 
+const FRAMES: &str = "meh-app://frame/";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Waiting {
     No,
@@ -103,7 +105,7 @@ impl Page {
             "theme": theme,
             "motion": "system",
             "pace": 1.0,
-            "capabilities": {"device": "phone", "frames": null},
+            "capabilities": {"device": "phone", "frames": FRAMES},
             "names": names,
         });
         if self.setup == setup {
@@ -181,7 +183,7 @@ impl Page {
         self.copy.as_ref().map(|copy| &copy.summary)
     }
 
-    fn events(&self) -> &[Event] {
+    pub fn events(&self) -> &[Event] {
         self.copy.as_ref().map_or(&[], |copy| &copy.events)
     }
 
@@ -337,6 +339,16 @@ impl Page {
         }
     }
 
+    pub fn app_reply(&self, thread: ThreadId, call: u64, reply: &Result<Value, String>) {
+        if self.thread == Some(thread) {
+            let reply = match reply {
+                Ok(result) => json!({"result": result}),
+                Err(error) => json!({"error": error}),
+            };
+            self.call("appReply", &[call.to_string(), Self::json(&reply)]);
+        }
+    }
+
     pub fn reply(&self, text: &str) {
         self.call("reply", &[Self::json(&text)]);
     }
@@ -423,5 +435,99 @@ mod tests {
         assert_eq!(told("meh.inset(0,true)"), 1);
         page.heard(json!({"call": "ready"}));
         assert_eq!(told("meh.inset(0,true)"), 1);
+    }
+
+    #[test]
+    fn a_call_is_answered_only_in_the_thread_it_came_from() {
+        let heard = Arc::new(Mutex::new(vec![]));
+        let ear: Ear = {
+            let heard = heard.clone();
+            Arc::new(move |said| heard.lock().expect("heard").push(said))
+        };
+        let mut page = Page::new(ear, "token".into(), Copies::default());
+        page.heard(json!({"call": "ready"}));
+        let (here, elsewhere) = (ThreadId::made_at(1), ThreadId::made_at(2));
+        page.thread = Some(here);
+        page.app_reply(elsewhere, 7, &Ok(json!({"a": 1})));
+        page.app_reply(here, 8, &Ok(json!({"a": 1})));
+        page.app_reply(here, 9, &Err("No".into()));
+        let said = heard.lock().expect("heard").join("\n");
+        assert!(!said.contains("appReply(7"), "{said}");
+        assert!(
+            said.contains(r#"appReply(8,{\"result\":{\"a\":1}})"#),
+            "{said}"
+        );
+        assert!(said.contains(r#"appReply(9,{\"error\":\"No\"})"#), "{said}");
+    }
+
+    #[test]
+    fn a_frame_without_the_token_cant_speak_for_the_page() {
+        let mut page = Page::new(Arc::new(|_| {}), "token".into(), Copies::default());
+        let answer = json!({"call": "answer", "question": "q", "text": "forged"});
+        assert!(matches!(page.heard(answer.clone()), Heard::Nothing));
+        let mut guessed = answer.clone();
+        guessed["token"] = json!("guess");
+        assert!(matches!(page.heard(guessed), Heard::Nothing));
+        let mut own = answer;
+        own["token"] = json!("token");
+        assert!(matches!(page.heard(own), Heard::Ask(_)));
+    }
+
+    fn shows_a_page(seq: u64) -> Event {
+        let kind = json!({"kind": "shown", "by": "show", "content": [
+            {"type": "resource", "uri": "meh://shown/a", "mime": "text/html", "data": {"text": "<p>hi"}},
+        ]});
+        let mut event = kind;
+        event["seq"] = seq.into();
+        event["at_ms"] = 0.into();
+        serde_json::from_value(event).expect("an event")
+    }
+
+    fn skips(seq: u64, last: u64) -> Event {
+        let event = json!({"kind": "skipped", "seq": seq, "at_ms": 0, "last": last});
+        serde_json::from_value(event).expect("an event")
+    }
+
+    fn turn_of(events: Vec<Event>) -> Turn {
+        Turn {
+            first: events.first().map_or(0, |event| event.seq),
+            last: events.last().map_or(0, Event::last_seq),
+            events,
+        }
+    }
+
+    #[test]
+    fn a_page_is_served_once_its_turn_is_loaded_or_unfolded() {
+        let mut page = Page::new(Arc::new(|_| {}), "token".into(), Copies::default());
+        let thread = ThreadId::made_at(1);
+        let has = |page: &Page, seq: u64| {
+            let path = format!("/{thread}/{seq}/0");
+            meh_client::frames::at(&path, thread, page.events()).is_some()
+        };
+        let created: Event = serde_json::from_value(json!({
+            "kind": "created", "seq": 1, "at_ms": 0, "title": "Pages",
+            "profile": meh_proto::id::ProfileId::made_at(1), "choice": {"model": "opus", "effort": "high"},
+        }))
+        .expect("an event");
+        let summary = Summary::start(&created).expect("a summary");
+        let loaded = |turn: Turn, before: Option<u64>| TurnPage {
+            summary: summary.clone(),
+            turns: vec![turn],
+            before,
+        };
+        page.thread = Some(thread);
+        let newest = turn_of(vec![skips(5, 7), shows_a_page(8)]);
+        page.copy = Some(Copy::from(loaded(newest, Some(5))));
+        assert!(has(&page, 8) && !has(&page, 6) && !has(&page, 4));
+
+        page.older(
+            thread,
+            loaded(turn_of(vec![skips(1, 3), shows_a_page(4)]), None),
+        );
+        assert!(has(&page, 4) && !has(&page, 6));
+
+        let whole = vec![skips(5, 5), shows_a_page(6), skips(7, 7), shows_a_page(8)];
+        page.turn(thread, 5, Some(turn_of(whole)));
+        assert!(has(&page, 4) && has(&page, 6) && has(&page, 8));
     }
 }
