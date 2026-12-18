@@ -6,7 +6,7 @@ use crate::{
 };
 use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId},
-    profile::Account,
+    profile::{Account, Harness},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -207,6 +207,37 @@ pub fn sign_ins_wanted(index: &Index) -> BTreeMap<DeviceId, ProfileId> {
     index.workers.iter().filter_map(can_run_nothing).collect()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Presence {
+    Here,
+    Coming,
+    ComingOrFailed,
+    Failed,
+    Absent,
+    Unknown,
+}
+
+pub fn presence(info: &WorkerInfo, harness: Harness) -> Presence {
+    let names = |list: &[String]| list.iter().any(|name| name == harness.name());
+    match &info.installing {
+        _ if names(&info.agents) => Presence::Here,
+        Some(coming) if !names(coming) => Presence::Absent,
+        _ if info.agent_failure(harness).is_some() => Presence::Failed,
+        Some(_) if info.failed_agents.is_none() && may_have_failed(info) => {
+            Presence::ComingOrFailed
+        }
+        Some(_) => Presence::Coming,
+        None => Presence::Unknown,
+    }
+}
+
+pub fn may_have_failed(info: &WorkerInfo) -> bool {
+    match &info.failed_agents {
+        Some(failed) => !failed.is_empty(),
+        None => !info.problems.is_empty(),
+    }
+}
+
 pub fn pick(
     index: &Index,
     project: ProjectId,
@@ -292,9 +323,18 @@ fn choose(
             .count()
     };
     let best = left.into_iter().min_by_key(|id| {
-        let has_checkout = index.workers[id].projects.contains(&project);
-        let is_away = !index.workers[id].online;
-        (is_away, !has_checkout, running(*id), name(*id))
+        let info = &index.workers[id];
+        let has_checkout = info.projects.contains(&project);
+        let agent = presence(info, shared.harness);
+        let (cant_run, has_to_get_it) = (agent == Presence::Failed, agent != Presence::Here);
+        (
+            cant_run,
+            !info.online,
+            !has_checkout,
+            has_to_get_it,
+            running(*id),
+            name(*id),
+        )
     });
     best.ok_or_else(|| {
         format!(
@@ -423,14 +463,13 @@ pub fn named(state: &State, on: &str) -> Where {
 mod tests {
     use super::*;
     use crate::{
-        api::{Listed, OwnSignIn},
+        api::{AgentFailure, Listed, OwnSignIn},
         keys::DeviceKey,
         shared::Profile,
     };
     use meh_proto::{
         event::{Event, EventKind, ModelChoice},
         id::ThreadId,
-        profile::Harness,
         thread::Summary,
     };
     use meh_testing::Pretend as _;
@@ -667,6 +706,91 @@ mod tests {
         bench.info(a).is_restarting = true;
         assert_eq!(bench.pick(codex, "a"), Ok(a), "it's back in a moment");
         assert_eq!(bench.pick(codex, "anywhere"), Ok(b), "that one's here");
+    }
+
+    fn has_codex(info: &mut WorkerInfo) {
+        info.agents = vec!["Codex".into()];
+        (info.installing, info.failed_agents) = (Some(vec![]), Some(BTreeMap::new()));
+    }
+
+    fn installs_codex(info: &mut WorkerInfo) {
+        info.agents.clear();
+        info.installing = Some(vec!["Codex".into()]);
+        info.failed_agents = Some(BTreeMap::new());
+    }
+
+    fn cant_get_codex(info: &mut WorkerInfo) {
+        installs_codex(info);
+        let failure = AgentFailure {
+            why: "couldn't reach registry.npmjs.org".into(),
+            is_outdated: true,
+        };
+        info.failed_agents = Some([("Codex".to_owned(), failure)].into());
+    }
+
+    #[test]
+    fn a_device_whose_agent_cant_run_is_picked_only_when_no_other_could() {
+        let mut bench = Bench::new();
+        let (a, b) = (
+            bench.computer("a", &["work"]),
+            bench.computer("b", &["work"]),
+        );
+        let codex = bench.profile("Codex", None, &[a, b]);
+        let project = bench.project;
+        bench.info(a).projects.insert(project);
+        bench.running(b, codex);
+        cant_get_codex(bench.info(a));
+        for gets_it in [has_codex, installs_codex] {
+            gets_it(bench.info(b));
+            assert_eq!(bench.pick(codex, "anywhere"), Ok(b));
+            assert_eq!(bench.pick(codex, "work"), Ok(b));
+        }
+        (bench.info(b).online, bench.info(b).is_restarting) = (false, true);
+        assert_eq!(bench.pick(codex, "anywhere"), Ok(b), "it's back soon");
+        assert_eq!(bench.pick(codex, "a"), Ok(a), "you asked for it");
+        bench.info(b).is_restarting = false;
+        assert_eq!(bench.pick(codex, "anywhere"), Ok(a), "it keeps trying");
+    }
+
+    #[test]
+    fn a_device_that_has_the_agent_goes_first_but_not_before_a_checkout() {
+        let mut bench = Bench::new();
+        let (a, b) = (bench.computer("a", &[]), bench.computer("b", &[]));
+        let codex = bench.profile("Codex", None, &[a, b]);
+        installs_codex(bench.info(a));
+        has_codex(bench.info(b));
+        bench.running(b, codex);
+        assert_eq!(bench.pick(codex, "anywhere"), Ok(b));
+        let project = bench.project;
+        bench.info(a).projects.insert(project);
+        assert_eq!(
+            bench.pick(codex, "anywhere"),
+            Ok(a),
+            "it's ready in a minute"
+        );
+        cant_get_codex(bench.info(a));
+        bench.info(a).agents = vec!["Codex".into()];
+        assert_eq!(
+            bench.pick(codex, "anywhere"),
+            Ok(a),
+            "only an update failed"
+        );
+    }
+
+    #[test]
+    fn a_sign_in_isnt_asked_for_where_the_agent_cant_run() {
+        let mut bench = Bench::new();
+        let (a, b) = (bench.computer("a", &[]), bench.computer("b", &[]));
+        let codex = bench.subscription(None);
+        let profiles = &mut bench.index.state.profiles;
+        profiles.get_mut(&codex).unwrap().harness = Harness::Codex;
+        for id in [a, b] {
+            bench.info(id).own_sign_ins = Some(BTreeMap::new());
+        }
+        cant_get_codex(bench.info(a));
+        let on = Where::Anywhere;
+        let picked = pick_or_wait_for_a_sign_in(&bench.index, bench.project, codex, &on);
+        assert_eq!(picked, Ok(b));
     }
 
     #[test]

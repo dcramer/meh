@@ -17,8 +17,12 @@ import Status from "../../../drawings/Status.astro";
 3. **Online.**
 4. **Signed in** to the profile's account.
 
-Of those left, one with a checkout goes first, then the least busy. So a project stays where it was first cloned
-until you ask for somewhere else.
+Of those left, one with a checkout goes first, then one that has the agent, then the least busy. So a project stays
+where it was first cloned until you ask for somewhere else.
+
+A device goes last, even with a checkout, if it couldn't get the agent, or has one that's too old for meh and couldn't
+update it. If your thread would go to one, the line above the message box says why. You can still send it: meh keeps
+trying, and tries again when the thread starts.
 
 If all that's missing is a sign-in, a thread that an agent starts waits there until
 [you've signed in](/docs/profiles/#a-worker-where-nobody-is-signed-in). Otherwise you're told why none are left.

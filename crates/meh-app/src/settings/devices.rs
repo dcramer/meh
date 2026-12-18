@@ -20,7 +20,7 @@ use gpui_kit::*;
 use meh_client::{
     asks::{self, About, Answer, Ask},
     board::Problem,
-    compose::{self, Presence},
+    compose,
     devices::{self, Act, Sending, Shows, Sign, Update},
     limits::capital,
     reach::Reach,
@@ -34,7 +34,8 @@ use meh_link::{
     concern::{Concern, Suspended},
     load::Short,
     pairing::DeviceKind,
-    place, release,
+    place::{self, Presence},
+    release,
     shared::{Device, Op},
 };
 use meh_proto::{id::DeviceId, profile::Harness};
@@ -993,7 +994,7 @@ impl Shell {
         self.hub.update(cx, |hub, cx| {
             for (worker, info) in &hub.index.workers {
                 let can = info.online && info.installing.is_some();
-                if can && compose::presence(info, harness) != Presence::Absent {
+                if can && place::presence(info, harness) != Presence::Absent {
                     let off = for_worker::UseAgent { harness, on: false };
                     let what = format!("Couldn't stop using {}", harness.name());
                     hub.report(link.ask_worker(*worker, off), what, cx);

@@ -1,7 +1,8 @@
 use crate::words::Room;
 use meh_link::{
     api::{Index, WorkerInfo},
-    place, recent,
+    place::{self, Presence, presence},
+    recent,
     shared::{State, Where},
 };
 use meh_proto::{
@@ -137,9 +138,9 @@ impl Start {
         if let Where::Computer { id } = on {
             return Some(*id);
         }
-        let picked = self
-            .profile
-            .and_then(|profile| place::pick(index, project, profile, on).ok());
+        let picked = self.profile.and_then(|profile| {
+            place::pick_or_wait_for_a_sign_in(index, project, profile, on).ok()
+        });
         picked.or_else(|| place::sign_in_at(index, project, on))
     }
 }
@@ -383,37 +384,6 @@ pub fn all_tags(index: &Index) -> BTreeSet<String> {
         .collect()
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Presence {
-    Here,
-    Coming,
-    ComingOrFailed,
-    Failed,
-    Absent,
-    Unknown,
-}
-
-pub fn presence(info: &WorkerInfo, harness: Harness) -> Presence {
-    let names = |list: &[String]| list.iter().any(|name| name == harness.name());
-    match &info.installing {
-        _ if names(&info.agents) => Presence::Here,
-        Some(coming) if !names(coming) => Presence::Absent,
-        _ if info.agent_failure(harness).is_some() => Presence::Failed,
-        Some(_) if info.failed_agents.is_none() && may_have_failed(info) => {
-            Presence::ComingOrFailed
-        }
-        Some(_) => Presence::Coming,
-        None => Presence::Unknown,
-    }
-}
-
-pub fn may_have_failed(info: &WorkerInfo) -> bool {
-    match &info.failed_agents {
-        Some(failed) => !failed.is_empty(),
-        None => !info.problems.is_empty(),
-    }
-}
-
 pub fn why_its_not_installed(info: &WorkerInfo, harness: Harness) -> Vec<String> {
     match &info.failed_agents {
         Some(_) => info.agent_failure(harness).into_iter().collect(),
@@ -435,30 +405,59 @@ pub fn has_its_agents(info: &WorkerInfo) -> bool {
     }
 }
 
+fn about_its_agent(
+    index: &Index,
+    worker: DeviceId,
+    profile: ProfileId,
+    is_refused: bool,
+) -> Option<String> {
+    let info = index.workers.get(&worker).filter(|info| info.online)?;
+    let harness = index.state.profiles.get(&profile)?.harness;
+    let (agent, computer) = (harness.name(), name(index, worker));
+    match presence(info, harness) {
+        Presence::Failed => {
+            let failure = info.failed_agents.as_ref()?.get(agent)?;
+            Some(format!(
+                "{agent} can't run on {computer} yet: {}.",
+                failure.why
+            ))
+        }
+        Presence::Unknown if !is_refused => None,
+        Presence::Coming | Presence::Unknown => Some(format!(
+            "{computer} is still installing {agent}. That can take a minute."
+        )),
+        Presence::Here | Presence::ComingOrFailed | Presence::Absent => None,
+    }
+}
+
+fn is_only_missing_a_sign_in(
+    index: &Index,
+    project: ProjectId,
+    profile: ProfileId,
+    on: &Where,
+) -> bool {
+    let its = index.state.profiles.get(&profile);
+    its.is_some_and(|its| its.account.is_signed_in_on_each_device())
+        && place::allows(&index.state, project, profile)
+        && !is_signed_in_at(index, project, profile, on)
+}
+
 pub fn notice(index: &Index, project: ProjectId, start: &Start) -> Option<String> {
     let on = start.on.as_ref()?;
     let project_name = crate::project_name(index, project);
     let worker = start.worker(index, project);
     let info = worker.and_then(|worker| index.workers.get(&worker));
     let computer = worker.map(|worker| name(index, worker)).unwrap_or_default();
-    if let Some(profile) = start.profile
-        && let Err(why) = place::pick(index, project, profile, on)
-    {
-        let harness = index.state.profiles.get(&profile).map(|its| its.harness);
-        let coming = info.filter(|info| info.online).zip(harness);
-        let coming = coming.filter(|(info, harness)| {
-            matches!(
-                presence(info, *harness),
-                Presence::Coming | Presence::Unknown
-            )
-        });
-        return Some(match coming {
-            Some((_, harness)) => format!(
-                "{computer} is still installing {}. That can take a minute.",
-                harness.name()
-            ),
-            None => format!("{why}."),
-        });
+    if let Some(profile) = start.profile {
+        let refused = place::pick(index, project, profile, on).err();
+        let about_its_agent = worker
+            .filter(|id| place::runs(index, *id, project).is_ok())
+            .filter(|id| place::can_have(index, *id, project).is_ok())
+            .filter(|_| refused.is_none() || is_only_missing_a_sign_in(index, project, profile, on))
+            .and_then(|id| about_its_agent(index, id, profile, refused.is_some()));
+        if let Some(said) = about_its_agent.or(refused.map(|why| format!("{why}."))) {
+            return Some(said);
+        }
     }
     if info?.projects.contains(&project) {
         return None;
@@ -813,7 +812,7 @@ mod tests {
         assert_eq!(why_its_agents_arent_ready(&info).as_deref(), Some(said[0]));
         assert_eq!(info.agent_failures().next(), None);
         assert_eq!(presence(&info, Harness::Codex), Presence::ComingOrFailed);
-        assert!(may_have_failed(&info), "so it can't say to wait");
+        assert!(place::may_have_failed(&info), "so it can't say to wait");
     }
 
     #[test]
@@ -1101,6 +1100,94 @@ mod tests {
             notice(&bench.index, project, &start(Where::Anywhere, home)),
             None
         );
+    }
+
+    #[test]
+    fn says_why_an_agent_cant_run_before_a_thread_goes_there() {
+        let mut bench = Bench::new();
+        bench.index.workers.clear();
+        let project = bench.project;
+        let claude = add_profile(&mut bench, 1, "Claude");
+        let mut failing = with_a_failure(Harness::ClaudeCode, "git is missing");
+        failing.own_sign_ins = Some(BTreeMap::new());
+        let atlas = add_computer(&mut bench, "atlas", failing);
+        let lab = add_computer(&mut bench, "lab", WorkerInfo::default());
+        let said = |bench: &Bench, on: &Where| {
+            let start = Start {
+                on: Some(on.clone()),
+                profile: Some(claude),
+                ..Start::default()
+            };
+            notice(&bench.index, project, &start)
+        };
+        fn of(bench: &mut Bench, id: DeviceId) -> &mut WorkerInfo {
+            bench.index.workers.get_mut(&id).unwrap()
+        }
+        let on_atlas = Where::Computer { id: atlas };
+        let none_there = "api-server isn't on atlas, and has no remote to clone it from.";
+        assert_eq!(said(&bench, &on_atlas).as_deref(), Some(none_there));
+        for id in [atlas, lab] {
+            of(&mut bench, id).projects.insert(project);
+        }
+        let why = Some("Claude Code can't run on atlas yet: no network.".to_owned());
+        assert_eq!(said(&bench, &on_atlas), why, "and nobody can sign in");
+        for id in [atlas, lab] {
+            of(&mut bench, id).profiles.insert(claude);
+        }
+        for on in [&on_atlas, &Where::Anywhere] {
+            assert_eq!(said(&bench, on), why);
+        }
+        of(&mut bench, lab).online = true;
+        assert_eq!(said(&bench, &Where::Anywhere), None, "lab can");
+
+        of(&mut bench, atlas).failed_agents = Some(BTreeMap::new());
+        let coming = "atlas is still installing Claude Code. That can take a minute.";
+        assert_eq!(said(&bench, &on_atlas).as_deref(), Some(coming));
+        of(&mut bench, atlas).agents = vec!["Claude Code".into()];
+        assert_eq!(said(&bench, &on_atlas), None);
+    }
+
+    #[test]
+    fn an_agent_elsewhere_isnt_why_a_thread_is_refused() {
+        let mut bench = Bench::new();
+        bench.index.workers.clear();
+        let project = bench.project;
+        let claude = add_profile(&mut bench, 1, "Claude");
+        let mut failing = with_a_failure(Harness::ClaudeCode, "git is missing");
+        failing.own_sign_ins = Some(BTreeMap::new());
+        failing.projects.insert(project);
+        let ready = WorkerInfo {
+            agents: vec!["Claude Code".into()],
+            failed_agents: None,
+            ..failing.clone()
+        };
+        add_computer(&mut bench, "atlas", failing);
+        let lab = add_computer(&mut bench, "lab", ready);
+        let start = Start {
+            on: Some(Where::Anywhere),
+            profile: Some(claude),
+            ..Start::default()
+        };
+        let said = |bench: &Bench| notice(&bench.index, project, &start).unwrap();
+        assert_eq!(start.worker(&bench.index, project), Some(lab));
+        assert_eq!(said(&bench), "Claude isn't signed in on any device.");
+
+        let info = bench.index.workers.get_mut(&lab).unwrap();
+        (info.online, info.profiles) = (false, [claude].into());
+        let away = "Every device where Claude is signed in is offline.";
+        assert_eq!(said(&bench), away);
+
+        let info = bench.index.workers.get_mut(&lab).unwrap();
+        info.profiles.clear();
+        let its = |bench: &mut Bench, change: fn(&mut Profile)| {
+            change(bench.index.state.profiles.get_mut(&claude).unwrap());
+        };
+        its(&mut bench, |its| its.group = Some("Work".into()));
+        assert_eq!(said(&bench), "Claude is only for Work projects.");
+        its(&mut bench, |its| {
+            (its.group, its.account) = (None, Account::key("sk-1234"));
+        });
+        assert_eq!(said(&bench), "Claude isn't signed in on any device.");
     }
 
     #[test]

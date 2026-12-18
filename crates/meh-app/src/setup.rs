@@ -29,10 +29,7 @@ use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
 };
-use meh_client::{
-    compose::{self, Presence},
-    words,
-};
+use meh_client::{compose, words};
 use meh_desktop::{
     installer::Installer,
     setup::{self, Offer},
@@ -48,6 +45,7 @@ use meh_link::{
     client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
     pairing::Code,
+    place::{self, Presence},
     problem::Reason,
 };
 use meh_proto::{id::DeviceId, known::Known, profile::Harness};
@@ -548,7 +546,7 @@ impl Shell {
 
     pub fn is_getting_agents_ready(&self, cx: &App) -> bool {
         let info = self.settles_on(cx);
-        self.settling.is_some() && !info.is_some_and(compose::may_have_failed)
+        self.settling.is_some() && !info.is_some_and(place::may_have_failed)
     }
 
     pub fn why_no_agent_is_ready(&self, cx: &App) -> Option<String> {
@@ -1337,7 +1335,7 @@ impl Shell {
         }
         let used = Harness::ALL
             .into_iter()
-            .filter(|harness| compose::presence(info, *harness) != Presence::Absent);
+            .filter(|harness| place::presence(info, *harness) != Presence::Absent);
         let used: Vec<_> = used.collect();
         if used.is_empty() {
             let sign_in = ui::button("sign-in-here", "Sign in", Weight::Plain, cx).on_click(
@@ -1372,7 +1370,7 @@ impl Shell {
         agents: &Agents,
         cx: &App,
     ) -> Option<String> {
-        match compose::presence(info, harness) {
+        match place::presence(info, harness) {
             Presence::Here => {}
             Presence::Coming | Presence::Unknown => return Some("Installing".into()),
             Presence::ComingOrFailed | Presence::Failed | Presence::Absent => return None,

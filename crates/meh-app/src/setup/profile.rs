@@ -11,15 +11,11 @@ use crate::{
     ui::{self, Weight, busy, failed, field, text},
 };
 use gpui_kit::{component::input::InputState, *};
-use meh_client::{
-    compose::{self, Presence, presence},
-    link::Asked,
-    words,
-};
+use meh_client::{compose, link::Asked, words};
 use meh_desktop::{browser::Door, setup};
 use meh_link::{
     api::{FoundAccount, Hidden, for_worker},
-    place,
+    place::{self, Presence, presence},
     shared::{Profile, State},
 };
 use meh_proto::{
