@@ -126,6 +126,20 @@ struct ThreadScreen: View {
     }
 
     private var composer: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            AttachedRow(draft: thread)
+            field
+        }
+        .background(look.raise, in: ground)
+        .overlay(alignment: .top) {
+            if isJoined { Rectangle().fill(look.line).frame(height: 1) }
+        }
+        .padding(.horizontal, Layout.margin - bleed)
+        .padding(.top, isJoined ? 0 : 6)
+        .padding(.bottom, Layout.margin - bleed)
+    }
+
+    private var field: some View {
         HStack(alignment: .bottom, spacing: 8) {
             TextField("Message", text: draft, prompt: Text(placeholder).foregroundStyle(look.quiet), axis: .vertical)
                 .font(.reading)
@@ -136,20 +150,11 @@ struct ThreadScreen: View {
                 .padding(.leading, bleed)
                 .named("Message")
             HStack(spacing: 0) {
+                if !gateway.speech.talks(in: thread) { AttachButton(draft: thread) }
                 TalkButton(draft: thread)
-                SendButton(
-                    isOff: draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending
-                        || gateway.speech.talks(in: thread),
-                    action: send)
+                SendButton(isOff: gateway.isEmpty(thread) || sending || gateway.speech.talks(in: thread), action: send)
             }
         }
-        .background(look.raise, in: ground)
-        .overlay(alignment: .top) {
-            if isJoined { Rectangle().fill(look.line).frame(height: 1) }
-        }
-        .padding(.horizontal, Layout.margin - bleed)
-        .padding(.top, isJoined ? 0 : 6)
-        .padding(.bottom, Layout.margin - bleed)
     }
 
     private func sayForShot() async {
@@ -168,11 +173,13 @@ struct ThreadScreen: View {
     private func send() {
         let text = draft.wrappedValue
         let here = thread
+        let files = gateway.attached[here, default: []]
         gateway.keepDrafts()
         sending = true
         Task {
             do {
-                _ = try await gateway.askObject(["ask": "say", "thread": here, "text": text])
+                _ = try await gateway.askObject(["ask": "say", "thread": here, "text": text, "attached": files.map(\.said)])
+                gateway.went(files, from: here)
             } catch {
                 gateway.trouble = error.localizedDescription
             }

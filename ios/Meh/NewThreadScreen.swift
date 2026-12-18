@@ -58,6 +58,7 @@ struct NewThreadScreen: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 4) {
+            AttachedRow(draft: Gateway.newThread)
             TextField(
                 "Message", text: typed,
                 prompt: Text("What should we work on?").foregroundStyle(look.quiet),
@@ -86,6 +87,7 @@ struct NewThreadScreen: View {
                     }
                 }
                 Spacer(minLength: 8)
+                if !gateway.speech.talks(in: Gateway.newThread) { AttachButton(draft: Gateway.newThread) }
                 TalkButton(draft: Gateway.newThread)
                 send
             }
@@ -97,7 +99,7 @@ struct NewThreadScreen: View {
 
     private var send: some View {
         SendButton(
-            isOff: chosen == nil || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || starting
+            isOff: chosen == nil || gateway.isEmpty(Gateway.newThread) || starting
                 || gateway.speech.talks(in: Gateway.newThread),
             action: start)
     }
@@ -185,11 +187,13 @@ struct NewThreadScreen: View {
         trouble = nil
         gateway.keepDrafts()
         let said = text
+        let files = gateway.attached[Gateway.newThread, default: []]
         Task {
             do {
-                let data = try await gateway.ask(["ask": "start", "project": project, "text": said])
+                let data = try await gateway.ask(["ask": "start", "project": project, "text": said, "attached": files.map(\.said)])
                 if let thread = (try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)) as? String {
                     lastProject = project
+                    gateway.went(files, from: Gateway.newThread)
                     if gateway.drafts[Gateway.newThread] == said { gateway.drafts[Gateway.newThread] = "" }
                     started(thread)
                 }
