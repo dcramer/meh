@@ -281,6 +281,7 @@ private struct RowView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu { ThreadMenu(thread: row.thread) }
         .accessibilityLabel(row.said)
         .named(row.title)
     }

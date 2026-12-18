@@ -37,8 +37,17 @@ The first design was made as screenshots in December 2026. These are its decisio
 - **Next:** once you answer, a bar above the composer offers the oldest thread that needs you, as Shift+N
   does on the desktop. It goes only to threads with a question or a sign-in, as `sidebar::waiting` does.
 - **No panel.** The desktop's right-hand panel isn't on the phone or iPad. Its tools come from plugins,
-  and none of them suits a small screen, so the thread keeps the whole width. Pin and Archive are on the
-  desktop for now.
+  and none of them suits a small screen, so the thread keeps the whole width.
+- **A thread's menu** is the … at the top right, or a long press on its row: Pin, Rename and Archive, or Restore. It
+  has the desktop's words, and asks before it archives what's running. A change shows at once, through
+  `meh_client::changes`, and is taken back with a word of why if the gateway refuses it. The phone never asks about
+  unsaved work, because it can't ask a worker: those worktrees stay, and the desktop shows them.
+- **A new thread says where it runs.** Beside the project are the device and the profile, each only when there are two
+  or more to choose from. What's picked at first, what's refused and the note below the composer come from
+  `meh_client::compose`, as on the desktop. There are no tags yet, and no model or effort: a device has to be asked for
+  its models, and a phone may not ask one.
+- **A thread whose device is off says so.** One you've had open stays readable, with a line above the composer. Without
+  a copy, the desktop's words stand where the conversation goes.
 - **Wider windows get columns,** by the window's width, not the device: from 600 points, as on iPad,
   in Split View or Stage Manager, or a Mac window, the sidebar is a 280-point column beside the thread.
   The button at the top left hides it and brings it back, and so do swipes, so an iPad in portrait can
@@ -137,8 +146,9 @@ and the keys above it, the edge swipe, safe areas, notifications, and iPhone-siz
 `./dev look` does it for the desktop app, on Linux. On a Mac, `./dev ios look start` starts a throwaway
 gateway for the iPhone app, with the same [pretend agents](../scripts/look): a `mehd` whose home is in the
 temporary folder, on a port from 7480 to 7499, so it never meets your own meh. A pretend script pairs with
-it, starts five threads in a `calc` project, waits until two of them ask something, and writes a link for
-the phone. Shots pair with that link, so every screen is the real app talking to a real gateway.
+it, starts five threads in a `calc` project, waits until two of them ask something, pairs a
+second device called `studio`, and writes a link for the phone. `node scripts/ios-look.mjs second-off` stops the second
+device, to see a thread whose device is off. Shots pair with that link, so every screen is the real app talking to a real gateway.
 `./dev ios look stop` stops it and deletes its folder.
 
 `./dev ios qa` is the walk-through: in the checkout's own simulator, against a fresh gateway, it pairs
@@ -157,7 +167,7 @@ Not built yet: the desktop and the phone sharing one `./dev look`.
   `seen.json` beside a screenshot.
 - **A tap reaches what a person could scroll to.** It prefers what's on screen. So anything hidden must be
   hidden from accessibility too, as the closed sidebar is, or the driver and VoiceOver both find it.
-- **XCUITest does what the driver can't:** real swipes, turning an iPad, moving the Duo's hinge with
+- **XCUITest does what the driver can't:** real swipes, choosing from a menu, turning an iPad, moving the Duo's hinge with
   `XCUIDevice.shared.hinge`, and Apple's accessibility audit, in light and dark. `./dev ios uitest` runs
   it against a fresh gateway. It needs Xcode 27 on macOS 27: Xcode 26's test helper is refused by the
   kernel there. On the Mac build, XCUITest's taps report success and reach nothing.

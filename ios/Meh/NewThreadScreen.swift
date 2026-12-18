@@ -1,9 +1,10 @@
 import SwiftUI
 
 struct NewThreadScreen: View {
+    static let lastProject = "lastProject"
     let showSidebar: () -> Void
     let started: (String) -> Void
-    @AppStorage("lastProject") private var lastProject = ""
+    @AppStorage(Self.lastProject) private var lastProject = ""
     @State private var project: String?
     @State private var starting = false
     @State private var trouble: String?
@@ -30,7 +31,14 @@ struct NewThreadScreen: View {
                             .padding(.top, 24)
                             .accessibilityAddTraits(.isHeader)
                         composer
-                        if let trouble { FailedLine(words: trouble) }
+                        if let notice = choices?.notice {
+                            Text(notice)
+                                .font(.control)
+                                .foregroundStyle(look.quiet)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .named("Notice")
+                        }
+                        if let trouble = trouble ?? gateway.trouble { FailedLine(words: trouble) }
                     }
                 }
                 .padding(Layout.margin)
@@ -40,6 +48,9 @@ struct NewThreadScreen: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .background(look.ink)
+        .onChange(of: chosen?.id, initial: true) {
+            if let project = chosen?.id { gateway.tell(["ask": "compose", "project": project]) }
+        }
         .onAppear {
             if let words = Shot.asked?.typed { gateway.type(words, in: Gateway.newThread) }
         }
@@ -59,17 +70,36 @@ struct NewThreadScreen: View {
             .padding(.horizontal, bleed)
             .padding(.top, 12)
             .named("Message")
-            HStack(spacing: 8) {
-                projects
-                Spacer(minLength: 0)
-                SendButton(
-                    isOff: chosen == nil || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || starting,
-                    action: start)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 0) {
+                    projects
+                    device
+                    profile
+                    Spacer(minLength: 8)
+                    send
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 0) {
+                        projects
+                        device
+                    }
+                    HStack(spacing: 0) {
+                        profile
+                        Spacer(minLength: 8)
+                        send
+                    }
+                }
             }
             .padding(.leading, 2)
         }
         .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.frame))
         .padding(.horizontal, -bleed)
+    }
+
+    private var send: some View {
+        SendButton(
+            isOff: chosen == nil || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || starting,
+            action: start)
     }
 
     private var projects: some View {
@@ -78,23 +108,64 @@ struct NewThreadScreen: View {
                 Button(one.name) { project = one.id }
             }
         } label: {
-            HStack(spacing: 7) {
-                Icon(name: "folder").foregroundStyle(look.quiet)
-                Text(chosen?.name ?? "Choose a project")
-                    .font(.control)
-                    .foregroundStyle(look.text)
-                    .lineLimit(1)
-                Icon(name: "chevron-down", size: 12).foregroundStyle(look.quiet)
-            }
-            .padding(.horizontal, 8)
-            .frame(height: Size.row)
-            .contentShape(Rectangle())
+            Choice(icon: "folder", words: chosen?.name ?? "Choose a project")
         }
         .menuIndicator(.hidden)
         .menuStyle(.button)
         .buttonStyle(.plain)
         .named("Project")
     }
+
+    @ViewBuilder
+    private var device: some View {
+        let places = choices?.places ?? []
+        let on = places.first(where: \.chosen)
+        if places.count > 1 {
+            Menu {
+                ForEach(places) { place in
+                    Pick(name: place.name, about: place.about, isOn: place.chosen) {
+                        gateway.tell(["ask": "run_on", "device": place.device ?? NSNull()])
+                    }
+                    .disabled(place.refused)
+                }
+            } label: {
+                Choice(icon: on?.icon ?? "globe", words: on?.name ?? "Choose a device")
+            }
+            .menuIndicator(.hidden)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Runs on \(on?.name ?? "no device")")
+            .named("Runs on")
+        }
+    }
+
+    @ViewBuilder
+    private var profile: some View {
+        let profiles = choices?.profiles ?? []
+        let asked = profiles.first(where: \.chosen)
+        if profiles.count > 1 {
+            Menu {
+                ForEach(profiles) { profile in
+                    Pick(name: profile.name, about: profile.about, isOn: profile.chosen) {
+                        gateway.tell(["ask": "run_as", "profile": profile.id])
+                    }
+                    .disabled(profile.refused)
+                }
+            } label: {
+                Choice(icon: nil, words: asked?.name ?? "Choose a profile")
+            }
+            .menuIndicator(.hidden)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Profile \(asked?.name ?? "none")")
+            .named("Profile")
+        }
+    }
+
+    private var choices: StartChoices? {
+        gateway.start.flatMap { $0.project == chosen?.id ? $0 : nil }
+    }
+
 
     private var text: String { gateway.drafts[Gateway.newThread, default: ""] }
 
@@ -127,5 +198,40 @@ struct NewThreadScreen: View {
             }
             starting = false
         }
+    }
+}
+
+private struct Choice: View {
+    let icon: String?
+    let words: String
+    @Environment(\.look) private var look
+
+    var body: some View {
+        HStack(spacing: 7) {
+            if let icon { Icon(name: icon).foregroundStyle(look.quiet) }
+            Text(words)
+                .font(.control)
+                .foregroundStyle(look.text)
+                .lineLimit(1)
+            Icon(name: "chevron-down", size: 12).foregroundStyle(look.quiet)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: Size.row)
+        .contentShape(Rectangle())
+    }
+}
+
+private struct Pick: View {
+    let name: String
+    let about: String
+    let isOn: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { isOn }, set: { _ in action() })) {
+            Text(name)
+            if !about.isEmpty { Text(about) }
+        }
+        .named(name)
     }
 }

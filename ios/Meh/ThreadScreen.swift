@@ -16,7 +16,7 @@ struct ThreadScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TopBar(title: info?.title ?? "", note: info?.projectName, device: device, showSidebar: showSidebar) { EmptyView() }
+            TopBar(title: info?.title ?? "", note: info?.projectName, device: device, showSidebar: showSidebar) { menu }
             ZStack {
                 PageView(host: host)
                 cover
@@ -31,7 +31,7 @@ struct ThreadScreen: View {
                         go(next.thread)
                     }
                 }
-                if let unreachable = gateway.unreachable { AwayLine(words: unreachable) }
+                if let away { AwayLine(words: away) }
                 composer
             }
             .frame(maxWidth: Layout.reading + Layout.margin * 2)
@@ -66,6 +66,31 @@ struct ThreadScreen: View {
             bottomTrailingRadius: Rounded.frame, topTrailingRadius: top)
     }
 
+    private var away: String? {
+        if let unreachable = gateway.unreachable { return unreachable }
+        guard gateway.pageWaiting[thread] != "offline", let livesOn = info?.livesOnOffline else { return nil }
+        return "\(livesOn)."
+    }
+
+    @ViewBuilder
+    private var menu: some View {
+        if info != nil {
+            Menu {
+                ThreadMenu(thread: thread)
+            } label: {
+                Icon(name: "ellipsis")
+                    .foregroundStyle(look.quiet)
+                    .frame(width: Size.row, height: Size.row)
+                    .contentShape(Rectangle())
+            }
+            .menuIndicator(.hidden)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .accessibilityLabel("More")
+            .named("More")
+        }
+    }
+
     private var device: TopBarDevice? {
         guard let info, gateway.workers > 1 || !info.online else { return nil }
         return TopBarDevice(icon: info.workerIcon, name: info.online ? info.workerName : "\(info.workerName), offline")
@@ -78,6 +103,8 @@ struct ThreadScreen: View {
             Cover(words: nil)
         case "gone":
             Cover(words: "This thread was deleted.")
+        case "offline":
+            Cover(words: info?.livesOnOffline.map { "\($0). It'll open once \(info?.workerName ?? "it") is back." })
         default:
             EmptyView()
         }
@@ -159,6 +186,10 @@ private struct Cover: View {
                 Text(words)
                     .font(.reading)
                     .foregroundStyle(look.quiet)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, Layout.margin * 2)
+                    .frame(maxWidth: Layout.narrow)
+                    .named("Cover")
             }
         }
         .allowsHitTesting(words != nil)

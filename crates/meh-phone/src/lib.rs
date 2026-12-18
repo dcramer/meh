@@ -1,6 +1,7 @@
 mod drafts;
 mod page;
 mod phone;
+mod starting;
 mod view;
 
 pub use phone::{Ear, Phone};
