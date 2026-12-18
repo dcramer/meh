@@ -19,6 +19,7 @@ use meh_client::{
     compose::{self, Presence},
     devices::{self, Act, Sending, Shows, Sign, Update},
     limits::capital,
+    reach::Reach,
     sidebar::Page,
     words,
 };
@@ -497,14 +498,15 @@ impl Shell {
     ) -> AnyElement {
         let hub = self.hub.read(cx);
         let ours = hub.link.as_ref().and_then(|link| link.address());
-        let is_shut_in = devices::is_shut_in(&hub.index, id);
+        let reach = Reach::of(&hub.index, id);
         let mut rows: Vec<_> = addresses
             .iter()
             .map(|address| {
-                let detail = match is_on_a_tailnet(address) {
-                    true => "On Tailscale, from anywhere",
-                    false if is_shut_in => "Only from this PC",
-                    false => "On its local network",
+                let detail = match reach {
+                    _ if is_on_a_tailnet(address) => "On Tailscale, from anywhere",
+                    Reach::OnlyItsPc => "Only from this PC",
+                    Reach::OnlyItself => "Only from itself",
+                    Reach::ItsNetwork | Reach::Anywhere => "On its local network",
                 };
                 let row = Row::new(address.trim_end_matches(":7433").to_owned()).detail(detail);
                 match ours.as_ref() == Some(address) {
@@ -513,9 +515,24 @@ impl Shell {
                 }
             })
             .collect();
-        if is_shut_in {
-            let words = "It's in WSL. Install Tailscale in it, or move the gateway to a device that stays on.";
-            rows.insert(0, Row::new("Other computers can't connect").detail(words));
+        let missing = match reach {
+            Reach::Anywhere => None,
+            Reach::ItsNetwork => Some((
+                "Only on its network",
+                "With Tailscale, you can reach it from anywhere.",
+            )),
+            Reach::OnlyItsPc => Some((
+                "Other computers can't connect",
+                "It's in WSL. Install Tailscale in it, or move the gateway to a device that stays on.",
+            )),
+            Reach::OnlyItself => Some((
+                "Other devices can't connect",
+                "It isn't on a network. Put it on yours, or on Tailscale.",
+            )),
+        };
+        if let Some((title, detail)) = missing {
+            let row = Row::new(title).detail(detail);
+            rows.insert(0, row.control(ui::get_tailscale(cx)));
         }
         section(
             "How others reach it",

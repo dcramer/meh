@@ -11,6 +11,7 @@ use meh_client::{
     devices,
     link::{Asked, Link, Network, Told},
     prefs::{Folder, Prefs},
+    reach::Reach,
     sending::Starting,
     setup,
     updater::Updater,
@@ -18,7 +19,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{Listed, News, StartThread, ThreadCommand, Why},
-    client::{ClientError, Paired, is_on_a_tailnet},
+    client::{ClientError, Paired},
     keys::DeviceKey,
     pairing::DeviceKind,
     release::VERSION,
@@ -354,19 +355,21 @@ impl Hub {
         .detach();
     }
 
-    pub fn is_shut_in(&self) -> bool {
+    pub fn reach(&self) -> Reach {
         let Some(gateway) = self.link.as_ref().map(|link| link.paired().gateway) else {
-            return false;
+            return Reach::ItsNetwork;
         };
+        let its_own = Reach::of(&self.index, gateway);
         let worker = self.index.workers.get(&gateway);
-        if worker.is_some_and(|worker| worker.wsl.is_some()) {
-            return devices::is_shut_in(&self.index, gateway);
+        let says_so = worker.is_some_and(|worker| worker.wsl.is_some());
+        match self.in_wsl(gateway) {
+            Some(_) if !says_so && its_own != Reach::Anywhere => Reach::OnlyItsPc,
+            _ => its_own,
         }
-        let device = self.index.state.devices.get(&gateway);
-        let its = device.and_then(|device| device.gateway.as_ref());
-        let on_a_tailnet =
-            its.is_some_and(|its| its.addresses.iter().any(|it| is_on_a_tailnet(it)));
-        self.in_wsl(gateway).is_some() && !on_a_tailnet
+    }
+
+    pub fn is_shut_in(&self) -> bool {
+        self.reach() == Reach::OnlyItsPc
     }
 
     pub fn keep_tunnels(&mut self) {

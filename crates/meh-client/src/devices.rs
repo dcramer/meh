@@ -1,4 +1,4 @@
-use crate::{carried::Carried, limits::capital, words};
+use crate::{carried::Carried, limits::capital, reach::Reach, words};
 use meh_link::pairing::DeviceKind;
 use meh_link::{
     api::{AppInfo, Index, NewVersion, WorkerInfo},
@@ -430,13 +430,8 @@ pub fn host_of(index: &Index, device: DeviceId) -> Option<String> {
     Some(index.state.devices.get(&device)?.name.clone())
 }
 
-pub fn is_shut_in(index: &Index, gateway: DeviceId) -> bool {
-    let wsl = index.workers.get(&gateway).and_then(|it| it.wsl.as_ref());
-    wsl.is_some_and(|wsl| wsl.is_shut_in)
-}
-
 pub fn cut_off_by(index: &Index, new_gateway: DeviceId) -> Vec<DeviceId> {
-    if !is_shut_in(index, new_gateway) {
+    if Reach::of(index, new_gateway) != Reach::OnlyItsPc {
         return vec![];
     }
     let pc_of = |id: &DeviceId| Some(&index.workers.get(id)?.wsl.as_ref()?.pc);

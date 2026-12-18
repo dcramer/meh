@@ -562,6 +562,12 @@ pub fn text(words: impl Into<SharedString>, cx: &App) -> Div {
         .child(words.into())
 }
 
+pub fn get_tailscale(cx: &App) -> AnyElement {
+    let get = button("tailscale", "Get Tailscale", Weight::Quiet, cx)
+        .on_click(|_, _, cx| cx.open_url(meh_client::reach::TAILSCALE));
+    div().flex().child(get).into_any_element()
+}
+
 pub fn field(name: &'static str, state: &Entity<InputState>, cx: &App) -> AnyElement {
     div()
         .flex()

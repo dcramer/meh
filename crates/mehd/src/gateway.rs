@@ -936,6 +936,11 @@ impl Gateway {
         self.tell(News::App { app, info });
     }
 
+    pub fn is_known_to_nobody(&self) -> bool {
+        let own = self.id();
+        self.core().index.state.devices.keys().all(|id| *id == own)
+    }
+
     pub fn index(&self) -> Index {
         self.core().index.clone()
     }

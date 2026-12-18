@@ -131,7 +131,7 @@ impl Shell {
                     Ok(paired) => {
                         let _ = shell.update(cx, |shell, cx| {
                             match shell.setup.as_mut().filter(|it| Some(it.id) == id) {
-                                Some(setup) if !setup.is_paired => {
+                                Some(setup) if !setup.stage.is_let_in() => {
                                     (setup.waiting, setup.reaching) = (true, None);
                                     shell.switch_to(paired, key, None, cx);
                                 }
@@ -156,7 +156,7 @@ impl Shell {
     fn code_shown(&self, id: Option<u64>) -> Option<Code> {
         let setup = self.setup.as_ref().filter(|it| Some(it.id) == id)?;
         match &setup.step {
-            Step::Another { code, .. } if !setup.is_paired => Some(code.clone()),
+            Step::Another { code, .. } if !setup.stage.is_let_in() => Some(code.clone()),
             _ => None,
         }
     }

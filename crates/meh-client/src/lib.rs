@@ -24,6 +24,7 @@ pub mod models;
 pub mod notes;
 pub mod pleasantries;
 pub mod prefs;
+pub mod reach;
 pub mod search;
 pub mod sending;
 pub mod servers;

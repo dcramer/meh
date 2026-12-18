@@ -1,4 +1,4 @@
-use crate::{home::Home, machine, moving, pc};
+use crate::{home::Home, machine, moving, pc, ports};
 use meh_link::{
     api::{DEFAULT_PORT, Index},
     client::{self, Client, ClientError, Paired},
@@ -223,6 +223,19 @@ impl Config {
             }
         }
         Ok(self.save(home)?)
+    }
+
+    pub fn leave_a_taken_port(&mut self, home: &Home) -> io::Result<()> {
+        let Role::Gateway { listen, port, .. } = &mut self.role else {
+            return Ok(());
+        };
+        let is_taken = addresses(listen, *port).into_iter().any(ports::is_taken);
+        let Some(free) = first_free(PORTS, listen).filter(|_| is_taken) else {
+            return Ok(());
+        };
+        tracing::warn!(from = *port, to = free, "took another port");
+        *port = free;
+        self.save(home)
     }
 
     pub async fn join(

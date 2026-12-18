@@ -8,6 +8,7 @@ mod installer;
 mod let_in;
 mod profile;
 mod reach;
+mod stage;
 mod welcome;
 
 use crate::{
@@ -55,6 +56,7 @@ use {
     let_in::LetIn,
     profile::Adding,
     reach::{Reaching, SwitchTo},
+    stage::Stage,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -125,7 +127,7 @@ pub struct Setup {
     pub here: Option<Standing>,
     pub systems: Option<Vec<wsl::System>>,
     pub shares: Option<bool>,
-    is_paired: bool,
+    pub stage: Stage,
     pub field: Entity<InputState>,
     pub second: Entity<InputState>,
     pub waiting: bool,
@@ -183,6 +185,11 @@ impl Step {
     }
 }
 
+fn next_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 fn standing_here() -> Option<Standing> {
     (!wsl::is_here()).then(setup::standing_here).flatten()
 }
@@ -213,16 +220,15 @@ impl Setup {
         window: &mut Window,
         cx: &mut Context<Shell>,
     ) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
         Self {
-            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            id: next_id(),
             step,
             face: None,
             picked: None,
             here: None,
             systems: Some(vec![]),
             shares: None,
-            is_paired: false,
+            stage: Stage::Asking,
             field: new_field(placeholder, window, cx),
             second: new_field("ABC234", window, cx),
             waiting: false,
@@ -312,26 +318,25 @@ impl Setup {
     pub fn hub_changed(&mut self, hub: &Entity<Hub>, cx: &App) -> Moved {
         let hub = hub.read(cx);
         let info = |id: &DeviceId| hub.index.workers.get(id);
+        let was_let_in = self.stage.is_let_in();
+        self.stage = self.stage.with(&hub.status);
         match &mut self.step {
-            Step::Choose | Step::Another { .. } if self.is_paired => match &hub.status {
+            Step::Choose | Step::Another { .. } if self.stage.is_let_in() => match &hub.status {
                 Status::Online if !hub.index.state.projects.is_empty() => Moved::Done,
                 Status::Online => {
                     let gateway = hub.link.as_ref().map(|link| link.paired().gateway);
                     gateway.map_or(Moved::No, Moved::Connected)
                 }
-                Status::Offline(_) => {
-                    let name = hub.gateway_name();
-                    self.trouble = Some(format!("Can't reach {name}. Trying again."));
-                    Moved::No
-                }
-                Status::Refused(why) => {
-                    (self.is_paired, self.waiting) = (false, false);
-                    self.trouble = Some(why.clone());
-                    Moved::No
-                }
                 Status::TooOld => Moved::Done,
-                Status::Connecting => Moved::No,
+                Status::Connecting | Status::Offline(_) | Status::Refused(_) => Moved::No,
             },
+            Step::Choose | Step::Another { .. } if was_let_in => {
+                self.waiting = false;
+                if let Status::Refused(why) = &hub.status {
+                    self.trouble = Some(why.clone());
+                }
+                Moved::No
+            }
             Step::Profile(adding) if adding.has_its_agent(hub) => Moved::Installed,
             Step::Computer(new) => match new.has_paired(&hub.index.state.devices) {
                 Some(devices) => Moved::Paired(devices),
@@ -716,7 +721,7 @@ impl Shell {
         let mut is_for_the_next_gateway = false;
         if let Some(setup) = &mut self.setup {
             setup.shares = Some(share);
-            is_for_the_next_gateway = setup.leaving.is_some() && !setup.is_paired;
+            is_for_the_next_gateway = setup.leaving.is_some() && !setup.stage.is_let_in();
         }
         if !is_for_the_next_gateway {
             self.hub
@@ -753,7 +758,8 @@ impl Shell {
     }
 
     pub fn back_to_choose(&mut self, cx: &mut Context<Self>) {
-        if let Some(setup) = self.setup.as_mut().filter(|setup| !setup.waiting) {
+        if let Some(setup) = self.setup.as_mut().filter(|it| !it.stage.is_let_in()) {
+            (setup.id, setup.waiting) = (next_id(), false);
             (setup.trouble, setup.step, setup.picked) = (None, Step::Choose, None);
             setup.here = standing_here();
         }
@@ -886,7 +892,10 @@ impl Shell {
             let _ = shell.update(cx, |shell, cx| match paired {
                 Ok((paired, _))
                     if shell.setup.as_ref().map(|setup| setup.id) != id
-                        || shell.setup.as_ref().is_some_and(|setup| setup.is_paired) =>
+                        || shell
+                            .setup
+                            .as_ref()
+                            .is_some_and(|setup| setup.stage.is_let_in()) =>
                 {
                     shell.forget_there(paired, new_key, cx);
                 }
@@ -924,7 +933,7 @@ impl Shell {
         }
         self.leave_everything(cx);
         if let Some(setup) = &mut self.setup {
-            setup.is_paired = true;
+            setup.stage = Stage::LetIn;
         }
         self.keep_diagnostics_answer(cx);
         self.hub.update(cx, |_, cx| cx.notify());

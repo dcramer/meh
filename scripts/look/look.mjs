@@ -17,6 +17,8 @@ const USAGE = `./dev look start            build meh and open it as someone new 
   --look light              or dark, which it is without this
   --size 1280x860           the window's size
   --wsl Ubuntu,Debian       as on Windows, with these systems in WSL. The first is the default
+  --ssh forge,office        devices you can reach with SSH. meh gets installed on them for real
+  --reach anywhere          who can connect to the gateway: itself, network or anywhere. network without this
   --github                  calc is on a pretend GitHub, which approves a sign-in after 8 seconds
   --asks                    a build that has somewhere to report to, so setup asks about it
 ./dev look do <step>...     use it, then take a picture
@@ -67,7 +69,16 @@ function put(file, content, mode) {
   fs.writeFileSync(file, content, { mode });
 }
 
-const PRETEND_SSH = `#!/bin/sh
+const PRETEND_SSH = (hosts) => `#!/bin/sh
+while [ "$1" != -- ]; do shift; done
+for host in ${hosts.join(' ')}; do
+  [ "$2" = "$host" ] || continue
+  home="${base}/ssh/$host"
+  mkdir -p "$home/.run"
+  cd "$home"
+  exec env -u MEH_APP_HOME -u MEH_PRETEND_REACH -u MEH_CARRIES -u MEHD HOME="$home" MEH_HOME="$home/mehd" MEH_PRETEND="$host" \\
+    XDG_RUNTIME_DIR="$home/.run" SSH_CONNECTION='127.0.0.1 50000 127.0.0.1 22' /bin/sh -c "$3"
+done
 echo "ssh: Could not resolve hostname: this copy of meh has no network" >&2
 exit 255
 `;
@@ -94,7 +105,7 @@ case "$1 $2" in
 esac
 `;
 
-function furnish({ agents, look, wsl, projects, github: isOnGitHub, size: [width, height] }) {
+function furnish({ agents, look, wsl, ssh, projects, github: isOnGitHub, size: [width, height] }) {
   if (wsl) {
     put(join(base, 'wsl/running'), `${wsl[0]}\n`);
     put(join(base, 'bin/wsl.exe'), PRETEND_WSL(wsl), 0o755);
@@ -116,7 +127,7 @@ function furnish({ agents, look, wsl, projects, github: isOnGitHub, size: [width
   if (agents.includes('antigravity')) put(join(home, '.gemini/antigravity-cli/antigravity-oauth-token'), 'pretend');
   put(join(base, 'bin/xdg-open'), `#!/bin/sh\necho "$1" >> "${opened}"\ncase "$1" in http://127.0.0.1:*/login/oauth/authorize*) (sleep 8; curl -sL --noproxy '*' "$1") >/dev/null 2>&1 & esac\n`, 0o755);
   put(join(base, 'bin/systemctl'), '#!/bin/sh\nexit 1\n', 0o755);
-  put(join(base, 'bin/ssh'), PRETEND_SSH, 0o755);
+  put(join(base, 'bin/ssh'), PRETEND_SSH(ssh), 0o755);
   put(join(base, 'bin/tickets'), `#!/bin/sh\nexec ${node} "${join(here, 'tickets.mjs')}" "$@"\n`, 0o755);
   put(join(home, '.claude.json'), JSON.stringify({ mcpServers: { tickets: { command: 'tickets', env: { TICKETS_KEY: 'pretend' } } } }));
   put(join(home, '.meh/app/app.json'), JSON.stringify({ look, window: { bounds: [-2, 0, width, height] } }));
@@ -170,7 +181,7 @@ const KEYS = {
   ',': 'comma', '.': 'period', '/': 'slash',
 };
 
-async function inside({ app, mehd, size, wsl, many, github: isOnGitHub }) {
+async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: isOnGitHub }) {
   const itsGitHub = isOnGitHub ? await github.serve() : nowhere;
   const [width, height] = size;
   const log = (name) => fs.openSync(join(base, `${name}.log`), 'a');
@@ -191,7 +202,7 @@ async function inside({ app, mehd, size, wsl, many, github: isOnGitHub }) {
     if (!fs.existsSync(carries)) fs.symlinkSync(mehd, carries);
     const own = { MEH_CARRIES: base, MEH_CARRIES_VERSION: execFileSync(mehd, ['--version'], { encoding: 'utf8' }).trim().split(' ').pop() };
     const { MEH_CARRIES, MEH_CARRIES_VERSION, MEH_PRETEND_LOAD, MEH_SPEECH_HEARS, MEH_SPEECH_MODELS } = process.env;
-    const env = { ...environment(display), MEH_PRETEND: wsl ? 'desk' : 'atlas', MEH_GITHUB: itsGitHub, ...(!wsl && { MEHD: mehd }), ...own, ...(wsl && { MEH_PRETEND_WSL: '1' }), ...(many && { MEH_PRETEND_MANY: many }), ...(MEH_CARRIES && { MEH_CARRIES, MEH_CARRIES_VERSION }), ...(MEH_PRETEND_LOAD && { MEH_PRETEND_LOAD }), ...(MEH_SPEECH_HEARS && { MEH_SPEECH_HEARS }), ...(MEH_SPEECH_MODELS && { MEH_SPEECH_MODELS }) };
+    const env = { ...environment(display), MEH_PRETEND: wsl ? 'desk' : 'atlas', MEH_GITHUB: itsGitHub, ...(!wsl && { MEHD: mehd }), ...own, ...(wsl && { MEH_PRETEND_WSL: '1' }), ...(many && { MEH_PRETEND_MANY: many }), ...(whoConnects && { MEH_PRETEND_REACH: whoConnects }), ...(MEH_CARRIES && { MEH_CARRIES, MEH_CARRIES_VERSION }), ...(MEH_PRETEND_LOAD && { MEH_PRETEND_LOAD }), ...(MEH_SPEECH_HEARS && { MEH_SPEECH_HEARS }), ...(MEH_SPEECH_MODELS && { MEH_SPEECH_MODELS }) };
     running = spawn(app, { cwd: home, env, stdio: ['ignore', log('app'), log('app')] });
   };
   open();
@@ -413,14 +424,16 @@ const add = (name) => ['click:Jump to anything', 'type:Add a project', 'key:ente
 const setup = ['click:Continue', 'click:This device', 'click:calc', 'wait:Message', 'gone:Getting your agents ready'];
 
 async function start([app, mehd, ...options]) {
-  const wanted = { agents: ['claude', 'codex'], look: 'dark', projects: [], size: [1280, 860] };
+  const wanted = { agents: ['claude', 'codex'], look: 'dark', projects: [], ssh: [], size: [1280, 860] };
   let ready = false;
   for (let at = 0; at < options.length; at++) {
     const value = () => options[++at] ?? fail(`${options[at - 1]} needs a value`);
     if (options[at] === '--ready') ready = true;
     else if (options[at] === '--wsl') wanted.wsl = value().split(',');
+    else if (options[at] === '--ssh') wanted.ssh = value().split(',');
     else if (options[at] === '--projects') wanted.projects = value().split(',');
     else if (options[at] === '--many') wanted.many = value();
+    else if (options[at] === '--reach') wanted.reach = value();
     else if (options[at] === '--asks') wanted.asks = true;
     else if (options[at] === '--github') wanted.github = true;
     else if (options[at] === '--agents') wanted.agents = value().split(',');
@@ -432,14 +445,16 @@ async function start([app, mehd, ...options]) {
   if (!['light', 'dark'].includes(wanted.look)) fail('--look is light or dark');
   if (wanted.size.length !== 2 || !wanted.size.every((side) => side > 0)) fail('--size is like 1280x860');
   if (!wanted.projects.every((name) => /^[\w.-]+$/.test(name) && name !== 'calc')) fail('--projects is names of folders, with commas between them. calc is always there');
+  if (!wanted.ssh.every((name) => /^[\w.@-]+$/.test(name))) fail('--ssh is names of devices, with commas between them');
   if (wanted.many && !/^[1-9]\d*$/.test(wanted.many)) fail('--many is a number');
+  if (wanted.reach && !['itself', 'network', 'anywhere'].includes(wanted.reach)) fail('--reach is itself, network or anywhere');
   if (ready && wanted.agents.includes('none')) fail('--ready needs an agent');
 
   await stop();
   fs.mkdirSync(base, { recursive: true, mode: 0o700 });
   furnish(wanted);
   const log = fs.openSync(join(base, 'look.log'), 'a');
-  const what = JSON.stringify({ app: resolve(app), mehd: resolve(mehd), size: wanted.size, wsl: wanted.wsl, many: wanted.many, github: wanted.github });
+  const what = JSON.stringify({ app: resolve(app), mehd: resolve(mehd), size: wanted.size, wsl: wanted.wsl, many: wanted.many, reach: wanted.reach ?? (wanted.wsl ? undefined : 'network'), github: wanted.github });
   const child = spawn(process.execPath, [import.meta.filename, 'inside', what], {
     detached: true,
     env: { ...process.env, MEH_LOOK: names },

@@ -17,6 +17,13 @@ struct Open {
     is_used: bool,
 }
 
+pub fn is_taken(address: SocketAddr) -> bool {
+    let open = OPEN.lock().unwrap();
+    let is_ours = open.iter().any(|open| open.address == address);
+    let in_use = |error: io::Error| error.kind() == io::ErrorKind::AddrInUse;
+    !is_ours && TcpListener::bind(address).err().is_some_and(in_use)
+}
+
 pub fn listen(address: SocketAddr) -> io::Result<tokio::net::TcpListener> {
     let mut open = OPEN.lock().unwrap();
     let socket = match open.iter_mut().find(|open| open.address == address) {

@@ -15,6 +15,7 @@ use gpui_kit::{
 use meh_client::{
     devices,
     installer::Installer,
+    reach::{self, Reach},
     setup::{self, Joining, LocalError},
     ssh,
     standing::Standing,
@@ -58,6 +59,15 @@ pub enum View {
     Failed(Failed),
     Systems,
     Adding,
+}
+
+impl View {
+    fn needs_others_to_connect(&self) -> bool {
+        match self {
+            Self::Start | Self::Phone | Self::App | Self::Command | Self::NothingYet => true,
+            Self::Failed(_) | Self::Systems | Self::Adding => false,
+        }
+    }
 }
 
 pub struct Failed {
@@ -634,6 +644,9 @@ impl Shell {
         let Some((_, new)) = self.adds_a_device() else {
             return (title, vec![]);
         };
+        if self.hub.read(cx).reach() == Reach::OnlyItself && new.view.needs_others_to_connect() {
+            return (title, self.render_only_itself(cx));
+        }
         match &new.view {
             View::Start => (title, self.render_start(cx)),
             View::Phone => ("Add a phone or iPad".into(), self.render_phone(new, cx)),
@@ -711,6 +724,44 @@ impl Shell {
             .into_any_element()
     }
 
+    fn render_only_itself(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let title = format!(
+            "Other devices can't connect to {}",
+            self.hub.read(cx).gateway_name()
+        );
+        let mut content = vec![notice(
+            title,
+            "It isn't on a network. Put it on yours, or on Tailscale.",
+            cx,
+        )];
+        content.extend(self.render_here(cx));
+        content.push(self.foot(Some(ui::get_tailscale(cx)), vec![], cx));
+        content
+    }
+
+    pub fn why_tailscale(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let hub = self.hub.read(cx);
+        let words = hub.reach().why_tailscale(&hub.gateway_name())?;
+        let line = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(px(6.))
+            .child(text(words, cx))
+            .child(ui::get_tailscale(cx));
+        Some(line.into_any_element())
+    }
+
+    fn ways_in(&self, code: &NewCode, cx: &App) -> Vec<String> {
+        let hub = self.hub.read(cx);
+        let gateway = hub.link.as_ref().map(|link| link.paired().gateway);
+        let now = gateway.map_or(&[][..], |id| reach::addresses(&hub.index, id));
+        match now {
+            [] => code.addresses.clone(),
+            now => now.to_vec(),
+        }
+    }
+
     fn render_start(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(setup) = &self.setup else {
             return vec![];
@@ -782,7 +833,7 @@ impl Shell {
             return vec![no_code, self.foot(None, vec![back], cx)];
         }
         let Some(code) = &new.code else { return vec![] };
-        let link = client::phone_invitation(&code.addresses, &code.code);
+        let link = client::phone_invitation(&self.ways_in(code, cx), &code.code);
         let words = "Point the phone's camera at this, or open meh on it. meh takes it from there.";
         let copied = link.clone();
         let copy = self
@@ -790,7 +841,7 @@ impl Shell {
             .on_click(cx.listener(move |shell, _, _, cx| {
                 shell.copy("copy-phone-link", copied.clone(), cx);
             }));
-        vec![
+        let mut content = vec![
             text(words, cx).into_any_element(),
             div()
                 .flex()
@@ -798,12 +849,11 @@ impl Shell {
                 .child(scannable(&link))
                 .into_any_element(),
             waits_to_pair(cx),
-            self.foot(
-                Some(div().flex().child(copy).into_any_element()),
-                vec![back],
-                cx,
-            ),
-        ]
+        ];
+        content.extend(self.why_tailscale(cx));
+        let copy = div().flex().child(copy).into_any_element();
+        content.push(self.foot(Some(copy), vec![back], cx));
+        content
     }
 
     fn render_app_link(&self, new: &NewDevice, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -812,14 +862,16 @@ impl Shell {
             return vec![no_code, self.foot(None, vec![back], cx)];
         }
         let Some(code) = &new.code else { return vec![] };
-        let link = client::invitation(&code.addresses, &code.code);
+        let link = client::invitation(&self.ways_in(code, cx), &code.code);
         let words = "Open meh there, choose Another device and paste this link.";
-        vec![
+        let mut content = vec![
             text(words, cx).into_any_element(),
             self.command_box(link, cx),
             waits_to_pair(cx),
-            self.foot(None, vec![back], cx),
-        ]
+        ];
+        content.extend(self.why_tailscale(cx));
+        content.push(self.foot(None, vec![back], cx));
+        content
     }
 
     fn render_command(&self, new: &NewDevice, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -833,7 +885,8 @@ impl Shell {
             let line = line.child(text("That command expired.", cx)).child(fresh);
             return vec![line.into_any_element()];
         }
-        let join = |installer: &Installer| installer.join_command(&code.addresses, &code.code);
+        let ways = self.ways_in(code, cx);
+        let join = |installer: &Installer| installer.join_command(&ways, &code.code);
         let command = self.install_command(join, cx);
         if !self.has_an_installer() {
             return vec![command];

@@ -18,6 +18,11 @@ pub fn crowd() -> Option<usize> {
     Some(size.expect("MEH_PRETEND_MANY is a number"))
 }
 
+pub fn reach() -> Option<String> {
+    let reach = std::env::var("MEH_PRETEND_REACH").ok()?;
+    cfg!(debug_assertions).then_some(reach)
+}
+
 pub fn wait_for_start() -> Option<Duration> {
     let seconds = std::env::var("MEH_PRETEND_WAIT_FOR_START").ok()?;
     let seconds = cfg!(debug_assertions).then(|| seconds.parse())?;

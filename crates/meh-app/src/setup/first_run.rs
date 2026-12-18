@@ -1,5 +1,6 @@
 use crate::{
     face::Face,
+    hub::Status,
     logos,
     look::{SLAB, look},
     names::{self, Named as _},
@@ -9,6 +10,7 @@ use crate::{
         let_in::{ANOTHER_WAY_IN, LetIn, place_name},
         online,
         reach::NAME_OR_LINK,
+        stage::Stage,
     },
     shell::Shell,
     ui::{self, Ring as _, Weight, busy, field, heading, sentence, text, trouble_line},
@@ -120,6 +122,7 @@ impl Shell {
         };
         let content = match &setup.step {
             Step::Welcome => return self.render_welcome(face, window, cx),
+            _ if setup.stage == Stage::CutOff => self.render_cut_off(cx),
             Step::Another { .. } => self.render_another(cx),
             Step::Bring(_) => {
                 let (title, mut content) = self.render_bring(cx);
@@ -130,7 +133,11 @@ impl Shell {
                 content.insert(0, heading(title).into_any_element());
                 content
             }
-            Step::Project { .. } => self.render_which_project("Which project?", cx),
+            Step::Project { .. } => {
+                let mut content = self.render_which_project("Which project?", cx);
+                content.extend(self.why_tailscale(cx));
+                content
+            }
             _ => self.render_where_agents_run(cx),
         };
         let size = window.viewport_size();
@@ -197,6 +204,18 @@ impl Shell {
                 )
             })
             .into_any_element()
+    }
+
+    fn render_cut_off(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let hub = self.hub.read(cx);
+        if let Status::Offline(why) = &hub.status {
+            return self.cant_reach(&why.clone(), cx);
+        }
+        let name = hub.gateway_name();
+        vec![
+            heading(format!("Connecting to {name}")).into_any_element(),
+            busy("Waiting for it to answer", cx),
+        ]
     }
 
     fn render_where_agents_run(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -403,11 +422,12 @@ impl Shell {
         let by_hand = *by_hand;
         let is_reaching = setup.reaching.is_some();
         let waiting = setup.waiting && !is_reaching;
+        let is_let_in = setup.stage.is_let_in();
         let back = ui::button("start-over", "Back", Weight::Plain, cx)
-            .when(waiting, |button| button.opacity(0.5))
-            .children(names::off(waiting))
-            .on_click(cx.listener(move |shell, _, _, cx| match is_reaching {
-                true => shell.stop_reaching(cx),
+            .when(is_let_in, |button| button.opacity(0.5))
+            .children(names::off(is_let_in))
+            .on_click(cx.listener(move |shell, _, window, cx| match is_reaching {
+                true => shell.stop_reaching(window, cx),
                 false => shell.back_to_choose(cx),
             }));
         let foot = div().flex().items_center().gap(px(8.)).child(back);

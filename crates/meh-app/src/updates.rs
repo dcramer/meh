@@ -410,6 +410,7 @@ impl Shell {
             .flex()
             .flex_wrap()
             .items_center()
+            .justify_center()
             .gap(px(12.))
             .w_full()
             .child(div().min_w_0().child(words))

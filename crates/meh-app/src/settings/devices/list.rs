@@ -14,6 +14,7 @@ use meh_client::sidebar::State;
 use meh_client::{
     devices::{self, Home, Shows},
     limits::capital,
+    reach::Reach,
     words,
 };
 use meh_link::{
@@ -256,7 +257,7 @@ impl Shell {
         if self.has_failed_to_update(id, &update, cx) {
             warnings.add(Tone::Failed, update.words);
         }
-        if self.gateway(cx) == Some(id) && devices::is_shut_in(index, id) {
+        if self.gateway(cx) == Some(id) && Reach::of(index, id) == Reach::OnlyItsPc {
             warnings.add(Tone::Note, "Only reachable from this PC");
         }
         if info.is_some_and(|info| info.to_stay_on.is_some()) {

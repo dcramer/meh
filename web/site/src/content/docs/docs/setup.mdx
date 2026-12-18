@@ -36,7 +36,8 @@ Without SSH, choose **Use a command**. Run it there, and paste the link it print
 device [gets mehd from your app](#where-the-command-gets-mehd).
 
 The app and your other devices have to reach the gateway, on the same network or
-[through Tailscale](/docs/gateway/#away-from-home). It never has to reach them.
+[through Tailscale](/docs/gateway/#away-from-home). It never has to reach them. If the gateway isn't on Tailscale, the
+app mentions it once you're connected. You can ignore that if you only use meh at home.
 
 ## If you already have meh
 
@@ -91,6 +92,7 @@ It needs macOS or Linux, and git 2.20 or newer. meh installs [the agents](/docs/
 
 | If the device | |
 | --- | --- |
+| **Can't connect, since your gateway isn't on a network** | **Add device** says so, instead of showing a link that can't work. It carries on once the gateway is on one |
 | **Can't reach your gateway** | The app says why, such as Tailscale missing there |
 | **Belongs to another gateway** | It can leave that one. Its threads stay on it, but the other gateway can't reach them any more |
 | **Is a gateway itself** | It can join yours, or [become your gateway](/docs/moving/#using-another-one). If its mehd is too old for that, the app updates it first |

@@ -61,7 +61,7 @@ impl Daemon {
         stepping_in::finish(&home)?;
         let key = DeviceKey::load_or_create(&home.0.join("device.key"))?;
         moving_out::put_in_place(&home)?;
-        let config = moving::finish(&home, &key).await?;
+        let mut config = moving::finish(&home, &key).await?;
         let program = std::env::current_exe()?;
         let door = Door::new(&home.0.join("run"), program);
         let tools = Tools::new();
@@ -76,10 +76,14 @@ impl Daemon {
         tools.connect(desk.clone());
 
         let hosts = matches!(config.role, Role::Gateway { .. });
-        let open = || Gateway::open(&home.0, config.device, key.clone(), &config.name);
+        let (own, name) = (config.device, config.name.clone());
+        let open = || Gateway::open(&home.0, own, key.clone(), &name);
         let gateway = hosts.then(open).transpose()?;
         if let Some(gateway) = &gateway {
             gateway.has_worker(desk.worker().clone());
+            if gateway.is_known_to_nobody() {
+                config.leave_a_taken_port(&home)?;
+            }
         }
         if let Role::Gateway {
             from: Some(before), ..

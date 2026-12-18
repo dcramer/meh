@@ -570,6 +570,35 @@ async fn a_gateway_that_couldnt_join_another_one_is_still_itself() {
     place.running = None;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_gateway_takes_another_port_if_its_own_is_gone_by_then() {
+    let mut place = Place::with_a_gateway().await;
+    place.done("meh stop");
+    place.running = None;
+    let _another_program = std::net::TcpListener::bind(("127.0.0.1", place.port.number)).unwrap();
+    let said = place.done("meh setup gateway --code K7Q4M2");
+    let taken = format!("127.0.0.1:{}", place.port.number);
+    assert!(said.out.contains("#K7Q4M2"), "{}", said.out);
+    assert!(!said.out.contains(&taken), "{}", said.out);
+    place.done("meh stop");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gateway_that_others_know_keeps_its_port() {
+    let mut place = Place::with_a_gateway().await;
+    assert_eq!(place.join_as_script("robot").1.code, 0);
+    place.done("meh stop");
+    place.running = None;
+    let _another_program = std::net::TcpListener::bind(("127.0.0.1", place.port.number)).unwrap();
+    let said = place.run("meh setup gateway --code K7Q4M2");
+    assert_eq!(said.code, 4);
+    assert!(
+        said.problem.contains("already uses port"),
+        "{}",
+        said.problem
+    );
+}
+
 #[test]
 fn mehd_takes_only_flags() {
     let place = Place::new();

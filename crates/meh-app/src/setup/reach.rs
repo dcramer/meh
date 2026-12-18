@@ -326,6 +326,7 @@ impl Shell {
                 SshError::Windows => WINDOWS.to_owned(),
                 error => format!("Couldn't set up {host}: {error}."),
             };
+            self.focus_setup(window, cx);
             return self.setup_failed(words, cx);
         }
         let gateway = self.hub.read(cx).gateway_name();
@@ -387,12 +388,19 @@ impl Shell {
         self.show_view(View::Failed(failed), window, cx);
     }
 
-    pub fn stop_reaching(&mut self, cx: &mut Context<Self>) {
+    fn focus_setup(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(setup) = &self.setup {
+            setup.field.update(cx, |field, cx| field.focus(window, cx));
+        }
+    }
+
+    pub fn stop_reaching(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(setup) = &mut self.setup
             && setup.reaching.take().is_some()
         {
             setup.waiting = false;
         }
+        self.focus_setup(window, cx);
         cx.notify();
     }
 

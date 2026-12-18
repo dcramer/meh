@@ -1559,7 +1559,7 @@ impl Shell {
             .into_any_element()
     }
 
-    fn render_unreachable(&self, why: &str, cx: &mut Context<Self>) -> AnyElement {
+    pub fn cant_reach(&self, why: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let hub = self.hub.read(cx);
         let own = own_name();
         let words = match &hub.start_failed {
@@ -1584,8 +1584,27 @@ impl Shell {
                     |shell, _, _, cx| shell.hub.update(cx, |hub, cx| hub.start_gateway(cx)),
                 ))
             });
-        let another = ui::button("another-gateway", "Use another gateway", Weight::Plain, cx)
-            .on_click(cx.listener(|shell, _, window, cx| shell.use_another_gateway(window, cx)));
+        let title = heading(format!("Can't reach {}", hub.gateway_name()));
+        let words = ui::quiet(words, cx).pt(px(6.)).line_height(relative(1.5));
+        let another = self.another_gateway_button(cx);
+        vec![
+            div().child(title).child(words).into_any_element(),
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .children(start)
+                .child(another)
+                .into_any_element(),
+        ]
+    }
+
+    fn another_gateway_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        ui::button("another-gateway", "Use another gateway", Weight::Plain, cx)
+            .on_click(cx.listener(|shell, _, window, cx| shell.use_another_gateway(window, cx)))
+    }
+
+    fn render_unreachable(&self, why: &str, cx: &mut Context<Self>) -> AnyElement {
         div()
             .size_full()
             .flex()
@@ -1599,17 +1618,8 @@ impl Shell {
                     .max_w(px(400.))
                     .flex()
                     .flex_col()
-                    .child(heading(format!("Can't reach {}", hub.gateway_name())))
-                    .child(ui::quiet(words, cx).pt(px(6.)).line_height(relative(1.5)))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(8.))
-                            .pt(px(18.))
-                            .children(start)
-                            .child(another),
-                    ),
+                    .gap(px(18.))
+                    .children(self.cant_reach(why, cx)),
             )
             .into_any_element()
     }
@@ -1648,6 +1658,7 @@ impl Shell {
             })
             .when(hub.status == Status::TooOld, |here| {
                 here.child(self.render_app_update(cx))
+                    .child(self.another_gateway_button(cx))
             })
             .when(refused, |here| {
                 here.child(
