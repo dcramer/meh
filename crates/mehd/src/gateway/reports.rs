@@ -1,0 +1,241 @@
+use super::{Core, Gateway, Result, following::Wake};
+use crate::now_ms;
+use meh_link::{
+    api::{Listed, News, Report, ThreadCommand, ThreadNews, WorkerInfo, order},
+    shared::Op,
+};
+use meh_proto::{
+    id::{DeviceId, ProfileId, ThreadId},
+    quota::Reading,
+};
+
+impl Gateway {
+    pub(super) fn take(&self, core: &mut Core, worker: DeviceId, report: Report) -> Result<()> {
+        let owns = |core: &Core, thread: ThreadId| {
+            core.index
+                .threads
+                .get(&thread)
+                .is_none_or(|listed| listed.worker == worker)
+        };
+        match report {
+            Report::Hello {
+                info,
+                threads,
+                projects,
+                profiles,
+            } => {
+                self.set_info(core, worker, info)?;
+                self.take_in(core, projects)?;
+                let used = threads.values().map(|(_, summary)| summary.profile);
+                self.take_in_profiles(core, worker, profiles, &used.collect())?;
+                let gone =
+                    core.index.threads.iter().filter(|(id, listed)| {
+                        listed.worker == worker && !threads.contains_key(id)
+                    });
+                for thread in gone.map(|(id, _)| *id).collect::<Vec<_>>() {
+                    self.forget(core, thread)?;
+                }
+                let deletions = core.store.deletions(worker)?;
+                for (thread, (project, summary)) in threads {
+                    if owns(core, thread) && !deletions.contains(&thread) {
+                        self.list(
+                            core,
+                            thread,
+                            Listed {
+                                worker,
+                                project,
+                                summary,
+                            },
+                        )?;
+                    }
+                }
+                for thread in deletions {
+                    let what = order::Thread {
+                        thread,
+                        command: ThreadCommand::Delete.into(),
+                    };
+                    let _ = core.send(worker, None, what);
+                }
+                let watched = core.watches.keys().copied().filter(|id| {
+                    core.index
+                        .threads
+                        .get(id)
+                        .is_some_and(|listed| listed.worker == worker)
+                });
+                for thread in watched.collect::<Vec<_>>() {
+                    let _ = core.send(
+                        worker,
+                        None,
+                        order::Watch {
+                            thread,
+                            watch: true,
+                        },
+                    );
+                }
+                self.archive_along(core, |_, child| child.worker == worker);
+                self.catch_up_on_prs(core, worker);
+                self.wake(core, worker, &Wake::Back);
+            }
+            Report::Info { info } => self.set_info(core, worker, info)?,
+            Report::Load { load } => {
+                core.index.loads.insert(worker, load.clone());
+                self.tell(News::Load { worker, load });
+            }
+            Report::Answer { order, result } => {
+                let link = core.links.get_mut(&worker);
+                if let Some(reply) = link.and_then(|link| link.pending.remove(&order)) {
+                    let _ = reply.send(result);
+                }
+            }
+            Report::Thread {
+                thread,
+                project,
+                summary,
+            } if owns(core, thread) => {
+                self.list(
+                    core,
+                    thread,
+                    Listed {
+                        worker,
+                        project,
+                        summary: *summary,
+                    },
+                )?;
+            }
+            Report::ThreadGone { thread } if owns(core, thread) => {
+                core.store.deleted(thread)?;
+                self.forget(core, thread)?;
+            }
+            Report::Event { thread, event } if owns(core, thread) => {
+                if let Some(watched) = core.watches.get(&thread) {
+                    let _ = watched.wake.send(Wake::News(ThreadNews::Event { event }));
+                }
+            }
+            Report::Live { thread, live } if owns(core, thread) => {
+                if let Some(watched) = core.watches.get(&thread) {
+                    let _ = watched.wake.send(Wake::News(ThreadNews::Live { live }));
+                }
+            }
+            Report::Quota { profile, readings } => self.quota(core, profile, readings),
+            Report::Ask { ask, what } => {
+                let gateway = self.clone();
+                tokio::spawn(async move {
+                    let result = gateway.answer(worker, what).await;
+                    let _ = gateway
+                        .core()
+                        .send(worker, None, order::Answered { ask, result });
+                });
+            }
+            Report::Terminal { terminal, chunk } => {
+                if let Some(watchers) = core.terminals.get(&terminal) {
+                    let _ = watchers.send(chunk);
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn set_info(&self, core: &mut Core, worker: DeviceId, mut info: WorkerInfo) -> Result<()> {
+        (info.online, info.gone_ms) = (true, None);
+        core.store.put_worker(worker, &info)?;
+        core.index.workers.insert(worker, info.clone());
+        self.show_whats_held(core, worker)?;
+        self.0.restarted.send_replace(());
+        core.heard_of_builds(worker, &info);
+        self.settle_if_current(core, worker, now_ms())?;
+        self.0.builds_changed.notify_one();
+        core.lend();
+        let unknown = |id: &_| {
+            core.shared
+                .state()
+                .projects
+                .get(id)
+                .is_some_and(|p| p.remote.is_none())
+        };
+        let remotes: Vec<_> = info
+            .remotes
+            .clone()
+            .into_iter()
+            .filter(|(id, _)| unknown(id) && core.may_say_the_remote_of(worker, *id))
+            .collect();
+        self.tell(News::Worker {
+            worker,
+            info: Box::new(info),
+        });
+        for (id, remote) in remotes {
+            let remote = Some(remote);
+            self.decide(core, vec![Op::ProjectRemote { id, remote }])?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn list(&self, core: &mut Core, thread: ThreadId, mut listed: Listed) -> Result<()> {
+        core.show_if_held(thread, &mut listed);
+        if core.index.threads.get(&thread) == Some(&listed) {
+            return Ok(());
+        }
+        core.store.put_thread(thread, &listed)?;
+        let archived = |listed: &Listed| listed.summary.archived.is_some();
+        let is = archived(&listed);
+        let before = core.index.threads.insert(thread, listed.clone());
+        let was = before.as_ref().is_some_and(archived);
+        self.tell(News::Thread {
+            thread,
+            listed: Box::new(listed),
+        });
+        self.thread_changed(core, thread, before.as_ref().map(|before| &before.summary))?;
+        if is && !was {
+            self.archive_along(core, |parent, _| parent == thread);
+        }
+        Ok(())
+    }
+
+    fn archive_along(&self, core: &mut Core, among: impl Fn(ThreadId, &Listed) -> bool) {
+        let threads = &core.index.threads;
+        let due = threads.iter().filter_map(|(id, child)| {
+            let above = child.summary.parent?;
+            let parent = threads.get(&above)?;
+            let before = child.summary.last_active_ms <= parent.summary.archived_at_ms?;
+            let left = parent.worker != child.worker && child.summary.archived.is_none();
+            (before && left && among(above, child)).then_some((child.worker, *id))
+        });
+        for (worker, thread) in due.collect::<Vec<_>>() {
+            let _ = core.send(worker, None, order::ArchiveWithParent { thread });
+        }
+    }
+
+    fn forget(&self, core: &mut Core, thread: ThreadId) -> Result<()> {
+        core.store.remove_thread(thread)?;
+        self.unlist(core, thread);
+        Ok(())
+    }
+
+    pub(super) fn unlist(&self, core: &mut Core, thread: ThreadId) {
+        core.index.threads.remove(&thread);
+        self.forget_notifications(core, thread);
+        if let Some(watched) = core.watches.get(&thread) {
+            let _ = watched.wake.send(Wake::News(ThreadNews::Gone));
+        }
+        self.tell(News::ThreadGone { thread });
+    }
+
+    fn quota(&self, core: &mut Core, profile: ProfileId, readings: Vec<Reading>) {
+        let held = core.index.quotas.entry(profile).or_default();
+        for new in readings {
+            match held
+                .iter_mut()
+                .find(|r| r.limit == new.limit && r.window == new.window)
+            {
+                Some(old) if old.as_of_ms > new.as_of_ms => {}
+                Some(old) => *old = new,
+                None => held.push(new),
+            }
+        }
+        let readings = held.clone();
+        if let Err(error) = core.store.put_quota(profile, &readings) {
+            meh_telemetry::report!(error, "couldn't save a quota");
+        }
+        self.tell(News::Quota { profile, readings });
+    }
+}
