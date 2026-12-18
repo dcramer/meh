@@ -74,8 +74,12 @@ impl<S: Source> Kept<S> {
     }
 
     pub async fn get(&self, key: &S::Key, at_most: Duration) -> Result<Known<S::Value>> {
-        let oldest = now_ms().saturating_sub(at_most.as_millis() as u64);
-        let fresh = || self.known(key).filter(|known| known.as_of_ms > oldest);
+        let fresh = || {
+            let now = now_ms();
+            let oldest = now.saturating_sub(at_most.as_millis() as u64);
+            let known = self.known(key)?;
+            (known.as_of_ms > oldest && known.as_of_ms <= now).then_some(known)
+        };
         if let Some(known) = fresh() {
             return Ok(known);
         }
@@ -261,6 +265,18 @@ mod tests {
         assert_eq!((a.unwrap().is, b.unwrap().is), ("one", "one"));
         kept.get(&1, EVER).await.unwrap();
         assert_eq!(shelf.asked(), ["peek [1]", "read [1]"]);
+    }
+
+    #[tokio::test]
+    async fn an_answer_from_the_future_is_asked_for_again() {
+        let (shelf, kept, _) = kept();
+        kept.get(&1, EVER).await.unwrap();
+        let ahead = now_ms() + 2 * EVER.as_millis() as u64;
+        let set = |held: &mut Held<_>| held.known.as_of_ms = ahead;
+        kept.held.lock().unwrap().get_mut(&1).map(set).unwrap();
+        shelf.asked();
+        assert!(kept.get(&1, EVER).await.unwrap().as_of_ms < ahead);
+        assert_eq!(shelf.asked(), ["peek [1]"]);
     }
 
     #[tokio::test]

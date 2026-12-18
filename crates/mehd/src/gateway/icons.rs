@@ -12,8 +12,7 @@ use crate::now_ms;
 use drawing::Drawn;
 use meh_link::{
     api::News,
-    icons::{Icon, site_of},
-    popular,
+    icons::{Icon, popular_sites, site_of},
     shared::State,
 };
 use meh_proto::id::DeviceId;
@@ -25,13 +24,15 @@ use std::{
     },
     time::Duration,
 };
+use tokio::sync::Semaphore;
 use tracing::Instrument;
 
 const MOST_SITES: usize = 64;
+const SITES_AT_ONCE: usize = 6;
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const ICON_IS_GOOD_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const TRY_AGAIN_AFTER: Duration = Duration::from_secs(10 * 60);
-const KIND: &str = "icon";
+pub(super) const KIND: &str = "icon";
 
 type Known = Held<Option<Drawn>>;
 
@@ -44,6 +45,7 @@ pub struct Icons {
     web: Web,
     gateway: Weak<Inner>,
     sites: Mutex<BTreeMap<String, Arc<Site>>>,
+    at_once: Semaphore,
 }
 
 fn after(ms: u64, time: Duration) -> u64 {
@@ -52,12 +54,14 @@ fn after(ms: u64, time: Duration) -> u64 {
 
 impl Site {
     fn is_due(&self, name: &String, now: u64) -> bool {
-        let known = self.kept.known(name);
+        let known = self.kept.known(name).filter(|known| known.as_of_ms <= now);
         let good_until = known.map_or(0, |known| {
             let time = known.is.map_or(DAY, |_| ICON_IS_GOOD_FOR);
             after(known.as_of_ms, time)
         });
-        now >= good_until.max(self.not_before_ms.load(Relaxed))
+        let not_before = self.not_before_ms.load(Relaxed);
+        let clock_was_ahead = not_before > after(now, DAY);
+        now >= good_until && (now >= not_before || clock_was_ahead)
     }
 
     async fn look(&self, name: &String) {
@@ -77,6 +81,7 @@ impl Icons {
             web,
             gateway: gateway.clone(),
             sites: Mutex::default(),
+            at_once: Semaphore::new(SITES_AT_ONCE),
         };
         let all = held.into_iter().map(|(name, known)| {
             let site = icons.site(BTreeMap::from([(name.clone(), known)]));
@@ -147,7 +152,7 @@ fn added(state: &State) -> impl Iterator<Item = String> {
 }
 
 fn wanted(state: &State) -> BTreeSet<String> {
-    let mut wanted: BTreeSet<_> = popular::ALL.iter().map(|it| it.site.to_owned()).collect();
+    let mut wanted: BTreeSet<_> = popular_sites().map(str::to_owned).collect();
     for site in added(state) {
         if wanted.len() >= MOST_SITES {
             break;
@@ -172,6 +177,10 @@ impl Gateway {
             core.index.icons.clone_from(&icons);
             self.tell(News::Icons { icons });
         }
+    }
+
+    fn wants_icon(&self, name: &String) -> bool {
+        wanted(&self.core().index.state).contains(name)
     }
 
     fn icon_changed(&self, name: &String, held: Option<&Known>) {
@@ -202,8 +211,11 @@ impl Gateway {
         for (name, site) in self.0.icons.due(names.into_iter().collect()) {
             let gateway = self.clone();
             let asking = async move {
-                site.look(&name).await;
-                drop(site);
+                let place = gateway.0.icons.at_once.acquire().await;
+                if gateway.wants_icon(&name) {
+                    site.look(&name).await;
+                }
+                drop((site, place));
                 gateway.show_icons(&mut gateway.core());
             };
             tokio::spawn(asking.in_current_span());
@@ -230,10 +242,14 @@ fn save(core: &Core, name: &String, held: Option<&Known>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::{pairing::Bytes, shared::Op};
+    use crate::{
+        gateway::{Elsewhere, github::Places, store::Store},
+        install::Sources,
+    };
+    use meh_link::{keys::DeviceKey, pairing::Bytes, shared::Op};
     use meh_proto::id::ConnectorId;
     use serde_json::{from_value, json};
-    use std::net::SocketAddr;
+    use std::{net::SocketAddr, path::PathBuf};
 
     const HOUR_MS: u64 = 60 * 60 * 1000;
 
@@ -248,16 +264,122 @@ mod tests {
     }
 
     fn known(is: Option<Drawn>, hours_old: u64) -> Known {
-        let as_of_ms = now_ms() - hours_old * HOUR_MS;
+        known_at(is, now_ms() - hours_old * HOUR_MS)
+    }
+
+    fn known_at(is: Option<Drawn>, as_of_ms: u64) -> Known {
         from_value(json!({"is": is, "as_of_ms": as_of_ms, "mark": ""})).unwrap()
     }
 
-    fn icons(held: Vec<(&str, Known)>) -> Icons {
+    fn gone() -> Web {
         let gone = SocketAddr::from(([127, 0, 0, 1], 1));
-        let web = Web::pretend(gone, meh_link::tls::internet());
+        Web::pretend(gone, meh_link::tls::internet())
+    }
+
+    struct Opened(PathBuf);
+
+    impl Opened {
+        fn new() -> Self {
+            let name = format!("meh-icons-{}", rand::random::<u64>());
+            let folder = std::env::temp_dir().join(name);
+            std::fs::create_dir(&folder).unwrap();
+            Self(folder)
+        }
+
+        fn store(&self) -> Store {
+            Store::open(&self.0.join("gateway.db")).unwrap()
+        }
+
+        fn kept(&self) -> Vec<String> {
+            let kept = self.store().kept::<String, serde_json::Value>(KIND);
+            kept.unwrap().into_keys().collect()
+        }
+
+        fn gateway(&self) -> Gateway {
+            let (own, key) = (DeviceId::made_at(1), DeviceKey::generate());
+            let elsewhere = Elsewhere {
+                openai: "http://127.0.0.1:1".to_owned(),
+                github: Places::usual(),
+                agents: Sources::default(),
+                icons: gone(),
+            };
+            Gateway::open_with(&self.0, own, key, "atlas", elsewhere).unwrap()
+        }
+    }
+
+    impl Drop for Opened {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_icon_that_comes_after_its_connector_went_is_not_kept() {
+        let folder = Opened::new();
+        let gateway = folder.gateway();
+        let icon = known(Some(drawn()), 0);
+        gateway.icon_changed(&"gone.dev".to_owned(), Some(&icon));
+        assert!(folder.kept().is_empty());
+        gateway.icon_changed(&"linear.app".to_owned(), Some(&icon));
+        assert_eq!(folder.kept(), ["linear.app"]);
+    }
+
+    #[tokio::test]
+    async fn nothing_stays_of_a_connector_that_went_while_it_was_asked_for() {
+        let folder = Opened::new();
+        let gateway = folder.gateway();
+        gateway.ask_for_icons(["gone.dev".to_owned()].into());
+        let is_there = || {
+            gateway
+                .0
+                .icons
+                .sites
+                .lock()
+                .unwrap()
+                .contains_key("gone.dev")
+        };
+        assert!(is_there());
+        meh_testing::until(async || is_there(), |is_there| !is_there).await;
+    }
+
+    #[tokio::test]
+    async fn a_row_that_cannot_be_read_is_dropped_and_the_gateway_opens() {
+        let folder = Opened::new();
+        let store = folder.store();
+        let icon = known(Some(drawn()), 0);
+        store.keep(KIND, &"linear.app", Some(&icon)).unwrap();
+        store.keep(KIND, &"sentry.io", Some(&"broken")).unwrap();
+        drop(store);
+        let gateway = folder.gateway();
+        assert_eq!(gateway.0.icons.drawn(&"linear.app".into()), Some(drawn()));
+        assert_eq!(gateway.0.icons.drawn(&"sentry.io".into()), None);
+        assert_eq!(folder.kept(), ["linear.app"]);
+    }
+
+    #[test]
+    fn a_clock_that_was_ahead_does_not_stop_anything() {
+        let icons = icons(vec![
+            ("none.dev", known_at(None, now_ms() + 1000 * HOUR_MS)),
+            (
+                "old.dev",
+                known_at(Some(drawn()), now_ms() + 1000 * HOUR_MS),
+            ),
+        ]);
+        let both = ["none.dev", "old.dev"];
+        assert_eq!(due(&icons, &both), both);
+        assert!(due(&icons, &both).is_empty(), "they're being asked for");
+        let site = icons.site(BTreeMap::new());
+        let (name, now) = ("none.dev".to_owned(), now_ms());
+        site.not_before_ms.store(after(now, DAY), Relaxed);
+        assert!(!site.is_due(&name, now));
+        site.not_before_ms.store(after(now, DAY * 2), Relaxed);
+        assert!(site.is_due(&name, now));
+    }
+
+    fn icons(held: Vec<(&str, Known)>) -> Icons {
         let held = held.into_iter();
         let held = held.map(|(name, known)| (name.to_owned(), known));
-        Icons::new(web, held.collect(), &Weak::new())
+        Icons::new(gone(), held.collect(), &Weak::new())
     }
 
     fn due(icons: &Icons, names: &[&str]) -> Vec<String> {
@@ -312,7 +434,7 @@ mod tests {
         }
         let wanted = wanted(&state);
         assert_eq!(wanted.len(), MOST_SITES);
-        assert!(popular::ALL.iter().all(|it| wanted.contains(it.site)));
+        assert!(popular_sites().all(|site| wanted.contains(site)));
         assert!(wanted.contains("mcp0.acme.dev"), "the first ones stay");
         assert!(!wanted.contains("mcp99.acme.dev"));
     }

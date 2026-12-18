@@ -327,7 +327,7 @@ impl Gateway {
             .iter()
             .map(|(id, held)| (id.clone(), held.known.is.card()));
         let prs = cards.collect();
-        let held_icons = store.kept("icon")?;
+        let held_icons = store.kept_or_dropped(icons::KIND)?;
         let rows = notifications::Rows::open(&store)?;
         let index = Index {
             state: shared.state().clone(),

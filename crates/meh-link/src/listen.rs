@@ -7,7 +7,7 @@ use axum::serve::Listener;
 use std::{
     future::Future,
     io,
-    net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket},
     pin::Pin,
     task::{Context, Poll},
     time::Duration,
@@ -162,14 +162,9 @@ pub fn encrypt(
 pub fn addresses(listen: &[IpAddr], port: u16) -> Vec<SocketAddr> {
     let is_alone = pretend::name().is_some();
     let mut found: Vec<IpAddr> = if listen.is_empty() && !is_alone {
-        let towards = |target: &str| {
-            let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
-            socket.connect(target).ok()?;
-            Some(socket.local_addr().ok()?.ip())
-        };
-        ["1.1.1.1:80", "100.100.100.100:80"]
+        [[1, 1, 1, 1], [100, 100, 100, 100]]
             .into_iter()
-            .filter_map(towards)
+            .filter_map(|target| own_towards(target.into()))
             .collect()
     } else {
         listen.to_vec()
@@ -186,6 +181,27 @@ pub fn addresses(listen: &[IpAddr], port: u16) -> Vec<SocketAddr> {
         .into_iter()
         .map(|address| SocketAddr::new(address, port))
         .collect()
+}
+
+fn own_towards(target: IpAddr) -> Option<IpAddr> {
+    let any: IpAddr = match target {
+        IpAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
+        IpAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
+    };
+    let socket = UdpSocket::bind((any, 0)).ok()?;
+    socket.connect((target, 443)).ok()?;
+    Some(socket.local_addr().ok()?.ip())
+}
+
+pub fn is_nearby(address: IpAddr) -> bool {
+    own_towards(address).is_none_or(|own| is_beside(own, address))
+}
+
+fn is_beside(own: IpAddr, other: IpAddr) -> bool {
+    match (own, other) {
+        (IpAddr::V6(own), IpAddr::V6(other)) => own.segments()[..4] == other.segments()[..4],
+        _ => own == other,
+    }
 }
 
 fn is_private(address: IpAddr) -> bool {
@@ -230,6 +246,8 @@ mod tests {
     use super::*;
     use meh_testing::{passes, until};
 
+    const LOCALHOST: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
     #[test]
     fn never_listens_on_a_public_address_by_itself() {
         for (address, private) in [
@@ -247,6 +265,22 @@ mod tests {
             "{found:?}"
         );
         assert!(found.contains(&"127.0.0.1:7433".parse().unwrap()));
+    }
+
+    #[test]
+    fn its_own_network_is_nearby() {
+        let beside = |own: &str, other: &str| {
+            let [own, other] = [own, other].map(|at| at.parse().unwrap());
+            is_beside(own, other)
+        };
+        assert!(beside("2a02:8070:1:2::5", "2a02:8070:1:2::5"));
+        assert!(beside("2a02:8070:1:2::5", "2a02:8070:1:2:ffff::1"));
+        assert!(!beside("2a02:8070:1:2::5", "2a02:8070:1:3::5"));
+        assert!(beside("93.184.216.34", "93.184.216.34"));
+        assert!(!beside("93.184.216.34", "93.184.216.35"));
+        assert!(!beside("192.168.1.24", "8.8.8.8"));
+        assert_eq!(own_towards(LOCALHOST), Some(LOCALHOST));
+        assert!(is_nearby(LOCALHOST));
     }
 
     #[test]

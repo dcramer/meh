@@ -1,7 +1,11 @@
 use super::*;
 use axum::{Router, body::Body, extract::Request, http::Response};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use meh_link::{icons::sum_of, listen::encrypt, popular, tls};
+use meh_link::{
+    icons::{popular_sites, sum_of},
+    listen::encrypt,
+    tls,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     net::SocketAddr,
@@ -94,8 +98,8 @@ async fn look(app: &Client) {
     app.post::<()>("/v1/icons", &()).await.unwrap();
 }
 
-fn popular_sites() -> BTreeSet<String> {
-    popular::ALL.iter().map(|it| it.site.to_owned()).collect()
+fn ours() -> BTreeSet<String> {
+    popular_sites().map(str::to_owned).collect()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -104,7 +108,7 @@ async fn icons_are_asked_for_when_someone_looks_and_then_kept() {
     let net = Net::with_icons(sites.web()).await;
     let app = net.join("laptop", DeviceKind::App).await;
     let (mut news, mut index) = news_of(&app).await;
-    popular_sites().iter().for_each(|site| sites.put(site));
+    popular_sites().for_each(|site| sites.put(site));
     sites.put("mcp.acme.dev");
     let (_, acme) = connector(server_at("https://mcp.acme.dev/mcp"));
     change(&app, [acme]).await;
@@ -112,9 +116,9 @@ async fn icons_are_asked_for_when_someone_looks_and_then_kept() {
     assert_eq!(sites.asked(), ["mcp.acme.dev".to_owned()].into());
 
     look(&app).await;
-    let all = popular_sites().len() + 1;
+    let all = ours().len() + 1;
     until(&mut news, &mut index, |index| index.icons.len() == all).await;
-    assert_eq!(sites.asked(), popular_sites());
+    assert_eq!(sites.asked(), ours());
 
     let icon = &index.icons["mcp.acme.dev"];
     let (mime, picture) = app.bytes(&format!("/v1/icons/{}", icon.sum)).await.unwrap();
@@ -219,4 +223,47 @@ async fn a_removed_connector_takes_its_icon_with_it() {
         ["mcp.acme.dev".to_owned()].into(),
         "it was forgotten"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connector_that_goes_while_it_waits_its_turn_is_never_asked() {
+    let sites = Sites::serve().await;
+    let net = Net::with_icons(sites.web()).await;
+    let app = net.join("laptop", DeviceKind::App).await;
+    let (mut news, mut index) = news_of(&app).await;
+    popular_sites().for_each(|site| sites.put(site));
+    sites.is_open.send_replace(false);
+    look(&app).await;
+    let asked = async || sites.asked.lock().unwrap().len();
+    meh_testing::until(asked, |asked| *asked == 6).await;
+    let (waits, add) = connector(server_at("https://mcp.waits.dev/mcp"));
+    change(&app, [add]).await;
+    change(&app, [Op::ConnectorGone { id: waits }]).await;
+    sites.is_open.send_replace(true);
+    let all = ours().len();
+    until(&mut news, &mut index, |index| index.icons.len() == all).await;
+    sites.put("mcp.last.dev");
+    change(&app, [connector(server_at("https://mcp.last.dev/mcp")).1]).await;
+    until(&mut news, &mut index, |index| index.icons.len() == all + 1).await;
+    let asked = sites.asked();
+    assert!(!asked.contains("mcp.waits.dev"), "{asked:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connector_that_comes_back_meanwhile_is_asked_once() {
+    let sites = Sites::serve().await;
+    let net = Net::with_icons(sites.web()).await;
+    let app = net.join("laptop", DeviceKind::App).await;
+    let (mut news, mut index) = news_of(&app).await;
+    sites.put("mcp.slow.dev");
+    sites.is_open.send_replace(false);
+    let add = || connector(server_at("https://mcp.slow.dev/mcp"));
+    let (slow, first) = add();
+    change(&app, [first]).await;
+    sites.were_asked("mcp.slow.dev").await;
+    change(&app, [Op::ConnectorGone { id: slow }]).await;
+    change(&app, [add().1]).await;
+    sites.is_open.send_replace(true);
+    until(&mut news, &mut index, |index| !index.icons.is_empty()).await;
+    assert_eq!(*sites.asked.lock().unwrap(), ["mcp.slow.dev"]);
 }

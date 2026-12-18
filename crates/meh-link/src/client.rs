@@ -316,7 +316,7 @@ fn template(path: &str) -> String {
     for part in path.split('/').skip(1) {
         out.push('/');
         match above {
-            "threads" | "blobs" | "workers" | "terminals" => {
+            "threads" | "blobs" | "workers" | "terminals" | "icons" => {
                 out.push_str(&format!("{{{}}}", above.trim_end_matches('s')));
             }
             "git" => out.push_str("{owner}"),
@@ -844,6 +844,17 @@ mod tests {
         assert!(words.starts_with("the gateway answered 422"), "{words}");
         let too_old = refusal(StatusCode::UPGRADE_REQUIRED, ErrorCode::TooOld, b"");
         assert!(matches!(too_old, ClientError::TooOld), "{too_old:?}");
+    }
+
+    #[test]
+    fn a_route_never_says_which_icon_or_thread_it_was() {
+        for (path, route) in [
+            ("/v1/icons/6f96dca9", "/v1/icons/{icon}"),
+            ("/v1/icons", "/v1/icons"),
+            ("/v1/threads/abc/log?after=1", "/v1/threads/{thread}/log"),
+        ] {
+            assert_eq!(template(path), route);
+        }
     }
 
     #[test]

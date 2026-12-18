@@ -180,6 +180,40 @@ fn a_png_inside_an_ico_is_read_as_one_so_it_has_the_same_limits() {
 }
 
 #[test]
+fn a_png_without_transparency_is_read_inside_an_ico_too() {
+    let solid = DynamicImage::from(picture(64, 64, |x, _| [x as u8, 40, 30, 255])).into_rgb8();
+    let mut bytes = Cursor::new(vec![]);
+    solid.write_to(&mut bytes, ImageFormat::Png).unwrap();
+    assert!(draw(&ico(&[(64, &bytes.into_inner())])).is_some());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_made_to_swell_takes_little_memory() {
+    let most_so_far = || {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let line = status.lines().find(|line| line.starts_with("VmHWM:"));
+        let number = line.unwrap().split_whitespace().nth(1).unwrap();
+        number.parse::<u64>().unwrap() * 1024
+    };
+    let small = png(&dot(64, RED));
+    let header_ends = PNG.len() + 25;
+    let profile = [b"a\0\0".as_slice(), &squeezed(256 * 1024 * 1024)].concat();
+    let profile = chunk(b"iCCP", &profile);
+    let swollen = [&small[..header_ends], &profile, &small[header_ends..]].concat();
+    assert!(swollen.len() < 512 * 1024);
+    for (what, file) in [
+        ("alone", swollen.clone()),
+        ("inside", ico(&[(64, &swollen)])),
+    ] {
+        let before = most_so_far();
+        assert!(draw(&file).is_some(), "{what}");
+        let took = most_so_far() - before;
+        assert!(took < MOST_MEMORY * 3, "{what}: {took}");
+    }
+}
+
+#[test]
 fn an_ico_gives_its_largest_whatever_it_holds() {
     let (small, large) = (png(&dot(16, [0, 0, 255, 255])), bitmap(48, RED));
     let found = draw(&ico(&[(16, &small), (48, &large)])).unwrap();

@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use url::{Host, Url};
 
+const DRAWN_BY_US: &str = "github.com";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Icon {
     pub sum: String,
@@ -20,7 +22,16 @@ pub fn sum_of(picture: &[u8]) -> String {
     hex(Sha256::new().chain_update(picture))
 }
 
+pub fn popular_sites() -> impl Iterator<Item = &'static str> {
+    let all = popular::ALL.iter().map(|it| it.site);
+    all.filter(|site| *site != DRAWN_BY_US)
+}
+
 pub fn site_of(server: &McpServer) -> Option<String> {
+    site_behind(server).filter(|site| site != DRAWN_BY_US)
+}
+
+fn site_behind(server: &McpServer) -> Option<String> {
     match server {
         McpServer::Command { command, args, .. } => {
             let is_it = |known: &McpServer| {
@@ -63,11 +74,24 @@ mod tests {
     fn each_popular_one_leads_to_its_own_site() {
         for it in &popular::ALL {
             for server in it.servers() {
-                assert_eq!(site_of(&server).as_deref(), Some(it.site));
+                assert_eq!(site_behind(&server).as_deref(), Some(it.site));
+                let is_asked = popular_sites().any(|site| site == it.site);
+                assert_eq!(site_of(&server).is_some(), is_asked, "{}", it.name);
             }
         }
-        let github = at("https://API.githubcopilot.com/mcp/readonly");
-        assert_eq!(github.as_deref(), Some("github.com"));
+        let linear = at("https://MCP.linear.app/mcp/readonly");
+        assert_eq!(linear.as_deref(), Some("linear.app"));
+    }
+
+    #[test]
+    fn githubs_is_never_asked_for_since_we_draw_it() {
+        assert_eq!(popular_sites().count(), popular::ALL.len() - 1);
+        for url in [
+            "https://API.githubcopilot.com/mcp/readonly",
+            "https://github.com/mcp",
+        ] {
+            assert_eq!(at(url), None, "{url}");
+        }
     }
 
     #[test]

@@ -1,9 +1,14 @@
+mod nat64;
+
 use super::{
     drawing::{Drawn, Found, draw},
-    page::{HEAD_ENDS, icons_named},
+    page::{HEAD_ENDS, icons_named, is_short},
 };
 use crate::gateway::kept::{self, Source, Trouble};
-use meh_link::{listen::is_public, pretend, tls};
+use meh_link::{
+    listen::{is_nearby, is_public},
+    pretend, tls,
+};
 use reqwest::{
     Client, ClientBuilder, StatusCode,
     dns::{Addrs, Name, Resolve, Resolving},
@@ -18,15 +23,13 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tokio::sync::{Mutex, Semaphore};
+use tokio::sync::Mutex;
 use tracing::field::Empty;
 use url::{Host, Url};
 
 const CONNECTS_WITHIN: Duration = Duration::from_secs(5);
 const TAKES_AT_MOST: Duration = Duration::from_secs(10);
-const SITES_AT_ONCE: usize = 6;
 const REDIRECTS: usize = 4;
-const TRIED_FROM_A_PAGE: usize = 4;
 const LARGEST_ICON: usize = 512 * 1024;
 const LARGEST_PAGE: usize = 256 * 1024;
 const GOOD_SIDE: u32 = 32;
@@ -44,6 +47,7 @@ type LookUp = Arc<dyn Fn(String) -> Looking + Send + Sync>;
 #[derive(Clone)]
 struct Names {
     look_up: LookUp,
+    is_nearby: fn(IpAddr) -> bool,
     pretend: Option<SocketAddr>,
 }
 
@@ -53,7 +57,25 @@ struct NotPublic;
 
 impl Names {
     fn lets(&self, address: SocketAddr) -> bool {
-        Some(address) == self.pretend || address.port() == ENCRYPTED && is_public(address.ip())
+        let (ip, port) = (address.ip(), address.port());
+        Some(address) == self.pretend || port == ENCRYPTED && is_public(ip) && !(self.is_nearby)(ip)
+    }
+
+    async fn leave_translated(&self, found: &mut Vec<IpAddr>) {
+        if !found.iter().any(IpAddr::is_ipv6) {
+            return;
+        }
+        let Ok(answers) = (self.look_up)(nat64::ASKED.to_owned()).await else {
+            return found.retain(IpAddr::is_ipv4);
+        };
+        let prefixes = nat64::prefixes(&answers);
+        found.retain(|address| match address {
+            IpAddr::V4(_) => true,
+            IpAddr::V6(v6) => {
+                let mut real = prefixes.iter().filter_map(|prefix| prefix.translates(*v6));
+                real.all(|v4| is_public(v4.into()))
+            }
+        });
     }
 }
 
@@ -62,7 +84,9 @@ impl Resolve for Names {
         let (names, found) = (self.clone(), (self.look_up)(name.as_str().to_owned()));
         Box::pin(async move {
             let port = names.pretend.map_or(ENCRYPTED, |at| at.port());
-            let all = found.await?.into_iter();
+            let mut found = found.await?;
+            names.leave_translated(&mut found).await;
+            let all = found.into_iter();
             let all = all.map(|address| SocketAddr::new(address, port));
             let safe: Vec<_> = all.filter(|address| names.lets(*address)).collect();
             if safe.is_empty() {
@@ -79,6 +103,7 @@ fn may_ask(url: &Url) -> bool {
         && url.username().is_empty()
         && url.password().is_none()
         && matches!(url.host(), Some(Host::Domain(_)))
+        && is_short(url)
 }
 
 struct Internet {
@@ -112,8 +137,7 @@ impl Internet {
 #[derive(Clone)]
 pub struct Web {
     internet: Option<Arc<Internet>>,
-    at_once: Arc<Semaphore>,
-    drawing: Arc<Mutex<()>>,
+    working: Arc<Mutex<()>>,
 }
 
 fn is_behind_a_proxy(env: impl Fn(&str) -> Option<OsString>) -> bool {
@@ -129,12 +153,16 @@ async fn addresses_of(name: String) -> io::Result<Vec<IpAddr>> {
 impl Web {
     pub fn usual() -> Self {
         match pretend::icons() {
-            Some(at) => Self::pretend(at, tls::internet()),
+            Some(at) => Self::pretend(at, tls::internet_checked_here()),
             None if is_behind_a_proxy(|name| std::env::var_os(name)) => Self::nowhere(),
             None => {
                 let look_up: LookUp = Arc::new(|name| Box::pin(addresses_of(name)));
-                let pretend = None;
-                Self::with(tls::internet(), Names { look_up, pretend })
+                let names = Names {
+                    look_up,
+                    is_nearby,
+                    pretend: None,
+                };
+                Self::with(tls::internet_checked_here(), names)
             }
         }
     }
@@ -145,8 +173,12 @@ impl Web {
 
     pub fn pretend(at: SocketAddr, builder: ClientBuilder) -> Self {
         let look_up: LookUp = Arc::new(move |_| Box::pin(async move { Ok(vec![at.ip()]) }));
-        let pretend = Some(at);
-        Self::with(builder, Names { look_up, pretend })
+        let names = Names {
+            look_up,
+            is_nearby,
+            pretend: Some(at),
+        };
+        Self::with(builder, names)
     }
 
     fn with(builder: ClientBuilder, names: Names) -> Self {
@@ -160,8 +192,7 @@ impl Web {
     fn on(internet: Option<Internet>) -> Self {
         Self {
             internet: internet.map(Arc::new),
-            at_once: Arc::new(Semaphore::new(SITES_AT_ONCE)),
-            drawing: Arc::default(),
+            working: Arc::default(),
         }
     }
 
@@ -172,10 +203,9 @@ impl Web {
     #[tracing::instrument(name = "icon.find", skip_all, fields(meh.found = Empty, meh.requests = Empty))]
     async fn icon_of(&self, site: &str) -> kept::Result<Option<Drawn>> {
         let internet = self.internet.as_ref().ok_or(UNREACHABLE)?;
-        let _place = self.at_once.acquire().await.map_err(|_| UNREACHABLE)?;
         let mut look = Look {
             internet,
-            drawing: &self.drawing,
+            working: &self.working,
             best: None,
             has_answered: false,
             was_refused: false,
@@ -219,7 +249,7 @@ impl Source for Web {
 
 struct Look<'a> {
     internet: &'a Internet,
-    drawing: &'a Arc<Mutex<()>>,
+    working: &'a Arc<Mutex<()>>,
     best: Option<Found>,
     has_answered: bool,
     was_refused: bool,
@@ -242,6 +272,18 @@ fn hosts(site: &str) -> impl Iterator<Item = &str> {
     let parent = prefixes.find_map(|prefix| site.strip_prefix(prefix));
     let parent = parent.filter(|rest| rest.contains('.'));
     std::iter::once(site).chain(parent)
+}
+
+async fn alone<T: Send + 'static>(
+    working: &Arc<Mutex<()>>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let alone = working.clone().lock_owned().await;
+    let done = meh_telemetry::blocking(move || {
+        let _alone = alone;
+        work()
+    });
+    done.await.ok()
 }
 
 impl Look<'_> {
@@ -267,8 +309,8 @@ impl Look<'_> {
         let Some(page) = self.get(home, Wanted::Head).await else {
             return;
         };
-        let named = icons_named(&String::from_utf8_lossy(&page.bytes), &page.at);
-        for icon in named.into_iter().take(TRIED_FROM_A_PAGE) {
+        let read = move || icons_named(&String::from_utf8_lossy(&page.bytes), &page.at);
+        for icon in alone(self.working, read).await.unwrap_or_default() {
             self.try_icon(icon).await;
             if self.is_good() {
                 return;
@@ -284,12 +326,8 @@ impl Look<'_> {
         let Some(page) = self.get(at, Wanted::Icon).await else {
             return;
         };
-        let alone = self.drawing.clone().lock_owned().await;
-        let drawn = meh_telemetry::blocking(move || {
-            let _alone = alone;
-            draw(&page.bytes)
-        });
-        let Ok(Some(found)) = drawn.await else {
+        let drawn = alone(self.working, move || draw(&page.bytes)).await;
+        let Some(found) = drawn.flatten() else {
             return;
         };
         let is_better = |best: &Found| found.side > best.side;

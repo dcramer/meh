@@ -3,37 +3,60 @@ use url::Url;
 const COMMENT: &str = "<!--";
 const COMMENT_ENDS: &str = "-->";
 pub const HEAD_ENDS: &[u8] = b"</head";
+const LONGEST_ADDRESS: usize = 2048;
+const MOST_LINKS: usize = 48;
+const MOST_NAMED: usize = 4;
 
-struct Named {
-    at: Url,
+struct Link {
+    href: String,
     is_for_a_phone: bool,
     side: Option<u32>,
 }
 
 pub fn icons_named(page: &str, address: &Url) -> Vec<Url> {
-    let mut base = address.clone();
-    let mut has_base = false;
+    named_by(page, address, |base, href| base.join(href).ok())
+}
+
+fn named_by(
+    page: &str,
+    address: &Url,
+    mut join: impl FnMut(&Url, &str) -> Option<Url>,
+) -> Vec<Url> {
+    let mut join = |base: &Url, href: &str| join(base, href).filter(is_short);
+    let mut base = None;
     let mut links = vec![];
     for tag in tags(page) {
-        if tag.name.eq_ignore_ascii_case("base") && !has_base {
-            let href = tag.value("href").and_then(|href| address.join(&href).ok());
-            if let Some(href) = href {
-                (base, has_base) = (href, true);
-            }
+        if tag.is("base") && base.is_none() && tag.value("href").is_some() {
+            base = Some(tag.address().and_then(|href| join(address, &href)));
         }
-        if tag.name.eq_ignore_ascii_case("link") {
-            links.push(tag);
+        if tag.is("link") {
+            links.extend(Link::of(tag));
+        }
+        if links.len() == MOST_LINKS {
+            break;
         }
     }
-    let mut named: Vec<_> = links.iter().filter_map(|tag| named(tag, &base)).collect();
-    named.sort_by_key(|it| (it.is_for_a_phone, order(it.side)));
+    let base = base.flatten().unwrap_or_else(|| address.clone());
+    links.sort_by_key(|link| (link.is_for_a_phone, order(link.side)));
     let mut found: Vec<Url> = vec![];
-    for it in named {
-        if !found.contains(&it.at) {
-            found.push(it.at);
+    for link in links {
+        let at = join(&base, link.href.trim()).filter(|at| !is_a_drawing(at));
+        if let Some(at) = at.filter(|at| !found.contains(at)) {
+            found.push(at);
+        }
+        if found.len() == MOST_NAMED {
+            break;
         }
     }
     found
+}
+
+pub fn is_short(address: &Url) -> bool {
+    address.as_str().len() <= LONGEST_ADDRESS
+}
+
+fn is_a_drawing(at: &Url) -> bool {
+    at.path().to_ascii_lowercase().ends_with(".svg")
 }
 
 fn order(side: Option<u32>) -> (u8, u32) {
@@ -45,32 +68,35 @@ fn order(side: Option<u32>) -> (u8, u32) {
     }
 }
 
-fn named(tag: &Tag, base: &Url) -> Option<Named> {
-    let rel = tag.value("rel")?.to_ascii_lowercase();
-    let is = |what: &str| rel.split_ascii_whitespace().any(|word| word == what);
-    let is_for_a_phone = is("apple-touch-icon") || is("apple-touch-icon-precomposed");
-    if !is("icon") && !is_for_a_phone {
-        return None;
+impl Link {
+    fn of(tag: Tag) -> Option<Self> {
+        let rel = tag.short("rel")?;
+        let is = |what: &str| {
+            let mut words = rel.split_ascii_whitespace();
+            words.any(|word| word.eq_ignore_ascii_case(what))
+        };
+        let is_for_a_phone = is("apple-touch-icon") || is("apple-touch-icon-precomposed");
+        if !is("icon") && !is_for_a_phone {
+            return None;
+        }
+        let has = |name: &str, word: &str| {
+            let value = tag.short(name).unwrap_or_default();
+            value.to_ascii_lowercase().contains(word)
+        };
+        if has("type", "svg") || has("media", "dark") {
+            return None;
+        }
+        let sizes = tag.short("sizes").unwrap_or_default();
+        let sides = sizes.split_ascii_whitespace();
+        let side = sides
+            .filter_map(|size| size.split_once(['x', 'X'])?.0.parse().ok())
+            .max();
+        Some(Self {
+            href: tag.address()?,
+            is_for_a_phone,
+            side,
+        })
     }
-    let has = |name: &str, word: &str| {
-        let value = tag.value(name).unwrap_or_default();
-        value.to_ascii_lowercase().contains(word)
-    };
-    let at = base.join(tag.value("href")?.trim()).ok()?;
-    let is_a_drawing = has("type", "svg") || at.path().to_ascii_lowercase().ends_with(".svg");
-    if is_a_drawing || has("media", "dark") {
-        return None;
-    }
-    let sizes = tag.value("sizes").unwrap_or_default().to_ascii_lowercase();
-    let sides = sizes.split_ascii_whitespace();
-    let side = sides
-        .filter_map(|size| size.split_once('x')?.0.parse().ok())
-        .max();
-    Some(Named {
-        at,
-        is_for_a_phone,
-        side,
-    })
 }
 
 struct Tag<'a> {
@@ -78,8 +104,22 @@ struct Tag<'a> {
     rest: &'a str,
 }
 
-impl Tag<'_> {
-    fn value(&self, wanted: &str) -> Option<String> {
+impl<'a> Tag<'a> {
+    fn is(&self, name: &str) -> bool {
+        self.name.eq_ignore_ascii_case(name)
+    }
+
+    fn short(&self, wanted: &str) -> Option<&'a str> {
+        let value = self.value(wanted)?;
+        (value.len() <= LONGEST_ADDRESS).then_some(value)
+    }
+
+    fn address(&self) -> Option<String> {
+        let href = self.short("href")?;
+        Some(href.replace("&amp;", "&").replace("&#38;", "&"))
+    }
+
+    fn value(&self, wanted: &str) -> Option<&'a str> {
         let mut rest = self.rest;
         loop {
             rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '/');
@@ -102,7 +142,7 @@ impl Tag<'_> {
                 }
             };
             if name.eq_ignore_ascii_case(wanted) {
-                return Some(value.replace("&amp;", "&").replace("&#38;", "&"));
+                return Some(value);
             }
             rest = next;
         }
@@ -165,7 +205,6 @@ mod tests {
             <link rel="stylesheet" href="/a.css">
             <link rel="apple-touch-icon" sizes="180x180" href="/apple.png">
             <link rel=icon href=/plain.ico>
-            <link rel="icon" sizes="16x16" href="/16.png"/>
             <LINK SIZES='32x32' REL='Shortcut Icon' HREF='/32.png'>
             <link rel="icon" sizes="192x192" href="/192.png">
             <link rel="icon" sizes="48x48 96x96" href="//cdn.acme.dev/96.png?a=1&amp;b=2">
@@ -178,10 +217,74 @@ mod tests {
                 "https://acme.dev/192.png",
                 "https://acme.dev/32.png",
                 "https://acme.dev/plain.ico",
-                "https://acme.dev/16.png",
-                "https://acme.dev/apple.png",
             ]
         );
+        let page = r#"<link rel="apple-touch-icon" href="/apple.png">
+            <link rel="icon" sizes="16x16" href="/16.png"/>
+            <link rel=icon href=/plain.ico>"#;
+        let names = ["plain.ico", "16.png", "apple.png"];
+        assert_eq!(
+            found(page),
+            names.map(|it| format!("https://acme.dev/{it}"))
+        );
+    }
+
+    #[test]
+    fn only_the_best_few_are_named() {
+        let link = |side: usize| format!("<link rel=icon sizes={side}x{side} href=/{side}>");
+        let all: String = (64..80).rev().map(link).collect();
+        let best = [64, 65, 66, 67].map(|side| format!("https://acme.dev/{side}"));
+        assert_eq!(found(&all), best);
+    }
+
+    #[test]
+    fn an_address_that_is_too_long_is_left() {
+        let long = |length: usize| "a".repeat(length - "https://acme.dev/".len());
+        let fits = long(LONGEST_ADDRESS);
+        let icon = format!("<link rel=icon href=/{fits}>");
+        assert_eq!(found(&icon), [format!("https://acme.dev/{fits}")]);
+        assert!(found(&format!("<link rel=icon href=/{fits}a>")).is_empty());
+        let grows = "\u{e9}".repeat(LONGEST_ADDRESS / 4);
+        assert!(found(&format!("<link rel=icon href=/{grows}>")).is_empty());
+        let far = long(LONGEST_ADDRESS + 1);
+        let page = format!("<base href=/{far}/><base href=/b/><link rel=icon href=c>");
+        assert_eq!(found(&page), ["https://acme.dev/home/c"]);
+        let page = format!("<base href=/{fits}><link rel=icon href=c>");
+        assert_eq!(found(&page), ["https://acme.dev/c"]);
+    }
+
+    #[test]
+    fn a_page_full_of_icons_is_little_work() {
+        let address = Url::parse("https://acme.dev/").unwrap();
+        for base in [2000, 8 * 1024, 32 * 1024, 128 * 1024] {
+            let mut page = format!("<base href=\"/{}/\">", "a".repeat(base));
+            for at in 0.. {
+                let link = format!("<link rel=icon href={at}>");
+                if page.len() + link.len() > 255 * 1024 {
+                    break;
+                }
+                page.push_str(&link);
+            }
+            let (mut joined, mut copied) = (0, 0);
+            let found = named_by(&page, &address, |base, href| {
+                joined += 1;
+                copied += base.as_str().len() + href.len();
+                base.join(href).ok()
+            });
+            assert_eq!(found.len(), MOST_NAMED);
+            assert!(joined <= 1 + MOST_LINKS, "{joined} for {base}");
+            assert!(
+                copied <= joined * 2 * LONGEST_ADDRESS,
+                "{copied} for {base}"
+            );
+        }
+        let broken = "<link rel=icon href=https://[>".repeat(8000);
+        let mut joined = 0;
+        named_by(&broken, &address, |base, href| {
+            joined += 1;
+            base.join(href).ok()
+        });
+        assert_eq!(joined, MOST_LINKS);
     }
 
     #[test]

@@ -294,8 +294,15 @@ fn names(look_up: impl Fn(&str) -> Vec<&'static str> + Send + Sync + 'static) ->
     })
 }
 
-async fn led_to(look_up: LookUp, pretend: Option<SocketAddr>, name: &str) -> Vec<String> {
-    let names = Names { look_up, pretend };
+fn far_away(look_up: LookUp) -> Names {
+    Names {
+        look_up,
+        is_nearby: |_| false,
+        pretend: None,
+    }
+}
+
+async fn led_to(names: &Names, name: &str) -> Vec<String> {
     let found = names.resolve(name.parse().unwrap()).await;
     let found = found.map(|all| all.map(|at| at.to_string()).collect());
     found.unwrap_or_default()
@@ -314,10 +321,103 @@ async fn only_public_addresses_of_a_name_are_left() {
         "home.example" => vec!["192.168.1.1", "100.100.1.1", "::1", "fe80::1"],
         _ => vec![],
     });
-    let both = led_to(mixed.clone(), None, "both.example").await;
+    let mut names = far_away(mixed);
+    let both = led_to(&names, "both.example").await;
     assert_eq!(both, ["8.8.8.8:443", "[2606:4700::1]:443"]);
-    assert!(led_to(mixed.clone(), None, "home.example").await.is_empty());
-    assert!(led_to(mixed, None, "gone.example").await.is_empty());
+    assert!(led_to(&names, "home.example").await.is_empty());
+    assert!(led_to(&names, "gone.example").await.is_empty());
+    names.is_nearby = |address| address.is_ipv6();
+    let both = led_to(&names, "both.example").await;
+    assert_eq!(both, ["8.8.8.8:443"], "the other is on its own network");
+}
+
+#[tokio::test]
+async fn an_address_that_is_translated_to_one_at_home_is_left() {
+    let of = |translated: &'static str| {
+        far_away(names(move |name| match name {
+            "ipv4only.arpa" => vec!["192.0.0.170", translated],
+            _ => vec![
+                "8.8.8.8",
+                "2a02:8070::10.0.0.5",
+                "2a02:8070::8.8.4.4",
+                "2606:4700::1",
+            ],
+        }))
+    };
+    let found = led_to(&of("2a02:8070::192.0.0.170"), "acme.dev").await;
+    let public = [
+        "8.8.8.8:443",
+        "[2a02:8070::808:404]:443",
+        "[2606:4700::1]:443",
+    ];
+    assert_eq!(found, public);
+    let found = led_to(&of("192.0.0.171"), "acme.dev").await;
+    assert_eq!(found.len(), 4, "nothing is translated here");
+    let silent: LookUp = Arc::new(|name| {
+        Box::pin(async move {
+            match name.as_str() {
+                "ipv4only.arpa" => Err(io::Error::other("no answer")),
+                _ => Ok(["8.8.8.8", "2606:4700::1"]
+                    .map(|at| at.parse().unwrap())
+                    .into()),
+            }
+        })
+    });
+    let found = led_to(&far_away(silent), "acme.dev").await;
+    assert_eq!(found, ["8.8.8.8:443"], "nobody can say what the other is");
+}
+
+#[test]
+fn only_the_usual_port_of_a_public_address_will_do() {
+    let names = far_away(names(|_| vec![]));
+    let lets = |at: &str| names.lets(at.parse().unwrap());
+    assert!(lets("8.8.8.8:443") && lets("[2606:4700::1]:443"));
+    assert!(!lets("8.8.8.8:8443") && !lets("8.8.8.8:80") && !lets("10.0.0.5:443"));
+    let may = |at: &str| may_ask(&Url::parse(at).unwrap());
+    assert!(may("https://acme.dev/a.png") && may("https://acme.dev:443/a.png"));
+    for at in [
+        "https://acme.dev:8443/a.png",
+        "https://acme.dev:80/a.png",
+        "http://acme.dev/a.png",
+        "http://acme.dev:443/a.png",
+    ] {
+        assert!(!may(at), "{at}");
+    }
+}
+
+#[tokio::test]
+async fn a_client_that_has_a_proxy_goes_around_it() {
+    let site = Site::default();
+    let at = site.serve().await;
+    site.put("acme.dev/favicon.ico", png(64, RED));
+    let proxy = reqwest::Proxy::all("http://127.0.0.1:1").unwrap();
+    let web = Web::pretend(at, trusting().proxy(proxy));
+    assert_eq!(colour_of(&web.icon_of("acme.dev").await), Some(RED));
+}
+
+#[tokio::test]
+async fn only_one_thing_is_read_or_drawn_at_a_time() {
+    let working = Arc::new(Mutex::new(()));
+    let its = working.clone();
+    let is_taken = alone(&working, move || its.try_lock().is_err()).await;
+    assert_eq!(is_taken, Some(true));
+    assert!(working.try_lock().is_ok());
+}
+
+#[tokio::test]
+async fn a_few_icons_of_a_page_are_tried_and_no_long_address() {
+    let (site, web) = site().await;
+    let link = |at: usize| format!("<link rel=icon href=/{at}.png>");
+    site.put("acme.dev/", (0..9).map(link).collect::<String>());
+    site.put("acme.dev/4.png", png(64, RED));
+    assert_eq!(web.icon_of("acme.dev").await, Ok(None));
+    assert_eq!(site.asked().len(), 2 + 4);
+    let long = "a".repeat(3000);
+    site.sends_on("acme.dev/favicon.ico", &format!("https://acme.dev/{long}"));
+    site.sends_on("acme.dev/", &format!("https://acme.dev/{long}"));
+    site.put(&format!("acme.dev/{long}"), png(64, RED));
+    assert_eq!(web.icon_of("acme.dev").await, Ok(None));
+    assert_eq!(site.asked(), ["acme.dev/favicon.ico", "acme.dev/"]);
 }
 
 #[tokio::test]
@@ -334,8 +434,8 @@ async fn a_name_that_changes_its_mind_never_leads_home() {
     let web = Web::with(
         trusting(),
         Names {
-            look_up,
             pretend: Some(at),
+            ..far_away(look_up)
         },
     );
     site.put(
@@ -355,10 +455,7 @@ async fn an_answer_from_an_address_nobody_checked_is_left() {
     let site = Site::default();
     let at = site.serve().await;
     site.put("acme.dev/favicon.ico", png(64, RED));
-    let names = Names {
-        look_up: names(|_| vec!["8.8.8.8"]),
-        pretend: None,
-    };
+    let names = far_away(names(|_| vec!["8.8.8.8"]));
     let web = Web::with(trusting().resolve("acme.dev", at), names);
     assert_eq!(web.icon_of("acme.dev").await, Err(UNREACHABLE));
     assert_eq!(site.asked(), ["acme.dev/favicon.ico", "acme.dev/"]);

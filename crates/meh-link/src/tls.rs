@@ -2,8 +2,8 @@ use crate::{keys::write_private, pairing::Fingerprint};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rcgen::PublicKeyData as _;
 use rustls::{
-    CertificateError, ClientConfig, DigitallySignedStruct, DistinguishedName, Error, ServerConfig,
-    SignatureScheme,
+    CertificateError, ClientConfig, DigitallySignedStruct, DistinguishedName, Error, RootCertStore,
+    ServerConfig, SignatureScheme,
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
     crypto::{CryptoProvider, WebPkiSupportedAlgorithms, aws_lc_rs, verify_tls13_signature},
     pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime},
@@ -80,6 +80,23 @@ impl GatewayCertificate {
 pub fn internet() -> reqwest::ClientBuilder {
     let _ = provider().as_ref().clone().install_default();
     reqwest::Client::builder()
+}
+
+pub fn internet_checked_here() -> reqwest::ClientBuilder {
+    let found = rustls_native_certs::load_native_certs();
+    for error in &found.errors {
+        tracing::warn!(%error, "couldn't read some of this computer's certificates");
+    }
+    trusting_only(found.certs)
+}
+
+fn trusting_only(roots: Vec<CertificateDer<'static>>) -> reqwest::ClientBuilder {
+    let mut readable = RootCertStore::empty();
+    let roots = roots.into_iter().filter_map(|root| {
+        let certificate = reqwest::Certificate::from_der(&root).ok()?;
+        readable.add(root).ok().map(|()| certificate)
+    });
+    internet().tls_certs_only(roots.collect::<Vec<_>>())
 }
 
 fn provider() -> Arc<CryptoProvider> {
@@ -204,6 +221,95 @@ mod tests {
         let pin = || pinned(ours.fingerprint()).unwrap();
         assert_eq!(connect(pin(), ours.server_config().unwrap()), Ok(()));
         assert!(connect(pin(), other.server_config().unwrap()).is_err());
+    }
+
+    fn signed_by_a_stranger(issuer_is_at: &str) -> (CertificateDer<'static>, ServerConfig) {
+        let of_root = rcgen::KeyPair::generate().unwrap();
+        let mut root = rcgen::CertificateParams::new(vec![]).unwrap();
+        root.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let its = root.self_signed(&of_root).unwrap().der().clone();
+        let issuer = rcgen::Issuer::new(root, of_root);
+        let key = rcgen::KeyPair::generate().unwrap();
+        let mut site = rcgen::CertificateParams::new(vec!["acme.dev".to_owned()]).unwrap();
+        let place = issuer_is_at.as_bytes();
+        let ca_issuers = [6, 8, 43, 6, 1, 5, 5, 7, 48, 2, 0x86, place.len() as u8];
+        let inside = [&ca_issuers, place].concat();
+        let one = [&[0x30, inside.len() as u8], inside.as_slice()].concat();
+        let all = [&[0x30, one.len() as u8], one.as_slice()].concat();
+        let where_its_issuer_is = [1, 3, 6, 1, 5, 5, 7, 1, 1];
+        let extension = rcgen::CustomExtension::from_oid_content(&where_its_issuer_is, all);
+        site.custom_extensions = vec![extension];
+        let site = site.signed_by(&key, &issuer).unwrap();
+        let key = PrivatePkcs8KeyDer::from(key.serialize_der()).into();
+        let server = ServerConfig::builder_with_provider(provider())
+            .with_protocol_versions(&[&TLS13])
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![site.der().clone()], key)
+            .unwrap();
+        (its, server)
+    }
+
+    async fn served(server: ServerConfig) -> std::net::SocketAddr {
+        use axum::{Router, routing::get};
+        let site = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let site = crate::listen::encrypt(site, Arc::new(server).into(), None).unwrap();
+        let at = site.address;
+        let router = Router::new().route("/", get(async || "hello"));
+        tokio::spawn(async move { axum::serve(site, router).await.unwrap() });
+        at
+    }
+
+    async fn is_trusted(at: std::net::SocketAddr, http: reqwest::ClientBuilder) -> bool {
+        let http = http.resolve("acme.dev", at).no_proxy().build().unwrap();
+        let asked = http.get(format!("https://acme.dev:{}/", at.port()));
+        asked.send().await.is_ok()
+    }
+
+    #[tokio::test]
+    async fn a_certificate_is_checked_without_asking_anybody() {
+        let issuer = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        issuer.set_nonblocking(true).unwrap();
+        let issuer_is_at = format!("http://{}/root.der", issuer.local_addr().unwrap());
+        let (root, server) = signed_by_a_stranger(&issuer_is_at);
+        let at = served(server).await;
+        let unreadable = CertificateDer::from(vec![1, 2, 3]);
+        assert!(is_trusted(at, trusting_only(vec![unreadable, root])).await);
+        assert!(!is_trusted(at, trusting_only(vec![])).await);
+        let asked = issuer.accept();
+        assert_eq!(asked.unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn the_system_is_never_left_to_check_a_certificate() {
+        const ALONE: &str = "MEH_TEST_HAS_ITS_OWN_ROOTS";
+        let own = "tls::tests::the_system_is_never_left_to_check_a_certificate";
+        if std::env::var_os(ALONE).is_none() {
+            let name = format!("meh-roots-{}.pem", rand::random::<u64>());
+            let roots = std::env::temp_dir().join(name);
+            let mut again = std::process::Command::new(std::env::current_exe().unwrap());
+            again.args(["--exact", own]).env(ALONE, "yes");
+            let ended = again.env("SSL_CERT_FILE", &roots).output().unwrap();
+            fs::remove_file(roots).unwrap();
+            let said = String::from_utf8_lossy(&ended.stdout);
+            assert!(
+                ended.status.success() && said.contains("1 passed"),
+                "{said}"
+            );
+            return;
+        }
+        let (root, server) = signed_by_a_stranger("http://127.0.0.1:1/");
+        let pem = STANDARD.encode(&root);
+        let pem = format!("-----BEGIN CERTIFICATE-----\n{pem}\n-----END CERTIFICATE-----\n");
+        fs::write(std::env::var_os("SSL_CERT_FILE").unwrap(), pem).unwrap();
+        let at = served(server).await;
+        assert!(is_trusted(at, internet()).await, "the system trusts it");
+        assert!(
+            is_trusted(at, internet_checked_here()).await,
+            "and so do we"
+        );
+        assert!(!is_trusted(at, trusting_only(vec![])).await);
     }
 
     #[test]

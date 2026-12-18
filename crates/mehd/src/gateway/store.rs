@@ -370,6 +370,30 @@ impl Store {
         self.pairs_where("SELECT id, held FROM kept WHERE kind = ?1", [kind])
     }
 
+    pub fn kept_or_dropped<K: FromStr + Ord, V: DeserializeOwned>(
+        &self,
+        kind: &str,
+    ) -> Result<BTreeMap<K, V>> {
+        let mut query = self
+            .fast
+            .prepare("SELECT id, held FROM kept WHERE kind = ?1")?;
+        let rows = query.query_map([kind], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut found = BTreeMap::new();
+        for row in rows {
+            let (key, value) = row?;
+            match (id(&key), parse(&value)) {
+                (Ok(key), Ok(value)) => drop(found.insert(key, value)),
+                _ => {
+                    tracing::warn!(kind, "dropped something kept that can't be read");
+                    self.keep(kind, &key, None::<&()>)?;
+                }
+            }
+        }
+        Ok(found)
+    }
+
     pub fn keep(
         &self,
         kind: &str,
