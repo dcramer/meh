@@ -8,6 +8,7 @@ const page = (name) => `docs/${name}`;
 export default defineConfig({
   devToolbar: { enabled: false },
   site: "https://meh.tools",
+  redirects: { "/docs/plugins": "/docs/extensions/" },
   integrations: [
     starlight({
       title: "meh",
@@ -25,8 +26,8 @@ export default defineConfig({
         },
         { label: "Agents", items: ["agents", "profiles", "agent-tools", "mcp"].map(page) },
         { label: "Devices", items: ["gateway", "worker", "placement", "pairing", "shared-settings", "moving", "security"].map(page) },
-        { label: "The programs", items: ["desktop", "mehd", "updates", "look", "drawing"].map(page) },
-        { label: "Not built yet", items: ["phone", "search", "sandbox", "plugins", "localhost", "speech"].map(page) },
+        { label: "The programs", items: ["desktop", "extensions", "mehd", "updates", "look", "drawing"].map(page) },
+        { label: "Not built yet", items: ["phone", "search", "sandbox", "localhost", "speech"].map(page) },
         { label: "Reference", items: ["command", "api", "logs", "trouble"].map(page) },
         { label: "The fine print", items: ["privacy", "terms", "support"] },
       ],

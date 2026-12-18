@@ -1,0 +1,35 @@
+---
+title: Extensions
+description: Panels in the desktop app that you can turn off, and later write yourself.
+---
+
+import Plate from "../../../drawings/Plate.astro";
+import Status from "../../../drawings/Status.astro";
+
+<Status is="partial">Ours are here. Adding your own isn't.</Status>
+
+<Plate name="jigsaw" alt="A moon with a piece missing. The piece, with one of its eyes, is beside it." />
+
+Two of the [panels](/docs/desktop/#the-panel) beside a conversation are extensions: **Changes** and **Files**. Turn one off
+in **Settings > Extensions** and it's gone from every thread, on all your computers.
+
+## How one works
+
+- **It runs in the desktop app,** in a sandbox made of WebAssembly. It can't open a file, start a program or use the
+  network. It asks the app, and gets only what it's allowed.
+- **It draws with meh's own parts,** such as rows, a diff and buttons. So it looks like the rest and works by keyboard.
+- **It's drawn again when what it read changes.** Edit a file in your own editor, and Changes shows it a second or so later.
+- **It only does something when you click.** Then it can send a message to that thread, if it's allowed to.
+- **It's TypeScript,** in one file.
+
+It never changes how an agent runs. For tools that agents can use, add a [connector](/docs/mcp/).
+
+## What's next
+
+| | |
+| --- | --- |
+| **Try one in a thread** | Ask an agent for a panel and watch it change with each save. Keep it if you like it |
+| **Add one from Git** | Yours or somebody else's, by its address. You see what it may do before you say yes |
+| **Commands** | In search and in a thread's menu |
+
+There won't be a store, and we won't review what other people write.

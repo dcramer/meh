@@ -1,8 +1,9 @@
 # Extensions
 
-A proposal, from 17 December 2026. Nothing here is built. It replaces "Plugins" in [design.md](design.md#plugins), and
-what people are told is on [the plugins page](../web/site/src/content/docs/docs/plugins.mdx). Numbers are
-[measured](#what-was-measured), and what's still a guess is under [Try first](#try-first).
+From 17 December 2026. [What's built](#whats-built) is the engine, Changes and Files on it, and the settings page. The rest
+is a proposal. It replaces "Plugins" in [design.md](design.md#plugins), and what people are told is on
+[the extensions page](../web/site/src/content/docs/docs/extensions.mdx). Numbers are [measured](#what-was-measured), and
+what's still a guess is under [Try first](#try-first).
 
 ## The short answer
 
@@ -21,16 +22,19 @@ what people are told is on [the plugins page](../web/site/src/content/docs/docs/
 - **The gateway owns everything shared:** what's installed, what each may do, its keys and its requests.
 - **Settings > Extensions lists them,** ours and yours.
 
-## What's there already
+## What's built
 
-| | Today | What's in the way |
-| --- | --- | --- |
-| **Knowing about threads** | The app has every thread's `Summary` in its `Index`, and hears each change as `News`: running, waiting for you, failed, its pull request, its tokens | Nothing |
-| **Doing something about it** | `ThreadCommand` has all of it: send, pin, rename, archive and more | Nothing says that an extension sent it for you |
-| **Menus and search** | Both are lists of `Line`: a name, a key and what it does | Each list is put together in Rust |
-| **Panels** | `Panel` in `mehd/src/panels.rs`: a name, an icon, a line for the overview, and `act`, which takes JSON and returns a `View` | They're only in mehd. `ALL` is a fixed array |
-| **Drawing** | `View` in `meh-proto/src/ui.rs`, 15 kinds. The app draws them without knowing whose they are | A kind the app doesn't know fails the whole answer, and app and mehd can be different versions |
-| **Sharing** | Connectors are in the shared settings, with groups, and only clients can change them | Nothing. Extensions work the same way |
+| | Where |
+| --- | --- |
+| **The engine:** QuickJS in `engine.wasm`, the wall around it, and the `meh` module | `crates/meh-extensions`. `meh.d.ts` is the whole API. `scripts/engine.sh` builds `engine.wasm` again after a change to `engine/` |
+| **Changes and Files,** in TypeScript | `crates/meh-extensions/extensions`. mehd no longer has them |
+| **Looking into a thread's folder,** and hearing when what was seen is different | `Look` and `Watched` in `meh-proto`, answered by `mehd/src/desk/folder.rs` |
+| **Drawing them,** beside mehd's own panels | `meh-app/src/panel/extensions.rs` |
+| **On and off,** shared by every device | `Op::Extension { id, on }`, and Settings > Extensions |
+| **`View` that survives a kind it doesn't know** | It says "Update meh to see this." |
+
+App and mehd both have to be new enough. An older app finds no Changes or Files on a newer mehd, and a newer app says that
+an older device needs an update first.
 
 ## The options
 
@@ -88,6 +92,8 @@ later.
 
 ## How it works
 
+This is the whole of it, built or not.
+
 ### The folder
 
 ```
@@ -137,10 +143,10 @@ that was kept from a thread has only its own name.
 
 | | Where | When |
 | --- | --- | --- |
-| **A command** | Search, a thread's menu, or both | First |
-| **Text in the composer,** for you to read and send | The composer, from a command | First |
-| **A panel** and its line on the overview | The panel | First |
-| **Settings** of its own | Its page in settings | First |
+| **A panel** and its line on the overview | The panel | Here |
+| **A command** | Search, a thread's menu, or both | Next |
+| **Text in the composer,** for you to read and send | The composer, from a command | Next |
+| **Settings** of its own | Its page in settings | Next |
 | **A mark on a thread** | Its row in the sidebar: one icon, with a tip. No text and no count | With the first that needs it |
 | **A shortcut** | You choose it, on its page. It can't bring one | With the first that needs it |
 | **A page** in HTML | The locked frame | After [#11](https://github.com/dcramer/meh/issues/11) |
@@ -149,29 +155,28 @@ Themes and editors aren't here. Nobody has asked, and each is a promise to keep.
 
 ### Hooks
 
-**A hook goes in when something real needs it, and not before.** So these come from the panels we have. Each redraws today
-2 seconds after the thread's log grows, which is a guess, and sometimes a wrong one.
+**A hook goes in when something real needs it, and not before.** So these come from the panels we have. mehd's own are
+redrawn 2 seconds after the thread's log grows, which is a guess, and sometimes a wrong one.
 
-| Hook | Who needs it | What it has today |
+| Hook | Who needs it | |
 | --- | --- | --- |
-| **Files changed,** or the folder went away | Changes, Files, and any coverage panel | Only the log. An edit from the terminal or your editor doesn't show until the thread does something |
-| **Pull request changed** | Pull request | The app hears it |
-| **Tokens changed,** also a subthread's | Usage | The app hears it |
+| **Files changed,** or the folder went away | Changes, Files, and any coverage panel | Here |
+| **Open this** | Files for a file somebody clicked, Changes for a change | Here |
+| **The thread changed:** its name or its pull request | Changes, which offers to open one | Here |
+| **Tokens changed,** also a subthread's | Usage, if it moves | The app hears it |
 | **What runs in the background changed** | Terminal, for its line on the overview | The app hears it |
 | **The dev server started or stopped,** or an agent showed a page | Dev server | mehd tries the port each time it's asked. Nothing says so when it opens |
-| **Open this** | Files for a file somebody clicked, Changes for a change, Terminal for its shortcut | The app knows the three by name |
 
-So two are missing, files and the dev server, and mehd has to send them. "Open this" has to stop being a list of names.
+**None needs a handler.** An extension hears about what it read: one that called `thread.changes()` is drawn again when
+the files change. Nobody has to list events, or forget one.
 
-**The first five need no handler.** An extension hears about what it read: one that called `thread.changes()` is drawn
-again when the files change. Nobody has to list events, or forget one. "Open this" is a function, since it brings
-something along:
+mehd looks again at what was read, every second, or less often when looking takes long: it rests 20 times as long as it
+looked. It compares, and says so when something is different. So an edit from a terminal or an editor shows too, and
+nothing has to watch a whole folder. Only the thread that's open is looked at.
 
-```ts
-opens: { file: (thread, path) => ({ path }) },
-```
+"Open this" is a line in the manifest, `"opens": "file"`. The panel is then drawn with `{ file: "src/a.ts" }`.
 
-What it returns is what its panel is drawn with. If two extensions open files, you choose which one does.
+If two extensions open files, you choose which one does. With only ours there's nothing to choose.
 
 **All of them only watch.** They're told afterwards, nothing waits for them, and none can send, start, stop or archive.
 What changes something takes a click. So nothing starts twice when two apps are open, and hooks can't set each other off.
@@ -196,7 +201,7 @@ kept in the shared settings. The app checks that copy and never the manifest, so
 | --- | --- | --- |
 | `threads` | See your threads | Their names, state, tokens and pull requests |
 | `say` | Send messages to agents | Messages to a thread, and new threads, after a click |
-| `read: [globs]` | Read `coverage/` in a thread's folder | Those files and what's in those folders, never through a link that leaves the thread's |
+| `read: [globs]`, today only `true` | Read `coverage/` in a thread's folder | Those files and what's in those folders, never through a link that leaves the thread's |
 | `changes` | See what a thread changed | The changed files and their diffs |
 | `change_pull_request` | Comment on, approve and merge pull requests | The same, done by the gateway. meh asks before each, in its own words |
 | `ask: [hosts]` | Connect to api.codecov.io | A request, made by the gateway |
@@ -222,9 +227,9 @@ An extension's code can't open a file, start a program or reach the network. But
 
 | | | What it needs |
 | --- | --- | --- |
-| **Usage** | Yes | `threads` |
-| **Files** | Yes | `read`, for everything |
-| **Changes** | Yes | `changes`, and `say` to ask for a pull request. Comments on a line would need more from `View` |
+| **Usage** | It could | `threads`. It stays part of meh, since what a thread costs is meh's to say |
+| **Files** | It is one | `read` and `changes` |
+| **Changes** | It is one | `changes`, and `say` to ask for a pull request. Comments on a line would need more from `View` |
 | **Pull request** | Yes | `threads`, `change_pull_request` and `say` |
 | **Terminal** | Only the panel around it | `View::Terminal`. The shell is mehd's and the screen is the app's, both native |
 | **Dev server** | Only the panel around it | `View::Page`. The browser is the app's, and the way to another device is the gateway's |
@@ -250,26 +255,23 @@ WebAssembly are two things:** what's ours can be native, and what isn't can't.
 - **Start a program.** So no tests, formatter or `git`. It can ask an agent to.
 - **Use what needs Node.** Packages that are only JavaScript work, once they're copied in. What opens files, sockets or
   native code doesn't.
-- **Work hard.** A call that takes 100 ms is stopped.
+- **Work hard.** A call that needs about 100 ms of computing is stopped.
 
 ### Running
 
-- **One instance for each extension in each app,** and one more for each thread that tries one out. It starts
-  when asked. Drawing never waits for it.
-- **Nothing is remembered in it.** `thread.keep` and `thread.kept` store JSON on the thread's worker, up to 1 MB, so every
-  app sees the same.
-- **Limits:** 32 MB, 100 ms of work for each call and 1 MB for each view. Waiting for a file or the gateway doesn't count.
+- **One instance for each extension,** used again for the next call, and another when that one is still waiting for a
+  thread. So a slow device holds up only its own panel. It starts when asked, and the app never freezes for it.
+- **It can't count on remembering anything,** since the next call may get a new one. `thread.keep` and `thread.kept` will
+  store JSON on the thread's worker, up to 1 MB, so every app sees the same.
+- **Limits:** 32 MB, a billion steps for each call and 4 MB for what it says. Steps are counted and not time, so a busy
+  computer stops nothing that a quiet one wouldn't. A billion took 103 ms here. Waiting for a file doesn't count.
 - **When it fails,** its panel says so, with **Try again**, and a command says so in a toast.
 - **It's traced** like the rest: which extension, how long and what failed, never what it read.
 
 ### Drawing
 
-Before anyone else's code draws:
-
-1. **`View` survives a kind it doesn't know.** That part says "Update meh to see this", and the rest still shows.
-2. **A panel is drawn again when what it read changed,** and not when the log grew. See [Hooks](#hooks).
-3. **`View` gets** a table, Markdown, a switch and a choice. Colour stays meh's: a part can be good, failed or quiet, and
-   never `#ff0000`.
+**`View` gets** a table, Markdown, a switch and a choice, with the first that needs them. Colour stays meh's: a part can be
+good, failed or quiet, and never `#ff0000`.
 
 ### Hot reload
 
@@ -299,8 +301,8 @@ it.
 
 Nobody can stop a bad one for everybody. Turning it off does that for you, on every device at once.
 
-In the shared settings it's `Op::Extension { id, from, pin, may }`, and one each for on, group, setting and gone. All
-of them are `is_for_apps`, so an agent can write an extension but not install one.
+In the shared settings, `Op::Extension` gets where one is from, its commit and what it may do. There's one each for group,
+setting and gone. All of them are `is_for_apps`, so an agent can write an extension but not install one.
 
 ### In settings
 
@@ -310,50 +312,38 @@ of them are `is_for_apps`, so an agent can write an extension but not install on
   where Add connector is on its page. From nine on there's a search, as everywhere.
 - **Its page** has what it adds, what it may do, its settings and its group. The version and where it's from are at the
   bottom, small.
-- **Ours are in the same list:** Changes, Pull request, Terminal, Files and Usage. Turned off, one is gone from every
-  thread's panel. The overview and web pages aren't extensions, since the panel is nothing without them.
+- **Ours are in the same list:** Changes and Files. Turned off, one is gone from every thread's panel, and its tab closes.
+  The overview, Usage, Terminal and web pages aren't extensions.
 - **Connectors stay a page.** They're for agents, and extensions are for you.
 
-Usage moves to TypeScript first, because it only reads and draws. If that comes out worse than the Rust, the API isn't
-ready. Files, Changes and Pull request follow, one at a time. They come with the app, so nobody has to add them.
-Terminal and Dev server stay in Rust. The panel shows both kinds side by side, mehd's and the app's.
+Today it's only that list, with the switches.
 
-Turning one off also turns off what opens it: a file in a conversation, a change, or Terminal's shortcut.
+**Terminal stays built in for now.** The shell is mehd's and the screen is the app's, so an extension could only put one
+inside the other. Pull request can move once an extension may change one.
+
+Turning one off also turns off what opens it. A change clicked in a conversation then says that Changes is off.
 
 ## The order
 
 | | What | It's done when |
 | --- | --- | --- |
-| **1. The page** | On and off in the shared settings, the list and a page for each, and `View` that survives what it doesn't know | Turning off Terminal on one computer takes it out of the panel on another |
-| **2. The engine, panels and commands** | `engine.wasm`, the `meh` module, `may`, a panel beside mehd's, commands, text in the composer, the six hooks, `meh extension try`, **Keep it**, and Usage in TypeScript | An agent writes the one above in a thread, and it redraws on save. Once kept, it's in every app |
+| **1. The engine** | Done: what's [built](#whats-built) | Turning off Changes on one computer takes it out of the panel on another |
+| **2. Your own** | `meh extension try`, hot reload, **Keep it**, commands, text in the composer, and its own settings | An agent writes the one above in a thread, and it redraws on save. Once kept, it's in every app |
 | **3. From Git** | Adding by address, updates, requests through the gateway, and keys | Somebody else's extension is in every app, and a push to its repository updates it |
 | **4. When something needs it** | Marks, shortcuts, another hook, and HTML pages after #11 | |
 
-Step 1 alone is five switches that nobody needs, so 1 and 2 go out together.
-
 ## Try first
 
-- **On a Mac.** The app is signed with the hardened runtime and no entitlements, and macOS may then refuse to run
-  compiled WebAssembly. Either it gets an entitlement, or Macs use Pulley, Wasmtime's interpreter. That took 33 ms for a
-  view that takes 0.8 ms compiled, so it would do.
-- **On Windows and on ARM.** Only x86-64 Linux with glibc is measured.
-- **Waiting.** `await thread.read()` has to give way to the rest of the app. The test only called straight through.
-- **Errors.** That a mistake names the line in the `.ts` file, after the types are taken out.
+- **On a Mac.** Never run there. The app is signed with the hardened runtime and no entitlements, and macOS may then refuse
+  to run compiled WebAssembly. So Macs use Pulley, Wasmtime's interpreter. That took 33 ms for a view that takes 0.8 ms
+  compiled.
+- **On Windows and on ARM.** The Windows app compiles. Neither has been run.
 - **Git on the gateway.** It passes on what workers ask of GitHub today, and may not have `git` itself.
-- **Building it.** The engine needs the WASI SDK to compile QuickJS, which `./dev setup` and the release would have to
-  get.
-
-## To decide
-
-**"Extensions" or "Plugins"?** Extensions, everywhere people look.
-
-[The plugins page](../web/site/src/content/docs/docs/plugins.mdx) and the roadmap still say that one runs on the worker,
-gives agents tools and steps in before a tool. They change once this is agreed.
 
 ## What was measured
 
-On x86-64 Linux, with Wasmtime 51, QuickJS through rquickjs 0.15 and oxc 0.163, in optimized builds. The view had 200
-rows, from 200 files as JSON.
+On x86-64 Linux, with Wasmtime 51, QuickJS through rquickjs 0.15 and oxc 0.163, in optimized builds, before
+any of it was built. The view had 200 rows, from 200 files as JSON.
 
 | | Compiled | Pulley | QuickJS without WebAssembly |
 | --- | --- | --- | --- |
@@ -367,6 +357,9 @@ rows, from 200 files as JSON.
 | Wasmtime, without its compiler | 1.0 MB |
 | The engine, compiled | 3.4 MB, 1.4 MB when zipped |
 | oxc, to take the types out | 3.2 MB. It takes about 0.1 ms for a small file |
+
+Built, it's more: the app went from 70.9 to 84.0 MB, or from 27.1 to 32.1 MB zipped. swc takes the types out instead of
+oxc, since it leaves every line where it was.
 
 An endless loop was stopped after the 100 ms it was given. One that kept taking memory stopped at 32 MB. The others kept
 working after both. `fetch`, `require` and `process` don't exist in there.
