@@ -1,0 +1,10 @@
+id: git-in-one-place
+language: rust
+severity: error
+message: >-
+  A git hook or git rebase --exec sets GIT_DIR, and then this works in that repository, not in its folder. Start with
+  git::command() from mehd.
+files: ['crates/mehd/**']
+ignores: ['crates/mehd/src/git.rs']
+rule:
+  pattern: Command::new("git")

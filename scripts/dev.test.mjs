@@ -125,3 +125,21 @@ test("the app that opens gets the real folder of what it carries, since Windows 
     await rm(folder, { recursive: true });
   }
 });
+
+test('tests started by a git hook work in their own folders, not in its repository', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'meh-hook-'));
+  try {
+    const program = async (path, does) => {
+      await mkdir(dirname(join(folder, path)), { recursive: true });
+      await writeFile(join(folder, path), `#!/bin/sh\n${does}\n`, { mode: 0o755 });
+    };
+    await copyFile(DEV, join(folder, 'dev'));
+    for (const path of ['scripts/packages.sh', 'bin/pkg-config', 'bin/cargo-nextest']) await program(path, '');
+    await program('bin/node', '[ "$1" != scripts/checks.mjs ] || env | grep ^GIT_ || true');
+    const byGit = { GIT_DIR: '/a/.git', GIT_WORK_TREE: '/a', GIT_INDEX_FILE: '/a/index', GIT_COMMON_DIR: '/a/.git', GIT_PREFIX: 'b/' };
+    const env = { PATH: `${join(folder, 'bin')}:/usr/bin:/bin`, ...byGit };
+    assert.equal(execFileSync('sh', [join(folder, 'dev'), 'test'], { env, encoding: 'utf8' }), '');
+  } finally {
+    await rm(folder, { recursive: true });
+  }
+});

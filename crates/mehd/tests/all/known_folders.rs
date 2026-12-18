@@ -6,7 +6,6 @@ use std::{
     fs::{File, FileTimes},
     os::unix::fs::symlink,
     path::{Path, PathBuf},
-    process::Command,
     time::UNIX_EPOCH,
 };
 
@@ -71,7 +70,7 @@ fn repository(folder: &Path, name: &str) {
         vec!["init", "-q"],
         vec!["remote", "add", "origin", &remote(name)],
     ] {
-        let git = Command::new("git").args(line).current_dir(folder).status();
+        let git = mehd::git::command().args(line).current_dir(folder).status();
         assert!(git.unwrap().success());
     }
 }
@@ -261,7 +260,7 @@ async fn a_repository_is_found_from_its_worktree_or_a_folder_thats_gone() {
             "-c user.name=dana -c user.email=dana@acme.dev commit -q --allow-empty -m one",
             &format!("worktree add -q --detach {}", at.display()),
         ] {
-            let mut git = Command::new("git");
+            let mut git = mehd::git::command();
             let git = git.args(line.split(' ')).current_dir(repository);
             assert!(git.status().unwrap().success());
         }

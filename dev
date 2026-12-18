@@ -99,6 +99,7 @@ case "$command" in
       [ $# = 1 ] || fail '--clean takes nothing else'
       exec scripts/clean-clone.sh
     fi
+    unset GIT_COMMON_DIR GIT_DIR GIT_INDEX_FILE GIT_PREFIX GIT_WORK_TREE
     ;;
   run | build | install | package) ;;
   '' | help | --help | -h) usage; exit ;;

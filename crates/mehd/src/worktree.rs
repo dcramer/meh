@@ -1,11 +1,10 @@
-use crate::{passage::Passage, search_path};
+use crate::{git, passage::Passage, search_path};
 use meh_link::{api::Commits, pairing::Bytes};
 use meh_proto::{event::FileChange, pr::github_repository};
 use std::{
     collections::HashMap,
     ffi::OsStr,
     path::{Path, PathBuf},
-    process::Command,
     sync::{Arc, LazyLock, Mutex, PoisonError, Weak},
 };
 
@@ -94,7 +93,7 @@ fn git_with<S: AsRef<OsStr>>(
     let args: Vec<S> = args.into_iter().collect();
     let verb = verb(&args);
     let span = meh_telemetry::process("git", &verb);
-    let mut git = Command::new("git");
+    let mut git = git::command();
     if let Some(passage) = passage {
         let (name, key) = passage.key();
         git.args(passage.settings()).env(name, key);
@@ -308,7 +307,7 @@ pub fn diff(tree: &Worktree, path: &str) -> Result<String> {
         );
     }
     let _span = meh_telemetry::process("git", "diff").entered();
-    let output = Command::new("git")
+    let output = git::command()
         .envs(search_path::latest())
         .arg("-C")
         .arg(&tree.path)

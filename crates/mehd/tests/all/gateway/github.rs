@@ -205,7 +205,7 @@ async fn serve_git(
         let value = headers.get(name).map(|value| value.to_str().unwrap());
         value.unwrap_or_default().to_owned()
     };
-    let mut backend = Command::new("git")
+    let mut backend = mehd::git::command()
         .arg("http-backend")
         .env("GIT_PROJECT_ROOT", &github.repositories)
         .env("GIT_HTTP_EXPORT_ALL", "1")

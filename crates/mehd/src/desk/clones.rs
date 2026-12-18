@@ -134,8 +134,8 @@ pub fn folders(found: &[FoundRepository], user: &Path) -> Vec<CloneFolder> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::git;
     use meh_proto::id::ThreadId;
-    use std::process::Command;
 
     struct Folder(PathBuf);
 
@@ -150,7 +150,7 @@ mod tests {
             let path = self.0.join(name);
             std::fs::create_dir_all(&path).unwrap();
             for line in [vec!["init", "-q"], vec!["remote", "add", "origin", remote]] {
-                let git = Command::new("git").args(line).current_dir(&path).status();
+                let git = git::command().args(line).current_dir(&path).status();
                 assert!(git.unwrap().success());
             }
             path
@@ -224,7 +224,7 @@ mod tests {
         let commit = "-c user.name=T -c user.email=t@example.com commit -q --allow-empty -m one";
         let add = "worktree add -q ../../api-3";
         for line in [commit, add] {
-            let mut git = Command::new("git");
+            let mut git = git::command();
             git.args(line.split(' ')).current_dir(&linked);
             assert!(git.status().unwrap().success());
         }
