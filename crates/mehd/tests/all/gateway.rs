@@ -7,13 +7,13 @@ use meh_link::{
     keys::DeviceKey,
     load::{Load, LoadReport, Moment, Room, ThreadLoad},
     pairing::{Bytes, DeviceKind, Introduction},
-    shared::{Change, McpServer, Op, Signed, State, Where},
+    shared::{Archiving, Change, McpServer, Op, Signed, State, Where},
 };
 use meh_proto::{
     brief::{Brief, Tests},
     content::Block,
     event::{
-        Awaited, Checks, Event, EventKind, ModelChoice, PrState, Sender, Step, StepKind,
+        Archived, Awaited, Checks, Event, EventKind, ModelChoice, PrState, Sender, Step, StepKind,
         StepStatus, TurnEnd, Usage, Wait,
     },
     hlc::Clock,
@@ -566,6 +566,10 @@ impl Remote {
     }
 
     async fn start(&self, text: &str) -> ThreadId {
+        self.start_below(None, text).await
+    }
+
+    async fn start_below(&self, parent: Option<ThreadId>, text: &str) -> ThreadId {
         let start = StartThread {
             id: ThreadId::made_at(1),
             on: Where::Computer { id: self.worker },
@@ -576,7 +580,7 @@ impl Remote {
                 effort: None,
             },
             content: vec![Block::text(text)],
-            parent: None,
+            parent,
             sender: None,
             title: None,
         };
@@ -984,6 +988,45 @@ async fn a_suggestion_becomes_a_thread_of_its_own_or_a_message_here() {
     assert!(told(&remote.desk, thread).contains("Fix the header\\n\\nFix the header on phones"));
     act(2, "dismiss").await.unwrap();
     assert!(open().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pinned_thread_stays_while_its_finished_subthreads_go() {
+    let remote = remote().await;
+    let (mut news, mut index) = remote.ready().await;
+    let pinned = remote.start("Backlog").await;
+    let below_pinned = remote.start_below(Some(pinned), "Fix the header").await;
+    let unread = remote.start("Try pnpm").await;
+    let below_unread = remote.start_below(Some(unread), "Read its docs").await;
+    let all = [pinned, below_pinned, unread, below_unread];
+    let finished = |index: &Index| {
+        all.iter().all(|id| {
+            let listed = index.threads.get(id);
+            listed.is_some_and(|it| it.summary.seq > 1 && !it.summary.due && !it.summary.is_busy())
+        })
+    };
+    until(&mut news, &mut index, finished).await;
+    let tell = async |thread: ThreadId, command: ThreadCommand| {
+        let path = format!("/v1/threads/{thread}");
+        remote.app.post::<Value>(&path, &command).await.unwrap();
+    };
+    let upto = index.threads[&pinned].summary.seq;
+    tell(pinned, ThreadCommand::Read { upto }).await;
+    tell(pinned, ThreadCommand::Pin { pinned: true }).await;
+
+    let at_once = Archiving {
+        merged_after_ms: Some(0),
+        closed_after_ms: Some(0),
+        empty_after_ms: Some(0),
+    };
+    let archived = || all.map(|id| remote.desk.worker().summary(id).unwrap().archived);
+    remote.desk.archive_finished(&at_once).await.unwrap();
+    assert_eq!(archived(), [None, Some(Archived::Empty), None, None]);
+
+    tell(pinned, ThreadCommand::Pin { pinned: false }).await;
+    remote.desk.archive_finished(&at_once).await.unwrap();
+    let empty = Some(Archived::Empty);
+    assert_eq!(archived(), [empty, empty, None, None]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

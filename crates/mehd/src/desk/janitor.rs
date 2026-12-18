@@ -1,10 +1,14 @@
 use crate::{
     desk::Desk,
     log_error, now_ms,
+    words::say,
     worker::{OnUnsaved, WorkerError},
     worktree,
 };
-use meh_link::shared::Archiving;
+use meh_link::{
+    api::{Threads, root},
+    shared::Archiving,
+};
 use meh_proto::{
     event::{Archived, PrState},
     id::ThreadId,
@@ -35,7 +39,7 @@ fn due(
         Mark::Running | Mark::NeedsYou | Mark::Paused | Mark::Waiting
     );
     let wanted = summary.pinned || summary.restored || summary.unread.is_some();
-    if summary.archived.is_some() || wanted || busy || summary.parent.is_some() {
+    if summary.archived.is_some() || wanted || busy {
         return None;
     }
     let idle = now_ms.saturating_sub(summary.last_active_ms);
@@ -46,6 +50,13 @@ fn due(
         Some(PrState::Open | PrState::Draft) => None,
         None => (waited(rules.empty_after_ms) && empty()).then_some(Archived::Empty),
     }
+}
+
+fn goes_by_itself(all: &Threads, thread: ThreadId) -> bool {
+    root(all, thread).is_some_and(|root| {
+        let is_root = all[&thread].summary.parent.is_none();
+        is_root || root.summary.pinned
+    })
 }
 
 fn stale(summary: &Summary, kept_ms: u64, now_ms: u64) -> bool {
@@ -96,7 +107,7 @@ impl Desk {
             if started.elapsed() >= EVERY {
                 log_error(
                     "couldn't archive finished threads",
-                    self.archive_finished().await,
+                    self.archive_finished(&Archiving::default()).await,
                 );
             }
             let spare = self.home().spare();
@@ -150,22 +161,35 @@ impl Desk {
         Ok(())
     }
 
-    async fn archive_finished(&self) -> Result<(), WorkerError> {
-        let (state, times) = (self.state(), Archiving::default());
-        for (thread, (project, summary)) in self.worker().all()? {
+    pub async fn goes_by_itself(&self, thread: ThreadId) -> Result<bool, String> {
+        let project = self.worker().project(thread).map_err(say)?;
+        let all = self.project_threads(project).await?;
+        Ok(goes_by_itself(&all, thread))
+    }
+
+    pub async fn archive_finished(&self, times: &Archiving) -> Result<(), WorkerError> {
+        let state = self.state();
+        for project in self.worker().projects()? {
             if !state.projects.contains_key(&project) {
                 continue;
             }
-            let nothing_to_keep = || self.nothing_to_keep(thread).unwrap_or(false);
-            let Some(why) = due(&summary, &times, now_ms(), nothing_to_keep) else {
-                continue;
-            };
-            let busy = |id: ThreadId| {
-                self.is_open(id) || self.worker().summary(id).is_ok_and(|s| s.is_busy())
-            };
-            let quiet = !busy(thread) && !self.family(thread)?.into_iter().any(busy);
-            if quiet && !self.has_busy_family(thread).await {
-                self.archive(thread, why).await?;
+            let listed = self.project_threads(project).await;
+            let all = log_error("couldn't list threads", listed).unwrap_or_default();
+            for (&thread, listed) in all.iter().filter(|(_, it)| it.worker == self.own()) {
+                if !goes_by_itself(&all, thread) {
+                    continue;
+                }
+                let nothing_to_keep = || self.nothing_to_keep(thread).unwrap_or(false);
+                let Some(why) = due(&listed.summary, times, now_ms(), nothing_to_keep) else {
+                    continue;
+                };
+                let busy = |id: ThreadId| {
+                    self.is_open(id) || self.worker().summary(id).is_ok_and(|s| s.is_busy())
+                };
+                let quiet = !busy(thread) && !self.family(thread)?.into_iter().any(busy);
+                if quiet && !self.has_busy_family(thread).await {
+                    self.archive(thread, why).await?;
+                }
             }
         }
         Ok(())
@@ -255,9 +279,10 @@ fn sizes(folder: &Path, owners: &HashMap<PathBuf, ThreadId>) -> (u64, BTreeMap<T
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_link::api::Listed;
     use meh_proto::{
         event::{Awaited, Checks, Event, EventKind, ModelChoice, PullRequest, Wait},
-        id::{ProfileId, WaitId},
+        id::{DeviceId, ProfileId, ProjectId, WaitId},
     };
 
     const HOUR: u64 = 60 * 60 * 1000;
@@ -386,8 +411,36 @@ mod tests {
     }
 
     #[test]
+    fn a_subthread_goes_with_its_root_unless_that_is_pinned() {
+        let [root, child, grandchild] = [1, 2, 3].map(ThreadId::made_at);
+        let (worker, project) = (DeviceId::made_at(1), ProjectId::made_at(1));
+        let listed = |parent, pinned| Listed {
+            worker,
+            project,
+            summary: Summary {
+                parent,
+                pinned,
+                ..thread(None)
+            },
+        };
+        let by_themselves = |root_pinned, child_pinned| {
+            let all = Threads::from([
+                (root, listed(None, root_pinned)),
+                (child, listed(Some(root), child_pinned)),
+                (grandchild, listed(Some(child), false)),
+            ]);
+            [root, child, grandchild].map(|id| goes_by_itself(&all, id))
+        };
+        assert_eq!(by_themselves(false, false), [true, false, false]);
+        assert_eq!(by_themselves(true, false), [true, true, true]);
+        assert_eq!(by_themselves(false, true), [true, false, false]);
+        let unknown_root = Threads::from([(child, listed(Some(root), false))]);
+        assert!(!goes_by_itself(&unknown_root, child));
+    }
+
+    #[test]
     fn never_while_someone_might_still_want_it() {
-        let busy: [fn(&mut Summary); 8] = [
+        let busy: [fn(&mut Summary); 7] = [
             |s| s.running = true,
             |s| {
                 s.background = vec![meh_proto::event::BackgroundTask {
@@ -401,7 +454,6 @@ mod tests {
             |s| s.waits = vec![a_wait()],
             |s| s.pinned = true,
             |s| s.restored = true,
-            |s| s.parent = Some(ThreadId::made_at(1)),
         ];
         for make_busy in busy {
             let mut summary = thread(None);

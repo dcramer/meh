@@ -202,6 +202,14 @@ pub fn family(all: &Threads, thread: ThreadId) -> Vec<ThreadId> {
     found
 }
 
+pub fn root(all: &Threads, thread: ThreadId) -> Option<&Listed> {
+    let mut found = all.get(&thread)?;
+    while let Some(parent) = found.summary.parent {
+        found = all.get(&parent)?;
+    }
+    Some(found)
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Listed {
     pub worker: DeviceId,

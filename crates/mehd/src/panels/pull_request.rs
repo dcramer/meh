@@ -171,7 +171,8 @@ async fn overview(context: &Context<'_>) -> Result<View, String> {
     let merge = is_ready.then(|| pr.merges_by.label());
     let summary = desk.worker().summary(thread).map_err(say)?;
     let stays = summary.pinned || summary.restored || summary.archived.is_some();
-    let rules = (!stays).then(Archiving::default);
+    let goes = !stays && desk.goes_by_itself(thread).await?;
+    let rules = goes.then(Archiving::default);
     let trouble = trouble.map(|text| View::Quiet { text });
     let shown = pull_request(&pr, merge, rules.as_ref());
     Ok(View::Column {
