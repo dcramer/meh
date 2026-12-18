@@ -132,8 +132,9 @@ main { max-width: 700px; margin: 0 auto; padding-top: 4px; padding-bottom: calc(
 .subthreads .title::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
 .subthreads .title:focus-visible { outline: none; }
 .subthreads .title:focus-visible::after { outline: 2px solid var(--focus); outline-offset: -2px; }
-.subthreads p { grid-column: 2 / -1; text-wrap: pretty; overflow-wrap: anywhere; }
+.subthreads p { grid-column: 2 / -1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .subthreads p .link { position: relative; z-index: 1; }
+.subthreads p .link:focus-visible { outline-offset: -2px; }
 .subthreads p code { font-size: 12px; }
 .subthreads .facts { text-align: right; overflow-wrap: anywhere; }
 .dot { width: 8px; height: 8px; border-radius: 50%; }
