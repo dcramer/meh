@@ -1,6 +1,7 @@
 use super::{
-    Core, Gateway, GatewayError, Moving, Result,
+    Core, Gateway, GatewayError, Result,
     handing::{Asking, Ended, Fleet, Handed, KeptBuild, Next, Percent, is_whole},
+    moving::Moving,
     store::Store,
 };
 use crate::{
