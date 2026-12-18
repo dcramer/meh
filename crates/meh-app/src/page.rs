@@ -2,9 +2,10 @@ use crate::{fence, hub::Hub, web::Web};
 use gpui_kit::*;
 use meh_client::{
     board::Board,
-    conversation::{Conversation, Own, Serves, View, Wants},
+    conversation::{Around, Conversation, Own, Serves, View, Wants},
     copies::Copies,
     said::Place,
+    tells::{Host, Platform},
 };
 use meh_proto::id::{BlobId, ThreadId};
 use serde_json::Value;
@@ -57,9 +58,14 @@ impl Page {
             (0xff, 0xff, 0xff, 0xff)
         };
         let own = Own {
-            device: "desktop",
-            frames: format!("{}/", origin("meh-app", "frame")),
-            is_rounded: true,
+            host: Host {
+                platform: Platform::Desktop,
+                has_panel: true,
+                has_settings: true,
+                is_rounded: true,
+                frames: format!("{}/", origin("meh-app", "frame")),
+            },
+            this_device: "this device",
             before_a_shown_page: meh_pages::BEFORE_A_SHOWN_PAGE,
             traces: true,
         };
@@ -142,6 +148,10 @@ impl Page {
             }
             done
         })
+    }
+
+    pub fn set_up(&mut self, around: Around, cx: &App) {
+        self.conversation.set_up(&self.hub.read(cx).board, around);
     }
 
     pub fn shows(&mut self, cx: &App) {

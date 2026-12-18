@@ -17,8 +17,8 @@ test("a step changes one line, and a turn's end folds its work above the answer"
     const wrong = [];
     let seq = ${many(3, 0).events.length}, before = 0;
     for (const [i, one] of told.entries()) {
-      if (one.live) meh.live(one.live);
-      else meh.append({ seq: ++seq, at_ms: Date.now(), ...one.event }, { ...summary, seq, now: one.event.kind === "turn_finished" ? ${JSON.stringify(OVER.now)} : ${JSON.stringify(WORKING.now)} });
+      if (one.live) meh.hear({ tell: "live", live: one.live });
+      else meh.hear({ tell: "append", event: { seq: ++seq, at_ms: Date.now(), ...one.event }, summary: { ...summary, seq, now: one.event.kind === "turn_finished" ? ${JSON.stringify(OVER.now)} : ${JSON.stringify(WORKING.now)} } });
       await new Promise(requestAnimationFrame);
       const { height } = document.querySelector(".turn:last-child").getBoundingClientRect();
       if (i > 5 && one.event?.kind === "step" && (height < before || height > before + 60)) wrong.push(i + " took " + (height - before) + " px");

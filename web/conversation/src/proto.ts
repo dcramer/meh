@@ -1,3 +1,7 @@
+export type Answering = { question: Id, text: string };
+
+export type AppReply = { "result": unknown } | { "error": string };
+
 export type Archived = "by_hand" | "merged" | "closed" | "empty" | "with_parent";
 
 export type Awaited =
@@ -123,7 +127,15 @@ export type EventKind =
 
 export type FileChange = { path: string, added: number, removed: number };
 
+export type Held =
+  | { "by": "update", device: string, left: number, of: number, until_ms: number, can_start_anyway: boolean }
+  | { "by": "updating", device: string }
+  | { "by": "away", device: string }
+  | { "by": "limit", device: string, most: number, ahead: number };
+
 export type HeldBy = "update" | "limit";
+
+export type Host = { platform: Platform, hasPanel: boolean, hasSettings: boolean, isRounded: boolean, frames: string };
 
 export type Id = string;
 
@@ -143,6 +155,12 @@ export type Live =
 
 export type ModelChoice = { model: string, effort?: string };
 
+export type Names = {
+  devices: { [key in Id]: string };
+  profiles: { [key in Id]: ProfileName };
+  models: { [key in string]: string };
+};
+
 export type Need = "sign_in" | "answer";
 
 export type Now = { needs: Need | null, doing: Doing, failed: boolean };
@@ -161,6 +179,8 @@ export type PlanItem = { text: string, status: PlanStatus };
 
 export type PlanStatus = "pending" | "doing" | "done";
 
+export type Platform = "desktop" | "mobile";
+
 export type PrCard = {
   number: number;
   url: string;
@@ -174,9 +194,23 @@ export type PrSize = { files: number, added: number, removed: number };
 
 export type PrState = "draft" | "open" | "merged" | "closed";
 
+export type ProfileName = { agent: string, name: string };
+
 export type PullRequest = { number: number, url: string, state: PrState, checks: Checks, changes_requested: boolean };
 
 export type Sender = { thread: Id, title: string };
+
+export type Sending = {
+  content: Array<Block>;
+  id: Id;
+  at_ms: number;
+  queued: boolean;
+  starts: boolean;
+  goes_back: boolean;
+  busy: boolean;
+  waits: string | null;
+  not_sent: string | null;
+};
 
 export type Size = { width: number, height: number };
 
@@ -223,7 +257,35 @@ export type Summary = {
   pr: PullRequest | null;
 };
 
+export type Tell =
+  | { "tell": "start", token: string, host: Host, theme: Theme, pace: number, names: Names }
+  | { "tell": "load", thread: Id, summary: Summary, events: Array<Event>, place: Place | null, sending: Array<Sending> }
+  | { "tell": "only", thread: Id, at: BlockRef, block: Block }
+  | { "tell": "append", event: Event, summary: Summary }
+  | { "tell": "older", events: Array<Event> }
+  | { "tell": "turn", seq: number, events: Array<Event> | null }
+  | { "tell": "step", seq: number, step: Step | null }
+  | { "tell": "live", live: Live }
+  | { "tell": "summary", summary: Summary }
+  | { "tell": "sending", messages: Array<Sending> }
+  | { "tell": "pullRequest", thread: Id, card: PrCard | null }
+  | { "tell": "subthreads", thread: Id, now: { [key in Id]: SubthreadNow } }
+  | { "tell": "held", thread: Id, held: Held | null }
+  | { "tell": "theme", theme: Theme }
+  | { "tell": "names", names: Names }
+  | { "tell": "computer", name: string | null }
+  | { "tell": "inset", bottom: number, joined: boolean }
+  | { "tell": "choose", number: number | null }
+  | { "tell": "answering", answer: Answering | null }
+  | { "tell": "reply", text: string }
+  | { "tell": "find", seq: number, words: Array<string> }
+  | { "tell": "latest" }
+  | { "tell": "dismiss" }
+  | { "tell": "appReply", id: number, reply: AppReply };
+
 export type Tests = { passed: number, failed: number };
+
+export type Theme = "light" | "dark";
 
 export type Usage = { input: number, output: number, cache_read: number, cache_write: number, cost_micros?: number };
 

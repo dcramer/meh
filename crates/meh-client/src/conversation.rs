@@ -7,6 +7,7 @@ use crate::{
     frames,
     holds::{self, Held},
     link::{Asked, Following, Link, Since},
+    names::Names,
     on_page::OnPage,
     opening::{Opening, Screen},
     outbox::is_starting,
@@ -15,6 +16,7 @@ use crate::{
     sending::Sending,
     subthreads,
     tabs::Things,
+    tells::{Answering, AppReply, Host, Tells, Theme},
 };
 use meh_link::{
     api::{StartThread, ThreadNews, TurnPage, for_thread},
@@ -29,8 +31,7 @@ use meh_proto::{
     thread::Summary,
 };
 use rand::RngExt as _;
-use serde::Serialize;
-use serde_json::{Value, json, value::RawValue};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -48,11 +49,24 @@ pub trait View {
 }
 
 pub struct Own {
-    pub device: &'static str,
-    pub frames: String,
-    pub is_rounded: bool,
+    pub host: Host,
+    pub this_device: &'static str,
     pub before_a_shown_page: &'static str,
     pub traces: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Around {
+    pub theme: Theme,
+    pub pace: f32,
+    pub models: BTreeMap<String, String>,
+    pub workers_here: BTreeSet<DeviceId>,
+}
+
+struct Setup {
+    theme: Theme,
+    pace: f32,
+    names: Names,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,12 +75,6 @@ pub enum Waiting {
     Loading,
     Offline,
     Gone,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-struct Answering {
-    question: QuestionId,
-    text: String,
 }
 
 impl From<&Answer> for Answering {
@@ -257,13 +265,14 @@ pub struct Conversation<V> {
     comes: UnboundedSender<Came>,
     following: Option<Following<()>>,
     asked_before: Option<u64>,
-    setup: Value,
+    setup: Option<Setup>,
+    workers_here: BTreeSet<DeviceId>,
     inset: (f32, bool),
     number: Option<usize>,
     state: String,
     closable: bool,
     queues: bool,
-    elsewhere: Option<String>,
+    computer: Option<String>,
     pr: Option<(ThreadId, Option<PrCard>)>,
     subthreads: Option<(ThreadId, BTreeMap<ThreadId, subthreads::Now>)>,
     held: Option<(ThreadId, Option<Held>)>,
@@ -307,13 +316,14 @@ impl<V: View> Conversation<V> {
             comes,
             following: None,
             asked_before: None,
-            setup: Value::Null,
+            setup: None,
+            workers_here: BTreeSet::new(),
             inset: (0., false),
             number: None,
             state: String::new(),
             closable: false,
             queues: false,
-            elsewhere: None,
+            computer: None,
             pr: None,
             subthreads: None,
             held: None,
@@ -364,43 +374,50 @@ impl<V: View> Conversation<V> {
         self.is_shown() && self.queues
     }
 
-    fn call(&self, method: &str, arguments: &[&dyn erased::Json]) {
+    fn tell(&self, tells: &Tells) {
         if self.ready {
-            let arguments: Vec<_> = arguments.iter().map(|value| value.json()).collect();
-            self.view
-                .run(&format!("meh.{method}({})", arguments.join(",")));
+            self.run(tells.script());
         }
     }
 
-    pub fn set_up(&mut self, theme: &str, pace: f32, names: Value) {
-        let setup = json!({
-            "token": self.token,
-            "theme": theme,
-            "motion": "system",
-            "pace": pace,
-            "capabilities": {"device": self.own.device, "frames": self.own.frames},
-            "names": names,
-        });
-        if self.setup == setup {
-            return;
+    fn run(&self, script: Option<String>) {
+        if let Some(script) = script {
+            self.view.run(&script);
         }
-        let was = std::mem::replace(&mut self.setup, setup);
-        if was.is_null() {
-            return self.begin();
+    }
+
+    pub fn set_up(&mut self, board: &Board, around: Around) {
+        let own = board.link.as_ref().map(|link| link.paired().device);
+        let own = own.map(|own| (own, self.own.this_device));
+        let names = Names::of(&board.index, own, around.models);
+        let Around { theme, pace, .. } = around;
+        self.workers_here = around.workers_here;
+        let has_new_names = self.setup.as_ref().is_some_and(|was| was.names != names);
+        match self.setup.replace(Setup { theme, pace, names }) {
+            None => self.begin(),
+            Some(was) if was.theme != theme => self.tell(&Tells::Theme { theme }),
+            Some(_) => {}
         }
-        for part in ["theme", "names"] {
-            if was[part] != self.setup[part] {
-                self.call(part, &[&self.setup[part]]);
-            }
+        if let Some(Setup { names, .. }) = self.setup.as_ref().filter(|_| has_new_names) {
+            self.tell(&Tells::Names { names });
         }
+        self.names_the_computer(board);
     }
 
     fn begin(&self) {
-        self.call("start", &[&self.setup]);
-        self.call("inset", &[&self.inset.0, &self.inset.1]);
-        self.call("round", &[&self.own.is_rounded]);
-        self.call("place", &[&self.elsewhere]);
-        self.call("choose", &[&self.number]);
+        let Some(Setup { theme, pace, names }) = &self.setup else {
+            return;
+        };
+        self.tell(&Tells::Start {
+            token: &self.token,
+            host: &self.own.host,
+            theme: *theme,
+            pace: *pace,
+            names,
+        });
+        self.tell_inset();
+        self.tell_computer();
+        self.tell_number();
         self.tell_pr();
         self.tell_subthreads();
         self.tell_held();
@@ -411,39 +428,67 @@ impl<V: View> Conversation<V> {
         let inset = (bottom.round(), can_join);
         if self.inset != inset {
             self.inset = inset;
-            self.call("inset", &[&inset.0, &inset.1]);
+            self.tell_inset();
         }
     }
 
-    pub fn set_elsewhere(&mut self, computer: Option<String>) {
-        if self.elsewhere != computer {
-            self.elsewhere = computer;
-            self.call("place", &[&self.elsewhere]);
+    fn tell_inset(&self) {
+        let (bottom, joined) = self.inset;
+        self.tell(&Tells::Inset { bottom, joined });
+    }
+
+    fn names_the_computer(&mut self, board: &Board) {
+        let thread = self.thread();
+        let listed = thread.and_then(|thread| board.index.threads.get(&thread));
+        let worker = listed.map(|listed| listed.worker);
+        let away = worker.filter(|worker| !self.workers_here.contains(worker));
+        let device = away.and_then(|worker| board.index.state.devices.get(&worker));
+        let computer = device.map(|device| device.name.clone());
+        if self.computer != computer {
+            self.computer = computer;
+            self.tell_computer();
         }
+    }
+
+    fn tell_computer(&self) {
+        let name = self.computer.as_deref();
+        self.tell(&Tells::Computer { name });
     }
 
     pub fn set_number(&mut self, number: Option<usize>) {
         if self.number != number {
             self.number = number;
-            self.call("choose", &[&number]);
+            self.tell_number();
         }
+    }
+
+    fn tell_number(&self) {
+        let number = self.number;
+        self.tell(&Tells::Choose { number });
     }
 
     fn tell_pr(&self) {
         if let Some((thread, card)) = &self.pr {
-            self.call("pullRequest", &[thread, card]);
+            self.tell(&Tells::PullRequest {
+                thread: *thread,
+                card: card.as_ref(),
+            });
         }
     }
 
     fn tell_subthreads(&self) {
-        if let Some((of, now)) = &self.subthreads {
-            self.call("subthreads", &[of, now]);
+        if let Some((thread, now)) = &self.subthreads {
+            let thread = *thread;
+            self.tell(&Tells::Subthreads { thread, now });
         }
     }
 
     fn tell_held(&self) {
         if let Some((thread, held)) = &self.held {
-            self.call("held", &[thread, held]);
+            self.tell(&Tells::Held {
+                thread: *thread,
+                held: held.as_ref(),
+            });
         }
     }
 
@@ -456,6 +501,7 @@ impl<V: View> Conversation<V> {
     }
 
     pub fn shows(&mut self, board: &Board) {
+        self.names_the_computer(board);
         let Some(thread) = self.thread().filter(|_| self.only.is_none()) else {
             return;
         };
@@ -515,7 +561,8 @@ impl<V: View> Conversation<V> {
     }
 
     fn tell_answering(&self) {
-        self.call("answering", &[&self.answering]);
+        let answer = self.answering.as_ref();
+        self.tell(&Tells::Answering { answer });
     }
 
     fn show_unsent(&mut self, thread: ThreadId, board: &Board) {
@@ -526,12 +573,19 @@ impl<V: View> Conversation<V> {
         }
         let is_new = self.lock().sending.update(thread, rows, board.outbox());
         if is_new && self.shown {
-            self.call("sending", &[&self.sending_in(thread)]);
+            self.tell_sending(thread);
         }
     }
 
-    fn sending_in(&self, thread: ThreadId) -> erased::Ready {
-        erased::ready(&self.lock().sending.items(thread))
+    fn tell_sending(&self, thread: ThreadId) {
+        if self.ready {
+            let script = {
+                let open = self.lock();
+                let messages = &open.sending.items(thread);
+                Tells::Sending { messages }.script()
+            };
+            self.run(script);
+        }
     }
 
     fn starts_now(&mut self, thread: ThreadId) {
@@ -557,7 +611,9 @@ impl<V: View> Conversation<V> {
     fn tell_summary(&mut self) {
         let now = self.on_page();
         if self.shown && self.told != now {
-            self.call("summary", &[&now]);
+            if let Some(summary) = &now {
+                self.tell(&Tells::Summary { summary });
+            }
             self.told = now;
         }
     }
@@ -694,7 +750,8 @@ impl<V: View> Conversation<V> {
 
     fn tell_what_to_find(&mut self) {
         if let Some((seq, words)) = self.finds.take() {
-            self.call("find", &[&seq, &words]);
+            let words = &words;
+            self.tell(&Tells::Find { seq, words });
         }
     }
 
@@ -724,30 +781,42 @@ impl<V: View> Conversation<V> {
             opening.map(|opening| opening.step(name))
         };
         if let (Some((at, block)), Some(thread)) = (&self.only, self.thread()) {
-            self.call("only", &[&thread, at, block]);
+            let at = *at;
+            self.tell(&Tells::Only { thread, at, block });
             self.drawing = step(DRAW);
             return;
         }
-        let Some(thread) = self.thread().filter(|_| self.lock().copy.is_some()) else {
+        let Some(summary) = self.on_page() else {
             return;
         };
         let handing_over = step("hand over");
-        let (events, count) = self
-            .read(|copy| (erased::ready(&copy.events), copy.events.len()))
-            .unwrap_or_default();
-        if let Some(handing_over) = &handing_over {
-            handing_over.record("meh.bytes", events.0.len());
+        let handed_over = {
+            let open = self.lock();
+            let (Some(thread), Some(copy)) = (open.thread, &open.copy) else {
+                return;
+            };
+            let load = Tells::Load {
+                thread,
+                summary: &summary,
+                events: &copy.events,
+                place: self.place.as_ref(),
+                sending: &open.sending.items(thread),
+            };
+            let script = self.ready.then(|| load.script()).flatten();
+            (script, copy.events.len())
+        };
+        let (script, count) = handed_over;
+        if let (Some(handing_over), Some(script)) = (&handing_over, &script) {
+            handing_over.record("meh.bytes", script.len());
         }
-        let now = self.on_page();
-        let sending = self.sending_in(thread);
-        self.call("load", &[&thread, &now, &events, &self.place, &sending]);
+        self.run(script);
         drop(handing_over);
         let drawing = step(DRAW);
         if let Some(opening) = &self.opening {
             opening.has_events(count);
         }
         self.drawing = drawing;
-        self.told = now;
+        self.told = Some(summary);
         if self.ready {
             self.tell_what_to_find();
         }
@@ -761,17 +830,21 @@ impl<V: View> Conversation<V> {
         match what {
             What::News(news) => self.news(news),
             What::Older(page) => self.take_older(*page),
-            What::Step(seq, step) => self.call("step", &[&seq, &step]),
+            What::Step(seq, step) => {
+                let step = step.as_ref();
+                self.tell(&Tells::Step { seq, step });
+            }
             What::Turn(seq, turn) => {
                 let whole = turn.and_then(|turn| self.change(|copy| copy.put_turn(turn)));
-                self.call("turn", &[&seq, &whole]);
+                let events = whole.as_deref();
+                self.tell(&Tells::Turn { seq, events });
             }
             What::AppAnswered(id, answer) => {
-                let reply = match answer {
-                    Ok(result) => json!({"result": result}),
-                    Err(error) => json!({"error": board.why(&error)}),
+                let reply = &match answer {
+                    Ok(result) => AppReply::Result(result),
+                    Err(error) => AppReply::Error(board.why(&error)),
                 };
-                self.call("appReply", &[&id, &reply]);
+                self.tell(&Tells::AppReply { id, reply });
             }
         }
     }
@@ -787,7 +860,7 @@ impl<V: View> Conversation<V> {
                 }
             }
             ThreadNews::Event { event } => self.event(event),
-            ThreadNews::Live { live } => self.call("live", &[&live]),
+            ThreadNews::Live { live } => self.tell(&Tells::Live { live: &live }),
             ThreadNews::CaughtUp => {
                 self.waiting = Waiting::No;
                 self.asked_before = None;
@@ -836,7 +909,10 @@ impl<V: View> Conversation<V> {
         self.goes_by_the_list();
         if added.is_ok() && self.shown {
             let now = self.on_page();
-            self.call("append", &[&event, &now]);
+            if let Some(summary) = &now {
+                let event = &event;
+                self.tell(&Tells::Append { event, summary });
+            }
             self.told = now;
         }
     }
@@ -876,7 +952,7 @@ impl<V: View> Conversation<V> {
             return;
         }
         if self.shown {
-            self.call("older", &[&older]);
+            self.tell(&Tells::Older { events: &older });
         }
         self.bring_older();
     }
@@ -910,9 +986,7 @@ impl<V: View> Conversation<V> {
         self.ready = true;
         self.starting_view = None;
         (self.closable, self.queues) = (false, false);
-        if !self.setup.is_null() {
-            self.begin();
-        }
+        self.begin();
         if self.waiting == Waiting::No || self.shown {
             self.load();
         }
@@ -948,7 +1022,7 @@ impl<V: View> Conversation<V> {
             | Said::CancelWait { .. }
             | Said::Suggestion { .. }
             | Said::StopTask { .. } => {
-                self.tell(thread, &said, board);
+                self.asks_for(thread, &said, board);
                 return None;
             }
             Said::Resume | Said::AskToFix { .. } => {
@@ -962,9 +1036,9 @@ impl<V: View> Conversation<V> {
                     let missed = copy.events.iter().filter(is_missing);
                     missed.cloned().collect::<Vec<_>>()
                 };
-                let now = self.on_page();
-                for event in self.read(missed)? {
-                    self.call("append", &[&event, &now]);
+                let summary = &self.on_page()?;
+                for event in &self.read(missed)? {
+                    self.tell(&Tells::Append { event, summary });
                 }
                 return None;
             }
@@ -1053,7 +1127,7 @@ impl<V: View> Conversation<V> {
         })
     }
 
-    fn tell(&mut self, thread: ThreadId, said: &Said, board: &mut Board) {
+    fn asks_for(&mut self, thread: ThreadId, said: &Said, board: &mut Board) {
         let command = said.command(self.lock().events());
         if let Some(command) = command {
             board.tell(thread, command);
@@ -1116,16 +1190,16 @@ impl<V: View> Conversation<V> {
         if board.answers().is_going(question) {
             return Err("Your answer is on its way".into());
         }
-        self.call("reply", &[&text]);
+        self.tell(&Tells::Reply { text });
         Ok(())
     }
 
     pub fn latest(&self) {
-        self.call("latest", &[]);
+        self.tell(&Tells::Latest);
     }
 
     pub fn dismiss(&self) {
-        self.call("dismiss", &[]);
+        self.tell(&Tells::Dismiss);
     }
 
     pub fn choice(&self, question: QuestionId, number: usize) -> Option<String> {
@@ -1152,34 +1226,5 @@ impl<V: View> Conversation<V> {
 
     pub fn read_things(&self, things: &mut Things) {
         self.read(|copy| things.read(&copy.events));
-    }
-}
-
-mod erased {
-    use super::{RawValue, Serialize};
-
-    pub trait Json {
-        fn json(&self) -> String;
-    }
-
-    impl<T: Serialize> Json for T {
-        fn json(&self) -> String {
-            serde_json::to_string(self).unwrap_or_else(|_| "null".into())
-        }
-    }
-
-    #[derive(Default)]
-    pub struct Ready(pub String);
-
-    pub fn ready(value: &impl Serialize) -> Ready {
-        Ready(value.json())
-    }
-
-    impl Serialize for Ready {
-        fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
-            let value: &RawValue =
-                serde_json::from_str(&self.0).map_err(serde::ser::Error::custom)?;
-            value.serialize(to)
-        }
     }
 }

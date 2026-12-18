@@ -177,7 +177,7 @@ impl Shell {
         self.at = At::New(Some(project));
         self.remember_project(project, cx);
         self.side_opened(window, cx);
-        self.tell_page_names(cx);
+        self.tell_pages_whats_around(cx);
         self.focus_main(window, cx);
         self.ask_for_models(window, cx);
         cx.notify();

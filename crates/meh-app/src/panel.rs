@@ -657,7 +657,7 @@ impl Shell {
                 self.side.larges.extend(large.map(|large| (at, large)));
             }
         }
-        self.tell_page_names(cx);
+        self.tell_pages_whats_around(cx);
     }
 
     pub fn web_failed(&mut self, failed: &Weak<Web>, why: &str, cx: &mut Context<Self>) {

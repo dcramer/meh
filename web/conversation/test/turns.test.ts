@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Item, type ItemOf, type Turn, lead, stateOf, stillIn, stretches } from "../src/items.ts";
-import type { Sending } from "../src/bridge.ts";
-import type { Block, Event, EventKind, PrCard, SubthreadEnd, SubthreadNow } from "../src/proto.ts";
+import type { Block, Event, EventKind, PrCard, Sending, SubthreadEnd, SubthreadNow } from "../src/proto.ts";
 import { Turns } from "../src/turns.ts";
 import { Log } from "../src/log.ts";
 import { made, worked } from "../src/words.ts";

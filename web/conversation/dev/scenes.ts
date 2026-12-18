@@ -1,5 +1,4 @@
-import type { Held, Names } from "../src/bridge.ts";
-import type { Block, Event, EventKind, Now, Pause, PrCard, SubthreadNow, Summary, Usage } from "../src/proto.ts";
+import type { Block, Event, EventKind, Held, Names, Now, Pause, PrCard, SubthreadNow, Summary, Usage } from "../src/proto.ts";
 import { HOSTILE_APP, HOSTILE_MARKDOWN } from "./hostile.ts";
 
 export interface Scene {

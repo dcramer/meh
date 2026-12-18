@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { WORKING } from "../../dev/scenes.ts";
 import { many } from "../../dev/script.ts";
-import type { Event } from "../../src/proto.ts";
+import type { Event, Platform } from "../../src/proto.ts";
 import { outlined, told } from "../from-rust.ts";
 import type { Tab } from "./chrome.ts";
 import { calls, frame, start } from "./host.ts";
@@ -21,8 +21,9 @@ const SHORT = later(outlined);
 const WHOLE = later(told);
 const [first, second] = SHORT.filter((event) => event.kind === "turn_finished").map(({ seq }) => seq) as [number, number];
 
-const open = (events = [...older, ...SHORT], height = 900) => host.open("long", {
+const open = (events = [...older, ...SHORT], height = 900, platform: Platform = "desktop") => host.open("long", {
   height,
+  platform,
   edit: (scene) => {
     const last = WHOLE.at(-1)!.seq;
     Object.assign(scene, { events, summary: { ...scene.summary, seq: last, ...WORKING } });
@@ -31,7 +32,7 @@ const open = (events = [...older, ...SHORT], height = 900) => host.open("long", 
 
 const asked = async (tab: Tab) => (await calls(tab)).flatMap((call) => (call.call === "needTurn" ? [call.seq] : []));
 const brings = (tab: Tab, seq: number, from: number, to: number) =>
-  tab.run(`meh.turn(${seq}, ${JSON.stringify(WHOLE.filter((event) => event.seq >= from && event.seq <= to))}); ${frame}`);
+  tab.run(`meh.hear({ tell: "turn", seq: ${seq}, events: ${JSON.stringify(WHOLE.filter((event) => event.seq >= from && event.seq <= to))} }); ${frame}`);
 const fold = (nth: number) => `[...document.querySelectorAll(".fold > button")].at(${nth})`;
 const topOf = (tab: Tab, node: string) => tab.run<number>(`return ${node}.getBoundingClientRect().top`);
 const says = (tab: Tab) => tab.run<string>(`return document.querySelector(".log").innerText`);
@@ -70,7 +71,7 @@ test("work that can't be loaded says so, and you can try again", async () => {
   const { tab } = await open();
   await tab.run(`${fold(-1)}.click(); ${frame}`);
   const [seq] = await asked(tab);
-  await tab.run(`meh.turn(${seq}, null); ${frame}`);
+  await tab.run(`meh.hear({ tell: "turn", seq: ${seq}, events: null }); ${frame}`);
   assert.match(await says(tab), /Couldn't load this\. The device it's on may be offline\. Try again/);
   await tab.run(`[...document.querySelectorAll(".log .link")].find((node) => node.textContent === "Try again").click(); ${frame}`);
   assert.deepEqual(await asked(tab), [seq, seq]);
@@ -86,7 +87,7 @@ test("older turns come in above what you read, which stays put", async () => {
   const answer = `[...document.querySelectorAll(".agent p")].find((node) => node.textContent === "Here's what I'd do.")`;
   const before = await topOf(tab, answer);
   const height = await tab.run<number>("return document.querySelector('.scroll').scrollHeight");
-  await tab.run(`meh.older(${JSON.stringify(older)}); ${frame}`);
+  await tab.run(`meh.hear({ tell: "older", events: ${JSON.stringify(older)} }); ${frame}`);
   assert.ok(Math.abs((await topOf(tab, answer)) - before) < 1);
   assert.ok((await tab.run<number>("return document.querySelector('.scroll').scrollHeight")) > height + 1000);
   assert.equal(await tab.run("return document.querySelector('main').firstElementChild.hidden"), true);
@@ -96,14 +97,13 @@ test("older turns come in above what you read, which stays put", async () => {
 });
 
 test("on a phone, older turns wait until the scrolling has come to rest", async () => {
-  const { tab } = await open(SHORT, 300);
+  const { tab } = await open(SHORT, 300, "mobile");
   const height = () => tab.run<number>("return document.querySelector('.scroll').scrollHeight");
-  await tab.run(`meh.capabilities({ device: "phone", frames: null });
-    document.querySelector(".scroll").scrollTop = 80; ${atRest}
+  await tab.run(`document.querySelector(".scroll").scrollTop = 80; ${atRest}
     window.touched = document.querySelector(".agent p");
     touched.dispatchEvent(new TouchEvent("touchstart", { bubbles: true }));`);
   const before = await height();
-  await tab.run(`meh.older(${JSON.stringify(older)}); ${atRest}`);
+  await tab.run(`meh.hear({ tell: "older", events: ${JSON.stringify(older)} }); ${atRest}`);
   assert.equal(await height(), before, "a finger holds it");
   const waited = await tab.run<number>(`touched.dispatchEvent(new TouchEvent("touchend", { bubbles: true }));
     const box = document.querySelector(".scroll");
@@ -128,8 +128,8 @@ test("on a phone, older turns wait until the scrolling has come to rest", async 
 test("a place in a turn that isn't here yet is found once it is", async () => {
   const { tab, scene } = await open(SHORT);
   const place = { key: older.find((event) => event.kind === "user_message")!.id, offset: 40 };
-  await tab.run(`meh.load(${JSON.stringify(scene.thread)}, ${JSON.stringify(scene.summary)}, ${JSON.stringify(SHORT)}, ${JSON.stringify(place)});
-    meh.older(${JSON.stringify(older)}); ${frame}`);
+  await tab.run(`meh.hear({ tell: "load", thread: ${JSON.stringify(scene.thread)}, summary: ${JSON.stringify(scene.summary)}, events: ${JSON.stringify(SHORT)}, place: ${JSON.stringify(place)}, sending: [] });
+    meh.hear({ tell: "older", events: ${JSON.stringify(older)} }); ${frame}`);
   const at = await topOf(tab, `document.querySelector('[data-key="${place.key}"]')`);
   assert.ok(at >= 0 && at < 200, String(at));
   assert.deepEqual(tab.errors, []);
@@ -137,10 +137,10 @@ test("a place in a turn that isn't here yet is found once it is", async () => {
 
 test("what's being written goes on while a turn above it comes in", async () => {
   const { tab } = await open();
-  await tab.run(`meh.live({ live: "text", message: "m", append: "Half of it\\n\\nis" }); ${frame} ${fold(-1)}.click(); ${frame}`);
+  await tab.run(`meh.hear({ tell: "live", live: { live: "text", message: "m", append: "Half of it\\n\\nis" } }); ${frame} ${fold(-1)}.click(); ${frame}`);
   const [seq] = await asked(tab);
   await brings(tab, seq!, first + 1, second);
-  await tab.run(`meh.live({ live: "text", message: "m", append: " here.\\n\\nAnd" }); ${frame}`);
+  await tab.run(`meh.hear({ tell: "live", live: { live: "text", message: "m", append: " here.\\n\\nAnd" } }); ${frame}`);
   assert.match(await says(tab), /Half of it\s+is here\./);
   assert.deepEqual(tab.errors, []);
 });
@@ -148,7 +148,7 @@ test("what's being written goes on while a turn above it comes in", async () => 
 test("finding something in work that isn't here brings it and goes there", async () => {
   const { tab } = await open();
   const run = WHOLE.find((event) => event.kind === "step" && event.id === "a" && event.status === "failed")!;
-  await tab.run(`meh.find(${run.seq}, ["make"]); ${frame}`);
+  await tab.run(`meh.hear({ tell: "find", seq: ${run.seq}, words: ["make"] }); ${frame}`);
   const [seq] = await asked(tab);
   await brings(tab, seq!, older.length + 1, first);
   assert.equal(await tab.run("return [...CSS.highlights.get('found')].map(String)[0]"), "make");
@@ -157,9 +157,9 @@ test("finding something in work that isn't here brings it and goes there", async
 
 test("something in work that can't be loaded is found by its turn", async () => {
   const { tab } = await open();
-  await tab.run(`meh.find(${older.length + 5}, ["make"]); ${frame}`);
+  await tab.run(`meh.hear({ tell: "find", seq: ${older.length + 5}, words: ["make"] }); ${frame}`);
   const [seq] = await asked(tab);
-  await tab.run(`meh.turn(${seq}, null); ${frame}`);
+  await tab.run(`meh.hear({ tell: "turn", seq: ${seq}, events: null }); ${frame}`);
   const top = await topOf(tab, `document.querySelector('[data-key="turn ${older.length + 2}"]')`);
   assert.ok(top > -400 && top < 900, String(top));
   assert.deepEqual(tab.errors, []);

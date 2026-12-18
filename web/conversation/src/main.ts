@@ -2,7 +2,7 @@ import { Aloud } from "./aloud.ts";
 import { AppFrames } from "./app-frame.ts";
 import { Asks, WholeSteps } from "./asks.ts";
 import { Background } from "./background.ts";
-import type { AppReply, Capabilities, Held, Motion, Names, Page, Posted, Sending, Setup, Theme } from "./bridge.ts";
+import type { Page, Posted } from "./bridge.ts";
 import { drawWhole } from "./cards.ts";
 import { Dock } from "./dock.ts";
 import { el, icon } from "./dom.ts";
@@ -11,8 +11,8 @@ import { Log } from "./log.ts";
 import type { ViewContext } from "./item-view.ts";
 import { onSystemMotion } from "./motion.ts";
 import { openAround } from "./markdown-view.ts";
-import { setPlace } from "./place.ts";
-import type { BlockRef, Call, Event, Id, Place, PrCard, SubthreadNow, Summary } from "./proto.ts";
+import { setComputer } from "./computer.ts";
+import type { AppReply, BlockRef, Call, Event, Held, Host, Id, Names, Place, PrCard, Sending, SubthreadNow, Summary, Tell, Theme } from "./proto.ts";
 import { lineWith, pointOut } from "./found.ts";
 import { Scroll } from "./scroll.ts";
 import { SendingView, goesInTray, inTray } from "./sending.ts";
@@ -36,7 +36,7 @@ const MINUTES_CHANGE_MS = 10_000;
 let token: string | null = null;
 let thread: Id | null = null;
 let theme: Theme = "dark";
-let capabilities: Capabilities = { device: "desktop", frames: null };
+let host: Host = { platform: "desktop", hasPanel: false, hasSettings: false, isRounded: false, frames: "" };
 let names: Names = { devices: {}, profiles: {}, models: {} };
 let summary: Summary | null = null;
 let whole = false;
@@ -68,23 +68,17 @@ addEventListener("unhandledrejection", (event) => broke(event.reason));
 let calls = 0;
 const waiting = new Map<number, (reply: AppReply) => void>();
 
-const hasPanel = () => capabilities.device === "desktop";
-
 const frames = new AppFrames({
   get theme() {
     return theme;
   },
-  get capabilities() {
-    return capabilities;
+  get host() {
+    return host;
   },
   get whole() {
     return whole;
   },
-  get hasPanel() {
-    return hasPanel();
-  },
-  frameUrl: ({ seq, index }: BlockRef) =>
-    capabilities.frames && thread ? `${capabilities.frames}${thread}/${seq}/${index}` : null,
+  frameUrl: ({ seq, index }: BlockRef) => (thread ? `${host.frames}${thread}/${seq}/${index}` : null),
   callApp: (block, method, params) =>
     new Promise((resolve) => {
       const id = ++calls;
@@ -108,7 +102,7 @@ const context: ViewContext = {
   opened,
   mood,
   get hasPanel() {
-    return hasPanel();
+    return host.hasPanel;
   },
   get names() {
     return names;
@@ -215,7 +209,7 @@ function drawSending() {
 let saidHeld = "";
 function drawHeld() {
   const isWaiting = turns.last?.state !== "running" && held?.of === thread;
-  saidHeld = heldLine.update(isWaiting ? held!.now : null, !opening, capabilities.device === "desktop");
+  saidHeld = heldLine.update(isWaiting ? held!.now : null, !opening, host.hasSettings);
 }
 
 function dropWhatLanded() {
@@ -349,8 +343,6 @@ function setTheme(next: Theme) {
   root.dataset.theme = next;
 }
 
-const setMotion = (next: Motion) => void (root.dataset.motion = next);
-
 let toldMotion = false;
 function tellMotion() {
   if (toldMotion) return;
@@ -359,7 +351,7 @@ function tellMotion() {
 }
 
 function whenStill(change: () => void) {
-  if (capabilities.device === "phone") scroll.whenStill(change);
+  if (host.platform === "mobile") scroll.whenStill(change);
   else change();
 }
 
@@ -419,16 +411,14 @@ function tellDrawn(began: number) {
   requestAnimationFrame(() => setTimeout(() => send({ call: "drawn", script })));
 }
 
-const page: Page = {
-  start(setup: Setup) {
-    token = setup.token;
-    capabilities = setup.capabilities;
-    names = setup.names;
-    setTheme(setup.theme);
-    setMotion(setup.motion);
-    root.style.setProperty("--pace", String(setup.pace ?? 1));
+const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void } = {
+  start(told) {
+    ({ token, host, names } = told);
+    setTheme(told.theme);
+    root.style.setProperty("--pace", String(told.pace));
+    root.toggleAttribute("data-rounded", host.isRounded);
   },
-  load(id, next, events, place, unsent = []) {
+  load({ thread: id, summary: next, events, place, sending: unsent }) {
     const began = performance.now();
     for (const resolve of waiting.values()) resolve({ error: "The thread was closed." });
     waiting.clear();
@@ -464,43 +454,43 @@ const page: Page = {
     tellMotion();
     tellDrawn(began);
   },
-  only(id, ref, block) {
+  only({ thread: id, at, block }) {
     const began = performance.now();
     thread = id;
     whole = true;
     frames.clear();
-    document.body.replaceChildren(drawWhole(block, ref, { send, frames, hasPanel: hasPanel() }));
+    document.body.replaceChildren(drawWhole(block, at, { send, frames, hasPanel: host.hasPanel }));
     tellDrawn(began);
   },
-  step(seq, step) {
+  step({ seq, step }) {
     wholeSteps.came(seq, step);
     pointAgain();
   },
-  turn(seq, events) {
+  turn({ seq, events }) {
     whenStill(() => wholeTurns.came(seq, events && put(events, conversation.foldOver(seq)) ? true : null));
   },
-  older(events) {
+  older({ events }) {
     whenStill(() => {
       if (put(events) && returning && scroll.following) openAt(returning);
     });
   },
-  append(event, next) {
+  append({ event, summary: next }) {
     if (!thread || !summary) return;
     add([event], next, true);
     dropWhatLanded();
     draw();
   },
-  summary(next) {
+  summary({ summary: next }) {
     if (!summary) return;
     summary = next;
     draw();
   },
-  sending(messages) {
+  sending({ messages }) {
     if (!thread) return;
     sending = messages.filter((message) => turns.isStillSending(message));
     draw();
   },
-  live(next) {
+  live({ live: next }) {
     if (!thread) return;
     if (next.live === "trouble") return setMood(false, next.text);
     if (next.live === "thinking") return setMood(true);
@@ -510,67 +500,67 @@ const page: Page = {
     turns.hear(next, Date.now());
     draw();
   },
-  pullRequest(id, card) {
+  pullRequest({ thread: id, card }) {
     pullRequest = { thread: id, card };
     if (id !== thread || !summary) return;
     turns.showPr(card);
     draw();
   },
-  subthreads(id, now) {
+  subthreads({ thread: id, now }) {
     subthreads = { of: id, now };
     if (id !== thread || !summary) return;
     turns.showSubthreads(now);
     draw();
   },
-  held(id, now) {
+  held({ thread: id, held: now }) {
     held = { of: id, now };
     draw();
   },
-  theme(next) {
+  theme({ theme: next }) {
     setTheme(next);
     frames.changed();
   },
-  motion: setMotion,
-  capabilities(next) {
-    capabilities = next;
-    frames.changed();
-  },
-  names(next) {
+  names({ names: next }) {
     names = next;
     conversation.rename();
     draw();
   },
-  round(corners) {
-    root.toggleAttribute("data-rounded", corners);
-  },
-  inset(bottom, joined = false) {
+  inset({ bottom, joined }) {
     scroll.resize(() => {
       root.toggleAttribute("data-joined", joined);
       root.style.setProperty("--inset", `${Math.max(0, bottom)}px`);
     });
   },
-  place: setPlace,
-  answering(answer) {
+  computer({ name }) {
+    setComputer(name);
+  },
+  answering({ answer }) {
     dock.sending(answer);
   },
-  reply(text) {
+  reply({ text }) {
     scroll.toBottom();
     dock.answer(text);
   },
-  choose(number) {
+  choose({ number }) {
     dock.choose(number);
   },
   latest() {
     scroll.toBottom();
   },
-  find(seq, words) {
+  find({ seq, words }) {
     wanted = { seq, words };
     goToWanted();
   },
   dismiss,
-  appReply(id, reply) {
+  appReply({ id, reply }) {
     waiting.get(id)?.(reply);
     waiting.delete(id);
+  },
+};
+
+const page: Page = {
+  hear<K extends Tell["tell"]>(told: Extract<Tell, { tell: K }>) {
+    hears[told.tell as K](told);
   },
 };
 

@@ -23,8 +23,8 @@ test("two hundred steps move nothing you're reading, and swap nothing that's run
     let seq = ${before}, reading = null, moved = 0, steps = 0, running = null, ring = null;
 
     for (const [i, one] of told.entries()) {
-      if (one.live) meh.live(one.live);
-      else meh.append({ seq: ++seq, at_ms: Date.now(), ...one.event }, { ...summary, seq, now: one.event.kind === "turn_finished" ? ${JSON.stringify(OVER.now)} : ${JSON.stringify(WORKING.now)} });
+      if (one.live) meh.hear({ tell: "live", live: one.live });
+      else meh.hear({ tell: "append", event: { seq: ++seq, at_ms: Date.now(), ...one.event }, summary: { ...summary, seq, now: one.event.kind === "turn_finished" ? ${JSON.stringify(OVER.now)} : ${JSON.stringify(WORKING.now)} } });
       await new Promise(requestAnimationFrame);
       const turn = document.querySelector(".turn:last-child");
       const what = i + " " + (one.live?.live ?? one.event.kind);

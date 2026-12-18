@@ -1,6 +1,5 @@
-import type { Held, Names } from "./bridge.ts";
+import type { Held, ModelChoice, Names, Pause, PullRequest, Sender, Step, StepKind, Summary, Wait, WakeUp } from "./proto.ts";
 import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Subthread, type Turn, canFold, elapsed, isRunning, stateOf } from "./items.ts";
-import type { ModelChoice, Pause, PullRequest, Sender, Step, StepKind, Summary, Wait, WakeUp } from "./proto.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
 
 export type Part =

@@ -23,6 +23,7 @@ pub mod limits;
 pub mod link;
 pub mod load;
 pub mod models;
+pub mod names;
 pub mod notes;
 pub mod notifications;
 pub mod on_page;
@@ -41,6 +42,7 @@ pub mod speech;
 pub mod subthreads;
 pub mod system;
 pub mod tabs;
+pub mod tells;
 pub mod usage;
 pub mod words;
 

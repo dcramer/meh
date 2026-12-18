@@ -41,7 +41,6 @@ button, .link { transition: background-color var(--quick), color var(--quick), o
 @keyframes turn { to { rotate: 270deg; } }
 @keyframes flash { 50% { opacity: var(--dimmest); } }
 
-:root[data-motion="less"] *, :root[data-motion="less"] ::before, :root[data-motion="less"] ::after { animation: none !important; transition: none !important; }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation: none !important; transition: none !important; }
 }

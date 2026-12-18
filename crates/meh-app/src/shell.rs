@@ -31,7 +31,7 @@ use meh_client::{
     blocks::{self, Clip},
     board::Problem,
     compose,
-    conversation::{Waiting, Wants},
+    conversation::{Around, Waiting, Wants},
     frames,
     link::{Asked, Link},
     notes,
@@ -40,6 +40,7 @@ use meh_client::{
     sidebar::{self, Page, Showing, State},
     skills,
     tabs::local_port,
+    tells::Theme,
 };
 use meh_desktop::prefs::{self, Look};
 use meh_link::api::{Index, ThreadCommand, UsageReport};
@@ -48,7 +49,6 @@ use meh_proto::{
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     profile::Model,
 };
-use serde_json::json;
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
 
 const SPACE_BELOW_TO_ABOVE: f32 = 1.4;
@@ -584,7 +584,7 @@ impl Shell {
         self.settle(window, cx);
         self.show_leaving(window, cx);
         self.complete_start(window, cx);
-        self.tell_page_names(cx);
+        self.tell_pages_whats_around(cx);
         self.see_if_it_started(window, cx);
         self.side_changed(window, cx);
         cx.notify();
@@ -621,52 +621,24 @@ impl Shell {
         self.tell(thread, ThreadCommand::Unread, cx);
     }
 
-    pub fn tell_page_names(&self, cx: &mut Context<Self>) {
+    pub fn tell_pages_whats_around(&self, cx: &mut Context<Self>) {
         let hub = self.hub.read(cx);
-        let state = &hub.index.state;
-        let devices: BTreeMap<_, _> = state
-            .devices
-            .iter()
-            .map(|(id, device)| {
-                (
-                    *id,
-                    if *id == hub.device {
-                        "this device".into()
-                    } else {
-                        device.name.clone()
-                    },
-                )
-            })
-            .collect();
-        let profiles: BTreeMap<_, _> = state
-            .profiles
-            .iter()
-            .map(|(id, p)| {
-                (
-                    *id,
-                    json!({"agent": p.harness.short_name(), "name": p.name}),
-                )
-            })
-            .collect();
-        let models: BTreeMap<_, _> = self
-            .models
-            .values()
-            .flatten()
-            .map(|model| (model.id.clone(), model.name.clone()))
-            .collect();
-        let names = json!({"devices": devices, "profiles": profiles, "models": models});
-        let theme = if look(cx).dark { "dark" } else { "light" };
-        let pace = pace(cx);
-        let hub = self.hub.read(cx);
-        let elsewhere = self
-            .worker(cx)
-            .filter(|worker| !hub.is_here(*worker))
-            .map(|worker| hub.device_name(worker));
+        let devices = hub.index.state.devices.keys().copied();
+        let models = self.models.values().flatten();
+        let around = Around {
+            theme: if look(cx).dark {
+                Theme::Dark
+            } else {
+                Theme::Light
+            },
+            pace: pace(cx),
+            models: models
+                .map(|model| (model.id.clone(), model.name.clone()))
+                .collect(),
+            workers_here: devices.filter(|device| hub.is_here(*device)).collect(),
+        };
         for page in std::iter::once(&self.page).chain(self.side.blocks()) {
-            page.update(cx, |page, _| {
-                page.set_up(theme, pace, names.clone());
-                page.set_elsewhere(elsewhere.clone());
-            });
+            page.update(cx, |page, cx| page.set_up(around.clone(), cx));
         }
         self.page.update(cx, |page, cx| page.shows(cx));
     }
@@ -796,7 +768,7 @@ impl Shell {
         self.arrive_at_settings(window, cx);
         self.read_shown(cx);
         self.side_opened(window, cx);
-        self.tell_page_names(cx);
+        self.tell_pages_whats_around(cx);
         self.focus_main(window, cx);
         let title = match at {
             At::Thread(thread) => {

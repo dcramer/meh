@@ -197,6 +197,7 @@ impl Unsent {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Row {
     pub id: MessageId,
     pub at_ms: u64,
@@ -217,7 +218,8 @@ fn will_queue(summary: &Summary) -> bool {
         || now.needs == Some(Need::SignIn)
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "Sending"))]
 pub struct Item<'a> {
     #[serde(flatten)]
     pub row: &'a Row,

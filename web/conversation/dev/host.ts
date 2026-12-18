@@ -1,5 +1,6 @@
-import type { Capabilities, Posted, Theme } from "../src/bridge.ts";
-import type { Block, Event } from "../src/proto.ts";
+import type { Posted } from "../src/bridge.ts";
+import type { Block, Event, Theme } from "../src/proto.ts";
+import { appOn } from "./apps.ts";
 import { inBrief } from "./brief.ts";
 import { ANSWERED, OVER, type Scene, WORKING, names, scenes, usage } from "./scenes.ts";
 import { many, script } from "./script.ts";
@@ -8,11 +9,10 @@ const find = <T extends HTMLElement>(id: string) => document.getElementById(id) 
 const page = find<HTMLIFrameElement>("page").contentWindow as Window;
 const token = crypto.randomUUID();
 const threads: Record<string, Scene> = { ...scenes(Date.now()), script: many(3, Date.now()) };
-const capabilities: Capabilities = { device: "desktop", frames: `http://meh-app.localhost:${location.port}/` };
+const app = appOn("desktop", `http://meh-app.localhost:${location.port}/`);
 let theme: Theme = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
 let scene: Scene = threads.finished!;
 let timer: ReturnType<typeof setInterval> | undefined;
-let less = false;
 let slow = false;
 let covered = 0;
 let away: string | null = null;
@@ -20,10 +20,10 @@ let away: string | null = null;
 function show(name: string) {
   clearInterval(timer);
   scene = structuredClone(threads[name]!);
-  page.meh.pullRequest(scene.thread, scene.card ?? null);
-  page.meh.subthreads(scene.thread, scene.subthreads ?? {});
-  page.meh.held(scene.thread, scene.held ?? null);
-  page.meh.load(scene.thread, scene.summary, scene.events.map(inBrief));
+  page.meh.hear({ tell: "pullRequest", thread: scene.thread, card: scene.card ?? null });
+  page.meh.hear({ tell: "subthreads", thread: scene.thread, now: scene.subthreads ?? {} });
+  page.meh.hear({ tell: "held", thread: scene.thread, held: scene.held ?? null });
+  page.meh.hear({ tell: "load", thread: scene.thread, summary: scene.summary, events: scene.events.map(inBrief), place: null, sending: [] });
   const { live, then } = scene;
   if (name === "script") return play();
   if (then) {
@@ -39,7 +39,7 @@ function show(name: string) {
   let at = 0;
   timer = setInterval(() => {
     const append = live.text.slice(at, (at += 3));
-    if (append) return page.meh.live({ live: "text", message: live.message, append });
+    if (append) return page.meh.hear({ tell: "live", live: { live: "text", message: live.message, append } });
     clearInterval(timer);
     push({ kind: "agent_message", id: live.message, content: [{ type: "text", text: live.text }] });
     Object.assign(scene.summary, OVER);
@@ -52,7 +52,7 @@ function play() {
   timer = setInterval(() => {
     const next = told.shift();
     if (!next) return clearInterval(timer);
-    if ("live" in next) return page.meh.live(next.live);
+    if ("live" in next) return page.meh.hear({ tell: "live", live: next.live });
     Object.assign(scene.summary, next.event.kind === "turn_finished" ? OVER : WORKING);
     push(next.event);
   }, slow ? 400 : 60);
@@ -62,7 +62,7 @@ function push(kind: object, skip = false) {
   const event = { seq: scene.events.length + 1, at_ms: Date.now(), ...kind } as Event;
   scene.events.push(event);
   scene.summary.seq = event.seq;
-  if (!skip) page.meh.append(inBrief(event), scene.summary);
+  if (!skip) page.meh.hear({ tell: "append", event: inBrief(event), summary: scene.summary });
 }
 
 function received(message: Posted) {
@@ -70,12 +70,12 @@ function received(message: Posted) {
   if (message.call === "ready" || message.token !== token || message.thread !== scene.thread) return;
   switch (message.call) {
     case "needEvents":
-      for (const event of scene.events.slice(message.after)) page.meh.append(inBrief(event), scene.summary);
+      for (const event of scene.events.slice(message.after)) page.meh.hear({ tell: "append", event: inBrief(event), summary: scene.summary });
       break;
     case "needStep": {
       const { seq } = message;
       const step = scene.events[seq - 1];
-      setTimeout(() => page.meh.step(seq, step?.kind === "step" ? step : null), slow ? 1500 : 30);
+      setTimeout(() => page.meh.hear({ tell: "step", seq, step: step?.kind === "step" ? step : null }), slow ? 1500 : 30);
       break;
     }
     case "answer":
@@ -114,7 +114,7 @@ function received(message: Posted) {
       push({ kind: "wait_over", id: message.wait, end: "cancelled", note: "You stopped it waiting." });
       break;
     case "app":
-      page.meh.appReply(message.id, { result: { content: [{ type: "text", text: "The dev host did nothing." }] } });
+      page.meh.hear({ tell: "appReply", id: message.id, reply: { result: { content: [{ type: "text", text: "The dev host did nothing." }] } } });
   }
 }
 
@@ -130,7 +130,7 @@ function waiting(): string[] {
 
 function begin() {
   page.ipc = { postMessage: (message) => received(JSON.parse(message)) };
-  page.meh.start({ token, theme, motion: "system", capabilities, names });
+  page.meh.hear({ tell: "start", token, host: app, theme, pace: 1, names });
   show(location.hash.slice(1) || "finished");
 }
 if (page.document.readyState === "complete" && page.meh) begin();
@@ -139,12 +139,7 @@ else page.addEventListener("load", begin);
 const picker = find<HTMLSelectElement>("scene");
 picker.append(...Object.keys(threads).map((name) => new Option(name, name, false, name === location.hash.slice(1))));
 picker.onchange = () => show((location.hash = picker.value).slice(1) || picker.value);
-find("theme").onclick = () => page.meh.theme((theme = theme === "dark" ? "light" : "dark"));
-find("motion").onclick = ({ target }) => {
-  less = !less;
-  page.meh.motion(less ? "less" : "system");
-  (target as HTMLElement).textContent = less ? "Full motion" : "Less motion";
-};
+find("theme").onclick = () => page.meh.hear({ tell: "theme", theme: (theme = theme === "dark" ? "light" : "dark") });
 find("slow").onclick = ({ target }) => {
   slow = !slow;
   page.document.documentElement.style.setProperty("--pace", slow ? "5" : "1");
@@ -157,14 +152,14 @@ find("gap").onclick = () => {
   push({ kind: "note", text: "This one arrived, and the page asked for the others." });
 };
 find("float").onclick = () => {
-  page.meh.inset((covered = covered ? 0 : 110));
+  page.meh.hear({ tell: "inset", bottom: (covered = covered ? 0 : 110), joined: false });
   find("float").textContent = covered ? "No composer" : "Composer over it";
 };
 find("away").onclick = () => {
-  page.meh.place((away = away ? null : "linux-02"));
+  page.meh.hear({ tell: "computer", name: (away = away ? null : "linux-02") });
   find("away").textContent = away ? "On this computer" : "On linux-02";
 };
 find<HTMLInputElement>("reply").onkeydown = (event) => {
   if (event.key !== "Enter") return;
-  page.meh.reply(find<HTMLInputElement>("reply").value);
+  page.meh.hear({ tell: "reply", text: find<HTMLInputElement>("reply").value });
 };

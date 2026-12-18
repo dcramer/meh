@@ -1,10 +1,11 @@
 import type { Page } from "../src/bridge.ts";
 import type { Event, Live, Summary } from "../src/proto.ts";
+import { appOn } from "./apps.ts";
 import { inBrief } from "./brief.ts";
 import { type Scene, WORKING, names } from "./scenes.ts";
 import { many, script } from "./script.ts";
 
-type Timed = Window & { meh: Page; timed: Cost; ipc?: { postMessage(message: string): void } };
+type Timed = Window & typeof globalThis & { meh: Page; timed: Cost; ipc?: { postMessage(message: string): void } };
 
 export interface Cost {
   script: number;
@@ -43,7 +44,7 @@ function timed(act: () => void): Cost {
 }
 
 const split = ({ script, layout }: Cost): Cost => ({ script: script - layout, layout });
-const open = ({ thread, summary, events }: Scene) => split(timed(() => page.meh.load(thread, summary, events.map(inBrief))));
+const open = ({ thread, summary, events }: Scene) => split(timed(() => page.meh.hear({ tell: "load", thread, summary, events: events.map(inBrief), place: null, sending: [] })));
 
 async function cost(act: () => void): Promise<Cost> {
   const spent = timed(act);
@@ -85,9 +86,9 @@ async function measure(): Promise<Measured> {
   await settled();
   let seq = scene.events.length;
   const tell = (told: { event: object } | { live: Live }) => {
-    if ("live" in told) return page.meh.live(told.live);
+    if ("live" in told) return page.meh.hear({ tell: "live", live: told.live });
     const summary: Summary = { ...scene.summary, seq: ++seq, ...WORKING };
-    page.meh.append({ seq, at_ms: Date.now(), ...told.event } as Event, summary);
+    page.meh.hear({ tell: "append", event: { seq, at_ms: Date.now(), ...told.event } as Event, summary });
   };
   const steps: Cost[] = [];
   for (const told of script(short ? 40 : 200)) steps.push(await cost(() => tell(told)));
@@ -99,7 +100,7 @@ async function measure(): Promise<Measured> {
   const words: Cost[] = [];
   for (let i = 0; i < (short ? 60 : 300); i++) {
     const append = i % 30 === 29 ? "\n\n```ts\nconst guard = await inflight.entry(key);\n```\n\n" : i % 10 === 9 ? ".\n\nThen " : `some **more** words of \`it\`, `;
-    words.push(await cost(() => page.meh.live({ live: "text", message: "words", append })));
+    words.push(await cost(() => page.meh.hear({ tell: "live", live: { live: "text", message: "words", append } })));
   }
   frames.push(sum("text of a long answer as it arrives", words));
 
@@ -113,9 +114,16 @@ async function measure(): Promise<Measured> {
   return { browser: navigator.userAgent, opens, frames, elements: count };
 }
 
+function holdStill() {
+  const still = new page.CSSStyleSheet();
+  still.replaceSync("*, ::before, ::after { animation: none !important; transition: none !important; }");
+  page.document.adoptedStyleSheets.push(still);
+}
+
 async function start() {
   page.ipc = { postMessage() {} };
-  page.meh.start({ token: "t", theme: "dark", motion: "less", capabilities: { device: "desktop", frames: null }, names });
+  holdStill();
+  page.meh.hear({ tell: "start", token: "t", host: appOn("desktop", ""), theme: "dark", pace: 1, names });
   const result = await measure().catch((error: Error) => ({ error: `${error.message}\n${error.stack}` }));
   await fetch("/measured", { method: "POST", body: JSON.stringify(result) });
 }

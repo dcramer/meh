@@ -2,7 +2,7 @@ import type { Call } from "./proto.ts";
 import { type IconName, el, grows, icon, iconButton, name, patch, patchInto, setIcon } from "./dom.ts";
 import { type Inline, type Md, type Options, type Target, inline, parse } from "./markdown.ts";
 import { open as opens } from "./motion.ts";
-import { whose } from "./place.ts";
+import { whose } from "./computer.ts";
 
 export type Send = (call: Call) => void;
 

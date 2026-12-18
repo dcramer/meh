@@ -11,7 +11,7 @@ before(async () => void (host = await start()));
 after(() => host.close());
 
 const text = (selector: string) => `return document.querySelector(${JSON.stringify(selector)})?.textContent`;
-const append = (tab: Tab, event: object, summary: object) => tab.run(`meh.append(${JSON.stringify(event)}, ${JSON.stringify(summary)})`);
+const append = (tab: Tab, event: object, summary: object) => tab.run(`meh.hear({ tell: "append", event: ${JSON.stringify(event)}, summary: ${JSON.stringify(summary)} })`);
 const seqOf = (scene: Scene, is: (event: Event) => boolean) => scene.events.findLast(is)!.seq;
 
 test("the page asks the network for nothing but itself", async () => {
@@ -27,16 +27,16 @@ test("a number shows what Enter sends, and the answer is your message when the l
   const chosen = () => tab.run<string[]>("return [...document.querySelectorAll('.option')].filter((o) => o.innerText.includes('Enter sends this')).map((o) => o.querySelector('kbd').innerText)");
   await tab.key("2");
   assert.deepEqual((await calls(tab)).map(({ call }) => call).filter((call) => call === "answer" || call === "key"), ["key"]);
-  await tab.run("meh.choose(2)");
+  await tab.run("meh.hear({ tell: 'choose', number: 2 })");
   assert.deepEqual(await chosen(), ["2"]);
-  await tab.run("meh.choose(null)");
+  await tab.run("meh.hear({ tell: 'choose', number: null })");
   assert.deepEqual(await chosen(), []);
-  await tab.run("meh.choose(2); meh.reply('2')");
+  await tab.run("meh.hear({ tell: 'choose', number: 2 }); meh.hear({ tell: 'reply', text: '2' })");
   const answers = (await calls(tab)).filter((call) => call.call === "answer");
   assert.deepEqual(answers, [{ token: TOKEN, thread: scene.thread, call: "answer", question: "q1", text: "Keep the macros on 0.8 for now", typed: "2" }]);
   const says = () => tab.run<string>("return document.querySelector('.question').innerText");
   assert.doesNotMatch(await says(), /Sending/, "the app says when it goes");
-  const sending = (answer: object | null) => tab.run(`meh.answering(${JSON.stringify(answer)})`);
+  const sending = (answer: object | null) => tab.run(`meh.hear({ tell: "answering", answer: ${JSON.stringify(answer)} })`);
   await sending({ question: "q1", text: "Keep the macros on 0.8 for now" });
   assert.match(await says(), /Sending your answer\./);
   assert.deepEqual(await chosen(), []);
@@ -58,12 +58,12 @@ test("a number shows what Enter sends, and the answer is your message when the l
 test("an answer that looks like a key is held until you say so", async () => {
   const { tab } = await host.open("question");
   const answers = async () => (await calls(tab)).filter((call) => call.call === "answer").length;
-  await tab.run(`meh.reply("the password is hunter2")`);
+  await tab.run(`meh.hear({ tell: "reply", text: "the password is hunter2" })`);
   assert.equal(await answers(), 0);
   assert.equal(await tab.run("return document.querySelector('.warning').hidden"), false);
   await tab.run("document.querySelector('.warning .main').click()");
   assert.equal(await answers(), 0);
-  await tab.run(`meh.reply("the password is hunter2"); document.querySelector('.warning .button:not(.main)').click()`);
+  await tab.run(`meh.hear({ tell: "reply", text: "the password is hunter2" }); document.querySelector('.warning .button:not(.main)').click()`);
   assert.equal(await answers(), 1);
 });
 
@@ -92,7 +92,7 @@ test("a gap asks for what's missing and shows nothing past it until then", async
 
 test("text on its way shows a block at a time, and nothing already shown is drawn again", async () => {
   const { tab, scene } = await host.open("running");
-  const live = (append: string) => tab.run(`meh.live(${JSON.stringify({ live: "text", message: "live1", append })}); await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame);`);
+  const live = (append: string) => tab.run(`meh.hear({ tell: "live", live: ${JSON.stringify({ live: "text", message: "live1", append })} }); await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame);`);
   const last = "[...document.querySelectorAll('.turn:last-child .agent')].at(-1)";
   const shown = () => tab.run<string>(`return ${last}.querySelector(".md").innerText.trim()`);
   await live("First **pa");
@@ -187,7 +187,7 @@ test("what arrives as the window changes size is shown", async () => {
   const seq = scene.events.length + 1;
   const event = { seq, at_ms: Date.now(), kind: "user_message", id: "late", device: "01JDEVICE00000000000000002", content: [{ type: "text", text: "Here at last" }] };
   await tab.run(`
-    meh.append(${JSON.stringify(event)}, ${JSON.stringify({ ...scene.summary, seq })});
+    meh.hear({ tell: "append", event: ${JSON.stringify(event)}, summary: ${JSON.stringify({ ...scene.summary, seq })} });
     const box = document.querySelector(".scroll");
     box.style.width = "600px";
     box.dispatchEvent(new Event("scroll"));
@@ -200,14 +200,14 @@ test("what arrives as the window changes size is shown", async () => {
 test("five hundred messages stay smooth", async (t) => {
   const open = async () => {
     const { tab, scene } = await host.open("long");
-    const load = await tab.run<number>(`const a = performance.now(); meh.load(${JSON.stringify(scene.thread)}, ${JSON.stringify(scene.summary)}, ${JSON.stringify(scene.events)}); document.body.offsetHeight; return performance.now() - a`);
+    const load = await tab.run<number>(`const a = performance.now(); meh.hear({ tell: "load", thread: ${JSON.stringify(scene.thread)}, summary: ${JSON.stringify(scene.summary)}, events: ${JSON.stringify(scene.events)}, place: null, sending: [] }); document.body.offsetHeight; return performance.now() - a`);
     return { tab, load };
   };
   const { tab, load } = await open();
   const frames = await tab.run<number[]>(`
     const took = [];
     for (let i = 0; i < 60; i++) {
-      meh.live({ live: "text", message: "stream", append: "Some words of an answer, with \`code\`.\\n\\n" });
+      meh.hear({ tell: "live", live: { live: "text", message: "stream", append: "Some words of an answer, with \`code\`.\\n\\n" } });
       await new Promise(requestAnimationFrame);
       const a = performance.now();
       document.body.offsetHeight;
@@ -241,7 +241,7 @@ test("an app gets its input and result, and its calls go to the host and back", 
   const [call] = await tab.until<any[]>("const a = posted.filter((m) => m.call === 'app'); return a.length && a");
   assert.deepEqual(call, { token: TOKEN, thread: scene.thread, call: "app", id: call.id, block: { seq: seqOf(scene, (event) => event.kind === "step"), index: 0 }, method: "tools/call", params: { name: "refresh_bench", arguments: { burst: 32 } } });
   const before = await tab.run("return document.querySelector('.stage').style.height");
-  await tab.run(`meh.appReply(${call.id}, { result: { content: [{ type: "text", text: "${"long ".repeat(80)}" }] } })`);
+  await tab.run(`meh.hear({ tell: "appReply", id: ${call.id}, reply: { result: { content: [{ type: "text", text: "${"long ".repeat(80)}" }] } } })`);
   await tab.until(`return document.querySelector('.stage').style.height !== ${JSON.stringify(before)}`);
 
   await tab.clickInFrame("#docs");
@@ -304,14 +304,14 @@ test("a page an agent made wears the app's theme, and changes with it", async ()
   const wears = "const s = getComputedStyle(document.body); return [s.color, s.fontFamily.split(',')[0], getComputedStyle(document.documentElement).colorScheme]";
   await tab.until(`return ${stageHeight} !== 240`);
   assert.deepEqual(await tab.inFrame(wears), ["rgb(42, 43, 46)", "Geist", "light"]);
-  await tab.run("meh.theme('dark')");
+  await tab.run("meh.hear({ tell: 'theme', theme: 'dark' })");
   await tab.run(atRest);
   assert.deepEqual(await tab.inFrame(wears), ["rgb(222, 220, 215)", "Geist", "dark"]);
 });
 
 test("a phone runs a page in the thread's width, and offers no panel it doesn't have", async () => {
   const opens = "return [...document.querySelectorAll('figure button')].filter((n) => n.innerText === 'Open').length";
-  const { tab } = await host.open("shownPages", { width: 390, device: "phone" });
+  const { tab } = await host.open("shownPages", { width: 390, platform: "mobile" });
   await tab.until(`return ${stageHeight} !== 240`);
   assert.equal(await tab.run(opens), 0);
   assert.equal(await tab.run("return document.documentElement.scrollWidth"), 390);
@@ -343,7 +343,7 @@ test("one block on its own fills the page, and an app knows it", async () => {
   const seq = seqOf(scene, (event) => event.kind === "step");
   const step = scene.events.find((event) => event.seq === seq) as unknown as { result: { type: string }[] };
   assert.equal(step.result[0]!.type, "app");
-  await tab.run(`meh.only(${JSON.stringify(scene.thread)}, { seq: ${seq}, index: 0 }, ${JSON.stringify(step.result[0])})`);
+  await tab.run(`meh.hear({ tell: "only", thread: ${JSON.stringify(scene.thread)}, at: { seq: ${seq}, index: 0 }, block: ${JSON.stringify(step.result[0])} })`);
   const [width, height, inside] = await tab.until<number[]>(
     "const f = document.querySelector('.whole iframe'); return f && [f.clientWidth, f.clientHeight, innerWidth, innerHeight]",
   );
@@ -358,9 +358,9 @@ test("it says why the agent is waiting, until something arrives", async () => {
   const seq = scene.summary.seq;
   await append(tab, { seq: seq + 1, at_ms: Date.now(), kind: "turn_finished", outcome: "finished", usage: {} }, { ...scene.summary, seq: seq + 1, ...OVER });
   await append(tab, { seq: seq + 2, at_ms: Date.now(), kind: "turn_started" }, { ...scene.summary, seq: seq + 2, ...WORKING });
-  await tab.run(`meh.live({ live: "trouble", text: "Can't reach Anthropic. Trying again." })`);
+  await tab.run(`meh.hear({ tell: "live", live: { live: "trouble", text: "Can't reach Anthropic. Trying again." } })`);
   await tab.until(`${words}.includes("Can't reach Anthropic. Trying again.")`);
-  await tab.run(`meh.live({ live: "text", message: "after", append: "Here" })`);
+  await tab.run(`meh.hear({ tell: "live", live: { live: "text", message: "after", append: "Here" } })`);
   await tab.until(`${words}.includes("Trying again") === false`);
 });
 
@@ -388,7 +388,7 @@ test("a thread opens where you left it, or at the end if that's gone", async () 
   const place = await tab.run<{ key: string; offset: number }>("return posted.findLast((m) => m.call === 'place').place");
   assert.ok(place.offset < 900, `it remembers something ${place.offset} down a window of 900`);
   const box = "document.querySelector('.scroll')";
-  const load = (at: object | null) => tab.run(`meh.load(${JSON.stringify(scene.thread)}, ${JSON.stringify(scene.summary)}, ${JSON.stringify(scene.events)}, ${JSON.stringify(at)})`);
+  const load = (at: object | null) => tab.run(`meh.hear({ tell: "load", thread: ${JSON.stringify(scene.thread)}, summary: ${JSON.stringify(scene.summary)}, events: ${JSON.stringify(scene.events)}, place: ${JSON.stringify(at)}, sending: [] })`);
   const top = `return document.querySelector('.entry[data-key="${place.key}"], .turn[data-key="${place.key}"]').getBoundingClientRect().top - document.querySelector('.scroll').getBoundingClientRect().top`;
   await load(null);
   await load(place);
@@ -440,7 +440,7 @@ test("Esc closes what's open in the page, and the host hears whether something i
   const look = () => tab.run("document.querySelector('.tile').click()");
   await look();
   assert.deepEqual(await heard(), [true]);
-  await tab.run("meh.dismiss()");
+  await tab.run("meh.hear({ tell: 'dismiss' })");
   assert.equal(await isOpen(), false);
   assert.deepEqual(await heard(), [true, false]);
   await look();
@@ -468,7 +468,7 @@ test("switching threads leaves nothing of the last one", async () => {
   const { tab } = await host.open("finished");
   await tab.until("return document.querySelectorAll('iframe').length === 1");
   const other = (await host.open("paused")).scene;
-  await tab.run(`meh.load(${JSON.stringify(other.thread)}, ${JSON.stringify(other.summary)}, ${JSON.stringify(other.events)})`);
+  await tab.run(`meh.hear({ tell: "load", thread: ${JSON.stringify(other.thread)}, summary: ${JSON.stringify(other.summary)}, events: ${JSON.stringify(other.events)}, place: null, sending: [] })`);
   assert.equal(await tab.run("return document.querySelectorAll('iframe').length"), 0);
   assert.deepEqual(await tab.run("return [document.title, posted.findLast((m) => m.call === 'state').text.replace(/\\d\\d:\\d\\d( tomorrow)?/, 'soon')]"), ["Settings page redesign", "Paused until soon."]);
   assert.doesNotMatch(await tab.run(text(".log")), /single-flight/);
@@ -559,7 +559,7 @@ test("only a new turn, a question, its answer, a reply and what a turn made move
   assert.deepEqual(await tab.run(`return ${NEWS}`), [], "nothing moves because a thread opened");
   let seq = scene.events.length;
   const push = (kind: object, change: object = {}) =>
-    tab.run<string[]>(`meh.append(${JSON.stringify({ seq: ++seq, at_ms: Date.now(), ...kind })}, ${JSON.stringify({ ...scene.summary, ...change, seq })});
+    tab.run<string[]>(`meh.hear({ tell: "append", event: ${JSON.stringify({ seq: ++seq, at_ms: Date.now(), ...kind })}, summary: ${JSON.stringify({ ...scene.summary, ...change, seq })} });
       await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); return ${NEWS}`);
   await tab.run("document.documentElement.style.setProperty('--pace', '20')");
   const moves = (kind: { kind: string }) => ["asked", "turn_finished"].includes(kind.kind);
@@ -574,17 +574,15 @@ test("only a new turn, a question, its answer, a reply and what a turn made move
   assert.equal(await tab.run("return document.querySelector('.turn:last-child').getAnimations().length"), 1);
 });
 
-test("less motion turns all of it off, whoever asks", async () => {
-  const mine = await host.open("running", { motion: "less" });
-  assert.equal(await mine.tab.run("return document.querySelectorAll('.icon.is-running').length > 0"), true);
-  assert.deepEqual(await mine.tab.run(`return ${MOVING}`), []);
-  await mine.tab.run("meh.motion('system')");
+test("asking for less motion turns all of it off", async () => {
+  const mine = await host.open("running");
   assert.ok((await mine.tab.run<string[]>(`return ${MOVING}`)).includes("flash"));
 
   const asks = () => mine.tab.run<boolean[]>("return posted.filter((m) => m.call === 'system').map((m) => m.lessMotion)");
   assert.deepEqual(await asks(), [false]);
-  await mine.tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  await mine.tab.wantsLessMotion();
   await mine.tab.until("return posted.filter((m) => m.call === 'system').length === 2");
   assert.deepEqual(await asks(), [false, true]);
+  assert.equal(await mine.tab.run("return document.querySelectorAll('.icon.is-running').length > 0"), true);
   assert.deepEqual(await mine.tab.run(`return ${MOVING}`), []);
 });

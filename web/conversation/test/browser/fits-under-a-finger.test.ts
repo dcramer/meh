@@ -1,3 +1,3 @@
 import { everyStateFits } from "./layout.ts";
 
-await everyStateFits("phone");
+await everyStateFits("mobile");

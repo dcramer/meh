@@ -37,7 +37,7 @@ const open = () => host.open("long", {
 });
 
 const find = (tab: Tab, at: number, words: string[]) => tab.run<{ marked: string[]; inView: boolean }>(`
-  meh.find(${SEQ_BEFORE + at}, ${JSON.stringify(words)});
+  meh.hear({ tell: "find", seq: ${SEQ_BEFORE + at}, words: ${JSON.stringify(words)} });
   ${atRest}
   const ranges = [...(CSS.highlights.get("found") ?? [])];
   const box = document.querySelector(".scroll").getBoundingClientRect();
@@ -63,9 +63,9 @@ test("a line that isn't here yet is shown once it comes", async () => {
   const { tab, scene } = await open();
   const seq = scene.events.length + 1;
   const event = { seq, at_ms: Date.now(), kind: "note", text: "Bump sqlx" };
-  await tab.run(`meh.find(${seq}, ["sqlx"]); ${atRest}`);
+  await tab.run(`meh.hear({ tell: "find", seq: ${seq}, words: ["sqlx"] }); ${atRest}`);
   assert.equal(await tab.run("return CSS.highlights.has('found')"), false);
-  await tab.run(`meh.append(${JSON.stringify(event)}, ${JSON.stringify({ ...scene.summary, seq })}); ${atRest}`);
+  await tab.run(`meh.hear({ tell: "append", event: ${JSON.stringify(event)}, summary: ${JSON.stringify({ ...scene.summary, seq })} }); ${atRest}`);
   assert.equal(await tab.run("return String([...CSS.highlights.get('found')][0])"), "sqlx");
   assert.deepEqual(tab.errors, []);
 });

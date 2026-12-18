@@ -1,7 +1,6 @@
-import type { AppReply, Capabilities, Theme } from "./bridge.ts";
 import { el } from "./dom.ts";
 import { target } from "./markdown.ts";
-import type { Block, BlockRef, Call } from "./proto.ts";
+import type { AppReply, Block, BlockRef, Call, Host, Theme } from "./proto.ts";
 
 const PROTOCOL = "2026-01-26";
 const HEIGHT = { least: 40, first: 240, most: 640, mostShown: 2000 };
@@ -12,11 +11,10 @@ const MOST_BYTES = 1024 * 1024;
 
 type AppMethod = Extract<Call, { call: "app" }>["method"];
 
-export interface AppHost {
+export interface Around {
   readonly theme: Theme;
-  readonly capabilities: Capabilities;
+  readonly host: Host;
   readonly whole: boolean;
-  readonly hasPanel: boolean;
   frameUrl(ref: BlockRef): string | null;
   callApp(ref: BlockRef, method: AppMethod, params: unknown): Promise<AppReply>;
   openLink(url: string): void;
@@ -26,13 +24,13 @@ export interface AppHost {
 type Message = { id?: unknown; method?: unknown; params?: unknown };
 
 export class AppFrames {
-  #host: AppHost;
+  #around: Around;
   #frames = new Map<Element, AppFrame>();
   #seen: IntersectionObserver;
   #heights = new Map<string, number>();
 
-  constructor(host: AppHost) {
-    this.#host = host;
+  constructor(around: Around) {
+    this.#around = around;
     this.#seen = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) this.#frames.get(entry.target)?.seen(entry.isIntersecting);
@@ -47,7 +45,7 @@ export class AppFrames {
   }
 
   create(block: Extract<Block, { type: "app" | "resource" }>, ref: BlockRef): HTMLElement {
-    const frame = new AppFrame(this.#host, block, ref, this.#heights);
+    const frame = new AppFrame(this.#around, block, ref, this.#heights);
     this.#frames.set(frame.el, frame);
     this.#seen.observe(frame.el);
     return frame.el;
@@ -78,7 +76,7 @@ export class AppFrames {
 
 class AppFrame {
   readonly el: HTMLElement;
-  #host: AppHost;
+  #around: Around;
   #app: Extract<Block, { type: "app" }> | null;
   #ref: BlockRef;
   #stage: HTMLElement;
@@ -89,13 +87,13 @@ class AppFrame {
   #calls = 0;
   #heights: Map<string, number>;
 
-  constructor(host: AppHost, block: Extract<Block, { type: "app" | "resource" }>, ref: BlockRef, heights: Map<string, number>) {
-    this.#host = host;
+  constructor(around: Around, block: Extract<Block, { type: "app" | "resource" }>, ref: BlockRef, heights: Map<string, number>) {
+    this.#around = around;
     this.#heights = heights;
     this.#app = block.type === "app" ? block : null;
     this.#ref = ref;
     this.#stage = el("div", { class: "stage" });
-    if (!host.whole) this.#stage.style.height = `${heights.get(keyOf(ref)) ?? HEIGHT.first}px`;
+    if (!around.whole) this.#stage.style.height = `${heights.get(keyOf(ref)) ?? HEIGHT.first}px`;
     this.el = el("div", { class: "frame" }, this.#stage, this.#ask);
     this.#still();
   }
@@ -112,13 +110,13 @@ class AppFrame {
 
   #start() {
     if (this.#frame) return;
-    const url = this.#host.frameUrl(this.#ref);
+    const url = this.#around.frameUrl(this.#ref);
     if (!url) return this.#still("Apps can't run here. Open it on another device.");
     const frame = el("iframe", { title: this.#app ? `App from ${this.#app.server}` : "Preview" });
     frame.setAttribute("sandbox", "allow-scripts allow-forms");
     frame.referrerPolicy = "no-referrer";
-    frame.src = this.#app ? url : `${url}#${this.#host.theme}`;
-    if (!this.#app && !this.#host.whole) frame.style.height = `${HEIGHT.first}px`;
+    frame.src = this.#app ? url : `${url}#${this.#around.theme}`;
+    if (!this.#app && !this.#around.whole) frame.style.height = `${HEIGHT.first}px`;
     this.#frame = frame;
     this.#ready = false;
     this.#stage.replaceChildren(frame);
@@ -152,16 +150,16 @@ class AppFrame {
   #context() {
     const { clientWidth: width, clientHeight: height } = this.#stage;
     return {
-      theme: this.#host.theme,
+      theme: this.#around.theme,
       displayMode: this.#mode,
-      availableDisplayModes: this.#host.hasPanel ? ["inline", "fullscreen"] : ["inline"],
-      containerDimensions: this.#host.whole ? { width, height } : { width, maxHeight: HEIGHT.most },
-      platform: this.#host.capabilities.device === "phone" ? "mobile" : "desktop",
+      availableDisplayModes: this.#around.host.hasPanel ? ["inline", "fullscreen"] : ["inline"],
+      containerDimensions: this.#around.whole ? { width, height } : { width, maxHeight: HEIGHT.most },
+      platform: this.#around.host.platform,
     };
   }
 
   get #mode() {
-    return this.#host.whole ? "fullscreen" : "inline";
+    return this.#around.whole ? "fullscreen" : "inline";
   }
 
   #post(message: object) {
@@ -192,7 +190,7 @@ class AppFrame {
 
   #sized(params: unknown, most: number) {
     const height = (params as { height?: unknown } | undefined)?.height;
-    if (typeof height !== "number" || !Number.isFinite(height) || this.#host.whole || this.#settle) return;
+    if (typeof height !== "number" || !Number.isFinite(height) || this.#around.whole || this.#settle) return;
     const tall = Math.min(Math.max(Math.ceil(height), HEIGHT.least), most);
     this.#stage.style.height = `${tall}px`;
     this.#frame?.style.removeProperty("height");
@@ -233,12 +231,12 @@ class AppFrame {
         const to = typeof url === "string" ? target(url) : null;
         if (!to || !("url" in to)) return failed;
         if (!(await this.#confirm(["Open ", el("span", { class: "address" }, to.url), "?"], "Open link", "Don't open"))) return failed;
-        this.#host.openLink(to.url);
+        this.#around.openLink(to.url);
         return { result: {} };
       }
       case "ui/request-display-mode": {
         const mode = (params as { mode?: unknown } | undefined)?.mode;
-        if (mode === "fullscreen" && this.#host.hasPanel && !this.#host.whole && this.#clicked()) this.#host.openPanel(this.#ref);
+        if (mode === "fullscreen" && this.#around.host.hasPanel && !this.#around.whole && this.#clicked()) this.#around.openPanel(this.#ref);
         return { result: { mode: this.#mode } };
       }
       case "ui/message": {
@@ -268,7 +266,7 @@ class AppFrame {
     if (size > MOST_BYTES) return { error: "That's too large to send." };
     this.#calls++;
     try {
-      return await this.#host.callApp(this.#ref, method, params ?? null);
+      return await this.#around.callApp(this.#ref, method, params ?? null);
     } finally {
       this.#calls--;
     }

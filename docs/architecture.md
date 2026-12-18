@@ -37,6 +37,7 @@ Two things in `meh-client` own what an app does with threads, and each app has o
 - **`Conversation`** in `conversation.rs` has the open thread: its events, what the page is told, and what the page asks
   for. An app gives it a `View` that runs JavaScript, and gets back a `Wants` for what only the app can do, such as
   opening a link, filling the clipboard or showing its own screens. The desktop's panel has one more for a large block.
+  [What an app has to do](../web/conversation/README.md#what-an-app-has-to-do) to show one is short, and the same for any.
 
 An app doesn't keep any of this itself. Where the iPhone differs on purpose is in [ios.md](ios.md#where-it-differs-from-the-desktop).
 

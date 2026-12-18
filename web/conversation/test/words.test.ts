@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Names } from "../src/bridge.ts";
+import type { Block, EventKind, Names, Pause, PullRequest, Step, Summary } from "../src/proto.ts";
 import { type ItemOf, type Turn, needsFix, stretches } from "../src/items.ts";
-import type { Block, EventKind, Pause, PullRequest, Step, Summary } from "../src/proto.ts";
 import { spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
 import { asks, gallery, goesOn, headline, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, repository, stateLine, status, stepLine, stepsSentence, testResult, took, unanswered, waiting, worked } from "../src/words.ts";

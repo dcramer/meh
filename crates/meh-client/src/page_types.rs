@@ -1,9 +1,13 @@
 use crate::{
     column::Column,
+    holds::Held,
+    names::{Names, ProfileName},
     on_page::OnPage,
-    said::Said,
+    outbox::{Item, Row},
+    said::{BlockRef, Place, Said},
     sidebar::{self, State},
     subthreads,
+    tells::{Answering, AppReply, Host, Platform, Tells, Theme},
 };
 use meh_proto::{
     content::{Block, Data},
@@ -394,10 +398,158 @@ fn outlined() -> Vec<Event> {
     turns.flat_map(turn).collect()
 }
 
+fn hosts() -> Vec<Host> {
+    let host = |platform, is_a_computer| Host {
+        platform,
+        has_panel: is_a_computer,
+        has_settings: is_a_computer,
+        is_rounded: is_a_computer,
+        frames: "meh-app://frame/".into(),
+    };
+    vec![host(Platform::Desktop, true), host(Platform::Mobile, false)]
+}
+
+fn held() -> Vec<Held> {
+    let device = || "desk".to_owned();
+    vec![
+        Held::Update {
+            device: device(),
+            left: 1,
+            of: 2,
+            until_ms: 1,
+            can_start_anyway: true,
+        },
+        Held::Updating { device: device() },
+        Held::Away { device: device() },
+        Held::Limit {
+            device: device(),
+            most: 1,
+            ahead: 1,
+        },
+    ]
+}
+
+fn names() -> Names {
+    let profile = ProfileName {
+        agent: "Claude".into(),
+        name: "Work".into(),
+    };
+    Names {
+        devices: [(id(1), "desk".to_owned())].into(),
+        profiles: [(id(1), profile)].into(),
+        models: [("opus".to_owned(), "Opus".to_owned())].into(),
+    }
+}
+
+fn tells() -> String {
+    let thread = id(1);
+    let (host, names) = (&hosts()[0], &names());
+    let (events, now, cards) = (&outlined(), subthreads_now(), cards());
+    let (summary, live, held) = (&on_page()[1], every_live(), held());
+    let subthreads = &BTreeMap::from([(id(2), now[0].clone())]);
+    let step = events.iter().find_map(|event| match &event.kind {
+        EventKind::Step(step) => Some(step),
+        _ => None,
+    });
+    let place = Place {
+        key: "1".into(),
+        offset: 0.,
+    };
+    let content = [Block::text("text")];
+    let row = Row {
+        id: id(1),
+        at_ms: 1,
+        queued: false,
+        starts: false,
+        goes_back: true,
+        busy: false,
+        waits: None,
+        not_sent: Some("text".into()),
+        version: 1,
+    };
+    let (row, content) = (&row, &content[..]);
+    let messages = &[Item { row, content }];
+    let (theme, seq) = (Theme::Dark, 1);
+    let every = [
+        Tells::Start {
+            token: "token",
+            host,
+            theme,
+            pace: 1.,
+            names,
+        },
+        Tells::Load {
+            thread,
+            summary,
+            events,
+            place: Some(&place),
+            sending: messages,
+        },
+        Tells::Only {
+            thread,
+            at: BlockRef { seq, index: 0 },
+            block: &content[0],
+        },
+        Tells::Append {
+            event: &events[0],
+            summary,
+        },
+        Tells::Older { events },
+        Tells::Turn {
+            seq,
+            events: Some(events),
+        },
+        Tells::Step { seq, step },
+        Tells::Live { live: &live[0] },
+        Tells::Summary { summary },
+        Tells::Sending { messages },
+        Tells::PullRequest {
+            thread,
+            card: cards.first(),
+        },
+        Tells::Subthreads {
+            thread,
+            now: subthreads,
+        },
+        Tells::Held {
+            thread,
+            held: held.first(),
+        },
+        Tells::Theme { theme },
+        Tells::Names { names },
+        Tells::Computer { name: Some("desk") },
+        Tells::Inset {
+            bottom: 8.,
+            joined: true,
+        },
+        Tells::Choose { number: Some(1) },
+        Tells::Answering {
+            answer: Some(&Answering {
+                question: id(1),
+                text: "text".into(),
+            }),
+        },
+        Tells::Reply { text: "text" },
+        Tells::Find {
+            seq,
+            words: &["text".into()],
+        },
+        Tells::Latest,
+        Tells::Dismiss,
+        Tells::AppReply {
+            id: 1,
+            reply: &AppReply::Result(Value::Null),
+        },
+    ];
+    let written = Tells::inline(&Config::new());
+    assert_eq!(every.len(), split(&written, " | ").len(), "one of each");
+    listed("tells", &every)
+}
+
 fn samples() -> String {
     let told: Vec<_> = told().into_iter().flatten().map(Event::brief).collect();
     [
-        "import type { Event, Live, PrCard, SubthreadNow, Summary } from \"../src/proto.ts\";\n"
+        "import type { Event, Held, Host, Live, PrCard, SubthreadNow, Summary, Tell } from \"../src/proto.ts\";\n"
             .to_owned(),
         listed("events", &events()),
         listed("told", &told),
@@ -406,6 +558,9 @@ fn samples() -> String {
         listed("summaries", &on_page()),
         listed("cards", &cards()),
         listed("subthreads", &subthreads_now()),
+        listed("hosts", &hosts()),
+        listed("held", &held()),
+        tells(),
     ]
     .concat()
 }
@@ -419,6 +574,7 @@ fn types() -> String {
         .with::<PrCard>()
         .with::<subthreads::Now>()
         .with::<Said>()
+        .with::<Tells<'static>>()
         .written()
 }
 

@@ -162,34 +162,6 @@ pub fn build(index: &Index, own: DeviceId, showing: &sidebar::Showing) -> Value 
     })
 }
 
-pub fn names(index: &Index, own: DeviceId) -> Value {
-    let devices: serde_json::Map<String, Value> = index
-        .state
-        .devices
-        .iter()
-        .map(|(id, device)| {
-            let name = if *id == own {
-                "this phone".to_owned()
-            } else {
-                device.name.clone()
-            };
-            (id.to_string(), Value::String(name))
-        })
-        .collect();
-    let profiles: serde_json::Map<String, Value> = index
-        .state
-        .profiles
-        .iter()
-        .map(|(id, profile)| {
-            (
-                id.to_string(),
-                json!({"agent": agent(profile.harness), "name": profile.name}),
-            )
-        })
-        .collect();
-    json!({"devices": devices, "profiles": profiles, "models": {}})
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

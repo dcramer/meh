@@ -11,7 +11,7 @@ use meh_client::{
     blocks::{self, Clip},
     board::{Board, Changed, Happened, Notice, Problem},
     compose,
-    conversation::{Came, Conversation, Own, View, Waiting, Wants},
+    conversation::{Around, Came, Conversation, Own, View, Waiting, Wants},
     copies::{Copies, Copy, Limits},
     fence::Fence,
     folders, frames,
@@ -20,6 +20,7 @@ use meh_client::{
     outbox::{self, Outbox, Unsent, is_starting},
     said::{self, BlockRef},
     sidebar,
+    tells::{Host, Platform, Theme},
     words::sentence,
 };
 use meh_link::{
@@ -39,7 +40,7 @@ use meh_proto::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
@@ -95,7 +96,7 @@ enum Ask {
     },
     Leaving,
     Theme {
-        theme: String,
+        theme: Theme,
     },
     Open {
         thread: ThreadId,
@@ -213,7 +214,7 @@ impl Phone {
             dirty: false,
             in_front: false,
             covered: false,
-            theme: "dark".into(),
+            theme: Theme::Dark,
         };
         network
             .handle()
@@ -265,9 +266,14 @@ fn room_above(is_joined: bool) -> f32 {
 
 fn page(ear: Ear, copies: Copies) -> (Conversation<ToSwift>, UnboundedReceiver<Came>) {
     let own = Own {
-        device: "phone",
-        frames: "meh-app://frame/".into(),
-        is_rounded: false,
+        host: Host {
+            platform: Platform::Mobile,
+            has_panel: false,
+            has_settings: false,
+            is_rounded: false,
+            frames: "meh-app://frame/".into(),
+        },
+        this_device: "this phone",
         before_a_shown_page: meh_pages::BEFORE_A_SHOWN_PAGE,
         traces: false,
     };
@@ -293,6 +299,15 @@ fn waits(waiting: Waiting, is_shown: bool) -> &'static str {
     }
 }
 
+fn around(theme: Theme) -> Around {
+    Around {
+        theme,
+        pace: 1.,
+        models: BTreeMap::new(),
+        workers_here: BTreeSet::new(),
+    }
+}
+
 struct Actor {
     drafts: Drafts,
     fence: Arc<Mutex<Fence>>,
@@ -311,7 +326,7 @@ struct Actor {
     dirty: bool,
     in_front: bool,
     covered: bool,
-    theme: String,
+    theme: Theme,
 }
 
 fn content(attached: &[File], text: &str) -> Result<Vec<Block>, String> {
@@ -598,8 +613,7 @@ impl Actor {
         if let Some(said) = self.starting.news(&self.board.index) {
             self.tell(said);
         }
-        self.page
-            .set_up(&self.theme, 1., view::names(&self.board.index, own));
+        self.page.set_up(&self.board, around(self.theme));
         self.page.shows(&self.board);
     }
 
@@ -1401,7 +1415,7 @@ mod tests {
             dirty: false,
             in_front: false,
             covered: false,
-            theme: "dark".into(),
+            theme: Theme::Dark,
         };
         Bench {
             actor,
@@ -1456,14 +1470,14 @@ mod tests {
         }
 
         fn is_ready(&mut self) {
-            self.actor.page.set_up("dark", 1., json!({}));
+            self.actor
+                .page
+                .set_up(&self.actor.board, around(Theme::Dark));
             self.heard();
             let ready = json!({"ask": "page_said", "said": {"call": "ready"}});
             self.ask(ready);
-            let start = self.last_call("meh.start(");
-            let setup = start.trim_start_matches("meh.start(");
-            let setup: Value = serde_json::from_str(setup.trim_end_matches(')')).expect("JSON");
-            self.token = setup["token"].as_str().expect("a token").into();
+            let start = self.last_told("start");
+            self.token = start["token"].as_str().expect("a token").into();
         }
 
         fn ask(&mut self, ask: Value) {
@@ -1490,10 +1504,13 @@ mod tests {
             self.ask(json!({"ask": "say", "thread": thread, "text": text}));
         }
 
-        fn last_call(&self, method: &str) -> String {
+        fn last_told(&self, what: &str) -> Value {
             let heard = self.heard().into_iter();
-            let mut js = heard.filter_map(|said| said["js"].as_str().map(str::to_owned));
-            js.rfind(|js| js.starts_with(method)).expect("a call")
+            let mut told = heard.filter_map(|said| {
+                let told = said["js"].as_str()?.strip_prefix("meh.hear(")?;
+                serde_json::from_str::<Value>(told.strip_suffix(')')?).ok()
+            });
+            told.rfind(|told| told["tell"] == what).expect("it's told")
         }
 
         fn gateway(&self) -> DeviceId {
@@ -1544,8 +1561,13 @@ mod tests {
         bench.show(thread);
         bench.say(thread, "One");
         assert_eq!(bench.typed(&thread.to_string()), None);
-        let sending = bench.last_call("meh.sending(");
-        assert!(sending.contains("One") && sending.contains(r#""not_sent":null"#));
+        let message = &bench.last_told("sending")["messages"][0];
+        let is_on_its_way = json!({"text": "One", "not_sent": null});
+        let text = &message["content"][0]["text"];
+        assert_eq!(
+            json!({"text": text, "not_sent": message["not_sent"]}),
+            is_on_its_way
+        );
         bench.happens();
         assert!(!bench.heard().iter().any(|said| said["heard"] == "trouble"));
         let outbox = Outbox::open(outbox::folder(&bench.home));
@@ -1572,8 +1594,8 @@ mod tests {
         bench.is_ready();
         bench.ask(json!({"ask": "open", "thread": thread}));
         bench.flush();
-        let load = bench.last_call("meh.load(");
-        assert!(load.contains(r#""starts":true"#), "{load}");
+        let load = bench.last_told("load");
+        assert_eq!(load["sending"][0]["starts"], true, "{load}");
         let message = bench.actor.board.unsent(thread)[0].id;
         bench.happens();
         says(
@@ -1609,8 +1631,9 @@ mod tests {
         bench.show(thread);
         let photo = json!({"name": "photo.jpg", "data": "/9j/"});
         bench.ask(json!({"ask": "say", "thread": thread, "text": " ", "attached": [photo]}));
-        let sending = bench.last_call("meh.sending(");
-        assert!(sending.contains(r#""mime":"image/jpeg""#), "{sending}");
+        let sending = bench.last_told("sending");
+        let content = &sending["messages"][0]["content"];
+        assert_eq!(content[0]["mime"], "image/jpeg", "{sending}");
         let message = bench.actor.board.unsent(thread)[0].id;
         let sent = bench.actor.board.outbox().get(message).expect("it's sent");
         assert_eq!(sent.content.len(), 1, "no empty words beside it");

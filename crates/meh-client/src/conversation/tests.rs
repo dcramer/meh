@@ -2,9 +2,11 @@ use super::*;
 use crate::{
     board::{Happened, tests::board},
     sidebar::tests::Bench as Threads,
+    tells::Platform,
 };
 use meh_link::{api::Hold, keys::DeviceKey};
 use meh_testing::Pretend as _;
+use serde_json::json;
 
 #[derive(Default)]
 struct Page(Mutex<Vec<String>>);
@@ -24,9 +26,14 @@ struct Bench {
 
 fn bench(threads: Threads) -> Bench {
     let own = Own {
-        device: "computer",
-        frames: "frames/".into(),
-        is_rounded: false,
+        host: Host {
+            platform: Platform::Desktop,
+            has_panel: true,
+            has_settings: true,
+            is_rounded: false,
+            frames: "frames/".into(),
+        },
+        this_device: "this device",
         before_a_shown_page: "<base>",
         traces: true,
     };
@@ -38,8 +45,17 @@ fn bench(threads: Threads) -> Bench {
         _came: came,
         happened,
     };
-    bench.page.set_up("dark", 1., json!({}));
+    bench.is_in(around());
     bench
+}
+
+fn around() -> Around {
+    Around {
+        theme: Theme::Dark,
+        pace: 1.,
+        models: BTreeMap::new(),
+        workers_here: BTreeSet::new(),
+    }
 }
 
 impl Bench {
@@ -59,13 +75,24 @@ impl Bench {
         self.page.came(Came { opened, what }, &self.board);
     }
 
-    fn told(&self, method: &str) -> Vec<String> {
-        let calls = std::mem::take(&mut *self.page.view().0.lock().expect("calls"));
-        let call = format!("meh.{method}{}", if method.is_empty() { "" } else { "(" });
-        calls
-            .into_iter()
-            .filter(|it| it.starts_with(&call))
-            .collect()
+    fn is_in(&mut self, around: Around) {
+        self.page.set_up(&self.board, around);
+    }
+
+    fn told_all(&self) -> Vec<Value> {
+        let scripts = std::mem::take(&mut *self.page.view().0.lock().expect("scripts"));
+        let told = |script: String| {
+            let told = script.strip_prefix("meh.hear(")?.strip_suffix(')')?;
+            serde_json::from_str(told).ok()
+        };
+        let told = scripts.into_iter().map(told);
+        told.collect::<Option<_>>().expect("all it's told is JSON")
+    }
+
+    fn told(&self, what: &str) -> Vec<Value> {
+        let mut told = self.told_all();
+        told.retain(|it| it["tell"] == what);
+        told
     }
 
     fn shows(&mut self, thread: ThreadId, events: Vec<Event>) {
@@ -74,7 +101,7 @@ impl Bench {
         self.comes(What::News(ThreadNews::Turns { page: page.into() }));
         self.comes(What::News(ThreadNews::CaughtUp));
         assert!(self.page.is_shown());
-        self.told("");
+        self.told_all();
     }
 
     fn page_of(&self, thread: ThreadId, events: Vec<Event>, before: Option<u64>) -> TurnPage {
@@ -91,6 +118,14 @@ impl Bench {
         });
         self.page.shows(&self.board);
     }
+}
+
+fn has_device(threads: &mut Threads, id: DeviceId, name: &str) {
+    let device = json!({
+        "name": name, "kind": "computer", "key": DeviceKey::generate().public(),
+    });
+    let device = serde_json::from_value(device).expect("a device");
+    threads.index.state.devices.insert(id, device);
 }
 
 fn event(seq: u64, kind: Value) -> Event {
@@ -121,15 +156,17 @@ fn turn_of(events: Vec<Event>) -> Turn {
 
 #[tokio::test]
 async fn the_page_hears_when_the_composer_joins_it_and_again_when_it_loads() {
+    let inset =
+        |bottom: f32, joined: bool| json!({"tell": "inset", "bottom": bottom, "joined": joined});
     let mut bench = bench(Threads::new());
     bench.page.set_inset(8., false);
     bench.ready();
-    assert_eq!(bench.told("inset"), ["meh.inset(8.0,false)"]);
+    assert_eq!(bench.told("inset"), [inset(8., false)]);
     bench.page.set_inset(0., true);
     bench.page.set_inset(0.2, true);
-    assert_eq!(bench.told("inset"), ["meh.inset(0.0,true)"]);
+    assert_eq!(bench.told("inset"), [inset(0., true)]);
     bench.ready();
-    assert_eq!(bench.told("inset"), ["meh.inset(0.0,true)"]);
+    assert_eq!(bench.told("inset"), [inset(0., true)]);
 }
 
 #[tokio::test]
@@ -160,12 +197,12 @@ async fn what_was_asked_in_one_thread_isnt_told_in_the_next() {
     let answers = || What::AppAnswered(7, Ok(json!({"a": 1})));
     let what = answers();
     bench.page.came(Came { opened, what }, &bench.board);
-    assert_eq!(bench.told("appReply"), [] as [String; 0]);
+    assert_eq!(bench.told("appReply"), [] as [Value; 0]);
     bench.comes(answers());
     bench.comes(What::AppAnswered(8, Err(ClientError::Lost)));
     let replies = [
-        r#"meh.appReply(7,{"result":{"a":1}})"#,
-        r#"meh.appReply(8,{"error":"can't reach atlas"})"#,
+        json!({"tell": "appReply", "id": 7, "reply": {"result": {"a": 1}}}),
+        json!({"tell": "appReply", "id": 8, "reply": {"error": "can't reach atlas"}}),
     ];
     assert_eq!(bench.told("appReply"), replies);
 }
@@ -209,10 +246,10 @@ async fn a_thread_thats_about_to_start_says_so_when_only_the_list_knows() {
     bench.ready();
     bench.shows(thread, vec![skips(1, 3)]);
     bench.page.shows(&bench.board);
-    assert_eq!(bench.told("summary"), [] as [String; 0], "nothing is new");
-    let has_begun = |calls: &[String]| {
-        let [call] = calls else { panic!("{calls:?}") };
-        call.contains(r#""waiting_since_ms":7"#)
+    assert_eq!(bench.told("summary"), [] as [Value; 0], "nothing is new");
+    let has_begun = |told: &[Value]| {
+        let [told] = told else { panic!("{told:?}") };
+        told["summary"]["waiting_since_ms"] == 7
     };
     bench.lists(thread, |summary| summary.waiting_since_ms = Some(7));
     assert!(has_begun(&bench.told("summary")));
@@ -221,7 +258,7 @@ async fn a_thread_thats_about_to_start_says_so_when_only_the_list_knows() {
     });
     assert_eq!(
         bench.told("summary"),
-        [] as [String; 0],
+        [] as [Value; 0],
         "its events come first"
     );
 }
@@ -234,9 +271,9 @@ async fn an_event_the_list_doesnt_have_yet_leaves_what_only_it_knew() {
     bench.ready();
     bench.shows(thread, vec![skips(1, 3)]);
     bench.lists(thread, |summary| summary.pretend("due", true));
-    let is_starting = |calls: &[String]| {
-        let [call] = calls else { panic!("{calls:?}") };
-        call.contains(r#""is":"starting""#)
+    let is_starting = |told: &[Value]| {
+        let [told] = told else { panic!("{told:?}") };
+        told["summary"]["now"]["doing"]["is"] == "starting"
     };
     assert!(is_starting(&bench.told("summary")));
     let comes = |bench: &mut Bench, seq: u64, kind: Value| {
@@ -263,12 +300,12 @@ async fn an_answer_goes_through_the_page_once() {
     bench.page.close();
     bench.shows(thread, vec![skips(1, 1)]);
     assert_eq!(bench.page.reply(&bench.board, "1"), Ok(()));
-    assert_eq!(bench.told("reply"), [r#"meh.reply("1")"#]);
+    assert_eq!(bench.told("reply"), [json!({"tell": "reply", "text": "1"})]);
     let answer = json!({"call": "answer", "question": question, "text": "Yes", "typed": "1"});
     let typed = "1".into();
     let wants = bench.says(answer.clone());
     assert_eq!(wants, Some(Wants::Answers { question, typed }));
-    let going = format!(r#"meh.answering({{"question":"{question}","text":"Yes"}})"#);
+    let going = json!({"tell": "answering", "answer": {"question": question, "text": "Yes"}});
     assert_eq!(bench.told("answering"), std::slice::from_ref(&going));
     assert!(bench.page.reply(&bench.board, "1").is_err());
     assert_eq!(bench.told("reply"), [] as [String; 0]);
@@ -301,11 +338,14 @@ async fn an_answer_that_didnt_get_there_can_be_given_again() {
     bench.shows(thread, vec![skips(1, 1)]);
     let tapped = json!({"call": "answer", "question": question, "text": "Yes"});
     bench.says(tapped);
-    bench.told("");
+    bench.told_all();
     let happened = bench.happened.recv().await.expect("it failed");
     bench.board.happened(happened);
     bench.page.shows(&bench.board);
-    assert_eq!(bench.told("answering"), ["meh.answering(null)"]);
+    assert_eq!(
+        bench.told("answering"),
+        [json!({"tell": "answering", "answer": null})]
+    );
 }
 
 #[tokio::test]
@@ -318,11 +358,12 @@ async fn what_you_write_is_on_the_page_at_once_at_its_end() {
     let content = vec![Block::text("Then this")];
     let id = bench.page.write(&mut bench.board, thread, content);
     assert!(id.is_some());
-    let calls = bench.told("");
-    let at = |method: &str| calls.iter().position(|call| call.starts_with(method));
-    let (sending, latest) = (at("meh.sending("), at("meh.latest("));
-    assert!(sending.is_some() && sending < latest, "{calls:?}");
-    assert!(calls[sending.expect("it's there")].contains("Then this"));
+    let told = bench.told_all();
+    let at = |what: &str| told.iter().position(|it| it["tell"] == what);
+    let (sending, latest) = (at("sending"), at("latest"));
+    assert!(sending.is_some() && sending < latest, "{told:?}");
+    let messages = &told[sending.expect("it's there")]["messages"];
+    assert_eq!(messages[0]["content"][0]["text"], "Then this");
 }
 
 #[tokio::test]
@@ -412,11 +453,7 @@ async fn an_update_you_asked_for_shows_before_the_gateway_says_so() {
     let thread = threads.thread("a", |_| {});
     let worker = threads.worker;
     threads.thread("b", |summary| summary.pretend("running", true));
-    let device = json!({
-        "name": "atlas", "kind": "computer", "key": DeviceKey::generate().public(),
-    });
-    let device = serde_json::from_value(device).expect("a device");
-    threads.index.state.devices.insert(worker, device);
+    has_device(&mut threads, worker, "atlas");
     let info = threads.index.workers.get_mut(&worker).expect("a worker");
     info.hold = Some(Hold {
         threads: [thread].into(),
@@ -425,8 +462,93 @@ async fn an_update_you_asked_for_shows_before_the_gateway_says_so() {
     let mut bench = bench(threads);
     bench.ready();
     bench.page.open(&bench.board, thread, None);
-    assert!(bench.told("held")[0].contains(r#""by":"update""#));
+    assert_eq!(bench.told("held")[0]["held"]["by"], "update");
     bench.page.set_updating([worker].into());
     bench.page.shows(&bench.board);
-    assert!(bench.told("held")[0].contains(r#""by":"updating""#));
+    assert_eq!(bench.told("held")[0]["held"]["by"], "updating");
+}
+
+#[tokio::test]
+async fn a_new_page_hears_the_start_first_and_then_what_it_shows() {
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |_| {});
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.shows(thread, vec![skips(1, 1)]);
+    bench.ready();
+    let told = bench.told_all();
+    let host = json!({
+        "platform": "desktop", "hasPanel": true, "hasSettings": true, "isRounded": false, "frames": "frames/",
+    });
+    assert_eq!(
+        (&told[0]["tell"], &told[0]["host"]),
+        (&json!("start"), &host)
+    );
+    assert_eq!(told.last().expect("it hears more")["tell"], "load");
+}
+
+#[tokio::test]
+async fn a_page_hears_only_what_changed_around_it() {
+    let mut bench = bench(Threads::new());
+    bench.ready();
+    bench.told_all();
+    bench.is_in(around());
+    assert_eq!(bench.told_all(), [] as [Value; 0]);
+    let theme = Theme::Light;
+    bench.is_in(Around { theme, ..around() });
+    let light = json!({"tell": "theme", "theme": "light"});
+    assert_eq!(bench.told_all(), [light]);
+    let models = BTreeMap::from([("opus".to_owned(), "Opus".to_owned())]);
+    bench.is_in(Around {
+        theme,
+        models,
+        ..around()
+    });
+    let [names] = &bench.told_all()[..] else {
+        panic!("it hears the names once");
+    };
+    assert_eq!(names["names"]["models"], json!({"opus": "Opus"}));
+}
+
+#[tokio::test]
+async fn a_page_knows_which_computer_its_thread_is_on_unless_thats_here() {
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |_| {});
+    let worker = threads.worker;
+    has_device(&mut threads, worker, "linux-02");
+    let mut bench = bench(threads);
+    bench.ready();
+    let named = |bench: &Bench| {
+        let told = bench.told("computer");
+        told.last().map(|told| told["name"].clone())
+    };
+    assert_eq!(named(&bench), Some(Value::Null), "no thread is open");
+    bench.page.open(&bench.board, thread, None);
+    assert_eq!(named(&bench), Some(json!("linux-02")));
+    let workers_here = BTreeSet::from([worker]);
+    bench.is_in(Around {
+        workers_here,
+        ..around()
+    });
+    assert_eq!(named(&bench), Some(Value::Null));
+}
+
+#[tokio::test]
+async fn this_device_goes_by_that_and_others_by_their_name() {
+    let mut threads = Threads::new();
+    let other = threads.worker;
+    has_device(&mut threads, other, "linux-02");
+    let mut bench = bench(threads);
+    let link = bench.board.link.as_ref().expect("a link");
+    let own = link.paired().device;
+    bench.board.index.beneath(|index| {
+        let mut device = index.state.devices[&other].clone();
+        device.name = "macbook".into();
+        index.state.devices.insert(own, device);
+    });
+    bench.is_in(around());
+    bench.ready();
+    let devices = &bench.told("start")[0]["names"]["devices"];
+    let expected = json!({own.to_string(): "this device", other.to_string(): "linux-02"});
+    assert_eq!(devices, &expected);
 }

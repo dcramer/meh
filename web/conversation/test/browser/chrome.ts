@@ -118,6 +118,10 @@ export class Tab {
     await this.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
   }
 
+  async wantsLessMotion() {
+    await this.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  }
+
   async clickInFrame(button: string) {
     const at = await until(`the pointer is on ${button} in the frame`, async () => {
       const at = await this.#placeInFrame(button);

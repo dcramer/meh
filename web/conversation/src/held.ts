@@ -1,4 +1,4 @@
-import type { Held } from "./bridge.ts";
+import type { Held } from "./proto.ts";
 import { el, icon, ring } from "./dom.ts";
 import type { Send } from "./markdown-view.ts";
 import { arrive } from "./motion.ts";
@@ -26,7 +26,7 @@ export class HeldLine {
     this.el = el("div", { class: "entry line held", hidden: true }, mark, el("div", {}, this.#what, this.#next, this.#acts));
   }
 
-  update(held: Held | null, news: boolean, isDesktop: boolean): string {
+  update(held: Held | null, news: boolean, hasSettings: boolean): string {
     const isNew = held !== null && this.el.hidden;
     this.el.hidden = held === null;
     if (!held) return "";
@@ -34,8 +34,8 @@ export class HeldLine {
     if (this.#what.textContent !== what) this.#what.textContent = what;
     if (this.#next.textContent !== next) this.#next.textContent = next;
     this.#anyway.hidden = held.by !== "update" || !held.can_start_anyway;
-    this.#now.hidden = !isDesktop || held.by !== "update";
-    this.#limit.hidden = !isDesktop || held.by !== "limit";
+    this.#now.hidden = !hasSettings || held.by !== "update";
+    this.#limit.hidden = !hasSettings || held.by !== "limit";
     this.#acts.hidden = this.#anyway.hidden && this.#now.hidden && this.#limit.hidden;
     const isMoving = held.by === "update" || held.by === "updating";
     this.#ring.el.toggleAttribute("hidden", !isMoving);

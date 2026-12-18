@@ -1,6 +1,5 @@
-import type { Sending } from "./bridge.ts";
+import type { BackgroundTask, Block, Event, FileChange, Id, Live, PrCard, PullRequest, Sender, Sending, Step, SubthreadNow, Wait, WakeUp } from "./proto.ts";
 import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Subthread, type Turn, hasEnded, isNews, isPicture, isRunning, needsFix, standsAlone } from "./items.ts";
-import type { BackgroundTask, Block, Event, FileChange, Id, Live, PrCard, PullRequest, Sender, Step, SubthreadNow, Wait, WakeUp } from "./proto.ts";
 import { introduction } from "./words.ts";
 
 export type Unsent = Pick<Sending, "goes_back" | "busy" | "waits" | "not_sent">;

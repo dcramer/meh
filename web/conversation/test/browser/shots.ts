@@ -15,7 +15,7 @@ const half = "The limiter works, with **one catch**: behind the proxy every requ
 const checks = ["licenses  1.3 s", "format  1.4 s", "conversation  1.4 s", "clippy  10.0 s"].map((line) => `  \x1b[32mok\x1b[0m  ${line}`);
 const tests = { live: "background", task: "b1", command: "./dev test --staged", output: `${checks.join("\n")}\n`, last_output_ms: Date.now() - 7 * 60_000 };
 
-const pull = (change: Partial<typeof card>) => `meh.pullRequest(THREAD, ${JSON.stringify({ ...card, ...change })})`;
+const pull = (change: Partial<typeof card>) => `meh.hear({ tell: "pullRequest", thread: THREAD, card: ${JSON.stringify({ ...card, ...change })} })`;
 
 const taken = ({ events, summary }: Scene) => {
   const seq = events.length + 1;
@@ -30,17 +30,17 @@ const HAPPENS: Record<string, object> = {
 };
 const happens = ({ events, summary }: Scene, what: string) => {
   const seq = events.length + 1;
-  return `meh.append(${JSON.stringify({ seq, at_ms: Date.now(), ...HAPPENS[what] })}, ${JSON.stringify({ ...summary, seq })})`;
+  return `meh.hear({ tell: "append", event: ${JSON.stringify({ seq, at_ms: Date.now(), ...HAPPENS[what] })}, summary: ${JSON.stringify({ ...summary, seq })} })`;
 };
 const unsent = [
   { id: "u1", content: [{ type: "text", text: "Now run the whole suite a hundred times." }], waits: "Waiting for atlas", not_sent: null },
   { id: "u2", content: [{ type: "image", mime: "image/svg+xml", data: { blob: "blob-screen-1", bytes: 1 } }, { type: "text", text: "And make it look like this." }], waits: null, not_sent: "There's a newer message." },
 ].map((message) => ({ ...message, at_ms: Date.now(), queued: false, starts: false, goes_back: false, busy: false }));
-const send = `meh.sending(${JSON.stringify(unsent)})`;
+const send = `meh.hear({ tell: "sending", messages: ${JSON.stringify(unsent)} })`;
 
 const SHOTS: { name: string; scene: string; height: number; do?: string; inset?: number; joined?: boolean }[] = [
-  { name: "running", scene: "running", height: 760, do: `meh.live({ live: "thinking" })` },
-  { name: "watching", scene: "running", height: 860, do: `meh.live(${JSON.stringify({ live: "text", message: "live1", append: half })})` },
+  { name: "running", scene: "running", height: 760, do: `meh.hear({ tell: "live", live: { live: "thinking" } })` },
+  { name: "watching", scene: "running", height: 860, do: `meh.hear({ tell: "live", live: ${JSON.stringify({ live: "text", message: "live1", append: half })} })` },
   { name: "delegated", scene: "delegated", height: 760 },
   { name: "handed-out", scene: "handedOut", height: 560 },
   { name: "needs-you-elsewhere", scene: "needsYou", height: 560 },
@@ -79,7 +79,7 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "editing", scene: "queue", height: 900, inset: 96, joined: true, do: `[...document.querySelectorAll(".tray button")].find((b) => b.title === "Edit").click()` },
   { name: "editing-picture", scene: "queue", height: 900, inset: 96, joined: true, do: `[...document.querySelectorAll(".tray button")].findLast((b) => b.title === "Edit").click()` },
   { name: "queue-apart", scene: "queue", height: 900, inset: 130 },
-  { name: "taken", scene: "queue", height: 900, inset: 96, joined: true, do: `document.querySelector(".tray [title=Edit]").click(); meh.append(TAKEN, SUMMARY)` },
+  { name: "taken", scene: "queue", height: 900, inset: 96, joined: true, do: `document.querySelector(".tray [title=Edit]").click(); meh.hear({ tell: "append", event: TAKEN, summary: SUMMARY })` },
   { name: "plan-long", scene: "queue", height: 760, inset: 96, joined: true, do: "PLANNED" },
   { name: "plan-paused", scene: "queue", height: 900, inset: 96, joined: true, do: "PAUSED" },
   { name: "plan-background", scene: "queue", height: 900, inset: 96, joined: true, do: "BACKGROUND" },
@@ -87,12 +87,12 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "unsent-queue", scene: "queue", height: 900, inset: 96, joined: true, do: send },
   { name: "waiting", scene: "waiting", height: 760 },
   { name: "held", scene: "held", height: 560 },
-  { name: "held-updating", scene: "held", height: 560, do: `meh.held(THREAD, { by: "updating", device: "linux-02" })` },
-  { name: "held-away", scene: "held", height: 560, do: `meh.held(THREAD, { by: "away", device: "linux-02" })` },
+  { name: "held-updating", scene: "held", height: 560, do: `meh.hear({ tell: "held", thread: THREAD, held: { by: "updating", device: "linux-02" } })` },
+  { name: "held-away", scene: "held", height: 560, do: `meh.hear({ tell: "held", thread: THREAD, held: { by: "away", device: "linux-02" } })` },
   { name: "limited", scene: "limited", height: 560 },
   { name: "background", scene: "background", height: 560 },
-  { name: "background-open", scene: "background", height: 560, do: `meh.live(${JSON.stringify(tests)}); document.querySelector(".background .steps button").click()` },
-  { name: "background-long", scene: "backgroundLong", height: 560, do: `meh.live(${JSON.stringify(tests)})` },
+  { name: "background-open", scene: "background", height: 560, do: `meh.hear({ tell: "live", live: ${JSON.stringify(tests)} }); document.querySelector(".background .steps button").click()` },
+  { name: "background-long", scene: "backgroundLong", height: 560, do: `meh.hear({ tell: "live", live: ${JSON.stringify(tests)} })` },
   { name: "background-beside", scene: "backgroundBeside", height: 560, do: `document.querySelector(".background button").click()` },
   { name: "paused", scene: "paused", height: 560 },
   { name: "cut-off", scene: "cutOff", height: 640, do: unfold },
@@ -115,7 +115,7 @@ try {
     if (wanted && wanted !== name) continue;
     for (const [theme, width] of [["dark", 1000], ["light", 1000], ["dark", 360], ["light", 360]] as const) {
       const { tab, scene: open } = await host.open(scene, { theme, height: width === 360 ? Math.round(height * 1.15) : height, width });
-      if (inset) await tab.run(`meh.inset(${inset}, ${joined})`);
+      if (inset) await tab.run(`meh.hear({ tell: "inset", bottom: ${inset}, joined: ${joined} })`);
       await tab.run(atRest);
       if (act) await tab.run(act in HAPPENS ? happens(open, act) : act.replace("THREAD", JSON.stringify(open.thread)).replace("TAKEN, SUMMARY", taken(open)));
       await tab.run(atRest);
@@ -125,8 +125,8 @@ try {
   }
   if (!wanted || wanted === "secret") {
     const { tab } = await host.open("question", { width: 390, height: 860 });
-    await tab.run("meh.inset(96, true)");
-    await tab.run(`meh.reply("the password is hunter2")`);
+    await tab.run("meh.hear({ tell: 'inset', bottom: 96, joined: true })");
+    await tab.run(`meh.hear({ tell: "reply", text: "the password is hunter2" })`);
     await tab.run(atRest);
     await shoot(tab, "secret-dark-390");
   }

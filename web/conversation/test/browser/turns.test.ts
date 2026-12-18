@@ -28,7 +28,7 @@ test("while it works you see what it says and does, and then the work is a click
   assert.match((await now())!, /^Running npm test -- login \d\ds$/);
   await tell({ kind: "step", id: "s2", action: "run", subject: "npm test -- login", status: "done" });
   assert.match((await now())!, /^Working for 3m \d\ds\.$/);
-  await tab.run(`meh.live({ live: "text", message: "m9", append: "The limiter is in.\\n\\nIt counts per" }); ${frame}`);
+  await tab.run(`meh.hear({ tell: "live", live: { live: "text", message: "m9", append: "The limiter is in.\\n\\nIt counts per" } }); ${frame}`);
   assert.equal(await shown("The limiter is in."), true);
   await tell(said("m9", "The limiter is in.\n\nIt counts per IP."));
   await tell(finished, OVER);
@@ -211,7 +211,7 @@ test("a card says which subthread needs you and what it asks, until it's answere
   const mac = "01JTHREADINSTALLMACOS00000";
   const change = (change: object) => {
     const now = { ...scene.subthreads, [mac]: { ...scene.subthreads![mac], ...change } };
-    return tab.run(`meh.subthreads(${JSON.stringify(scene.thread)}, ${JSON.stringify(now)}); ${frame}`);
+    return tab.run(`meh.hear({ tell: "subthreads", thread: ${JSON.stringify(scene.thread)}, now: ${JSON.stringify(now)} }); ${frame}`);
   };
   const flashing = () => tab.run<number>("return document.getAnimations().filter((a) => a.animationName === 'flash').length");
   assert.equal(await flashing(), 0);
@@ -346,7 +346,7 @@ test("Esc cancels an edit and a warning, and leaves the agent alone", async () =
   assert.deepEqual(await heard(tab), [true, false]);
 
   const asked = (await host.open("question")).tab;
-  await asked.run("meh.reply('my password is hunter2hunter2')");
+  await asked.run("meh.hear({ tell: 'reply', text: 'my password is hunter2hunter2' })");
   assert.equal(await asked.run("return document.querySelector('.warning').hidden"), false);
   await asked.key("Escape");
   assert.equal(await asked.run("return document.querySelector('.warning').hidden"), true);
@@ -407,8 +407,8 @@ test("queued messages go in the order you drag them to, before the log says so",
 
 test("Esc puts a dragged message back, and so does the agent taking one", async () => {
   const { tab, scene } = await host.open("queue");
-  await drag(tab, 0, 2, "return meh.dismiss()");
-  await drag(tab, 0, 2, `const seq = ${scene.events.length + 1}; meh.append({ seq, at_ms: Date.now(), kind: "message_removed", id: "q2" }, { ...${JSON.stringify(scene.summary)}, seq }); ${frame}`);
+  await drag(tab, 0, 2, "return meh.hear({ tell: 'dismiss' })");
+  await drag(tab, 0, 2, `const seq = ${scene.events.length + 1}; meh.hear({ tell: "append", event: { seq, at_ms: Date.now(), kind: "message_removed", id: "q2" }, summary: { ...${JSON.stringify(scene.summary)}, seq } }); ${frame}`);
   assert.deepEqual(await sorts(tab), []);
   assert.deepEqual(await tab.run(waiting), ["Also", "It"]);
   assert.equal(await tab.run("return document.querySelectorAll('.lifted, .sorting, .tray li[style*=px]').length"), 0);
@@ -429,7 +429,7 @@ test("a message that's alone, being changed or on its way can't be dragged", asy
   await tab.run("document.querySelector('.tray [title=Edit]').click()");
   await drag(tab, 0, 2);
   const tell = teller(tab, scene);
-  await tab.run("meh.dismiss()");
+  await tab.run("meh.hear({ tell: 'dismiss' })");
   for (const id of ["q2", "q3"]) await tell({ kind: "message_removed", id });
   assert.equal(await tab.run("return getComputedStyle(document.querySelector('.grip')).display"), "none");
   assert.deepEqual(await sorts(tab), []);
@@ -470,7 +470,7 @@ test("what you were writing isn't lost when the agent takes the message first", 
   await teller(tab, scene)({ kind: "delivered", messages: ["q1", "q2", "q3"] });
   assert.match(await tab.run("return document.querySelector('.tray').innerText"), /Too late, the agent already took this one\./);
   assert.equal(await tab.run("return document.querySelector('.tray [title^=Stop]')"), null);
-  await tab.run("meh.dismiss(); document.querySelector('.tray textarea').focus()");
+  await tab.run("meh.hear({ tell: 'dismiss' }); document.querySelector('.tray textarea').focus()");
   await tab.key("Escape");
   await tab.run(`${button("Copy and close")}.click()`);
   assert.deepEqual((await calls(tab)).flatMap<string | boolean>((call) => (call.call === "copy" ? [call.text] : call.call === "closable" ? [call.on] : [])), [true, false, "Half a thought"]);
@@ -510,7 +510,7 @@ test("something in the background opens to its latest output, and can be stopped
   const { tab } = await host.open("background");
   const line = () => tab.run<string>("return document.querySelector('.background .steps button').innerText.replace(/\\s+/g, ' ').trim()");
   const inside = () => tab.run<string>("const it = document.querySelector('.background .output'); return it.checkVisibility() ? it.innerText : ''");
-  const hear = (output: string, minutesAgo: number | null) => tab.run(`meh.live(${JSON.stringify(heard(output, minutesAgo))})`);
+  const hear = (output: string, minutesAgo: number | null) => tab.run(`meh.hear({ tell: "live", live: ${JSON.stringify(heard(output, minutesAgo))} })`);
   assert.equal(await tab.run("return document.querySelector('.background .steps button').disabled"), true, "there's nothing to open yet");
 
   await hear("", null);
@@ -533,7 +533,7 @@ test("something in the background opens to its latest output, and can be stopped
 test("a long command in the background ends in an ellipsis, clear of its time", async () => {
   for (const width of [1000, 360]) {
     const { tab } = await host.open("backgroundLong", { width });
-    await tab.run(`meh.live(${JSON.stringify(heard("", null))})`);
+    await tab.run(`meh.hear({ tell: "live", live: ${JSON.stringify(heard("", null))} })`);
     const line = await tab.run<{ isCut: boolean; display: string; overflow: string; gap: number; over: number }>(`
       const act = document.querySelector(".background .steps .act");
       const said = act.querySelector(".said"), time = act.querySelector(".took");
@@ -549,7 +549,7 @@ test("a long command in the background ends in an ellipsis, clear of its time", 
 test("a pull request's card follows what's known about it, and opens it", async () => {
   const { tab, scene } = await host.open("finished");
   const cards = () => tab.run<string[]>("return [...document.querySelectorAll('.pr')].map((card) => card.innerText.replace(/\\s+/g, ' '))");
-  const hear = (card: object | null, thread = scene.thread) => tab.run(`meh.pullRequest(${JSON.stringify(thread)}, ${JSON.stringify(card)}); ${frame}`);
+  const hear = (card: object | null, thread = scene.thread) => tab.run(`meh.hear({ tell: "pullRequest", thread: ${JSON.stringify(thread)}, card: ${JSON.stringify(card)} }); ${frame}`);
   assert.deepEqual(await cards(), ["fix(auth): Refresh each token once acme/api-server#482 +182 −40 4 files Draft"]);
   await hear({ ...scene.card, title: "<b>Bold</b>", size: null, state: "merged" });
   assert.deepEqual(await cards(), ["<b>Bold</b> acme/api-server#482 Merged"]);
@@ -565,7 +565,7 @@ test("a pull request's card is two lines at any width", async () => {
   for (const width of [320, 480, 481, 1000]) {
     const { tab, scene } = await host.open("finished", { width });
     const long = { ...scene.card, title: "Long ".repeat(40), size: { files: 1200, added: 104_233, removed: 98_120 } };
-    await tab.run(`meh.pullRequest(${JSON.stringify(scene.thread)}, ${JSON.stringify(long)}); ${frame}`);
+    await tab.run(`meh.hear({ tell: "pullRequest", thread: ${JSON.stringify(scene.thread)}, card: ${JSON.stringify(long)} }); ${frame}`);
     const found = await tab.run<{ overflows: boolean; apart: number; height: number }>(`
       const card = document.querySelector(".pr"), right = (node) => node.getBoundingClientRect().right;
       const facts = [...card.querySelectorAll(".facts > *")].filter((one) => one.checkVisibility());
@@ -589,7 +589,7 @@ test("what it waits for can be cancelled", async () => {
 test("a thread that waits for an update follows it, until its turn starts", async () => {
   const { tab, scene } = await host.open("held");
   const line = "document.querySelector('.held')";
-  const hold = (held: object | null, thread = scene.thread) => tab.run(`meh.held(${JSON.stringify(thread)}, ${JSON.stringify(held)}); ${frame}`);
+  const hold = (held: object | null, thread = scene.thread) => tab.run(`meh.hear({ tell: "held", thread: ${JSON.stringify(thread)}, held: ${JSON.stringify(held)} }); ${frame}`);
   const shown = () => tab.run<{ isShown: boolean; said: string; left: number; turns: boolean }>(`
     const ring = ${line}.querySelector(".ring");
     return { isShown: !${line}.hidden, said: ${line}.innerText.replace(/\\s+/g, " "), left: Number(ring.querySelector(".so-far").style.strokeDashoffset), turns: ring.checkVisibility() && ring.classList.contains("turns") };`);
@@ -618,9 +618,9 @@ test("a thread that's about to start says so before it has an event about that",
   const { tab, scene } = await host.open("waiting");
   const says = () => tab.run<string>(`return posted.filter((said) => said.call === "state").at(-1).text`);
   const starting = { ...scene.summary, now: { needs: null, doing: { is: "starting" }, failed: false } };
-  await tab.run(`meh.summary(${JSON.stringify({ ...scene.summary, now: { ...starting.now, doing: { is: "over" } } })}); ${frame}`);
+  await tab.run(`meh.hear({ tell: "summary", summary: ${JSON.stringify({ ...scene.summary, now: { ...starting.now, doing: { is: "over" } } })} }); ${frame}`);
   assert.doesNotMatch(await says(), /About to start/);
-  await tab.run(`meh.summary(${JSON.stringify(starting)}); ${frame}`);
+  await tab.run(`meh.hear({ tell: "summary", summary: ${JSON.stringify(starting)} }); ${frame}`);
   assert.equal(await says(), "About to start.");
 });
 
@@ -631,7 +631,7 @@ test("a thread in line says how many start before it, and leads to the limit", a
   assert.equal(await said(), "linux-02 is at its limit of 16 agents This starts after 2 other threads. Change limit");
   await tab.run(`${button("Change limit")}.click()`);
   assert.deepEqual((await calls(tab)).map((call) => call.call), ["changeLimit"]);
-  await tab.run(`meh.held(${JSON.stringify(scene.thread)}, ${JSON.stringify({ ...scene.held!, most: 1, ahead: 0 })}); ${frame}`);
+  await tab.run(`meh.hear({ tell: "held", thread: ${JSON.stringify(scene.thread)}, held: ${JSON.stringify({ ...scene.held!, most: 1, ahead: 0 })} }); ${frame}`);
   assert.equal(await said(), "linux-02 is at its limit of 1 agent This starts next. Change limit");
   await teller(tab, scene)({ kind: "turn_started" }, WORKING);
   assert.equal(await tab.run(`return ${line}.hidden`), true);
@@ -798,7 +798,7 @@ test("Latest counts messages and questions, and stays above what covers the page
   const height = 600;
   const { tab, scene } = await host.open("queue", { height });
   const tell = teller(tab, scene);
-  await tab.run(`meh.inset(120); ${frame}`);
+  await tab.run(`meh.hear({ tell: "inset", bottom: 120, joined: false }); ${frame}`);
   await tab.run(`document.querySelector('.scroll').scrollTop = 0; ${atRest}`);
   const latest = () => tab.run<string>("const b = document.querySelector('.latest'); return b.hidden ? '' : b.innerText.trim()");
   assert.equal(await latest(), "Latest");
@@ -821,7 +821,7 @@ const room = "const b = document.querySelector('.scroll'); return [b.scrollHeigh
 
 test("a question sits on the composer, and nothing is under it", async () => {
   const { tab } = await host.open("asksInLong");
-  await tab.run(`meh.inset(120, true); ${atRest}`);
+  await tab.run(`meh.hear({ tell: "inset", bottom: 120, joined: true }); ${atRest}`);
   const [dock, end] = await tab.run<{ top: number; bottom: number }[]>("return ['.dock', '.turn:last-child > :last-child'].map((s) => document.querySelector(s).getBoundingClientRect().toJSON())");
   assert.equal(dock!.bottom, await tab.run("return innerHeight - 120"));
   assert.ok(end!.bottom <= dock!.top);
@@ -831,7 +831,7 @@ test("a question sits on the composer, and nothing is under it", async () => {
 
 test("a question folds to one line while you read back, without moving what you read", async () => {
   const { tab } = await host.open("asksInLong");
-  await tab.run(`meh.inset(120, true); ${atRest}`);
+  await tab.run(`meh.hear({ tell: "inset", bottom: 120, joined: true }); ${atRest}`);
   const before = await tab.run(room);
   await tab.run(back(60));
   assert.equal(await tab.run(folded), true);
@@ -852,7 +852,7 @@ test("a question folds to one line while you read back, without moving what you 
 test("you're still at the end when the work folds and a question comes", async () => {
   for (const inset of [0, 120]) {
     const { tab, scene } = await host.open("running", { height: 420 });
-    await tab.run(`meh.inset(${inset}, true); ${atRest}`);
+    await tab.run(`meh.hear({ tell: "inset", bottom: ${inset}, joined: true }); ${atRest}`);
     const tell = teller(tab, scene);
     for (let i = 0; i < 9; i++) await tell({ kind: "agent_message", id: `n${i}`, content: [{ type: "text", text: "One more thing to know about it." }] });
     await tell({ kind: "asked", id: "q", question: "Two?", choices: ["A", "B", "C"], pick: null }, ASKS);
@@ -874,7 +874,7 @@ test("you're still at the end when the thread gets shorter just before it grows"
 
   const asking = await host.open("asksInLong");
   await asking.tab.run(atRest);
-  await asking.tab.run(`${shorten(100)} meh.inset(120, true); ${atRest}`);
+  await asking.tab.run(`${shorten(100)} meh.hear({ tell: "inset", bottom: 120, joined: true }); ${atRest}`);
   assert.equal(await asking.tab.run(folded), false);
   assert.equal(await asking.tab.run(atEnd), true);
 
@@ -882,7 +882,7 @@ test("you're still at the end when the thread gets shorter just before it grows"
   await tab.run(atRest);
   const seq = scene.events.length + 1;
   const reply: Event = { seq, at_ms: Date.now(), ...said("long", Array(9).fill("One more thing to know about it.").join("\n\n")) };
-  await tab.run(`${shorten(100)} meh.append(${JSON.stringify(reply)}, ${JSON.stringify({ ...scene.summary, seq })}); ${atRest}`);
+  await tab.run(`${shorten(100)} meh.hear({ tell: "append", event: ${JSON.stringify(reply)}, summary: ${JSON.stringify({ ...scene.summary, seq })} }); ${atRest}`);
   assert.equal(await tab.run(atEnd), true);
 });
 
@@ -915,9 +915,9 @@ test("an answer you give while you read back takes you to it", async () => {
 test("a number typed while a question is folded opens it", async () => {
   const { tab } = await host.open("asksInLong");
   await tab.run(back(400));
-  await tab.run("meh.choose(9)");
+  await tab.run("meh.hear({ tell: 'choose', number: 9 })");
   assert.equal(await tab.run(folded), true);
-  await tab.run("meh.choose(2)");
+  await tab.run("meh.hear({ tell: 'choose', number: 2 })");
   assert.equal(await tab.run(folded), false);
 });
 
@@ -925,17 +925,17 @@ test("the composer's number and words answer too, and a key it warns about is in
   const { tab } = await host.open("asksInLong");
   const answers = () => tab.run<string[]>("return posted.filter((m) => m.call === 'answer').map((m) => m.text)");
   await tab.run(back(400));
-  await tab.run(`meh.reply("the password is hunter2"); ${atRest}`);
+  await tab.run(`meh.hear({ tell: "reply", text: "the password is hunter2" }); ${atRest}`);
   assert.deepEqual(await answers(), []);
   assert.equal(await tab.run(folded), false);
   assert.equal(await tab.run("return document.querySelector('.warning').checkVisibility()"), true);
-  await tab.run("document.querySelector('.warning .main').click(); meh.reply('3')");
+  await tab.run("document.querySelector('.warning .main').click(); meh.hear({ tell: 'reply', text: '3' })");
   assert.deepEqual(await answers(), ["Leave `billing` on 0.8"]);
 });
 
 test("a question longer than the window scrolls, and leaves some of the thread in sight", async () => {
   const { tab } = await host.open("asksMuch", { height: 500 });
-  await tab.run(`meh.inset(120, true); ${atRest}`);
+  await tab.run(`meh.hear({ tell: "inset", bottom: 120, joined: true }); ${atRest}`);
   const { top, bottom } = await tab.run<{ top: number; bottom: number }>("return document.querySelector('.dock').getBoundingClientRect().toJSON()");
   assert.ok(top >= 70 && bottom === 380, JSON.stringify([top, bottom]));
   await tab.run(`document.querySelector(".option:last-child").scrollIntoView(); ${atRest}`);
@@ -950,7 +950,7 @@ test("choices stay in sight under a long explanation, and what's asked stands ou
       Object.assign(asked, { question: `Which first?\n\n${"It takes a while to explain. ".repeat(80)}` });
     },
   });
-  await tab.run(`meh.inset(120, true); ${atRest}`);
+  await tab.run(`meh.hear({ tell: "inset", bottom: 120, joined: true }); ${atRest}`);
   assert.equal(await tab.run("return document.querySelector('.headline').innerText"), "Which first?");
   const seen = await tab.run<boolean>(`const dock = document.querySelector(".dock").getBoundingClientRect();
     return [...document.querySelectorAll(".option")].every((option) => { const { top, bottom } = option.getBoundingClientRect(); return top >= dock.top && bottom <= dock.bottom; })`);
@@ -989,7 +989,7 @@ test("a link beside what's asked still opens", async () => {
 
 test("what's asked at the end of a long explanation is in sight, above the choices", async () => {
   const { tab } = await host.open("asksMuch", { height: 760 });
-  await tab.run(`meh.inset(96, true); ${atRest}`);
+  await tab.run(`meh.hear({ tell: "inset", bottom: 96, joined: true }); ${atRest}`);
   const [asked, context] = await tab.run<{ top: number; bottom: number }[]>("return ['.headline', '.context'].map((s) => document.querySelector(s).getBoundingClientRect().toJSON())");
   assert.ok(asked!.top > context!.top + 24 && asked!.bottom <= context!.bottom, JSON.stringify([asked, context]));
 });
@@ -1004,9 +1004,9 @@ test("a link to this computer says which computer it means", async () => {
   await teller(tab, scene)(said("url", "It runs at http://localhost:3000 and [here](http://127.0.0.1:8080/a). Not https://example.com."));
   const last = "return document.querySelector('.turn:last-child').innerText";
   assert.doesNotMatch(await tab.run(last), /on linux-02/);
-  await tab.run("meh.place('linux-02')");
+  await tab.run("meh.hear({ tell: 'computer', name: 'linux-02' })");
   assert.match(await tab.run(last), /http:\/\/localhost:3000 on linux-02 and here \(127\.0\.0\.1:8080 on linux-02\)\. Not https:\/\/example\.com\./);
-  await tab.run("meh.place(null)");
+  await tab.run("meh.hear({ tell: 'computer', name: null })");
   assert.doesNotMatch(await tab.run(last), /on linux-02/);
 });
 

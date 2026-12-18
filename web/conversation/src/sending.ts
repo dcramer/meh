@@ -1,10 +1,9 @@
-import type { Sending } from "./bridge.ts";
+import type { Id, Sending } from "./proto.ts";
 import { el, setIcon } from "./dom.ts";
 import type { ViewContext } from "./item-view.ts";
 import type { ItemOf } from "./items.ts";
 import { MessageView } from "./message-view.ts";
 import { arrive } from "./motion.ts";
-import type { Id } from "./proto.ts";
 import type { Queued } from "./turns.ts";
 
 const SLOW_MS = 1000;

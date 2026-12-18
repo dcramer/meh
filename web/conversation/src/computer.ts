@@ -11,7 +11,7 @@ export function whose(url: string, label: string): HTMLElement | null {
   return node;
 }
 
-export function setPlace(next: string | null) {
+export function setComputer(next: string | null) {
   computer = next;
   document.querySelectorAll<HTMLElement>(".local").forEach(say);
 }
