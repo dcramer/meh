@@ -64,10 +64,10 @@ threads: [where one runs](/docs/placement/) doesn't depend on this.
 | What stops | What happens |
 | --- | --- |
 | The connection | Threads carry on |
-| An agent | The turn fails. Your next message starts the agent where it left off |
+| An agent, during a turn | It starts again and carries on where it left off. After three times in an hour it waits for you |
 | An agent with something in the background | That stops too, and the thread says what it was |
 | The disk, because it's full | Running turns fail. Make some room, and your next message goes on |
-| mehd, or the device | Running turns fail. Messages that were waiting are sent once it's back |
+| mehd, or the device | Running turns carry on once it's back, and messages that were waiting are sent |
 
 ## Catching up
 
