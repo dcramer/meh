@@ -529,7 +529,7 @@ pub enum Refused {
     Clock(#[from] TooFarAhead),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Shared {
     clock: Clock,
     slots: BTreeMap<String, (Change, Signed)>,
@@ -585,7 +585,7 @@ impl Shared {
         )
     }
 
-    pub fn accept(&mut self, signed: &Signed, now_ms: u64) -> Result<Option<String>, Refused> {
+    pub fn accept(&mut self, signed: &Signed, now_ms: u64) -> Result<Option<Change>, Refused> {
         let change: Change =
             serde_json::from_str(&signed.change).map_err(|_| Refused::Unreadable)?;
         let author = change.stamp.device;
@@ -621,9 +621,9 @@ impl Shared {
         {
             return Ok(None);
         }
-        self.slots.insert(slot.clone(), (change, signed.clone()));
+        self.slots.insert(slot, (change.clone(), signed.clone()));
         self.state = self.fold();
-        Ok(Some(slot))
+        Ok(Some(change))
     }
 
     pub fn is_project_gone(&self, id: ProjectId) -> bool {

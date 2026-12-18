@@ -216,6 +216,9 @@ The newest change to a thing wins, whatever order they arrive in. So your stamp 
 newer than `newest` in the index: use the later of your clock and its `ms`, and if that's its
 `ms`, a `count` one higher. More than 5 minutes ahead of the gateway's clock is refused.
 
+A list happens whole or not at all: if one change in it is refused or can't be saved, none of them
+is made. Then you can send the same list again.
+
 `POST /v1/codes` `{}` makes a pairing code, for clients only: `{"code", "expires_ms", "addresses"}`. With
 `{"code"}` it accepts the code a new device is showing.
 

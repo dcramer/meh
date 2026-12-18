@@ -52,7 +52,7 @@ use std::{
     sync::{Arc, MutexGuard, OnceLock, Weak},
     time::{Duration, Instant},
 };
-use store::Store;
+use store::{Gone, Store};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tracing::{Instrument, Span, field::Empty};
 
@@ -258,6 +258,22 @@ impl Core {
         let _ = self.send(worker, None, What::Release { release });
     }
 
+    fn gone_in(&self, next: &State) -> Gone {
+        let now = &self.index.state;
+        let devices = now.devices.keys().copied();
+        let devices = devices.filter(|id| !next.devices.contains_key(id));
+        let devices = devices.collect::<Vec<_>>();
+        let profiles = now.profiles.keys().copied();
+        let profiles = profiles.filter(|id| !next.profiles.contains_key(id));
+        let threads = self.index.threads.iter();
+        let threads = threads.filter(|(_, listed)| devices.contains(&listed.worker));
+        Gone {
+            profiles: profiles.collect(),
+            threads: threads.map(|(id, _)| *id).collect(),
+            devices,
+        }
+    }
+
     fn lend(&mut self) {
         for worker in self.links.keys().copied().collect::<Vec<_>>() {
             let lent = self.has_a_use_for(worker);
@@ -325,8 +341,8 @@ impl Gateway {
                 kind,
             };
             let signed = shared.sign(Op::Device { device }, &key, now_ms());
-            if let Some(slot) = shared.accept(&signed, now_ms())? {
-                store.put_change(&slot, &signed)?;
+            if let Some(change) = shared.accept(&signed, now_ms())? {
+                store.put_changes(&[(change.op.slot(), &signed)], &Gone::default())?;
             }
         }
         let mut workers = store.workers()?;
@@ -758,19 +774,15 @@ impl Gateway {
         if let Some(name) = already_there(&core.index, finish.machine.as_deref()) {
             return Err(GatewayError::SetUpAlready(name));
         }
-        core.offer = None;
-        core.attempts.clear();
         let id = device.id;
         let op = Op::Device { device };
         let what = op.describe(&core.index.state);
-        let signed = core.shared.sign(op, &self.0.key, now_ms());
-        self.accept(&mut core, &signed)?;
+        let mut ops = vec![op];
+        ops.extend(another.map(|name| Op::DeviceName { id, name }));
+        self.decide(&mut core, ops)?;
+        core.offer = None;
+        core.attempts.clear();
         self.note(&core, id, &what, false);
-        if let Some(name) = another {
-            let op = Op::DeviceName { id, name };
-            let signed = core.shared.sign(op, &self.0.key, now_ms());
-            self.accept(&mut core, &signed)?;
-        }
         Ok(PairFinished {
             welcome,
             confirmation,
@@ -906,46 +918,53 @@ impl Gateway {
     pub fn change(&self, device: DeviceId, changes: &[Signed]) -> Result<()> {
         let mut core = self.changing()?;
         for signed in changes {
-            let before = core.index.state.clone();
-            let change = serde_json::from_str::<Change>(&signed.change);
-            if let Ok(change) = &change {
-                self.may_send(change)?;
+            if let Ok(change) = serde_json::from_str::<Change>(&signed.change) {
+                self.may_send(&change)?;
             }
-            self.accept(&mut core, signed)?;
-            if core.index.state == before {
-                continue;
-            }
-            let what = change.map_or_else(
-                |_| "changed settings".into(),
-                |change| change.op.describe(&before),
-            );
+        }
+        for what in self.accept(&mut core, changes)? {
             self.audit(&mut core, device, &what, false);
         }
         Ok(())
     }
 
     pub fn set(&self, op: Op) -> Result<()> {
-        let mut core = self.core();
-        let signed = core.shared.sign(op, &self.0.key, now_ms());
-        self.accept(&mut core, &signed)
+        self.decide(&mut self.core(), vec![op])
     }
 
-    fn accept(&self, core: &mut Core, signed: &Signed) -> Result<()> {
-        let Some(slot) = core.shared.accept(signed, now_ms())? else {
-            return Ok(());
-        };
-        core.store.put_change(&slot, signed)?;
-        let before = std::mem::replace(&mut core.index.state, core.shared.state().clone());
-        for removed in before.profiles.into_keys() {
-            if !core.index.state.profiles.contains_key(&removed) {
-                core.store.remove_quota(removed)?;
-                core.index.quotas.remove(&removed);
+    fn decide(&self, core: &mut Core, ops: Vec<Op>) -> Result<()> {
+        let sign = |op| core.shared.sign(op, &self.0.key, now_ms());
+        let changes: Vec<_> = ops.into_iter().map(sign).collect();
+        self.accept(core, &changes).map(drop)
+    }
+
+    fn accept(&self, core: &mut Core, changes: &[Signed]) -> Result<Vec<String>> {
+        let mut next = core.shared.clone();
+        let (mut newer, mut did) = (vec![], vec![]);
+        for signed in changes {
+            let before = next.state().clone();
+            if let Some(change) = next.accept(signed, now_ms())? {
+                newer.push((change.op.slot(), signed));
+                if *next.state() != before {
+                    did.push(change.op.describe(&before));
+                }
             }
         }
-        for removed in before.devices.into_keys() {
-            if !core.index.state.devices.contains_key(&removed) {
-                self.cut_off(core, removed)?;
-            }
+        if newer.is_empty() {
+            return Ok(did);
+        }
+        let gone = core.gone_in(next.state());
+        core.store.put_changes(&newer, &gone)?;
+        core.shared = next;
+        core.index.state = core.shared.state().clone();
+        for profile in &gone.profiles {
+            core.index.quotas.remove(profile);
+        }
+        for device in gone.devices {
+            self.cut_off(core, device);
+        }
+        for thread in gone.threads {
+            self.unlist(core, thread);
         }
         core.index.newest = core.shared.newest();
         let (state, newest) = (Box::new(core.index.state.clone()), core.index.newest);
@@ -959,7 +978,8 @@ impl Gateway {
             );
         }
         self.tell(News::State { state, newest });
-        self.settle(core)
+        self.settle(core)?;
+        Ok(did)
     }
 
     fn settle(&self, core: &mut Core) -> Result<()> {
@@ -1104,13 +1124,12 @@ impl Gateway {
         self.settle(&mut core)
     }
 
-    fn cut_off(&self, core: &mut Core, device: DeviceId) -> Result<()> {
+    fn cut_off(&self, core: &mut Core, device: DeviceId) {
         core.tokens.retain(|_, (holder, _)| *holder != device);
         core.offer = None;
         core.attempts.clear();
         core.sessions.remove(&device);
         core.links.remove(&device);
-        core.store.remove_worker(device)?;
         let gone = core.index.workers.remove(&device);
         core.index.loads.remove(&device);
         if let Some(machine) = gone.and_then(|gone| gone.machine) {
@@ -1122,19 +1141,7 @@ impl Gateway {
                 core.links.remove(&id);
             }
         }
-        core.store.remove_app(device)?;
         core.index.apps.remove(&device);
-        let its = |(id, listed): (&ThreadId, &Listed)| (listed.worker == device).then_some(*id);
-        for thread in core
-            .index
-            .threads
-            .iter()
-            .filter_map(its)
-            .collect::<Vec<_>>()
-        {
-            self.forget(core, thread)?;
-        }
-        Ok(())
     }
 
     fn audit(&self, core: &mut Core, device: DeviceId, what: &str, ongoing: bool) {
@@ -1409,12 +1416,8 @@ impl Gateway {
             info: Box::new(info),
         });
         for (id, remote) in remotes {
-            let op = Op::ProjectRemote {
-                id,
-                remote: Some(remote),
-            };
-            let signed = core.shared.sign(op, &self.0.key, now_ms());
-            self.accept(core, &signed)?;
+            let remote = Some(remote);
+            self.decide(core, vec![Op::ProjectRemote { id, remote }])?;
         }
         Ok(())
     }
@@ -1470,10 +1473,7 @@ impl Gateway {
             if remote.is_some() {
                 ops.push(Op::ProjectRemote { id, remote });
             }
-            for op in ops {
-                let signed = core.shared.sign(op, &self.0.key, now_ms());
-                self.accept(core, &signed)?;
-            }
+            self.decide(core, ops)?;
         }
         Ok(())
     }
@@ -1506,22 +1506,23 @@ impl Gateway {
                 harness,
                 account,
             };
-            for op in [add, Op::ProfileName { id, name }] {
-                let signed = core.shared.sign(op, &self.0.key, now_ms());
-                self.accept(core, &signed)?;
-            }
+            self.decide(core, vec![add, Op::ProfileName { id, name }])?;
         }
         Ok(())
     }
 
     fn forget(&self, core: &mut Core, thread: ThreadId) -> Result<()> {
         core.store.remove_thread(thread)?;
+        self.unlist(core, thread);
+        Ok(())
+    }
+
+    fn unlist(&self, core: &mut Core, thread: ThreadId) {
         core.index.threads.remove(&thread);
         if let Some(watched) = core.watches.get(&thread) {
             let _ = watched.wake.send(Wake::News(ThreadNews::Gone));
         }
         self.tell(News::ThreadGone { thread });
-        Ok(())
     }
 
     fn quota(&self, core: &mut Core, profile: ProfileId, readings: Vec<Reading>) {
@@ -2131,8 +2132,281 @@ fn another_name(state: &State, device: &Introduction) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::aside::tests::goes_on_while_locked;
-    use meh_proto::profile::{Account, Harness};
+    use crate::aside::tests::{goes_on_while_locked, locked};
+    use meh_link::pairing::Joining;
+    use meh_proto::{
+        event::{EventKind, ModelChoice},
+        hlc::Clock,
+        profile::{Account, Harness},
+        thread::Summary,
+    };
+    use rusqlite::Connection;
+
+    struct Bench {
+        gateway: Gateway,
+        clock: Clock,
+    }
+
+    impl Bench {
+        fn new() -> Self {
+            let folder = format!("meh-unsaved-{:x}", rand::random::<u64>());
+            let folder = std::env::temp_dir().join(folder);
+            std::fs::create_dir_all(&folder).unwrap();
+            let own = DeviceId::made_at(1);
+            let gateway = Gateway::open(&folder, own, DeviceKey::generate(), "atlas").unwrap();
+            let clock = Clock::new(own);
+            Self { gateway, clock }
+        }
+
+        fn sign(&mut self, op: Op, at_ms: u64) -> Signed {
+            let stamp = self.clock.tick(at_ms);
+            Signed::new(&Change { stamp, op }, self.gateway.key())
+        }
+
+        fn database(&self) -> PathBuf {
+            self.gateway.folder().join("gateway.db")
+        }
+
+        fn refuse(&self, writes: &str) -> Connection {
+            let database = Connection::open(self.database()).unwrap();
+            let trigger = format!(
+                "CREATE TRIGGER refuse BEFORE {writes} BEGIN SELECT RAISE(ABORT, 'disk full'); END"
+            );
+            database.execute_batch(&trigger).unwrap();
+            database
+        }
+
+        fn after_a_restart(&self) -> (State, BTreeMap<ThreadId, Listed>) {
+            let store = Store::open(&self.database()).unwrap();
+            let shared = Shared::load(self.gateway.id(), store.changes().unwrap()).unwrap();
+            let shared = shared.of_install(store.install().unwrap());
+            (shared.state().clone(), store.threads().unwrap())
+        }
+
+        fn shown(&self) -> (State, BTreeMap<ThreadId, Listed>) {
+            let index = self.gateway.index();
+            (index.state, index.threads)
+        }
+
+        fn audited(&self) -> Vec<String> {
+            let all = self.gateway.audited(10).unwrap().into_iter().rev();
+            all.map(|it| it.what).collect()
+        }
+    }
+
+    impl Drop for Bench {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(self.gateway.folder());
+        }
+    }
+
+    fn allow(database: &Connection) {
+        database.execute_batch("DROP TRIGGER refuse").unwrap();
+    }
+
+    fn project(id: ProjectId, name: &str) -> Op {
+        let name = name.to_owned();
+        Op::Project { id, name }
+    }
+
+    #[test]
+    fn a_change_that_couldnt_be_saved_leaves_nothing_behind() {
+        let mut bench = Bench::new();
+        let gateway = bench.gateway.clone();
+        let (before, own) = (bench.shown(), gateway.id());
+        let first = [bench.sign(project(ProjectId::made_at(1), "first"), now_ms())];
+        let second = [bench.sign(project(ProjectId::made_at(2), "second"), now_ms())];
+        let (_, mut news) = gateway.news();
+        let other = locked(&bench.database());
+        let error = gateway.change(own, &first).unwrap_err();
+        assert!(error.to_string().contains("database is locked"), "{error}");
+        assert!(news.try_recv().is_err());
+        drop(other);
+        assert_eq!(bench.shown(), before);
+
+        gateway.change(own, &second).unwrap();
+        assert_eq!(gateway.index().state.projects.len(), 1);
+        assert_eq!(bench.after_a_restart(), bench.shown());
+
+        gateway.change(own, &first).unwrap();
+        assert_eq!(gateway.index().state.projects.len(), 2);
+        assert_eq!(bench.after_a_restart(), bench.shown());
+        assert_eq!(
+            bench.audited(),
+            ["added project second", "added project first"]
+        );
+    }
+
+    #[test]
+    fn a_list_of_changes_happens_whole_or_not_at_all() {
+        let mut bench = Bench::new();
+        let gateway = bench.gateway.clone();
+        let (before, own) = (bench.shown(), gateway.id());
+        let id = ProjectId::made_at(1);
+        let remote = Some("git@github.com:acme/api.git".to_owned());
+        let list = [project(id, "api"), Op::ProjectRemote { id, remote }];
+        let list = list.map(|op| bench.sign(op, now_ms()));
+        let database = bench.refuse("INSERT ON changes WHEN NEW.slot LIKE '%/remote'");
+        let error = gateway.change(own, &list).unwrap_err();
+        assert!(error.to_string().contains("disk full"), "{error}");
+        allow(&database);
+        assert_eq!(bench.shown(), before);
+        assert_eq!(bench.after_a_restart(), before);
+
+        let far = bench.sign(
+            project(ProjectId::made_at(2), "web"),
+            now_ms() + 60 * 60 * 1000,
+        );
+        let error = gateway.change(own, &[list[0].clone(), far]).unwrap_err();
+        assert!(matches!(error, GatewayError::Refused(Refused::Clock(_))));
+        let gone = bench.sign(Op::DeviceGone { id: own }, now_ms());
+        let error = gateway.change(own, &[list[0].clone(), gone]).unwrap_err();
+        assert!(matches!(error, GatewayError::Worker(_)));
+        assert_eq!(bench.shown(), before);
+        assert_eq!(bench.after_a_restart(), before);
+        assert!(bench.audited().is_empty());
+
+        gateway.change(own, &list).unwrap();
+        assert!(gateway.index().state.projects[&id].remote.is_some());
+        assert_eq!(bench.after_a_restart(), bench.shown());
+        assert_eq!(
+            bench.audited(),
+            ["added project api", "set where api is cloned from"]
+        );
+    }
+
+    #[test]
+    fn a_device_that_couldnt_be_saved_can_use_its_code_again() {
+        let bench = Bench::new();
+        let (gateway, before) = (&bench.gateway, bench.shown());
+        let code = || "K7Q4M2".parse::<Code>().unwrap();
+        gateway.offer(code());
+        let device = Introduction {
+            id: DeviceId::made_at(2),
+            key: DeviceKey::generate().public(),
+            name: "atlas".into(),
+            kind: DeviceKind::Computer,
+        };
+        let pair = || {
+            let (joining, message) = Joining::start(&code());
+            let own_code = false;
+            let started = gateway.pair_start(&PairStart { message, own_code })?;
+            let seen = gateway.certificate().fingerprint();
+            let (_, confirmation) = joining.prove(&started.message, seen, &device)?;
+            gateway.pair_finish(&PairFinish {
+                attempt: started.attempt,
+                introduction: device.clone(),
+                confirmation,
+                machine: None,
+            })
+        };
+        let database = bench.refuse("INSERT ON changes WHEN NEW.slot LIKE '%/name'");
+        let error = pair().unwrap_err();
+        assert!(error.to_string().contains("disk full"), "{error}");
+        allow(&database);
+        assert_eq!(bench.shown(), before);
+        assert_eq!(bench.after_a_restart(), before);
+
+        pair().unwrap();
+        let state = gateway.index().state;
+        assert_eq!(state.devices[&device.id].name, "atlas 2");
+        assert_eq!(bench.after_a_restart(), bench.shown());
+        assert!(matches!(
+            pair().unwrap_err(),
+            GatewayError::Pairing(PairError::Expired)
+        ));
+    }
+
+    #[test]
+    fn a_device_that_couldnt_be_removed_keeps_all_it_had() {
+        let bench = Bench::new();
+        let gateway = &bench.gateway;
+        let worker = DeviceId::made_at(2);
+        let device = Introduction {
+            id: worker,
+            key: DeviceKey::generate().public(),
+            name: "gpu-01".into(),
+            kind: DeviceKind::Computer,
+        };
+        gateway.set(Op::Device { device }).unwrap();
+        let created = EventKind::Created {
+            title: "Fix it".into(),
+            profile: ProfileId::made_at(1),
+            choice: ModelChoice {
+                model: "m".into(),
+                effort: None,
+            },
+            parent: None,
+        };
+        let summary = Summary::start(&Event {
+            seq: 1,
+            at_ms: 0,
+            kind: created,
+        });
+        let (link, _orders) = gateway.link(worker);
+        let has_a_thread = Report::Hello {
+            info: WorkerInfo::default(),
+            threads: [(
+                ThreadId::made_at(1),
+                (ProjectId::made_at(1), summary.unwrap()),
+            )]
+            .into(),
+            projects: BTreeMap::new(),
+            profiles: BTreeMap::new(),
+        };
+        gateway.report(worker, link, vec![has_a_thread]).unwrap();
+        let before = bench.shown();
+        assert_eq!(before.1.len(), 1);
+
+        let database = bench.refuse("DELETE ON threads");
+        let error = gateway.set(Op::DeviceGone { id: worker }).unwrap_err();
+        assert!(error.to_string().contains("disk full"), "{error}");
+        allow(&database);
+        assert_eq!(bench.shown(), before);
+        assert_eq!(bench.after_a_restart(), before);
+        assert!(gateway.is_linked(worker));
+        assert!(gateway.index().workers.contains_key(&worker));
+
+        gateway.set(Op::DeviceGone { id: worker }).unwrap();
+        assert!(gateway.index().threads.is_empty());
+        assert!(!gateway.index().workers.contains_key(&worker));
+        assert!(!gateway.is_linked(worker));
+        assert_eq!(bench.after_a_restart(), bench.shown());
+        let store = Store::open(&bench.database()).unwrap();
+        assert!(store.workers().unwrap().is_empty());
+    }
+
+    #[test]
+    fn what_a_device_brings_is_taken_in_whole_or_asked_for_again() {
+        let bench = Bench::new();
+        let (gateway, before) = (&bench.gateway, bench.shown());
+        let (own, id) = (gateway.id(), ProfileId::made_at(1));
+        let account = Account::Subscription {
+            email: None,
+            plan: None,
+        };
+        let profile = Profile {
+            name: "Work".into(),
+            harness: Harness::Codex,
+            account,
+            group: None,
+        };
+        let (link, _orders) = gateway.link(own);
+        let hello = || Report::Hello {
+            info: WorkerInfo::default(),
+            threads: BTreeMap::new(),
+            projects: BTreeMap::new(),
+            profiles: [(id, profile.clone())].into(),
+        };
+        let database = bench.refuse("INSERT ON changes WHEN NEW.slot LIKE '%/name'");
+        gateway.report(own, link, vec![hello()]).unwrap_err();
+        allow(&database);
+        assert_eq!(bench.shown(), before);
+        assert_eq!(bench.after_a_restart(), before);
+        gateway.report(own, link, vec![hello()]).unwrap();
+        assert_eq!(gateway.index().state.profiles[&id].name, "Work");
+        assert_eq!(bench.after_a_restart(), bench.shown());
+    }
 
     #[test]
     fn reading_a_thread_belongs_to_the_trace_of_who_opened_it() {

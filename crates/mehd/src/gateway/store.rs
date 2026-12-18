@@ -82,11 +82,29 @@ pub struct Store {
     fast: Database,
 }
 
+#[derive(Default)]
+pub struct Gone {
+    pub devices: Vec<DeviceId>,
+    pub profiles: Vec<ProfileId>,
+    pub threads: Vec<ThreadId>,
+}
+
 struct Database(Connection);
 
 impl Database {
     fn execute(&self, sql: &str, params: impl Params) -> rusqlite::Result<usize> {
         aside(|| self.0.execute(sql, params))
+    }
+
+    fn all_or_nothing(
+        &self,
+        work: impl FnOnce(&Connection) -> rusqlite::Result<()>,
+    ) -> rusqlite::Result<()> {
+        aside(|| {
+            let tx = self.0.unchecked_transaction()?;
+            work(&tx)?;
+            tx.commit()
+        })
     }
 
     fn prepare(&self, sql: &str) -> rusqlite::Result<Statement<'_>> {
@@ -141,7 +159,7 @@ impl Store {
         let unreadable = |error: std::io::Error| StoreError::Unreadable(error.to_string());
         replace_private(&path, &self.copy(beside)?).map_err(unreadable)?;
         let copy = Self::open(&path)?;
-        copy.put_change(slot, signed)?;
+        copy.put_changes(&[(slot.to_owned(), signed)], &Gone::default())?;
         let bytes = copy.copy(beside);
         drop(copy);
         std::fs::remove_file(&path).map_err(unreadable)?;
@@ -168,11 +186,29 @@ impl Store {
             .map_err(|_| StoreError::Unreadable("the install's ID".to_owned()))
     }
 
-    pub fn put_change(&self, slot: &str, signed: &Signed) -> Result<()> {
-        self.durable.execute(
-            "INSERT OR REPLACE INTO changes (slot, change, signature) VALUES (?1, ?2, ?3)",
-            params![slot, signed.change, signed.signature.0],
-        )?;
+    pub fn put_changes(&self, changes: &[(String, &Signed)], gone: &Gone) -> Result<()> {
+        self.durable.all_or_nothing(|db| {
+            for (slot, signed) in changes {
+                db.execute(
+                    "INSERT OR REPLACE INTO changes (slot, change, signature) VALUES (?1, ?2, ?3)",
+                    params![slot, signed.change, signed.signature.0],
+                )?;
+            }
+            for profile in &gone.profiles {
+                let id = profile.to_string();
+                db.execute("DELETE FROM quotas WHERE profile = ?1", [id])?;
+            }
+            for device in &gone.devices {
+                let id = device.to_string();
+                db.execute("DELETE FROM workers WHERE id = ?1", [&id])?;
+                db.execute("DELETE FROM deletions WHERE worker = ?1", [&id])?;
+                db.execute("DELETE FROM apps WHERE id = ?1", [&id])?;
+            }
+            for thread in &gone.threads {
+                db.execute("DELETE FROM threads WHERE id = ?1", [thread.to_string()])?;
+            }
+            Ok(())
+        })?;
         Ok(())
     }
 
@@ -218,12 +254,6 @@ impl Store {
         Ok(())
     }
 
-    pub fn remove_app(&self, app: DeviceId) -> Result<()> {
-        self.durable
-            .execute("DELETE FROM apps WHERE id = ?1", [app.to_string()])?;
-        Ok(())
-    }
-
     pub fn quotas(&self) -> Result<BTreeMap<ProfileId, Vec<Reading>>> {
         self.pairs("SELECT profile, readings FROM quotas")
     }
@@ -233,13 +263,6 @@ impl Store {
             "INSERT OR REPLACE INTO quotas (profile, readings) VALUES (?1, ?2)",
             params![profile.to_string(), json(&readings)],
         )?;
-        Ok(())
-    }
-
-    pub fn remove_quota(&self, profile: ProfileId) -> Result<()> {
-        let id = profile.to_string();
-        self.durable
-            .execute("DELETE FROM quotas WHERE profile = ?1", [id])?;
         Ok(())
     }
 
@@ -266,16 +289,6 @@ impl Store {
                 .fast
                 .execute("DELETE FROM kept WHERE kind = ?1 AND id = ?2", [kind, &id]),
         }?;
-        Ok(())
-    }
-
-    pub fn remove_worker(&self, worker: DeviceId) -> Result<()> {
-        self.durable
-            .execute("DELETE FROM workers WHERE id = ?1", [worker.to_string()])?;
-        self.durable.execute(
-            "DELETE FROM deletions WHERE worker = ?1",
-            [worker.to_string()],
-        )?;
         Ok(())
     }
 
@@ -402,7 +415,11 @@ mod tests {
         assert_eq!(Store::open(&path).unwrap().install().unwrap(), install);
         assert_eq!(store.audited(10).unwrap()[0].what, "paired");
         assert_eq!(store.quotas().unwrap()[&profile], [reading]);
-        store.remove_quota(profile).unwrap();
+        let gone = Gone {
+            profiles: vec![profile],
+            ..Gone::default()
+        };
+        store.put_changes(&[], &gone).unwrap();
         assert!(store.quotas().unwrap().is_empty());
         for (kind, held) in [("book", "one"), ("film", "two")] {
             store.keep(kind, &7, Some(&held)).unwrap();

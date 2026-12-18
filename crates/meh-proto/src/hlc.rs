@@ -18,7 +18,7 @@ pub struct TooFarAhead {
     pub ahead_ms: u64,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Clock {
     device: DeviceId,
     ms: u64,

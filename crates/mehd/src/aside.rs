@@ -43,12 +43,17 @@ pub mod tests {
     };
     use tokio::time::sleep;
 
+    pub fn locked(database: &Path) -> Connection {
+        let other = Connection::open(database).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        other
+    }
+
     pub async fn goes_on_while_locked<F>(database: &Path, works: Vec<F>)
     where
         F: Future<Output = ()> + Send + 'static,
     {
-        let other = Connection::open(database).unwrap();
-        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let other = locked(database);
         let works: Vec<_> = works.into_iter().map(tokio::spawn).collect();
         std::thread::sleep(Duration::from_millis(100));
         let started = Instant::now();
