@@ -93,6 +93,37 @@ test("older turns come in above what you read, which stays put", async () => {
   assert.deepEqual(tab.errors, []);
 });
 
+test("on a phone, older turns wait until the scrolling has come to rest", async () => {
+  const { tab } = await open(SHORT, 300);
+  const pause = `await new Promise((r) => setTimeout(r, 300));`;
+  const height = () => tab.run<number>("return document.querySelector('.scroll').scrollHeight");
+  await tab.run(`meh.capabilities({ device: "phone", frames: null });
+    document.querySelector(".scroll").scrollTop = 80; ${pause}
+    window.touched = document.querySelector(".agent p");
+    touched.dispatchEvent(new TouchEvent("touchstart", { bubbles: true }));`);
+  const before = await height();
+  await tab.run(`meh.older(${JSON.stringify(older)}); ${pause}`);
+  assert.equal(await height(), before, "a finger holds it");
+  const waited = await tab.run<number>(`touched.dispatchEvent(new TouchEvent("touchend", { bubbles: true }));
+    const box = document.querySelector(".scroll");
+    let moved = performance.now();
+    box.addEventListener("scroll", () => { if (box.scrollHeight < ${before} + 1000) moved = performance.now(); });
+    for (let left = 10; left; left--) {
+      await new Promise((r) => setTimeout(r, 30));
+      if (box.scrollHeight > ${before} + 1000) break;
+      box.scrollTop -= 4;
+    }
+    while (box.scrollHeight < ${before} + 1000) await new Promise((r) => setTimeout(r, 5));
+    return performance.now() - moved;`);
+  assert.ok(waited >= 140, `it came ${waited} ms after the last move`);
+  await tab.run(frame);
+  const answer = `[...document.querySelectorAll(".agent p")].find((node) => node.textContent === "Here's what I'd do.")`;
+  const top = await topOf(tab, answer);
+  await tab.run(pause);
+  assert.ok(Math.abs((await topOf(tab, answer)) - top) < 1);
+  assert.deepEqual(tab.errors, []);
+});
+
 test("a place in a turn that isn't here yet is found once it is", async () => {
   const { tab, scene } = await open(SHORT);
   const place = { key: older.find((event) => event.kind === "user_message")!.id, offset: 40 };

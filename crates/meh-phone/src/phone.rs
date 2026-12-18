@@ -1537,6 +1537,45 @@ mod tests {
     }
 
     #[test]
+    fn a_long_thread_opens_at_its_end_and_the_rest_comes_after() {
+        let mut bench = bench();
+        let thread = bench.thread(None);
+        let note = |seq: u64| -> Event {
+            serde_json::from_value(
+                json!({"seq": seq, "at_ms": seq, "kind": "note", "text": format!("Note {seq}")}),
+            )
+            .expect("an event")
+        };
+        let page = |bench: &Bench, seqs: std::ops::RangeInclusive<u64>, before| TurnPage {
+            before,
+            ..bench.page_of(thread, seqs.map(note).collect())
+        };
+        bench.show(thread);
+        let newest = Box::new(page(&bench, 8..=9, Some(8)));
+        let own = bench.actor.own().expect("paired");
+        let news = ThreadNews::Turns { page: newest };
+        bench.actor.page.news(news, own);
+        bench.actor.page.news(ThreadNews::CaughtUp, own);
+        let calls = |bench: &Bench, what: &str| -> Vec<String> {
+            let heard = bench.heard().into_iter();
+            let js = heard.filter_map(|said| said["js"].as_str().map(str::to_owned));
+            js.filter(|js| js.starts_with(what)).collect()
+        };
+        assert!(calls(&bench, "meh.load(")[0].contains("Note 9"));
+
+        assert_eq!(bench.actor.page.wants_older(), Some((thread, 8)));
+        assert_eq!(bench.actor.page.wants_older(), None, "it asks once");
+        let older = Box::new(page(&bench, 1..=7, None));
+        bench.actor.finished(Done::Older(thread, older));
+        let came = calls(&bench, "meh.older(");
+        assert!(came[0].contains("Note 1") && !came[0].contains("Note 8"));
+        assert_eq!(bench.actor.page.wants_older(), None, "that was all");
+
+        bench.actor.finished(Done::Turn(thread, 3, None));
+        assert_eq!(calls(&bench, "meh.turn("), ["meh.turn(3,null)"]);
+    }
+
+    #[test]
     fn a_message_without_an_answer_stays_in_the_outbox() {
         let mut bench = bench();
         let thread = bench.thread(None);
