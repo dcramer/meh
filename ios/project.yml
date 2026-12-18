@@ -55,6 +55,8 @@ targetTemplates:
     info:
       path: Info.plist
       properties:
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
         CFBundleURLTypes:
           - CFBundleURLName: tools.meh.pair
             CFBundleURLSchemes: [meh]

@@ -370,12 +370,12 @@ project, choose this phone and build once, so Xcode makes one"
       > "$release/rust.log" 2>&1 || { cat "$release/rust.log" >&2; fail "meh-phone doesn't build for the iPhone"; }
     library=${CARGO_TARGET_DIR:-$repo/target}/aarch64-apple-ios/release
     xcodegen generate --quiet --spec ios/project.yml
-    number=$(git rev-list --count HEAD)
+    build=$(git rev-list --count HEAD)
     take_slot builds 3 xcodebuild archive -quiet -project ios/Meh.xcodeproj -scheme Meh -configuration Release \
       -destination 'generic/platform=iOS' -archivePath "$release/Meh.xcarchive" -derivedDataPath "$release/derived" \
       -allowProvisioningUpdates ARCHS=arm64 \
       CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" DEVELOPMENT_TEAM="$team" \
-      MEH_BUNDLE=tools.meh.phone CURRENT_PROJECT_VERSION="$number" MEH_PHONE_LIBRARY="$library" \
+      MEH_BUNDLE=tools.meh.phone CURRENT_PROJECT_VERSION="$build" MEH_PHONE_LIBRARY="$library" \
       > "$release/archive.log" 2>&1 || { grep -E 'error:' "$release/archive.log" >&2; fail "it doesn't archive. All of it is in $release/archive.log"; }
     cat > "$release/upload.plist" << PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -393,7 +393,7 @@ PLIST
     xcodebuild -exportArchive -archivePath "$release/Meh.xcarchive" -exportOptionsPlist "$release/upload.plist" \
       -exportPath "$release/export" -allowProvisioningUpdates > "$release/upload.log" 2>&1 \
       || { grep -iE 'error' "$release/upload.log" >&2; fail "the upload failed. All of it is in $release/upload.log"; }
-    echo "uploaded build $number. TestFlight has it once Apple has processed it, in about 15 minutes"
+    echo "uploaded build $build. TestFlight has it once Apple has processed it, in about 15 minutes"
     ;;
   uitest)
     if [ "${1:-}" = --on ]; then
