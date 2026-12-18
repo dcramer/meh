@@ -356,10 +356,7 @@ impl Gateway {
             apps,
             loads: BTreeMap::new(),
             prs,
-            github: session
-                .as_ref()
-                .map(github::Session::account)
-                .unwrap_or_default(),
+            github: github.account(session.as_ref()),
         };
         let core = Core {
             shared,

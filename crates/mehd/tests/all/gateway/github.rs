@@ -110,8 +110,8 @@ fn checked(conclusion: Option<&str>) -> Value {
 
 async fn access_token(Shared(github): Shared<GitHub>, body: String) -> Json<Value> {
     let sent = openai::fields(&body);
-    assert_eq!(sent["client_id"], "Ov23li0zPDiCabbw6SrG");
-    assert!(sent.contains_key("client_secret"));
+    assert_eq!(sent["client_id"], "meh-app");
+    assert_eq!(sent["client_secret"], "its-secret");
     let mut how = github.how.lock().unwrap();
     if sent.get("grant_type").map(String::as_str) == Some("refresh_token") {
         if sent["refresh_token"] != format!("ghr-{}", how.issued) || how.revoked {
@@ -142,7 +142,7 @@ async fn end(
     let mut how = github.how.lock().unwrap();
     let sign_in = headers["authorization"].to_str().unwrap();
     assert!(sign_in.starts_with("Basic "));
-    assert_eq!(client, "Ov23li0zPDiCabbw6SrG");
+    assert_eq!(client, "meh-app");
     if how.is_down || sent["access_token"] != format!("gho-{}", how.issued) {
         return StatusCode::UNPROCESSABLE_ENTITY;
     }
@@ -388,10 +388,7 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
         "code_challenge_method",
     ];
     let sent = sent.map(|name| asked[name].as_str());
-    assert_eq!(
-        sent,
-        ["Ov23li0zPDiCabbw6SrG", BACK, "repo workflow", "S256"]
-    );
+    assert_eq!(sent, ["meh-app", BACK, "repo workflow", "S256"]);
     for (is_ours, answer, why) in [
         (false, "code=c0de", "another sign-in"),
         (true, "error=access_denied", "you said no"),
@@ -424,6 +421,19 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
     assert!(again.index().github.is_signed_in());
     assert_eq!(again.github_token().unwrap().unwrap().0, "gho-2");
     drop(again);
+    let (own, key) = (gateway.id(), gateway.key().clone());
+    let without = Places {
+        app: None,
+        ..github_at(&github.at)
+    };
+    let without = Gateway::open_with(&folder, own, key, "atlas", NOWHERE.to_owned(), without);
+    let without = without.unwrap();
+    without.end_github_soon();
+    without.renew_github().await;
+    let account = without.index().github.clone();
+    assert!(account.cannot_sign_in && account.is_signed_in());
+    assert_eq!(without.github_token().unwrap().unwrap().0, "gho-2");
+    drop(without);
 
     github.set(|how| how.revoked = true);
     gateway.end_github_soon();

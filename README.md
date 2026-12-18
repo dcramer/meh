@@ -116,6 +116,7 @@ MEH_APP_HOME=/tmp/meh-app cargo run -p meh-app
 as this repo's `agents` after `npm install`, so it downloads nothing.
 
 `MEH_GITHUB` is where to find GitHub, such as `http://127.0.0.1:8000`. `./dev look start --github` has a pretend one.
+Signing in there also takes a build with `MEH_GITHUB_APP`, such as `"pretend pretend"`.
 
 Some tests use real agents, so they cost a little and need you to be signed in. Others read
 public pull requests with `gh`:
@@ -258,10 +259,26 @@ Releasing needs this once:
    ```bash
    sentry token create meh-21/github-releases --json | jq -r .token | gh secret set SENTRY_AUTH_TOKEN
    ```
-5. meh's OAuth app on GitHub, with one callback URL, `http://127.0.0.1/auth/callback`, for everyone. GitHub lets
+5. An OAuth app on GitHub, with one callback URL, `http://127.0.0.1/auth/callback`, for everyone. GitHub lets
    the port differ. Turn device flow off, or anyone can use our name to send people a code and get their
-   token. Its client secret goes in `CLIENT_SECRET` in `crates/mehd/src/gateway/github.rs`, in the open. An app
-   people run can't keep one, and GitHub's own `gh` does the same. Changing it signs everyone out of older versions.
+   token. Its client ID and secret go in the variable `MEH_GITHUB_APP`, with a space between them. The secret isn't
+   one: anybody can read it out of a download, as with GitHub's own `gh`. Changing it signs everyone out of older
+   versions.
+
+   ```bash
+   gh variable set MEH_GITHUB_APP --body "<client ID> <client secret>"
+   ```
+
+The two keys, the DSN and the GitHub app are built in, and they're in no file here. So a fork, or a copy somebody
+builds, never uses ours by accident: it doesn't take our releases, report to our Sentry or sign people in as our app.
+A release stops if one is missing. The last two can be `none`, for a meh that goes without.
+
+For what `./dev run`, `install`, `package` and `send` build, this clone's git settings can keep the GitHub app.
+Without it, those builds can't sign in to GitHub:
+
+```bash
+git config meh.githubApp "<client ID> <client secret>"
+```
 
 If the first key is lost or stolen, the spare takes its place, and a new key becomes the spare:
 

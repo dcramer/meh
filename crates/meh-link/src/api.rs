@@ -167,6 +167,7 @@ pub struct Index {
 pub struct GitHub {
     pub who: Option<String>,
     pub is_over: bool,
+    pub cannot_sign_in: bool,
 }
 
 impl GitHub {

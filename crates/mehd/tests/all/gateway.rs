@@ -26,7 +26,11 @@ use mehd::{
     },
     config::{Config, Role},
     desk::Desk,
-    gateway::{Gateway, github::Places, http},
+    gateway::{
+        Gateway,
+        github::{App, Places},
+        http,
+    },
     home::Home,
     install, link,
     problem::Exit,
@@ -275,6 +279,7 @@ fn github_at(at: &str) -> Places {
     Places {
         site: at.clone(),
         api: at,
+        app: App::read("meh-app its-secret"),
     }
 }
 

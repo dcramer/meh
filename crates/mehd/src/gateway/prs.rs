@@ -250,7 +250,7 @@ impl Gateway {
 
     fn use_github(&self, core: &mut Core, session: Option<&Session>) {
         self.0.github.use_token(session.and_then(Session::access));
-        let account = session.map(Session::account).unwrap_or_default();
+        let account = self.0.github.account(session);
         self.show_github(core, account);
     }
 
@@ -270,6 +270,9 @@ impl Gateway {
             return;
         };
         let session = kept.and_then(|kept| Session::read(&kept));
+        if !self.0.github.can_sign_in() {
+            return;
+        }
         let was_refused = self.0.github.token().is_none();
         let Some(mut session) = session.filter(|its| its.needs_renewing(was_refused)) else {
             return;

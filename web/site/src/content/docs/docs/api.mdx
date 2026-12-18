@@ -115,7 +115,7 @@ nothing for 40. After it:
 | `quota` | `profile`, `readings` |
 | `sign_ins` | `sign_ins`: how each connector's sign-in is doing |
 | `pr` | `pr`, `card`: a pull request changed. `pr` is like `acme/api#482`, in lower case. `card` has `number`, `url`, `title`, `state`, `size` and `trouble`, which says why it may be old. Without a `card`, forget it |
-| `github` | `github`: `who` is signed in, and `is_over` if they have to sign in again |
+| `github` | `github`: `who` is signed in, `is_over` if they have to sign in again, and `cannot_sign_in` if the gateway was built without a GitHub app |
 | `alert` | `thread`, `why`, `text`: worth a notification. `why` is `needs_you`, `failed` or `finished`. Only one client gets it |
 | `moved` | `to`: another device is the gateway now. It's the last news from this one |
 

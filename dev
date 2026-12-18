@@ -57,6 +57,7 @@ case "$command" in
         *' --asks '*) export MEH_SENTRY_DSN=https://meh@127.0.0.1:9/1 ;;
         *) unset MEH_SENTRY_DSN ;;
       esac
+      export MEH_GITHUB_APP='pretend pretend'
       node scripts/traces.mjs --receive
       cargo build --locked -p mehd -p meh-app
       built=${CARGO_TARGET_DIR:-target}/debug

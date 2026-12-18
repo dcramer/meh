@@ -27,30 +27,47 @@ use std::{
 };
 
 const NAME: &str = "GitHub";
-const CLIENT_ID: &str = "Ov23li0zPDiCabbw6SrG";
-const CLIENT_SECRET: &str = "01126eba8d9e30df5c3f8ff06989e22e551c6808";
+const BUILT_IN: Option<&str> = option_env!("MEH_GITHUB_APP");
 const SCOPE: &str = "repo workflow";
 const MARGIN_MS: u64 = 20 * 60 * 1000;
 const PEEKED_AT_ONCE: usize = 100;
 const READ_AT_ONCE: usize = 20;
 const PAGES: usize = 20;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct App {
+    id: String,
+    secret: String,
+}
+
+impl App {
+    pub fn read(text: &str) -> Option<Self> {
+        let mut words = text.split_whitespace().map(str::to_owned);
+        let (id, secret) = (words.next()?, words.next()?);
+        words.next().is_none().then_some(Self { id, secret })
+    }
+}
+
 #[derive(Clone)]
 pub struct Places {
     pub site: String,
     pub api: String,
+    pub app: Option<App>,
 }
 
 impl Places {
     pub fn usual() -> Self {
+        let app = BUILT_IN.and_then(App::read);
         match std::env::var("MEH_GITHUB") {
             Ok(at) => Self {
                 site: at.clone(),
                 api: at,
+                app,
             },
             Err(_) => Self {
                 site: "https://github.com".into(),
                 api: "https://api.github.com".into(),
+                app,
             },
         }
     }
@@ -97,6 +114,7 @@ impl Session {
         Account {
             who: Some(self.who.clone()),
             is_over: self.is_over,
+            cannot_sign_in: false,
         }
     }
 }
@@ -222,6 +240,22 @@ impl GitHub {
         renamed.insert(before.to_owned(), now.to_owned());
     }
 
+    fn app(&self) -> Result<&App> {
+        let app = self.0.places.app.as_ref();
+        app.ok_or_else(|| refused("this build of meh can't sign in to GitHub"))
+    }
+
+    pub fn can_sign_in(&self) -> bool {
+        self.0.places.app.is_some()
+    }
+
+    pub fn account(&self, session: Option<&Session>) -> Account {
+        Account {
+            cannot_sign_in: !self.can_sign_in(),
+            ..session.map(Session::account).unwrap_or_default()
+        }
+    }
+
     pub fn use_token(&self, token: Option<Hidden>) {
         *self.0.token.lock().unwrap() = token;
     }
@@ -253,6 +287,7 @@ impl GitHub {
         if !comes_back_to_this_device(&redirect) {
             return Err(refused("that isn't an address sign-in can come back to"));
         }
+        let app = self.app()?;
         let attempt = Attempt {
             state: random(),
             verifier: random(),
@@ -261,7 +296,7 @@ impl GitHub {
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(&attempt.verifier));
         let mut query = url::form_urlencoded::Serializer::new(String::new());
         query.extend_pairs([
-            ("client_id", CLIENT_ID),
+            ("client_id", &*app.id),
             ("redirect_uri", &attempt.redirect),
             ("scope", SCOPE),
             ("state", &attempt.state),
@@ -289,9 +324,10 @@ impl GitHub {
             None => {}
         }
         let code = get("code").ok_or_else(|| refused("GitHub's answer had no code in it"))?;
+        let app = self.app()?;
         let fields = [
-            ("client_id", CLIENT_ID),
-            ("client_secret", CLIENT_SECRET),
+            ("client_id", &*app.id),
+            ("client_secret", &app.secret),
             ("code", code),
             ("redirect_uri", &attempt.redirect),
             ("code_verifier", &attempt.verifier),
@@ -312,9 +348,10 @@ impl GitHub {
 
     pub async fn renew(&self, old: &mut Session) -> Result<()> {
         let refresh = old.refresh.clone().ok_or(Trouble::SignedOut(NAME))?;
+        let app = self.app()?;
         let fields = [
-            ("client_id", CLIENT_ID),
-            ("client_secret", CLIENT_SECRET),
+            ("client_id", &*app.id),
+            ("client_secret", &app.secret),
             ("grant_type", "refresh_token"),
             ("refresh_token", &refresh),
         ];
@@ -337,10 +374,11 @@ impl GitHub {
     }
 
     pub async fn revoke(&self, session: &Session) -> Result<()> {
-        let path = format!("{}/applications/{CLIENT_ID}/grant", self.0.places.api);
+        let app = self.app()?;
+        let path = format!("{}/applications/{}/grant", self.0.places.api, app.id);
         let ask = self.0.http.delete(path);
         let ask = ask
-            .basic_auth(CLIENT_ID, Some(CLIENT_SECRET))
+            .basic_auth(&app.id, Some(&app.secret))
             .header("content-type", "application/json")
             .body(json!({"access_token": session.access}).to_string());
         let reply = ask.send().await.map_err(unreachable)?;
@@ -756,6 +794,16 @@ fn check(node: &Value) -> Option<Check> {
 mod tests {
     use super::*;
     use meh_proto::event::Checks;
+
+    #[test]
+    fn an_app_is_an_id_and_its_secret() {
+        assert_eq!(BUILT_IN.and_then(App::read), None, "tests have none");
+        let app = App::read(" one its-secret\n").unwrap();
+        assert_eq!((&*app.id, &*app.secret), ("one", "its-secret"));
+        for wrong in ["", " ", "none", "one its secret"] {
+            assert_eq!(App::read(wrong), None, "{wrong}");
+        }
+    }
 
     #[test]
     fn reads_what_github_says() {

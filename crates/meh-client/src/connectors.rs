@@ -25,7 +25,7 @@ pub fn needs_github(index: &Index) -> bool {
     let mut projects = index.state.projects.values();
     let is_there = |remote: &String| github_repository(remote).is_some();
     let uses_it = projects.any(|project| project.remote.as_ref().is_some_and(is_there));
-    uses_it && !index.github.is_signed_in()
+    uses_it && !index.github.is_signed_in() && !index.github.cannot_sign_in
 }
 
 pub fn rows(index: &Index) -> Vec<Row> {
@@ -245,6 +245,8 @@ mod tests {
         assert!(!needs_github(&index));
         index.github.is_over = true;
         assert!(needs_github(&index));
+        index.github.cannot_sign_in = true;
+        assert!(!needs_github(&index), "there's nothing to do about it");
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 set -eu
 here=$(dirname "$0")
+dsn='https://[^ /@]+@[^ /@]+/[0-9]+'
 
 public() { openssl ec -in "$1" -pubout 2> /dev/null | sed '/-----/d' | tr -d '\n'; }
 
@@ -18,13 +19,20 @@ check() {
     { echo "the private key belongs to none of these, so nothing would accept the release" >&2; exit 1; }
 }
 
+built_in() {
+  printf '%s' "$1" | tr '\n' ' ' | grep -qxE "$dsn|none" ||
+    { echo "MEH_SENTRY_DSN has to be a DSN, or none for a meh that never reports" >&2; exit 1; }
+  printf '%s' "$2" | tr '\n' ' ' | grep -qxE '[A-Za-z0-9._-]+ [0-9a-f]{40}|none' ||
+    { echo "MEH_GITHUB_APP has to be a client ID and its secret, or none for a meh that can't sign in to GitHub" >&2; exit 1; }
+}
+
 notice() {
   says=$(sed "s/^version latest$/version ${4:-}/" "$3")
   printf '%s\n' "$says" | grep -qxE 'version [0-9]+\.[0-9]+\.[0-9]+' ||
     { echo "$3 has to say which version is on offer" >&2; exit 1; }
   number='[0-9]+\.[0-9]+\.[0-9]+'
   wrong=$(printf '%s\n' "$says" | grep -vxE -e "version $number" \
-    -e "agent (claude_code|codex|antigravity) $number" -e 'reports (none|https://[^ /@]+@[^ /@]+/[0-9]+)' || true)
+    -e "agent (claude_code|codex|antigravity) $number" -e "reports (none|$dsn)" || true)
   [ -z "$wrong" ] || { echo "meh wouldn't understand: $wrong" >&2; exit 1; }
   printf 'meh notice %s\n%s\n' "$(date +%s)" "$says" > "$2"
   signature=$(openssl dgst -sha256 -sign "$1" "$2" | openssl base64 -A)
@@ -34,6 +42,7 @@ notice() {
 case "${1:-}" in
   --public) public "$2"; exit ;;
   --notice) shift; notice "$@"; exit ;;
+  --built-in) built_in "$2" "$3"; exit ;;
   --check) check "$2" "${3:-}"; exit ;;
 esac
 

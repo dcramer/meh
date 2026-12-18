@@ -12,9 +12,10 @@ impl Shell {
     pub(super) fn github_row(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let index = &self.hub.read(cx).index;
         let github = &index.github;
-        let row = Row::new("GitHub").detail(match github.is_over {
-            true => "Its sign-in ran out",
-            false => "To follow, open and merge pull requests",
+        let row = Row::new("GitHub").detail(match (github.cannot_sign_in, github.is_over) {
+            (true, _) => "This build of meh can't sign in",
+            (false, true) => "Its sign-in ran out",
+            (false, false) => "To follow, open and merge pull requests",
         });
         let row = match connectors::needs_github(index) {
             true => row.lead(needs_you(cx)),
@@ -28,6 +29,7 @@ impl Shell {
                 row.state(who, cx)
                     .control(leave.named("Sign out of GitHub"))
             }
+            None if github.cannot_sign_in => row,
             None => {
                 let sign_in = ui::button("github", "Sign in", Weight::Plain, cx).on_click(
                     cx.listener(|shell, _, window, cx| shell.sign_in_to_github(window, cx)),

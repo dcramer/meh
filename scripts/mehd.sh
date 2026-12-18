@@ -44,6 +44,9 @@ done
 
 MEH_VERSION=${MEH_VERSION:-$(scripts/version.sh)}
 export MEH_VERSION
+if [ -z "${MEH_GITHUB_APP+set}" ] && app=$(git config meh.githubApp); then
+  export MEH_GITHUB_APP="$app"
+fi
 echo "building mehd $MEH_VERSION for $(echo "$kinds" | sed 's/ /, /g')"
 
 if [ "$system" = Darwin ]; then

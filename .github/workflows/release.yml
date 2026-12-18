@@ -25,10 +25,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
-      - name: The tag is this version, and there are two keys
+      - name: The tag is this version, and what gets built in is there
         if: github.ref_type == 'tag'
         env:
           KEYS: ${{ vars.MEH_RELEASE_KEYS }}
+          DSN: ${{ vars.MEH_SENTRY_DSN }}
+          GITHUB_APP: ${{ vars.MEH_GITHUB_APP }}
         run: |
           version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
           if [ "$GITHUB_REF_NAME" != "v$version" ]; then
@@ -37,6 +39,10 @@ jobs:
           fi
           if ! why=$(scripts/release.sh --check "$KEYS" 2>&1); then
             echo "::error::MEH_RELEASE_KEYS isn't right: $why"
+            exit 1
+          fi
+          if ! why=$(scripts/release.sh --built-in "$DSN" "$GITHUB_APP" 2>&1); then
+            echo "::error::$why"
             exit 1
           fi
       - run: scripts/release-check.sh
@@ -72,6 +78,7 @@ jobs:
         env:
           MEH_RELEASE_KEYS: ${{ vars.MEH_RELEASE_KEYS }}
           MEH_SENTRY_DSN: ${{ vars.MEH_SENTRY_DSN }}
+          MEH_GITHUB_APP: ${{ vars.MEH_GITHUB_APP }}
           NAME: ${{ matrix.name }}
           TARGET: ${{ matrix.target }}
         run: |
@@ -166,7 +173,7 @@ jobs:
           retention-days: 1
 
   symbols:
-    if: vars.MEH_SENTRY_DSN != ''
+    if: vars.MEH_SENTRY_DSN != '' && vars.MEH_SENTRY_DSN != 'none'
     needs: [mehd, app]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
