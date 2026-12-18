@@ -735,6 +735,8 @@ impl Desk {
         let mut held = self.0.held.lock().unwrap();
         if let Some(own) = state.devices.get(&self.0.own) {
             self.0.worker.set_name(own.name.clone());
+            let set = self.0.worker.set_most_turns(own.most_turns);
+            log_error("couldn't save how many turns run at once", set);
         }
         state.apply_to_reports();
         if (&state.diagnostics, state.install) != (&held.state.diagnostics, held.state.install) {

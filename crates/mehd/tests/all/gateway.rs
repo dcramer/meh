@@ -2597,6 +2597,25 @@ async fn a_device_that_runs_no_threads_takes_no_messages() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_device_follows_the_limit_you_set_and_says_so() {
+    let remote = remote_in(Net::new().await).await;
+    let (mut news, mut index) = remote.ready().await;
+    let (id, usual) = (remote.worker, remote.desk.worker().most_turns());
+    remote.desk.set_load(Load::default());
+    tokio::spawn(remote.desk.clone().follow_room());
+    for (most, expected) in [(Some(3), 3), (None, usual)] {
+        change(&remote.app, [Op::DeviceTurns { id, most }]).await;
+        until(&mut news, &mut index, |index| {
+            let load = index.loads.get(&id);
+            load.is_some_and(|load| load.most_turns == expected)
+        })
+        .await;
+        assert_eq!(index.state.devices[&id].most_turns, most);
+        assert_eq!(remote.desk.worker().most_turns(), expected);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_dead_sign_in_leaves_the_device_until_you_sign_in_again() {
     let remote = remote_in(Net::new().await).await;
     let (mut news, mut index) = remote.ready().await;

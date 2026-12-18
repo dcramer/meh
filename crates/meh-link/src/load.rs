@@ -9,6 +9,18 @@ const WAITING_PER_CORE: f64 = 1.5;
 pub const MOMENT_MS: u64 = 15 * 60 * 1000;
 pub const MOMENTS: usize = 24 * 4;
 
+pub const MOST_TURNS: u32 = 100;
+
+pub fn usual_turns(cores: u32) -> u32 {
+    cores.clamp(4, 16)
+}
+
+pub fn turns(text: &str) -> Result<u32, String> {
+    let turns = text.trim().parse().ok();
+    let turns = turns.filter(|turns| (1..=MOST_TURNS).contains(turns));
+    turns.ok_or_else(|| format!("Type a number from 1 to {MOST_TURNS}."))
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Load {
@@ -165,6 +177,13 @@ mod tests {
             left_bytes: left * GB,
             all_bytes: all * GB,
         }
+    }
+
+    #[test]
+    fn a_limit_is_a_number_from_one_to_a_hundred() {
+        assert_eq!(turns(" 24 "), Ok(24));
+        assert!(["", "0", "101", "many"].iter().all(|it| turns(it).is_err()));
+        assert_eq!([2, 12, 64].map(usual_turns), [4, 12, 16]);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 mod actor;
 pub mod offers;
 pub mod plans;
+mod slots;
 
 use crate::{
     adapter::Launcher,
@@ -12,6 +13,7 @@ use crate::{
 use actor::{Actor, folder::nothing_lost};
 use meh_link::{
     api::{TurnPage, UnsavedFolder},
+    load::usual_turns,
     search::{Hit, Search},
     shared::Setup,
 };
@@ -30,6 +32,7 @@ use meh_proto::{
     quota::Reading,
     thread::Summary,
 };
+use slots::{Room, Slots};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::PathBuf,
@@ -38,7 +41,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use tokio::sync::{Semaphore, SemaphorePermit, broadcast, mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 #[derive(Debug, thiserror::Error)]
 pub enum WorkerError {
@@ -79,6 +82,7 @@ impl From<tokio::task::JoinError> for WorkerError {
 type Result<T> = std::result::Result<T, WorkerError>;
 
 const MOST_WAITS: usize = 8;
+const MOST_TURNS: &str = "most_turns";
 const NOTHING_FOR_YOU: &str = "Nothing for you.";
 
 #[derive(Clone, Debug)]
@@ -221,10 +225,7 @@ type Ask = (Command, oneshot::Sender<Result<()>>);
 
 struct Shared {
     store: Aside<Store>,
-    slots: Arc<Semaphore>,
-    puts_off: watch::Sender<bool>,
-    most: u32,
-    line: watch::Sender<BTreeSet<ThreadId>>,
+    slots: Slots,
     name: Mutex<String>,
     launcher: Arc<dyn Launcher>,
     updates: broadcast::Sender<Update>,
@@ -263,6 +264,11 @@ impl Shared {
     }
 }
 
+fn turns_here(chosen: Option<u32>) -> u32 {
+    let cores = std::thread::available_parallelism().map_or(4, usize::from);
+    chosen.unwrap_or_else(|| usual_turns(u32::try_from(cores).unwrap_or(u32::MAX)))
+}
+
 #[derive(Clone)]
 pub struct Worker {
     shared: Arc<Shared>,
@@ -281,21 +287,16 @@ pub fn news_of(title: &str, end: SubthreadEnd, summary: &str) -> String {
 
 impl Worker {
     pub fn start(store: Store, launcher: Arc<dyn Launcher>) -> Result<Self> {
-        let cores = std::thread::available_parallelism().map_or(4, usize::from);
-        Self::start_with(store, launcher, cores.clamp(4, 16))
+        let most = store.setting(MOST_TURNS)?;
+        Self::start_with(store, launcher, turns_here(most))
     }
 
-    pub fn start_with(store: Store, launcher: Arc<dyn Launcher>, most: usize) -> Result<Self> {
+    pub fn start_with(store: Store, launcher: Arc<dyn Launcher>, most: u32) -> Result<Self> {
         let (updates, _) = broadcast::channel(1024);
         let threads = store.all()?;
-        let most = u32::try_from(most.max(1)).unwrap_or(1);
-        let slots = Arc::new(Semaphore::new(most as usize));
         let shared = Arc::new(Shared {
             store: Aside::new(store),
-            slots,
-            puts_off: watch::Sender::new(false),
-            most,
-            line: watch::Sender::default(),
+            slots: Slots::new(most),
             name: Mutex::new("this device".to_owned()),
             launcher,
             updates,
@@ -322,12 +323,19 @@ impl Worker {
     }
 
     pub fn most_turns(&self) -> u32 {
-        self.shared.most
+        self.shared.slots.most()
+    }
+
+    pub fn set_most_turns(&self, most: Option<u32>) -> Result<()> {
+        if self.setting::<Option<u32>>(MOST_TURNS)? != most {
+            self.set_setting(MOST_TURNS, &most)?;
+        }
+        self.shared.slots.set_most(turns_here(most));
+        Ok(())
     }
 
     pub fn hold_turns(&self) -> bool {
-        let slots = self.shared.slots.try_acquire_many(self.shared.most);
-        if slots.map(SemaphorePermit::forget).is_err() {
+        if !self.shared.slots.close() {
             return false;
         }
         let is_busy = self.runs_in_the_background();
@@ -344,8 +352,8 @@ impl Worker {
             .any(|(_, summary)| !summary.background.is_empty())
     }
 
-    pub fn in_line(&self) -> watch::Receiver<BTreeSet<ThreadId>> {
-        self.shared.line.subscribe()
+    pub fn room(&self) -> watch::Receiver<Room> {
+        self.shared.slots.room()
     }
 
     pub fn busy_threads(&self) -> usize {
@@ -355,11 +363,11 @@ impl Worker {
     }
 
     pub fn put_off_turns(&self, is_on: bool) {
-        self.shared.puts_off.send_replace(is_on);
+        self.shared.slots.put_off(is_on);
     }
 
     pub fn let_turns(&self) {
-        self.shared.slots.add_permits(self.shared.most as usize);
+        self.shared.slots.open();
     }
 
     pub fn is_broken(&self) -> bool {

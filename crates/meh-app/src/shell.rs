@@ -984,6 +984,12 @@ impl Shell {
                     self.update_devices(vec![worker], window, cx);
                 }
             }
+            Said::ChangeLimit => {
+                let threads = &self.hub.read(cx).index.threads;
+                if let Some(worker) = threads.get(&thread).map(|it| it.worker) {
+                    self.go(At::Device(worker), window, cx);
+                }
+            }
             Said::StopTask { task } => {
                 self.tell(thread, ThreadCommand::StopTask { task: task.clone() }, cx)
             }

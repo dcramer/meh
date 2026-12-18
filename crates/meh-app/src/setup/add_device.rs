@@ -1196,6 +1196,8 @@ impl Shell {
             },
             cx,
         );
+        let most = old.most_turns;
+        self.change(Op::DeviceTurns { id: new, most }, cx);
         for tag in old.tags {
             self.change(
                 Op::DeviceTag {

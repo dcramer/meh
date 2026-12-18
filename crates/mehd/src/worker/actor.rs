@@ -2,7 +2,9 @@ pub(super) mod cut_off;
 pub(super) mod folder;
 pub(super) mod starting_over;
 
-use super::{Ask, Command, MOST_WAITS, Over, Result, Shared, Update, WorkerError, offers, plans};
+use super::{
+    Ask, Command, MOST_WAITS, Over, Result, Shared, Update, WorkerError, offers, plans, slots::Slot,
+};
 use crate::{
     adapter::{Agent, Launch, Output, Running},
     now_ms,
@@ -28,7 +30,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tokio::sync::{OwnedSemaphorePermit, mpsc, watch};
+use tokio::sync::mpsc;
 use tracing::Instrument;
 
 pub(super) const MOST_WAKES: u32 = 3;
@@ -149,7 +151,7 @@ impl Shared {
     }
 }
 
-type WaitingForSlot = Pin<Box<dyn Future<Output = Option<OwnedSemaphorePermit>> + Send>>;
+type WaitingForSlot = Pin<Box<dyn Future<Output = Slot> + Send>>;
 
 pub(super) struct Actor {
     shared: Arc<Shared>,
@@ -161,7 +163,7 @@ pub(super) struct Actor {
     outlived: bool,
     setup: Option<SettingUp>,
     cleaning: Option<Cleaning>,
-    slot: Option<OwnedSemaphorePermit>,
+    slot: Option<Slot>,
     waiting: Option<WaitingForSlot>,
     starts_anyway: bool,
     traced: Traced,
@@ -214,7 +216,7 @@ impl Actor {
                 }
                 result = finished(self.cleaning.as_mut().map(|it| &mut it.running)) => self.cleaned_up(result).await,
                 slot = turn_came(&mut self.waiting) => {
-                    (self.slot, self.waiting, self.starts_anyway) = (slot, None, false);
+                    (self.slot, self.waiting, self.starts_anyway) = (Some(slot), None, false);
                     self.deliver().await;
                 }
             }
@@ -304,7 +306,7 @@ impl Actor {
         if event.kind == EventKind::TurnStarted {
             self.begin_trace(&[]);
             if self.slot.is_none() {
-                self.slot = self.shared.slots.clone().try_acquire_owned().ok();
+                self.slot = self.shared.slots.take(true);
             }
         }
         if matches!(event.kind, EventKind::Asked { .. }) {
@@ -558,7 +560,7 @@ impl Actor {
                 })?;
             }
             Command::StartAnyway => {
-                let is_held = self.waiting.is_some() && *self.shared.puts_off.borrow();
+                let is_held = self.waiting.is_some() && self.shared.slots.puts_off();
                 if is_held && !self.starts_anyway {
                     self.waiting = None;
                     self.starts_anyway = true;
@@ -800,39 +802,14 @@ impl Actor {
         if self.waiting.is_some() {
             return false;
         }
-        let slots = self.shared.slots.clone();
-        let mut puts_off = self.shared.puts_off.subscribe();
-        let starts_anyway = self.starts_anyway;
-        let is_put_off = *puts_off.borrow() && !starts_anyway;
-        if !is_put_off && let Ok(slot) = slots.clone().try_acquire_owned() {
-            (self.slot, self.starts_anyway) = (Some(slot), false);
+        let (slots, starts_anyway) = (&self.shared.slots, self.starts_anyway);
+        self.slot = slots.take(starts_anyway);
+        if self.slot.is_some() {
+            self.starts_anyway = false;
             return true;
         }
-        let place = (!starts_anyway).then(|| InLine::new(&self.shared.line, self.thread));
-        let ahead = place.as_ref().map_or(0, |place| place.ahead);
-        self.waiting = Some(Box::pin(async move {
-            let _place = place;
-            loop {
-                let may_start = puts_off.wait_for(|is_on| !is_on || starts_anyway);
-                if may_start.await.is_err() {
-                    return None;
-                }
-                let slot = slots.clone().acquire_owned().await.ok()?;
-                if starts_anyway || !*puts_off.borrow() {
-                    return Some(slot);
-                }
-            }
-        }));
-        if is_put_off {
-            return false;
-        }
-        let (name, most) = (self.shared.name.lock().unwrap().clone(), self.shared.most);
-        let ahead = match ahead {
-            0 => String::new(),
-            ahead => format!(", {ahead} ahead"),
-        };
-        let text = format!("Waiting for {name}{ahead}. It runs {most} at once.");
-        self.record(EventKind::note(text));
+        let place = slots.line_up(self.thread, starts_anyway);
+        self.waiting = Some(Box::pin(place.comes()));
         false
     }
 
@@ -1306,31 +1283,6 @@ fn note(text: &str) -> Block {
     Block::text(format!("<meh-note>\n{text}\n</meh-note>"))
 }
 
-struct InLine {
-    line: watch::Sender<BTreeSet<ThreadId>>,
-    thread: ThreadId,
-    ahead: usize,
-}
-
-impl InLine {
-    fn new(line: &watch::Sender<BTreeSet<ThreadId>>, thread: ThreadId) -> Self {
-        let ahead = line.borrow().len();
-        line.send_if_modified(|line| line.insert(thread));
-        let line = line.clone();
-        Self {
-            line,
-            thread,
-            ahead,
-        }
-    }
-}
-
-impl Drop for InLine {
-    fn drop(&mut self) {
-        self.line.send_if_modified(|line| line.remove(&self.thread));
-    }
-}
-
 async fn next_output(
     agent: &mut Option<(Box<dyn Agent>, mpsc::UnboundedReceiver<Output>)>,
 ) -> Option<Output> {
@@ -1340,7 +1292,7 @@ async fn next_output(
     }
 }
 
-async fn turn_came(waiting: &mut Option<WaitingForSlot>) -> Option<OwnedSemaphorePermit> {
+async fn turn_came(waiting: &mut Option<WaitingForSlot>) -> Slot {
     match waiting {
         Some(waiting) => waiting.await,
         None => std::future::pending().await,

@@ -69,6 +69,7 @@ mod tests {
                 tags: Default::default(),
                 group: None,
                 no_threads: false,
+                most_turns: None,
             };
             bench.index.state.devices.insert(id, device);
         }

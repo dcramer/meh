@@ -607,6 +607,19 @@ test("a thread that waits for an update says how far that is, until its turn sta
   assert.doesNotMatch(await tab.run("return document.querySelector('.log').innerText"), /update/, "nothing of it stays");
 });
 
+test("a thread in line says how many start before it, and leads to the limit", async () => {
+  const { tab, scene } = await host.open("limited");
+  const line = "document.querySelector('.held')";
+  const said = () => tab.run<string>(`return ${line}.innerText`);
+  assert.equal(await said(), "linux-02 is at its limit of 16 agents. This starts after 2 other threads. Change limit");
+  await tab.run(`${button("Change limit")}.click()`);
+  assert.deepEqual((await calls(tab)).map((call) => call.call), ["changeLimit"]);
+  await tab.run(`meh.held(${JSON.stringify(scene.thread)}, ${JSON.stringify({ ...scene.held!, most: 1, ahead: 0 })}); ${frame}`);
+  assert.equal(await said(), "linux-02 is at its limit of 1 agent. This starts next. Change limit");
+  await teller(tab, scene)({ kind: "turn_started" }, { running: true });
+  assert.equal(await tab.run(`return ${line}.hidden`), true);
+});
+
 test("a page the agent shows says where it is, and opens beside the conversation", async () => {
   const { tab } = await host.open("pages");
   const cards = await tab.run<string[]>("return [...document.querySelectorAll('.card')].map((card) => card.innerText.replace(/\\s+/g, ' ').trim())");

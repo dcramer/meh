@@ -30,8 +30,11 @@ started on, because that's where its files are.
 A thread has one turn at a time, so two clients can't start two. What you write during one
 [reaches the agent at its next step](/docs/agents/#how-they-differ).
 
-A worker runs as many turns at once as it has cores, from 4 to 16. A thread that's waiting for you gives up its place,
-but its agent stays in memory until the thread is archived.
+A worker runs as many turns at once as it has cores, from 4 to 16. **Agent limit** on the device's page under
+**Settings > Devices** sets another number, up to 100. A higher one starts threads that wait right away. With a lower
+one, what's running gets to finish. Threads that wait say how many start before them.
+
+A thread that's waiting for you gives up its place, but its agent stays in memory until the thread is archived.
 
 ## How busy it is
 

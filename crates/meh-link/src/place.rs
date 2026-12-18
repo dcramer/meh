@@ -378,6 +378,7 @@ mod tests {
                 tags,
                 group: None,
                 no_threads: false,
+                most_turns: None,
             };
             self.index.state.devices.insert(id, device);
             let info = WorkerInfo {

@@ -857,6 +857,7 @@ pub(crate) mod tests {
                     tags: Default::default(),
                     group: None,
                     no_threads: false,
+                    most_turns: None,
                 };
                 index.state.devices.insert(id, device);
                 let info = WorkerInfo {

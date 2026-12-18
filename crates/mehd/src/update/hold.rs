@@ -22,7 +22,7 @@ impl Hold {
         api::Hold {
             until_ms: self.until_ms,
             running: self.running,
-            threads: self.worker.in_line().borrow().clone(),
+            threads: self.worker.room().borrow().put_off(),
             can_start_anyway: true,
         }
     }

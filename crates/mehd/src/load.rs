@@ -19,7 +19,6 @@ const WINDOWS_DRIVE: &str = "/mnt/c";
 
 pub async fn measure(desk: Desk) {
     let folder = desk.home().0.clone();
-    let most_turns = desk.worker().most_turns();
     let Some(mut meter) = log_error("couldn't measure how busy it is", Meter::new(folder)) else {
         return;
     };
@@ -44,6 +43,7 @@ pub async fn measure(desk: Desk) {
             }
             desk.set_day(day.moments().to_vec(), memory);
         }
+        let most_turns = desk.worker().most_turns();
         desk.set_load(Load { most_turns, ..load });
     }
 }

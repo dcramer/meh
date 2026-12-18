@@ -266,6 +266,8 @@ pub struct WorkerInfo {
     #[serde(default)]
     pub hold: Option<Hold>,
     #[serde(default)]
+    pub line: Option<Line>,
+    #[serde(default)]
     pub is_restarting: bool,
     #[serde(default)]
     pub is_proving: bool,
@@ -319,6 +321,13 @@ impl ConnectorUse {
         let problem = self.problem.as_deref();
         problem.is_some_and(|problem| problem.starts_with(Self::NOT_LET_IN))
     }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Line {
+    pub most: u32,
+    pub threads: Vec<ThreadId>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

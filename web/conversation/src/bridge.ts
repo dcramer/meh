@@ -41,13 +41,9 @@ export interface Sending {
   content: Block[];
 }
 
-export interface Held {
-  device: string;
-  left: number;
-  of: number;
-  until_ms: number;
-  can_start_anyway: boolean;
-}
+export type Held =
+  | { by: "update"; device: string; left: number; of: number; until_ms: number; can_start_anyway: boolean }
+  | { by: "limit"; device: string; most: number; ahead: number };
 
 export type AppReply = { result: unknown } | { error: string };
 
@@ -94,6 +90,7 @@ export type Call =
   | { call: "cancelWait"; wait: Id }
   | { call: "suggestion"; suggestion: Id; act: "start" | "here" | "dismiss" }
   | { call: "updateNow" }
+  | { call: "changeLimit" }
   | { call: "startAnyway" }
   | { call: "stopTask"; task: string }
   | { call: "broke"; kind: string; error: string; stack: string }

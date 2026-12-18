@@ -1,3 +1,4 @@
+mod agent_limit;
 mod day;
 mod list;
 mod load;
@@ -441,11 +442,9 @@ impl Shell {
             .id("tags")
             .child(name)
             .child(tags);
-        let mut rows = vec![
-            runs.render(cx),
-            self.group_row(Grouped::Device(id), cx),
-            tags,
-        ];
+        let mut rows = vec![runs.render(cx)];
+        rows.extend(on.then(|| self.agent_limit_row(id, device, cx)));
+        rows.extend([self.group_row(Grouped::Device(id), cx), tags]);
         rows.extend(self.clones_row(id, info, cx));
         rows
     }

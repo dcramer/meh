@@ -61,7 +61,7 @@ impl Shell {
         let load = &index.loads.get(&id)?.clone();
         let threads = index.threads.values();
         let turns = threads.filter(|it| it.worker == id && it.summary.running);
-        let turns = format!("{} of {} turns running", turns.count(), load.most_turns);
+        let turns = format!("{} of {} agents running", turns.count(), load.most_turns);
         let folders = match info.disk_bytes {
             0 => format!("Of {}", load.disk_in_all()),
             taken => format!("Worktrees take up {}", disk_size(taken)),

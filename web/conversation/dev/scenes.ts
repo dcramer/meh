@@ -513,7 +513,13 @@ export function scenes(now: number): Record<string, Scene> {
         [30, { kind: "turn_finished", outcome: "finished", usage }],
         [2, { kind: "user_message", id: "m3", device: DESK, content: text("Do that, and run it a hundred times.") }],
       ] as Line[], now, { due: true } as Partial<Summary>),
-      held: { device: "linux-02", left: 2, of: 5, until_ms: now + 13 * MINUTE, can_start_anyway: true },
+      held: { by: "update", device: "linux-02", left: 2, of: 5, until_ms: now + 13 * MINUTE, can_start_anyway: true },
+    },
+    limited: {
+      ...scene("Rename the plan", [
+        [1, { kind: "user_message", id: "m1", device: DESK, content: text("Rename Plan to Subscription everywhere.") }],
+      ] as Line[], now, { due: true } as Partial<Summary>),
+      held: { by: "limit", device: "linux-02", most: 16, ahead: 2 },
     },
     waiting: scene("Release 2.4", [
       [32, { kind: "user_message", id: "m1", device: DESK, content: text("Open a pull request for 2.4, and merge it once the checks pass.") }],

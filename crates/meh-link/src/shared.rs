@@ -42,6 +42,10 @@ pub enum Op {
         id: DeviceId,
         on: bool,
     },
+    DeviceTurns {
+        id: DeviceId,
+        most: Option<u32>,
+    },
 
     Diagnostics {
         diagnostics: Diagnostics,
@@ -128,7 +132,8 @@ impl State {
             | Op::DeviceTag { id, .. }
             | Op::DeviceGroup { id, .. }
             | Op::Gateway { id, .. }
-            | Op::DeviceThreads { id, .. } => self.devices.contains_key(id),
+            | Op::DeviceThreads { id, .. }
+            | Op::DeviceTurns { id, .. } => self.devices.contains_key(id),
             Op::Diagnostics { .. } | Op::AutomaticUpdates { .. } | Op::Extension { .. } => true,
             Op::Connector { id, .. } | Op::ConnectorGone { id } | Op::ConnectorGroup { id, .. } => {
                 self.connectors.contains_key(id)
@@ -286,6 +291,7 @@ impl Op {
             Self::DeviceGroup { id, .. } => format!("device/{id}/group"),
             Self::Gateway { id, .. } => format!("device/{id}/gateway"),
             Self::DeviceThreads { id, .. } => format!("device/{id}/threads"),
+            Self::DeviceTurns { id, .. } => format!("device/{id}/turns"),
             Self::Diagnostics { .. } => "diagnostics".to_owned(),
             Self::AutomaticUpdates { .. } => "automatic-updates".to_owned(),
             Self::Extension { id, .. } => format!("extension/{id}"),
@@ -359,6 +365,10 @@ impl Op {
             Self::DeviceThreads { id, on: true } => format!("let threads run on {}", device(id)),
             Self::DeviceThreads { id, on: false } => {
                 format!("stopped threads from running on {}", device(id))
+            }
+            Self::DeviceTurns { id, most } => {
+                let most = most.map_or_else(|| "an automatic number of".into(), |n| n.to_string());
+                format!("let {} run {most} agents at once", device(id))
             }
 
             Self::Diagnostics { diagnostics } => {
@@ -459,6 +469,8 @@ pub struct Device {
     pub group: Option<String>,
     #[serde(default)]
     pub no_threads: bool,
+    #[serde(default)]
+    pub most_turns: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -689,6 +701,7 @@ fn apply(state: &mut State, op: Op) {
                     tags: BTreeSet::new(),
                     group: None,
                     no_threads: false,
+                    most_turns: None,
                 },
             );
         }
@@ -714,6 +727,7 @@ fn apply(state: &mut State, op: Op) {
             with!(devices, id, |it| it.gateway = gateway);
         }
         Op::DeviceThreads { id, on } => with!(devices, id, |it| it.no_threads = !on),
+        Op::DeviceTurns { id, most } => with!(devices, id, |it| it.most_turns = most),
         Op::Diagnostics { diagnostics } => state.diagnostics = diagnostics,
         Op::AutomaticUpdates { on } => state.no_updates = !on,
         Op::Extension { id, on: true } => drop(state.extensions_off.remove(&id)),
@@ -839,6 +853,12 @@ mod tests {
         assert_eq!(
             says(Op::DeviceGroup { id: device, group }),
             "took gpu-01 out of its group"
+        );
+        let turns = |most| says(Op::DeviceTurns { id: device, most });
+        assert_eq!(turns(Some(8)), "let gpu-01 run 8 agents at once");
+        assert_eq!(
+            turns(None),
+            "let gpu-01 run an automatic number of agents at once"
         );
         let server = Some(McpServer::Http {
             url: "https://example.com?key=secret".into(),

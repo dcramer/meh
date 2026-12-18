@@ -399,7 +399,7 @@ impl Updates {
 
     async fn quiet(&self, desk: &Desk, end: Instant, hold: &Hold) {
         let mut now = self.now.subscribe();
-        let mut line = desk.worker().in_line();
+        let mut line = desk.worker().room();
         while Instant::now() < end && !*now.borrow() {
             if desk.worker().hold_turns() {
                 return;

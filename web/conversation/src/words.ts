@@ -347,9 +347,15 @@ export function waiting(wait: Wait, now: number): string {
   return `Waiting for ${wait.text}, until ${clockOn(wait.until_ms, now)}.`;
 }
 
-export function held({ device, left, until_ms }: Held, now: number): string {
+export function held(held: Held, now: number): string {
+  if (held.by === "limit") return `${held.device} is at its limit of ${count(held.most, "agent")}. ${turnInLine(held.ahead)}`;
+  const { device, left, until_ms } = held;
   if (!left) return `${device} is updating. This starts right after.`;
   return `Waiting for ${device} to update, until ${clockOn(until_ms, now)} at most. ${count(left, "thread")} still running.`;
+}
+
+function turnInLine(ahead: number): string {
+  return ahead ? `This starts after ${count(ahead, "other thread")}.` : "This starts next.";
 }
 
 export function withoutColours(output: string): string {

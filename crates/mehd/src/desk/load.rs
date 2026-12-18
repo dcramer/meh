@@ -15,6 +15,22 @@ impl Desk {
         }
     }
 
+    pub async fn follow_room(self) {
+        let mut room = self.0.worker.room();
+        loop {
+            let line = room.borrow_and_update().waits_for_room();
+            self.set_info(|info| info.line = line);
+            let most_turns = self.0.worker.most_turns();
+            let load = self.0.held.lock().unwrap().load.clone();
+            if let Some(load) = load {
+                self.set_load(Load { most_turns, ..load });
+            }
+            if room.changed().await.is_err() {
+                return;
+            }
+        }
+    }
+
     pub fn set_day(&self, moments: Vec<Moment>, memory: BTreeMap<ThreadId, u64>) {
         let mut held = self.0.held.lock().unwrap();
         (held.moments, held.memory) = (moments, memory);

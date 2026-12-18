@@ -81,6 +81,7 @@ pub enum Said {
         act: SuggestionAct,
     },
     UpdateNow,
+    ChangeLimit,
     StartAnyway,
     StopTask {
         task: String,

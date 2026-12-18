@@ -250,6 +250,10 @@ impl Daemon {
         });
         let its = desk.clone();
         keep("following threads", move || its.clone().follow());
+        let its = desk.clone();
+        keep("showing which threads wait for room", move || {
+            its.clone().follow_room()
+        });
         let (agents, telling) = (installer.watch(), desk.clone());
         keep("showing which agents there are", move || {
             let (mut agents, telling) = (agents.clone(), telling.clone());
