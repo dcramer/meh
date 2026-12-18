@@ -12,14 +12,14 @@ async fn goes_on_after_its_idle_agent_exits(harness: Harness) {
     let thread = offline.thread(&worker, "What colour is the shed?").await;
     assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
     let session = worker.local(thread).unwrap().session.unwrap();
-    for said in ["Is it dry?", "Is it dry now?"] {
+    for (said, waits_ms) in [("Is it dry?", 1000), ("Is it dry now?", 0), ("Still?", 5)] {
         let running = processes_of(thread);
-        assert!(!running.is_empty(), "{harness:?}");
-        for process in running {
-            let kill = Command::new("kill").args(["-KILL", &process.pid]).status();
-            assert!(kill.unwrap().success(), "{}", process.command);
-        }
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        let kills = running.iter().map(|pid| {
+            let kill = Command::new("kill").args(["-KILL", pid]).output();
+            kill.unwrap().status.success()
+        });
+        assert!(kills.filter(|killed| *killed).count() > 0, "{harness:?}");
+        tokio::time::sleep(Duration::from_millis(waits_ms)).await;
         offline.say(&worker, thread, said).await;
         assert_eq!(ends(&mut updates).await, TurnEnd::Finished, "{harness:?}");
         let heard = offline.last_heard(said);

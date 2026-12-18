@@ -1,5 +1,5 @@
 use super::{
-    Agent, Capabilities, Host, NotStarted, Output, Reply, SignIn,
+    Agent, Capabilities, Host, NotSent, NotStarted, Output, Reply, SignIn,
     background::{LOOKS_EVERY, Watching},
     claude::{CAPABILITIES, Translator},
     title,
@@ -17,7 +17,10 @@ use std::{
     collections::{BTreeMap, HashMap},
     path::Path,
     process::Stdio,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 use tokio::{
@@ -28,9 +31,16 @@ use tokio::{
     time::MissedTickBehavior,
 };
 
+const NOT_RUNNING: i64 = -32001;
 const GOES_ON_WITHIN: Duration = Duration::from_secs(3);
 
-type Routes = Arc<Mutex<HashMap<ThreadId, mpsc::UnboundedSender<Note>>>>;
+type Routes = Arc<Mutex<HashMap<u64, Route>>>;
+
+#[derive(Clone)]
+struct Route {
+    thread: ThreadId,
+    notes: mpsc::UnboundedSender<Note>,
+}
 
 enum Note {
     Message(Value),
@@ -42,6 +52,7 @@ enum Note {
 pub struct Sidecar {
     peer: Peer,
     routes: Routes,
+    runs: AtomicU64,
     host: Arc<dyn Host>,
     routing: JoinHandle<()>,
     _process: Option<Child>,
@@ -94,6 +105,7 @@ impl Sidecar {
         Self {
             peer,
             routes,
+            runs: AtomicU64::default(),
             host,
             routing: tokio::spawn(routing),
             _process: None,
@@ -137,12 +149,16 @@ impl Sidecar {
         program: &std::path::Path,
     ) -> Result<(Claude, mpsc::UnboundedReceiver<Output>), NotStarted> {
         let (notes, inbox) = mpsc::unbounded_channel();
-        self.routes.lock().unwrap().insert(launch.thread, notes);
+        let run = self.runs.fetch_add(1, Ordering::Relaxed);
+        let thread = launch.thread;
+        let route = Route { thread, notes };
+        self.routes.lock().unwrap().insert(run, route);
         let session = launch.resume.clone().unwrap_or_else(new_session_id);
         let fresh = launch.resume.is_none().then_some(&session);
         let params = json!({
             "claude_code": claude.path,
-            "thread": launch.thread,
+            "run": run,
+            "thread": thread,
             "title": launch.title,
             "folder": launch.folder,
             "session": fresh,
@@ -157,12 +173,12 @@ impl Sidecar {
             "instructions": instructions,
             "tools": self.host.tools(),
             "program": program,
-            "servers": self.host.servers(launch.thread),
+            "servers": self.host.servers(thread),
         });
         let started = match self.peer.request("start", params).await {
             Ok(started) => started,
             Err(error) => {
-                self.routes.lock().unwrap().remove(&launch.thread);
+                self.routes.lock().unwrap().remove(&run);
                 return Err(match error {
                     RpcError::Refused(NOT_FOUND, _) => NotStarted::SessionGone,
                     error => error.to_string().into(),
@@ -176,7 +192,7 @@ impl Sidecar {
         )));
         let claude = Claude {
             peer: self.peer.clone(),
-            thread: launch.thread,
+            run,
             session,
             translator: translator.clone(),
             outputs: outputs.downgrade(),
@@ -209,7 +225,7 @@ async fn route(
         match message {
             Incoming::Reply { .. } => {}
             Incoming::Notification { method, mut params } => {
-                let Ok(thread) = serde_json::from_value(params["thread"].take()) else {
+                let Some(run) = params["run"].as_u64() else {
                     continue;
                 };
                 let mut routes = routes.lock().unwrap();
@@ -220,11 +236,11 @@ async fn route(
                     _ => Note::Message(params["message"].take()),
                 };
                 let ends = matches!(note, Note::Closed(_));
-                if let Some(notes) = routes.get(&thread) {
-                    let _ = notes.send(note);
+                if let Some(route) = routes.get(&run) {
+                    let _ = route.notes.send(note);
                 }
                 if ends {
-                    routes.remove(&thread);
+                    routes.remove(&run);
                 }
             }
             Incoming::Request {
@@ -232,18 +248,18 @@ async fn route(
                 method,
                 mut params,
             } => {
-                let Ok(thread) = serde_json::from_value(params["thread"].take()) else {
+                let run = params["run"].as_u64();
+                let route = run.and_then(|run| routes.lock().unwrap().get(&run).cloned());
+                let Some(Route { thread, notes }) = route else {
                     let _ = peer.refuse(id, &method);
                     continue;
                 };
                 let mut reached = None;
                 let work = match method.as_str() {
                     "tool" => {
-                        if let Some(notes) = routes.lock().unwrap().get(&thread) {
-                            let (tell, told) = oneshot::channel();
-                            let _ = notes.send(Note::Reached(tell));
-                            reached = Some(told);
-                        }
+                        let (tell, told) = oneshot::channel();
+                        let _ = notes.send(Note::Reached(tell));
+                        reached = Some(told);
                         let name = params["name"].as_str().unwrap_or_default().to_owned();
                         host.call(thread, name, params["arguments"].take())
                     }
@@ -402,7 +418,7 @@ fn read_model(model: &Value) -> Option<Model> {
 
 pub struct Claude {
     peer: Peer,
-    thread: ThreadId,
+    run: u64,
     session: String,
     translator: Arc<Mutex<Translator>>,
     outputs: mpsc::WeakUnboundedSender<Output>,
@@ -410,7 +426,7 @@ pub struct Claude {
 
 impl Drop for Claude {
     fn drop(&mut self) {
-        let _ = self.peer.notify("stop", json!({"thread": self.thread}));
+        let _ = self.peer.notify("stop", json!({"run": self.run}));
     }
 }
 
@@ -439,6 +455,13 @@ fn input(content: &[Block]) -> Vec<Value> {
         .collect()
 }
 
+fn not_sent(error: RpcError) -> NotSent {
+    match error {
+        RpcError::Refused(NOT_RUNNING, _) => NotSent::Stopped,
+        error => error.into(),
+    }
+}
+
 impl Agent for Claude {
     fn session(&self) -> String {
         self.session.clone()
@@ -448,39 +471,41 @@ impl Agent for Claude {
         CAPABILITIES
     }
 
-    fn send<'a>(&'a mut self, content: &'a [Block], choice: &'a ModelChoice) -> Reply<'a, ()> {
+    fn send<'a>(
+        &'a mut self,
+        content: &'a [Block],
+        choice: &'a ModelChoice,
+    ) -> Reply<'a, (), NotSent> {
         Box::pin(async move {
-            if let Some(outputs) = self.outputs.upgrade() {
-                for output in self.translator.lock().unwrap().begin() {
-                    let _ = outputs.send(output);
-                }
-            }
+            let before = self.translator.lock().unwrap().turns();
             let params = json!({
-                "thread": self.thread,
+                "run": self.run,
                 "content": input(content),
                 "model": choice.model,
                 "effort": choice.effort,
             });
-            self.peer
-                .request("send", params)
-                .await
-                .map(drop)
-                .map_err(|e| e.to_string())
+            self.peer.request("send", params).await.map_err(not_sent)?;
+            if let Some(outputs) = self.outputs.upgrade() {
+                for output in self.translator.lock().unwrap().begin_after(before) {
+                    let _ = outputs.send(output);
+                }
+            }
+            Ok(())
         })
     }
 
-    fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, ()> {
+    fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, (), NotSent> {
         Box::pin(async move {
-            let params = json!({"thread": self.thread, "content": input(content)});
+            let params = json!({"run": self.run, "content": input(content)});
             let steered = self.peer.request("steer", params).await;
-            steered.map(drop).map_err(|e| e.to_string())
+            steered.map(drop).map_err(not_sent)
         })
     }
 
     fn interrupt(&self) -> Reply<'_, ()> {
         self.translator.lock().unwrap().interrupting();
         Box::pin(async {
-            let params = json!({"thread": self.thread});
+            let params = json!({"run": self.run});
             self.peer
                 .request("interrupt", params)
                 .await
@@ -491,7 +516,7 @@ impl Agent for Claude {
 
     fn close(&self) -> Reply<'_, ()> {
         Box::pin(async {
-            let params = json!({"thread": self.thread});
+            let params = json!({"run": self.run});
             let closed = self.peer.request("stop", params).await;
             closed.map(drop).map_err(|e| e.to_string())
         })
@@ -499,7 +524,7 @@ impl Agent for Claude {
 
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()> {
         Box::pin(async move {
-            let params = json!({"thread": self.thread, "task": task});
+            let params = json!({"run": self.run, "task": task});
             let stopped = self.peer.request("stop_task", params).await;
             stopped.map(drop).map_err(|e| e.to_string())
         })
@@ -664,18 +689,21 @@ mod tests {
         let (ours, mut theirs) = tokio::io::duplex(4096);
         let (reader, writer) = tokio::io::split(ours);
         let sidecar = Sidecar::connect(reader, writer, Arc::new(Panics));
-        let (notes, mut inbox) = mpsc::unbounded_channel();
-        let other = ThreadId::made_at(2);
-        sidecar.routes.lock().unwrap().insert(other, notes);
+        let mut inboxes = [1, 2].map(|run| {
+            let (notes, inbox) = mpsc::unbounded_channel();
+            let thread = ThreadId::made_at(run);
+            let route = Route { thread, notes };
+            sidecar.routes.lock().unwrap().insert(run, route);
+            inbox
+        });
         assert!(!sidecar.is_closed());
 
-        let thread = ThreadId::made_at(1);
-        let asks = json!({"id": 1, "method": "tool", "params": {"thread": thread, "name": "x"}});
+        let asks = json!({"id": 1, "method": "tool", "params": {"run": 1, "name": "x"}});
         let line = format!("{asks}\n");
         tokio::io::AsyncWriteExt::write_all(&mut theirs, line.as_bytes())
             .await
             .unwrap();
-        assert!(inbox.recv().await.is_none());
+        assert!(inboxes[1].recv().await.is_none());
         while !sidecar.is_closed() {
             tokio::task::yield_now().await;
         }
@@ -700,13 +728,19 @@ mod tests {
         }
     }
 
-    async fn started() -> (Claude, mpsc::UnboundedReceiver<Output>, Node, Sidecar) {
+    fn sidecar() -> (Node, Sidecar) {
         let (ours, theirs) = tokio::io::duplex(1 << 16);
         let (reader, writer) = tokio::io::split(ours);
         let (heard, says) = tokio::io::split(theirs);
         let heard = BufReader::new(heard).lines();
-        let mut node = Node { heard, says };
         let sidecar = Sidecar::connect(reader, writer, Arc::new(Told(mpsc::unbounded_channel().0)));
+        (Node { heard, says }, sidecar)
+    }
+
+    async fn starts(
+        node: &mut Node,
+        sidecar: &Sidecar,
+    ) -> (Claude, mpsc::UnboundedReceiver<Output>) {
         let claude = Program::default();
         let launch = crate::adapter::Launch {
             thread: ThreadId::made_at(1),
@@ -735,15 +769,84 @@ mod tests {
             node.says(json!({"id": start["id"], "result": {}})).await;
         };
         let (started, ()) = tokio::join!(start, answers);
-        let (claude, outputs) = started.unwrap();
+        started.unwrap()
+    }
+
+    async fn started() -> (Claude, mpsc::UnboundedReceiver<Output>, Node, Sidecar) {
+        let (mut node, sidecar) = sidecar();
+        let (claude, outputs) = starts(&mut node, &sidecar).await;
         (claude, outputs, node, sidecar)
+    }
+
+    #[tokio::test]
+    async fn what_the_claude_before_it_still_says_isnt_taken_for_what_the_next_one_says() {
+        let (mut node, sidecar) = sidecar();
+        let (before, _) = starts(&mut node, &sidecar).await;
+        let stopped = before.run;
+        drop(before);
+        node.hears("stop").await;
+        let (claude, mut outputs) = starts(&mut node, &sidecar).await;
+        let begins = json!({"type": "stream_event", "event": {"type": "message_start",
+            "message": {"id": "m"}}});
+        for (method, params) in [
+            ("message", json!({"run": stopped, "message": begins})),
+            ("closed", json!({"run": stopped, "error": null})),
+            (
+                "title",
+                json!({"run": claude.run, "title": "Paint the shed"}),
+            ),
+        ] {
+            node.says(json!({"method": method, "params": params})).await;
+        }
+        let first = outputs.recv().await;
+        assert_eq!(first, Some(Output::Title("Paint the shed".into())));
+    }
+
+    async fn sends(claude: &mut Claude) -> Result<(), NotSent> {
+        let choice = ModelChoice {
+            model: "sonnet".into(),
+            effort: None,
+        };
+        claude.send(&[Block::text("hello")], &choice).await
+    }
+
+    #[tokio::test]
+    async fn claude_says_whether_it_took_a_message_it_failed_on() {
+        let (mut claude, mut outputs, mut node, _sidecar) = started().await;
+        for (code, expected) in [
+            (Some(NOT_RUNNING), NotSent::Stopped),
+            (None, NotSent::Refused("no".into())),
+        ] {
+            let refuses = async {
+                let send = node.hears("send").await;
+                let error = json!({"code": code, "message": "no"});
+                node.says(json!({"id": send["id"], "error": error})).await;
+            };
+            let (sent, ()) = tokio::join!(sends(&mut claude), refuses);
+            assert_eq!(sent, Err(expected));
+        }
+        let takes = async {
+            let send = node.hears("send").await;
+            node.says(json!({"id": send["id"], "result": {}})).await;
+        };
+        assert_eq!(tokio::join!(sends(&mut claude), takes).0, Ok(()));
+        let first = outputs.recv().await;
+        assert_eq!(first, Some(Output::Event(EventKind::TurnStarted)));
+        assert!(outputs.try_recv().is_err(), "only what it took is a turn");
+
+        let stops = async {
+            node.hears("send").await;
+            drop(node);
+        };
+        let (sent, ()) = tokio::join!(sends(&mut claude), stops);
+        assert_eq!(sent, Err(NotSent::Unsure));
     }
 
     #[tokio::test]
     async fn an_idle_claude_that_exits_ends_what_it_says() {
         for all_of_them in [true, false] {
             let (claude, mut outputs, mut node, _sidecar) = started().await;
-            let closed = json!({"thread": claude.thread, "error": null});
+            let closed = json!({"run": claude.run, "error": null});
             if !all_of_them {
                 node.says(json!({"method": "closed", "params": closed}))
                     .await;
@@ -783,7 +886,8 @@ mod tests {
         let thread = ThreadId::made_at(1);
         let (notes, inbox) = mpsc::unbounded_channel();
         let routes = Routes::default();
-        routes.lock().unwrap().insert(thread, notes);
+        let listens = Route { thread, notes };
+        routes.lock().unwrap().insert(1, listens);
         let (ours, _theirs) = tokio::io::duplex(4096);
         let (reader, writer) = tokio::io::split(ours);
         let (peer, _) = rpc::connect(reader, writer, None);
@@ -795,12 +899,12 @@ mod tests {
             "content": [{"type": "text", "text": "Two ways to do it."}]}});
         let _ = send.send(Incoming::Notification {
             method: "message".into(),
-            params: json!({"thread": thread, "message": said}),
+            params: json!({"run": 1, "message": said}),
         });
         let _ = send.send(Incoming::Request {
             id: json!(1),
             method: "tool".into(),
-            params: json!({"thread": thread, "name": "ask_user"}),
+            params: json!({"run": 1, "name": "ask_user"}),
         });
         for _ in 0..50 {
             tokio::task::yield_now().await;

@@ -29,6 +29,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
 pub struct Translator {
     folder: PathBuf,
     in_turn: bool,
+    turns: u64,
     interrupting: bool,
     writing: Option<(u64, MessageId)>,
     steps: HashMap<String, Step>,
@@ -49,6 +50,7 @@ impl Translator {
         Self {
             folder: folder.into(),
             in_turn: false,
+            turns: 0,
             interrupting: false,
             writing: None,
             steps: HashMap::new(),
@@ -80,10 +82,20 @@ impl Translator {
         self.interrupting = self.in_turn;
     }
 
+    pub fn turns(&self) -> u64 {
+        self.turns
+    }
+
+    pub fn begin_after(&mut self, turns: u64) -> Vec<Output> {
+        let has_begun = self.turns > turns;
+        if has_begun { vec![] } else { self.begin() }
+    }
+
     pub fn begin(&mut self) -> Vec<Output> {
         if std::mem::replace(&mut self.in_turn, true) {
             return vec![];
         }
+        self.turns += 1;
         vec![Output::Event(EventKind::TurnStarted)]
     }
 
@@ -625,6 +637,20 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_turn_that_is_over_before_its_message_is_known_to_be_taken_isnt_begun_again() {
+        let mut claude = Translator::new("/work");
+        let before = claude.turns();
+        let asks = json!({"type": "system", "subtype": "status", "status": "requesting"});
+        let result = json!({"type": "result", "subtype": "success"});
+        let seen = [asks, result].map(|said| events(claude.message(&said, NOW)).len());
+        assert_eq!(seen, [1, 1]);
+        assert_eq!(claude.begin_after(before), []);
+        assert!(!claude.in_turn());
+        let started = [Output::Event(EventKind::TurnStarted)];
+        assert_eq!(claude.begin_after(claude.turns()), started);
     }
 
     #[test]

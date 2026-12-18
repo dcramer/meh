@@ -30,8 +30,16 @@ put('node_modules/@anthropic-ai/claude-agent-sdk/sdk.js', `
       return options;
     },
     supportedModels: async () => [],
-    close() {},
+    close: () => options.closes?.(),
+    async setModel(model) {
+      if (model === 'refused') throw new Error('no such model');
+      if (model === 'dies') throw options.dies();
+    },
     async *[Symbol.asyncIterator]() {
+      if (options.resume === 'dies') {
+        throw await new Promise((resolve) => (options.dies = () => (resolve(new Error('killed')), new Error('killed'))));
+      }
+      if (options.resume === 'stays') return await new Promise((resolve) => (options.closes = () => setTimeout(resolve, 50)));
       yield { type: 'result', subtype: 'success', result: JSON.stringify(options) };
     },
   });
@@ -233,7 +241,7 @@ test('a plan token on the device keeps paying, whatever else is set up', async (
 test('a thread that could not start says if its session is gone, and can be started again', async () => {
   const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], { stdio: ['pipe', 'pipe', 'inherit'] });
   const start = (id, resume) =>
-    sidecar.stdin.write(JSON.stringify({ id, method: 'start', params: { claude_code, thread: 'one', resume, as_it_is: true } }) + '\n');
+    sidecar.stdin.write(JSON.stringify({ id, method: 'start', params: { claude_code, run: id, thread: 'one', resume, as_it_is: true } }) + '\n');
   const replies = [];
   start(1, 'gone');
   for await (const line of createInterface({ input: sidecar.stdout })) {
@@ -248,6 +256,46 @@ test('a thread that could not start says if its session is gone, and can be star
   assert.deepEqual(replies, [gone, { message: 'it crashed' }, { account: null }]);
 });
 
+test('a message that did not get through says if Claude Code is still there', async () => {
+  const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], {
+    env: { PATH: process.env.PATH },
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  let id = 0;
+  const ask = (method, params) => sidecar.stdin.write(JSON.stringify({ id: ++id, method, params: { run: 1, thread: 'one', ...params } }) + '\n');
+  const send = (model) => ask('send', { content: [], model });
+  ask('start', { claude_code, resume: 'dies', as_it_is: true });
+  const next = [() => send('refused'), () => send('dies'), () => send(undefined), () => sidecar.stdin.end()];
+  const errors = [];
+  for await (const line of createInterface({ input: sidecar.stdout })) {
+    const { method, error } = JSON.parse(line);
+    if (method) continue;
+    errors.push(error);
+    next.shift()();
+  }
+  const gone = { code: -32001, message: 'that thread is not running' };
+  assert.deepEqual(errors, [undefined, { message: 'no such model' }, gone, gone]);
+});
+
+test('a thread only has one Claude Code: the next one starts once the one before is gone', async () => {
+  const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], {
+    env: { PATH: process.env.PATH },
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  const start = (run, thread) => sidecar.stdin.write(JSON.stringify({ id: run, method: 'start', params: { run, thread, claude_code, resume: 'stays', as_it_is: true } }) + '\n');
+  start(1, 'one');
+  start(2, 'two');
+  const said = [];
+  for await (const line of createInterface({ input: sidecar.stdout })) {
+    const { id, method, params } = JSON.parse(line);
+    if (method && method !== 'closed') continue;
+    said.push(method ? `${params.run} closed` : `${id} started`);
+    if (said.length === 2) start(3, 'one');
+    if (said.length === 4) sidecar.stdin.end();
+  }
+  assert.deepEqual(said.slice(0, 4), ['1 started', '2 started', '1 closed', '3 started']);
+});
+
 async function titles(...threads) {
   const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], {
     env: { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: '/usual' },
@@ -260,7 +308,7 @@ async function titles(...threads) {
   let closed = 0;
   for await (const line of createInterface({ input: sidecar.stdout })) {
     const { method, params } = JSON.parse(line);
-    if (method === 'title') found[params.thread] = params.title;
+    if (method === 'title') found[params.run] = params.title;
     if (method === 'closed') closed += 1;
     if (closed === threads.length) setTimeout(() => sidecar.stdin.end(), 100);
   }
@@ -269,15 +317,15 @@ async function titles(...threads) {
 
 test("a thread gets the name Claude Code gave it, from its own account's folder", async () => {
   const found = await titles(
-    { thread: 'one', session: 's1', config_dir: '/work' },
-    { thread: 'two', resume: 's2' },
-    { thread: 'three', session: 's3', config_dir: '/home' },
+    { run: 'one', thread: 'one', session: 's1', config_dir: '/work' },
+    { run: 'two', thread: 'two', resume: 's2' },
+    { run: 'three', thread: 'three', session: 's3', config_dir: '/home' },
   );
   assert.deepEqual(found, { one: 's1 /repo /work', two: 's2 /repo /usual', three: 's3 /repo /home' });
 });
 
 test("a thread that has a name doesn't have Claude Code make one", async () => {
-  assert.deepEqual(await titles({ thread: 'one', session: 's1', title: 'Mine' }), {});
+  assert.deepEqual(await titles({ run: 'one', thread: 'one', session: 's1', title: 'Mine' }), {});
   assert.equal((await given({}, { title: 'Mine' })).title, 'Mine');
   assert.equal((await given({}, {})).title, undefined);
 });

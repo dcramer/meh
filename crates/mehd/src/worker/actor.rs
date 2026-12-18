@@ -6,7 +6,7 @@ use super::{
     Ask, Command, MOST_WAITS, Over, Result, Shared, Update, WorkerError, offers, plans, slots::Slot,
 };
 use crate::{
-    adapter::{Agent, Launch, Output, Running},
+    adapter::{Agent, Launch, NotSent, Output, Running},
     now_ms,
     panics::{Panics, panicked},
     processes,
@@ -799,13 +799,23 @@ impl Actor {
                 .as_ref()
                 .map_or_else(Vec::new, |queued| queued.content.clone());
             content.extend(self.local.nudge.as_deref().map(note));
-            if agent.capabilities().steer && agent.steer(&content).await.is_ok() {
-                self.traced.told(&content);
-                let nudge = self.local.nudge.take();
-                self.is_being_told(nudge);
-                self.local.next_turn_is_free = false;
-                self.save();
-                self.handed(queued.as_ref());
+            if !agent.capabilities().steer {
+                return;
+            }
+            match agent.steer(&content).await {
+                Ok(()) => {
+                    self.traced.told(&content);
+                    let nudge = self.local.nudge.take();
+                    self.is_being_told(nudge);
+                    self.local.next_turn_is_free = false;
+                    self.save();
+                    self.handed(queued.as_ref());
+                }
+                Err(NotSent::Unsure) => {
+                    self.is_being_told([]);
+                    self.save();
+                }
+                Err(_) => {}
             }
             return;
         }
@@ -933,50 +943,73 @@ impl Actor {
     }
 
     async fn launch_and_send(&mut self, content: &[Block], queued: Option<Queued>) {
-        self.leave_an_agent_that_is_gone();
-        let (mut is_new, mut so_far) = (false, None);
-        if self.agent.is_none() {
-            match self.start_agent(content, queued.is_none()).await {
-                Ok(((agent, _), _)) if !agent.is_signed_in() => {
-                    return self.start_unheard(content, queued.as_ref());
-                }
-                Ok((running, before)) => {
-                    (is_new, so_far) = (self.local.session.is_none(), before);
-                    self.local.session = Some(running.0.session());
-                    self.agent = Some(running);
-                    self.save();
-                }
-                Err(error) => {
-                    meh_telemetry::report!(
-                        error,
-                        "gen_ai.conversation.id" = %self.thread,
-                        "couldn't start an agent"
-                    );
-                    if queued.is_none() {
-                        self.local.notes.extend(texts(content));
+        let queued = queued.as_ref();
+        let mut content = content.to_vec();
+        if self.agent_is_gone() {
+            self.leave_agent();
+        }
+        let names_threads = loop {
+            let was_running = self.agent.is_some();
+            let (mut is_new, mut so_far) = (false, None);
+            if !was_running {
+                match self.start_agent(&content, queued.is_none()).await {
+                    Ok(((agent, _), _)) if !agent.is_signed_in() => return self.start_unheard(),
+                    Ok((running, before)) => {
+                        (is_new, so_far) = (self.local.session.is_none(), before);
+                        self.local.session = Some(running.0.session());
+                        self.agent = Some(running);
+                        self.save();
                     }
-                    self.hold(queued.as_ref());
-                    return self.fail(error);
+                    Err(error) => {
+                        meh_telemetry::report!(
+                            error,
+                            "gen_ai.conversation.id" = %self.thread,
+                            "couldn't start an agent"
+                        );
+                        self.take_back();
+                        self.hold(queued);
+                        return self.fail(error);
+                    }
                 }
             }
-        }
-        self.handed(queued.as_ref());
-        let choice = self.summary.choice.clone();
-        let mut content = self.with_notes(content, queued.is_none());
-        content.splice(0..0, so_far.as_deref().map(note));
-        let Some((agent, _)) = &mut self.agent else {
-            return;
-        };
-        let names_threads = agent.capabilities().names_threads;
-        if let Err(error) = agent.send(&content, &choice).await {
-            if is_new {
-                self.agent = None;
-                self.put_back(CutOff::Agent);
-                let queued = self.queued().ok().flatten();
-                self.hold(queued.as_ref());
+            content = self.with_notes(&content, queued.is_none());
+            content.splice(0..0, so_far.as_deref().map(note));
+            let choice = self.summary.choice.clone();
+            let Some((agent, _)) = &mut self.agent else {
+                return;
+            };
+            let names_threads = agent.capabilities().names_threads;
+            let Err(error) = agent.send(&content, &choice).await else {
+                break names_threads;
+            };
+            tracing::warn!(
+                "gen_ai.conversation.id" = %self.thread,
+                "exception.message" = %error,
+                "an agent didn't take a message"
+            );
+            match error {
+                NotSent::Stopped if was_running => {
+                    self.leave_agent();
+                    continue;
+                }
+                NotSent::Unsure => return self.agent_was_cut_off(None),
+                NotSent::Never(_) if queued.is_some() => {
+                    self.take_back();
+                    self.handed(queued);
+                }
+                NotSent::Never(_) => {}
+                NotSent::Stopped | NotSent::Refused(_) => {
+                    self.take_back();
+                    self.hold(queued);
+                }
             }
-            return self.fail(error);
-        }
+            if is_new {
+                (self.agent, self.local.session) = (None, None);
+                self.save();
+            }
+            return self.fail(error.to_string());
+        };
+        self.handed(queued);
         if !self.local.titled && !names_threads {
             let thread = self.thread;
             let _ = self.shared.updates.send(Update::NeedsTitle { thread });
@@ -1008,12 +1041,9 @@ impl Actor {
         }
     }
 
-    fn start_unheard(&mut self, content: &[Block], queued: Option<&Queued>) {
+    fn start_unheard(&mut self) {
         self.tries_again = false;
-        if queued.is_none() {
-            self.local.notes.extend(texts(content));
-            self.save();
-        }
+        self.take_back();
         self.record(EventKind::TurnStarted);
         self.signed_out();
         self.record(EventKind::TurnFinished {

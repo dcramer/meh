@@ -670,7 +670,7 @@ impl Link {
                 peer.request(method, params)
                     .await
                     .map_err(|error| match error {
-                        rpc::RpcError::Closed => {
+                        rpc::RpcError::Closed | rpc::RpcError::Unanswered => {
                             "it stopped. Its last words are in mehd's log".into()
                         }
                         rpc::RpcError::Refused(code, message) => Refusal {

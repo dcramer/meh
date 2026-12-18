@@ -7,8 +7,9 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
 const NOT_FOUND = -32002;
+const NOT_RUNNING = -32001;
 
-const threads = new Map();
+const runs = new Map();
 
 const write = process.stdout.write.bind(process.stdout);
 process.stdout.on('error', () => process.exit(0));
@@ -51,12 +52,12 @@ class Inbox {
   }
 }
 
-function mehTools({ thread, tools, instructions }) {
+function mehTools({ run, tools, instructions }) {
   const server = new Server({ name: 'meh', version: '1' }, { capabilities: { tools: {} }, instructions });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     try {
-      return await request('tool', { thread, name: params.name, arguments: params.arguments ?? {} });
+      return await request('tool', { run, name: params.name, arguments: params.arguments ?? {} });
     } catch (error) {
       return { content: [{ type: 'text', text: error.message }], isError: true };
     }
@@ -69,9 +70,9 @@ function servers({ program, servers, env }) {
   return Object.fromEntries((servers ?? []).map(one));
 }
 
-function saysWhenAToolIsDone(thread) {
+function saysWhenAToolIsDone(run) {
   const say = async (input) => {
-    if (!input.agent_id) await request('tool_done', { thread }).catch(() => null);
+    if (!input.agent_id) await request('tool_done', { run }).catch(() => null);
     return {};
   };
   return {
@@ -247,7 +248,7 @@ function open(params) {
       mcpServers: params.tools
         ? { ...servers(params), meh: mehTools(params) }
         : {},
-      hooks: params.tools ? saysWhenAToolIsDone(params.thread) : {},
+      hooks: params.tools ? saysWhenAToolIsDone(params.run) : {},
       stderr: (text) => process.stderr.write(text),
     },
   });
@@ -271,14 +272,14 @@ function fromFolder(folder, read) {
 const LOOKS_AGAIN_MS = [1000, 3000, 10_000];
 
 function looksForItsTitle(params) {
-  const { thread, folder, session, resume } = params;
+  const { run, folder, session, resume } = params;
   const { CLAUDE_CONFIG_DIR: account } = environment(params);
   let found = Boolean(params.title);
   const look = async () => {
     const info = await fromFolder(account, () => getSessionInfo(session ?? resume, { dir: folder })).catch(() => null);
     if (found || !info?.customTitle) return;
     found = true;
-    notify('title', { thread, title: info.customTitle });
+    notify('title', { run, title: info.customTitle });
   };
   return async ({ type }) => {
     if (found || !['assistant', 'user', 'result'].includes(type)) return;
@@ -300,24 +301,26 @@ function worthSending(message) {
 }
 
 async function pump(params, session) {
-  const { thread } = params;
+  const { run } = params;
   const lookForItsTitle = looksForItsTitle(params);
   let error = null;
   try {
     for await (const message of session.claude) {
-      if (worthSending(message)) notify('message', { thread, message });
+      if (worthSending(message)) notify('message', { run, message });
       lookForItsTitle(message);
     }
   } catch (cause) {
     error = cause.message;
   }
-  if (threads.get(thread) === session) threads.delete(thread);
-  notify('closed', { thread, error });
+  runs.delete(run);
+  notify('closed', { run, error });
 }
 
-const find = (thread) => {
-  const session = threads.get(thread);
-  if (!session) throw new Error('that thread is not running');
+const notRunning = () => Object.assign(new Error('that thread is not running'), { code: NOT_RUNNING });
+
+const find = (run) => {
+  const session = runs.get(run);
+  if (!session) throw notRunning();
   return session;
 };
 
@@ -331,31 +334,53 @@ async function inspect(params, read) {
   }
 }
 
+async function stop(session) {
+  session.inbox.close();
+  session.claude.close();
+  await session.over;
+}
+
+async function choose(session, { model, effort }) {
+  if (model !== session.choice.model) {
+    await session.claude.setModel(model ?? undefined);
+    session.choice.model = model;
+  }
+  if (effort !== session.choice.effort) {
+    await session.claude.applyFlagSettings({ effortLevel: effort ?? null });
+    session.choice.effort = effort;
+  }
+}
+
 const methods = {
   async start(params) {
-    if (threads.has(params.thread)) throw new Error('that thread is already running');
+    const { run, thread } = params;
+    await Promise.all([...runs.values()].filter((other) => other.thread === thread).map(stop));
     const session = open(params);
+    session.thread = thread;
     session.choice = { model: params.model, effort: params.effort };
-    threads.set(params.thread, session);
+    runs.set(run, session);
     try {
       const account = await session.claude.accountInfo();
       session.over = pump(params, session);
       return { account: keepsToOneAccount(params) ? account : null };
     } catch (cause) {
-      threads.delete(params.thread);
+      runs.delete(run);
       session.claude.close();
       if (cause.startupFailureReason === 'resume_target_not_found') cause.code = NOT_FOUND;
       throw cause;
     }
   },
 
-  async send({ thread, content, model, effort }) {
-    const session = find(thread);
-    if (model !== session.choice.model) await session.claude.setModel(model ?? undefined);
-    if (effort !== session.choice.effort) {
-      await session.claude.applyFlagSettings({ effortLevel: effort ?? null });
+  async send({ run, content, model, effort }) {
+    const session = find(run);
+    try {
+      await choose(session, { model, effort });
+    } catch (cause) {
+      await new Promise(setImmediate);
+      if (runs.get(run) !== session) throw notRunning();
+      throw cause;
     }
-    session.choice = { model, effort };
+    find(run);
     session.inbox.push({
       type: 'user',
       message: { role: 'user', content },
@@ -364,8 +389,8 @@ const methods = {
     return {};
   },
 
-  async steer({ thread, content }) {
-    find(thread).inbox.push({
+  async steer({ run, content }) {
+    find(run).inbox.push({
       type: 'user',
       message: { role: 'user', content },
       parent_tool_use_id: null,
@@ -374,21 +399,18 @@ const methods = {
     return {};
   },
 
-  async interrupt({ thread }) {
-    await find(thread).claude.interrupt();
+  async interrupt({ run }) {
+    await find(run).claude.interrupt();
     return {};
   },
 
-  async stop_task({ thread, task }) {
-    await find(thread).claude.stopTask(task);
+  async stop_task({ run, task }) {
+    await find(run).claude.stopTask(task);
     return {};
   },
 
-  async stop({ thread }) {
-    const session = find(thread);
-    session.inbox.close();
-    session.claude.close();
-    await session.over;
+  async stop({ run }) {
+    await stop(find(run));
     return {};
   },
 
@@ -418,6 +440,6 @@ createInterface({ input: process.stdin })
     }
   })
   .on('close', () => {
-    for (const { claude } of threads.values()) claude.close();
+    for (const { claude } of runs.values()) claude.close();
     process.exit(0);
   });

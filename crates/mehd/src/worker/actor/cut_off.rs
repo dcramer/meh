@@ -1,10 +1,11 @@
 use super::Actor;
-use crate::{adapter::Running, now_ms, processes, store::Unheard};
+use crate::{now_ms, processes, store::Unheard};
 use meh_proto::{
     event::{CutOff, EventKind, StepStatus, TurnEnd, Usage},
     words,
 };
 use std::{collections::BTreeSet, sync::atomic::Ordering, time::Duration};
+use tokio::sync::mpsc::UnboundedReceiver;
 
 pub(in crate::worker) const MOST_CUT_OFFS: usize = 3;
 const WITHIN_MS: u64 = 60 * 60 * 1000;
@@ -52,6 +53,13 @@ impl Actor {
         unheard.notes.extend(notes);
     }
 
+    pub(super) fn take_back(&mut self) {
+        let unheard = self.local.unheard.take();
+        let notes = unheard.map_or_else(Vec::new, |unheard| unheard.notes);
+        self.local.notes.splice(0..0, notes);
+        self.save();
+    }
+
     pub(super) fn account_is_ready(&self) -> bool {
         let shared = &self.shared;
         shared.without_account.lock().unwrap().insert(self.thread);
@@ -82,8 +90,13 @@ impl Actor {
     }
 
     pub(super) async fn agent_died(&mut self, error: Option<String>) {
+        self.agent_was_cut_off(error);
+        self.deliver().await;
+    }
+
+    pub(super) fn agent_was_cut_off(&mut self, error: Option<String>) {
         (self.agent, self.native) = (None, None);
-        if self.summary.running {
+        if self.was_working() {
             self.traced.span().in_scope(|| {
                 tracing::error!(
                     "gen_ai.conversation.id" = %self.thread,
@@ -92,15 +105,16 @@ impl Actor {
             });
         }
         self.was_cut_off(CutOff::Agent, error);
-        self.deliver().await;
     }
 
-    pub(super) fn leave_an_agent_that_is_gone(&mut self) {
-        let is_gone = |(_, outputs): &mut Running| outputs.is_closed();
-        if self.agent.take_if(is_gone).is_some() {
-            self.native = None;
-            self.lose_background(CutOff::Agent, false);
-        }
+    pub(super) fn agent_is_gone(&self) -> bool {
+        let outputs = self.agent.as_ref().map(|(_, outputs)| outputs);
+        outputs.is_some_and(UnboundedReceiver::is_closed)
+    }
+
+    pub(super) fn leave_agent(&mut self) {
+        (self.agent, self.native) = (None, None);
+        self.lose_background(CutOff::Agent, false);
     }
 
     pub(in crate::worker) fn was_cut_off(&mut self, by: CutOff, error: Option<String>) {

@@ -12,6 +12,7 @@ use tokio::{
 
 pub const INTERNAL: i64 = -32603;
 pub const INVALID: i64 = -32600;
+pub const INVALID_PARAMS: i64 = -32602;
 pub const NOT_FOUND: i64 = -32002;
 
 pub fn log_errors(name: &str, child: &mut Child) {
@@ -46,6 +47,8 @@ fn plain(line: &str) -> String {
 pub enum RpcError {
     #[error("the agent stopped")]
     Closed,
+    #[error("the agent stopped")]
+    Unanswered,
     #[error("{1}")]
     Refused(i64, String),
     #[error("meh may not send an agent {0}. docs/terms.md says why")]
@@ -181,7 +184,7 @@ impl Peer {
             id
         };
         self.send(call(json!({"id": id, "method": method}), params))?;
-        wait.await.unwrap_or(Err(RpcError::Closed))
+        wait.await.unwrap_or(Err(RpcError::Unanswered))
     }
 
     pub fn request_in_order(&self, method: &str, params: Value) -> Result<u64, RpcError> {
@@ -350,6 +353,6 @@ mod tests {
         let call = tokio::spawn(async move { peer.request("a", Value::Null).await });
         tokio::task::yield_now().await;
         drop(theirs);
-        assert_eq!(call.await.unwrap(), Err(RpcError::Closed));
+        assert_eq!(call.await.unwrap(), Err(RpcError::Unanswered));
     }
 }

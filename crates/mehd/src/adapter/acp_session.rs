@@ -1,5 +1,5 @@
 use super::{
-    Agent, Capabilities, Cloud, NotStarted, Output, Reply, SignIn,
+    Agent, Capabilities, Cloud, NotSent, NotStarted, Output, Reply, SignIn,
     acp::{CAPABILITIES, SIGN_IN_NEEDED, Translator},
     process::Process,
     terms,
@@ -54,6 +54,15 @@ impl From<SessionError> for NotStarted {
         match error {
             SessionError::Gone => Self::SessionGone,
             error => Self::Because(error.to_string()),
+        }
+    }
+}
+
+impl From<SessionError> for NotSent {
+    fn from(error: SessionError) -> Self {
+        match error {
+            SessionError::Rpc(error) => error.into(),
+            error => Self::Refused(error.to_string()),
         }
     }
 }
@@ -312,6 +321,13 @@ async fn resume(peer: &Peer, session: Value) -> Result<Value> {
     }
 }
 
+fn before_it_got_this(error: SessionError) -> SessionError {
+    match error {
+        SessionError::Rpc(RpcError::Unanswered) => RpcError::Closed.into(),
+        error => error,
+    }
+}
+
 pub struct Options {
     pub folder: PathBuf,
     pub resume: Option<String>,
@@ -388,7 +404,8 @@ impl Session {
 
     async fn send(&self, content: &[Block], choice: &ModelChoice) -> Result<()> {
         let mut options = self.options.lock().await;
-        choose(&self.peer, &self.id, &mut options, choice).await?;
+        let chosen = choose(&self.peer, &self.id, &mut options, choice).await;
+        chosen.map_err(before_it_got_this)?;
         let mut state = self.state.lock().unwrap();
         state.was_stopped = false;
         self.ask(&mut state, input(content).into(), true)?;
@@ -546,15 +563,16 @@ impl Agent for Antigravity {
         CAPABILITIES
     }
 
-    fn send<'a>(&'a mut self, content: &'a [Block], choice: &'a ModelChoice) -> Reply<'a, ()> {
-        Box::pin(async {
-            let sent = self.session.send(content, choice).await;
-            sent.map_err(|error| error.to_string())
-        })
+    fn send<'a>(
+        &'a mut self,
+        content: &'a [Block],
+        choice: &'a ModelChoice,
+    ) -> Reply<'a, (), NotSent> {
+        Box::pin(async { Ok(self.session.send(content, choice).await?) })
     }
 
-    fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, ()> {
-        Box::pin(async { self.session.steer(content).map_err(|e| e.to_string()) })
+    fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, (), NotSent> {
+        Box::pin(async { Ok(self.session.steer(content)?) })
     }
 
     fn interrupt(&self) -> Reply<'_, ()> {
@@ -931,6 +949,28 @@ mod tests {
         assert_eq!(next(&mut outputs).await, EventKind::TurnStarted);
         let error = "Antigravity stopped unexpectedly".to_owned();
         assert_eq!(outputs.recv().await, Some(Output::CutOff(error)));
+    }
+
+    #[tokio::test]
+    async fn a_message_never_reached_an_agent_that_stopped_while_its_model_was_set() {
+        let (session, _outputs, mut agy) = started().await;
+        let (hello, pro) = (says("hello"), choice("pro", None));
+        let stops = async {
+            agy.hears("session/set_config_option").await;
+            drop(agy);
+        };
+        let (sent, ()) = tokio::join!(session.send(&hello, &pro), stops);
+        assert_eq!(NotSent::from(sent.unwrap_err()), NotSent::Stopped);
+
+        let (session, _outputs, mut agy) = started().await;
+        let refuses = async {
+            let set = agy.hears("session/set_config_option").await;
+            agy.refuse(&set, INTERNAL, "no such model").await;
+            agy
+        };
+        let (sent, _still_there) = tokio::join!(session.send(&hello, &pro), refuses);
+        let refused = NotSent::Refused("no such model".into());
+        assert_eq!(NotSent::from(sent.unwrap_err()), refused);
     }
 
     #[tokio::test]

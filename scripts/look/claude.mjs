@@ -50,16 +50,16 @@ const tells = new Set();
 let made = 0;
 let turns = 0;
 
-const connector = (thread, name, tool, args) =>
+const connector = (run, name, tool, args) =>
   new Promise((resolve, reject) => {
-    const { MEH_SOCKET, MEH_KEY } = doors.get(thread);
+    const { MEH_SOCKET, MEH_KEY } = doors.get(run);
     const params = { name, method: 'tools/call', params: { name: tool, arguments: args } };
     const door = createConnection(MEH_SOCKET, () => door.write(JSON.stringify({ key: MEH_KEY, method: 'server', params }) + '\n'));
     door.once('data', resolve).once('error', reject);
   });
 
-async function turn(thread, words) {
-  const message = (message) => send({ method: 'message', params: { thread, message: { parent_tool_use_id: null, ...message } } });
+async function turn(run, words) {
+  const message = (message) => send({ method: 'message', params: { run, message: { parent_tool_use_id: null, ...message } } });
   const say = async (text) => {
     const id = `msg_${++made}`;
     message({ type: 'stream_event', event: { type: 'message_start', message: { id } } });
@@ -74,23 +74,23 @@ async function turn(thread, words) {
     await wait(ms);
   };
   const wait = async (ms) => {
-    for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) if (stopped.delete(thread)) throw 'stopped';
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) if (stopped.delete(run)) throw 'stopped';
   };
   const todo = async (...status) => {
     const names = ['Read the code', 'Fix `add`', 'Run the tests'];
     const todos = names.map((content, at) => ({ content, status: status[at], activeForm: content }));
     await step('TodoWrite', { todos }, 'ok', 10);
   };
-  const tool = (name, args) => request('tool', { thread, name, arguments: args }).catch(console.error);
+  const tool = (name, args) => request('tool', { run, name, arguments: args }).catch(console.error);
   const step = async (name, input, content, ms, detail = {}) => {
     const id = `toolu_${++made}`;
     message({ type: 'assistant', message: { id: `msg_${made}`, content: [{ type: 'tool_use', id, name, input }] } });
     await wait(ms);
     const result = { type: 'tool_result', tool_use_id: id, content };
     message({ type: 'user', message: { role: 'user', content: [result] }, tool_use_result: detail });
-    await request('tool_done', { thread }).catch(console.error);
-    for (const _ of heard.get(thread) ?? []) await say('Noted. I\'ll keep that in mind.');
-    heard.delete(thread);
+    await request('tool_done', { run }).catch(console.error);
+    for (const _ of heard.get(run) ?? []) await say('Noted. I\'ll keep that in mind.');
+    heard.delete(run);
   };
   const end = (more) => {
     turns += 1;
@@ -104,7 +104,7 @@ async function turn(thread, words) {
     if (/answered your question/.test(words)) {
       await say('On it.');
       await todo('completed', 'in_progress', 'pending');
-      fix(folders.get(thread));
+      fix(folders.get(run));
       await step('Edit', { file_path: 'calc.py', old_string: 'a - b', new_string: 'a + b' }, 'The file calc.py has been updated.', 700);
       await todo('completed', 'completed', 'in_progress');
       await step('Bash', { command: 'python3 -m unittest' }, 'OK', 1000);
@@ -118,12 +118,12 @@ async function turn(thread, words) {
       await say('The footer stays below the form now.');
       return end();
     }
-    if (/were waiting for/.test(words) && rounds.has(thread)) {
+    if (/were waiting for/.test(words) && rounds.has(run)) {
       await tool('wait', { for: 'time', minutes: 0.05 });
       await say("I'll look again soon.");
       return end();
     }
-    if (/were waiting for/.test(words) && tells.delete(thread)) {
+    if (/were waiting for/.test(words) && tells.delete(run)) {
       const listed = await tool('thread_list', { scope: 'project' });
       const [, other] = /^(\S+) ".*rounds/im.exec(listed?.content?.[0]?.text ?? '') ?? [];
       await tool('thread_send', { thread: other, message: 'The docs are on `main`, so the rest can go ahead. What moved:\n\n- How to add is in `docs/add.md`.\n- Numbers below zero are in `docs/below-zero.md`, with **three** examples.\n\nThe tests have not landed. I would land them first.' });
@@ -157,7 +157,7 @@ async function turn(thread, words) {
       return end();
     }
     if (what === 'background') {
-      const output = join(homedir(), `${thread}.output`);
+      const output = join(homedir(), `${run}.output`);
       writeFileSync(output, '');
       const detail = { backgroundTaskId: 'b1', backgroundOutputPath: output };
       await step('Bash', { command: 'python3 -m unittest --verbose', run_in_background: true }, 'Command running in background with ID: b1.', 100, detail);
@@ -166,7 +166,7 @@ async function turn(thread, words) {
       const runs = (...tasks) => message({ type: 'system', subtype: 'background_tasks_changed', tasks });
       runs({ task_id: 'b1', task_type: 'local_bash', description: 'Run the whole test suite' });
       const goesOn = async () => {
-        left.get(thread)?.forget();
+        left.get(run)?.forget();
         runs();
         message({ type: 'system', subtype: 'status', status: 'requesting' });
         await think(4000);
@@ -174,8 +174,8 @@ async function turn(thread, words) {
         end({ origin: { kind: 'task-notification' } });
       };
       const timer = setTimeout(goesOn, /\bshort\b/i.test(words) ? 6000 : 600_000);
-      const forget = () => [clearTimeout(timer), clearInterval(tests), left.delete(thread)];
-      left.set(thread, { forget, stopped: () => [forget(), runs()] });
+      const forget = () => [clearTimeout(timer), clearInterval(tests), left.delete(run)];
+      left.set(run, { forget, stopped: () => [forget(), runs()] });
       await say("The tests are running. I'll carry on when they finish.");
       return end();
     }
@@ -186,7 +186,7 @@ async function turn(thread, words) {
       return end();
     }
     if (what === 'pull') {
-      fix(folders.get(thread));
+      fix(folders.get(run));
       await step('Edit', { file_path: 'calc.py', old_string: 'a - b', new_string: 'a + b' }, 'The file calc.py has been updated.', 300);
       const said = await tool('pr_open', { title: 'Make add add', body: /\bred\b/i.test(words) ? 'A check fails.' : 'It took one number away from the other.', draft: /\bdraft\b/i.test(words) });
       await say(!said || said.isError ? "I couldn't open a pull request." : "I've opened a pull request.");
@@ -215,14 +215,14 @@ async function turn(thread, words) {
       return end();
     }
     if (what === 'rounds') {
-      rounds.add(thread);
+      rounds.add(run);
       await tool('thread_start', { title: 'Check the docs', prompt: 'It tells the thread that asked' });
       await tool('wait', { for: 'time', minutes: 0.05 });
       await say("A subthread is on it. I'll look again soon.");
       return end();
     }
     if (what === 'tells') {
-      tells.add(thread);
+      tells.add(run);
       await tool('wait', { for: 'time', minutes: 0.6 });
       await say("I'll look once the docs are built.");
       return end();
@@ -273,7 +273,7 @@ async function turn(thread, words) {
       return end();
     }
     if (what === 'connector') {
-      await connector(thread, 'tickets', 'show_ticket', { number: '12' });
+      await connector(run, 'tickets', 'show_ticket', { number: '12' });
       return end();
     }
     if (what === 'escape') {
@@ -332,35 +332,35 @@ const models = [
 ];
 
 const methods = {
-  start({ thread, folder, title, env }) {
-    folders.set(thread, folder);
-    doors.set(thread, env);
-    if (!title) unnamed.add(thread);
+  start({ run, folder, title, env }) {
+    folders.set(run, folder);
+    doors.set(run, env);
+    if (!title) unnamed.add(run);
     return {};
   },
-  send({ thread, content }) {
-    stopped.delete(thread);
-    if (unnamed.delete(thread)) {
+  send({ run, content }) {
+    stopped.delete(run);
+    if (unnamed.delete(run)) {
       const asked = content.map((part) => part.text ?? '').join('\n');
-      send({ method: 'title', params: { thread, title: title(`<asked>\n${asked}\n</asked>`) } });
+      send({ method: 'title', params: { run, title: title(`<asked>\n${asked}\n</asked>`) } });
     }
-    turn(thread, JSON.stringify(content));
+    turn(run, JSON.stringify(content));
     return {};
   },
-  steer({ thread, content }) {
-    heard.set(thread, [...(heard.get(thread) ?? []), content]);
+  steer({ run, content }) {
+    heard.set(run, [...(heard.get(run) ?? []), content]);
     return {};
   },
-  interrupt({ thread }) {
-    stopped.add(thread);
+  interrupt({ run }) {
+    stopped.add(run);
     return {};
   },
-  stop({ thread }) {
-    left.get(thread)?.forget();
+  stop({ run }) {
+    left.get(run)?.forget();
     return {};
   },
-  stop_task({ thread }) {
-    left.get(thread)?.stopped();
+  stop_task({ run }) {
+    left.get(run)?.stopped();
     return {};
   },
   inspect: () => ({

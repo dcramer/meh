@@ -1,5 +1,5 @@
 use super::{
-    Agent, Capabilities, NotStarted, Output, Reply, SignIn,
+    Agent, Capabilities, NotSent, NotStarted, Output, Reply, SignIn,
     codex::{CAPABILITIES, Translator},
     process::Process,
     terms,
@@ -7,7 +7,7 @@ use super::{
 use crate::{
     now_ms,
     processes::Environment,
-    rpc::{self, INVALID, Incoming, Peer, RpcError},
+    rpc::{self, INVALID, INVALID_PARAMS, Incoming, Peer, RpcError},
     search_path,
 };
 use meh_proto::{
@@ -55,6 +55,16 @@ impl From<SessionError> for NotStarted {
         match error {
             SessionError::Gone => Self::SessionGone,
             error => Self::Because(error.to_string()),
+        }
+    }
+}
+
+impl From<SessionError> for NotSent {
+    fn from(error: SessionError) -> Self {
+        match error {
+            SessionError::Rpc(RpcError::Refused(INVALID_PARAMS, why)) => Self::Never(why),
+            SessionError::Rpc(error) => error.into(),
+            error => Self::Refused(error.to_string()),
         }
     }
 }
@@ -437,9 +447,10 @@ impl Session {
             "effort": self.choice.effort,
         });
         let reply = self.peer.request("turn/start", params).await?;
-        let turn = reply["turn"]["id"]
-            .as_str()
-            .ok_or(SessionError::Unexpected("turn/start"))?;
+        let Some(turn) = reply["turn"]["id"].as_str() else {
+            tracing::warn!("Codex took a message without naming its turn");
+            return Ok(());
+        };
         let mut state = self.state.lock().unwrap();
         if state.last_finished.as_deref() != Some(turn) {
             state.turn = Some(turn.to_owned());
@@ -507,13 +518,17 @@ impl Agent for Codex {
         CAPABILITIES
     }
 
-    fn send<'a>(&'a mut self, content: &'a [Block], choice: &'a ModelChoice) -> Reply<'a, ()> {
+    fn send<'a>(
+        &'a mut self,
+        content: &'a [Block],
+        choice: &'a ModelChoice,
+    ) -> Reply<'a, (), NotSent> {
         self.session.choose(choice.clone());
-        Box::pin(async { self.session.send(content).await.map_err(|e| e.to_string()) })
+        Box::pin(async { Ok(self.session.send(content).await?) })
     }
 
-    fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, ()> {
-        Box::pin(async { self.session.steer(content).await.map_err(|e| e.to_string()) })
+    fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, (), NotSent> {
+        Box::pin(async { Ok(self.session.steer(content).await?) })
     }
 
     fn interrupt(&self) -> Reply<'_, ()> {
@@ -914,6 +929,37 @@ mod tests {
         drop(fake);
         let error = "Codex stopped unexpectedly".to_owned();
         assert_eq!(outputs.recv().await, Some(Output::CutOff(error)));
+    }
+
+    #[tokio::test]
+    async fn codex_says_whether_it_took_a_message_it_failed_on() {
+        let failed = async |reply: Option<(i64, &str)>| {
+            let (session, _outputs, mut fake, _) = start(None).await;
+            let hello = [Block::text("hello")];
+            let serve = async {
+                let request = fake.next().await;
+                if let Some((code, message)) = reply {
+                    let error = json!({"code": code, "message": message});
+                    fake.say(json!({"id": request["id"], "error": error})).await;
+                    return Some(fake);
+                }
+                drop(fake);
+                None
+            };
+            let (sent, _still_there) = tokio::join!(session.send(&hello), serve);
+            NotSent::from(sent.unwrap_err())
+        };
+        let refused = failed(Some((INVALID, "no such model"))).await;
+        assert_eq!(refused, NotSent::Refused("no such model".into()));
+        let too_long = failed(Some((INVALID_PARAMS, "Input is too long."))).await;
+        assert_eq!(too_long, NotSent::Never("Input is too long.".into()));
+        assert_eq!(failed(None).await, NotSent::Unsure);
+
+        let (session, mut outputs, fake, _) = start(None).await;
+        drop(fake);
+        assert_eq!(outputs.recv().await, None);
+        let sent = session.send(&[Block::text("hello")]).await;
+        assert_eq!(NotSent::from(sent.unwrap_err()), NotSent::Stopped);
     }
 
     #[tokio::test]

@@ -1,6 +1,6 @@
 use super::{
-    Agent, Capabilities, Command, Host, Inspected, Launch, Launcher, NotSignedIn, NotStarted, Plan,
-    Reply, Running, SignIn,
+    Agent, Capabilities, Command, Host, Inspected, Launch, Launcher, NotSent, NotSignedIn,
+    NotStarted, Plan, Reply, Running, SignIn,
     acp::SIGN_IN_NEEDED,
     acp_session::{self, Antigravity},
     claude_session::Sidecar,
@@ -68,11 +68,15 @@ impl Agent for Started {
         self.agent.capabilities()
     }
 
-    fn send<'a>(&'a mut self, content: &'a [Block], choice: &'a ModelChoice) -> Reply<'a, ()> {
+    fn send<'a>(
+        &'a mut self,
+        content: &'a [Block],
+        choice: &'a ModelChoice,
+    ) -> Reply<'a, (), NotSent> {
         self.agent.send(content, choice)
     }
 
-    fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, ()> {
+    fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, (), NotSent> {
         self.agent.steer(content)
     }
 

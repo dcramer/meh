@@ -10,7 +10,8 @@ use super::{
     *,
 };
 use crate::adapter::{
-    Agent, Capabilities, Inspected, Launch, NotSignedIn, NotStarted, Output, Reply, Running, SignIn,
+    Agent, Capabilities, Inspected, Launch, NotSent, NotSignedIn, NotStarted, Output, Reply,
+    Running, SignIn,
 };
 use crate::aside::tests::goes_on_while_locked;
 use crate::spare::Spare;
@@ -40,7 +41,7 @@ struct Script {
     steers_at_once: bool,
     signed_out: bool,
     broken: bool,
-    wont_listen: bool,
+    wont_listen: Option<NotSent>,
     gone: Vec<String>,
     panics: usize,
     wont_stop: bool,
@@ -103,16 +104,23 @@ impl Agent for Fake {
             ..crate::adapter::codex::CAPABILITIES
         }
     }
-    fn send<'a>(&'a mut self, content: &'a [Block], _: &'a ModelChoice) -> Reply<'a, ()> {
-        self.hear("send", content);
+    fn send<'a>(&'a mut self, content: &'a [Block], _: &'a ModelChoice) -> Reply<'a, (), NotSent> {
+        let wont_listen = self.0.lock().unwrap().wont_listen.clone();
+        if !matches!(wont_listen, Some(NotSent::Refused(_) | NotSent::Stopped)) {
+            self.hear("send", content);
+        }
         self.panic_if_told_to();
-        if self.0.lock().unwrap().wont_listen {
-            return Box::pin(async { Err("it won't listen".to_owned()) });
+        if let Some(why) = wont_listen {
+            if matches!(why, NotSent::Stopped | NotSent::Unsure) {
+                let mut script = self.0.lock().unwrap();
+                (script.wont_listen, script.say) = (None, None);
+            }
+            return Box::pin(async { Err(why) });
         }
         self.say(EventKind::TurnStarted);
         Box::pin(async { Ok(()) })
     }
-    fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, ()> {
+    fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, (), NotSent> {
         self.hear("steer", content);
         Box::pin(async { Ok(()) })
     }
@@ -1879,6 +1887,139 @@ async fn a_message_gets_through_once_when_the_idle_agent_just_exited() {
     }
 }
 
+fn refused() -> NotSent {
+    NotSent::Refused("it won't listen".into())
+}
+
+fn is_delivered(kind: &EventKind) -> bool {
+    matches!(kind, EventKind::Delivered { .. })
+}
+
+impl Bench {
+    async fn idle_thread(&mut self) -> ThreadId {
+        let thread = self.thread("one").await;
+        self.started().await;
+        self.says("Done.").await;
+        self.finish().await;
+        thread
+    }
+
+    fn wont_listen(&self, why: Option<NotSent>) {
+        self.fake.0.lock().unwrap().wont_listen = why;
+    }
+}
+
+#[tokio::test]
+async fn what_an_agent_refuses_waits_and_goes_with_the_next_message() {
+    let mut bench = Bench::new();
+    let thread = bench.idle_thread().await;
+    let note = "The checks passed.".to_owned();
+    bench.worker.note(thread, note).await.unwrap();
+    bench.wont_listen(Some(refused()));
+    bench.say_as_a_person(thread, "two").await;
+    let failed = bench.until(is_over).await;
+    assert_eq!(failed.said.as_deref(), Some("It won't listen."));
+    bench.worker.wake(thread, "news".into()).await.unwrap();
+    bench.until(is_over).await;
+    bench.rests().await;
+    assert_eq!(bench.fake.heard(), ["send one"], "it isn't tried forever");
+
+    bench.wont_listen(None);
+    bench.say_as_a_person(thread, "three").await;
+    bench.started().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    assert!(heard.starts_with("send two+three+<meh-note>"), "{heard}");
+    for once in ["The checks passed.", "news"] {
+        assert_eq!(heard.matches(once).count(), 1, "{once}: {heard}");
+    }
+    assert_eq!(bench.launches(), [None], "it's still the same agent");
+    bench.finish().await;
+    bench.say_as_a_person(thread, "four").await;
+    bench.started().await;
+    assert_eq!(bench.fake.heard().pop().unwrap(), "send four");
+}
+
+#[tokio::test]
+async fn what_an_agent_will_never_take_doesnt_hold_up_what_comes_after() {
+    let mut bench = Bench::new();
+    let thread = bench.idle_thread().await;
+    let note = "The checks passed.".to_owned();
+    bench.worker.note(thread, note).await.unwrap();
+    bench.wont_listen(Some(NotSent::Never("Too long".into())));
+    bench.say_as_a_person(thread, "a very long message").await;
+    let failed = bench.until(is_over).await;
+    assert_eq!(failed.said.as_deref(), Some("Too long."));
+    bench.wont_listen(None);
+    bench.say_as_a_person(thread, "two").await;
+    bench.started().await;
+    let expected = "send two+<meh-note>\nThe checks passed.\n</meh-note>";
+    assert_eq!(bench.fake.heard().pop().unwrap(), expected);
+}
+
+#[tokio::test]
+async fn a_message_for_an_agent_that_just_stopped_goes_to_the_next_one() {
+    for is_news in [true, false] {
+        let mut bench = Bench::new();
+        let thread = leaves_tests_running(&mut bench).await;
+        bench.wont_listen(Some(NotSent::Stopped));
+        if is_news {
+            bench.worker.wake(thread, "two".into()).await.unwrap();
+        } else {
+            bench.say_as_a_person(thread, "two").await;
+        }
+        bench.started().await;
+        let heard = bench.fake.heard();
+        assert_eq!(heard.len(), 2, "{heard:?}");
+        for once in ["two", "stopped unexpectedly: Run the tests."] {
+            assert_eq!(heard[1].matches(once).count(), 1, "{once}: {heard:?}");
+        }
+        assert!(!heard[1].contains("may already have had"), "{heard:?}");
+        assert_eq!(bench.launches(), [None, Some("session-1".into())]);
+        assert_eq!(bench.times(thread, is_over), 1, "nothing failed");
+        assert_eq!(bench.times(thread, is_cut_off), 0);
+    }
+}
+
+#[tokio::test]
+async fn an_agent_that_stops_as_soon_as_it_starts_isnt_started_forever() {
+    let mut bench = Bench::new();
+    let thread = bench.idle_thread().await;
+    bench.restart();
+    bench.wont_listen(Some(NotSent::Stopped));
+    bench.say_as_a_person(thread, "two").await;
+    bench.until(is_over).await;
+    bench.rests().await;
+    assert_eq!(bench.launches().len(), 2);
+    bench.say_as_a_person(thread, "three").await;
+    bench.started().await;
+    assert_eq!(bench.fake.heard().pop().unwrap(), "send two+three");
+}
+
+#[tokio::test]
+async fn a_message_an_agent_may_have_taken_as_it_stopped_is_said_again_and_it_hears_why() {
+    for in_a_new_session in [true, false] {
+        let mut bench = Bench::new();
+        let thread = if in_a_new_session {
+            bench.wont_listen(Some(NotSent::Unsure));
+            bench.thread("two").await
+        } else {
+            let thread = bench.idle_thread().await;
+            bench.wont_listen(Some(NotSent::Unsure));
+            bench.say_as_a_person(thread, "two").await;
+            thread
+        };
+        bench.started().await;
+        let heard = bench.fake.heard().pop().unwrap();
+        assert!(heard.starts_with("send two"), "{heard}");
+        let knows = heard.contains("You may already have had what comes with this.");
+        assert_eq!(knows, !in_a_new_session, "{heard}");
+        assert_eq!(bench.times(thread, is_cut_off), 1);
+        assert_eq!(bench.times(thread, is_delivered), 0, "nothing was queued");
+        bench.says("Done.").await;
+        assert_eq!(bench.finish().await.mark(), Mark::Idle);
+    }
+}
+
 fn says_it_started_over(kind: &EventKind) -> bool {
     says(kind, "own record of this thread is gone")
 }
@@ -1986,7 +2127,7 @@ async fn starting_over_can_fail_and_be_tried_again() {
         let trouble = |bench: &Bench, is_on| {
             let mut script = bench.fake.0.lock().unwrap();
             script.broken = is_on && wont_start;
-            script.wont_listen = is_on && !wont_start;
+            script.wont_listen = (is_on && !wont_start).then(refused);
         };
         trouble(&bench, true);
         bench.say_as_a_person(thread, "two").await;
@@ -2012,10 +2153,10 @@ async fn starting_over_can_fail_and_be_tried_again() {
 #[tokio::test]
 async fn a_new_thread_that_couldnt_be_told_isnt_told_it_worked_before() {
     let mut bench = Bench::new();
-    bench.fake.0.lock().unwrap().wont_listen = true;
+    bench.fake.0.lock().unwrap().wont_listen = Some(refused());
     let thread = bench.thread("one").await;
     bench.until(is_over).await;
-    bench.fake.0.lock().unwrap().wont_listen = false;
+    bench.fake.0.lock().unwrap().wont_listen = None;
     bench.say_as_a_person(thread, "two").await;
     bench.started().await;
     assert_eq!(bench.fake.heard().pop().unwrap(), "send one+two");

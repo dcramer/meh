@@ -204,22 +204,15 @@ impl Drop for Offline {
     }
 }
 
-pub struct Process {
-    pub pid: String,
-    pub command: String,
-}
-
-pub fn processes_of(thread: ThreadId) -> Vec<Process> {
+pub fn processes_of(thread: ThreadId) -> Vec<String> {
     let mark = format!("MEH_THREAD={thread}");
-    let read = |pid: &str, what: &str| std::fs::read(format!("/proc/{pid}/{what}")).ok();
     let all = std::fs::read_dir("/proc").unwrap();
     let all = all.filter_map(|entry| {
         let pid = entry.ok()?.file_name().into_string().ok()?;
-        let environment = read(&pid, "environ")?;
+        let environment = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
         let mut variables = environment.split(|byte| *byte == 0);
         variables.find(|variable| *variable == mark.as_bytes())?;
-        let command = String::from_utf8_lossy(&read(&pid, "cmdline")?).replace('\0', " ");
-        Some(Process { pid, command })
+        Some(pid)
     });
     all.collect()
 }

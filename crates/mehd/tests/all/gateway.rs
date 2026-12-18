@@ -27,8 +27,8 @@ use meh_proto::{
 use meh_testing::soon;
 use mehd::{
     adapter::{
-        Agent, Capabilities, Cloud, Inspected, Launch, Launcher, NotStarted, Output, Reply,
-        Running, SignIn,
+        Agent, Capabilities, Cloud, Inspected, Launch, Launcher, NotSent, NotStarted, Output,
+        Reply, Running, SignIn,
     },
     config::{Config, Role},
     desk::Desk,
@@ -97,7 +97,7 @@ impl Agent for Echo {
             inline_apps: false,
         }
     }
-    fn send<'a>(&'a mut self, content: &'a [Block], _: &'a ModelChoice) -> Reply<'a, ()> {
+    fn send<'a>(&'a mut self, content: &'a [Block], _: &'a ModelChoice) -> Reply<'a, (), NotSent> {
         let content = content.to_vec();
         let runs = content.iter().find_map(|block| match block {
             Block::Text { text } => text.strip_prefix("run "),
@@ -129,8 +129,8 @@ impl Agent for Echo {
         }
         Box::pin(async { Ok(()) })
     }
-    fn steer<'a>(&'a self, _: &'a [Block]) -> Reply<'a, ()> {
-        Box::pin(async { Err("no".into()) })
+    fn steer<'a>(&'a self, _: &'a [Block]) -> Reply<'a, (), NotSent> {
+        Box::pin(async { Err(NotSent::Refused("no".into())) })
     }
     fn interrupt(&self) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })

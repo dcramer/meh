@@ -16,6 +16,7 @@ use crate::{
     install,
     processes::{self, Environment},
     proxy::Refusal,
+    rpc::RpcError,
 };
 use meh_proto::{
     content::Block,
@@ -68,14 +69,40 @@ pub type Reply<'a, T, E = String> = Pin<Box<dyn Future<Output = Result<T, E>> + 
 pub trait Agent: Send + Sync {
     fn session(&self) -> String;
     fn capabilities(&self) -> Capabilities;
-    fn send<'a>(&'a mut self, content: &'a [Block], choice: &'a ModelChoice) -> Reply<'a, ()>;
-    fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, ()>;
+    fn send<'a>(
+        &'a mut self,
+        content: &'a [Block],
+        choice: &'a ModelChoice,
+    ) -> Reply<'a, (), NotSent>;
+    fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, (), NotSent>;
     fn interrupt(&self) -> Reply<'_, ()>;
     fn close(&self) -> Reply<'_, ()>;
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()>;
     fn answer(&self, question: QuestionId, answer: &str) -> Result<(), String>;
     fn is_signed_in(&self) -> bool {
         true
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum NotSent {
+    #[error("{0}")]
+    Refused(String),
+    #[error("{0}")]
+    Never(String),
+    #[error("the agent stopped before it got this")]
+    Stopped,
+    #[error("the agent stopped, and may have got this")]
+    Unsure,
+}
+
+impl From<RpcError> for NotSent {
+    fn from(error: RpcError) -> Self {
+        match error {
+            RpcError::Closed => Self::Stopped,
+            RpcError::Unanswered => Self::Unsure,
+            error => Self::Refused(error.to_string()),
+        }
     }
 }
 
@@ -90,8 +117,14 @@ impl NotSignedIn {
         (Box::new(Self), mpsc::unbounded_channel().1)
     }
 
+    const WHY: &'static str = "this profile isn't signed in on this device";
+
     fn refuse<T>() -> Result<T, String> {
-        Err("this profile isn't signed in on this device".to_owned())
+        Err(Self::WHY.to_owned())
+    }
+
+    fn takes_nothing<'a>() -> Reply<'a, (), NotSent> {
+        Box::pin(async { Err(NotSent::Refused(Self::WHY.to_owned())) })
     }
 }
 
@@ -102,11 +135,11 @@ impl Agent for NotSignedIn {
     fn capabilities(&self) -> Capabilities {
         acp::CAPABILITIES
     }
-    fn send<'a>(&'a mut self, _: &'a [Block], _: &'a ModelChoice) -> Reply<'a, ()> {
-        Box::pin(async { Self::refuse() })
+    fn send<'a>(&'a mut self, _: &'a [Block], _: &'a ModelChoice) -> Reply<'a, (), NotSent> {
+        Self::takes_nothing()
     }
-    fn steer<'a>(&'a self, _: &'a [Block]) -> Reply<'a, ()> {
-        Box::pin(async { Self::refuse() })
+    fn steer<'a>(&'a self, _: &'a [Block]) -> Reply<'a, (), NotSent> {
+        Self::takes_nothing()
     }
     fn interrupt(&self) -> Reply<'_, ()> {
         Box::pin(async { Self::refuse() })
