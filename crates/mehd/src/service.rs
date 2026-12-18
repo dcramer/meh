@@ -7,9 +7,12 @@ use std::{
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
 };
 
 pub const LABEL: &str = "tools.meh.mehd";
+const SECONDS_TO_STOP: u64 = 20;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Started {
@@ -114,7 +117,7 @@ fn plist(program: &Path, home: &Home) -> String {
          <key>MEH_HOME</key><string>{}</string>\n</dict>\n\
          <key>StandardErrorPath</key><string>{}</string>\n\
          <key>RunAtLoad</key><true/>\n<key>KeepAlive</key><true/>\n\
-         <key>ExitTimeOut</key><integer>20</integer>\n</dict></plist>\n",
+         <key>ExitTimeOut</key><integer>{SECONDS_TO_STOP}</integer>\n</dict></plist>\n",
         path(program),
         path(&home.0),
         path(&log::file(home)),
@@ -186,7 +189,7 @@ pub fn start(program: &Path, home: &Home) -> io::Result<Started> {
         Manager::Launchd => {
             let domain = launchd_domain()?;
             let file = file(manager).unwrap_or_default();
-            let _ = run(Command::new("launchctl").args(["bootout", &format!("{domain}/{LABEL}")]));
+            unload(&domain)?;
             run(Command::new("launchctl")
                 .arg("bootstrap")
                 .arg(domain)
@@ -227,8 +230,7 @@ pub fn remove(home: &Home) -> io::Result<()> {
     let manager = manager();
     match manager {
         Manager::Launchd => {
-            let service = format!("{}/{LABEL}", launchd_domain()?);
-            let _ = run(Command::new("launchctl").args(["bootout", &service]));
+            unload(&launchd_domain()?)?;
         }
         Manager::Systemd => {
             let _ =
@@ -280,6 +282,23 @@ fn to_linger() -> String {
 
 pub fn is_installed() -> bool {
     file(manager()).is_some_and(|file| file.exists())
+}
+
+fn unload(domain: &str) -> io::Result<()> {
+    let service = format!("{domain}/{LABEL}");
+    let is_loaded = || ok(Command::new("launchctl").args(["print", &service]));
+    let _ = run(Command::new("launchctl").args(["bootout", &service]));
+    let until = Instant::now() + Duration::from_secs(SECONDS_TO_STOP + 5);
+    while is_loaded() {
+        if Instant::now() > until {
+            let text = format!(
+                "launchd still has {service} {SECONDS_TO_STOP}s after it was told to stop it"
+            );
+            return Err(io::Error::new(io::ErrorKind::TimedOut, text));
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
 }
 
 fn launchd_domain() -> io::Result<String> {
