@@ -514,10 +514,21 @@ pub async fn find(desk: &Desk, from: ThreadId, to: ThreadId) -> Result<Listed, F
             Err(nothing())
         };
     }
-    desk.project_threads(project)
-        .await?
-        .remove(&to)
-        .ok_or_else(nothing)
+    if let Some(known) = desk.ask(ask::Threads { project }).await?.remove(&to) {
+        return Ok(known.listed);
+    }
+    let is_there = order::Describe {
+        thread: to,
+        limit: 1,
+        at: None,
+    };
+    match desk.ask(is_there).await {
+        Err(error) if error.kind != FailureKind::NoThread => return Err(error),
+        Err(_) => return Err(nothing()),
+        Ok(_) => {}
+    }
+    let known = desk.ask(ask::Threads { project }).await?.remove(&to);
+    known.map(|known| known.listed).ok_or_else(nothing)
 }
 
 pub async fn work(desk: &Desk, own: ThreadId, thread: ThreadId, listed: &Listed) -> String {

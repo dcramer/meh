@@ -214,6 +214,54 @@ async fn an_older_device_sends_news_without_a_line_and_isnt_asked_to_keep_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_wait_for_a_thread_elsewhere_outlasts_a_lost_connection() {
+    let mut apart = Apart::new().await;
+    let parent = apart.starts(&apart.there, "Parent", None).await;
+    let wait = Wait {
+        id: WaitId::made_at(1),
+        what: Awaited::Threads {
+            threads: vec![ThreadId::made_at(7)],
+        },
+        text: "\"Far\"".into(),
+        until_ms: u64::MAX,
+    };
+    let worker = apart.there.worker();
+    worker.wait(parent, wait.clone()).await.unwrap();
+    worker.wait(parent, a_wait_thats_over()).await.unwrap();
+    let watching = tokio::spawn(apart.there.clone().watch_waits());
+    let waits = async || apart.there.worker().summary(parent).unwrap().waits;
+    let left = meh_testing::until(waits, |waits| waits.len() < 2).await;
+    assert_eq!(left, [wait]);
+    apart.links().await;
+    let waits = async || apart.there.worker().summary(parent).unwrap().waits;
+    meh_testing::until(waits, |waits| waits.is_empty()).await;
+    watching.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wait_for_a_thread_elsewhere_outlasts_a_new_gateway() {
+    let apart = Apart::new().await;
+    let parent = apart.starts(&apart.here, "Parent", None).await;
+    let child = apart.starts(&apart.there, "Child", Some(parent)).await;
+    let wait = Wait {
+        id: WaitId::made_at(1),
+        what: Awaited::Threads {
+            threads: vec![child],
+        },
+        text: "\"Child\"".into(),
+        until_ms: u64::MAX,
+    };
+    let worker = apart.here.worker();
+    worker.wait(parent, wait.clone()).await.unwrap();
+    worker.wait(parent, a_wait_thats_over()).await.unwrap();
+    let watching = tokio::spawn(apart.here.clone().watch_waits());
+    let waits = async || worker.summary(parent).unwrap().waits;
+    let left = meh_testing::until(waits, |waits| waits.len() < 2).await;
+    watching.abort();
+    assert_eq!(left, [wait], "its device hasn't linked yet");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_thread_woken_in_line_is_about_to_start_for_other_devices_too() {
     let mut apart = Apart::new().await;
     apart.links().await;
