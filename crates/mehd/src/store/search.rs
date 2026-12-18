@@ -57,6 +57,9 @@ fn change(kind: &EventKind) -> Option<Change> {
         }
         EventKind::Asked { question, .. } => Change::Says(None, question.clone()),
         EventKind::Answered { answer, .. } => Change::Says(None, answer.clone()),
+        EventKind::Suggested(suggestion) => {
+            Change::Says(None, format!("{}\n{}", suggestion.title, suggestion.why))
+        }
         EventKind::Step(step) if step.status != StepStatus::Running => {
             Change::Says(None, did(step))
         }

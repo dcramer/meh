@@ -133,6 +133,7 @@ fn commands_files_questions_and_pull_requests_are_found_but_not_what_was_printed
         choices: vec![],
         pick: None,
         blocks: false,
+        offer: None,
     };
     bench.log(thread, asked);
     assert_eq!(bench.lines("offline"), ["Offline mode?"]);

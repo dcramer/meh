@@ -56,6 +56,8 @@ What you type decides what the pretend agents do:
 | `nest` | Two subthreads: one that finishes after it starts the three of `split`, and one that keeps running. From Claude only |
 | `pictures` | Seven pictures in one turn. From Claude only |
 | `show` | A table, a drawing and a page, for the side panel's tabs. From Claude only |
+| `offer` | A question if the task gets its own thread. From Claude only |
+| `suggest` | A plan, and a card with two suggested threads. From Claude only |
 | `fail` | A turn that fails |
 | `low` | An account with 9% of a limit left. From Claude only |
 | `out` | One with nothing left, and a thread that waits for more. From Claude and Antigravity |

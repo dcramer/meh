@@ -5,6 +5,7 @@ mod follow;
 mod found_servers;
 mod janitor;
 mod load;
+mod offers;
 mod prs;
 mod tags;
 mod waits;
@@ -816,9 +817,12 @@ impl Desk {
             ThreadCommand::StopTask { task } => worker.stop_task(thread, task).await,
             ThreadCommand::Interrupt => worker.interrupt(thread).await,
             ThreadCommand::Answer { question, answer } => {
-                worker
-                    .answer(thread, question, answer, device.unwrap_or(self.0.own))
-                    .await
+                return self.answer_question(thread, question, answer, device).await;
+            }
+            ThreadCommand::Suggestion { suggestion, act } => {
+                return self
+                    .act_on_suggestion(thread, suggestion, act, device)
+                    .await;
             }
             ThreadCommand::Choose { choice } => worker.choose(thread, choice).await,
             ThreadCommand::Rename { title } => worker.rename(thread, title).await,

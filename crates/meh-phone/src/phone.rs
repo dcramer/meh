@@ -656,6 +656,10 @@ impl Actor {
             }
             "stopAndSend" => Some(ThreadCommand::Interrupt),
             "cancelWait" => id(&said_id, "wait").map(|wait| ThreadCommand::CancelWait { wait }),
+            "suggestion" => id(&said_id, "suggestion").and_then(|suggestion| {
+                let act = serde_json::from_value(said["act"].clone()).ok()?;
+                Some(ThreadCommand::Suggestion { suggestion, act })
+            }),
             "copyBlock" => {
                 let block = &said["block"];
                 let found = self.page.block_text(

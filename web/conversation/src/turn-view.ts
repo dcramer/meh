@@ -8,6 +8,7 @@ import { arrive } from "./motion.ts";
 import { drawPr } from "./pr-view.ts";
 import { StepsView } from "./step-view.ts";
 import { SubthreadList, SubthreadsView } from "./subthreads-view.ts";
+import { SuggestionsView } from "./suggestions-view.ts";
 import { spent } from "./time.ts";
 import type { Spot } from "./turns.ts";
 import * as words from "./words.ts";
@@ -233,6 +234,8 @@ export class TurnView {
         return new PlanView(item, context);
       case "subthreads":
         return new SubthreadsView(item, context);
+      case "suggestions":
+        return new SuggestionsView(item, context);
       default:
         return new LineView(item, context);
     }
@@ -312,7 +315,7 @@ export function guess(turn: Turn, width: number): number {
     "content" in item ? item.content.reduce((sum, { block }) => {
       if (block.type !== "text") return sum + 260;
       return sum + 24 * Math.ceil(block.text.length / across) + 14 * (block.text.split("\n").length - 1);
-    }, 20 + quoted(item)) : item.is === "gallery" ? 240 : item.is === "card" ? 300 : isElsewhere(item) ? 0 : 40;
+    }, 20 + quoted(item)) : item.is === "gallery" ? 240 : item.is === "card" ? 300 : item.is === "suggestions" ? 32 + 64 * item.all.length : isElsewhere(item) ? 0 : 40;
   const all = stretches(turn);
   const shown = [...lead(turn), ...all.flatMap(({ items, work }) => items.filter((item) => !work.has(item)))];
   const folds = all.filter(({ work }) => work.size).length;

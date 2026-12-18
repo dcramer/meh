@@ -89,6 +89,7 @@ export type Call =
   | { call: "moveMessage"; message: Id; before: Id | null }
   | { call: "stopAndSend" }
   | { call: "cancelWait"; wait: Id }
+  | { call: "suggestion"; suggestion: Id; act: "start" | "here" | "dismiss" }
   | { call: "updateNow" }
   | { call: "startAnyway" }
   | { call: "stopTask"; task: string }

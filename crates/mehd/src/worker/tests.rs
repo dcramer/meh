@@ -1,3 +1,4 @@
+use super::offers::MayOffer;
 use super::{
     actor::{
         MOST_WAKES, NOBODY_ASKED, WRITE_AGAIN,
@@ -1879,6 +1880,7 @@ async fn a_new_session_hears_what_was_done_but_not_what_it_gets_anyway() {
         choices: vec![],
         pick: None,
         blocks: false,
+        offer: None,
     });
     for (subject, kind, status) in [
         ("cargo test", StepKind::Run, StepStatus::Failed),
@@ -2059,6 +2061,7 @@ async fn a_new_session_knows_the_others_and_what_is_still_open() {
             choices: vec![],
             pick: None,
             blocks: false,
+            offer: None,
         },
         EventKind::Waiting(wait("checks on #7")),
         finished_as("Kid", "All green."),
@@ -2214,6 +2217,7 @@ async fn a_question_stays_open_when_its_turn_is_cut_off() {
         choices: vec![],
         pick: None,
         blocks: true,
+        offer: None,
     });
     bench
         .until(|kind| matches!(kind, EventKind::Asked { .. }))
@@ -2261,6 +2265,7 @@ async fn a_question_is_answered_once() {
         choices,
         pick: None,
         blocks: true,
+        offer: None,
     });
     bench
         .until(|kind| matches!(kind, EventKind::Asked { .. }))
@@ -2720,6 +2725,149 @@ async fn a_question_outlives_a_turn_that_finished() {
         ["send The person answered your question \"Which one?\": A"]
     );
     assert_eq!(bench.worker.summary(thread).unwrap().mark(), Mark::Running);
+}
+
+async fn offered(bench: &mut Bench) -> (ThreadId, QuestionId) {
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    assert_eq!(bench.worker.may_offer(thread).unwrap(), MayOffer::Yes);
+    let offer = Offer {
+        title: "Fix the footer".into(),
+        prompt: "Fix it".into(),
+    };
+    bench.worker.offer(thread, offer).await.unwrap();
+    let asked = bench.finish().await;
+    assert_eq!(asked.mark(), Mark::NeedsYou);
+    (thread, asked.question.unwrap())
+}
+
+#[tokio::test]
+async fn a_task_that_got_its_own_thread_wakes_nobody_here() {
+    let mut bench = Bench::new();
+    let (thread, question) = offered(&mut bench).await;
+    let person = DeviceId::made_at(1);
+    let answer = Offer::NEW_THREAD.to_owned();
+    let answered = bench.worker.answer(thread, question, answer, person);
+    answered.await.unwrap();
+    assert_eq!(bench.worker.summary(thread).unwrap().mark(), Mark::Idle);
+    assert_eq!(bench.fake.heard(), ["send one"]);
+    bench.say_as_a_person(thread, "two").await;
+    bench.started().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    assert!(
+        heard.starts_with("send two+<meh-note>\nThe person chose a new thread"),
+        "{heard}"
+    );
+}
+
+#[tokio::test]
+async fn a_new_session_leaves_alone_what_went_to_its_own_thread() {
+    let mut bench = Bench::new();
+    let (thread, question) = offered(&mut bench).await;
+    let person = DeviceId::made_at(1);
+    let answer = Offer::NEW_THREAD.to_owned();
+    let answered = bench.worker.answer(thread, question, answer, person);
+    answered.await.unwrap();
+    let (other, title) = (ThreadId::made_at(1), "Fix the footer".to_owned());
+    let split_off = EventKind::ThreadSplitOff {
+        thread: other,
+        title,
+    };
+    bench.records(thread, split_off).await;
+    let past = bench.is_told_so_far(thread, "And the door.").await;
+    let elsewhere = format!("That task runs in its own thread, not here ({other}): Fix the footer");
+    assert!(past.contains(&elsewhere), "{past}");
+    assert!(!past.contains("The person answered"), "it's told as news");
+}
+
+#[tokio::test]
+async fn a_task_to_do_here_is_offered_once() {
+    let mut bench = Bench::new();
+    let (thread, question) = offered(&mut bench).await;
+    let person = DeviceId::made_at(1);
+    let answered = bench
+        .worker
+        .answer(thread, question, Offer::HERE.into(), person);
+    answered.await.unwrap();
+    bench.started().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    assert!(heard.starts_with("send The person chose to do \"Fix the footer\" here."));
+    assert_eq!(bench.worker.may_offer(thread).unwrap(), MayOffer::Settled);
+    bench.finish().await;
+    bench.say_as_a_person(thread, "something else").await;
+    bench.started().await;
+    assert_eq!(bench.worker.may_offer(thread).unwrap(), MayOffer::Yes);
+}
+
+#[tokio::test]
+async fn nobody_is_offered_a_task_no_person_asked_for() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.finish().await;
+    bench.tell(thread, "from a thread").await;
+    bench.started().await;
+    let may = bench.worker.may_offer(thread).unwrap();
+    assert_eq!(may, MayOffer::NobodyAsked);
+}
+
+#[tokio::test]
+async fn the_last_step_is_done_when_the_turn_is_unless_it_goes_on() {
+    let plan = |status| EventKind::Plan {
+        items: vec![PlanItem {
+            text: "Fix it".into(),
+            status,
+        }],
+    };
+    let (doing, done) = (plan(PlanStatus::Doing), plan(PlanStatus::Done));
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.worker.record(thread, doing.clone()).await.unwrap();
+    bench.finish().await;
+    assert_eq!(bench.times(thread, |kind| *kind == done), 1);
+
+    bench.tell(thread, "two").await;
+    bench.started().await;
+    bench.finish().await;
+    assert_eq!(bench.times(thread, |kind| *kind == done), 1, "an old plan");
+
+    bench.tell(thread, "three").await;
+    bench.started().await;
+    bench.worker.record(thread, doing).await.unwrap();
+    let ask = bench.worker.ask_user(thread, "Which?".into(), vec![], None);
+    ask.await.unwrap();
+    bench.finish().await;
+    assert_eq!(bench.times(thread, |kind| *kind == done), 1, "it asked");
+}
+
+#[tokio::test]
+async fn a_suggestion_ends_once_and_is_counted_by_turn() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let suggest = |title: &str| {
+        let (why, prompt) = ("It's broken".to_owned(), "Fix it".to_owned());
+        bench.worker.suggest(thread, title.into(), why, prompt)
+    };
+    suggest("Fix the footer").await.unwrap();
+    suggest("Fix the header").await.unwrap();
+    assert_eq!(bench.worker.suggested_in_this_turn(thread).unwrap(), 2);
+    assert_ne!(bench.worker.summary(thread).unwrap().mark(), Mark::NeedsYou);
+    let first = bench.worker.suggestions(thread).unwrap().remove(0);
+    let end = || {
+        let end = SuggestionEnd::Dismissed;
+        bench.worker.end_suggestion(thread, first.id, end)
+    };
+    end().await.unwrap();
+    assert!(matches!(end().await, Err(WorkerError::NoSuggestion)));
+    bench.finish().await;
+    bench.tell(thread, "two").await;
+    bench.started().await;
+    let left = bench.worker.suggestions(thread).unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].title, "Fix the header");
+    assert_eq!(bench.worker.suggested_in_this_turn(thread).unwrap(), 0);
 }
 
 #[tokio::test]

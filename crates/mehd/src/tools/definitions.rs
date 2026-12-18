@@ -5,6 +5,8 @@ pub enum Kind {
     Text,
     OneOf(&'static [&'static str]),
     List,
+    Numbers,
+    Steps,
     Number,
     Flag,
 }
@@ -48,7 +50,7 @@ impl Argument {
     fn schema(&self) -> Value {
         let kind = match self.kind {
             Kind::Text | Kind::OneOf(_) => "string",
-            Kind::List => "array",
+            Kind::List | Kind::Numbers | Kind::Steps => "array",
             Kind::Number => "integer",
             Kind::Flag => "boolean",
         };
@@ -56,6 +58,18 @@ impl Argument {
         match self.kind {
             Kind::OneOf(all) => schema["enum"] = json!(all),
             Kind::List => schema["items"] = json!({"type": "string"}),
+            Kind::Numbers => schema["items"] = json!({"type": "integer"}),
+            Kind::Steps => {
+                let status = ["pending", "in_progress", "completed"];
+                schema["items"] = json!({
+                    "type": "object",
+                    "properties": {
+                        "content": {"type": "string"},
+                        "status": {"type": "string", "enum": status},
+                    },
+                    "required": ["content", "status"],
+                });
+            }
             _ => {}
         }
         schema
@@ -87,9 +101,83 @@ Only when a decision is genuinely the person's to make, ask with `ask_user`. To 
 use `wait`.\n\n\
 If they say to push to the default branch, rebase onto it and push from this worktree. The answer \
 to `ask_user` comes as a message. `wait` is for checks, a review, other threads or some time: call \
-it and end your turn, and never poll or sleep.";
+it and end your turn, and never poll or sleep.\n\n\
+Whenever you'll edit files or run more than one command, send `update_plan` with your first tool \
+call. If the person asks for something unrelated to this thread, call `thread_offer` first and \
+nothing else.";
 
 pub const TOOLS: &[Tool] = &[
+    Tool {
+        name: "update_plan",
+        about: "Keep the plan the person sees. Send it with your first tool call whenever you'll \
+                edit files or run more than one command, and as you go. Always alongside another \
+                call, never by itself.",
+        arguments: &[
+            argument(
+                "items",
+                Kind::Steps,
+                "The whole plan, in order: 1 to 12 steps of at most 7 words, with one in_progress. \
+                 It replaces the last one, so send it again when the plan changes",
+            ),
+            argument(
+                "scope",
+                Kind::OneOf(&["first_task", "continuation", "new_task"]),
+                "Always with items: what this request is to the thread. first_task: nothing is \
+                 finished here yet. new_task: unrelated work, which builds on nothing done, found \
+                 or decided here. Call thread_offer before you plan it. continuation: everything \
+                 else, such as the next iteration, acting on what you found, or what a few tool \
+                 calls settle. Also when you're unsure",
+            ),
+            argument(
+                "advance",
+                Kind::Flag,
+                "Finish the step in progress and begin the next. Leave the last step in progress: \
+                 it's finished when your turn ends",
+            ),
+            argument("done", Kind::Numbers, "Steps to finish, counting from 1"),
+            argument("start", Kind::Number, "The step to begin, counting from 1"),
+        ],
+    },
+    Tool {
+        name: "thread_offer",
+        about: "Ask if a new, unrelated task gets its own thread. Call it before anything else \
+                when a request is a new_task, or they ask you to split one off. Returns at once: \
+                then end your turn.",
+        arguments: &[
+            text("title", "The task in a few words, starting with a verb").required(),
+            text(
+                "prompt",
+                "The task as they'd send it to a new thread: what they asked, the files or area \
+                 if you know them, and what done looks like. It can't see this conversation",
+            )
+            .required(),
+        ],
+    },
+    Tool {
+        name: "thread_suggest",
+        about: "Suggest work you noticed outside this task, such as a bug in passing or a \
+                follow-up. They can start it from a card, and you carry on. Not for small or \
+                doubtful things, or what they asked for.",
+        arguments: &[
+            text("title", "The work in a few words, starting with a verb").required(),
+            text(
+                "why",
+                "One or two plain sentences: what you noticed, and what the thread would do",
+            )
+            .required(),
+            text(
+                "prompt",
+                "Everything a new thread needs to know, with the files and what done looks like. \
+                 It can't see this conversation",
+            )
+            .required(),
+        ],
+    },
+    Tool {
+        name: "thread_unsuggest",
+        about: "Take back a suggestion that was done here after all or isn't needed anymore.",
+        arguments: &[text("title", "The title you gave it").required()],
+    },
     Tool {
         name: "thread_start",
         about: "Start another agent on a separate piece of work, in its own worktree branched from \
@@ -292,7 +380,7 @@ mod tests {
 
     #[test]
     fn every_tool_has_a_short_description() {
-        assert_eq!(TOOLS.len(), 16);
+        assert_eq!(TOOLS.len(), 20);
         for tool in TOOLS {
             assert!(tool.about.len() < 220, "{}", tool.name);
         }

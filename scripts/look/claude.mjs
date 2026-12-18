@@ -93,6 +93,12 @@ async function turn(thread, words) {
       await say('Done. `add` adds now, and the tests pass.');
       return end();
     }
+    if (/chose to do/.test(words)) {
+      await tool('update_plan', { items: [{ content: 'Fix the footer', status: 'in_progress' }], scope: 'new_task' });
+      await step('Read', { file_path: 'calc.py' }, 'def add(a, b):\n    return a - b\n', 300);
+      await say('The footer stays below the form now.');
+      return end();
+    }
     if (/were waiting for/.test(words)) {
       await step('Read', { file_path: 'calc.py' }, 'def add(a, b):\n    return a - b\n', 300);
       await say('Nothing for you.');
@@ -160,6 +166,21 @@ async function turn(thread, words) {
       await tool('thread_start', { title: 'Check the docs', prompt: 'A quick look at the docs' });
       await tool('thread_start', { title: 'Write a test for numbers below zero', prompt: 'Test add with numbers below zero' });
       await say('Three subthreads are on it.');
+      return end();
+    }
+    if (what === 'offer') {
+      await tool('thread_offer', { title: 'Fix the footer on phones', prompt: 'A quick look at the footer' });
+      return end();
+    }
+    if (what === 'suggest') {
+      const items = ['Read the code', 'Run the tests'].map((content, at) => ({ content, status: at ? 'pending' : 'in_progress' }));
+      await tool('update_plan', { items, scope: 'first_task' });
+      await tool('thread_suggest', { title: 'Delete the unused legacy module', why: 'Nothing has imported `legacy` since March. The thread would delete it and its tests.', prompt: 'A quick look at legacy' });
+      await step('Read', { file_path: 'calc.py' }, 'def add(a, b):\n    return a - b\n', 300);
+      await tool('update_plan', { advance: true });
+      await tool('thread_suggest', { title: 'Update the docs', why: 'They still say `add` subtracts.', prompt: 'A quick look at the docs' });
+      await step('Bash', { command: 'python3 -m unittest' }, 'OK', 300);
+      await say('`add` works, and its tests pass.');
       return end();
     }
     if (what === 'nest') {

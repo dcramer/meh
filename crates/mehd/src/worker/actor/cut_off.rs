@@ -234,10 +234,10 @@ impl Actor {
             what_happened(by),
             what_ran(by)
         )];
-        let (steps, asked) = self.shared.store.with(|store| {
-            let steps = store.unfinished_steps(self.thread).unwrap_or_default();
-            (steps, store.question(self.thread).ok().flatten())
-        });
+        let steps = self
+            .shared
+            .store
+            .with(|store| store.unfinished_steps(self.thread).unwrap_or_default());
         let steps: BTreeSet<_> = steps.iter().map(|step| shortened(step)).collect();
         let steps: Vec<_> = steps.into_iter().take(MOST_STEPS).collect();
         if !steps.is_empty() {
@@ -246,7 +246,8 @@ impl Actor {
         if may_be_known {
             words.push("You may already have had what comes with this.".to_owned());
         }
-        words.extend(self.what_is_open(asked.as_deref()));
+        let (asked, _) = self.shared.asked(self.thread).unwrap_or_default();
+        words.extend(self.what_is_open(Some(&asked)));
         words.join(" ")
     }
 

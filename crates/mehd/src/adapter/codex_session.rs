@@ -573,6 +573,7 @@ fn ask(question: &Value, outputs: &mpsc::UnboundedSender<Output>) -> (QuestionId
         choices,
         pick,
         blocks: true,
+        offer: None,
     }));
     (id, question["id"].as_str().unwrap_or_default().to_owned())
 }

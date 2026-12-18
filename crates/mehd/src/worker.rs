@@ -1,4 +1,6 @@
 mod actor;
+pub mod offers;
+pub mod plans;
 
 use crate::{
     adapter::Launcher,
@@ -16,11 +18,14 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     event::{
-        Archived, CutOff, Event, EventKind, Live, ModelChoice, PrState, Sender, SubthreadEnd,
-        Usage, Wait, WaitEnd,
+        Archived, CutOff, Event, EventKind, Live, ModelChoice, Offer, PrState, Sender,
+        SubthreadEnd, SuggestionEnd, Usage, Wait, WaitEnd,
     },
     gist,
-    id::{BlobId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
+    id::{
+        BlobId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, SuggestionId, ThreadId,
+        WaitId,
+    },
     quota::Reading,
     thread::Summary,
 };
@@ -46,6 +51,8 @@ pub enum WorkerError {
     NotRunning,
     #[error("that question was already answered or withdrawn")]
     NoQuestion,
+    #[error("that suggestion was already started, dismissed or withdrawn")]
+    NoSuggestion,
     #[error("a message can't be empty")]
     Empty,
     #[error("this thread has stopped")]
@@ -172,6 +179,11 @@ enum Command {
         question: String,
         choices: Vec<String>,
         pick: Option<usize>,
+        offer: Option<Offer>,
+    },
+    EndSuggestion {
+        id: SuggestionId,
+        end: SuggestionEnd,
     },
     Record(EventKind),
     Note(String),
@@ -679,6 +691,7 @@ impl Worker {
             question,
             choices,
             pick,
+            offer: None,
         };
         self.ask(thread, ask).await
     }

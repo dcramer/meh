@@ -1800,6 +1800,7 @@ impl Gateway {
             ThreadCommand::StopTask { .. } => "stopped something in the background of",
             ThreadCommand::Interrupt => "interrupted",
             ThreadCommand::Answer { .. } => "answered",
+            ThreadCommand::Suggestion { .. } => "acted on a suggestion in",
             ThreadCommand::Choose { .. } => "changed the model of",
             ThreadCommand::Rename { .. } => "renamed",
             ThreadCommand::StartAnyway => "didn't let an update hold",

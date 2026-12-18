@@ -47,6 +47,41 @@ test("what it made is below what it said once a turn is over", () => {
   assert.deepEqual(is(shown(over)), ["message", "reply", "gallery"]);
 });
 
+const offered: EventKind = { kind: "asked", id: "o", question: "Start “Fix the footer” in its own thread?", choices: ["New thread", "Do it here"], pick: null, offer: { title: "Fix the footer", prompt: "Fix it" } };
+const chose = (choice: string): EventKind => ({ kind: "answered", id: "o", answer: choice, device: "phone" });
+
+test("a task that got its own thread leaves a line, and no message for this one", () => {
+  const turns = turnsOf(you("a"), started, offered, finished, chose("New thread"), { kind: "thread_split_off", thread: "t", title: "Fix the footer" });
+  assert.equal(turns.question, null);
+  assert.equal(turns.all.length, 1);
+  assert.deepEqual(is(shown(turns.last!)), ["message", "question", "contact"]);
+  const line = only(turns.last!.items, "contact");
+  assert.deepEqual([line.did, line.thread, line.title], ["started", "t", "Fix the footer"]);
+});
+
+test("a task to do here is an answer like any other", () => {
+  const { all } = turnsOf(you("a"), started, offered, finished, chose("Do it here"), started);
+  assert.deepEqual(is(all[1]!.items), ["message"]);
+});
+
+const suggested = (id: string): EventKind => ({ kind: "suggested", id, title: `Title ${id}`, why: "It's broken.", prompt: "Fix it" });
+
+test("suggestions share a card, below what the agent said", () => {
+  const turn = turnsOf(you("a"), started, suggested("x"), step("1", "read", "a"), suggested("y"), said("m"), finished).last!;
+  assert.deepEqual(is(shown(turn)), ["message", "said", "suggestions"]);
+  assert.deepEqual(only(turn.items, "suggestions").all.map(({ id }) => id), ["x", "y"]);
+});
+
+test("a started suggestion links to its thread, and one that's settled goes", () => {
+  const before = [you("a"), started, suggested("x"), suggested("y"), said("m"), finished];
+  const start: EventKind = { kind: "suggestion_over", id: "x", end: "started", thread: "t" };
+  const later = [you("b"), started, start, { kind: "suggestion_over", id: "y", end: "dismissed" } as const];
+  const { all } = turnsOf(...before, ...later);
+  assert.deepEqual(only(all[0]!.items, "suggestions").all.map(({ id, started }) => [id, started]), [["x", "t"]]);
+  const none = turnsOf(...before, { kind: "suggestion_over", id: "x", end: "here" }, { kind: "suggestion_over", id: "y", end: "withdrawn" }).last!;
+  assert.deepEqual(is(shown(none)), ["message", "said"]);
+});
+
 test("the work before a question folds, and what the agent said about it stays above it", () => {
   const before: EventKind[] = [you("a"), started, said("l", "Looking."), step("1", "read", "a"), said("m", "It subtracts."), asked];
   const turn = turnsOf(...before).last!;

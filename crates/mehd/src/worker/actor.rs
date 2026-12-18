@@ -2,7 +2,7 @@ pub(super) mod cut_off;
 pub(super) mod folder;
 pub(super) mod starting_over;
 
-use super::{Ask, Command, MOST_WAITS, Over, Result, Shared, Update, WorkerError};
+use super::{Ask, Command, MOST_WAITS, Over, Result, Shared, Update, WorkerError, offers, plans};
 use crate::{
     adapter::{Agent, Launch, Output, Running},
     now_ms,
@@ -16,7 +16,7 @@ use cut_off::shows_it_heard;
 use folder::{Cleaning, SettingUp, finished};
 use meh_proto::{
     content::Block,
-    event::{CutOff, Event, EventKind, StepStatus, TurnEnd, Usage, WaitEnd},
+    event::{CutOff, Event, EventKind, Offer, StepStatus, TurnEnd, Usage, WaitEnd},
     id::{MessageId, QuestionId, ThreadId},
     thread::Summary,
     words,
@@ -52,7 +52,10 @@ pub(super) fn texts(content: &[Block]) -> impl Iterator<Item = String> {
     })
 }
 
-fn answered(asked: &str, answer: &str) -> String {
+fn answered(asked: &str, offer: Option<&Offer>, answer: &str) -> String {
+    if let Some(offer) = offer {
+        return offers::answered(offer, answer);
+    }
     format!("The person answered your question \"{asked}\": {answer}")
 }
 
@@ -379,6 +382,7 @@ impl Actor {
                 })?;
                 if device.is_some() {
                     self.local.wakes = 0;
+                    self.local.new_task_is_settled = false;
                 }
             }
             Command::Edit { message, content } => {
@@ -433,12 +437,20 @@ impl Actor {
                 }
                 let native = self.native.take() == Some(question) && !self.outlived;
                 let queued = !native && self.cant_hear_yet();
-                let asked = self
-                    .shared
-                    .store
-                    .with(|store| store.question(self.thread))?;
-                let asked = asked.unwrap_or_default();
-                let answered = answered(&asked, &answer);
+                let (asked, offer) = self.shared.asked(self.thread)?;
+                let answered = answered(&asked, offer.as_ref(), &answer);
+                if offer.is_some() && answer == Offer::NEW_THREAD {
+                    self.local.notes.push(answered);
+                    self.save();
+                    let queued = false;
+                    self.log(EventKind::Answered {
+                        id: question,
+                        answer,
+                        device,
+                        queued,
+                    })?;
+                    return Ok(());
+                }
                 if native {
                     let (agent, _) = self.agent.as_ref().ok_or(WorkerError::NoQuestion)?;
                     agent
@@ -451,6 +463,7 @@ impl Actor {
                     self.local.answers.extend(queued.then_some(question));
                     self.local.wakes = 0;
                     self.local.next_turn_is_free = true;
+                    self.local.new_task_is_settled |= offer.is_some();
                     self.save();
                 }
                 self.log(EventKind::Answered {
@@ -557,6 +570,7 @@ impl Actor {
                 question,
                 choices,
                 pick,
+                offer,
             } => {
                 if self.summary.question.is_some() && !self.outlived {
                     return Err(WorkerError::AlreadyAsking);
@@ -568,7 +582,18 @@ impl Actor {
                     choices,
                     pick,
                     blocks: false,
+                    offer,
                 })?;
+            }
+            Command::EndSuggestion { id, end } => {
+                let open = self
+                    .shared
+                    .store
+                    .with(|store| store.suggestions(self.thread))?;
+                if !open.iter().any(|(_, suggestion)| suggestion.id == id) {
+                    return Err(WorkerError::NoSuggestion);
+                }
+                self.log(EventKind::SuggestionOver { id, end })?;
             }
             Command::Ready => {}
             Command::Record(kind) => {
@@ -1130,6 +1155,9 @@ impl Actor {
                 }
                 let had_unread = self.summary.unread.is_some();
                 let has_started = kind == EventKind::TurnStarted;
+                if went_well {
+                    self.finish_plan();
+                }
                 self.record(kind);
                 if has_started {
                     self.say_it_started_over();
@@ -1174,6 +1202,20 @@ impl Actor {
             Some(Output::SignedOut) => self.signed_out(),
             Some(Output::CutOff(error)) => self.agent_died(Some(error)).await,
             None => self.agent_died(None).await,
+        }
+    }
+
+    fn finish_plan(&mut self) {
+        let goes_on = self.summary.question.is_some()
+            || !self.summary.waits.is_empty()
+            || !self.summary.background.is_empty();
+        if goes_on {
+            return;
+        }
+        if let Ok(Some(items)) = self.shared.plan_of_this_turn(self.thread)
+            && let Some(items) = plans::with_the_last_step_done(items)
+        {
+            self.record(EventKind::Plan { items });
         }
     }
 

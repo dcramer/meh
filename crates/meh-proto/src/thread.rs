@@ -445,6 +445,7 @@ mod tests {
             choices: vec![],
             pick: None,
             blocks: false,
+            offer: None,
         };
         assert_eq!(log.push(asked), Mark::NeedsYou);
         assert_eq!(log.0.waiting_since_ms, Some(30));
@@ -475,6 +476,7 @@ mod tests {
                 choices: vec![],
                 pick: None,
                 blocks,
+                offer: None,
             };
             assert_eq!(log.push(asked), Mark::NeedsYou);
             log
@@ -564,6 +566,7 @@ mod tests {
                 choices: vec![],
                 pick: None,
                 blocks: false,
+                offer: None,
             });
             log
         };
@@ -627,6 +630,7 @@ mod tests {
             choices: vec![],
             pick: None,
             blocks: false,
+            offer: None,
         });
         assert_eq!(log.push(cut_off), Mark::NeedsYou);
         assert_eq!(log.push(EventKind::TurnStarted), Mark::NeedsYou);
@@ -754,6 +758,7 @@ mod tests {
             choices: vec![],
             pick: None,
             blocks: false,
+            offer: None,
         };
         let mut after = |kind| {
             log.push(kind);

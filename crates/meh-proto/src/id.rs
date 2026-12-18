@@ -88,6 +88,7 @@ ids! {
     ThreadId,
     MessageId,
     QuestionId,
+    SuggestionId,
     WaitId,
     BlobId,
 }

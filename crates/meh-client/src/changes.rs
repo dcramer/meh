@@ -1,5 +1,5 @@
 use meh_link::{
-    api::{Index, Listed, ThreadCommand, UnsavedFolder, family},
+    api::{Index, Listed, SuggestionAct, ThreadCommand, UnsavedFolder, family},
     shared::{Op, State},
 };
 use meh_proto::{
@@ -291,6 +291,7 @@ fn means(command: &ThreadCommand, summary: &Summary) -> Option<EventKind> {
         | ThreadCommand::StopTask { .. }
         | ThreadCommand::Interrupt
         | ThreadCommand::Answer { .. }
+        | ThreadCommand::Suggestion { .. }
         | ThreadCommand::DontResume
         | ThreadCommand::StartAnyway
         | ThreadCommand::Panels
@@ -330,6 +331,11 @@ impl Change {
             ThreadCommand::CancelWait { .. } => "stop that wait".into(),
             ThreadCommand::StopTask { .. } => "stop that".into(),
             ThreadCommand::Answer { .. } => "answer that".into(),
+            ThreadCommand::Suggestion { act, .. } => match act {
+                SuggestionAct::Start => "start that thread".into(),
+                SuggestionAct::Here => "send that".into(),
+                SuggestionAct::Dismiss => "dismiss that".into(),
+            },
             ThreadCommand::StartAnyway => format!("start {it}"),
             ThreadCommand::DontResume => format!("leave {it} stopped"),
             ThreadCommand::Panels

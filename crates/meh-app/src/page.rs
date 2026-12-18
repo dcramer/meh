@@ -13,11 +13,11 @@ use meh_client::{
     subthreads,
     tabs::Things,
 };
-use meh_link::api::ThreadNews;
+use meh_link::api::{SuggestionAct, ThreadNews};
 use meh_proto::{
     content::{Block, Data},
     event::{Event, EventKind},
-    id::{BlobId, MessageId, QuestionId, ThreadId, WaitId},
+    id::{BlobId, MessageId, QuestionId, SuggestionId, ThreadId, WaitId},
     pr::PrCard,
     thread::Summary,
 };
@@ -74,6 +74,10 @@ pub enum Said {
     StopAndSend,
     CancelWait {
         wait: WaitId,
+    },
+    Suggestion {
+        suggestion: SuggestionId,
+        act: SuggestionAct,
     },
     UpdateNow,
     StartAnyway,

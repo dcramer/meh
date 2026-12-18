@@ -93,6 +93,13 @@ export interface Sender {
   title: string;
 }
 
+export interface Suggestion {
+  id: Id;
+  title: string;
+  why: string;
+  prompt: string;
+}
+
 export type SubthreadEnd = "finished" | "stopped" | "failed";
 
 export type EventKind =
@@ -114,8 +121,12 @@ export type EventKind =
   | { kind: "background"; tasks: BackgroundTask[] }
   | { kind: "shown"; content: Block[]; by: string }
   | { kind: "note"; text: string }
-  | { kind: "asked"; id: Id; question: string; choices: string[]; pick: number | null }
+  | { kind: "asked"; id: Id; question: string; choices: string[]; pick: number | null; offer?: { title: string; prompt: string } }
   | { kind: "answered"; id: Id; answer: string; device: Id; queued?: boolean }
+  | ({ kind: "suggested" } & Suggestion)
+  | { kind: "suggestion_over"; id: Id; end: "started"; thread: Id }
+  | { kind: "suggestion_over"; id: Id; end: "here" | "dismissed" | "withdrawn" | "unknown" }
+  | { kind: "thread_split_off"; thread: Id; title: string }
   | { kind: "subthread_started"; thread: Id; title: string }
   | { kind: "subthread_finished"; thread: Id; summary: string; end?: SubthreadEnd }
   | { kind: "thread_told"; thread: Id; title: string; message: string }

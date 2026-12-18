@@ -13,11 +13,15 @@ Every agent gets the same tools, over MCP. [The `meh` command](/docs/command/) i
 | `reply` | Tell you something before its turn is over. Without it, its last message is the answer |
 | `ask_user` | Ask you something. Your answer comes as its next message |
 | `wait` | Be told when threads finish, checks are done, a review comes or time is up |
+| `update_plan` | Keep the plan you see, and say if what you asked for is [a new task](#a-new-task) |
 | `notify` | Leave a note in the conversation |
 | `show` | Show Markdown, a table, a chart or a page |
 | `preview` | Open a web page in a [tab beside the conversation](/docs/desktop/#the-panel) |
 | `pr_open` | Push, and open a [pull request](/docs/pull-requests/) |
 | `pr_status` | Read its checks, reviews and comments |
+| `thread_offer` | Ask you if a new task gets its own thread |
+| `thread_suggest` | [Suggest work](#work-it-noticed) it noticed, which you can start |
+| `thread_unsuggest` | Take a suggestion back |
 | `thread_start` | Hand work to a new thread |
 | `thread_send` | Send a thread a message |
 | `thread_read` | Read a thread's latest messages, or those around something it found |
@@ -56,6 +60,29 @@ ends its turn, and the worker wakes it.
 - Asking you works the same way. The question goes up, the turn ends, and your answer starts the next one.
 - After three turns in a row without you, a thread only notes what happened and waits for you. Turns that another
   thread's message starts count too. So a loop can't use up your limit overnight.
+
+## A new task
+
+An agent that's asked for something unrelated to its thread doesn't start on it. It asks if the task gets its own
+thread, and ends its turn:
+
+- **New thread** starts it at once in the same project, on the same device and with the same profile and model. It's
+  not a subthread: it starts from the default branch, and doesn't report back.
+- **Do it here** goes on in this thread.
+- If you write something else, the agent deals with that first. It doesn't ask about that task again.
+
+With each new plan, the agent says if this is the thread's first task, more of the same or a new one. A plan for a new
+one is refused until it has asked you. It's the agent that decides which of those it is, so it can still get that wrong.
+
+It doesn't ask in a subthread, or in a turn that a wait or another thread started, because nobody's there to answer.
+
+## Work it noticed
+
+When an agent notices something outside its task, such as an unused module, it can suggest a thread for it and carry
+on. That doesn't mark the thread as needing you. The card has **Start thread**, **Do it here** and **Dismiss**, and
+**Start all** if there are several. A thread you start this way stands alone too.
+
+At most 3 suggestions from one turn can be open. They stay until you act on them or the agent takes them back.
 
 ## Handing work on
 

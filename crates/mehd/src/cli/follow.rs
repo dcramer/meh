@@ -176,6 +176,12 @@ fn say(kind: &EventKind, name: &str) -> Option<String> {
             format!("  waiting for {}, until {until}", wait.text)
         }
         EventKind::WaitOver { end, note, .. } if *end != WaitEnd::Cancelled => format!("  {note}"),
+        EventKind::Suggested(suggestion) => {
+            format!("  suggested \"{}\": {}", suggestion.title, suggestion.why)
+        }
+        EventKind::ThreadSplitOff { title, .. } => {
+            format!("  started \"{title}\" in its own thread")
+        }
         EventKind::SubthreadStarted { title, .. } => format!("  started \"{title}\""),
         EventKind::SubthreadFinished { summary, end, .. } => match end {
             SubthreadEnd::Finished => format!("  a subthread finished: {summary}"),

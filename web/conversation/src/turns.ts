@@ -57,6 +57,8 @@ export class Turns {
   #steps = new Map<string, { group: ItemOf<"steps">; at: number }>();
   #questions = new Map<Id, Of<"question">>();
   #subthreads = new Map<Id, { is: Subthread; shown: Of<"subthreads">[] }>();
+  #suggestions = new Map<Id, Of<"suggestions">>();
+  #offers = new Set<Id>();
   #pause: Of<"pause"> | null = null;
   #news: Of<"pr"> | null = null;
   #stopped: Of<"stopped"> | null = null;
@@ -85,7 +87,7 @@ export class Turns {
     for (const turn of this.all.toReversed()) {
       for (const item of turn.items.toReversed()) {
         const step = item.is === "steps" ? item.steps.find((one) => one.seq === seq) : undefined;
-        if (step || (event.kind !== "step" && keys.includes(item.key))) return { turn, item, step: step?.id ?? null };
+        if (step || (event.kind !== "step" && (keys.includes(item.key) || (event.kind === "suggested" && item.is === "suggestions" && item.all.some(({ id }) => id === event.id))))) return { turn, item, step: step?.id ?? null };
       }
     }
     const turn = this.all.findLast(({ key }) => Number(key.slice("turn ".length)) <= seq) ?? this.all[0];
@@ -191,6 +193,7 @@ export class Turns {
         this.#dropQuestions();
         const asked = this.#say({ key: id, is: "question", id, question, choices, pick, state: "open", workedMs: 0, steps: 0 }, at);
         this.#questions.set(id, asked);
+        if (event.offer) this.#offers.add(id);
         this.#stopClock(asked.turn, at);
         Object.assign(asked.item, { workedMs: asked.turn.workedMs, steps: asked.turn.steps });
         break;
@@ -201,6 +204,8 @@ export class Turns {
         this.#questions.delete(event.id);
         asked.item.state = "answered";
         this.#touch(asked.turn, asked.item);
+        const isElsewhere = this.#offers.has(event.id) && event.answer === asked.item.choices[0];
+        if (isElsewhere) break;
         const answers = { question: asked.item.question, device: event.device };
         const message: Queued = { id: event.id, from: "you", content: [{ type: "text", text: event.answer }], seq, answers };
         if (event.queued) {
@@ -210,6 +215,21 @@ export class Turns {
         } else this.#take([message], at);
         break;
       }
+      case "suggested": {
+        const turn = this.#working();
+        const { id, title, why, prompt } = event;
+        turn.suggestions ??= this.#push(turn, { key, is: "suggestions", all: [] }, at).item;
+        turn.suggestions.all.push({ id, title, why, prompt, started: null });
+        this.#suggestions.set(id, { turn, item: turn.suggestions });
+        this.#touch(turn, turn.suggestions);
+        break;
+      }
+      case "suggestion_over":
+        this.#endSuggestion(event.id, event.end === "started" ? event.thread : null);
+        break;
+      case "thread_split_off":
+        this.#say({ key, is: "contact", did: "started", thread: event.thread, title: event.title, message: "" }, at);
+        break;
       case "subthread_started": {
         const { thread, title } = event;
         const subthread = { is: { thread, title, began: at, ended: null, end: "finished" as const, said: "", now: this.#now[thread] ?? null, shownIn: key }, shown: [] };
@@ -325,6 +345,19 @@ export class Turns {
     this.#touch(turn, last);
   }
 
+  #endSuggestion(id: Id, started: Id | null) {
+    const shown = this.#suggestions.get(id);
+    if (!shown) return;
+    this.#suggestions.delete(id);
+    const { turn, item } = shown;
+    item.all = item.all.flatMap((one) => (one.id !== id ? [one] : started ? [{ ...one, started }] : []));
+    if (!item.all.length) {
+      turn.items.splice(turn.items.indexOf(item), 1);
+      turn.suggestions = null;
+    }
+    this.#touch(turn, item);
+  }
+
   #hasResultsOf(wait: Wait | undefined): boolean {
     if (wait?.for.what !== "threads" || this.last?.state !== "ahead") return false;
     const all = wait.for.threads.map((thread) => this.#subthreads.get(thread));
@@ -342,7 +375,7 @@ export class Turns {
     if (before && before.state !== "done") this.#close(before);
     const turn: Turn = {
       key: `turn ${key}`, rev: 0, items: [], state: "ahead", begun: false, leadCount: 0, workedMs: 0, workingSince: null,
-      steps: 0, answer: null, plan: null, gallery: null, end: null, quiet: false, sinceLastMs: null, files: new Map(), pr: null, card: null, passedPrOn: false,
+      steps: 0, answer: null, plan: null, gallery: null, suggestions: null, end: null, quiet: false, sinceLastMs: null, files: new Map(), pr: null, card: null, passedPrOn: false,
     };
     this.all.push(turn);
     this.#steps.clear();

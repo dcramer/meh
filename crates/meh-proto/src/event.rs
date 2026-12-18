@@ -1,6 +1,6 @@
 use crate::{
     content::Block,
-    id::{DeviceId, MessageId, ProfileId, QuestionId, ThreadId, WaitId},
+    id::{DeviceId, MessageId, ProfileId, QuestionId, SuggestionId, ThreadId, WaitId},
 };
 use serde::{Deserialize, Serialize};
 
@@ -98,6 +98,38 @@ pub enum SubthreadEnd {
 pub struct PlanItem {
     pub text: String,
     pub status: PlanStatus,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Offer {
+    pub title: String,
+    pub prompt: String,
+}
+
+impl Offer {
+    pub const NEW_THREAD: &str = "New thread";
+    pub const HERE: &str = "Do it here";
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Suggestion {
+    pub id: SuggestionId,
+    pub title: String,
+    pub why: String,
+    pub prompt: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "end", rename_all = "snake_case")]
+pub enum SuggestionEnd {
+    Started {
+        thread: ThreadId,
+    },
+    Here,
+    Dismissed,
+    Withdrawn,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -249,6 +281,8 @@ pub enum EventKind {
         pick: Option<usize>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         blocks: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offer: Option<Offer>,
     },
     Answered {
         id: QuestionId,
@@ -256,6 +290,16 @@ pub enum EventKind {
         device: DeviceId,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         queued: bool,
+    },
+    Suggested(Suggestion),
+    SuggestionOver {
+        id: SuggestionId,
+        #[serde(flatten)]
+        end: SuggestionEnd,
+    },
+    ThreadSplitOff {
+        thread: ThreadId,
+        title: String,
     },
     SubthreadStarted {
         thread: ThreadId,
@@ -375,6 +419,7 @@ mod tests {
             ThreadId::made_at(1),
         );
         let (message, question) = (MessageId::made_at(1), QuestionId::made_at(1));
+        let suggestion = SuggestionId::made_at(1);
         let wait = WaitId::made_at(1);
         let choice = ModelChoice {
             model: "opus".into(),
@@ -488,6 +533,28 @@ mod tests {
                 choices: vec![text()],
                 pick: Some(0),
                 blocks: true,
+                offer: Some(Offer {
+                    title: text(),
+                    prompt: text(),
+                }),
+            },
+            EventKind::Suggested(Suggestion {
+                id: suggestion,
+                title: text(),
+                why: text(),
+                prompt: text(),
+            }),
+            EventKind::SuggestionOver {
+                id: suggestion,
+                end: SuggestionEnd::Started { thread },
+            },
+            EventKind::SuggestionOver {
+                id: suggestion,
+                end: SuggestionEnd::Here,
+            },
+            EventKind::ThreadSplitOff {
+                thread,
+                title: text(),
             },
             EventKind::Answered {
                 id: question,
@@ -584,9 +651,12 @@ mod tests {
                 EventKind::ThreadTold { .. } => 33,
                 EventKind::ThreadRead { .. } => 34,
                 EventKind::ThreadStopped { .. } => 35,
+                EventKind::Suggested(_) => 36,
+                EventKind::SuggestionOver { .. } => 37,
+                EventKind::ThreadSplitOff { .. } => 38,
             });
         }
-        assert_eq!(seen.len(), 36, "a kind is missing from the list");
+        assert_eq!(seen.len(), 39, "a kind is missing from the list");
         kinds
     }
 

@@ -1,11 +1,12 @@
 import type { BlockRef } from "./bridge.ts";
-import type { Block, CutOff, Id, ModelChoice, PlanItem, PrCard, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow } from "./proto.ts";
+import type { Block, CutOff, Id, ModelChoice, PlanItem, PrCard, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion } from "./proto.ts";
 
 export type Placed = { block: Block; ref: BlockRef };
 export type PlacedStep = Step & { seq: number; began: number | null; took: number | null; cutOff?: boolean };
 export type Answers = { question: string; device: Id; workedMs: number; steps: number };
 export type Subthread = { thread: Id; title: string; began: number; ended: number | null; end: SubthreadEnd; said: string; now: SubthreadNow | null; shownIn: string };
 export type SubthreadState = "needs-you" | "running" | "later" | SubthreadEnd;
+export type Suggested = Suggestion & { started: Id | null };
 export type Picture = Placed & { key: string; by: Step | string };
 
 export type Item = { key: string; at: number; rev: number } & (
@@ -18,12 +19,13 @@ export type Item = { key: string; at: number; rev: number } & (
   | { is: "card"; placed: Placed; by: Step | string }
   | { is: "question"; id: Id; question: string; choices: string[]; pick: number | null; state: "open" | "answered" | "dropped"; workedMs: number; steps: number }
   | { is: "subthreads"; threads: Subthread[] }
+  | { is: "suggestions"; all: Suggested[] }
   | { is: "pause"; window: string; until: number; auto: boolean; tries?: boolean; cutOff?: CutOff; signIn?: string; resumed: number | null; over: boolean }
   | { is: "pr"; pr: PullRequest; note: string; seq: number; canAct: boolean }
   | { is: "model"; choice: ModelChoice }
   | { is: "note"; text: string }
   | { is: "quiet"; text: string }
-  | { is: "contact"; did: "told" | "read" | "stopped"; thread: Id; title: string; message: string }
+  | { is: "contact"; did: "told" | "read" | "stopped" | "started"; thread: Id; title: string; message: string }
   | { is: "stopped"; canResume: boolean }
   | { is: "failed"; error: string }
 );
@@ -43,6 +45,7 @@ export interface Turn {
   answer: ItemOf<"said"> | ItemOf<"reply"> | null;
   plan: ItemOf<"plan"> | null;
   gallery: ItemOf<"gallery"> | null;
+  suggestions: ItemOf<"suggestions"> | null;
   end: ItemOf<"stopped"> | ItemOf<"failed"> | null;
   quiet: boolean;
   sinceLastMs: number | null;
@@ -80,7 +83,7 @@ export function elapsed(turn: Turn, now: number): number {
 
 export const answersOf = (item: Item | undefined) => (item?.is === "message" ? (item.answers ?? null) : null);
 
-const isMade = (item: Item) => item.is === "gallery" || item.is === "card";
+const isMade = (item: Item) => item.is === "gallery" || item.is === "card" || item.is === "suggestions";
 
 function isTalk(item: Item): boolean {
   switch (item.is) {
@@ -89,6 +92,8 @@ function isTalk(item: Item): boolean {
     case "question":
     case "note":
       return true;
+    case "contact":
+      return item.did === "started";
     case "pause":
       return !item.over;
     case "pr":

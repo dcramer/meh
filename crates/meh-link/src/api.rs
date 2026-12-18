@@ -12,8 +12,8 @@ use meh_proto::{
     event::{Event, Live, ModelChoice, Sender, SubthreadEnd},
     hlc::Stamp,
     id::{
-        BlobId, ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId,
-        WaitId,
+        BlobId, ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, SuggestionId,
+        ThreadId, WaitId,
     },
     known::Known,
     pr::{NewPr, PrCard, PrChange, PrDetail, PrId},
@@ -410,6 +410,14 @@ pub struct StartThread {
     pub title: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SuggestionAct {
+    Start,
+    Here,
+    Dismiss,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, strum::IntoStaticStr)]
 #[serde(tag = "do", rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
@@ -443,6 +451,10 @@ pub enum ThreadCommand {
     Answer {
         question: QuestionId,
         answer: String,
+    },
+    Suggestion {
+        suggestion: SuggestionId,
+        act: SuggestionAct,
     },
     Choose {
         choice: ModelChoice,

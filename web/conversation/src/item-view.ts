@@ -113,6 +113,7 @@ export class LineView implements ItemView {
       case "contact": {
         const open = drawThread(item, send);
         if (item.did === "told") return ["told", "Told ", open, ", ", ...drawSaid(words.quoted(item.message), send)];
+        if (item.did === "started") return ["told", "Started ", open, " in its own thread"];
         return item.did === "read" ? ["steps", "Read ", open] : ["stopped", "Stopped ", open];
       }
       case "stopped":

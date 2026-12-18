@@ -1,4 +1,5 @@
 pub mod definitions;
+mod plan;
 mod profiles;
 mod search;
 
@@ -247,6 +248,10 @@ impl Tools {
                         .to_owned(),
                 )
             }
+            "update_plan" => plan::update(desk, thread, read(arguments)?).await,
+            "thread_offer" => plan::offer(desk, thread, read(arguments)?).await,
+            "thread_suggest" => plan::suggest(desk, thread, read(arguments)?).await,
+            "thread_unsuggest" => plan::unsuggest(desk, thread, read(arguments)?).await,
             "reply" => {
                 let text = arguments["message"].as_str().ok_or("message is missing")?;
                 if text.trim().is_empty() {

@@ -654,6 +654,63 @@ async fn agents_reach_meh_through_mcp_and_people_through_the_command() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_new_task_gets_its_own_thread_when_the_person_says_so() {
+    let place = Place::with_a_gateway().await.with_a_project().await;
+    place.done("meh thread start 'Fix the race' --title Race");
+    let is_running = |said: &Said| said.out.contains("\nRunning\n  race");
+    place.until("meh", is_running).await;
+    let own = place.key_of_the_last_thread();
+
+    let step = |status: &str| json!([{"content": "Fix the footer", "status": status}]);
+    let plan = json!({"items": step("in_progress"), "scope": "new_task"});
+    let refused = place.use_tool(&own, "update_plan", plan);
+    assert!(refused.contains("thread_offer"), "{refused}");
+    let plan = json!({"items": step("in_progress"), "scope": "first_task"});
+    let planned = place.use_tool(&own, "update_plan", plan);
+    assert_eq!(planned, "Step 1 of 1 is in progress.");
+    let done = place.use_tool(&own, "update_plan", json!({"done": [1]}));
+    assert_eq!(done, "Every step is done.");
+
+    let task = json!({"title": "Fix the footer", "prompt": "Fix the footer on phones"});
+    let asked = place.use_tool(&own, "thread_offer", task);
+    assert!(asked.starts_with("Asked."), "{asked}");
+    let question = place.done("meh thread answer race").out;
+    assert!(question.contains("  1  New thread"), "{question}");
+    place.done("meh thread answer race 1");
+    until_heard(&place, "Fix the footer on phones", 1).await;
+    let threads = place.done("meh thread --json").json();
+    let its = threads.as_array().unwrap().iter();
+    let mut its = its.filter(|thread| thread["title"] == "Fix the footer");
+    let footer = its.next().unwrap();
+    assert!(footer["parent"].is_null(), "{footer}");
+    let follow = "meh thread follow race --deadline 1s";
+    let said = place.run(follow).out;
+    let split_off = "  started \"Fix the footer\" in its own thread\n";
+    assert!(said.contains(split_off), "{said}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_suggests_a_few_things_and_may_take_them_back() {
+    let place = Place::with_a_gateway().await.with_a_project().await;
+    place.done("meh thread start 'Fix the race' --title Race");
+    let is_running = |said: &Said| said.out.contains("\nRunning\n  race");
+    place.until("meh", is_running).await;
+    let own = place.key_of_the_last_thread();
+    let suggest = |title: &str| {
+        let what = json!({"title": title, "why": "It's broken.", "prompt": "Fix it"});
+        place.use_tool(&own, "thread_suggest", what)
+    };
+    for title in ["One", "Two", "Three"] {
+        assert!(suggest(title).starts_with("Suggested."));
+    }
+    assert!(suggest("one").starts_with("You suggested that already"));
+    assert!(suggest("Four").starts_with("3 suggestions in a turn"));
+    let take_back = || place.use_tool(&own, "thread_unsuggest", json!({"title": "Two"}));
+    assert_eq!(take_back(), "Taken back.");
+    assert!(take_back().starts_with("no suggestion called \"Two\" is open"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn only_a_person_at_a_terminal_is_asked() {
     let place = Place::with_a_gateway().await.with_a_project().await;
     place.done("meh thread start 'Fix the race' --title Race");

@@ -1,0 +1,281 @@
+use super::Answer;
+use crate::{
+    desk::Desk,
+    problem::Problem,
+    words::say,
+    worker::{
+        offers::{MOST_SUGGESTIONS, MayOffer},
+        plans::advanced,
+    },
+};
+use meh_proto::{
+    event::{EventKind, Offer, PlanItem, PlanStatus, SuggestionEnd},
+    id::ThreadId,
+};
+use serde::Deserialize;
+
+const MOST_STEPS: usize = 12;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Scope {
+    FirstTask,
+    Continuation,
+    NewTask,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Status {
+    Pending,
+    InProgress,
+    Completed,
+}
+
+#[derive(Debug, Deserialize)]
+struct Step {
+    content: String,
+    status: Status,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Update {
+    items: Option<Vec<Step>>,
+    scope: Option<Scope>,
+    #[serde(default)]
+    advance: bool,
+    #[serde(default)]
+    done: Vec<usize>,
+    start: Option<usize>,
+}
+
+#[derive(Deserialize)]
+pub struct NewTask {
+    title: String,
+    prompt: String,
+}
+
+#[derive(Deserialize)]
+pub struct Noticed {
+    title: String,
+    why: String,
+    prompt: String,
+}
+
+#[derive(Deserialize)]
+pub struct Stale {
+    title: String,
+}
+
+fn filled(text: &str, name: &str) -> Result<String, Problem> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(Problem::usage(format!("{name} is empty")));
+    }
+    Ok(text.to_owned())
+}
+
+fn whole(items: Vec<Step>) -> Result<Vec<PlanItem>, Problem> {
+    if items.is_empty() || items.len() > MOST_STEPS {
+        let why = format!("a plan has 1 to {MOST_STEPS} steps");
+        return Err(Problem::usage(why));
+    }
+    let item = |step: Step| {
+        Ok(PlanItem {
+            text: filled(&step.content, "a step's content")?,
+            status: match step.status {
+                Status::Pending => PlanStatus::Pending,
+                Status::InProgress => PlanStatus::Doing,
+                Status::Completed => PlanStatus::Done,
+            },
+        })
+    };
+    items.into_iter().map(item).collect()
+}
+
+fn moved_on(mut steps: Vec<PlanItem>, update: &Update) -> Result<Vec<PlanItem>, Problem> {
+    let all = steps.len();
+    if all == 0 {
+        return Err(Problem::usage("there's no plan yet: send items"));
+    }
+    if !update.advance && update.done.is_empty() && update.start.is_none() {
+        return Err(Problem::usage("send items, advance, done or start"));
+    }
+    let numbers = update.done.iter().chain(&update.start);
+    if numbers.into_iter().any(|step| !(1..=all).contains(step)) {
+        let why = format!("the plan has {all} steps, counted from 1. Nothing changed");
+        return Err(Problem::usage(why));
+    }
+    for step in &update.done {
+        steps[step - 1].status = PlanStatus::Done;
+    }
+    if let Some(step) = update.start {
+        steps[step - 1].status = PlanStatus::Doing;
+    }
+    Ok(if update.advance {
+        advanced(steps)
+    } else {
+        steps
+    })
+}
+
+fn standing(steps: &[PlanItem]) -> String {
+    let doing: Vec<_> = (1..)
+        .zip(steps)
+        .filter(|(_, step)| step.status == PlanStatus::Doing)
+        .map(|(at, _)| at.to_string())
+        .collect();
+    let all = steps.len();
+    match doing.as_slice() {
+        [] if steps.iter().all(|step| step.status == PlanStatus::Done) => {
+            "Every step is done.".to_owned()
+        }
+        [] => "No step is in progress.".to_owned(),
+        [one] => format!("Step {one} of {all} is in progress."),
+        many => format!(
+            "Steps {} of {all} are in progress. Keep one.",
+            many.join(", ")
+        ),
+    }
+}
+
+pub async fn update(desk: &Desk, thread: ThreadId, mut update: Update) -> Answer {
+    let worker = desk.worker();
+    let mut hint = "";
+    let items = match update.items.take() {
+        Some(items) => {
+            let items = whole(items)?;
+            if update.scope == Some(Scope::NewTask)
+                && worker.may_offer(thread).map_err(say)? == MayOffer::Yes
+            {
+                let why = "a new task starts with a question, not a plan: the person decides \
+                           if it gets a thread of its own";
+                return Err(Problem::refused(why).hint("thread_offer, and then end your turn"));
+            }
+            if update.scope.is_none() {
+                hint = " Send scope with the next whole plan.";
+            }
+            items
+        }
+        None => moved_on(worker.plan(thread).map_err(say)?, &update)?,
+    };
+    let said = standing(&items);
+    let plan = EventKind::Plan { items };
+    worker.record(thread, plan).await.map_err(say)?;
+    Ok(format!("{said}{hint}"))
+}
+
+pub async fn offer(desk: &Desk, thread: ThreadId, task: NewTask) -> Answer {
+    let worker = desk.worker();
+    let offer = Offer {
+        title: filled(&task.title, "title")?,
+        prompt: filled(&task.prompt, "prompt")?,
+    };
+    let here = "Do the task here: update_plan with the scope new_task, and then the work.";
+    match worker.may_offer(thread).map_err(say)? {
+        MayOffer::NobodyAsked => {
+            return Ok(format!(
+                "Not asked, because no person started this turn. {here}"
+            ));
+        }
+        MayOffer::Settled => {
+            return Ok(format!(
+                "Not asked again: the person already answered. {here}"
+            ));
+        }
+        MayOffer::Yes => {}
+    }
+    worker.offer(thread, offer).await.map_err(say)?;
+    Ok(
+        "Asked. Don't start the task. End your turn now, without repeating the question. If they \
+        choose to do it here, that comes as a message."
+            .to_owned(),
+    )
+}
+
+pub async fn suggest(desk: &Desk, thread: ThreadId, noticed: Noticed) -> Answer {
+    let worker = desk.worker();
+    let title = filled(&noticed.title, "title")?;
+    let why = filled(&noticed.why, "why")?;
+    let prompt = filled(&noticed.prompt, "prompt")?;
+    let open = worker.suggestions(thread).map_err(say)?;
+    if open
+        .iter()
+        .any(|its| its.title.eq_ignore_ascii_case(&title))
+    {
+        return Ok("You suggested that already, and it's still there. Carry on.".to_owned());
+    }
+    if worker.suggested_in_this_turn(thread).map_err(say)? >= MOST_SUGGESTIONS {
+        let why = format!("{MOST_SUGGESTIONS} suggestions in a turn are the most there can be");
+        return Err(Problem::refused(why).hint("mentioning it in your answer"));
+    }
+    let suggested = worker.suggest(thread, title, why, prompt).await;
+    suggested.map_err(say)?;
+    Ok(
+        "Suggested. Nothing starts until the person says so. Don't wait for it, and carry on."
+            .to_owned(),
+    )
+}
+
+pub async fn unsuggest(desk: &Desk, thread: ThreadId, stale: Stale) -> Answer {
+    let worker = desk.worker();
+    let open = worker.suggestions(thread).map_err(say)?;
+    let title = stale.title.trim();
+    let its = open
+        .iter()
+        .find(|its| its.title.eq_ignore_ascii_case(title));
+    let Some(its) = its else {
+        let why = format!("no suggestion called \"{title}\" is open. It may have been started");
+        return Err(Problem::from(why));
+    };
+    let end = SuggestionEnd::Withdrawn;
+    let ended = worker.end_suggestion(thread, its.id, end).await;
+    ended.map_err(say)?;
+    Ok("Taken back.".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn read(update: Value) -> Update {
+        serde_json::from_value(update).unwrap()
+    }
+
+    fn plan() -> Vec<PlanItem> {
+        let items = json!({"items": [
+            {"content": "Read it", "status": "in_progress"},
+            {"content": "Fix it", "status": "pending"},
+            {"content": "Test it", "status": "pending"},
+        ]});
+        whole(read(items).items.unwrap()).unwrap()
+    }
+
+    fn after(update: Value) -> Result<String, String> {
+        let steps = moved_on(plan(), &read(update));
+        steps
+            .map(|steps| standing(&steps))
+            .map_err(|problem| problem.text)
+    }
+
+    #[test]
+    fn a_plan_moves_on_by_number_or_by_one() {
+        let second = Ok("Step 2 of 3 is in progress.".to_owned());
+        assert_eq!(after(json!({"advance": true})), second);
+        assert_eq!(after(json!({"done": [1], "start": 2})), second);
+        let done = after(json!({"done": [1, 2, 3]}));
+        assert_eq!(done.unwrap(), "Every step is done.");
+        let two = after(json!({"start": 3})).unwrap();
+        assert_eq!(two, "Steps 1, 3 of 3 are in progress. Keep one.");
+    }
+
+    #[test]
+    fn a_step_that_isnt_there_changes_nothing() {
+        for update in [json!({"done": [4]}), json!({"start": 0}), json!({})] {
+            assert!(after(update.clone()).is_err(), "{update}");
+        }
+        assert!(moved_on(vec![], &read(json!({"advance": true}))).is_err());
+        assert!(whole(vec![]).is_err());
+    }
+}

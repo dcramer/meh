@@ -928,6 +928,10 @@ impl Shell {
             Said::CancelWait { wait } => {
                 self.tell(thread, ThreadCommand::CancelWait { wait: *wait }, cx)
             }
+            Said::Suggestion { suggestion, act } => {
+                let (suggestion, act) = (*suggestion, *act);
+                self.tell(thread, ThreadCommand::Suggestion { suggestion, act }, cx)
+            }
             Said::UpdateNow => {
                 let threads = &self.hub.read(cx).index.threads;
                 if let Some(worker) = threads.get(&thread).map(|it| it.worker) {

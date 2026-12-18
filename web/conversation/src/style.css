@@ -137,6 +137,15 @@ main { max-width: 700px; margin: 0 auto; padding-top: 4px; padding-bottom: calc(
 .subthreads p .link:focus-visible { outline-offset: -2px; }
 .subthreads p code { font-size: 12px; }
 .subthreads .facts { text-align: right; overflow-wrap: anywhere; }
+.suggestions { margin-inline: var(--hang, 0px); padding: 4px; border-radius: 8px; background: var(--raise); font-size: 13px; line-height: 20px; color: var(--quiet); }
+.suggestions .head { display: flex; align-items: center; justify-content: space-between; min-height: 28px; padding: 3px calc(var(--bleed) - 4px) 0; }
+.suggestions ul { list-style: none; }
+.suggestions li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px calc(var(--bleed) - 4px); }
+.suggestions .noticed { flex: 1 1 280px; min-width: 0; overflow-wrap: anywhere; }
+.suggestions .title { color: var(--text); font-weight: 600; }
+.suggestions .acts { display: flex; align-items: center; gap: 6px; }
+.suggestions .started { flex-wrap: nowrap; gap: 8px; }
+.suggestions code { font-size: 12px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; }
 .dot.is-failed { background: var(--failed); }
 .made .pr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0 10px; width: 100%; }

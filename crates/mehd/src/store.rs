@@ -9,7 +9,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_link::shared::Setup;
 use meh_proto::{
     content::{Block, Data, INLINE_LIMIT, Size},
-    event::{self, Event, EventKind, StepStatus, Usage},
+    event::{self, Event, EventKind, StepStatus, Suggestion, Usage},
     id::{BlobId, MessageId, ProjectId, QuestionId, ThreadId},
     thread::{ApplyError, Summary},
 };
@@ -134,6 +134,8 @@ pub struct Local {
     pub wakes: u32,
     #[serde(default)]
     pub next_turn_is_free: bool,
+    #[serde(default)]
+    pub new_task_is_settled: bool,
     #[serde(default)]
     pub unheard: Option<Unheard>,
     #[serde(default)]
@@ -330,15 +332,33 @@ impl Store {
         Ok(query.query_row([thread.to_string()], |row| row.get(0))?)
     }
 
-    pub fn question(&self, thread: ThreadId) -> Result<Option<String>> {
+    pub fn last_of(&self, thread: ThreadId, kind: &str) -> Result<Option<Event>> {
         let mut query = self.db.prepare_cached(
-            "SELECT body ->> '$.question' FROM events
-             WHERE thread = ?1 AND body ->> '$.kind' = 'asked'
+            "SELECT body FROM events WHERE thread = ?1 AND body ->> '$.kind' = ?2
              ORDER BY seq DESC LIMIT 1",
         )?;
-        Ok(query
-            .query_row([thread.to_string()], |row| row.get(0))
-            .optional()?)
+        let body: Option<String> = query
+            .query_row([thread.to_string().as_str(), kind], |row| row.get(0))
+            .optional()?;
+        Ok(body.map(|body| serde_json::from_str(&body)).transpose()?)
+    }
+
+    pub fn suggestions(&self, thread: ThreadId) -> Result<Vec<(u64, Suggestion)>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT body FROM events WHERE thread = ?1
+             AND body ->> '$.kind' IN ('suggested', 'suggestion_over') ORDER BY seq",
+        )?;
+        let rows = query.query_map([thread.to_string()], |row| row.get::<_, String>(0))?;
+        let mut open = vec![];
+        for row in rows {
+            let event: Event = serde_json::from_str(&row?)?;
+            match event.kind {
+                EventKind::Suggested(suggestion) => open.push((event.seq, suggestion)),
+                EventKind::SuggestionOver { id, .. } => open.retain(|(_, its)| its.id != id),
+                _ => {}
+            }
+        }
+        Ok(open)
     }
 
     pub fn unfinished_steps(&self, thread: ThreadId) -> Result<Vec<String>> {

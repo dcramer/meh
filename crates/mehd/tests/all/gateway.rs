@@ -866,6 +866,38 @@ async fn a_thread_is_named_once_after_what_you_asked() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_suggestion_becomes_a_thread_of_its_own_or_a_message_here() {
+    let remote = remote().await;
+    remote.ready().await;
+    let thread = remote.start("Fix the race").await;
+    let worker = remote.desk.worker();
+    for title in ["Fix the footer", "Fix the header", "Fix the menu"] {
+        let prompt = format!("{title} on phones");
+        let suggested = worker.suggest(thread, title.into(), "It's broken.".into(), prompt);
+        suggested.await.unwrap();
+    }
+    let open = || worker.suggestions(thread).unwrap();
+    let ids: Vec<_> = open().iter().map(|suggestion| suggestion.id).collect();
+    let act = async |at: usize, act: &str| {
+        let command = json!({"do": "suggestion", "suggestion": ids[at], "act": act});
+        let path = format!("/v1/threads/{thread}");
+        remote.app.post::<Value>(&path, &command).await
+    };
+
+    act(0, "start").await.unwrap();
+    assert!(act(0, "start").await.is_err(), "it was started already");
+    let id: ThreadId = ids[0].to_string().parse().unwrap();
+    let own = worker.summary(id).unwrap();
+    assert_eq!((own.title.as_str(), own.parent), ("Fix the footer", None));
+    assert!(told(&remote.desk, id).contains("Fix the footer on phones"));
+
+    act(1, "here").await.unwrap();
+    assert!(told(&remote.desk, thread).contains("Fix the header\\n\\nFix the header on phones"));
+    act(2, "dismiss").await.unwrap();
+    assert!(open().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_thread_is_only_open_while_an_app_shows_it() {
     let remote = remote().await;
     let (mut news, mut index) = remote.ready().await;

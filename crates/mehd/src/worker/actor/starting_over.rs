@@ -5,7 +5,7 @@ use crate::{
 };
 use meh_proto::{
     content::Block,
-    event::{EventKind, PlanStatus, Step, StepKind, StepStatus, TurnEnd},
+    event::{EventKind, Offer, PlanStatus, Step, StepKind, StepStatus, TurnEnd},
     id::{MessageId, QuestionId},
 };
 
@@ -48,6 +48,7 @@ struct Record {
     has_begun: bool,
     entries: Vec<Entry>,
     question: String,
+    offer: Option<Offer>,
     plan: Option<String>,
 }
 
@@ -267,12 +268,15 @@ impl Actor {
             EventKind::AgentMessage { content, .. } | EventKind::Replied { content, .. } => {
                 record.said(seq, "You", &content);
             }
-            EventKind::Asked { question, .. } => {
+            EventKind::Asked {
+                question, offer, ..
+            } => {
                 record.said(seq, "You asked", &[Block::text(&question)]);
                 record.question = question;
+                record.offer = offer;
             }
             EventKind::Answered { id, answer, .. } => {
-                let answered = answered(&record.question, &answer);
+                let answered = answered(&record.question, record.offer.as_ref(), &answer);
                 if !is_told_now(&answered) {
                     let answer = [Block::text(answer)];
                     let entry = record.said(seq, "The person answered", &answer);
@@ -283,6 +287,13 @@ impl Actor {
                 if let Some(doing) = doing(&step) {
                     record.done(seq, doing, &step.subject);
                 }
+            }
+            EventKind::Suggested(suggestion) => {
+                record.done(seq, "You suggested a thread", &suggestion.title);
+            }
+            EventKind::ThreadSplitOff { thread, title } => {
+                let who = format!("That task runs in its own thread, not here ({thread})");
+                record.done(seq, who, &title);
             }
             EventKind::SubthreadStarted { thread, title } => {
                 record.done(seq, format!("You started the thread {thread}"), &title);
