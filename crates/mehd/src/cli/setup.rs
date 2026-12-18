@@ -468,6 +468,7 @@ pub fn stop(out: Out) -> Result<()> {
 
 fn start_service(home: &Home, out: Out) -> Result<()> {
     let user = std::env::var("USER").unwrap_or_else(|_| "you".to_owned());
+    home.forget_failure()?;
     let started = service::start(&service::program()?, home);
     match started.map_err(|error| couldnt_start(&error.to_string()))? {
         service::Started::Service => {
@@ -516,7 +517,8 @@ async fn wait_for(home: &Home) -> Result<Value> {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    let why = last_words(&log::latest(home, 64 * 1024));
+    let why = home.last_failure();
+    let why = why.map(|why| why.trim_end_matches('.').to_owned());
     let text = why.as_ref().map_or_else(
         || "mehd didn't start".to_owned(),
         |why| format!("mehd didn't start: {why}"),
@@ -531,12 +533,6 @@ fn is_up(status: &Value) -> bool {
     status["gateway"]
         .as_array()
         .is_none_or(|addresses| !addresses.is_empty())
-}
-
-fn last_words(log: &str) -> Option<String> {
-    let last = log.lines().rev().find(|line| !line.trim().is_empty())?;
-    let why = last.strip_prefix("mehd: ")?.trim_end_matches('.');
-    Some(why.to_owned())
 }
 
 pub async fn owner(home: &Home, method: &'static str, params: Value) -> Result<Value> {
@@ -555,20 +551,6 @@ mod tests {
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
-
-    #[test]
-    fn a_daemon_that_gave_up_says_why() {
-        let log = "mehd: an older problem\n2026-12-15T18:05:24Z ERROR couldn't start\nmehd: another program already uses port 7433\n\n";
-        assert_eq!(
-            last_words(log).as_deref(),
-            Some("another program already uses port 7433")
-        );
-        assert_eq!(
-            last_words("mehd: an older problem\n2026-12-15T18:05:24Z  INFO started\n"),
-            None
-        );
-        assert_eq!(last_words(""), None);
-    }
 
     #[test]
     fn a_gateway_that_works_is_only_restarted_when_its_old_and_idle() {

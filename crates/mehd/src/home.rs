@@ -22,6 +22,23 @@ impl Home {
     pub fn accounts(&self) -> PathBuf {
         self.0.join("accounts")
     }
+    fn failure(&self) -> PathBuf {
+        self.0.join("run/failure")
+    }
+    pub fn keep_failure(&self, why: &str) -> io::Result<()> {
+        std::fs::create_dir_all(self.0.join("run"))?;
+        std::fs::write(self.failure(), why)
+    }
+    pub fn last_failure(&self) -> Option<String> {
+        let why = std::fs::read_to_string(self.failure()).ok()?;
+        Some(why).filter(|why| !why.is_empty())
+    }
+    pub fn forget_failure(&self) -> io::Result<()> {
+        match std::fs::remove_file(self.failure()) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
     pub async fn claim(&self) -> io::Result<File> {
         std::fs::create_dir_all(&self.0)?;
         let options = File::options()

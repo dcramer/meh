@@ -597,13 +597,19 @@ async fn a_gateway_that_others_know_keeps_its_port() {
     assert_eq!(place.join_as_script("robot").1.code, 0);
     place.done("meh stop");
     place.running = None;
-    let _another_program = std::net::TcpListener::bind(("127.0.0.1", place.port.number)).unwrap();
+    let another_program = std::net::TcpListener::bind(("127.0.0.1", place.port.number)).unwrap();
     let said = place.run("meh setup gateway --code K7Q4M2 --json");
     assert_eq!(said.code, 4);
     let Some(Reason::DidntStart { why: Some(why) }) = said.reason() else {
         panic!("{}", said.problem);
     };
-    assert!(why.contains("already uses port"), "{why}");
+    let taken = format!("another program already uses port {}", place.port.number);
+    assert_eq!(why, taken);
+
+    drop(another_program);
+    place.done("meh start");
+    assert!(!place.folder.join("home/.meh/run/failure").exists());
+    place.done("meh stop");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -31,6 +31,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("mehd: {error}");
+            let _ = config::home().keep_failure(&error.to_string());
             ExitCode::FAILURE
         }
     }
