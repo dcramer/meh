@@ -96,10 +96,18 @@ export class Tab {
     return metrics.find(({ name }) => name === "TaskDuration")!.value * 1000;
   }
 
-  async until<T = any>(code: string, ms = 5000): Promise<T> {
+  until<T = any>(code: string, ms = 5000): Promise<T> {
+    return this.#until(code, ms, () => this.run<T>(code));
+  }
+
+  untilInFrame<T = any>(code: string, ms = 5000): Promise<T> {
+    return this.#until(code, ms, async () => (this.#frames.size ? this.inFrame<T>(code) : null));
+  }
+
+  async #until<T>(code: string, ms: number, look: () => Promise<T | null>): Promise<T> {
     const end = Date.now() + ms;
     for (;;) {
-      const value = await this.run<T>(code);
+      const value = await look();
       if (value) return value;
       if (Date.now() > end) throw new Error(`Never became true: ${code}`);
       await sleep(50);

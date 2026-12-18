@@ -3,7 +3,7 @@ import { after, before, test } from "node:test";
 import type { Scene } from "../../dev/scenes.ts";
 import type { Event } from "../../src/proto.ts";
 import { type Tab, sleep } from "./chrome.ts";
-import { TOKEN, calls, start } from "./host.ts";
+import { TOKEN, calls, frame, start } from "./host.ts";
 
 let host: Awaited<ReturnType<typeof start>>;
 before(async () => void (host = await start()));
@@ -231,6 +231,23 @@ test("a page an agent made is as tall as what's in it, and grows with it", async
 test("a page as tall as its frame doesn't push it taller and taller", async () => {
   const { tab } = await host.open("tallPage");
   await tab.until(`return ${stageHeight} > 240`);
+  await sleep(500);
+  assert.equal(await tab.run(`return ${stageHeight}`), 304);
+});
+
+test("a page that loads before its frame has a size still gets its height", async () => {
+  const { tab } = await host.open("tallPage", {
+    before: `if (window === top) new MutationObserver(() => {
+      const frame = document.querySelector("iframe");
+      if (!frame || window.unsized) return;
+      window.unsized = frame;
+      frame.style.display = "none";
+    }).observe(document, { childList: true, subtree: true })`,
+  });
+  const loadedAt = await tab.untilInFrame<number[]>("return performance.getEntriesByType('navigation')[0].loadEventEnd > 0 && [innerWidth, innerHeight]");
+  assert.deepEqual(loadedAt, [0, 0]);
+  await tab.run(`${frame} unsized.style.removeProperty("display")`);
+  await tab.until(`return ${stageHeight} === 304`);
   await sleep(500);
   assert.equal(await tab.run(`return ${stageHeight}`), 304);
 });

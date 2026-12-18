@@ -10,7 +10,7 @@ export async function start() {
   const server = await serve();
   const chrome = await launch();
 
-  async function open(name: string, options: { theme?: Theme; motion?: Motion; width?: number; height?: number; edit?: (scene: Scene) => void } = {}) {
+  async function open(name: string, options: { before?: string; theme?: Theme; motion?: Motion; width?: number; height?: number; edit?: (scene: Scene) => void } = {}) {
     const tab = await chrome.tab();
     await tab.size(options.width ?? 1000, options.height ?? 900);
     await tab.inject(
@@ -18,6 +18,7 @@ export async function start() {
         window.ipc = { postMessage: (m) => (window === top ? window.posted.push(JSON.parse(m)) : top.postMessage({ stolen: m }, "*")) };
         if (window === top) addEventListener("message", (e) => { if (e.data?.stolen) window.posted.push(JSON.parse(e.data.stolen)) });`,
     );
+    if (options.before) await tab.inject(options.before);
     await tab.send("Page.navigate", { url: `${server.url}conversation.html` });
     await tab.until("return window.posted?.some((m) => m.call === 'ready')");
     const scene = structuredClone(scenes(Date.now())[name]!);

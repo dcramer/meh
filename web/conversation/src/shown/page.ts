@@ -9,6 +9,8 @@ function wear(theme: unknown) {
 let last: Measured | null = null;
 
 function measure() {
+  const hasNoSizeYet = innerWidth === 0 || innerHeight === 0;
+  if (hasNoSizeYet) return;
   const scrollbar = innerHeight - root.clientHeight;
   const below = root.scrollHeight > root.clientHeight ? root.scrollHeight : 0;
   const now = {
