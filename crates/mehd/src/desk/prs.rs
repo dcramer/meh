@@ -7,7 +7,10 @@ use crate::{
     worker::WorkerError,
     worktree::{self, Toward, Worktree},
 };
-use meh_link::api::{Ask, Report, Why};
+use meh_link::{
+    answer::Failure,
+    api::{Report, Why, ask},
+};
 use meh_proto::{
     event::{Awaited, Checks, EventKind},
     id::ThreadId,
@@ -75,7 +78,7 @@ impl Desk {
         title: &str,
         body: &str,
         draft: bool,
-    ) -> Result<PrDetail, String> {
+    ) -> Result<PrDetail, Failure> {
         let tree = self.worker().local(thread).map_err(say)?.worktree;
         let known = self.known_pr(thread).filter(PrDetail::is_open);
         self.push(&tree).await?;
@@ -96,12 +99,12 @@ impl Desk {
             body: body.to_owned(),
             draft,
         });
-        let opened = self.ask_for(Ask::OpenPr { new }).await?;
+        let opened = self.ask(ask::OpenPr { new }).await?;
         self.take_pr(thread, &opened).await.map_err(say)?;
         Ok(opened.is)
     }
 
-    pub async fn read_pr(&self, thread: ThreadId) -> Result<Option<Known<PrDetail>>, String> {
+    pub async fn read_pr(&self, thread: ThreadId) -> Result<Option<Known<PrDetail>>, Failure> {
         self.pr_at_most(thread, RECENT).await
     }
 
@@ -109,20 +112,20 @@ impl Desk {
         &self,
         thread: ThreadId,
         old: Duration,
-    ) -> Result<Option<Known<PrDetail>>, String> {
+    ) -> Result<Option<Known<PrDetail>>, Failure> {
         let Some(pr) = pr_of(&self.worker().summary(thread).map_err(say)?) else {
             return Ok(None);
         };
         let at_most_ms = old.as_millis() as u64;
-        let known = self.ask_for(Ask::Pr { pr, at_most_ms }).await?;
+        let known = self.ask(ask::Pr { pr, at_most_ms }).await?;
         self.take_pr(thread, &known).await.map_err(say)?;
         Ok(Some(known))
     }
 
-    pub async fn change_pr(&self, thread: ThreadId, change: PrChange) -> Result<PrDetail, String> {
+    pub async fn change_pr(&self, thread: ThreadId, change: PrChange) -> Result<PrDetail, Failure> {
         let pr = pr_of(&self.worker().summary(thread).map_err(say)?);
         let pr = pr.ok_or("this thread has no pull request")?;
-        let known = self.ask_for(Ask::ChangePr { pr, change }).await?;
+        let known = self.ask(ask::ChangePr { pr, change }).await?;
         self.take_pr(thread, &known).await.map_err(say)?;
         Ok(known.is)
     }

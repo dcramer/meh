@@ -26,7 +26,6 @@ use meh_proto::{
     id::{DeviceId, ThreadId},
     thread::Mark,
 };
-use serde::Deserialize as _;
 use std::{
     collections::BTreeSet,
     time::{Duration, Instant},
@@ -518,12 +517,9 @@ impl Hub {
             return;
         };
         let asked = link.tell_thread(thread, command.clone());
-        let is_archiving = command == ThreadCommand::Archive;
-        let answered = move |answer: &serde_json::Value, cx: &mut Context<Self>| {
-            if is_archiving
-                && let Ok(PutAway { unsaved }) = PutAway::deserialize(answer)
-                && !unsaved.is_empty()
-            {
+        let answered = move |put_away: &Option<PutAway>, cx: &mut Context<Self>| {
+            let unsaved = put_away.clone().unwrap_or_default().unsaved;
+            if !unsaved.is_empty() {
                 cx.emit(HubEvent::Unsaved(unsaved));
             }
         };

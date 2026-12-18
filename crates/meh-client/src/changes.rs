@@ -293,11 +293,7 @@ fn means(command: &ThreadCommand, summary: &Summary) -> Option<EventKind> {
         | ThreadCommand::Answer { .. }
         | ThreadCommand::Suggestion { .. }
         | ThreadCommand::DontResume
-        | ThreadCommand::StartAnyway
-        | ThreadCommand::Panels
-        | ThreadCommand::Panel { .. }
-        | ThreadCommand::App { .. }
-        | ThreadCommand::Fetch { .. } => None,
+        | ThreadCommand::StartAnyway => None,
     }
 }
 
@@ -338,10 +334,6 @@ impl Change {
             },
             ThreadCommand::StartAnyway => format!("start {it}"),
             ThreadCommand::DontResume => format!("leave {it} stopped"),
-            ThreadCommand::Panels
-            | ThreadCommand::Panel { .. }
-            | ThreadCommand::App { .. }
-            | ThreadCommand::Fetch { .. } => "do that".into(),
         };
         format!("Couldn't {did}")
     }

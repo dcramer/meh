@@ -77,7 +77,7 @@
 - A file that's part of one other goes in its folder, like `desk/waits.rs`. What several share stays
   beside them, never inside one of them: `rows.rs`, not `settings/rows.rs`.
 - More than about 600 lines of tests go in `foo/tests.rs`.
-- App and `mehd` can be different versions. A new field in `crates/meh-link/src/api.rs` or
+- App and `mehd` can be different versions. A new field in `crates/meh-link/src/api.rs`, `api/` or
   `crates/meh-proto` needs `#[serde(default)]`.
 - A change to a database is a new step at the end of its `STEPS`, with a test that takes old data
   through it. Never change or remove a step that's on `main`. `crates/mehd/src/migrate.rs` runs them.

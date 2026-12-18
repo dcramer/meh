@@ -1,6 +1,7 @@
 use super::{Context, Panel, plural, show};
 use crate::words::say;
 use crate::{adapter::Reply, worktree};
+use meh_link::answer::Failure;
 use meh_proto::{
     content::Block,
     ui::{Button, Glance, Row, Shown, Tab, View},
@@ -48,7 +49,7 @@ impl Panel for Changes {
         })
     }
 
-    fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown> {
+    fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown, Failure> {
         Box::pin(async move {
             if action.is_null() {
                 return overview(&context).await.map(show);
@@ -72,7 +73,7 @@ impl Panel for Changes {
     }
 }
 
-async fn diff(context: &Context<'_>, path: &str) -> Result<View, String> {
+async fn diff(context: &Context<'_>, path: &str) -> Result<View, Failure> {
     let tree = context
         .desk
         .worker()
@@ -88,7 +89,7 @@ async fn diff(context: &Context<'_>, path: &str) -> Result<View, String> {
     })
 }
 
-async fn overview(context: &Context<'_>) -> Result<View, String> {
+async fn overview(context: &Context<'_>) -> Result<View, Failure> {
     let Context { desk, thread, .. } = *context;
     let local = desk.worker().local(thread).map_err(say)?;
     if local.removed {

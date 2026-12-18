@@ -6,7 +6,8 @@ use crate::{
     problem::{Problem, Result},
 };
 use meh_link::{
-    api::{Index, ThreadCommand, WorkerCommand},
+    answer::Request,
+    api::{ForThread, Index, WorkerCommand},
     client::{Client, ClientError, Paired, Stream},
     keys::DeviceKey,
     pairing::Bytes,
@@ -134,7 +135,7 @@ pub fn problem(error: ClientError, gateway_is_here: bool) -> Problem {
         ClientError::Refused { status, .. } => match status {
             401 | 403 => Problem::refused(text),
             503 => Problem::unreachable(text),
-            _ if text.ends_with("took too long to answer") => Problem::timed_out(text),
+            504 => Problem::timed_out(text),
             _ => text.into(),
         },
         ClientError::TooOld => Problem::from(text).hint(INSTALL_AGAIN),
@@ -216,19 +217,22 @@ impl Reach {
         self.told(self.client.stream(path).await)
     }
 
-    pub async fn tell(&self, thread: ThreadId, command: &ThreadCommand) -> Result<()> {
+    pub async fn tell<R: Request + Into<ForThread>>(
+        &self,
+        thread: ThreadId,
+        request: R,
+    ) -> Result<R::Reply> {
         let path = format!("/v1/threads/{thread}");
-        self.post::<serde_json::Value>(&path, command)
-            .await
-            .map(drop)
+        self.post(&path, &request.into()).await
     }
 
-    pub async fn worker<T: DeserializeOwned>(
+    pub async fn worker<R: Request + Into<WorkerCommand>>(
         &self,
         worker: DeviceId,
-        command: &WorkerCommand,
-    ) -> Result<T> {
-        self.post(&format!("/v1/workers/{worker}"), command).await
+        request: R,
+    ) -> Result<R::Reply> {
+        let path = format!("/v1/workers/{worker}");
+        self.post(&path, &request.into()).await
     }
 
     pub async fn change(&self, op: Op) -> Result<()> {
@@ -342,7 +346,7 @@ mod tests {
             (refused(503, "gpu-01 is offline"), Exit::Unreachable),
             (refused(403, "this device was removed"), Exit::Refused),
             (
-                refused(409, "gpu-01 took too long to answer"),
+                refused(504, "gpu-01 took too long to answer"),
                 Exit::TimedOut,
             ),
             (refused(409, "it has no question"), Exit::Failed),

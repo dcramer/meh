@@ -1,0 +1,227 @@
+use super::{Ask, ForThread, Order, Report, What, WorkerCommand};
+use crate::answer::Failure;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+
+const T: &str = "00000000050000000000000000";
+const OTHER: &str = "00000000060000000000000000";
+
+fn same<R: Serialize + DeserializeOwned>(sent: &Value) {
+    let read = serde_json::from_value::<R>(sent.clone());
+    let read = read.unwrap_or_else(|error| panic!("{error} in {sent}"));
+    assert_eq!(serde_json::to_value(read).unwrap(), *sent);
+}
+
+fn start() -> Value {
+    json!({
+        "id": T, "on": {"on": "computer", "id": T}, "project": T, "profile": T,
+        "choice": {"model": "opus"}, "content": [], "parent": OTHER,
+        "sender": {"thread": OTHER, "title": "a"}, "title": "b"
+    })
+}
+
+fn commits() -> Value {
+    json!({"branch": "a", "commit": "b", "bundle": "aGk="})
+}
+
+fn finished() -> Value {
+    json!({"thread": T, "parent": OTHER, "title": "a", "summary": "b", "end": "stopped"})
+}
+
+fn pr() -> Value {
+    json!({
+        "is": {
+            "node": "n", "number": 1, "url": "https://github.com/a/b/pull/1", "title": "t",
+            "branch": "b", "state": "open", "checks": [], "reviews": [], "comments": [],
+            "mergeable": "yes", "changes_requested": false, "size": null, "yours": true,
+            "head": "h", "merges_by": "merge"
+        },
+        "as_of_ms": 1
+    })
+}
+
+fn moved() -> Value {
+    let key = serde_json::to_value(crate::keys::DeviceKey::generate().public()).unwrap();
+    json!({"gateway": T, "key": key, "name": "a", "addresses": ["b:1"], "certificate": "aGk="})
+}
+
+fn thread_commands() -> Vec<Value> {
+    vec![
+        json!({"do": "send", "id": T, "content": [], "from": {"thread": T, "title": "a"}}),
+        json!({"do": "send", "content": []}),
+        json!({"do": "edit", "message": T, "content": []}),
+        json!({"do": "remove", "message": T}),
+        json!({"do": "move", "message": T, "before": OTHER}),
+        json!({"do": "cancel_wait", "wait": T}),
+        json!({"do": "stop_task", "task": "t"}),
+        json!({"do": "interrupt"}),
+        json!({"do": "answer", "question": T, "answer": "yes"}),
+        json!({"do": "suggestion", "suggestion": T, "act": "here"}),
+        json!({"do": "choose", "choice": {"model": "opus", "effort": "high"}}),
+        json!({"do": "rename", "title": "a"}),
+        json!({"do": "dont_resume"}),
+        json!({"do": "start_anyway"}),
+        json!({"do": "pin", "pinned": true}),
+        json!({"do": "read", "upto": 3}),
+        json!({"do": "unread"}),
+        json!({"do": "archive"}),
+        json!({"do": "drop_folder"}),
+        json!({"do": "restore"}),
+        json!({"do": "keep"}),
+        json!({"do": "delete"}),
+        json!({"do": "panels"}),
+        json!({"do": "panel", "panel": "changes", "action": null}),
+        json!({"do": "app", "seq": 1, "index": 2, "method": "tools/call", "params": {"a": 1.5}}),
+        json!({"do": "fetch", "fetch": {"port": 1, "method": "GET", "path": "/", "headers": [["a", "b"]], "body": "aGk="}}),
+    ]
+}
+
+fn worker_commands() -> Vec<Value> {
+    vec![
+        json!({"do": "find_repositories"}),
+        json!({"do": "find_clone_folders"}),
+        json!({"do": "checkout", "project": T, "path": "/a"}),
+        json!({"do": "clone_to", "folder": null}),
+        json!({"do": "find_accounts"}),
+        json!({"do": "find_servers"}),
+        json!({"do": "use_agent", "harness": "codex", "on": true}),
+        json!({"do": "models", "profile": T}),
+        json!({"do": "set_key", "harness": "codex", "key": "k"}),
+        json!({"do": "sign_in", "harness": "codex", "profile": null}),
+        json!({"do": "use_agent_platform", "project": "p", "location": "l"}),
+        json!({"do": "usage", "since_ms": 1}),
+        json!({"do": "load"}),
+        json!({"do": "debug_report"}),
+        json!({"do": "look_for_update"}),
+        json!({"do": "update"}),
+        json!({"do": "take_build", "build": {"file": "f", "version": "1.2.3", "sum": "s", "size": 1, "proof": null}}),
+        json!({"do": "take_part", "at": 1, "bytes": "aGk=", "packed": true}),
+        json!({"do": "could_host"}),
+        json!({"do": "can_reach", "addresses": ["a:1"]}),
+        json!({"do": "terminal", "terminal": "t", "action": {"action": "read"}}),
+        json!({"do": "terminal", "terminal": "t", "action": {"action": "type", "bytes": "aGk="}}),
+        json!({"do": "terminal", "terminal": "t", "action": {"action": "close"}}),
+    ]
+}
+
+fn asks() -> Vec<Value> {
+    vec![
+        json!({"ask": "computers", "project": T}),
+        json!({"ask": "profiles", "project": T, "only": null}),
+        json!({"ask": "threads", "project": T}),
+        json!({"ask": "start", "start": start(), "from": commits()}),
+        json!({"ask": "thread", "thread": T, "command": {"do": "interrupt"}}),
+        json!({"ask": "describe", "thread": T, "limit": 3, "at": 7}),
+        json!({"ask": "search", "search": {"words": "a", "project": T}}),
+        json!({"ask": "commits", "thread": T}),
+        json!({"ask": "finished", "finished": finished()}),
+        json!({"ask": "pr", "pr": "a/b#1", "at_most_ms": 5}),
+        json!({"ask": "open_pr", "new": {"repository": "a/b", "from": "a/b", "branch": "c", "title": "t", "body": "", "draft": true}}),
+        json!({"ask": "change_pr", "pr": "a/b#1", "change": {"do": "merge"}}),
+        json!({"ask": "github_token"}),
+    ]
+}
+
+fn orders() -> Vec<Value> {
+    let state = serde_json::to_value(crate::shared::State::default()).unwrap();
+    let mut all = vec![
+        json!({"what": "state", "state": state}),
+        json!({"what": "release", "release": "1.2.3"}),
+        json!({"what": "notice", "notice": "n"}),
+        json!({"what": "lend", "lent": {"a": "b"}}),
+        json!({"what": "try_chat_gpt", "account": {"type": "chat_gpt", "id": "a", "email": null}, "lent": {}}),
+        json!({"what": "look_at_connector", "connector": T, "lent": {}}),
+        json!({"what": "secrets_of_found", "found": "f"}),
+        json!({"what": "take_over", "to": moved(), "database": "aGk=", "secrets": {}}),
+        json!({"what": "moved", "to": moved()}),
+        json!({"what": "pr", "pr": pr()}),
+        json!({"what": "start", "start": start(), "from": commits()}),
+        json!({"what": "start", "start": start()}),
+        json!({"what": "read", "thread": T, "after": 1, "limit": 2}),
+        json!({"what": "read", "thread": T, "after": 1, "limit": 2, "brief": true}),
+        json!({"what": "turns", "thread": T, "before": 9, "limit": 2}),
+        json!({"what": "turns", "thread": T, "limit": 2}),
+        json!({"what": "turn", "thread": T, "at": 3}),
+        json!({"what": "blob", "thread": T, "blob": T}),
+        json!({"what": "watch", "thread": T, "watch": true}),
+        json!({"what": "answered", "ask": 4, "result": {"Ok": {"a": [1, null]}}}),
+        json!({"what": "answered", "ask": 4, "result": {"Err": "atlas is offline"}}),
+        json!({"what": "describe", "thread": T, "limit": 3}),
+        json!({"what": "search", "search": {"words": "a"}}),
+        json!({"what": "commits", "thread": T}),
+        json!({"what": "finished", "finished": finished()}),
+        json!({"what": "archive_with_parent", "thread": T}),
+    ];
+    let commands = thread_commands().into_iter();
+    all.extend(commands.map(|it| json!({"what": "thread", "thread": T, "command": it})));
+    let commands = worker_commands().into_iter();
+    all.extend(commands.map(|it| json!({"what": "worker", "command": it})));
+    all
+}
+
+#[test]
+fn every_request_is_sent_as_other_releases_read_it() {
+    thread_commands().iter().for_each(same::<ForThread>);
+    worker_commands().iter().for_each(same::<WorkerCommand>);
+    asks().iter().for_each(same::<Ask>);
+    for what in orders() {
+        same::<What>(&what);
+        let mut order = what;
+        order["id"] = json!(1);
+        order["device"] = json!(T);
+        same::<Order>(&order);
+    }
+    for ask in asks() {
+        same::<Report>(&json!({"report": "ask", "ask": 2, "what": ask}));
+    }
+}
+
+#[test]
+fn every_answer_is_sent_as_other_releases_read_it() {
+    let answered = |result: Value| {
+        same::<Report>(&json!({"report": "answer", "order": 1, "result": result}));
+        same::<What>(&json!({"what": "answered", "ask": 1, "result": result}));
+    };
+    answered(json!({"Ok": null}));
+    answered(json!({"Ok": {"a": [1.5, "b"]}}));
+    answered(json!({"Err": "it's gone"}));
+}
+
+#[test]
+fn a_failures_kind_is_beside_words_that_older_releases_still_read() {
+    let sent =
+        json!({"report": "answer", "order": 1, "result": {"Err": "gone"}, "kind": "no_thread"});
+    same::<Report>(&sent);
+    #[derive(Deserialize)]
+    struct Older {
+        result: Result<Value, String>,
+    }
+    let older = Older::deserialize(sent).unwrap();
+    assert_eq!(older.result, Err("gone".to_owned()));
+}
+
+#[test]
+fn a_kind_of_failure_from_a_newer_release_is_just_a_failure() {
+    let sent =
+        json!({"report": "answer", "order": 1, "result": {"Err": "no room"}, "kind": "full"});
+    let Report::Answer { result, .. } = serde_json::from_value(sent).unwrap() else {
+        panic!("not an answer");
+    };
+    assert_eq!(result, Err(Failure::from("no room")));
+}
+
+#[test]
+fn requests_ignore_a_newer_releases_extra_fields() {
+    for mut order in orders() {
+        order["later"] = json!(true);
+        if order["command"].is_object() {
+            order["command"]["later"] = json!(true);
+        }
+        let read = serde_json::from_value::<What>(order.clone());
+        assert!(read.is_ok(), "{order}");
+    }
+    for mut ask in asks() {
+        ask["later"] = json!(true);
+        assert!(serde_json::from_value::<Ask>(ask.clone()).is_ok(), "{ask}");
+    }
+}

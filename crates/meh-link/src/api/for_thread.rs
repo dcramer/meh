@@ -1,0 +1,142 @@
+use super::{Fetched, PutAway, SuggestionAct};
+use crate::answer::{Request, requests};
+use meh_proto::{
+    content::Block,
+    event::{ModelChoice, Sender},
+    id::{MessageId, QuestionId, SuggestionId, WaitId},
+    ui::{Shown, Tab},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, strum::IntoStaticStr)]
+#[serde(tag = "do", rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum ThreadCommand {
+    Send {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<MessageId>,
+        content: Vec<Block>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<Sender>,
+    },
+    Edit {
+        message: MessageId,
+        content: Vec<Block>,
+    },
+    Remove {
+        message: MessageId,
+    },
+    Move {
+        message: MessageId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<MessageId>,
+    },
+    CancelWait {
+        wait: WaitId,
+    },
+    StopTask {
+        task: String,
+    },
+    Interrupt,
+    Answer {
+        question: QuestionId,
+        answer: String,
+    },
+    Suggestion {
+        suggestion: SuggestionId,
+        act: SuggestionAct,
+    },
+    Choose {
+        choice: ModelChoice,
+    },
+    Rename {
+        title: String,
+    },
+    DontResume,
+    StartAnyway,
+    Pin {
+        pinned: bool,
+    },
+    Read {
+        upto: u64,
+    },
+    Unread,
+    Archive,
+    DropFolder,
+    Restore,
+    Keep,
+    Delete,
+}
+
+impl Request for ThreadCommand {
+    type Reply = Option<PutAway>;
+}
+
+impl ThreadCommand {
+    pub fn describe(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::Send { .. } => "sent a message to",
+            Self::Edit { .. } => "changed a queued message in",
+            Self::Remove { .. } => "removed a queued message from",
+            Self::Move { .. } => "moved a queued message in",
+            Self::CancelWait { .. } => "cancelled a wait in",
+            Self::StopTask { .. } => "stopped something in the background of",
+            Self::Interrupt => "interrupted",
+            Self::Answer { .. } => "answered",
+            Self::Suggestion { .. } => "acted on a suggestion in",
+            Self::Choose { .. } => "changed the model of",
+            Self::Rename { .. } => "renamed",
+            Self::StartAnyway => "didn't let an update hold",
+            Self::DontResume => "told not to resume",
+            Self::Pin { pinned: true } => "pinned",
+            Self::Pin { pinned: false } => "unpinned",
+            Self::Archive => "archived",
+            Self::DropFolder => "let go of the folder of",
+            Self::Restore => "restored",
+            Self::Keep => "kept",
+            Self::Delete => "deleted",
+            Self::Read { .. } | Self::Unread => return None,
+        })
+    }
+}
+
+requests! {
+    #[serde(
+        tag = "do",
+        rename_all = "snake_case",
+        expecting = "a thread takes no such request, or a field of it is missing or wrong"
+    )]
+    pub enum ForThread {
+        Panels {} => Vec<Tab>;
+        Panel { panel: String, action: Value } => Shown;
+        App { seq: u64, index: usize, method: String, params: Value } => Value;
+        Fetch { fetch: super::Fetch } => Fetched;
+        #[serde(untagged)]
+        ThreadCommand;
+    }
+}
+
+impl ForThread {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::ThreadCommand(command) => command.into(),
+            other => other.into(),
+        }
+    }
+
+    pub fn describe(&self) -> Option<String> {
+        match self {
+            Self::ThreadCommand(command) => command.describe().map(str::to_owned),
+            Self::Panel(Panel { panel, action }) if !action.is_null() => {
+                Some(format!("used {panel} in"))
+            }
+            Self::App(_) => Some("used an inline app in".to_owned()),
+            Self::Panels(_) | Self::Panel(_) | Self::Fetch(_) => None,
+        }
+    }
+
+    pub fn is_ongoing(&self) -> bool {
+        matches!(self, Self::Panel(_) | Self::App(_))
+    }
+}

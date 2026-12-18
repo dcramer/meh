@@ -17,11 +17,12 @@ use axum::{
     routing::{any, get, post},
 };
 use meh_link::{
+    answer::{Failure, FailureKind},
     api::{
-        BecomeWorker, BlobReply, ChatGptStarted, Expect, Expected, FinishChatGpt, FinishSignIn,
+        BecomeWorker, ChatGptStarted, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
         Linked, MoveGateway, Moved, News, OLDEST_API, PairFinish, PairStart, Problem, Report,
         SetSecret, Settle, SignIn, SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeIn,
-        TakeSecrets, ThreadCommand, TurnPage, WantCode, WorkerCommand,
+        TakeSecrets, TurnPage, WantCode, WorkerCommand,
     },
     client::{SYSTEM, USER_AGENT},
     listen::encrypt,
@@ -69,9 +70,18 @@ impl IntoResponse for GatewayError {
             Self::Pairing(PairError::Expired) => StatusCode::GONE,
             Self::Pairing(PairError::BadCode) | Self::Refused(_) => StatusCode::BAD_REQUEST,
             Self::NoThread => StatusCode::NOT_FOUND,
-            Self::Offline(_) | Self::Moving(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Offline(_)
+            | Self::Moving(_)
+            | Self::Worker(Failure {
+                kind: FailureKind::Unreachable,
+                ..
+            }) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Moved(_) => StatusCode::MISDIRECTED_REQUEST,
-            Self::TooSlow(_) => StatusCode::GATEWAY_TIMEOUT,
+            Self::TooSlow(_)
+            | Self::Worker(Failure {
+                kind: FailureKind::TimedOut,
+                ..
+            }) => StatusCode::GATEWAY_TIMEOUT,
             Self::Worker(_) | Self::ChatGpt(_) | Self::SignIn(_) | Self::SetUpAlready(_) => {
                 StatusCode::CONFLICT
             }
@@ -282,7 +292,7 @@ async fn start(
     State(gateway): State<Gateway>,
     Caller(device): Caller,
     Json(start): Json<StartThread>,
-) -> Result<Json<Value>> {
+) -> Result<Json<ThreadId>> {
     gateway.start(device, start).await.map(Json)
 }
 
@@ -290,7 +300,7 @@ async fn command(
     State(gateway): State<Gateway>,
     Caller(device): Caller,
     Path(thread): Path<ThreadId>,
-    Json(command): Json<ThreadCommand>,
+    Json(command): Json<ForThread>,
 ) -> Result<Json<Value>> {
     gateway.command(device, thread, command).await.map(Json)
 }
@@ -301,7 +311,10 @@ async fn worker(
     Path(worker): Path<DeviceId>,
     Json(command): Json<WorkerCommand>,
 ) -> Result<Json<Value>> {
-    gateway.ask_worker(device, worker, command).await.map(Json)
+    gateway
+        .command_worker(device, worker, command)
+        .await
+        .map(Json)
 }
 
 async fn move_gateway(
@@ -510,7 +523,7 @@ async fn pull_request(
     Query(AtMost { at_most }): Query<AtMost>,
 ) -> Result<Json<Known<PrDetail>>> {
     let id = PrId::new(&format!("{owner}/{repository}"), number);
-    let id = id.map_err(|error| GatewayError::Worker(error.to_string()))?;
+    let id = id.map_err(|error| Failure::from(error.to_string()))?;
     gateway
         .pr(&id, Duration::from_secs(at_most))
         .await
@@ -579,9 +592,7 @@ async fn blob(
     Caller(device): Caller,
     Path((thread, blob)): Path<(ThreadId, BlobId)>,
 ) -> Result<Response> {
-    let reply = gateway.blob(device, thread, blob).await?;
-    let blob: BlobReply =
-        serde_json::from_value(reply).map_err(|e| GatewayError::Worker(e.to_string()))?;
+    let blob = gateway.blob(device, thread, blob).await?;
     let mut headers = HeaderMap::new();
     let mime = blob
         .mime
@@ -801,7 +812,7 @@ async fn reports(
         reports: Vec<Value>,
     }
     let Loose { link, reports } =
-        serde_json::from_slice(&body).map_err(|e| GatewayError::Worker(e.to_string()))?;
+        serde_json::from_slice(&body).map_err(|e| Failure::from(e.to_string()))?;
     let known = |report| serde_json::from_value::<Report>(report).ok();
     let reports = reports.into_iter().filter_map(known).collect();
     gateway.report(worker, link, reports).map(Json)

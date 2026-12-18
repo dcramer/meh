@@ -23,7 +23,7 @@ use meh_client::{
     words::{self, Room},
 };
 use meh_link::{
-    api::{StartThread, ThreadCommand, WorkerCommand},
+    api::{StartThread, ThreadCommand, for_worker},
     place,
 };
 use meh_proto::{
@@ -328,7 +328,7 @@ impl Shell {
         if !ready || !self.composer.asked.insert((worker, profile)) {
             return;
         }
-        let asked = link.ask_worker::<Vec<Model>>(worker, WorkerCommand::Models { profile });
+        let asked = link.ask_worker(worker, for_worker::Models { profile });
         self.ask_either(
             asked,
             window,

@@ -16,7 +16,12 @@ use crate::{
 };
 use definitions::definitions;
 use meh_link::{
-    api::{Ask as AskGateway, Listed, StartThread, ThreadCommand, family},
+    answer::{Failure, FailureKind},
+    api::{
+        Listed, StartThread, ThreadCommand,
+        ask::{self, KnownComputer},
+        family, order,
+    },
     load::Load,
     place,
     shared::{State, Where},
@@ -31,10 +36,7 @@ use meh_proto::{
 use search::search;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, OnceLock},
-};
+use std::sync::{Arc, OnceLock};
 use tracing::Instrument;
 
 #[derive(Default)]
@@ -185,13 +187,12 @@ impl Tools {
                 let said = if listed.worker == desk.own() {
                     describe(desk, which, limit, at)?
                 } else {
-                    let what = AskGateway::Describe {
+                    let what = order::Describe {
                         thread: which,
                         limit,
                         at,
                     };
-                    let said = desk.ask(what).await.map_err(from_the_gateways_words)?;
-                    let said = said.as_str().unwrap_or_default();
+                    let said = desk.ask(what).await?;
                     let work = work(desk, thread, which, &listed).await;
                     format!("{said}\n\n{work}")
                 };
@@ -436,21 +437,16 @@ fn without_saying_if_another_project_has_it(problem: Problem, wanted: &str) -> P
 }
 
 async fn everyone(desk: &Desk, own: ThreadId) -> problem::Result<Vec<Named>> {
-    #[derive(Deserialize)]
-    struct Branch {
-        branch: Option<String>,
-    }
     let project = desk.worker().project(own).map_err(say)?;
     let threads = desk.project_threads(project).await?;
-    let elsewhere = desk.ask(AskGateway::Threads { project }).await;
-    let elsewhere = elsewhere.and_then(|all| serde_json::from_value(all).map_err(say));
-    let mut branches: BTreeMap<ThreadId, Branch> = elsewhere.unwrap_or_default();
+    let elsewhere = desk.ask(ask::Threads { project }).await;
+    let mut elsewhere = elsewhere.unwrap_or_default();
     let name = |state: State| state.projects.get(&project).map(|it| it.name.clone());
     let project = name(desk.state()).unwrap_or_default();
     let named = threads.into_iter().map(|(id, listed)| {
         let here = desk.worker().local(id).ok();
         let branch = here.map(|local| local.worktree.branch);
-        let there = || branches.remove(&id).and_then(|thread| thread.branch);
+        let there = || elsewhere.remove(&id).and_then(|thread| thread.branch);
         let branch = branch.or_else(there).filter(|branch| !branch.is_empty());
         Named {
             id,
@@ -478,31 +474,18 @@ fn with_minutes(mut arguments: Value) -> problem::Result<Value> {
     Ok(arguments)
 }
 
-fn from_the_gateways_words(text: String) -> Problem {
-    let is_gone = text.ends_with(" is offline") || text.starts_with("meh can't reach");
-    if is_gone {
-        Problem::unreachable(text)
-    } else if text.ends_with("took too long to answer") {
-        Problem::timed_out(text)
-    } else {
-        text.into()
-    }
-}
-
 fn introduced(from: &Sender, message: &str) -> String {
     let title = &from.title;
     format!("From the thread \"{title}\", not the person:\n\n{message}")
 }
 
 async fn tell(desk: &Desk, thread: ThreadId, command: ThreadCommand) -> problem::Result<()> {
-    let told = desk.ask(AskGateway::Thread { thread, command }).await;
-    told.map(drop).map_err(from_the_gateways_words)
+    desk.ask(ask::Thread { thread, command }).await?;
+    Ok(())
 }
 
-pub const NO_THREAD: &str = "no such thread in this project";
-
-pub async fn find(desk: &Desk, from: ThreadId, to: ThreadId) -> Result<Listed, String> {
-    let nothing = || NO_THREAD.to_owned();
+pub async fn find(desk: &Desk, from: ThreadId, to: ThreadId) -> Result<Listed, Failure> {
+    let nothing = || Failure::new(FailureKind::NoThread, "no such thread in this project");
     let worker = desk.worker();
     let project = worker.project(from).map_err(say)?;
     if let Ok(its) = worker.project(to) {
@@ -531,18 +514,9 @@ pub async fn work(desk: &Desk, own: ThreadId, thread: ThreadId, listed: &Listed)
     }
 }
 
-#[derive(Deserialize)]
-struct Known {
-    #[serde(flatten)]
-    its: place::Computer,
-    #[serde(default)]
-    gone_ms: Option<u64>,
-}
-
-async fn known_computers(desk: &Desk, thread: ThreadId) -> problem::Result<Vec<Known>> {
+async fn known_computers(desk: &Desk, thread: ThreadId) -> problem::Result<Vec<KnownComputer>> {
     let project = desk.worker().project(thread).map_err(say)?;
-    let all = desk.ask(AskGateway::Computers { project }).await;
-    Ok(serde_json::from_value(all.map_err(from_the_gateways_words)?).map_err(say)?)
+    Ok(desk.ask(ask::Computers { project }).await?)
 }
 
 fn or_none(lines: Vec<String>) -> String {
@@ -556,7 +530,7 @@ fn or_none(lines: Vec<String>) -> String {
 async fn devices(desk: &Desk, thread: ThreadId, tag: Option<&str>) -> Answer {
     let mut all = known_computers(desk, thread).await?;
     all.retain(|computer| tag.is_none_or(|tag| computer.its.tags.contains(&tag.to_lowercase())));
-    let line = |Known { its, gone_ms }: &Known| {
+    let line = |KnownComputer { its, gone_ms }: &KnownComputer| {
         let own = if its.id == desk.own() {
             " (this one)"
         } else {
@@ -604,12 +578,12 @@ fn said(load: &Load) -> String {
         .collect::<String>()
 }
 
-async fn nowhere(desk: &Desk, thread: ThreadId, on: &Where, wanted: &str, why: String) -> Problem {
-    let problem = from_the_gateways_words(words::sentence(&why));
+async fn nowhere(desk: &Desk, thread: ThreadId, on: &Where, wanted: &str, why: Failure) -> Problem {
+    let problem = Problem::from(Failure::new(why.kind, words::sentence(&why.words)));
     let Ok(all) = known_computers(desk, thread).await else {
         return problem;
     };
-    let fits = |computer: &&Known| match on {
+    let fits = |computer: &&KnownComputer| match on {
         Where::Anywhere => true,
         Where::Tag { tag } => computer.its.tags.contains(tag),
         Where::Computer { id } => computer.its.id == *id,
@@ -707,12 +681,12 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
         desk.start(new, None, None).await?;
     } else {
         let from = desk.commits(parent).await?;
-        let ask = AskGateway::Start {
+        let ask = ask::Start {
             start: Box::new(new),
             from,
         };
         computer = match desk.ask(ask).await {
-            Ok(picked) => serde_json::from_value(picked).map_err(say)?,
+            Ok(picked) => picked,
             Err(why) => {
                 let wanted = start.on.as_deref().unwrap_or_default();
                 return Err(nowhere(desk, parent, &on, wanted, why).await);
@@ -901,17 +875,5 @@ mod tests {
         assert_eq!(waits(json!({"for": "time", "deadline": 5}))["minutes"], 5.0);
         let wrong = with_minutes(json!({"deadline": "soon"})).unwrap_err();
         assert_eq!(wrong.exit, Exit::Usage);
-    }
-
-    #[test]
-    fn a_no_from_another_computer_says_what_kind_it_is() {
-        for (text, exit) in [
-            ("gpu-01 is offline", Exit::Unreachable),
-            ("meh can't reach other devices right now", Exit::Unreachable),
-            ("gpu-01 took too long to answer", Exit::TimedOut),
-            ("the project was removed", Exit::Failed),
-        ] {
-            assert_eq!(from_the_gateways_words(text.into()).exit, exit, "{text}");
-        }
     }
 }

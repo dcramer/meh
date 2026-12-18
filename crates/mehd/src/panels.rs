@@ -7,6 +7,7 @@ mod terminal;
 mod usage;
 
 use crate::{adapter::Reply, desk::Desk};
+use meh_link::answer::Failure;
 use meh_proto::{
     id::{DeviceId, ThreadId},
     ui::{Shown, Tab, View},
@@ -26,7 +27,7 @@ pub trait Panel: Sync {
     fn tab(&self, _: &Context<'_>, tab: Tab) -> Option<Tab> {
         Some(tab)
     }
-    fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown>;
+    fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown, Failure>;
 }
 
 const ALL: [&dyn Panel; 7] = [
@@ -67,7 +68,7 @@ pub async fn act(
     device: Option<DeviceId>,
     id: &str,
     action: Value,
-) -> Result<Shown, String> {
+) -> Result<Shown, Failure> {
     let panel = ALL.iter().find(|panel| panel.id() == id);
     panel
         .ok_or("this device's meh doesn't have that tool")?

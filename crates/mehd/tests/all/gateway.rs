@@ -1,7 +1,8 @@
 use meh_link::{
+    answer::FailureKind,
     api::{
         FoundAccount, FoundServer, Index, Moved, NewCode, News, StartThread, ThreadCommand,
-        ThreadNews, TurnPage, Why, WorkerCommand,
+        ThreadNews, TurnPage, Why, WorkerCommand, for_worker,
     },
     client::{self, Client, ClientError, Paired, Stream},
     keys::DeviceKey,
@@ -37,7 +38,7 @@ use mehd::{
     },
     home::Home,
     install, link,
-    problem::Exit,
+    problem::{Exit, Problem},
     store::Store,
     tools::Tools,
     worker::Worker,
@@ -1355,7 +1356,7 @@ async fn an_app_can_ask_a_device_for_its_day_and_what_its_threads_use() {
     let path = format!("/v1/workers/{}", remote.worker);
     let report: LoadReport = remote
         .client
-        .post(&path, &WorkerCommand::Load)
+        .post(&path, &WorkerCommand::from(for_worker::Load {}))
         .await
         .unwrap();
     let its = ThreadLoad {
@@ -2555,10 +2556,10 @@ async fn a_dead_sign_in_leaves_the_device_until_you_sign_in_again() {
     assert!(!desk.info().profiles.contains(&profile));
 
     let harness = Harness::Codex;
-    let again = WorkerCommand::SignIn {
+    let again = WorkerCommand::from(for_worker::SignIn {
         harness,
         profile: Some(profile),
-    };
+    });
     let path = format!("/v1/workers/{}", remote.worker);
     let terminal = remote.app.post::<String>(&path, &again).await.unwrap();
     soon(async {
@@ -2614,9 +2615,11 @@ async fn agent_platform_is_a_sign_in_of_the_device_it_was_tried_on() {
     let remote = remote_in(Net::new().await).await;
     let (mut news, mut index) = remote.ready().await;
     let path = format!("/v1/workers/{}", remote.worker);
-    let try_it = |project: &str| WorkerCommand::UseAgentPlatform {
-        project: project.to_owned(),
-        location: "global".to_owned(),
+    let try_it = |project: &str| {
+        WorkerCommand::from(for_worker::UseAgentPlatform {
+            project: project.to_owned(),
+            location: "global".to_owned(),
+        })
     };
     let refused = remote.app.post::<Value>(&path, &try_it("not-yours")).await;
     let refused = refused.unwrap_err().to_string();
@@ -3132,6 +3135,19 @@ impl Remote {
         })
         .await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_hears_that_its_device_cant_reach_the_gateway() {
+    let remote = remote().await;
+    let (_, _) = remote.ready().await;
+    let thread = remote.idle_with_a_pull_request().await;
+    remote.link.abort();
+    let refused = soon(remote.desk.read_pr(thread)).await.unwrap_err();
+    assert_eq!(refused.kind, FailureKind::Unreachable);
+    let refused = Problem::from(refused);
+    assert_eq!(refused.text, "meh can't reach other devices right now");
+    assert_eq!(refused.exit, Exit::Unreachable);
 }
 
 #[tokio::test(flavor = "multi_thread")]

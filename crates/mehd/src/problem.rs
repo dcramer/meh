@@ -1,3 +1,4 @@
+use meh_link::answer::{Failure, FailureKind};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -90,6 +91,17 @@ impl From<String> for Problem {
 impl From<&str> for Problem {
     fn from(text: &str) -> Self {
         text.to_owned().into()
+    }
+}
+
+impl From<Failure> for Problem {
+    fn from(Failure { kind, words }: Failure) -> Self {
+        let exit = match kind {
+            FailureKind::Unreachable => Exit::Unreachable,
+            FailureKind::TimedOut => Exit::TimedOut,
+            FailureKind::NoThread | FailureKind::Other => Exit::Failed,
+        };
+        Self::new(exit, words)
     }
 }
 

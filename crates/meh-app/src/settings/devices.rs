@@ -22,7 +22,7 @@ use meh_client::{
     words,
 };
 use meh_link::{
-    api::{WorkerCommand, WorkerInfo},
+    api::{WorkerInfo, for_worker},
     client::is_on_a_tailnet,
     load::Short,
     pairing::DeviceKind,
@@ -308,7 +308,7 @@ impl Shell {
         };
         self.fields.check = Some(Check::Looking);
         self.hub.update(cx, |hub, cx| hub.check_for_update(cx));
-        let asked = link.ask_worker::<Option<String>>(gateway, WorkerCommand::LookForUpdate);
+        let asked = link.ask_worker(gateway, for_worker::LookForUpdate {});
         self.ask_either(asked, window, cx, |shell, found, _, cx| {
             let at = words::clock(meh_client::now_ms());
             shell.fields.check = Some(Check::Done(match found {
@@ -582,7 +582,7 @@ impl Shell {
         let Some(link) = self.link(cx) else { return };
         for id in ids {
             let id = *id;
-            let asked = link.ask_worker::<()>(id, WorkerCommand::Update);
+            let asked = link.ask_worker(id, for_worker::Update {});
             self.hub.update(cx, |hub, cx| hub.asked_to_start(id, cx));
             self.ask_either(asked, window, cx, move |shell, started, _, cx| {
                 if let Err(why) = started {
@@ -843,9 +843,9 @@ impl Shell {
             for (worker, info) in &hub.index.workers {
                 let can = info.online && info.installing.is_some();
                 if can && compose::presence(info, harness) != Presence::Absent {
-                    let off = WorkerCommand::UseAgent { harness, on: false };
+                    let off = for_worker::UseAgent { harness, on: false };
                     let what = format!("Couldn't stop using {}", harness.name());
-                    hub.report(link.ask_worker::<()>(*worker, off), what, cx);
+                    hub.report(link.ask_worker(*worker, off), what, cx);
                 }
             }
         });

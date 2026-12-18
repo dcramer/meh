@@ -473,7 +473,7 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
     let before = git(&there, "rev-parse main");
 
     let why = desk.open_pr(thread, "Fix it", "", true).await.unwrap_err();
-    assert!(why.contains("GitHub isn't signed in"), "{why}");
+    assert!(why.words.contains("GitHub isn't signed in"), "{why}");
     git(&tree.path, "config --unset remote.origin.pushurl");
     git(
         &there,
@@ -518,7 +518,7 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
         .unwrap();
     github.change(482, json!({"headRefOid": "b".repeat(40)}));
     let stale = desk.change_pr(thread, PrChange::Merge).await.unwrap_err();
-    assert!(stale.contains("Head branch was modified"), "{stale}");
+    assert!(stale.words.contains("Head branch was modified"), "{stale}");
     desk.pr_at_most(thread, Duration::ZERO).await.unwrap();
     let merged = desk.change_pr(thread, PrChange::Merge).await.unwrap();
     assert_eq!(merged.state, PrState::Merged);

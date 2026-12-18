@@ -1,4 +1,4 @@
-use super::{Answer, Desk, Held};
+use super::{Desk, Held};
 use crate::{
     adapter::{Cloud, SignIn},
     home::home_folder,
@@ -17,7 +17,6 @@ use meh_proto::{
     profile::{Account, Harness, Model},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
@@ -361,7 +360,11 @@ impl Desk {
         self.0.agents.notify_one();
     }
 
-    pub(super) async fn try_key(&self, harness: Harness, key: &str) -> Answer {
+    pub(super) async fn try_key(
+        &self,
+        harness: Harness,
+        key: &str,
+    ) -> Result<FoundAccount, String> {
         let Account::ApiKey { ends, .. } = Account::key(key) else {
             unreachable!()
         };
@@ -378,14 +381,14 @@ impl Desk {
             ..SignIn::default()
         };
         let (_, models) = self.0.launcher.inspect(harness, &sign_in).await?;
-        Ok(json!(FoundAccount {
+        Ok(FoundAccount {
             harness,
             account: Account::key(key),
-            models
-        }))
+            models,
+        })
     }
 
-    pub(super) async fn try_agent_platform(&self, cloud: Cloud) -> Answer {
+    pub(super) async fn try_agent_platform(&self, cloud: Cloud) -> Result<FoundAccount, String> {
         let harness = Harness::Antigravity;
         self.need_agent(harness).await?;
         let folder = self.0.home.accounts().join(cloud_name(&cloud));
@@ -417,14 +420,18 @@ impl Desk {
         let saved = self.0.worker.set_setting("places", &held.places);
         log_error("couldn't save accounts", saved);
         self.match_up(&mut held);
-        Ok(json!(FoundAccount {
+        Ok(FoundAccount {
             harness,
             account,
-            models
-        }))
+            models,
+        })
     }
 
-    pub(super) async fn try_chatgpt(&self, account: Account, lent: Lent) -> Answer {
+    pub(super) async fn try_chatgpt(
+        &self,
+        account: Account,
+        lent: Lent,
+    ) -> Result<FoundAccount, String> {
         let Account::ChatGpt { id, .. } = &account else {
             return Err("that isn't a ChatGPT plan".to_owned());
         };
@@ -440,11 +447,11 @@ impl Desk {
         let harness = Harness::Codex;
         self.need_agent(harness).await?;
         let (_, models) = self.0.launcher.inspect(harness, &sign_in).await?;
-        Ok(json!(FoundAccount {
+        Ok(FoundAccount {
             harness,
             account,
-            models
-        }))
+            models,
+        })
     }
 
     pub fn chatgpt_token(&self, name: &str) -> Option<String> {
@@ -523,7 +530,7 @@ impl Desk {
             .map_or_else(|| id.to_owned(), |model| model.name.clone())
     }
 
-    pub(super) async fn models(&self, id: ProfileId) -> Answer {
+    pub(super) async fn models(&self, id: ProfileId) -> Result<Vec<Model>, String> {
         let (profile, sign_in) = {
             let held = self.0.held.lock().unwrap();
             let profile = held
@@ -539,6 +546,6 @@ impl Desk {
             )
         };
         let (_, models) = self.0.launcher.inspect(profile.harness, &sign_in).await?;
-        Ok(json!(models))
+        Ok(models)
     }
 }

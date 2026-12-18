@@ -6,7 +6,7 @@ use crate::{
     wsl,
 };
 use meh_link::{
-    api::{Index, WorkerCommand, WorkerInfo},
+    api::{Index, WorkerInfo, for_worker},
     client::ClientError,
 };
 use meh_proto::id::DeviceId;
@@ -179,11 +179,11 @@ fn why_not_now(index: &Index, own: DeviceId, name: &str) -> Option<String> {
 }
 
 async fn start_what_is_out(link: &Link, own: DeviceId) -> Result<bool, ClientError> {
-    let found = link.ask_worker::<Option<String>>(own, WorkerCommand::LookForUpdate);
+    let found = link.ask_worker(own, for_worker::LookForUpdate {});
     if found.await?.is_none() {
         return Ok(false);
     }
-    link.ask_worker::<()>(own, WorkerCommand::Update).await?;
+    link.ask_worker(own, for_worker::Update {}).await?;
     Ok(true)
 }
 

@@ -1,6 +1,6 @@
 use super::Gateway;
 use meh_link::{
-    api::What,
+    api::order,
     search::{Hit, Results, Search},
 };
 use meh_proto::id::DeviceId;
@@ -44,10 +44,9 @@ impl Gateway {
         device: Option<DeviceId>,
         search: Search,
     ) -> Result<Vec<Hit>, String> {
-        let asked = self.order(worker, device, What::Search { search });
+        let asked = self.order(worker, device, order::Search { search });
         let asked = timeout(SEARCH_LIMIT, asked).await;
         let found = asked.map_err(|_| "it took too long".to_owned())?;
-        let found = found.map_err(|error| error.to_string())?;
-        serde_json::from_value(found).map_err(|error| error.to_string())
+        found.map_err(|error| error.to_string())
     }
 }

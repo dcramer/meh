@@ -24,6 +24,7 @@ use crate::{
     reporting, search_path,
     secrets::{connector_secret, connector_sign_in, key_of, secret_name, server_secrets},
     service,
+    store::StoreError,
     terminal::Terminals,
     tools,
     update::Updates,
@@ -35,10 +36,13 @@ use accounts::Place;
 use clones::Spot;
 use found_servers::{Found, Places};
 use meh_link::{
+    answer::{Answer, Failure, FailureKind, answer, answer_now, fine},
     api::{
-        BlobReply, CloneFolders, Commits, FoundRepository, KnownProject, Lent, Order, PutAway,
-        Report, StartThread, TerminalAction, TerminalChunk, ThreadCommand, UnsavedFolder,
+        BlobReply, CloneFolders, Commits, ConnectorUse, FoundRepository, KnownProject, Lent, Order,
+        PutAway, Report, StartThread, TerminalAction, TerminalChunk, ThreadCommand, UnsavedFolder,
         UsageReport, UsedTurn, What, Why, WorkerCommand, WorkerInfo,
+        for_thread::{self, ForThread},
+        order,
     },
     build::unpack,
     load::{Load, Moment},
@@ -54,7 +58,7 @@ use meh_proto::{
     quota::Reading,
     thread::Summary,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     future::Future,
@@ -129,8 +133,6 @@ impl Held {
         })
     }
 }
-
-pub type Answer = Result<Value, String>;
 
 type Secrets = (BTreeMap<String, String>, Option<String>);
 
@@ -636,7 +638,7 @@ impl Desk {
         start: StartThread,
         from: Option<Commits>,
         device: Option<DeviceId>,
-    ) -> Answer {
+    ) -> Result<ThreadId, String> {
         let state = self.state();
         let project = state
             .projects
@@ -698,7 +700,7 @@ impl Desk {
         };
         let thread = self.0.worker.create(new).await.map_err(say)?;
         self.show_branches();
-        Ok(json!(thread))
+        Ok(thread)
     }
 
     pub fn show_branches(&self) {
@@ -789,12 +791,45 @@ impl Desk {
         });
     }
 
-    async fn thread(
+    async fn asked_of_thread(
+        &self,
+        thread: ThreadId,
+        what: ForThread,
+        device: Option<DeviceId>,
+    ) -> Answer {
+        match what {
+            ForThread::ThreadCommand(command) => {
+                answer(command, |command| self.command(thread, command, device)).await
+            }
+            ForThread::Panels(panels) => {
+                answer(panels, async |_| fine(panels::tabs(self, thread).await)).await
+            }
+            ForThread::Panel(panel) => {
+                answer(panel, async |for_thread::Panel { panel, action }| {
+                    panels::act(self, thread, device, &panel, action).await
+                })
+                .await
+            }
+            ForThread::App(app) => {
+                answer(app, async |app| {
+                    let at = (app.seq, app.index);
+                    let proxy = &self.0.proxy;
+                    proxy
+                        .app(self, thread, at, &app.method, app.params, device)
+                        .await
+                })
+                .await
+            }
+            ForThread::Fetch(fetch) => answer(fetch, |its| preview::fetch(its.fetch)).await,
+        }
+    }
+
+    async fn command(
         &self,
         thread: ThreadId,
         command: ThreadCommand,
         device: Option<DeviceId>,
-    ) -> Answer {
+    ) -> Result<Option<PutAway>, Failure> {
         let worker = &self.0.worker;
         let done = match command {
             ThreadCommand::Send { id, content, from } => {
@@ -804,7 +839,8 @@ impl Desk {
                     let name = name.unwrap_or("this device");
                     return Err(format!(
                         "{name} doesn't run threads any more. You can change that in Settings, under Devices"
-                    ));
+                    )
+                    .into());
                 }
                 match device {
                     Some(_) => worker.send_once(thread, id, content, device).await,
@@ -820,12 +856,14 @@ impl Desk {
             ThreadCommand::StopTask { task } => worker.stop_task(thread, task).await,
             ThreadCommand::Interrupt => worker.interrupt(thread).await,
             ThreadCommand::Answer { question, answer } => {
-                return self.answer_question(thread, question, answer, device).await;
+                self.answer_question(thread, question, answer, device)
+                    .await?;
+                Ok(())
             }
             ThreadCommand::Suggestion { suggestion, act } => {
-                return self
-                    .act_on_suggestion(thread, suggestion, act, device)
-                    .await;
+                self.act_on_suggestion(thread, suggestion, act, device)
+                    .await?;
+                Ok(())
             }
             ThreadCommand::Choose { choice } => worker.choose(thread, choice).await,
             ThreadCommand::Rename { title } => worker.rename(thread, title).await,
@@ -835,8 +873,8 @@ impl Desk {
             ThreadCommand::Read { upto } => worker.read(thread, upto).await,
             ThreadCommand::Unread => worker.unread(thread).await,
             ThreadCommand::Archive => {
-                self.archive(thread, Archived::ByHand).await.map_err(say)?;
-                return Ok(json!(self.put_away(thread).await));
+                self.archive(thread, Archived::ByHand).await?;
+                return Ok(Some(self.put_away(thread).await));
             }
             ThreadCommand::DropFolder => worker.drop_folder(thread).await.map(|()| {
                 self.set_info(|info| info.unsaved.retain(|it| it.thread != thread));
@@ -850,29 +888,9 @@ impl Desk {
                 }
                 result => result,
             },
-            ThreadCommand::Panels => return Ok(json!(panels::tabs(self, thread).await)),
-            ThreadCommand::Panel { panel, action } => {
-                return panels::act(self, thread, device, &panel, action)
-                    .await
-                    .map(|shown| json!(shown));
-            }
-            ThreadCommand::App {
-                seq,
-                index,
-                method,
-                params,
-            } => {
-                return self
-                    .0
-                    .proxy
-                    .app(self, thread, (seq, index), &method, params, device)
-                    .await;
-            }
-            ThreadCommand::Fetch { fetch } => {
-                return preview::fetch(fetch).await.map(|fetched| json!(fetched));
-            }
         };
-        done.map(|()| Value::Null).map_err(say)
+        done?;
+        Ok(None)
     }
 
     pub async fn archive(&self, thread: ThreadId, why: Archived) -> Result<(), WorkerError> {
@@ -930,97 +948,116 @@ impl Desk {
     }
 
     async fn own_command(&self, command: WorkerCommand) -> Answer {
+        let updates = &self.0.updates;
         match command {
-            WorkerCommand::FindRepositories => {
+            WorkerCommand::FindRepositories(find) => {
                 let desk = self.clone();
-                Ok(json!(
-                    meh_telemetry::blocking(move || desk.repositories_here())
-                        .await
-                        .map_err(say)?
-                ))
+                let looking = meh_telemetry::blocking(move || desk.repositories_here());
+                answer(find, async |_| looking.await.map_err(say)).await
             }
-            WorkerCommand::FindCloneFolders => {
-                let user = home_folder();
-                let own = clones::shown(&self.0.home.repositories(), &user);
-                let found = meh_telemetry::blocking(move || {
-                    clones::folders(&find_repositories(&user), &user)
-                });
-                let found = found.await.map_err(say)?;
-                Ok(json!(CloneFolders { own, found }))
+            WorkerCommand::FindCloneFolders(find) => answer(find, |_| self.clone_folders()).await,
+            WorkerCommand::CloneTo(clone) => answer(clone, |its| self.clone_to(its.folder)).await,
+            WorkerCommand::Checkout(checkout) => {
+                answer(checkout, |its| self.use_checkout(its.project, its.path)).await
             }
-            WorkerCommand::CloneTo { folder } => Ok(json!(self.clone_to(folder).await?)),
-            WorkerCommand::Checkout { project, path } => {
-                let path = match path.strip_prefix("~/") {
-                    Some(rest) => home_folder().join(rest),
-                    None => PathBuf::from(path),
-                };
-                let at = path.clone();
-                let top = meh_telemetry::blocking(move || worktree::top(&at))
-                    .await
-                    .map_err(say)?;
-                self.set_checkout(
-                    project,
-                    top.map_err(|_| format!("{} isn't a git repository", path.display()))?,
-                )?;
-                Ok(Value::Null)
+            WorkerCommand::FindAccounts(find) => {
+                answer(find, async |_| fine(self.look_for_accounts().await)).await
             }
-            WorkerCommand::FindAccounts => Ok(json!(self.look_for_accounts().await)),
-            WorkerCommand::FindServers => {
-                let found = self
-                    .found_servers()
-                    .await?
-                    .into_iter()
-                    .map(|found| found.is);
-                Ok(found.map(|is| json!(is)).collect())
+            WorkerCommand::FindServers(find) => {
+                answer(find, async |_| {
+                    let found = self.found_servers().await?.into_iter();
+                    fine(found.map(|found| found.is).collect())
+                })
+                .await
             }
-            WorkerCommand::UseAgent { harness, on } => {
-                self.use_agent(harness, on);
-                if on {
+            WorkerCommand::UseAgent(agent) => answer_now(agent, |its| {
+                self.use_agent(its.harness, its.on);
+                if its.on {
                     let desk = self.clone();
-                    tokio::spawn(async move { desk.0.launcher.install(harness).await });
+                    tokio::spawn(async move { desk.0.launcher.install(its.harness).await });
                 }
-                Ok(Value::Null)
+                fine(())
+            }),
+            WorkerCommand::Models(models) => answer(models, |its| self.models(its.profile)).await,
+            WorkerCommand::SetKey(set) => {
+                answer(set, async |its| {
+                    self.try_key(its.harness, its.key.0.trim()).await
+                })
+                .await
             }
-            WorkerCommand::Models { profile } => self.models(profile).await,
-            WorkerCommand::SetKey { harness, key } => self.try_key(harness, key.0.trim()).await,
-            WorkerCommand::UseAgentPlatform { project, location } => {
-                let cloud = Cloud { project, location };
-                self.try_agent_platform(cloud).await
+            WorkerCommand::UseAgentPlatform(platform) => {
+                answer(platform, |its| {
+                    self.try_agent_platform(Cloud {
+                        project: its.project,
+                        location: its.location,
+                    })
+                })
+                .await
             }
-            WorkerCommand::SignIn { harness, profile } => {
-                Ok(json!(self.begin_sign_in(harness, profile).await?))
+            WorkerCommand::SignIn(sign_in) => {
+                answer(sign_in, |its| self.begin_sign_in(its.harness, its.profile)).await
             }
-            WorkerCommand::Usage { since_ms } => {
-                let report = self.usage(since_ms).map_err(say)?;
-                Ok(json!(report))
+            WorkerCommand::Usage(usage) => answer_now(usage, |its| self.usage(its.since_ms)),
+            WorkerCommand::Load(load) => answer_now(load, |_| fine(self.load_report())),
+            WorkerCommand::CouldHost(could) => {
+                answer_now(could, |_| moving::could_host(self.home(), self.0.own))
             }
-            WorkerCommand::Load => Ok(json!(self.load_report())),
-            WorkerCommand::CouldHost => Ok(json!(moving::could_host(self.home(), self.0.own)?)),
-            WorkerCommand::CanReach { addresses } => {
-                Ok(json!(meh_link::client::can_reach(&addresses).await))
+            WorkerCommand::CanReach(can) => {
+                answer(can, async |its| {
+                    fine(meh_link::client::can_reach(&its.addresses).await)
+                })
+                .await
             }
-            WorkerCommand::LookForUpdate => {
-                let version = self.0.updates.look_now().await?;
-                Ok(json!(version.map(|version| version.to_string())))
+            WorkerCommand::LookForUpdate(look) => {
+                answer(look, async |_| {
+                    let version = updates.look_now().await?;
+                    fine(version.map(|version| version.to_string()))
+                })
+                .await
             }
-            WorkerCommand::Update => {
-                self.0.updates.now()?;
-                Ok(Value::Null)
+            WorkerCommand::Update(update) => answer_now(update, |_| updates.now()),
+            WorkerCommand::TakeBuild(take) => {
+                answer_now(take, |its| updates.take_build(self.home(), its.build))
             }
-            WorkerCommand::TakeBuild { build } => {
-                self.0.updates.take_build(self.home(), build)?;
-                Ok(Value::Null)
+            WorkerCommand::TakePart(take) => {
+                answer(take, async |its| {
+                    let part = match its.packed {
+                        true => unpack(&its.bytes.0).map_err(say)?,
+                        false => its.bytes.0,
+                    };
+                    updates.take_part(its.at, &part).await
+                })
+                .await
             }
-            WorkerCommand::TakePart { at, bytes, packed } => {
-                let part = match packed {
-                    true => unpack(&bytes.0).map_err(|error| error.to_string())?,
-                    false => bytes.0,
-                };
-                Ok(json!(self.0.updates.take_part(at, &part).await?))
+            WorkerCommand::DebugReport(report) => {
+                answer(report, async |_| fine(doctor::report(self.home()).await)).await
             }
-            WorkerCommand::DebugReport => Ok(json!(doctor::report(self.home()).await)),
-            WorkerCommand::Terminal { terminal, action } => self.terminal(&terminal, action),
+            WorkerCommand::Terminal(terminal) => {
+                answer_now(terminal, |its| self.terminal(&its.terminal, its.action))
+            }
         }
+    }
+
+    async fn clone_folders(&self) -> Result<CloneFolders, String> {
+        let user = home_folder();
+        let own = clones::shown(&self.0.home.repositories(), &user);
+        let found =
+            meh_telemetry::blocking(move || clones::folders(&find_repositories(&user), &user));
+        let found = found.await.map_err(say)?;
+        Ok(CloneFolders { own, found })
+    }
+
+    async fn use_checkout(&self, project: ProjectId, path: String) -> Result<(), String> {
+        let path = match path.strip_prefix("~/") {
+            Some(rest) => home_folder().join(rest),
+            None => PathBuf::from(path),
+        };
+        let at = path.clone();
+        let top = meh_telemetry::blocking(move || worktree::top(&at))
+            .await
+            .map_err(say)?;
+        let top = top.map_err(|_| format!("{} isn't a git repository", path.display()))?;
+        self.set_checkout(project, top)
     }
 
     pub fn proxy(&self) -> &Proxy {
@@ -1064,15 +1101,13 @@ impl Desk {
             .map_err(say)
     }
 
-    async fn secrets_of_found(&self, id: &str) -> Answer {
+    async fn secrets_of_found(&self, id: &str) -> Result<BTreeMap<String, String>, String> {
         let mut all = self.found_servers().await?.into_iter();
         let found = all.find(|found| found.is.id == id);
-        Ok(json!(
-            found.ok_or("it isn't set up there any more")?.secrets.0
-        ))
+        Ok(found.ok_or("it isn't set up there any more")?.secrets.0)
     }
 
-    async fn look_at_connector(&self, id: ConnectorId, lent: Lent) -> Answer {
+    async fn look_at_connector(&self, id: ConnectorId, lent: Lent) -> Result<ConnectorUse, String> {
         let found = self.state().connectors.get(&id).cloned();
         let connector = found.ok_or("that connector was removed")?;
         let serving = Serving::connector(id, &connector);
@@ -1086,7 +1121,7 @@ impl Desk {
         };
         let used = self.0.proxy.look(self, &setup).await;
         self.tell_connectors();
-        Ok(json!(used?))
+        used
     }
 
     pub fn mcp_servers(&self, thread: ThreadId) -> Vec<String> {
@@ -1121,7 +1156,7 @@ impl Desk {
         &self.0.terminals
     }
 
-    fn terminal(&self, id: &str, action: TerminalAction) -> Answer {
+    fn terminal(&self, id: &str, action: TerminalAction) -> Result<Option<TerminalChunk>, String> {
         match action {
             TerminalAction::Read => {
                 let (bytes, end) = self
@@ -1129,16 +1164,14 @@ impl Desk {
                     .replay(id)
                     .ok_or("that terminal has closed")?;
                 let at = end - bytes.len() as u64;
-                return Ok(json!(TerminalChunk {
-                    at,
-                    bytes: Bytes(bytes)
-                }));
+                let bytes = Bytes(bytes);
+                return Ok(Some(TerminalChunk { at, bytes }));
             }
             TerminalAction::Type { bytes } => self.terminals().write(id, bytes.0)?,
             TerminalAction::Resize { rows, columns } => self.terminals().resize(id, rows, columns),
             TerminalAction::Close => self.terminals().close(id),
         }
-        Ok(Value::Null)
+        Ok(None)
     }
 
     fn usage(&self, since_ms: u64) -> Result<UsageReport, WorkerError> {
@@ -1309,11 +1342,8 @@ impl Session {
 
     pub async fn refuse(&self, order: &Value) {
         if let Some(id) = order["id"].as_u64() {
-            self.answer(
-                id,
-                Err("that device's meh needs an update first".to_owned()),
-            )
-            .await;
+            self.answer(id, Err("that device's meh needs an update first".into()))
+                .await;
         }
     }
 
@@ -1322,108 +1352,100 @@ impl Session {
     }
 
     async fn carry_out(&self, order: Order) -> Answer {
-        let desk = &self.desk;
+        let (desk, device) = (&self.desk, order.device);
+        let worker = desk.worker();
         match order.what {
-            What::State { state } => {
-                desk.set_state(*state);
-                Ok(Value::Null)
-            }
-            What::Release { release } => {
-                if let Ok(version) = release.parse() {
+            What::State(state) => answer_now(state, |its| {
+                desk.set_state(*its.state);
+                fine(())
+            }),
+            What::Release(release) => answer_now(release, |its| {
+                if let Ok(version) = its.release.parse() {
                     desk.updates().want(version);
                 }
-                Ok(Value::Null)
+                fine(())
+            }),
+            What::Notice(notice) => answer_now(notice, |its| {
+                desk.updates().take_notice(&its.notice).map_err(say)
+            }),
+            What::Lend(lend) => answer_now(lend, |its| {
+                desk.set_lent(its.lent);
+                worker.knows_accounts();
+                fine(())
+            }),
+            What::TryChatGpt(trial) => {
+                answer(trial, |its| desk.try_chatgpt(its.account, its.lent)).await
             }
-            What::Notice { notice } => {
-                desk.updates().take_notice(&notice).map_err(say)?;
-                Ok(Value::Null)
+            What::SecretsOfFound(secrets) => {
+                answer(secrets, async |its| desk.secrets_of_found(&its.found).await).await
             }
-            What::Lend { lent } => {
-                desk.set_lent(lent);
-                desk.worker().knows_accounts();
-                Ok(Value::Null)
+            What::LookAtConnector(look) => {
+                answer(look, |its| desk.look_at_connector(its.connector, its.lent)).await
             }
-            What::TryChatGpt { account, lent } => desk.try_chatgpt(account, lent).await,
-            What::SecretsOfFound { found } => desk.secrets_of_found(&found).await,
-            What::LookAtConnector { connector, lent } => {
-                desk.look_at_connector(connector, lent).await
+            What::TakeOver(take) => answer_now(take, |its| {
+                moving::take_over(desk, &its.to, &its.database, &its.secrets)
+            }),
+            What::Moved(moved) => answer_now(moved, |_| fine(())),
+            What::Pr(pr) => answer(pr, async |its| desk.take_prs(&its.pr).await).await,
+            What::Start(start) => {
+                pin!(answer(start, |its| desk.start(*its.start, its.from, device))).await
             }
-            What::TakeOver {
-                to,
-                database,
-                secrets,
-            } => {
-                moving::take_over(desk, &to, &database, &secrets)?;
-                Ok(Value::Null)
+            What::Thread(order::Thread { thread, command }) => {
+                desk.asked_of_thread(thread, command, device).await
             }
-            What::Moved { .. } => Ok(Value::Null),
-            What::Pr { pr } => {
-                desk.take_prs(&pr).await.map_err(say)?;
-                Ok(Value::Null)
+            What::Worker(order::Worker { command }) => desk.own_command(command).await,
+            What::Read(read) => answer_now(read, |its| {
+                let events = worker.after(its.thread, its.after, its.limit)?;
+                fine(in_brief(events, its.brief))
+            }),
+            What::Turns(turns) => answer_now(turns, |its| {
+                worker.turn_page(its.thread, its.before, its.limit)
+            }),
+            What::Turn(turn) => answer_now(turn, |its| worker.turn(its.thread, its.at)),
+            What::Blob(blob) => answer_now(blob, |its| {
+                let found = worker.blob(its.thread, its.blob)?;
+                let (mime, bytes) = found.ok_or("that file is gone")?;
+                let bytes = Bytes(bytes);
+                fine(BlobReply { mime, bytes })
+            }),
+            What::Answered(answered) => answer_now(answered, |its| {
+                desk.answered(its.ask, Some(its.result));
+                fine(())
+            }),
+            What::Describe(describe) => answer_now(describe, |its| {
+                tools::describe(desk, its.thread, its.limit, its.at)
+            }),
+            What::Search(search) => answer_now(search, |its| worker.search(&its.search)),
+            What::Commits(commits) => answer(commits, |its| desk.commits(its.thread)).await,
+            What::Finished(finished) => {
+                pin!(answer(finished, |its| desk.child_finished(its.finished))).await
             }
-            What::Start { start, from } => pin!(desk.start(*start, from, order.device)).await,
-            What::Thread { thread, command } => desk.thread(thread, command, order.device).await,
-            What::Worker { command } => desk.own_command(command).await,
-            What::Read {
-                thread,
-                after,
-                limit,
-                brief,
-            } => {
-                let events = desk.worker().after(thread, after, limit).map_err(say)?;
-                Ok(json!(in_brief(events, brief)))
-            }
-            What::Turns {
-                thread,
-                before,
-                limit,
-            } => {
-                let page = desk.worker().turn_page(thread, before, limit);
-                Ok(json!(page.map_err(say)?))
-            }
-            What::Turn { thread, at } => {
-                let turn = desk.worker().turn(thread, at).map_err(say)?;
-                Ok(json!(turn))
-            }
-            What::Blob { thread, blob } => {
-                let (mime, bytes) = desk
-                    .worker()
-                    .blob(thread, blob)
-                    .map_err(say)?
-                    .ok_or("that file is gone")?;
-                Ok(json!(BlobReply {
-                    mime,
-                    bytes: Bytes(bytes)
-                }))
-            }
-            What::Answered { ask, result } => {
-                desk.answered(ask, Some(result));
-                Ok(Value::Null)
-            }
-            What::Describe { thread, limit, at } => {
-                tools::describe(desk, thread, limit, at).map(Value::from)
-            }
-            What::Search { search } => {
-                let hits = desk.worker().search(&search).map_err(say)?;
-                Ok(json!(hits))
-            }
-            What::Commits { thread } => desk.commits(thread).await.map(|commits| json!(commits)),
-            What::Finished { finished } => pin!(desk.child_finished(finished)).await,
-            What::ArchiveWithParent { thread } => desk
-                .archive(thread, Archived::WithParent)
+            What::ArchiveWithParent(archive) => {
+                answer(archive, |its| {
+                    desk.archive(its.thread, Archived::WithParent)
+                })
                 .await
-                .map(|()| Value::Null)
-                .map_err(say),
-            What::Watch { thread, watch } => {
-                let mut watched = self.watched.lock().unwrap();
-                if watch {
-                    watched.insert(thread)
-                } else {
-                    watched.remove(&thread)
-                };
-                Ok(Value::Null)
             }
+            What::Watch(watch) => answer_now(watch, |its| {
+                let mut watched = self.watched.lock().unwrap();
+                if its.watch {
+                    watched.insert(its.thread)
+                } else {
+                    watched.remove(&its.thread)
+                };
+                fine(())
+            }),
         }
+    }
+}
+
+impl From<WorkerError> for Failure {
+    fn from(error: WorkerError) -> Self {
+        let kind = match &error {
+            WorkerError::Store(StoreError::NoThread) => FailureKind::NoThread,
+            _ => FailureKind::Other,
+        };
+        Self::new(kind, error.to_string())
     }
 }
 
@@ -1433,10 +1455,10 @@ fn asked(order: &Order) -> Span {
     }
     let method = order.what.method();
     let panel = match &order.what {
-        What::Thread {
-            command: ThreadCommand::Panel { panel, .. },
+        What::Thread(order::Thread {
+            command: ForThread::Panel(for_thread::Panel { panel, .. }),
             ..
-        } => Some(panel.as_str()),
+        }) => Some(panel.as_str()),
         _ => None,
     };
     tracing::info_span!(

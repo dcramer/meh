@@ -1,6 +1,6 @@
-use super::{Answer, from_the_gateways_words, or_none};
+use super::{Answer, or_none};
 use crate::{desk::Desk, problem, problem::Problem, words::say};
-use meh_link::api::{Ask, UsableProfile};
+use meh_link::api::{UsableProfile, ask};
 use meh_proto::{
     event::ModelChoice,
     id::{ProfileId, ThreadId},
@@ -16,10 +16,10 @@ async fn usable(
     only: Option<ProfileId>,
 ) -> problem::Result<Vec<UsableProfile>> {
     let project = desk.worker().project(thread).map_err(say)?;
-    let asked = desk.ask(Ask::Profiles { project, only });
+    let asked = desk.ask(ask::Profiles { project, only });
     let answer = tokio::time::timeout(LONGEST, asked).await;
     let answer = answer.map_err(|_| Problem::timed_out("the gateway took too long to answer"))?;
-    Ok(serde_json::from_value(answer.map_err(from_the_gateways_words)?).map_err(say)?)
+    Ok(answer?)
 }
 
 pub async fn list(desk: &Desk, thread: ThreadId) -> Answer {

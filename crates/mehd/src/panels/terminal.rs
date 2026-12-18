@@ -1,6 +1,7 @@
 use super::{Context, Panel, show};
 use crate::words::say;
 use crate::{adapter::Reply, terminal::Start};
+use meh_link::answer::Failure;
 use meh_proto::ui::{Glance, Shown, Tab, View};
 use serde_json::Value;
 
@@ -36,7 +37,7 @@ impl Panel for Terminal {
         })
     }
 
-    fn act<'a>(&'a self, context: Context<'a>, _: Value) -> Reply<'a, Shown> {
+    fn act<'a>(&'a self, context: Context<'a>, _: Value) -> Reply<'a, Shown, Failure> {
         Box::pin(async move {
             let Context { desk, thread, .. } = context;
             let local = desk.worker().local(thread).map_err(say)?;

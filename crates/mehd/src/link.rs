@@ -5,7 +5,7 @@ use crate::{
     update::Updates,
 };
 use meh_link::{
-    api::{Linked, Moved, Order, Report, Reports, What},
+    api::{Linked, Moved, Order, Report, Reports, What, order},
     client::{Client, ClientError},
 };
 use serde_json::Value;
@@ -133,10 +133,10 @@ async fn link(
             let order = stream.next().await?;
             match serde_json::from_value::<Order>(order.clone()) {
                 Ok(order) => {
-                    if let What::Moved { to } = order.what {
+                    if let What::Moved(order::Moved { to }) = order.what {
                         return Err(ClientError::Moved(to));
                     }
-                    if let What::State { state } = &order.what
+                    if let What::State(order::State { state }) = &order.what
                         && let Some(addresses) = client.learn(state)
                     {
                         found(addresses);

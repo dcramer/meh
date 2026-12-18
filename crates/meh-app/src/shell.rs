@@ -36,7 +36,7 @@ use meh_client::{
     subthreads,
     tabs::local_port,
 };
-use meh_link::api::{Index, ThreadCommand, UsageReport};
+use meh_link::api::{Index, ThreadCommand, UsageReport, for_thread};
 use meh_proto::{
     content::{Block, Data},
     event::EventKind,
@@ -1015,13 +1015,13 @@ impl Shell {
                 method,
                 params,
             } => {
-                let command = ThreadCommand::App {
+                let call = for_thread::App {
                     seq: block.seq,
                     index: block.index,
                     method: method.clone(),
                     params: params.clone(),
                 };
-                self.app_called(page.clone(), thread, *id, command, window, cx);
+                self.app_called(page.clone(), thread, *id, call, window, cx);
             }
             Said::Closable { .. } => {
                 self.escape.forget_to_ask();
@@ -1188,22 +1188,18 @@ impl Shell {
         .detach();
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the page it came from gets the answer"
-    )]
     fn app_called(
         &mut self,
         page: Entity<page::Page>,
         thread: ThreadId,
         id: u64,
-        command: ThreadCommand,
+        call: for_thread::App,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(link) = self.link(cx) else { return };
         self.ask_either(
-            link.tell_thread(thread, command),
+            link.app(thread, call),
             window,
             cx,
             move |_, answer, _, cx| {

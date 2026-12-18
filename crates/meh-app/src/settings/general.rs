@@ -9,7 +9,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{prefs::Look, words};
 use meh_link::{
-    api::WorkerCommand,
+    api::for_worker,
     release::{VERSION, name_and_commit},
     shared::{Diagnostics, Op},
 };
@@ -340,7 +340,7 @@ impl Shell {
         }
         self.fields.report = Some((parts, online.len()));
         for (worker, name, _) in online {
-            let asked = link.ask_worker::<String>(worker, WorkerCommand::DebugReport);
+            let asked = link.ask_worker(worker, for_worker::DebugReport {});
             self.ask_either(asked, window, cx, move |shell, report, _, cx| {
                 let Some((parts, waiting)) = &mut shell.fields.report else {
                     return;

@@ -1,7 +1,7 @@
 use super::{Context, Panel, show};
 use crate::adapter::Reply;
 use crate::words::say;
-use meh_link::api::family;
+use meh_link::{answer::Failure, api::family};
 use meh_proto::{
     event::Usage as Used,
     profile::Account,
@@ -34,7 +34,7 @@ impl Panel for Usage {
         })
     }
 
-    fn act<'a>(&'a self, context: Context<'a>, _: Value) -> Reply<'a, Shown> {
+    fn act<'a>(&'a self, context: Context<'a>, _: Value) -> Reply<'a, Shown, Failure> {
         Box::pin(async move { view(&context).await.map(show) })
     }
 }
@@ -51,7 +51,7 @@ fn total(used: &Used) -> u64 {
     used.input + used.output + used.cache_read + used.cache_write
 }
 
-async fn view(context: &Context<'_>) -> Result<View, String> {
+async fn view(context: &Context<'_>) -> Result<View, Failure> {
     let Context { desk, thread, .. } = *context;
     let worker = desk.worker();
     let summary = worker.summary(thread).map_err(say)?;

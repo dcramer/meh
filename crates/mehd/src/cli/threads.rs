@@ -11,15 +11,14 @@ use crate::{
     problem::{Problem, Result},
     words,
 };
-use meh_link::api::{PutAway, ThreadCommand};
+use meh_link::api::{ThreadCommand, for_thread};
 use meh_proto::{
     content::Block,
     event::{Event, EventKind},
     id::{QuestionId, ThreadId},
     thread::{Mark, Summary},
-    ui::{Shown, View},
+    ui::View,
 };
-use serde::Deserialize as _;
 use serde_json::{Value, json};
 
 const PAGE: u64 = 200;
@@ -43,7 +42,7 @@ pub async fn run(what: Option<Thread>, out: Out) -> Result<()> {
             reach
                 .tell(
                     thread.id,
-                    &ThreadCommand::Send {
+                    ThreadCommand::Send {
                         id: None,
                         content,
                         from: None,
@@ -59,7 +58,7 @@ pub async fn run(what: Option<Thread>, out: Out) -> Result<()> {
             let (thread, name) = find(&reach, &thread)?;
             let is_running = thread.summary().is_busy();
             if is_running {
-                reach.tell(thread.id, &ThreadCommand::Interrupt).await?;
+                reach.tell(thread.id, ThreadCommand::Interrupt).await?;
             }
             out.say(if is_running {
                 format!("Stopped {name}.")
@@ -75,11 +74,9 @@ pub async fn run(what: Option<Thread>, out: Out) -> Result<()> {
             if thread.summary().is_busy() && !confirm(&question, yes)? {
                 return Ok(());
             }
-            let path = format!("/v1/threads/{}", thread.id);
-            let answer: Value = reach.post(&path, &ThreadCommand::Archive).await?;
-            let PutAway { unsaved } = PutAway::deserialize(answer).unwrap_or_default();
+            let put_away = reach.tell(thread.id, ThreadCommand::Archive).await?;
             out.say(format!("Archived {name}. A message brings it back."));
-            if !unsaved.is_empty() {
+            if !put_away.unwrap_or_default().unsaved.is_empty() {
                 out.say("Its folder stays: work in it isn't committed or pushed.");
             }
             out.data(&json!({"thread": thread.id, "name": name, "archived": true}));
@@ -269,7 +266,7 @@ async fn read(reach: &Reach, wanted: &str, limit: usize, out: Out) -> Result<()>
     if out.is_for_a_person()
         && let Some(upto) = summary.unread
     {
-        reach.tell(thread.id, &ThreadCommand::Read { upto }).await?;
+        reach.tell(thread.id, ThreadCommand::Read { upto }).await?;
     }
 
     let mut data = thread.as_json(&reach.threads());
@@ -285,12 +282,11 @@ async fn read(reach: &Reach, wanted: &str, limit: usize, out: Out) -> Result<()>
 }
 
 async fn changed_files(reach: &Reach, thread: ThreadId) -> Option<Vec<(String, u32, u32)>> {
-    let command = ThreadCommand::Panel {
+    let panel = for_thread::Panel {
         panel: "changes".to_owned(),
         action: Value::Null,
     };
-    let path = format!("/v1/threads/{thread}");
-    let shown: Shown = reach.post(&path, &command).await.ok()?;
+    let shown = reach.tell(thread, panel).await.ok()?;
     let mut files = vec![];
     files_in(&shown.view, &mut files);
     Some(files)
@@ -387,7 +383,7 @@ async fn answer_it(reach: &Reach, wanted: &str, answer: Option<String>, out: Out
         question: id,
         answer: answer.clone(),
     };
-    reach.tell(thread.id, &command).await?;
+    reach.tell(thread.id, command).await?;
     out.say(format!("Answered {name}: {answer}"));
     out.data(&json!({"thread": thread.id, "name": name, "answer": answer}));
     Ok(())

@@ -32,7 +32,7 @@ use meh_client::{
     ssh, words, wsl,
 };
 use meh_link::{
-    api::{CloneFolders, FoundAccount, FoundRepository, Index, WorkerCommand, WorkerInfo},
+    api::{CloneFolders, FoundAccount, FoundRepository, Index, WorkerInfo, for_worker},
     client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
     pairing::Code,
@@ -450,7 +450,7 @@ impl Shell {
         let there = self
             .new_agents(worker)
             .and_then(|agents| agents.asked.clone());
-        let asked = link.ask_worker::<Vec<FoundAccount>>(worker, WorkerCommand::FindAccounts);
+        let asked = link.ask_worker(worker, for_worker::FindAccounts {});
         self.ask_either(asked, window, cx, move |shell, accounts, window, cx| {
             let accounts = accounts.unwrap_or_else(|error| {
                 shell.failed("Couldn't look for your accounts", &error, cx);
@@ -477,8 +477,7 @@ impl Shell {
 
     fn find_repositories(&mut self, worker: DeviceId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
-        let asked =
-            link.ask_worker::<Vec<FoundRepository>>(worker, WorkerCommand::FindRepositories);
+        let asked = link.ask_worker(worker, for_worker::FindRepositories {});
         self.ask_either(asked, window, cx, move |shell, repositories, _, _| {
             let Some(setup) = &mut shell.setup else {
                 return;
@@ -896,7 +895,7 @@ impl Shell {
         let (project, ops) = setup::project_for(&name, remote.as_deref(), state);
         let checkout = match (path, worker) {
             (None, _) => None,
-            (Some(path), Some(worker)) => Some((worker, WorkerCommand::Checkout { project, path })),
+            (Some(path), Some(worker)) => Some((worker, for_worker::Checkout { project, path })),
             (Some(_), None) => return,
         };
         self.finish_project(project, ops, checkout, window, cx);
@@ -924,7 +923,7 @@ impl Shell {
         &mut self,
         project: ProjectId,
         ops: Vec<meh_link::shared::Op>,
-        checkout: Option<(DeviceId, WorkerCommand)>,
+        checkout: Option<(DeviceId, for_worker::Checkout)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -937,7 +936,7 @@ impl Shell {
             let link = link.clone();
             async move {
                 if let Some((worker, command)) = checkout {
-                    link.ask_worker::<serde_json::Value>(worker, command)
+                    link.ask_worker(worker, command)
                         .await
                         .map_err(|e| e.to_string())?;
                 }

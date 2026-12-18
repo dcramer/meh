@@ -1,4 +1,4 @@
-use super::{Answer, Desk};
+use super::Desk;
 use crate::words::say;
 use meh_link::{
     api::{StartThread, SuggestionAct},
@@ -9,7 +9,6 @@ use meh_proto::{
     event::{EventKind, Offer, SuggestionEnd},
     id::{DeviceId, QuestionId, SuggestionId, ThreadId},
 };
-use serde_json::Value;
 
 impl Desk {
     pub(super) async fn answer_question(
@@ -18,7 +17,7 @@ impl Desk {
         question: QuestionId,
         answer: String,
         device: Option<DeviceId>,
-    ) -> Answer {
+    ) -> Result<(), String> {
         let worker = self.worker();
         let person = device.unwrap_or(self.own());
         let offer = worker.open_offer(thread, question).map_err(say)?;
@@ -36,7 +35,7 @@ impl Desk {
         if let Some(started) = started {
             worker.record(thread, started).await.map_err(say)?;
         }
-        Ok(Value::Null)
+        Ok(())
     }
 
     pub(super) async fn act_on_suggestion(
@@ -45,7 +44,7 @@ impl Desk {
         id: SuggestionId,
         act: SuggestionAct,
         device: Option<DeviceId>,
-    ) -> Answer {
+    ) -> Result<(), String> {
         let worker = self.worker();
         let person = device.unwrap_or(self.own());
         let open = worker.suggestions(thread).map_err(say)?;
@@ -70,7 +69,7 @@ impl Desk {
             let sent = worker.send(thread, content, Some(person)).await;
             sent.map_err(say)?;
         }
-        Ok(Value::Null)
+        Ok(())
     }
 
     async fn split_off(

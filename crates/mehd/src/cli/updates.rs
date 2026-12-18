@@ -9,13 +9,13 @@ use crate::{
     update, words,
 };
 use meh_link::{
-    api::{NewVersion, WorkerCommand, WorkerInfo},
+    api::{NewVersion, WorkerInfo, for_worker},
     build::{PART, pack},
     pairing::Bytes,
     release::{KEYS, name as version_name},
 };
 use meh_proto::id::DeviceId;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::path::Path;
 
 pub enum Whose {
@@ -73,8 +73,8 @@ pub async fn send(device: Option<&str>, from: &Path, out: Out) -> Result<()> {
     if is_running {
         out.say(format!("{name} runs {shown} already."));
     } else {
-        let begin = WorkerCommand::TakeBuild { build };
-        reach.worker::<Value>(id, &begin).await?;
+        let begin = for_worker::TakeBuild { build };
+        reach.worker(id, begin).await?;
         for (part, bytes) in bytes.chunks(PART).enumerate() {
             let at = (part * PART) as u64;
             let bytes = match packed {
@@ -82,8 +82,8 @@ pub async fn send(device: Option<&str>, from: &Path, out: Out) -> Result<()> {
                 false => bytes.to_vec(),
             };
             let bytes = Bytes(bytes);
-            let take = WorkerCommand::TakePart { at, bytes, packed };
-            reach.worker::<bool>(id, &take).await?;
+            let take = for_worker::TakePart { at, bytes, packed };
+            reach.worker(id, take).await?;
         }
         out.say(format!(
             "{name} has {shown}, and installs it once nothing's running."
@@ -145,7 +145,7 @@ pub async fn run(whose: Whose, check: bool, yes: bool, out: Out) -> Result<()> {
     for (id, info) in reached_through_it.into_iter().chain(gateway) {
         let name = reach.device_name(*id);
         let version = info.update.as_ref().map(|update| update.version.clone());
-        match reach.worker::<Value>(*id, &WorkerCommand::Update).await {
+        match reach.worker(*id, for_worker::Update {}).await {
             Ok(_) => {
                 let version = version.unwrap_or_default();
                 out.say(format!("{name} is updating to {}.", version_name(&version)));
@@ -180,8 +180,8 @@ pub async fn run(whose: Whose, check: bool, yes: bool, out: Out) -> Result<()> {
 }
 
 async fn newest(reach: &Reach) -> Option<NewVersion> {
-    let look = WorkerCommand::LookForUpdate;
-    let found: Result<Option<String>> = reach.worker(reach.gateway(), &look).await;
+    let look = for_worker::LookForUpdate {};
+    let found: Result<Option<String>> = reach.worker(reach.gateway(), look).await;
     let version = found.ok()??;
     Some(NewVersion {
         version,

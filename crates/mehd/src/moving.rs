@@ -12,7 +12,7 @@ use crate::{
     words::say,
 };
 use meh_link::{
-    api::{Index, Lent, Moved, WorkerCommand},
+    api::{Index, Lent, Moved, for_worker},
     client::{Client, ClientError, Paired},
     keys::{DeviceKey, replace_private},
     listen,
@@ -257,7 +257,7 @@ fn go_back(home: &Home, before: &Before) -> bool {
 }
 
 fn refuse(why: String) -> GatewayError {
-    GatewayError::Worker(why)
+    GatewayError::Worker(why.into())
 }
 
 fn hold_still(gateway: &Gateway, own: &str, goes_to: &str) -> Result<(), GatewayError> {
@@ -284,10 +284,9 @@ pub async fn hand_over(
     to: DeviceId,
 ) -> Result<Moved, GatewayError> {
     let (own, name) = gateway.may_move(device, to)?;
-    let command = WorkerCommand::CouldHost;
+    let command = for_worker::CouldHost {};
     let found = timeout(ASK, gateway.ask_worker(device, to, command)).await;
-    let found = found.unwrap_or_else(|_| Err(GatewayError::Offline(name.clone())))?;
-    let mut new: Moved = serde_json::from_value(found).map_err(|e| refuse(e.to_string()))?;
+    let mut new = found.unwrap_or_else(|_| Err(GatewayError::Offline(name.clone())))?;
     new.name.clone_from(&name);
     if new.gateway != to {
         return Err(refuse(format!("{name} didn't say who it is")));

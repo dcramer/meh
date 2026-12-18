@@ -10,7 +10,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::words;
-use meh_link::api::{CloneFolders, WorkerCommand, WorkerInfo};
+use meh_link::api::{CloneFolders, WorkerInfo, for_worker};
 use meh_proto::id::DeviceId;
 
 const FOLDER: &str = "Folder";
@@ -58,7 +58,7 @@ impl Shell {
             field.select_all(window, cx);
         });
         self.setup = Some(setup);
-        let asked = link.ask_worker::<CloneFolders>(worker, WorkerCommand::FindCloneFolders);
+        let asked = link.ask_worker(worker, for_worker::FindCloneFolders {});
         self.ask_either(asked, window, cx, move |shell, found, _, _| {
             if let Some(Setup {
                 step:
@@ -87,10 +87,10 @@ impl Shell {
             return;
         };
         setup.waiting = true;
-        let command = WorkerCommand::CloneTo {
+        let command = for_worker::CloneTo {
             folder: Some(typed),
         };
-        let asked = link.ask_worker::<String>(worker, command);
+        let asked = link.ask_worker(worker, command);
         self.ask_either(asked, window, cx, move |shell, saved, window, cx| {
             let is_open = matches!(
                 &shell.setup,

@@ -10,7 +10,7 @@ use alacritty_terminal::{
 use gpui_kit::*;
 use meh_client::link::{Following, Link};
 use meh_link::{
-    api::{TerminalAction, TerminalChunk, WorkerCommand},
+    api::{TerminalAction, TerminalChunk, for_worker},
     pairing::Bytes,
 };
 use meh_proto::id::DeviceId;
@@ -76,11 +76,11 @@ impl Focusable for Terminal {
 impl Terminal {
     pub fn new(link: Link, worker: DeviceId, id: String, cx: &mut Context<Self>) -> Self {
         let following = link.follow_terminal(worker, id.clone());
-        let read = WorkerCommand::Terminal {
+        let read = for_worker::Terminal {
             terminal: id.clone(),
             action: TerminalAction::Read,
         };
-        let replay = link.ask_worker::<TerminalChunk>(worker, read);
+        let replay = link.ask_worker(worker, read);
         let following =
             cx.spawn(async move |terminal, cx| follow(following, replay, terminal, cx).await);
         let asked = Asked::default();
@@ -142,13 +142,11 @@ impl Terminal {
     }
 
     fn act(&self, action: TerminalAction) {
-        let command = WorkerCommand::Terminal {
+        let command = for_worker::Terminal {
             terminal: self.id.clone(),
             action,
         };
-        let asked = self
-            .link
-            .ask_worker::<serde_json::Value>(self.worker, command);
+        let asked = self.link.ask_worker(self.worker, command);
         self.link.spawn(async move { drop(asked.await) });
     }
 
@@ -335,13 +333,15 @@ impl Terminal {
 
 async fn follow(
     mut following: Following<TerminalChunk>,
-    replay: meh_client::link::Asked<TerminalChunk>,
+    replay: meh_client::link::Asked<Option<TerminalChunk>>,
     terminal: WeakEntity<Terminal>,
     cx: &mut AsyncApp,
 ) {
     let shown = match replay.await {
-        Ok(chunk) => terminal.update(cx, |terminal, cx| terminal.show(chunk, false, false, cx)),
-        Err(_) => terminal.update(cx, |terminal, cx| {
+        Ok(Some(chunk)) => {
+            terminal.update(cx, |terminal, cx| terminal.show(chunk, false, false, cx))
+        }
+        Ok(None) | Err(_) => terminal.update(cx, |terminal, cx| {
             terminal.closed = true;
             cx.notify();
         }),

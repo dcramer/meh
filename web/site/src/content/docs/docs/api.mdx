@@ -20,7 +20,8 @@ use too.
 | `/v1/threads/…` | To send, answer or stop |
 | `/v1/search` | To find what was said and done |
 
-The types are in [`api.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-link/src/api.rs)
+The types are in [`api.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-link/src/api.rs),
+[`api/`](https://github.com/dcramer/meh/tree/main/crates/meh-link/src/api) with every request and what it answers,
 and [`meh-proto`](https://github.com/dcramer/meh/tree/main/crates/meh-proto). Where this page and
 the types differ, the types are right.
 [`meh-client`](https://github.com/dcramer/meh/tree/main/crates/meh-client) is a complete client in
@@ -54,6 +55,7 @@ part of this API.
 | 421 | Another device is the gateway now. `moved` says which |
 | 426 | Your client is too old for this gateway |
 | 503 | The thread's device is offline, or the gateway is moving. Nothing is queued |
+| 504 | The thread's device took too long to answer. It may still do what you asked |
 
 ## Pairing
 
@@ -259,7 +261,8 @@ is made. Then you can send the same list again.
 
 `POST /v1/workers/{worker}` asks a device for something that isn't about a thread: which
 repositories and accounts it has, usage, a debug report, adding or removing an agent. The requests are
-`WorkerCommand` in [`api.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-link/src/api.rs).
+`WorkerCommand` in [`for_worker.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-link/src/api/for_worker.rs), each with what it
+answers.
 
 To update mehd on one, look at its `build` in the index: which file it needs, the SHA-256 of what it runs,
 and `takes_any` if it doesn't need [our signature](/docs/updates/#by-hand). Without a `build` it can't be

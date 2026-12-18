@@ -20,7 +20,7 @@ use meh_client::{
     words,
 };
 use meh_link::{
-    api::{FoundServer, WorkerCommand},
+    api::{FoundServer, for_worker},
     client::ClientError,
     shared::{McpServer, Op},
 };
@@ -67,7 +67,7 @@ impl Shell {
             .map(|(id, _)| *id)
             .collect();
         for worker in online {
-            let asked = link.ask_worker::<Vec<FoundServer>>(worker, WorkerCommand::FindServers);
+            let asked = link.ask_worker(worker, for_worker::FindServers {});
             self.ask_either(asked, window, cx, move |shell, found, _, _| {
                 let found = found.unwrap_or_default();
                 shell.fields.connectors.found.insert(worker, found);

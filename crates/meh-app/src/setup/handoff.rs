@@ -6,7 +6,7 @@ use crate::{
     ui::{self, Weight, busy, field, text},
 };
 use gpui_kit::*;
-use meh_link::api::WorkerCommand;
+use meh_link::api::for_worker;
 use meh_proto::{id::DeviceId, profile::Harness};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -100,20 +100,20 @@ impl Shell {
         let Some(link) = self.link(cx) else { return };
         let profile = self.signing_in_again();
         let command = match site {
-            Site::Claude => WorkerCommand::SignIn {
+            Site::Claude => for_worker::SignIn {
                 harness: Harness::ClaudeCode,
                 profile,
             },
-            Site::ChatGpt => WorkerCommand::SignIn {
+            Site::ChatGpt => for_worker::SignIn {
                 harness: Harness::Codex,
                 profile,
             },
-            Site::Google => WorkerCommand::SignIn {
+            Site::Google => for_worker::SignIn {
                 harness: Harness::Antigravity,
                 profile,
             },
         };
-        let asked = link.ask_worker::<String>(worker, command);
+        let asked = link.ask_worker(worker, command);
         self.ask_either(asked, window, cx, move |shell, id, window, cx| {
             let terminal = match id {
                 Ok(id) => cx.new(|cx| Terminal::new(link, worker, id, cx)),

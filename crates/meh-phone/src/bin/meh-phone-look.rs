@@ -5,7 +5,7 @@
 
 use meh_client::{compose, link::Link, now_ms, setup};
 use meh_link::{
-    api::{FoundAccount, FoundRepository, Index, StartThread, WorkerCommand},
+    api::{FoundAccount, FoundRepository, Index, StartThread, for_worker},
     client,
     keys::DeviceKey,
     pairing::{Code, DeviceKind, Introduction},
@@ -63,7 +63,7 @@ async fn main() -> Result<()> {
         .map(|(id, _)| *id)
         .ok_or("the gateway isn't among the devices")?;
     let accounts: Vec<FoundAccount> = link
-        .ask_worker(gateway, WorkerCommand::FindAccounts)
+        .ask_worker(gateway, for_worker::FindAccounts {})
         .await?;
     link.change(setup::profiles_for(&accounts, &index.state))
         .await?;
@@ -80,7 +80,7 @@ async fn main() -> Result<()> {
 
 async fn add_calc(link: &Link, gateway: DeviceId) -> Result<ProjectId> {
     let found: Vec<FoundRepository> = link
-        .ask_worker(gateway, WorkerCommand::FindRepositories)
+        .ask_worker(gateway, for_worker::FindRepositories {})
         .await?;
     let calc = found
         .iter()
@@ -89,11 +89,11 @@ async fn add_calc(link: &Link, gateway: DeviceId) -> Result<ProjectId> {
     let index = link.index().await?;
     let (project, ops) = setup::project_for("calc", calc.remote.as_deref(), &index.state);
     link.change(ops).await?;
-    let checkout = WorkerCommand::Checkout {
+    let checkout = for_worker::Checkout {
         project,
         path: calc.path.clone(),
     };
-    let _: serde_json::Value = link.ask_worker(gateway, checkout).await?;
+    link.ask_worker(gateway, checkout).await?;
     Ok(project)
 }
 

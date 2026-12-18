@@ -1,5 +1,8 @@
 use meh_link::{
-    api::{Expected, Index, Linked, Moved, Order, Report, Reports, What, WorkerCommand},
+    api::{
+        Expected, Index, Linked, Moved, Order, Report, Reports, What, WorkerCommand, for_worker,
+        order,
+    },
     client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
     pairing::{Bytes, DeviceKind, Introduction},
@@ -121,9 +124,9 @@ impl Computer {
                 let Ok(order) = serde_json::from_value::<Order>(order) else {
                     continue;
                 };
-                let What::Worker {
-                    command: WorkerCommand::CanReach { addresses },
-                } = order.what
+                let What::Worker(order::Worker {
+                    command: WorkerCommand::CanReach(for_worker::CanReach { addresses }),
+                }) = order.what
                 else {
                     continue;
                 };
@@ -343,7 +346,7 @@ async fn another_computer_becomes_the_gateway() {
     let id = net.with_secret().await;
 
     let gpu = net.gpu.device();
-    let could = WorkerCommand::CouldHost;
+    let could = WorkerCommand::from(for_worker::CouldHost {});
     let there: Moved = old
         .post(&format!("/v1/workers/{gpu}"), &could)
         .await

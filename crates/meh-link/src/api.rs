@@ -1,24 +1,29 @@
+pub mod ask;
+pub mod for_thread;
+pub mod for_worker;
+pub mod order;
+
+pub use ask::Ask;
+pub use for_thread::{ForThread, ThreadCommand};
+pub use for_worker::WorkerCommand;
+pub use order::{Order, What};
+
 use crate::{
-    build::{Build, Running},
+    answer::{Answer, sent},
+    build::Running,
     keys::PublicKey,
     load::Load,
     pairing::{Bytes, Introduction, Welcome},
-    release::name,
-    search::Search,
     shared::{McpServer, Profile, State, Where},
 };
 use meh_proto::{
     content::Block,
     event::{Event, Live, ModelChoice, Sender, SubthreadEnd},
     hlc::Stamp,
-    id::{
-        BlobId, ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, SuggestionId,
-        ThreadId, WaitId,
-    },
-    known::Known,
+    id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     outline::Turn,
-    pr::{NewPr, PrCard, PrChange, PrDetail, PrId},
-    profile::{Account, Harness, Model},
+    pr::{PrCard, PrId},
+    profile::{Harness, Model},
     quota::Reading,
     thread::Summary,
 };
@@ -437,141 +442,6 @@ pub enum SuggestionAct {
     Dismiss,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, strum::IntoStaticStr)]
-#[serde(tag = "do", rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-pub enum ThreadCommand {
-    Send {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<MessageId>,
-        content: Vec<Block>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        from: Option<Sender>,
-    },
-    Edit {
-        message: MessageId,
-        content: Vec<Block>,
-    },
-    Remove {
-        message: MessageId,
-    },
-    Move {
-        message: MessageId,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        before: Option<MessageId>,
-    },
-    CancelWait {
-        wait: WaitId,
-    },
-    StopTask {
-        task: String,
-    },
-    Interrupt,
-    Answer {
-        question: QuestionId,
-        answer: String,
-    },
-    Suggestion {
-        suggestion: SuggestionId,
-        act: SuggestionAct,
-    },
-    Choose {
-        choice: ModelChoice,
-    },
-    Rename {
-        title: String,
-    },
-    DontResume,
-    StartAnyway,
-    Pin {
-        pinned: bool,
-    },
-    Read {
-        upto: u64,
-    },
-    Unread,
-    Archive,
-    DropFolder,
-    Restore,
-    Keep,
-    Delete,
-    Panels,
-    Panel {
-        panel: String,
-        action: serde_json::Value,
-    },
-    App {
-        seq: u64,
-        index: usize,
-        method: String,
-        params: serde_json::Value,
-    },
-    Fetch {
-        fetch: Fetch,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, strum::IntoStaticStr)]
-#[serde(tag = "do", rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-pub enum WorkerCommand {
-    FindRepositories,
-    FindCloneFolders,
-    CloneTo {
-        folder: Option<String>,
-    },
-    Checkout {
-        project: ProjectId,
-        path: String,
-    },
-    FindAccounts,
-    FindServers,
-    UseAgent {
-        harness: Harness,
-        on: bool,
-    },
-    Models {
-        profile: ProfileId,
-    },
-    SetKey {
-        harness: Harness,
-        key: Hidden,
-    },
-    SignIn {
-        harness: Harness,
-        #[serde(default)]
-        profile: Option<ProfileId>,
-    },
-    UseAgentPlatform {
-        project: String,
-        location: String,
-    },
-    Usage {
-        since_ms: u64,
-    },
-    Load,
-    DebugReport,
-    LookForUpdate,
-    Update,
-    TakeBuild {
-        build: Build,
-    },
-    TakePart {
-        at: u64,
-        bytes: Bytes,
-        #[serde(default)]
-        packed: bool,
-    },
-    CouldHost,
-    CanReach {
-        addresses: Vec<String>,
-    },
-    Terminal {
-        terminal: String,
-        action: TerminalAction,
-    },
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum TerminalAction {
@@ -625,51 +495,6 @@ pub struct Fetched {
     pub body: Bytes,
 }
 
-impl WorkerCommand {
-    pub fn describe(&self) -> Option<String> {
-        Some(match self {
-            Self::Checkout { project, path } => format!("used {path} for project {project}"),
-            Self::CloneTo { folder: Some(to) } => format!("chose {to} for cloned repositories"),
-            Self::CloneTo { folder: None } => {
-                "chose meh's own folder for cloned repositories".into()
-            }
-            Self::SetKey { harness, .. } => format!("added an API key for {}", harness.name()),
-            Self::SignIn { harness, .. } => format!("started signing in to {}", harness.name()),
-            Self::UseAgentPlatform { project, .. } => {
-                format!("used Google Cloud's {project} for Antigravity")
-            }
-            Self::UseAgent { harness, on: true } => format!("added {}", harness.name()),
-            Self::UseAgent { harness, on: false } => format!("removed {}", harness.name()),
-            Self::Update => "started a newer version of meh".into(),
-            Self::TakeBuild { build } => format!("sent meh {}", name(&build.version)),
-            Self::Terminal {
-                terminal,
-                action: TerminalAction::Type { .. },
-            } => format!("typed in terminal {terminal}"),
-            Self::Terminal {
-                terminal,
-                action: TerminalAction::Close,
-            } => format!("closed terminal {terminal}"),
-            Self::Terminal {
-                action: TerminalAction::Read | TerminalAction::Resize { .. },
-                ..
-            }
-            | Self::FindRepositories
-            | Self::FindCloneFolders
-            | Self::FindAccounts
-            | Self::FindServers
-            | Self::Models { .. }
-            | Self::DebugReport
-            | Self::LookForUpdate
-            | Self::TakePart { .. }
-            | Self::CouldHost
-            | Self::CanReach { .. }
-            | Self::Load
-            | Self::Usage { .. } => return None,
-        })
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FoundAccount {
     pub harness: Harness,
@@ -707,179 +532,6 @@ pub struct CloneFolders {
 pub struct CloneFolder {
     pub path: String,
     pub repositories: usize,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Order {
-    pub id: u64,
-    pub device: Option<DeviceId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub traceparent: Option<String>,
-    #[serde(flatten)]
-    pub what: What,
-}
-
-impl What {
-    pub fn method(&self) -> String {
-        let what: &'static str = self.into();
-        let command: &'static str = match self {
-            Self::Thread { command, .. } => command.into(),
-            Self::Worker { command } => command.into(),
-            _ => return what.to_owned(),
-        };
-        format!("{what}/{command}")
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, strum::IntoStaticStr)]
-#[serde(tag = "what", rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-pub enum What {
-    State {
-        state: Box<State>,
-    },
-    Release {
-        release: String,
-    },
-    Notice {
-        notice: String,
-    },
-    Lend {
-        lent: Lent,
-    },
-    TryChatGpt {
-        account: Account,
-        lent: Lent,
-    },
-    LookAtConnector {
-        connector: ConnectorId,
-        lent: Lent,
-    },
-    SecretsOfFound {
-        found: String,
-    },
-    TakeOver {
-        to: Box<Moved>,
-        database: Bytes,
-        secrets: Lent,
-    },
-    Moved {
-        to: Box<Moved>,
-    },
-    Pr {
-        pr: Box<Known<PrDetail>>,
-    },
-    Start {
-        start: Box<StartThread>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        from: Option<Commits>,
-    },
-    Thread {
-        thread: ThreadId,
-        command: ThreadCommand,
-    },
-    Worker {
-        command: WorkerCommand,
-    },
-    Read {
-        thread: ThreadId,
-        after: u64,
-        limit: usize,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        brief: bool,
-    },
-    Turns {
-        thread: ThreadId,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        before: Option<u64>,
-        limit: usize,
-    },
-    Turn {
-        thread: ThreadId,
-        at: u64,
-    },
-    Blob {
-        thread: ThreadId,
-        blob: BlobId,
-    },
-    Watch {
-        thread: ThreadId,
-        watch: bool,
-    },
-    Answered {
-        ask: u64,
-        result: Result<serde_json::Value, String>,
-    },
-    Describe {
-        thread: ThreadId,
-        limit: usize,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        at: Option<u64>,
-    },
-    Search {
-        search: Search,
-    },
-    Commits {
-        thread: ThreadId,
-    },
-    Finished {
-        finished: Finished,
-    },
-    ArchiveWithParent {
-        thread: ThreadId,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "ask", rename_all = "snake_case")]
-pub enum Ask {
-    Computers {
-        project: ProjectId,
-    },
-    Profiles {
-        project: ProjectId,
-        #[serde(default)]
-        only: Option<ProfileId>,
-    },
-    Threads {
-        project: ProjectId,
-    },
-    Start {
-        start: Box<StartThread>,
-        from: Commits,
-    },
-    Thread {
-        thread: ThreadId,
-        command: ThreadCommand,
-    },
-    Describe {
-        thread: ThreadId,
-        limit: usize,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        at: Option<u64>,
-    },
-    Search {
-        search: Search,
-    },
-    Commits {
-        thread: ThreadId,
-    },
-    Finished {
-        finished: Finished,
-    },
-    Pr {
-        pr: PrId,
-        at_most_ms: u64,
-    },
-    OpenPr {
-        new: Box<NewPr>,
-    },
-    ChangePr {
-        pr: PrId,
-        change: PrChange,
-    },
-    #[serde(rename = "github_token")]
-    GitHubToken,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -937,7 +589,8 @@ pub enum Report {
     },
     Answer {
         order: u64,
-        result: Result<serde_json::Value, String>,
+        #[serde(flatten, with = "sent")]
+        result: Answer,
     },
     Thread {
         thread: ThreadId,
@@ -1057,6 +710,9 @@ pub struct BlobReply {
 }
 
 #[cfg(test)]
+mod wire;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1064,14 +720,15 @@ mod tests {
     fn secrets_are_never_described_or_printed() {
         let bytes = Bytes(b"sk-ant-secret".into());
         let commands = [
-            WorkerCommand::SetKey {
+            WorkerCommand::from(for_worker::SetKey {
                 harness: Harness::Codex,
                 key: Hidden("sk-ant-secret".into()),
-            },
-            WorkerCommand::Terminal {
+            }),
+            for_worker::Terminal {
                 terminal: "t".into(),
                 action: TerminalAction::Type { bytes },
-            },
+            }
+            .into(),
         ];
         for command in commands {
             let described = command.describe().unwrap();
@@ -1085,39 +742,6 @@ mod tests {
         assert_eq!(serde_json::to_string(&read).unwrap(), sent);
         let lent = Lent(BTreeMap::from([("a key".into(), "sk-ant-secret".into())]));
         assert_eq!(format!("{lent:?}"), r#"Lent {"a key"}"#);
-    }
-
-    #[test]
-    fn an_order_survives_json() {
-        let thread = ThreadId::made_at(1);
-        let what = [
-            What::Read {
-                thread,
-                after: 3,
-                limit: 10,
-                brief: true,
-            },
-            What::Thread {
-                thread,
-                command: ThreadCommand::Rename { title: "x".into() },
-            },
-            What::Worker {
-                command: WorkerCommand::FindAccounts,
-            },
-            What::State {
-                state: Box::default(),
-            },
-        ];
-        for what in what {
-            let order = Order {
-                id: 1,
-                device: Some(DeviceId::made_at(1)),
-                traceparent: None,
-                what,
-            };
-            let json = serde_json::to_string(&order).unwrap();
-            assert_eq!(serde_json::from_str::<Order>(&json).unwrap(), order);
-        }
     }
 
     #[test]

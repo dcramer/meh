@@ -6,11 +6,12 @@ use crate::{
     now_ms,
 };
 use meh_link::{
+    answer::Request,
     api::{
-        BecomeWorker, ChatGptStarted, ConnectorUse, Expect, Expected, FinishChatGpt, FinishSignIn,
-        FoundAccount, Index, MoveGateway, Moved, NewCode, News, SetSecret, SignInStarted,
-        StartChatGpt, StartSignIn, StartThread, TakeSecrets, TerminalChunk, ThreadCommand,
-        ThreadNews, TurnPage, WantCode, WorkerCommand,
+        BecomeWorker, ChatGptStarted, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
+        Index, MoveGateway, Moved, NewCode, News, PutAway, SetSecret, SignInStarted, StartChatGpt,
+        StartSignIn, StartThread, TakeSecrets, TerminalChunk, ThreadCommand, ThreadNews, TurnPage,
+        WantCode, WorkerCommand, for_thread, for_worker, order,
     },
     build::{PART, pack},
     client::{Client, ClientError, Paired, can_reach},
@@ -453,11 +454,11 @@ impl Link {
                 let Ok(mut stream) = link.client.stream::<TerminalChunk>(&path).await else {
                     return;
                 };
-                let read = WorkerCommand::Terminal {
+                let read = for_worker::Terminal {
                     terminal: terminal.clone(),
                     action: meh_link::api::TerminalAction::Read,
                 };
-                let Ok(so_far) = link.ask_worker_now::<TerminalChunk>(worker, &read).await else {
+                let Ok(Some(so_far)) = link.ask_worker_now(worker, read).await else {
                     let bytes = Bytes(vec![]);
                     let _ = out.send(TerminalChunk { at: seen, bytes });
                     return;
@@ -530,16 +531,15 @@ impl Link {
     }
 
     pub fn move_gateway(&self, to: DeviceId, name: String) -> Asked<Moved> {
-        let client = self.client.clone();
+        let link = self.clone();
         self.ask(async move {
-            let path = format!("/v1/workers/{to}");
-            let there: Moved = client.post(&path, &WorkerCommand::CouldHost).await?;
+            let there = link.ask_worker_now(to, for_worker::CouldHost {}).await?;
             if !can_reach(&there.addresses).await {
                 let at = there.addresses.join(" or ");
                 let message = format!("this app can't reach {name} at {at}, so nothing changed");
                 return Err(ClientError::Refused { status: 0, message });
             }
-            client.post("/v1/gateway", &MoveGateway { to }).await
+            link.client.post("/v1/gateway", &MoveGateway { to }).await
         })
     }
 
@@ -590,16 +590,19 @@ impl Link {
         self.post("/v1/threads".into(), start)
     }
 
-    pub fn tell_thread(
-        &self,
-        thread: ThreadId,
-        command: ThreadCommand,
-    ) -> Asked<serde_json::Value> {
-        self.post(format!("/v1/threads/{thread}"), command)
+    pub fn tell_thread(&self, thread: ThreadId, command: ThreadCommand) -> Asked<Option<PutAway>> {
+        self.ask_thread(thread, command)
+    }
+
+    fn ask_thread<R>(&self, thread: ThreadId, request: R) -> Asked<R::Reply>
+    where
+        R: Request<Reply: Send + 'static> + Into<ForThread>,
+    {
+        self.post(format!("/v1/threads/{thread}"), request.into())
     }
 
     pub fn tabs(&self, thread: ThreadId) -> Asked<Vec<Tab>> {
-        self.post(format!("/v1/threads/{thread}"), ThreadCommand::Panels)
+        self.ask_thread(thread, for_thread::Panels {})
     }
 
     pub fn panel(
@@ -608,10 +611,11 @@ impl Link {
         panel: String,
         action: serde_json::Value,
     ) -> Asked<Shown> {
-        self.post(
-            format!("/v1/threads/{thread}"),
-            ThreadCommand::Panel { panel, action },
-        )
+        self.ask_thread(thread, for_thread::Panel { panel, action })
+    }
+
+    pub fn app(&self, thread: ThreadId, call: for_thread::App) -> Asked<serde_json::Value> {
+        self.ask_thread(thread, call)
     }
 
     pub fn fetch(
@@ -619,10 +623,7 @@ impl Link {
         thread: ThreadId,
         fetch: meh_link::api::Fetch,
     ) -> Asked<meh_link::api::Fetched> {
-        self.post(
-            format!("/v1/threads/{thread}"),
-            ThreadCommand::Fetch { fetch },
-        )
+        self.ask_thread(thread, for_thread::Fetch { fetch })
     }
 
     pub fn turns(&self, thread: ThreadId, before: Option<u64>, limit: usize) -> Asked<TurnPage> {
@@ -656,12 +657,11 @@ impl Link {
         })
     }
 
-    pub fn ask_worker<T: DeserializeOwned + Send + 'static>(
-        &self,
-        worker: DeviceId,
-        command: WorkerCommand,
-    ) -> Asked<T> {
-        self.post(format!("/v1/workers/{worker}"), command)
+    pub fn ask_worker<R>(&self, worker: DeviceId, request: R) -> Asked<R::Reply>
+    where
+        R: Request<Reply: Send + 'static> + Into<WorkerCommand>,
+    {
+        self.post(format!("/v1/workers/{worker}"), request.into())
     }
 
     pub fn send_build(
@@ -681,8 +681,8 @@ impl Link {
                 return Err(ClientError::NoBuild(std::io::Error::other(why)));
             }
             let whole = build.size;
-            let begin = WorkerCommand::TakeBuild { build };
-            link.ask_worker_now::<()>(worker, &begin).await?;
+            let begin = for_worker::TakeBuild { build };
+            link.ask_worker_now(worker, begin).await?;
             for (part, bytes) in bytes.chunks(PART).enumerate() {
                 let (at, size) = ((part * PART) as u64, bytes.len() as u64);
                 let bytes = match packed {
@@ -690,8 +690,8 @@ impl Link {
                     false => bytes.to_vec(),
                 };
                 let bytes = Bytes(bytes);
-                let take = WorkerCommand::TakePart { at, bytes, packed };
-                link.ask_worker_now::<bool>(worker, &take).await?;
+                let take = for_worker::TakePart { at, bytes, packed };
+                link.ask_worker_now(worker, take).await?;
                 has_taken(((at + size) * 100 / whole) as Percent);
             }
             Ok(())
@@ -723,7 +723,10 @@ impl Link {
         self.post(path, TakeSecrets { worker, found })
     }
 
-    pub fn try_connector(&self, connector: ConnectorId) -> Asked<ConnectorUse> {
+    pub fn try_connector(
+        &self,
+        connector: ConnectorId,
+    ) -> Asked<<order::LookAtConnector as Request>::Reply> {
         self.post(format!("/v1/connectors/{connector}/look"), ())
     }
 
@@ -757,7 +760,11 @@ impl Link {
         self.post("/v1/chatgpt".into(), StartChatGpt { redirect, again })
     }
 
-    pub fn finish_chatgpt(&self, back: String, worker: DeviceId) -> Asked<FoundAccount> {
+    pub fn finish_chatgpt(
+        &self,
+        back: String,
+        worker: DeviceId,
+    ) -> Asked<<order::TryChatGpt as Request>::Reply> {
         let finish = FinishChatGpt { back, worker };
         self.post("/v1/chatgpt/finish".into(), finish)
     }
@@ -769,14 +776,13 @@ impl Link {
         self.ask(work)
     }
 
-    async fn ask_worker_now<T: DeserializeOwned>(
+    async fn ask_worker_now<R: Request + Into<WorkerCommand>>(
         &self,
         worker: DeviceId,
-        command: &WorkerCommand,
-    ) -> Result<T> {
-        self.client
-            .post(&format!("/v1/workers/{worker}"), command)
-            .await
+        request: R,
+    ) -> Result<R::Reply> {
+        let path = format!("/v1/workers/{worker}");
+        self.client.post(&path, &request.into()).await
     }
 
     pub fn is_own(&self, device: DeviceId) -> bool {

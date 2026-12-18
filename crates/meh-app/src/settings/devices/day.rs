@@ -10,8 +10,8 @@ use meh_client::{
     words::clock,
 };
 use meh_link::{
-    api::WorkerCommand,
-    load::{Load, LoadReport, Moment, memory_size},
+    api::for_worker,
+    load::{Load, Moment, memory_size},
 };
 use meh_proto::id::DeviceId;
 use std::time::Duration;
@@ -88,7 +88,7 @@ impl Shell {
                     let is_there = shell.at == At::Device(id);
                     let link = shell.link(cx).filter(|_| is_there);
                     if let Some(link) = link {
-                        let asked = link.ask_worker::<LoadReport>(id, WorkerCommand::Load);
+                        let asked = link.ask_worker(id, for_worker::Load {});
                         shell.ask_either(asked, window, cx, move |shell, report, _, _| {
                             if let Ok(report) = report {
                                 shell.fields.load_reports.insert(id, report);

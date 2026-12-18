@@ -10,13 +10,13 @@ use crate::{
     words,
 };
 use meh_link::{
-    api::{WorkerCommand, WorkerInfo},
+    api::{WorkerInfo, for_worker},
     load::Load,
     place,
     shared::Op,
 };
 use meh_proto::id::DeviceId;
-use serde_json::{Value, json};
+use serde_json::json;
 
 pub async fn run(what: Option<Device>, out: Out) -> Result<()> {
     let reach = reach::connect().await?;
@@ -201,9 +201,8 @@ async fn elsewhere(reach: &Reach, id: DeviceId, out: Out) -> Result<()> {
     if !info.online {
         return Err(is_offline(&name, info));
     }
-    let report: Value = reach.worker(id, &WorkerCommand::DebugReport).await?;
-    let report = report.as_str().unwrap_or_default();
-    out.say(report);
+    let report = reach.worker(id, for_worker::DebugReport {}).await?;
+    out.say(&report);
     out.data(&json!({"device": id, "report": report}));
     let is_bad = report
         .lines()

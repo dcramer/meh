@@ -1,11 +1,14 @@
 use crate::{
     desk::Desk,
     log_error, now_ms,
-    tools::{NO_THREAD, find, state, work},
+    tools::{find, state, work},
     words::say,
     worker::{Over, Update, WorkerError},
 };
-use meh_link::api::Listed;
+use meh_link::{
+    answer::{Failure, FailureKind},
+    api::Listed,
+};
 use meh_proto::{
     event::{Awaited, Checks, EventKind, PrState, Wait, WaitEnd},
     id::{ThreadId, WaitId},
@@ -96,11 +99,11 @@ fn over_review(pr: &PrDetail, before: &PrDetail) -> Option<String> {
 }
 
 impl Desk {
-    pub async fn begin_wait(&self, thread: ThreadId, wait: WaitFor) -> Result<String, String> {
+    pub async fn begin_wait(&self, thread: ThreadId, wait: WaitFor) -> Result<String, Failure> {
         let now = now_ms();
         let minutes = wait.minutes.unwrap_or(USUAL_MINUTES);
         if !minutes.is_finite() || minutes <= 0.0 {
-            return Err("minutes has to be more than 0".to_owned());
+            return Err("minutes has to be more than 0".into());
         }
         let minutes = minutes.min(MOST_MINUTES);
         let id = WaitId::made_at(now);
@@ -108,10 +111,10 @@ impl Desk {
             What::Threads => {
                 let ids = wait.threads;
                 if ids.is_empty() {
-                    return Err("say which threads to wait for".to_owned());
+                    return Err("say which threads to wait for".into());
                 }
                 if ids.contains(&thread) {
-                    return Err("a thread can't wait for itself".to_owned());
+                    return Err("a thread can't wait for itself".into());
                 }
                 let found = self.look(thread, &ids).await?;
                 if settled(&found) {
@@ -153,7 +156,7 @@ impl Desk {
         Ok(ends)
     }
 
-    async fn look(&self, own: ThreadId, threads: &[ThreadId]) -> Result<Found, String> {
+    async fn look(&self, own: ThreadId, threads: &[ThreadId]) -> Result<Found, Failure> {
         let mut found = Found::new();
         for thread in threads {
             found.insert(*thread, find(self, own, *thread).await?);
@@ -182,7 +185,7 @@ impl Desk {
             Awaited::Threads { threads } => {
                 let found = match self.look(thread, threads).await {
                     Ok(found) => found,
-                    Err(error) if error == NO_THREAD => {
+                    Err(error) if error.kind == FailureKind::NoThread => {
                         let what = capital(&wait.text);
                         return Some(same(format!("{what} can't be waited for: it was deleted.")));
                     }

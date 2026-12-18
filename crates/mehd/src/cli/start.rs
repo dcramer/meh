@@ -5,7 +5,7 @@ use crate::{
     words, worktree,
 };
 use meh_link::{
-    api::{self, Index, WorkerCommand},
+    api::{self, Index, for_worker},
     place, recent,
     shared::{Where, same_remote},
 };
@@ -15,7 +15,7 @@ use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     profile::Model,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use std::time::Duration;
 
 pub async fn run(reach: &Reach, asked: StartThread, out: Out) -> Result<()> {
@@ -51,7 +51,7 @@ pub async fn run(reach: &Reach, asked: StartThread, out: Out) -> Result<()> {
         sender: None,
         title: asked.title,
     };
-    let _: Value = reach.post("/v1/threads", &start).await?;
+    let _: ThreadId = reach.post("/v1/threads", &start).await?;
     let (name, title) = name_of(reach, id).await;
     let on = reach.device_name(picked);
     out.say(format!("Started \"{title}\" on {on} as {name}."));
@@ -168,8 +168,8 @@ async fn model(
         },
         (None, Some(choice)) => choice,
         (None, None) => {
-            let command = WorkerCommand::Models { profile };
-            let models: Vec<Model> = reach.worker(computer, &command).await.unwrap_or_default();
+            let command = for_worker::Models { profile };
+            let models: Vec<Model> = reach.worker(computer, command).await.unwrap_or_default();
             let usual = models.iter().find(|model| model.is_default);
             let usual = usual.or(models.first());
             ModelChoice {

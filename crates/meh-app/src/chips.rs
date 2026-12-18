@@ -13,7 +13,7 @@ use meh_client::{
     limits,
     words::{self, Room},
 };
-use meh_link::api::{UsageReport, WorkerCommand};
+use meh_link::api::for_worker;
 use meh_proto::{id::ProfileId, profile::Harness};
 
 const GAP: f32 = 4.;
@@ -407,7 +407,7 @@ impl Shell {
             .collect();
         self.past.clear();
         for worker in online {
-            let asked = link.ask_worker::<UsageReport>(worker, WorkerCommand::Usage { since_ms });
+            let asked = link.ask_worker(worker, for_worker::Usage { since_ms });
             self.ask_either(asked, window, cx, |shell, report, _, cx| {
                 shell.past.extend(report.ok());
                 cx.notify();

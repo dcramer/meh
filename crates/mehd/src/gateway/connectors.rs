@@ -5,7 +5,7 @@ use super::{
 use crate::secrets::{connector_secret, connector_secrets, connector_sign_in, is_sign_in};
 use meh_link::{
     api::{
-        ConnectorSignIn, FinishSignIn, Lent, News, SignInStarted, StartSignIn, TakeSecrets, What,
+        ConnectorSignIn, FinishSignIn, Lent, News, SignInStarted, StartSignIn, TakeSecrets, order,
     },
     place,
     shared::McpServer,
@@ -109,9 +109,8 @@ impl Gateway {
         connector: ConnectorId,
         TakeSecrets { worker, found }: TakeSecrets,
     ) -> Result<()> {
-        let taken = self.order(worker, device, What::SecretsOfFound { found });
-        let taken: BTreeMap<String, String> = serde_json::from_value(taken.await?)
-            .map_err(|_| GatewayError::Worker("that device answered something else".into()))?;
+        let taken = self.order(worker, device, order::SecretsOfFound { found });
+        let taken = taken.await?;
         let mut core = self.changing()?;
         for (name, value) in taken {
             core.new_secrets
@@ -203,8 +202,8 @@ impl Gateway {
             })?;
             (worker, lent)
         };
-        let what = What::LookAtConnector { connector, lent };
-        self.order(worker, device, what).await
+        let what = order::LookAtConnector { connector, lent };
+        self.relay(worker, device, what).await
     }
 
     pub async fn renew_sign_ins(&self) {

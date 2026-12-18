@@ -1,14 +1,11 @@
-use super::{Answer, everyone, from_the_gateways_words};
+use super::{Answer, everyone};
 use crate::{
     desk::Desk,
     names, now_ms,
     problem::Problem,
     words::{say, when},
 };
-use meh_link::{
-    api::Ask,
-    search::{Search, Searched},
-};
+use meh_link::{api::ask, search::Search};
 use meh_proto::id::ThreadId;
 
 pub async fn search(desk: &Desk, own: ThreadId, words: String, file: Option<String>) -> Answer {
@@ -22,9 +19,7 @@ pub async fn search(desk: &Desk, own: ThreadId, words: String, file: Option<Stri
         project: Some(project),
         file,
     };
-    let found = desk.ask(Ask::Search { search }).await;
-    let found: Searched =
-        serde_json::from_value(found.map_err(from_the_gateways_words)?).map_err(say)?;
+    let found = desk.ask(ask::Search { search }).await?;
     let all = everyone(desk, own).await?;
     let hits = found.hits.iter().filter(|hit| hit.thread != own);
     let mut lines: Vec<_> = hits

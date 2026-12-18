@@ -13,7 +13,7 @@ use meh_client::{
     usage::{self, Day, Used},
     words,
 };
-use meh_link::api::{UsageReport, WorkerCommand};
+use meh_link::api::for_worker;
 use meh_proto::id::ProfileId;
 
 pub const DAYS: u64 = 14;
@@ -37,7 +37,7 @@ impl Shell {
             .retain(|worker, _| online.contains(worker));
         self.fields.usage_waiting = online.len();
         for worker in online {
-            let asked = link.ask_worker::<UsageReport>(worker, WorkerCommand::Usage { since_ms });
+            let asked = link.ask_worker(worker, for_worker::Usage { since_ms });
             self.ask_either(asked, window, cx, move |shell, report, _, cx| {
                 shell.fields.usage_waiting = shell.fields.usage_waiting.saturating_sub(1);
                 shell.fields.usage_known |= shell.fields.usage_waiting == 0;

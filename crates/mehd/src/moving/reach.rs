@@ -4,7 +4,7 @@ use crate::{
     words,
 };
 use meh_link::{
-    api::{Moved, WorkerCommand},
+    api::{Moved, for_worker},
     client::can_reach,
 };
 use meh_proto::id::DeviceId;
@@ -54,9 +54,9 @@ async fn cut_off(gateway: &Gateway, app: DeviceId, new: &Moved) -> Vec<String> {
             let asked = new.addresses.into_iter().map(|address| {
                 let (gateway, addresses) = (gateway.clone(), vec![address]);
                 async move {
-                    let command = WorkerCommand::CanReach { addresses };
+                    let command = for_worker::CanReach { addresses };
                     let answer = timeout(ASK, gateway.ask_worker(app, worker, command)).await;
-                    answer.ok()?.ok()?.as_bool()
+                    answer.ok()?.ok()
                 }
             });
             let answers = all(asked).await;

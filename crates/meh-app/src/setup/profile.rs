@@ -18,7 +18,7 @@ use meh_client::{
     setup, words,
 };
 use meh_link::{
-    api::{FoundAccount, Hidden, WorkerCommand},
+    api::{FoundAccount, Hidden, for_worker},
     place,
     shared::{Op, Profile, State},
 };
@@ -180,7 +180,7 @@ impl Shell {
         self.focus.focus(window, cx);
         cx.notify();
         let Some(link) = self.link(cx) else { return };
-        let asked = link.ask_worker::<Vec<FoundAccount>>(worker, WorkerCommand::FindAccounts);
+        let asked = link.ask_worker(worker, for_worker::FindAccounts {});
         self.ask_either(asked, window, cx, move |shell, found, _, cx| {
             let mut found = found.unwrap_or_default();
             let state = &shell.hub.read(cx).index.state;
@@ -253,7 +253,7 @@ impl Shell {
     ) {
         let Some(link) = self.link(cx) else { return };
         let on = self.hub.read(cx).device_name(worker);
-        let asked = link.ask_worker::<Vec<FoundAccount>>(worker, WorkerCommand::FindAccounts);
+        let asked = link.ask_worker(worker, for_worker::FindAccounts {});
         self.ask_either(asked, window, cx, move |shell, found, _, cx| {
             let is_it = |found: &FoundAccount| {
                 found.harness == profile.harness && found.account.is(&profile.account)
@@ -403,7 +403,7 @@ impl Shell {
         let Some(adding) = self.adding() else { return };
         adding.stage = Stage::Installing;
         let (worker, harness) = (adding.worker, adding.harness);
-        let asked = link.ask_worker::<()>(worker, WorkerCommand::UseAgent { harness, on: true });
+        let asked = link.ask_worker(worker, for_worker::UseAgent { harness, on: true });
         self.hub.update(cx, |hub, cx| {
             hub.report(asked, format!("Couldn't install {}", harness.name()), cx)
         });
@@ -418,7 +418,7 @@ impl Shell {
         if adding.how != How::Subscription {
             return self.begin(window, cx);
         }
-        let asked = link.ask_worker::<Vec<FoundAccount>>(worker, WorkerCommand::FindAccounts);
+        let asked = link.ask_worker(worker, for_worker::FindAccounts {});
         self.ask_either(asked, window, cx, move |shell, found, window, cx| {
             let mut found = found.unwrap_or_default();
             let state = &shell.hub.read(cx).index.state;
@@ -540,7 +540,7 @@ impl Shell {
             }
             return;
         }
-        let asked = link.ask_worker::<Vec<FoundAccount>>(worker, WorkerCommand::FindAccounts);
+        let asked = link.ask_worker(worker, for_worker::FindAccounts {});
         self.ask_either(asked, window, cx, move |shell, found, window, cx| {
             let found = match found {
                 Ok(found) => found,
@@ -642,11 +642,11 @@ impl Shell {
             Stage::Key if typed.is_empty() => {}
             Stage::Key => {
                 let (worker, harness) = (adding.worker, adding.harness);
-                let key = WorkerCommand::SetKey {
+                let key = for_worker::SetKey {
                     harness,
                     key: Hidden(typed),
                 };
-                let asked = link.ask_worker::<FoundAccount>(worker, key);
+                let asked = link.ask_worker(worker, key);
                 self.try_account(asked, Stage::Key, "key", window, cx);
             }
             Stage::AgentPlatform { .. } if typed.is_empty() => {}
@@ -654,11 +654,11 @@ impl Shell {
                 let (worker, location) = (adding.worker, location.clone());
                 let place = location.read(cx).value().trim().to_owned();
                 let place = Some(place).filter(|place| !place.is_empty());
-                let cloud = WorkerCommand::UseAgentPlatform {
+                let cloud = for_worker::UseAgentPlatform {
                     project: typed,
                     location: place.unwrap_or_else(|| EVERYWHERE.to_owned()),
                 };
-                let asked = link.ask_worker::<FoundAccount>(worker, cloud);
+                let asked = link.ask_worker(worker, cloud);
                 let back = Stage::AgentPlatform { location };
                 self.try_account(asked, back, "project", window, cx);
             }

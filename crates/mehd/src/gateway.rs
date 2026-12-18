@@ -23,16 +23,19 @@ use crate::{
 use chatgpt::Session;
 use kept::{Held, Kept};
 use meh_link::{
+    answer::{Answer, Failure, FailureKind, Request, answer, answer_now, fine, read, written},
     api::{
-        AppInfo, Ask, Challenge, ChatGptStarted, Commits, Expected, FinishChatGpt, Index,
-        KnownProject, Lent, Listed, Moved, NewCode, News, Order, PairFinish, PairFinished,
-        PairStart, PairStarted, Report, SignIn, StartChatGpt, StartThread, TerminalChunk,
-        ThreadCommand, ThreadNews, Token, TurnPage, UsableProfile, What, Why, WorkerCommand,
-        WorkerInfo, family, proof_of_key,
+        AppInfo, Ask, BlobReply, Challenge, ChatGptStarted, Commits, Expected, FinishChatGpt,
+        ForThread, Index, KnownProject, Lent, Listed, Moved, NewCode, News, Order, PairFinish,
+        PairFinished, PairStart, PairStarted, Report, SignIn, StartChatGpt, StartThread,
+        TerminalChunk, ThreadCommand, ThreadNews, Token, TurnPage, UsableProfile, What, Why,
+        WorkerCommand, WorkerInfo,
+        ask::{self, KnownComputer, KnownThread},
+        family, for_worker, order, proof_of_key,
     },
     keys::{DeviceKey, Purpose},
     pairing::{Attempt, Bytes, Code, DeviceKind, Introduction, Offer, PairError, Welcome},
-    place,
+    place::{self, Computer},
     release::Version,
     search::Searched,
     shared::{Change, Op, Profile, Project, Refused, Shared, Signed, State, Where, same_remote},
@@ -47,7 +50,7 @@ use meh_proto::{
     profile::{Account, Model},
     quota::Reading,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 pub(crate) use sign_in::random;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -93,8 +96,8 @@ pub enum GatewayError {
     Refused(#[from] Refused),
     #[error("{0} took too long to answer")]
     TooSlow(String),
-    #[error("{0}")]
-    Worker(String),
+    #[error(transparent)]
+    Worker(#[from] Failure),
     #[error(transparent)]
     ChatGpt(#[from] chatgpt::Error),
     #[error(transparent)]
@@ -106,6 +109,19 @@ pub enum GatewayError {
 }
 
 type Result<T> = std::result::Result<T, GatewayError>;
+
+impl From<GatewayError> for Failure {
+    fn from(error: GatewayError) -> Self {
+        let kind = match &error {
+            GatewayError::NoThread => FailureKind::NoThread,
+            GatewayError::Offline(_) | GatewayError::Moving(_) => FailureKind::Unreachable,
+            GatewayError::TooSlow(_) => FailureKind::TimedOut,
+            GatewayError::Worker(failure) => failure.kind,
+            _ => FailureKind::Other,
+        };
+        Self::new(kind, error.to_string())
+    }
+}
 
 #[derive(Clone)]
 pub struct Gateway(Arc<Inner>);
@@ -181,7 +197,7 @@ enum Moving {
 struct Link {
     id: u64,
     orders: mpsc::UnboundedSender<Order>,
-    pending: HashMap<u64, oneshot::Sender<std::result::Result<Value, String>>>,
+    pending: HashMap<u64, oneshot::Sender<Answer>>,
     heard: Instant,
     lent: Option<Lent>,
 }
@@ -231,8 +247,8 @@ impl Core {
         &mut self,
         worker: DeviceId,
         device: Option<DeviceId>,
-        what: What,
-    ) -> Result<oneshot::Receiver<std::result::Result<Value, String>>> {
+        what: impl Into<What>,
+    ) -> Result<oneshot::Receiver<Answer>> {
         let id = self.next();
         let offline = GatewayError::Offline(self.device_name(worker));
         let Some(link) = self.links.get_mut(&worker) else {
@@ -243,7 +259,7 @@ impl Core {
                 id,
                 device,
                 traceparent: meh_telemetry::here(),
-                what,
+                what: what.into(),
             })
             .map_err(|_| offline)?;
         let (reply, wait) = oneshot::channel();
@@ -253,13 +269,13 @@ impl Core {
 
     fn pass_on(&mut self, worker: DeviceId) {
         if let Some(notice) = self.notice.clone() {
-            let _ = self.send(worker, None, What::Notice { notice });
+            let _ = self.send(worker, None, order::Notice { notice });
         }
     }
 
     fn offer_release(&mut self, worker: DeviceId) {
         let release = Version::own().to_string();
-        let _ = self.send(worker, None, What::Release { release });
+        let _ = self.send(worker, None, order::Release { release });
     }
 
     fn gone_in(&self, next: &State) -> Gone {
@@ -285,7 +301,7 @@ impl Core {
             if link.is_none_or(|link| link.lent.as_ref() == Some(&lent)) {
                 continue;
             }
-            let what = What::Lend { lent: lent.clone() };
+            let what = order::Lend { lent: lent.clone() };
             if self.send(worker, None, what).is_ok()
                 && let Some(link) = self.links.get_mut(&worker)
             {
@@ -458,7 +474,7 @@ impl Gateway {
 
     pub fn may_move(&self, device: DeviceId, to: DeviceId) -> Result<(String, String)> {
         let core = self.core();
-        let refuse = |why: String| Err(GatewayError::Worker(why));
+        let refuse = |why: String| Err(GatewayError::Worker(why.into()));
         core.only_an_app(device)?;
         let (own, name) = (core.device_name(self.0.own), core.device_name(to));
         if to == self.0.own {
@@ -497,9 +513,9 @@ impl Gateway {
         let own = core.device_name(self.0.own);
         let mut threads = core.index.threads.values();
         if threads.any(|listed| listed.worker == self.0.own && listed.summary.is_busy()) {
-            return Err(GatewayError::Worker(format!(
-                "{own} is running a thread. Wait for it to finish, or stop it"
-            )));
+            return Err(GatewayError::Worker(
+                format!("{own} is running a thread. Wait for it to finish, or stop it").into(),
+            ));
         }
         Ok(own)
     }
@@ -650,12 +666,12 @@ impl Gateway {
         database: Bytes,
         secrets: Lent,
     ) -> Result<()> {
-        let what = What::TakeOver {
+        let what = order::TakeOver {
             to: Box::new(to),
             database,
             secrets,
         };
-        self.order(worker, self.0.own, what).await.map(drop)
+        self.order(worker, self.0.own, what).await
     }
 
     pub fn step_down(&self, to: Moved) {
@@ -667,7 +683,7 @@ impl Gateway {
         let core = &mut self.core();
         core.moving = Moving::Done(to.clone());
         for worker in core.links.keys().copied().collect::<Vec<_>>() {
-            let _ = core.send(worker, None, What::Moved { to: to.clone() });
+            let _ = core.send(worker, None, order::Moved { to: to.clone() });
         }
         self.tell(News::Moved { to });
     }
@@ -977,7 +993,7 @@ impl Gateway {
             let _ = core.send(
                 worker,
                 None,
-                What::State {
+                order::State {
                     state: state.clone(),
                 },
             );
@@ -1058,7 +1074,7 @@ impl Gateway {
         let lent = session
             .access()
             .map(|token| (name.clone(), token.to_owned()));
-        let what = What::TryChatGpt {
+        let what = order::TryChatGpt {
             account: Account::ChatGpt {
                 id: session.id.clone(),
                 email: session.email.clone(),
@@ -1071,7 +1087,7 @@ impl Gateway {
             core.new_secrets.insert(name, session.kept());
             self.settle(&mut core)?;
         }
-        self.order(finish.worker, device, what).await
+        self.relay(finish.worker, device, what).await
     }
 
     #[doc(hidden)]
@@ -1184,7 +1200,7 @@ impl Gateway {
         };
         core.links.insert(worker, link);
         let state = Box::new(core.index.state.clone());
-        let _ = core.send(worker, None, What::State { state });
+        let _ = core.send(worker, None, order::State { state });
         core.pass_on(worker);
         if core.is_proven {
             core.offer_release(worker);
@@ -1313,9 +1329,9 @@ impl Gateway {
                     }
                 }
                 for thread in deletions {
-                    let what = What::Thread {
+                    let what = order::Thread {
                         thread,
-                        command: ThreadCommand::Delete,
+                        command: ThreadCommand::Delete.into(),
                     };
                     let _ = core.send(worker, None, what);
                 }
@@ -1329,7 +1345,7 @@ impl Gateway {
                     let _ = core.send(
                         worker,
                         None,
-                        What::Watch {
+                        order::Watch {
                             thread,
                             watch: true,
                         },
@@ -1386,13 +1402,10 @@ impl Gateway {
             Report::Ask { ask, what } => {
                 let gateway = self.clone();
                 tokio::spawn(async move {
-                    let result = gateway
-                        .answer(worker, what)
-                        .await
-                        .map_err(|error| error.to_string());
+                    let result = gateway.answer(worker, what).await;
                     let _ = gateway
                         .core()
-                        .send(worker, None, What::Answered { ask, result });
+                        .send(worker, None, order::Answered { ask, result });
                 });
             }
             Report::Terminal { terminal, chunk } => {
@@ -1466,7 +1479,7 @@ impl Gateway {
             (before && left && among(above, child)).then_some((child.worker, *id))
         });
         for (worker, thread) in due.collect::<Vec<_>>() {
-            let _ = core.send(worker, None, What::ArchiveWithParent { thread });
+            let _ = core.send(worker, None, order::ArchiveWithParent { thread });
         }
     }
 
@@ -1578,11 +1591,21 @@ impl Gateway {
         }
     }
 
-    async fn order(
+    async fn order<R: Request + Into<What>>(
         &self,
         worker: DeviceId,
         device: impl Into<Option<DeviceId>>,
-        what: What,
+        request: R,
+    ) -> Result<R::Reply> {
+        let answer = self.relay(worker, device, request).await?;
+        Ok(read::<R>(answer)?)
+    }
+
+    async fn relay(
+        &self,
+        worker: DeviceId,
+        device: impl Into<Option<DeviceId>>,
+        what: impl Into<What>,
     ) -> Result<Value> {
         let (wait, name) = {
             let mut core = self.core();
@@ -1592,7 +1615,7 @@ impl Gateway {
             )
         };
         match tokio::time::timeout(ORDER_LIMIT, wait).await {
-            Ok(Ok(result)) => result.map_err(GatewayError::Worker),
+            Ok(Ok(answer)) => Ok(answer?),
             Ok(Err(_)) => Err(GatewayError::Offline(name)),
             Err(_) => Err(GatewayError::TooSlow(name)),
         }
@@ -1608,7 +1631,7 @@ impl Gateway {
             .worker)
     }
 
-    pub async fn start(&self, device: DeviceId, start: StartThread) -> Result<Value> {
+    pub async fn start(&self, device: DeviceId, start: StartThread) -> Result<ThreadId> {
         self.audit(
             &mut self.core(),
             device,
@@ -1617,7 +1640,7 @@ impl Gateway {
         );
         let id = start.id;
         self.begin(Some(device), start, None).await?;
-        Ok(json!(id))
+        Ok(id)
     }
 
     async fn begin(
@@ -1633,7 +1656,7 @@ impl Gateway {
             let worker = match known.or_else(|| core.placed.get(&id).copied()) {
                 Some(worker) => worker,
                 None => place::pick(&core.index, start.project, start.profile, &start.on)
-                    .map_err(GatewayError::Worker)?,
+                    .map_err(Failure::from)?,
             };
             core.placed.insert(id, worker);
             worker
@@ -1643,7 +1666,7 @@ impl Gateway {
             .order(
                 worker,
                 device,
-                What::Start {
+                order::Start {
                     start: Box::new(start),
                     from,
                 },
@@ -1705,137 +1728,110 @@ impl Gateway {
         profile: ProfileId,
     ) -> std::result::Result<Vec<Model>, String> {
         let on = on.ok_or("every device it's signed in on is offline")?;
-        let command = WorkerCommand::Models { profile };
-        let read = self.order(on, None, What::Worker { command });
-        let read = tokio::time::timeout(MODELS_LIMIT, read).await;
+        let asked = self.ask_worker(None, on, for_worker::Models { profile });
+        let asked = tokio::time::timeout(MODELS_LIMIT, asked).await;
         let slow = |_| GatewayError::TooSlow(self.core().device_name(on)).to_string();
-        let models = read.map_err(slow)?.map_err(|error| error.to_string())?;
-        serde_json::from_value(models).map_err(|error| error.to_string())
+        asked.map_err(slow)?.map_err(|error| error.to_string())
     }
 
-    async fn answer(&self, worker: DeviceId, what: Ask) -> Result<Value> {
+    async fn answer(&self, worker: DeviceId, what: Ask) -> Answer {
         match what {
-            Ask::Computers { project } => {
-                let core = self.core();
-                let gone = |id: DeviceId| core.index.workers.get(&id)?.gone_ms;
-                let all = place::computers(&core.index, project).into_iter();
-                let all = all.map(|computer| {
-                    let mut known = json!(computer);
-                    known["gone_ms"] = json!(gone(computer.id));
-                    known
-                });
-                Ok(all.collect())
+            Ask::Computers(computers) => {
+                answer_now(computers, |its| fine(self.known_computers(its.project)))
             }
-            Ask::Profiles { project, only } => {
-                Ok(json!(self.profiles(worker, project, only).await))
-            }
-            Ask::Threads { project } => {
-                let core = self.core();
-                let its = core
-                    .index
-                    .threads
-                    .iter()
-                    .filter(|(_, listed)| listed.project == project);
-                let its = its.map(|(id, listed)| {
-                    let worker = core.index.workers.get(&listed.worker);
-                    let mut known = json!(listed);
-                    known["branch"] = json!(worker.and_then(|its| its.branches.get(id)));
-                    (id.to_string(), known)
-                });
-                Ok(Value::Object(its.collect()))
-            }
-            Ask::Start { start, from } => {
-                self.note(
-                    &self.core(),
-                    worker,
-                    &format!("started subthread {}", start.id),
-                    false,
-                );
-                self.begin(None, *start, Some(from))
-                    .await
-                    .map(|worker| json!(worker))
-            }
-            Ask::Thread { thread, command } => {
-                self.order(
-                    self.worker_of(thread)?,
-                    None,
-                    What::Thread { thread, command },
-                )
+            Ask::Profiles(profiles) => {
+                answer(profiles, async |its| {
+                    fine(self.profiles(worker, its.project, its.only).await)
+                })
                 .await
             }
-            Ask::Describe { thread, limit, at } => {
-                self.order(
-                    self.worker_of(thread)?,
-                    None,
-                    What::Describe { thread, limit, at },
-                )
+            Ask::Threads(threads) => {
+                answer_now(threads, |its| fine(self.known_threads(its.project)))
+            }
+            Ask::Start(start) => {
+                answer(start, async |ask::Start { start, from }| {
+                    let did = format!("started subthread {}", start.id);
+                    self.note(&self.core(), worker, &did, false);
+                    self.begin(None, *start, Some(from)).await
+                })
                 .await
             }
-            Ask::Search { search } => {
-                let mut answers = self.search(None, &search);
-                let mut searched = Searched::default();
-                while let Some(results) = answers.recv().await {
-                    searched.take(results);
-                }
-                Ok(json!(searched))
-            }
-            Ask::Commits { thread } => {
-                self.order(self.worker_of(thread)?, None, What::Commits { thread })
+            Ask::Thread(ask::Thread { thread, command }) => {
+                let command = command.into();
+                self.relay_to_thread(thread, order::Thread { thread, command })
                     .await
             }
-            Ask::Finished { finished } => match self.worker_of(finished.parent) {
-                Ok(worker) => self.order(worker, None, What::Finished { finished }).await,
-                Err(_) => Ok(Value::Null),
+            Ask::Describe(describe) => self.relay_to_thread(describe.thread, describe).await,
+            Ask::Commits(commits) => self.relay_to_thread(commits.thread, commits).await,
+            Ask::Finished(finished) => match self.worker_of(finished.finished.parent) {
+                Ok(worker) => Ok(self.relay(worker, None, finished).await?),
+                Err(_) => written::<order::Finished>(()),
             },
-            Ask::Pr { pr, at_most_ms } => {
-                let known = self.pr(&pr, Duration::from_millis(at_most_ms)).await?;
-                Ok(json!(known))
+            Ask::Search(search) => {
+                answer(search, async |its| {
+                    let mut answers = self.search(None, &its.search);
+                    let mut searched = Searched::default();
+                    while let Some(results) = answers.recv().await {
+                        searched.take(results);
+                    }
+                    fine(searched)
+                })
+                .await
             }
-            Ask::OpenPr { new } => Ok(json!(self.open_pr(worker, *new).await?)),
-            Ask::ChangePr { pr, change } => Ok(json!(self.change_pr(worker, &pr, change).await?)),
-            Ask::GitHubToken => Ok(Value::Null),
+            Ask::Pr(pr) => {
+                answer(pr, async |its| {
+                    let at_most = Duration::from_millis(its.at_most_ms);
+                    self.pr(&its.pr, at_most).await
+                })
+                .await
+            }
+            Ask::OpenPr(open) => answer(open, |its| self.open_pr(worker, *its.new)).await,
+            Ask::ChangePr(change) => {
+                answer(change, async |its| {
+                    self.change_pr(worker, &its.pr, its.change).await
+                })
+                .await
+            }
+            Ask::GitHubToken(token) => answer_now(token, |_| fine(())),
         }
+    }
+
+    async fn relay_to_thread(&self, thread: ThreadId, what: impl Into<What>) -> Answer {
+        Ok(self.relay(self.worker_of(thread)?, None, what).await?)
+    }
+
+    fn known_computers(&self, project: ProjectId) -> Vec<KnownComputer> {
+        let core = self.core();
+        let gone = |id: DeviceId| core.index.workers.get(&id)?.gone_ms;
+        let all = place::computers(&core.index, project).into_iter();
+        let known = |its: Computer| KnownComputer {
+            gone_ms: gone(its.id),
+            its,
+        };
+        all.map(known).collect()
+    }
+
+    fn known_threads(&self, project: ProjectId) -> BTreeMap<ThreadId, KnownThread> {
+        let core = self.core();
+        let its = core.index.threads.iter();
+        let its = its.filter(|(_, listed)| listed.project == project);
+        let known = |(id, listed): (&ThreadId, &Listed)| {
+            let worker = core.index.workers.get(&listed.worker);
+            let branch = worker.and_then(|its| its.branches.get(id)).cloned();
+            let listed = listed.clone();
+            (*id, KnownThread { listed, branch })
+        };
+        its.map(known).collect()
     }
 
     pub async fn command(
         &self,
         device: DeviceId,
         thread: ThreadId,
-        command: ThreadCommand,
+        command: ForThread,
     ) -> Result<Value> {
         let worker = self.worker_of(thread)?;
-        let did = match &command {
-            ThreadCommand::Send { .. } => "sent a message to",
-            ThreadCommand::Edit { .. } => "changed a queued message in",
-            ThreadCommand::Remove { .. } => "removed a queued message from",
-            ThreadCommand::Move { .. } => "moved a queued message in",
-            ThreadCommand::CancelWait { .. } => "cancelled a wait in",
-            ThreadCommand::StopTask { .. } => "stopped something in the background of",
-            ThreadCommand::Interrupt => "interrupted",
-            ThreadCommand::Answer { .. } => "answered",
-            ThreadCommand::Suggestion { .. } => "acted on a suggestion in",
-            ThreadCommand::Choose { .. } => "changed the model of",
-            ThreadCommand::Rename { .. } => "renamed",
-            ThreadCommand::StartAnyway => "didn't let an update hold",
-            ThreadCommand::DontResume => "told not to resume",
-            ThreadCommand::Pin { pinned: true } => "pinned",
-            ThreadCommand::Pin { pinned: false } => "unpinned",
-            ThreadCommand::Archive => "archived",
-            ThreadCommand::DropFolder => "let go of the folder of",
-            ThreadCommand::Restore => "restored",
-            ThreadCommand::Keep => "kept",
-            ThreadCommand::Delete => "deleted",
-            ThreadCommand::Panel { panel, action } if !action.is_null() => {
-                &format!("used {panel} in")
-            }
-            ThreadCommand::App { .. } => "used an inline app in",
-            ThreadCommand::Read { .. }
-            | ThreadCommand::Unread
-            | ThreadCommand::Panel { .. }
-            | ThreadCommand::Panels
-            | ThreadCommand::Fetch { .. } => "",
-        };
-        if !did.is_empty() {
+        if let Some(did) = command.describe() {
             let core = &mut self.core();
             let title = core
                 .index
@@ -1843,25 +1839,16 @@ impl Gateway {
                 .get(&thread)
                 .map_or("", |listed| &listed.summary.title);
             let what = format!("{did} thread {thread} \"{title}\"");
-            self.audit(
-                core,
-                device,
-                &what,
-                matches!(
-                    command,
-                    ThreadCommand::Panel { .. } | ThreadCommand::App { .. }
-                ),
-            );
+            self.audit(core, device, &what, command.is_ongoing());
         }
-        let below: Vec<_> = if matches!(command, ThreadCommand::Delete | ThreadCommand::Restore) {
+        let deleting = command == ThreadCommand::Delete.into();
+        let below: Vec<_> = if deleting || command == ThreadCommand::Restore.into() {
             let threads = &self.core().index.threads;
             let below = family(threads, thread)
                 .into_iter()
                 .map(|id| (id, &threads[&id]));
-            let follows = |child: &Listed| {
-                command == ThreadCommand::Delete
-                    || child.summary.archived == Some(Archived::WithParent)
-            };
+            let follows =
+                |child: &Listed| deleting || child.summary.archived == Some(Archived::WithParent);
             below
                 .filter(|(_, child)| follows(child))
                 .map(|(id, child)| (id, child.worker))
@@ -1888,11 +1875,11 @@ impl Gateway {
         worker: DeviceId,
         device: DeviceId,
         thread: ThreadId,
-        command: ThreadCommand,
+        command: ForThread,
     ) -> Result<Value> {
-        let deleting = command == ThreadCommand::Delete;
+        let deleting = command == ThreadCommand::Delete.into();
         match self
-            .order(worker, device, What::Thread { thread, command })
+            .relay(worker, device, order::Thread { thread, command })
             .await
         {
             Err(GatewayError::Offline(_)) if deleting => {
@@ -1905,7 +1892,20 @@ impl Gateway {
         }
     }
 
-    pub async fn ask_worker(
+    pub async fn ask_worker<R: Request + Into<WorkerCommand>>(
+        &self,
+        device: impl Into<Option<DeviceId>>,
+        worker: DeviceId,
+        request: R,
+    ) -> Result<R::Reply> {
+        let command = request.into();
+        let answer = self
+            .relay(worker, device, order::Worker { command })
+            .await?;
+        Ok(read::<R>(answer)?)
+    }
+
+    pub async fn command_worker(
         &self,
         device: DeviceId,
         worker: DeviceId,
@@ -1914,26 +1914,25 @@ impl Gateway {
         if let Some(did) = command.describe() {
             let core = &mut self.core();
             let what = format!("{did} on {}", core.device_name(worker));
-            self.audit(
-                core,
-                device,
-                &what,
-                matches!(command, WorkerCommand::Terminal { .. }),
-            );
+            self.audit(core, device, &what, command.is_ongoing());
         }
         let key = match &command {
-            WorkerCommand::SetKey { harness, key } => match Account::key(key.0.trim()) {
-                Account::ApiKey { ends, .. } => {
-                    Some((key_name(*harness, &ends), key.0.trim().to_owned()))
+            WorkerCommand::SetKey(for_worker::SetKey { harness, key }) => {
+                match Account::key(key.0.trim()) {
+                    Account::ApiKey { ends, .. } => {
+                        Some((key_name(*harness, &ends), key.0.trim().to_owned()))
+                    }
+                    Account::Subscription { .. }
+                    | Account::ChatGpt { .. }
+                    | Account::AgentPlatform { .. }
+                    | Account::OnDevice { .. } => None,
                 }
-                Account::Subscription { .. }
-                | Account::ChatGpt { .. }
-                | Account::AgentPlatform { .. }
-                | Account::OnDevice { .. } => None,
-            },
+            }
             _ => None,
         };
-        let reply = self.order(worker, device, What::Worker { command }).await?;
+        let reply = self
+            .relay(worker, device, order::Worker { command })
+            .await?;
         if let Some((name, key)) = key {
             let mut core = self.changing()?;
             core.new_secrets.insert(name, key);
@@ -1942,9 +1941,14 @@ impl Gateway {
         Ok(reply)
     }
 
-    pub async fn blob(&self, device: DeviceId, thread: ThreadId, blob: BlobId) -> Result<Value> {
-        self.order(self.worker_of(thread)?, device, What::Blob { thread, blob })
-            .await
+    pub async fn blob(
+        &self,
+        device: DeviceId,
+        thread: ThreadId,
+        blob: BlobId,
+    ) -> Result<BlobReply> {
+        let blob = order::Blob { thread, blob };
+        self.order(self.worker_of(thread)?, device, blob).await
     }
 
     pub async fn events(
@@ -1955,16 +1959,14 @@ impl Gateway {
         limit: usize,
         brief: bool,
     ) -> Result<Vec<Event>> {
-        let what = What::Read {
+        let read = order::Read {
             thread,
             after,
             limit: limit.min(PAGE),
             brief,
         };
-        let page = self.order(self.worker_of(thread)?, device, what).await?;
-        let page = serde_json::from_value(page);
-        page.map(|events| in_brief(events, brief))
-            .map_err(|e| GatewayError::Worker(e.to_string()))
+        let page = self.order(self.worker_of(thread)?, device, read).await?;
+        Ok(in_brief(page, brief))
     }
 
     pub async fn turns(
@@ -1974,19 +1976,17 @@ impl Gateway {
         before: Option<u64>,
         limit: usize,
     ) -> Result<TurnPage> {
-        let what = What::Turns {
+        let turns = order::Turns {
             thread,
             before,
             limit: limit.clamp(1, MOST_TURNS),
         };
-        let page = self.order(self.worker_of(thread)?, device, what).await?;
-        serde_json::from_value(page).map_err(|e| GatewayError::Worker(e.to_string()))
+        self.order(self.worker_of(thread)?, device, turns).await
     }
 
     pub async fn turn(&self, device: DeviceId, thread: ThreadId, at: u64) -> Result<Option<Turn>> {
-        let what = What::Turn { thread, at };
-        let turn = self.order(self.worker_of(thread)?, device, what).await?;
-        serde_json::from_value(turn).map_err(|e| GatewayError::Worker(e.to_string()))
+        let turn = order::Turn { thread, at };
+        self.order(self.worker_of(thread)?, device, turn).await
     }
 
     fn terminal(&self, terminal: &str) -> broadcast::Receiver<TerminalChunk> {
@@ -2017,7 +2017,7 @@ impl Gateway {
             let _ = core.send(
                 worker,
                 None,
-                What::Watch {
+                order::Watch {
                     thread,
                     watch: true,
                 },
@@ -2172,7 +2172,7 @@ impl Drop for Watching {
         watched.apps -= 1;
         if watched.apps == 0 {
             core.watches.remove(&self.thread);
-            let what = What::Watch {
+            let what = order::Watch {
                 thread: self.thread,
                 watch: false,
             };
@@ -2282,6 +2282,27 @@ mod tests {
     fn project(id: ProjectId, name: &str) -> Op {
         let name = name.to_owned();
         Op::Project { id, name }
+    }
+
+    #[test]
+    fn a_failure_means_the_same_to_apps_and_to_agents() {
+        use crate::problem::{Exit, Problem};
+        use axum::{http::StatusCode, response::IntoResponse as _};
+        let means = |error: &dyn Fn() -> GatewayError| {
+            let problem = Problem::from(Failure::from(error()));
+            assert_eq!(problem.text, error().to_string());
+            (error().into_response().status(), problem.exit)
+        };
+        let worker = |kind| means(&|| GatewayError::Worker(Failure::new(kind, "no")));
+        let offline = (StatusCode::SERVICE_UNAVAILABLE, Exit::Unreachable);
+        assert_eq!(means(&|| GatewayError::Offline("atlas".into())), offline);
+        assert_eq!(worker(FailureKind::Unreachable), offline);
+        let slow = (StatusCode::GATEWAY_TIMEOUT, Exit::TimedOut);
+        assert_eq!(means(&|| GatewayError::TooSlow("atlas".into())), slow);
+        assert_eq!(worker(FailureKind::TimedOut), slow);
+        let refused = (StatusCode::CONFLICT, Exit::Failed);
+        assert_eq!(worker(FailureKind::NoThread), refused);
+        assert_eq!(worker(FailureKind::Other), refused);
     }
 
     #[test]
@@ -2460,7 +2481,7 @@ mod tests {
         let (worker, link, thread) = with_a_thread(&bench);
         gateway.unlink(worker, link);
         let before = bench.shown();
-        let delete = || gateway.command(gateway.id(), thread, ThreadCommand::Delete);
+        let delete = || gateway.command(gateway.id(), thread, ThreadCommand::Delete.into());
         let deletions = || {
             let store = Store::open(&bench.database()).unwrap();
             store.deletions(worker).unwrap()

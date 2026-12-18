@@ -1,6 +1,7 @@
 use super::{Context, Panel, show};
 use crate::words::say;
 use crate::{adapter::Reply, worktree};
+use meh_link::answer::Failure;
 use meh_proto::ui::{Glance, Icon, Row, Shown, Tab, View};
 use serde_json::{Value, json};
 use std::{
@@ -34,7 +35,7 @@ impl Panel for Files {
         })
     }
 
-    fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown> {
+    fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown, Failure> {
         Box::pin(async move {
             let local = context.desk.worker().local(context.thread).map_err(say)?;
             if local.removed {
@@ -54,18 +55,18 @@ impl Panel for Files {
     }
 }
 
-fn open(tree: &worktree::Worktree, path: &str) -> Result<View, String> {
+fn open(tree: &worktree::Worktree, path: &str) -> Result<View, Failure> {
     let relative = Path::new(path);
     if !relative
         .components()
         .all(|part| matches!(part, Component::Normal(_)))
     {
-        return Err("that's outside this thread's folder".to_owned());
+        return Err("that's outside this thread's folder".into());
     }
     let full = tree.path.join(relative);
     let real = full.canonicalize().map_err(say)?;
     if !real.starts_with(tree.path.canonicalize().map_err(say)?) {
-        return Err("that's outside this thread's folder".to_owned());
+        return Err("that's outside this thread's folder".into());
     }
     if real.is_file() {
         if real.metadata().map_err(say)?.len() > LARGEST {

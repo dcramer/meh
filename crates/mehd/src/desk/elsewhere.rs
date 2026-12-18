@@ -1,52 +1,52 @@
 use crate::{
-    desk::{Answer, Desk, follow::awaits},
+    desk::{Desk, follow::awaits},
     log_error,
     words::say,
     worker::{WorkerError, news_of},
     worktree::{self, Toward},
 };
-use meh_link::api::{Ask, Commits, Finished, Listed, Report, Threads, family};
+use meh_link::{
+    answer::{Failure, FailureKind, Request, read},
+    api::{Ask, Commits, Finished, Listed, Report, Threads, ask, family, order},
+};
 use meh_proto::{
     event::EventKind,
     id::{ProjectId, ThreadId},
 };
-use serde::de::DeserializeOwned;
-use serde_json::Value;
 use tokio::sync::oneshot;
 
 const UNTOLD: &str = "untold";
 const MOST_UNTOLD: usize = 100;
 
 impl Desk {
-    pub async fn ask(&self, what: Ask) -> Answer {
-        let nobody = "meh can't reach other devices right now";
-        let gateway = self.gateway().ok_or(nobody)?;
+    pub async fn ask<R: Request + Into<Ask>>(&self, request: R) -> Result<R::Reply, Failure> {
+        let nobody = || {
+            let why = "meh can't reach other devices right now";
+            Failure::new(FailureKind::Unreachable, why)
+        };
+        let gateway = self.gateway().ok_or_else(nobody)?;
+        let what = request.into();
         let (reply, answer) = oneshot::channel();
         let ask = self.expect(reply);
         let result = async {
             gateway
                 .send(Report::Ask { ask, what })
                 .await
-                .map_err(|_| nobody)?;
+                .map_err(|_| nobody())?;
             tokio::select! {
-                answer = answer => answer.map_err(|_| nobody)?,
-                () = gateway.closed() => Err(nobody.to_owned()),
+                answer = answer => answer.map_err(|_| nobody())?,
+                () = gateway.closed() => Err(nobody()),
             }
         };
         let result = result.await;
         self.answered(ask, None);
-        result
-    }
-
-    pub(super) async fn ask_for<T: DeserializeOwned>(&self, what: Ask) -> Result<T, String> {
-        serde_json::from_value(self.ask(what).await?).map_err(say)
+        read::<R>(result?)
     }
 
     pub async fn project_threads(&self, project: ProjectId) -> Result<Threads, String> {
-        let mut all: Threads = self
-            .ask_for(Ask::Threads { project })
-            .await
-            .unwrap_or_default();
+        let elsewhere = self.ask(ask::Threads { project }).await;
+        let elsewhere = elsewhere.unwrap_or_default().into_iter();
+        let mut all: Threads = elsewhere.map(|(id, known)| (id, known.listed)).collect();
         all.retain(|_, listed| listed.worker != self.own());
         let here = self
             .worker()
@@ -89,8 +89,8 @@ impl Desk {
         here: ThreadId,
         thread: ThreadId,
         listed: &Listed,
-    ) -> Result<String, String> {
-        let commits: Commits = self.ask_for(Ask::Commits { thread }).await?;
+    ) -> Result<String, Failure> {
+        let commits = self.ask(order::Commits { thread }).await?;
         let repo = self.worker().local(here).map_err(say)?.repo;
         let computer = worktree::slug(&self.computer(listed));
         let name = format!(
@@ -130,7 +130,7 @@ impl Desk {
         let mut left = vec![];
         for finished in untold {
             if self
-                .ask(Ask::Finished {
+                .ask(order::Finished {
                     finished: finished.clone(),
                 })
                 .await
@@ -142,7 +142,7 @@ impl Desk {
         self.worker().set_setting(UNTOLD, &left)
     }
 
-    pub async fn child_finished(&self, finished: Finished) -> Answer {
+    pub async fn child_finished(&self, finished: Finished) -> Result<(), String> {
         let Finished {
             thread,
             parent,
@@ -171,7 +171,7 @@ impl Desk {
             end,
         };
         self.worker().record(parent, kind).await.map_err(say)?;
-        Ok(Value::Null)
+        Ok(())
     }
 
     pub async fn has_busy_family(&self, thread: ThreadId) -> bool {

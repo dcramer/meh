@@ -5,7 +5,7 @@ use super::{
     sign_in::NOT_OPEN,
 };
 use crate::{now_ms, secrets::GITHUB};
-use meh_link::api::{FinishSignIn, GitHub as Account, News, SignInStarted, StartSignIn, What};
+use meh_link::api::{FinishSignIn, GitHub as Account, News, SignInStarted, StartSignIn, order};
 use meh_proto::{
     event::{Awaited, PrState},
     id::DeviceId,
@@ -103,7 +103,7 @@ impl Gateway {
         let workers: BTreeSet<_> = its.map(|listed| listed.worker).collect();
         for worker in workers {
             let pr = Box::new(held.known.clone());
-            let _ = core.send(worker, None, What::Pr { pr });
+            let _ = core.send(worker, None, order::Pr { pr });
         }
     }
 
@@ -112,7 +112,7 @@ impl Gateway {
         let its = threads.filter(|listed| listed.worker == worker);
         let ids: BTreeSet<_> = its.filter_map(|listed| pr_of(&listed.summary)).collect();
         for pr in ids.iter().filter_map(|id| self.0.prs.known(id)) {
-            let _ = core.send(worker, None, What::Pr { pr: Box::new(pr) });
+            let _ = core.send(worker, None, order::Pr { pr: Box::new(pr) });
         }
     }
 
@@ -302,7 +302,7 @@ impl Gateway {
 
 impl From<Trouble> for GatewayError {
     fn from(trouble: Trouble) -> Self {
-        Self::Worker(trouble.to_string())
+        Self::Worker(trouble.to_string().into())
     }
 }
 

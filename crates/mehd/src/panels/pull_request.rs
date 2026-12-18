@@ -1,7 +1,7 @@
 use super::{Context, Panel, plural, show};
 use crate::adapter::Reply;
 use crate::words::say;
-use meh_link::shared::Archiving;
+use meh_link::{answer::Failure, shared::Archiving};
 use meh_proto::{
     content::Block,
     event::{Checks, PrState},
@@ -46,7 +46,7 @@ impl Panel for PullRequest {
         })
     }
 
-    fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown> {
+    fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown, Failure> {
         Box::pin(async move {
             if !action.is_null() {
                 perform(&context, serde_json::from_value(action).map_err(say)?).await?;
@@ -74,7 +74,7 @@ fn glance(pr: &PrDetail) -> Glance {
     }
 }
 
-async fn perform(context: &Context<'_>, action: Action) -> Result<(), String> {
+async fn perform(context: &Context<'_>, action: Action) -> Result<(), Failure> {
     let Context {
         desk,
         thread,
@@ -152,7 +152,7 @@ fn fix(comment: &Comment) -> String {
     )
 }
 
-async fn overview(context: &Context<'_>) -> Result<View, String> {
+async fn overview(context: &Context<'_>) -> Result<View, Failure> {
     let Context { desk, thread, .. } = *context;
     let Some(Known {
         is: pr, trouble, ..

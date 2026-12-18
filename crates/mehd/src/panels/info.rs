@@ -1,6 +1,7 @@
 use super::{Context, Panel};
 use crate::adapter::Reply;
 use crate::words::say;
+use meh_link::answer::Failure;
 use meh_proto::ui::{Button, Shown, Tab, View};
 use serde_json::{Value, json};
 
@@ -23,7 +24,7 @@ impl Panel for Info {
         Some(Tab { below: true, ..tab })
     }
 
-    fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown> {
+    fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown, Failure> {
         Box::pin(async move {
             let Context { desk, thread, .. } = context;
             let mut toast = None;

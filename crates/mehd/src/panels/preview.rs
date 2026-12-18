@@ -2,6 +2,7 @@ use super::{Context, Panel, show};
 use crate::adapter::Reply;
 use crate::words::say;
 use meh_link::{
+    answer::Failure,
     api::{Fetch, Fetched},
     pairing::Bytes,
 };
@@ -38,7 +39,7 @@ impl Panel for Preview {
         })
     }
 
-    fn act<'a>(&'a self, context: Context<'a>, _: Value) -> Reply<'a, Shown> {
+    fn act<'a>(&'a self, context: Context<'a>, _: Value) -> Reply<'a, Shown, Failure> {
         Box::pin(async move {
             let worker = context.desk.worker();
             let mut url = None;
