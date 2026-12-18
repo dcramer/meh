@@ -356,8 +356,7 @@ impl Shell {
         } else {
             (format!("Keep {name}?"), "Keep it")
         };
-        let may = to_agree_to(&it);
-        let text = format!("It'll be in every thread, on all your computers. {may}");
+        let text = to_agree_to(&it);
         let id = it.id.clone();
         let keep = then(move |shell: &mut Self, _, cx| {
             shell.keep_extension(id.clone(), package.clone(), cx);

@@ -295,9 +295,13 @@ impl GitHub {
     }
 
     pub fn account(&self, session: Option<&Session>) -> Account {
+        let account = session.map(Session::account).unwrap_or_default();
+        let cannot_sign_in = !self.can_sign_in();
+        let is_lost = cannot_sign_in && session.is_some() && self.token().is_none();
         Account {
-            cannot_sign_in: !self.can_sign_in(),
-            ..session.map(Session::account).unwrap_or_default()
+            cannot_sign_in,
+            is_over: account.is_over || is_lost,
+            ..account
         }
     }
 

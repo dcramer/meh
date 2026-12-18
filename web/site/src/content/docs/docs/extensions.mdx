@@ -21,6 +21,9 @@ in **Settings > Extensions** and it's gone from every thread, on all your comput
 
 The last two start a thread for one when you click. **Add** says what each may do before you agree.
 
+They come with the app and [update by themselves](/docs/updates/). One that wants to do more than you agreed to waits, with an
+arrow beside it. If you had an agent change one, it's yours, and stays as it is.
+
 ## The browser
 
 Agents can open pages with it, click, fill in forms and take screenshots, also on a dev server of their own. The page is in
@@ -63,7 +66,7 @@ To change one you kept, ask in any thread. The agent gets a copy, and keeping th
 
 ## How one works
 
-- **It runs in the desktop app,** in a sandbox made of WebAssembly. It can't open a file, start a program or use the
+- **It runs in the desktop app,** never on your other devices, in a sandbox made of WebAssembly. It can't open a file, start a program or use the
   network. It asks the app, and gets only what it's allowed.
 - **It draws with meh's own parts,** such as rows, a diff and buttons. So it looks like the rest and works by keyboard.
 - **It's drawn again when what it read changes.** Edit a file in your own editor, and Changes shows it a second or so later.

@@ -292,6 +292,11 @@ impl Gateway {
         }
     }
 
+    #[doc(hidden)]
+    pub fn lose_github_token(&self) {
+        self.0.github.use_token(None);
+    }
+
     pub async fn renew_github(&self) {
         let _one = self.0.renewing.lock().await;
         let Ok(kept) = self.changing().map(|core| core.secrets.get(GITHUB)) else {
@@ -299,7 +304,8 @@ impl Gateway {
         };
         let session = kept.and_then(|kept| Session::read(&kept));
         if !self.0.github.can_sign_in() {
-            return;
+            let account = self.0.github.account(session.as_ref());
+            return self.show_github(&mut self.core(), account);
         }
         let was_refused = self.0.github.token().is_none();
         let Some(mut session) = session.filter(|its| its.needs_renewing(was_refused)) else {

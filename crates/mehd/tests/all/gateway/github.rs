@@ -527,6 +527,10 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
     let account = without.index().github.clone();
     assert!(account.cannot_sign_in && account.is_signed_in());
     assert_eq!(without.github_token().unwrap().unwrap().0, "gho-2");
+    without.lose_github_token();
+    without.renew_github().await;
+    let account = without.index().github.clone();
+    assert!(account.is_over, "it can't get another");
     drop(without);
 
     github.set(|how| how.revoked = true);

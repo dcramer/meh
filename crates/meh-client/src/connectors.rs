@@ -90,6 +90,7 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Missing {
     GitHub,
+    GitHubInThisBuild,
     SignIn(ConnectorId),
     Token,
     New(Place),
@@ -99,8 +100,11 @@ pub enum Missing {
 
 pub fn missing(index: &Index, project: ProjectId, host: &str) -> Option<Missing> {
     if host == extension::GITHUB {
-        let is_there = index.github.is_signed_in() || index.github.cannot_sign_in;
-        return (!is_there).then_some(Missing::GitHub);
+        let missing = match index.github.cannot_sign_in {
+            true => Missing::GitHubInThisBuild,
+            false => Missing::GitHub,
+        };
+        return (!index.github.is_signed_in()).then_some(missing);
     }
     if let Some((id, _)) = index.state.service(project, host) {
         let its = row(index, id, index.state.connectors.get(&id)?);
@@ -420,6 +424,7 @@ fn github(index: &Index, tools: Vec<Row>, offers: Vec<Offer>) -> GitHub {
     let github = &index.github;
     let needs_you = needs_github(index);
     let about = match (github.is_signed_in(), tools.is_empty()) {
+        (false, _) if github.is_over && github.cannot_sign_in => "This build of meh can't sign in",
         (_, _) if github.is_over => "Its sign-in expired",
         (false, _) if needs_you => "To follow, open and merge pull requests",
         (true, false) => "Pull requests and tools",
@@ -521,6 +526,10 @@ mod tests {
         let mut index = Index::default();
         index.state.projects.insert(project, Project::default());
         assert_eq!(missing(&index, extension::GITHUB), Some(Missing::GitHub));
+        index.github.cannot_sign_in = true;
+        let never = missing(&index, extension::GITHUB);
+        assert_eq!(never, Some(Missing::GitHubInThisBuild));
+        index.github.cannot_sign_in = false;
         index.github.who = Some("dana".into());
         assert_eq!(missing(&index, extension::GITHUB), None);
         let new = missing(&index, linear).unwrap();

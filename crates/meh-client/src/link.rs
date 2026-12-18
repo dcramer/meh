@@ -544,7 +544,7 @@ impl Link {
 
     pub fn add_project(&self, from: ProjectSource) -> Asked<ProjectId> {
         let id = ProjectId::made_at(now_ms());
-        self.add("/v1/projects", AddProject { id, from })
+        self.post_or_name_it("/v1/projects", AddProject { id, from })
     }
 
     pub fn add_profiles(
@@ -558,17 +558,17 @@ impl Link {
             account: found.account.clone(),
         };
         let accounts = accounts.iter().map(new).collect();
-        self.add("/v1/profiles", AddProfiles { accounts, group })
+        self.post_or_name_it("/v1/profiles", AddProfiles { accounts, group })
     }
 
-    fn add<T: DeserializeOwned + Send + 'static>(
+    fn post_or_name_it<T: DeserializeOwned + Send + 'static>(
         &self,
-        path: &'static str,
+        path: impl Into<String>,
         what: impl Serialize + Send + Sync + 'static,
     ) -> Asked<T> {
-        let client = self.client.clone();
+        let (client, path) = (self.client.clone(), path.into());
         self.ask(async move {
-            let added = client.post(path, &what).await;
+            let added = client.post(&path, &what).await;
             added.map_err(|error| name_an_older_gateway(error, client.paired()))
         })
     }
@@ -641,15 +641,22 @@ impl Link {
     }
 
     pub fn look(&self, thread: ThreadId, look: Look) -> Asked<Seen> {
-        self.ask_thread(thread, for_thread::LookInFolder { look })
+        let (client, look) = (
+            self.client.clone(),
+            for_thread::LookInFolder { look }.into(),
+        );
+        self.ask(async move {
+            let seen = client.tell_thread(thread, &look).await;
+            seen.map_err(|error| name_an_older_gateway(error, client.paired()))
+        })
     }
 
     pub fn ask_outside(&self, thread: ThreadId, ask: AskOutside) -> Asked<Known<Value>> {
-        self.post(format!("/v1/threads/{thread}/ask"), ask)
+        self.post_or_name_it(format!("/v1/threads/{thread}/ask"), ask)
     }
 
     pub fn call_service(&self, thread: ThreadId, call: CallService) -> Asked<Known<Value>> {
-        self.post(format!("/v1/threads/{thread}/call"), call)
+        self.post_or_name_it(format!("/v1/threads/{thread}/call"), call)
     }
 
     pub fn watch(&self, thread: ThreadId, watched: Vec<Watched>) -> Asked<bool> {

@@ -134,6 +134,8 @@ pub struct Package {
     pub code: Arc<str>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub files: BTreeMap<String, Arc<str>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<String>,
 }
 
 impl Package {
@@ -144,7 +146,12 @@ impl Package {
             manifest: manifest.into(),
             code: code.into(),
             files: BTreeMap::new(),
+            release: None,
         }
+    }
+
+    pub fn is_same(&self, other: &Self) -> bool {
+        (&self.manifest, &self.code, &self.files) == (&other.manifest, &other.code, &other.files)
     }
 
     pub fn fits(&self) -> bool {

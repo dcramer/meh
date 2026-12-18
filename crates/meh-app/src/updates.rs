@@ -8,20 +8,23 @@ use gpui_kit::*;
 use meh_client::{
     board::Problem,
     devices::{Asked, Trials},
+    extensions::{self, Newer},
 };
 use meh_desktop::{
     carried::{self, Carried},
     giving::{self, Giving, REST},
     updater::{Prepared, Then, UpdateError, Updater},
 };
+use meh_extensions::{Offer, offered};
 use meh_link::{
     api::Index,
     client::ClientError,
     release::{LOOK, Version},
+    shared::Op,
 };
 use meh_proto::id::DeviceId;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -48,6 +51,8 @@ pub struct AppUpdates {
     pub carried: Vec<Carried>,
     pub giving: Giving,
     pub trials: Trials,
+    updated: BTreeMap<String, Instant>,
+    tried_by_itself: BTreeSet<(String, String)>,
     asked: BTreeMap<DeviceId, (Asked, Task<()>)>,
     prepared: Option<Prepared>,
     work: Option<Task<()>>,
@@ -66,6 +71,8 @@ impl AppUpdates {
             carried: vec![],
             giving: Giving::default(),
             trials: Trials::default(),
+            updated: BTreeMap::new(),
+            tried_by_itself: BTreeSet::new(),
             asked: BTreeMap::new(),
             prepared: None,
             work: None,
@@ -74,6 +81,11 @@ impl AppUpdates {
 }
 
 impl AppUpdates {
+    pub fn extension_updated_at(&self, id: &str) -> Option<Instant> {
+        let at = *self.updated.get(id)?;
+        (at.elapsed() < Trials::SHOWN_FOR).then_some(at)
+    }
+
     pub fn is_asked(&self, id: DeviceId) -> bool {
         self.asked.contains_key(&id)
     }
@@ -86,10 +98,51 @@ impl AppUpdates {
 }
 
 impl Hub {
-    pub fn follow_updates(&mut self, cx: &mut Context<Self>) {
-        if !self.updates.follow(&self.board.index) {
+    pub fn newer_extension(&self, offer: &Offer) -> Option<Newer> {
+        let kept = self.index.state.extensions.get(&offer.it.id)?;
+        extensions::newer(kept, &offer.package, Version::own())
+    }
+
+    fn is_whole(&self, offer: &Offer) -> bool {
+        let kept = self.index.state.extensions.get(&offer.it.id);
+        kept.is_some_and(|kept| kept.is_same(&offer.package))
+    }
+
+    pub fn update_extension(&mut self, offer: &Offer, cx: &mut Context<Self>) {
+        let is_seen = !self.is_whole(offer);
+        let id = offer.it.id.clone();
+        let package = Some(extensions::from_this_app(&offer.package));
+        self.change(vec![Op::ExtensionKept { id, package }], cx);
+        if is_seen {
+            let at = Instant::now();
+            self.updates.updated.insert(offer.it.id.clone(), at);
+            self.draw_again_once_shown(cx);
+        }
+    }
+
+    fn update_extensions(&mut self, cx: &mut Context<Self>) {
+        if self.status != Status::Online || self.index.state.no_updates {
             return;
         }
+        for offer in offered() {
+            if self.newer_extension(offer) != Some(Newer::WantsNothingMore) {
+                continue;
+            }
+            let this = (offer.it.id.clone(), offer.it.mark.clone());
+            if self.updates.tried_by_itself.insert(this) {
+                self.update_extension(offer, cx);
+            }
+        }
+    }
+
+    pub fn follow_updates(&mut self, cx: &mut Context<Self>) {
+        self.update_extensions(cx);
+        if self.updates.follow(&self.board.index) {
+            self.draw_again_once_shown(cx);
+        }
+    }
+
+    fn draw_again_once_shown(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |hub, cx| {
             cx.background_executor().timer(Trials::SHOWN_FOR).await;
             let _ = hub.update(cx, |_, cx| cx.notify());

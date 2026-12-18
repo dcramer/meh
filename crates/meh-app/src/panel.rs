@@ -4,7 +4,7 @@ mod strip;
 mod trial;
 
 pub use self::{
-    extensions::{Loaded, to_agree_to, what_it_may},
+    extensions::{Loaded, in_words, to_agree_to, what_it_may},
     trial::Agreed,
 };
 use self::{
@@ -306,6 +306,7 @@ impl Shell {
                 self.render_connect_to(it, group, cx)
             }
             Missing::Token => opens("open-github", "GitHub", At::GitHub, cx),
+            Missing::GitHubInThisBuild => return None,
             Missing::OtherGroup | Missing::Unknown => {
                 let at = At::Settings(Settings::Connectors);
                 opens("open-connectors", "Connectors", at, cx)
@@ -1500,6 +1501,10 @@ fn what_it_misses(service: &str, missing: Missing) -> View {
         Missing::GitHub | Missing::SignIn(_) => (
             format!("Sign in to {service}"),
             "This panel never gets your sign-in.".to_owned(),
+        ),
+        Missing::GitHubInThisBuild => (
+            "This build of meh can't sign in to GitHub".to_owned(),
+            "This panel needs that.".to_owned(),
         ),
         Missing::New(it) if it.is.needs == Needs::SignIn => (
             format!("Sign in to {service}"),

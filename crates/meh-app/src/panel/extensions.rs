@@ -256,7 +256,7 @@ pub fn is_an_extension(id: &str) -> bool {
     is_own(id) || ours().iter().any(|it| it.id == id)
 }
 
-fn in_words(all: &[String]) -> String {
+pub fn in_words(all: &[String]) -> String {
     match all {
         [some @ .., last] if !some.is_empty() => format!("{} and {last}", some.join(", ")),
         _ => all.concat(),
@@ -276,10 +276,11 @@ fn in_services(may: &May) -> String {
     in_words(&places.collect::<Vec<_>>())
 }
 
-const RUNS: &str = "It runs a program on your devices, which can do anything you can.";
+const RUNS: &str = "It gives your agents a program. That runs on the thread's device, and can do anything you can.";
 
 pub fn to_agree_to(it: &Extension) -> String {
     let may = what_it_may(&it.is.may, it.program.is_some());
+    let may = format!("It runs in the app, beside every thread, on all your computers. {may}");
     let runs = it.program.as_ref().map(Program::words);
     [Some(may), runs]
         .into_iter()
@@ -474,7 +475,10 @@ mod tests {
         let browser = offers.map(|it| &it.it).find(|it| it.program.is_some());
         let agree = to_agree_to(browser.unwrap());
         let (runs, command) = agree.split_once("\n\n").unwrap();
-        assert_eq!(runs, RUNS);
+        assert!(
+            runs.starts_with("It runs in the app") && runs.ends_with(RUNS),
+            "{runs}"
+        );
         assert_eq!(command, "node server.mjs npx -y @playwright/mcp@0.0.88");
     }
 

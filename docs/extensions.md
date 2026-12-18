@@ -345,6 +345,7 @@ usual API, so an extension uses the server's tools.
 | **An update wants more** | It waits, and you see only what's new |
 | **An update wants nothing more,** but has `say` or `ask` | It waits too |
 | **An update of one that only looks at the thread** | It installs itself |
+| **An update of one from meh** | It installs itself unless it wants more, since it's from whoever made the app that brings it |
 
 **Settings > Extensions** has the same words under each, with its switch and **Remove**.
 
@@ -412,11 +413,12 @@ can be left behind.
 **This goes around the wall.** An MCP server is a program that runs as you, with your files and the internet.
 WebAssembly doesn't hold it, and no scope makes it smaller. So:
 
-- **The words come from `mcp.json` itself,** so nobody can leave them out: "It runs a program on your devices, which can
-  do anything you can." The exact command is under it. A command over 200 characters is refused, since nobody reads it.
+- **The words come from `mcp.json` itself,** so nobody can leave them out: "It gives your agents a program. That runs on
+  the thread's device, and can do anything you can." The exact command is under it. A command over 200 characters is refused, since nobody reads it.
 - **Its files are named in the command,** and no others come along. They're in the hash of what you agreed to.
 - **No environment variables of its own.** They could change what a harmless command does, without being seen.
-- **An update always waits for you,** and shows the command if it changed.
+- **An update that changes the command waits for you.** One from somebody else always does, since the program itself can
+  be different with the same command.
 - **`npx` and `uvx` need an exact version.** Otherwise a new one would run that nobody agreed to. What that package
   itself needs can still change.
 - **No address of a service.** Those go under Connectors, where you add them yourself. An extension could otherwise send
@@ -619,6 +621,10 @@ has it. A kept one meets threads without the file it was made for, so the tool t
 
 **From a thread,** **Keep it** does the same without Git. To change it later, any thread can try it again: it starts from
 a copy, and keeping that replaces the old one.
+
+**One from meh comes with the app,** and updates the way a device does: by itself, or with the same arrow if it wants
+more or automatic updates are off. Each copy says which release it's from, so an app that's older never puts its own
+back. One that you kept from a thread doesn't say, and is left alone. `newer` in `meh-client/src/extensions.rs` decides.
 
 Nobody can stop a bad one for everybody. Turning it off does that for you, on every device at once.
 

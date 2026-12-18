@@ -229,17 +229,8 @@ impl Shell {
             return ui::icon_button_with(ring, key, sign.words, &self.holes, cx)
                 .on_click(self.starts_update(id, act, cx));
         }
-        div()
-            .id(SharedString::from(format!("updating-{id}")))
-            .role(Role::Image)
-            .named(sign.words.clone())
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(28.))
-            .tooltip(ui::tip(sign.words, &self.holes))
-            .child(ring)
+        let key = SharedString::from(format!("updating-{id}"));
+        update_ring::still(ring, key, sign.words, &self.holes)
     }
 
     fn starts_update(
@@ -375,7 +366,9 @@ impl Shell {
             Row::new("Check for updates").detail(said).control(look),
             Row::new("Update automatically")
                 .detail(match on {
-                    true => "This app, and each device once nothing's running on it.",
+                    true => {
+                        "This app, meh's extensions, and each device once nothing's running on it."
+                    }
                     false => "A device 14 days behind takes no new work until it's updated.",
                 })
                 .control(switch),

@@ -1,4 +1,9 @@
-use crate::{look::look, motion};
+use crate::{
+    look::look,
+    motion,
+    names::Named as _,
+    ui::{self, Holes},
+};
 use gpui_kit::*;
 use meh_client::devices::{Shows, Trials};
 use std::{
@@ -50,6 +55,26 @@ pub fn draw(shows: Shows, along: Along, id: impl Into<SharedString>, cx: &App) -
         Shows::Proving => going(OPEN + (1. - OPEN) * along.proven, true),
         Shows::Updated => whole(look.text).tick(id.clone(), along.passed_at, cx),
     }
+}
+
+pub fn still(
+    ring: AnyElement,
+    id: impl Into<ElementId>,
+    words: impl Into<SharedString>,
+    holes: &Holes,
+) -> Stateful<Div> {
+    let words = words.into();
+    div()
+        .id(id)
+        .role(Role::Image)
+        .named(words.clone())
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(28.))
+        .tooltip(ui::tip(words, holes))
+        .child(ring)
 }
 
 #[derive(Clone, Copy)]

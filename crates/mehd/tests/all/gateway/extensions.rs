@@ -39,6 +39,11 @@ impl Remote {
         Ok(answer["content"][0]["text"].as_str().unwrap().to_owned())
     }
 
+    async fn sees_a_page(&self, thread: ThreadId) -> Sight {
+        let is_there = |sight: &Sight| sight.picture.is_some();
+        meh_testing::until(async || self.sees(thread, 0).await, is_there).await
+    }
+
     async fn sees(&self, thread: ThreadId, after: u64) -> Sight {
         let see = json!({"do": "see_screen", "by": TOY, "after": after});
         let path = format!("/v1/threads/{thread}");
@@ -68,7 +73,7 @@ async fn an_extension_brings_tools_and_a_screen_for_as_long_as_it_is_on() {
     let data = remote.calls(thread, "show", show("one")).await.unwrap();
     assert!(data.ends_with(&format!("{thread}/toy")), "{data}");
     assert!(std::path::Path::new(&data).is_dir());
-    let first = remote.sees(thread, 0).await;
+    let first = remote.sees_a_page(thread).await;
     let picture = first.picture.unwrap();
     assert_eq!((&*picture.jpeg.0, picture.width), (&b"one"[..], 1280));
     let look = json!({"do": "look_in_folder", "look": {"look": "screen", "by": TOY}});
@@ -105,7 +110,7 @@ async fn an_extension_brings_tools_and_a_screen_for_as_long_as_it_is_on() {
     change(&remote.app, [turned(true)]).await;
     remote.serves(thread, true).await;
     remote.calls(thread, "show", show("four")).await.unwrap();
-    assert!(remote.sees(thread, 0).await.is_open);
+    remote.sees_a_page(thread).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -118,7 +123,7 @@ async fn a_new_version_takes_over_and_a_screen_that_ends_is_closed() {
     remote.serves(thread, true).await;
     let show = json!({"jpeg": "one", "says": "a"});
     remote.calls(thread, "show", show.clone()).await.unwrap();
-    let at = remote.sees(thread, 0).await.at;
+    let at = remote.sees_a_page(thread).await.at;
     let (hidden, hid) = tokio::join!(
         remote.sees(thread, at),
         remote.calls(thread, "hide", Value::Null)
@@ -126,7 +131,7 @@ async fn a_new_version_takes_over_and_a_screen_that_ends_is_closed() {
     hid.unwrap();
     assert!(!hidden.is_open);
     remote.calls(thread, "show", show.clone()).await.unwrap();
-    let at = remote.sees(thread, 0).await.at;
+    let at = remote.sees_a_page(thread).await.at;
     let (after, left) = tokio::join!(
         remote.sees(thread, at),
         remote.calls(thread, "leave", Value::Null)
