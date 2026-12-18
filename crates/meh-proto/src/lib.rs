@@ -1,6 +1,7 @@
 pub mod brief;
 pub mod content;
 pub mod event;
+pub mod folder;
 pub mod gist;
 pub mod hlc;
 pub mod id;

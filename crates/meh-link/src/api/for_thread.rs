@@ -3,6 +3,7 @@ use crate::answer::{Request, requests};
 use meh_proto::{
     content::Block,
     event::{ModelChoice, Sender},
+    folder::{Look, Seen, Watched},
     id::{MessageId, QuestionId, SuggestionId, WaitId},
     ui::{Shown, Tab},
 };
@@ -112,6 +113,8 @@ requests! {
         Panel { panel: String, action: Value } => Shown;
         App { seq: u64, index: usize, method: String, params: Value } => Value;
         Fetch { fetch: super::Fetch } => Fetched;
+        LookInFolder { look: Look } => Seen;
+        WatchFolder { watched: Vec<Watched> } => bool;
         #[serde(untagged)]
         ThreadCommand;
     }
@@ -132,7 +135,11 @@ impl ForThread {
                 Some(format!("used {panel} in"))
             }
             Self::App(_) => Some("used an inline app in".to_owned()),
-            Self::Panels(_) | Self::Panel(_) | Self::Fetch(_) => None,
+            Self::Panels(_)
+            | Self::Panel(_)
+            | Self::Fetch(_)
+            | Self::LookInFolder(_)
+            | Self::WatchFolder(_) => None,
         }
     }
 

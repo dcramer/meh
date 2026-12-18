@@ -20,6 +20,10 @@ const RELEASE_TARGETS = [
   'x86_64-pc-windows-gnu',
 ];
 
+const ENGINE = ['--manifest-path', join(root, 'crates/meh-extensions/engine/Cargo.toml')];
+const ENGINE_TARGET = 'wasm32-wasip1';
+const LICENSES_FURTHER_DOWN = { 'rquickjs-sys': ['quickjs/LICENSE'] };
+
 const NPM_FOLDERS = [
   { folder: 'web/conversation', usedOnlyToBuild: ['@ast-grep/cli', '@types/node', 'esbuild', 'typescript'] },
   { folder: 'web/site', only: ['@fontsource/besley'] },
@@ -48,7 +52,9 @@ const cargo = (...args) =>
 
 function cratesInReleases() {
   const targets = RELEASE_TARGETS.flatMap((target) => ['--target', target]);
-  const tree = cargo('tree', '--locked', '-p', 'meh-app', '-p', 'mehd', '-p', 'meh-speech', '-e', 'normal', ...targets, '--prefix', 'none', '-f', '{p}|{l}');
+  const listed = ['-e', 'normal', '--prefix', 'none', '-f', '{p}|{l}'];
+  const ours = cargo('tree', '--locked', '-p', 'meh-app', '-p', 'mehd', '-p', 'meh-speech', ...listed, ...targets);
+  const tree = ours + cargo('tree', '--locked', ...ENGINE, ...listed, '--target', ENGINE_TARGET);
   const found = new Map();
   for (const line of tree.split('\n')) {
     const [, name, version, more, license] = line.match(/^(\S+) v(\S+)([^|]*)\|(.*?)(?: \(\*\))?$/) ?? [];
@@ -106,9 +112,8 @@ const withoutLayoutDifferences = (text) =>
     .replace(/^\n+|\n+$/g, '');
 
 function cratesTexts() {
-  const packages = RELEASE_TARGETS.flatMap(
-    (target) => JSON.parse(cargo('metadata', '--locked', '--format-version', '1', '--filter-platform', target)).packages,
-  );
+  const about = (target, ...more) => JSON.parse(cargo('metadata', '--locked', '--format-version', '1', '--filter-platform', target, ...more)).packages;
+  const packages = [...RELEASE_TARGETS.flatMap((target) => about(target)), ...about(ENGINE_TARGET, ...ENGINE)];
   return new Map(
     packages.map(({ name, version, manifest_path, authors }) => {
       const folder = dirname(manifest_path);
@@ -116,6 +121,7 @@ function cratesTexts() {
         .filter(isLicense)
         .map((file) => join(folder, file))
         .flatMap((file) => (statSync(file).isDirectory() ? readdirSync(file).map((inside) => join(file, inside)) : file));
+      files.push(...(LICENSES_FURTHER_DOWN[name] ?? []).map((file) => join(folder, file)));
       return [`${name} ${version}`, { texts: files.map((file) => readFileSync(file, 'utf8')), by: authors }];
     }),
   );

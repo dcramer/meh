@@ -49,6 +49,10 @@ pub enum Op {
     AutomaticUpdates {
         on: bool,
     },
+    Extension {
+        id: String,
+        on: bool,
+    },
 
     Connector {
         id: ConnectorId,
@@ -125,7 +129,7 @@ impl State {
             | Op::DeviceGroup { id, .. }
             | Op::Gateway { id, .. }
             | Op::DeviceThreads { id, .. } => self.devices.contains_key(id),
-            Op::Diagnostics { .. } | Op::AutomaticUpdates { .. } => true,
+            Op::Diagnostics { .. } | Op::AutomaticUpdates { .. } | Op::Extension { .. } => true,
             Op::Connector { id, .. } | Op::ConnectorGone { id } | Op::ConnectorGroup { id, .. } => {
                 self.connectors.contains_key(id)
             }
@@ -263,6 +267,7 @@ impl Op {
         matches!(
             self,
             Self::Diagnostics { .. }
+                | Self::Extension { .. }
                 | Self::Connector { .. }
                 | Self::ConnectorGroup { .. }
                 | Self::DeviceGroup { .. }
@@ -283,6 +288,7 @@ impl Op {
             Self::DeviceThreads { id, .. } => format!("device/{id}/threads"),
             Self::Diagnostics { .. } => "diagnostics".to_owned(),
             Self::AutomaticUpdates { .. } => "automatic-updates".to_owned(),
+            Self::Extension { id, .. } => format!("extension/{id}"),
             Self::Connector { id, .. } => format!("connector/{id}"),
             Self::ConnectorGone { id } => format!("connector/{id}/gone"),
             Self::ConnectorGroup { id, .. } => format!("connector/{id}/group"),
@@ -368,6 +374,8 @@ impl Op {
                 };
                 format!("sent diagnostics to {to}{full}")
             }
+            Self::Extension { id, on: true } => format!("turned the extension {id} on"),
+            Self::Extension { id, on: false } => format!("turned the extension {id} off"),
             Self::AutomaticUpdates { on } => {
                 let did = if *on { "on" } else { "off" };
                 format!("turned automatic updates {did}")
@@ -509,6 +517,8 @@ pub struct State {
     pub diagnostics: Diagnostics,
     #[serde(default)]
     pub no_updates: bool,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub extensions_off: BTreeSet<String>,
     #[serde(default)]
     pub install: Option<Uuid>,
 }
@@ -706,6 +716,8 @@ fn apply(state: &mut State, op: Op) {
         Op::DeviceThreads { id, on } => with!(devices, id, |it| it.no_threads = !on),
         Op::Diagnostics { diagnostics } => state.diagnostics = diagnostics,
         Op::AutomaticUpdates { on } => state.no_updates = !on,
+        Op::Extension { id, on: true } => drop(state.extensions_off.remove(&id)),
+        Op::Extension { id, on: false } => drop(state.extensions_off.insert(id)),
         Op::Connector { id, name, server } => {
             let group = state.connectors.remove(&id).and_then(|it| it.group);
             let connector = Connector {

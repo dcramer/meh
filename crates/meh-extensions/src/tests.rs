@@ -1,0 +1,281 @@
+use super::*;
+use meh_proto::ui::{Button, Row};
+use serde_json::json;
+use std::{cell::RefCell, time::Instant};
+
+fn thread() -> Thread {
+    Thread {
+        id: ThreadId::made_at(1),
+        title: "Fix the parser".into(),
+        pull_request: None,
+    }
+}
+
+fn made(may: &Value, code: &str) -> Extension {
+    let manifest = json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": {
+        "api": 1, "panel": {"name": "Toy", "icon": "box"}, "may": may,
+    }}});
+    Extension::read(&manifest.to_string(), code).unwrap()
+}
+
+fn toy(panel: &str) -> Extension {
+    let code = format!(
+        "import {{ extension, ui }} from \"meh\";\nlet draws = 0;\nexport default extension({{ async panel(thread, at) {{\n{panel}\n}} }});"
+    );
+    made(&json!({"read": true}), &code)
+}
+
+async fn nothing(_: Ask) -> Result<Value, String> {
+    Err("there's nothing here".into())
+}
+
+async fn draw(it: &Extension) -> Result<View, String> {
+    it.panel(&thread(), &Call::Panel { at: Value::Null }, nothing)
+        .await
+        .map(|it| it.view)
+}
+
+fn text(words: &str) -> View {
+    View::Text { text: words.into() }
+}
+
+#[tokio::test]
+async fn it_remembers_between_draws_and_knows_its_thread() {
+    let it = toy("draws += 1; return ui.text(`${thread.title}, ${draws}`);");
+    assert_eq!(draw(&it).await, Ok(text("Fix the parser, 1")));
+    assert_eq!(draw(&it).await, Ok(text("Fix the parser, 2")));
+}
+
+#[tokio::test]
+async fn a_thread_that_never_answers_holds_up_no_other() {
+    let it =
+        toy("return ui.text(thread.title === \"Stuck\" ? await thread.read(\"a\") : \"Fine\");");
+    let stuck = Thread {
+        title: "Stuck".into(),
+        ..thread()
+    };
+    let call = Call::Panel { at: Value::Null };
+    let waits = it.panel(&stuck, &call, |_| std::future::pending());
+    tokio::select! {
+        biased;
+        _ = waits => panic!("nobody answered it"),
+        drawn = draw(&it) => assert_eq!(drawn, Ok(text("Fine"))),
+    }
+}
+
+#[tokio::test]
+async fn it_reaches_nothing_by_itself() {
+    let it =
+        toy("return ui.text([typeof fetch, typeof require, typeof process, typeof __ask].join());");
+    let none = text("undefined,undefined,undefined,undefined");
+    assert_eq!(draw(&it).await, Ok(none));
+}
+
+#[tokio::test]
+async fn it_gets_only_what_it_said_it_may() {
+    let it = toy("return ui.text(await thread.diff(\"a.rs\"));");
+    let why = draw(&it).await.unwrap_err();
+    assert!(why.starts_with("toy didn't say in plugin.json"), "{why}");
+}
+
+#[tokio::test]
+async fn drawing_says_nothing_to_agents() {
+    let code = "import { extension, ui } from \"meh\";
+export default extension({
+  panel: async (thread, at) => ui.text(at ? \"sent\" : `${await thread.send(\"Hi\")}`),
+  actions: { greet: (thread) => thread.send(\"Hi\") },
+});";
+    let it = made(&json!({"say": true}), code);
+    let fine = |_: Ask| async { Ok(Value::Null) };
+    let call = Call::Panel { at: Value::Null };
+    let why = it.panel(&thread(), &call, fine).await.unwrap_err();
+    assert!(why.starts_with("only a click can do that"), "{why}");
+    let call = Call::Act {
+        does: "greet".into(),
+        about: Value::Null,
+        at: json!({}),
+    };
+    let sent = it.panel(&thread(), &call, fine).await;
+    assert_eq!(sent.map(|it| it.view), Ok(text("sent")));
+}
+
+#[tokio::test]
+async fn an_endless_loop_is_stopped_and_it_works_again() {
+    let it = toy("draws += 1; if (!at) for (;;); return ui.text(`${draws}`);");
+    let start = Instant::now();
+    assert_eq!(
+        draw(&it).await,
+        Err("It took too long, so meh stopped it.".into())
+    );
+    eprintln!("stopped after {:?}", start.elapsed());
+    let at = json!({"fine": true});
+    let again = it.panel(&thread(), &Call::Panel { at }, nothing).await;
+    assert_eq!(again.map(|it| it.view), Ok(text("1")));
+}
+
+#[tokio::test]
+async fn it_cant_take_all_memory() {
+    let it = toy("const all = []; for (;;) all.push(new Uint8Array(1 << 20));");
+    assert!(draw(&it).await.is_err());
+}
+
+#[tokio::test]
+async fn it_cant_ask_without_end() {
+    let it = toy("for (;;) thread.read(\"a\".repeat(1 << 20));");
+    assert!(draw(&it).await.is_err());
+}
+
+#[tokio::test]
+async fn a_mistake_names_its_line() {
+    let why = draw(&toy("const a: string = \"\";\nreturn a.nope();")).await;
+    let why = why.unwrap_err();
+    assert!(why.contains("main.ts:5"), "{why}");
+}
+
+#[tokio::test]
+async fn what_never_ends_is_an_error() {
+    let it = toy("await new Promise(() => {});");
+    assert_eq!(draw(&it).await, Err("It never finished.".into()));
+}
+
+fn ours_called(id: &str) -> &'static Extension {
+    ours().iter().find(|it| it.id == id).unwrap()
+}
+
+#[tokio::test]
+async fn changes_lists_files_and_opens_one() {
+    let it = ours_called("changes");
+    let said = RefCell::new(vec![]);
+    let host = |ask: Ask| {
+        said.borrow_mut().push(ask.clone());
+        async move {
+            match ask {
+                Ask::Look(Look::Changes) => Ok(
+                    json!([{"path": "a.rs", "added": 3, "removed": 1}, {"path": "b.rs", "added": 1, "removed": 0}]),
+                ),
+                Ask::Look(Look::Diff { path }) => Ok(json!(format!("+{path}"))),
+                Ask::Say(Say::Send { .. }) => Ok(Value::Null),
+                Ask::Look(_) => Err("no".to_owned()),
+            }
+        }
+    };
+    let glance = it.glance(&thread(), host).await.unwrap().unwrap();
+    assert_eq!(
+        (glance.badge, glance.counts, glance.more.as_str()),
+        (Some(2), Some((4, 1)), "2 files")
+    );
+
+    let view = it
+        .panel(&thread(), &Call::Panel { at: Value::Null }, host)
+        .await
+        .unwrap()
+        .view;
+    let row = |path: &str, counts| Row {
+        title: path.into(),
+        mono: true,
+        counts: Some(counts),
+        open: Some(json!({"change": path})),
+        ..Row::default()
+    };
+    let buttons = vec![Button::new("Open a pull request", json!({"does": "open"})).primary()];
+    let rows = vec![row("a.rs", (3, 1)), row("b.rs", (1, 0))];
+    let children = vec![View::Buttons { buttons }, View::Rows { rows }];
+    assert_eq!(view, View::Column { children });
+
+    let at = json!({"change": "a.rs"});
+    let view = it
+        .panel(&thread(), &Call::Panel { at }, host)
+        .await
+        .unwrap()
+        .view;
+    assert_eq!(
+        view,
+        View::Diff {
+            path: "a.rs".into(),
+            text: "+a.rs".into()
+        }
+    );
+
+    said.borrow_mut().clear();
+    let act = Call::Act {
+        does: "open".into(),
+        about: Value::Null,
+        at: Value::Null,
+    };
+    it.panel(&thread(), &act, host).await.unwrap();
+    let said = said.into_inner();
+    assert!(
+        matches!(&said[..], [Ask::Say(Say::Send { text }), Ask::Look(Look::Changes)] if text.starts_with("Commit")),
+        "{said:?}"
+    );
+}
+
+#[tokio::test]
+async fn files_shows_folders_first_and_what_was_edited() {
+    let it = ours_called("files");
+    let host = |ask: Ask| async move {
+        Ok(match ask {
+            Ask::Look(Look::Changes) => {
+                json!([{"path": "src/deep/a.rs", "added": 1, "removed": 0}])
+            }
+            Ask::Look(Look::List { path }) if path == "src" => {
+                json!([{"name": "b.rs", "folder": false}, {"name": "deep", "folder": true}])
+            }
+            Ask::Look(Look::List { .. }) => Value::Null,
+            Ask::Look(Look::Read { .. }) => json!({"text": "fn b() {}"}),
+            _ => return Err("no".to_owned()),
+        })
+    };
+    let at = json!({"file": "src"});
+    let view = it
+        .panel(&thread(), &Call::Panel { at }, host)
+        .await
+        .unwrap()
+        .view;
+    let View::Rows { rows } = view else {
+        panic!("{view:?}")
+    };
+    let rows: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            (
+                row.title.as_str(),
+                row.detail.as_str(),
+                row.open.clone().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("..", "", json!({"file": ""})),
+            ("deep", "edited", json!({"file": "src/deep"})),
+            ("b.rs", "", json!({"file": "src/b.rs"})),
+        ]
+    );
+    let at = json!({"file": "src/b.rs"});
+    let view = it
+        .panel(&thread(), &Call::Panel { at }, host)
+        .await
+        .unwrap()
+        .view;
+    assert_eq!(
+        view,
+        View::Code {
+            path: "src/b.rs".into(),
+            text: "fn b() {}".into()
+        }
+    );
+}
+
+#[tokio::test]
+#[ignore = "a measurement"]
+async fn how_fast() {
+    let code = "return ui.rows(JSON.parse(JSON.stringify(Array.from({ length: 200 }, (_, at) => ({ title: `src/${at}.rs`, mono: true })))));";
+    let it = toy(code);
+    for _ in 0..4 {
+        let start = Instant::now();
+        draw(&it).await.unwrap();
+        eprintln!("{:?}", start.elapsed());
+    }
+}

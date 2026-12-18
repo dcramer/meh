@@ -58,6 +58,8 @@ pub enum View {
         title: String,
         text: String,
     },
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +72,8 @@ pub enum Icon {
     Running,
     Skipped,
     Person,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -184,6 +188,24 @@ pub struct Shown {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_part_from_a_newer_meh_leaves_the_rest() {
+        let view = json!({"view": "column", "children": [
+            {"view": "hologram", "beams": [1, 2]},
+            {"view": "rows", "rows": [{"title": "a.rs", "icon": "comet"}]},
+        ]});
+        let row = Row {
+            title: "a.rs".into(),
+            icon: Some(Icon::Unknown),
+            ..Row::default()
+        };
+        let children = vec![View::Unknown, View::Rows { rows: vec![row] }];
+        assert_eq!(
+            serde_json::from_value::<View>(view).unwrap(),
+            View::Column { children }
+        );
+    }
 
     #[test]
     fn a_tab_from_an_older_mehd_has_only_its_name() {

@@ -14,12 +14,12 @@ use crate::{
 use meh_link::api::{ThreadCommand, for_thread};
 use meh_proto::{
     content::Block,
-    event::{Event, EventKind},
+    event::{Event, EventKind, FileChange},
+    folder::{Found, Look},
     id::{QuestionId, ThreadId},
     thread::{Mark, Summary},
-    ui::View,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 
 const PAGE: u64 = 200;
 const MOST_PAGES: usize = 20;
@@ -249,8 +249,12 @@ async fn read(reach: &Reach, wanted: &str, limit: usize, out: Out) -> Result<()>
         && !files.is_empty()
     {
         out.say("\nChanged files");
-        let row = |(path, added, removed): &(String, u32, u32)| {
-            vec![path.clone(), format!("+{added}"), format!("-{removed}")]
+        let row = |it: &FileChange| {
+            vec![
+                it.path.clone(),
+                format!("+{}", it.added),
+                format!("-{}", it.removed),
+            ]
         };
         out.list(&files.iter().map(row).collect::<Vec<_>>());
     }
@@ -274,32 +278,18 @@ async fn read(reach: &Reach, wanted: &str, limit: usize, out: Out) -> Result<()>
         .iter()
         .map(|(at_ms, (from, text))| json!({"at_ms": at_ms, "from": from, "text": text}));
     data["messages"] = messages.collect();
-    let file = |(path, added, removed): (String, u32, u32)| json!({"path": path, "added": added, "removed": removed});
-    let files = files.map(|files| files.into_iter().map(file).collect::<Vec<_>>());
     data["changed_files"] = json!(files);
     out.data(&data);
     Ok(())
 }
 
-async fn changed_files(reach: &Reach, thread: ThreadId) -> Option<Vec<(String, u32, u32)>> {
-    let panel = for_thread::Panel {
-        panel: "changes".to_owned(),
-        action: Value::Null,
+async fn changed_files(reach: &Reach, thread: ThreadId) -> Option<Vec<FileChange>> {
+    let look = for_thread::LookInFolder {
+        look: Look::Changes,
     };
-    let shown = reach.tell(thread, panel).await.ok()?;
-    let mut files = vec![];
-    files_in(&shown.view, &mut files);
-    Some(files)
-}
-
-fn files_in(view: &View, files: &mut Vec<(String, u32, u32)>) {
-    match view {
-        View::Column { children } => children.iter().for_each(|child| files_in(child, files)),
-        View::Rows { rows } => files.extend(rows.iter().filter_map(|row| {
-            let (added, removed) = row.counts?;
-            Some((row.title.clone(), added, removed))
-        })),
-        _ => {}
+    match reach.tell(thread, look).await.ok()?.found {
+        Found::Answer(files) => serde_json::from_value(files).ok(),
+        Found::Gone | Found::Failed(_) => None,
     }
 }
 

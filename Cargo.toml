@@ -1,7 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-default-members = ["crates/meh-client", "crates/meh-link", "crates/meh-proto", "crates/meh-telemetry", "crates/meh-version", "crates/mehd"]
+exclude = ["crates/meh-extensions/engine"]
+default-members = ["crates/meh-client", "crates/meh-extensions", "crates/meh-link", "crates/meh-proto", "crates/meh-telemetry", "crates/meh-version", "crates/mehd"]
 
 [workspace.package]
 version = "0.1.0"
@@ -41,6 +42,7 @@ opt-level = 3
 debug = true
 
 [workspace.dependencies]
+meh-extensions = { path = "crates/meh-extensions" }
 meh-link = { path = "crates/meh-link" }
 meh-pages = { path = "crates/meh-pages" }
 meh-proto = { path = "crates/meh-proto" }

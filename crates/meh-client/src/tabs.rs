@@ -217,9 +217,9 @@ impl Tabs {
         }
     }
 
-    pub fn shut(&mut self, key: &Key) {
+    pub fn shut(&mut self, key: &Key) -> bool {
         let Some(at) = self.open.iter().position(|tab| tab.key == *key) else {
-            return;
+            return false;
         };
         self.open.remove(at);
         if self.at.as_ref() == Some(key) {
@@ -227,6 +227,7 @@ impl Tabs {
             self.at = beside.map(|tab| tab.key.clone());
             self.seen();
         }
+        true
     }
 
     pub fn went(&mut self, from: &Key, to: Tab) {

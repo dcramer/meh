@@ -1,5 +1,3 @@
-mod changes;
-mod files;
 mod info;
 pub mod preview;
 mod pull_request;
@@ -30,12 +28,10 @@ pub trait Panel: Sync {
     fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown, Failure>;
 }
 
-const ALL: [&dyn Panel; 7] = [
-    &changes::Changes,
+const ALL: [&dyn Panel; 5] = [
     &pull_request::PullRequest,
     &terminal::Terminal,
     &preview::Preview,
-    &files::Files,
     &usage::Usage,
     &info::Info,
 ];

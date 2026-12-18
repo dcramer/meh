@@ -1,0 +1,257 @@
+mod config;
+mod strip;
+mod wall;
+
+use meh_proto::{event::PullRequest, folder::Look, id::ThreadId, ui::View};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use std::{
+    future::Future,
+    sync::{LazyLock, Mutex},
+};
+use wall::{Now, Wall};
+
+pub const API: u32 = 1;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct May {
+    pub read: bool,
+    pub changes: bool,
+    pub say: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Panel {
+    pub name: String,
+    pub icon: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Ours {
+    pub api: u32,
+    pub panel: Panel,
+    #[serde(default)]
+    pub opens: Option<String>,
+    #[serde(default)]
+    pub may: May,
+}
+
+#[derive(Deserialize)]
+struct Clients {
+    #[serde(rename = "tools.meh")]
+    meh: Ours,
+}
+
+#[derive(Deserialize)]
+struct Manifest {
+    name: String,
+    description: String,
+    extensions: Clients,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum Ask {
+    Look(Look),
+    Say(Say),
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "look", rename_all = "snake_case")]
+pub enum Say {
+    Send { text: String },
+}
+
+impl Ask {
+    fn is_allowed(&self, may: &May) -> bool {
+        match self {
+            Self::Look(Look::Changes | Look::Diff { .. }) => may.changes,
+            Self::Look(Look::List { .. } | Look::Read { .. }) => may.read,
+            Self::Say(Say::Send { .. }) => may.say,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Thread {
+    pub id: ThreadId,
+    pub title: String,
+    pub pull_request: Option<PullRequest>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "call", rename_all = "snake_case")]
+pub enum Call {
+    Glance,
+    Panel {
+        at: Value,
+    },
+    Act {
+        does: String,
+        about: Value,
+        at: Value,
+    },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Glance {
+    pub says: String,
+    pub more: String,
+    pub counts: Option<(u32, u32)>,
+    pub badge: Option<u32>,
+    pub failed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Drawn {
+    #[serde(flatten)]
+    pub view: View,
+    #[serde(default)]
+    pub up: Value,
+}
+
+#[derive(Serialize)]
+struct Asked<'a> {
+    #[serde(flatten)]
+    call: &'a Call,
+    thread: &'a Thread,
+}
+
+pub struct Extension {
+    pub id: String,
+    pub about: String,
+    pub is: Ours,
+    code: String,
+    wall: Mutex<Option<Wall>>,
+}
+
+impl Extension {
+    pub fn read(manifest: &str, code: &str) -> Result<Self, String> {
+        let it: Manifest = serde_json::from_str(manifest)
+            .map_err(|error| format!("plugin.json can't be read: {error}"))?;
+        if it.extensions.meh.api > API {
+            return Err("it's made for a newer meh".to_owned());
+        }
+        Ok(Self {
+            id: it.name,
+            about: it.description,
+            is: it.extensions.meh,
+            code: strip::without_types(code)?,
+            wall: Mutex::default(),
+        })
+    }
+
+    pub async fn glance<F>(
+        &self,
+        thread: &Thread,
+        host: impl Fn(Ask) -> F,
+    ) -> Result<Option<Glance>, String>
+    where
+        F: Future<Output = Result<Value, String>>,
+    {
+        self.run(thread, &Call::Glance, host).await
+    }
+
+    pub async fn panel<F>(
+        &self,
+        thread: &Thread,
+        call: &Call,
+        host: impl Fn(Ask) -> F,
+    ) -> Result<Drawn, String>
+    where
+        F: Future<Output = Result<Value, String>>,
+    {
+        self.run(thread, call, host).await
+    }
+
+    async fn run<T: DeserializeOwned, F>(
+        &self,
+        thread: &Thread,
+        call: &Call,
+        host: impl Fn(Ask) -> F,
+    ) -> Result<T, String>
+    where
+        F: Future<Output = Result<Value, String>>,
+    {
+        let ready = self.wall.lock().unwrap().take();
+        let mut wall = match ready {
+            Some(wall) => wall,
+            None => Wall::around(&self.code)?,
+        };
+        let asked = Asked { call, thread };
+        let mut now = wall.call(&asked)?;
+        loop {
+            let asks = match now {
+                Now::Said(words) => {
+                    *self.wall.lock().unwrap() = Some(wall);
+                    return serde_json::from_str(&words)
+                        .map_err(|error| format!("meh can't show what it returned: {error}"));
+                }
+                Now::Failed(why) => {
+                    *self.wall.lock().unwrap() = Some(wall);
+                    return Err(why);
+                }
+                Now::Asks(asks) if asks.is_empty() => {
+                    return Err("It never finished.".to_owned());
+                }
+                Now::Asks(asks) => asks,
+            };
+            let mut more = vec![];
+            let mut ended = None;
+            for ask in asks {
+                let answer = self.answer(call, &ask.words, &host).await;
+                match wall.answer(ask.id, answer)? {
+                    Now::Asks(asks) => more.extend(asks),
+                    done => ended = Some(done),
+                }
+            }
+            now = ended.unwrap_or(Now::Asks(more));
+        }
+    }
+
+    async fn answer<F>(
+        &self,
+        call: &Call,
+        words: &str,
+        host: &impl Fn(Ask) -> F,
+    ) -> Result<Value, String>
+    where
+        F: Future<Output = Result<Value, String>>,
+    {
+        let ask: Ask = serde_json::from_str(words).map_err(|_| "this meh can't do that")?;
+        if !ask.is_allowed(&self.is.may) {
+            return Err(format!(
+                "{} didn't say in plugin.json that it does that",
+                self.id
+            ));
+        }
+        let is_clicked = matches!(call, Call::Act { .. });
+        if matches!(ask, Ask::Say(_)) && !is_clicked {
+            return Err("only a click can do that".to_owned());
+        }
+        host(ask).await
+    }
+}
+
+macro_rules! ours {
+    ($($folder:literal),*) => {
+        [$((
+            include_str!(concat!("../extensions/", $folder, "/plugin.json")),
+            include_str!(concat!("../extensions/", $folder, "/tools.meh/main.ts")),
+        )),*]
+    };
+}
+
+pub fn ours() -> &'static [Extension] {
+    static OURS: LazyLock<Vec<Extension>> = LazyLock::new(|| {
+        let read = |(manifest, code): (&str, &str)| Extension::read(manifest, code);
+        let all = ours!["changes", "files"].into_iter().map(read);
+        all.collect::<Result<_, _>>().expect("a test reads ours")
+    });
+    &OURS
+}
+
+#[cfg(test)]
+mod tests;

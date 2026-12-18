@@ -528,15 +528,17 @@ pub enum Page {
     Profiles,
     Projects,
     Connectors,
+    Extensions,
 }
 
 impl Page {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::General,
         Self::Devices,
         Self::Profiles,
         Self::Projects,
         Self::Connectors,
+        Self::Extensions,
     ];
 
     pub fn name(self) -> &'static str {
@@ -546,6 +548,7 @@ impl Page {
             Self::Profiles => "Profiles",
             Self::Projects => "Projects",
             Self::Connectors => "Connectors",
+            Self::Extensions => "Extensions",
         }
     }
 }

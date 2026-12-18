@@ -1,6 +1,8 @@
+mod extensions;
 mod overview;
 mod strip;
 
+use self::extensions::{draw, glances, in_order};
 use crate::{
     edge::Edge,
     large::Large,
@@ -28,7 +30,10 @@ use meh_client::{
     tabs::{Key, Tab, Tabs, Things, local_port},
     words,
 };
+use meh_extensions::{Call, Extension, ours};
 use meh_proto::{
+    content::Block,
+    folder::Watched,
     id::ThreadId,
     ui::{Button, Does, Icon, Row, Tab as Plugin, View},
 };
@@ -42,6 +47,12 @@ use std::{
 
 pub type Region = Rc<Cell<Option<Bounds<Pixels>>>>;
 
+#[derive(PartialEq)]
+struct DrawnFor {
+    thread: extensions::Known,
+    on: Vec<&'static str>,
+}
+
 #[derive(Default)]
 pub struct Side {
     thread: Option<ThreadId>,
@@ -52,6 +63,11 @@ pub struct Side {
     left: BTreeMap<String, (Value, View)>,
     trouble: Option<String>,
     looking: Value,
+    up: Value,
+    watched: Vec<Watched>,
+    glanced: Vec<Watched>,
+    watching: Option<(Vec<Watched>, Task<()>)>,
+    drawn_for: Option<DrawnFor>,
     seen: u64,
     there: Option<bool>,
     quiet: bool,
@@ -112,6 +128,8 @@ impl Side {
     fn leave(&mut self) {
         let tool = self.tool();
         let looking = std::mem::take(&mut self.looking);
+        self.up = Value::Null;
+        self.watched.clear();
         if let (Some(tool), Some(view)) = (tool, self.view.take())
             && !matches!(view, View::Terminal { .. })
         {
@@ -143,8 +161,13 @@ impl Shell {
         };
         let threads = &self.hub.read(cx).index.threads;
         let there = thread.and_then(|thread| threads.get(&thread));
-        if thread.is_some() && !there.is_some_and(is_starting) {
+        let is_started = !there.is_some_and(is_starting);
+        if thread.is_some() {
+            self.shut_those_turned_off(window, cx);
+        }
+        if thread.is_some() && is_started {
             self.ask_plugins(window, cx);
+            self.ask_glances(window, cx);
             self.show_tab(window, cx);
         }
     }
@@ -152,6 +175,7 @@ impl Shell {
     pub fn side_started(&mut self, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
         if self.side.thread == Some(thread) {
             self.ask_plugins(window, cx);
+            self.ask_glances(window, cx);
             self.show_tab(window, cx);
         }
     }
@@ -164,6 +188,7 @@ impl Shell {
         let open = self.side.terminal.take();
         self.side.quiet = !open.is_some_and(|open| open.focus_handle(cx).is_focused(window));
         self.ask_plugins(window, cx);
+        self.ask_glances(window, cx);
         self.show_tool(self.side.looking.clone(), window, cx);
     }
 
@@ -174,13 +199,126 @@ impl Shell {
         let asked = link.tabs(thread);
         self.ask_either(asked, window, cx, move |shell, plugins, window, cx| {
             if let (Ok(plugins), true) = (plugins, shell.side.thread == Some(thread)) {
-                let is_first = shell.side.plugins.is_empty();
-                shell.side.plugins = plugins;
+                let is_first = shell.side.plugins.iter().all(|it| !it.below);
+                let is_ours = |id: &str| ours().iter().any(|it| it.id == id);
+                shell.arrange(plugins, is_ours);
                 if is_first && shell.side.tabs.at.is_none() {
                     shell.show_tab(window, cx);
                 }
             }
         });
+    }
+
+    fn arrange(&mut self, new: Vec<Plugin>, stays: impl Fn(&str) -> bool) {
+        let before = std::mem::take(&mut self.side.plugins).into_iter();
+        let staying = before.filter(|it| stays(&it.id));
+        self.side.plugins = in_order(staying.chain(new));
+    }
+
+    fn ask_glances(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(thread), Some(link)) = (self.side.thread, self.link(cx)) else {
+            return;
+        };
+        let Some(known) = self.known(thread, cx) else {
+            return;
+        };
+        self.side.drawn_for = self.drawn_for(thread, cx);
+        let all = self.extensions(cx);
+        let host = link.clone();
+        let asked = link.run(async move { Ok(glances(host, all, known).await) });
+        self.ask_either(asked, window, cx, move |shell, glanced, window, cx| {
+            if let (Ok((plugins, watched)), true) = (glanced, shell.side.thread == Some(thread)) {
+                shell.arrange(plugins, |id| ours().iter().all(|it| it.id != id));
+                shell.side.glanced = watched;
+                shell.watch_folder(window, cx);
+            }
+        });
+    }
+
+    fn drawn_for(&self, thread: ThreadId, cx: &App) -> Option<DrawnFor> {
+        Some(DrawnFor {
+            thread: self.known(thread, cx)?,
+            on: self.extensions(cx).iter().map(|it| &*it.id).collect(),
+        })
+    }
+
+    fn watch_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(thread), Some(link)) = (self.side.thread, self.link(cx)) else {
+            return;
+        };
+        let mut watched = self.side.watched.clone();
+        let more = self.side.glanced.iter();
+        watched.extend(more.filter(|it| !self.side.watched.contains(it)).cloned());
+        if watched.is_empty() {
+            self.side.watching = None;
+            return;
+        }
+        let is_watched = |(already, _): &(Vec<Watched>, _)| *already == watched;
+        if self.side.watching.as_ref().is_some_and(is_watched) {
+            return;
+        }
+        let watch = watched.clone();
+        let watching = cx.spawn_in(window, async move |shell, cx| {
+            let has_changed = loop {
+                match link.watch(thread, watch.clone()).await {
+                    Ok(false) => {}
+                    ended => break ended.is_ok(),
+                }
+            };
+            let _ = shell.update_in(cx, |shell, window, cx| {
+                shell.side.watching = None;
+                if has_changed {
+                    shell.draw_extensions_again(window, cx);
+                }
+            });
+        });
+        self.side.watching = Some((watched, watching));
+    }
+
+    fn shut_those_turned_off(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let on = self.extensions(cx);
+        let off = ours()
+            .iter()
+            .filter(|it| on.iter().all(|on| on.id != it.id));
+        for it in off {
+            self.shut_tab(&Key::Tool(it.id.clone()), window, cx);
+        }
+    }
+
+    fn draw_extensions_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shut_those_turned_off(window, cx);
+        self.ask_glances(window, cx);
+        let shown = self.side.tool();
+        if shown.is_some_and(|it| self.extension(&it).is_some()) {
+            self.show_tool(self.side.looking.clone(), window, cx);
+        }
+    }
+
+    fn extension(&self, id: &str) -> Option<&'static Extension> {
+        ours().iter().find(|it| it.id == id)
+    }
+
+    fn that_opens(&self, what: &str, cx: &App) -> Option<&'static Extension> {
+        let is_it = |it: &&Extension| it.is.opens.as_deref() == Some(what);
+        self.extensions(cx).into_iter().find(is_it)
+    }
+
+    fn open_with(&mut self, what: &str, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(it) = self.that_opens(what, cx) else {
+            let how = "Turn it on in Settings, under Extensions.";
+            let off = ours()
+                .iter()
+                .filter(|it| it.is.opens.as_deref() == Some(what));
+            for it in off {
+                self.failed(format!("{} is off", it.is.panel.name), how, cx);
+            }
+            return;
+        };
+        let at = match path {
+            "" => Value::Null,
+            path => json!({ what: path }),
+        };
+        self.open_tool(&it.id, at, window, cx);
     }
 
     pub fn side_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -193,6 +331,9 @@ impl Shell {
         let there = hub.cut_off().is_none() && info.is_some_and(|info| info.online);
         if self.side.there.replace(there) == Some(false) && there {
             return self.side_back(window, cx);
+        }
+        if self.side.drawn_for.is_some() && self.side.drawn_for != self.drawn_for(thread, cx) {
+            self.draw_extensions_again(window, cx);
         }
         let Some(seq) = self
             .hub
@@ -219,7 +360,11 @@ impl Shell {
                 let typing = fields.any(|(key, field)| {
                     key.starts_with(&tool) && !field.read(cx).value().is_empty()
                 });
-                if !live && !typing {
+                let is_ours = shell
+                    .side
+                    .tool()
+                    .is_some_and(|it| shell.extension(&it).is_some());
+                if !live && !typing && !is_ours {
                     let looking = shell.side.looking.clone();
                     shell.show_tool(looking, window, cx);
                 }
@@ -361,7 +506,9 @@ impl Shell {
         if is_here {
             self.side.leave();
         }
-        self.side.tabs.shut(key);
+        if !self.side.tabs.shut(key) {
+            return;
+        }
         self.side.pages.remove(key);
         self.side.larges.remove(key);
         if let Key::Tool(id) = key {
@@ -496,13 +643,14 @@ impl Shell {
                 .on_click(cx.listener(move |shell, _, window, cx| shell.pick_tab(&key, window, cx)))
                 .into_any_element()
         });
-        let changed = self.side.plugin("changes").and_then(|it| it.badge);
+        let changed = self.that_opens("change", cx);
+        let changed = changed.and_then(|it| self.side.plugin(&it.id)?.badge);
         let files = changed.filter(|count| *count > 0).map(|count| {
             let files = words::count(u64::from(count), "file");
             ui::button("changed", files, Weight::Quiet, cx)
                 .text_color(look.quiet)
                 .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.open_tool("changes", Value::Null, window, cx);
+                    shell.open_with("change", "", window, cx);
                 }))
                 .into_any_element()
         });
@@ -525,6 +673,9 @@ impl Shell {
         };
         self.side.waiting = true;
         let opening = Opening::of_panel(&tool, self.side.view.is_none());
+        if let Some(it) = self.extension(&tool) {
+            return self.run_extension(it, action, opening, window, cx);
+        }
         let asked = opening.within(|| link.panel(thread, tool.clone(), action));
         self.ask_either(asked, window, cx, move |shell, shown, window, cx| {
             if shell.side.thread != Some(thread) || shell.side.tool().as_ref() != Some(&tool) {
@@ -547,6 +698,61 @@ impl Shell {
                     } else {
                         shell.side.trouble = Some(sentence(&error));
                     }
+                }
+            }
+        });
+        cx.notify();
+    }
+
+    fn run_extension(
+        &mut self,
+        it: &'static Extension,
+        action: Value,
+        opening: Opening,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(thread), Some(link)) = (self.side.thread, self.link(cx)) else {
+            return;
+        };
+        let Some(known) = self.known(thread, cx) else {
+            return;
+        };
+        let at = self.side.looking.clone();
+        let call = match action.get("does").and_then(Value::as_str) {
+            Some(does) => Call::Act {
+                does: does.to_owned(),
+                about: action["about"].clone(),
+                at,
+            },
+            None => Call::Panel { at: action },
+        };
+        let host = link.clone();
+        let asked =
+            opening.within(|| link.run(async move { Ok(draw(host, it, known, call).await) }));
+        self.ask_either(asked, window, cx, move |shell, drawn, window, cx| {
+            if shell.side.thread != Some(thread) || shell.side.tool().as_ref() != Some(&it.id) {
+                return;
+            }
+            shell.side.waiting = false;
+            let view = drawn.and_then(|drawn| {
+                (shell.side.up, shell.side.watched) = (drawn.up, drawn.watched);
+                let said = drawn.said.into_iter().filter(|_| drawn.view.is_ok());
+                for words in said {
+                    shell.say_to(thread, vec![Block::text(words)], window, cx, |_, _, _| {});
+                }
+                drawn.view
+            });
+            shell.watch_folder(window, cx);
+            match view {
+                Ok(view) => {
+                    shell.side.trouble = None;
+                    opening.within(|| shell.set_view(view, window, cx));
+                    opening.shown_once_drawn(window);
+                }
+                Err(why) => {
+                    opening.failed("refused");
+                    shell.side.trouble = Some(sentence(&why));
                 }
             }
         });
@@ -594,12 +800,9 @@ impl Shell {
                     self.go(At::Thread(thread), window, cx);
                 }
             }
-            "changes" if detail.is_empty() => self.open_tool("changes", Value::Null, window, cx),
-            "changes" => {
-                self.open_tool("changes", json!({"do": "diff", "path": detail}), window, cx)
-            }
+            "changes" => self.open_with("change", detail, window, cx),
             "page" => self.open_page(detail, window, cx),
-            "file" => self.open_tool("files", json!({"path": detail}), window, cx),
+            "file" => self.open_with("file", detail, window, cx),
             "attachment" => {
                 let at = detail
                     .split_once('/')
@@ -666,7 +869,7 @@ impl Shell {
                     .text_color(look.quiet)
                     .child(ui::icon("arrow-left").text_color(look.quiet))
                     .on_click(cx.listener(|shell, _, window, cx| {
-                        let up = shell.looking_up();
+                        let up = shell.side.up.clone();
                         shell.show_tool(up, window, cx);
                     })),
             )
@@ -758,14 +961,6 @@ impl Shell {
             || div().into_any_element(),
             |page| page.render(url, opens_elsewhere, &self.holes, cx),
         )
-    }
-
-    fn looking_up(&self) -> Value {
-        let path = self.side.looking.get("path").and_then(Value::as_str);
-        let parent = path
-            .filter(|_| self.side.looking.get("do").is_none())
-            .and_then(|path| path.rsplit_once('/'));
-        parent.map_or(Value::Null, |(parent, _)| json!({"path": parent}))
     }
 
     fn render_terminal(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -919,6 +1114,7 @@ impl Shell {
                 .into_any_element(),
             View::Page { .. } => ui::quiet("Nothing is running.", cx).into_any_element(),
             View::Terminal { .. } => div().into_any_element(),
+            View::Unknown => ui::quiet("Update meh to see this.", cx).into_any_element(),
         }
     }
 
@@ -1020,6 +1216,7 @@ impl Shell {
                 Icon::Running => ("loader-circle", look.quiet),
                 Icon::Skipped => ("minus", look.faint),
                 Icon::Person => ("user", look.quiet),
+                Icon::Unknown => ("puzzle", look.faint),
             };
             ui::icon(name).size(px(14.)).text_color(colour)
         });

@@ -1,6 +1,7 @@
 mod accounts;
 mod clones;
 mod elsewhere;
+mod folder;
 mod follow;
 mod found_servers;
 mod janitor;
@@ -821,6 +822,12 @@ impl Desk {
                 .await
             }
             ForThread::Fetch(fetch) => answer(fetch, |its| preview::fetch(its.fetch)).await,
+            ForThread::LookInFolder(look) => {
+                answer(look, |its| self.look_in_folder(thread, its.look)).await
+            }
+            ForThread::WatchFolder(watch) => {
+                answer(watch, |its| self.watch_folder(thread, its.watched)).await
+            }
         }
     }
 

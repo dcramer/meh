@@ -23,6 +23,7 @@ use meh_link::{
 };
 use meh_proto::{
     event::{Event, EventKind, Step},
+    folder::{Look, Seen, Watched},
     hlc::{Clock, Stamp},
     id::{BlobId, ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     outline::Turn,
@@ -616,6 +617,14 @@ impl Link {
 
     pub fn app(&self, thread: ThreadId, call: for_thread::App) -> Asked<serde_json::Value> {
         self.ask_thread(thread, call)
+    }
+
+    pub fn look(&self, thread: ThreadId, look: Look) -> Asked<Seen> {
+        self.ask_thread(thread, for_thread::LookInFolder { look })
+    }
+
+    pub fn watch(&self, thread: ThreadId, watched: Vec<Watched>) -> Asked<bool> {
+        self.ask_thread(thread, for_thread::WatchFolder { watched })
     }
 
     pub fn fetch(

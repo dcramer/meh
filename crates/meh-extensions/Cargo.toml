@@ -1,0 +1,28 @@
+[package]
+name = "meh-extensions"
+description = "Runs extensions, each behind a wall"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+meh-proto.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+swc_ts_fast_strip = "61"
+swc_common = "28"
+wasmtime = { version = "51", default-features = false, features = ["runtime", "std"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+wasmtime = { version = "51", default-features = false, features = ["runtime", "std", "pulley"] }
+
+[build-dependencies]
+wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "std", "pulley"] }
+
+[dev-dependencies]
+tokio.workspace = true
