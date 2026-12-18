@@ -63,6 +63,7 @@ pub enum At {
     Device(DeviceId),
     Project(ProjectId),
     Archived,
+    Notifications,
     Credits,
     Licenses,
 }
@@ -562,6 +563,7 @@ impl Shell {
             self.setup_moved(step, window, cx);
         }
         self.read_open(window, cx);
+        self.learn_notifications(cx);
         self.settle(window, cx);
         self.show_leaving(window, cx);
         self.complete_start(window, cx);
@@ -881,7 +883,7 @@ impl Shell {
             None => return self.point_main(window, cx),
             Some(Over::List(list)) => list.field.clone(),
             Some(Over::Dialog(dialog)) => dialog.field.clone(),
-            Some(Over::Leaving { .. }) => None,
+            Some(Over::Leaving { .. } | Over::Notifications(_)) => None,
         };
         match field {
             Some(field) => field.update(cx, |field, cx| field.focus(window, cx)),
@@ -1453,11 +1455,7 @@ impl Shell {
     fn render_note(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let look = look(cx);
         let hub = self.hub.read(cx);
-        let note = notes::current(
-            &hub.index,
-            hub.prefs.seen_note.as_deref(),
-            meh_client::now_ms(),
-        )?;
+        let note = notes::current(&hub.index, meh_client::now_ms())?;
         let mut row = div()
             .flex()
             .flex_none()
@@ -1493,18 +1491,6 @@ impl Shell {
                     }))
                     .into_any_element(),
             });
-        }
-        if let notes::Note::Archived { day, .. } = note {
-            row = row.child(div().flex_1()).child(
-                ui::icon_button("dismiss-note", "x", "Dismiss", &self.holes, cx).on_click(
-                    cx.listener(move |shell, _, _, cx| {
-                        let day = day.clone();
-                        shell.hub.update(cx, |hub, cx| {
-                            hub.remember(cx, |prefs| prefs.seen_note = Some(day))
-                        });
-                    }),
-                ),
-            );
         }
         Some(row)
     }
@@ -1756,6 +1742,7 @@ impl Shell {
             At::New(_) => (div().into_any_element(), true),
             At::Licenses => (self.render_licenses(), false),
             At::Archived => (self.render_archive(), false),
+            At::Notifications => (self.render_notifications(cx), false),
             _ if self.at.page().is_some() => (self.render_settings(window, cx), false),
             _ => (self.render_nothing(cx), false),
         };

@@ -34,7 +34,7 @@ fn due(
     now_ms: u64,
     empty: impl FnOnce() -> bool,
 ) -> Option<Archived> {
-    let wanted = summary.pinned || summary.restored || summary.unread.is_some();
+    let wanted = summary.pinned || summary.restored;
     if wanted || summary.now().doing != Doing::Over {
         return None;
     }
@@ -44,6 +44,7 @@ fn due(
         Some(PrState::Merged) => waited(rules.merged_after_ms).then_some(Archived::Merged),
         Some(PrState::Closed) => waited(rules.closed_after_ms).then_some(Archived::Closed),
         Some(PrState::Open | PrState::Draft) => None,
+        None if summary.unread.is_some() => None,
         None => (waited(rules.empty_after_ms) && empty()).then_some(Archived::Empty),
     }
 }
@@ -449,11 +450,15 @@ mod tests {
     }
 
     #[test]
-    fn what_you_havent_read_stays() {
-        let mut unread = thread(None);
-        unread.unread = Some(1);
-        let at = due(&unread, &Archiving::default(), 1000 * HOUR, || true);
-        assert_eq!(at, None);
+    fn what_you_havent_read_stays_unless_its_work_landed_or_was_dropped() {
+        let unread = |pr| {
+            let mut unread = thread(pr);
+            unread.unread = Some(1);
+            due(&unread, &Archiving::default(), 1000 * HOUR, || true)
+        };
+        assert_eq!(unread(None), None, "its answer is all there is");
+        assert_eq!(unread(Some(PrState::Merged)), Some(Archived::Merged));
+        assert_eq!(unread(Some(PrState::Closed)), Some(Archived::Closed));
     }
 
     #[test]

@@ -79,7 +79,6 @@ pub struct Prefs {
     pub drafts: BTreeMap<String, String>,
     pub last_place: BTreeMap<ProjectId, Where>,
     pub last_project: Option<ProjectId>,
-    pub seen_note: Option<String>,
     pub welcomed: bool,
     pub quits_with_window: bool,
     pub knows_tray: bool,

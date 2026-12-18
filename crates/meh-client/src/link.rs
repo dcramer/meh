@@ -1,4 +1,4 @@
-use crate::{copies::TURNS_AT_FIRST, now_ms};
+use crate::{copies::TURNS_AT_FIRST, notifications::PAGE, now_ms};
 use meh_link::{
     answer::Request,
     api::{
@@ -11,6 +11,7 @@ use meh_link::{
     },
     client::{Client, ClientError, Paired},
     keys::DeviceKey,
+    notification::{ForNotifications, Notification},
     pairing::{Bytes, DeviceKind},
     search::{Results, Search},
     shared::{Change, Op, Signed, State},
@@ -239,6 +240,15 @@ impl Link {
     pub fn look_again(&self) {
         let client = self.client.clone();
         self.spawn(async move { client.look_again().await });
+    }
+
+    pub fn change_notifications(&self, change: ForNotifications) -> Asked<()> {
+        self.post("/v1/notifications".into(), change)
+    }
+
+    pub fn notifications(&self, before: Option<&str>) -> Asked<Vec<Notification>> {
+        let before = before.map_or_else(String::new, |id| format!("&before={id}"));
+        self.get(format!("/v1/notifications?limit={PAGE}{before}"))
     }
 
     pub fn say_its_used(&self) {

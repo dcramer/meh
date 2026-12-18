@@ -1,0 +1,505 @@
+use crate::{
+    look::look,
+    names::Named as _,
+    over::Over,
+    shell::{At, Shell},
+    ui::{self, Lit as _, Ring as _, heading},
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{component::scroll::ScrollableElement as _, *};
+use meh_client::{
+    notifications::{self, Day, History, Line},
+    sidebar::State,
+};
+use meh_link::{api::ThreadCommand, notification::ForNotifications};
+use meh_proto::id::ThreadId;
+
+const WIDTH: Pixels = px(380.);
+const TALLEST: Pixels = px(480.);
+const ROW: Pixels = px(48.);
+const BEYOND_THE_EDGES: Pixels = px(400.);
+const LOADS_BEFORE_THE_END: usize = 12;
+const NOTHING: &str = "Nothing new.";
+const NOTHING_AT_ALL: &str = "Nothing in the last 30 days.";
+
+pub struct Popover {
+    opened: usize,
+    chosen: Option<ThreadId>,
+    scroll: ScrollHandle,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Row {
+    Day(String),
+    Line(Line),
+    Words(&'static str),
+}
+
+pub struct AllNotifications {
+    history: History,
+    rows: Vec<Row>,
+    drawn_rows: ListState,
+    is_loading: bool,
+}
+
+impl AllNotifications {
+    fn new() -> Self {
+        Self {
+            history: History::default(),
+            rows: vec![],
+            drawn_rows: ListState::new(0, ListAlignment::Top, BEYOND_THE_EDGES),
+            is_loading: false,
+        }
+    }
+
+    fn show(&mut self, days: Vec<Day>) {
+        let mut rows = vec![];
+        for day in days {
+            rows.push(Row::Day(day.name));
+            rows.extend(day.lines.into_iter().map(Row::Line));
+        }
+        if rows.is_empty() && self.history.is_complete() {
+            rows.push(Row::Words(NOTHING_AT_ALL));
+        }
+        if rows.len() != self.rows.len() {
+            let before = self.drawn_rows.logical_scroll_top();
+            self.drawn_rows.reset(rows.len());
+            self.drawn_rows.scroll_to(before);
+        }
+        self.rows = rows;
+    }
+}
+
+impl Shell {
+    pub fn render_bell(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let look = look(cx);
+        let news = notifications::news(&self.hub.read(cx).index);
+        let is_open = matches!(self.over, Some(Over::Notifications(_)));
+        let says = match news {
+            Some(State::NeedsYou) => "Notifications, needs you",
+            Some(_) => "Notifications, new",
+            None => "Notifications",
+        };
+        ui::icon_button("bell", "bell", says, &self.holes, cx)
+            .relative()
+            .when(is_open || self.at == At::Notifications, |bell| {
+                bell.bg(look.pick)
+            })
+            .children(news.map(|state| {
+                div()
+                    .absolute()
+                    .top(px(3.))
+                    .right(px(3.))
+                    .p(px(1.5))
+                    .rounded_full()
+                    .bg(look.rail)
+                    .child(ui::mark(state, false, &look, cx))
+            }))
+            .child(self.spots.record("bell".into()))
+            .on_click(cx.listener(|shell, _, window, cx| shell.show_unread(window, cx)))
+    }
+
+    pub fn show_unread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.over, Some(Over::Notifications(_))) {
+            return self.dismiss(window, cx);
+        }
+        self.let_go_of_page(cx);
+        self.list_focus.focus(window, cx);
+        self.over = Some(Over::Notifications(Popover {
+            opened: self.next_opened(),
+            chosen: None,
+            scroll: ScrollHandle::new(),
+        }));
+        self.hub.update(cx, |hub, cx| hub.see_notifications(cx));
+        cx.notify();
+    }
+
+    fn unread_lines(&self, cx: &App) -> Vec<Line> {
+        notifications::unread(&self.hub.read(cx).index, meh_client::now_ms())
+    }
+
+    pub fn step_notification(&mut self, by: isize, cx: &mut Context<Self>) {
+        let lines = self.unread_lines(cx);
+        let Some(Over::Notifications(popover)) = &mut self.over else {
+            return;
+        };
+        let here = lines
+            .iter()
+            .position(|line| popover.chosen == Some(line.thread));
+        let next = match here {
+            Some(at) => at.checked_add_signed(by),
+            None => (by > 0).then_some(0),
+        };
+        if let Some((at, line)) = next.and_then(|at| Some((at, lines.get(at)?))) {
+            popover.chosen = Some(line.thread);
+            popover.scroll.scroll_to_item(at);
+            cx.notify();
+        }
+    }
+
+    pub fn take_notification(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Over::Notifications(popover)) = &self.over else {
+            return;
+        };
+        if let Some(thread) = popover.chosen {
+            self.open_notification(thread, window, cx);
+        }
+    }
+
+    fn open_notification(&mut self, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        self.over = None;
+        self.go(At::Thread(thread), window, cx);
+        self.read(thread, cx);
+        cx.notify();
+    }
+
+    pub fn render_unread(
+        &self,
+        popover: &Popover,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = look(cx);
+        let lines = self.unread_lines(cx);
+        let readable = notifications::can_be_read(&lines);
+        let rows: Vec<_> = lines
+            .iter()
+            .map(|line| {
+                let is_chosen = popover.chosen == Some(line.thread);
+                self.render_notification(line, is_chosen, cx)
+            })
+            .collect();
+        let is_empty = rows.is_empty();
+        let most = TALLEST.min(window.viewport_size().height * 0.7);
+        let rows = div()
+            .id("unread")
+            .flex()
+            .flex_col()
+            .max_h(most)
+            .overflow_y_scroll()
+            .track_scroll(&popover.scroll)
+            .children(rows)
+            .when(is_empty, |rows| {
+                rows.child(ui::quiet(NOTHING, cx).px(px(9.)).py(px(12.)))
+            });
+        let all = div()
+            .id("show-all")
+            .role(Role::Link)
+            .named("Show all")
+            .tab_index(0)
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(32.))
+            .rounded(px(6.))
+            .text_color(look.quiet)
+            .cursor_pointer()
+            .hover(|style| style.bg(look.raise_2).text_color(look.text))
+            .ring(look.focus)
+            .child("Show all")
+            .on_click(cx.listener(|shell, _, window, cx| {
+                shell.over = None;
+                shell.go(At::Notifications, window, cx);
+                cx.notify();
+            }));
+        let box_ = ui::popup(cx)
+            .id("notifications")
+            .key_context("List")
+            .track_focus(&self.list_focus)
+            .role(Role::Dialog)
+            .named("Notifications")
+            .w(WIDTH)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .h(px(34.))
+                    .pl(px(10.))
+                    .pr(px(3.))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Notifications"),
+                    )
+                    .children(self.render_read_all("read-all", readable, cx)),
+            )
+            .child(rows)
+            .child(
+                div()
+                    .mt(px(5.))
+                    .pt(px(5.))
+                    .border_t_1()
+                    .border_color(look.line)
+                    .child(all),
+            )
+            .on_mouse_down_out(cx.listener(|shell, event: &MouseDownEvent, window, cx| {
+                if !shell.spots.is_on("bell", event.position) {
+                    shell.dismiss(window, cx);
+                }
+            }));
+        let box_ = ui::float(box_, ("notifications", popover.opened), &self.holes, cx);
+        anchored()
+            .anchor(Anchor::BottomLeft)
+            .position(self.spots.over_first(&["bell"]))
+            .snap_to_window_with_margin(px(8.))
+            .child(box_)
+            .into_any_element()
+    }
+
+    fn render_read_all(
+        &self,
+        id: &'static str,
+        ids: Vec<String>,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let button = ui::icon_button(id, "check-check", "Mark all as read", &self.holes, cx);
+        (!ids.is_empty()).then(|| {
+            button.on_click(cx.listener(move |shell, _, _, cx| {
+                let read = ForNotifications::Read { ids: ids.clone() };
+                shell
+                    .hub
+                    .update(cx, |hub, cx| hub.change_notifications(read, cx));
+            }))
+        })
+    }
+
+    fn render_notification(
+        &self,
+        line: &Line,
+        is_chosen: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = look(cx);
+        let thread = line.thread;
+        let is_unread = line.is_unread();
+        let group = SharedString::from(format!("notification-{}", line.id));
+        let button = |what: &str, icon, label, cx: &mut Context<Self>| {
+            let id = SharedString::from(format!("{what}-{}", line.id));
+            ui::icon_button(id, icon, label, &self.holes, cx)
+        };
+        let id = line.id.clone();
+        let restore = line.can_restore.then(|| {
+            let restore = button("restore", "archive-restore", "Restore", cx);
+            restore.on_click(cx.listener(move |shell, _, _, cx| {
+                cx.stop_propagation();
+                shell.read(thread, cx);
+                shell.tell(thread, ThreadCommand::Restore, cx);
+            }))
+        });
+        let read = line.can_read.then(|| {
+            let read = button("read", "check", "Mark as read", cx);
+            read.on_click(cx.listener(move |shell, _, _, cx| {
+                cx.stop_propagation();
+                let ids = vec![id.clone()];
+                let read = ForNotifications::Read { ids };
+                shell
+                    .hub
+                    .update(cx, |hub, cx| hub.change_notifications(read, cx));
+            }))
+        });
+        let unread = line.can_put_back.then(|| {
+            let unread = button("unread", "circle-dot", "Mark as unread", cx);
+            unread.on_click(cx.listener(move |shell, _, _, cx| {
+                cx.stop_propagation();
+                shell.tell(thread, ThreadCommand::Unread, cx);
+            }))
+        });
+        let buttons: Vec<_> = [restore, read, unread].into_iter().flatten().collect();
+        let has_buttons = !buttons.is_empty();
+        let end = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(look.faint)
+                    .child(line.when.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_center()
+                    .w(px(10.))
+                    .child(ui::mark(line.state, false, &look, cx)),
+            );
+        div()
+            .id(group.clone())
+            .role(Role::Link)
+            .named(line.aloud())
+            .tab_index(0)
+            .group(group.clone())
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(10.))
+            .h(ROW)
+            .px(px(9.))
+            .rounded(px(6.))
+            .cursor_pointer()
+            .lit(is_chosen.then_some(look.raise_3), look.raise_2)
+            .ring(look.focus)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_color(if is_unread { look.text } else { look.thread })
+                            .when(is_unread, |title| title.font_weight(FontWeight::SEMIBOLD))
+                            .child(line.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(12.))
+                            .text_color(look.quiet)
+                            .child(line.says.clone()),
+                    ),
+            )
+            .child(end.when(has_buttons, |end| {
+                end.when(is_chosen, Styled::invisible)
+                    .group_hover(group.clone(), |style| style.invisible())
+            }))
+            .children(has_buttons.then(|| {
+                div()
+                    .absolute()
+                    .right(px(5.))
+                    .flex()
+                    .gap(px(2.))
+                    .when(!is_chosen, |buttons| {
+                        buttons
+                            .invisible()
+                            .group_hover(group, |style| style.visible())
+                    })
+                    .children(buttons)
+            }))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.open_notification(thread, window, cx);
+            }))
+            .into_any_element()
+    }
+
+    pub fn arrive_at_notifications(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.fields.notifications = Some(AllNotifications::new());
+        self.hub.update(cx, |hub, cx| hub.see_notifications(cx));
+        self.load_notifications(window, cx);
+    }
+
+    pub fn learn_notifications(&mut self, cx: &App) {
+        let now = meh_client::now_ms();
+        let index = &self.hub.read(cx).index;
+        if let Some(all) = &mut self.fields.notifications {
+            all.history.learn(&index.notifications, now);
+            let days = all.history.days(index, now);
+            all.show(days);
+        }
+    }
+
+    fn load_notifications(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(link) = self.hub.read(cx).link.clone() else {
+            return;
+        };
+        let Some(all) = self.fields.notifications.as_mut() else {
+            return;
+        };
+        let Some(before) = all.history.older_than().filter(|_| !all.is_loading) else {
+            return;
+        };
+        all.is_loading = true;
+        let asked = link.notifications(before.as_deref());
+        let what = "Couldn't load notifications";
+        self.ask_either(asked, window, cx, move |shell, page, _, cx| {
+            if let Some(all) = &mut shell.fields.notifications {
+                all.is_loading = false;
+                match page {
+                    Ok(page) => all.history.add(page, notifications::PAGE),
+                    Err(why) => return shell.failed(what, &why, cx),
+                }
+            }
+            shell.learn_notifications(cx);
+        });
+    }
+
+    fn render_history_row(&self, at: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(all) = &self.fields.notifications else {
+            return Empty.into_any_element();
+        };
+        if at + LOADS_BEFORE_THE_END > all.rows.len() && !all.history.is_complete() {
+            cx.defer_in(window, |shell, window, cx| {
+                shell.load_notifications(window, cx);
+            });
+        }
+        let content = match all.rows.get(at) {
+            Some(Row::Day(name)) => div()
+                .pt(px(if at == 0 { 4. } else { 22. }))
+                .pb(px(6.))
+                .text_size(px(15.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(name.clone())
+                .into_any_element(),
+            Some(Row::Line(line)) => div()
+                .mx(px(-9.))
+                .child(self.render_notification(line, false, cx))
+                .into_any_element(),
+            Some(Row::Words(words)) => ui::quiet(*words, cx).py(px(8.)).into_any_element(),
+            None => return Empty.into_any_element(),
+        };
+        centred(div().child(content)).into_any_element()
+    }
+
+    pub fn render_notifications(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(all) = &self.fields.notifications else {
+            return Empty.into_any_element();
+        };
+        let lines = all.rows.iter().filter_map(|row| match row {
+            Row::Line(line) => Some(line.clone()),
+            Row::Day(_) | Row::Words(_) => None,
+        });
+        let lines: Vec<_> = lines.collect();
+        let readable = notifications::can_be_read(&lines);
+        let rows = list(
+            all.drawn_rows.clone(),
+            cx.processor(|shell: &mut Self, at, window, cx| {
+                shell.render_history_row(at, window, cx)
+            }),
+        );
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .text_color(look(cx).text)
+            .text_size(px(13.))
+            .child(
+                centred(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .h(px(76.))
+                        .pt(px(20.))
+                        .child(heading("Notifications"))
+                        .children(self.render_read_all("read-all-here", readable, cx)),
+                )
+                .flex_none(),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(rows.size_full())
+                    .vertical_scrollbar(&all.drawn_rows),
+            )
+            .into_any_element()
+    }
+}
+
+fn centred(content: Div) -> Div {
+    let column = content.w_full().max_w(px(748.)).px(px(24.));
+    div().w_full().flex().justify_center().child(column)
+}

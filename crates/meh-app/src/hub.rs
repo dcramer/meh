@@ -12,6 +12,7 @@ use meh_client::{
     crowd::Crowd,
     devices,
     link::{Asked, Link, Network, Told},
+    notifications,
     outbox::{self, Errand, Gone, NotSent, Notice, Outbox, Outcome, Row},
     reach::Reach,
 };
@@ -26,6 +27,7 @@ use meh_link::{
     client::{ClientError, Paired},
     concern::Concern,
     keys::DeviceKey,
+    notification::ForNotifications,
     pairing::DeviceKind,
     release::VERSION,
     shared::Op,
@@ -850,10 +852,25 @@ impl Hub {
         self.show_early(asked, Change::Thread { thread, command }, cx);
     }
 
+    #[expect(clippy::disallowed_methods, reason = "this is what shows it")]
+    pub fn change_notifications(&mut self, change: ForNotifications, cx: &mut Context<Self>) {
+        if let Some(link) = self.link.clone() {
+            let asked = link.change_notifications(change.clone());
+            self.show_early(asked, Change::Notifications(change), cx);
+        }
+    }
+
+    pub fn see_notifications(&mut self, cx: &mut Context<Self>) {
+        if notifications::news(&self.index).is_some() {
+            self.change_notifications(ForNotifications::Seen, cx);
+        }
+    }
+
     pub fn try_again(&mut self, change: Change, cx: &mut Context<Self>) {
         match change {
             Change::Settings(ops) => self.change(ops, cx),
             Change::Thread { thread, command } => self.tell(thread, command, cx),
+            Change::Notifications(change) => self.change_notifications(change, cx),
         }
     }
 
@@ -870,7 +887,7 @@ impl Hub {
             Change::Thread {
                 command: ThreadCommand::Read { .. },
                 ..
-            }
+            } | Change::Notifications(ForNotifications::Seen)
         );
         let now = meh_client::now_ms();
         let shown = self.index.add(change.clone(), now);

@@ -22,6 +22,7 @@ mod logos;
 mod look;
 mod motion;
 mod names;
+mod notifications;
 mod opening;
 mod over;
 mod page;

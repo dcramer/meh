@@ -16,6 +16,7 @@ pub mod link;
 pub mod load;
 pub mod models;
 pub mod notes;
+pub mod notifications;
 pub mod on_page;
 pub mod outbox;
 pub mod pleasantries;

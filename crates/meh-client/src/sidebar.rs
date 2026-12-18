@@ -519,6 +519,7 @@ pub enum Place {
     Project(ProjectId),
     NewThread,
     Archived,
+    Notifications,
     AddProject,
     AddComputer,
     Keys,
@@ -536,6 +537,7 @@ impl Place {
             Self::Project(_) => "folder",
             Self::NewThread => "square-pen",
             Self::Archived => "archive",
+            Self::Notifications => "bell",
             Self::AddProject => "folder-plus",
             Self::AddComputer => "server",
             Self::Keys => "keyboard",
@@ -624,6 +626,7 @@ pub fn jump(index: &Index, typed: &str, now: u64) -> Vec<Found> {
     }
     add(Place::NewThread, "New thread".into(), "");
     add(Place::Archived, "Archived threads".into(), "");
+    add(Place::Notifications, "Notifications".into(), "");
     add(Place::AddProject, "Add a project".into(), "");
     add(Place::AddComputer, "Add a device".into(), "");
     add(Place::Keys, "Keyboard shortcuts".into(), "");

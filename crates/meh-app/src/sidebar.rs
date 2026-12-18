@@ -231,6 +231,7 @@ impl Shell {
                                 shell.go(At::Settings(Page::General), window, cx)
                             })),
                     )
+                    .child(self.render_bell(cx))
                     .child(
                         ui::icon_button("archived", "archive", "Archived threads", &self.holes, cx)
                             .when(archived, |button| button.bg(look.pick))

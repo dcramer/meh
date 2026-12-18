@@ -74,7 +74,7 @@ struct Newest {
 fn newest(thread: ThreadId, summary: &Summary) -> Option<Newest> {
     let is = |id: String, at_ms, what| {
         Some(Newest {
-            id: format!("{thread} {id}"),
+            id: format!("{thread}-{id}"),
             at_ms,
             what,
         })
@@ -83,7 +83,7 @@ fn newest(thread: ThreadId, summary: &Summary) -> Option<Newest> {
         let by_itself = matches!(why, Archived::Merged | Archived::Closed | Archived::Empty);
         let at = summary.archived_at_ms.filter(|_| by_itself)?;
         let pr = summary.pr.as_ref().map(|pr| pr.number);
-        return is(format!("archived {at}"), at, Happened::Archived { why, pr });
+        return is(format!("archived-{at}"), at, Happened::Archived { why, pr });
     }
     let since = summary.waiting_since_ms.unwrap_or(summary.last_active_ms);
     if let Some(text) = summary.sign_in.clone() {
@@ -91,14 +91,14 @@ fn newest(thread: ThreadId, summary: &Summary) -> Option<Newest> {
             text,
             sign_in: true,
         };
-        return is(format!("signed out {since}"), since, what);
+        return is(format!("signed-out-{since}"), since, what);
     }
     if let Some(question) = summary.question {
         let what = Happened::NeedsYou {
             text: summary.said.clone().unwrap_or_default(),
             sign_in: false,
         };
-        return is(format!("asked {question}"), since, what);
+        return is(format!("asked-{question}"), since, what);
     }
     let over = summary.unread.filter(|_| summary.is_unread())?;
     let text = || {
@@ -109,7 +109,7 @@ fn newest(thread: ThreadId, summary: &Summary) -> Option<Newest> {
         true => Happened::Failed { text: text() },
         false => Happened::Finished,
     };
-    is(format!("over {over}"), summary.last_active_ms, what)
+    is(format!("over-{over}"), summary.last_active_ms, what)
 }
 
 #[derive(Debug, PartialEq)]

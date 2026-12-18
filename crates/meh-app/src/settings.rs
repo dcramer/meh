@@ -13,6 +13,7 @@ mod usage;
 
 use crate::{
     archive::ArchiveList,
+    notifications::AllNotifications,
     rows::{Standing, needs_you},
     shell::{At, Shell},
     ui,
@@ -38,6 +39,7 @@ pub struct Fields {
     pub diagnostics: general::UnsharedDiagnostics,
     pub licenses: Option<Entity<licenses::LicenseList>>,
     pub archive: Option<Entity<ArchiveList>>,
+    pub notifications: Option<AllNotifications>,
     pub connectors: connectors::State,
     pub usage: BTreeMap<DeviceId, UsageReport>,
     pub usage_known: bool,
@@ -93,6 +95,7 @@ impl Shell {
             At::Device(id) => self.ask_load(id, window, cx),
             At::Settings(Page::Connectors) => self.arrive_at_connectors(window, cx),
             At::Archived => self.arrive_at_archive(window, cx),
+            At::Notifications => self.arrive_at_notifications(window, cx),
             At::Licenses => {
                 let shell = cx.weak_entity();
                 let list = cx.new(|cx| licenses::LicenseList::new(shell, window, cx));

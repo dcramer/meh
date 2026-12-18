@@ -1,6 +1,6 @@
 use meh_link::{
     api::{Index, Listed, SuggestionAct, ThreadCommand, UnsavedFolder, family, read_with},
-    notification::Notifications,
+    notification::{ForNotifications, Notifications},
     shared::{Op, State},
 };
 use meh_proto::{
@@ -20,6 +20,7 @@ pub enum Change {
         command: ThreadCommand,
     },
     Settings(Vec<Op>),
+    Notifications(ForNotifications),
 }
 
 struct Waiting {
@@ -116,6 +117,18 @@ impl Real {
     fn lay(&mut self, index: &mut Index, change: &Change, at_ms: u64) -> bool {
         match change {
             Change::Settings(ops) => self.set(index, ops),
+            Change::Notifications(ForNotifications::Seen) => self.see(index, at_ms),
+            Change::Notifications(ForNotifications::Read { ids }) => {
+                let its = index.notifications.unread.values();
+                let its = its.filter(|is| ids.contains(&is.id) && !is.what.needs_you());
+                let threads: Vec<_> = its.map(|is| is.thread).collect();
+                let read = ThreadCommand::Read { upto: u64::MAX };
+                let mut changed = false;
+                for thread in threads {
+                    changed |= self.tell(index, thread, &read, at_ms);
+                }
+                changed
+            }
             Change::Thread { thread, command } => self.tell(index, *thread, command, at_ms),
         }
     }
@@ -215,6 +228,18 @@ impl Real {
                 means(command, summary).into_iter().collect()
             }),
         }
+    }
+
+    fn see(&mut self, index: &mut Index, at_ms: u64) -> bool {
+        let shown = &mut index.notifications;
+        let is_new = |came_ms: u64| came_ms > shown.seen_ms;
+        if !shown.unread.values().any(|is| is_new(is.came_ms)) {
+            return false;
+        }
+        self.notifications.get_or_insert_with(|| shown.clone());
+        let newest = shown.unread.values().map(|is| is.came_ms).max();
+        shown.seen_ms = newest.unwrap_or_default().max(at_ms);
+        true
     }
 
     fn put_away_news(&mut self, index: &mut Index, thread: ThreadId) -> bool {
@@ -350,8 +375,10 @@ fn means(command: &ThreadCommand, summary: &Summary) -> Option<EventKind> {
 
 impl Change {
     pub fn didnt_happen(&self, index: &Index) -> String {
-        let Self::Thread { thread, command } = self else {
-            return "Couldn't change that".into();
+        let (thread, command) = match self {
+            Self::Thread { thread, command } => (thread, command),
+            Self::Settings(_) => return "Couldn't change that".into(),
+            Self::Notifications(_) => return "Couldn't mark those as read".into(),
         };
         let listed = index.threads.get(thread);
         let it = listed.map_or_else(

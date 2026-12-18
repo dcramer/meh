@@ -5,6 +5,7 @@ use crate::{
     keys,
     look::look,
     names::{self, Named as _},
+    notifications,
     setup::Setup,
     shell::Shell,
     ui::{self, Ring as _, Weight, sentence},
@@ -261,6 +262,7 @@ pub enum Over {
     List(List),
     Dialog(Dialog),
     Leaving { opened: usize },
+    Notifications(notifications::Popover),
 }
 
 impl Shell {
@@ -353,7 +355,7 @@ impl Shell {
                 self.choose(first);
             }
             Some(Over::Dialog(dialog)) => dialog.trouble = None,
-            Some(Over::Leaving { .. }) | None => {}
+            Some(Over::Leaving { .. } | Over::Notifications(_)) | None => {}
         }
         cx.notify();
     }
@@ -717,6 +719,9 @@ impl Shell {
     }
 
     pub fn move_choice(&mut self, by: isize, cx: &mut Context<Self>) {
+        if matches!(self.over, Some(Over::Notifications(_))) {
+            return self.step_notification(by, cx);
+        }
         let lines = self.lines(cx);
         let Some(Over::List(list)) = &mut self.over else {
             return;
@@ -762,6 +767,7 @@ impl Shell {
                 }
             }
             Some(Over::Leaving { .. }) => cx.propagate(),
+            Some(Over::Notifications(_)) => self.take_notification(window, cx),
             None => {}
         }
     }
@@ -844,6 +850,7 @@ impl Shell {
             }
             Over::Dialog(dialog) => self.render_dialog(dialog, window, cx),
             Over::Leaving { opened } => self.render_leaving(*opened, cx)?,
+            Over::Notifications(popover) => self.render_unread(popover, window, cx),
         };
         Some(deferred(element).with_priority(10).into_any_element())
     }

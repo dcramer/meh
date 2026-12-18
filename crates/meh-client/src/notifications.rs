@@ -1,0 +1,343 @@
+use crate::{sidebar::State, words};
+use meh_link::{
+    api::Index,
+    notification::{Happened, Notification, Notifications},
+};
+use meh_proto::{event::Archived, id::ThreadId};
+use serde::Serialize;
+use std::{cmp::Reverse, collections::BTreeSet};
+
+pub const PAGE: usize = 50;
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Line {
+    pub id: String,
+    pub thread: ThreadId,
+    pub title: String,
+    pub says: String,
+    pub when: String,
+    pub state: State,
+    pub can_read: bool,
+    pub can_put_back: bool,
+    pub can_restore: bool,
+}
+
+impl Line {
+    pub fn is_unread(&self) -> bool {
+        self.state != State::Quiet
+    }
+
+    pub fn aloud(&self) -> String {
+        let state = match self.state {
+            State::NeedsYou => ", needs you",
+            State::Failed => ", failed, unread",
+            State::Unread => ", unread",
+            _ => "",
+        };
+        format!("{}{state}, {}, {}", self.title, self.says, self.when)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Day {
+    pub name: String,
+    pub lines: Vec<Line>,
+}
+
+pub fn unread(index: &Index, now: u64) -> Vec<Line> {
+    let mut all: Vec<_> = index.notifications.unread.values().collect();
+    all.sort_by_key(|is| (!is.what.needs_you(), Reverse(is.at_ms)));
+    all.into_iter()
+        .filter_map(|is| line(index, is, short(is.at_ms, now)))
+        .collect()
+}
+
+pub fn can_be_read(lines: &[Line]) -> Vec<String> {
+    let can = lines.iter().filter(|line| line.can_read);
+    can.map(|line| line.id.clone()).collect()
+}
+
+pub fn news(index: &Index) -> Option<State> {
+    let all = &index.notifications;
+    let new = all.unread.values().filter(|is| is.came_ms > all.seen_ms);
+    let new = new.filter(|is| index.threads.contains_key(&is.thread));
+    new.map(state).min_by_key(|state| match state {
+        State::NeedsYou => 0,
+        State::Failed => 1,
+        _ => 2,
+    })
+}
+
+fn state(is: &Notification) -> State {
+    match is.what {
+        _ if is.read_ms.is_some() => State::Quiet,
+        Happened::NeedsYou { .. } => State::NeedsYou,
+        Happened::Failed { .. } => State::Failed,
+        _ => State::Unread,
+    }
+}
+
+fn line(index: &Index, is: &Notification, when: String) -> Option<Line> {
+    let summary = &index.threads.get(&is.thread)?.summary;
+    let is_archived = summary.archived.is_some();
+    let state = state(is);
+    let needs_you = is.what.needs_you();
+    Some(Line {
+        id: is.id.clone(),
+        thread: is.thread,
+        title: summary.title.clone(),
+        says: says(&is.what, is_archived),
+        when,
+        state,
+        can_read: state != State::Quiet && !needs_you,
+        can_put_back: state == State::Quiet && !needs_you,
+        can_restore: is_archived && matches!(is.what, Happened::Archived { .. }),
+    })
+}
+
+fn says(what: &Happened, is_archived: bool) -> String {
+    let text = |text: &str, without: &str| match text.trim() {
+        "" => without.to_owned(),
+        text => text.to_owned(),
+    };
+    match what {
+        Happened::NeedsYou { text: asks, .. } => text(asks, "Needs you"),
+        Happened::Failed { text: why } => text(why, "Failed"),
+        Happened::Finished => "Finished".into(),
+        Happened::Archived { why, pr } => {
+            let of = pr.map(|pr| format!(" #{pr}")).unwrap_or_default();
+            let end = match why {
+                Archived::Merged => format!("Merged{of}"),
+                Archived::Closed => format!("Closed{of}"),
+                _ => "No changes".into(),
+            };
+            let now = if is_archived { "archived" } else { "restored" };
+            format!("{end}, {now}")
+        }
+        Happened::Unknown => "Something happened".into(),
+    }
+}
+
+fn short(at_ms: u64, now: u64) -> String {
+    const MINUTE: u64 = 60_000;
+    let past = now.saturating_sub(at_ms) / MINUTE;
+    match past {
+        0 => "now".into(),
+        1..60 => format!("{past}m"),
+        60..1440 => format!("{}h", past / 60),
+        _ => format!("{}d", past / 1440),
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct History {
+    all: Vec<Notification>,
+    is_complete: bool,
+}
+
+impl History {
+    pub fn learn(&mut self, now: &Notifications, now_ms: u64) {
+        let unread = &now.unread;
+        let is_current =
+            |is: &Notification| unread.get(&is.thread).is_some_and(|its| its.id == is.id);
+        self.all.retain_mut(|is| {
+            if is_current(is) {
+                is.read_ms = None;
+                return true;
+            }
+            let was_replaced = is.read_ms.is_none() && unread.contains_key(&is.thread);
+            is.read_ms.get_or_insert(now_ms);
+            !was_replaced
+        });
+        let known: BTreeSet<_> = self.all.iter().map(|is| is.id.clone()).collect();
+        let new = unread.values().filter(|is| !known.contains(&is.id));
+        self.all.extend(new.cloned());
+        self.sort();
+    }
+
+    pub fn add(&mut self, page: Vec<Notification>, asked: usize) {
+        self.is_complete |= page.len() < asked;
+        for is in page {
+            self.all.retain(|own| own.id != is.id);
+            self.all.push(is);
+        }
+        self.sort();
+    }
+
+    fn sort(&mut self) {
+        let key = |is: &Notification| Reverse((is.at_ms, is.id.clone()));
+        self.all.sort_by_cached_key(key);
+    }
+
+    pub fn older_than(&self) -> Option<Option<String>> {
+        let last = self.all.last().map(|is| is.id.clone());
+        (!self.is_complete).then_some(last)
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.is_complete
+    }
+
+    pub fn days(&self, index: &Index, now: u64) -> Vec<Day> {
+        let today = words::start_of_day(now);
+        let mut days: Vec<(u64, Day)> = vec![];
+        let mut had = BTreeSet::new();
+        for is in &self.all {
+            let day = words::start_of_day(is.at_ms);
+            let when = match day == today {
+                true => short(is.at_ms, now),
+                false => words::clock(is.at_ms),
+            };
+            let Some(mut line) = line(index, is, when) else {
+                continue;
+            };
+            let is_its_newest = had.insert(is.thread);
+            line.can_put_back &= is_its_newest;
+            line.can_restore &= is_its_newest;
+            match days.last_mut().filter(|(at, _)| *at == day) {
+                Some((_, last)) => last.lines.push(line),
+                None => {
+                    let name = name_of_day(day, today);
+                    let lines = vec![line];
+                    days.push((day, Day { name, lines }));
+                }
+            }
+        }
+        days.into_iter().map(|(_, day)| day).collect()
+    }
+}
+
+fn name_of_day(day: u64, today: u64) -> String {
+    let past = (words::local(today).date() - words::local(day).date()).get_days();
+    match past {
+        ..=0 => "Today".into(),
+        1 => "Yesterday".into(),
+        _ => words::local(day).strftime("%A %-d %B").to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sidebar::tests::Bench;
+
+    const HOUR: u64 = 3_600_000;
+    const NOW: u64 = 1_790_000_000_000;
+
+    fn note(thread: ThreadId, at_ms: u64, what: Happened) -> Notification {
+        Notification {
+            id: format!("{thread} {at_ms}"),
+            thread,
+            at_ms,
+            came_ms: at_ms,
+            read_ms: None,
+            what,
+        }
+    }
+
+    fn asks() -> Happened {
+        Happened::NeedsYou {
+            text: "Which?".into(),
+            sign_in: false,
+        }
+    }
+
+    fn merged() -> Happened {
+        Happened::Archived {
+            why: Archived::Merged,
+            pr: Some(65),
+        }
+    }
+
+    fn is_told(bench: &mut Bench, is: &Notification) {
+        let unread = &mut bench.index.notifications.unread;
+        unread.insert(is.thread, is.clone());
+    }
+
+    #[test]
+    fn what_needs_you_is_first_and_then_the_newest() {
+        let mut bench = Bench::new();
+        let done = bench.thread("Fix the menus", |_| {});
+        let gone = bench.thread("Add breadcrumbs", |s| s.archived = Some(Archived::Merged));
+        let waits = bench.thread("Limit the key", |_| {});
+        is_told(&mut bench, &note(done, NOW - HOUR, Happened::Finished));
+        is_told(&mut bench, &note(gone, NOW - 12 * 60_000, merged()));
+        is_told(&mut bench, &note(waits, NOW - 9 * HOUR, asks()));
+        let lines = unread(&bench.index, NOW);
+        let said: Vec<_> = lines
+            .iter()
+            .map(|line| format!("{}: {} ({})", line.title, line.says, line.when))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                "Limit the key: Which? (9h)",
+                "Add breadcrumbs: Merged #65, archived (12m)",
+                "Fix the menus: Finished (1h)"
+            ]
+        );
+        assert_eq!(can_be_read(&lines).len(), 2, "a question needs an answer");
+        assert!(lines[1].can_restore && !lines[2].can_restore);
+        assert_eq!(
+            lines[2].aloud(),
+            "Fix the menus, unread, Finished, 1h",
+            "the mark isn't only a colour"
+        );
+    }
+
+    #[test]
+    fn the_bell_is_lit_by_what_came_since_you_looked() {
+        let mut bench = Bench::new();
+        let (one, two) = (bench.thread("a", |_| {}), bench.thread("b", |_| {}));
+        assert_eq!(news(&bench.index), None);
+        is_told(&mut bench, &note(one, 10, asks()));
+        assert_eq!(news(&bench.index), Some(State::NeedsYou));
+        bench.index.notifications.seen_ms = 10;
+        assert_eq!(news(&bench.index), None);
+        is_told(&mut bench, &note(two, 11, Happened::Finished));
+        assert_eq!(news(&bench.index), Some(State::Unread));
+    }
+
+    #[test]
+    fn everything_is_by_day_and_keeps_up_with_what_you_read() {
+        let mut bench = Bench::new();
+        let one = bench.thread("a", |_| {});
+        let two = bench.thread("b", |s| s.archived = Some(Archived::Merged));
+        let yesterday = words::start_of_day(NOW) - HOUR;
+        let old = note(one, yesterday, Happened::Finished);
+        let gone = note(two, yesterday - HOUR, merged());
+        let mut history = History::default();
+        history.add(vec![old.clone(), gone.clone()], 2);
+        assert_eq!(history.older_than(), Some(Some(gone.id.clone())));
+        history.add(vec![], 2);
+        assert!(history.is_complete() && history.older_than().is_none());
+
+        is_told(&mut bench, &old);
+        history.learn(&bench.index.notifications, NOW);
+        let days = history.days(&bench.index, NOW);
+        assert_eq!((days.len(), &*days[0].name), (1, "Yesterday"));
+        let states: Vec<_> = days[0].lines.iter().map(|line| line.state).collect();
+        assert_eq!(states, [State::Unread, State::Quiet]);
+        assert!(days[0].lines[1].can_put_back && days[0].lines[1].can_restore);
+
+        let newer = note(one, NOW, Happened::Finished);
+        is_told(&mut bench, &newer);
+        history.learn(&bench.index.notifications, NOW);
+        let days = history.days(&bench.index, NOW);
+        assert_eq!((&*days[0].name, days[1].lines.len()), ("Today", 1));
+        bench.index.notifications.unread.clear();
+        history.learn(&bench.index.notifications, NOW);
+        let days = history.days(&bench.index, NOW);
+        assert!(!days[0].lines[0].is_unread(), "it's still there");
+    }
+
+    #[test]
+    fn one_you_restored_says_so() {
+        assert_eq!(says(&merged(), false), "Merged #65, restored");
+        let empty = Happened::Archived {
+            why: Archived::Empty,
+            pr: None,
+        };
+        assert_eq!(says(&empty, true), "No changes, archived");
+    }
+}
