@@ -85,12 +85,11 @@ counts while the window is in front and the pointer is somewhere else. There are
   message box. It follows the pointer, reads along and falls asleep, and none of that is news. It's
   the only thing that moves for company, on the one screen where nothing is going on yet, and it
   has nothing to say. Don't add a second.
-- **Work going on flashes, and nothing else does.** The dot fades to about a third and comes back, once every 2.4
-  seconds, and all of them in the app together. It says that the agent is working, whatever the dot's colour: one that
-  asked you something and works on flashes amber, and one that can't go on without you is solid. Nothing in it turns,
-  grows or jumps. The sidebar and the conversation show the same dot, as it's the same work. What goes on later stays
-  still.
-- **What never ends stays cheap, and has no steps you can see.** Work can last for hours, so the app draws the dot
+- **Work going on flashes, and nothing else does.** The mark fades to about a third and comes back, once every 2.4
+  seconds, and all of them in the app together. It says that the agent is working: a grey outline when it doesn't need
+  you, and an amber dot when it asked you something and works on. Nothing in it turns, grows or jumps. The sidebar and
+  the conversation show the same mark, as it's the same work. What goes on later stays still.
+- **What never ends stays cheap, and has no steps you can see.** Work can last for hours, so the app draws the mark
   30 times a second at most, and nothing is laid out again for it. That's smooth only because each step is a few
   shades: something that moves or changes faster needs more, so slow it down instead.
 - **Only waiting for meh turns.** `ui::spinner` is for what you're watching and what's soon over, such as setting up

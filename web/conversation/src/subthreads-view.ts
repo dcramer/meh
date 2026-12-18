@@ -95,12 +95,18 @@ class Row {
 
 const MARKS: Record<SubthreadState, () => Element> = {
   "needs-you": () => dot("needs-you", "Needs you"),
-  later: () => dot("dot is-later", "Goes on later"),
+  later,
   running: () => icon("running"),
   finished: () => icon("done"),
   stopped: () => icon("stopped"),
   failed: () => dot("dot is-failed", "Failed"),
 };
+
+function later(): Element {
+  const dashes = icon("pending");
+  dashes.setAttribute("aria-label", "Goes on later");
+  return dashes;
+}
 
 function dot(kind: string, label: string): HTMLElement {
   const mark = el("span", { class: kind, label });

@@ -137,7 +137,6 @@ main { max-width: 700px; margin: 0 auto; padding-top: 4px; padding-bottom: calc(
 .subthreads .facts { text-align: right; overflow-wrap: anywhere; }
 .dot { width: 8px; height: 8px; border-radius: 50%; }
 .dot.is-failed { background: var(--failed); }
-.dot.is-later { background: var(--bar); }
 .made .pr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0 10px; width: 100%; }
 .pr > .icon { grid-row: span 2; width: 16px; height: 16px; }
 .pr .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 600; }
@@ -157,8 +156,7 @@ main { max-width: 700px; margin: 0 auto; padding-top: 4px; padding-bottom: calc(
 .ring .whole { stroke: var(--line); }
 .ring .so-far { stroke: var(--quiet); stroke-linecap: butt; stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset var(--slow) var(--curve); }
 .icon.is-pending { stroke-dasharray: 0.075 0.05; stroke-linecap: butt; }
-.icon.is-running { fill: var(--quiet); stroke: none; }
-.icon.is-background { stroke: var(--quiet); }
+.icon:is(.is-running, .is-background) { stroke: var(--quiet); }
 .needs-you { position: relative; width: 9px; height: 9px; border-radius: 50%; background: var(--needs-you); flex: none; }
 
 code { font-family: var(--mono); font-size: 13px; }

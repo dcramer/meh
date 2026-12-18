@@ -330,7 +330,7 @@ impl Render for Gallery {
             ),
             part(
                 "Marks",
-                "live_mark: what needs you moves once, and a dot flashes while its agent works",
+                "live_mark: what needs you moves once, and a mark flashes while its agent works",
                 self.marks(cx),
             ),
             part(

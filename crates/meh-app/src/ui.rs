@@ -113,19 +113,20 @@ pub fn icon(name: &str) -> Svg {
 }
 
 pub fn mark(state: State, is_working: bool, look: &Look, cx: &App) -> AnyElement {
-    let colour = match state {
-        State::NeedsYou => look.needs_you,
-        State::Failed => look.failed,
-        State::Unread => look.news,
-        State::Working => look.quiet,
-        State::Later => look.bar,
+    let dot = |colour| icon("dot").size(px(8.)).text_color(colour);
+    let outline = |name, colour| icon(name).size(px(10.)).text_color(colour);
+    let mark = match state {
+        State::NeedsYou => dot(look.needs_you),
+        State::Failed => dot(look.failed),
+        State::Unread => dot(look.news),
+        State::Working => outline("circle", look.quiet),
+        State::Later => outline("circle-dashed", look.faint),
         State::Quiet => return div().into_any_element(),
     };
-    let dot = icon("dot").size(px(8.)).text_color(colour);
     if is_working {
-        motion::flash(dot, cx).into_any_element()
+        motion::flash(mark, cx).into_any_element()
     } else {
-        dot.into_any_element()
+        mark.into_any_element()
     }
 }
 
