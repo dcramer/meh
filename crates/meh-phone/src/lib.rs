@@ -8,8 +8,10 @@ pub use phone::{Ear, Phone};
 use std::{
     ffi::{CStr, CString, c_char, c_void},
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
+
+static TELEMETRY: OnceLock<meh_telemetry::Telemetry> = OnceLock::new();
 
 pub type Hear = extern "C" fn(*mut c_void, *const c_char);
 
@@ -47,6 +49,7 @@ pub unsafe extern "C" fn meh_phone_start(
     let Some(home) = text(home) else {
         return std::ptr::null_mut();
     };
+    TELEMETRY.get_or_init(|| meh_telemetry::start_without_traces("meh-phone"));
     let caller = Caller {
         hear,
         context: context as usize,
@@ -54,7 +57,10 @@ pub unsafe extern "C" fn meh_phone_start(
     let ear: Ear = Arc::new(move |said| caller.tell(said));
     match Phone::start(PathBuf::from(home), ear) {
         Ok(phone) => Box::into_raw(Box::new(phone)),
-        Err(_) => std::ptr::null_mut(),
+        Err(error) => {
+            meh_telemetry::report!(error, "couldn't start");
+            std::ptr::null_mut()
+        }
     }
 }
 

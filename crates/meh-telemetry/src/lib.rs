@@ -37,12 +37,13 @@ use tracing_subscriber::{
     prelude::*,
 };
 
-const OWN: [&str; 6] = [
+const OWN: [&str; 7] = [
     "mehd",
     "meh_app",
     "meh_link",
     "meh_client",
     "meh_desktop",
+    "meh_phone",
     "meh_telemetry",
 ];
 
@@ -61,9 +62,21 @@ pub fn start(service: &'static str) -> Telemetry {
     start_logging_to(service, std::io::stderr)
 }
 
+pub fn start_without_traces(service: &'static str) -> Telemetry {
+    begin(service, std::io::stderr, false)
+}
+
 pub fn start_logging_to(
     service: &'static str,
     log: impl for<'a> MakeWriter<'a> + Send + Sync + 'static,
+) -> Telemetry {
+    begin(service, log, true)
+}
+
+fn begin(
+    service: &'static str,
+    log: impl for<'a> MakeWriter<'a> + Send + Sync + 'static,
+    traces: bool,
 ) -> Telemetry {
     let level = std::env::var("MEH_LOG").ok();
     let level = level.and_then(|level| level.parse().ok());
@@ -95,18 +108,27 @@ pub fn start_logging_to(
         .with_target(false)
         .with_filter(filter_fn(|data| data.is_event()))
         .with_filter(meh(level).with_target(OTHERS, level));
-    let reporting = SpanLayer::new()
+    let tracing = traces.then(|| SpanLayer::new().with_filter(meh(LevelFilter::INFO)));
+    let reporting = BreadcrumbLayer::new()
         .with_filter(meh(LevelFilter::INFO))
-        .and_then(BreadcrumbLayer::new().with_filter(meh(LevelFilter::INFO)))
         .and_then(ErrorLayer::new().with_filter(LevelFilter::ERROR));
     let traced_log = cfg!(debug_assertions)
         .then(|| LogLayer::new().with_filter(meh(level).with_target(OTHERS, level)));
     let _ = tracing_subscriber::registry()
+        .with(tracing)
         .with(reporting)
         .with(traced_log)
         .with(log)
         .try_init();
     Telemetry(guard)
+}
+
+pub fn leaving() {
+    let hub = sentry::Hub::main();
+    hub.end_session();
+    if let Some(client) = hub.client() {
+        client.flush(None);
+    }
 }
 
 fn options(outbox: Arc<Outbox>) -> ClientOptions {

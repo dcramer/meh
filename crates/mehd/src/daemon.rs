@@ -11,7 +11,7 @@ use crate::{
     moving::{self, moving_out, stepping_in},
     now_ms,
     panics::{self, keep},
-    pc, ports, processes, reporting, search_path,
+    pc, ports, processes, search_path,
     store::Store,
     tools::Tools,
     update::{
@@ -57,7 +57,7 @@ impl Daemon {
     pub async fn start(home: Home) -> Result<Self, Error> {
         std::fs::create_dir_all(&home.0)?;
         home.spare().make_room();
-        reporting::resume(&home);
+        meh_link::reporting::resume(&home.0);
         stepping_in::finish(&home)?;
         let key = DeviceKey::load_or_create(&home.0.join("device.key"))?;
         moving_out::put_in_place(&home)?;

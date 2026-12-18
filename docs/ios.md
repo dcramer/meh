@@ -22,7 +22,7 @@ library. Swift talks to it in JSON through two C functions: `meh_phone_start` ha
 callback, and `meh_phone_ask` sends it an `Ask`. A third, `meh_phone_raise_fence`, starts the proxy described below. It answers with what it heard: `standing`, `view` for the
 sidebar, `page` for JavaScript to run in the conversation, `reply`, `alert` and `trouble`. So the phone sorts
 the sidebar, matches an answer to a choice and drives the conversation page exactly as the desktop does.
-It keeps only `paired.json`, its key and `drafts.json`, in a folder in Application Support that stays out of
+It keeps only `paired.json`, its key, `drafts.json` and `diagnostics.json`, in a folder in Application Support that stays out of
 backups: the key is this phone's alone, and an old outbox mustn't come back with a restored phone.
 
 ## How it looks
@@ -89,6 +89,8 @@ The first design was made as screenshots in December 2026. These are its decisio
 - **No tab bar, no sideways swipe between threads, no pull to refresh.** The sidebar is the only top
   level. Since iOS 26, Back works from anywhere on the screen, and the conversation scrolls code sideways.
 - **Sentence case everywhere,** notification actions too, though Apple asks for title case there.
+
+What it reports to Sentry, and why that has no traces, is in [telemetry.md](telemetry.md#the-iphone-app).
 
 Not decided: the push relay that [phone.mdx](../web/site/src/content/docs/docs/phone.mdx) describes.
 Without it an iPhone doesn't ring.

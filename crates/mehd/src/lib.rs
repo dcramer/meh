@@ -28,7 +28,6 @@ pub use meh_link::problem;
 mod process;
 mod processes;
 mod proxy;
-mod reporting;
 mod rpc;
 pub mod search_path;
 mod secrets;

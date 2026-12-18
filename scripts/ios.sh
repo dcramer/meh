@@ -137,6 +137,7 @@ make_project() {
 
 build() {
   signer
+  node scripts/traces.mjs --receive
   rust_for aarch64-apple-ios-macabi
   prune
   mkdir -p "$built"
@@ -192,6 +193,7 @@ team_profile() {
 
 phone_ready() {
   signer
+  node scripts/traces.mjs --receive
   rust_for aarch64-apple-ios-sim
   prune
   make_project
@@ -288,6 +290,7 @@ case "$command" in
     ;;
   run)
     [ $# = 0 ] || fail 'run takes nothing else'
+    . scripts/built-in.sh
     build
     echo "opened $app, in the background. Quit it when you're done"
     launch 720
@@ -341,6 +344,7 @@ case "$command" in
     ;;
   device)
     [ $# = 0 ] || fail 'device takes nothing else'
+    . scripts/built-in.sh
     signer
     mkdir -p "$built"
     real_phone
@@ -366,6 +370,10 @@ project, choose this phone and build once, so Xcode makes one"
     ;;
   testflight)
     [ $# = 0 ] || fail 'testflight takes nothing else'
+    . scripts/built-in.sh
+    [ -n "${MEH_SENTRY_DSN:-}" ] || fail "this build couldn't report to Sentry. README.md says how to give this clone the DSN:
+git config meh.sentryDsn \"\$(gh variable get MEH_SENTRY_DSN)\"
+Or go without, with MEH_SENTRY_DSN=none"
     signer
     rustup target list --installed | grep -qx aarch64-apple-ios || fail "this needs Rust for the iPhone: rustup target add aarch64-apple-ios"
     release=$repo/target/ios-release.noindex
@@ -399,6 +407,12 @@ PLIST
       -exportPath "$release/export" -allowProvisioningUpdates > "$release/upload.log" 2>&1 \
       || { grep -iE 'error' "$release/upload.log" >&2; fail "the upload failed. All of it is in $release/upload.log"; }
     echo "uploaded build $build. TestFlight has it once Apple has processed it, in about 15 minutes"
+    if [ "$MEH_SENTRY_DSN" != none ]; then
+      SENTRY_ORG=meh-21 SENTRY_PROJECT=meh scripts/upload-symbols.sh "$release/Meh.xcarchive/dSYMs" \
+        || fail "Sentry didn't get the debug files, so crashes in build $build won't have lines of code. Sign in with
+npx sentry@4.8.0 auth login, then run:
+SENTRY_ORG=meh-21 SENTRY_PROJECT=meh scripts/upload-symbols.sh $release/Meh.xcarchive/dSYMs"
+    fi
     ;;
   uitest)
     if [ "${1:-}" = --on ]; then

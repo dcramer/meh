@@ -22,6 +22,7 @@ use meh_link::{
     client::{self, ClientError, Paired},
     keys::DeviceKey,
     pairing::{Code, DeviceKind, Introduction},
+    reporting,
     shared::{Op, Where},
 };
 use meh_proto::{
@@ -89,6 +90,7 @@ enum Ask {
     Covered {
         on: bool,
     },
+    Leaving,
     Theme {
         theme: String,
     },
@@ -164,6 +166,7 @@ enum Standing {
 impl Phone {
     pub fn start(home: PathBuf, ear: Ear) -> io::Result<Self> {
         std::fs::create_dir_all(&home)?;
+        reporting::resume(&home);
         let network = Network::start()?;
         let (asks, heard) = unbounded_channel();
         let (done, finished) = unbounded_channel();
@@ -342,6 +345,12 @@ impl Actor {
     fn set_standing(&mut self, standing: Standing) {
         if self.standing != standing {
             let online = standing == Standing::Online;
+            if online {
+                meh_telemetry::happened("reach the gateway").tell();
+            } else if self.standing == Standing::Online && matches!(standing, Standing::Offline(_))
+            {
+                meh_telemetry::happened("lose the gateway").tell();
+            }
             self.standing = standing;
             self.tell_standing();
             if online {
@@ -352,6 +361,7 @@ impl Actor {
 
     fn keep_drafts(&self) {
         if let Err(error) = self.drafts.save(&drafts::file(&self.home)) {
+            meh_telemetry::report!(error, "couldn't keep what was typed");
             let text = format!("Couldn't keep what you typed: {error}");
             self.tell(json!({"heard": "trouble", "text": text}));
         }
@@ -700,6 +710,14 @@ impl Actor {
         }
     }
 
+    fn follow_diagnostics(&self) {
+        let state = &self.index.state;
+        state.apply_to_reports();
+        if let Err(error) = reporting::save(&self.home, state) {
+            meh_telemetry::report!(error, "couldn't save the diagnostics setting");
+        }
+    }
+
     fn connect(&mut self, paired: Paired) {
         self.news = None;
         self.page.close();
@@ -761,6 +779,9 @@ impl Actor {
                 let learns = matches!(news, News::All { .. } | News::State { .. });
                 let is_back = matches!(news, News::All { .. });
                 self.index.apply(news);
+                if learns {
+                    self.follow_diagnostics();
+                }
                 self.started();
                 if is_back {
                     self.reading = None;
@@ -850,6 +871,9 @@ impl Actor {
                 self.tell_drafts();
                 let _ = std::fs::remove_file(paired_file(&self.home));
                 let _ = std::fs::remove_file(key_file(&self.home));
+                if let Err(error) = reporting::forget(&self.home) {
+                    meh_telemetry::report!(error, "couldn't forget the diagnostics setting");
+                }
                 self.set_standing(Standing::Unpaired);
                 self.reply(id, Ok(Value::Null));
             }
@@ -907,6 +931,14 @@ impl Actor {
             self.say_its_used();
             return self.reply(id, Ok(Value::Null));
         }
+        if matches!(ask, Ask::Leaving) {
+            let ear = self.ear.clone();
+            self.runtime.spawn_blocking(move || {
+                meh_telemetry::leaving();
+                ear(json!({"heard": "reply", "id": id, "ok": null}).to_string());
+            });
+            return;
+        }
         let Some(link) = self.link.clone() else {
             return self.reply(id, Err("This phone isn't paired with a gateway yet".into()));
         };
@@ -915,6 +947,7 @@ impl Actor {
             | Ask::InFront
             | Ask::InBack
             | Ask::Covered { .. }
+            | Ask::Leaving
             | Ask::Theme { .. }
             | Ask::PageSaid { .. }
             | Ask::Draft { .. } => {}
@@ -1314,6 +1347,7 @@ mod tests {
         tls::GatewayCertificate,
     };
     use meh_proto::event::Event;
+    use meh_telemetry::Uuid;
     use std::sync::mpsc::{Receiver, channel};
 
     struct Trial {
@@ -1831,6 +1865,51 @@ mod tests {
         assert_eq!(unread(&mut bench, 4), Some(vec![(thread, 4)]));
         bench.ask(json!({"ask": "in_back"}));
         assert_eq!(unread(&mut bench, 5), None);
+    }
+
+    #[test]
+    fn it_keeps_the_gateways_answer_about_reports_until_it_forgets_the_gateway() {
+        let mut bench = bench();
+        let kept = bench.home.join("diagnostics.json");
+        let shares = |share| {
+            let mut state = meh_link::shared::State::default();
+            state.diagnostics.share = Some(share);
+            state.install = Some(Uuid::from_u128(7));
+            Told::News(News::State {
+                state: Box::new(state),
+                newest: None,
+            })
+        };
+        for share in [true, false] {
+            bench.actor.told(shares(share));
+            let saved = std::fs::read(&kept).expect("it's kept");
+            let saved: Value = serde_json::from_slice(&saved).expect("JSON");
+            assert_eq!(saved["share"], share);
+            assert_eq!(saved["install"], Uuid::from_u128(7).to_string());
+        }
+        bench.actor.finished(Done::Forgot(None));
+        assert!(!kept.exists());
+    }
+
+    #[test]
+    fn it_says_when_the_gateway_comes_and_goes() {
+        let mut bench = bench();
+        let went = meh_telemetry::testing::happenings(|| {
+            let offline = || Standing::Offline("nothing answered".into());
+            bench.actor.set_standing(offline());
+            bench.actor.set_standing(Standing::Connecting);
+            bench.actor.set_standing(offline());
+            bench.actor.set_standing(Standing::Online);
+        });
+        let went: Vec<_> = went.iter().map(|it| it["event.name"].clone()).collect();
+        assert_eq!(went, ["lose the gateway", "reach the gateway"]);
+    }
+
+    #[test]
+    fn leaving_answers_once_its_reports_are_gone() {
+        let trial = trial();
+        let said = trial.answer_to(json!({"id": 7, "ask": "leaving"}));
+        assert_eq!(said["error"], Value::Null);
     }
 
     #[test]

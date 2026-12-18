@@ -16,6 +16,7 @@ pub mod problem;
 mod receipt;
 pub mod recent;
 pub mod release;
+pub mod reporting;
 pub mod search;
 pub mod shared;
 pub mod tls;
