@@ -299,6 +299,23 @@ test("a page that loads before its frame has a size still gets its height", asyn
   assert.equal(await tab.run(`return ${stageHeight}`), 304);
 });
 
+test("a page that isn't laid out yet doesn't say it's 0 high", async () => {
+  const { tab } = await host.open("tallPage", {
+    before: `if (window !== top) {
+      const hidden = new CSSStyleSheet();
+      hidden.replaceSync("html { display: none }");
+      document.adoptedStyleSheets = [hidden];
+      addEventListener("load", () => requestAnimationFrame(() => requestAnimationFrame(() => (document.adoptedStyleSheets = []))));
+    } else {
+      window.sizes = [];
+      addEventListener("message", ({ data }) => { if (data?.method === "ui/notifications/size-changed") sizes.push(data.params.height); });
+    }`,
+  });
+  await tab.until("return sizes.length > 0");
+  await tab.run(atRest);
+  assert.deepEqual(await tab.run("return sizes"), [304]);
+});
+
 test("a page an agent made wears the app's theme, and changes with it", async () => {
   const { tab } = await host.open("shownPages", { theme: "light" });
   const wears = "const s = getComputedStyle(document.body); return [s.color, s.fontFamily.split(',')[0], getComputedStyle(document.documentElement).colorScheme]";

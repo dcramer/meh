@@ -18,6 +18,8 @@ function measure() {
     width: innerWidth,
     view: innerHeight,
   };
+  const isntLaidOutYet = now.height === 0;
+  if (isntLaidOutYet) return;
   const isNews = isNewHeight(last, now);
   last = now;
   if (isNews) parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: now.height } }, "*");
