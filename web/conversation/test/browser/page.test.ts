@@ -151,6 +151,27 @@ test("the end stays in view when the window changes size", async () => {
   assert.equal(await tab.run(`const b = ${box}; return b.scrollHeight - b.scrollTop - b.clientHeight < 2`), true);
 });
 
+test("cards, the queue and a question end where the composer does, beside a scrollbar", async () => {
+  const edges = (tab: Tab, selector: string) =>
+    tab.run<number[]>(`const { left, right } = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return [left, right]`);
+  for (const [scene, onComposer] of [["queue", ".tray"], ["asksInLong", ".dock"]] as const) {
+    for (const [width, height, left, right] of [[1000, 300, 138, 862], [837, 300, 56.5, 780.5]] as const) {
+      const { tab } = await host.open(scene, { width, height });
+      await tab.until(`return document.querySelector(${JSON.stringify(onComposer)})?.offsetHeight`);
+      assert.ok(await tab.run<number>("const b = document.querySelector('.scroll'); return b.offsetWidth - b.clientWidth"), "it has a scrollbar");
+      assert.deepEqual(await edges(tab, onComposer), [left, right]);
+      const [start, end] = await edges(tab, "main");
+      assert.deepEqual([start! - 12, end! + 12], [left, right]);
+      await tab.close();
+    }
+  }
+  for (const width of [740, 360]) {
+    const { tab } = await host.open("asksInLong", { width, height: 300 });
+    assert.equal(await tab.run("const b = document.querySelector('.scroll'); return b.scrollWidth - b.clientWidth"), 0);
+    await tab.close();
+  }
+});
+
 test("five hundred messages stay smooth", async (t) => {
   const open = async () => {
     const { tab, scene } = await host.open("long");

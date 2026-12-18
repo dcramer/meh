@@ -11,6 +11,8 @@
   --rise: 6px;
   --ground: var(--deep);
   --chip: var(--raise-2);
+  --reading: 700px;
+  --margin: 24px;
   --bleed: 12px;
   --mark: 14px;
   --indent: 22px;
@@ -55,8 +57,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 :is(.output, .tray, .ask-app, .warning, .viewer-about, .still, .what > .link) { line-height: 20px; }
 :is(.more, .hint, .pick, .under, .many) { line-height: 18px; }
 
-.scroll { height: 100%; overflow-y: auto; overflow-anchor: none; padding: 0 24px; }
-main { max-width: 700px; margin: 0 auto; padding-top: 4px; padding-bottom: calc(24px + var(--inset) + var(--dock) + var(--tray)); }
+.scroll { height: 100%; overflow-y: auto; overflow-anchor: none; padding: 0 var(--bleed); }
+main { max-width: min(var(--reading), 100vw - 2 * var(--margin)); margin-left: calc(max(var(--margin), (100vw - var(--reading)) / 2) - var(--bleed)); padding-top: 4px; padding-bottom: calc(24px + var(--inset) + var(--dock) + var(--tray)); }
 .fade { position: sticky; bottom: 0; z-index: 2; height: calc(var(--inset) + var(--dock-seen) + 20px); margin-top: calc(-20px - var(--inset) - var(--dock-seen)); pointer-events: none; background: linear-gradient(to bottom, transparent, var(--ink) 20px); }
 :root:not([style*="--inset"]) .fade { display: none; }
 [data-rounded] body::before, [data-rounded] body::after { content: ""; position: fixed; z-index: 4; bottom: 0; width: 10px; height: 10px; pointer-events: none; }
@@ -352,7 +354,7 @@ figcaption code { font-size: 12px; }
 .ask-app p { flex: 1 1 240px; max-height: 8.5lh; overflow-y: auto; }
 .address { overflow-wrap: anywhere; font-weight: 600; }
 
-.dock { position: fixed; bottom: calc(var(--inset) + var(--gap)); left: calc(24px - var(--bleed)); right: calc(24px - var(--bleed)); z-index: 3; max-width: calc(700px + 2 * var(--bleed)); margin: 0 auto; border-radius: 12px; background: var(--raise); }
+.dock { position: fixed; bottom: calc(var(--inset) + var(--gap)); left: calc(var(--margin) - var(--bleed)); right: calc(var(--margin) - var(--bleed)); z-index: 3; max-width: calc(var(--reading) + 2 * var(--bleed)); margin: 0 auto; border-radius: 12px; background: var(--raise); }
 [data-joined] .dock { border-radius: 12px 12px 0 0; }
 .question { display: flex; flex-direction: column; gap: 8px; --most: min(70vh, 100vh - var(--inset) - 72px); max-height: var(--most); padding: 16px calc(var(--bleed) - 8px) 4px; }
 .folded .question { position: absolute; bottom: 0; left: 0; right: 0; visibility: hidden; }
@@ -404,7 +406,7 @@ kbd { font: 600 12px/20px var(--mono); color: var(--quiet); background: var(--ke
 .icon-button:hover:enabled { background: var(--raise-3); color: var(--text); }
 .icon-button:disabled { color: var(--faint); cursor: default; }
 
-.tray { position: fixed; bottom: calc(var(--inset) + var(--gap) + var(--dock-seen)); left: calc(24px - var(--bleed)); right: calc(24px - var(--bleed)); z-index: 3; display: flex; max-width: calc(700px + 2 * var(--bleed)); max-height: 45vh; margin: 0 auto; padding: 6px; border-radius: 12px; background: var(--raise); font-size: 13px; }
+.tray { position: fixed; bottom: calc(var(--inset) + var(--gap) + var(--dock-seen)); left: calc(var(--margin) - var(--bleed)); right: calc(var(--margin) - var(--bleed)); z-index: 3; display: flex; max-width: calc(var(--reading) + 2 * var(--bleed)); max-height: 45vh; margin: 0 auto; padding: 6px; border-radius: 12px; background: var(--raise); font-size: 13px; }
 [data-joined] .tray, .tray:has(+ .dock:not([hidden])) { border-radius: 12px 12px 0 0; }
 .tray:not([hidden]) + .dock { border-top: 1px solid var(--line); border-top-left-radius: 0; border-top-right-radius: 0; }
 .tray ul { position: relative; flex: 1; min-width: 0; overflow: hidden auto; list-style: none; }
@@ -452,10 +454,8 @@ kbd { font: 600 12px/20px var(--mono); color: var(--quiet); background: var(--ke
 .latest .icon { stroke: currentColor; }
 
 @media (max-width: 520px) {
-  :root { --bleed: 10px; }
+  :root { --margin: 16px; --bleed: 10px; }
   .entry.line { margin-left: 0; }
   .theirs .what { padding-left: calc(6px + var(--mark)); }
   .theirs .from { margin-left: calc(-6px - var(--mark)); }
-  .scroll { padding: 0 16px; }
-  .tray, .dock { left: calc(16px - var(--bleed)); right: calc(16px - var(--bleed)); }
 }
