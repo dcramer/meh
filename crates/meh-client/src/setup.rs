@@ -1,24 +1,17 @@
 use crate::{
     carried::BUILT_HERE,
-    now_ms,
     standing::{self, Standing},
 };
 use meh_link::{
-    api::{FoundAccount, FoundRepository},
+    api::FoundRepository,
     client::{self, ClientError, Paired},
     keys::DeviceKey,
     pairing::{Code, DeviceKind, Introduction},
     release::Version,
-    shared::{Op, Project, State, same_owner, same_remote},
+    shared::{State, same_remote},
 };
-use meh_proto::{
-    id::{DeviceId, ProfileId, ProjectId},
-    profile::{Account, Harness},
-};
-use std::{
-    collections::BTreeSet,
-    path::{Path, PathBuf},
-};
+use meh_proto::{id::DeviceId, profile::Account};
+use std::path::{Path, PathBuf};
 
 pub fn is_a_command(typed: &str) -> bool {
     let first = typed.split_whitespace().next();
@@ -335,134 +328,9 @@ fn on_one_line(complaint: &str) -> String {
     lines.join(". ")
 }
 
-fn name_for(harness: Harness, account: &Account, state: &State) -> String {
-    let agent = harness.short_name();
-    let taken = |name: &str| state.profiles.values().any(|profile| profile.name == name);
-    if !taken(agent) {
-        return agent.to_owned();
-    }
-    let about = match account {
-        Account::Subscription {
-            email: Some(email), ..
-        }
-        | Account::ChatGpt {
-            email: Some(email), ..
-        } => {
-            let domain = email
-                .rsplit_once('@')
-                .map_or(email.as_str(), |(_, domain)| domain);
-            let named = format!("{agent} ({domain})");
-            if taken(&named) {
-                email.clone()
-            } else {
-                domain.to_owned()
-            }
-        }
-        Account::Subscription { plan, .. } => plan.clone().unwrap_or_else(|| "2".into()),
-        Account::ApiKey {
-            organization: Some(name),
-            ..
-        } => format!("{name} API"),
-        Account::ApiKey { ends, .. } => format!("key {ends}"),
-        Account::AgentPlatform { project, .. } => project.clone(),
-        Account::ChatGpt { .. } => "ChatGPT plan".into(),
-        Account::OnDevice { .. } => crate::words::account(harness, account),
-    };
-    format!("{agent} ({about})")
-}
-
 pub fn is_first_chatgpt(account: &Account, state: &State) -> bool {
     let is_chatgpt = |account: &Account| matches!(account, Account::ChatGpt { .. });
     is_chatgpt(account) && !state.profiles.values().any(|it| is_chatgpt(&it.account))
-}
-
-pub fn profile_for(found: &FoundAccount, state: &State) -> (ProfileId, Vec<Op>) {
-    let same = state.profiles.iter().find(|(_, profile)| {
-        profile.harness == found.harness && profile.account.is(&found.account)
-    });
-    if let Some((id, _)) = same {
-        return (*id, vec![]);
-    }
-    let id = ProfileId::made_at(now_ms());
-    let ops = vec![
-        Op::Profile {
-            id,
-            harness: found.harness,
-            account: found.account.clone(),
-        },
-        Op::ProfileName {
-            id,
-            name: name_for(found.harness, &found.account, state),
-        },
-    ];
-    (id, ops)
-}
-
-pub fn profiles_for(found: &[FoundAccount], state: &State) -> Vec<Op> {
-    let mut state = state.clone();
-    let mut ops = vec![];
-    for account in found {
-        let (id, new) = profile_for(account, &state);
-        for op in &new {
-            if let Op::ProfileName { name, .. } = op {
-                let (harness, account) = (account.harness, account.account.clone());
-                let profile = meh_link::shared::Profile {
-                    name: name.clone(),
-                    harness,
-                    account,
-                    group: None,
-                };
-                state.profiles.insert(id, profile);
-            }
-        }
-        ops.extend(new);
-    }
-    ops
-}
-
-fn group_beside(remote: &str, state: &State) -> Option<String> {
-    let is_beside = |project: &&Project| {
-        let its = project.remote.as_deref();
-        its.is_some_and(|its| same_owner(its, remote))
-    };
-    let beside = state.projects.values().filter(is_beside);
-    let groups: BTreeSet<_> = beside.map(|project| project.group.clone()).collect();
-    let mut groups = groups.into_iter();
-    groups.next().flatten().filter(|_| groups.next().is_none())
-}
-
-pub fn project_for(name: &str, remote: Option<&str>, state: &State) -> (ProjectId, Vec<Op>) {
-    let same = remote.and_then(|remote| {
-        let its = |other: &Option<String>| {
-            other
-                .as_deref()
-                .is_some_and(|other| same_remote(other, remote))
-        };
-        state
-            .projects
-            .iter()
-            .find(|(_, project)| its(&project.remote))
-    });
-    if let Some((id, _)) = same {
-        return (*id, vec![]);
-    }
-    let id = ProjectId::made_at(now_ms());
-    let mut ops = vec![Op::Project {
-        id,
-        name: name.to_owned(),
-    }];
-    if let Some(remote) = remote {
-        ops.push(Op::ProjectRemote {
-            id,
-            remote: Some(remote.to_owned()),
-        });
-        let group = group_beside(remote, state);
-        ops.extend(group.map(|group| Op::ProjectGroup {
-            id,
-            group: Some(group),
-        }));
-    }
-    (id, ops)
 }
 
 pub fn read_repository(typed: &str) -> Option<(String, String)> {
@@ -574,8 +442,12 @@ pub fn folder_of(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::now_ms;
     use meh_link::shared::Profile;
-    use meh_proto::profile::Model;
+    use meh_proto::{
+        id::{ProfileId, ProjectId},
+        profile::Harness,
+    };
 
     #[test]
     fn only_the_first_chatgpt_plan_needs_explaining() {
@@ -654,113 +526,6 @@ case $* in *far*) echo "error: can't reach far:1" >&2; exit 4 ;; esac
             None
         );
         assert_eq!(read_address_here(b"not json", gateway), None);
-    }
-
-    fn person(email: &str) -> FoundAccount {
-        let model = Model {
-            id: "opus".into(),
-            name: "Opus".into(),
-            description: String::new(),
-            efforts: vec!["high".into()],
-            default_effort: Some("high".into()),
-            is_default: true,
-        };
-        let account = Account::Subscription {
-            email: Some(email.into()),
-            plan: Some("max".into()),
-        };
-        FoundAccount {
-            harness: Harness::ClaudeCode,
-            account,
-            models: vec![model],
-        }
-    }
-
-    fn apply(state: &mut State, ops: &[Op]) {
-        for op in ops {
-            match op.clone() {
-                Op::Profile {
-                    id,
-                    harness,
-                    account,
-                } => {
-                    let profile = meh_link::shared::Profile {
-                        name: String::new(),
-                        harness,
-                        account,
-                        group: None,
-                    };
-                    state.profiles.insert(id, profile);
-                }
-                Op::ProfileName { id, name } => state.profiles.get_mut(&id).unwrap().name = name,
-                other => panic!("{other:?}"),
-            }
-        }
-    }
-
-    #[test]
-    fn each_account_becomes_one_profile_with_a_name_of_its_own() {
-        let mut state = State::default();
-        let found = [
-            person("dana@acme.dev"),
-            person("dana@client.co"),
-            person("sam@client.co"),
-        ];
-        let ops = profiles_for(&found, &state);
-        apply(&mut state, &ops);
-        let mut names: Vec<_> = state
-            .profiles
-            .values()
-            .map(|profile| profile.name.clone())
-            .collect();
-        names.sort();
-        assert_eq!(
-            names,
-            ["Claude", "Claude (client.co)", "Claude (sam@client.co)"]
-        );
-        assert_eq!(profiles_for(&found, &state), [], "matched, not duplicated");
-    }
-
-    #[test]
-    fn a_new_project_joins_the_group_of_the_owners_others() {
-        let mut state = State::default();
-        let acme = |name: &str| format!("git@github.com:acme/{name}.git");
-        let mut has = |name: &str, group: Option<&str>| {
-            let (id, _) = project_for(name, Some(&acme(name)), &state);
-            let project = Project {
-                remote: Some(acme(name)),
-                group: group.map(str::to_owned),
-                ..Project::default()
-            };
-            state.projects.insert(id, project);
-            let joins = |remote: &str| {
-                let (_, ops) = project_for("new", Some(remote), &state);
-                ops.into_iter().find_map(|op| match op {
-                    Op::ProjectGroup { group, .. } => group,
-                    _ => None,
-                })
-            };
-            [joins(&acme("new")), joins("git@github.com:dana/new.git")]
-        };
-        let work = Some("Work".to_owned());
-        assert_eq!(has("api", Some("Work")), [work.clone(), None]);
-        assert_eq!(has("web", Some("Work")), [work, None]);
-        assert_eq!(has("site", None), [None, None], "they don't agree");
-    }
-
-    #[test]
-    fn a_repository_is_one_project_however_its_written() {
-        let mut state = State::default();
-        let (id, _) = project_for("api", Some("git@github.com:acme/api.git"), &state);
-        let project = Project {
-            remote: Some("https://github.com/acme/api".into()),
-            ..Project::default()
-        };
-        state.projects.insert(id, project);
-        assert_eq!(
-            project_for("api", Some("git@github.com:acme/api.git"), &state),
-            (id, vec![])
-        );
     }
 
     fn repository(path: &str, remote: Option<&str>) -> FoundRepository {

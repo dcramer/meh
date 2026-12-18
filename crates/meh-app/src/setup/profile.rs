@@ -20,7 +20,7 @@ use meh_client::{
 use meh_link::{
     api::{FoundAccount, Hidden, for_worker},
     place,
-    shared::{Op, Profile, State},
+    shared::{Profile, State},
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
@@ -112,9 +112,8 @@ impl Adding {
     }
 }
 
-fn is_new(account: &FoundAccount, state: &State) -> bool {
-    let known = |p: &Profile| p.harness == account.harness && p.account.is(&account.account);
-    !state.profiles.values().any(known)
+pub fn is_new(found: &FoundAccount, state: &State) -> bool {
+    state.profile_of(found.harness, &found.account).is_none()
 }
 
 impl Shell {
@@ -559,10 +558,7 @@ impl Shell {
                     shell.profile_failed(Stage::Kind, format!("That didn't sign in as {who}, which is the account {name} uses."), cx);
                 };
             }
-            let known = |account: &FoundAccount| {
-                state.profiles.values().any(|p| p.harness == harness && p.account.is(&account.account))
-            };
-            match mine.find(|account| !known(account)) {
+            match mine.find(|account| is_new(account, state)) {
                 Some(account) => shell.found_account(account, window, cx),
                 None => shell.profile_failed(
                     Stage::Kind,
@@ -584,23 +580,21 @@ impl Shell {
         let group = self.setup.as_ref().and_then(|setup| setup.group.clone());
         let state = &self.hub.read(cx).index.state;
         let is_first_chatgpt = setup::is_first_chatgpt(&account.account, state);
-        let (id, mut ops) = setup::profile_for(&account, state);
-        if !ops.is_empty() && group.is_some() {
-            ops.push(Op::ProfileGroup { id, group });
-        }
-        self.know_models(id, account.models, cx);
         if let Some(adding) = self.adding() {
             adding.stage = Stage::Checking;
         }
-        #[expect(clippy::disallowed_methods, reason = "the dialog shows it is at work")]
-        let asked = link.change(ops);
+        let asked = link.add_profiles(std::slice::from_ref(&account), group);
         self.ask_either(
             asked,
             window,
             cx,
             move |shell, added, window, cx| match added {
-                Ok(()) => {
-                    shell.use_profile(Some(id), window, cx);
+                Ok(ids) => {
+                    let id = ids.first().copied();
+                    if let Some(id) = id {
+                        shell.know_models(id, account.models, cx);
+                    }
+                    shell.use_profile(id, window, cx);
                     if is_first_chatgpt {
                         shell.say_chatgpt_pays(window, cx);
                     }

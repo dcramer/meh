@@ -15,6 +15,7 @@ use crate::{
     hub::{Hub, Status},
     look::look,
     names,
+    over::Then,
     rows::{self, Row},
     shell::{At, Shell},
     terminal::Terminal,
@@ -35,16 +36,18 @@ use meh_client::{
     words, wsl,
 };
 use meh_link::{
-    api::{CloneFolders, FoundAccount, FoundRepository, Index, WorkerInfo, for_worker},
+    api::{
+        CloneFolders, FoundAccount, FoundRepository, Index, ProjectSource, WorkerInfo, for_worker,
+    },
     client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
     pairing::Code,
 };
-use meh_proto::{
-    id::{DeviceId, ProjectId},
-    profile::Harness,
+use meh_proto::{id::DeviceId, profile::Harness};
+use std::{
+    rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
 };
-use std::sync::atomic::{AtomicU64, Ordering};
 use {
     add_device::NewDevice,
     bring::Bring,
@@ -492,16 +495,35 @@ impl Shell {
             }
             let known = agents.and_then(|agents| agents.found.replace(accounts.clone()));
             let known = known.unwrap_or_default();
+            let state = &shell.hub.read(cx).index.state;
             let new: Vec<_> = accounts
                 .into_iter()
-                .filter(|account| !known.contains(account))
+                .filter(|account| !known.contains(account) && profile::is_new(account, state))
                 .collect();
-            let state = &shell.hub.read(cx).index.state;
-            let ops = setup::profiles_for(&new, state);
-            if !ops.is_empty() {
-                shell.hub.update(cx, |hub, cx| hub.change(ops, cx));
+            if !new.is_empty() {
+                shell.add_accounts(new, window, cx);
             }
             shell.settle(window, cx);
+        });
+    }
+
+    fn add_accounts(
+        &mut self,
+        new: Vec<FoundAccount>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(link) = self.link(cx) else { return };
+        let asked = link.add_profiles(&new, None);
+        self.ask_either(asked, window, cx, |shell, added, _, cx| {
+            if let Err(error) = added {
+                shell.settling = None;
+                let again: Then = Rc::new(move |shell: &mut Self, window, cx| {
+                    shell.add_accounts(new.clone(), window, cx)
+                });
+                let what = "Couldn't add your accounts";
+                shell.failed_for_now(what, &error, Some(again), cx);
+            }
         });
     }
 
@@ -932,19 +954,15 @@ impl Shell {
         *chosen = Some(offer.clone());
         let worker = *worker;
         setup.trouble = None;
-        let state = &self.hub.read(cx).index.state;
-        let (name, remote, path) = match offer {
-            Offer::Clone { name, remote } => (name, Some(remote), None),
-            Offer::Folder { name, path } => (name, None, Some(path)),
-            Offer::Found(repository) => (repository.name, repository.remote, Some(repository.path)),
+        let path = match offer {
+            Offer::Clone { remote, .. } => {
+                return self.finish_project(ProjectSource::Remote { remote }, window, cx);
+            }
+            Offer::Folder { path, .. } => path,
+            Offer::Found(repository) => repository.path,
         };
-        let (project, ops) = setup::project_for(&name, remote.as_deref(), state);
-        let checkout = match (path, worker) {
-            (None, _) => None,
-            (Some(path), Some(worker)) => Some((worker, for_worker::Checkout { project, path })),
-            (Some(_), None) => return,
-        };
-        self.finish_project(project, ops, checkout, window, cx);
+        let Some(worker) = worker else { return };
+        self.finish_project(ProjectSource::Folder { worker, path }, window, cx);
     }
 
     pub fn look_for_projects_on(
@@ -965,50 +983,24 @@ impl Shell {
         cx.notify();
     }
 
-    fn finish_project(
-        &mut self,
-        project: ProjectId,
-        ops: Vec<meh_link::shared::Op>,
-        checkout: Option<(DeviceId, for_worker::Checkout)>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn finish_project(&mut self, from: ProjectSource, window: &mut Window, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
         if let Some(setup) = &mut self.setup {
             setup.waiting = true;
         }
-        #[expect(clippy::disallowed_methods, reason = "the dialog shows it is at work")]
-        let done = {
-            let link = link.clone();
-            async move {
-                if let Some((worker, command)) = checkout {
-                    link.ask_worker(worker, command)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                }
-                if ops.is_empty() {
-                    Ok(())
-                } else {
-                    link.change(ops).await.map_err(|e| e.to_string())
+        let asked = link.add_project(from);
+        self.ask_either(asked, window, cx, |shell, added, window, cx| match added {
+            Ok(project) => {
+                shell.setup = None;
+                shell.go(At::New(Some(project)), window, cx);
+            }
+            Err(error) => {
+                shell.setup_failed(error, cx);
+                if let Some(setup) = &shell.setup {
+                    setup.field.update(cx, |field, cx| field.focus(window, cx));
                 }
             }
-        };
-        cx.spawn_in(window, async move |shell, cx| {
-            let done: Result<(), String> = done.await;
-            let _ = shell.update_in(cx, |shell, window, cx| match done {
-                Ok(()) => {
-                    shell.setup = None;
-                    shell.go(At::New(Some(project)), window, cx);
-                }
-                Err(error) => {
-                    shell.setup_failed(error, cx);
-                    if let Some(setup) = &shell.setup {
-                        setup.field.update(cx, |field, cx| field.focus(window, cx));
-                    }
-                }
-            });
-        })
-        .detach();
+        });
     }
 
     pub fn render_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

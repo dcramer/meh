@@ -8,9 +8,10 @@ use crate::{
 use meh_link::{
     answer::Request,
     api::{
-        BecomeWorker, ChatGptStarted, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
-        Index, MoveGateway, Moved, NewCode, News, PutAway, SetSecret, SignInStarted, StartChatGpt,
-        StartSignIn, StartThread, TakeSecrets, TerminalChunk, ThreadCommand, ThreadNews, TurnPage,
+        AddProfiles, AddProject, BecomeWorker, ChatGptStarted, Expect, Expected, FinishChatGpt,
+        FinishSignIn, ForThread, FoundAccount, Index, MoveGateway, Moved, NewAccount, NewCode,
+        News, ProjectSource, PutAway, SetSecret, SignInStarted, StartChatGpt, StartSignIn,
+        StartThread, TakeSecrets, TerminalChunk, ThreadCommand, ThreadNews, TurnPage,
         UnsavedFolder, WantCode, WorkerCommand, for_thread, for_worker, order,
     },
     build::{PART, pack},
@@ -91,6 +92,16 @@ fn didnt_move(error: ClientError, at: &Paired) -> Stuck {
         error => return error.into(),
     };
     ClientError::Refused { status: 0, message }.into()
+}
+
+fn didnt_add(error: ClientError, at: &Paired) -> ClientError {
+    match error {
+        ClientError::Refused { status: 404, .. } => ClientError::Refused {
+            status: 404,
+            message: format!("{} needs a newer mehd for this", at.gateway_name),
+        },
+        error => error,
+    }
 }
 
 async fn release_of(client: &Client) -> std::result::Result<Option<Version>, Stuck> {
@@ -579,6 +590,37 @@ impl Link {
         self.post("/v1/changes".into(), signed)
     }
 
+    pub fn add_project(&self, from: ProjectSource) -> Asked<ProjectId> {
+        let id = ProjectId::made_at(now_ms());
+        self.add("/v1/projects", AddProject { id, from })
+    }
+
+    pub fn add_profiles(
+        &self,
+        accounts: &[FoundAccount],
+        group: Option<String>,
+    ) -> Asked<Vec<ProfileId>> {
+        let new = |found: &FoundAccount| NewAccount {
+            id: ProfileId::made_at(now_ms()),
+            harness: found.harness,
+            account: found.account.clone(),
+        };
+        let accounts = accounts.iter().map(new).collect();
+        self.add("/v1/profiles", AddProfiles { accounts, group })
+    }
+
+    fn add<T: DeserializeOwned + Send + 'static>(
+        &self,
+        path: &'static str,
+        what: impl Serialize + Send + Sync + 'static,
+    ) -> Asked<T> {
+        let client = self.client.clone();
+        self.ask(async move {
+            let added = client.post(path, &what).await;
+            added.map_err(|error| didnt_add(error, client.paired()))
+        })
+    }
+
     pub fn index(&self) -> Asked<Index> {
         self.get("/v1/index".into())
     }
@@ -906,16 +948,30 @@ mod tests {
         assert_eq!(stranger, "A different gateway answers at 192.168.1.24:7433");
     }
 
-    #[test]
-    fn a_move_that_didnt_happen_says_which_end_stopped_it() {
-        let at = Paired {
+    fn maximus() -> Paired {
+        Paired {
             device: DeviceId::made_at(1),
             gateway: DeviceId::made_at(2),
             gateway_key: DeviceKey::generate().public(),
             gateway_name: "maximus".into(),
             addresses: vec![],
             certificate: Bytes(vec![]),
+        }
+    }
+
+    #[test]
+    fn an_older_gateway_that_cant_add_is_named() {
+        let said = |status| {
+            let message = "no".into();
+            didnt_add(ClientError::Refused { status, message }, &maximus()).to_string()
         };
+        assert_eq!(said(404), "maximus needs a newer mehd for this");
+        assert_eq!(said(409), "no");
+    }
+
+    #[test]
+    fn a_move_that_didnt_happen_says_which_end_stopped_it() {
+        let at = maximus();
         let said = |error| ClientError::from(didnt_move(error, &at)).to_string();
         let old = ClientError::Refused {
             status: 404,

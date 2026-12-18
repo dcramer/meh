@@ -138,6 +138,7 @@ fn orders() -> Vec<Value> {
         json!({"what": "lend", "lent": {"a": "b"}}),
         json!({"what": "try_chat_gpt", "account": {"type": "chat_gpt", "id": "a", "email": null}, "lent": {}}),
         json!({"what": "look_at_connector", "connector": T, "lent": {}}),
+        json!({"what": "look_at_folder", "path": "/a"}),
         json!({"what": "secrets_of_found", "found": "f"}),
         json!({"what": "take_over", "to": moved(), "database": "aGk=", "secrets": {}}),
         json!({"what": "moved", "to": moved()}),

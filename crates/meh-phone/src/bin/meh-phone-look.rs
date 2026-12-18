@@ -3,9 +3,9 @@
     reason = "it sets up a gateway for the shots, with no screen waiting"
 )]
 
-use meh_client::{compose, link::Link, now_ms, setup};
+use meh_client::{compose, link::Link, now_ms};
 use meh_link::{
-    api::{FoundAccount, FoundRepository, Index, StartThread, for_worker},
+    api::{FoundAccount, FoundRepository, Index, ProjectSource, StartThread, for_worker},
     client,
     keys::DeviceKey,
     pairing::{Code, DeviceKind, Introduction},
@@ -65,8 +65,7 @@ async fn main() -> Result<()> {
     let accounts: Vec<FoundAccount> = link
         .ask_worker(gateway, for_worker::FindAccounts {})
         .await?;
-    link.change(setup::profiles_for(&accounts, &index.state))
-        .await?;
+    link.add_profiles(&accounts, None).await?;
     let project = add_calc(&link, gateway).await?;
     let tickets = Op::Connector {
         id: ConnectorId::made_at(now_ms()),
@@ -96,15 +95,11 @@ async fn add_calc(link: &Link, gateway: DeviceId) -> Result<ProjectId> {
         .iter()
         .find(|repository| repository.name == "calc")
         .ok_or("the gateway found no calc repository")?;
-    let index = link.index().await?;
-    let (project, ops) = setup::project_for("calc", calc.remote.as_deref(), &index.state);
-    link.change(ops).await?;
-    let checkout = for_worker::Checkout {
-        project,
+    let from = ProjectSource::Folder {
+        worker: gateway,
         path: calc.path.clone(),
     };
-    link.ask_worker(gateway, checkout).await?;
-    Ok(project)
+    Ok(link.add_project(from).await?)
 }
 
 async fn start(link: &Link, project: ProjectId, title: &str, words: &str) -> Result<()> {
