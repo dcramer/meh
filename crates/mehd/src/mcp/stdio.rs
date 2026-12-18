@@ -1,4 +1,4 @@
-use super::{Answer, Cause, Refusal};
+use super::{Answer, Cause, LARGEST_ANSWER, Refusal, TOO_LARGE};
 use crate::{
     processes::Environment,
     rpc::{self, Incoming, Peer, RpcError},
@@ -41,7 +41,7 @@ impl Program {
         let pipes = child.stdout.take().zip(child.stdin.take());
         let (stdout, stdin) = pipes.ok_or("it has no pipes")?;
         rpc::log_errors(&start.name, &mut child);
-        let (peer, mut incoming) = rpc::connect(stdout, stdin, None);
+        let (peer, mut incoming) = rpc::connect_within(LARGEST_ANSWER as u64, stdout, stdin, None);
         let answering = peer.clone();
         let changed = peer.news();
         tokio::spawn(async move {
@@ -74,6 +74,7 @@ impl Program {
             RpcError::Closed | RpcError::Unanswered => {
                 "it stopped. Its last words are in mehd's log".into()
             }
+            RpcError::TooLarge => TOO_LARGE.into(),
             RpcError::Refused(code, message) => Refusal {
                 code,
                 ..message.into()

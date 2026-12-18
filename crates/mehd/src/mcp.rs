@@ -12,6 +12,9 @@ const PROTOCOL: &str = "2025-06-18";
 const APPS: &str = "io.modelcontextprotocol/ui";
 pub const PAGE: &str = "text/html;profile=mcp-app";
 
+const LARGEST_ANSWER: usize = 32 * 1024 * 1024;
+const TOO_LARGE: &str = "it sent more than 32 MB at once, which meh doesn't take";
+
 pub type Answer = Result<Value, Refusal>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -113,7 +116,7 @@ impl Client {
     }
 
     pub async fn list_tools(&self) -> Result<Vec<Value>, Refusal> {
-        let (mut tools, mut cursor) = (vec![], Value::Null);
+        let (mut tools, mut size, mut cursor) = (vec![], 0, Value::Null);
         for _ in 0..100 {
             let params = if cursor.is_null() {
                 json!({})
@@ -122,7 +125,14 @@ impl Client {
             };
             let mut reply = self.request("tools/list", params).await?;
             if let Value::Array(more) = reply["tools"].take() {
+                size += more
+                    .iter()
+                    .map(|tool| tool.to_string().len())
+                    .sum::<usize>();
                 tools.extend(more);
+            }
+            if size > LARGEST_ANSWER {
+                return Err(TOO_LARGE.into());
             }
             cursor = reply["nextCursor"].take();
             if !cursor.is_string() {

@@ -1,4 +1,4 @@
-use super::{Answer, Cause, Refusal};
+use super::{Answer, Cause, LARGEST_ANSWER, Refusal, TOO_LARGE};
 use crate::rpc;
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use serde_json::{Value, json};
@@ -154,14 +154,20 @@ impl Web {
             .is_some_and(|kind| kind.as_bytes().starts_with(b"text/event-stream"));
         let lost = |error: reqwest::Error| format!("lost the connection: {error}");
         if !streams {
-            let reply = response.bytes().await.map_err(lost)?;
+            let mut reply = vec![];
+            while let Some(chunk) = response.chunk().await.map_err(lost)? {
+                if reply.len() + chunk.len() > LARGEST_ANSWER {
+                    return Err(TOO_LARGE.into());
+                }
+                reply.extend_from_slice(&chunk);
+            }
             let reply = serde_json::from_slice(&reply)
                 .map_err(|_| "it answered with something that isn't JSON")?;
             return answer(reply, id).unwrap_or_else(|| Err("it answered something else".into()));
         }
         let mut events = Events::default();
         while let Some(chunk) = response.chunk().await.map_err(lost)? {
-            for data in events.read(&chunk) {
+            for data in events.read(&chunk)? {
                 if let Some(answer) = serde_json::from_str(&data)
                     .ok()
                     .and_then(|reply| answer(reply, id))
@@ -191,14 +197,23 @@ fn answer(mut reply: Value, id: u64) -> Option<Answer> {
 #[derive(Default)]
 struct Events {
     rest: Vec<u8>,
+    looked_through: usize,
     data: String,
 }
 
 impl Events {
-    fn read(&mut self, chunk: &[u8]) -> Vec<String> {
+    fn read(&mut self, chunk: &[u8]) -> Result<Vec<String>, String> {
+        if self.rest.len() + self.data.len() + chunk.len() > LARGEST_ANSWER {
+            return Err(TOO_LARGE.into());
+        }
         self.rest.extend_from_slice(chunk);
         let mut found = vec![];
-        while let Some(end) = self.rest.iter().position(|byte| *byte == b'\n') {
+        while let Some(end) = self.rest[self.looked_through..]
+            .iter()
+            .position(|byte| *byte == b'\n')
+        {
+            let end = self.looked_through + end;
+            self.looked_through = 0;
             let line: Vec<u8> = self.rest.drain(..=end).collect();
             let line = String::from_utf8_lossy(&line);
             let line = line.trim_end_matches(['\r', '\n']);
@@ -213,7 +228,8 @@ impl Events {
                 self.data.push_str(data.strip_prefix(' ').unwrap_or(data));
             }
         }
-        found
+        self.looked_through = self.rest.len();
+        Ok(found)
     }
 }
 
@@ -243,9 +259,64 @@ mod tests {
             let mut events = Events::default();
             let found: Vec<_> = text
                 .chunks(size)
-                .flat_map(|chunk| events.read(chunk))
+                .flat_map(|chunk| events.read(chunk).unwrap())
                 .collect();
             assert_eq!(found, ["{\"a\":\n1}", "two"], "{size}");
         }
+    }
+
+    struct Endless(&'static str);
+
+    impl futures_core::Stream for Endless {
+        type Item = Result<&'static str, std::convert::Infallible>;
+        fn poll_next(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Self::Item>> {
+            std::task::Poll::Ready(Some(Ok(self.0)))
+        }
+    }
+
+    async fn asked_of_one_that_never_stops(kind: &'static str, says: &'static str) -> Refusal {
+        use axum::{Router, body::Body, routing::post};
+        let endless =
+            move || async move { ([(CONTENT_TYPE, kind)], Body::from_stream(Endless(says))) };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let router = Router::new().route("/", post(endless));
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let web = Web::new(Address {
+            url,
+            secrets: BTreeMap::new(),
+            token: None,
+            settings: "",
+        });
+        let asked = web.unwrap().request("tools/call", json!({})).await;
+        asked.unwrap_err()
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_never_ends_is_refused() {
+        let part = " ".repeat(64 * 1024).leak();
+        let refused = asked_of_one_that_never_stops("application/json", part).await;
+        assert_eq!(refused.message, TOO_LARGE);
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_never_ends_a_line_or_an_event_is_refused() {
+        let line = "a".repeat(64 * 1024).leak();
+        let event = format!("data: {line}\n").leak();
+        for says in [line, event] {
+            let refused = asked_of_one_that_never_stops("text/event-stream", says).await;
+            assert_eq!(refused.message, TOO_LARGE);
+        }
+    }
+
+    #[test]
+    fn there_is_room_for_an_apps_largest_page() {
+        let page = "a".repeat(12 * 1024 * 1024);
+        let mut events = Events::default();
+        let read = events.read(format!("data: {page}\n\n").as_bytes()).unwrap();
+        assert_eq!(read, [page]);
     }
 }

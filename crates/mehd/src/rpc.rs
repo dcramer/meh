@@ -5,7 +5,10 @@ use std::{
     sync::{Arc, Mutex, atomic::AtomicBool},
 };
 use tokio::{
-    io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader},
+    io::{
+        AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt,
+        BufReader,
+    },
     process::Child,
     sync::{mpsc, oneshot},
 };
@@ -16,6 +19,8 @@ pub const NO_METHOD: i64 = -32601;
 pub const INVALID_PARAMS: i64 = -32602;
 pub const NOT_FOUND: i64 = -32002;
 
+const LONGEST_LOGGED: u64 = 64 * 1024;
+
 pub fn log_errors(name: &str, child: &mut Child) {
     let Some(stderr) = child.stderr.take() else {
         return;
@@ -24,7 +29,7 @@ pub fn log_errors(name: &str, child: &mut Child) {
     tokio::spawn(async move {
         let mut reader = BufReader::new(stderr);
         let mut line = vec![];
-        while matches!(reader.read_until(b'\n', &mut line).await, Ok(n) if n > 0) {
+        while matches!(read_line(&mut reader, &mut line, LONGEST_LOGGED).await, Ok(n) if n > 0) {
             let said = plain(&String::from_utf8_lossy(&line));
             if !said.is_empty() {
                 tracing::info!(target: meh_telemetry::OTHERS, "{name}: {said}");
@@ -32,6 +37,14 @@ pub fn log_errors(name: &str, child: &mut Child) {
             line.clear();
         }
     });
+}
+
+async fn read_line(
+    reader: &mut (impl AsyncBufRead + Unpin),
+    line: &mut Vec<u8>,
+    largest: u64,
+) -> std::io::Result<usize> {
+    reader.take(largest).read_until(b'\n', line).await
 }
 
 fn plain(line: &str) -> String {
@@ -50,6 +63,8 @@ pub enum RpcError {
     Closed,
     #[error("the agent stopped")]
     Unanswered,
+    #[error("it sent too much at once")]
+    TooLarge,
     #[error("{1}")]
     Refused(i64, String),
     #[error("meh may not send an agent {0}. docs/terms.md says why")]
@@ -78,7 +93,7 @@ struct Calls {
     next: u64,
     waiting: HashMap<u64, oneshot::Sender<Result<Value, RpcError>>>,
     in_order: HashSet<u64>,
-    closed: bool,
+    closed: Option<RpcError>,
 }
 
 #[derive(Clone)]
@@ -90,6 +105,15 @@ pub struct Peer {
 }
 
 pub fn connect(
+    reader: impl AsyncRead + Unpin + Send + 'static,
+    writer: impl AsyncWrite + Unpin + Send + 'static,
+    rules: Option<Rules>,
+) -> (Peer, mpsc::UnboundedReceiver<Incoming>) {
+    connect_within(u64::MAX, reader, writer, rules)
+}
+
+pub fn connect_within(
+    largest: u64,
     reader: impl AsyncRead + Unpin + Send + 'static,
     mut writer: impl AsyncWrite + Unpin + Send + 'static,
     rules: Option<Rules>,
@@ -109,15 +133,29 @@ pub fn connect(
 
     let shared = calls.clone();
     tokio::spawn(async move {
-        let mut lines = BufReader::new(reader).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            if let Ok(message) = serde_json::from_str(&line) {
+        let mut reader = BufReader::new(reader);
+        let why = loop {
+            let mut line = vec![];
+            match read_line(&mut reader, &mut line, largest).await {
+                Ok(0) | Err(_) => break RpcError::Closed,
+                Ok(read) if read as u64 == largest && !line.ends_with(b"\n") => {
+                    break RpcError::TooLarge;
+                }
+                Ok(_) => {}
+            }
+            if let Ok(message) = serde_json::from_slice(&line) {
                 receive(message, &shared, &inbox);
             }
-        }
+        };
+        let to_what_was_sent = match &why {
+            RpcError::Closed => RpcError::Unanswered,
+            why => why.clone(),
+        };
         let mut calls = shared.lock().unwrap();
-        calls.closed = true;
-        calls.waiting.clear();
+        for (_, waiting) in calls.waiting.drain() {
+            let _ = waiting.send(Err(to_what_was_sent.clone()));
+        }
+        calls.closed = Some(why);
     });
     (
         Peer {
@@ -176,8 +214,8 @@ impl Peer {
         let id = {
             self.check(method, &params)?;
             let mut calls = self.calls.lock().unwrap();
-            if calls.closed {
-                return Err(RpcError::Closed);
+            if let Some(why) = &calls.closed {
+                return Err(why.clone());
             }
             calls.next += 1;
             let id = calls.next;
@@ -191,8 +229,8 @@ impl Peer {
     pub fn request_in_order(&self, method: &str, params: Value) -> Result<u64, RpcError> {
         self.check(method, &params)?;
         let mut calls = self.calls.lock().unwrap();
-        if calls.closed {
-            return Err(RpcError::Closed);
+        if let Some(why) = &calls.closed {
+            return Err(why.clone());
         }
         calls.next += 1;
         let id = calls.next;
@@ -218,7 +256,7 @@ impl Peer {
     }
 
     pub fn is_closed(&self) -> bool {
-        self.calls.lock().unwrap().closed
+        self.calls.lock().unwrap().closed.is_some()
     }
 
     pub fn respond(&self, id: Value, result: Value) -> Result<(), RpcError> {
@@ -344,6 +382,28 @@ mod tests {
             next().await,
             json!({"jsonrpc": "2.0", "method": "b", "params": {}})
         );
+    }
+
+    #[tokio::test]
+    async fn a_line_that_never_ends_fails_the_call_instead_of_filling_memory() {
+        let (ours, theirs) = duplex(4096);
+        let (reader, writer) = split(ours);
+        let (peer, _incoming) = connect_within(100, reader, writer, None);
+        let (_reader, mut theirs) = split(theirs);
+        let just_fits = format!("{{\"id\":1,\"result\":\"{}\"}}\n", "a".repeat(79));
+        assert_eq!(just_fits.len(), 100);
+        let (first, wrote) = tokio::join!(
+            peer.request("a", Value::Null),
+            theirs.write_all(just_fits.as_bytes())
+        );
+        wrote.unwrap();
+        assert!(first.is_ok());
+        let endless = tokio::spawn(async move { while theirs.write_all(b"{{{{").await.is_ok() {} });
+        let second = peer.request("b", Value::Null).await;
+        assert_eq!(second, Err(RpcError::TooLarge));
+        assert!(peer.is_closed(), "the next call starts it again");
+        drop(peer);
+        endless.await.unwrap();
     }
 
     #[tokio::test]
