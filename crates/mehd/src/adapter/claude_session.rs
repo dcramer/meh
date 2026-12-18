@@ -878,8 +878,7 @@ mod tests {
                     .await;
             }
             let still_there = (!all_of_them).then_some(node);
-            let ended = tokio::time::timeout(Duration::from_secs(5), outputs.recv());
-            assert_eq!(ended.await.expect("nobody noticed"), None);
+            assert_eq!(meh_testing::soon(outputs.recv()).await, None);
             drop(still_there);
         }
     }
@@ -895,8 +894,8 @@ mod tests {
         let _ = notes.send(Note::WakeUps(missed));
         let mut left = vec![];
         while left.len() < 2 {
-            let said = tokio::time::timeout(Duration::from_secs(5), outputs.recv());
-            if let Output::Event(EventKind::WakeUps { wake_ups }) = said.await.unwrap().unwrap() {
+            let said = meh_testing::soon(outputs.recv()).await.unwrap();
+            if let Output::Event(EventKind::WakeUps { wake_ups }) = said {
                 left.push(wake_ups.len());
             }
         }
@@ -919,8 +918,8 @@ mod tests {
         }
         let mut left = vec![];
         while left.len() < 2 {
-            let said = tokio::time::timeout(Duration::from_secs(5), outputs.recv());
-            if let Output::Event(EventKind::WakeUps { wake_ups }) = said.await.unwrap().unwrap() {
+            let said = meh_testing::soon(outputs.recv()).await.unwrap();
+            if let Output::Event(EventKind::WakeUps { wake_ups }) = said {
                 left.push(wake_ups.len());
             }
         }

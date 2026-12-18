@@ -180,8 +180,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn raised_again_it_is_somewhere_else_and_open_to_the_same() {
+    #[tokio::test]
+    async fn raised_again_it_is_somewhere_else_and_open_to_the_same() {
         let site = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let at = site.local_addr().unwrap().port();
         let mut fence = Fence::raise();
@@ -190,10 +190,9 @@ mod tests {
         fence.raise_again();
         let request = format!("CONNECT 127.0.0.1:{at} HTTP/1.1\r\n\r\n");
         assert!(ask(fence.port(), &request).1.starts_with("HTTP/1.1 200"));
-        let gone = std::iter::repeat_with(|| {
-            std::thread::sleep(Duration::from_millis(20));
-            std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, before)).is_err()
-        });
-        assert!(gone.take(250).any(|gone| gone), "the old one still listens");
+        let listens = async || TcpStream::connect((Ipv4Addr::LOCALHOST, before)).await;
+        meh_testing::until(listens, Result::is_err)
+            .await
+            .unwrap_err();
     }
 }

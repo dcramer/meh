@@ -34,3 +34,6 @@ tokio.workspace = true
 tokio-rustls.workspace = true
 tracing.workspace = true
 url.workspace = true
+
+[dev-dependencies]
+meh-testing.workspace = true

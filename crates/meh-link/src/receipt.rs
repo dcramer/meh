@@ -72,7 +72,7 @@ mod tests {
     use crate::keys::DeviceKey;
     use tokio::time::timeout;
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_receipt_is_kept_for_its_own_key_and_one_holds_it_at_a_time() {
         let folder = std::env::temp_dir().join(format!("meh-receipt-{}", rand::random::<u64>()));
         std::fs::create_dir(&folder).unwrap();
@@ -84,7 +84,7 @@ mod tests {
         assert_eq!(receipts.last(), "one");
 
         let second = Receipts::beside(&path, new.public());
-        let waits = timeout(Duration::from_millis(100), second).await;
+        let waits = timeout(LOOKS_AGAIN * 10, second).await;
         assert!(waits.is_err(), "two could show the same receipt");
         drop(receipts);
         let renewed = Receipts::beside(&path, new.public()).await;

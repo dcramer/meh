@@ -318,7 +318,14 @@ pub(crate) mod tests {
 
     fn a_moment_later(cache: &Cache) {
         cache.flush();
-        std::thread::sleep(Duration::from_millis(20));
+        let clock = std::env::temp_dir().join(format!("meh-clock-{:x}", rand::random::<u64>()));
+        let now = || {
+            fs::write(&clock, "tick").unwrap();
+            clock.metadata().unwrap().modified().unwrap()
+        };
+        let before = now();
+        while now() == before {}
+        fs::remove_file(&clock).unwrap();
     }
 
     fn names(shelf: &Shelf) -> Vec<String> {

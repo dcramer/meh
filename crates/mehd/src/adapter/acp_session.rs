@@ -763,9 +763,7 @@ mod tests {
 
     async fn next(outputs: &mut mpsc::UnboundedReceiver<Output>) -> EventKind {
         loop {
-            let wait = std::time::Duration::from_secs(5);
-            let output = tokio::time::timeout(wait, outputs.recv()).await;
-            match output.expect("nothing more was said").unwrap() {
+            match meh_testing::soon(outputs.recv()).await.unwrap() {
                 Output::Event(kind) => return kind,
                 Output::SignedOut => panic!("signed out"),
                 _ => {}
@@ -977,9 +975,7 @@ mod tests {
     async fn an_idle_agent_that_exits_ends_what_it_says() {
         let (session, mut outputs, agy) = started().await;
         drop(agy);
-        let wait = std::time::Duration::from_secs(5);
-        let ended = tokio::time::timeout(wait, outputs.recv()).await;
-        assert_eq!(ended.expect("nobody noticed"), None);
+        assert_eq!(meh_testing::soon(outputs.recv()).await, None);
         let (hello, choice) = (says("hello"), choice("", None));
         assert!(session.send(&hello, &choice).await.is_err());
     }

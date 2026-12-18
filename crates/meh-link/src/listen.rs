@@ -204,6 +204,7 @@ fn is_private(address: IpAddr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_testing::{passes, until};
 
     #[test]
     fn never_listens_on_a_public_address_by_itself() {
@@ -233,7 +234,7 @@ mod tests {
         let certificate = GatewayCertificate::generate().unwrap();
         let tls = TlsAcceptor::from(Arc::new(certificate.server_config().unwrap()));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let time = Duration::from_secs(1);
+        let time = Duration::from_secs(60);
         let strangers = Strangers::new(Limits {
             from_one_address: 1,
             from_everywhere: 1,
@@ -266,13 +267,14 @@ mod tests {
         let mut stranger = connect().await.unwrap();
         assert!(ask(&mut stranger, "/").await.unwrap());
         assert!(connect().await.is_err(), "there's one place");
-        tokio::time::sleep(time * 2).await;
-        assert!(ask(&mut stranger, "/").await.is_err(), "its time is over");
+        passes(time * 2).await;
+        let asks = async || ask(&mut stranger, "/").await.map_err(|error| error.kind());
+        until(asks, Result::is_err).await.unwrap_err();
 
         let mut member = connect().await.unwrap();
         assert!(ask(&mut member, "/in").await.unwrap());
         assert!(connect().await.is_ok(), "it made room");
-        tokio::time::sleep(time * 2).await;
+        passes(time * 2).await;
         assert!(ask(&mut member, "/").await.unwrap());
     }
 }

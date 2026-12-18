@@ -1493,11 +1493,8 @@ mod tests {
         }
 
         fn finishes(&mut self) {
-            let done = &mut self.done;
-            let finished = self._runtime.block_on(async {
-                tokio::time::timeout(Duration::from_secs(20), done.recv()).await
-            });
-            let finished = finished.expect("it finishes").expect("it runs");
+            let finishes = meh_testing::soon(self.done.recv());
+            let finished = self._runtime.block_on(finishes).expect("it runs");
             self.actor.finished(finished);
         }
 

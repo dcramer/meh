@@ -71,15 +71,10 @@ async fn each_start_hears_what_the_shell_says_by_then() {
     assert_eq!(found(&path).await, "/two");
 }
 
-async fn is_asked(folder: &Folder, times: usize) {
-    while folder.times_asked() < times {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-}
-
-const SLOWLY_SAYS_WHAT_IT_READ: &str = r#"
+const SAYS_WHAT_IT_READ_ONCE_IT_MAY: &str = r#"
 read -r path < "${0%/*}/startup"
-sleep 0.5
+: > "${0%/*}/has-read"
+while [ ! -e "${0%/*}/may-say" ]; do sleep 0.01; done
 echo "{\"shell\":\"zsh\",\"path\":\"$path\",\"problem\":null}"
 "#;
 
@@ -88,16 +83,19 @@ async fn a_start_never_shares_a_question_that_began_before_it() {
     let folder = Folder::new();
     let startup = |path: &str| std::fs::write(folder.0.join("startup"), path).unwrap();
     startup("/one\n");
-    folder.runs(SLOWLY_SAYS_WHAT_IT_READ);
+    folder.runs(SAYS_WHAT_IT_READ_ONCE_IT_MAY);
     let path = SearchPath::new(folder.program());
     let threads = [1, 2, 3, 4].map(ThreadId::made_at);
     let starts = async |thread| path.to_start(thread).await.unwrap().1;
     let first = starts(threads[0]);
     let later = async {
-        is_asked(&folder, 1).await;
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        let has_read = folder.0.join("has-read");
+        meh_testing::until(async || has_read.exists(), |has_read| *has_read).await;
         startup("/two\n");
-        tokio::join!(starts(threads[1]), starts(threads[2]), starts(threads[3]))
+        let may_say = async { std::fs::write(folder.0.join("may-say"), "").unwrap() };
+        let [two, three, four] = [threads[1], threads[2], threads[3]].map(starts);
+        let (two, three, four, ()) = tokio::join!(biased; two, three, four, may_say);
+        (two, three, four)
     };
     let (first, later) = tokio::join!(first, later);
     assert_eq!(first, "/one");
@@ -157,9 +155,9 @@ async fn a_shell_that_fails_leaves_what_it_said_before_and_then_holds_nobody_up(
         assert!(answer.is_from_before);
     }
     folder.runs("sleep 5");
-    let started = Instant::now();
     assert_eq!(found(&path).await, "/good");
-    assert!(started.elapsed() < Duration::from_secs(4));
+    let answer = about(&path);
+    assert_eq!(answer.problem.as_deref(), Some("zsh is slow"), "it waited");
 }
 
 #[tokio::test]

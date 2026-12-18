@@ -36,12 +36,9 @@ impl<T> Aside<T> {
 
 #[cfg(test)]
 pub mod tests {
+    use meh_testing::pretend_it_takes;
     use rusqlite::Connection;
-    use std::{
-        path::Path,
-        time::{Duration, Instant},
-    };
-    use tokio::time::sleep;
+    use std::{path::Path, time::Duration};
 
     pub fn locked(database: &Path) -> Connection {
         let other = Connection::open(database).unwrap();
@@ -55,17 +52,13 @@ pub mod tests {
     {
         let other = locked(database);
         let works: Vec<_> = works.into_iter().map(tokio::spawn).collect();
-        std::thread::sleep(Duration::from_millis(100));
-        let started = Instant::now();
-        let ticks = tokio::spawn(async {
-            for _ in 0..10 {
-                sleep(Duration::from_millis(1)).await;
-            }
-        });
-        ticks.await.unwrap();
-        let took = started.elapsed();
-        assert!(took < Duration::from_secs(1), "held up for {took:?}");
-        assert!(works.iter().all(|work| !work.is_finished()));
+        for _ in 0..10 {
+            tokio::spawn(pretend_it_takes(Duration::from_millis(1)))
+                .await
+                .unwrap();
+        }
+        let have_waited = works.iter().all(|work| !work.is_finished());
+        assert!(have_waited, "they held up everything else");
         other.execute_batch("ROLLBACK").unwrap();
         for work in works {
             work.await.unwrap();

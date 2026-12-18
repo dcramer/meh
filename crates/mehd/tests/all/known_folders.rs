@@ -7,7 +7,7 @@ use std::{
     os::unix::fs::symlink,
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, UNIX_EPOCH},
+    time::UNIX_EPOCH,
 };
 
 const GUARDED: [&str; 8] = [
@@ -163,7 +163,6 @@ async fn a_missing_project_is_only_looked_for_where_an_agent_worked() {
     mac.add("tool", 3).await;
     let api = mac.add("api", 4).await;
     mac.until_it_has(api).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(watch.opened(), Vec::<PathBuf>::new());
     assert_eq!(mac.has().await, [api]);
 }

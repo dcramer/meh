@@ -16,9 +16,8 @@ use std::{
     collections::BTreeMap,
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::Duration,
 };
-use tokio::{runtime::Handle, sync::mpsc::UnboundedReceiver, time::timeout};
+use tokio::{runtime::Handle, sync::mpsc::UnboundedReceiver};
 
 const KIND: &str = "mehd-linux-x64";
 const SIZE: usize = 2 * PART + 7;
@@ -149,11 +148,7 @@ async fn an_app_gives_what_the_gateway_wants_and_can_go() {
 
     gateway.is_proven();
     let handing = tokio::spawn(gateway.clone().hand_out());
-    let took = timeout(
-        Duration::from_secs(10),
-        takes_one(gateway, its_link, orders),
-    );
-    let took = took.await.unwrap();
+    let took = meh_testing::soon(takes_one(gateway, its_link, orders)).await;
     assert_eq!(took, std::fs::read(&carried[0].path).unwrap());
     handing.abort();
 }

@@ -717,7 +717,12 @@ mod tests {
             takes_any: true,
             unpacks: true,
         }));
-        let [slow, other] = ["sleep 0.3", "exit 1"].map(|does| {
+        let began = home.0.join("began");
+        let waits = format!(
+            ": > '{began}'; while [ -e '{began}' ]; do sleep 0.01; done",
+            began = began.display()
+        );
+        let [slow, other] = [&*waits, "exit 1"].map(|does| {
             let program = home.0.join("new");
             let script = format!("#!/bin/sh\n{does}\necho mehd 99.0.0-dev.7\n");
             std::fs::write(&program, &script).unwrap();
@@ -725,9 +730,11 @@ mod tests {
         });
         updates.take_build(&home, slow.0).unwrap();
         let (finished, begun) = tokio::join!(updates.take_part(0, &slow.1), async {
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            meh_testing::until(async || began.exists(), |began| *began).await;
             updates.take_build(&home, other.0.clone())?;
-            updates.take_part(0, &other.1[..9]).await
+            let begun = updates.take_part(0, &other.1[..9]).await;
+            std::fs::remove_file(&began).unwrap();
+            begun
         });
         assert_eq!((finished, begun), (Ok(true), Ok(false)));
         let wanted = updates.wanted.borrow().clone().unwrap();
@@ -847,13 +854,11 @@ mod tests {
         let home = new_home();
         let program = home.0.join("new");
         std::fs::write(&program, "#!/bin/sh\necho mehd 99.0.0\n").unwrap();
+        std::fs::set_permissions(&program, PermissionsExt::from_mode(0o755)).unwrap();
         let open = std::fs::OpenOptions::new().append(true).open(&program);
-        let closes = async {
-            tokio::time::sleep(Duration::from_millis(120)).await;
-            drop(open);
-        };
-        let (started, ()) = tokio::join!(starts(&program, version("99.0.0")), closes);
-        started.unwrap();
+        let closes = async { drop(open) };
+        let (said, ()) = tokio::join!(biased; says_its_version(&program), closes);
+        assert_eq!(said.unwrap().stdout, b"mehd 99.0.0\n");
         std::fs::remove_dir_all(home.0).unwrap();
     }
 

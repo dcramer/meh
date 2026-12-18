@@ -1,5 +1,5 @@
 use std::{fmt::Debug, panic::Location, time::Duration};
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{Instant, advance, pause, resume, sleep, timeout};
 
 const IS_STUCK: Duration = Duration::from_secs(60);
 const LEAST_BETWEEN_LOOKS: Duration = Duration::from_millis(10);
@@ -68,6 +68,16 @@ pub fn hears<T: Debug>(
             "what {asked_at} waits for {why}. So far: {so_far:#?}"
         );
     }
+}
+
+pub async fn passes(time: Duration) {
+    pause();
+    advance(time).await;
+    resume();
+}
+
+pub async fn pretend_it_takes(time: Duration) {
+    sleep(time).await;
 }
 
 #[cfg(test)]

@@ -27,6 +27,7 @@ use meh_proto::{
     profile::Harness,
     thread::Mark,
 };
+use meh_testing::passes;
 use std::{path::Path, process::Command as Process, time::Duration};
 
 mod histories;
@@ -3091,12 +3092,6 @@ async fn a_setup_script_can_be_stopped() {
 #[track_caller]
 fn appears(file: &Path) -> impl Future<Output = bool> {
     meh_testing::until(async || file.exists(), |is_there| *is_there)
-}
-
-async fn passes(time: Duration) {
-    tokio::time::pause();
-    tokio::time::advance(time).await;
-    tokio::time::resume();
 }
 
 fn says(kind: &EventKind, words: &str) -> bool {

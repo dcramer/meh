@@ -90,11 +90,8 @@ pub mod tests {
         let writing = std::fs::OpenOptions::new().append(true).open(&program);
         let refused = std::process::Command::new(&program).output().unwrap_err();
         assert_eq!(refused.kind(), ErrorKind::ExecutableFileBusy);
-        let written = async {
-            tokio::time::sleep(A_MOMENT * 3).await;
-            drop(writing.unwrap());
-        };
-        let (found, ()) = tokio::join!(version(&program), written);
+        let written = async { drop(writing.unwrap()) };
+        let (found, ()) = tokio::join!(biased; version(&program), written);
         assert_eq!(found.unwrap().to_string(), "0.178.0");
         std::fs::remove_dir_all(folder).unwrap();
     }

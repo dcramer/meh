@@ -209,9 +209,14 @@ fn all<T>(read: impl Fn(&str) -> Option<T>) -> Vec<(Pid, T)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_testing::until;
 
-    #[test]
-    fn a_threads_memory_is_that_of_everything_it_started() {
+    async fn has_two(thread: ThreadId) {
+        until(async || find(of(&[thread])), |found| found.len() == 2).await;
+    }
+
+    #[tokio::test]
+    async fn a_threads_memory_is_that_of_everything_it_started() {
         const MANY: u64 = 60_000_000;
         let thread = ThreadId::made_at(1);
         let program = "import time; held = bytearray(b'x' * 60_000_000); time.sleep(60)";
@@ -221,12 +226,7 @@ mod tests {
         let mut command = Command::new("python3");
         command.args(["-c", program]);
         let mut greedy = command.envs(environment(thread, None)).spawn().unwrap();
-        let started = Instant::now();
-        while memory(thread) < MANY {
-            assert!(started.elapsed() < Duration::from_secs(20));
-            sleep(Duration::from_millis(20));
-        }
-        let using = memory(thread);
+        let using = until(async || memory(thread), |using| *using >= MANY).await;
         greedy.kill().unwrap();
         greedy.wait().unwrap();
         assert!(using < MANY * 2, "{using}");
@@ -251,15 +251,13 @@ mod tests {
         assert_eq!(with_its_parent(""), None);
     }
 
-    #[test]
-    fn asks_what_starts_meanwhile_to_stop_too() {
+    #[tokio::test]
+    async fn asks_what_starts_meanwhile_to_stop_too() {
         let thread = ThreadId::made_at(1);
         let mut command = Command::new("sh");
         command.args(["-c", "trap 'sleep 60 & exit' TERM; sleep 60 & wait"]);
         let mut late = command.envs(environment(thread, None)).spawn().unwrap();
-        while find(of(&[thread])).len() < 2 {
-            sleep(Duration::from_millis(10));
-        }
+        has_two(thread).await;
         let reaper = std::thread::spawn(move || late.wait());
         let started = Instant::now();
         stop(thread);
@@ -268,8 +266,8 @@ mod tests {
         assert_eq!(find(of(&[thread])), Vec::<String>::new());
     }
 
-    #[test]
-    fn stops_what_the_thread_started_and_nothing_else() {
+    #[tokio::test]
+    async fn stops_what_the_thread_started_and_nothing_else() {
         let start = |thread| {
             let mut command = Command::new("sh");
             command.args(["-c", "trap '' TERM; sleep 60 & wait; sleep 60"]);
@@ -278,9 +276,8 @@ mod tests {
         let grace = Duration::from_millis(500);
         let (ours, other) = (ThreadId::made_at(1), ThreadId::made_at(1));
         let (mut stubborn, mut untouched) = (start(ours), start(other));
-        while find(of(&[ours])).len() < 2 || find(of(&[other])).len() < 2 {
-            sleep(Duration::from_millis(10));
-        }
+        has_two(ours).await;
+        has_two(other).await;
         let reaper = std::thread::spawn(move || stubborn.wait());
         stop_within(grace, || find(of(&[ours])));
         reaper.join().unwrap().unwrap();

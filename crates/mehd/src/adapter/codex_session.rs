@@ -1058,8 +1058,7 @@ mod tests {
     async fn an_idle_codex_that_exits_ends_what_it_says() {
         let (session, mut outputs, fake, _) = start(None).await;
         drop(fake);
-        let ended = tokio::time::timeout(Duration::from_secs(5), outputs.recv());
-        assert_eq!(ended.await.expect("nobody noticed"), None);
+        assert_eq!(meh_testing::soon(outputs.recv()).await, None);
         assert!(session.send(&[Block::text("hello")]).await.is_err());
     }
 

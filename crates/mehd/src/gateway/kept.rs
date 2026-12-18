@@ -207,7 +207,7 @@ mod tests {
             get: impl Fn(&(u32, &'static str)) -> T,
         ) -> Result<BTreeMap<u8, Result<T>>> {
             self.asked.lock().unwrap().push(format!("{what} {keys:?}"));
-            tokio::time::sleep(Duration::from_millis(5)).await;
+            tokio::task::yield_now().await;
             if self.is_shut.load(Relaxed) {
                 return Err(Trouble::Unreachable("The shelf"));
             }

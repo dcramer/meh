@@ -22,13 +22,10 @@ use std::{
     os::unix::process::CommandExt,
     path::PathBuf,
     process::{Child, Command, Stdio},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::mpsc,
     time::Duration,
 };
-use tokio::{task::JoinHandle, time::timeout};
+use tokio::task::JoinHandle;
 
 struct Computer {
     home: PathBuf,
@@ -132,7 +129,8 @@ impl Computer {
                 };
                 let client = client.clone();
                 tokio::spawn(async move {
-                    tokio::time::sleep(tries_an_address_for * addresses.len() as u32).await;
+                    let time = tries_an_address_for * addresses.len() as u32;
+                    meh_testing::pretend_it_takes(time).await;
                     let answer = Report::Answer {
                         order: order.id,
                         result: Ok(json!(false)),
@@ -150,23 +148,19 @@ impl Computer {
         kept.is_ok_and(|kept| kept.contains(secret))
     }
 
-    async fn code(&self) -> String {
-        for _ in 0..100 {
-            let output = self
-                .command()
-                .arg0("meh")
-                .args(["setup", "code"])
-                .output()
-                .unwrap();
+    #[track_caller]
+    fn code(&self) -> impl Future<Output = String> {
+        let asks = async || {
+            let mut asks = self.command();
+            let output = asks.arg0("meh").args(["setup", "code"]).output().unwrap();
             let said = String::from_utf8(output.stdout).unwrap();
             let link = said.lines().next().unwrap_or_default();
-            if let Some((_, after)) = link.split_once("/#") {
-                let (code, _other_addresses) = after.split_once(',').unwrap_or((after, ""));
-                return code.to_owned();
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        panic!("it never started: {}", self.log());
+            let (_, after) = link.split_once("/#").ok_or_else(|| self.log())?;
+            let (code, _other_addresses) = after.split_once(',').unwrap_or((after, ""));
+            Ok::<_, String>(code.to_owned())
+        };
+        let code = meh_testing::until(asks, Result::is_ok);
+        async { code.await.unwrap() }
     }
 
     fn log(&self) -> String {
@@ -209,12 +203,8 @@ async fn a_gateway(name: &str) -> (Computer, String, Client, DeviceKey) {
     computer.run(&[]);
     let (code, key) = (computer.code().await, DeviceKey::generate());
     let address = format!("127.0.0.1:{port}");
-    let listens = async {
-        while !client::can_reach(std::slice::from_ref(&address)).await {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    };
-    timeout(Duration::from_secs(20), listens).await.unwrap();
+    let listens = async || client::can_reach(std::slice::from_ref(&address)).await;
+    meh_testing::until(listens, |listens| *listens).await;
     let introduction = Introduction {
         id: DeviceId::made_at(1),
         key: key.public(),
@@ -292,46 +282,48 @@ fn now() -> u64 {
     now.unwrap().as_millis() as u64
 }
 
-async fn linked(app: &Client, computers: &[&Computer]) -> Index {
-    let all = async {
-        loop {
-            if let Ok(index) = app.get::<Index>("/v1/index").await {
-                let mut ids = computers.iter().map(|computer| computer.device());
-                if ids.all(|id| index.workers.get(&id).is_some_and(|info| info.online)) {
-                    return index;
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+#[track_caller]
+fn linked(app: &Client, computers: &[&Computer]) -> impl Future<Output = Index> {
+    let all = async || {
+        let index: Index = app.get("/v1/index").await.map_err(|it| it.to_string())?;
+        let is_here = |id| index.workers.get(&id).is_some_and(|info| info.online);
+        let away = computers.iter().find(|it| !is_here(it.device()));
+        match away.map(|computer| computer.config().name) {
+            Some(name) => Err(format!("{name} isn't connected")),
+            None => Ok(index),
         }
     };
-    let waits_for_the_other_gateway = Duration::from_secs(15);
-    let slowest_retry = Duration::from_secs(30);
-    let spare = Duration::from_secs(15);
-    let longest = waits_for_the_other_gateway + slowest_retry + spare;
-    let index = timeout(longest, all).await;
-    index.unwrap_or_else(|_| {
-        let logs: Vec<_> = computers.iter().map(|computer| computer.log()).collect();
-        panic!("not everyone connected: {logs:#?}")
-    })
+    let linked = meh_testing::until(all, Result::is_ok);
+    async { linked.await.unwrap() }
+}
+
+#[track_caller]
+fn only_host(app: &Client, gateway: DeviceId) -> impl Future<Output = Vec<DeviceId>> {
+    let hosts = async || {
+        let index: Index = app.get("/v1/index").await.unwrap();
+        let hosts = index.state.devices.into_iter();
+        let hosts = hosts.filter(|(_, device)| device.gateway.is_some());
+        hosts.map(|(id, _)| id).collect()
+    };
+    meh_testing::until(hosts, move |hosts: &Vec<_>| *hosts == [gateway])
 }
 
 struct Wanted(
     std::thread::JoinHandle<Option<std::net::TcpListener>>,
-    Arc<AtomicBool>,
+    mpsc::Sender<()>,
 );
 
 impl Wanted {
     fn by_another_program(address: &str) -> Self {
         let (_, port) = address.rsplit_once(':').unwrap();
         let port: u16 = port.parse().unwrap();
-        let ends = Arc::new(AtomicBool::new(false));
-        let ended = ends.clone();
+        let (ends, ended) = mpsc::channel();
         let takes = move || {
-            while !ended.load(Ordering::Relaxed) {
+            let often = Duration::from_millis(1);
+            while ended.recv_timeout(often) == Err(mpsc::RecvTimeoutError::Timeout) {
                 if let Ok(taken) = std::net::TcpListener::bind(("127.0.0.1", port)) {
                     return Some(taken);
                 }
-                std::thread::sleep(Duration::from_millis(1));
             }
             None
         };
@@ -339,7 +331,7 @@ impl Wanted {
     }
 
     fn was_never_free(self) -> bool {
-        self.1.store(true, Ordering::Relaxed);
+        drop(self.1);
         self.0.join().unwrap().is_none()
     }
 }
@@ -383,18 +375,13 @@ async fn another_computer_becomes_the_gateway() {
     }
     let hosts = |id| index.state.devices[&id].gateway.is_some();
     assert!(hosts(gpu));
-    let settled = async {
-        while Config::load(&Home(net.gpu.home.clone()))
-            .is_ok_and(|config| matches!(config.role, Role::Gateway { from: Some(_), .. }))
-        {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    };
-    timeout(Duration::from_secs(10), settled).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let index: Index = new.get("/v1/index").await.unwrap();
+    meh_testing::until(
+        async || net.gpu.config().role,
+        |role| matches!(role, Role::Gateway { from: None, .. }),
+    )
+    .await;
+    only_host(&new, gpu).await;
     let atlas = net.atlas.device();
-    assert!(index.state.devices[&atlas].gateway.is_none());
 
     assert!(net.gpu.keeps("hush"));
     assert!(!net.atlas.keeps("hush"));
@@ -433,17 +420,7 @@ async fn another_computer_becomes_the_gateway() {
     assert!(net.atlas.keeps("hush"));
     assert!(!net.gpu.keeps("hush") && !net.laptop.keeps("hush"));
 
-    let settled = async {
-        loop {
-            let index: Index = home.get("/v1/index").await.unwrap();
-            let hosts = |id| index.state.devices[&id].gateway.is_some();
-            if hosts(atlas) && !hosts(gpu) {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    };
-    timeout(Duration::from_secs(10), settled).await.unwrap();
+    only_host(&home, atlas).await;
 
     let index: Index = away.get("/v1/index").await.unwrap();
     assert_eq!(index.state.projects[&id].name, "notes-cli");
@@ -490,16 +467,11 @@ async fn when_it_goes_wrong_the_old_gateway_carries_on() {
     assert!(own.to_string().contains("already"), "{own}");
     net.laptop.stop();
     let device = net.laptop.device();
-    let gone = async {
-        while app
-            .get::<Index>("/v1/index")
-            .await
-            .is_ok_and(|index| index.workers[&device].online)
-        {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
+    let is_here = async || {
+        let index: Index = app.get("/v1/index").await.unwrap();
+        index.workers[&device].online
     };
-    timeout(Duration::from_secs(60), gone).await.unwrap();
+    meh_testing::until(is_here, |is_here| !is_here).await;
     let offline = net.move_to(device).await.unwrap_err();
     assert_eq!(offline.to_string(), "laptop is offline");
 }
@@ -584,15 +556,10 @@ async fn a_move_the_old_gateway_gave_up_on_is_undone() {
 
     net.gpu.run(&[]);
     let app = Client::new(net.app.paired().with(&there), net.key.clone()).unwrap();
-    let refused = async {
-        loop {
-            if let Err(ClientError::Refused { message, .. }) = app.get::<Index>("/v1/index").await {
-                return message;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    };
-    let refused = timeout(Duration::from_secs(20), refused).await.unwrap();
+    let asks = async || app.get::<Index>("/v1/index").await.map(drop);
+    let refused = |answer: &Result<_, _>| matches!(answer, Err(ClientError::Refused { .. }));
+    let refused = meh_testing::until(asks, refused).await.unwrap_err();
+    let refused = refused.to_string();
     assert!(refused.contains("taking over as your gateway"), "{refused}");
     assert!(net.gpu.keeps("hush"));
 
@@ -688,15 +655,8 @@ impl Another {
     }
 
     async fn is_as_before(&self) {
-        let own = async {
-            loop {
-                if let Ok(index) = self.app.get::<Index>("/v1/index").await {
-                    return index;
-                }
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-        };
-        let index = timeout(Duration::from_secs(30), own).await.unwrap();
+        let own = async || self.app.get::<Index>("/v1/index").await;
+        let index = meh_testing::until(own, Result::is_ok).await.unwrap();
         assert_eq!(index.state.projects[&self.project].name, "left behind");
         assert!(self.computer.keeps("stale") && !self.computer.keeps("hush"));
         let config = self.computer.config();
@@ -706,12 +666,8 @@ impl Another {
 }
 
 async fn is_called_off(computer: &Computer) {
-    let forgotten = async {
-        while !computer.config().calls_off.is_empty() {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    };
-    timeout(Duration::from_secs(40), forgotten).await.unwrap();
+    let left = async || computer.config().calls_off;
+    meh_testing::until(left, |left| left.is_empty()).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

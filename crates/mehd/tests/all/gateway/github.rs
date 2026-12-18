@@ -22,12 +22,14 @@ use meh_proto::{
 };
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, io::Write, process::Stdio};
+use tokio::sync::watch;
 
 #[derive(Clone)]
 struct GitHub {
     at: String,
     repositories: PathBuf,
     how: Arc<Mutex<How>>,
+    holds_back_from: Arc<watch::Sender<Option<u32>>>,
 }
 
 #[derive(Default)]
@@ -46,8 +48,6 @@ struct How {
     page_asks: Vec<String>,
     yours: Vec<Vec<Value>>,
     listed: u32,
-    slow: Duration,
-    slow_git: Duration,
     breaks_git: bool,
 }
 
@@ -58,6 +58,7 @@ impl GitHub {
             at: format!("http://{}", listener.local_addr().unwrap()),
             repositories: std::env::temp_dir().join(format!("meh-there-{}", ThreadId::made_at(1))),
             how: Arc::default(),
+            holds_back_from: Arc::default(),
         };
         git_there(&github.repositories, "acme/api.git");
         let router = Router::new()
@@ -74,6 +75,12 @@ impl GitHub {
 
     fn set(&self, change: impl FnOnce(&mut How)) {
         change(&mut self.how.lock().unwrap());
+    }
+
+    async fn lets_go(&self, nth: u32) {
+        let mut holds_back = self.holds_back_from.subscribe();
+        let may_go = |from: &Option<u32>| from.is_none_or(|from| nth < from);
+        holds_back.wait_for(may_go).await.unwrap();
     }
 
     fn change(&self, number: u64, fields: Value) {
@@ -186,12 +193,8 @@ async fn serve_git(
     }
     let (path, query) = (uri.path(), uri.query().unwrap_or_default());
     github.set(|how| how.git.push(format!("{method} {path}")));
-    let (slow, breaks) = {
-        let how = github.how.lock().unwrap();
-        (how.slow_git, how.breaks_git)
-    };
-    tokio::time::sleep(slow).await;
-    if breaks {
+    github.lets_go(0).await;
+    if github.how.lock().unwrap().breaks_git {
         return StatusCode::BAD_GATEWAY.into_response();
     }
     if let Some(rest) = path.strip_prefix("/acme/before.git/") {
@@ -273,8 +276,8 @@ type Said = (StatusCode, HeaderMap, Json<Value>);
 async fn graphql(Shared(github): Shared<GitHub>, headers: HeaderMap, body: String) -> Said {
     let is_right = github.is_right(&headers);
     if body.contains("viewer {") {
-        let slow = github.how.lock().unwrap().slow;
-        tokio::time::sleep(slow).await;
+        let listed = github.how.lock().unwrap().listed;
+        github.lets_go(listed).await;
     }
     let mut how = github.how.lock().unwrap();
     let left = how.left.unwrap_or(5000).to_string();
@@ -955,10 +958,10 @@ async fn a_clone_counts_once_its_whole_and_what_you_choose_meanwhile_wins() {
         let asked = async || github.how.lock().unwrap().git.len();
         meh_testing::until(asked, |asked| *asked > 0).await;
     };
-    let slow = Duration::from_millis(700);
     let (project, new) = new_project(2, "https://github.com/acme/api.git");
     change(&remote.app, new).await;
-    github.set(|how| (how.slow_git, how.breaks_git) = (slow, true));
+    github.set(|how| how.breaks_git = true);
+    github.holds_back_from.send_replace(Some(0));
     let start = |project| StartThread {
         id: ThreadId::made_at(7),
         on: Where::Computer { id: remote.worker },
@@ -979,11 +982,12 @@ async fn a_clone_counts_once_its_whole_and_what_you_choose_meanwhile_wins() {
         is_cloning().await;
         let (_, other) = new_project(3, "https://github.com/acme/other.git");
         change(&remote.app, other).await;
+        github.holds_back_from.send_replace(None);
     };
     let (failed, ()) = tokio::join!(post(start(project)), meanwhile);
     let why = failed.unwrap_err().to_string();
     assert!(why.contains("couldn't clone"), "{why}");
-    github.set(|how| (how.slow_git, how.breaks_git) = (Duration::ZERO, false));
+    github.set(|how| how.breaks_git = false);
     let thread = post(start(project)).await.unwrap();
     let repo = |thread| remote.desk.worker().local(thread).unwrap().repo;
     let clones = remote.net.dir.join("gpu-01/repositories");
@@ -996,12 +1000,14 @@ async fn a_clone_counts_once_its_whole_and_what_you_choose_meanwhile_wins() {
     git(&remote.net.dir, &format!("clone -q {there} user/mine"));
     let (project, new) = new_project(4, "https://github.com/acme/before.git");
     change(&remote.app, new).await;
-    github.set(|how| (how.git, how.slow_git) = (vec![], slow));
+    github.set(|how| how.git = vec![]);
+    github.holds_back_from.send_replace(Some(0));
     let choose = async {
         is_cloning().await;
         let choice = json!({"do": "checkout", "project": project, "path": "~/mine"});
         let path = format!("/v1/workers/{}", remote.worker);
         remote.app.post::<Value>(&path, &choice).await.unwrap();
+        github.holds_back_from.send_replace(None);
     };
     let again = StartThread {
         id: ThreadId::made_at(8),
@@ -1072,14 +1078,18 @@ async fn everybody_shares_one_list_of_your_repositories() {
     let why = list(60).await.unwrap_err().to_string();
     assert_eq!(why, "couldn't reach GitHub", "it forgot them");
 
-    github.set(|how| (how.is_down, how.slow) = (false, Duration::from_millis(400)));
-    let before = github.how.lock().unwrap().listed;
+    github.set(|how| how.is_down = false);
+    let a_peek = 1;
+    let last = github.how.lock().unwrap().listed + a_peek;
+    github.holds_back_from.send_replace(Some(last));
     let leave = async {
-        while github.how.lock().unwrap().listed == before {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        app.post::<Value>("/v1/github/leave", &json!({})).await
+        let listed = async || github.how.lock().unwrap().listed;
+        meh_testing::until(listed, |listed| *listed == last).await;
+        let held = async || github.holds_back_from.receiver_count();
+        meh_testing::until(held, |held| *held > 0).await;
+        let left = app.post::<Value>("/v1/github/leave", &json!({})).await;
+        github.holds_back_from.send_replace(None);
+        left
     };
     let (late, left) = tokio::join!(list(60), leave);
     left.unwrap();

@@ -124,7 +124,6 @@ mod tests {
     #[test]
     fn this_computer_can_be_measured() {
         let mut meter = Meter::new(std::env::temp_dir()).unwrap();
-        std::thread::sleep(meter.wait());
         let load = meter.read();
         assert!(load.cores >= 1, "{load:?}");
         for room in [load.memory, load.disk] {
