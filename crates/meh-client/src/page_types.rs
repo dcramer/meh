@@ -1,4 +1,5 @@
 use crate::{
+    column::Column,
     on_page::OnPage,
     said::Said,
     sidebar::{self, State},
@@ -25,6 +26,8 @@ use ts_rs::{Config, TS, TypeVisitor};
 
 const TYPES: &str = "../../web/conversation/src/proto.ts";
 const SAMPLES: &str = "../../web/conversation/test/from-rust.ts";
+const COLUMN_FOR_THE_PAGE: &str = "../../web/conversation/src/column.css";
+const COLUMN_FOR_SWIFT: &str = "../../ios/Meh/Column.swift";
 const WIDTH: usize = 100;
 
 struct Types {
@@ -419,6 +422,44 @@ fn types() -> String {
         .written()
 }
 
+fn column_for_the_page() -> String {
+    let sizes =
+        |Column { margin, bleed }: Column| format!("--margin: {margin}px; --bleed: {bleed}px;");
+    format!(
+        ":root {{ --reading: {}px; {} }}\n@media (max-width: {}px) {{ :root {{ {} }} }}\n",
+        Column::READING,
+        sizes(Column::WIDE),
+        Column::NARROW_UP_TO,
+        sizes(Column::NARROW),
+    )
+}
+
+fn column_for_swift() -> String {
+    let made =
+        |Column { margin, bleed }: Column| format!("Column(margin: {margin}, bleed: {bleed})");
+    format!(
+        "import CoreGraphics
+
+struct Column: Equatable, Sendable {{
+    static let reading: CGFloat = {}
+    static let narrow = {}
+    static let wide = {}
+
+    let margin: CGFloat
+    let bleed: CGFloat
+
+    static func within(_ width: CGFloat) -> Column {{ width <= {} ? narrow : wide }}
+
+    var besideGround: CGFloat {{ margin - bleed }}
+}}
+",
+        Column::READING,
+        made(Column::NARROW),
+        made(Column::WIDE),
+        Column::NARROW_UP_TO,
+    )
+}
+
 fn is_up_to_date(file: &str, content: &str) {
     if std::env::var_os("MEH_WRITE_TYPES").is_some() {
         std::fs::write(file, content).unwrap();
@@ -439,4 +480,10 @@ fn the_page_has_these_types() {
 #[test]
 fn the_page_checks_its_types_against_what_rust_sends() {
     is_up_to_date(SAMPLES, &samples());
+}
+
+#[test]
+fn every_app_lines_up_with_the_pages_column() {
+    is_up_to_date(COLUMN_FOR_THE_PAGE, &column_for_the_page());
+    is_up_to_date(COLUMN_FOR_SWIFT, &column_for_swift());
 }

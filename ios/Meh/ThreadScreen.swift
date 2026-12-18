@@ -11,7 +11,7 @@ struct ThreadScreen: View {
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
-    private var bleed: CGFloat { Layout.bleed(in: width) }
+    private var column: Column { .within(width) }
     private var info: ThreadInfo? { gateway.threads[thread] }
 
     var body: some View {
@@ -34,11 +34,11 @@ struct ThreadScreen: View {
                 if let away { AwayLine(words: away) }
                 composer
             }
-            .frame(maxWidth: Layout.reading + Layout.margin * 2)
+            .frame(maxWidth: Column.reading + column.margin * 2)
         }
         .background(look.ink)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .environment(\.bleed, bleed)
+        .environment(\.column, column)
         .onAppear { host.setGround(look) }
         .task(id: thread) { await sayForShot() }
         .onChange(of: isJoined, initial: true) { gateway.tell(["ask": "join", "on": isJoined]) }
@@ -134,9 +134,9 @@ struct ThreadScreen: View {
         .overlay(alignment: .top) {
             if isJoined { Rectangle().fill(look.line).frame(height: 1) }
         }
-        .padding(.horizontal, Layout.margin - bleed)
+        .padding(.horizontal, column.besideGround)
         .padding(.top, isJoined ? 0 : 6)
-        .padding(.bottom, Layout.margin - bleed)
+        .padding(.bottom, column.besideGround)
     }
 
     private var field: some View {
@@ -147,7 +147,7 @@ struct ThreadScreen: View {
                 .lineLimit(1...6)
                 .focused($typing)
                 .padding(.vertical, 11)
-                .padding(.leading, bleed)
+                .padding(.leading, column.bleed)
                 .named("Message")
             HStack(spacing: 0) {
                 if !gateway.speech.talks(in: thread) { AttachButton(draft: thread) }
@@ -212,6 +212,7 @@ private struct Cover: View {
 
 private struct AwayLine: View {
     let words: String
+    @Environment(\.column) private var column
     @Environment(\.look) private var look
 
     var body: some View {
@@ -221,7 +222,7 @@ private struct AwayLine: View {
             Spacer(minLength: 0)
         }
         .foregroundStyle(look.quiet)
-        .padding(.horizontal, Layout.margin)
+        .padding(.horizontal, column.margin)
         .padding(.vertical, 8)
         .accessibilityElement(children: .combine)
         .named("Unreachable")
@@ -231,7 +232,7 @@ private struct AwayLine: View {
 private struct NextBar: View {
     let title: String
     let action: () -> Void
-    @Environment(\.bleed) private var bleed
+    @Environment(\.column) private var column
     @Environment(\.look) private var look
 
     var body: some View {
@@ -248,13 +249,13 @@ private struct NextBar: View {
                 Spacer(minLength: 0)
                 Icon(name: "arrow-right").foregroundStyle(look.quiet)
             }
-            .padding(.horizontal, bleed)
+            .padding(.horizontal, column.bleed)
             .frame(minHeight: Size.row)
             .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.card))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, Layout.margin - bleed)
+        .padding(.horizontal, column.besideGround)
         .padding(.top, 6)
         .named("Next")
     }
@@ -263,7 +264,7 @@ private struct NextBar: View {
 private struct TroubleBar: View {
     let words: String
     let dismiss: () -> Void
-    @Environment(\.bleed) private var bleed
+    @Environment(\.column) private var column
     @Environment(\.look) private var look
 
     var body: some View {
@@ -276,9 +277,9 @@ private struct TroubleBar: View {
                 .buttonStyle(.plain)
                 .named("Hide")
         }
-        .padding(bleed)
+        .padding(column.bleed)
         .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.card))
-        .padding(.horizontal, Layout.margin - bleed)
+        .padding(.horizontal, column.besideGround)
         .padding(.top, 6)
         .named("Trouble")
     }

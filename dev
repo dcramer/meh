@@ -12,8 +12,9 @@ usage() {
 ./dev test --staged     the same for exactly what's staged, leaving out tests of what it can't affect.
                         A command after it runs instead: ./dev test --staged ./dev test leaves out nothing
 ./dev test --clean      what a release checks first, for the last commit, as on GitHub's computers
-./dev types             write the conversation page's types, web/conversation/src/proto.ts, from the ones in Rust,
-                        and samples of what Rust sends that they are checked against
+./dev types             write what the conversation page and the apps around it share, from Rust: the page's types,
+                        web/conversation/src/proto.ts, samples of what Rust sends that they are checked
+                        against, and the column that text and composer line up in, for CSS and Swift
 ./dev audit             look for known security problems in what meh is built from, and Rust packages that
                         aren't from crates.io. Needs the network
 ./dev look              use a throwaway copy on a hidden display, with pretend agents

@@ -8,7 +8,7 @@ struct NewThreadScreen: View {
     @State private var project: String?
     @State private var starting = false
     @State private var trouble: String?
-    @Environment(\.bleed) private var bleed
+    @Environment(\.column) private var column
     @FocusState private var typing: Bool
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
@@ -68,7 +68,7 @@ struct NewThreadScreen: View {
             .foregroundStyle(look.text)
             .lineLimit(3...12)
             .focused($typing)
-            .padding(.horizontal, bleed)
+            .padding(.horizontal, column.bleed)
             .padding(.top, 12)
             .named("Message")
             HStack(alignment: .bottom, spacing: 0) {
@@ -94,7 +94,7 @@ struct NewThreadScreen: View {
             .padding(.leading, 2)
         }
         .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.frame))
-        .padding(.horizontal, -bleed)
+        .padding(.horizontal, -column.bleed)
     }
 
     private var send: some View {

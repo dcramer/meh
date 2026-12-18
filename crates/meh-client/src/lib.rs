@@ -6,6 +6,7 @@ pub mod blocks;
 pub mod board;
 pub mod cache;
 pub mod changes;
+pub mod column;
 pub mod compose;
 pub mod connectors;
 pub mod conversation;

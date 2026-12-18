@@ -15,13 +15,14 @@ const BUILT_INTO_NOTHING = [
 const ALSO_READ_BY = [
   { files: /^agents\//, crates: ['mehd'] },
   { files: /^web\/conversation\//, crates: [APP, PAGES], browser: true },
-  { files: /^web\/conversation\/(src\/proto|test\/from-rust)\.ts$/, crates: ['meh-client'] },
+  { files: /^web\/conversation\/(src\/proto\.ts|src\/column\.css|test\/from-rust\.ts)$/, crates: ['meh-client'] },
   { files: /^scripts\/(pages\.sh|packages\.sh|packages-to-install\.mjs)$/, crates: [PAGES] },
   { files: /^crates\/meh-extensions\/(meh\.d\.ts|starter\/)/, crates: ['mehd'] },
   { files: /^crates\/meh-app\/assets\/licenses\.json$/, crates: ['meh-desktop'] },
   { files: /^scripts\/version\.sh$/, crates: ['meh-version'] },
   { files: /^web\/site\/src\/content\/docs\/docs\/api\.mdx$/, crates: ['mehd'] },
   { files: /^web\/site\/src\/content\/docs\/docs\/extension-spec\.mdx$/, crates: ['meh-extensions'] },
+  { files: /^ios\/Meh\/Column\.swift$/, crates: ['meh-client'] },
   { files: /^ios\/Meh\/Assets\.xcassets\/Icons\//, crates: ['meh-phone'] },
 ];
 

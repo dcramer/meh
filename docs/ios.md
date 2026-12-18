@@ -73,7 +73,8 @@ The first design was made as screenshots in December 2026. These are its decisio
   size. `Kit.swift` has the pieces. An icon the Rust side can name needs its drawing in `Assets.xcassets/Icons`, and a
   test in `meh-phone` checks that.
 - **The composer lines up with the page.** Its ground goes as far as a card's and its words start where the
-  conversation's do. `Layout.bleed` follows `--bleed` in the page's styles.
+  conversation's do. `Column.swift` and the page's `column.css` are both written from `meh-client/src/column.rs`,
+  by `./dev types`.
 - **Dragging the conversation puts the keyboard away,** as soon as the drag starts. The page can't see a touch
   inside a frame, so the app listens for the drag beside WebKit's own gestures. The keyboard can't follow the
   finger, as it does in Messages.

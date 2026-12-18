@@ -11,16 +11,12 @@ struct Layout {
     static let sidebar: CGFloat = 280
     static let readable: CGFloat = 320
     static let roomBeside: CGFloat = 56
-    static let reading: CGFloat = 700
     static let margin: CGFloat = 16
     static let form: CGFloat = 640
-    static let pageIsNarrow: CGFloat = 520
     static let narrow: CGFloat = 440
 
     let size: CGSize
     let seam: Seam?
-
-    static func bleed(in width: CGFloat) -> CGFloat { width > pageIsNarrow ? 12 : 10 }
 
     var hasColumns: Bool { size.width >= Self.sidebar + Self.readable }
     var sidebarWidth: CGFloat { seam?.from ?? Self.sidebar }
@@ -29,7 +25,7 @@ struct Layout {
 
 extension EnvironmentValues {
     @Entry var sidebarIsBeside = false
-    @Entry var bleed: CGFloat = 10
+    @Entry var column = Column.narrow
 }
 
 struct Shell: View {

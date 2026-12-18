@@ -1,4 +1,5 @@
 @import "./look.css";
+@import "./column.css";
 
 :root {
   --pace: 1;
@@ -11,9 +12,6 @@
   --rise: 6px;
   --ground: var(--deep);
   --chip: var(--raise-2);
-  --reading: 700px;
-  --margin: 24px;
-  --bleed: 12px;
   --mark: 14px;
   --indent: 22px;
   --row: min(var(--reading), 100vw - 2 * var(--margin));
@@ -484,7 +482,6 @@ kbd { font: 600 12px/20px var(--mono); color: var(--quiet); background: var(--ke
   .unsent .tray-note { max-width: none; white-space: normal; }
 }
 @media (max-width: 520px) {
-  :root { --margin: 16px; --bleed: 10px; }
   .entry.line { margin-left: 0; }
   .theirs .what { padding-left: calc(6px + var(--mark)); }
   .theirs .from { margin-left: calc(-6px - var(--mark)); }

@@ -16,6 +16,7 @@ use gpui_kit::{
 use meh_client::{
     attached,
     blocks::decode,
+    column::Column,
     compose::{self, Start},
     limits,
     outbox::is_starting,
@@ -43,7 +44,6 @@ use std::{
 
 const LONG_PASTE: usize = 2_000;
 const MOST_ROWS: usize = 14;
-const WIDEST: f32 = 700.;
 const MODELS_AGAIN_AFTER: Duration = Duration::from_secs(10);
 
 #[derive(Clone)]
@@ -711,20 +711,8 @@ impl Shell {
         .detach();
     }
 
-    fn bleed(&self) -> Pixels {
-        if self.room.get() <= px(520.) {
-            px(10.)
-        } else {
-            px(12.)
-        }
-    }
-
-    pub fn margin(&self) -> Pixels {
-        if self.room.get() <= px(520.) {
-            px(16.)
-        } else {
-            px(24.)
-        }
+    fn column(&self) -> Column {
+        Column::within(self.room.get().into())
     }
 
     fn running(&self, cx: &App) -> Option<ThreadId> {
@@ -903,9 +891,10 @@ impl Shell {
             None => (None, send.into_any_element()),
         };
         let place = self.chips.clone();
-        let bleed = self.bleed();
-        let margin = self.margin() - bleed;
-        let widest = px(WIDEST) + bleed * 2.;
+        let column = self.column();
+        let bleed = px(column.bleed);
+        let margin = px(column.beside_ground());
+        let widest = px(column.widest_ground());
         let chips = div()
             .flex()
             .items_center()
@@ -1017,16 +1006,16 @@ impl Shell {
     }
 
     pub fn render_tip(&self) -> Div {
-        let bleed = self.bleed();
+        let column = self.column();
         div()
             .flex()
             .justify_center()
-            .px(self.margin() - bleed)
+            .px(px(column.beside_ground()))
             .child(
                 div()
                     .w_full()
-                    .max_w(px(WIDEST) + bleed * 2.)
-                    .px(bleed)
+                    .max_w(px(column.widest_ground()))
+                    .px(px(column.bleed))
                     .child(self.tips.clone()),
             )
     }

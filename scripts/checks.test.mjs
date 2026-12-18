@@ -33,7 +33,7 @@ test('words build nothing', () => {
 
 test('the page is tested in a browser and in the app', () => {
   assert.deepEqual(tested('web/conversation/src/turns.ts'), ['meh-app', 'meh-pages', 'browser']);
-  for (const written of ['src/proto.ts', 'test/from-rust.ts']) {
+  for (const written of ['src/proto.ts', 'src/column.css', 'test/from-rust.ts']) {
     assert.deepEqual(tested(`web/conversation/${written}`), ['meh-app', 'meh-client', 'meh-pages', 'browser']);
   }
   assert.deepEqual(tested('scripts/packages.sh', 'scripts/packages-to-install.mjs'), ['meh-pages']);
