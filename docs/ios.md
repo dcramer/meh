@@ -28,7 +28,7 @@ It keeps only `paired.json` and its key, in Application Support.
 
 The first design was made as screenshots in December 2026. These are its decisions:
 
-- **Threads are in a sidebar on the left,** as on the desktop: Pinned first, then each project. The app opens
+- **Threads are in a sidebar on the left,** as on the desktop: pinned ones first, without a heading, then each project. The app opens
   with it out. The button at the top left of every screen, or a swipe from the left, brings it back.
   It slides over the thread and leaves 56 points of it showing, so it works the same on the Mac.
 - **Jump to anything** is the field at the top of the sidebar. It narrows the list in place, and finds
@@ -56,8 +56,13 @@ The first design was made as screenshots in December 2026. These are its decisio
 - **Notifications** have at most four actions, which is Apple's limit: the first three choices, plus a
   text action for your own words. One per question, never repeated. With previews hidden they say only
   "A thread needs you". The badge counts threads that need you.
-- **The same scale as the desktop:** Geist at 22, 15, 13 and 12. Rows grow to 44 points so they're easy
-  to tap, but the type stays the same size.
+- **It looks like the desktop.** Only the layout is its own: [DESIGN.md](../DESIGN.md#the-same-in-every-app) says
+  what's shared. Geist at 22, 15, 13 and 12, the same marks on the right of a row, the same icons, never SF Symbols,
+  and the same grouped rows in settings. Rows grow to 44 points so they're easy to tap, but the type stays the same
+  size. `Kit.swift` has the pieces. An icon the Rust side can name needs its drawing in `Assets.xcassets/Icons`, and a
+  test in `meh-phone` checks that.
+- **The composer lines up with the page.** Its ground goes as far as a card's and its words start where the
+  conversation's do. `Layout.bleed` follows `--bleed` in the page's styles.
 - **Dragging the conversation puts the keyboard away,** as soon as the drag starts. The page scrolls in a
   box of its own, which WebKit scrolls with a view the app can't reach, so the page says `dragged` and the
   app lets go of the composer. The keyboard can't follow the finger, as it does in Messages.

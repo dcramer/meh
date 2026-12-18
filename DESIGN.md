@@ -6,7 +6,7 @@ omitted:
   - section: spacing
     reason: There's no scale. ui.rs has the sizes of each part
   - section: components
-    reason: They're code, in crates/meh-app/src/ui.rs
+    reason: They're code, in crates/meh-app/src/ui.rs and ios/Meh/Kit.swift
 colors:
   primary: "#161719"
   on-primary: "#eceae6"
@@ -94,6 +94,36 @@ You give agents work and go do something else. So meh is made to be glanced at: 
 thing at most that catches your eye. All the character is in the drawings, and they stay out of the way of work.
 
 [How it looks](https://meh.tools/docs/look/) says the same to people who use it.
+
+### The same in every app
+
+The desktop app, the iPhone app and the conversation page are one product. **The layout fits the screen. The look
+doesn't change.** Someone who knows one app should read the other without learning anything.
+
+| The same everywhere | Up to each app |
+| --- | --- |
+| Colours, and what each one means | Where things go: a drawer, a column, a panel |
+| Typefaces, sizes, and which weight says what | How big the area is that you tap or click |
+| Marks: their shape, side, order and flash | What you do with it: point, swipe, type on keys |
+| Icons, so one thing has one drawing | What it leaves out for lack of room |
+| Corners, grounds, and how rows are grouped | The system's own menus, dialogs and keyboard |
+| Words: names, states, greetings, errors | Words about the device itself |
+
+- **Copy what's there, don't design it again.** Before you draw something in one app, look for it in the others. If it
+  exists, match it. If a platform's habit disagrees, such as SF Symbols or a tinted button, ours wins.
+- **Change one, change them all.** A new mark, icon, size or word goes to every app in the same commit. If it can't,
+  file an issue that says what's missing where.
+- **Decide it once, in Rust.** What a mark means, which icon stands for what and what a greeting says come from
+  [`meh-client`](crates/meh-client), and each app only draws them.
+- **A finger needs 44 points.** Give it that with space around the drawing, not with bigger type or a bigger icon.
+- **Compare before calling it done.** Put the same screen of both apps side by side, light and dark.
+
+| | Desktop | iPhone |
+| --- | --- | --- |
+| Colours | [`look.rs`](crates/meh-app/src/look.rs) | [`Look.swift`](ios/Meh/Look.swift) |
+| Type and corners | [`ui.rs`](crates/meh-app/src/ui.rs) | [`Type.swift`](ios/Meh/Type.swift) |
+| Marks, buttons, rows | [`ui.rs`](crates/meh-app/src/ui.rs), [`rows.rs`](crates/meh-app/src/rows.rs) | [`Kit.swift`](ios/Meh/Kit.swift) |
+| Icons | Lucide, and [`logos`](crates/meh-app/logos) | The same files, in [`Icons`](ios/Meh/Assets.xcassets/Icons) |
 
 ## Colors
 

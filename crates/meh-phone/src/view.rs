@@ -1,24 +1,14 @@
-use meh_client::{project_name, sidebar};
-use meh_link::{api::Index, pairing::DeviceKind};
-use meh_proto::{
-    id::{DeviceId, ThreadId},
-    thread::Mark,
+use meh_client::{
+    now_ms,
+    pleasantries::{Moment, say},
+    project_name, sidebar,
+    system::{System, device_icon},
 };
+use meh_link::api::Index;
+use meh_proto::id::{DeviceId, ThreadId};
 use serde_json::{Value, json};
 
-pub fn mark(mark: Mark) -> &'static str {
-    match mark {
-        Mark::NeedsYou => "needs_you",
-        Mark::Running => "running",
-        Mark::Waiting => "waiting",
-        Mark::Paused => "paused",
-        Mark::Failed => "failed",
-        Mark::Done => "done",
-        Mark::Idle => "idle",
-    }
-}
-
-fn state(state: sidebar::State) -> &'static str {
+pub fn state(state: sidebar::State) -> &'static str {
     match state {
         sidebar::State::NeedsYou => "needs_you",
         sidebar::State::Failed => "failed",
@@ -26,15 +16,6 @@ fn state(state: sidebar::State) -> &'static str {
         sidebar::State::Working => "working",
         sidebar::State::Later => "later",
         sidebar::State::Quiet => "quiet",
-    }
-}
-
-fn kind(kind: DeviceKind) -> &'static str {
-    match kind {
-        DeviceKind::Computer => "computer",
-        DeviceKind::App => "app",
-        DeviceKind::Phone => "phone",
-        DeviceKind::Script => "script",
     }
 }
 
@@ -54,6 +35,10 @@ pub fn device_name(index: &Index, device: DeviceId) -> String {
         .map_or_else(|| "A device".to_owned(), |it| it.name.clone())
 }
 
+fn icon(index: &Index, device: DeviceId) -> &'static str {
+    device_icon(index, device, System::of(index, device))
+}
+
 pub fn build(index: &Index, own: DeviceId, open: Option<ThreadId>) -> Value {
     let showing = sidebar::Showing {
         open,
@@ -70,15 +55,18 @@ pub fn build(index: &Index, own: DeviceId, open: Option<ThreadId>) -> Value {
                 .rows
                 .into_iter()
                 .map(|row| {
+                    let beside = row.project_beside_title();
                     json!({
+                        "beside": beside,
                         "thread": row.thread,
                         "title": row.title,
                         "state": state(row.state),
+                        "working": row.is_working,
                         "says": row.says,
-                        "depth": row.depth(),
+                        "branches_go_on": row.branches_go_on,
                         "project": row.project,
                         "detail": row.detail,
-                        "lasted": row.background.and_then(|it| it.lasted(meh_client::now_ms())),
+                        "lasted": row.background.and_then(|it| it.lasted(now_ms())),
                     })
                 })
                 .collect();
@@ -106,11 +94,11 @@ pub fn build(index: &Index, own: DeviceId, open: Option<ThreadId>) -> Value {
                 id.to_string(),
                 json!({
                     "title": summary.title,
-                    "mark": mark(summary.mark()),
                     "project": listed.project,
                     "project_name": project_name(index, listed.project),
                     "worker": listed.worker,
                     "worker_name": device_name(index, listed.worker),
+                    "worker_icon": icon(index, listed.worker),
                     "online": online,
                     "agent": profile.map(|it| agent(it.harness)),
                     "profile_name": profile.map(|it| it.name.clone()),
@@ -144,7 +132,7 @@ pub fn build(index: &Index, own: DeviceId, open: Option<ThreadId>) -> Value {
             json!({
                 "id": id,
                 "name": device.name,
-                "kind": kind(device.kind),
+                "icon": icon(index, *id),
                 "gateway": device.gateway.is_some(),
                 "you": *id == own,
                 "online": worker.map(|it| it.online).or(app.map(|it| it.online)).unwrap_or(false),
@@ -161,6 +149,9 @@ pub fn build(index: &Index, own: DeviceId, open: Option<ThreadId>) -> Value {
         .collect();
     json!({
         "heard": "view",
+        "greeting": say(Moment::NewThread, now_ms()),
+        "all_quiet": say(Moment::AllQuiet, now_ms()),
+        "workers": index.workers.len(),
         "sections": sections,
         "waiting": sidebar::waiting(index),
         "threads": threads,
@@ -196,4 +187,79 @@ pub fn names(index: &Index, own: DeviceId) -> Value {
         })
         .collect();
     json!({"devices": devices, "profiles": profiles, "models": {}})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_link::api::Listed;
+    use meh_proto::id::ProjectId;
+    use std::path::Path;
+
+    const ICONS: &str = "../../ios/Meh/Assets.xcassets/Icons";
+
+    fn has_drawing(icon: &str) -> bool {
+        let at = format!("{ICONS}/{icon}.imageset/{icon}.svg");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(at).exists()
+    }
+
+    fn thread(project: ProjectId, title: &str, parent: Option<ThreadId>, running: bool) -> Listed {
+        let summary = json!({
+            "seq": 1, "title": title, "profile": meh_proto::id::ProfileId::made_at(1),
+            "choice": {"model": "opus", "effort": null}, "parent": parent, "running": running,
+            "question": null, "waiting_since_ms": null, "paused_until_ms": null,
+            "auto_resume": false, "failed": false, "pr": null,
+            "usage": meh_proto::event::Usage::default(), "last_active_ms": 0,
+        });
+        Listed {
+            worker: DeviceId::made_at(1),
+            project,
+            summary: serde_json::from_value(summary).expect("a summary"),
+        }
+    }
+
+    #[test]
+    fn a_row_says_what_the_desktop_draws_from() {
+        let mut index = Index::default();
+        let project = ProjectId::made_at(1);
+        let (parent, child) = (ThreadId::made_at(1), ThreadId::made_at(2));
+        index
+            .threads
+            .insert(parent, thread(project, "Above", None, false));
+        index
+            .threads
+            .insert(child, thread(project, "Below", Some(parent), true));
+        index
+            .state
+            .projects
+            .insert(project, meh_link::shared::Project::default());
+        let view = build(&index, DeviceId::made_at(9), Some(child));
+        let rows = &view["sections"][0]["rows"];
+        assert_eq!(rows[0]["branches_go_on"], json!([]));
+        assert_eq!(rows[0]["working"], false);
+        assert_eq!(rows[1]["branches_go_on"], json!([false]));
+        assert_eq!(rows[1]["working"], true);
+        assert_eq!(rows[1]["state"], "working");
+    }
+
+    #[test]
+    fn the_phone_has_every_icon_it_is_told_to_draw() {
+        let index = Index::default();
+        let found = sidebar::jump(&index, "e", 0);
+        let places = found.iter().filter_map(|found| found.place.icon(&index));
+        let systems = System::ALL.map(System::icon);
+        let devices = [
+            "smartphone",
+            "terminal",
+            "laptop",
+            "server",
+            "plug",
+            "folder",
+        ];
+        let all: Vec<_> = places.chain(systems).chain(devices).collect();
+        assert!(all.len() > systems.len() + devices.len());
+        for icon in all {
+            assert!(has_drawing(icon), "{icon} isn't in the phone's icons");
+        }
+    }
 }

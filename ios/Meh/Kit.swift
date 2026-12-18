@@ -9,6 +9,8 @@ enum Motion {
     static let quick = curve(0.12)
     static let usual = curve(0.2)
     static let slow = curve(0.48)
+    static let halfAFlash = Animation.easeInOut(duration: 1.2)
+    static let dimmest = 0.3
 
     private static func curve(_ seconds: Double) -> Animation? {
         still ? nil : .timingCurve(0.2, 0.8, 0.2, 1, duration: seconds)
@@ -21,21 +23,45 @@ extension View {
     }
 }
 
+struct Press: ButtonStyle {
+    var whenOff = 1.0
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.7 : isEnabled ? 1 : whenOff)
+            .animation(Motion.quick, value: configuration.isPressed)
+    }
+}
+
+struct Icon: View {
+    let name: String
+    var size: CGFloat = 16
+
+    var body: some View {
+        Image(name)
+            .renderingMode(.template)
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
 struct IconButton: View {
-    let symbol: String
+    let icon: String
     let name: String
     let action: () -> Void
     @Environment(\.look) private var look
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 17, weight: .regular))
+            Icon(name: icon)
                 .foregroundStyle(look.quiet)
                 .frame(width: Size.row, height: Size.row)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(Press())
         .accessibilityLabel(name)
         .named(name)
     }
@@ -43,36 +69,36 @@ struct IconButton: View {
 
 struct StateMark: View {
     let state: RowState
+    var working = false
     @Environment(\.look) private var look
-    @State private var breathing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Group {
-            switch state {
-            case .needsYou: dot(look.needsYou)
-            case .failed: dot(look.failed)
-            case .unread: dot(look.news)
-            case .working:
-                ZStack {
-                    Circle().stroke(look.faint, lineWidth: 1.5).frame(width: 10, height: 10)
-                    Circle()
-                        .fill(look.quiet)
-                        .frame(width: 4, height: 4)
-                        .opacity(breathing ? 0.25 : 1)
-                        .onAppear {
-                            guard !Motion.still else { return }
-                            withAnimation(.easeInOut(duration: 1.2).repeatForever()) { breathing = true }
-                        }
+            if working && !reduceMotion && !Motion.still {
+                mark.phaseAnimator([1, Motion.dimmest]) { mark, light in
+                    mark.opacity(light)
+                } animation: { _ in
+                    Motion.halfAFlash
                 }
-            case .later:
-                Circle()
-                    .stroke(look.faint, style: StrokeStyle(lineWidth: 1.5, dash: [2, 2]))
-                    .frame(width: 10, height: 10)
-            case .quiet: Color.clear
+            } else {
+                mark
             }
         }
         .frame(width: 16, height: 16)
         .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private var mark: some View {
+        switch state {
+        case .needsYou: dot(look.needsYou)
+        case .failed: dot(look.failed)
+        case .unread: dot(look.news)
+        case .working: Icon(name: "circle", size: 10).foregroundStyle(look.quiet)
+        case .later: Icon(name: "circle-dashed", size: 10).foregroundStyle(look.faint)
+        case .quiet: Color.clear
+        }
     }
 
     private func dot(_ colour: Color) -> some View {
@@ -80,39 +106,104 @@ struct StateMark: View {
     }
 }
 
-struct MarkView: View {
-    let mark: Mark
+struct FailedLine: View {
+    let words: String
     @Environment(\.look) private var look
-    @State private var turned = false
 
     var body: some View {
-        Group {
-            switch mark {
-            case .needsYou:
-                Circle().fill(look.needsYou).frame(width: 8, height: 8)
-            case .running:
-                Circle()
-                    .trim(from: 0, to: 0.75)
-                    .stroke(look.news, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                    .frame(width: 11, height: 11)
-                    .rotationEffect(.degrees(turned ? 360 : 0))
-                    .onAppear {
-                        guard !Motion.still else { return }
-                        withAnimation(.linear(duration: 1.6).repeatForever(autoreverses: false)) { turned = true }
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Icon(name: "x")
+                .foregroundStyle(look.failed)
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+            Text(words)
+                .font(.control)
+                .foregroundStyle(look.text)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+struct SendButton: View {
+    let isOff: Bool
+    let action: () -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Button(action: action) {
+            Icon(name: "arrow-up")
+                .foregroundStyle(isOff ? look.faint : look.ink)
+                .frame(width: 32, height: 32)
+                .background(isOff ? look.raise3 : look.text, in: RoundedRectangle(cornerRadius: Rounded.control))
+                .frame(width: Size.row, height: Size.row)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(Press())
+        .disabled(isOff)
+        .accessibilityLabel("Send")
+        .named("Send")
+    }
+}
+
+struct RowGroup<Rows: View>: View {
+    let title: String
+    @ViewBuilder var rows: Rows
+    @Environment(\.look) private var look
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title)
+                .font(.heading)
+                .foregroundStyle(look.text)
+                .accessibilityAddTraits(.isHeader)
+            VStack(spacing: 2) { rows }
+                .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+        }
+    }
+}
+
+struct Panel<Content: View>: View {
+    @ViewBuilder var content: Content
+    @Environment(\.look) private var look
+
+    var body: some View {
+        content
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+            .background(look.panel)
+    }
+}
+
+struct Segments<Value: Hashable>: View {
+    let choices: [(value: Value, name: String)]
+    @Binding var chosen: Value
+    @Environment(\.look) private var look
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(choices, id: \.value) { one in
+                let isOn = chosen == one.value
+                Button {
+                    chosen = one.value
+                } label: {
+                    ZStack {
+                        Text(one.name).font(.sans(Size.control, .semibold)).hidden()
+                        Text(one.name).font(.sans(Size.control, isOn ? .semibold : .regular))
                     }
-            case .failed: symbol("xmark", look.failed)
-            case .done: symbol("checkmark", look.faint)
-            case .paused: symbol("pause", look.faint)
-            case .waiting: symbol("clock", look.faint)
-            case .idle: Color.clear
+                    .foregroundStyle(isOn ? look.text : look.quiet)
+                    .padding(.horizontal, 11)
+                    .frame(height: 40)
+                    .background(
+                        isOn ? (look.isDark ? look.raise3 : look.ink) : .clear,
+                        in: RoundedRectangle(cornerRadius: Rounded.control))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isOn ? .isSelected : [])
+                .named(one.name)
             }
         }
-        .frame(width: 16, height: 16)
-    }
-
-    private func symbol(_ name: String, _ colour: Color) -> some View {
-        Image(systemName: name)
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(colour)
+        .padding(2)
+        .background(look.isDark ? look.deep : look.raise2, in: RoundedRectangle(cornerRadius: Rounded.card))
     }
 }
