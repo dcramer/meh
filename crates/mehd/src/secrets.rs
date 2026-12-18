@@ -142,41 +142,50 @@ impl Secrets {
             .collect()
     }
 
-    pub fn settle(&self, state: &State, new: &mut BTreeMap<String, String>) -> io::Result<()> {
-        let keys = state.profiles.values().filter_map(key_of);
-        let servers = state.projects.iter();
-        let servers = servers.flat_map(|(id, project)| project_secrets(*id, project));
-        let connectors = state.connectors.iter();
-        let connectors = connectors.flat_map(|(id, connector)| connector_secrets(*id, connector));
-        let github = std::iter::once(GITHUB.to_owned());
-        let used = keys.chain(servers).chain(connectors).chain(github);
-        let used: BTreeSet<String> = used.collect();
-        let unused = |name: &String| !used.contains(name);
-        let held: Vec<_> = self.held.lock().unwrap().keys().cloned().collect();
-        for name in held.into_iter().filter(unused) {
-            self.set(&name, "")?;
-        }
-        for name in used {
-            if let Some(value) = new.remove(&name) {
-                self.set(&name, &value)?;
-            }
-        }
-        Ok(())
+    pub fn keep(&self, state: &State, new: &BTreeMap<String, String>) -> io::Result<()> {
+        let used = used(state);
+        let new = new.iter().filter(|(name, _)| used.contains(*name));
+        self.edit(|held| held.extend(new.map(|(name, value)| (name.clone(), value.clone()))))
+    }
+
+    pub fn forget_unused(&self, state: &State) -> io::Result<()> {
+        let used = used(state);
+        self.edit(|held| held.retain(|name, _| used.contains(name)))
     }
 
     pub fn set(&self, name: &str, value: &str) -> io::Result<()> {
+        self.edit(|held| {
+            if value.is_empty() {
+                held.remove(name);
+            } else {
+                held.insert(name.to_owned(), value.to_owned());
+            }
+        })
+    }
+
+    fn edit(&self, edit: impl FnOnce(&mut BTreeMap<String, String>)) -> io::Result<()> {
         let mut held = self.held.lock().unwrap();
         let mut new = held.clone();
-        if value.is_empty() {
-            new.remove(name);
-        } else {
-            new.insert(name.to_owned(), value.to_owned());
+        edit(&mut new);
+        if new == *held {
+            return Ok(());
         }
         let bytes = serde_json::to_vec(&new)?;
         aside(|| replace_private(&self.path, &bytes))?;
         *held = new;
         Ok(())
     }
+}
+
+pub fn used(state: &State) -> BTreeSet<String> {
+    let keys = state.profiles.values().filter_map(key_of);
+    let servers = state.projects.iter();
+    let servers = servers.flat_map(|(id, project)| project_secrets(*id, project));
+    let connectors = state.connectors.iter();
+    let connectors = connectors.flat_map(|(id, connector)| connector_secrets(*id, connector));
+    let github = std::iter::once(GITHUB.to_owned());
+    let used = keys.chain(servers).chain(connectors).chain(github);
+    used.collect()
 }
 
 #[cfg(test)]

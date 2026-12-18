@@ -312,11 +312,16 @@ impl Store {
         .collect()
     }
 
-    pub fn mark_deleted(&self, thread: ThreadId, worker: DeviceId) -> Result<()> {
-        self.durable.execute(
-            "INSERT OR IGNORE INTO deletions (thread, worker) VALUES (?1, ?2)",
-            params![thread.to_string(), worker.to_string()],
-        )?;
+    pub fn delete_later(&self, thread: ThreadId, worker: DeviceId) -> Result<()> {
+        let id = thread.to_string();
+        self.durable.all_or_nothing(|db| {
+            db.execute(
+                "INSERT OR IGNORE INTO deletions (thread, worker) VALUES (?1, ?2)",
+                params![id, worker.to_string()],
+            )?;
+            db.execute("DELETE FROM threads WHERE id = ?1", [&id])?;
+            Ok(())
+        })?;
         Ok(())
     }
 

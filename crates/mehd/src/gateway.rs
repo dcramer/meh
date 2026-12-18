@@ -16,6 +16,7 @@ use crate::{
     now_ms,
     secrets::{
         GITHUB, Secrets, chatgpt_name, is_chatgpt, key_name, key_of, project_secrets, secret_name,
+        used,
     },
     worker::Worker,
 };
@@ -97,7 +98,7 @@ pub enum GatewayError {
     SignIn(#[from] sign_in::Error),
     #[error("the gateway couldn't save that: {0}")]
     Store(#[from] StoreError),
-    #[error("the gateway's key or certificate: {0}")]
+    #[error("the gateway's key, certificate or secrets: {0}")]
     Io(#[from] std::io::Error),
 }
 
@@ -954,6 +955,7 @@ impl Gateway {
             return Ok(did);
         }
         let gone = core.gone_in(next.state());
+        core.secrets.keep(next.state(), &core.new_secrets)?;
         core.store.put_changes(&newer, &gone)?;
         core.shared = next;
         core.index.state = core.shared.state().clone();
@@ -978,16 +980,24 @@ impl Gateway {
             );
         }
         self.tell(News::State { state, newest });
-        self.settle(core)?;
+        self.tidy(core);
         Ok(did)
     }
 
     fn settle(&self, core: &mut Core) -> Result<()> {
+        let kept = core.secrets.keep(&core.index.state, &core.new_secrets);
+        self.tidy(core);
+        Ok(kept?)
+    }
+
+    fn tidy(&self, core: &mut Core) {
         let before = core.secrets.chatgpts();
         let sign_ins = core.secrets.sign_ins();
-        let settled = core
-            .secrets
-            .settle(&core.index.state, &mut core.new_secrets);
+        let used = used(&core.index.state);
+        core.new_secrets.retain(|name, _| !used.contains(name));
+        if let Err(error) = core.secrets.forget_unused(&core.index.state) {
+            meh_telemetry::report!(error, "couldn't forget the secrets nothing uses");
+        }
         core.lend();
         for (name, kept) in before {
             if core.secrets.get(&name).is_none()
@@ -1004,7 +1014,6 @@ impl Gateway {
             }
         }
         self.show_sign_ins(core);
-        Ok(settled?)
     }
 
     fn revoke(&self, session: Session) {
@@ -1885,8 +1894,8 @@ impl Gateway {
         {
             Err(GatewayError::Offline(_)) if deleting => {
                 let mut core = self.core();
-                core.store.mark_deleted(thread, worker)?;
-                self.forget(&mut core, thread)?;
+                core.store.delete_later(thread, worker)?;
+                self.unlist(&mut core, thread);
                 Ok(Value::Null)
             }
             result => result,
@@ -2133,7 +2142,7 @@ fn another_name(state: &State, device: &Introduction) -> Option<String> {
 mod tests {
     use super::*;
     use crate::aside::tests::{goes_on_while_locked, locked};
-    use meh_link::pairing::Joining;
+    use meh_link::{pairing::Joining, shared::McpServer};
     use meh_proto::{
         event::{EventKind, ModelChoice},
         hlc::Clock,
@@ -2317,11 +2326,9 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn a_device_that_couldnt_be_removed_keeps_all_it_had() {
-        let bench = Bench::new();
+    fn with_a_thread(bench: &Bench) -> (DeviceId, u64, ThreadId) {
         let gateway = &bench.gateway;
-        let worker = DeviceId::made_at(2);
+        let (worker, thread) = (DeviceId::made_at(2), ThreadId::made_at(1));
         let device = Introduction {
             id: worker,
             key: DeviceKey::generate().public(),
@@ -2343,18 +2350,22 @@ mod tests {
             at_ms: 0,
             kind: created,
         });
-        let (link, _orders) = gateway.link(worker);
+        let (link, _) = gateway.link(worker);
         let has_a_thread = Report::Hello {
             info: WorkerInfo::default(),
-            threads: [(
-                ThreadId::made_at(1),
-                (ProjectId::made_at(1), summary.unwrap()),
-            )]
-            .into(),
+            threads: [(thread, (ProjectId::made_at(1), summary.unwrap()))].into(),
             projects: BTreeMap::new(),
             profiles: BTreeMap::new(),
         };
         gateway.report(worker, link, vec![has_a_thread]).unwrap();
+        (worker, link, thread)
+    }
+
+    #[test]
+    fn a_device_that_couldnt_be_removed_keeps_all_it_had() {
+        let bench = Bench::new();
+        let gateway = &bench.gateway;
+        let (worker, ..) = with_a_thread(&bench);
         let before = bench.shown();
         assert_eq!(before.1.len(), 1);
 
@@ -2374,6 +2385,114 @@ mod tests {
         assert_eq!(bench.after_a_restart(), bench.shown());
         let store = Store::open(&bench.database()).unwrap();
         assert!(store.workers().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_thread_that_couldnt_be_deleted_isnt_deleted_later() {
+        let bench = Bench::new();
+        let gateway = &bench.gateway;
+        let (worker, link, thread) = with_a_thread(&bench);
+        gateway.unlink(worker, link);
+        let before = bench.shown();
+        let delete = || gateway.command(gateway.id(), thread, ThreadCommand::Delete);
+        let deletions = || {
+            let store = Store::open(&bench.database()).unwrap();
+            store.deletions(worker).unwrap()
+        };
+        let database = bench.refuse("DELETE ON threads");
+        let error = delete().await.unwrap_err();
+        assert!(error.to_string().contains("disk full"), "{error}");
+        allow(&database);
+        assert_eq!(bench.shown(), before);
+        assert_eq!(bench.after_a_restart(), before);
+        assert!(deletions().is_empty());
+
+        delete().await.unwrap();
+        assert!(gateway.index().threads.is_empty());
+        assert_eq!(bench.after_a_restart(), bench.shown());
+        assert_eq!(deletions(), [thread]);
+    }
+
+    #[test]
+    fn a_profile_isnt_saved_without_its_key_nor_loses_it() {
+        let mut bench = Bench::new();
+        let gateway = bench.gateway.clone();
+        let (before, own) = (bench.shown(), gateway.id());
+        let (harness, account) = (Harness::Codex, Account::key("sk-good-4f2a"));
+        let id = ProfileId::made_at(1);
+        let name = key_name(harness, "4f2a");
+        let key = "sk-good-4f2a".to_owned();
+        gateway.core().new_secrets.insert(name.clone(), key.clone());
+        let profile = Op::Profile {
+            id,
+            harness,
+            account,
+        };
+        let add = [bench.sign(profile, now_ms())];
+
+        let in_the_way = gateway.folder().join("secrets.new");
+        std::fs::create_dir(&in_the_way).unwrap();
+        gateway.change(own, &add).unwrap_err();
+        std::fs::remove_dir(&in_the_way).unwrap();
+        assert_eq!(bench.shown(), before);
+        assert_eq!(bench.after_a_restart(), before);
+
+        let database = bench.refuse("INSERT ON changes");
+        gateway.change(own, &add).unwrap_err();
+        allow(&database);
+        let other = project(ProjectId::made_at(1), "api");
+        gateway.set(other).unwrap();
+        assert_eq!(gateway.core().secrets.get(&name), None);
+
+        gateway.change(own, &add).unwrap();
+        assert!(gateway.index().state.profiles.contains_key(&id));
+        assert_eq!(bench.after_a_restart(), bench.shown());
+        let kept = Secrets::open(&gateway.folder().join("secrets.json")).unwrap();
+        assert_eq!(kept.get(&name), Some(key));
+    }
+
+    #[test]
+    fn a_secret_that_couldnt_be_kept_doesnt_turn_up_later() {
+        let bench = Bench::new();
+        let gateway = &bench.gateway;
+        let id = ProjectId::made_at(1);
+        gateway.set(project(id, "api")).unwrap();
+        let server = |name: &str| {
+            let secrets = vec!["TOKEN".to_owned()];
+            let (command, args) = ("docs".to_owned(), vec![]);
+            let server = McpServer::Command {
+                command,
+                args,
+                secrets,
+            };
+            let project = &mut gateway.core().index.state.projects;
+            let servers = &mut project.get_mut(&id).unwrap().servers;
+            servers.insert(name.to_owned(), server);
+        };
+        server("docs");
+        let set = |value| gateway.set_secret(gateway.id(), id, "TOKEN", value);
+        let held = || gateway.core().secrets.get(&secret_name(id, "TOKEN"));
+        set("old").unwrap();
+        let in_the_way = gateway.folder().join("secrets.new");
+        std::fs::create_dir(&in_the_way).unwrap();
+        set("new").unwrap_err();
+        std::fs::remove_dir(&in_the_way).unwrap();
+        gateway.settle(&mut gateway.core()).unwrap();
+        assert_eq!(held().as_deref(), Some("old"));
+    }
+
+    #[test]
+    fn a_setting_that_was_saved_isnt_reported_as_failed() {
+        let bench = Bench::new();
+        let gateway = &bench.gateway;
+        gateway.core().secrets.set("unused", "old").unwrap();
+        let in_the_way = gateway.folder().join("secrets.new");
+        std::fs::create_dir(&in_the_way).unwrap();
+        gateway.set(project(ProjectId::made_at(1), "api")).unwrap();
+        assert_eq!(gateway.index().state.projects.len(), 1);
+        std::fs::remove_dir(&in_the_way).unwrap();
+        gateway.set(project(ProjectId::made_at(2), "web")).unwrap();
+        assert_eq!(gateway.core().secrets.get("unused"), None);
     }
 
     #[test]
