@@ -48,6 +48,7 @@ pub async fn run(reach: &Reach, asked: StartThread, out: Out) -> Result<()> {
         choice,
         content: vec![Block::text(prompt)],
         parent: None,
+        sender: None,
         title: asked.title,
     };
     let _: Value = reach.post("/v1/threads", &start).await?;

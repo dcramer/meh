@@ -535,6 +535,7 @@ impl Shell {
             choice,
             content,
             parent: None,
+            sender: None,
             title: None,
         });
         let id = start.id;

@@ -235,6 +235,7 @@ mod tests {
             },
             content: vec![Block::text(text)],
             parent: None,
+            sender: None,
             title: None,
         }
     }

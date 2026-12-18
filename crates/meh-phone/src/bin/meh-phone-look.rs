@@ -111,6 +111,7 @@ async fn start(link: &Link, project: ProjectId, title: &str, words: &str) -> Res
         choice: compose::choice(&index, project, profile, &[]),
         content: vec![Block::Text { text: words.into() }],
         parent: None,
+        sender: None,
         title: Some(title.into()),
     };
     link.start_thread(start).await?;

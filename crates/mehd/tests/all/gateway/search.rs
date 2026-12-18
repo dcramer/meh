@@ -49,6 +49,7 @@ impl Two {
             },
             content: vec![Block::text(text)],
             parent: None,
+            sender: None,
             title: Some(format!("On {text}")),
         };
         let id = start.id;

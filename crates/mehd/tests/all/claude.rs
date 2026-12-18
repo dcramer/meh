@@ -183,6 +183,7 @@ async fn run(way: Way, given: Given, network: &Network) -> Vec<Asked> {
         root: dir.join("trees"),
         from: "main".into(),
         parent: None,
+        sender: None,
         content: vec![Block::text("Fix the token refresh race")],
         device: None,
     };

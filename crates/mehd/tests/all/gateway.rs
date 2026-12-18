@@ -555,6 +555,7 @@ impl Remote {
             },
             content: vec![Block::text(text)],
             parent: None,
+            sender: None,
             title: None,
         };
         let id: ThreadId = self.app.post("/v1/threads", &start).await.unwrap();
@@ -811,6 +812,7 @@ async fn a_project_is_cloned_once_into_the_folder_you_chose() {
         },
         content: vec![Block::text("three")],
         parent: None,
+        sender: None,
         title: None,
     };
     let gone = r.app.post::<ThreadId>("/v1/threads", &start).await;
@@ -1337,6 +1339,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         },
         content: vec![Block::text("Parent")],
         parent: None,
+        sender: None,
         title: Some("Parent".into()),
     };
     let parent: ThreadId = remote.app.post("/v1/threads", &start).await.unwrap();
@@ -1476,7 +1479,8 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
             .iter()
             .filter(|event| is_from_the_parent(event))
             .count(),
-        1
+        2,
+        "its task, and what it was told later"
     );
     let (thread, title) = (child, "Train it".to_owned());
     let said = here.worker().after(parent, 0, 1000).unwrap();
@@ -1612,6 +1616,7 @@ async fn a_computer_refuses_what_is_for_another_groups_projects() {
         },
         content: vec![Block::text("Hi")],
         parent: None,
+        sender: None,
         title: None,
     };
     let refused = async |on: Where| {

@@ -214,6 +214,7 @@ async fn try_with(plan: bool) {
         root: dir.join("trees"),
         from: "main".into(),
         parent: None,
+        sender: None,
         content: vec![Block::text("Go")],
         device: None,
     };

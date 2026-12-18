@@ -90,6 +90,7 @@ impl Desk {
             choice: own.choice,
             content: vec![Block::text(prompt)],
             parent: None,
+            sender: None,
             title: Some(title.to_owned()),
         };
         self.start(new, None, Some(person)).await.map(drop)

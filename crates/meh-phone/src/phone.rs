@@ -756,6 +756,7 @@ impl Actor {
             choice: compose::choice(&self.index, project, profile, &[]),
             content: vec![Block::Text { text: text.clone() }],
             parent: None,
+            sender: None,
             title: None,
         };
         let (asked, done) = (link.start_thread(start), self.done.clone());

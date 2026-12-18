@@ -97,6 +97,7 @@ impl Bench {
             root: self.dir.join("trees"),
             from: "main".into(),
             parent: None,
+            sender: None,
             content: vec![Block::text(say)],
             device: None,
         }

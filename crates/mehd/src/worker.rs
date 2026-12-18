@@ -122,6 +122,7 @@ pub struct NewThread {
     pub root: PathBuf,
     pub from: String,
     pub parent: Option<ThreadId>,
+    pub sender: Option<Sender>,
     pub content: Vec<Block>,
     pub device: Option<DeviceId>,
     pub setup: Setup,
@@ -468,7 +469,8 @@ impl Worker {
                 .store
                 .with(|store| store.was_told_anything(thread))?;
             if !was_told {
-                self.send(thread, new.content, new.device).await?;
+                self.say_first(thread, new.content, new.device, new.sender)
+                    .await?;
             }
             return Ok(thread);
         }
@@ -510,8 +512,22 @@ impl Worker {
             summary,
         });
         self.run(thread, self.shared.actor(thread)?);
-        self.send(thread, new.content, new.device).await?;
+        self.say_first(thread, new.content, new.device, new.sender)
+            .await?;
         Ok(thread)
+    }
+
+    async fn say_first(
+        &self,
+        thread: ThreadId,
+        content: Vec<Block>,
+        device: Option<DeviceId>,
+        sender: Option<Sender>,
+    ) -> Result<()> {
+        match device {
+            Some(_) => self.send(thread, content, device).await,
+            None => self.pass_on(thread, content, sender).await,
+        }
     }
 
     pub async fn send(

@@ -691,6 +691,10 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
         choice,
         content: vec![Block::text(start.prompt)],
         parent: Some(parent),
+        sender: Some(Sender {
+            thread: parent,
+            title: own.title,
+        }),
         title: start.title,
     };
     let thread = new.id;

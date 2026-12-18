@@ -239,6 +239,7 @@ impl Bench {
             root: self.dir.join("trees"),
             from: "main".into(),
             parent: None,
+            sender: None,
             content: vec![Block::text(text)],
             device: None,
         }
@@ -583,6 +584,33 @@ async fn a_thread_started_again_while_it_still_starts_is_one_thread() {
     assert_eq!(people_said(&bench, thread), ["one"]);
     let trees = std::fs::read_dir(bench.dir.join("trees")).unwrap();
     assert_eq!(trees.count(), 1);
+}
+
+#[tokio::test]
+async fn only_an_agent_can_say_which_thread_gave_a_task() {
+    let bench = Bench::new();
+    let sender = Some(Sender {
+        thread: ThreadId::made_at(9),
+        title: "Release".into(),
+    });
+    for (id, device, expected) in [
+        (1, None, sender.clone()),
+        (2, Some(DeviceId::made_at(1)), None),
+    ] {
+        let new = NewThread {
+            id: ThreadId::made_at(id),
+            sender: sender.clone(),
+            device,
+            ..bench.new_thread("one")
+        };
+        let thread = bench.worker.create(new).await.unwrap();
+        let said = bench.worker.after(thread, 0, 1000).unwrap();
+        let from = said.into_iter().find_map(|event| match event.kind {
+            EventKind::UserMessage { from, .. } => Some(from),
+            _ => None,
+        });
+        assert_eq!(from, Some(expected));
+    }
 }
 
 #[tokio::test]

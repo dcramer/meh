@@ -690,6 +690,7 @@ impl Desk {
             root,
             from,
             parent: start.parent,
+            sender: start.sender,
             content: start.content,
             device,
             setup: project.setup.clone(),
