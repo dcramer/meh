@@ -26,6 +26,15 @@ Every agent gets the same tools, over MCP. [The `meh` command](/docs/command/) i
 | `device_list` | List devices that could run a thread, and [how much room](/docs/worker/#how-busy-it-is) each has |
 | `profile_list` | List profiles a thread could use, with the models and efforts of each |
 
+## Showing a page
+
+For what a table or a chart can't draw, `show` takes a page of HTML: a diagram, a mockup, something to try. It
+appears in the conversation as tall as what's in it, up to 2,000 pixels, and **Open** puts it in the panel.
+
+- It starts with the app's font, colours and margin, and changes with the theme. Its colours are CSS variables, such as
+  `var(--text)` and `var(--series-1)`. The tool tells the agent which.
+- Its styles and scripts have to be in it, because [nothing loads from the web](/docs/conversation/#none-of-it-is-trusted).
+
 ## Waiting
 
 Agents wait a lot: for checks, for each other, for you. Each time an agent looks whether something is done, it

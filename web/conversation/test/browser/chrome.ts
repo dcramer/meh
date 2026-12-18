@@ -125,6 +125,10 @@ export class Tab {
     }
   }
 
+  inFrame<T = any>(code: string): Promise<T> {
+    return this.run<T>(code, this.#onlyFrame);
+  }
+
   get #onlyFrame(): string {
     const [frame, ...others] = this.#frames;
     if (!frame || others.length) throw new Error(`Expected one frame, found ${this.#frames.size}.`);

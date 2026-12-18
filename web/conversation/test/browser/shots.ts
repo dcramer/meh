@@ -44,6 +44,7 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "question-unfolded", scene: "asksInLong", height: 760, inset: 96, joined: true, do: `document.querySelector(".scroll").scrollTop -= 500; await new Promise((r) => setTimeout(r, 200)); document.querySelector(".dock-line").click()` },
   { name: "question-much", scene: "asksMuch", height: 760, inset: 96, joined: true },
   { name: "answered", scene: "answered", height: 900, inset: 96 },
+  { name: "shown-page", scene: "shownPages", height: 900 },
   { name: "failure", scene: "failure", height: 560 },
   { name: "queue", scene: "queue", height: 900, inset: 96, joined: true },
   { name: "editing", scene: "queue", height: 900, inset: 96, joined: true, do: `[...document.querySelectorAll(".tray button")].find((b) => b.title === "Edit").click()` },

@@ -211,6 +211,34 @@ test("an app gets its input and result, and its calls go to the host and back", 
   assert.deepEqual(message.params, { role: "user", content: [{ type: "text", text: "Why was it 32 before?" }] });
 });
 
+const stageHeight = "parseInt(document.querySelector('.stage').style.height)";
+
+test("a page an agent made is as tall as what's in it, and grows with it", async () => {
+  const { tab } = await host.open("shownPages");
+  const height = await tab.until<number>(`const h = ${stageHeight}; return h !== 240 && document.querySelector('iframe').clientHeight === h && h`);
+  assert.equal(await tab.inFrame("return document.documentElement.scrollHeight - innerHeight"), 0);
+  await tab.clickInFrame("#more");
+  await tab.until(`return ${stageHeight} > ${height + 200}`);
+  assert.deepEqual(tab.errors, []);
+});
+
+test("a page as tall as its frame doesn't push it taller and taller", async () => {
+  const { tab } = await host.open("tallPage");
+  await tab.until(`return ${stageHeight} > 240`);
+  await sleep(500);
+  assert.equal(await tab.run(`return ${stageHeight}`), 304);
+});
+
+test("a page an agent made wears the app's theme, and changes with it", async () => {
+  const { tab } = await host.open("shownPages", { theme: "light" });
+  const wears = "const s = getComputedStyle(document.body); return [s.color, s.fontFamily.split(',')[0], getComputedStyle(document.documentElement).colorScheme]";
+  await tab.until(`return ${stageHeight} !== 240`);
+  assert.deepEqual(await tab.inFrame(wears), ["rgb(42, 43, 46)", "Geist", "light"]);
+  await tab.run("meh.theme('dark')");
+  await sleep(100);
+  assert.deepEqual(await tab.inFrame(wears), ["rgb(222, 220, 215)", "Geist", "dark"]);
+});
+
 test("a picture that can't be had says so", async () => {
   const { tab, scene } = await host.open("finished");
   const seq = scene.summary.seq + 1;

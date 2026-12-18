@@ -26,6 +26,8 @@ Pictures of every state, light and dark, wide and narrow:
 | `src/turn-view.ts` | One turn: your message, a line for how it's going, its work, its answer. |
 | `src/scroll.ts` | Follows the end, or keeps what you're reading still. |
 | `src/dom.ts` | `patch` changes elements in place, so a selection and a running mark survive. |
+| `src/shown/` | What goes before a page an agent made: the app's look, and a script that tells how tall it is. Built to `shown.html`. |
+| `src/look.css` | Colours and fonts, for this page and for those. |
 | `src/tray.ts`, `src/waits.ts` | What waits for the agent, and what the agent waits for. |
 
 An event changes the model at once and the page once per frame. What's drawn is found by its
@@ -44,7 +46,7 @@ host. The host calls `window.meh.*`; the page posts JSON to `window.ipc.postMess
    every later message without that token: on WebKit an app's frame can post to the same
    channel, and the token is what it can't know.
 3. **Serve frames from another origin** at `<frames><thread>/<seq>/<index>`: the HTML of
-   that block, with the policy from [`src/frame-policy.ts`](src/frame-policy.ts) as its
+   that block, after `shown.html` when it's a `resource`, with the policy from [`src/frame-policy.ts`](src/frame-policy.ts) as its
    `Content-Security-Policy` header. `domains` comes from a server, so check it the same
    way. The page only allows frames from `meh-app:` and `http://meh-app.localhost`,
    which is what wry makes of that scheme on Windows and Android.

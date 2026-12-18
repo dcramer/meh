@@ -4,7 +4,7 @@ import { target } from "./markdown.ts";
 import type { Block } from "./proto.ts";
 
 const PROTOCOL = "2026-01-26";
-const HEIGHT = { least: 40, first: 240, most: 640 };
+const HEIGHT = { least: 40, first: 240, most: 640, mostShown: 2000 };
 const LINGER_MS = 1000;
 const READ_FIRST_MS = 500;
 const MOST_CALLS = 8;
@@ -116,7 +116,8 @@ class AppFrame {
     const frame = el("iframe", { title: this.#app ? `App from ${this.#app.server}` : "Preview" });
     frame.setAttribute("sandbox", "allow-scripts allow-forms");
     frame.referrerPolicy = "no-referrer";
-    frame.src = url;
+    frame.src = this.#app ? url : `${url}#${this.#host.theme}`;
+    if (!this.#app && !this.#host.whole) frame.style.height = `${HEIGHT.first}px`;
     this.#frame = frame;
     this.#ready = false;
     this.#stage.replaceChildren(frame);
@@ -144,7 +145,7 @@ class AppFrame {
   }
 
   changed() {
-    if (this.#ready) this.#post({ method: "ui/notifications/host-context-changed", params: this.#context() });
+    if (this.#ready || !this.#app) this.#post({ method: "ui/notifications/host-context-changed", params: this.#context() });
   }
 
   #context() {
@@ -167,8 +168,12 @@ class AppFrame {
   }
 
   receive(data: unknown) {
-    if (!this.#app || typeof data !== "object" || data === null) return;
+    if (typeof data !== "object" || data === null) return;
     const { id, method, params } = data as Message;
+    if (!this.#app) {
+      if (method === "ui/notifications/size-changed") this.#sized(params, HEIGHT.mostShown);
+      return;
+    }
     if (method === undefined) {
       if (id === "teardown") this.stop();
       return;
@@ -184,14 +189,17 @@ class AppFrame {
     });
   }
 
+  #sized(params: unknown, most: number) {
+    const height = (params as { height?: unknown } | undefined)?.height;
+    if (typeof height !== "number" || !Number.isFinite(height) || this.#host.whole || this.#settle) return;
+    const tall = Math.min(Math.max(Math.ceil(height), HEIGHT.least), most);
+    this.#stage.style.height = `${tall}px`;
+    this.#frame?.style.removeProperty("height");
+    this.#heights.set(keyOf(this.#ref), tall);
+  }
+
   #notified(method: string, params: unknown) {
-    if (method === "ui/notifications/size-changed") {
-      const height = (params as { height?: unknown } | undefined)?.height;
-      if (typeof height !== "number" || !Number.isFinite(height) || this.#host.whole || this.#settle) return;
-      const tall = Math.min(Math.max(Math.ceil(height), HEIGHT.least), HEIGHT.most);
-      this.#stage.style.height = `${tall}px`;
-      this.#heights.set(keyOf(this.#ref), tall);
-    }
+    if (method === "ui/notifications/size-changed") this.#sized(params, HEIGHT.most);
     if (method === "ui/notifications/initialized" && !this.#ready) {
       this.#ready = true;
       this.#post({ method: "ui/notifications/tool-input", params: { arguments: this.#app!.input ?? {} } });

@@ -220,7 +220,12 @@ pub const TOOLS: &[Tool] = &[
             argument(
                 "kind",
                 Kind::OneOf(&["markdown", "table", "chart", "html"]),
-                "Defaults to markdown",
+                "Defaults to markdown. html is for what the others can't draw: a diagram, a mockup, \
+                 something to try. One file with its CSS and scripts inline, since nothing loads \
+                 from the web. It's about 700px wide and as tall as its content, so don't use vh. \
+                 It already has the app's background, font and margin. For colours that follow the \
+                 theme, use var(--text), --quiet, --line, --raise-2 (a box), --news, --needs-you, \
+                 --failed, --open (good), and --series-1 to --series-8",
             ),
             text("title", "A few words"),
         ],

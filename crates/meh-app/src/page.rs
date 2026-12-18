@@ -30,6 +30,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use wry::{RequestAsyncResponder, http::Response};
 
 const PAGE: &str = include_str!("../assets/conversation.html");
+const BEFORE_A_SHOWN_PAGE: &str = include_str!("../assets/shown.html");
 const KEPT: usize = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -947,6 +948,13 @@ fn serve_page(served: Arc<Mutex<Served>>) -> Serve {
     })
 }
 
+fn goes_before(block: &Block) -> &'static str {
+    match block {
+        Block::Resource { .. } => BEFORE_A_SHOWN_PAGE,
+        _ => "",
+    }
+}
+
 fn serve_frame(served: Arc<Mutex<Served>>) -> Serve {
     Box::new(move |_, request, responder| {
         let found = (|| {
@@ -958,15 +966,19 @@ fn serve_frame(served: Arc<Mutex<Served>>) -> Serve {
                 .link
                 .clone()
                 .filter(|_| served.thread == Some(thread))?;
-            let (html, domains) = frames::html(frames::block(&served.events, seq, index)?)?;
+            let block = frames::block(&served.events, seq, index)?;
+            let (html, domains) = frames::html(block)?;
             fence::open_to(domains);
-            Some((link, thread, html.clone(), frames::policy(domains)))
+            let before = goes_before(block);
+            Some((link, thread, html.clone(), before, frames::policy(domains)))
         })();
-        let Some((link, thread, html, policy)) = found else {
+        let Some((link, thread, html, before, policy)) = found else {
             return responder.respond(missing());
         };
-        let page =
-            |bytes: Vec<u8>| answer(200, "text/html; charset=utf-8", Some(policy), bytes.into());
+        let page = move |bytes: Vec<u8>| {
+            let whole = [before.as_bytes(), &bytes].concat();
+            answer(200, "text/html; charset=utf-8", Some(policy), whole.into())
+        };
         match html {
             Data::Text(text) => responder.respond(page(text.into_bytes())),
             Data::Base64(text) => responder.respond(match crate::decode(&text) {
@@ -1041,6 +1053,21 @@ mod tests {
             panic!("{content:?}");
         };
         assert_eq!(lifted[id], ("image/png".to_owned(), b"hi".to_vec()));
+    }
+
+    #[test]
+    fn a_page_an_agent_made_starts_with_the_apps_look_and_an_app_is_left_alone() {
+        let made: Block = serde_json::from_value(json!({
+            "type": "resource", "uri": "meh://shown/a", "mime": "text/html", "data": {"text": "<p>hi"},
+        }))
+        .unwrap();
+        let app: Block = serde_json::from_value(json!({
+            "type": "app", "server": "board", "uri": "ui://board/a", "html": {"text": "<p>hi"},
+            "input": null, "result": null,
+        }))
+        .unwrap();
+        assert!(goes_before(&made).starts_with("<!doctype html><style>"));
+        assert_eq!(goes_before(&app), "");
     }
 
     #[test]

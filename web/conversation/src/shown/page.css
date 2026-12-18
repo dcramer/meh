@@ -1,0 +1,8 @@
+@import "../look.css";
+
+:where(body) { margin: 12px; color: var(--body); font: 15px/1.6 var(--sans); }
+:where(h1, h2, h3, h4, h5, h6, th) { color: var(--text); }
+:where(code, pre) { font-family: var(--mono); }
+:where(button, input, select, textarea) { font: inherit; }
+:where(button) { padding: 4px 12px; border: 0; border-radius: 6px; background: var(--raise-3); color: var(--text); cursor: pointer; }
+:where(input) { accent-color: var(--series-1); }

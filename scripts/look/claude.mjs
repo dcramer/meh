@@ -176,7 +176,10 @@ async function turn(thread, words) {
     }
     if (what === 'show') {
       await tool('show', { kind: 'table', title: 'Who calls add', content: 'File,Calls\ntotals.py,3\nreport.py,1' });
-      const drawing = '<svg viewBox="0 0 320 180" style="width:100%"><circle cx="100" cy="90" r="50" fill="#7cc4dc"/><circle cx="210" cy="90" r="50" fill="#efa06a"/></svg>';
+      const drawing = `<!doctype html><style>svg { width: 100%; } p { margin: 12px 0; }</style>
+        <svg viewBox="0 0 320 120"><circle cx="100" cy="60" r="50" fill="var(--series-1)"/><circle cx="210" cy="60" r="50" fill="var(--series-2)"/></svg>
+        <p>Two numbers go in. One comes out.</p>
+        <button onclick="this.insertAdjacentHTML('beforebegin', '<p>2 + 3 = 5</p>')">Add</button>`;
       await tool('show', { kind: 'html', title: 'How it adds', content: drawing });
       await tool('preview', { url: await site(), title: 'Calculator' });
       await say('The page is up.');

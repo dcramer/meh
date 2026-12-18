@@ -22,16 +22,29 @@ async function fonts() {
 }
 
 export const IN_THE_APP = here("../../crates/meh-app/assets/conversation.html");
+export const BEFORE_A_SHOWN_PAGE = here("../../crates/meh-app/assets/shown.html");
+
+const OPTIONS = { bundle: true, minifySyntax: true, minifyWhitespace: true, write: false, legalComments: "none", target: ["chrome123", "safari17.5"] };
+
+const inScript = (js) => js.trim().replaceAll("</script", "<\\/script");
+
+export async function bundleShown() {
+  const [script, style, face] = await Promise.all([
+    esbuild.build({ ...OPTIONS, entryPoints: [here("src/shown/page.ts")], format: "iife" }),
+    esbuild.build({ ...OPTIONS, entryPoints: [here("src/shown/page.css")] }),
+    fonts(),
+  ]);
+  return `<!doctype html><style>${face}${style.outputFiles[0].text.trim()}</style><script>${inScript(script.outputFiles[0].text)}</script>\n`;
+}
 
 export async function bundle() {
-  const options = { bundle: true, minifySyntax: true, minifyWhitespace: true, write: false, legalComments: "none", target: ["chrome123", "safari17.5"] };
   const [script, style, face, template] = await Promise.all([
-    esbuild.build({ ...options, entryPoints: [here("src/main.ts")], format: "iife" }),
-    esbuild.build({ ...options, entryPoints: [here("src/style.css")] }),
+    esbuild.build({ ...OPTIONS, entryPoints: [here("src/main.ts")], format: "iife" }),
+    esbuild.build({ ...OPTIONS, entryPoints: [here("src/style.css")] }),
     fonts(),
     readFile(here("src/index.html"), "utf8"),
   ]);
-  const js = script.outputFiles[0].text.trim().replaceAll("</script", "<\\/script");
+  const js = inScript(script.outputFiles[0].text);
   const css = face + style.outputFiles[0].text.trim();
   const hash = (text) => `'sha256-${createHash("sha256").update(text).digest("base64")}'`;
 
@@ -56,10 +69,11 @@ export async function bundle() {
 }
 
 export async function build() {
-  const page = await bundle();
+  const [page, shown] = await Promise.all([bundle(), bundleShown()]);
   await mkdir(here("dist"), { recursive: true });
   await writeFile(here("dist/conversation.html"), page.html);
   await writeFile(IN_THE_APP, page.html);
+  await writeFile(BEFORE_A_SHOWN_PAGE, shown);
   return page;
 }
 

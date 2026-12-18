@@ -470,6 +470,21 @@ export function scenes(now: number): Record<string, Scene> {
       [9.8, { kind: "turn_finished", outcome: "finished", usage }],
     ], now),
 
+    shownPages: scene("Pages an agent made", [
+      [9, { kind: "user_message", id: "m1", device: DESK, content: text("How does a burst get to one refresh? Draw it.") }],
+      [9, { kind: "turn_started" }],
+      [8, { kind: "shown", by: "show", content: [page("One refresh for a burst", DIAGRAM)] }],
+      [7, { kind: "agent_message", id: "m2", content: text("Only the first request asks. The others wait for its answer.") }],
+      [6, { kind: "turn_finished", outcome: "finished", usage }],
+    ], now),
+
+    tallPage: scene("A page that wants the whole window", [
+      [9, { kind: "user_message", id: "m1", device: DESK, content: text("Show me.") }],
+      [9, { kind: "turn_started" }],
+      [8, { kind: "shown", by: "show", content: [page("Tall", `<body style="min-height:100vh;padding:20px">As tall as its window, and more.`)] }],
+      [7, { kind: "turn_finished", outcome: "finished", usage }],
+    ], now),
+
     failure: scene("Move the build to Bun", [
       [9, { kind: "user_message", id: "m1", device: DESK, content: text("Move the build from npm to Bun.") }],
       [9, { kind: "turn_started" }],
@@ -496,6 +511,27 @@ export function scenes(now: number): Record<string, Scene> {
     ], now, { running: true, question: "q1", waiting_since_ms: now - 4 * MINUTE }),
   };
 }
+
+const page = (title: string, html: string) => ({ type: "resource" as const, uri: `meh://shown/${title}`, mime: "text/html", data: { text: html } });
+
+const DIAGRAM = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Burst</title><style>
+  .lanes { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; align-items: center; }
+  .bar { height: 20px; border-radius: 4px; background: var(--raise-2); }
+  .bar.asks { background: var(--series-1); }
+  .box { margin-top: 16px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raise-2); }
+  small { color: var(--quiet); }
+</style></head><body>
+  <h3 style="margin-top:0">32 requests, one refresh</h3>
+  <div class="lanes">
+    ${Array.from({ length: 8 }, (_, i) => `<small>Request ${i + 1}</small><div class="bar${i ? "" : " asks"}" style="width:${i ? 60 - i * 4 : 60}%;margin-left:${i * 4}%"></div>`).join("")}
+  </div>
+  <div class="box">Hold time <input id="hold" type="range" min="1" max="9" value="4"> <code id="says">40 ms</code></div>
+  <button id="more">Show the rest</button><div id="rest"></div>
+  <script>
+    hold.oninput = () => (says.textContent = hold.value * 10 + " ms");
+    more.onclick = () => (rest.innerHTML = "<p>Another request</p>".repeat(10));
+  </script>
+</body></html>`;
 
 function long(now: number): Scene {
   const lines: Line[] = [];

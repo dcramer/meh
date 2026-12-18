@@ -3,6 +3,8 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import esbuild from "esbuild";
+// @ts-expect-error It's plain JavaScript.
+import { bundleShown } from "../build.mjs";
 import { framePolicy } from "../src/frame-policy.ts";
 import { blobs, scenes } from "./scenes.ts";
 
@@ -30,6 +32,7 @@ const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
 export async function serve({ port = 0 } = {}) {
   const page = await readFile(here("../dist/conversation.html"), "utf8");
+  const beforeShown: string = await bundleShown();
   const host = await esbuild.build({ entryPoints: [here("host.ts")], bundle: true, write: false, format: "esm" });
   const bench = await esbuild.build({ entryPoints: [here("bench.ts")], bundle: true, write: false, format: "esm" });
   let told: (measured: string) => void;
@@ -54,7 +57,7 @@ export async function serve({ port = 0 } = {}) {
       const block = blocks?.[Number(index)];
       const html = block?.type === "app" ? block.html : block?.type === "resource" && block.mime === "text/html" ? block.data : null;
       if (!html || !("text" in html)) return reply(404, "text/plain", "No such frame");
-      return reply(200, "text/html; charset=utf-8", html.text, {
+      return reply(200, "text/html; charset=utf-8", block?.type === "resource" ? beforeShown + html.text : html.text, {
         "content-security-policy": framePolicy((block?.type === "app" && block.domains) || []),
         "x-content-type-options": "nosniff",
       });
