@@ -146,6 +146,9 @@ impl Fake {
                         coming = Some((build, vec![]));
                         Ok(Value::Null)
                     }
+                    WorkerCommand::Update(_) => {
+                        Err("There's nothing newer to install".to_owned().into())
+                    }
                     WorkerCommand::TakePart(part) => {
                         let (build, bytes) = coming.as_mut().unwrap();
                         assert_eq!(part.at, bytes.len() as u64);
@@ -401,7 +404,8 @@ async fn one_that_rolled_back_isnt_sent_there_again() {
     a_moment().await;
     assert_eq!(worker.versions(), ["1.1.0"]);
     let answer = &ask(&group.app, &[worker.id]).await[&worker.id];
-    assert!(answer.problem.is_some());
+    let problem = answer.problem.as_deref();
+    assert_eq!(problem, Some("There's nothing newer to install"));
     a_moment().await;
     assert_eq!(worker.versions(), ["1.1.0"]);
 

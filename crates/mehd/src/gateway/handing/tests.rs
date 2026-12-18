@@ -288,7 +288,7 @@ fn a_build_that_went_back_on_a_worker_isnt_sent_there_again() {
     assert_eq!(group.next(), None);
     let said = group.fleet().why_not_asked(bad, &new).unwrap_err();
     assert!(said.contains("went back"), "{said}");
-    assert!(group.fleet().ask(bad).is_err());
+    assert_eq!(group.fleet().ask(bad), Ok(Asking::Start), "it can say why");
 }
 
 #[test]
@@ -318,7 +318,13 @@ fn with_updates_off_only_what_someone_asked_for_goes_out() {
     let asking = group.fleet().ask(worker);
     let after = Some(gateway);
     let version = "1.1.0".to_owned();
-    assert_eq!(asking, Ok(Asking::Hand { version, after }));
+    let first = Some(version.clone());
+    let hand = Asking::Hand {
+        version,
+        after,
+        first,
+    };
+    assert_eq!(asking, Ok(hand));
     group.handed.entry(worker).or_default().asked("1.1.0");
     assert_eq!(group.next(), None, "its gateway wasn't asked for");
     group.handed.entry(gateway).or_default().asked("1.1.0");
@@ -329,6 +335,45 @@ fn with_updates_off_only_what_someone_asked_for_goes_out() {
 
     group.kept = vec![build("linux-x64", "1.2.0")];
     assert_eq!(group.next(), None, "it was asked for once");
+}
+
+#[test]
+fn asking_for_a_worker_never_stops_what_runs_on_the_gateway() {
+    let mut group = Group::new("linux-x64", "1.0.0");
+    let mac = group.worker("darwin-arm64", "1.0.0");
+    let gateway = group.gateway;
+    group.index.state.no_updates = true;
+    group.tells(gateway, Some(told("1.1.0")));
+    group.kept = vec![build("darwin-arm64", "1.1.0")];
+    let said = group.fleet().ask(mac).unwrap_err();
+    assert_eq!(
+        said, GATEWAY_FIRST,
+        "it's only out, and nobody asked for it"
+    );
+    assert_eq!(group.fleet().ask(gateway), Ok(Asking::Start));
+
+    group.kept.push(build("linux-x64", "1.1.0"));
+    let hand = |first: Option<&str>| {
+        Ok(Asking::Hand {
+            version: "1.1.0".into(),
+            after: Some(gateway),
+            first: first.map(str::to_owned),
+        })
+    };
+    assert_eq!(group.fleet().ask(mac), hand(Some("1.1.0")));
+    for id in [gateway, mac] {
+        group.handed.entry(id).or_default().asked("1.1.0");
+    }
+    group.hands(gateway, Ended::Took);
+    assert_eq!(group.next(), None);
+
+    let waits = NewVersion {
+        by_ms: Some(START + HOUR),
+        ..told("1.1.0")
+    };
+    group.tells(gateway, Some(waits));
+    assert_eq!(group.next(), None, "it waits for its turns to finish");
+    assert_eq!(group.fleet().ask(mac), hand(None));
 }
 
 #[test]

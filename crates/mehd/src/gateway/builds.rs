@@ -376,44 +376,35 @@ impl Gateway {
         let (mut answers, mut starts) = (BTreeMap::new(), vec![]);
         {
             let mut core = self.changing()?;
-            let mut asked = devices;
-            while let Some(id) = asked.pop() {
-                if answers.contains_key(&id) {
-                    continue;
-                }
+            for id in devices {
                 let info = core.index.workers.get(&id);
+                let known = info.and_then(|info| info.update.as_ref());
+                let known = known.map(|new| new.version.clone());
                 let asking = match info.is_some_and(|info| info.online) {
                     true => core.fleet(self.0.own, self.updates()).ask(id),
                     false => Err(GatewayError::Offline(core.device_name(id)).to_string()),
                 };
-                let answer = match asking {
-                    Err(problem) => AskedUpdate {
-                        problem: Some(problem),
-                        ..AskedUpdate::default()
-                    },
-                    Ok(Asking::Hand { version, after }) => {
-                        core.write_down(id, |handed| handed.asked(&version));
-                        asked.extend(after);
-                        AskedUpdate {
-                            version,
-                            after,
-                            ..AskedUpdate::default()
-                        }
-                    }
-                    Ok(Asking::Start { version }) => {
-                        core.write_down(id, |handed| handed.asked(&version));
+                let mut answer = AskedUpdate::default();
+                match asking {
+                    Err(problem) => answer.problem = Some(problem),
+                    Ok(Asking::Start) => {
+                        answer.version = known.unwrap_or_default();
                         starts.push(id);
-                        AskedUpdate {
-                            version,
-                            now: true,
-                            ..AskedUpdate::default()
-                        }
                     }
-                };
-                if answer.problem.is_none() {
-                    let to = name(&answer.version);
-                    let what = format!("updated {} to {to}", core.device_name(id));
-                    self.audit(&mut core, device, &what, false);
+                    Ok(Asking::Hand {
+                        version,
+                        after,
+                        first,
+                    }) => {
+                        core.write_down(id, |handed| handed.asked(&version));
+                        if let Some(first) = first {
+                            core.write_down(self.0.own, |handed| handed.asked(&first));
+                        }
+                        let what = format!("asked for meh {} on", name(&version));
+                        let what = format!("{what} {}", core.device_name(id));
+                        self.audit(&mut core, device, &what, false);
+                        (answer.version, answer.after) = (version, after);
+                    }
                 }
                 answers.insert(id, answer);
             }
@@ -422,22 +413,21 @@ impl Gateway {
         starts.sort_by_key(|id| *id == self.0.own);
         for id in starts {
             let update = WorkerCommand::from(for_worker::Update {});
-            let started = self.in_time(id, device, update).await;
-            if let (Err(error), Some(answer)) = (started, answers.get_mut(&id)) {
-                (answer.now, answer.problem) = (false, Some(error.to_string()));
+            let started = self.command_worker(device, id, update);
+            let started = tokio::time::timeout(SLOWEST_PART, started).await;
+            let late = |_| GatewayError::TooSlow(self.core().device_name(id));
+            let answer = answers.entry(id).or_default();
+            match started.map_err(late).flatten() {
+                Err(error) => answer.problem = Some(error.to_string()),
+                Ok(_) => answer.now = true,
             }
         }
         Ok(answers)
     }
 
-    async fn in_time(
-        &self,
-        worker: DeviceId,
-        device: impl Into<Option<DeviceId>>,
-        command: WorkerCommand,
-    ) -> Result<()> {
+    async fn in_time(&self, worker: DeviceId, command: WorkerCommand) -> Result<()> {
         let what = order::Worker { command };
-        let answer = self.relay(worker, device, what);
+        let answer = self.relay(worker, None, what);
         let answered = tokio::time::timeout(SLOWEST_PART, answer).await;
         let late = |_| GatewayError::TooSlow(self.core().device_name(worker));
         answered.map_err(late)?.map(drop)
@@ -532,7 +522,7 @@ impl Gateway {
         let begin = for_worker::TakeBuild {
             build: build.clone(),
         };
-        if let Err(error) = self.in_time(id, None, begin.into()).await {
+        if let Err(error) = self.in_time(id, begin.into()).await {
             return how(error);
         }
         let mut file = match tokio::fs::File::open(&path).await {
@@ -563,7 +553,7 @@ impl Gateway {
                 bytes: Bytes(bytes),
                 packed: is_packed,
             };
-            if let Err(error) = self.in_time(id, None, take.into()).await {
+            if let Err(error) = self.in_time(id, take.into()).await {
                 return how(error);
             }
             (at, left) = (at + size, left - size);

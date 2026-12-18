@@ -514,8 +514,11 @@ async fn starts(program: &Path, version: Version) -> Result<(), UpdateError> {
     if output.status.success() && says_it_is(&said, version) {
         return Ok(());
     }
-    let why = String::from_utf8_lossy(&output.stderr);
-    Err(UpdateError::Broken(why.trim().to_owned()))
+    let why = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    Err(UpdateError::Broken(match why.is_empty() {
+        true => format!("it says it's {}, not {version}", said.trim()),
+        false => why,
+    }))
 }
 
 fn not_installed(error: &UpdateError) -> NewVersion {

@@ -14,6 +14,8 @@ use std::{
 const REST: Duration = Duration::from_secs(10 * 60);
 const LONGEST_REST: Duration = Duration::from_secs(24 * 60 * 60);
 
+const GATEWAY_FIRST: &str = "your gateway has to have this version first";
+
 pub type Percent = u8;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -147,10 +149,9 @@ pub enum Asking {
     Hand {
         version: String,
         after: Option<DeviceId>,
+        first: Option<String>,
     },
-    Start {
-        version: String,
-    },
+    Start,
 }
 
 pub struct Fleet<'a> {
@@ -189,8 +190,14 @@ impl<'a> Fleet<'a> {
             && (is_asked || !ran)
             && self.info(id).is_some_and(|info| {
                 let new = info.update.as_ref();
-                !new.is_some_and(|new| new.brings(build))
+                let brings = new.is_some_and(|new| new.brings(build));
+                !brings || (is_asked && !self.goes_by_itself(id))
             })
+    }
+
+    fn goes_by_itself(&self, id: DeviceId) -> bool {
+        let new = self.is_on_its_way(id);
+        new.is_some_and(|new| new.was_sent || new.by_ms.is_some() || !self.index.state.no_updates)
     }
 
     fn why_not(&self, id: DeviceId, build: &Build) -> Result<(), String> {
@@ -421,7 +428,7 @@ impl<'a> Fleet<'a> {
         let is_for_both = self.its_kind(gateway) == Some(build.file.as_str())
             && self.why_not(gateway, build).is_ok();
         match comes_first && !is_for_both && !self.is_after_the_gateway(build) {
-            true => Err("your gateway has to have this version first".to_owned()),
+            true => Err(GATEWAY_FIRST.to_owned()),
             false => Ok(()),
         }
     }
@@ -431,22 +438,35 @@ impl<'a> Fleet<'a> {
     }
 
     pub fn ask(&self, id: DeviceId) -> Result<Asking, String> {
-        let info = self.info(id).ok_or("that device is gone")?;
-        if let Some(build) = self.for_device(id) {
-            let after = self.is_after_the_gateway(build);
-            if id == self.gateway || after || self.is_proven_here(build) {
-                return Ok(Asking::Hand {
-                    version: build.version.clone(),
-                    after: (after && id != self.gateway).then_some(self.gateway),
-                });
-            }
+        let Some(build) = self.for_device(id) else {
+            return Ok(Asking::Start);
+        };
+        let version = build.version.clone();
+        if id == self.gateway || self.is_proven_here(build) {
+            return Ok(Asking::Hand {
+                version,
+                after: None,
+                first: None,
+            });
         }
-        let new = info.update.as_ref();
-        let new = new.filter(|new| !(new.was_sent && new.went_wrong()));
-        let new = new.ok_or("There's nothing newer to install")?;
-        Ok(Asking::Start {
-            version: new.version.clone(),
+        if !self.is_after_the_gateway(build) {
+            return Ok(Asking::Start);
+        }
+        let first = match self.goes_by_itself(self.gateway) {
+            true => None,
+            false => Some(self.asked_first().ok_or(GATEWAY_FIRST)?),
+        };
+        Ok(Asking::Hand {
+            version,
+            after: Some(self.gateway),
+            first,
         })
+    }
+
+    fn asked_first(&self) -> Option<String> {
+        let build = self.kept.get(self.its_kind(self.gateway)?)?;
+        let fits = self.why_not(self.gateway, build).is_ok();
+        fits.then(|| build.version.clone())
     }
 }
 
