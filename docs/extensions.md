@@ -1,9 +1,9 @@
 # Extensions
 
-From 17 December 2026. [What's built](#whats-built) is the engine, Changes and Files on it, and the settings page. The rest
-is a proposal. It replaces "Plugins" in [design.md](design.md#plugins), and what people are told is on
-[the extensions page](../web/site/src/content/docs/docs/extensions.mdx). Numbers are [measured](#what-was-measured), and
-what's still a guess is under [Try first](#try-first).
+From 17 December 2026. [What's built](#whats-built) is the engine, Changes and Files on it, the settings page, and
+making your own in a thread. The rest is a proposal. It replaces "Plugins" in [design.md](design.md#plugins), and what
+people are told is on [the extensions page](../web/site/src/content/docs/docs/extensions.mdx). Numbers are
+[measured](#what-was-measured), and what's still a guess is under [Try first](#try-first).
 
 ## The short answer
 
@@ -31,6 +31,8 @@ what's still a guess is under [Try first](#try-first).
 | **Looking into a thread's folder,** and hearing when what was seen is different | `Look` and `Watched` in `meh-proto`, answered by `mehd/src/desk/folder.rs` |
 | **Drawing them,** beside mehd's own panels | `meh-app/src/panel/extensions.rs` |
 | **On and off,** shared by every device | `Op::Extension { id, on }`, and Settings > Extensions |
+| **Trying one in a thread:** the `extension_try` tool, `EventKind::Trying`, and what the app says back | `mehd/src/desk/trying.rs`, `meh-app/src/panel/trial.rs`. A new one starts as `crates/meh-extensions/starter` |
+| **Keeping one,** for every app | `Op::ExtensionKept`, with its manifest and code in the shared settings: 64 KB at most, signed, and never from an agent |
 | **`View` that survives a kind it doesn't know** | It says "Update meh to see this." |
 
 App and mehd both have to be new enough. An older app finds no Changes or Files on a newer mehd, and a newer app says that
@@ -136,8 +138,8 @@ export default extension({
 const files = async (thread: Thread) => JSON.parse(await thread.read("coverage/summary.json")).files;
 ```
 
-An extension is named after the repository it's from, `acme/coverage`, so nobody can use a name that isn't theirs. One
-that was kept from a thread has only its own name.
+An extension from Git is named after its repository, `acme/coverage`, so nobody can use a name that isn't theirs. One
+that was kept from a thread is `own:coverage`, so it never takes the place of one of ours.
 
 ### What it can add
 
@@ -278,13 +280,21 @@ good, failed or quiet, and never `#ff0000`.
 There are two, and they're the same machinery: put the new text in a new instance, and use it if it loads.
 
 - **An update** needs no restart. The next click or panel gets the new one.
-- **Writing one** happens in a thread. Ask an agent for one, it writes the folder and runs `meh extension try .`, and the
-  app that has the thread open runs it beside that conversation, also when the agent is on another computer. Each save
-  sends the new text over. One that doesn't load leaves the last one up, with the error and its line above it.
+- **Writing one** happens in a thread. The agent calls `extension_try` with a folder. The first call makes a panel that
+  works and says how to change it. The app that has the thread open runs it beside that conversation, also when the agent
+  is on another computer. It looks at the files every second, like at anything else an extension read.
+
+**The app runs it once before showing it.** One that doesn't load, or throws, leaves the last good one up, with the error
+and its line above it. So does one whose data file broke.
+
+**The agent hears the same.** The app says what it drew or what went wrong, and everything it read. `extension_try` waits
+up to 10 seconds for an answer in which all of that is still so, and fails with the error if there is one. An agent can't
+see the panel, and this way it doesn't have to ask how it looks. When no app has the thread open it says that, and the
+agent carries on.
 
 A tried extension sees that thread only, without asking, because the agent that wrote it had its files anyway. It gets no
-hosts, no keys and no other threads. **Keep it** sends it to the gateway, asks for what it needs, and then every app has
-it.
+hosts, no keys and no other threads. **Keep it** says what it may do, puts it in the shared settings, and then every app
+has it. A kept one meets threads without the file it was made for, so the tool tells agents to expect that.
 
 ### Installing and updating
 
@@ -297,7 +307,8 @@ it.
    agreed to. Any other waits for a yes, and the old one keeps working. What you pushed from your own GitHub account
    doesn't wait.
 
-**From a thread,** **Keep it** does the same without Git. To change it later, any thread can try a new one and keep that.
+**From a thread,** **Keep it** does the same without Git. To change it later, any thread can try it again: it starts from
+a copy, and keeping that replaces the old one.
 
 Nobody can stop a bad one for everybody. Turning it off does that for you, on every device at once.
 
@@ -316,7 +327,7 @@ setting and gone. All of them are `is_for_apps`, so an agent can write an extens
   The overview, Usage, Terminal and web pages aren't extensions.
 - **Connectors stay a page.** They're for agents, and extensions are for you.
 
-Today it's only that list, with the switches.
+Today it's only that list, with the switches. Under one of yours is what it may do, and its menu has **Remove**.
 
 **Terminal stays built in for now.** The shell is mehd's and the screen is the app's, so an extension could only put one
 inside the other. Pull request can move once an extension may change one.
@@ -328,15 +339,17 @@ Turning one off also turns off what opens it. A change clicked in a conversation
 | | What | It's done when |
 | --- | --- | --- |
 | **1. The engine** | Done: what's [built](#whats-built) | Turning off Changes on one computer takes it out of the panel on another |
-| **2. Your own** | `meh extension try`, hot reload, **Keep it**, commands, text in the composer, and its own settings | An agent writes the one above in a thread, and it redraws on save. Once kept, it's in every app |
+| **2. Your own** | Done: `extension_try`, hot reload and **Keep it**. Next: commands, text in the composer, and its own settings | An agent writes the one above in a thread, and it redraws on save. Once kept, it's in every app |
 | **3. From Git** | Adding by address, updates, requests through the gateway, and keys | Somebody else's extension is in every app, and a push to its repository updates it |
-| **4. When something needs it** | Marks, shortcuts, another hook, and HTML pages after #11 | |
+| **4. A page over all threads** | `threads`, and a place in the sidebar for a board or a list. It's [what people make most](#what-people-build-for-bb) that ours can't do. Not decided | A board of every thread, by what each waits for |
+| **5. When something needs it** | Marks, shortcuts, another hook, and HTML pages after #11 | |
 
 ## Try first
 
-- **On a Mac.** Never run there. The app is signed with the hardened runtime and no entitlements, and macOS may then refuse
-  to run compiled WebAssembly. So Macs use Pulley, Wasmtime's interpreter. That took 33 ms for a view that takes 0.8 ms
-  compiled.
+- **With a real agent.** Only the pretend one in `./dev look` has written an extension so far.
+- **On a Mac.** The app is signed with the hardened runtime and no entitlements, and macOS may then refuse to run compiled
+  WebAssembly. So Macs use Pulley, Wasmtime's interpreter. That took 33 ms for a view that takes 0.8 ms compiled. All the
+  engine's tests pass with it on Linux. The app itself hasn't been seen on a Mac since it could start there.
 - **On Windows and on ARM.** The Windows app compiles. Neither has been run.
 - **Git on the gateway.** It passes on what workers ask of GitHub today, and may not have `git` itself.
 
@@ -369,8 +382,33 @@ working after both. `fetch`, `require` and `process` don't exist in there.
 | | Code | Draws | Lesson |
 | --- | --- | --- | --- |
 | [**Orca**](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-authoring.md) | A sandboxed page, or a Node worker with full access | Its own parts, or HTML | The closest to this. TypeScript without a build, and reload that keeps the last good one. Its workers run on the desktop too, but without a wall |
+| [**bb**](https://github.com/get-bb/bb) | TypeScript in its server and its page, with full trust | React, in set places. A plugin can also replace the sidebar or the composer | The most like meh, and the most people writing for it. See below |
 | [**Claude Code's mods**](https://code.claude.com/docs/en/plugins/mods/overview) | TypeScript inside Claude Code, as your user | Its own parts: panes, bands and rows | The same idea for one agent: hooks, commands and panes in one file, and Claude writes them for you. No wall, and no other agent or device |
 | [**Zed**](https://zed.dev/docs/extensions/developing-extensions) | Rust in WebAssembly | Nothing yet | The wall works. No panels after years |
 | [**Raycast**](https://www.raycast.com/blog/how-raycast-api-extensions-work) | Node, no sandbox | Native, from a tree | People can't tell an extension from the app. They review every one instead of a wall. We have the wall instead |
 | [**Pi**](https://pi.dev/docs/latest/extensions) | In its own process, as your user | Its terminal | One file and a reload is why people write them |
 | **VS Code** | Node, as your user | HTML and set places | [Extensions that turned bad in an update](https://socket.dev/blog/glassworm-sleeper-extensions-activated-on-open-vsx). It's why an update can't do more than was agreed to |
+
+### What people build for bb
+
+bb is an agent IDE whose own parts are plugins too: 54 of them, from its providers to its thread list. Its
+[community list](https://github.com/MGrin/awesome-bb-plugins) had 262 more on 17 December 2026. That's the best answer
+there is to what people would want from ours.
+
+| They made | How many | With ours |
+| --- | --- | --- |
+| **Something in or on the composer:** next steps, presets, a better prompt | 35 or so | Text in the composer is next. Changing the composer isn't planned |
+| **A panel beside a thread:** Git history, coverage, plans, reviews | 21 or so | Here |
+| **A new sidebar list** | 12 | No. It should be right for everyone |
+| **A board** of threads or issues | 11 | Not yet. It needs `threads` and a page of its own |
+| **Something when a thread finishes:** a sound, a recap, the next message | 14 or so | No. meh notifies already, and the rest acts without a click |
+| **Another agent** | 24 | No. That's an adapter, in mehd |
+
+These are counts of words in their descriptions, so they're rough, and one can be in two rows.
+
+**What to take from it:**
+
+- **Boards are the plausible use we didn't have.** They only watch, and a click opens a thread.
+- **One way to do each thing.** bb took out its sidebar API in 0.46, brought it back in 0.47, and has two ways to write a
+  plugin now. Each place we open is hard to close, so few, and each with a use.
+- **The wall stays.** bb's guide calls plugins "full-trust code". Any of the 262 can do what you can.

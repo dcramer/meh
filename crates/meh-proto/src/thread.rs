@@ -65,6 +65,15 @@ pub struct Summary {
     pub background: Vec<BackgroundTask>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unread: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trying: Option<Trying>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct Trying {
+    pub folder: String,
+    pub since: u64,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -120,6 +129,7 @@ impl Summary {
             said: None,
             step: None,
             background: vec![],
+            trying: None,
             unread: None,
         })
     }
@@ -223,6 +233,12 @@ impl Summary {
             }
             EventKind::Pinned { pinned } => self.pinned = *pinned,
             EventKind::Unread { unread } => self.unread = unread.then_some(event.seq),
+            EventKind::Trying { folder } => {
+                self.trying = folder.clone().map(|folder| Trying {
+                    folder,
+                    since: event.seq,
+                });
+            }
             EventKind::Archived { why } => {
                 self.archived = Some(*why);
                 self.archived_at_ms = Some(event.at_ms);
@@ -233,6 +249,7 @@ impl Summary {
                 self.waits.clear();
                 self.unread = None;
                 self.background.clear();
+                self.trying = None;
             }
             EventKind::Delivered { .. } | EventKind::MessageRemoved { .. } => self.due = false,
             EventKind::Waiting(wait) => self.waits.push(wait.clone()),
@@ -256,9 +273,10 @@ impl Summary {
         }
         self.seq = event.seq;
         let is_silent = match &event.kind {
-            EventKind::Pinned { .. } | EventKind::Unread { .. } | EventKind::Archived { .. } => {
-                true
-            }
+            EventKind::Pinned { .. }
+            | EventKind::Unread { .. }
+            | EventKind::Archived { .. }
+            | EventKind::Trying { .. } => true,
             EventKind::PrChanged { note, .. } => note.is_empty(),
             _ => false,
         };

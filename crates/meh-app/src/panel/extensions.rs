@@ -2,14 +2,18 @@ use crate::shell::Shell;
 use gpui_kit::App;
 use meh_client::link::Link;
 pub use meh_extensions::Thread as Known;
-use meh_extensions::{Ask, Call, Extension, Say, ours};
+use meh_extensions::{Ask, Call, Extension, May, Say, ours};
+use meh_link::shared::Package;
 use meh_proto::{
+    extension::{is_own, name_of},
     folder::{Found, Watched},
     id::ThreadId,
     ui::{Glance, Tab as Plugin, View},
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
+    cell::RefCell,
+    collections::BTreeMap,
     future::Future,
     pin::Pin,
     sync::{Arc, Mutex},
@@ -116,7 +120,7 @@ fn no_folder() -> View {
 
 pub async fn glances(
     link: Link,
-    all: Vec<&'static Extension>,
+    all: Vec<Arc<Extension>>,
     thread: Known,
 ) -> (Vec<Plugin>, Vec<Watched>) {
     let host = Host::new(link, thread.id);
@@ -144,6 +148,73 @@ pub async fn glances(
     (plugins, host.left().watched)
 }
 
+pub struct Rehearsed {
+    pub drew: Result<String, String>,
+    pub watched: Vec<Watched>,
+}
+
+pub async fn rehearse(link: Link, it: &Extension, thread: Known) -> Rehearsed {
+    let host = Host::new(link.clone(), thread.id);
+    let glance = it.glance(&thread, |ask| host.answer(ask)).await;
+    let call = Call::Panel { at: Value::Null };
+    let drawn = draw(link, it, thread, call).await;
+    let drew = glance
+        .map_err(|why| format!("glance: {why}"))
+        .and_then(|glance| Ok(json!({"overview": glance, "panel": drawn.view?}).to_string()));
+    let mut watched = host.left().watched;
+    let more = drawn.watched.into_iter();
+    watched.extend(
+        more.filter(|it| watched.iter().all(|had| had.look != it.look))
+            .collect::<Vec<_>>(),
+    );
+    Rehearsed { drew, watched }
+}
+
+pub fn is_an_extension(id: &str) -> bool {
+    is_own(id) || ours().iter().any(|it| it.id == id)
+}
+
+pub fn what_it_may(may: &May) -> String {
+    let all = [
+        (may.read, "read files in a thread's folder"),
+        (may.changes, "see what a thread changed"),
+        (may.say, "send a thread a message when you click"),
+    ];
+    let all: Vec<_> = all.into_iter().filter(|(may, _)| *may).collect();
+    let words = |all: &[(bool, &str)]| {
+        let words: Vec<_> = all.iter().map(|(_, words)| *words).collect();
+        words.join(", ")
+    };
+    match all.as_slice() {
+        [] => "It can't read or change anything.".to_owned(),
+        [(_, one)] => format!("It can {one}."),
+        [some @ .., (_, last)] => format!("It can {} and {last}.", words(some)),
+    }
+}
+
+type Kept = (Package, Option<Arc<Extension>>);
+
+#[derive(Default)]
+pub struct Loaded(RefCell<BTreeMap<String, Kept>>);
+
+impl Loaded {
+    fn all(&self, kept: &BTreeMap<String, Package>) -> Vec<Arc<Extension>> {
+        let mut loaded = self.0.borrow_mut();
+        loaded.retain(|id, (package, _)| kept.get(id) == Some(package));
+        for (id, package) in kept {
+            loaded.entry(id.clone()).or_insert_with(|| {
+                let it = Extension::own(&package.manifest, &package.code);
+                let it = it.inspect_err(|why| {
+                    tracing::warn!(meh.panel = name_of(id), "couldn't load it: {why}");
+                });
+                (package.clone(), it.ok().map(Arc::new))
+            });
+        }
+        let all = loaded.values();
+        all.filter_map(|(_, it)| it.clone()).collect()
+    }
+}
+
 pub fn in_order(plugins: impl IntoIterator<Item = Plugin>) -> Vec<Plugin> {
     const ORDER: [&str; 6] = [
         "changes",
@@ -162,10 +233,23 @@ pub fn in_order(plugins: impl IntoIterator<Item = Plugin>) -> Vec<Plugin> {
 }
 
 impl Shell {
-    pub fn extensions(&self, cx: &App) -> Vec<&'static Extension> {
+    pub fn all_extensions(&self, cx: &App) -> Vec<Arc<Extension>> {
+        let kept = &self.hub.read(cx).index.state.extensions;
+        ours()
+            .iter()
+            .cloned()
+            .chain(self.loaded.all(kept))
+            .collect()
+    }
+
+    pub fn extensions(&self, cx: &App) -> Vec<Arc<Extension>> {
         let off = &self.hub.read(cx).index.state.extensions_off;
-        let ours = ours().iter();
-        ours.filter(|it| !off.contains(&it.id)).collect()
+        let tried = self.side.trial.it.clone();
+        let mut all = self.all_extensions(cx);
+        all.retain(|it| {
+            !off.contains(&it.id) && tried.as_ref().is_none_or(|tried| tried.id != it.id)
+        });
+        all.into_iter().chain(tried).collect()
     }
 
     pub fn known(&self, thread: ThreadId, cx: &App) -> Option<Known> {
@@ -181,6 +265,49 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_one_may_do_reads_as_a_sentence() {
+        let may = |read, changes, say| what_it_may(&May { read, changes, say });
+        assert_eq!(
+            may(false, false, false),
+            "It can't read or change anything."
+        );
+        assert_eq!(may(false, true, false), "It can see what a thread changed.");
+        assert_eq!(
+            may(true, true, true),
+            "It can read files in a thread's folder, see what a thread changed and send a thread a \
+             message when you click."
+        );
+    }
+
+    #[test]
+    fn a_kept_one_is_loaded_once_and_again_when_it_is_replaced() {
+        let package = |name: &str| Package {
+            manifest: json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": {
+                "api": 1, "panel": {"name": name, "icon": "box"},
+            }}})
+            .to_string()
+            .into(),
+            code: "export default { panel: () => null };".into(),
+        };
+        let loaded = Loaded::default();
+        let mut kept = BTreeMap::from([("own:toy".to_owned(), package("One"))]);
+        let first = loaded.all(&kept);
+        assert_eq!(first[0].id, "own:toy");
+        assert!(Arc::ptr_eq(&first[0], &loaded.all(&kept)[0]));
+        kept.insert("own:toy".into(), package("Two"));
+        assert_eq!(loaded.all(&kept)[0].is.panel.name, "Two");
+        kept.insert(
+            "own:bad".into(),
+            Package {
+                manifest: "{".into(),
+                ..package("")
+            },
+        );
+        assert_eq!(loaded.all(&kept).len(), 1);
+        assert!(loaded.all(&BTreeMap::new()).is_empty());
+    }
 
     #[test]
     fn ours_stand_where_they_always_did() {

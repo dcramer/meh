@@ -23,6 +23,7 @@ use meh_link::{
 };
 use meh_proto::{
     event::{Event, EventKind, Step},
+    extension::Tried,
     folder::{Look, Seen, Watched},
     hlc::{Clock, Stamp},
     id::{BlobId, ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
@@ -681,6 +682,10 @@ impl Link {
 
     pub fn unsaved_folders(&self, thread: ThreadId) -> Asked<Vec<UnsavedFolder>> {
         self.ask_thread(thread, for_thread::UnsavedFolders {})
+    }
+
+    pub fn say_tried(&self, thread: ThreadId, tried: Tried) -> Asked<()> {
+        self.ask_thread(thread, for_thread::SayTried { tried })
     }
 
     pub fn fetch(

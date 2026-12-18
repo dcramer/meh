@@ -3,13 +3,17 @@ use crate::{
     pairing::{Bytes, DeviceKind, Fingerprint, Introduction},
 };
 use meh_proto::{
+    extension,
     hlc::{Clock, Stamp, TooFarAhead},
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
     profile::{Account, Harness},
 };
 use meh_telemetry::Uuid;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "set", rename_all = "snake_case")]
@@ -60,6 +64,10 @@ pub enum Op {
     Extension {
         id: String,
         on: bool,
+    },
+    ExtensionKept {
+        id: String,
+        package: Option<Package>,
     },
 
     Connector {
@@ -139,7 +147,10 @@ impl State {
             | Op::DeviceThreads { id, .. }
             | Op::DeviceTurns { id, .. }
             | Op::DeviceNew { id, .. } => self.devices.contains_key(id),
-            Op::Diagnostics { .. } | Op::AutomaticUpdates { .. } | Op::Extension { .. } => true,
+            Op::Diagnostics { .. }
+            | Op::AutomaticUpdates { .. }
+            | Op::Extension { .. }
+            | Op::ExtensionKept { .. } => true,
             Op::Connector { id, .. } | Op::ConnectorGone { id } | Op::ConnectorGroup { id, .. } => {
                 self.connectors.contains_key(id)
             }
@@ -278,6 +289,7 @@ impl Op {
             self,
             Self::Diagnostics { .. }
                 | Self::Extension { .. }
+                | Self::ExtensionKept { .. }
                 | Self::Connector { .. }
                 | Self::ConnectorGroup { .. }
                 | Self::DeviceGroup { .. }
@@ -301,6 +313,7 @@ impl Op {
             Self::Diagnostics { .. } => "diagnostics".to_owned(),
             Self::AutomaticUpdates { .. } => "automatic-updates".to_owned(),
             Self::Extension { id, .. } => format!("extension/{id}"),
+            Self::ExtensionKept { id, .. } => format!("extension/{id}/kept"),
             Self::Connector { id, .. } => format!("connector/{id}"),
             Self::ConnectorGone { id } => format!("connector/{id}/gone"),
             Self::ConnectorGroup { id, .. } => format!("connector/{id}/group"),
@@ -392,8 +405,18 @@ impl Op {
                 };
                 format!("sent diagnostics to {to}{full}")
             }
-            Self::Extension { id, on: true } => format!("turned the extension {id} on"),
-            Self::Extension { id, on: false } => format!("turned the extension {id} off"),
+            Self::Extension { id, on } => {
+                let did = if *on { "on" } else { "off" };
+                format!("turned the extension {} {did}", extension::name_of(id))
+            }
+            Self::ExtensionKept { id, package } => {
+                let did = match package {
+                    Some(_) if state.extensions.contains_key(id) => "changed",
+                    Some(_) => "added",
+                    None => "removed",
+                };
+                format!("{did} the extension {}", extension::name_of(id))
+            }
             Self::AutomaticUpdates { on } => {
                 let did = if *on { "on" } else { "off" };
                 format!("turned automatic updates {did}")
@@ -528,6 +551,20 @@ pub struct Profile {
     pub group: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Package {
+    pub manifest: Arc<str>,
+    pub code: Arc<str>,
+}
+
+impl Package {
+    pub const LARGEST: usize = 64 * 1024;
+
+    pub fn fits(&self) -> bool {
+        self.manifest.len() + self.code.len() <= Self::LARGEST
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct State {
     pub devices: BTreeMap<DeviceId, Device>,
@@ -541,6 +578,8 @@ pub struct State {
     pub no_updates: bool,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub extensions_off: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extensions: BTreeMap<String, Package>,
     #[serde(default)]
     pub install: Option<Uuid>,
 }
@@ -744,6 +783,17 @@ fn apply(state: &mut State, op: Op) {
         Op::AutomaticUpdates { on } => state.no_updates = !on,
         Op::Extension { id, on: true } => drop(state.extensions_off.remove(&id)),
         Op::Extension { id, on: false } => drop(state.extensions_off.insert(id)),
+        Op::ExtensionKept {
+            id,
+            package: Some(package),
+        } => {
+            if package.fits() {
+                state.extensions.insert(id, package);
+            }
+        }
+        Op::ExtensionKept { id, package: None } => {
+            state.extensions.remove(&id);
+        }
         Op::Connector { id, name, server } => {
             let group = state.connectors.remove(&id).and_then(|it| it.group);
             let connector = Connector {
@@ -825,6 +875,29 @@ pub fn certificate(bytes: &Bytes) -> Option<Fingerprint> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_extension_is_kept_replaced_and_removed_and_never_too_big() {
+        let mut state = State::default();
+        let kept = |code: &str| Op::ExtensionKept {
+            id: "own:coverage".into(),
+            package: Some(Package {
+                manifest: "{}".into(),
+                code: code.into(),
+            }),
+        };
+        assert_eq!(kept("a").describe(&state), "added the extension coverage");
+        state.apply(kept("a"));
+        assert_eq!(kept("b").describe(&state), "changed the extension coverage");
+        state.apply(kept("b"));
+        state.apply(kept(&"c".repeat(Package::LARGEST)));
+        assert_eq!(&*state.extensions["own:coverage"].code, "b");
+        state.apply(Op::ExtensionKept {
+            id: "own:coverage".into(),
+            package: None,
+        });
+        assert_eq!(state, State::default());
+    }
+
     #[test]
     fn the_audit_log_names_what_changed() {
         let (id, device) = (ProjectId::made_at(1), DeviceId::made_at(1));

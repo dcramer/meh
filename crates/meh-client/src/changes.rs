@@ -275,6 +275,9 @@ fn means(command: &ThreadCommand, summary: &Summary) -> Option<EventKind> {
             let is_read = summary.unread.is_none_or(|seq| seq > *upto);
             (!is_read).then_some(EventKind::Unread { unread: false })
         }
+        ThreadCommand::StopTrying => {
+            (summary.trying.is_some()).then_some(EventKind::Trying { folder: None })
+        }
         ThreadCommand::Unread => {
             (summary.unread.is_none()).then_some(EventKind::Unread { unread: true })
         }
@@ -319,6 +322,7 @@ impl Change {
             ThreadCommand::Unread => format!("mark {it} as unread"),
             ThreadCommand::Choose { .. } => format!("change the model of {it}"),
             ThreadCommand::Keep => format!("keep {it}"),
+            ThreadCommand::StopTrying => format!("stop trying the extension in {it}"),
             ThreadCommand::Interrupt => format!("stop {it}"),
             ThreadCommand::Send { .. } => "send that".into(),
             ThreadCommand::Edit { .. } => "change that message".into(),

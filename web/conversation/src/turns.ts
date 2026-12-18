@@ -328,6 +328,7 @@ export class Turns {
       case "renamed":
       case "pinned":
       case "unread":
+      case "trying":
       case "unknown":
         break;
       default:

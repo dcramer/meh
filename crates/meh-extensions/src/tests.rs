@@ -64,6 +64,44 @@ async fn a_thread_that_never_answers_holds_up_no_other() {
 }
 
 #[tokio::test]
+async fn what_a_new_one_starts_from_works() {
+    let manifest = json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": {
+        "api": 1, "panel": {"name": "Toy", "icon": "box"}, "may": {"changes": true, "say": true},
+    }}});
+    let code = include_str!("../starter/main.ts");
+    let it = Extension::own(&manifest.to_string(), code).unwrap();
+    assert_eq!(it.id, "own:toy");
+    let host = async |ask| match ask {
+        Ask::Look(Look::Changes) => Ok(json!([{"path": "a.rs", "added": 1, "removed": 0}])),
+        Ask::Say(Say::Send { .. }) => Ok(Value::Null),
+        other => Err(format!("{other:?}")),
+    };
+    let glance = it.glance(&thread(), host).await.unwrap().unwrap();
+    assert_eq!(glance.more, "1 file changed");
+    let act = Call::Act {
+        does: "explain".into(),
+        about: Value::Null,
+        at: Value::Null,
+    };
+    let drawn = it.panel(&thread(), &act, host).await.unwrap();
+    assert!(matches!(drawn.view, View::Column { children } if children.len() == 3));
+}
+
+#[test]
+fn a_name_that_cannot_be_a_folder_is_refused() {
+    let named = |name: &str| {
+        let manifest = json!({"name": name, "description": "", "extensions": {"tools.meh": {
+            "api": 1, "panel": {"name": "Toy", "icon": "box"},
+        }}});
+        Extension::own(&manifest.to_string(), "export default {};").map(|it| it.id)
+    };
+    assert_eq!(named("test-2"), Ok("own:test-2".to_owned()));
+    for bad in ["", "Test", "../a", "a/b", "own:a"] {
+        assert!(named(bad).is_err(), "{bad}");
+    }
+}
+
+#[tokio::test]
 async fn it_reaches_nothing_by_itself() {
     let it =
         toy("return ui.text([typeof fetch, typeof require, typeof process, typeof __ask].join());");
@@ -128,8 +166,7 @@ async fn it_cant_ask_without_end() {
 #[tokio::test]
 async fn a_mistake_names_its_line() {
     let why = draw(&toy("const a: string = \"\";\nreturn a.nope();")).await;
-    let why = why.unwrap_err();
-    assert!(why.contains("main.ts:5"), "{why}");
+    assert_eq!(why, Err("not a function (main.ts:5)".into()));
 }
 
 #[tokio::test]

@@ -1,17 +1,33 @@
 ---
 title: Extensions
-description: Panels in the desktop app that you can turn off, and later write yourself.
+description: Panels in the desktop app that you can turn off, or ask an agent to make.
 ---
 
 import Plate from "../../../drawings/Plate.astro";
 import Status from "../../../drawings/Status.astro";
 
-<Status is="partial">Ours are here. Adding your own isn't.</Status>
+<Status is="partial">Making your own is here. Adding one from Git isn't.</Status>
 
 <Plate name="jigsaw" alt="A moon with a piece missing. The piece, with one of its eyes, is beside it." />
 
 Two of the [panels](/docs/desktop/#the-panel) beside a conversation are extensions: **Changes** and **Files**. Turn one off
 in **Settings > Extensions** and it's gone from every thread, on all your computers.
+
+## Making one
+
+Ask an agent for what you'd like to see beside the conversation: "Make me a panel with what the tests cover."
+
+1. It writes the panel in the thread's folder, and it shows up beside that thread.
+2. It's drawn again with each save. When something breaks, the last one that worked stays up, with what's wrong and the
+   line it's on. The agent is told too, and what the panel drew, so it can fix it.
+3. **Keep it** puts it in every thread, on all your computers, after you see what it may do. **Stop** takes it away again,
+   and leaves the files.
+
+Have the thread open in the desktop app while the agent works. That's where the panel runs, also when the agent is on
+another device.
+
+To change one you kept, ask in any thread. The agent gets a copy, and keeping that replaces it. **Remove** is in
+**Settings > Extensions**.
 
 ## How one works
 
@@ -20,7 +36,8 @@ in **Settings > Extensions** and it's gone from every thread, on all your comput
 - **It draws with meh's own parts,** such as rows, a diff and buttons. So it looks like the rest and works by keyboard.
 - **It's drawn again when what it read changes.** Edit a file in your own editor, and Changes shows it a second or so later.
 - **It only does something when you click.** Then it can send a message to that thread, if it's allowed to.
-- **It's TypeScript,** in one file.
+- **It's TypeScript,** in one file of at most 64 KB.
+- **An agent can write one, but not install it.** Only you can keep it.
 
 It never changes how an agent runs. For tools that agents can use, add a [connector](/docs/mcp/).
 
@@ -28,7 +45,6 @@ It never changes how an agent runs. For tools that agents can use, add a [connec
 
 | | |
 | --- | --- |
-| **Try one in a thread** | Ask an agent for a panel and watch it change with each save. Keep it if you like it |
 | **Add one from Git** | Yours or somebody else's, by its address. You see what it may do before you say yes |
 | **Commands** | In search and in a thread's menu |
 

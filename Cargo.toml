@@ -49,7 +49,7 @@ meh-proto = { path = "crates/meh-proto" }
 meh-client = { path = "crates/meh-client" }
 meh-telemetry = { path = "crates/meh-telemetry" }
 meh-version = { path = "crates/meh-version" }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 thiserror = "2"
 rand = "0.10"

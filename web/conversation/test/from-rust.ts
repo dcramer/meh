@@ -61,9 +61,11 @@ export const events: Event[] = [
   {"seq":58,"at_ms":1,"kind":"unread","unread":true},
   {"seq":59,"at_ms":1,"kind":"archived","why":"merged"},
   {"seq":60,"at_ms":1,"kind":"restored"},
-  {"seq":61,"at_ms":1,"kind":"skipped","last":1,"steps":1,"failed":1,"files":[{"path":"text","added":1,"removed":2}]},
-  {"seq":62,"at_ms":1,"kind":"skipped","last":1,"steps":0,"failed":0},
-  {"seq":63,"at_ms":1,"kind":"unknown"},
+  {"seq":61,"at_ms":1,"kind":"trying","folder":"text"},
+  {"seq":62,"at_ms":1,"kind":"trying"},
+  {"seq":63,"at_ms":1,"kind":"skipped","last":1,"steps":1,"failed":1,"files":[{"path":"text","added":1,"removed":2}]},
+  {"seq":64,"at_ms":1,"kind":"skipped","last":1,"steps":0,"failed":0},
+  {"seq":65,"at_ms":1,"kind":"unknown"},
 ];
 
 export const told: Event[] = [

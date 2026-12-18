@@ -2,12 +2,12 @@ mod config;
 mod strip;
 mod wall;
 
-use meh_proto::{event::PullRequest, folder::Look, id::ThreadId, ui::View};
+use meh_proto::{event::PullRequest, extension, folder::Look, id::ThreadId, ui::View};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
     future::Future,
-    sync::{LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex},
 };
 use wall::{Now, Wall};
 
@@ -94,12 +94,16 @@ pub enum Call {
     },
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Glance {
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub says: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub more: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub counts: Option<(u32, u32)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub badge: Option<u32>,
     pub failed: bool,
 }
@@ -140,6 +144,22 @@ impl Extension {
             is: it.extensions.meh,
             code: strip::without_types(code)?,
             wall: Mutex::default(),
+        })
+    }
+
+    pub fn own(manifest: &str, code: &str) -> Result<Self, String> {
+        let it = Self::read(manifest, code)?;
+        if !extension::is_name(&it.id) {
+            return Err(
+                "plugin.json: name can only have lowercase letters, digits and hyphens".to_owned(),
+            );
+        }
+        if it.is.panel.name.trim().is_empty() {
+            return Err("plugin.json: the panel needs a name".to_owned());
+        }
+        Ok(Self {
+            id: extension::own_id(&it.id),
+            ..it
         })
     }
 
@@ -244,9 +264,9 @@ macro_rules! ours {
     };
 }
 
-pub fn ours() -> &'static [Extension] {
-    static OURS: LazyLock<Vec<Extension>> = LazyLock::new(|| {
-        let read = |(manifest, code): (&str, &str)| Extension::read(manifest, code);
+pub fn ours() -> &'static [Arc<Extension>] {
+    static OURS: LazyLock<Vec<Arc<Extension>>> = LazyLock::new(|| {
+        let read = |(manifest, code): (&str, &str)| Extension::read(manifest, code).map(Arc::new);
         let all = ours!["changes", "files"].into_iter().map(read);
         all.collect::<Result<_, _>>().expect("a test reads ours")
     });

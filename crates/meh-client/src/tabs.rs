@@ -194,6 +194,7 @@ pub struct Tabs {
     pub open: Vec<Tab>,
     pub at: Option<Key>,
     looked: u64,
+    tried: u64,
 }
 
 impl Tabs {
@@ -271,6 +272,15 @@ impl Tabs {
             }
         }
         again
+    }
+
+    pub fn tries(&mut self, tab: Tab, since: u64) {
+        if let Some(open) = self.open.iter_mut().find(|open| open.key == tab.key) {
+            (open.name, open.icon) = (tab.name, tab.icon);
+        } else if since > self.tried {
+            self.open.push(Tab { news: true, ..tab });
+        }
+        self.tried = self.tried.max(since);
     }
 
     pub fn news(&self) -> Option<&Tab> {
@@ -354,6 +364,25 @@ mod tests {
     }
 
     const DOCS: &str = "http://localhost:5173/";
+
+    #[test]
+    fn an_extension_that_is_tried_gets_a_tab_once_and_keeps_its_name_up_to_date() {
+        let mut tabs = Tabs::default();
+        let called = |name: &str| Tab {
+            name: name.into(),
+            ..tool("own:coverage")
+        };
+        tabs.tries(called("Coverage"), 7);
+        assert_eq!((tabs.at.as_ref(), names(&tabs)), (None, vec!["Coverage"]));
+        assert_eq!(tabs.news().unwrap().name, "Coverage");
+        tabs.tries(called("Test coverage"), 7);
+        assert_eq!(names(&tabs), ["Test coverage"]);
+        tabs.shut(&Key::Tool("own:coverage".into()));
+        tabs.tries(called("Coverage"), 7);
+        assert!(tabs.open.is_empty());
+        tabs.tries(called("Coverage"), 9);
+        assert_eq!(names(&tabs), ["Coverage"]);
+    }
 
     #[test]
     fn what_the_agent_shows_gets_a_tab_and_you_stay_where_you_are() {

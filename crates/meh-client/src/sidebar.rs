@@ -682,6 +682,7 @@ pub(crate) mod tests {
             step: None,
             background: vec![],
             unread: None,
+            trying: None,
         }
     }
 

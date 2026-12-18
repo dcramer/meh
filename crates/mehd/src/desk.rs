@@ -9,6 +9,7 @@ mod load;
 mod offers;
 mod prs;
 mod tags;
+mod trying;
 mod waits;
 
 use crate::{
@@ -70,6 +71,7 @@ use std::{
 };
 use tokio::sync::{Notify, broadcast, mpsc, oneshot};
 use tracing::{Instrument, Span, field::Empty};
+use trying::Trials;
 
 const CLONES_TO: &str = "clones-to";
 const KNOWN_PROFILES: &str = "profiles";
@@ -97,6 +99,7 @@ struct Inner {
     agents: Notify,
     cloning: tokio::sync::Mutex<()>,
     way: Mutex<Option<Way>>,
+    trials: Trials,
 }
 
 #[derive(Default)]
@@ -241,6 +244,7 @@ impl Desk {
             agents: Notify::new(),
             cloning: tokio::sync::Mutex::default(),
             way: Mutex::default(),
+            trials: Trials::default(),
         };
         let desk = Self(Arc::new(inner));
         desk.show_branches();
@@ -827,6 +831,13 @@ impl Desk {
             ForThread::LookInFolder(look) => {
                 answer(look, |its| self.look_in_folder(thread, its.look)).await
             }
+            ForThread::SayTried(said) => {
+                answer(said, async |said| {
+                    self.0.trials.hear(thread, said.tried);
+                    fine(())
+                })
+                .await
+            }
             ForThread::WatchFolder(watch) => {
                 answer(watch, |its| self.watch_folder(thread, its.watched)).await
             }
@@ -896,6 +907,7 @@ impl Desk {
             }),
             ThreadCommand::Restore => worker.restore(thread).await,
             ThreadCommand::Keep => self.keep(thread),
+            ThreadCommand::StopTrying => self.stop_trying(thread).await,
             ThreadCommand::Delete => match worker.delete(thread).await {
                 Err(_) if worker.summary(thread).is_err() => {
                     self.report(Report::ThreadGone { thread });

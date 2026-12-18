@@ -445,6 +445,10 @@ pub enum EventKind {
     Archived {
         why: Archived,
     },
+    Trying {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder: Option<String>,
+    },
     Restored,
     Skipped(Skipped),
     #[serde(other)]

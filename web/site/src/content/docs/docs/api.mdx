@@ -222,6 +222,8 @@ A blob never changes. Agents make them, so never trust one as a page of your own
 | `fetch` | `fetch` | Load something from a port on the thread's device |
 | `look_in_folder` | `look`, such as `{"look": "read", "path": "a.ts"}` | See what changed, a diff, a folder or a file. Answers with a stamp too |
 | `watch_folder` | `watched`: each a `look` and its `stamp` | Waits up to 25 seconds. `true` once one of them is different |
+| `say_tried` | `tried`: what the extension `read`, and what it `drew` or the `problem` | Tell the agent how [the panel it's making](/docs/extensions/#making-one) went. The app does this |
+| `stop_trying` | | Take that panel away. Its files stay |
 
 ## Search
 

@@ -66,6 +66,7 @@ export type EventKind =
   | { "kind": "pinned", pinned: boolean }
   | { "kind": "unread", unread: boolean }
   | { "kind": "archived", why: Archived }
+  | { "kind": "trying", folder?: string }
   | { "kind": "restored" }
   | { "kind": "skipped" } & Skipped
   | { "kind": "unknown" };
@@ -168,9 +169,12 @@ export type Summary = {
   step?: string;
   background?: Array<BackgroundTask>;
   unread?: number;
+  trying?: Trying;
 };
 
 export type Tests = { passed: number, failed: number };
+
+export type Trying = { folder: string, since: number };
 
 export type Usage = { input: number, output: number, cache_read: number, cache_write: number, cost_micros?: number };
 

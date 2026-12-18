@@ -1,4 +1,4 @@
-use crate::config::config;
+use crate::{config::config_for, strip::at_line};
 use serde::Serialize;
 use serde_json::Value;
 use std::sync::LazyLock;
@@ -16,7 +16,8 @@ pub const MOST_WORK: u64 = 1_000_000_000;
 type Trouble = wasmtime::Error;
 
 static LOADED: LazyLock<InstancePre<Inside>> = LazyLock::new(|| {
-    let engine = Engine::new(&config()).expect("the engine's settings are fixed");
+    let engine =
+        Engine::new(&config_for(std::env::consts::OS)).expect("the engine's settings are fixed");
     let module = unsafe { Module::deserialize(&engine, READY) };
     let module = module.expect("the engine was compiled for this program");
     link(&engine)
@@ -66,7 +67,7 @@ impl Wall {
         let load = wall.load.clone();
         wall.work(|store| load.call(store, code))?;
         match wall.store.data_mut().ended.take() {
-            Some(Err(why)) => Err(why),
+            Some(Err(why)) => Err(in_a_line(&why)),
             _ => Ok(wall),
         }
     }
@@ -110,7 +111,7 @@ impl Wall {
         let inside = self.store.data_mut();
         match inside.ended.take() {
             Some(Ok(words)) => Ok(Now::Said(words)),
-            Some(Err(why)) => Ok(Now::Failed(why)),
+            Some(Err(why)) => Ok(Now::Failed(in_a_line(&why))),
             None => Ok(Now::Asks(std::mem::take(&mut inside.asked))),
         }
     }
@@ -138,6 +139,16 @@ impl Wall {
             None => error.to_string(),
         })
     }
+}
+
+fn in_a_line(why: &str) -> String {
+    let (words, stack) = why.split_once("\n    at ").unwrap_or((why, ""));
+    let words = words.trim();
+    let line = stack.split_once("main.ts:").map(|(_, after)| {
+        let digits = after.find(|it: char| !it.is_ascii_digit());
+        &after[..digits.unwrap_or(after.len())]
+    });
+    line.map_or_else(|| words.to_owned(), |line| at_line(words, line))
 }
 
 fn memory(caller: &mut Caller<'_, Inside>) -> Result<Memory, Trouble> {

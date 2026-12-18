@@ -3,6 +3,7 @@ use crate::answer::{Request, requests};
 use meh_proto::{
     content::Block,
     event::{ModelChoice, Sender},
+    extension::Tried,
     folder::{Look, Seen, Watched},
     id::{MessageId, QuestionId, SuggestionId, WaitId},
     ui::{Shown, Tab},
@@ -70,6 +71,7 @@ pub enum ThreadCommand {
     DropFolder,
     Restore,
     Keep,
+    StopTrying,
     Delete,
 }
 
@@ -99,6 +101,7 @@ impl ThreadCommand {
             Self::DropFolder => "let go of the worktree of",
             Self::Restore => "restored",
             Self::Keep => "kept",
+            Self::StopTrying => "stopped trying an extension in",
             Self::Delete => "deleted",
             Self::Read { .. } | Self::Unread => return None,
         })
@@ -119,6 +122,7 @@ requests! {
         LookInFolder { look: Look } => Seen;
         WatchFolder { watched: Vec<Watched> } => bool;
         UnsavedFolders {} => Vec<UnsavedFolder>;
+        SayTried { tried: Tried } => ();
         #[serde(untagged)]
         ThreadCommand;
     }
@@ -148,7 +152,8 @@ impl ForThread {
             | Self::Fetch(_)
             | Self::LookInFolder(_)
             | Self::WatchFolder(_)
-            | Self::UnsavedFolders(_) => None,
+            | Self::UnsavedFolders(_)
+            | Self::SayTried(_) => None,
         }
     }
 

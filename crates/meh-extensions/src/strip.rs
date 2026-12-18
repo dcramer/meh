@@ -1,4 +1,7 @@
-use std::sync::{Arc, Mutex};
+use std::{
+    fmt::Display,
+    sync::{Arc, Mutex},
+};
 use swc_common::{
     GLOBALS, Globals, SourceMap,
     errors::{DiagnosticBuilder, Emitter, Handler},
@@ -21,9 +24,13 @@ impl Emitter for Listener {
             .span
             .primary_span()
             .map(|span| self.map.lookup_char_pos(span.lo()).line);
-        let words = line.map_or_else(|| words.clone(), |line| format!("main.ts:{line} {words}"));
+        let words = line.map_or_else(|| words.clone(), |line| at_line(&words, line));
         self.heard.0.lock().unwrap().get_or_insert(words);
     }
+}
+
+pub fn at_line(words: &str, line: impl Display) -> String {
+    format!("{} (main.ts:{line})", words.trim_end_matches('.'))
 }
 
 pub fn without_types(code: &str) -> Result<String, String> {
@@ -66,6 +73,6 @@ mod tests {
     #[test]
     fn a_mistake_says_its_line() {
         let wrong = without_types("const a = 1;\nconst b = ;\n").unwrap_err();
-        assert!(wrong.starts_with("main.ts:2 "), "{wrong}");
+        assert!(wrong.ends_with(" (main.ts:2)"), "{wrong}");
     }
 }

@@ -13,5 +13,5 @@
     "erasableSyntaxOnly": true,
     "noEmit": true
   },
-  "include": ["meh.d.ts", "extensions/**/*.ts"]
+  "include": ["meh.d.ts", "extensions/**/*.ts", "starter/*.ts"]
 }

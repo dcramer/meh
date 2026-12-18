@@ -303,6 +303,10 @@ impl Tools {
                     .map_err(say)?;
                 Ok("Opened beside the conversation.".to_owned())
             }
+            "extension_try" => {
+                let folder = arguments["folder"].as_str().ok_or("folder is missing")?;
+                desk.try_extension(thread, folder).await
+            }
             "pr_open" => {
                 let Open { title, body, ready } = read(arguments)?;
                 let pr = desk.open_pr(thread, &title, &body, !ready).await?;

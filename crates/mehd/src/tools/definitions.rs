@@ -349,6 +349,18 @@ pub const TOOLS: &[Tool] = &[
         ],
     },
     Tool {
+        name: "extension_try",
+        about: "Put a panel you write beside this thread, for when they want one or an extension \
+                for meh. The first call makes a working one to change, and says how. Later ones say \
+                what it drew, or what's wrong.",
+        arguments: &[text(
+            "folder",
+            "Where it is or will be in this worktree, such as coverage. Its name comes from this: \
+             lowercase letters, digits and hyphens",
+        )
+        .required()],
+    },
+    Tool {
         name: "pr_open",
         about: "Push your branch and open a pull request for it. That's how work lands, unless the \
                 person or the project says otherwise. Use this instead of gh, so meh can watch it.",
@@ -380,7 +392,7 @@ mod tests {
 
     #[test]
     fn every_tool_has_a_short_description() {
-        assert_eq!(TOOLS.len(), 20);
+        assert_eq!(TOOLS.len(), 21);
         for tool in TOOLS {
             assert!(tool.about.len() < 220, "{}", tool.name);
         }

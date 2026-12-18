@@ -307,6 +307,9 @@ pub fn every_kind() -> Vec<EventKind> {
             why: Archived::Merged,
         },
         EventKind::Restored,
+        EventKind::Trying {
+            folder: Some(text()),
+        },
         EventKind::Skipped(Skipped {
             last: 1,
             steps: 1,
@@ -362,8 +365,9 @@ pub fn every_kind() -> Vec<EventKind> {
             EventKind::SuggestionOver { .. } => 37,
             EventKind::ThreadSplitOff { .. } => 38,
             EventKind::Skipped(_) => 39,
+            EventKind::Trying { .. } => 40,
         });
     }
-    assert_eq!(seen.len(), 40, "a kind is missing from the list");
+    assert_eq!(seen.len(), 41, "a kind is missing from the list");
     kinds
 }

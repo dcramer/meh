@@ -46,19 +46,19 @@ impl Desk {
         watched: Vec<Watched>,
     ) -> Result<bool, String> {
         let start = Instant::now();
-        loop {
+        let mut all: Vec<_> = watched.into_iter().map(|it| (start, it)).collect();
+        while let Some((due, it)) = all.iter_mut().min_by_key(|(due, _)| *due) {
+            if due.duration_since(start) > ANSWERS_WITHIN {
+                break;
+            }
+            tokio::time::sleep_until(*due).await;
             let looked = Instant::now();
-            for it in &watched {
-                if self.look_in_folder(thread, it.look.clone()).await?.stamp != it.stamp {
-                    return Ok(true);
-                }
+            if self.look_in_folder(thread, it.look.clone()).await?.stamp != it.stamp {
+                return Ok(true);
             }
-            let rest = EVERY.max(looked.elapsed() * REST_FOR_WORK);
-            if start.elapsed() + rest > ANSWERS_WITHIN {
-                return Ok(false);
-            }
-            tokio::time::sleep(rest).await;
+            *due = Instant::now() + EVERY.max(looked.elapsed() * REST_FOR_WORK);
         }
+        Ok(false)
     }
 }
 
@@ -77,12 +77,12 @@ fn answer(tree: &Worktree, look: &Look) -> Result<Value, String> {
             within(tree, path)?;
             json!(worktree::diff(tree, path).map_err(say)?)
         }
-        Look::List { path } => json!(entries(&within(tree, path)?)?),
-        Look::Read { path } => json!(file(&within(tree, path)?)?),
+        Look::List { path } => json!(entries(&there(tree, path)?)?),
+        Look::Read { path } => json!(file(&there(tree, path)?)?),
     })
 }
 
-fn within(tree: &Worktree, path: &str) -> Result<PathBuf, String> {
+pub fn within(tree: &Worktree, path: &str) -> Result<PathBuf, String> {
     let outside = || "that's outside this thread's folder".to_owned();
     let relative = Path::new(path);
     let is_plain = |part| matches!(part, Component::Normal(name) if name != ".git");
@@ -96,6 +96,15 @@ fn within(tree: &Worktree, path: &str) -> Result<PathBuf, String> {
         Ok(full)
     } else {
         Err(outside())
+    }
+}
+
+fn there(tree: &Worktree, path: &str) -> Result<PathBuf, String> {
+    let full = within(tree, path)?;
+    if full.exists() {
+        Ok(full)
+    } else {
+        Err(format!("{path} isn't there"))
     }
 }
 
@@ -187,7 +196,7 @@ mod tests {
         assert_eq!(list("src"), Ok(json!([])));
         assert_eq!(list("a.bin"), Ok(Value::Null));
         assert_eq!(answer(&tree, &read("a.bin")), Ok(json!({"not_text": true})));
-        assert!(answer(&tree, &read("gone")).is_err());
+        assert_eq!(answer(&tree, &read("gone")), Err("gone isn't there".into()));
         fs::remove_dir_all(dir).unwrap();
     }
 }
