@@ -19,7 +19,7 @@ use crate::{
 };
 use meh_proto::{
     content::Block,
-    event::{EventKind, Live, ModelChoice},
+    event::{EventKind, Live, ModelChoice, Usage},
     id::{ProfileId, QuestionId, ThreadId},
     profile::{Account, Harness, Model},
     quota::Reading,
@@ -131,6 +131,7 @@ pub struct Launch {
     pub profile: ProfileId,
     pub folder: PathBuf,
     pub resume: Option<String>,
+    pub counted: Usage,
     pub choice: ModelChoice,
     pub port: Option<u16>,
 }

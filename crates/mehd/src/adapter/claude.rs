@@ -65,6 +65,13 @@ impl Translator {
         }
     }
 
+    pub fn going_on(folder: impl Into<PathBuf>, counted: Usage) -> Self {
+        Self {
+            total: counted,
+            ..Self::new(folder)
+        }
+    }
+
     pub fn in_turn(&self) -> bool {
         self.in_turn
     }
@@ -441,9 +448,7 @@ impl Translator {
     }
 
     fn turn_finished(&mut self, result: &Value, now_ms: u64) -> Vec<Output> {
-        let total = read_total(result);
-        let usage = since(total, self.total);
-        self.total = total;
+        let usage = self.count(read_total(result));
         self.in_turn = false;
         self.has_asked = false;
         self.writing = None;
@@ -478,6 +483,18 @@ impl Translator {
         };
         out.push(Output::Event(EventKind::TurnFinished { end, usage }));
         out
+    }
+
+    fn count(&mut self, total: Usage) -> Usage {
+        if Usage::default().includes(&total) {
+            return Usage::default();
+        }
+        let before = std::mem::replace(&mut self.total, total);
+        if total.includes(&before) {
+            since(total, before)
+        } else {
+            total
+        }
     }
 
     fn relative(&self, path: &str) -> String {
@@ -649,6 +666,31 @@ mod tests {
                 "Finished 4 342",
             ]
         );
+    }
+
+    #[test]
+    fn usage_is_per_turn_even_after_resuming_an_old_thread() {
+        let finishes = |claude: &mut Translator, output: u64| {
+            let result = json!({"type": "result", "subtype": "success",
+                "total_cost_usd": output as f64 / 100.0,
+                "modelUsage": {"one": {"outputTokens": output}}});
+            match events(claude.message(&result, NOW)).pop() {
+                Some(EventKind::TurnFinished { usage, .. }) => usage,
+                other => panic!("{other:?}"),
+            }
+        };
+        let mut before = Translator::new("/work");
+        let mut counted = finishes(&mut before, 100);
+        counted.add(&finishes(&mut before, 130));
+
+        let mut claude = Translator::going_on("/work", counted);
+        let used = finishes(&mut claude, 137);
+        assert_eq!((used.output, used.cost_micros), (7, Some(70_000)));
+        let nothing = finishes(&mut claude, 0);
+        assert_eq!(nothing.output, 0, "it says nothing when it fails to start");
+        assert_eq!(finishes(&mut claude, 140).output, 3);
+        assert_eq!(finishes(&mut claude, 5).output, 5, "it began at zero again");
+        assert_eq!(finishes(&mut claude, 9).output, 4);
     }
 
     #[test]

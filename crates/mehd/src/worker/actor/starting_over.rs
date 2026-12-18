@@ -175,7 +175,7 @@ impl Actor {
     }
 
     fn session_is_gone(&mut self) {
-        self.local.session = None;
+        self.local.leave_session();
         self.local.starts_over = true;
         self.local.titled = true;
         if let Some(unheard) = &mut self.local.unheard {

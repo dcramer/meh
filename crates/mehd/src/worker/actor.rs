@@ -974,6 +974,7 @@ impl Actor {
             profile: self.summary.profile,
             folder: self.local.worktree.path.clone(),
             resume: self.local.session.clone(),
+            counted: self.local.counted,
             choice: self.summary.choice.clone(),
             port: self.local.port,
         }
@@ -1148,10 +1149,18 @@ impl Actor {
                 }
                 let had_unread = self.summary.unread.is_some();
                 let has_started = kind == EventKind::TurnStarted;
+                let used = match &kind {
+                    EventKind::TurnFinished { usage, .. } => Some(*usage),
+                    _ => None,
+                };
                 if went_well {
                     self.finish_plan();
                 }
                 self.record(kind);
+                if let Some(used) = used {
+                    self.local.counted.add(&used);
+                    self.save();
+                }
                 if has_started {
                     self.say_it_started_over();
                 }

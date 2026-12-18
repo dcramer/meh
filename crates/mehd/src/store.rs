@@ -1,3 +1,4 @@
+mod counted;
 mod search;
 mod turns;
 
@@ -69,7 +70,7 @@ impl StoreError {
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 6] = [
+const STEPS: [Step; 7] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -99,6 +100,7 @@ const STEPS: [Step; 6] = [
     Step::Code(search::note_whats_there),
     Step::Sql(turns::TABLE),
     Step::Code(turns::outline_whats_there),
+    Step::Code(counted::count_whats_there),
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -149,9 +151,16 @@ pub struct Local {
     pub starts_over: bool,
     #[serde(default)]
     pub traced_turn: Option<String>,
+    #[serde(default)]
+    pub counted: Usage,
 }
 
 impl Local {
+    pub fn leave_session(&mut self) {
+        self.session = None;
+        self.counted = Usage::default();
+    }
+
     pub fn is_dropped(&self, summary: &Summary) -> bool {
         let archived_at = summary.archived_at_ms;
         archived_at.is_some() && self.dropped_when_archived_at == archived_at
@@ -720,7 +729,7 @@ pub mod tests {
         assert_eq!(
             crate::migrate::tests::shapes(&STEPS),
             [
-                "3d826390", "3d826390", "d9e10c28", "d9e10c28", "3a166ab7", "3a166ab7"
+                "3d826390", "3d826390", "d9e10c28", "d9e10c28", "3a166ab7", "3a166ab7", "3a166ab7"
             ],
             "add a step instead of changing one, and its shape here"
         );

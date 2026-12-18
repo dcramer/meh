@@ -213,7 +213,7 @@ impl Actor {
         if let Some(unheard) = unheard {
             self.local.delivered = self.local.delivered.min(unheard.delivered);
             if unheard.in_a_new_session {
-                self.local.session = None;
+                self.local.leave_session();
                 let told = unheard.notes.into_iter().chain(self.local.nudge.take());
                 let told = told.collect::<Vec<_>>().join("\n\n");
                 self.local.nudge = (!told.is_empty()).then_some(told);

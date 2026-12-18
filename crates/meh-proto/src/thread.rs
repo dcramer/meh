@@ -215,7 +215,7 @@ impl Summary {
                 if says_something && self.parent.is_none() {
                     self.unread = Some(event.seq);
                 }
-                self.add(usage);
+                self.usage.add(usage);
             }
             EventKind::PrChanged { pr, .. } => {
                 self.pr = Some(pr.clone());
@@ -354,18 +354,6 @@ impl Summary {
         if self.sign_in.take().is_some() && self.question.is_none() {
             self.waiting_since_ms = None;
         }
-    }
-
-    fn add(&mut self, more: &Usage) {
-        let total = &mut self.usage;
-        total.input += more.input;
-        total.output += more.output;
-        total.cache_read += more.cache_read;
-        total.cache_write += more.cache_write;
-        total.cost_micros = match (total.cost_micros, more.cost_micros) {
-            (None, None) => None,
-            (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)),
-        };
     }
 }
 

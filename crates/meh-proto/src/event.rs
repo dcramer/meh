@@ -93,6 +93,27 @@ pub struct Usage {
     pub cost_micros: Option<u64>,
 }
 
+impl Usage {
+    pub fn add(&mut self, more: &Self) {
+        self.input += more.input;
+        self.output += more.output;
+        self.cache_read += more.cache_read;
+        self.cache_write += more.cache_write;
+        self.cost_micros = match (self.cost_micros, more.cost_micros) {
+            (None, None) => None,
+            (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)),
+        };
+    }
+
+    pub fn includes(&self, other: &Self) -> bool {
+        self.input >= other.input
+            && self.output >= other.output
+            && self.cache_read >= other.cache_read
+            && self.cache_write >= other.cache_write
+            && self.cost_micros.unwrap_or(0) >= other.cost_micros.unwrap_or(0)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "outcome", rename_all = "snake_case")]

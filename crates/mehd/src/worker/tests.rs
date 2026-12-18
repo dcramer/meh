@@ -31,6 +31,7 @@ use std::{path::Path, process::Command as Process, time::Duration};
 struct Script {
     heard: Vec<String>,
     launches: Vec<Option<String>>,
+    counted: Vec<u64>,
     say: Option<mpsc::UnboundedSender<Output>>,
     steerable: bool,
     steers_at_once: bool,
@@ -138,6 +139,7 @@ impl Launcher for Fake {
         let mut script = self.0.lock().unwrap();
         script.launches.push(launch.resume.clone());
         script.titles.push(launch.title);
+        script.counted.push(launch.counted.output);
         if launch
             .resume
             .is_some_and(|session| script.gone.contains(&session))
@@ -1664,6 +1666,38 @@ async fn a_turn_a_restart_cut_off_carries_on_by_itself() {
         assert_eq!(bench.times(thread, is_cut_off), 1);
         assert_eq!(bench.finish().await.mark(), Mark::Idle);
     }
+}
+
+#[tokio::test]
+async fn an_agent_is_told_what_was_counted_in_its_session_so_far() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    for (text, output) in [("two", 100), ("three", 7)] {
+        bench.started().await;
+        let usage = Usage {
+            output,
+            ..Usage::default()
+        };
+        let end = TurnEnd::Finished;
+        bench.fake.say(EventKind::TurnFinished { end, usage });
+        bench.until(is_over).await;
+        bench.rests().await;
+        bench.restart();
+        bench.tell(thread, text).await;
+    }
+    bench.started().await;
+    bench.finish().await;
+    bench.rests().await;
+    bench.fake.0.lock().unwrap().gone.push("session-1".into());
+    bench.restart();
+    bench.tell(thread, "four").await;
+    bench.started().await;
+    let counted = bench.fake.0.lock().unwrap().counted.clone();
+    assert_eq!(
+        counted,
+        [0, 100, 107, 107, 0],
+        "a new session begins at zero"
+    );
 }
 
 #[tokio::test]

@@ -170,7 +170,10 @@ impl Sidecar {
             }
         };
         let (outputs, receiver) = mpsc::unbounded_channel();
-        let translator = Arc::new(Mutex::new(Translator::new(launch.folder)));
+        let translator = Arc::new(Mutex::new(Translator::going_on(
+            launch.folder,
+            launch.counted,
+        )));
         tokio::spawn(pump(inbox, translator.clone(), outputs.clone()));
         let claude = Claude {
             peer: self.peer.clone(),
