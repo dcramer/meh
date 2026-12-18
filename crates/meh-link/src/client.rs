@@ -20,7 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::Mutex;
-use tracing::{Instrument, field::Empty};
+use tracing::{Instrument, Span, field::Empty};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Paired {
@@ -175,21 +175,37 @@ fn refused_certificate(error: &(dyn std::error::Error + 'static)) -> bool {
         || error.source().is_some_and(refused_certificate)
 }
 
-async fn read<T: DeserializeOwned>(response: Response) -> Result<T> {
-    let response = check(response).await?;
-    let body = response.bytes().await.map_err(|_| ClientError::Lost)?;
+struct Answer {
+    response: Response,
+    span: Span,
+}
+
+impl Answer {
+    async fn body(self) -> Result<Vec<u8>> {
+        let Self { response, span } = self;
+        let body = response.bytes().await.map_err(|_| {
+            meh_telemetry::failed(&span, "_OTHER");
+            ClientError::Lost
+        })?;
+        span.record("http.response.body.size", body.len());
+        Ok(body.to_vec())
+    }
+}
+
+async fn read<T: DeserializeOwned>(answer: Answer) -> Result<T> {
+    let body = check(answer).await?.body().await?;
     serde_json::from_slice(&body).map_err(|e| ClientError::Unreadable(e.to_string()))
 }
 
-async fn check(response: Response) -> Result<Response> {
-    let status = response.status();
+async fn check(answer: Answer) -> Result<Answer> {
+    let status = answer.response.status();
     if status.is_success() {
-        return Ok(response);
+        return Ok(answer);
     }
     if status == StatusCode::UPGRADE_REQUIRED {
         return Err(ClientError::TooOld);
     }
-    let body = response.bytes().await.unwrap_or_default();
+    let body = answer.body().await.unwrap_or_default();
     let problem = serde_json::from_slice(&body).unwrap_or_else(|_| Problem {
         error: format!("the gateway answered {status}"),
         moved: None,
@@ -208,7 +224,7 @@ async fn send(
     method: &Method,
     address: &str,
     path: &str,
-) -> Result<Response> {
+) -> Result<Answer> {
     let template = template(path);
     let (host, port) = address.rsplit_once(':').unwrap_or((address, ""));
     let span = tracing::info_span!(
@@ -220,6 +236,7 @@ async fn send(
         "error.type" = Empty,
         http.request.method = method.as_str(),
         http.response.status_code = Empty,
+        http.response.body.size = Empty,
         server.address = host,
         server.port = port.parse::<u16>().ok(),
         url.template = template,
@@ -244,7 +261,8 @@ async fn send(
         Err(error) if error.is_connect() => meh_telemetry::failed(&span, "connection_error"),
         Err(_) => meh_telemetry::failed(&span, "_OTHER"),
     }
-    result.map_err(|error| failed(&error, address))
+    let response = result.map_err(|error| failed(&error, address))?;
+    Ok(Answer { response, span })
 }
 
 fn template(path: &str) -> String {
@@ -453,14 +471,14 @@ impl Client {
     }
 
     pub async fn bytes(&self, path: &str) -> Result<(String, Vec<u8>)> {
-        let response = check(self.request(Method::GET, path, None).await?).await?;
-        let kind = response
+        let answer = check(self.request(Method::GET, path, None).await?).await?;
+        let kind = answer
+            .response
             .headers()
             .get("content-type")
             .and_then(|v| v.to_str().ok());
         let kind = kind.unwrap_or("application/octet-stream").to_owned();
-        let body = response.bytes().await.map_err(|_| ClientError::Lost)?;
-        Ok((kind, body.to_vec()))
+        Ok((kind, answer.body().await?))
     }
 
     pub async fn carry(
@@ -479,19 +497,20 @@ impl Client {
         let url = format!("https://{address}{path}");
         let request = self.0.patient.request(method.clone(), url);
         let request = request.headers(headers).bearer_auth(token).body(body);
-        send(request, &method, &address, path).await
+        let answer = send(request, &method, &address, path).await?;
+        Ok(answer.response)
     }
 
     pub async fn stream<T: DeserializeOwned>(&self, path: &str) -> Result<Stream<T>> {
-        let response = check(self.request(Method::GET, path, None).await?).await?;
+        let answer = check(self.request(Method::GET, path, None).await?).await?;
         Ok(Stream {
-            response,
+            response: answer.response,
             buffer: vec![],
             message: std::marker::PhantomData,
         })
     }
 
-    async fn request(&self, method: Method, path: &str, body: Option<Vec<u8>>) -> Result<Response> {
+    async fn request(&self, method: Method, path: &str, body: Option<Vec<u8>>) -> Result<Answer> {
         let mut last = None;
         for address in self.addresses() {
             match self
@@ -500,9 +519,9 @@ impl Client {
             {
                 Err(error @ ClientError::Unreachable { .. }) => last = Some(error),
                 Err(error @ ClientError::WrongGateway { .. }) => last = last.or(Some(error)),
-                Ok(response) => {
+                Ok(answer) => {
                     self.found_at(&address);
-                    return Ok(response);
+                    return Ok(answer);
                 }
                 Err(error) => return Err(error),
             }
@@ -523,7 +542,7 @@ impl Client {
         method: Method,
         path: &str,
         body: Option<Vec<u8>>,
-    ) -> Result<Response> {
+    ) -> Result<Answer> {
         let mut fresh = false;
         loop {
             let token = self.token(address, fresh).await?;
@@ -537,9 +556,9 @@ impl Client {
                     .header("content-type", "application/json")
                     .body(body.clone());
             }
-            let response = send(request, &method, address, path).await?;
-            if response.status() != StatusCode::UNAUTHORIZED || fresh {
-                return Ok(response);
+            let answer = send(request, &method, address, path).await?;
+            if answer.response.status() != StatusCode::UNAUTHORIZED || fresh {
+                return Ok(answer);
             }
             fresh = true;
         }

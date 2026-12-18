@@ -641,6 +641,7 @@ async fn events(
     let (out, received) = mpsc::channel(64);
     let (news_out, mut news) = mpsc::channel(64);
     let mut session = gateway.session(device);
+    let asked_by = meh_telemetry::here();
     tokio::spawn(async move {
         let send = async {
             while let Some(news) = news.recv().await {
@@ -650,7 +651,7 @@ async fn events(
             }
         };
         tokio::select! {
-            result = gateway.follow(device, thread, after, news_out) => {
+            result = gateway.follow(device, thread, after, news_out, asked_by) => {
                 if let Err(error) = result {
                     tracing::warn!("exception.message" = %error, "gen_ai.conversation.id" = %thread, "stopped following a thread");
                 }

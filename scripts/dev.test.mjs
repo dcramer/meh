@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -62,4 +62,20 @@ test("a meh it installs or opens gets the shell's PATH, since a service keeps it
   const system = process.platform === 'darwin' ? 'mac' : 'linux';
   const opened = await cargoSeenBy(['run', system], { mbx: isSetUp });
   assert.deepEqual(opened, { mehd: MBXS, app: SHELLS });
+});
+
+test("setup asks for a newer sentry when what's here is too old to trace with", async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'meh-sentry-'));
+  const saidWith = async (version) => {
+    await writeFile(join(folder, 'sentry'), `#!/bin/sh\necho ${version}\n`, { mode: 0o755 });
+    const env = { ...process.env, PATH: `${folder}:${process.env.PATH}` };
+    const { stdout } = spawnSync('sh', [resolve(import.meta.dirname, 'bootstrap.sh'), '--check'], { env, encoding: 'utf8' });
+    return stdout.split('\n').find((line) => line.includes('sentry')).trim();
+  };
+  try {
+    assert.match(await saidWith('0.47.0'), /^missing  sentry \d/);
+    assert.match(await saidWith('99.10.0'), /^ok       sentry 99\.10\.0/);
+  } finally {
+    await rm(folder, { recursive: true });
+  }
 });

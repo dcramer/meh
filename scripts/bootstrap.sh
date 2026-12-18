@@ -13,6 +13,7 @@ case "${1:-}" in
 esac
 
 mbx=2.1.0
+sentry=4.8.0
 missing=''
 ok() { printf '  ok       %s\n' "$*"; }
 lacks() { printf '  missing  %s\n' "$*"; missing=yes; }
@@ -21,6 +22,19 @@ get() {
   [ -z "$check" ] || return 0
   printf '\n> %s\n' "$*"
   "$@"
+}
+
+is_at_least() {
+  printf '%s\n' "$1" "$2" | sort -C -V
+}
+get_sentry() {
+  has sentry || { get npm install --global "sentry@$sentry"; return; }
+  folder=$(dirname "$(command -v sentry)")
+  if [ "$folder" = "$(npm prefix --global)/bin" ]; then
+    get npm install --global "sentry@$sentry"
+  else
+    get env SENTRY_INSTALL_DIR="$folder" sh -c 'curl -fsSL https://cli.sentry.dev/install | sh -s -- --version "$1" --no-modify-path --no-completions --no-agent-skills' sh "$sentry"
+  fi
 }
 
 echo 'System'
@@ -93,11 +107,8 @@ else
   lacks 'Zig and cargo-zigbuild, for mehd on every kind of device'
   ! has cargo || get scripts/zig.sh --install
 fi
-is_mbx_new_enough() {
-  has mbx && printf '%s\n' "$mbx" "$(mbx --version | awk '{ print $2 }')" | sort -C -V
-}
 if [ -n "$web" ]; then
-  if is_mbx_new_enough; then
+  if has mbx && is_at_least "$mbx" "$(mbx --version | awk '{ print $2 }')"; then
     ok "$(mbx --version)"
   else
     lacks "mbx $mbx, which shares what's compiled between worktrees"
@@ -129,11 +140,11 @@ elif has node && [ "$(node -p 'process.versions.node.split(".")[0]')" = "${node%
       get scripts/packages.sh "$folder"
     fi
   done
-  if has sentry; then
-    ok 'sentry, for ./dev trace'
+  if has sentry && is_at_least "$sentry" "$(sentry --version)"; then
+    ok "sentry $(sentry --version), for ./dev trace"
   else
-    lacks 'sentry, for ./dev trace'
-    get npm install --global sentry@4.8.0
+    lacks "sentry $sentry, for ./dev trace"
+    get_sentry
   fi
 else
   lacks "Node ${node%%.*}, for the app and the web pages. Get it from https://nodejs.org, then run this again"

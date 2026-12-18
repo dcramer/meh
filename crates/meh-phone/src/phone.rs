@@ -667,9 +667,8 @@ impl Actor {
                 }
                 None
             }
-            "broke" | "place" | "state" | "pressed" | "entered" | "dragged" | "key" | "system" => {
-                None
-            }
+            "broke" | "place" | "state" | "pressed" | "entered" | "dragged" | "drawn" | "key"
+            | "system" => None,
             _ => {
                 self.tell(json!({"heard": "said", "said": said}));
                 None

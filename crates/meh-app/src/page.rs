@@ -1,4 +1,8 @@
-use crate::{fence, web::Web};
+use crate::{
+    fence,
+    opening::{Opening, Screen},
+    web::Web,
+};
 use gpui_kit::*;
 use meh_client::{
     frames,
@@ -27,9 +31,11 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tracing::Span;
 use wry::{RequestAsyncResponder, http::Response};
 
 const KEPT: usize = 12;
+const DRAW: &str = "draw";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlockRef {
@@ -93,6 +99,9 @@ pub enum Said {
     },
     NeedEvents {
         after: u64,
+    },
+    Drawn {
+        script: f64,
     },
     Place {
         place: Option<Place>,
@@ -201,6 +210,9 @@ pub struct Page {
     subthreads: Option<Subthreads>,
     held: Option<HeldThread>,
     only: Option<(BlockRef, Block)>,
+    opening: Option<Opening>,
+    starting_web: Option<Span>,
+    drawing: Option<Span>,
 }
 
 pub enum PageEvent {
@@ -258,6 +270,9 @@ impl Page {
             subthreads: None,
             held: None,
             only: None,
+            opening: None,
+            starting_web: None,
+            drawing: None,
         });
         let (hears, web) = (page.downgrade(), Rc::downgrade(&page.read(cx).web));
         window
@@ -443,6 +458,7 @@ impl Page {
         self.summary = summary;
         self.waiting = Waiting::Loading;
         self.place = place;
+        self.opens(Screen::Thread);
         if after > 0 {
             self.load();
         }
@@ -458,7 +474,11 @@ impl Page {
     }
 
     fn follow(&mut self, link: &Link, thread: ThreadId, after: u64, cx: &mut Context<Self>) {
-        let following = link.follow_thread(thread, after);
+        let ask = || link.follow_thread(thread, after);
+        let following = match &self.opening {
+            Some(opening) => opening.within(ask),
+            None => ask(),
+        };
         self.following = Some(cx.spawn(async move |page, cx| follow(following, page, cx).await));
     }
 
@@ -545,7 +565,36 @@ impl Page {
     ) {
         self.serve(link, thread, vec![event]);
         self.only = Some((at, block));
+        self.opens(Screen::Block);
         self.load();
+    }
+
+    fn opens(&mut self, screen: Screen) {
+        let opening = Opening::of(screen);
+        self.starting_web = (!self.ready).then(|| opening.step("start web view"));
+        self.opening = Some(opening);
+    }
+
+    fn stops_opening(&mut self) -> Option<Opening> {
+        (self.starting_web, self.drawing) = (None, None);
+        self.opening.take()
+    }
+
+    fn opening_failed(&mut self, why: &str) {
+        if let Some(opening) = self.stops_opening() {
+            opening.failed(why);
+        }
+    }
+
+    fn drawn(&mut self, script_ms: f64) {
+        let Some(drawing) = self.drawing.take() else {
+            return;
+        };
+        drawing.record("meh.script_ms", script_ms);
+        drop(drawing);
+        if let Some(opening) = self.stops_opening() {
+            opening.shown();
+        }
     }
 
     pub fn find(&mut self, thread: ThreadId, seq: u64, words: Vec<String>) {
@@ -565,6 +614,7 @@ impl Page {
 
     pub fn close(&mut self) {
         self.following = None;
+        drop(self.stops_opening());
         self.finds = None;
         self.shown = false;
         self.waiting = Waiting::No;
@@ -588,13 +638,24 @@ impl Page {
     }
 
     fn load(&mut self) {
+        let step = |name| {
+            let opening = self.opening.as_ref().filter(|_| self.ready);
+            opening.map(|opening| opening.step(name))
+        };
         if let (Some((at, block)), Some(thread)) = (&self.only, self.thread()) {
-            return self.call("only", &[&thread, at, block]);
+            self.call("only", &[&thread, at, block]);
+            self.drawing = step(DRAW);
+            return;
         }
         let (Some(thread), Some(summary)) = (self.thread(), &self.summary) else {
             return;
         };
-        let events = serde_json::to_string(&self.lock().events).unwrap_or_else(|_| "[]".into());
+        let handing_over = step("hand over");
+        let (events, count) = {
+            let events = &self.lock().events;
+            let json = serde_json::to_string(events).unwrap_or_else(|_| "[]".into());
+            (json, events.len())
+        };
         self.call(
             "load",
             &[
@@ -605,6 +666,12 @@ impl Page {
                 &self.sending.to(thread),
             ],
         );
+        drop(handing_over);
+        let drawing = step(DRAW);
+        if let Some(opening) = &self.opening {
+            opening.has_events(count);
+        }
+        self.drawing = drawing;
         if self.ready {
             self.tell_what_to_find();
         }
@@ -628,9 +695,15 @@ impl Page {
                         self.load();
                     }
                 }
-                ThreadNews::Offline => self.waiting = Waiting::Offline,
+                ThreadNews::Offline => {
+                    self.waiting = Waiting::Offline;
+                    if !self.shown {
+                        self.opening_failed("offline");
+                    }
+                }
                 ThreadNews::Gone => {
                     self.waiting = Waiting::Gone;
+                    self.opening_failed("gone");
                     self.shown = false;
                 }
             }
@@ -671,6 +744,7 @@ impl Page {
         match posted {
             Posted::Ready => {
                 self.ready = true;
+                self.starting_web = None;
                 self.closable = false;
                 self.queues = false;
                 if !self.setup.is_null() {
@@ -682,6 +756,7 @@ impl Page {
                 cx.notify();
             }
             Posted::Said(thread, _) if Some(thread) != self.thread() => {}
+            Posted::Said(_, Said::Drawn { script }) => self.drawn(script),
             Posted::Said(_, Said::NeedEvents { after }) => {
                 let missed: Vec<_> = self
                     .lock()

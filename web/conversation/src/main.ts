@@ -339,6 +339,11 @@ function goToWanted() {
   showLatest();
 }
 
+function tellDrawn(began: number) {
+  const script = performance.now() - began;
+  requestAnimationFrame(() => setTimeout(() => send({ call: "drawn", script })));
+}
+
 const page: Page = {
   start(setup: Setup) {
     token = setup.token;
@@ -349,6 +354,7 @@ const page: Page = {
     root.style.setProperty("--pace", String(setup.pace ?? 1));
   },
   load(id, next, events, place, unsent = []) {
+    const began = performance.now();
     for (const resolve of waiting.values()) resolve({ error: "The thread was closed." });
     waiting.clear();
     frames.clear();
@@ -374,12 +380,15 @@ const page: Page = {
     opening = false;
     openAt(place);
     tellMotion();
+    tellDrawn(began);
   },
   only(id, ref, block) {
+    const began = performance.now();
     thread = id;
     whole = true;
     frames.clear();
     document.body.replaceChildren(drawWhole(block, ref, { send, frames }));
+    tellDrawn(began);
   },
   append(event, next, landed = null) {
     if (!thread || !summary) return;

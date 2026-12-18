@@ -1411,6 +1411,13 @@ fn asked(order: &Order) -> Span {
         return Span::none();
     }
     let method = order.what.method();
+    let panel = match &order.what {
+        What::Thread {
+            command: ThreadCommand::Panel { panel, .. },
+            ..
+        } => Some(panel.as_str()),
+        _ => None,
+    };
     tracing::info_span!(
         "rpc",
         sentry.op = "rpc.server",
@@ -1421,5 +1428,6 @@ fn asked(order: &Order) -> Span {
         "error.type" = Empty,
         rpc.system.name = "meh",
         rpc.method = method,
+        meh.panel = panel,
     )
 }

@@ -108,6 +108,7 @@ export type Call =
   | { call: "copyBlock"; block: BlockRef }
   | { call: "saveBlock"; block: BlockRef }
   | { call: "needEvents"; after: number }
+  | { call: "drawn"; script: number }
   | {
       call: "app";
       id: number;

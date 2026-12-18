@@ -36,6 +36,9 @@ tracing.workspace = true
 wry = "0.58"
 qrcode = { version = "0.14", default-features = false }
 
+[dev-dependencies]
+meh-telemetry = { workspace = true, features = ["test"] }
+
 [build-dependencies]
 embed-resource = "3"
 flate2 = "1"

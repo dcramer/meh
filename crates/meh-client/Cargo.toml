@@ -14,6 +14,7 @@ axum.workspace = true
 meh-link.workspace = true
 meh-proto.workspace = true
 meh-telemetry.workspace = true
+tracing.workspace = true
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true

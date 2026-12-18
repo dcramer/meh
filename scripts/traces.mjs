@@ -19,7 +19,7 @@ in the memory of \`sentry local\`. Routine requests are left out unless you name
 
 const root = resolve(import.meta.dirname, '..');
 const staged = join(root, 'target/staged/meh');
-const ROUTINE = /\/v1\/(token|news|index)|\/link\/|\/events$/;
+const ROUTINE = /\/v1\/(token|news|index)|\/link\/|\/events$|^update panel/;
 const PORTS = [8969, 8970, 8971, 8972, 8973];
 const addressOf = (folder) => join(folder, 'target/traces-to');
 
@@ -91,7 +91,8 @@ export function collect(envelopes) {
   const byTrace = [...traces.values()].map((trace) => {
     trace.spans.sort((one, other) => one.begin - other.begin);
     const [first] = trace.spans;
-    return { ...trace, name: first.name, begin: first.begin, end: Math.max(...trace.spans.map(({ end }) => end)) };
+    const panel = first.data?.['meh.panel'];
+    return { ...trace, name: panel ? `${first.name} ${panel}` : first.name, begin: first.begin, end: Math.max(...trace.spans.map(({ end }) => end)) };
   });
   const known = new Map(byTrace.map((trace) => [trace.id, trace]));
   const alone = logs.filter((log) => !known.get(log.trace)?.logs.push(log));
