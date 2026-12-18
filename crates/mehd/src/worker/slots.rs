@@ -111,6 +111,15 @@ impl Slots {
         is_taken.then(|| Slot(self.clone()))
     }
 
+    pub fn has_come_to(&self, thread: ThreadId) -> bool {
+        let room = self.0.borrow();
+        room.has_room()
+            && room
+                .may_start()
+                .next()
+                .is_some_and(|it| it.thread == thread)
+    }
+
     pub fn line_up(&self, thread: ThreadId, starts_anyway: bool) -> Place {
         let mut number = 0;
         self.0.send_modify(|room| {
@@ -195,10 +204,12 @@ mod tests {
         let first = slots.take(false).unwrap();
         assert!(slots.take(false).is_none());
         let mut waits = [one, two, three].map(|it| Box::pin(slots.line_up(it, false).comes()));
+        assert!([one, two, three].iter().all(|it| !slots.has_come_to(*it)));
         assert_eq!(line(&slots), Some((1, vec![one, two, three])));
         assert!(waits.iter_mut().all(|it| now(it).is_none()));
 
         slots.set_most(2);
+        assert!(slots.has_come_to(one) && !slots.has_come_to(two));
         let second = now(&mut waits[0]).unwrap();
         assert!(now(&mut waits[1]).is_none());
         assert_eq!(line(&slots), Some((2, vec![two, three])));

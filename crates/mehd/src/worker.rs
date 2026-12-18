@@ -38,7 +38,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex, Weak,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
@@ -212,6 +212,7 @@ enum Command {
     Forget,
     Delete,
     Quit,
+    Settle,
 }
 
 pub struct Over {
@@ -234,6 +235,7 @@ struct Shared {
     starting: Mutex<HashMap<ThreadId, Weak<tokio::sync::Mutex<()>>>>,
     knows_accounts: AtomicBool,
     without_account: Mutex<HashSet<ThreadId>>,
+    steps_done: AtomicU64,
 }
 
 impl Shared {
@@ -305,6 +307,7 @@ impl Worker {
             starting: Mutex::default(),
             knows_accounts: AtomicBool::default(),
             without_account: Mutex::default(),
+            steps_done: AtomicU64::default(),
         });
         let worker = Self {
             shared,
@@ -388,6 +391,23 @@ impl Worker {
         }
         for wait in stopping {
             let _ = wait.await;
+        }
+    }
+
+    pub async fn settled(&self) {
+        let steps_done = || self.shared.steps_done.load(Ordering::SeqCst);
+        loop {
+            let before = steps_done();
+            let threads: Vec<_> = self.threads.lock().unwrap().values().cloned().collect();
+            let mut are_settled = true;
+            for thread in threads {
+                let (reply, settles) = oneshot::channel();
+                let is_gone = thread.send((Command::Settle, reply)).is_err();
+                are_settled &= is_gone || settles.await.is_ok();
+            }
+            if are_settled && steps_done() == before {
+                return;
+            }
         }
     }
 

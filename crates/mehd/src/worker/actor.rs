@@ -27,10 +27,10 @@ use std::{
     collections::{BTreeSet, VecDeque},
     future::Future,
     pin::Pin,
-    sync::Arc,
+    sync::{Arc, atomic::Ordering},
     time::Duration,
 };
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tracing::Instrument;
 
 pub(super) const MOST_WAKES: u32 = 8;
@@ -102,6 +102,7 @@ impl Shared {
             is_unsaved: false,
             out_of_room: false,
             is_quitting: false,
+            settling: vec![],
         })
     }
 
@@ -134,7 +135,9 @@ impl Shared {
         loop {
             let commands = commands.clone();
             let running = tokio::spawn(async move { actor.run(&mut *commands.lock().await).await });
-            if !panicked(running).await || self.store.is_poisoned() {
+            let has_panicked = panicked(running).await;
+            self.steps_done.fetch_add(1, Ordering::SeqCst);
+            if !has_panicked || self.store.is_poisoned() {
                 return;
             }
             let goes_on = panics.can_go_on();
@@ -172,18 +175,28 @@ pub(super) struct Actor {
     is_unsaved: bool,
     out_of_room: bool,
     is_quitting: bool,
+    settling: Vec<oneshot::Sender<Result<()>>>,
 }
 
 impl Actor {
     async fn run(mut self, commands: &mut mpsc::UnboundedReceiver<Ask>) {
         self.deliver().await;
+        self.end_step().await;
         loop {
-            self.stop_if_full().await;
+            if commands.is_empty() && !self.has_more_to_do() {
+                for reply in self.settling.drain(..) {
+                    let _ = reply.send(Ok(()));
+                }
+            }
             let is_behind = !self.unwritten.is_empty() || self.is_unsaved;
             let resume = self.resume_in().filter(|_| !is_behind);
             tokio::select! {
                 command = commands.recv() => {
                     let Some((command, reply)) = command else { return };
+                    if matches!(command, Command::Settle) {
+                        self.settling.push(reply);
+                        continue;
+                    }
                     if matches!(command, Command::Send { .. } | Command::Restore | Command::Delete | Command::Quit) {
                         self.stop_cleaning().await;
                     }
@@ -220,7 +233,22 @@ impl Actor {
                     self.deliver().await;
                 }
             }
+            self.end_step().await;
         }
+    }
+
+    async fn end_step(&mut self) {
+        self.stop_if_full().await;
+        self.shared.steps_done.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn has_more_to_do(&self) -> bool {
+        let has_output = self
+            .agent
+            .as_ref()
+            .is_some_and(|(_, outputs)| !outputs.is_empty() || outputs.is_closed());
+        let may_start = self.waiting.is_some() && self.shared.slots.has_come_to(self.thread);
+        has_output || may_start || self.setup.is_some() || self.cleaning.is_some()
     }
 
     fn log(&mut self, kind: EventKind) -> Result<u64> {
@@ -644,7 +672,9 @@ impl Actor {
             } => self.clean(cleanup, merged_at, on_unsaved, done).await,
             Command::DropFolder => self.drop_folder(),
             Command::Forget => self.forget_folder().await?,
-            Command::Delete | Command::Quit => unreachable!("handled by the loop, which they end"),
+            Command::Delete | Command::Quit | Command::Settle => {
+                unreachable!("handled by the loop")
+            }
         }
         Ok(())
     }

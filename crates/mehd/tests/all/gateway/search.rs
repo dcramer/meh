@@ -55,11 +55,9 @@ impl Two {
         let id = start.id;
         let app = &self.remote.app;
         app.post::<ThreadId>("/v1/threads", &start).await.unwrap();
-        until(&mut self.news, &mut self.index, |index| {
-            let listed = index.threads.get(&id);
-            listed.is_some_and(|listed| !listed.summary.is_busy())
-        })
-        .await;
+        let its = [&self.own, &self.remote.desk].map(Desk::worker);
+        let its = its.into_iter().find(|its| its.summary(id).is_ok());
+        its.unwrap().settled().await;
         id
     }
 

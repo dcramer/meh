@@ -24,6 +24,7 @@ use meh_proto::{
     profile::{Account, Harness, Model},
     thread::Mark,
 };
+use meh_testing::soon;
 use mehd::{
     adapter::{
         Agent, Capabilities, Cloud, Inspected, Launch, Launcher, NotStarted, Output, Reply,
@@ -45,7 +46,6 @@ use mehd::{
 };
 use serde_json::{Value, json};
 use std::{
-    panic::Location,
     path::PathBuf,
     process::Command,
     sync::{Arc, Mutex},
@@ -59,6 +59,7 @@ mod github;
 mod guarded;
 mod receipts;
 mod search;
+mod settling;
 
 struct Echo(mpsc::UnboundedSender<Output>);
 
@@ -426,12 +427,23 @@ impl Drop for Net {
     }
 }
 
-#[track_caller]
-fn soon<T>(what: impl Future<Output = T>) -> impl Future<Output = T> {
-    let asked_at = Location::caller();
-    async move {
-        let ended = timeout(Duration::from_secs(10), what).await;
-        ended.unwrap_or_else(|_| panic!("what {asked_at} waits for took too long"))
+fn take(index: &mut Index, news: News) {
+    match news {
+        News::All { index: all } => *index = *all,
+        News::State { state, .. } => index.state = *state,
+        News::Thread { thread, listed } => drop(index.threads.insert(thread, *listed)),
+        News::ThreadGone { thread } => drop(index.threads.remove(&thread)),
+        News::Worker { worker, info } => drop(index.workers.insert(worker, *info)),
+        News::Load { worker, load } => drop(index.loads.insert(worker, load)),
+        News::App { app, info } => drop(index.apps.insert(app, info)),
+        News::SignIns { sign_ins } => index.sign_ins = sign_ins,
+        News::GitHub { github } => index.github = github,
+        News::Handouts { handouts } => index.handouts = Some(handouts),
+        News::Pr { pr, card } => {
+            index.prs.remove(&pr);
+            index.prs.extend(card.map(|card| (pr, *card)));
+        }
+        News::Quota { .. } | News::Alert { .. } | News::Moved { .. } => {}
     }
 }
 
@@ -441,27 +453,8 @@ fn until(
     index: &mut Index,
     wanted: impl Fn(&Index) -> bool,
 ) -> impl Future<Output = ()> {
-    soon(async move {
-        while !wanted(index) {
-            match news.next().await.unwrap() {
-                News::All { index: all } => *index = *all,
-                News::State { state, .. } => index.state = *state,
-                News::Thread { thread, listed } => drop(index.threads.insert(thread, *listed)),
-                News::ThreadGone { thread } => drop(index.threads.remove(&thread)),
-                News::Worker { worker, info } => drop(index.workers.insert(worker, *info)),
-                News::Load { worker, load } => drop(index.loads.insert(worker, load)),
-                News::App { app, info } => drop(index.apps.insert(app, info)),
-                News::SignIns { sign_ins } => index.sign_ins = sign_ins,
-                News::GitHub { github } => index.github = github,
-                News::Handouts { handouts } => index.handouts = Some(handouts),
-                News::Pr { pr, card } => {
-                    index.prs.remove(&pr);
-                    index.prs.extend(card.map(|card| (pr, *card)));
-                }
-                News::Quota { .. } | News::Alert { .. } | News::Moved { .. } => {}
-            }
-        }
-    })
+    let next = async |index: &mut Index| take(index, news.next().await.unwrap());
+    meh_testing::hears(index, next, wanted)
 }
 
 async fn turn(events: &mut Stream<ThreadNews>, seen: &mut Vec<u64>) -> String {
@@ -3240,18 +3233,13 @@ impl Remote {
     }
 
     async fn idle_after(&self, thread: ThreadId, wakes: u32) {
-        soon(async {
-            loop {
-                let worker = self.desk.worker();
-                let woken = worker.local(thread).unwrap().wakes == wakes;
-                let summary = worker.summary(thread).unwrap();
-                if woken && !summary.running && !summary.due {
-                    return;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await;
+        let worker = self.desk.worker();
+        let woken = async || worker.local(thread).unwrap().wakes;
+        meh_testing::until(woken, |woken| *woken >= wakes).await;
+        worker.settled().await;
+        let summary = worker.summary(thread).unwrap();
+        assert!(!summary.is_busy(), "{summary:?}");
+        assert_eq!(woken().await, wakes);
     }
 }
 
