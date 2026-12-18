@@ -334,6 +334,38 @@ async fn an_agent_gets_what_only_newer_versions_allow_in_a_form_it_knows() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_that_the_question_breaks_is_only_asked_once() {
+    let place = Place::with_a_thread_and("hangs").await;
+    let mut leaves_early = Agent::start(&place, "Notes");
+    leaves_early.send("1", "initialize", json!({}));
+    let times = |method: &str| {
+        let heard = place.heard_by_the_server().into_iter();
+        heard.filter(|it| it["method"] == method).count()
+    };
+    let until = async |method: &str| {
+        for _ in 0..1500 {
+            if times(method) == 1 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("never heard {method}: {:#?}", place.heard_by_the_server());
+    };
+    until("server/discover").await;
+    drop(leaves_early);
+    until("tools/list").await;
+    assert_eq!(Agent::start(&place, "Notes").tools().len(), 4);
+
+    place.start_a_thread("Other").await;
+    let mut other = Agent::start(&place, "Notes");
+    other.probe_then_greet();
+    let found = other.ask("tools/call", json!({"name": "find", "arguments": {}}));
+    let text = &found["result"]["content"][0]["text"];
+    assert_eq!(text, "found, the old way", "{found}");
+    assert_eq!(times("server/discover"), 1, "and its new process isn't");
+}
+
 #[derive(Default)]
 struct Site {
     tools: Vec<&'static str>,

@@ -1,6 +1,6 @@
 use crate::{
     log_error,
-    mcp::{Cause, Client, Era, Listed, Refusal},
+    mcp::{Cause, Era, Listed, Refusal},
     now_ms,
     proxy::plain_name,
     worker::Worker,
@@ -96,9 +96,13 @@ pub struct Learned {
     pub tools: Vec<Value>,
     looked_ms: u64,
     #[serde(default)]
-    era: Option<Era>,
-    #[serde(default)]
     fresh_for_ms: Option<u64>,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct Spoke {
+    era: Era,
+    asked_ms: u64,
 }
 
 impl Learned {
@@ -136,6 +140,7 @@ impl From<Learned> for ConnectorUse {
 #[serde(default)]
 struct Kept {
     learned: BTreeMap<String, Learned>,
+    spoke: BTreeMap<String, Spoke>,
     calls: BTreeMap<ConnectorId, BTreeMap<u64, u64>>,
     #[serde(skip)]
     problems: BTreeMap<ConnectorId, Refusal>,
@@ -174,22 +179,30 @@ impl Connectors {
     }
 
     pub fn era(&self, serving: &Serving) -> Option<Era> {
-        let learned = self
-            .learned(serving)
-            .filter(|learned| learned.age_ms() < DAY_MS);
-        learned.and_then(|learned| learned.era)
+        let kept = self.kept.lock().unwrap();
+        let spoke = kept.spoke.get(&serving.key())?;
+        (now_ms().saturating_sub(spoke.asked_ms) < DAY_MS).then_some(spoke.era)
     }
 
-    pub fn learn(&self, serving: &Serving, client: &Client, listed: Listed) -> Learned {
+    pub fn speaks(&self, serving: &Serving, era: Era) {
+        if self.era(serving) == Some(era) {
+            return;
+        }
+        let mut kept = self.kept.lock().unwrap();
+        let asked_ms = now_ms();
+        kept.spoke.insert(serving.key(), Spoke { era, asked_ms });
+        self.save(&kept);
+    }
+
+    pub fn learn(&self, serving: &Serving, hello: &Value, listed: Listed) -> Learned {
         let mut kept = self.kept.lock().unwrap();
         if let Source::Connector(id) = serving.source {
             kept.problems.remove(&id);
         }
         let learned = Learned {
-            hello: client.hello().clone(),
+            hello: hello.clone(),
             tools: listed.tools,
             looked_ms: now_ms(),
-            era: Some(client.era()),
             fresh_for_ms: listed.fresh_for_ms.filter(|_| serving.is_remote()),
         };
         kept.learned.insert(serving.key(), learned.clone());
@@ -221,11 +234,13 @@ impl Connectors {
         let mut kept = self.kept.lock().unwrap();
         let ids: BTreeSet<_> = there.iter().map(|serving| serving.source).collect();
         let is_there = |id: &ConnectorId| ids.contains(&Source::Connector(*id));
-        let before = (kept.learned.len(), kept.calls.len());
+        let sizes = |kept: &Kept| (kept.learned.len(), kept.spoke.len(), kept.calls.len());
+        let before = sizes(&kept);
         kept.learned.retain(|key, _| keys.contains(key));
+        kept.spoke.retain(|key, _| keys.contains(key));
         kept.calls.retain(|id, _| is_there(id));
         kept.problems.retain(|id, _| is_there(id));
-        if (kept.learned.len(), kept.calls.len()) != before {
+        if sizes(&kept) != before {
             self.save(&kept);
         }
     }
@@ -260,3 +275,109 @@ impl Connectors {
 }
 
 const KEPT: &str = "connectors";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        adapter::{Command, Inspected, Launch, Launcher, NotStarted, Reply, Running, SignIn},
+        store::Store,
+    };
+    use meh_proto::{id::ProfileId, profile::Harness};
+    use serde_json::json;
+    use std::{path::Path, sync::Arc};
+
+    struct NoAgents;
+
+    impl Launcher for NoAgents {
+        fn launch(&self, _: Launch) -> Reply<'_, Running, NotStarted> {
+            unreachable!()
+        }
+        fn set_profile(&self, _: ProfileId, _: Harness, _: SignIn) {}
+        fn inspect<'a>(&'a self, _: Harness, _: &'a SignIn) -> Reply<'a, Inspected> {
+            unreachable!()
+        }
+        fn sign_in(&self, _: Harness, _: Option<&Path>) -> Result<Command, String> {
+            unreachable!()
+        }
+    }
+
+    fn worker() -> Worker {
+        Worker::start(Store::in_memory().unwrap(), Arc::new(NoAgents)).unwrap()
+    }
+
+    fn a_command() -> Serving {
+        Serving {
+            name: "notes".into(),
+            source: Source::Connector(ConnectorId::made_at(1)),
+            server: McpServer::Command {
+                command: "notes".into(),
+                args: vec![],
+                secrets: vec![],
+            },
+        }
+    }
+
+    fn listed() -> Listed {
+        Listed {
+            tools: vec![json!({"name": "find"})],
+            fresh_for_ms: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_server_is_asked_what_it_speaks_once_a_day_however_often_its_used() {
+        let (worker, serving) = (worker(), a_command());
+        let connectors = Connectors::new(worker.clone());
+        assert_eq!(connectors.era(&serving), None);
+        connectors.speaks(&serving, Era::Handshake);
+        assert_eq!(connectors.era(&serving), Some(Era::Handshake));
+        let asked = |ago: u64| {
+            let mut kept = connectors.kept.lock().unwrap();
+            let spoke = kept.spoke.get_mut(&serving.key()).unwrap();
+            spoke.asked_ms = now_ms() - ago;
+        };
+        let is_used = || {
+            connectors.learn(&serving, &json!({}), listed());
+            connectors.speaks(&serving, Era::Handshake);
+        };
+        asked(DAY_MS - 60_000);
+        is_used();
+        assert_eq!(connectors.era(&serving), Some(Era::Handshake));
+        asked(DAY_MS - 60_000);
+        is_used();
+        let again = Connectors::new(worker);
+        let asked_ms = again.kept.lock().unwrap().spoke[&serving.key()].asked_ms;
+        assert!(now_ms() - asked_ms > DAY_MS / 2, "using it isn't asking");
+        asked(DAY_MS);
+        connectors.learn(&serving, &json!({}), listed());
+        assert_eq!(connectors.era(&serving), None);
+        connectors.speaks(&serving, Era::Stateless);
+        assert_eq!(connectors.era(&serving), Some(Era::Stateless));
+        connectors.keep_only(&[]);
+        assert!(connectors.kept.lock().unwrap().spoke.is_empty());
+    }
+
+    #[tokio::test]
+    async fn what_was_learned_before_servers_had_eras_is_still_known() {
+        let (worker, serving) = (worker(), a_command());
+        let saved = |looked_ms: u64| {
+            let old = json!({
+                "learned": {serving.key(): {
+                    "hello": {"protocolVersion": "2025-06-18"},
+                    "tools": [{"name": "find"}],
+                    "looked_ms": looked_ms,
+                }},
+                "calls": {},
+            });
+            worker.set_setting(KEPT, &old).unwrap();
+            let connectors = Connectors::new(worker.clone());
+            assert_eq!(connectors.era(&serving), None, "it's asked");
+            connectors.learned(&serving).unwrap()
+        };
+        let learned = saved(now_ms());
+        assert_eq!(learned.names(), ["find"]);
+        assert!(!learned.is_old());
+        assert!(saved(now_ms() - DAY_MS).is_old());
+    }
+}

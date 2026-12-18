@@ -291,6 +291,21 @@ async fn a_program_that_never_answers_the_question_is_greeted_the_old_way() {
 }
 
 #[tokio::test]
+async fn a_program_that_the_question_breaks_starts_afresh_and_isnt_asked() {
+    let connected = async |speaks: &str| {
+        let program = Program::that(speaks);
+        let began = std::time::Instant::now();
+        let client = program.connect(None).await;
+        assert_eq!(client.era(), Era::Handshake, "{speaks}");
+        let found = client.request("tools/call", find()).await.unwrap();
+        assert_eq!(text(&found), "found, the old way", "{speaks}");
+        let took = began.elapsed().as_secs();
+        assert!(took < 20, "{speaks}: {took} seconds of the 120 it has");
+    };
+    tokio::join!(connected("hangs"), connected("sulks"), connected("leaves"));
+}
+
+#[tokio::test]
 async fn parameters_that_arent_an_object_are_refused() {
     for speaks in ["old", "new"] {
         let program = Program::that(speaks);

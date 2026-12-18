@@ -1,4 +1,4 @@
-use super::{APPS, Link, PAGE, Refusal, Trouble, mirrored};
+use super::{APPS, Link, PAGE, Place, Refusal, Trouble, mirrored};
 use crate::rpc;
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
@@ -9,6 +9,7 @@ const NEWEST: &str = "2026-07-28";
 const OFFERED: &str = "2025-06-18";
 const WITH_A_HANDSHAKE: [&str; 4] = ["2025-11-25", OFFERED, "2025-03-26", "2024-11-05"];
 const PROBING: Duration = Duration::from_secs(5);
+const ANSWERING: Duration = Duration::from_secs(10);
 const OF_THE_PROTOCOL: &str = "io.modelcontextprotocol/";
 pub const HEADERS_DIFFER: i64 = -32020;
 const NEEDS_MORE_OF_US: i64 = -32021;
@@ -31,39 +32,92 @@ pub struct Greeted {
     pub hello: Value,
 }
 
+enum Greeting {
+    Done(Greeted),
+    Refused(Trouble),
+    Failed(Trouble),
+}
+
 enum Probed {
     Stateless(Greeted),
     Refused(Trouble),
     Handshake,
 }
 
-pub async fn greet(link: &Link, known: Option<Era>) -> Result<Greeted, Trouble> {
-    if known == Some(Era::Handshake)
-        && let Ok(greeted) = shake_hands(link).await
-    {
-        return Ok(greeted);
+pub async fn greet(place: &Place, known: Option<Era>) -> Result<(Link, Greeted), Trouble> {
+    let link = Link::open(place)?;
+    if known == Some(Era::Handshake) {
+        return greet_before_asking(link).await;
     }
-    let speaks = Speaks::newest();
-    let mut probe = pin!(speaks.send(link, "server/discover", json!({}), None));
-    let in_time = tokio::time::timeout(PROBING, &mut probe).await;
-    let is_late = in_time.is_err();
-    match in_time.map_or(Probed::Handshake, read_probe) {
-        Probed::Stateless(greeted) => return Ok(greeted),
-        Probed::Refused(why) => return Err(why),
-        Probed::Handshake => {}
+    match ask_before_greeting(&link).await {
+        Greeting::Done(greeted) => Ok((link, greeted)),
+        Greeting::Refused(why) => Err(why),
+        Greeting::Failed(why) => match link {
+            Link::Web(_) => Err(why),
+            Link::Program(broken_by_the_question) => {
+                drop(broken_by_the_question);
+                greet_before_asking(Link::open(place)?).await
+            }
+        },
     }
-    let greeted = shake_hands(link).await;
-    if greeted.is_err()
-        && is_late
-        && let Ok(answer) = tokio::time::timeout(PROBING, probe).await
-        && let Probed::Stateless(greeted) = read_probe(answer)
-    {
-        return Ok(greeted);
-    }
-    greeted
 }
 
-pub async fn shake_hands(link: &Link) -> Result<Greeted, Trouble> {
+async fn greet_before_asking(link: Link) -> Result<(Link, Greeted), Trouble> {
+    let why = match shake_hands(&link).await {
+        Ok(greeted) => return Ok((link, greeted)),
+        Err(why) => why,
+    };
+    let speaks = Speaks::newest();
+    let question = speaks.send(&link, "server/discover", json!({}), None);
+    let answer = tokio::time::timeout(ANSWERING, question).await;
+    match answer.map_or(Probed::Handshake, read_probe) {
+        Probed::Stateless(greeted) => Ok((link, greeted)),
+        Probed::Refused(why) => Err(why),
+        Probed::Handshake => Err(why),
+    }
+}
+
+async fn ask_before_greeting(link: &Link) -> Greeting {
+    let speaks = Speaks::newest();
+    let mut question = pin!(speaks.send(link, "server/discover", json!({}), None));
+    let in_time = tokio::time::timeout(PROBING, &mut question).await;
+    let mut is_unanswered = in_time.is_err();
+    match in_time.map_or(Probed::Handshake, read_probe) {
+        Probed::Stateless(greeted) => return Greeting::Done(greeted),
+        Probed::Refused(why) => return Greeting::Refused(why),
+        Probed::Handshake => {}
+    }
+    let limit = match link {
+        Link::Program(_) => ANSWERING,
+        Link::Web(_) => Duration::MAX,
+    };
+    let mut handshake = pin!(tokio::time::timeout(limit, shake_hands(link)));
+    let why = loop {
+        tokio::select! {
+            biased;
+            answer = &mut question, if is_unanswered => {
+                is_unanswered = false;
+                if let Probed::Stateless(greeted) = read_probe(answer) {
+                    return Greeting::Done(greeted);
+                }
+            }
+            greeted = &mut handshake => match greeted {
+                Ok(Ok(greeted)) => return Greeting::Done(greeted),
+                Ok(Err(why)) => break why,
+                Err(_) => return Greeting::Failed("it took too long".into()),
+            }
+        }
+    };
+    if is_unanswered
+        && let Ok(answer) = tokio::time::timeout(PROBING, question).await
+        && let Probed::Stateless(greeted) = read_probe(answer)
+    {
+        return Greeting::Done(greeted);
+    }
+    Greeting::Failed(why)
+}
+
+async fn shake_hands(link: &Link) -> Result<Greeted, Trouble> {
     let mut speaks = Speaks {
         era: Era::Handshake,
         version: None,

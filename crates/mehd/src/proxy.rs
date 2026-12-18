@@ -194,29 +194,25 @@ impl Proxy {
         Some((learned, is_current))
     }
 
-    async fn look_up(&self, desk: &Desk, thread: ThreadId, name: &str) -> Result<Learned, String> {
-        let server = self.server(desk, thread, name).await?;
-        Ok(server.learn(desk).await?)
+    async fn look_up(desk: Desk, thread: ThreadId, name: String) -> Result<Learned, String> {
+        let server = desk.proxy().server(&desk, thread, &name).await?;
+        Ok(server.learn(&desk).await?)
     }
 
     async fn learned(&self, desk: &Desk, thread: ThreadId, name: &str) -> Result<Learned, String> {
         let known = self.known(desk, thread, name);
-        match known {
-            None => self.look_up(desk, thread, name).await,
-            Some((learned, true)) => Ok(learned),
-            Some((learned, false)) => {
-                let (desk, name) = (desk.clone(), name.to_owned());
-                let looking = async move { desk.proxy().look_up(&desk, thread, &name).await }
-                    .in_current_span();
-                let carries_on_when_its_late = tokio::spawn(looking);
-                let looked = tokio::time::timeout(LOOKING_AGAIN, carries_on_when_its_late).await;
-                Ok(looked
-                    .ok()
-                    .and_then(Result::ok)
-                    .and_then(Result::ok)
-                    .unwrap_or(learned))
-            }
+        if let Some((learned, true)) = known {
+            return Ok(learned);
         }
+        let looking = Self::look_up(desk.clone(), thread, name.to_owned());
+        let carries_on_without_us = tokio::spawn(looking.in_current_span());
+        let Some((learned, _)) = known else {
+            let looked = carries_on_without_us.await;
+            return looked.map_err(|error| error.to_string())?;
+        };
+        let looked = tokio::time::timeout(LOOKING_AGAIN, carries_on_without_us).await;
+        let looked = looked.ok().and_then(Result::ok).and_then(Result::ok);
+        Ok(looked.unwrap_or(learned))
     }
 
     async fn shown(&self, desk: &Desk, thread: ThreadId, name: &str) -> Result<Arc<Shown>, String> {
@@ -531,9 +527,11 @@ impl Server {
     async fn start(desk: &Desk, thread: ThreadId, setup: &Setup) -> Result<Self, Refusal> {
         let known = desk.connectors().era(&setup.serving);
         let starting = async {
+            let client = Client::connect(&setup.place(thread).await, known).await?;
+            desk.connectors().speaks(&setup.serving, client.era());
             Ok(Self {
                 serving: setup.serving.clone(),
-                client: Client::connect(&setup.place(thread).await, known).await?,
+                client,
                 pages: Default::default(),
             })
         };
@@ -544,7 +542,8 @@ impl Server {
 
     async fn learn(&self, desk: &Desk) -> Result<Learned, Refusal> {
         let listed = self.client.list_tools().await?;
-        let learned = desk.connectors().learn(&self.serving, &self.client, listed);
+        let hello = self.client.hello();
+        let learned = desk.connectors().learn(&self.serving, hello, listed);
         desk.tell_connectors();
         Ok(learned)
     }

@@ -146,15 +146,8 @@ impl Drop for UnseenChange<'_> {
 
 impl Client {
     pub async fn connect(place: &Place, known: Option<Era>) -> Result<Self, Refusal> {
-        let mut link = Link::open(place)?;
-        let mut greeted = era::greet(&link, known).await;
-        let stopped_at_the_question =
-            matches!(&link, Link::Program(program) if program.is_closed());
-        if greeted.is_err() && stopped_at_the_question {
-            link = Link::open(place)?;
-            greeted = era::shake_hands(&link).await;
-        }
-        let Greeted { speaks, hello } = greeted.map_err(Trouble::for_whoever_asked)?;
+        let greeted = era::greet(place, known).await;
+        let (link, Greeted { speaks, hello }) = greeted.map_err(Trouble::for_whoever_asked)?;
         speaks.listen_for_new_tools(&link, &hello);
         Ok(Self {
             link,
