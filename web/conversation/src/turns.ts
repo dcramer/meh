@@ -12,6 +12,12 @@ export interface Queued {
   answers?: Pick<Answers, "question" | "device">;
 }
 
+export interface Spot {
+  turn: Turn;
+  item: Item | null;
+  step: string | null;
+}
+
 export interface Move {
   message: Id;
   before: Id | null;
@@ -71,6 +77,19 @@ export class Turns {
 
   get hasRunningSubthread(): boolean {
     return [...this.#subthreads.values()].some(({ is }) => !hasEnded(is));
+  }
+
+  spot(event: Event): Spot | null {
+    const { seq } = event;
+    const keys = "id" in event ? [`answer ${event.id}`, event.id, String(seq)] : [String(seq)];
+    for (const turn of this.all.toReversed()) {
+      for (const item of turn.items.toReversed()) {
+        const step = item.is === "steps" ? item.steps.find((one) => one.seq === seq) : undefined;
+        if (step || (event.kind !== "step" && keys.includes(item.key))) return { turn, item, step: step?.id ?? null };
+      }
+    }
+    const turn = this.all.findLast(({ key }) => Number(key.slice("turn ".length)) <= seq) ?? this.all[0];
+    return turn ? { turn, item: null, step: null } : null;
   }
 
   changes(): Set<Turn> {

@@ -71,6 +71,7 @@ export interface Page {
   reply(text: string): void;
   choose(number: number | null): void;
   latest(): void;
+  find(seq: number, words: string[]): void;
   dismiss(): void;
   appReply(id: number, reply: AppReply): void;
 }

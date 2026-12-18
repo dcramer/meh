@@ -544,3 +544,19 @@ test("news is what you can miss while you read back: not steps, not a question, 
   assert.equal(turnsOf(...going, finished).news, 2);
   assert.equal(turnsOf(you("a"), started, replied("r"), said("m"), finished).news, 2);
 });
+
+test("what was found is somewhere in the conversation, also when it's folded or gone", () => {
+  const told = [you("a"), started, said("m", "Looking."), step("1", "read", "a"), step("2", "run", "b"), asked, answer, said("n", "Done."), finished, news(""), started, step("1", "run", "c"), finished];
+  const turns = turnsOf(...told);
+  const spot = (seq: number) => {
+    const { turn, item, step } = turns.spot({ seq, at_ms: 0, ...told[seq - 1]! })!;
+    return [turns.all.indexOf(turn), item?.key ?? null, step];
+  };
+  assert.deepEqual(spot(1), [0, "a", null]);
+  assert.deepEqual(spot(3), [0, "m", null]);
+  assert.deepEqual(spot(5), [0, "4", "2"], "a step is in the group that began before it");
+  assert.deepEqual(spot(6), [0, "answer q", null], "a question is shown with its answer");
+  assert.deepEqual(spot(7), [0, "answer q", null]);
+  assert.deepEqual(spot(10), [0, null, null], "nothing shows it, so it's the turn before");
+  assert.deepEqual(spot(12), [1, "12", "1"], "another turn's step can have the same ID");
+});

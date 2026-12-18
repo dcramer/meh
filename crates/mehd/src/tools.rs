@@ -1,5 +1,6 @@
 pub mod definitions;
 mod profiles;
+mod search;
 
 use crate::{
     adapter::{Host, Work},
@@ -26,6 +27,7 @@ use meh_proto::{
     id::{MessageId, ThreadId},
     thread::{Mark, Summary},
 };
+use search::search;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -59,6 +61,14 @@ struct Start {
 struct One {
     thread: ThreadId,
     limit: Option<usize>,
+    at: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct Look {
+    #[serde(default)]
+    words: String,
+    file: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -167,15 +177,17 @@ impl Tools {
                 let One {
                     thread: which,
                     limit,
+                    at,
                 } = read(arguments)?;
                 let limit = limit.unwrap_or(3).clamp(1, 20);
                 let listed = find(desk, thread, which).await?;
                 let said = if listed.worker == desk.own() {
-                    describe(desk, which, limit)?
+                    describe(desk, which, limit, at)?
                 } else {
                     let what = AskGateway::Describe {
                         thread: which,
                         limit,
+                        at,
                     };
                     let said = desk.ask(what).await.map_err(from_the_gateways_words)?;
                     let said = said.as_str().unwrap_or_default();
@@ -188,6 +200,10 @@ impl Tools {
                 };
                 worker.record(thread, read).await.map_err(say)?;
                 Ok(said)
+            }
+            "thread_search" => {
+                let Look { words, file } = read(arguments)?;
+                search(desk, thread, words, file).await
             }
             "thread_list" => list(desk, thread, arguments["scope"] == "project").await,
             "thread_stop" => {
@@ -713,7 +729,12 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
     ))
 }
 
-pub fn describe(desk: &Desk, thread: ThreadId, limit: usize) -> Result<String, String> {
+pub fn describe(
+    desk: &Desk,
+    thread: ThreadId,
+    limit: usize,
+    at: Option<u64>,
+) -> Result<String, String> {
     let worker = desk.worker();
     let summary = worker.summary(thread).map_err(say)?;
     let mut messages = vec![];
@@ -734,12 +755,15 @@ pub fn describe(desk: &Desk, thread: ThreadId, limit: usize) -> Result<String, S
                 Block::Text { text } => Some(text.as_str()),
                 _ => None,
             });
-            messages.push(format!("{who}: {}", text.collect::<Vec<_>>().join("\n")));
+            let said = format!("{who}: {}", text.collect::<Vec<_>>().join("\n"));
+            messages.push((event.seq, said));
         }
     }
-    let recent = messages
-        .split_off(messages.len().saturating_sub(limit))
-        .join("\n\n");
+    let wanted: Vec<_> = around(&messages, at, limit)
+        .iter()
+        .map(|(_, said)| said.as_str())
+        .collect();
+    let wanted = wanted.join("\n\n");
     let tree = worker.local(thread).map_err(say)?.worktree;
     let changes = crate::worktree::changes(&tree).unwrap_or_default();
     let changes = changes
@@ -753,8 +777,17 @@ pub fn describe(desk: &Desk, thread: ThreadId, limit: usize) -> Result<String, S
     };
     let (title, state, branch) = (&summary.title, state(&summary), &tree.branch);
     Ok(format!(
-        "\"{title}\", {state}, on branch {branch}\n\nChanged files:\n{changes}\n\n{recent}"
+        "\"{title}\", {state}, on branch {branch}\n\nChanged files:\n{changes}\n\n{wanted}"
     ))
+}
+
+fn around<T>(messages: &[(u64, T)], at: Option<u64>, limit: usize) -> &[(u64, T)] {
+    let last = messages.len().saturating_sub(limit);
+    let start = at.map_or(last, |at| {
+        let here = messages.partition_point(|(seq, _)| *seq < at);
+        here.saturating_sub(limit / 2).min(last)
+    });
+    &messages[start..(start + limit).min(messages.len())]
 }
 
 async fn list(desk: &Desk, own: ThreadId, whole_project: bool) -> Answer {
@@ -829,6 +862,22 @@ mod tests {
         assert!(preview_address("https://example.com").is_ok());
         assert!(preview_address("file:///etc/passwd").is_err());
         assert!(preview_address("javascript:alert(1)").is_err());
+    }
+
+    #[test]
+    fn a_thread_is_read_at_its_end_or_around_what_was_found() {
+        let messages = [2, 5, 9, 14, 20].map(|seq| (seq, ()));
+        let read = |at, limit| {
+            let read = around(&messages, at, limit).iter();
+            read.map(|(seq, ())| *seq).collect::<Vec<_>>()
+        };
+        assert_eq!(read(None, 3), [9, 14, 20]);
+        assert_eq!(read(Some(9), 3), [5, 9, 14]);
+        assert_eq!(read(Some(7), 3), [5, 9, 14], "a command between two");
+        assert_eq!(read(Some(1), 2), [2, 5]);
+        assert_eq!(read(Some(99), 2), [14, 20]);
+        assert_eq!(read(Some(9), 1), [9]);
+        assert_eq!(read(None, 20), [2, 5, 9, 14, 20]);
     }
 
     #[test]

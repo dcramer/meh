@@ -9,6 +9,7 @@ import { drawPr } from "./pr-view.ts";
 import { StepsView } from "./step-view.ts";
 import { SubthreadList, SubthreadsView } from "./subthreads-view.ts";
 import { spent } from "./time.ts";
+import type { Spot } from "./turns.ts";
 import * as words from "./words.ts";
 
 type Drawn = { view: ItemView; rev: number };
@@ -35,6 +36,19 @@ export class TurnView {
 
   view(key: string): HTMLElement | undefined {
     return this.#items.get(key)?.view.el;
+  }
+
+  reveal({ item, step }: Spot): HTMLElement {
+    if (!item) return this.el;
+    const { opened } = this.#context;
+    const work = stretches(this.turn).find((stretch) => stretch.work.has(item));
+    if (work) opened.add(`work ${work.key}`);
+    if (step) opened.add(`steps ${item.key}`).add(`step ${step}`);
+    this.#draw(false);
+    const view = this.#items.get(item.key)?.view;
+    if (step) view?.update(item, this.turn);
+    view?.showWhole?.();
+    return view?.el ?? this.el;
   }
 
   sync(news = false) {

@@ -186,6 +186,7 @@ pub struct Page {
     shown: bool,
     pub waiting: Waiting,
     place: Option<Place>,
+    finds: Option<(u64, Vec<String>)>,
     kept: VecDeque<Kept>,
     sending: Sending,
     starting: BTreeMap<ThreadId, Summary>,
@@ -258,6 +259,7 @@ impl Page {
             shown: false,
             waiting: Waiting::No,
             place: None,
+            finds: None,
             kept: VecDeque::new(),
             sending: Sending::default(),
             starting: BTreeMap::new(),
@@ -530,8 +532,24 @@ impl Page {
         self.load();
     }
 
+    pub fn find(&mut self, thread: ThreadId, seq: u64, words: Vec<String>) {
+        if self.thread() == Some(thread) {
+            self.finds = Some((seq, words));
+            if self.is_shown() {
+                self.tell_what_to_find();
+            }
+        }
+    }
+
+    fn tell_what_to_find(&mut self) {
+        if let Some((seq, words)) = self.finds.take() {
+            self.call("find", &[&seq, &words]);
+        }
+    }
+
     pub fn close(&mut self) {
         self.following = None;
+        self.finds = None;
         self.shown = false;
         self.waiting = Waiting::No;
         self.state.clear();
@@ -571,6 +589,9 @@ impl Page {
                 &self.sending.to(thread),
             ],
         );
+        if self.ready {
+            self.tell_what_to_find();
+        }
         self.shown = true;
     }
 

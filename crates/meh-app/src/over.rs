@@ -1,6 +1,7 @@
 use crate::{
     chips,
     hub::Hub,
+    jump::Search,
     keys,
     look::look,
     names::{self, Named as _},
@@ -19,7 +20,7 @@ use meh_client::link::Asked;
 use meh_client::pleasantries::{Moment, say};
 use meh_client::sidebar::State;
 use meh_proto::{id::ThreadId, profile::Harness};
-use std::{cmp::Reverse, rc::Rc, time::Duration};
+use std::{cmp::Reverse, ops::Range, rc::Rc, time::Duration};
 
 pub type Then = Rc<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
 pub type Submit = Rc<dyn Fn(&mut Shell, String, &mut Window, &mut Context<Shell>) -> Answer>;
@@ -60,6 +61,12 @@ pub enum Sits {
     Below,
 }
 
+#[derive(Clone)]
+pub struct Quote {
+    pub line: String,
+    pub found: Vec<Range<usize>>,
+}
+
 #[derive(Clone, Default)]
 pub struct Line {
     pub icon: Option<&'static str>,
@@ -67,6 +74,7 @@ pub struct Line {
     pub mark: Option<(State, bool)>,
     pub title: String,
     pub detail: String,
+    pub quote: Option<Quote>,
     pub right: String,
     pub meters: Vec<(String, f64, bool)>,
     pub off: bool,
@@ -158,6 +166,12 @@ impl Line {
         self.inside
     }
 
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.title == other.title
+            && self.detail == other.detail
+            && self.quote.is_some() == other.quote.is_some()
+    }
+
     fn can_be_chosen(&self) -> bool {
         self.then.is_some() || !self.inside.is_empty()
     }
@@ -185,6 +199,7 @@ pub struct List {
     pub field: Option<Entity<InputState>>,
     pub chosen: usize,
     pub scroll: ScrollHandle,
+    pub search: Option<Search>,
     inside: Option<Inside>,
     pointer: Pixels,
     pointed: Option<(usize, Task<()>)>,
@@ -255,6 +270,7 @@ impl Shell {
             field,
             chosen: 0,
             scroll: ScrollHandle::new(),
+            search: None,
             inside: None,
             pointer: px(0.),
             pointed: None,
@@ -324,6 +340,7 @@ impl Shell {
     fn typed(&mut self, cx: &mut Context<Self>) {
         match &mut self.over {
             Some(Over::List(_)) => {
+                self.search_typed(cx);
                 let first = next(&self.lines(cx), None, 1).unwrap_or(0);
                 self.choose(first);
             }
@@ -648,7 +665,7 @@ impl Shell {
         }
     }
 
-    fn lines(&self, cx: &App) -> Vec<Line> {
+    pub fn lines(&self, cx: &App) -> Vec<Line> {
         let Some(Over::List(list)) = &self.over else {
             return vec![];
         };
@@ -921,7 +938,11 @@ impl Shell {
             })
             .child(rows)
             .when(nothing_found, |popup| {
-                let words = say(Moment::NothingFound, meh_client::now_ms());
+                let words = match &list.search {
+                    Some(search) if !search.is_done() => "Searching…",
+                    Some(_) => "Nothing found.",
+                    None => say(Moment::NothingFound, meh_client::now_ms()),
+                };
                 popup.child(ui::quiet(words, cx).p(px(9.)))
             })
             .children(below)
@@ -1046,7 +1067,7 @@ impl Shell {
                 .h(px(22.))
                 .child(lead)
         });
-        let two = tall && !line.detail.is_empty();
+        let two = line.quote.is_some() || tall && !line.detail.is_empty();
         let words = if line.note {
             div()
                 .flex_1()
@@ -1055,6 +1076,26 @@ impl Shell {
                 .text_size(px(12.))
                 .line_height(relative(1.45))
                 .child(line.title.clone())
+        } else if let Some(quote) = &line.quote {
+            let found = HighlightStyle {
+                color: Some(look.text.into()),
+                font_weight: Some(FontWeight::MEDIUM),
+                ..HighlightStyle::default()
+            };
+            let found = quote.found.iter().map(|at| (at.clone(), found));
+            let quoted = StyledText::new(quote.line.clone()).with_highlights(found);
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(div().truncate().text_color(title).child(line.title.clone()))
+                .child(
+                    div()
+                        .truncate()
+                        .text_color(look.quiet)
+                        .text_size(px(12.))
+                        .line_height(relative(1.4))
+                        .child(quoted),
+                )
         } else if tall {
             div()
                 .flex_1()
@@ -1330,7 +1371,7 @@ fn scrolling(
 impl Kind {
     fn search(&self, lines: &[Line]) -> Option<String> {
         let what = match self {
-            Self::Jump => return Some("Jump to a thread, a project or a setting".into()),
+            Self::Jump => return Some("Jump to anything, or find what was said".into()),
             Self::Projects => "projects",
             Self::Computers => "devices",
             Self::Profiles => "profiles",
@@ -1396,7 +1437,7 @@ fn first_on(lines: &[Line]) -> Option<usize> {
         .position(|line| line.on && line.can_be_chosen())
 }
 
-fn next(lines: &[Line], from: Option<usize>, by: isize) -> Option<usize> {
+pub fn next(lines: &[Line], from: Option<usize>, by: isize) -> Option<usize> {
     let count = lines.len() as isize;
     let start = from.map_or(if by > 0 { -1 } else { count }, |at| at as isize);
     (1..=count)

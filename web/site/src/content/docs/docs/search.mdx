@@ -4,12 +4,19 @@ description: Find what was said and done, in any thread on any device.
 ---
 
 import Plate from "../../../drawings/Plate.astro";
-import Status from "../../../drawings/Status.astro";
 import Steps from "../../../drawings/Steps.astro";
 
-<Status is="planned">Today you can jump to a thread by its title.</Status>
-
 <Plate name="glass" alt="A sky full of small stars. Under a magnifying glass, one of them has a face." />
+
+Press **Mod+K** and type. Under the threads, projects and settings with that name is what was said and done, with the
+line it's in. Open one to go to that line in its thread, with the words marked.
+
+Two things narrow it down, with or without other words:
+
+| | |
+| --- | --- |
+| `in:api` | Only threads in that project. The start of its name is enough |
+| `file:due.rs` | Only threads that changed a file with that in its path |
 
 Conversations stay on their workers, so that's where they're searched. Nothing is copied to the gateway.
 
@@ -23,6 +30,9 @@ Conversations stay on their workers, so that's where they're searched. Nothing i
   caption="A device that's off can't answer, and the results say so."
 />
 
-It covers messages, answers, commands, file names and pull requests, newest first. What commands print is left out: it's
-long, and it's where secrets turn up. Agents get it as a tool, for their own project:
-what did we try last time?
+It covers messages, answers, commands, file names and pull requests, newest first, with one line for each thread. Every
+word you type has to be there, but the start of one is enough. What commands print is left out: it's long, and it's
+where secrets turn up.
+
+Agents get it [as a tool](/docs/agent-tools/), for their own project and with the same `file`: what did we try
+last time?

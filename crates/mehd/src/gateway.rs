@@ -5,6 +5,7 @@ pub mod github;
 pub mod http;
 pub mod kept;
 mod prs;
+mod search;
 mod sign_in;
 mod store;
 
@@ -32,6 +33,7 @@ use meh_link::{
     pairing::{Attempt, Bytes, Code, DeviceKind, Introduction, Offer, PairError, Welcome},
     place,
     release::Version,
+    search::Searched,
     shared::{Change, Op, Profile, Project, Refused, Shared, Signed, State, Where, same_remote},
     tls::GatewayCertificate,
 };
@@ -1750,13 +1752,21 @@ impl Gateway {
                 )
                 .await
             }
-            Ask::Describe { thread, limit } => {
+            Ask::Describe { thread, limit, at } => {
                 self.order(
                     self.worker_of(thread)?,
                     None,
-                    What::Describe { thread, limit },
+                    What::Describe { thread, limit, at },
                 )
                 .await
+            }
+            Ask::Search { search } => {
+                let mut answers = self.search(None, &search);
+                let mut searched = Searched::default();
+                while let Some(results) = answers.recv().await {
+                    searched.take(results);
+                }
+                Ok(json!(searched))
             }
             Ask::Commits { thread } => {
                 self.order(self.worker_of(thread)?, None, What::Commits { thread })

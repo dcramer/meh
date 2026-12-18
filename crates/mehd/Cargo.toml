@@ -35,7 +35,7 @@ portable-pty.workspace = true
 reqwest.workspace = true
 sha2.workspace = true
 shlex.workspace = true
-url = "2"
+url.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

@@ -19,6 +19,7 @@ export class MessageView implements ItemView {
   #drawn = 0;
   #said = "";
   #yours: boolean;
+  #more: HTMLElement | null = null;
 
   constructor(item: ItemOf<"message" | "said" | "reply">, context: ViewContext) {
     this.#context = context;
@@ -70,6 +71,12 @@ export class MessageView implements ItemView {
     this.fit();
   }
 
+  showWhole() {
+    this.#context.opened.add(`whole ${this.#key}`);
+    this.#words.classList.remove("cut");
+    this.#more?.remove();
+  }
+
   fit() {
     if (!this.#yours) return;
     const what = this.el.lastElementChild as HTMLElement;
@@ -116,13 +123,7 @@ export class MessageView implements ItemView {
     if (!this.#yours || opened.has(key) || (this.#said.length < 300 && this.#said.split("\n").length <= LINES_BEFORE_CUT)) return;
     this.#words.classList.add("cut");
     if (this.#words.scrollHeight <= this.#words.clientHeight + 1) return this.#words.classList.remove("cut");
-    const all = el("button", { class: "link", onclick: () => {
-      keep(all, () => {
-        opened.add(key);
-        this.#words.classList.remove("cut");
-      });
-      all.remove();
-    } }, "Show all");
-    this.#words.after(all);
+    this.#more = el("button", { class: "link", onclick: () => keep(this.#words, () => this.showWhole()) }, "Show all");
+    this.#words.after(this.#more);
   }
 }

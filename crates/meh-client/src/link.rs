@@ -16,6 +16,7 @@ use meh_link::{
     keys::DeviceKey,
     pairing::Bytes,
     release::Version,
+    search::{Results, Search},
     shared::{Change, Op, Signed, State},
 };
 use meh_proto::{
@@ -339,6 +340,26 @@ impl Link {
                 }
                 tokio::time::sleep(Duration::from_secs(WAITS[tries.min(WAITS.len() - 1)])).await;
                 tries += 1;
+            }
+        })
+    }
+
+    pub fn search(&self, search: &Search) -> Following<Result<Results>> {
+        let (client, path) = (self.client.clone(), search.path());
+        self.following(move |out| async move {
+            let mut stream = match client.stream::<Results>(&path).await {
+                Ok(stream) => stream,
+                Err(error) => return drop(out.send(Err(error))),
+            };
+            loop {
+                let results = match stream.next().await {
+                    Err(ClientError::Unreadable(_)) => continue,
+                    results => results,
+                };
+                let is_over = matches!(results, Ok(Results::Done) | Err(_));
+                if out.send(results).is_err() || is_over {
+                    return;
+                }
             }
         })
     }

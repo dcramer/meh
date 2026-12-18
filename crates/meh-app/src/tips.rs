@@ -1,5 +1,5 @@
 use crate::{
-    NextWaiting, ToggleTerminal, keys,
+    Jump, NextWaiting, ToggleTerminal, keys,
     look::{MONO, SANS, look},
     motion::{self, News, USUAL},
 };
@@ -43,6 +43,7 @@ const TIPS: &[&str] = &[
     "Ask for a chart, a table or a mock-up. Agents can show you things, not only tell you.",
     "Merged threads put themselves away. Pin the ones you want to keep around.",
     "Agents here don't ask for permission. If you want a say in something, tell them first.",
+    "{jump} finds what was said, too. Add `in:` a project or `file:` a path to narrow it down.",
     "Archived isn't gone. Send a thread a message and it's back, folder and all.",
 ];
 
@@ -53,9 +54,11 @@ struct Part {
 
 fn parts(tip: &str) -> Vec<Part> {
     let (next, terminal) = (keys::that(&NextWaiting), keys::that(&ToggleTerminal));
+    let jump = keys::that(&Jump);
     let parts = tip.split('`').enumerate().map(|(at, words)| Part {
         words: words
             .replace("{next}", &next)
+            .replace("{jump}", &jump)
             .replace("{terminal}", &terminal),
         is_code: at % 2 == 1,
     });

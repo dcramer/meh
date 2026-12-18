@@ -11,6 +11,7 @@ import type { ViewContext } from "./item-view.ts";
 import { onSystemMotion } from "./motion.ts";
 import { setPlace } from "./place.ts";
 import type { Event, Id, PrCard, SubthreadNow, Summary } from "./proto.ts";
+import { lineWith, pointOut } from "./found.ts";
 import { Scroll } from "./scroll.ts";
 import { SendingView, inTray } from "./sending.ts";
 import { Tray } from "./tray.ts";
@@ -186,6 +187,7 @@ function drawNow() {
   fill();
   showLatest();
   keepTime();
+  goToWanted();
 }
 
 let drawnSending: Sending[] | null = null;
@@ -321,6 +323,22 @@ function openAt(place: Place | null | undefined) {
   showLatest();
 }
 
+let wanted: { seq: number; words: string[] } | null = null;
+
+function goToWanted() {
+  const event = wanted && log.events[wanted.seq - 1];
+  if (!event) return;
+  const { words } = wanted!;
+  wanted = null;
+  const spot = turns.spot(event);
+  if (!spot) return;
+  const line = lineWith(conversation.reveal(spot), words);
+  scroll.goTo(line, box.clientHeight / 4);
+  pointOut(line, words);
+  fill();
+  showLatest();
+}
+
 const page: Page = {
   start(setup: Setup) {
     token = setup.token;
@@ -342,7 +360,8 @@ const page: Page = {
     log = new Log();
     turns = new Turns();
     drawnAside = toldState = "";
-    summary = asked = started = null;
+    pointOut(null);
+    summary = asked = started = wanted = null;
     sending = unsent;
     hasLanded = false;
     turns.showPr(pullRequest?.thread === id ? pullRequest.card : null);
@@ -440,6 +459,10 @@ const page: Page = {
   latest() {
     scroll.toBottom();
   },
+  find(seq, words) {
+    wanted = { seq, words };
+    goToWanted();
+  },
   dismiss,
   appReply(id, reply) {
     waiting.get(id)?.(reply);
@@ -481,6 +504,7 @@ document.addEventListener(
   "pointerdown",
   () => {
     typing = false;
+    pointOut(null);
     send({ call: "pressed" });
   },
   { capture: true, passive: true },

@@ -1,3 +1,5 @@
+mod search;
+
 use crate::{
     migrate::{Failure, MigrateError, Step, migrate},
     spare::Spare,
@@ -66,7 +68,7 @@ impl StoreError {
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 2] = [
+const STEPS: [Step; 4] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -92,6 +94,8 @@ const STEPS: [Step; 2] = [
              STRICT, WITHOUT ROWID;",
     ),
     Step::Code(keep_whats_big_apart),
+    Step::Sql(search::TABLES),
+    Step::Code(search::note_whats_there),
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -232,6 +236,7 @@ impl Store {
             ],
         )?;
         insert_event(&tx, thread, &event)?;
+        search::note(&tx, thread, &event)?;
         tx.commit()?;
         Ok((event, summary))
     }
@@ -255,6 +260,7 @@ impl Store {
         measure(&mut event);
         lift(&tx, thread, &mut event)?;
         insert_event(&tx, thread, &event)?;
+        search::note(&tx, thread, &event)?;
         tx.execute(
             "UPDATE threads SET summary = ?2 WHERE id = ?1",
             params![thread.to_string(), serde_json::to_string(&summary)?],
@@ -685,7 +691,7 @@ mod tests {
     fn steps_that_shipped_stay_as_they_were() {
         assert_eq!(
             crate::migrate::tests::shapes(&STEPS),
-            ["3d826390", "3d826390"],
+            ["3d826390", "3d826390", "d9e10c28", "d9e10c28"],
             "add a step instead of changing one, and its shape here"
         );
     }

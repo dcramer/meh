@@ -1,6 +1,8 @@
 use crate::{
     find::{is_many, score},
-    folders, project_name, words,
+    folders, project_name,
+    search::Typed,
+    words,
 };
 use meh_link::api::{Index, Listed, family};
 use meh_proto::{
@@ -512,6 +514,7 @@ impl Page {
 
 pub fn jump(index: &Index, typed: &str, now: u64) -> Vec<Found> {
     const MOST: usize = 50;
+    let read = Typed::read(index, typed);
     let mut all: Vec<(u64, Found)> = vec![];
     for (&id, listed) in &index.threads {
         let summary = &listed.summary;
@@ -579,8 +582,13 @@ pub fn jump(index: &Index, typed: &str, now: u64) -> Vec<Found> {
 
     let mut matches: Vec<_> = all
         .into_iter()
+        .filter(|(_, found)| read.can_list(index, found.place))
         .filter_map(|(recent, found)| {
-            Some((score(typed, &found.title, &found.detail)?, recent, found))
+            Some((
+                score(&read.words, &found.title, &found.detail)?,
+                recent,
+                found,
+            ))
         })
         .collect();
     matches.sort_by_key(|found| std::cmp::Reverse((found.0, found.1)));
@@ -1230,6 +1238,7 @@ pub(crate) mod tests {
         );
         assert_eq!(places("usage"), []);
         assert_eq!(places("zebra"), []);
+        assert_eq!(places("in:api race"), [Place::Thread(race)]);
         assert_eq!(
             jump(&bench.index, "", 10)[0].title,
             "Refactor",

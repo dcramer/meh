@@ -26,6 +26,7 @@ export interface ItemView {
   update(item: Item, turn: Turn): void;
   placed?(): void;
   fit?(): void;
+  showWhole?(): void;
   tick?(now: number): void;
 }
 
