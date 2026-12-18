@@ -87,7 +87,7 @@ struct Sidebar: View {
         let name = gateway.gatewayName ?? "your gateway"
         switch gateway.standing {
         case .offline(let why):
-            TroubleLine(words: "Can't reach \(name)", why: why)
+            TroubleLine(words: gateway.unreachable ?? "", why: why)
         case .connecting:
             TroubleLine(words: "Connecting to \(name)", why: nil)
         case .tooOld(let why):

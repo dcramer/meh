@@ -31,6 +31,7 @@ struct ThreadScreen: View {
                         go(next.thread)
                     }
                 }
+                if let unreachable = gateway.unreachable { AwayLine(words: unreachable) }
                 composer
             }
             .frame(maxWidth: Layout.reading + Layout.margin * 2)
@@ -55,6 +56,7 @@ struct ThreadScreen: View {
     private var isJoined: Bool {
         let isAsking = info?.question == true || gateway.hasQueue
         return isAsking && gateway.pageWaiting[thread] == "no" && gateway.trouble == nil && next == nil
+            && gateway.unreachable == nil
     }
 
     private var ground: UnevenRoundedRectangle {
@@ -161,6 +163,24 @@ private struct Cover: View {
         }
         .allowsHitTesting(words != nil)
         .transition(.opacity)
+    }
+}
+
+private struct AwayLine: View {
+    let words: String
+    @Environment(\.look) private var look
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Icon(name: "unplug")
+            Text(words).font(.control)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(look.quiet)
+        .padding(.horizontal, Layout.margin)
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .combine)
+        .named("Unreachable")
     }
 }
 
