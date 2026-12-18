@@ -206,8 +206,7 @@ extension is on, and lose them when it's turned off or removed. It never shows u
     "browser": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "@playwright/mcp@0.0.88"],
-      "extensions": { "tools.meh": { "browser": "PLAYWRIGHT_MCP_CDP_ENDPOINT" } }
+      "args": ["-y", "@playwright/mcp@0.0.88", "--headless"]
     }
   }
 }
@@ -217,13 +216,15 @@ extension is on, and lose them when it's turned off or removed. It never shows u
 | --- | --- |
 | `type` | `"stdio"`, for a command on the thread's device. An address goes under Connectors, where people add it themselves |
 | `command`, `args` | What runs, once for each thread, in its folder, when an agent first uses it. `npx` and `uvx` need an exact version |
-| `browser` | The environment variable that gets the address of the thread's browser. Leave it out if it needs none |
 
 A server isn't held back like `main.ts` is: it runs as the person who installs it. So they see the command, and that it
 can do anything they can. Each update asks again.
 
-**With `browser`,** meh runs a Chrome without a window for the thread, and shows it in a tab. The person can click and
-type in it too. An extension with only a server needs no `panel` and no `main.ts`.
+**A live screen** comes after that: the server sends pictures of what the agent is using, and meh shows them in a tab
+where the person can click and type too. It's for a browser, an iOS simulator or an Android emulator. How the two talk
+isn't decided.
+
+An extension with only a server needs no `panel` and no `main.ts`.
 
 ## What it draws
 
