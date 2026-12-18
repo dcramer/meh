@@ -27,7 +27,8 @@ const USAGE = `./dev look start            build meh and open it as someone new 
 ./dev look stop
 
 Steps, in order:
-  click:Continue            by name, once it's there. It scrolls to what's further down.
+  click:Continue            by name, once it's there. It scrolls to what's further down, and gives up
+                            once nothing new was there for 5 seconds. For what takes longer, wait: first.
                             Also right: and hover:
   drag:One>Another
   type:text  key:ctrl+k
@@ -225,7 +226,14 @@ async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: 
   async function find(name) {
     if (/^\d+,\d+$/.test(name)) return name.split(',');
     let last;
-    for (const end = Date.now() + 20_000; Date.now() < end; await sleep(120)) {
+    let there;
+    let since;
+    const isStill = () => {
+      const now = read(names);
+      if (now !== there) [there, since] = [now, Date.now()];
+      return Date.now() - since > 5_000;
+    };
+    for (const end = Date.now() + 20_000; Date.now() < end && !isStill(); await sleep(120)) {
       const found = pick(spots().filter(isSeen), name);
       if (found.length > 1) {
         throw new Error(`${found.length} are called ${name}: ${found.map((spot) => spot.name).join(' | ')}. Say more of it, or ${name}#1`);
