@@ -1,7 +1,7 @@
 use crate::{
     look::look,
     over::{Line, then},
-    panel::{in_words, to_agree_to, what_it_may},
+    panel::{Permissions, names},
     rows::{Head, Row, group, section},
     shell::Shell,
     ui::{self, Weight},
@@ -38,13 +38,9 @@ impl Shell {
                         shell.show_extension_menu(id.clone(), name.clone(), at, window, cx);
                     }),
                 );
-                let about = it.about.trim_end_matches('.');
-                row.detail(format!(
-                    "{about}. {}",
-                    what_it_may(&it.is.may, it.program.is_some())
-                ))
-                .show_some(self.extension_sign(&it.id, cx))
-                .show(more)
+                row.detail(it.about.clone())
+                    .show_some(self.extension_sign(&it.id, cx))
+                    .show(more)
             } else {
                 row.detail(it.about.clone())
             };
@@ -92,14 +88,9 @@ impl Shell {
             let package = from_this_app(&offer.package);
             shell.keep_extension(offer.it.id.clone(), package, cx);
         });
-        self.confirm(
-            format!("Add {name}?"),
-            to_agree_to(&offer.it),
-            "Add",
-            add,
-            window,
-            cx,
-        );
+        let about = format!("{}.", offer.it.about);
+        self.confirm(format!("Add {name}?"), about, "Add", add, window, cx);
+        self.shows_permissions(vec![Permissions::of(&offer.it)]);
     }
 
     fn extension_sign(&self, id: &str, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -152,28 +143,40 @@ impl Shell {
             go.into_iter()
                 .for_each(|offer| hub.update_extension(offer, cx));
         });
-        let text: Vec<_> = match ask[..] {
-            [] => return,
-            [offer] => vec![to_agree_to(&offer.it)],
-            _ => ask
-                .iter()
-                .map(|it| format!("{}: {}", it.it.is.panel.name, to_agree_to(&it.it)))
-                .collect(),
+        if ask.is_empty() {
+            return;
+        }
+        let is_one = ask.len() == 1;
+        let permissions = ask.iter().map(|offer| {
+            let asks = match self.extension(&offer.it.id, cx) {
+                Some(had) => Permissions::since(&offer.it, &had),
+                None => Permissions::of(&offer.it),
+            };
+            match is_one {
+                true => asks,
+                false => asks.titled(offer.it.is.panel.name.clone()),
+            }
+        });
+        let permissions = permissions.collect();
+        let text = match is_one {
+            true => "What it asks for has changed.",
+            false => "What they ask for has changed.",
         };
-        let names: Vec<_> = ask.iter().map(|it| it.it.is.panel.name.clone()).collect();
+        let title = names(&ask.iter().map(|offer| &offer.it).collect::<Vec<_>>());
         let update = then(move |shell: &mut Self, _, cx| {
             shell.hub.update(cx, |hub, cx| {
                 ask.iter().for_each(|offer| hub.update_extension(offer, cx));
             });
         });
         self.confirm(
-            format!("Update {}?", in_words(&names)),
-            text.join("\n\n"),
+            format!("Update {title}?"),
+            text,
             "Update",
             update,
             window,
             cx,
         );
+        self.shows_permissions(permissions);
     }
 
     fn show_extension_menu(
@@ -184,6 +187,12 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let it = self.extension(&id, cx);
+        let permissions = it.map(|it| {
+            Line::new("Permissions…", move |shell, window, cx| {
+                shell.show_permissions(&it, window, cx);
+            })
+        });
         let remove = Line::new("Remove…", move |shell, window, cx| {
             let id = id.clone();
             shell.confirm_removal(
@@ -203,6 +212,7 @@ impl Shell {
             danger: true,
             ..remove
         };
-        self.show_menu(at, vec![remove], window, cx);
+        let lines = permissions.into_iter().chain([remove]).collect();
+        self.show_menu(at, lines, window, cx);
     }
 }

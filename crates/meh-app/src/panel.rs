@@ -1,10 +1,12 @@
 mod extensions;
 mod overview;
+mod permissions;
 mod strip;
 mod trial;
 
 pub use self::{
-    extensions::{Loaded, in_words, to_agree_to, what_it_may},
+    extensions::Loaded,
+    permissions::{Permissions, names},
     trial::Agreed,
 };
 use self::{

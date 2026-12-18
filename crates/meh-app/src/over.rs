@@ -6,6 +6,7 @@ use crate::{
     look::look,
     names::{self, Named as _},
     notifications,
+    panel::Permissions,
     setup::Setup,
     shell::Shell,
     ui::{self, Ring as _, Weight, sentence},
@@ -20,6 +21,7 @@ use meh_client::find::{is_many, score};
 use meh_client::link::Asked;
 use meh_client::pleasantries::{Moment, say};
 use meh_client::sidebar::State;
+use meh_extensions::Extension;
 use meh_proto::{id::ThreadId, profile::Harness};
 use std::{
     cell::Cell,
@@ -238,6 +240,7 @@ pub struct Dialog {
     opened: usize,
     pub title: String,
     pub text: String,
+    permissions: Vec<Permissions>,
     pub commands: Vec<(String, String)>,
     scroll: ScrollHandle,
     pub field: Option<Entity<InputState>>,
@@ -266,6 +269,7 @@ pub struct Also {
 
 #[derive(Clone, Copy)]
 enum Other {
+    Nothing,
     Cancel,
     Keep,
     Page {
@@ -582,6 +586,7 @@ impl Shell {
             opened: self.next_opened(),
             title: title.into(),
             text: text.into(),
+            permissions: vec![],
             commands,
             scroll: ScrollHandle::new(),
             field: None,
@@ -620,6 +625,26 @@ impl Shell {
     pub fn has_to_be_read_first(&mut self) {
         if let Some(Over::Dialog(dialog)) = &mut self.over {
             dialog.read_first = Some(Instant::now());
+        }
+    }
+
+    pub fn shows_permissions(&mut self, permissions: Vec<Permissions>) {
+        if let Some(Over::Dialog(dialog)) = &mut self.over {
+            dialog.permissions = permissions;
+        }
+    }
+
+    pub fn show_permissions(
+        &mut self,
+        it: &Extension,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = it.is.panel.name.clone();
+        self.confirm(name, "", "Close", then(|_, _, _| {}), window, cx);
+        self.shows_permissions(vec![Permissions::of(it)]);
+        if let Some(Over::Dialog(dialog)) = &mut self.over {
+            dialog.other = Other::Nothing;
         }
     }
 
@@ -692,6 +717,7 @@ impl Shell {
             opened: self.next_opened(),
             title: title.into(),
             text: String::new(),
+            permissions: vec![],
             commands: vec![],
             scroll: ScrollHandle::new(),
             field: Some(field),
@@ -910,7 +936,13 @@ impl Shell {
             let chosen = inside.chosen == Some(at);
             self.render_line(Level::Inside, at, line, chosen, false, cx)
         });
-        let rows = scrolling("lines-inside", rows, &inside.scroll, size.height * 0.65);
+        let rows = scrolling(
+            "lines-inside",
+            rows,
+            &inside.scroll,
+            size.height * 0.65,
+            px(0.),
+        );
         let popup = ui::popup(cx)
             .w(ui::MENU)
             .child(rows)
@@ -977,7 +1009,13 @@ impl Shell {
         let above = lines.iter().take_while(|line| line.sits == Sits::InTheList);
         let below = rows.split_off(above.count());
         let nothing_found = rows.is_empty() && list.field.is_some();
-        let rows = scrolling("lines", rows, &list.scroll, most.min(size.height * share));
+        let rows = scrolling(
+            "lines",
+            rows,
+            &list.scroll,
+            most.min(size.height * share),
+            px(0.),
+        );
         let box_ = ui::popup(cx)
             .key_context(if list.field.is_some() {
                 "List Searched"
@@ -1334,22 +1372,33 @@ impl Shell {
                         .child(dialog.text.clone()),
                 )
             })
-            .when(!dialog.commands.is_empty(), |popup| {
-                let commands = dialog.commands.iter().map(|(label, command)| {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_none()
-                        .gap(px(4.))
-                        .pt(px(4.))
-                        .pb(px(6.))
-                        .child(ui::quiet(label.clone(), cx).text_size(px(12.)))
-                        .child(self.command_box(command.clone(), cx))
-                        .into_any_element()
-                });
-                let (scroll, most) = (&dialog.scroll, commands_height);
-                popup.child(scrolling("commands", commands, scroll, most))
-            })
+            .when(
+                !dialog.commands.is_empty() || !dialog.permissions.is_empty(),
+                |popup| {
+                    let permissions = dialog.permissions.iter().map(|it| it.render(cx));
+                    let permissions: Vec<_> = permissions.collect();
+                    let commands = dialog.commands.iter().map(|(label, command)| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_none()
+                            .gap(px(4.))
+                            .pt(px(4.))
+                            .pb(px(6.))
+                            .child(ui::quiet(label.clone(), cx).text_size(px(12.)))
+                            .child(self.command_box(command.clone(), cx))
+                            .into_any_element()
+                    });
+                    let (scroll, most) = (&dialog.scroll, commands_height);
+                    popup.child(scrolling(
+                        "details",
+                        permissions.into_iter().chain(commands),
+                        scroll,
+                        most,
+                        px(14.),
+                    ))
+                },
+            )
             .when_some(dialog.field.as_ref(), |popup, field| {
                 let input = Input::new(field).disabled(dialog.waits);
                 popup.child(names::field(dialog.title.clone(), input).py(px(4.)))
@@ -1390,21 +1439,27 @@ impl Shell {
                     .justify_end()
                     .gap(px(8.))
                     .pt(px(8.))
-                    .child(match dialog.other {
+                    .children(match dialog.other {
+                        Other::Nothing => None,
                         Other::Cancel => {
                             let leave = if dialog.waits { "Close" } else { "Cancel" };
-                            ui::button("cancel", leave, Weight::Plain, cx).on_click(
+                            Some(ui::button("cancel", leave, Weight::Plain, cx).on_click(
                                 cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)),
-                            )
+                            ))
                         }
-                        Other::Keep => ui::button("keep", "Keep", Weight::Plain, cx).on_click(
-                            cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)),
+                        Other::Keep => {
+                            Some(ui::button("keep", "Keep", Weight::Plain, cx).on_click(
+                                cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)),
+                            ))
+                        }
+                        Other::Page { name, url } => Some(
+                            ui::button("page", name, Weight::Plain, cx).on_click(cx.listener(
+                                move |shell, _, window, cx| {
+                                    cx.open_url(url);
+                                    shell.dismiss(window, cx);
+                                },
+                            )),
                         ),
-                        Other::Page { name, url } => ui::button("page", name, Weight::Plain, cx)
-                            .on_click(cx.listener(move |shell, _, window, cx| {
-                                cx.open_url(url);
-                                shell.dismiss(window, cx);
-                            })),
                     })
                     .child(
                         ui::button("agree", dialog.button.clone(), Weight::Main, cx)
@@ -1452,11 +1507,14 @@ fn scrolling(
     rows: impl IntoIterator<Item = AnyElement>,
     scroll: &ScrollHandle,
     most: Pixels,
+    gutter: Pixels,
 ) -> Div {
     let rows = div()
         .id(id)
         .flex()
         .flex_col()
+        .mr(-gutter)
+        .pr(gutter)
         .max_h(most)
         .overflow_y_scroll()
         .track_scroll(scroll)

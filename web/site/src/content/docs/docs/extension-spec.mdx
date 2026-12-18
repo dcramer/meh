@@ -133,20 +133,20 @@ after the action, once the panel is drawn again. If either fails, none of them h
 
 ## Scopes
 
-An extension gets nothing until it asks for it in `may` and you agree, all of it or none. meh writes what you read, so an
-author can't make it sound milder.
+An extension gets nothing until it asks for it in `may` and you agree, all of it or none. You see a list of permissions, one
+to a row. The list is meh's and so are its words, so an author can't add to it or make it sound milder.
 
 | In `may` | You read | |
 | --- | --- | --- |
 | `"changes": true` | See what a thread changed | |
-| `"read": ["coverage/", "lcov.info"]` | Read `coverage/` and `lcov.info` in a thread's folder | Those files, and all in those folders |
-| `"read": true` | Read any file in a thread's folder | Also ones with passwords, so name places if you can |
-| `"ask": ["api.github.com"]` | Read what you can see on GitHub | [How that works](#services-and-sign-ins). With `read` or `changes`, meh adds that it could send what it reads there |
-| `"ask": ["mcp.sentry.dev"]` | Read what you can see in Sentry | The same, for [other services](#other-services). Name the host, without `https://` |
-| `"say": true` | Message a thread or start one when you click | |
+| `"read": ["coverage/", "lcov.info"]` | Read some files in a thread's worktree. Below it: `coverage/, lcov.info` | Those files, and all in those folders |
+| `"read": true` | Read any file in a thread's worktree | Also ones with passwords, so name places if you can |
+| `"ask": ["api.github.com"]` | Read what you can see on GitHub | [How that works](#services-and-sign-ins). With `read` or `changes`, there's a row more: Send what it reads here to GitHub |
+| `"ask": ["mcp.sentry.dev"]` | Read what you can see in Sentry | The same, for [other services](#other-services). Name the host, without `https://`. One that meh doesn't know is "another service", with its host below |
+| `"say": true` | Send messages and start threads | |
 
 There's no scope for sending without a click, changing anything in a service, reading a conversation, starting a program
-or seeing a sign-in. [A server it brings](#tools-for-agents) is asked about apart from these. A meh that doesn't know a
+or seeing a sign-in. [A server it brings](#tools-for-agents) isn't in `may`, and gets a row by itself: Run a program that gives your agents tools. A meh that doesn't know a
 scope doesn't load the extension, and says which one it is.
 
 ## Services and sign-ins

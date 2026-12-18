@@ -8,7 +8,7 @@ use meh_link::{
     popular::service_name,
 };
 use meh_proto::{
-    extension::{By, May, Package, Program, Reads, is_own, name_of},
+    extension::{By, May, Package, is_own, name_of},
     folder::{Found, Look, Watched},
     id::ThreadId,
     pr::github_repository,
@@ -268,55 +268,17 @@ pub fn services(may: &May) -> String {
     in_words(&names.collect::<Vec<_>>())
 }
 
-fn in_services(may: &May) -> String {
-    let places = may.ask.iter().map(|to| match service_name(to) {
-        "GitHub" => "on GitHub".to_owned(),
-        name => format!("in {name}"),
-    });
-    in_words(&places.collect::<Vec<_>>())
-}
+const TRUST: &str =
+    "Its program can do anything you can, so only keep it if you trust who made it.";
 
-const RUNS: &str = "It gives your agents a program. That runs on the thread's device, and can do anything you can.";
-
-pub fn to_agree_to(it: &Extension) -> String {
-    let may = what_it_may(&it.is.may, it.program.is_some());
-    let may = format!("It runs in the app, beside every thread, on all your computers. {may}");
-    let runs = it.program.as_ref().map(Program::words);
-    [Some(may), runs]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join("\n\n")
-}
-
-pub fn what_it_may(may: &May, runs: bool) -> String {
-    let reads = match &may.read {
-        Reads::All(true) => Some("read any file in a thread's folder".to_owned()),
-        Reads::Under(places) if may.read.is_any() => {
-            Some(format!("read {} in a thread's folder", in_words(places)))
-        }
-        _ => None,
-    };
-    let (sees, asks) = (may.changes, !may.ask.is_empty());
-    let services = services(may);
-    let all = [
-        reads,
-        sees.then(|| "see what a thread changed".to_owned()),
-        asks.then(|| format!("read what you can see {}", in_services(may))),
-        may.say
-            .then(|| "message a thread or start one when you click".to_owned()),
-    ];
-    let all: Vec<_> = all.into_iter().flatten().collect();
-    let can = match (runs, all.is_empty()) {
-        (true, true) => return RUNS.to_owned(),
-        (false, true) => return "It can't read or change anything.".to_owned(),
-        (true, false) => format!("{RUNS} It can {}.", in_words(&all)),
-        (false, false) => format!("It can {}.", in_words(&all)),
-    };
-    if asks && (sees || may.read.is_any()) {
-        format!("{can} It could send what it reads here to {services}.")
-    } else {
-        can
+pub fn to_agree_to(it: &Extension) -> (String, Vec<(String, String)>) {
+    let everywhere = "You'll have it in every thread.";
+    match &it.program {
+        Some(program) => (
+            format!("{everywhere} {TRUST}"),
+            vec![("The program".to_owned(), program.words())],
+        ),
+        None => (everywhere.to_owned(), vec![]),
     }
 }
 
@@ -370,6 +332,10 @@ impl Shell {
             .collect()
     }
 
+    pub fn extension(&self, id: &str, cx: &App) -> Option<Arc<Extension>> {
+        self.all_extensions(cx).into_iter().find(|it| it.id == id)
+    }
+
     pub fn extensions(&self, cx: &App) -> Vec<Arc<Extension>> {
         let off = &self.hub.read(cx).index.state.extensions_off;
         let tried = self.side.trial.it.clone();
@@ -408,78 +374,19 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::extension::GITHUB;
 
     #[test]
-    fn what_one_may_do_reads_as_a_sentence() {
-        let may = |read, changes, say| {
-            let may = May {
-                read: Reads::All(read),
-                changes,
-                say,
-                ..May::default()
-            };
-            what_it_may(&may, false)
+    fn a_program_is_shown_and_you_are_asked_to_trust_it() {
+        let offers = meh_extensions::offered().iter().map(|it| &it.it);
+        let (browser, rest): (Vec<_>, Vec<_>) = offers.partition(|it| it.program.is_some());
+        let (text, commands) = to_agree_to(browser[0]);
+        assert!(text.contains(TRUST), "{text}");
+        let [(_, command)] = &commands[..] else {
+            panic!("{commands:?}")
         };
-        assert_eq!(
-            may(false, false, false),
-            "It can't read or change anything."
-        );
-        assert_eq!(may(false, true, false), "It can see what a thread changed.");
-        assert_eq!(
-            may(true, true, true),
-            "It can read any file in a thread's folder, see what a thread changed and message a thread or \
-             start one when you click."
-        );
-        let asks = May {
-            ask: vec![GITHUB.to_owned()],
-            say: true,
-            ..May::default()
-        };
-        assert_eq!(
-            what_it_may(&asks, false),
-            "It can read what you can see on GitHub and message a thread or start one when you click."
-        );
-        let sentry = May {
-            ask: vec!["mcp.sentry.dev".to_owned(), "mcp.acme.dev".to_owned()],
-            ..May::default()
-        };
-        assert_eq!(
-            what_it_may(&sentry, false),
-            "It can read what you can see in Sentry and in mcp.acme.dev."
-        );
-        let both = May {
-            read: Reads::Under(vec!["coverage/".into(), "lcov.info".into()]),
-            say: false,
-            ..asks
-        };
-        assert_eq!(
-            what_it_may(&both, false),
-            "It can read coverage/ and lcov.info in a thread's folder and read what you can see on \
-             GitHub. It could send what it reads here to GitHub."
-        );
-    }
-
-    #[test]
-    fn what_it_runs_comes_first_and_the_command_is_what_you_agree_to() {
-        assert_eq!(what_it_may(&May::default(), true), RUNS);
-        let says = May {
-            say: true,
-            ..May::default()
-        };
-        assert_eq!(
-            what_it_may(&says, true),
-            format!("{RUNS} It can message a thread or start one when you click.")
-        );
-        let offers = meh_extensions::offered().iter();
-        let browser = offers.map(|it| &it.it).find(|it| it.program.is_some());
-        let agree = to_agree_to(browser.unwrap());
-        let (runs, command) = agree.split_once("\n\n").unwrap();
-        assert!(
-            runs.starts_with("It runs in the app") && runs.ends_with(RUNS),
-            "{runs}"
-        );
         assert_eq!(command, "node server.mjs npx -y @playwright/mcp@0.0.88");
+        let (text, commands) = to_agree_to(rest[0]);
+        assert!(!text.contains("trust") && commands.is_empty(), "{text}");
     }
 
     #[test]

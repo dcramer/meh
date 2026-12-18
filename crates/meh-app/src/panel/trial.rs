@@ -1,4 +1,7 @@
-use super::extensions::{Known, Rehearsed, rehearse, services, to_agree_to};
+use super::{
+    extensions::{Known, Rehearsed, rehearse, services, to_agree_to},
+    permissions::Permissions,
+};
 use crate::{
     logos::Assets,
     look::look,
@@ -356,13 +359,18 @@ impl Shell {
         } else {
             (format!("Keep {name}?"), "Keep it")
         };
-        let text = to_agree_to(&it);
+        let (text, commands) = to_agree_to(&it);
         let id = it.id.clone();
         let keep = then(move |shell: &mut Self, _, cx| {
             shell.keep_extension(id.clone(), package.clone(), cx);
             shell.stop_trying(cx);
         });
-        self.confirm(title, text, button, keep, window, cx);
+        let asks = match self.extension(&it.id, cx) {
+            Some(had) => Permissions::since(&it, &had),
+            None => Permissions::of(&it),
+        };
+        self.confirm_with(title, text, commands, button, keep, window, cx);
+        self.shows_permissions(vec![asks]);
     }
 
     pub fn keep_extension(&self, id: String, package: Package, cx: &mut Context<Self>) {

@@ -248,9 +248,9 @@ Agreeing to that is what installs it, and it gets nothing else.
 | Scope | People read | It gets | Who checks | |
 | --- | --- | --- | --- | --- |
 | `changes` | See what a thread changed | The changed files and their diffs | The app | Here |
-| `read` | Read `coverage/` in a thread's folder. For `true`: read any file there, also ones with passwords | Those files, never through a link that leaves the folder | The app | Here |
+| `read` | Read some files in a thread's worktree, with their places below. For `true`: read any file there | Those files, never through a link that leaves the folder | The app | Here |
 | `ask` | Read what you can see on GitHub. Read what you can see in Sentry | Requests to that service with your sign-in, if they only read | The gateway | Here |
-| `say` | Message a thread or start one when you click | A message, and a new thread, right after the click | The app | Here |
+| `say` | Send messages and start threads | A message, and a new thread, right after the click | The app | Here |
 | `threads` | See your threads | Their names, state, tokens and pull requests | The app | With the first board |
 | `change_pull_request` | Comment on, approve and merge pull requests | The same, done by the gateway. meh asks before each, in its own words | The gateway | If Pull request moves |
 
@@ -327,7 +327,7 @@ usual API, so an extension uses the server's tools.
   on the worker.
 - **It can't bring a service along.** The panel offers **Sign in** only for one that's under Connectors or that meh
   knows. Otherwise an extension could get you to connect its author's server, and send your code there.
-- **It sees what you can see there,** as with GitHub, and the words say so. Keep work and personal apart with groups.
+- **It sees what you can see there,** as with GitHub, and its permission says so. Keep work and personal apart with groups.
 - **Which project in Sentry goes with this one** it works out from the repository or the project's name. Only when it
   can't, it asks in the panel, once. That's kept like [a note](#notes), on the project: `thread.choose`.
 - **Tools change.** In the six months before 18 December 2026, Sentry renamed two and split another, and its search for
@@ -413,8 +413,9 @@ can be left behind.
 **This goes around the wall.** An MCP server is a program that runs as you, with your files and the internet.
 WebAssembly doesn't hold it, and no scope makes it smaller. So:
 
-- **The words come from `mcp.json` itself,** so nobody can leave them out: "It gives your agents a program. That runs on
-  the thread's device, and can do anything you can." The exact command is under it. A command over 200 characters is refused, since nobody reads it.
+- **It's a permission of its own,** which comes from `mcp.json` itself, so nobody can leave it out. For one that isn't
+  from meh, the dialog adds that its program can do anything you can, and shows the exact command. A command over 200
+  characters is refused, since nobody reads it.
 - **Its files are named in the command,** and no others come along. They're in the hash of what you agreed to.
 - **No environment variables of its own.** They could change what a harmless command does, without being seen.
 - **An update that changes the command waits for you.** One from somebody else always does, since the program itself can
@@ -492,8 +493,8 @@ people mix them up, one has to go.
 
 - **A browser starts with a new profile for each thread,** erased with it. Nothing comes over from your own Chrome.
 - **Chrome's own sandbox stays on.** Never `--no-sandbox`.
-- **What's on the screen is what a stranger wrote.** Nobody clicks before an agent reads it. So the words say: "Pages it
-  opens can try to trick your agent."
+- **What's on the screen is what a stranger wrote.** Nobody clicks before an agent reads it, so
+  [its page](../web/site/src/content/docs/docs/extensions.mdx#the-browser) says that a page can try to trick an agent.
 - **It makes room.** One that's idle for 10 minutes and that nobody watches is closed. **Next:** sooner when memory is
   short.
 
@@ -622,6 +623,13 @@ has it. A kept one meets threads without the file it was made for, so the tool t
 **From a thread,** **Keep it** does the same without Git. To change it later, any thread can try it again: it starts from
 a copy, and keeping that replaces the old one.
 
+**Every dialog lists the same permissions,** one to a row, with an icon: **Add**, **Keep it**, an update that wants more,
+and **Permissions…** in the menu of one you have. `Permission` in `meh-app/src/panel/permissions.rs` is the whole list.
+An extension only asks for them. It can't add a row, leave one out or word it, and what comes from its author, such as a
+path or an unknown host, is in small letters below meh's words. An update marks what's new.
+
+**One from meh shows no command** and doesn't ask for trust. It's from whoever made the app, which runs as you already.
+
 **One from meh comes with the app,** and updates the way a device does: by itself, or with the same arrow if it wants
 more or automatic updates are off. Each copy says which release it's from, so an app that's older never puts its own
 back. One that you kept from a thread doesn't say, and is left alone. `newer` in `meh-client/src/extensions.rs` decides.
@@ -643,7 +651,7 @@ setting and gone. All of them are `is_for_apps`, so an agent can write an extens
   The overview, Usage, Terminal and web pages aren't extensions.
 - **Connectors stay a page.** They're for agents, and extensions are for you.
 
-Today it's that list, with the switches. Under one of yours is what it may do, and its menu has **Remove**. Below it,
+Today it's that list, with the switches. The menu of one you added has **Permissions…** and **Remove…**. Below it,
 **More from meh** has the browser, and Issues and Errors under the names GitHub and Sentry. **Add** keeps a copy, as if a thread had made it, so the gateway
 checks it like any other. When a newer meh brings a newer one, **Update** is in its menu.
 
