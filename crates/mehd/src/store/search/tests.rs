@@ -51,6 +51,7 @@ impl Bench {
         let search = Search {
             words: words.into(),
             project: None,
+            file: None,
         };
         let hits = self.store.search(&search).unwrap().into_iter();
         hits.map(|hit| (hit.thread, hit.seq, hit.line)).collect()
@@ -157,6 +158,32 @@ fn commands_files_questions_and_pull_requests_are_found_but_not_what_was_printed
 }
 
 #[test]
+fn a_file_narrows_it_to_the_threads_that_changed_it() {
+    let mut bench = Bench::new();
+    let (changed, talked) = (bench.thread(1), bench.thread(2));
+    let seq = bench.log(changed, step(StepStatus::Done));
+    bench.log(changed, says("Rotate the token"));
+    bench.log(talked, says("The token is in refresh_token.rs"));
+    let search = |words: &str, file: &str| {
+        let search = Search {
+            words: words.into(),
+            project: None,
+            file: Some(file.into()),
+        };
+        bench.store.search(&search).unwrap()
+    };
+    let found = search("token", "Refresh_Token.rs");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].line, "Rotate the token");
+    let found = search("", "Auth/src");
+    assert_eq!((found.len(), found[0].seq), (1, seq));
+    assert_eq!(found[0].line, "crates/auth/src/refresh_token.rs");
+    assert_eq!(&found[0].line[found[0].found[0].clone()], "auth/src");
+    assert!(search("", "auth%").is_empty());
+    assert!(search("", " ").is_empty());
+}
+
+#[test]
 fn a_message_is_found_as_it_was_sent() {
     let mut bench = Bench::new();
     let thread = bench.thread(1);
@@ -197,6 +224,7 @@ fn an_agent_finds_only_its_own_project() {
     let search = Search {
         words: "sqlx".into(),
         project: Some(project),
+        file: None,
     };
     let found = bench.store.search(&search).unwrap();
     assert_eq!(found.len(), 1);
@@ -226,6 +254,7 @@ fn the_line_starts_near_the_word_and_says_where_it_is() {
     let search = Search {
         words: "tok".into(),
         project: None,
+        file: None,
     };
     let hit = bench.store.search(&search).unwrap().remove(0);
     assert!(hit.line.starts_with("…before "), "{}", hit.line);

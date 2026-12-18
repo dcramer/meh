@@ -176,11 +176,16 @@ pub const TOOLS: &[Tool] = &[
         name: "thread_search",
         about: "Find what was said and done before in this project's threads, archived ones too: \
                 messages, answers, commands, files and pull requests. Newest first.",
-        arguments: &[text(
-            "words",
-            "A few words. Each has to be there, or the start of a longer one",
-        )
-        .required()],
+        arguments: &[
+            text(
+                "words",
+                "A few words. Each has to be there, or the start of a longer one",
+            ),
+            text(
+                "file",
+                "Only threads that changed a file with this in its path. Without words, all of those",
+            ),
+        ],
     },
     Tool {
         name: "thread_list",

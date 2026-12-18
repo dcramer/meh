@@ -1,13 +1,75 @@
-use crate::{project_name, sidebar::State, words};
+use crate::{
+    project_name,
+    sidebar::{Place, State},
+    words,
+};
 use meh_link::{
     api::Index,
-    search::{Hit, Results, Searched},
+    search::{Hit, Results, Search, Searched},
 };
-use meh_proto::id::ThreadId;
+use meh_proto::id::{ProjectId, ThreadId};
 use std::{collections::BTreeSet, ops::Range};
 
 const FEWEST_LETTERS: usize = 2;
 const MOST: usize = 30;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Typed {
+    pub words: String,
+    pub project: Option<ProjectId>,
+    pub file: Option<String>,
+    pub no_project: Option<String>,
+}
+
+impl Typed {
+    pub fn read(index: &Index, typed: &str) -> Self {
+        let mut read = Self::default();
+        let mut words = vec![];
+        for word in typed.split_whitespace() {
+            if let Some(name) = word.strip_prefix("in:") {
+                read.project = project_called(index, name);
+                let is_unknown = read.project.is_none() && !name.is_empty();
+                read.no_project = is_unknown.then(|| format!("No project called {name}"));
+            } else if let Some(file) = word.strip_prefix("file:") {
+                read.file = (!file.is_empty()).then(|| file.to_owned());
+            } else {
+                words.push(word);
+            }
+        }
+        read.words = words.join(" ");
+        read
+    }
+
+    pub fn search(&self) -> Option<Search> {
+        let is_long = |text: &str| text.chars().count() >= FEWEST_LETTERS;
+        let is_worth_it = is_long(&self.words) || self.file.as_deref().is_some_and(is_long);
+        (is_worth_it && self.no_project.is_none()).then(|| Search {
+            words: self.words.clone(),
+            project: self.project,
+            file: self.file.clone(),
+        })
+    }
+
+    pub fn can_list(&self, index: &Index, place: Place) -> bool {
+        if self.file.is_some() || self.no_project.is_some() {
+            return false;
+        }
+        self.project.is_none_or(|only| match place {
+            Place::Thread(thread) => index.threads[&thread].project == only,
+            Place::Project(project) | Place::ProjectSettings(project) => project == only,
+            _ => false,
+        })
+    }
+}
+
+fn project_called(index: &Index, name: &str) -> Option<ProjectId> {
+    let name = name.to_lowercase();
+    let all = index.state.projects.iter();
+    let named = all.map(|(id, project)| (project.name.to_lowercase(), *id));
+    let fits = named.filter(|(its, _)| !name.is_empty() && its.starts_with(&name));
+    fits.min_by_key(|(its, id)| (its.len(), *id))
+        .map(|(_, id)| id)
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Looking {
@@ -36,10 +98,6 @@ impl Said {
 }
 
 impl Looking {
-    pub fn is_worth_it(typed: &str) -> bool {
-        typed.trim().chars().count() >= FEWEST_LETTERS
-    }
-
     pub fn words(&self) -> &str {
         &self.words
     }
@@ -196,7 +254,45 @@ mod tests {
 
     #[test]
     fn one_letter_isnt_worth_asking_every_device() {
-        assert!(!Looking::is_worth_it(" r "));
-        assert!(Looking::is_worth_it("re"));
+        let index = Bench::new().index;
+        let asks = |typed| Typed::read(&index, typed).search().is_some();
+        assert!(!asks(" r "));
+        assert!(!asks("in:api file:r"));
+        assert!(asks("re"));
+        assert!(asks("file:re"));
+    }
+
+    #[test]
+    fn a_project_and_a_file_narrow_it() {
+        let mut bench = Bench::new();
+        let api = bench.another_project("api");
+        let read = |typed| Typed::read(&bench.index, typed);
+        let search = read("refresh in:API token file:src/due.rs").search();
+        let expected = Search {
+            words: "refresh token".into(),
+            project: Some(api),
+            file: Some("src/due.rs".into()),
+        };
+        assert_eq!(search, Some(expected));
+        assert_eq!(read("in:api-").project, Some(bench.project));
+        assert_eq!(read("in: file: token"), read("token"), "still typing");
+        let unknown = read("in:web token");
+        assert_eq!(unknown.no_project.as_deref(), Some("No project called web"));
+        assert_eq!(unknown.search(), None);
+    }
+
+    #[test]
+    fn only_what_the_filters_allow_is_listed_by_name() {
+        let mut bench = Bench::new();
+        let api = bench.another_project("api");
+        let thread = bench.thread("Fix the token", |_| {});
+        let can = |typed, place| Typed::read(&bench.index, typed).can_list(&bench.index, place);
+        assert!(can("token", Place::Keys));
+        assert!(can("in:api-server", Place::Thread(thread)));
+        assert!(!can("in:api", Place::Thread(thread)));
+        assert!(can("in:api", Place::Project(api)));
+        assert!(!can("in:api", Place::Keys));
+        assert!(!can("file:due.rs", Place::Thread(thread)));
+        assert!(!can("in:web", Place::Thread(thread)));
     }
 }

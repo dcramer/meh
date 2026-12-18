@@ -11,14 +11,16 @@ use meh_link::{
 };
 use meh_proto::id::ThreadId;
 
-pub async fn search(desk: &Desk, own: ThreadId, words: &str) -> Answer {
-    if !words.contains(char::is_alphanumeric) {
-        return Err(Problem::usage("give a word to look for"));
+pub async fn search(desk: &Desk, own: ThreadId, words: String, file: Option<String>) -> Answer {
+    let has_file = file.as_ref().is_some_and(|file| !file.trim().is_empty());
+    if !has_file && !words.contains(char::is_alphanumeric) {
+        return Err(Problem::usage("give a word or a file to look for"));
     }
     let project = desk.worker().project(own).map_err(say)?;
     let search = Search {
-        words: words.to_owned(),
+        words,
         project: Some(project),
+        file,
     };
     let found = desk.ask(Ask::Search { search }).await;
     let found: Searched =
@@ -41,7 +43,7 @@ pub async fn search(desk: &Desk, own: ThreadId, words: &str) -> Answer {
     let silent: Vec<_> = silent.map(|device| device.name.as_str()).collect();
     if !silent.is_empty() {
         lines.push(format!(
-            "Not searched, as they didn't answer: {}",
+            "Not searched, as they're offline or didn't answer: {}",
             silent.join(", ")
         ));
     }

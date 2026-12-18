@@ -6,10 +6,10 @@ use crate::{
 };
 use gpui_kit::{App, Context, Task, Window};
 use meh_client::{
-    search::{Looking, Said},
+    search::{Looking, Said, Typed},
     sidebar::{self, Place, State},
 };
-use meh_link::{client::ClientError, search};
+use meh_link::{client::ClientError, search::Results};
 use meh_proto::id::ThreadId;
 use std::time::Duration;
 
@@ -31,6 +31,7 @@ impl Search {
 impl Shell {
     pub fn search_typed(&mut self, cx: &mut Context<Self>) {
         let link = self.link(cx);
+        let index = &self.hub.read(cx).index;
         let Some(Over::List(list)) = &mut self.over else {
             return;
         };
@@ -43,14 +44,20 @@ impl Shell {
             return;
         }
         let before = list.search.take();
-        let Some(link) = link.filter(|_| Looking::is_worth_it(&typed)) else {
-            return;
-        };
+        let read = Typed::read(index, &typed);
         let mut looking = before.map(|search| search.looking).unwrap_or_default();
         looking.start(&typed);
-        let search = search::Search {
-            words: looking.words().to_owned(),
-            project: None,
+        if read.no_project.is_some() {
+            looking.give_up();
+            list.search = Some(Search {
+                looking,
+                trouble: read.no_project,
+                _asking: Task::ready(()),
+            });
+            return;
+        }
+        let (Some(link), Some(search)) = (link, read.search()) else {
+            return;
         };
         let asking = cx.spawn(async move |shell, cx| {
             cx.background_executor().timer(TYPING_RESTS).await;
@@ -69,7 +76,7 @@ impl Shell {
         });
     }
 
-    fn found(&mut self, results: Result<search::Results, ClientError>, cx: &mut Context<Self>) {
+    fn found(&mut self, results: Result<Results, ClientError>, cx: &mut Context<Self>) {
         let trouble = results.as_ref().err();
         let trouble = trouble.map(|error| sentence(&self.hub.read(cx).why(error)));
         let mut before = self.lines(cx);
@@ -139,7 +146,7 @@ impl Shell {
         let hub = self.hub.read(cx);
         let index = &hub.index;
         let mut found = sidebar::jump(index, typed, meh_client::now_ms());
-        if Looking::is_worth_it(typed) {
+        if Typed::read(index, typed).search().is_some() {
             found.truncate(MOST_TITLES);
         }
         let threads = found.iter().filter_map(|found| match found.place {

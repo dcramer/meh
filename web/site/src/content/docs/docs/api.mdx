@@ -186,7 +186,8 @@ A blob never changes. Agents make them, so never trust one as a page of your own
 ## Search
 
 `GET /v1/search?words=refresh+token` looks in [every thread](/docs/search/), or only in one project's with
-`&project=`. It streams what each device finds, as it comes in:
+`&project=`, or only in threads that changed a file with `&file=` in its path. With `file`, `words` can be
+left out. It streams what each device finds, as it comes in:
 
 | `search` | Has |
 | --- | --- |

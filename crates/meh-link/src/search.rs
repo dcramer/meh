@@ -4,9 +4,12 @@ use std::ops::Range;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Search {
+    #[serde(default)]
     pub words: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<ProjectId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 impl Search {
@@ -17,6 +20,7 @@ impl Search {
         );
         asks.append_pair("words", &self.words);
         asks.extend_pairs(self.project.map(|id| ("project", id.to_string())));
+        asks.extend_pairs(self.file.as_ref().map(|file| ("file", file)));
         asks.finish()
     }
 }
@@ -80,12 +84,18 @@ mod tests {
         let search = |words: &str, project| Search {
             words: words.into(),
             project,
+            file: None,
         };
         let path = search("a&b #491 é", None).path();
         assert_eq!(path, "/v1/search?words=a%26b+%23491+%C3%A9");
         let project = ProjectId::made_at(1);
         let path = search("a", Some(project)).path();
         assert_eq!(path, format!("/v1/search?words=a&project={project}"));
+        let search = Search {
+            file: Some("src/due.rs".into()),
+            ..search("", None)
+        };
+        assert_eq!(search.path(), "/v1/search?words=&file=src%2Fdue.rs");
     }
 
     #[test]

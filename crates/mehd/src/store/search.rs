@@ -21,9 +21,11 @@ pub const TABLES: &str = "CREATE TABLE said (
          seq INTEGER NOT NULL,
          at_ms INTEGER NOT NULL,
          message TEXT,
-         words TEXT NOT NULL
+         words TEXT NOT NULL,
+         files TEXT
      ) STRICT;
      CREATE INDEX said_by_thread ON said (thread, message);
+     CREATE INDEX said_by_file ON said (files, thread) WHERE files IS NOT NULL;
      CREATE VIRTUAL TABLE said_index USING fts5 (
          words, content = 'said', content_rowid = 'id',
          tokenize = 'unicode61 remove_diacritics 2', prefix = '1 2 3'
@@ -87,16 +89,27 @@ fn did(step: &Step) -> String {
     all.collect::<Vec<_>>().join("\n")
 }
 
+fn changed_files(kind: &EventKind) -> Option<String> {
+    let EventKind::Step(step) = kind else {
+        return None;
+    };
+    let files = step.files.iter().map(|file| file.path.as_str());
+    let files = files.collect::<Vec<_>>().join("\n");
+    (!files.is_empty()).then_some(files)
+}
+
 pub fn note(db: &Connection, thread: ThreadId, event: &Event) -> Result<()> {
     let thread = thread.to_string();
     let (seq, at_ms) = (event.seq as i64, event.at_ms as i64);
     match change(&event.kind) {
         Some(Change::Says(message, words)) if !words.trim().is_empty() => {
             let mut add = db.prepare_cached(
-                "INSERT INTO said (thread, seq, at_ms, message, words) VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO said (thread, seq, at_ms, message, words, files)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )?;
             let message = message.map(|id| id.to_string());
-            add.execute(params![thread, seq, at_ms, message, words])?;
+            let files = changed_files(&event.kind);
+            add.execute(params![thread, seq, at_ms, message, words, files])?;
         }
         Some(Change::Edits(message, words)) => {
             db.execute(
@@ -149,24 +162,34 @@ fn query(words: &str) -> Option<String> {
     (!words.is_empty()).then(|| words.join(" "))
 }
 
+const SAID: &str = "SELECT said.id, said.thread, said.seq, said.at_ms
+     FROM said_index CROSS JOIN said ON said.id = said_index.rowid
+     CROSS JOIN threads ON threads.id = said.thread
+     WHERE said_index MATCH ?1 AND (?2 IS NULL OR threads.project = ?2)
+         AND (?3 IS NULL OR said.thread IN (
+             SELECT thread FROM said INDEXED BY said_by_file
+             WHERE files IS NOT NULL AND instr(lower(files), lower(?3))
+         ))
+     ORDER BY said_index.rowid DESC";
+
+const CHANGED: &str = "SELECT said.id, said.thread, said.seq, said.at_ms
+     FROM said INDEXED BY said_by_file CROSS JOIN threads ON threads.id = said.thread
+     WHERE ?1 IS NULL AND (?2 IS NULL OR threads.project = ?2)
+         AND files IS NOT NULL AND instr(lower(files), lower(?3))
+     ORDER BY said.id DESC";
+
 impl Store {
     pub fn search(&self, search: &Search) -> Result<Vec<Hit>> {
-        let Some(wanted) = query(&search.words) else {
-            return Ok(vec![]);
-        };
+        let wanted = query(&search.words);
+        let file = search.file.as_deref().map(str::trim);
+        let file = file.filter(|file| !file.is_empty());
         let project = search.project.map(|project| project.to_string());
-        let mut all = self.db.prepare_cached(
-            "SELECT said.id, said.thread, said.seq, said.at_ms
-             FROM said_index CROSS JOIN said ON said.id = said_index.rowid
-             CROSS JOIN threads ON threads.id = said.thread
-             WHERE said_index MATCH ?1 AND (?2 IS NULL OR threads.project = ?2)
-             ORDER BY said_index.rowid DESC",
-        )?;
-        let mut line_of = self.db.prepare_cached(
-            "SELECT highlight(said_index, 0, ?3, ?4) FROM said_index
-             WHERE said_index MATCH ?1 AND rowid = ?2",
-        )?;
-        let mut rows = all.query(params![wanted, project])?;
+        let mut all = self.db.prepare_cached(match (&wanted, file) {
+            (Some(_), _) => SAID,
+            (None, Some(_)) => CHANGED,
+            (None, None) => return Ok(vec![]),
+        })?;
+        let mut rows = all.query(params![wanted, project, file])?;
         let (mut known, mut hits) = (HashSet::new(), vec![]);
         while let Some(row) = rows.next()?
             && hits.len() < MOST_THREADS
@@ -176,14 +199,10 @@ impl Store {
             if !known.insert(thread) {
                 continue;
             }
-            let its = params![
-                wanted,
-                row.get::<_, i64>(0)?,
-                START.to_string(),
-                END.to_string()
-            ];
-            let marked: Option<String> = line_of.query_row(its, |row| row.get(0)).optional()?;
-            let (line, found) = best_line(&marked.unwrap_or_default());
+            let (line, found) = match (&wanted, file) {
+                (None, Some(file)) => self.path_with(row.get(0)?, file)?,
+                _ => self.line_with(row.get(0)?, wanted.as_deref())?,
+            };
             hits.push(Hit {
                 thread: id,
                 seq: row.get::<_, i64>(2)? as u64,
@@ -193,6 +212,31 @@ impl Store {
             });
         }
         Ok(hits)
+    }
+
+    fn line_with(&self, id: i64, wanted: Option<&str>) -> Result<(String, Vec<Range<usize>>)> {
+        let mut query = self.db.prepare_cached(
+            "SELECT highlight(said_index, 0, ?3, ?4) FROM said_index
+             WHERE said_index MATCH ?1 AND rowid = ?2",
+        )?;
+        let its = params![wanted, id, START.to_string(), END.to_string()];
+        let marked: Option<String> = query.query_row(its, |row| row.get(0)).optional()?;
+        Ok(best_line(&marked.unwrap_or_default()))
+    }
+
+    fn path_with(&self, id: i64, file: &str) -> Result<(String, Vec<Range<usize>>)> {
+        let mut query = self
+            .db
+            .prepare_cached("SELECT files FROM said WHERE id = ?1")?;
+        let files: String = query.query_row([id], |row| row.get(0))?;
+        let file = file.to_ascii_lowercase();
+        let marked = files.lines().find_map(|path| {
+            let at = path.to_ascii_lowercase().find(&file)?;
+            let (before, rest) = path.split_at(at);
+            let (found, after) = rest.split_at(file.len());
+            Some(format!("{before}{START}{found}{END}{after}"))
+        });
+        Ok(found_in(&around_the_word(&marked.unwrap_or_default())))
     }
 }
 

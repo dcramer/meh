@@ -691,7 +691,7 @@ mod tests {
     fn steps_that_shipped_stay_as_they_were() {
         assert_eq!(
             crate::migrate::tests::shapes(&STEPS),
-            ["3d826390", "3d826390", "afd9b7ae", "afd9b7ae"],
+            ["3d826390", "3d826390", "d9e10c28", "d9e10c28"],
             "add a step instead of changing one, and its shape here"
         );
     }

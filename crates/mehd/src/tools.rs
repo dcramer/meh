@@ -65,6 +65,13 @@ struct One {
 }
 
 #[derive(Deserialize)]
+struct Look {
+    #[serde(default)]
+    words: String,
+    file: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct Send {
     thread: ThreadId,
     message: String,
@@ -195,8 +202,8 @@ impl Tools {
                 Ok(said)
             }
             "thread_search" => {
-                let words = arguments["words"].as_str().ok_or("words is missing")?;
-                search(desk, thread, words).await
+                let Look { words, file } = read(arguments)?;
+                search(desk, thread, words, file).await
             }
             "thread_list" => list(desk, thread, arguments["scope"] == "project").await,
             "thread_stop" => {

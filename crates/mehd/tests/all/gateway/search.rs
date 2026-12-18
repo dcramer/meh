@@ -66,6 +66,7 @@ impl Two {
         let search = Search {
             words: words.into(),
             project: None,
+            file: None,
         };
         let path = search.path();
         let mut answers = self.remote.app.stream::<Results>(&path).await.unwrap();
@@ -130,6 +131,8 @@ async fn an_agent_finds_what_was_tried_and_reads_around_it() {
 
     let nothing = use_tool("thread_search", json!({"words": "cookie"})).await;
     assert_eq!(nothing.unwrap(), "Nothing found.");
+    let nothing = use_tool("thread_search", json!({"file": "due.rs"})).await;
+    assert_eq!(nothing.unwrap(), "Nothing found.");
     let refused = use_tool("thread_search", json!({"words": " - "})).await;
     assert_eq!(refused.unwrap_err().exit, Exit::Usage);
 
@@ -137,6 +140,6 @@ async fn an_agent_finds_what_was_tried_and_reads_around_it() {
     let is_off = |index: &Index| !index.workers[&two.remote.worker].online;
     until(&mut two.news, &mut two.index, is_off).await;
     let found = use_tool("thread_search", json!({"words": "sqlx"})).await;
-    let expected = "Nothing found.\nNot searched, as they didn't answer: gpu-01";
+    let expected = "Nothing found.\nNot searched, as they're offline or didn't answer: gpu-01";
     assert_eq!(found.unwrap(), expected, "{there} is off");
 }
