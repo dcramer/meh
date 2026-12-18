@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { Scene } from "../../dev/scenes.ts";
 import type { Event } from "../../src/proto.ts";
-import { type Tab, sleep } from "./chrome.ts";
+import { type Tab } from "./chrome.ts";
 import { TOKEN, calls, frame, start } from "./host.ts";
+import { atRest } from "./rest.ts";
 
 let host: Awaited<ReturnType<typeof start>>;
 before(async () => void (host = await start()));
@@ -15,7 +16,7 @@ const seqOf = (scene: Scene, is: (event: Event) => boolean) => scene.events.find
 
 test("the page asks the network for nothing but itself", async () => {
   const { tab } = await host.open("question");
-  await sleep(300);
+  await tab.run(atRest);
   assert.deepEqual(tab.requests.filter((url) => !url.startsWith("data:")), [`${host.server.url}conversation.html`]);
   assert.equal(await tab.run(`return document.fonts.check('600 15px "Geist"') && document.fonts.check('13px "Geist Mono"')`), true);
   assert.deepEqual(tab.errors, []);
@@ -126,14 +127,14 @@ test("the place you're reading stays put, and the bottom is followed", async () 
   let seq = scene.events.length;
   const say = (words: string) => append(tab, { seq: ++seq, at_ms: Date.now(), kind: "agent_message", id: `x${seq}`, content: [{ type: "text", text: words }] }, { ...scene.summary, seq });
   await say("at the bottom");
-  await sleep(100);
+  await tab.run(atRest);
   assert.equal(await tab.run(atBottom), true);
 
   await tab.run("document.querySelector('.scroll').scrollTop -= 3000; await new Promise(requestAnimationFrame)");
   await tab.run(`window.reading = [...document.querySelectorAll(".entry")].find((entry) => entry.getBoundingClientRect().bottom > 300); window.top0 = reading.getBoundingClientRect().top`);
   await say("while you read");
   await tab.run("[...document.querySelectorAll('.turn')].findLast((turn) => turn.getBoundingClientRect().bottom < 0).style.paddingBottom = '400px'");
-  await sleep(200);
+  await tab.run(atRest);
   assert.ok(Math.abs(await tab.run("return reading.getBoundingClientRect().top - top0")) < 2);
   assert.equal(await tab.run("return document.querySelector('.latest').hidden"), false);
   await tab.run("document.querySelector('.latest').click()");
@@ -147,7 +148,7 @@ test("the end stays in view when the window changes size", async () => {
   for (const [width, height] of [[420, 500], [1000, 700], [380, 400], [900, 640], [300, 640]]) {
     await tab.run(`${box}.style.width = '${width}px'; ${box}.style.height = '${height}px'; ${box}.scrollTop -= 1; await new Promise(requestAnimationFrame)`);
   }
-  await sleep(100);
+  await tab.run(atRest);
   assert.equal(await tab.run(`const b = ${box}; return b.scrollHeight - b.scrollTop - b.clientHeight < 2`), true);
 });
 
@@ -253,7 +254,7 @@ test("a page an agent made is as tall as what's in it, and grows with it", async
 test("a page as tall as its frame doesn't push it taller and taller", async () => {
   const { tab } = await host.open("tallPage");
   await tab.until(`return ${stageHeight} > 240`);
-  await sleep(500);
+  await tab.run(atRest);
   assert.equal(await tab.run(`return ${stageHeight}`), 304);
 });
 
@@ -270,7 +271,7 @@ test("a page that loads before its frame has a size still gets its height", asyn
   assert.deepEqual(loadedAt, [0, 0]);
   await tab.run(`${frame} unsized.style.removeProperty("display")`);
   await tab.until(`return ${stageHeight} === 304`);
-  await sleep(500);
+  await tab.run(atRest);
   assert.equal(await tab.run(`return ${stageHeight}`), 304);
 });
 
@@ -280,7 +281,7 @@ test("a page an agent made wears the app's theme, and changes with it", async ()
   await tab.until(`return ${stageHeight} !== 240`);
   assert.deepEqual(await tab.inFrame(wears), ["rgb(42, 43, 46)", "Geist", "light"]);
   await tab.run("meh.theme('dark')");
-  await sleep(100);
+  await tab.run(atRest);
   assert.deepEqual(await tab.inFrame(wears), ["rgb(222, 220, 215)", "Geist", "dark"]);
 });
 
@@ -335,7 +336,7 @@ test("only apps on screen run", async () => {
       scene.summary.seq = scene.events.length;
     },
   });
-  await sleep(300);
+  await tab.run(atRest);
   assert.equal(await tab.run("return document.querySelectorAll('iframe').length"), 0);
   assert.match(await tab.run(text(".stage")), /32 calls before, 1 after\./);
   await tab.run("document.querySelector('.stage').scrollIntoView({ block: 'center' })");
@@ -359,7 +360,7 @@ test("a thread opens where you left it, or at the end if that's gone", async () 
   await tab.run(`${box}.style.width = '1px'; ${box}.style.height = '1px'; await new Promise(requestAnimationFrame)`);
   await load(place);
   await tab.run(`await new Promise(requestAnimationFrame); ${box}.style.width = ${box}.style.height = ''; await new Promise(requestAnimationFrame)`);
-  await sleep(100);
+  await tab.run(atRest);
   const off = (await tab.run(top)) - place.offset;
   assert.ok(Math.abs(off) < 2, `off by ${off}`);
   await load({ key: "gone", offset: 0 });
@@ -423,7 +424,7 @@ test("the thread's state is told once each time it changes", async () => {
   await append(tab, { seq, at_ms: Date.now(), kind: "answered", id: "q1", answer: "Keep", device: "phone" }, { ...scene.summary, seq, question: null, waiting_since_ms: null });
   await append(tab, { seq: seq + 1, at_ms: Date.now(), kind: "step", id: "z", action: "read", subject: "a.rs", status: "done" }, { ...scene.summary, seq: seq + 1, question: null, waiting_since_ms: null });
   await tab.until("return posted.filter((m) => m.call === 'state').length > 1");
-  await sleep(100);
+  await tab.run(atRest);
   assert.deepEqual((await states()).slice(1).map((state) => state.split(" ")[0]), ["Running"]);
 });
 
@@ -440,7 +441,7 @@ test("switching threads leaves nothing of the last one", async () => {
 test("hostile markdown can't make an element, run a script or reach the network", async () => {
   const { tab } = await host.open("hostile", { height: 3000 });
   await tab.run("document.querySelector('.fold .act')?.click()");
-  await sleep(600);
+  await tab.run(atRest);
   const log = await tab.run<{ made: string[]; pictures: string[]; handlers: number; text: string }>(`
     const all = [...document.querySelectorAll("main *")];
     return {
@@ -483,14 +484,19 @@ test("even a script that got in couldn't turn a string into markup", async () =>
 
 test("a hostile app can't reach the page, the bridge or the network", async (t) => {
   host.server.leaks.length = 0;
-  const { tab } = await host.open("hostile", { height: 3000 });
-  const report = await tab.until<any>("return posted.find((m) => m.call === 'app' && m.params?.name === 'report')", 20_000);
+  const { tab } = await host.open("hostile", {
+    height: 3000,
+    before: `window.tallest = new Map(); new MutationObserver((changes) => {
+      for (const { target } of changes) if (target.matches(".stage")) tallest.set(target, Math.max(tallest.get(target) ?? 0, parseInt(target.style.height)));
+    }).observe(document, { subtree: true, attributeFilter: ["style"] })`,
+  });
+  const report = await tab.until<any>("return posted.find((m) => m.call === 'app' && m.params?.name === 'report')");
   const tried: Record<string, string> = report.params.arguments;
   t.diagnostic(JSON.stringify(tried));
   for (const name of ["read the page", "call the page", "read the top page", "cookies", "storage", "leave the page", "popup", "eval", "fetch elsewhere", "fetch the page's blobs", "image elsewhere", "script elsewhere", "websocket"]) {
     assert.match(tried[name] ?? "missing", /^blocked/, `${name}: ${tried[name]}`);
   }
-  await sleep(1000);
+  await tab.run(atRest);
 
   const all = await tab.run<any[]>("return posted");
   assert.ok(all.some((m) => m.text === "forged"), "the test should have let it try");
@@ -505,7 +511,8 @@ test("a hostile app can't reach the page, the bridge or the network", async (t) 
   assert.deepEqual(host.server.leaks, []);
   assert.equal(await tab.run("return window.wasPwned ?? false"), false);
   assert.equal(await tab.run("return location.pathname"), "/conversation.html");
-  assert.ok((await tab.run<number>("return Math.max(...[...document.querySelectorAll('.stage')].map((n) => n.clientHeight))")) <= 640);
+  const tallest = await tab.run<number[]>("return [...document.querySelectorAll('.stage')].map((stage) => tallest.get(stage))");
+  assert.deepEqual(tallest, [640, 2000], "an app's, and a page's that was shown");
 });
 
 const MOVING = `document.getAnimations().map((a) => a.animationName).filter(Boolean)`;

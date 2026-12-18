@@ -28,10 +28,10 @@ async function leftBehind(after: string, { signal, env = {} }: { signal?: NodeJS
   }
 }
 
-const WAIT = "await new Promise((resolve) => setTimeout(resolve, 60_000));";
+const WAIT = "await new Promise(() => {});";
 
 test("nothing of the browser is left after it's closed", async () => {
-  assert.deepEqual((await leftBehind(`await new Promise((r) => setTimeout(r, 300)); await chrome.close();`)).left, []);
+  assert.deepEqual((await leftBehind(`await chrome.tab(); await chrome.close();`)).left, []);
 });
 
 test("nothing of the browser is left after a run is stopped", async () => {

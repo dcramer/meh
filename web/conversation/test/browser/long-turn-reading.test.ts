@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { many, script } from "../../dev/script.ts";
 import { start } from "./host.ts";
+import { atRest } from "./rest.ts";
 
 let host: Awaited<ReturnType<typeof start>>;
 before(async () => void (host = await start()));
@@ -58,7 +59,7 @@ test("two hundred steps move nothing you're reading, and swap nothing that's run
 
       if (steps === 100 && !reading) {
         box.scrollTop -= 1500;
-        await new Promise((r) => setTimeout(r, 200));
+        ${atRest}
         reading = [...document.querySelectorAll(".turn .entry[data-key]")].map((node) => ({ node, ...node.getBoundingClientRect().toJSON() })).filter((at) => at.bottom > 0 && at.top < 450);
       }
     }

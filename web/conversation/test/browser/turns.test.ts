@@ -3,8 +3,9 @@ import { after, before, test } from "node:test";
 import type { Scene } from "../../dev/scenes.ts";
 import { many } from "../../dev/script.ts";
 import type { Event, EventKind } from "../../src/proto.ts";
-import { type Tab, sleep } from "./chrome.ts";
+import { type Tab } from "./chrome.ts";
 import { calls, frame, start, teller } from "./host.ts";
+import { atRest } from "./rest.ts";
 
 let host: Awaited<ReturnType<typeof start>>;
 before(async () => void (host = await start()));
@@ -66,7 +67,7 @@ test("a plan that moves doesn't move what you're reading", async () => {
   const plan = (status: "doing" | "done"): EventKind => ({ kind: "plan", items: Array.from({ length: 8 }, (_, i) => ({ text: `Part ${i + 1}`, status })) });
   for (let i = 0; i < 30; i++) await tell(said(`n${i}`, `Thing ${i} to know about it.`));
   await tab.run(`window.line = [...document.querySelectorAll(".agent")].find((node) => node.innerText.includes("Thing 2 "));
-    document.querySelector(".scroll").scrollTop += line.getBoundingClientRect().top - 20; await new Promise((r) => setTimeout(r, 100));`);
+    document.querySelector(".scroll").scrollTop += line.getBoundingClientRect().top - 20; ${atRest}`);
   const top = () => tab.run<number>("return line.getBoundingClientRect().top");
   const before = await top();
   assert.equal(await tab.run("return document.querySelector('.latest').hidden"), false);
@@ -97,7 +98,7 @@ test("work you're in doesn't fold under you when the turn ends", async () => {
   };
   const open = (tab: Tab) => tab.run("return document.querySelector('.fold .act').getAttribute('aria-expanded')");
   assert.equal(await open(await ends(async () => {})), "false");
-  const away = await ends((tab) => tab.run(`document.querySelector(".scroll").scrollTop = 0; await new Promise((r) => setTimeout(r, 100));`));
+  const away = await ends((tab) => tab.run(`document.querySelector(".scroll").scrollTop = 0; ${atRest}`));
   assert.equal(await open(away), "true");
   const picked = await ends((tab) => tab.run("getSelection().selectAllChildren(document.querySelector('.agent .md'))"));
   assert.equal(await open(picked), "true");
@@ -377,7 +378,7 @@ const waiting = "return [...document.querySelectorAll('.tray-said')].map((said) 
 const sorts = async (tab: Tab) => (await calls(tab)).flatMap((call) => (call.call === "moveMessage" ? [[call.message, call.before]] : []));
 
 async function drag(tab: Tab, from: number, to: number, before = "") {
-  await sleep(250);
+  await tab.run(atRest);
   const tops = await tab.run<{ x: number; y: number }[]>("return [...document.querySelectorAll('.tray li')].map((row) => { const at = row.getBoundingClientRect(); return { x: at.x + 60, y: at.y + 14 } })");
   const mouse = (type: string, { x, y }: { x: number; y: number }) => tab.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
   const [start, end] = [tops[from]!, tops[to]!];
@@ -634,7 +635,7 @@ test("pictures take their place before they arrive, and a click looks at them", 
   const heights = () => tab.run<number[]>("return [...document.querySelectorAll('.tile')].map((tile) => Math.round(tile.getBoundingClientRect().height))");
   const before = await heights();
   await tab.until("return [...document.querySelectorAll('.tile img')].every((image) => image.complete && image.naturalWidth)");
-  await sleep(100);
+  await tab.run(atRest);
   assert.deepEqual(await heights(), before);
   assert.ok(before.every((height) => height > 80 && height <= 240), `${before}`);
   assert.equal(await tab.run("return document.querySelector('.more-pictures').textContent"), "+4");
@@ -660,7 +661,7 @@ test("a message has its own copy button, with the keyboard too, and a long one o
       event.content[0]!.text = Array.from({ length: 40 }, (_, i) => `Line ${i + 1}`).join("\n");
     },
   });
-  await tab.run("document.querySelector('.scroll').scrollTop = 0; await new Promise((r) => setTimeout(r, 100))");
+  await tab.run(`document.querySelector('.scroll').scrollTop = 0; ${atRest}`);
   const height = "return document.querySelector('.you .words').getBoundingClientRect().height";
   assert.ok((await tab.run<number>(height)) < 320);
   await tab.run(`${button("Show all")}.click(); ${frame}`);
@@ -674,7 +675,7 @@ test("a message has its own copy button, with the keyboard too, and a long one o
   await tab.until("return copies[0].title === 'Copy message'");
   assert.deepEqual(await tab.run(looks), ["Copy message", "icon is-copy"]);
   await tab.send("Emulation.setFocusEmulationEnabled", { enabled: true });
-  await tab.run("copies[0].focus({ focusVisible: true }); await new Promise((r) => setTimeout(r, 300))");
+  await tab.run(`copies[0].focus({ focusVisible: true }); ${atRest}`);
   assert.equal(await tab.run("return getComputedStyle(copies[0].parentElement).opacity"), "1");
 });
 
@@ -725,7 +726,7 @@ test("Latest counts messages and questions, and stays above what covers the page
   const { tab, scene } = await host.open("queue", { height });
   const tell = teller(tab, scene);
   await tab.run(`meh.inset(120); ${frame}`);
-  await tab.run("document.querySelector('.scroll').scrollTop = 0; await new Promise((r) => setTimeout(r, 100))");
+  await tab.run(`document.querySelector('.scroll').scrollTop = 0; ${atRest}`);
   const latest = () => tab.run<string>("const b = document.querySelector('.latest'); return b.hidden ? '' : b.innerText.trim()");
   assert.equal(await latest(), "Latest");
   for (let i = 0; i < 4; i++) await tell({ kind: "step", id: `z${i}`, action: "read", subject: `z${i}`, status: "done" });
@@ -741,14 +742,13 @@ test("Latest counts messages and questions, and stays above what covers the page
   assert.ok(end!.bottom <= over!.top && over!.bottom <= dock!.top && dock!.bottom <= height - 120, JSON.stringify([end, over, dock]));
 });
 
-const settled = "await new Promise((r) => setTimeout(r, 120));";
-const back = (by: number) => `document.querySelector(".scroll").scrollTop -= ${by}; ${settled}`;
+const back = (by: number) => `document.querySelector(".scroll").scrollTop -= ${by}; ${atRest}`;
 const folded = "return document.querySelector('.dock').classList.contains('folded')";
 const room = "const b = document.querySelector('.scroll'); return [b.scrollHeight, b.clientHeight]";
 
 test("a question sits on the composer, and nothing is under it", async () => {
   const { tab } = await host.open("asksInLong");
-  await tab.run(`meh.inset(120, true); ${settled}`);
+  await tab.run(`meh.inset(120, true); ${atRest}`);
   const [dock, end] = await tab.run<{ top: number; bottom: number }[]>("return ['.dock', '.turn:last-child > :last-child'].map((s) => document.querySelector(s).getBoundingClientRect().toJSON())");
   assert.equal(dock!.bottom, await tab.run("return innerHeight - 120"));
   assert.ok(end!.bottom <= dock!.top);
@@ -758,7 +758,7 @@ test("a question sits on the composer, and nothing is under it", async () => {
 
 test("a question folds to one line while you read back, without moving what you read", async () => {
   const { tab } = await host.open("asksInLong");
-  await tab.run(`meh.inset(120, true); ${settled}`);
+  await tab.run(`meh.inset(120, true); ${atRest}`);
   const before = await tab.run(room);
   await tab.run(back(60));
   assert.equal(await tab.run(folded), true);
@@ -766,12 +766,12 @@ test("a question folds to one line while you read back, without moving what you 
   assert.match(await tab.run("return document.querySelector('.dock').innerText.replace(/\\s+/g, ' ').trim()"), /^How should I fix the 11 that fail\? 3 choices$/);
   assert.ok((await tab.run<number>("return document.querySelector('.dock').offsetHeight")) < 50);
   const top = await tab.run("return document.querySelector('.scroll').scrollTop");
-  await tab.run(`document.querySelector(".dock-line").click(); ${settled}`);
+  await tab.run(`document.querySelector(".dock-line").click(); ${atRest}`);
   assert.equal(await tab.run(folded), false);
   assert.equal(await tab.run("return document.querySelector('.scroll').scrollTop"), top);
-  await tab.run(`document.querySelector(".dock-fold").click(); ${settled}`);
+  await tab.run(`document.querySelector(".dock-fold").click(); ${atRest}`);
   assert.equal(await tab.run(folded), true);
-  await tab.run(`document.querySelector(".latest").click(); ${settled}`);
+  await tab.run(`document.querySelector(".latest").click(); ${atRest}`);
   assert.equal(await tab.run(folded), false);
   assert.deepEqual(await tab.run(room), before);
 });
@@ -779,11 +779,11 @@ test("a question folds to one line while you read back, without moving what you 
 test("you're still at the end when the work folds and a question comes", async () => {
   for (const inset of [0, 120]) {
     const { tab, scene } = await host.open("running", { height: 420 });
-    await tab.run(`meh.inset(${inset}, true); ${settled}`);
+    await tab.run(`meh.inset(${inset}, true); ${atRest}`);
     const tell = teller(tab, scene);
     for (let i = 0; i < 9; i++) await tell({ kind: "agent_message", id: `n${i}`, content: [{ type: "text", text: "One more thing to know about it." }] });
     await tell({ kind: "asked", id: "q", question: "Two?", choices: ["A", "B", "C"], pick: null }, { question: "q" });
-    await tab.run(settled);
+    await tab.run(atRest);
     assert.equal(await tab.run(folded), false);
     assert.equal(await tab.run("return document.querySelector('.latest').hidden"), true);
     await tell({ kind: "answered", id: "q", answer: "A", device: "phone" }, { question: null });
@@ -800,16 +800,16 @@ test("you're still at the end when the thread gets shorter just before it grows"
   const atEnd = "const b = document.querySelector('.scroll'); return b.scrollHeight - b.scrollTop - b.clientHeight <= 1 && document.querySelector('.latest').hidden";
 
   const asking = await host.open("asksInLong");
-  await asking.tab.run(settled);
-  await asking.tab.run(`${shorten(100)} meh.inset(120, true); ${settled}`);
+  await asking.tab.run(atRest);
+  await asking.tab.run(`${shorten(100)} meh.inset(120, true); ${atRest}`);
   assert.equal(await asking.tab.run(folded), false);
   assert.equal(await asking.tab.run(atEnd), true);
 
   const { tab, scene } = await host.open("queue", { height: 420 });
-  await tab.run(settled);
+  await tab.run(atRest);
   const seq = scene.events.length + 1;
   const reply: Event = { seq, at_ms: Date.now(), ...said("long", Array(9).fill("One more thing to know about it.").join("\n\n")) };
-  await tab.run(`${shorten(100)} meh.append(${JSON.stringify(reply)}, ${JSON.stringify({ ...scene.summary, seq })}); ${settled}`);
+  await tab.run(`${shorten(100)} meh.append(${JSON.stringify(reply)}, ${JSON.stringify({ ...scene.summary, seq })}); ${atRest}`);
   assert.equal(await tab.run(atEnd), true);
 });
 
@@ -832,7 +832,7 @@ test("an answer waits above the composer while the agent finishes what it's sayi
 test("an answer you give while you read back takes you to it", async () => {
   const { tab, scene } = await host.open("asksInLong");
   await tab.run(back(400));
-  await tab.run(`document.querySelector(".dock-line").click(); document.querySelector(".option").click(); ${settled}`);
+  await tab.run(`document.querySelector(".dock-line").click(); document.querySelector(".option").click(); ${atRest}`);
   await teller(tab, scene)({ kind: "answered", id: "q1", answer: "Check them against the dev database", device: "phone" }, { question: null });
   assert.equal(await tab.run("return document.querySelector('.latest').hidden"), true);
   const [answer, end] = await tab.run<number[]>("return ['.you:has(.asked)', '.scroll'].map((s) => document.querySelector(s).getBoundingClientRect().bottom)");
@@ -852,7 +852,7 @@ test("the composer's number and words answer too, and a key it warns about is in
   const { tab } = await host.open("asksInLong");
   const answers = () => tab.run<string[]>("return posted.filter((m) => m.call === 'answer').map((m) => m.text)");
   await tab.run(back(400));
-  await tab.run(`meh.reply("the password is hunter2"); ${settled}`);
+  await tab.run(`meh.reply("the password is hunter2"); ${atRest}`);
   assert.deepEqual(await answers(), []);
   assert.equal(await tab.run(folded), false);
   assert.equal(await tab.run("return document.querySelector('.warning').checkVisibility()"), true);
@@ -862,10 +862,10 @@ test("the composer's number and words answer too, and a key it warns about is in
 
 test("a question longer than the window scrolls, and leaves some of the thread in sight", async () => {
   const { tab } = await host.open("asksMuch", { height: 500 });
-  await tab.run(`meh.inset(120, true); ${settled}`);
+  await tab.run(`meh.inset(120, true); ${atRest}`);
   const { top, bottom } = await tab.run<{ top: number; bottom: number }>("return document.querySelector('.dock').getBoundingClientRect().toJSON()");
   assert.ok(top >= 70 && bottom === 380, JSON.stringify([top, bottom]));
-  await tab.run(`document.querySelector(".option:last-child").scrollIntoView(); ${settled}`);
+  await tab.run(`document.querySelector(".option:last-child").scrollIntoView(); ${atRest}`);
   assert.ok((await tab.run<number>("return document.querySelector('.option:last-child').getBoundingClientRect().bottom")) <= bottom);
 });
 
@@ -877,7 +877,7 @@ test("choices stay in sight under a long explanation, and what's asked stands ou
       Object.assign(asked, { question: `Which first?\n\n${"It takes a while to explain. ".repeat(80)}` });
     },
   });
-  await tab.run(`meh.inset(120, true); ${settled}`);
+  await tab.run(`meh.inset(120, true); ${atRest}`);
   assert.equal(await tab.run("return document.querySelector('.headline').innerText"), "Which first?");
   const seen = await tab.run<boolean>(`const dock = document.querySelector(".dock").getBoundingClientRect();
     return [...document.querySelectorAll(".option")].every((option) => { const { top, bottom } = option.getBoundingClientRect(); return top >= dock.top && bottom <= dock.bottom; })`);
@@ -916,7 +916,7 @@ test("a link beside what's asked still opens", async () => {
 
 test("what's asked at the end of a long explanation is in sight, above the choices", async () => {
   const { tab } = await host.open("asksMuch", { height: 760 });
-  await tab.run(`meh.inset(96, true); ${settled}`);
+  await tab.run(`meh.inset(96, true); ${atRest}`);
   const [asked, context] = await tab.run<{ top: number; bottom: number }[]>("return ['.headline', '.context'].map((s) => document.querySelector(s).getBoundingClientRect().toJSON())");
   assert.ok(asked!.top > context!.top + 24 && asked!.bottom <= context!.bottom, JSON.stringify([asked, context]));
 });
@@ -945,7 +945,7 @@ test("only turns near the window have elements, and what you left comes back as 
   assert.ok(turns! < 12 && elements! < 2000, `${turns} turns, ${elements} elements`);
   await tab.run(`${unfold} ${frame}`);
   await tab.run("const b = document.querySelector('.scroll'); for (let i = 0; i < 60; i++) { b.scrollTop -= 700; await new Promise(requestAnimationFrame) }");
-  await sleep(100);
+  await tab.run(atRest);
   const [seen] = await built();
   assert.ok(seen! < 16, `${seen} turns`);
   assert.equal(await tab.run("const at = document.elementFromPoint(500, 450).closest('.turn'); return at.classList.contains('far')"), false);

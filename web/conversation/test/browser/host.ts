@@ -4,6 +4,7 @@ import { inBrief } from "../../dev/brief.ts";
 import { type Scene, names, scenes } from "../../dev/scenes.ts";
 import { serve } from "../../dev/server.ts";
 import { type Tab, launch } from "./chrome.ts";
+import { WATCH } from "./rest.ts";
 
 export const TOKEN = "the-token";
 
@@ -14,6 +15,7 @@ export async function start() {
   async function open(name: string, options: { before?: string; theme?: Theme; motion?: Motion; width?: number; height?: number; device?: Capabilities["device"]; edit?: (scene: Scene) => void } = {}) {
     const tab = await chrome.tab();
     await tab.size(options.width ?? 1000, options.height ?? 900);
+    await tab.inject(WATCH);
     await tab.inject(
       `window.posted = []; window.steps = {};
         window.heard = (said) => { posted.push(said); if (said.call === "needStep") setTimeout(() => meh.step(said.seq, steps[said.seq] ?? null)); };

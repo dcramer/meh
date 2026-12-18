@@ -4,6 +4,7 @@ import { many } from "../../dev/script.ts";
 import type { Event, EventKind } from "../../src/proto.ts";
 import type { Tab } from "./chrome.ts";
 import { start } from "./host.ts";
+import { atRest } from "./rest.ts";
 
 let host: Awaited<ReturnType<typeof start>>;
 before(async () => void (host = await start()));
@@ -37,7 +38,7 @@ const open = () => host.open("long", {
 
 const find = (tab: Tab, at: number, words: string[]) => tab.run<{ marked: string[]; inView: boolean }>(`
   meh.find(${SEQ_BEFORE + at}, ${JSON.stringify(words)});
-  await new Promise((r) => setTimeout(r, 200));
+  ${atRest}
   const ranges = [...(CSS.highlights.get("found") ?? [])];
   const box = document.querySelector(".scroll").getBoundingClientRect();
   const inView = ranges.some((range) => {
@@ -62,9 +63,9 @@ test("a line that isn't here yet is shown once it comes", async () => {
   const { tab, scene } = await open();
   const seq = scene.events.length + 1;
   const event = { seq, at_ms: Date.now(), kind: "note", text: "Bump sqlx" };
-  await tab.run(`meh.find(${seq}, ["sqlx"]); await new Promise((r) => setTimeout(r, 50));`);
+  await tab.run(`meh.find(${seq}, ["sqlx"]); ${atRest}`);
   assert.equal(await tab.run("return CSS.highlights.has('found')"), false);
-  await tab.run(`meh.append(${JSON.stringify(event)}, ${JSON.stringify({ ...scene.summary, seq })}); await new Promise((r) => setTimeout(r, 200));`);
+  await tab.run(`meh.append(${JSON.stringify(event)}, ${JSON.stringify({ ...scene.summary, seq })}); ${atRest}`);
   assert.equal(await tab.run("return String([...CSS.highlights.get('found')][0])"), "sqlx");
   assert.deepEqual(tab.errors, []);
 });

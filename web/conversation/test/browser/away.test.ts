@@ -5,6 +5,7 @@ import type { Event } from "../../src/proto.ts";
 import { outlined, told } from "../from-rust.ts";
 import type { Tab } from "./chrome.ts";
 import { calls, frame, start } from "./host.ts";
+import { atRest } from "./rest.ts";
 
 let host: Awaited<ReturnType<typeof start>>;
 before(async () => void (host = await start()));
@@ -80,7 +81,7 @@ test("work that can't be loaded says so, and you can try again", async () => {
 test("older turns come in above what you read, which stays put", async () => {
   const { tab } = await open(SHORT, 300);
   assert.match(await tab.run("return document.querySelector('main').firstElementChild.innerText"), /Loading\./);
-  await tab.run(`document.querySelector(".scroll").scrollTop = 80; await new Promise((r) => setTimeout(r, 100));`);
+  await tab.run(`document.querySelector(".scroll").scrollTop = 80; ${atRest}`);
   const answer = `[...document.querySelectorAll(".agent p")].find((node) => node.textContent === "Here's what I'd do.")`;
   const before = await topOf(tab, answer);
   const height = await tab.run<number>("return document.querySelector('.scroll').scrollHeight");
@@ -88,38 +89,37 @@ test("older turns come in above what you read, which stays put", async () => {
   assert.ok(Math.abs((await topOf(tab, answer)) - before) < 1);
   assert.ok((await tab.run<number>("return document.querySelector('.scroll').scrollHeight")) > height + 1000);
   assert.equal(await tab.run("return document.querySelector('main').firstElementChild.hidden"), true);
-  await tab.run(`document.querySelector(".scroll").scrollTop = 0; await new Promise((r) => setTimeout(r, 200));`);
+  await tab.run(`document.querySelector(".scroll").scrollTop = 0; ${atRest}`);
   assert.equal(await tab.run("return document.querySelector('.turn').getBoundingClientRect().top >= 0"), true);
   assert.deepEqual(tab.errors, []);
 });
 
 test("on a phone, older turns wait until the scrolling has come to rest", async () => {
   const { tab } = await open(SHORT, 300);
-  const pause = `await new Promise((r) => setTimeout(r, 300));`;
   const height = () => tab.run<number>("return document.querySelector('.scroll').scrollHeight");
   await tab.run(`meh.capabilities({ device: "phone", frames: null });
-    document.querySelector(".scroll").scrollTop = 80; ${pause}
+    document.querySelector(".scroll").scrollTop = 80; ${atRest}
     window.touched = document.querySelector(".agent p");
     touched.dispatchEvent(new TouchEvent("touchstart", { bubbles: true }));`);
   const before = await height();
-  await tab.run(`meh.older(${JSON.stringify(older)}); ${pause}`);
+  await tab.run(`meh.older(${JSON.stringify(older)}); ${atRest}`);
   assert.equal(await height(), before, "a finger holds it");
   const waited = await tab.run<number>(`touched.dispatchEvent(new TouchEvent("touchend", { bubbles: true }));
     const box = document.querySelector(".scroll");
     let moved = performance.now();
     box.addEventListener("scroll", () => { if (box.scrollHeight < ${before} + 1000) moved = performance.now(); });
     for (let left = 10; left; left--) {
-      await new Promise((r) => setTimeout(r, 30));
+      ${frame}
       if (box.scrollHeight > ${before} + 1000) break;
       box.scrollTop -= 4;
     }
-    while (box.scrollHeight < ${before} + 1000) await new Promise((r) => setTimeout(r, 5));
+    while (box.scrollHeight < ${before} + 1000) await new Promise(requestAnimationFrame);
     return performance.now() - moved;`);
   assert.ok(waited >= 140, `it came ${waited} ms after the last move`);
   await tab.run(frame);
   const answer = `[...document.querySelectorAll(".agent p")].find((node) => node.textContent === "Here's what I'd do.")`;
   const top = await topOf(tab, answer);
-  await tab.run(pause);
+  await tab.run(atRest);
   assert.ok(Math.abs((await topOf(tab, answer)) - top) < 1);
   assert.deepEqual(tab.errors, []);
 });

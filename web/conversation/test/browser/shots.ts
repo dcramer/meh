@@ -1,8 +1,9 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { type Tab, sleep } from "./chrome.ts";
+import { type Tab } from "./chrome.ts";
 import { type Scene, card } from "../../dev/scenes.ts";
 import { start } from "./host.ts";
+import { atRest } from "./rest.ts";
 
 const folder = process.argv[2] ?? "dist/shots";
 const wanted = process.argv[3];
@@ -57,7 +58,7 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "question", scene: "question", height: 760, inset: 96, joined: true },
   { name: "question-apart", scene: "question", height: 760, inset: 130 },
   { name: "question-reading", scene: "asksInLong", height: 760, inset: 96, joined: true, do: `document.querySelector(".scroll").scrollTop -= 500` },
-  { name: "question-unfolded", scene: "asksInLong", height: 760, inset: 96, joined: true, do: `document.querySelector(".scroll").scrollTop -= 500; await new Promise((r) => setTimeout(r, 200)); document.querySelector(".dock-line").click()` },
+  { name: "question-unfolded", scene: "asksInLong", height: 760, inset: 96, joined: true, do: `document.querySelector(".scroll").scrollTop -= 500; ${atRest} document.querySelector(".dock-line").click()` },
   { name: "question-last", scene: "asksLast", height: 760, inset: 96, joined: true },
   { name: "question-much", scene: "asksMuch", height: 760, inset: 96, joined: true },
   { name: "suggested", scene: "suggested", height: 640 },
@@ -106,9 +107,9 @@ try {
     for (const [theme, width] of [["dark", 1000], ["light", 1000], ["dark", 360], ["light", 360]] as const) {
       const { tab, scene: open } = await host.open(scene, { theme, height: width === 360 ? Math.round(height * 1.15) : height, width });
       if (inset) await tab.run(`meh.inset(${inset}, ${joined})`);
-      await sleep(400);
+      await tab.run(atRest);
       if (act) await tab.run(act in HAPPENS ? happens(open, act) : act.replace("THREAD", JSON.stringify(open.thread)).replace("TAKEN, SUMMARY", taken(open)));
-      await sleep(900);
+      await tab.run(atRest);
       await shoot(tab, `${name}-${theme}-${width}`);
       await tab.close();
     }
@@ -117,7 +118,7 @@ try {
     const { tab } = await host.open("question", { width: 390, height: 860 });
     await tab.run("meh.inset(96, true)");
     await tab.run(`meh.reply("the password is hunter2")`);
-    await sleep(300);
+    await tab.run(atRest);
     await shoot(tab, "secret-dark-390");
   }
 } finally {

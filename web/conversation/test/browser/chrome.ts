@@ -1,5 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { writeFile } from "node:fs/promises";
+import { IS_STUCK_MS } from "./rest.ts";
 import { temporary } from "./temporary.ts";
 
 type Point = { x: number; y: number };
@@ -96,41 +97,26 @@ export class Tab {
     return metrics.find(({ name }) => name === "TaskDuration")!.value * 1000;
   }
 
-  until<T = any>(code: string, ms = 5000): Promise<T> {
-    return this.#until(code, ms, () => this.run<T>(code));
+  until<T = any>(code: string): Promise<T> {
+    return until(code, () => this.run<T>(code));
   }
 
-  untilInFrame<T = any>(code: string, ms = 5000): Promise<T> {
-    return this.#until(code, ms, async () => (this.#frames.size ? this.inFrame<T>(code) : null));
-  }
-
-  async #until<T>(code: string, ms: number, look: () => Promise<T | null>): Promise<T> {
-    const end = Date.now() + ms;
-    for (;;) {
-      const value = await look();
-      if (value) return value;
-      if (Date.now() > end) throw new Error(`Never became true: ${code}`);
-      await sleep(50);
-    }
+  untilInFrame<T = any>(code: string): Promise<T> {
+    return until(code, async () => (this.#frames.size ? this.inFrame<T>(code) : (null as T)));
   }
 
   async size(width: number, height: number) {
     await this.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
   }
 
-  async clickInFrame(button: string, ms = 5000) {
-    const end = Date.now() + ms;
-    for (;;) {
+  async clickInFrame(button: string) {
+    const at = await until(`the pointer is on ${button} in the frame`, async () => {
       const at = await this.#placeInFrame(button);
       await this.#mouse("mouseMoved", at);
-      if (await this.#pointerIsOn(button)) {
-        await this.#mouse("mousePressed", at);
-        await this.#mouse("mouseReleased", at);
-        return;
-      }
-      if (Date.now() > end) throw new Error(`The pointer never reached ${button} in the frame.`);
-      await sleep(50);
-    }
+      return (await this.#pointerIsOn(button)) && at;
+    });
+    await this.#mouse("mousePressed", at as Point);
+    await this.#mouse("mouseReleased", at as Point);
   }
 
   inFrame<T = any>(code: string): Promise<T> {
@@ -179,7 +165,15 @@ function unlessTheFrameIsGone(error: Error) {
   if (!/Session with given id not found|The tab closed/.test(error.message)) throw error;
 }
 
-export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+async function until<T>(what: string, look: () => Promise<T>, isWanted: (seen: T) => boolean = Boolean): Promise<T> {
+  const end = Date.now() + IS_STUCK_MS;
+  for (;;) {
+    const seen = await look();
+    if (isWanted(seen)) return seen;
+    if (Date.now() > end) throw new Error(`This never came: ${what}\nLast: ${JSON.stringify(seen)}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
 
 export async function launch(): Promise<{ tab(): Promise<Tab>; close(): Promise<void> }> {
   const profile = await temporary("meh-chrome-");
@@ -191,7 +185,7 @@ export async function launch(): Promise<{ tab(): Promise<Tab>; close(): Promise<
   profile.usedBy(chrome);
   const address = await new Promise<string>((resolve, reject) => {
     let said = "";
-    const late = setTimeout(() => reject(new Error(`Chrome didn't start: ${said}`)), 20_000);
+    const late = setTimeout(() => reject(new Error(`Chrome didn't start: ${said}`)), IS_STUCK_MS);
     chrome.stderr!.on("data", (data) => {
       said += data;
       const found = /DevTools listening on (ws:\S+)/.exec(said);
