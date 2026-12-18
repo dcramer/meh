@@ -28,6 +28,17 @@ keeps the sign-in, and meh never reads it.
 
 You can also sign in to Claude Code or Codex in a terminal on the worker. meh notices a new sign-in within seconds.
 
+### A worker where nobody is signed in
+
+meh can't pass a Claude or Google sign-in on to your other devices: their makers don't allow it. So a worker that none
+of your profiles work on asks you, with “linux-02 isn't signed in” at the bottom of the sidebar and in
+**Settings > Devices**.
+
+- **Sign in** opens the maker's page on the computer you're at. You don't have to go to the worker.
+- **Don't run threads** if you don't want agents there. It stops asking.
+
+If an agent starts a thread there first, the thread waits for you and starts by itself once you've signed in.
+
 ## Where sign-ins are kept
 
 <Kept />
@@ -45,7 +56,7 @@ signed out there, so the app shows you the command.
 
 ## When a sign-in stops working
 
-That isn't the thread's failure, so it doesn't say it failed. It says “Sign in to Claude on linux-02 again”,
+That isn't the thread's failure, so it doesn't say it failed. It says “Sign in to Claude on linux-02 again”
 and waits. You get one notification per device, however many threads use that account. Sign in from any of them, and all
 of them carry on.
 

@@ -570,7 +570,6 @@ fn owner(
                     "linked": desk.is_linked(),
                     "path": search_path::answer(),
                     "agents": desk.info(),
-                    "own_sign_ins": desk.own_sign_ins(),
                     "running": desk.worker().all().map_err(|error| error.to_string())?
                         .values().filter(|(_, summary)| summary.now().is_running()).count(),
                 })),

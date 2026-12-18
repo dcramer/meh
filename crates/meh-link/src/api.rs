@@ -368,10 +368,22 @@ pub struct WorkerInfo {
     pub machine: Option<String>,
     pub versions: BTreeMap<String, AgentVersion>,
     pub sign_outs: BTreeMap<ProfileId, String>,
+    pub own_sign_ins: Option<BTreeMap<String, OwnSignIn>>,
     pub build: Option<Running>,
     pub clones_to: Option<String>,
     pub wsl: Option<InWsl>,
     pub to_stay_on: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OwnSignIn {
+    Nobody,
+    WithoutAProfile,
+    WithAProfile,
+    Refused,
+    #[serde(other)]
+    Unknown,
 }
 
 impl WorkerInfo {

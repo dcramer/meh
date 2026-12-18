@@ -4,10 +4,10 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
+    asks::{self, About, Ask},
     board::{Board, Changed, Happened, Notice, Problem},
     cache::{Cache, Shelf, pack, unpack},
     changes::Change,
-    concerns,
     copies::{Copies, Limits},
     crowd::Crowd,
     devices,
@@ -101,7 +101,7 @@ pub struct Hub {
     notified: BTreeMap<Tag, Vec<ThreadId>>,
     used: Option<Instant>,
     added_here: BTreeSet<DeviceId>,
-    announced: BTreeSet<(DeviceId, Concern)>,
+    announced: Vec<Ask>,
     pub last_used: Option<WindowId>,
     pub on_screen: Option<ThreadId>,
     pub moves_to: Option<DeviceId>,
@@ -115,10 +115,6 @@ impl Deref for Hub {
     fn deref(&self) -> &Board {
         &self.board
     }
-}
-
-fn concern_tag((id, concern): (DeviceId, Concern)) -> String {
-    format!("{}-{id}", concern.name())
 }
 
 struct Shared(Entity<Hub>);
@@ -186,7 +182,7 @@ impl Hub {
             notified: BTreeMap::new(),
             used: None,
             added_here: BTreeSet::new(),
-            announced: BTreeSet::new(),
+            announced: vec![],
             last_used: None,
             on_screen: None,
             moves_to: None,
@@ -452,7 +448,7 @@ impl Hub {
                     .beneath(|index| crowd.iter().for_each(|crowd| crowd.join(index)));
                 if settings {
                     self.follow_settings(cx);
-                    self.follow_concerns(cx);
+                    self.follow_asks(cx);
                 }
                 self.updates.follow(&self.board.index);
                 self.learn_addresses(cx);
@@ -679,50 +675,57 @@ impl Hub {
         }
     }
 
-    pub fn concerns(&self) -> Vec<concerns::Open> {
-        concerns::open(&self.board.index, self.device)
+    pub fn asks(&self) -> Vec<Ask> {
+        asks::open(&self.board.index, self.device)
     }
 
-    pub fn concern_line(&self, concern: Concern, devices: &[DeviceId]) -> String {
+    pub fn ask_line(&self, about: About, devices: &[DeviceId]) -> String {
         let name = |id: &DeviceId| match *id == self.device {
             true => "This app".to_owned(),
             false => self.device_name(*id),
         };
         let names: Vec<_> = devices.iter().map(name).collect();
-        concerns::line(concern, &names)
+        asks::line(about, &names)
     }
 
     pub fn added_here(&mut self, device: DeviceId, cx: &mut Context<Self>) {
         self.added_here.insert(device);
-        self.follow_concerns(cx);
+        self.follow_asks(cx);
     }
 
-    fn follow_concerns(&mut self, cx: &mut Context<Self>) {
-        let open = self.concerns().into_iter();
-        let open = open.map(|it| (it.device, it.concern));
-        let (ours, open): (Vec<_>, Vec<_>) = open
-            .partition(|(id, concern)| *concern == Concern::Joined && self.added_here.contains(id));
-        for (id, _) in &ours {
-            self.added_here.remove(id);
+    fn follow_asks(&mut self, cx: &mut Context<Self>) {
+        let is_ours = |it: &Ask| {
+            it.about == About::Concern(Concern::Joined) && self.added_here.contains(&it.device)
+        };
+        let (ours, open): (Vec<_>, Vec<_>) = self.asks().into_iter().partition(is_ours);
+        for it in &ours {
+            self.added_here.remove(&it.device);
         }
         if !ours.is_empty() {
-            let settled = |(id, concern)| concerns::settle(id, concern);
+            let settled = |it: Ask| asks::settle(it.device, Concern::Joined);
             self.change(ours.into_iter().map(settled).collect(), cx);
         }
+        let is_open = |it: &Ask| open.iter().any(|its| its.tag() == it.tag());
+        let workers = &self.board.index.workers;
+        let is_away = |it: &Ask| workers.get(&it.device).is_some_and(|info| !info.online);
         let answered: Vec<_> = self
             .announced
-            .extract_if(.., |it| !open.contains(it))
+            .extract_if(.., |it| !is_open(it) && !is_away(it))
             .collect();
         for it in answered {
-            cx.dismiss_system_notification(&concern_tag(it)).detach();
+            cx.dismiss_system_notification(&it.tag()).detach();
         }
         let is_seen = cx.active_window().is_some();
-        for (id, concern) in open {
-            if self.announced.insert((id, concern)) && !is_seen {
+        for it in open {
+            if self.announced.iter().any(|its| its.tag() == it.tag()) {
+                continue;
+            }
+            self.announced.push(it);
+            if !is_seen {
                 cx.show_system_notification(SystemNotification {
-                    tag: concern_tag((id, concern)).into(),
-                    title: self.concern_line(concern, &[id]).into(),
-                    body: concerns::advice(concern).into(),
+                    tag: it.tag().into(),
+                    title: self.ask_line(it.about, &[it.device]).into(),
+                    body: asks::advice(it.about).into(),
                     actions: vec![],
                 });
             }
@@ -782,7 +785,7 @@ impl Hub {
                 Notice::NotSent(thread, problem) => cx.emit(HubEvent::Unsent(thread, problem)),
                 Notice::SettingsAreBack => {
                     self.follow_settings(cx);
-                    self.follow_concerns(cx);
+                    self.follow_asks(cx);
                 }
             }
         }

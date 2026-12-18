@@ -35,7 +35,7 @@ Run `meh doctor` on the device with the problem. It says what's wrong and what t
 | **“The disk on atlas is full”** | meh can't write the thread's log, so it stopped the agent | Make some room there. Deleting threads you're done with helps. Then send a message |
 | **A thread is paused** | The account's limit ran out | Wait. It goes on by itself |
 | **“This would be paid with…”** | Your company manages Claude Code on that device, and its settings choose another account | Start a new thread with that account, or ask who manages them |
-| **A thread asks you to sign in** | The [account's sign-in](/docs/profiles/#when-a-sign-in-stops-working) stopped working | **Sign in**, in the thread. It goes on by itself |
+| **A thread asks you to sign in** | The [account's sign-in](/docs/profiles/#when-a-sign-in-stops-working) stopped working, or [nobody has signed in there yet](/docs/profiles/#a-worker-where-nobody-is-signed-in) | **Sign in**, in the thread. It goes on by itself |
 | **“Couldn't set up atlas”** | `ssh` couldn't get in, or something is missing there | The message says what. Try `ssh atlas` in a terminal, or choose **Use a command** |
 | **The command to add a device can't connect** | That device can't reach your app, which it [gets mehd from](/docs/setup/#where-the-command-gets-mehd) | Leave the app on the page with the command, and let meh through that computer's firewall |
 | **“Another computer can't reach” your gateway** | It's in WSL, which usually only its own PC can connect to | Type the other device's name anyway. It becomes your gateway, and WSL goes on running threads |

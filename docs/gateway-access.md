@@ -86,7 +86,7 @@ When something may be wrong with a device, there's one way to say it and one way
 | **`Concern`** | `meh-link/src/concern.rs` | Names what there is to ask about a device |
 | **`Gateway::raise`** | `gateway/concerns.rs` | Keeps it in the shared settings until it's answered, and logs it. Only the gateway raises one |
 | **`Suspended`** | `gateway/suspending.rs` | Cuts a device off until it's resumed, and settles its questions. It doesn't know who asked, or care why |
-| **Words and answers** | `meh-client/src/concerns.rs` | The line, the detail, the notification, and what to choose from |
+| **Words and answers** | `meh-client/src/asks.rs` | The line, the detail, the notification, and what to choose from |
 
 What notices something reports a fact, and neither asks nor suspends by itself. `gateway/receipts.rs` notices a copied
 key, and `gateway/ages.rs` a worker that's too far behind. A new concern is a name in `Concern`, a call to `raise`, and
@@ -96,7 +96,18 @@ needs a look.
 A device can't answer a question about itself, or resume another while it has one. `Outdated` is no question: it's
 over once the device is updated, and until then `Device::takes_threads` is false.
 
-This is for devices. A connector or profile that needs you says so in its own state.
+A `Concern` is a doubt about a device, and one that has any can't act for others. Something it only lacks, such as a
+sign-in, isn't a doubt. `asks.rs` shows both in the same places, as an `Ask`:
+
+| `About` | Where it comes from | Over when |
+| --- | --- | --- |
+| `Concern` | The shared settings, where the gateway keeps it | Someone answers, or it stops being true |
+| `SignIn` | `place::sign_ins_wanted`, from what each worker says in `own_sign_ins` | Someone signs in there, or it runs no threads |
+
+To ask about something else a device lacks, add a kind to `About`. It won't compile without its words and answers, and
+the sidebar, **Settings > Devices** and notifications draw it from those.
+
+A connector or profile that needs you says so in its own state.
 
 ## What this doesn't cover
 

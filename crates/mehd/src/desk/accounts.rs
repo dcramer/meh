@@ -9,7 +9,7 @@ use crate::{
     worktree,
 };
 use meh_link::{
-    api::{AgentFailure, FoundAccount, Lent, Report, WorkerInfo},
+    api::{AgentFailure, FoundAccount, Lent, OwnSignIn, Report, WorkerInfo},
     shared::{Profile, State},
 };
 use meh_proto::{
@@ -72,15 +72,6 @@ impl Place {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum OwnSignIn {
-    Nobody,
-    WithoutAProfile,
-    WithAProfile,
-    Refused,
-}
-
 pub type SignsOfSignIns = Vec<(Harness, Option<PathBuf>, SignOfASignIn)>;
 
 impl Desk {
@@ -98,8 +89,8 @@ impl Desk {
         signs.collect()
     }
 
-    pub fn own_sign_ins(&self) -> BTreeMap<String, OwnSignIn> {
-        let held = self.0.held.lock().unwrap();
+    fn own_sign_ins(&self, held: &Held) -> Option<BTreeMap<String, OwnSignIn>> {
+        let asked = held.asked.as_ref()?;
         let about = |of: Harness| {
             let its = held.places.iter().filter(|place| place.harness == of);
             let found: Vec<_> = its.filter(|place| place.account.is_some()).collect();
@@ -118,8 +109,9 @@ impl Desk {
                 OwnSignIn::WithAProfile
             }
         };
-        let all = Harness::ALL.into_iter();
-        all.map(|of| (of.name().to_owned(), about(of))).collect()
+        let used = self.used(held);
+        let all = asked.intersection(&used);
+        Some(all.map(|of| (of.name().to_owned(), about(*of))).collect())
     }
 
     pub async fn look_for_accounts(&self) -> Vec<FoundAccount> {
@@ -133,6 +125,7 @@ impl Desk {
             };
             held.places.iter().filter(asks).cloned().collect::<Vec<_>>()
         };
+        let mut asked = BTreeSet::new();
         for place in &mut places {
             match self
                 .0
@@ -140,7 +133,10 @@ impl Desk {
                 .inspect(place.harness, &place.sign_in())
                 .await
             {
-                Ok((account, models)) => (place.account, place.models) = (account, models),
+                Ok((account, models)) => {
+                    (place.account, place.models) = (account, models);
+                    asked.insert(place.harness);
+                }
                 Err(error) => tracing::warn!(
                     "exception.message" = %error,
                     "gen_ai.agent.name" = place.harness.name(),
@@ -150,6 +146,7 @@ impl Desk {
         }
         let mut held = self.0.held.lock().unwrap();
         let signed_in = self.take_finished_sign_ins(&mut held);
+        held.asked.get_or_insert_default().extend(asked);
         for place in &mut places {
             let same = |held: &&mut Place| held.is_same(place);
             if let Some(held) = held.places.iter_mut().find(same) {
@@ -346,6 +343,8 @@ impl Desk {
                 if !self.is_refused(held, profile) {
                     profiles.insert(*id);
                 }
+            } else if profile.account.is_signed_in_on_each_device() {
+                self.0.launcher.expect_sign_in(*id, profile.harness);
             }
         }
         let here = |id: &&ProjectId| held.checkouts.get(id).is_some_and(|path| path.is_dir());
@@ -361,6 +360,7 @@ impl Desk {
             remotes,
             profiles,
             sign_outs,
+            own_sign_ins: self.own_sign_ins(held),
             ..held.info.clone()
         };
         if let Some(agents) = self.0.launcher.agents() {

@@ -36,7 +36,6 @@ use crate::{
     worker::{NewThread, Update, Worker, WorkerError},
     worktree::{self, Toward},
 };
-pub use accounts::OwnSignIn;
 use accounts::Place;
 use clones::Spot;
 use found_servers::{Found, Places};
@@ -126,6 +125,7 @@ struct Held {
     known_profiles: BTreeMap<ProfileId, Profile>,
     listed_profiles: BTreeSet<ProfileId>,
     places: Vec<Place>,
+    asked: Option<BTreeSet<Harness>>,
     chosen: BTreeMap<Harness, bool>,
     trouble: Vec<String>,
     refused_keys: BTreeMap<String, String>,
@@ -215,6 +215,7 @@ impl Desk {
             known_profiles: worker.setting(KNOWN_PROFILES)?,
             listed_profiles: BTreeSet::new(),
             places,
+            asked: None,
             chosen: worker.setting("agents")?,
             trouble: vec![],
             refused_keys: BTreeMap::new(),

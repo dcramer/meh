@@ -206,7 +206,8 @@ pub const TOOLS: &[Tool] = &[
             text(
                 "on",
                 "A device, a tag such as gpu, or anywhere, which ignores CPU, memory and disk. \
-                 Defaults to this device. Check device_list first",
+                 Defaults to this device. Check device_list first. If the profile isn't signed in \
+                 there, meh asks the person, and the thread starts once they have",
             ),
         ],
     },

@@ -17,9 +17,9 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
+    asks::{self, About, Answer, Ask},
     board::Problem,
     compose::{self, Presence},
-    concerns::{self, Answer},
     devices::{self, Act, Sending, Shows, Sign, Update},
     limits::capital,
     reach::Reach,
@@ -70,7 +70,7 @@ impl Shell {
         };
         let mut content = vec![head.action(add).render()];
         let list = self.device_list(listed, &search, self.room_on_a_page(window), cx);
-        content.extend(self.render_concerns_here(cx));
+        content.extend(self.render_asks_here(cx));
         content.extend(search.field);
         content.push(list);
         if !tunnels.is_empty() {
@@ -85,48 +85,50 @@ impl Shell {
         content
     }
 
-    pub fn concerns(&self, cx: &App) -> Vec<concerns::Open> {
+    pub fn asks(&self, cx: &App) -> Vec<Ask> {
         match self.is_adding_a_device() {
             true => vec![],
-            false => self.hub.read(cx).concerns(),
+            false => self.hub.read(cx).asks(),
         }
     }
 
-    fn render_concerns_here(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let all = self.concerns(cx).into_iter();
-        let rows: Vec<_> = all.map(|open| self.concern_row(open, cx)).collect();
+    fn render_asks_here(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let all = self.asks(cx).into_iter();
+        let rows: Vec<_> = all.map(|open| self.ask_row(open, cx)).collect();
         (!rows.is_empty()).then(|| section("Needs you", rows))
     }
 
-    fn concern_row(&self, open: concerns::Open, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn ask_row(&self, ask: Ask, cx: &mut Context<Self>) -> Stateful<Div> {
         let hub = self.hub.read(cx);
-        let (id, concern) = (open.device, open.concern);
+        let (id, about) = (ask.device, ask.about);
         let update = self.update_of(id, cx);
-        let detail = match concern {
-            Concern::Outdated if update.act.is_none() && !update.words.is_empty() => {
-                update.words.clone()
-            }
-            _ => concerns::detail(&hub.index, &open, meh_client::now_ms()),
+        let is_outdated = about == About::Concern(Concern::Outdated);
+        let detail = if is_outdated && update.act.is_none() && !update.words.is_empty() {
+            update.words.clone()
+        } else {
+            asks::detail(&hub.index, &ask, meh_client::now_ms())
         };
-        let row = Row::new(hub.concern_line(concern, &[id]))
+        let row = Row::new(hub.ask_line(about, &[id]))
             .icon(logos::device(hub, id), cx)
             .detail(detail);
-        let answers = concerns::answers(&open, hub.device).into_iter();
+        let answers = asks::answers(&ask, hub.device).into_iter();
         let answers: Vec<_> = answers
             .filter_map(|answer| {
                 if answer == Answer::Update {
                     let act = update.act?;
                     return Some(self.update_button(id, act, update.starts_itself, cx));
                 }
-                let key = format!("{answer:?}-{}-{id}", concern.name());
-                let label = concerns::label(answer, concern);
+                let key = format!("{answer:?}-{}", ask.tag());
+                let label = asks::label(answer, about);
                 let button = ui::button(SharedString::from(key), label, Weight::Plain, cx);
                 Some(
                     button.on_click(cx.listener(move |shell, _, window, cx| match answer {
                         Answer::Update => {}
                         Answer::Remove => shell.ask_to_remove(id, window, cx),
                         Answer::Suspend => shell.suspend(id, cx),
-                        Answer::Settle => shell.change(concerns::settle(id, concern), cx),
+                        Answer::Settle(concern) => shell.change(asks::settle(id, concern), cx),
+                        Answer::RunNoThreads => shell.change(asks::run_no_threads(id), cx),
+                        Answer::SignIn(profile) => shell.sign_in_on(id, profile, window, cx),
                     })),
                 )
             })
@@ -137,7 +139,7 @@ impl Shell {
 
     fn suspend(&mut self, id: DeviceId, cx: &mut Context<Self>) {
         let index = &self.hub.read(cx).index;
-        if let Some(op) = concerns::suspend(index, id, meh_client::now_ms()) {
+        if let Some(op) = asks::suspend(index, id, meh_client::now_ms()) {
             self.change(op, cx);
         }
     }
@@ -149,7 +151,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let resume = ui::button("resume", "Resume", Weight::Plain, cx)
-            .on_click(cx.listener(move |shell, _, _, cx| shell.change(concerns::resume(id), cx)));
+            .on_click(cx.listener(move |shell, _, _, cx| shell.change(asks::resume(id), cx)));
         let is_copied = suspended.why == Some(Concern::CopiedKey);
         let remove = is_copied.then(|| {
             ui::button("suspended-remove", "Remove…", Weight::Plain, cx).on_click(
@@ -159,7 +161,7 @@ impl Shell {
         let controls = div().flex().gap(px(8.)).child(resume).children(remove);
         let since = words::when(suspended.since_ms, meh_client::now_ms());
         Row::new(format!("Suspended since {since}"))
-            .detail(concerns::why_suspended(&suspended))
+            .detail(asks::why_suspended(&suspended))
             .control(controls)
             .render(cx)
     }
@@ -275,7 +277,7 @@ impl Shell {
 
     pub fn a_device_needs_you(&self, cx: &App) -> bool {
         let mut workers = self.hub.read(cx).index.workers.keys();
-        workers.any(|id| self.needs_you(*id, cx)) || !self.concerns(cx).is_empty()
+        workers.any(|id| self.needs_you(*id, cx)) || !self.asks(cx).is_empty()
     }
 
     fn needs_you(&self, id: DeviceId, cx: &App) -> bool {
@@ -476,8 +478,8 @@ impl Shell {
         update: &Update,
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
-        let open = self.concerns(cx).into_iter().filter(|it| it.device == id);
-        let mut rows: Vec<_> = open.map(|it| self.concern_row(it, cx)).collect();
+        let open = self.asks(cx).into_iter().filter(|it| it.device == id);
+        let mut rows: Vec<_> = open.map(|it| self.ask_row(it, cx)).collect();
         if let Some(suspended) = self.suspended(id, cx) {
             rows.push(self.suspended_row(id, suspended, cx));
         } else if !info.online {
@@ -933,7 +935,7 @@ impl Shell {
         let is_suspended = device.suspended.is_some();
         if is_suspended {
             lines.push(Line::new("Resume", move |shell, _, cx| {
-                shell.change(concerns::resume(id), cx);
+                shell.change(asks::resume(id), cx);
             }));
         } else if !is_gateway && !own {
             lines.push(Line::new("Suspend", move |shell, _, cx| {
@@ -962,7 +964,7 @@ impl Shell {
         let Some(device) = hub.index.state.devices.get(&id) else {
             return;
         };
-        let is_only_one = !concerns::has_another_client(&hub.index, id) && !hub.hosted_here;
+        let is_only_one = !asks::has_another_client(&hub.index, id) && !hub.hosted_here;
         let needs_a_code = format!(
             "This app forgets your threads and has to be set up again. The threads carry on. It's your only app, so you'll need a link from {}. Run this there:",
             hub.gateway_name()

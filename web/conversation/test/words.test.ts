@@ -248,7 +248,7 @@ test("a turn that was cut off says by what, and that it picks up", () => {
 test("a dead sign-in says what to do, and later that it's over", () => {
   const signIn = "Sign in to Claude on linux-02 again";
   const pause = { window: "", until: 0, auto: false, signIn, resumed: null, over: false, at: at(13, 38) };
-  assert.equal(paused(pause, "Work Claude", today), `${signIn}, and it carries on where it stopped.`);
+  assert.equal(paused(pause, "Work Claude", today), `${signIn}, and it carries on.`);
   assert.equal(paused({ ...pause, resumed: at(13, 50), over: true }, "Work Claude", today), "Work Claude's sign-in stopped working. It picked up again at 13:50.");
 });
 

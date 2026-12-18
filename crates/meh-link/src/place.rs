@@ -1,10 +1,13 @@
 use crate::{
-    api::Index,
+    api::{Index, WorkerInfo},
     load::Load,
     pairing::DeviceKind,
     shared::{Device, Project, State, Where, shares},
 };
-use meh_proto::id::{DeviceId, ProfileId, ProjectId};
+use meh_proto::{
+    id::{DeviceId, ProfileId, ProjectId},
+    profile::Account,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -172,11 +175,59 @@ pub fn allowed(state: &State, project: ProjectId) -> Vec<ProfileId> {
     allowed
 }
 
+pub fn could_sign_in(index: &Index, id: DeviceId, profile: ProfileId) -> bool {
+    let account = index.state.profiles.get(&profile).map(|its| &its.account);
+    let info = index.workers.get(&id);
+    account.is_some_and(Account::is_signed_in_on_each_device)
+        && could_use(&index.state, id, profile)
+        && info.is_some_and(|info| info.online && info.own_sign_ins.is_some())
+}
+
+pub fn sign_ins_wanted(index: &Index) -> BTreeMap<DeviceId, ProfileId> {
+    let can_run_nothing = |(id, info): (&DeviceId, &WorkerInfo)| {
+        let takes_threads = index.state.devices.get(id)?.takes_threads();
+        let asked = info.own_sign_ins.as_ref()?;
+        let is_sure = info.agents.iter().all(|agent| asked.contains_key(agent))
+            && info.installing.iter().flatten().next().is_none();
+        if !takes_threads || !is_sure || !info.profiles.is_empty() {
+            return None;
+        }
+        let profiles = index.state.profiles.iter();
+        let could = profiles.filter(|(profile, _)| could_sign_in(index, *id, **profile));
+        let first = could.min_by_key(|(profile, its)| {
+            let is_there = info.agents.iter().any(|agent| agent == its.harness.name());
+            (!is_there, **profile)
+        });
+        Some((*id, *first?.0))
+    };
+    index.workers.iter().filter_map(can_run_nothing).collect()
+}
+
 pub fn pick(
     index: &Index,
     project: ProjectId,
     profile: ProfileId,
     on: &Where,
+) -> Result<DeviceId, String> {
+    choose(index, project, profile, on, |_| false)
+}
+
+pub fn pick_or_wait_for_a_sign_in(
+    index: &Index,
+    project: ProjectId,
+    profile: ProfileId,
+    on: &Where,
+) -> Result<DeviceId, String> {
+    let could = |id| could_sign_in(index, id, profile);
+    choose(index, project, profile, on, could)
+}
+
+fn choose(
+    index: &Index,
+    project: ProjectId,
+    profile: ProfileId,
+    on: &Where,
+    may_wait: impl Fn(DeviceId) -> bool,
 ) -> Result<DeviceId, String> {
     let shared = index
         .state
@@ -213,11 +264,15 @@ pub fn pick(
             format!("{} is online", kind(on, "No"))
         });
     }
-    if !left.iter().any(signed_in) {
-        let place = if one { name(first) } else { kind(on, "any") };
-        return Err(format!("{} isn't signed in on {place}", shared.name));
+    if left.iter().any(signed_in) {
+        left.retain(|id| online(id) && signed_in(id));
+    } else {
+        left.retain(|id| may_wait(*id));
+        if left.is_empty() {
+            let place = if one { name(first) } else { kind(on, "any") };
+            return Err(format!("{} isn't signed in on {place}", shared.name));
+        }
     }
-    left.retain(|id| online(id) && signed_in(id));
     let running = |worker: DeviceId| {
         index
             .threads
@@ -248,6 +303,8 @@ pub struct Computer {
     pub tags: BTreeSet<String>,
     pub online: bool,
     pub profiles: Vec<String>,
+    #[serde(default)]
+    pub to_sign_in: Vec<String>,
     pub running: usize,
     #[serde(default)]
     pub load: Option<Load>,
@@ -260,6 +317,10 @@ pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
         .filter(|id| can_have(index, *id, project).is_ok())
         .map(|id| {
             let info = &index.workers[&id];
+            let name = |id: &ProfileId| Some(index.state.profiles.get(id)?.name.clone());
+            let to_sign_in = allowed(&index.state, project).into_iter();
+            let to_sign_in = to_sign_in
+                .filter(|its| !info.profiles.contains(its) && could_sign_in(index, id, *its));
             let ready = info.profiles.iter();
             let ready = ready.filter(|its| allows(&index.state, project, **its));
             let running = |l: &&crate::api::Listed| l.worker == id && l.summary.now().is_running();
@@ -268,9 +329,8 @@ pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
                 name: index.state.devices[&id].name.clone(),
                 tags: tags(index, id),
                 online: info.online,
-                profiles: ready
-                    .filter_map(|p| Some(index.state.profiles.get(p)?.name.clone()))
-                    .collect(),
+                profiles: ready.filter_map(name).collect(),
+                to_sign_in: to_sign_in.filter_map(|its| name(&its)).collect(),
                 running: index.threads.values().filter(running).count(),
                 load: index.loads.get(&id).cloned(),
             }
@@ -347,14 +407,14 @@ pub fn named(state: &State, on: &str) -> Where {
 mod tests {
     use super::*;
     use crate::{
-        api::{Listed, WorkerInfo},
+        api::{Listed, OwnSignIn},
         keys::DeviceKey,
         shared::Profile,
     };
     use meh_proto::{
         event::{Event, EventKind, ModelChoice},
         id::ThreadId,
-        profile::{Account, Harness},
+        profile::Harness,
         thread::Summary,
     };
 
@@ -430,6 +490,17 @@ mod tests {
             for computer in signed_in {
                 self.info(*computer).profiles.insert(id);
             }
+            id
+        }
+
+        fn subscription(&mut self, group: Option<&str>) -> ProfileId {
+            let id = self.profile("Claude", group, &[]);
+            let its = self.index.state.profiles.get_mut(&id).unwrap();
+            its.harness = Harness::ClaudeCode;
+            its.account = Account::Subscription {
+                email: None,
+                plan: None,
+            };
             id
         }
 
@@ -664,6 +735,81 @@ mod tests {
             bench.pick(own, "home"),
             refused("My Claude is only for Personal projects")
         );
+    }
+
+    #[test]
+    fn a_thread_waits_for_a_sign_in_only_where_that_can_happen() {
+        let mut bench = Bench::new();
+        let (mac, old) = (bench.computer("mac", &[]), bench.computer("old", &[]));
+        bench.info(mac).own_sign_ins = Some(BTreeMap::new());
+        let claude = bench.subscription(None);
+        let start = |bench: &Bench, id, on: &Where| {
+            pick_or_wait_for_a_sign_in(&bench.index, bench.project, id, on)
+        };
+        let on = |id| Where::Computer { id };
+        assert_eq!(start(&bench, claude, &on(mac)), Ok(mac));
+        assert_eq!(start(&bench, claude, &Where::Anywhere), Ok(mac));
+        assert_eq!(
+            bench.pick(claude, "mac"),
+            refused("Claude isn't signed in on mac")
+        );
+        let missing = refused("Claude isn't signed in on old");
+        assert_eq!(
+            start(&bench, claude, &on(old)),
+            missing,
+            "it would fail there"
+        );
+        let its = |bench: &Bench, id| {
+            let all = computers(&bench.index, bench.project).into_iter();
+            all.filter(|its| its.id == id).collect::<Vec<_>>().remove(0)
+        };
+        assert_eq!(its(&bench, mac).to_sign_in, ["Claude"]);
+        assert!(its(&bench, old).to_sign_in.is_empty());
+
+        let key = bench.profile("Key", None, &[]);
+        let missing = refused("Key isn't signed in on mac");
+        assert_eq!(start(&bench, key, &on(mac)), missing);
+        bench.info(old).profiles.insert(claude);
+        assert_eq!(start(&bench, claude, &Where::Anywhere), Ok(old));
+        bench.info(mac).online = false;
+        let away = refused("mac is offline");
+        assert_eq!(start(&bench, claude, &on(mac)), away);
+    }
+
+    #[test]
+    fn a_sign_in_is_wanted_where_no_thread_could_run() {
+        let mut bench = Bench::new();
+        let mac = bench.computer("mac", &[]);
+        bench.info(mac).agents = vec!["Claude Code".into()];
+        let codex = bench.profile("Codex", None, &[]);
+        assert!(sign_ins_wanted(&bench.index).is_empty());
+        let codex_plan = bench.subscription(None);
+        bench
+            .index
+            .state
+            .profiles
+            .get_mut(&codex_plan)
+            .unwrap()
+            .harness = Harness::Codex;
+        let claude = bench.subscription(None);
+        assert!(sign_ins_wanted(&bench.index).is_empty(), "nobody looked");
+        bench.info(mac).own_sign_ins = Some(BTreeMap::new());
+        assert!(sign_ins_wanted(&bench.index).is_empty(), "it couldn't ask");
+        let nobody = [("Claude Code".to_owned(), OwnSignIn::Nobody)];
+        bench.info(mac).own_sign_ins = Some(nobody.into());
+        let wanted = BTreeMap::from([(mac, claude)]);
+        assert_eq!(sign_ins_wanted(&bench.index), wanted, "its agent is there");
+
+        bench.info(mac).profiles.insert(codex);
+        assert!(sign_ins_wanted(&bench.index).is_empty(), "something runs");
+        bench.info(mac).profiles.clear();
+        bench.device(mac).no_threads = true;
+        assert!(sign_ins_wanted(&bench.index).is_empty(), "you said so");
+        bench.device(mac).no_threads = false;
+        bench.group_of(mac, Some("Work"));
+        assert_eq!(sign_ins_wanted(&bench.index), wanted);
+        bench.info(mac).online = false;
+        assert!(sign_ins_wanted(&bench.index).is_empty());
     }
 
     #[test]

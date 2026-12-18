@@ -264,7 +264,7 @@ export const unanswered = (question: string, agent: string): Part[] => [`${agent
 
 export function paused(pause: Omit<ItemOf<"pause">, "is" | "key" | "rev">, profile: string, now: number): string {
   if (pause.signIn) {
-    if (pause.resumed === null) return `${pause.signIn}, and it carries on where it stopped.`;
+    if (pause.resumed === null) return `${pause.signIn}, and it carries on.`;
     return `${profile}'s sign-in stopped working. It picked up again at ${clockOn(pause.resumed, now)}.`;
   }
   if (pause.tries && pause.resumed === null && pause.auto) {

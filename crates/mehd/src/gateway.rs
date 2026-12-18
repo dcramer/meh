@@ -1939,8 +1939,13 @@ impl Gateway {
             let known = core.index.threads.get(&id).map(|listed| listed.worker);
             let worker = match known.or_else(|| core.placed.get(&id).copied()) {
                 Some(worker) => worker,
-                None => place::pick(&core.index, start.project, start.profile, &start.on)
-                    .map_err(Failure::from)?,
+                None => place::pick_or_wait_for_a_sign_in(
+                    &core.index,
+                    start.project,
+                    start.profile,
+                    &start.on,
+                )
+                .map_err(Failure::from)?,
             };
             core.placed.insert(id, worker);
             worker

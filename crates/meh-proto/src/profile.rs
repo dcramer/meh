@@ -128,6 +128,10 @@ impl Account {
         matches!(self, Self::ApiKey { .. } | Self::ChatGpt { .. })
     }
 
+    pub fn is_signed_in_on_each_device(&self) -> bool {
+        matches!(self, Self::Subscription { .. })
+    }
+
     pub fn is(&self, other: &Self) -> bool {
         match (self, other) {
             (

@@ -255,6 +255,7 @@ pub trait Launcher: Send + Sync {
         true
     }
     fn set_profile(&self, id: ProfileId, harness: Harness, sign_in: SignIn);
+    fn expect_sign_in(&self, _: ProfileId, _: Harness) {}
     fn inspect<'a>(&'a self, harness: Harness, sign_in: &'a SignIn) -> Reply<'a, Inspected>;
     fn check_key<'a>(&'a self, _: Harness, _: &'a str) -> Reply<'a, ()> {
         Box::pin(async { Ok(()) })

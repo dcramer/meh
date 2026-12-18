@@ -116,6 +116,7 @@ pub struct Agents {
     host: Arc<dyn Host>,
     door: Arc<Door>,
     profiles: Mutex<HashMap<ProfileId, (Harness, SignIn)>>,
+    signed_out: Mutex<HashMap<ProfileId, Harness>>,
     sidecar: tokio::sync::Mutex<Option<Arc<Sidecar>>>,
     vouched: tokio::sync::Mutex<Option<Vouched>>,
 }
@@ -127,6 +128,7 @@ impl Agents {
             host,
             door,
             profiles: Mutex::default(),
+            signed_out: Mutex::default(),
             sidecar: Default::default(),
             vouched: Default::default(),
         }
@@ -155,6 +157,10 @@ impl Agents {
         let (stdout, stdin) = pipes(&mut process)?;
         let (peer, incoming) = crate::rpc::connect(stdout, stdin, Some(terms::ANTIGRAVITY));
         Ok((Process::new(process), peer, incoming))
+    }
+
+    fn waits_for_a_sign_in(&self, id: ProfileId) -> Option<Harness> {
+        self.signed_out.lock().unwrap().get(&id).copied()
     }
 
     fn profile(&self, id: ProfileId) -> Result<(Harness, SignIn), String> {
@@ -246,6 +252,9 @@ impl Agents {
     }
 
     async fn start(&self, launch: Launch) -> Result<Running, NotStarted> {
+        if self.waits_for_a_sign_in(launch.profile).is_some() {
+            return Ok(NotSignedIn::running());
+        }
         let (harness, sign_in) = self.profile(launch.profile)?;
         let (program, path) = tokio::join!(
             self.programs.need(harness),
@@ -443,7 +452,12 @@ impl Launcher for Agents {
     }
 
     fn set_profile(&self, id: ProfileId, harness: Harness, sign_in: SignIn) {
+        self.signed_out.lock().unwrap().remove(&id);
         self.profiles.lock().unwrap().insert(id, (harness, sign_in));
+    }
+
+    fn expect_sign_in(&self, id: ProfileId, harness: Harness) {
+        self.signed_out.lock().unwrap().insert(id, harness);
     }
 
     fn harness(&self, id: ProfileId) -> Option<Harness> {
@@ -463,6 +477,9 @@ impl Launcher for Agents {
     }
 
     fn sign_in_words(&self, profile: ProfileId, device: &str) -> String {
+        if let Some(harness) = self.waits_for_a_sign_in(profile) {
+            return format!("Sign in to {} on {device}", harness.short_name());
+        }
         let Ok((harness, sign_in)) = self.profile(profile) else {
             return "Sign in again".to_owned();
         };

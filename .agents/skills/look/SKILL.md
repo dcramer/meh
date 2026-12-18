@@ -59,6 +59,7 @@ What you type decides what the pretend agents do:
 | `reply` | A reply, with the work behind it. From Claude only |
 | `pull` | A pull request, with checks that take 15 seconds. `pull draft` makes it a draft, and one of the checks fails with `pull red`. Needs `--github`, and to be signed in there. From Claude only |
 | `split` | Three subthreads: one that keeps running, one that finishes and one that asks. From Claude only |
+| `elsewhere office` | A subthread on the device called office. Nobody is signed in on one you add with `--ssh`, so it asks for that. Needs `--github`, so that calc can go there. From Claude only |
 | `nest` | Two subthreads: one that finishes after it starts the three of `split`, and one that keeps running. From Claude only |
 | `pictures` | Seven pictures in one turn. From Claude only |
 | `show` | A table, a drawing and a page, for the side panel's tabs. From Claude only |

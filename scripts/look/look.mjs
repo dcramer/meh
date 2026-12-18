@@ -150,6 +150,9 @@ function furnish({ agents, look, wsl, ssh, projects, github: isOnGitHub, size: [
     git('init', '--bare', join(base, 'there.git'));
     git('remote', 'add', 'origin', `https://github.com/${github.repository}.git`);
     git('config', 'remote.origin.pushurl', join(base, 'there.git'));
+    git('push', join(base, 'there.git'), 'main');
+    const clonesHere = `[url "${join(base, 'there.git')}"]\n\tinsteadOf = https://github.com/${github.repository}.git\n`;
+    for (const name of ssh) put(join(base, 'ssh', name, '.gitconfig'), clonesHere);
   }
   for (const name of projects) fs.cpSync(join(home, 'code/calc'), join(home, 'code', name), { recursive: true });
   fs.mkdirSync(join(base, 'run'), { mode: 0o700 });

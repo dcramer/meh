@@ -31,7 +31,7 @@ use meh_proto::{
     event::{EventKind, ModelChoice, Sender},
     extension::Notes,
     gist,
-    id::{MessageId, ThreadId},
+    id::{DeviceId, MessageId, ThreadId},
     thread::{Doing, HeldBy, Later, Mark, Need, PausedBy, Summary},
 };
 use search::search;
@@ -572,11 +572,15 @@ async fn devices(desk: &Desk, thread: ThreadId, tag: Option<&str>) -> Answer {
             Some(ms) => format!("offline since {}", words::when(*ms, now_ms())),
             None => "offline".to_owned(),
         };
-        let profiles = if its.profiles.is_empty() {
+        let mut profiles = if its.profiles.is_empty() {
             "None of this project's profiles can run there".to_owned()
         } else {
             format!("Profiles that can run there: {}", quoted(&its.profiles))
         };
+        if !its.to_sign_in.is_empty() {
+            let names = quoted(&its.to_sign_in);
+            profiles += &format!(". Once the person signs in, which meh asks for: {names}");
+        }
         let load = its.load.as_ref().filter(|_| its.online);
         let load = load.map(|load| format!(" {}", said(load)));
         let (name, tags, load) = (&its.name, tags.join(", "), load.unwrap_or_default());
@@ -635,6 +639,17 @@ fn going_below(all: &Threads, parent: ThreadId) -> usize {
         .filter(|child| child.summary.parent == Some(parent))
         .filter(|child| child.summary.now().is_working_or_about_to())
         .count()
+}
+
+async fn waits_for_a_sign_in(
+    desk: &Desk,
+    thread: ThreadId,
+    device: DeviceId,
+    profile: &str,
+) -> bool {
+    let all = known_computers(desk, thread).await.unwrap_or_default();
+    let mut its = all.iter().filter(|computer| computer.its.id == device);
+    its.any(|computer| computer.its.to_sign_in.iter().any(|name| name == profile))
 }
 
 async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
@@ -733,13 +748,21 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
     let own = all.iter().find(|named| named.id == thread);
     let name = own.map_or_else(|| thread.to_string(), |own| names::name(&all, own));
     let devices = &state.devices;
-    let computer = devices.get(&computer).map(|device| device.name.as_str());
+    let picked = computer;
+    let computer = devices.get(&picked).map(|device| device.name.as_str());
     let place = match computer {
         Some(name) if on != here => format!(" on {name}"),
         _ => String::new(),
     };
+    let waits = match state.profiles.get(&profile) {
+        Some(its) if waits_for_a_sign_in(desk, parent, picked, &its.name).await => format!(
+            " It waits until the person signs in to {} there. meh asked them, so don't ask again.",
+            its.name
+        ),
+        _ => String::new(),
+    };
     Ok(format!(
-        "Started \"{title}\"{place} as {name}. Use wait to hear when it's finished."
+        "Started \"{title}\"{place} as {name}.{waits} Use wait to hear when it's finished."
     ))
 }
 

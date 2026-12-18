@@ -1,16 +1,19 @@
 use meh_link::{
-    api::Index,
+    api::{Index, StartThread},
     client::{Client, Paired},
     keys::DeviceKey,
     pairing::DeviceKind,
     problem::{Problem, Reason},
-    shared::{Change, Op, Setup, Signed},
+    shared::{Change, Op, Setup, Signed, Where},
 };
 use meh_proto::{
+    content::Block,
+    event::ModelChoice,
+    extension::Notes,
     hlc::Clock,
-    id::{ProfileId, ProjectId},
+    id::{ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness},
-    thread::Mark,
+    thread::{Mark, Summary},
 };
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use serde_json::{Value, json};
@@ -512,6 +515,56 @@ async fn signing_in_or_out_outside_meh_is_noticed() {
     std::fs::write(&about_the_account, "{}").unwrap();
     let is_gone = |said: &Said| !said.out.contains("atlas");
     place.until("meh profile", is_gone).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_where_nobody_is_signed_in_waits_for_that_and_starts_by_itself() {
+    let place = Place::with_a_gateway().await.with_a_project().await;
+    let (client, index) = place.client("app").await;
+    let signed_out = place.folder.join("home/signed-out");
+    let about_the_account = place.folder.join("home/.claude.json");
+    std::fs::write(&signed_out, "").unwrap();
+    let account = json!({"oauthAccount": {"accountUuid": "nobody"}});
+    std::fs::write(&about_the_account, account.to_string()).unwrap();
+    let is_gone = |said: &Said| !said.out.contains("atlas");
+    place.until("meh profile", is_gone).await;
+
+    let start = StartThread {
+        id: ThreadId::made_at(now_ms()),
+        on: Where::Computer {
+            id: *index.workers.keys().next().unwrap(),
+        },
+        project: *index.state.projects.keys().next().unwrap(),
+        profile: *index.state.profiles.keys().next().unwrap(),
+        choice: ModelChoice {
+            model: "default".into(),
+            effort: None,
+        },
+        content: vec![Block::text("Look around")],
+        parent: None,
+        sender: None,
+        title: Some("Look around".into()),
+        notes: Notes::new(),
+    };
+    client.post::<Value>("/v1/threads", &start).await.unwrap();
+    let thread = async || {
+        let index: Index = client.get("/v1/index").await.unwrap();
+        index.threads.get(&start.id).map(|its| its.summary.clone())
+    };
+    let asks = |its: &Option<Summary>| its.as_ref().is_some_and(|its| its.sign_in.is_some());
+    let waiting = meh_testing::until(thread, asks).await.unwrap();
+    assert_eq!(waiting.mark(), Mark::NeedsYou);
+    assert_eq!(waiting.sign_in.unwrap(), "Sign in to Claude on atlas");
+
+    std::fs::remove_file(&signed_out).unwrap();
+    std::fs::write(&about_the_account, "{}").unwrap();
+    let runs = |its: &Option<Summary>| {
+        its.as_ref()
+            .is_some_and(|its| its.running && its.sign_in.is_none())
+    };
+    meh_testing::until(thread, runs).await;
+    let heard = std::fs::read_to_string(place.folder.join("home/heard")).unwrap();
+    assert!(heard.contains("Look around"), "{heard}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

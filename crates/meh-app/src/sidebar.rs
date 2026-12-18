@@ -15,7 +15,8 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    compose, concerns, connectors, folders,
+    asks::{self, About},
+    compose, connectors, folders,
     sidebar::{self, Group, Page, Row, Section, State},
     words,
 };
@@ -135,7 +136,7 @@ impl Shell {
                     .children(pages),
             )
             .child(div().flex_1())
-            .children(self.render_concerns(cx))
+            .children(self.render_asks(cx))
             .children(self.render_trouble_line(cx))
             .child(div().h(px(8.)))
             .child(self.render_edge(Edge::Sidebar, cx))
@@ -214,7 +215,7 @@ impl Shell {
                     ),
                 )
             }))
-            .children(self.render_concerns(cx))
+            .children(self.render_asks(cx))
             .children(self.render_trouble_line(cx))
             .child(
                 div()
@@ -274,21 +275,28 @@ impl Shell {
             .child(self.render_sidebar_toggle(cx))
     }
 
-    fn render_concerns(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_asks(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         if self.at.page() == Some(Page::Devices) {
             return vec![];
         }
-        let all = concerns::by_concern(&self.concerns(cx)).into_iter();
-        let lines = all.map(|(concern, devices)| {
+        let lines = asks::grouped(self.asks(cx)).into_iter().map(|asks| {
             let hub = self.hub.read(cx);
-            let icon = match concern {
-                Concern::Joined => logos::device(hub, devices[0]),
-                Concern::Outdated => "circle-arrow-up",
-                Concern::CopiedKey | Concern::Unknown => "triangle-alert",
+            let (about, first) = (asks[0].about, asks[0].device);
+            let icon = match about {
+                About::Concern(Concern::Joined) | About::SignIn(_) => logos::device(hub, first),
+                About::Concern(Concern::Outdated) => "circle-arrow-up",
+                About::Concern(Concern::CopiedKey | Concern::Unknown) => "triangle-alert",
             };
-            let words = hub.concern_line(concern, &devices);
-            let line = line(concern.name(), icon, words, "", false, cx).on_click(cx.listener(
-                |shell, _, window, cx| shell.go(At::Settings(Page::Devices), window, cx),
+            let devices: Vec<_> = asks.iter().map(|ask| ask.device).collect();
+            let words = hub.ask_line(about, &devices);
+            let is_one = asks.len() == 1;
+            let line = line(about.name(), icon, words, "", false, cx).on_click(cx.listener(
+                move |shell, _, window, cx| match about {
+                    About::SignIn(profile) if is_one => {
+                        shell.sign_in_on(first, profile, window, cx)
+                    }
+                    _ => shell.go(At::Settings(Page::Devices), window, cx),
+                },
             ));
             div().px(px(8.)).pt(px(6.)).child(line).into_any_element()
         });

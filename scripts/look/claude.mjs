@@ -12,6 +12,20 @@ if (process.argv.includes('--version')) {
   process.exit();
 }
 
+if (process.argv.slice(2).join(' ') === 'auth login') {
+  console.log("Opening browser to sign in…\nIf the browser didn't open, visit: https://claude.ai/oauth/authorize?code=true&state=pretend\n");
+  console.log('Paste code here if prompted >');
+  const code = await new Promise((done) => createInterface({ input: process.stdin }).once('line', done));
+  if (code.trim() === 'wrong') {
+    console.log('Login failed: Invalid code');
+    process.exit(1);
+  }
+  mkdirSync(join(homedir(), '.claude'), { recursive: true });
+  writeFileSync(join(homedir(), '.claude/.credentials.json'), '{}');
+  console.log('Login successful.');
+  process.exit();
+}
+
 const send = (message) => process.stdout.write(JSON.stringify(message) + '\n');
 let next = 0;
 const waiting = new Map();
@@ -214,6 +228,12 @@ async function turn(run, words) {
       await tool('thread_start', { title: 'Check the docs', prompt: 'A quick look at the docs' });
       await tool('thread_start', { title: 'Write a test for numbers below zero', prompt: 'Test add with numbers below zero' });
       await say('Three subthreads are on it.');
+      return end();
+    }
+    if (what === 'elsewhere') {
+      const [, on] = /elsewhere\s+([\w.-]+)/i.exec(words) ?? [, 'anywhere'];
+      const { content } = await tool('thread_start', { title: `Look at it on ${on}`, prompt: 'A quick look there', on });
+      await say(content.map(({ text }) => text).join('\n'));
       return end();
     }
     if (what === 'offer') {

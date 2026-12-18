@@ -501,9 +501,16 @@ impl Shell {
         let Some(on) = self.composer.start.on.clone() else {
             return self.cant("Choose a device to run this on.", cx);
         };
-        let worker = match place::pick(&self.hub.read(cx).index, project, profile, &on) {
+        let index = &self.hub.read(cx).index;
+        let worker = match place::pick(index, project, profile, &on) {
             Ok(worker) => worker,
-            Err(why) => return self.cant(sentence(&why), cx),
+            Err(why) => {
+                let waits = place::pick_or_wait_for_a_sign_in(index, project, profile, &on);
+                return match waits {
+                    Ok(worker) => self.sign_in_on(worker, profile, window, cx),
+                    Err(_) => self.cant(sentence(&why), cx),
+                };
+            }
         };
         let last = on.clone();
         let start = StartThread {

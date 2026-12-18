@@ -111,6 +111,9 @@ what it's low on, and asks it to look there first. Nothing stops an agent that p
 It also gets the same profile, model and effort, unless the agent names others. `profile_list` tells it which it can
 name, also for profiles that are only signed in on another device.
 
+On a device where you still have to sign in, the subthread waits and meh asks you. The agent is told, so it doesn't ask
+too.
+
 ### What it reports
 
 The thread that started it hears once, each time the subthread is done:
