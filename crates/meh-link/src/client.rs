@@ -19,8 +19,14 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::sync::Mutex;
+use tokio::{
+    sync::{Mutex, watch},
+    time::timeout,
+};
 use tracing::{Instrument, Span, field::Empty};
+use ways::{Way, Ways};
+
+mod ways;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Paired {
@@ -99,8 +105,13 @@ type Result<T> = std::result::Result<T, ClientError>;
 
 pub const USER_AGENT: &str = "meh/";
 pub const SYSTEM: &str = "meh-system";
-const CONNECT: Duration = Duration::from_secs(5);
+const CONNECT: Duration = Duration::from_secs(10);
 const SILENCE: Duration = Duration::from_secs(40);
+const QUIET_STREAM: Duration = Duration::from_secs(45);
+const SLOWEST_READ: Duration = Duration::from_secs(60);
+const SLOWEST_WORK: Duration = Duration::from_secs(16 * 60);
+const SIGN_IN: Duration = Duration::from_secs(20);
+const BIG: usize = 256 * 1024;
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
 
 pub async fn can_reach(addresses: &[String]) -> bool {
@@ -157,7 +168,7 @@ fn failed(error: &reqwest::Error, address: &str) -> ClientError {
     if refused_certificate(error) {
         return ClientError::WrongGateway { address };
     }
-    if error.is_connect() || error.is_timeout() {
+    if error.is_connect() {
         return ClientError::Unreachable { address };
     }
     ClientError::Lost
@@ -414,9 +425,8 @@ pub struct Client(Arc<Inner>);
 
 struct Inner {
     paired: Paired,
-    addresses: std::sync::Mutex<Vec<String>>,
+    ways: Ways,
     key: DeviceKey,
-    http: reqwest::Client,
     patient: reqwest::Client,
     token: Mutex<Option<(String, Instant)>>,
 }
@@ -428,11 +438,10 @@ impl Client {
         let tls = tls::pinned(expected).map_err(|e| ClientError::Tls(e.to_string()))?;
         let token = Mutex::default();
         Ok(Self(Arc::new(Inner {
-            addresses: std::sync::Mutex::new(paired.addresses.clone()),
+            patient: built(builder(tls.clone()).tcp_keepalive(KEEP_ALIVE))?,
+            ways: Ways::new(tls, paired.addresses.clone()),
             paired,
             key,
-            patient: built(builder(tls.clone()).tcp_keepalive(KEEP_ALIVE))?,
-            http: http(tls)?,
             token,
         })))
     }
@@ -442,7 +451,19 @@ impl Client {
     }
 
     pub fn addresses(&self) -> Vec<String> {
-        self.0.addresses.lock().unwrap().clone()
+        self.0.ways.addresses()
+    }
+
+    pub async fn look_again(&self) {
+        self.0.ways.look_again().await;
+    }
+
+    pub fn hints(&self) -> watch::Receiver<u64> {
+        self.0.ways.hints()
+    }
+
+    pub fn live(&self) -> watch::Receiver<u64> {
+        self.0.ways.live()
     }
 
     pub fn learn(&self, state: &State) -> Option<Vec<String>> {
@@ -451,10 +472,11 @@ impl Client {
             .get(&self.0.paired.gateway)?
             .gateway
             .as_ref()?;
-        let mut held = self.0.addresses.lock().unwrap();
-        let all = merge(&held, &gateway.addresses)?;
-        held.clone_from(&all);
-        Some(all)
+        self.0.ways.change_addresses(|held| {
+            let all = merge(held, &gateway.addresses)?;
+            held.clone_from(&all);
+            Some(all)
+        })
     }
 
     pub fn key(&self) -> &DeviceKey {
@@ -462,16 +484,16 @@ impl Client {
     }
 
     pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
-        read(self.request(Method::GET, path, None).await?).await
+        read(self.request(Method::GET, path, None).await?.0).await
     }
 
     pub async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T> {
         let body = serde_json::to_vec(body).expect("requests always serialize");
-        read(self.request(Method::POST, path, Some(body)).await?).await
+        read(self.request(Method::POST, path, Some(body)).await?.0).await
     }
 
     pub async fn bytes(&self, path: &str) -> Result<(String, Vec<u8>)> {
-        let answer = check(self.request(Method::GET, path, None).await?).await?;
+        let answer = check(self.request(Method::GET, path, None).await?.0).await?;
         let kind = answer
             .response
             .headers()
@@ -488,76 +510,87 @@ impl Client {
         headers: HeaderMap,
         body: reqwest::Body,
     ) -> Result<Response> {
-        let address = self
-            .addresses()
-            .into_iter()
-            .next()
-            .ok_or(ClientError::Lost)?;
-        let token = self.token(&address, false).await?;
+        let way = self.0.ways.get().await?;
+        let address = &way.address;
+        let token = self.token(&way, false).await?;
         let url = format!("https://{address}{path}");
         let request = self.0.patient.request(method.clone(), url);
         let request = request.headers(headers).bearer_auth(token).body(body);
-        let answer = send(request, &method, &address, path).await?;
+        let answer = send(request, &method, address, path).await?;
         Ok(answer.response)
     }
 
     pub async fn stream<T: DeserializeOwned>(&self, path: &str) -> Result<Stream<T>> {
-        let answer = check(self.request(Method::GET, path, None).await?).await?;
+        let (answer, way) = self.request(Method::GET, path, None).await?;
         Ok(Stream {
-            response: answer.response,
+            response: check(answer).await?.response,
+            live: self.live(),
+            client: self.clone(),
+            way,
             received: 0,
             buffer: vec![],
             message: std::marker::PhantomData,
         })
     }
 
-    async fn request(&self, method: Method, path: &str, body: Option<Vec<u8>>) -> Result<Answer> {
-        let mut last = None;
-        for address in self.addresses() {
-            match self
-                .request_at(&address, method.clone(), path, body.clone())
-                .await
-            {
-                Err(error @ ClientError::Unreachable { .. }) => last = Some(error),
-                Err(error @ ClientError::WrongGateway { .. }) => last = last.or(Some(error)),
-                Ok(answer) => {
-                    self.found_at(&address);
-                    return Ok(answer);
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        Err(last.unwrap_or(ClientError::Lost))
-    }
-
-    fn found_at(&self, address: &str) {
-        let mut addresses = self.0.addresses.lock().unwrap();
-        if let Some(at) = addresses.iter().position(|known| known == address) {
-            addresses[..=at].rotate_right(1);
-        }
-    }
-
-    async fn request_at(
+    async fn request(
         &self,
-        address: &str,
         method: Method,
         path: &str,
         body: Option<Vec<u8>>,
+    ) -> Result<(Answer, Arc<Way>)> {
+        let is_safe_twice = method == Method::GET;
+        let slowest = match is_safe_twice {
+            true => SLOWEST_READ,
+            false => SLOWEST_WORK,
+        };
+        let mut is_second = false;
+        loop {
+            let way = self.0.ways.get().await?;
+            let asked = self.request_on(&way, &method, path, body.as_deref());
+            let error = match timeout(slowest, asked).await {
+                Ok(Ok(answer)) => return Ok((answer, way)),
+                Ok(Err(error)) => error,
+                Err(_) => return Err(ClientError::Lost),
+            };
+            let wasnt_sent = match error {
+                ClientError::Unreachable { .. } => true,
+                ClientError::Lost => false,
+                error => return Err(error),
+            };
+            self.0.ways.lost(&way);
+            if is_second || !(wasnt_sent || is_safe_twice) {
+                return Err(error);
+            }
+            is_second = true;
+        }
+    }
+
+    async fn request_on(
+        &self,
+        way: &Way,
+        method: &Method,
+        path: &str,
+        body: Option<&[u8]>,
     ) -> Result<Answer> {
+        let address = &way.address;
+        let is_big = body.is_some_and(|body| body.len() > BIG);
+        let http = match is_big {
+            true => &self.0.patient,
+            false => &way.http,
+        };
         let mut fresh = false;
         loop {
-            let token = self.token(address, fresh).await?;
-            let mut request = self
-                .0
-                .http
+            let token = self.token(way, fresh).await?;
+            let mut request = http
                 .request(method.clone(), format!("https://{address}{path}"))
                 .bearer_auth(token);
-            if let Some(body) = &body {
+            if let Some(body) = body {
                 request = request
                     .header("content-type", "application/json")
-                    .body(body.clone());
+                    .body(body.to_vec());
             }
-            let answer = send(request, &method, address, path).await?;
+            let answer = send(request, method, address, path).await?;
             if answer.response.status() != StatusCode::UNAUTHORIZED || fresh {
                 return Ok(answer);
             }
@@ -565,14 +598,27 @@ impl Client {
         }
     }
 
-    async fn token(&self, address: &str, fresh: bool) -> Result<String> {
+    async fn token(&self, way: &Way, fresh: bool) -> Result<String> {
         let mut held = self.0.token.lock().await;
         if let Some((token, until)) = held.as_ref().filter(|_| !fresh)
             && *until > Instant::now()
         {
             return Ok(token.clone());
         }
-        let http = &self.0.http;
+        let wasnt_sent = || ClientError::Unreachable {
+            address: way.address.clone(),
+        };
+        let token = match timeout(SIGN_IN, self.sign_in(way)).await {
+            Ok(Err(ClientError::Lost)) | Err(_) => return Err(wasnt_sent()),
+            Ok(token) => token?,
+        };
+        let life = Duration::from_millis(token.expires_in_ms).mul_f32(0.8);
+        *held = Some((token.token.clone(), Instant::now() + life));
+        Ok(token.token)
+    }
+
+    async fn sign_in(&self, way: &Way) -> Result<Token> {
+        let Way { http, address, .. } = way;
         let Challenge { challenge } = post(http, address, "/v1/challenge", &()).await?;
         let proof = proof_of_key(self.0.paired.gateway, &challenge);
         let signature = Bytes(self.0.key.sign(Purpose::SignIn, &proof));
@@ -581,15 +627,15 @@ impl Client {
             challenge,
             signature,
         };
-        let token: Token = post(http, address, "/v1/token", &sign_in).await?;
-        let life = Duration::from_millis(token.expires_in_ms).mul_f32(0.8);
-        *held = Some((token.token.clone(), Instant::now() + life));
-        Ok(token.token)
+        post(http, address, "/v1/token", &sign_in).await
     }
 }
 
 pub struct Stream<T> {
     response: Response,
+    live: watch::Receiver<u64>,
+    client: Client,
+    way: Arc<Way>,
     received: u64,
     buffer: Vec<u8>,
     message: std::marker::PhantomData<fn() -> T>,
@@ -606,12 +652,21 @@ impl<T: DeserializeOwned> Stream<T> {
                 return serde_json::from_slice(&message)
                     .map_err(|e| ClientError::Unreadable(e.to_string()));
             }
-            match self.response.chunk().await {
-                Ok(Some(chunk)) => {
+            let number = self.way.number;
+            let chunk = tokio::select! {
+                chunk = timeout(QUIET_STREAM, self.response.chunk()) => chunk,
+                _ = self.live.wait_for(|live| *live != number) => return Err(ClientError::Lost),
+            };
+            match chunk {
+                Ok(Ok(Some(chunk))) => {
                     self.received += chunk.len() as u64;
                     self.buffer.extend_from_slice(&chunk);
                 }
-                Ok(None) | Err(_) => return Err(ClientError::Lost),
+                Ok(Ok(None)) | Err(_) => return Err(ClientError::Lost),
+                Ok(Err(_)) => {
+                    self.client.0.ways.lost(&self.way);
+                    return Err(ClientError::Lost);
+                }
             }
         }
     }

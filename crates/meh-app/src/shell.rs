@@ -272,6 +272,8 @@ impl Shell {
             cx.observe_window_activation(window, |shell, window, cx| {
                 if !window.is_window_active() {
                     shell.talk_key_lifted(cx);
+                } else if let Some(link) = &shell.hub.read(cx).link {
+                    link.look_again();
                 }
                 shell.see_if_its_front(window, cx);
                 shell.read_open(window, cx);
