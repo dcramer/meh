@@ -1,5 +1,6 @@
 mod access;
 mod adding;
+mod agents;
 mod ages;
 mod asked;
 mod builds;
@@ -34,6 +35,7 @@ pub use store::{Audited, StoreError};
 use crate::{
     arriving::Arriving,
     aside::Aside,
+    install::Sources,
     now_ms,
     secrets::{
         GITHUB, Secrets, chatgpt_name, is_chatgpt, key_name, key_of, project_secrets, secret_name,
@@ -73,7 +75,7 @@ use meh_proto::{
     id::{BlobId, ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, ThreadId},
     outline::Turn,
     pr::{PrDetail, PrId},
-    profile::{Account, Model},
+    profile::{Account, Harness, Model},
     quota::Reading,
 };
 use receipts::{Odd, Receipts};
@@ -184,9 +186,11 @@ struct Inner {
     services: services::Services,
     repositories: repositories::Repositories,
     skills: skills::Skills,
+    newest_agents: agents::Newest,
     packs: skills::Repositories,
     fetching_skills: tokio::sync::Mutex<()>,
     skills_wanted: Notify,
+    agents_wanted: Notify,
     sign_ins: sign_in::SignIns,
     renewing: tokio::sync::Mutex<()>,
     news: broadcast::Sender<(Option<DeviceId>, News)>,
@@ -231,6 +235,7 @@ struct Core {
     offers_release: bool,
     builds: Builds,
     notice: Option<String>,
+    most_agents: BTreeMap<Harness, Version>,
     next: u64,
 }
 
@@ -416,7 +421,7 @@ impl Core {
 impl Gateway {
     pub fn open(dir: &Path, own: DeviceId, key: DeviceKey, name: &str) -> Result<Self> {
         let (openai, github) = (chatgpt::OpenAi::address(), github::Places::usual());
-        Self::open_with(dir, own, key, name, openai, github)
+        Self::open_with(dir, own, key, name, openai, github, Sources::default())
     }
 
     pub fn open_with(
@@ -426,6 +431,7 @@ impl Gateway {
         name: &str,
         openai: String,
         github: github::Places,
+        agents: Sources,
     ) -> Result<Self> {
         let store = Store::open(&dir.join("gateway.db"))?;
         let shared = Shared::load(own, store.changes()?)?;
@@ -477,6 +483,7 @@ impl Gateway {
             skills: BTreeMap::new(),
             handouts: Some(BTreeMap::new()),
             notifications: rows.shown(&store, now_ms())?,
+            newest_agents: BTreeMap::new(),
         };
         let newest_skills = store.kept("skills")?;
         let made_on = store.kept(new_projects::MADE_ON)?;
@@ -519,6 +526,7 @@ impl Gateway {
             offers_release: false,
             builds,
             notice: None,
+            most_agents: BTreeMap::new(),
             next: 0,
         };
         let (news, _) = broadcast::channel(1024);
@@ -558,8 +566,10 @@ impl Gateway {
                 }
             }),
             packs,
+            newest_agents: agents::Makers::at(agents),
             fetching_skills: Default::default(),
             skills_wanted: Notify::new(),
+            agents_wanted: Notify::new(),
             github,
             sign_ins: sign_in::SignIns::default(),
             renewing: Default::default(),
@@ -578,6 +588,7 @@ impl Gateway {
             || self.0.services.is_broken()
             || self.0.repositories.is_broken()
             || self.0.skills.is_broken()
+            || self.0.newest_agents.is_broken()
     }
 
     fn core(&self) -> MutexGuard<'_, Core> {
@@ -1232,6 +1243,7 @@ impl Gateway {
         self.0.builds_changed.notify_one();
         self.settle_skills(core);
         self.0.skills_wanted.notify_one();
+        self.0.agents_wanted.notify_one();
         self.tidy(core);
         Ok(did)
     }
@@ -1437,6 +1449,7 @@ impl Gateway {
         let _ = core.send(worker, None, order::State { state });
         core.send_skills(worker);
         core.pass_on(worker);
+        core.tell_newest_agents(worker);
         if core.offers_release {
             core.offer_release(worker);
         }
@@ -2597,7 +2610,7 @@ mod tests {
     use meh_proto::{
         event::{EventKind, ModelChoice},
         hlc::Clock,
-        profile::{Account, Harness},
+        profile::Account,
         thread::Summary,
     };
     use rusqlite::Connection;

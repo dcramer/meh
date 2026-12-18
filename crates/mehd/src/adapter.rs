@@ -28,6 +28,7 @@ use meh_proto::{
 };
 use serde_json::Value;
 use std::{
+    collections::BTreeMap,
     future::Future,
     path::{Path, PathBuf},
     pin::Pin,
@@ -91,6 +92,9 @@ pub trait Agent: Send + Sync {
         true
     }
     fn can_rest(&self) -> bool {
+        false
+    }
+    fn is_outdated(&self) -> bool {
         false
     }
 }
@@ -293,6 +297,10 @@ pub trait Launcher: Send + Sync {
     }
     fn install(&self, _: Harness) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })
+    }
+    fn hear_newest(&self, _: BTreeMap<String, String>) {}
+    fn update(&self, _: Harness) -> Result<(), String> {
+        Ok(())
     }
     fn node(&self) -> Reply<'_, PathBuf> {
         Box::pin(async { Ok("node".into()) })

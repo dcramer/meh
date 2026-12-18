@@ -505,6 +505,7 @@ impl Restarts {
             "atlas",
             openai,
             github_at(NOWHERE),
+            Default::default(),
         );
         let gateway = gateway.unwrap();
         gateway.is_proven();

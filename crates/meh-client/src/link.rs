@@ -5,10 +5,10 @@ use meh_link::{
         AddProfiles, AddProject, AskOutside, AskedUpdate, BecomeWorker, BuildPart, BuildTaken,
         CallService, ChatGptStarted, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn,
         ForThread, FoundAccount, GitHubRepository, Index, Input, MoveGateway, Moved, NewAccount,
-        NewCode, News, OfferBuilds, Offered, ProjectSource, PutAway, SetSecret, Sight,
+        NewCode, NewestAgent, News, OfferBuilds, Offered, ProjectSource, PutAway, SetSecret, Sight,
         SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeSecrets, TerminalChunk,
         ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, UpdateSkills, WantCode,
-        WorkerCommand, for_thread, for_worker, order,
+        WhichAgent, WorkerCommand, for_thread, for_worker, order,
     },
     client::{Client, ClientError, Paired},
     keys::DeviceKey,
@@ -25,6 +25,7 @@ use meh_proto::{
     id::{BlobId, ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     known::Known,
     outline::Turn,
+    profile::Harness,
     ui::{Shown, Tab},
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -780,6 +781,14 @@ impl Link {
             }
             Ok(answers)
         })
+    }
+
+    pub fn check_agent(&self, harness: Harness) -> Asked<NewestAgent> {
+        self.post_or_name_it("/v1/agents/check", WhichAgent { harness })
+    }
+
+    pub fn update_agent(&self, harness: Harness) -> Asked<BTreeMap<DeviceId, String>> {
+        self.post_or_name_it("/v1/agents/update", WhichAgent { harness })
     }
 
     pub fn set_secret(&self, project: ProjectId, name: String, value: String) -> Asked<()> {

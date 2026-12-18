@@ -422,7 +422,7 @@ pub fn own_settings(index: &Index, gateway: DeviceId) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use meh_link::api::AgentVersion;
     use meh_link::build::Running;
@@ -462,6 +462,7 @@ mod tests {
         assert_eq!(versions(&WorkerInfo::default()), "");
         let codex = AgentVersion {
             version: "0.178.0".into(),
+            ..AgentVersion::default()
         };
         let mut info = WorkerInfo {
             versions: [("Codex".to_owned(), codex)].into(),

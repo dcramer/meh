@@ -285,3 +285,27 @@ async fn a_turn_that_begins_by_itself_as_its_agent_stops_carries_on() {
     bench.started().await;
     assert_eq!(bench.launches(), [None, Some("session-1".to_owned())]);
 }
+
+#[tokio::test]
+async fn the_next_turn_runs_on_a_newer_agent_unless_the_old_one_has_more_to_do() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.finish().await;
+    bench.fake.0.lock().unwrap().is_outdated = true;
+    bench.say_as_a_person(thread, "two").await;
+    bench.started().await;
+    bench.finish().await;
+    let session = Some("session-1".to_owned());
+    assert_eq!(bench.launches(), [None, session]);
+    assert_eq!(bench.fake.heard(), ["send one", "close ", "send two"]);
+
+    {
+        let mut script = bench.fake.0.lock().unwrap();
+        (script.is_outdated, script.is_busy) = (true, true);
+    }
+    bench.say_as_a_person(thread, "three").await;
+    bench.started().await;
+    bench.finish().await;
+    assert_eq!(bench.launches().len(), 2);
+}

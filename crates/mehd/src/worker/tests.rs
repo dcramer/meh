@@ -56,6 +56,7 @@ struct Script {
     names_threads: bool,
     titles: Vec<Option<String>>,
     is_busy: bool,
+    is_outdated: bool,
     closes_after: Option<Arc<tokio::sync::Notify>>,
     starts_after: Option<Arc<tokio::sync::Notify>>,
     is_slow: bool,
@@ -186,6 +187,9 @@ impl Agent for Fake {
         };
         Some(Box::pin(async { Ok(vec![ship]) }))
     }
+    fn is_outdated(&self) -> bool {
+        self.0.lock().unwrap().is_outdated
+    }
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()> {
         self.hear("stop_task", &[Block::text(task)]);
         Box::pin(async { Ok(()) })
@@ -200,6 +204,7 @@ impl Launcher for Fake {
     fn launch(&self, launch: Launch) -> Reply<'_, Running, NotStarted> {
         let mut script = self.0.lock().unwrap();
         script.launches.push(launch.resume.clone());
+        script.is_outdated = false;
         if launch.resume.is_none() {
             script.session_began_at = script.heard.len();
         }

@@ -163,6 +163,7 @@ nothing for 40. After it:
 | `pr` | `pr`, `card`: a pull request changed. `pr` is like `acme/api#482`, in lower case. `card` has `number`, `url`, `title`, `state`, `size` and `trouble`, which says why it may be old. Without a `card`, forget it |
 | `github` | `github`: `who` is signed in, `is_over` if they have to sign in again, and `cannot_sign_in` if the gateway was built without a GitHub app |
 | `handouts` | `handouts`: how far each device is with [a newer mehd](#updating-mehd) |
+| `newest_agents` | `newest_agents`: the newest version of [each agent](#updating-agents), and when the gateway last checked |
 | `notified` | `thread`, `notification`: its unread [notification](#notifications). Without one, it's read |
 | `notifications_seen` | `at_ms`: when someone last looked at the list |
 | `alert` | `thread`, `why`, `text`: show it to them now. `why` is `needs_you`, `failed` or `finished`. With several in one, all of them are in `threads`, and `text` has their titles. Only one client gets it |
@@ -403,6 +404,19 @@ and `is_proving` in its `info`.
 
 A `problem` says why the last try failed. A gateway without `handouts` is older than this. Update that one with
 `take_build` and `take_part` in `POST /v1/workers/{worker}`, which take the same fields.
+
+### Updating agents
+
+The gateway checks for newer agents every hour, and [devices update by themselves](/docs/updates/#agents). For clients only:
+
+| Request | Answers |
+| --- | --- |
+| `POST /v1/agents/check` `{"harness"}` | Checks now: `{"version", "as_of_ms", "trouble"}`. If that fails, `version` is what it knew before, and `trouble` says why |
+| `POST /v1/agents/update` `{"harness"}` | Checks, then has every online device that's behind update without waiting for quiet. `{device: problem}` for each that couldn't start |
+
+`newest_agents` in the index has the same answer for each agent, by its name. In a device's `info`, `versions` has the
+`version` it runs. If a newer one is on its way, `next` has that `version`, and `by_ms` once it's downloaded: when it
+changes over even if a turn is running. A `problem` says why the last try failed.
 
 ## Pull requests
 

@@ -26,7 +26,7 @@ use gpui_kit::{
 };
 use meh_client::sidebar::Page;
 use meh_link::{api::UsageReport, load::LoadReport, shared::Op};
-use meh_proto::id::DeviceId;
+use meh_proto::{id::DeviceId, profile::Harness};
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
@@ -50,6 +50,7 @@ pub struct Fields {
     pub asks_load: Option<Task<()>>,
     pub measure: Measure,
     pub check: Option<devices::Check>,
+    pub asked_agent: Option<Harness>,
     pub turned: BTreeSet<String>,
     searches: search::Searches,
     scroll: ScrollHandle,

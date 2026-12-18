@@ -177,6 +177,23 @@ pub struct Index {
     pub handouts: Option<Handouts>,
     #[serde(default)]
     pub notifications: Notifications,
+    #[serde(default)]
+    pub newest_agents: NewestAgents,
+}
+
+pub type NewestAgents = BTreeMap<String, NewestAgent>;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NewestAgent {
+    pub version: String,
+    pub as_of_ms: u64,
+    pub trouble: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct WhichAgent {
+    pub harness: Harness,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -481,6 +498,16 @@ pub struct InWsl {
 #[serde(default)]
 pub struct AgentVersion {
     pub version: String,
+    pub next: Option<NextAgent>,
+    pub is_given: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NextAgent {
+    pub version: String,
+    pub by_ms: Option<u64>,
+    pub problem: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -617,6 +644,7 @@ impl Index {
             News::GitHub { github } => self.github = github,
             News::Skills { skills } => self.skills = skills,
             News::Handouts { handouts } => self.handouts = Some(handouts),
+            News::NewestAgents { newest_agents } => self.newest_agents = newest_agents,
             News::Notified {
                 thread,
                 notification: Some(is),
@@ -677,6 +705,9 @@ pub enum News {
     },
     Handouts {
         handouts: Handouts,
+    },
+    NewestAgents {
+        newest_agents: NewestAgents,
     },
     Alert {
         thread: ThreadId,

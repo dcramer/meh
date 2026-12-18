@@ -22,6 +22,7 @@ requests! {
         FindAccounts {} => Vec<FoundAccount>;
         FindServers {} => Vec<FoundServer>;
         UseAgent { harness: Harness, on: bool } => ();
+        UpdateAgent { harness: Harness } => ();
         Models { profile: ProfileId } => Vec<Model>;
         Skills {
             profile: ProfileId,
@@ -85,6 +86,7 @@ impl WorkerCommand {
             Self::UseAgent(UseAgent { harness, on: false }) => {
                 format!("removed {}", harness.name())
             }
+            Self::UpdateAgent(UpdateAgent { harness }) => format!("updated {}", harness.name()),
             Self::Update(_) => "started a newer version of meh".into(),
             Self::TakeBuild(TakeBuild { build }) => format!("sent meh {}", name(&build.version)),
             Self::Terminal(Terminal {

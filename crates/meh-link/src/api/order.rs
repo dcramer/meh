@@ -42,6 +42,7 @@ requests! {
         State { state: Box<shared::State> } => ();
         Release { release: String } => ();
         Notice { notice: String } => ();
+        NewestAgents { newest: BTreeMap<String, String> } => ();
         Lend { lent: Lent } => ();
         TryChatGpt { account: Account, lent: Lent } => FoundAccount;
         LookAtConnector { connector: ConnectorId, lent: Lent } => ConnectorUse;

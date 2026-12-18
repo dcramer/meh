@@ -120,8 +120,9 @@ impl Daemon {
         let mut notice = updates.notice();
         let heed = move |notice: Option<Notice>| {
             let Some(notice) = notice else { return };
-            told.take_at_most(notice.newest_agents);
+            told.take_at_most(notice.newest_agents.clone());
             if let Some(gateway) = &passing_on {
+                gateway.hold_agents_back(notice.newest_agents);
                 gateway.pass_on(notice.text);
             }
         };
@@ -164,6 +165,10 @@ impl Daemon {
                 let noticing = gateway.clone();
                 keep("watching pull requests", move || {
                     watching.clone().watch_prs()
+                });
+                let checking = gateway.clone();
+                keep("looking for newer agents", move || {
+                    checking.clone().watch_agents()
                 });
                 let learning = gateway.clone();
                 keep("watching skills", move || learning.clone().watch_skills());
@@ -417,8 +422,9 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
             log_error("couldn't take meh's hooks out of Antigravity", removed);
         }
         for of in used.iter().copied() {
-            let may_look = !desk.state().no_updates;
-            let updated = installer.update(of, may_look, !desk.is_working(of)).await;
+            let is_automatic = !desk.state().no_updates;
+            let is_idle = !desk.is_working(of);
+            let updated = installer.update(of, is_automatic, is_idle).await;
             log_error("couldn't update an agent", updated);
         }
         let here = installer.now().installed;
@@ -443,13 +449,16 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
         loop {
             tokio::select! {
                 () = &mut sleep => break,
+                () = installer.has_news() => break,
                 () = desk.agents_changed() => {
                     if desk.used_agents() != used {
                         break;
                     }
                 }
                 () = tokio::time::sleep(GLANCE) => {
-                    if desk.signs_of_sign_ins() != signs || desk.used_agents() != used {
+                    let has_come_idle =
+                        |of: &Harness| installer.waits_to_change_over(*of) && !desk.is_working(*of);
+                    if used.iter().any(has_come_idle) || desk.signs_of_sign_ins() != signs || desk.used_agents() != used {
                         break;
                     }
                 }

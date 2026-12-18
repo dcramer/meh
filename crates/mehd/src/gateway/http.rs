@@ -21,10 +21,10 @@ use meh_link::{
     api::{
         AddProfiles, AddProject, AskOutside, AskedUpdate, BecomeWorker, BuildPart, BuildTaken,
         CallService, ChatGptStarted, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn,
-        ForThread, GitHubRepository, Index, Linked, MoveGateway, Moved, News, OLDEST_API,
-        OfferBuilds, Offered, PairFinish, PairStart, Problem, Report, SetSecret, Settle, SignIn,
-        SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets, TurnPage,
-        UpdateDevices, UpdateSkills, WantCode, WorkerCommand,
+        ForThread, GitHubRepository, Index, Linked, MoveGateway, Moved, NewestAgent, News,
+        OLDEST_API, OfferBuilds, Offered, PairFinish, PairStart, Problem, Report, SetSecret,
+        Settle, SignIn, SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets,
+        TurnPage, UpdateDevices, UpdateSkills, WantCode, WhichAgent, WorkerCommand,
     },
     client::{SYSTEM, USER_AGENT},
     listen::{Guest, Limits, Strangers, encrypt},
@@ -229,6 +229,8 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/builds", post(offer_builds))
         .route("/v1/builds/{sum}", post(take_build_part))
         .route("/v1/updates", post(update_devices))
+        .route("/v1/agents/check", post(check_agent))
+        .route("/v1/agents/update", post(update_agent))
         .route("/v1/projects", post(add_project))
         .route("/v1/profiles", post(add_profiles))
         .route("/v1/projects/{project}/secrets", post(set_secret))
@@ -488,6 +490,26 @@ async fn update_devices(
 ) -> Result<Json<BTreeMap<DeviceId, AskedUpdate>>> {
     gateway.may_update(device, &devices)?;
     let updating = async move { gateway.update_devices(device, devices).await };
+    let updated = tokio::spawn(updating.in_current_span()).await;
+    updated.map_err(io::Error::other)?.map(Json)
+}
+
+async fn check_agent(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Json(WhichAgent { harness }): Json<WhichAgent>,
+) -> Result<Json<NewestAgent>> {
+    let checking = async move { gateway.check_agent(device, harness).await };
+    let checked = tokio::spawn(checking.in_current_span()).await;
+    checked.map_err(io::Error::other)?.map(Json)
+}
+
+async fn update_agent(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Json(WhichAgent { harness }): Json<WhichAgent>,
+) -> Result<Json<BTreeMap<DeviceId, String>>> {
+    let updating = async move { gateway.update_agent(device, harness).await };
     let updated = tokio::spawn(updating.in_current_span()).await;
     updated.map_err(io::Error::other)?.map(Json)
 }

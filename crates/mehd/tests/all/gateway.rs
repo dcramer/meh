@@ -398,6 +398,7 @@ impl Net {
             "atlas",
             openai,
             github_at(github),
+            Default::default(),
         )
         .unwrap();
         let listening = http::serve(gateway.clone(), &["127.0.0.1:0".parse().unwrap()])

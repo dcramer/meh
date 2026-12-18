@@ -46,6 +46,7 @@ pictures. Do it before saying a change to a screen is done.
   a message starts with, and Codex says which it uses. Both are in the work behind the answer.
 - With `--github`, `LOOK_REPOS=130` gives the pretend account that many more repositories, and `LOOK_GITHUB=down` makes
   its lists fail.
+- Agents are up to date. For one that isn't, start it with `MEH_PRETEND_NEWEST_AGENT=9.0.0`. **Update now** says why it can't.
 - The device shows how busy this computer really is. For another load, start it with `MEH_PRETEND_LOAD` set to a
   `Load` from `crates/meh-link/src/load.rs`, as JSON.
 

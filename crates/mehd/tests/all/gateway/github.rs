@@ -510,7 +510,15 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
     let (own, key) = (gateway.id(), gateway.key().clone());
     let folder = remote.net.dir.join("atlas");
     let nowhere = NOWHERE.to_owned();
-    let again = Gateway::open_with(&folder, own, key, "atlas", nowhere, github_at(&github.at));
+    let again = Gateway::open_with(
+        &folder,
+        own,
+        key,
+        "atlas",
+        nowhere,
+        github_at(&github.at),
+        Default::default(),
+    );
     let again = again.unwrap();
     assert!(again.index().github.is_signed_in());
     assert_eq!(again.github_token().unwrap().unwrap().0, "gho-2");
@@ -520,7 +528,15 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
         app: None,
         ..github_at(&github.at)
     };
-    let without = Gateway::open_with(&folder, own, key, "atlas", NOWHERE.to_owned(), without);
+    let without = Gateway::open_with(
+        &folder,
+        own,
+        key,
+        "atlas",
+        NOWHERE.to_owned(),
+        without,
+        Default::default(),
+    );
     let without = without.unwrap();
     without.end_github_soon();
     without.renew_github().await;

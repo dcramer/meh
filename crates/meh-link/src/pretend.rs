@@ -1,4 +1,4 @@
-use crate::load::Load;
+use crate::{load::Load, release::Version};
 use std::time::Duration;
 
 pub fn load() -> Option<Load> {
@@ -28,4 +28,10 @@ pub fn wait_for_start() -> Option<Duration> {
     let seconds = cfg!(debug_assertions).then(|| seconds.parse())?;
     let seconds = seconds.expect("MEH_PRETEND_WAIT_FOR_START is a number of seconds");
     Some(Duration::from_secs(seconds))
+}
+
+pub fn newest_agent() -> Option<Version> {
+    let version = std::env::var("MEH_PRETEND_NEWEST_AGENT").ok()?;
+    let version = cfg!(debug_assertions).then(|| version.parse())?;
+    Some(version.expect("MEH_PRETEND_NEWEST_AGENT is a version"))
 }

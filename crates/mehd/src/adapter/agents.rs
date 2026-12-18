@@ -28,7 +28,7 @@ use meh_proto::{
 };
 use reqwest::StatusCode;
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -58,7 +58,9 @@ impl Programs {
 
 struct Started {
     agent: Box<dyn Agent>,
-    _keeps_its_files: Program,
+    harness: Harness,
+    program: Program,
+    installer: Arc<Installer>,
 }
 
 impl Agent for Started {
@@ -108,6 +110,11 @@ impl Agent for Started {
 
     fn can_rest(&self) -> bool {
         self.agent.can_rest()
+    }
+
+    fn is_outdated(&self) -> bool {
+        let now = self.installer.ready(self.harness);
+        now.is_some_and(|now| now.version > self.program.version)
     }
 }
 
@@ -365,7 +372,9 @@ impl Agents {
         };
         let started = Started {
             agent,
-            _keeps_its_files: program,
+            harness,
+            program,
+            installer: self.programs.installer.clone(),
         };
         Ok((Box::new(started), outputs))
     }
@@ -575,6 +584,17 @@ impl Launcher for Agents {
 
     fn install(&self, harness: Harness) -> Reply<'_, ()> {
         Box::pin(async move { self.programs.need(harness).await.map(drop) })
+    }
+
+    fn hear_newest(&self, newest: BTreeMap<String, String>) {
+        let named = |of: Harness| Some((of, newest.get(of.name())?.parse().ok()?));
+        let newest = Harness::ALL.into_iter().filter_map(named).collect();
+        self.programs.installer.hear_newest(&newest);
+    }
+
+    fn update(&self, harness: Harness) -> Result<(), String> {
+        let asked = self.programs.installer.ask_for_newest(harness);
+        asked.map_err(|error| error.to_string())
     }
 
     fn node(&self) -> Reply<'_, PathBuf> {

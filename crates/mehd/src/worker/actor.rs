@@ -1111,7 +1111,11 @@ impl Actor {
         let news = queued.and_then(|_| self.local.nudge.take());
         self.local.notes.extend(news.clone());
         along.join(&mut content, queued.is_none());
-        if self.agent_is_gone() {
+        let is_outdated = self.agent_is_outdated();
+        if is_outdated {
+            self.close_agent().await;
+        }
+        if is_outdated || self.agent_is_gone() {
             self.leave_agent();
         }
         let (mut is_new, mut notes_wait, mut left_out) = (false, false, vec![]);

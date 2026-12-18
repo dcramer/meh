@@ -39,6 +39,14 @@ impl Actor {
         tracing::info!("gen_ai.conversation.id" = %self.thread, "stopped an idle agent");
     }
 
+    pub(super) fn agent_is_outdated(&self) -> bool {
+        let has_more = !self.summary.background.is_empty() || !self.summary.wake_ups.is_empty();
+        let agent = self.agent.as_ref().filter(|_| !has_more);
+        agent.is_some_and(|(agent, outputs)| {
+            outputs.is_empty() && agent.can_rest() && agent.is_outdated()
+        })
+    }
+
     pub(super) async fn close_agent(&mut self) {
         let Some((agent, _)) = &mut self.agent else {
             return;

@@ -1123,6 +1123,9 @@ impl Desk {
                 }
                 fine(())
             }),
+            WorkerCommand::UpdateAgent(update) => {
+                answer_now(update, |its| self.0.launcher.update(its.harness))
+            }
             WorkerCommand::Models(models) => answer(models, |its| self.models(its.profile)).await,
             WorkerCommand::Skills(skills) => answer(skills, |its| self.list_skills(its)).await,
             WorkerCommand::SetKey(set) => {
@@ -1502,6 +1505,10 @@ impl Session {
             }),
             What::Notice(notice) => answer_now(notice, |its| {
                 desk.updates().take_notice(&its.notice).map_err(say)
+            }),
+            What::NewestAgents(agents) => answer_now(agents, |its| {
+                desk.launcher().hear_newest(its.newest);
+                fine(())
             }),
             What::Lend(lend) => answer_now(lend, |its| {
                 desk.set_lent(its.lent);

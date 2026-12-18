@@ -1,3 +1,5 @@
+mod agent;
+
 use crate::{
     groups::Grouped,
     look::look,
@@ -124,6 +126,7 @@ impl Shell {
                     .child(ui::quiet(who, cx)),
             )
             .children(used)
+            .children(self.agent_mark(id, profile.harness, cx))
             .children(profile.group.map(|group| ui::tag(group, true, cx)))
             .children(sign_in);
         let top = div()
@@ -182,6 +185,7 @@ impl Shell {
         content.extend(self.render_limits_of(id, &profile, cx));
         content.push(self.render_used(id, cx));
         content.push(group([self.group_row(Grouped::Profile(id), cx)]));
+        content.extend(self.render_agent(profile.harness, cx));
         content
     }
 

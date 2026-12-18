@@ -6,7 +6,7 @@ use crate::{adapter::agents::Programs, home::Home, search_path, update::trial};
 use agent_versions::oldest;
 use google::{Downloads, GoogleError};
 use meh_link::{
-    api::AgentVersion,
+    api::{AgentVersion, NextAgent},
     release::{FetchError, Version, download},
 };
 use meh_proto::profile::Harness;
@@ -22,8 +22,7 @@ use std::{
 };
 use tokio::{
     process::Command,
-    sync::{Mutex, MutexGuard, watch},
-    time::Instant,
+    sync::{Mutex, MutexGuard, Notify, watch},
 };
 
 const PACKAGE: &str = include_str!("../../../agents/package.json");
@@ -67,6 +66,8 @@ pub enum InstallError {
     Held,
     #[error("{0} doesn't start on this device")]
     Broken(String),
+    #[error("MEH_AGENTS decides which one runs on this device")]
+    Given,
     #[error("it isn't in the folder MEH_AGENTS points at")]
     NotGiven,
     #[error("MEH_AGENTS points at {has}, and meh needs {needs}")]
@@ -152,7 +153,7 @@ pub struct Sources {
 }
 
 impl Sources {
-    async fn newest(&self, of: Harness) -> Result<Version> {
+    pub async fn newest(&self, of: Harness) -> Result<Version> {
         Ok(match on_npm(of) {
             Some(agent) => self.npm.newest(agent).await?,
             None => self.google.newest(system()?).await?,
@@ -229,10 +230,20 @@ pub struct Installer {
     now: watch::Sender<Agents>,
     in_use: std::sync::Mutex<BTreeMap<String, Weak<()>>>,
     most: std::sync::Mutex<BTreeMap<Harness, Version>>,
+    updating: std::sync::Mutex<BTreeMap<Harness, Updating>>,
+    has_news: Notify,
     sidecar_turn: Mutex<()>,
-    claude_turn: Mutex<Option<Instant>>,
-    codex_turn: Mutex<Option<Instant>>,
-    antigravity_turn: Mutex<Option<Instant>>,
+    claude_turn: Mutex<()>,
+    codex_turn: Mutex<()>,
+    antigravity_turn: Mutex<()>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Updating {
+    newest: Option<Version>,
+    is_asked: bool,
+    fetching: Option<Version>,
+    problem: Option<(Version, String)>,
 }
 
 impl Installer {
@@ -245,6 +256,8 @@ impl Installer {
             now: watch::Sender::default(),
             in_use: std::sync::Mutex::default(),
             most: std::sync::Mutex::default(),
+            updating: std::sync::Mutex::default(),
+            has_news: Notify::new(),
             sidecar_turn: Mutex::default(),
             claude_turn: Mutex::default(),
             codex_turn: Mutex::default(),
@@ -285,7 +298,7 @@ impl Installer {
         self.sidecar_folder().join("claude.mjs")
     }
 
-    fn turn(&self, of: Harness) -> &Mutex<Option<Instant>> {
+    fn turn(&self, of: Harness) -> &Mutex<()> {
         match of {
             Harness::ClaudeCode => &self.claude_turn,
             Harness::Codex => &self.codex_turn,
@@ -350,9 +363,14 @@ impl Installer {
             .into_iter()
             .filter_map(|of| Some((of, self.ready(of)?)));
         let ready: BTreeMap<_, _> = ready.collect();
+        let is_pretend = meh_link::pretend::newest_agent().is_some();
         let versions = ready.iter().filter_map(|(of, program)| {
-            let version = program.version?.to_string();
-            let about = AgentVersion { version };
+            let version = program.version?;
+            let about = AgentVersion {
+                version: version.to_string(),
+                next: self.next(*of, version),
+                is_given: self.given && !is_pretend,
+            };
             Some((*of, about))
         });
         let versions: BTreeMap<_, _> = versions.collect();
@@ -367,6 +385,79 @@ impl Installer {
             now.outdated = outdated;
             *now != before
         });
+    }
+
+    fn next(&self, of: Harness, has: Version) -> Option<NextAgent> {
+        let its = self.updating(of);
+        let is_newer = |version: &Version| *version > has;
+        let waiting = self.may_change_over_to(of);
+        if let Some((version, name)) = waiting.filter(|(version, _)| is_newer(version)) {
+            return Some(NextAgent {
+                version: version.to_string(),
+                by_ms: self.changes_over_by_ms(&name),
+                problem: None,
+            });
+        }
+        if let Some(version) = its.fetching.filter(is_newer) {
+            return Some(NextAgent {
+                version: version.to_string(),
+                ..NextAgent::default()
+            });
+        }
+        let (version, problem) = its.problem.filter(|(version, _)| is_newer(version))?;
+        Some(NextAgent {
+            version: version.to_string(),
+            by_ms: None,
+            problem: Some(problem),
+        })
+    }
+
+    fn changes_over_by_ms(&self, name: &str) -> Option<u64> {
+        let since = std::fs::metadata(self.all.join(name))
+            .ok()?
+            .modified()
+            .ok()?;
+        let since = since.duration_since(std::time::UNIX_EPOCH).ok()?;
+        u64::try_from((since + DAY).as_millis()).ok()
+    }
+
+    fn updating(&self, of: Harness) -> Updating {
+        let updating = self.updating.lock().unwrap();
+        updating.get(&of).cloned().unwrap_or_default()
+    }
+
+    fn note(&self, of: Harness, note: impl FnOnce(&mut Updating)) {
+        note(self.updating.lock().unwrap().entry(of).or_default());
+    }
+
+    pub fn hear_newest(&self, newest: &BTreeMap<Harness, Version>) {
+        for (of, version) in newest {
+            self.note(*of, |its| its.newest = Some(*version));
+        }
+        self.has_news.notify_one();
+    }
+
+    pub fn ask_for_newest(&self, of: Harness) -> Result<()> {
+        if self.given {
+            return Err(InstallError::Given);
+        }
+        self.note(of, |its| its.is_asked = true);
+        self.has_news.notify_one();
+        Ok(())
+    }
+
+    pub async fn has_news(&self) {
+        self.has_news.notified().await;
+    }
+
+    pub fn waits_to_change_over(&self, of: Harness) -> bool {
+        !self.given && self.may_change_over_to(of).is_some()
+    }
+
+    fn may_change_over_to(&self, of: Harness) -> Option<(Version, String)> {
+        let most = self.most(of);
+        let mut waiting = self.waiting(of).into_iter();
+        waiting.rfind(|(version, _)| most.is_none_or(|most| *version <= most))
     }
 
     pub fn take_at_most(&self, most: BTreeMap<Harness, Version>) {
@@ -402,8 +493,8 @@ impl Installer {
             None if self.given => Err(self.what_the_folder_lacks(of)),
             None => {
                 self.expect(&[of].into());
-                let mut looked = self.turn(of).lock().await;
-                self.bring(of, &mut looked).await
+                let _turn = self.turn(of).lock().await;
+                self.bring(of).await
             }
         };
         self.settle();
@@ -428,33 +519,25 @@ impl Installer {
             })
     }
 
-    async fn bring(&self, of: Harness, looked: &mut Option<Instant>) -> Result<Program> {
+    async fn bring(&self, of: Harness) -> Result<Program> {
         if of == Harness::ClaudeCode {
             self.install_sidecar().await?;
         }
         if let Some(program) = self.ready(of) {
             return Ok(program);
         }
-        self.get_newest(of, looked).await?;
+        self.get_newest(of).await?;
         let program = self.ready(of);
         program.ok_or_else(|| InstallError::Broken(of.name().to_owned()))
     }
 
-    fn waiting_and_new_enough(&self, of: Harness) -> Option<(Version, String)> {
-        let most = self.most(of);
-        let may_run =
-            |version: Version| version >= oldest(of) && most.is_none_or(|most| version <= most);
-        let mut waiting = self.waiting(of).into_iter();
-        waiting.rfind(|(version, _)| may_run(*version))
-    }
-
-    async fn get_newest(&self, of: Harness, looked: &mut Option<Instant>) -> Result<()> {
-        if let Some((version, next)) = self.waiting_and_new_enough(of) {
+    async fn get_newest(&self, of: Harness) -> Result<()> {
+        let waiting = self.may_change_over_to(of);
+        if let Some((version, next)) = waiting.filter(|(version, _)| *version >= oldest(of)) {
             let copy = self.all.join(copy_name(of, version));
             return Ok(tokio::fs::rename(self.all.join(next), copy).await?);
         }
         let newest = self.newest(of).await?;
-        *looked = Some(Instant::now());
         if newest < oldest(of) {
             return Err(InstallError::NothingNewer(newest));
         }
@@ -518,36 +601,63 @@ impl Installer {
         Ok(tokio::fs::rename(&partial, self.all.join(name)).await?)
     }
 
-    pub async fn update(&self, of: Harness, may_look: bool, is_idle: bool) -> Result<()> {
-        let mut looked = self.turn(of).lock().await;
+    pub async fn update(&self, of: Harness, is_automatic: bool, is_idle: bool) -> Result<()> {
+        let _turn = self.turn(of).lock().await;
         let Some((has, _)) = self.newest_copy(of).filter(|_| !self.given) else {
             return Ok(());
         };
-        if may_look && looked.is_none_or(|at| at.elapsed() >= DAY) {
-            let newest = match self.newest(of).await {
-                Err(InstallError::Held) => has,
-                newest => newest?,
-            };
-            let next = next_name(of, newest);
-            if newest > has && !self.all.join(&next).is_dir() {
-                self.fetch(of, newest, &next).await?;
+        let fetched = match self.newest_told(of) {
+            Some(newest) if newest > has && (is_automatic || self.updating(of).is_asked) => {
+                self.fetch_next(of, newest).await
             }
-            *looked = Some(Instant::now());
-        }
-        let most = self.most(of);
+            _ => Ok(()),
+        };
+        let is_asked = self.stop_asking(of);
         for (version, next) in self.waiting(of) {
-            if most.is_some_and(|most| version > most) {
+            if self.most(of).is_some_and(|most| version > most) {
                 continue;
             }
             let next = self.all.join(next);
             let since = std::fs::metadata(&next).and_then(|about| about.modified());
             let waited = since.ok().and_then(|since| since.elapsed().ok());
-            if is_idle || waited.is_some_and(|waited| waited >= DAY) {
+            if is_idle || is_asked || waited.is_some_and(|waited| waited >= DAY) {
                 tokio::fs::rename(next, self.all.join(copy_name(of, version))).await?;
             }
         }
         self.settle();
-        Ok(())
+        fetched
+    }
+
+    fn stop_asking(&self, of: Harness) -> bool {
+        let mut updating = self.updating.lock().unwrap();
+        let its = updating.get_mut(&of);
+        its.is_some_and(|its| std::mem::take(&mut its.is_asked))
+    }
+
+    fn newest_told(&self, of: Harness) -> Option<Version> {
+        let newest = self.updating(of).newest?;
+        match self.most(of) {
+            Some(most) if newest > most => on_npm(of).map(|_| most),
+            _ => Some(newest),
+        }
+    }
+
+    async fn fetch_next(&self, of: Harness, newest: Version) -> Result<()> {
+        let next = next_name(of, newest);
+        if self.all.join(&next).is_dir() {
+            return Ok(());
+        }
+        self.note(of, |its| {
+            (its.fetching, its.problem) = (Some(newest), None);
+        });
+        self.settle();
+        let fetched = self.fetch(of, newest, &next).await;
+        let is_newer_still = matches!(fetched, Err(InstallError::Google(GoogleError::Moved)));
+        let failed = fetched.as_ref().err().filter(|_| !is_newer_still);
+        let problem = failed.map(|error| (newest, error.to_string()));
+        self.note(of, |its| (its.fetching, its.problem) = (None, problem));
+        self.settle();
+        fetched
     }
 
     fn nobody_is_installing(&self) -> Option<Turns<'_>> {
@@ -598,7 +708,7 @@ impl Installer {
     }
 }
 
-type Turns<'a> = (MutexGuard<'a, ()>, Vec<MutexGuard<'a, Option<Instant>>>);
+type Turns<'a> = (MutexGuard<'a, ()>, Vec<MutexGuard<'a, ()>>);
 
 fn given(folder: &Path, of: Harness) -> Option<Program> {
     let Some(agent) = on_npm(of) else {
@@ -803,7 +913,7 @@ async fn finish(mut command: Command, doing: &str) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::install::agent_versions::tests::pretend;
     use aws_lc_rs::{
@@ -880,17 +990,17 @@ mod tests {
     const NEW: Version = Version::new(0, 200, 0);
     const NEWER: Version = Version::new(0, 201, 0);
 
-    struct Npm {
+    pub struct Npm {
         key: EcdsaKeyPair,
         at: String,
-        newest: std::sync::Mutex<Version>,
+        pub newest: std::sync::Mutex<Version>,
         asked: std::sync::Mutex<Vec<String>>,
-        forged: std::sync::Mutex<bool>,
+        pub forged: std::sync::Mutex<bool>,
         says: std::sync::Mutex<Option<Version>>,
     }
 
     impl Npm {
-        async fn start() -> Arc<Self> {
+        pub async fn start() -> Arc<Self> {
             let random = SystemRandom::new();
             let kind = &ECDSA_P256_SHA256_ASN1_SIGNING;
             let key = EcdsaKeyPair::generate_pkcs8(kind, &random).unwrap();
@@ -964,6 +1074,15 @@ mod tests {
             }}))
         }
 
+        pub fn sources(&self) -> Sources {
+            Sources {
+                npm: self.registry(),
+                google: Downloads {
+                    at: self.at.clone(),
+                },
+            }
+        }
+
         async fn manifest(
             State(npm): State<Arc<Self>>,
             axum::extract::Path(name): axum::extract::Path<String>,
@@ -1026,10 +1145,7 @@ mod tests {
             let (home, npm) = (scratch("installer"), Npm::start().await);
             let all = home.join("agents");
             std::fs::create_dir_all(&all).unwrap();
-            let sources = Sources {
-                npm: npm.registry(),
-                google: Downloads { at: npm.at.clone() },
-            };
+            let sources = npm.sources();
             let installer = Installer::new(all, home.join("node"), sources);
             Self {
                 home,
@@ -1071,6 +1187,17 @@ mod tests {
         assert_eq!(bench.folders(), ["codex-0.200.0"]);
     }
 
+    impl Bench {
+        fn hears(&self, of: Harness, newest: Version) {
+            *self.npm.newest.lock().unwrap() = newest;
+            self.installer.hear_newest(&[(of, newest)].into());
+        }
+
+        fn next(&self) -> Option<NextAgent> {
+            self.installer.now().versions[&CODEX].next.clone()
+        }
+    }
+
     #[tokio::test]
     async fn it_is_updated_once_nothing_runs_on_it() {
         let bench = Bench::new().await;
@@ -1078,26 +1205,52 @@ mod tests {
         let running = bench.need().await;
         *bench.npm.newest.lock().unwrap() = NEWER;
         installer.update(CODEX, true, true).await.unwrap();
-        assert_eq!(bench.folders(), ["codex-0.200.0"], "it looks once a day");
+        assert_eq!(bench.folders(), ["codex-0.200.0"], "nobody told it");
 
-        *installer.codex_turn.lock().await = None;
+        bench.hears(CODEX, NEWER);
         installer.update(CODEX, false, true).await.unwrap();
         assert_eq!(bench.folders(), ["codex-0.200.0"], "updates are off");
+        assert_eq!(bench.next(), None);
 
         installer.update(CODEX, true, false).await.unwrap();
         assert_eq!(bench.folders(), ["codex-0.200.0", "next-codex-0.201.0"]);
         assert_eq!(bench.need().await.version, Some(NEW));
+        assert!(installer.waits_to_change_over(CODEX));
+        let next = bench.next().unwrap();
+        assert_eq!((next.version.as_str(), next.problem), ("0.201.0", None));
+        let left = next.by_ms.unwrap() - crate::now_ms();
+        assert!((DAY.as_millis() - 60_000..=DAY.as_millis()).contains(&left.into()));
         installer.keep_only(&[CODEX].into(), false).await;
         assert_eq!(bench.folders().len(), 2, "both stay");
 
         installer.update(CODEX, true, true).await.unwrap();
         assert_eq!(bench.folders(), ["codex-0.200.0", "codex-0.201.0"]);
         assert_eq!(bench.need().await.version, Some(NEWER));
+        assert_eq!(bench.next(), None);
+        assert!(!installer.waits_to_change_over(CODEX));
         installer.keep_only(&[CODEX].into(), false).await;
         assert_eq!(bench.folders().len(), 2, "a running thread keeps its own");
         drop(running);
         installer.keep_only(&[CODEX].into(), false).await;
         assert_eq!(bench.folders(), ["codex-0.201.0"]);
+    }
+
+    #[tokio::test]
+    async fn one_you_ask_for_changes_over_while_others_run_and_with_updates_off() {
+        let bench = Bench::new().await;
+        let installer = &bench.installer;
+        let running = bench.need().await;
+        bench.hears(CODEX, NEWER);
+        installer.ask_for_newest(CODEX).unwrap();
+        installer.has_news().await;
+        installer.update(CODEX, false, false).await.unwrap();
+        assert_eq!(bench.folders(), ["codex-0.200.0", "codex-0.201.0"]);
+        assert_eq!(bench.need().await.version, Some(NEWER));
+        assert_eq!(running.version, Some(NEW));
+
+        bench.hears(CODEX, Version::new(0, 202, 0));
+        installer.update(CODEX, false, false).await.unwrap();
+        assert_eq!(bench.need().await.version, Some(NEWER), "it was asked once");
     }
 
     #[tokio::test]
@@ -1109,16 +1262,17 @@ mod tests {
 
         hold(NEW);
         assert_eq!(bench.need().await.version, Some(NEW));
-        *installer.codex_turn.lock().await = None;
+        bench.hears(CODEX, NEWER);
         installer.update(CODEX, true, true).await.unwrap();
         assert_eq!(bench.folders(), ["codex-0.200.0"]);
 
         installer.take_at_most(BTreeMap::new());
-        *installer.codex_turn.lock().await = None;
         installer.update(CODEX, true, false).await.unwrap();
         hold(NEW);
+        assert!(!installer.waits_to_change_over(CODEX));
         installer.update(CODEX, true, true).await.unwrap();
         assert_eq!(bench.folders(), ["codex-0.200.0", "next-codex-0.201.0"]);
+        assert_eq!(bench.next(), None);
 
         hold(Version::new(0, 1, 0));
         installer.update(CODEX, true, true).await.unwrap();
@@ -1137,7 +1291,8 @@ mod tests {
         bench.installer.take_at_most(BTreeMap::new());
         drop(bench.installer.need(of).await.unwrap());
         bench.installer.take_at_most(most);
-        *bench.installer.antigravity_turn.lock().await = None;
+        let newer = [(of, Version::new(1, 6, 0))].into();
+        bench.installer.hear_newest(&newer);
         bench.installer.update(of, true, true).await.unwrap();
         assert_eq!(bench.folders(), ["antigravity-1.5.99"]);
     }
@@ -1182,14 +1337,19 @@ mod tests {
     async fn one_that_doesnt_start_never_replaces_one_that_does() {
         let bench = Bench::new().await;
         drop(bench.need().await);
-        *bench.npm.newest.lock().unwrap() = NEWER;
+        bench.hears(CODEX, NEWER);
         *bench.npm.says.lock().unwrap() = Some(NEW);
-        *bench.installer.codex_turn.lock().await = None;
         let broken = bench.installer.update(CODEX, true, true).await;
         assert_eq!(
             broken.unwrap_err().to_string(),
             "Codex 0.201.0 doesn't start on this device"
         );
+        let next = NextAgent {
+            version: "0.201.0".to_owned(),
+            by_ms: None,
+            problem: Some("Codex 0.201.0 doesn't start on this device".to_owned()),
+        };
+        assert_eq!(bench.next(), Some(next));
         assert_eq!(bench.folders(), ["codex-0.200.0"]);
         assert_eq!(bench.need().await.version, Some(NEW));
     }
@@ -1278,6 +1438,8 @@ mod tests {
         has("0.149.0");
         let said = needs().await.unwrap_err().to_string();
         assert_eq!(said, "MEH_AGENTS points at 0.149.0, and meh needs 0.150.0");
+        let asked = installer.ask_for_newest(CODEX).unwrap_err().to_string();
+        assert_eq!(asked, "MEH_AGENTS decides which one runs on this device");
         assert_eq!(installer.now().failed, [(CODEX, said)].into());
         has("0.150.0");
         needs().await.unwrap();

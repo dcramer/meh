@@ -13,7 +13,7 @@ import Steps from "../../../drawings/Steps.astro";
 | **The app** | When it starts, then every 6 hours | When you restart or quit it |
 | **mehd on the gateway** | Every 6 hours, or when an app connects that comes with a newer one | Once no turn is running there |
 | **mehd on workers** | They follow the gateway | The same, on each |
-| **Agents** | Once a day, on each device | Once no turn is running on that agent |
+| **Agents** | Every hour, on the gateway | Once no turn is running on that agent, or after a day |
 | **[Extensions](/docs/extensions/) from meh** | They come with the app | Right away, unless it wants to do more than you agreed to |
 
 ## mehd
@@ -65,16 +65,28 @@ finishes. One that was off gets an hour to update by itself first. There's no su
 ## Agents
 
 meh installs its own copy of each agent you use, on every device that needs it, and keeps it current. New models
-show up by themselves, usually within a day. You don't pick versions, and there's nothing to set per device. An agent
-takes 300 to 400 MB on each.
+show up by themselves. You don't pick versions, and there's nothing to set per device. An agent takes 300 to 400 MB on
+each.
+
+Your gateway asks where the agent comes from, npm or Google, and tells every device. Each downloads the new version right
+away and changes over once no turn is running on that agent, or after a day even if one is. A turn that's running
+finishes on the old version, and the thread's next one is on the new, unless the old one left something running in the
+background.
+
+**A profile's page shows all of it,** under the agent's name: the version, when your gateway last checked, and which
+devices are behind and what each is waiting for. In **Settings > Profiles**, a ring marks one with an update.
+
+- **Check now** asks right away.
+- **Update now** updates every device that's online without waiting for quiet. Nothing that's running stops.
 
 - **A device that doesn't have an agent yet** gets it when you sign in there, or with a thread's first message.
-- **An agent that's too old for meh** doesn't wait for the daily look. It's updated before the next thread. When that
+- **An agent that's too old for meh** doesn't wait for quiet. It's updated before the next thread. When that
   doesn't work, the thread and **Settings > Devices** say why, and meh keeps trying.
 - **An agent you installed yourself** stays as it is, for your terminal. meh doesn't run it or update it, so the two can
   be different versions. They share its sign-in.
 
-Turn off [**Update automatically**](#by-hand) and agents only update when they're too old for meh.
+Turn off [**Update automatically**](#by-hand) and agents only update when you choose **Update now**, or when they're too
+old for meh. Your gateway still checks, so the profile's page says what's out.
 
 ## What can't happen
 
