@@ -345,7 +345,7 @@ impl SignIns {
             part(challenge, "resource_metadata").and_then(|url| safe_for(server, &url).ok());
         let usual = well_known(server, "oauth-protected-resource");
         for at in named.into_iter().chain(usual) {
-            let Some(found) = self.get::<Resource>(&at).await? else {
+            let Some(found) = self.get::<Resource>(server, &at).await? else {
                 continue;
             };
             let is_its = found.resource.as_deref().is_none_or(|resource| {
@@ -360,7 +360,7 @@ impl SignIns {
     }
 
     async fn issuer(&self, server: &Url, issuer: &str) -> Result<Issuer> {
-        let at = safe_for(server, issuer)?;
+        let at = safe(issuer)?;
         let mut places = well_known(&at, "oauth-authorization-server");
         places.extend(well_known(&at, "openid-configuration"));
         let path = at.path().trim_end_matches('/');
@@ -369,7 +369,7 @@ impl SignIns {
                 .ok(),
         );
         for place in places {
-            let Some(found) = self.get::<Issuer>(&place).await? else {
+            let Some(found) = self.get::<Issuer>(server, &place).await? else {
                 continue;
             };
             if !is_same(&found.issuer, issuer) {
@@ -431,7 +431,8 @@ impl SignIns {
         })
     }
 
-    async fn get<T: DeserializeOwned>(&self, at: &Url) -> Result<Option<T>> {
+    async fn get<T: DeserializeOwned>(&self, server: &Url, at: &Url) -> Result<Option<T>> {
+        let at = &safe_for(server, at.as_str())?;
         let asking = self.http.get(at.clone()).header(ACCEPT, "application/json");
         let reply = asking.send().await.map_err(|_| unreachable(at))?;
         if reply.status().is_server_error() {
@@ -824,9 +825,13 @@ mod tests {
     #[tokio::test]
     async fn signing_in_elsewhere_never_reaches_what_runs_beside_the_gateway() {
         type Lure = fn(&mut Server, &str);
-        let refused: [(&str, Lure); 4] = [
+        let refused: [(&str, Lure); 5] = [
             ("issuer", |server, beside| {
                 server.issuer = format!("{beside}/login");
+            }),
+            ("issuer with an address for a path", |server, beside| {
+                let beside = beside.strip_prefix("https:").unwrap();
+                server.issuer = format!("{}{beside}", server.at);
             }),
             ("authorization", |server, beside| {
                 server.also_says = json!({"authorization_endpoint": format!("{beside}/authorize")});
