@@ -4,6 +4,8 @@ mod archive;
 mod archiving;
 mod chips;
 mod composer;
+#[cfg(all(debug_assertions, target_os = "macos"))]
+mod dock;
 mod edge;
 mod engraving;
 mod escape;
@@ -154,6 +156,8 @@ fn start(
 ) -> anyhow::Result<()> {
     gpui_kit::init(cx);
     look::load_fonts(cx)?;
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    dock::show_own_icon();
     #[cfg(debug_assertions)]
     {
         let asked = |flag: &str| std::env::args().any(|argument| argument == flag);
