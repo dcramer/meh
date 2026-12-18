@@ -1,6 +1,6 @@
 use crate::{
     log_error,
-    mcp::{Cause, Refusal},
+    mcp::{Cause, Client, Era, Refusal},
     now_ms,
     proxy::plain_name,
     worker::Worker,
@@ -95,6 +95,8 @@ pub struct Learned {
     pub hello: Value,
     pub tools: Vec<Value>,
     looked_ms: u64,
+    #[serde(default)]
+    era: Option<Era>,
 }
 
 impl Learned {
@@ -165,15 +167,21 @@ impl Connectors {
         kept.learned.get(&serving.key()).cloned()
     }
 
-    pub fn learn(&self, serving: &Serving, hello: &Value, tools: &[Value]) -> Learned {
+    pub fn era(&self, serving: &Serving) -> Option<Era> {
+        let learned = self.learned(serving).filter(|learned| !learned.is_old());
+        learned.and_then(|learned| learned.era)
+    }
+
+    pub fn learn(&self, serving: &Serving, client: &Client, tools: Vec<Value>) -> Learned {
         let mut kept = self.kept.lock().unwrap();
         if let Source::Connector(id) = serving.source {
             kept.problems.remove(&id);
         }
         let learned = Learned {
-            hello: hello.clone(),
-            tools: tools.to_vec(),
+            hello: client.hello().clone(),
+            tools,
             looked_ms: now_ms(),
+            era: Some(client.era()),
         };
         kept.learned.insert(serving.key(), learned.clone());
         self.save(&kept);

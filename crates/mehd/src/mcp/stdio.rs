@@ -1,4 +1,4 @@
-use super::{Answer, Cause, LARGEST_ANSWER, Refusal, TOO_LARGE};
+use super::{Cause, LARGEST_ANSWER, Refusal, TOO_LARGE, Trouble};
 use crate::{
     processes::Environment,
     rpc::{self, Incoming, Peer, RpcError},
@@ -68,25 +68,30 @@ impl Program {
         })
     }
 
-    pub async fn request(&self, method: &str, params: Value) -> Answer {
+    pub async fn request(&self, method: &str, params: Value) -> Result<Value, Trouble> {
         let asked = self.peer.request(method, params).await;
         asked.map_err(|error| match error {
             RpcError::Closed | RpcError::Unanswered => {
                 "it stopped. Its last words are in mehd's log".into()
             }
             RpcError::TooLarge => TOO_LARGE.into(),
-            RpcError::Refused(code, message) => Refusal {
-                code,
-                ..message.into()
+            RpcError::Refused(code, message, data) => Trouble {
+                refusal: Refusal {
+                    code,
+                    ..message.into()
+                },
+                data,
+                status: None,
+                is_from_the_server: true,
             },
             error @ RpcError::Unlisted(_) => error.to_string().into(),
         })
     }
 
-    pub fn notify(&self, method: &str) -> Result<(), Refusal> {
+    pub fn notify(&self, method: &str, params: Value) -> Result<(), String> {
         self.peer
-            .notify(method, json!({}))
-            .map_err(|error| error.to_string().into())
+            .notify(method, params)
+            .map_err(|error| error.to_string())
     }
 
     pub fn is_closed(&self) -> bool {

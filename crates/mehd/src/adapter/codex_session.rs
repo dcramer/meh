@@ -62,7 +62,7 @@ impl From<SessionError> for NotStarted {
 impl From<SessionError> for NotSent {
     fn from(error: SessionError) -> Self {
         match error {
-            SessionError::Rpc(RpcError::Refused(INVALID_PARAMS, why)) => Self::Never(why),
+            SessionError::Rpc(RpcError::Refused(INVALID_PARAMS, why, _)) => Self::Never(why),
             SessionError::Rpc(error) => error.into(),
             error => Self::Refused(error.to_string()),
         }
@@ -73,7 +73,7 @@ const LET_GO: Duration = Duration::from_secs(20);
 
 fn says_its_gone(error: &RpcError, session: &str) -> bool {
     let words = format!("no rollout found for thread id {session}");
-    *error == RpcError::Refused(INVALID, words)
+    matches!(error, RpcError::Refused(INVALID, said, _) if *said == words)
 }
 
 pub struct Options {
@@ -820,7 +820,10 @@ mod tests {
     #[test]
     fn only_a_session_codex_cant_find_is_gone() {
         let is_gone = |code, words: &str| {
-            says_its_gone(&RpcError::Refused(code, words.to_owned()), "019da681")
+            says_its_gone(
+                &RpcError::Refused(code, words.to_owned(), Value::Null),
+                "019da681",
+            )
         };
         assert!(is_gone(INVALID, "no rollout found for thread id 019da681"));
         let unreadable = "failed to read thread: no rollout found for thread id 019da681";

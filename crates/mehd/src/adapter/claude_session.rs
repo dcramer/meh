@@ -182,7 +182,7 @@ impl Sidecar {
             Err(error) => {
                 self.routes.lock().unwrap().remove(&run);
                 return Err(match error {
-                    RpcError::Refused(NOT_FOUND, _) => NotStarted::SessionGone,
+                    RpcError::Refused(NOT_FOUND, ..) => NotStarted::SessionGone,
                     error => error.to_string().into(),
                 });
             }
@@ -477,7 +477,7 @@ fn input(content: &[Block]) -> Vec<Value> {
 
 fn not_sent(error: RpcError) -> NotSent {
     match error {
-        RpcError::Refused(NOT_RUNNING, _) => NotSent::Stopped,
+        RpcError::Refused(NOT_RUNNING, ..) => NotSent::Stopped,
         error => error.into(),
     }
 }

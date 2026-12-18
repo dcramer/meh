@@ -206,7 +206,7 @@ pub async fn inspect(
     let folder = std::env::temp_dir();
     let asked = json!({"cwd": folder, "mcpServers": []});
     let mut opened = match peer.request("session/new", asked).await {
-        Err(RpcError::Refused(SIGN_IN_NEEDED, _)) if sign_in.cloud.is_none() => {
+        Err(RpcError::Refused(SIGN_IN_NEEDED, ..)) if sign_in.cloud.is_none() => {
             return Ok((None, vec![], None));
         }
         opened => opened?,
@@ -312,11 +312,11 @@ fn refuse(peer: &Peer, id: Value, method: &str) {
 
 async fn resume(peer: &Peer, session: Value) -> Result<Value> {
     let refused = match peer.request("session/resume", session.clone()).await {
-        Err(refused @ RpcError::Refused(INTERNAL | NOT_FOUND, _)) => refused,
+        Err(refused @ RpcError::Refused(INTERNAL | NOT_FOUND, ..)) => refused,
         resumed => return Ok(resumed?),
     };
     match peer.request("session/load", session).await {
-        Err(RpcError::Refused(NOT_FOUND, _)) => Err(SessionError::Gone),
+        Err(RpcError::Refused(NOT_FOUND, ..)) => Err(SessionError::Gone),
         _ => Err(refused.into()),
     }
 }
@@ -479,7 +479,7 @@ impl Pump {
         };
         let error = "Antigravity stopped unexpectedly".to_owned();
         if was_stopped {
-            let gone = Err(RpcError::Refused(INTERNAL, error));
+            let gone = Err(RpcError::Refused(INTERNAL, error, Value::Null));
             let outputs = self.translator.finish(gone, was_stopped, now_ms());
             return self.tell(outputs);
         }
@@ -504,7 +504,7 @@ impl Pump {
         if let Ok(reply) = &result {
             self.translator.count(reply);
         }
-        let is_busy = matches!(result, Err(RpcError::Refused(INTERNAL, _)));
+        let is_busy = matches!(result, Err(RpcError::Refused(INTERNAL, ..)));
         if is_busy && !asked.is_first && !state.asked.is_empty() && !state.was_stopped {
             state.refused.push(asked.prompt);
             return;

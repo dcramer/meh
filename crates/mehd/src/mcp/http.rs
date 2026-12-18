@@ -1,6 +1,9 @@
-use super::{Answer, Cause, LARGEST_ANSWER, Refusal, TOO_LARGE};
+use super::{Cause, LARGEST_ANSWER, Refusal, TOO_LARGE, Trouble};
 use crate::rpc;
-use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
+use reqwest::{
+    Response,
+    header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue},
+};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -11,6 +14,7 @@ use std::{
 };
 
 const NOT_LET_IN: &str = "it says you aren't allowed in";
+const SESSION: &str = "Mcp-Session-Id";
 
 pub struct Address {
     pub url: String,
@@ -25,7 +29,6 @@ pub struct Web {
     settings: &'static str,
     token: Mutex<Option<String>>,
     session: Mutex<Option<HeaderValue>>,
-    protocol: Mutex<Option<String>>,
     next: AtomicU64,
     lost: AtomicBool,
 }
@@ -45,7 +48,7 @@ pub fn same_place_only() -> reqwest::redirect::Policy {
 }
 
 impl Web {
-    pub fn new(address: Address) -> Result<Self, String> {
+    pub fn new(address: &Address) -> Result<Self, String> {
         let mut headers = HeaderMap::new();
         for (name, value) in &address.secrets {
             let name = HeaderName::try_from(name)
@@ -61,11 +64,10 @@ impl Web {
             .build();
         Ok(Self {
             http: http.map_err(|error| error.to_string())?,
-            url: address.url,
+            url: address.url.clone(),
             settings: address.settings,
-            token: Mutex::new(address.token),
+            token: Mutex::new(address.token.clone()),
             session: Mutex::default(),
-            protocol: Mutex::default(),
             next: AtomicU64::new(1),
             lost: AtomicBool::new(false),
         })
@@ -79,20 +81,17 @@ impl Web {
         *self.token.lock().unwrap() = token;
     }
 
-    pub fn speak(&self, protocol: Option<&str>) {
-        *self.protocol.lock().unwrap() = protocol.map(str::to_owned);
-    }
-
-    pub async fn notify(&self, method: &str) -> Result<(), Refusal> {
-        self.post(json!({"jsonrpc": "2.0", "method": method}))
+    pub async fn notify(&self, headers: HeaderMap, method: &str) -> Result<(), Trouble> {
+        self.post(headers, json!({"jsonrpc": "2.0", "method": method}))
             .await
             .map(drop)
     }
 
-    async fn post(&self, message: Value) -> Result<reqwest::Response, Refusal> {
+    async fn post(&self, headers: HeaderMap, message: Value) -> Result<Response, Trouble> {
         let mut request = self
             .http
             .post(&self.url)
+            .headers(headers)
             .header(CONTENT_TYPE, "application/json")
             .header(ACCEPT, "application/json, text/event-stream")
             .body(message.to_string());
@@ -100,10 +99,7 @@ impl Web {
             request = request.bearer_auth(token);
         }
         if let Some(session) = self.session.lock().unwrap().clone() {
-            request = request.header("Mcp-Session-Id", session);
-        }
-        if let Some(protocol) = self.protocol.lock().unwrap().clone() {
-            request = request.header("MCP-Protocol-Version", protocol);
+            request = request.header(SESSION, session);
         }
         let response = request.send().await.map_err(|error| {
             let host = error
@@ -127,41 +123,34 @@ impl Web {
                     false => "Set its secret",
                 };
                 let message = format!("{NOT_LET_IN}. {what} in {}", self.settings);
-                Err(Refusal::because(Cause::NotLetIn, message))
+                Err(Refusal::because(Cause::NotLetIn, message).into())
             }
             404 if self.session.lock().unwrap().is_some() => {
                 self.lost.store(true, Ordering::Relaxed);
                 Err("it forgot this session. Try again".into())
             }
-            status => Err(format!("it answered with an error, {status}").into()),
+            status => Err(turned_away(status, response).await),
         }
     }
 
-    pub async fn request(&self, method: &str, params: Value) -> Answer {
+    pub async fn request(
+        &self,
+        headers: HeaderMap,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, Trouble> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
-        let mut response = self
-            .post(rpc::call(
-                json!({"jsonrpc": "2.0", "id": id, "method": method}),
-                params,
-            ))
-            .await?;
-        if let Some(session) = response.headers().get("Mcp-Session-Id") {
-            *self.session.lock().unwrap() = Some(session.clone());
+        let call = json!({"jsonrpc": "2.0", "id": id, "method": method});
+        let mut response = self.post(headers, rpc::call(call, params)).await?;
+        if method == "initialize" {
+            *self.session.lock().unwrap() = response.headers().get(SESSION).cloned();
         }
         let streams = response
             .headers()
             .get(CONTENT_TYPE)
             .is_some_and(|kind| kind.as_bytes().starts_with(b"text/event-stream"));
-        let lost = |error: reqwest::Error| format!("lost the connection: {error}");
         if !streams {
-            let mut reply = vec![];
-            while let Some(chunk) = response.chunk().await.map_err(lost)? {
-                if reply.len() + chunk.len() > LARGEST_ANSWER {
-                    return Err(TOO_LARGE.into());
-                }
-                reply.extend_from_slice(&chunk);
-            }
-            let reply = serde_json::from_slice(&reply)
+            let reply = serde_json::from_slice(&whole(response).await?)
                 .map_err(|_| "it answered with something that isn't JSON")?;
             return answer(reply, id).unwrap_or_else(|| Err("it answered something else".into()));
         }
@@ -180,18 +169,58 @@ impl Web {
     }
 }
 
-fn answer(mut reply: Value, id: u64) -> Option<Answer> {
+fn lost(error: reqwest::Error) -> String {
+    format!("lost the connection: {error}")
+}
+
+async fn whole(mut response: Response) -> Result<Vec<u8>, String> {
+    let mut all = vec![];
+    while let Some(chunk) = response.chunk().await.map_err(lost)? {
+        if all.len() + chunk.len() > LARGEST_ANSWER {
+            return Err(TOO_LARGE.to_owned());
+        }
+        all.extend_from_slice(&chunk);
+    }
+    Ok(all)
+}
+
+async fn turned_away(status: u16, response: Response) -> Trouble {
+    let said = whole(response).await.unwrap_or_default();
+    let said: Value = serde_json::from_slice(&said).unwrap_or_default();
+    let why = if said["error"]["code"].is_i64() {
+        refused(&said["error"])
+    } else {
+        format!("it answered with an error, {status}").into()
+    };
+    Trouble {
+        status: Some(status),
+        ..why
+    }
+}
+
+fn refused(error: &Value) -> Trouble {
+    let why = error["message"]
+        .as_str()
+        .unwrap_or("it refused without saying why");
+    Trouble {
+        refusal: Refusal {
+            code: error["code"].as_i64().unwrap_or(rpc::INTERNAL),
+            ..why.into()
+        },
+        data: error["data"].clone(),
+        status: None,
+        is_from_the_server: true,
+    }
+}
+
+fn answer(mut reply: Value, id: u64) -> Option<Result<Value, Trouble>> {
     if reply["id"] != id {
         return None;
     }
-    if let Some(error) = reply.get("error") {
-        let why = error["message"]
-            .as_str()
-            .unwrap_or("it refused without saying why");
-        let code = error["code"].as_i64().unwrap_or(rpc::INTERNAL);
-        return Some(Err(Refusal { code, ..why.into() }));
-    }
-    Some(Ok(reply["result"].take()))
+    Some(match reply.get("error") {
+        Some(error) => Err(refused(error)),
+        None => Ok(reply["result"].take()),
+    })
 }
 
 #[derive(Default)]
@@ -244,12 +273,11 @@ mod tests {
             code: -32601,
             ..Refusal::from("Method not found")
         };
-        assert_eq!(answer(refused.clone(), 1), Some(Err(refusal)));
-        assert_eq!(answer(refused, 2), None, "that was for another request");
-        assert_eq!(
-            answer(json!({"id": 1, "result": {"a": 1}}), 1),
-            Some(Ok(json!({"a": 1})))
-        );
+        let why = answer(refused.clone(), 1).unwrap().unwrap_err();
+        assert_eq!(why.refusal, refusal);
+        assert!(answer(refused, 2).is_none(), "that was for another request");
+        let found = answer(json!({"id": 1, "result": {"a": 1}}), 1);
+        assert!(found.is_some_and(|found| found.is_ok_and(|found| found == json!({"a": 1}))));
     }
 
     #[test]
@@ -277,7 +305,7 @@ mod tests {
         }
     }
 
-    async fn asked_of_one_that_never_stops(kind: &'static str, says: &'static str) -> Refusal {
+    async fn asked_of_one_that_never_stops(kind: &'static str, says: &'static str) -> String {
         use axum::{Router, body::Body, routing::post};
         let endless =
             move || async move { ([(CONTENT_TYPE, kind)], Body::from_stream(Endless(says))) };
@@ -285,21 +313,24 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let router = Router::new().route("/", post(endless));
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        let web = Web::new(Address {
+        let web = Web::new(&Address {
             url,
             secrets: BTreeMap::new(),
             token: None,
             settings: "",
         });
-        let asked = web.unwrap().request("tools/call", json!({})).await;
-        asked.unwrap_err()
+        let asked = web
+            .unwrap()
+            .request(HeaderMap::new(), "tools/call", json!({}))
+            .await;
+        asked.unwrap_err().refusal.message
     }
 
     #[tokio::test]
     async fn an_answer_that_never_ends_is_refused() {
         let part = " ".repeat(64 * 1024).leak();
         let refused = asked_of_one_that_never_stops("application/json", part).await;
-        assert_eq!(refused.message, TOO_LARGE);
+        assert_eq!(refused, TOO_LARGE);
     }
 
     #[tokio::test]
@@ -308,7 +339,7 @@ mod tests {
         let event = format!("data: {line}\n").leak();
         for says in [line, event] {
             let refused = asked_of_one_that_never_stops("text/event-stream", says).await;
-            assert_eq!(refused.message, TOO_LARGE);
+            assert_eq!(refused, TOO_LARGE);
         }
     }
 

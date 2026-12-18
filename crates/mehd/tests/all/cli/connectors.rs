@@ -115,43 +115,57 @@ impl Place {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn what_an_agent_speaks_is_between_it_and_meh() {
-    let place = Place::with_a_thread_and("both").await;
-    let mut agent = Agent::start(&place, "Notes");
-    let greeted = agent.probe_then_greet();
-    assert_eq!(agent.speaks, None, "it uses the handshake: {greeted}");
-    let hello = &greeted["result"];
-    assert_eq!(hello["protocolVersion"], "2025-11-25");
-    assert_eq!(
-        hello["capabilities"],
-        json!({"tools": {}, "resources": {}, "completions": {}, "experimental": {"a/b": {}}})
-    );
-    assert_eq!(hello["instructions"], "Look first.");
+    for (speaks, greeted_with, way) in [
+        (
+            "old",
+            &["server/discover", "initialize", "notifications/initialized"][..],
+            "found, the old way",
+        ),
+        ("both", &["server/discover"], "found, the new way"),
+        ("new", &["server/discover"], "found, the new way"),
+    ] {
+        let place = Place::with_a_thread_and(speaks).await;
+        let mut agent = Agent::start(&place, "Notes");
+        let greeted = agent.probe_then_greet();
+        assert_eq!(agent.speaks, None, "it uses the handshake: {greeted}");
+        let hello = &greeted["result"];
+        assert_eq!(hello["protocolVersion"], "2025-11-25");
+        assert_eq!(
+            hello["capabilities"],
+            json!({"tools": {}, "resources": {}, "completions": {}, "experimental": {"a/b": {}}})
+        );
+        assert_eq!(hello["instructions"], "Look first.");
+        assert_eq!(hello["serverInfo"]["name"], "pretend");
 
-    let call = json!({"name": "find", "arguments": {}, "_meta": {
-        "io.modelcontextprotocol/clientInfo": {"name": "agent"}, "progressToken": 7,
-    }});
-    let found = agent.ask("tools/call", call);
-    let text = &found["result"]["content"][0]["text"];
-    assert_eq!(text, "found, the old way", "{found}");
-    let read = agent.ask("resources/read", json!({"uri": "a://b"}));
-    assert_eq!(read["result"]["contents"][0]["text"], "read", "{read}");
-    for own in ["subscriptions/listen", "logging/setLevel", "tasks/list"] {
-        let refused = agent.ask(own, json!({}));
-        assert_eq!(refused["error"]["code"], NO_SUCH_METHOD, "{refused}");
+        let call = json!({"name": "find", "arguments": {}, "_meta": {
+            "io.modelcontextprotocol/clientInfo": {"name": "agent"}, "progressToken": 7,
+        }});
+        let found = agent.ask("tools/call", call);
+        let text = &found["result"]["content"][0]["text"];
+        assert_eq!(text, way, "{found}");
+        let read = agent.ask("resources/read", json!({"uri": "a://b"}));
+        assert_eq!(read["result"]["contents"][0]["text"], "read", "{read}");
+        for own in ["subscriptions/listen", "logging/setLevel", "tasks/list"] {
+            let refused = agent.ask(own, json!({}));
+            assert_eq!(refused["error"]["code"], NO_SUCH_METHOD, "{refused}");
+        }
+
+        let heard = place.heard_by_the_server();
+        let methods = heard.iter().map(|it| it["method"].as_str().unwrap());
+        let expected = [
+            greeted_with,
+            &["tools/list", "tools/call", "resources/read"],
+        ]
+        .concat();
+        assert_eq!(methods.collect::<Vec<_>>(), expected, "{speaks}");
+        let call = heard
+            .iter()
+            .find(|it| it["method"] == "tools/call")
+            .unwrap();
+        let meta = &call["params"]["_meta"];
+        assert_eq!(meta["progressToken"], 7);
+        let who = meta.get("io.modelcontextprotocol/clientInfo");
+        let who = who.map(|who| who["name"].as_str().unwrap());
+        assert_eq!(who, (speaks != "old").then_some("meh"), "{speaks}");
     }
-
-    let heard = place.heard_by_the_server();
-    let methods: Vec<_> = heard
-        .iter()
-        .map(|it| it["method"].as_str().unwrap())
-        .collect();
-    let expected = [
-        "initialize",
-        "notifications/initialized",
-        "tools/list",
-        "tools/call",
-        "resources/read",
-    ];
-    assert_eq!(methods, expected);
-    assert_eq!(heard[3]["params"]["_meta"], json!({"progressToken": 7}));
 }

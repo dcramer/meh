@@ -66,7 +66,7 @@ pub enum RpcError {
     #[error("it sent too much at once")]
     TooLarge,
     #[error("{1}")]
-    Refused(i64, String),
+    Refused(i64, String, Value),
     #[error("meh may not send an agent {0}. docs/terms.md says why")]
     Unlisted(String),
 }
@@ -189,6 +189,7 @@ fn receive(mut message: Value, calls: &Mutex<Calls>, inbox: &mpsc::UnboundedSend
             Err(RpcError::Refused(
                 error["code"].as_i64().unwrap_or(INTERNAL),
                 text.to_owned(),
+                error["data"].clone(),
             ))
         }
         None => Ok(message["result"].take()),
@@ -326,7 +327,10 @@ mod tests {
             peer.request("b", Value::Null)
         );
         assert_eq!(first, Ok("yes".into()));
-        assert_eq!(second, Err(RpcError::Refused(-32601, "no".into())));
+        assert_eq!(
+            second,
+            Err(RpcError::Refused(-32601, "no".into(), Value::Null))
+        );
         let note = Incoming::Notification {
             method: "note".into(),
             params: 1.into(),

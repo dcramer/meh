@@ -318,7 +318,7 @@ impl Agents {
                 };
                 match acp_session::Session::start(stdout, stdin, options).await {
                     Ok((session, outputs)) => (Box::new(Antigravity { session, process }), outputs),
-                    Err(acp_session::SessionError::Rpc(RpcError::Refused(SIGN_IN_NEEDED, _))) => {
+                    Err(acp_session::SessionError::Rpc(RpcError::Refused(SIGN_IN_NEEDED, ..))) => {
                         NotSignedIn::running()
                     }
                     Err(error) => return Err(error.into()),

@@ -156,10 +156,12 @@ impl Proxy {
             return Ok(server.clone());
         }
         *slot = None;
-        let server = Server::start(thread, &setup).await.inspect_err(|error| {
-            desk.connectors().failed(setup.serving.source, error);
-            desk.tell_connectors();
-        })?;
+        let server = Server::start(desk, thread, &setup)
+            .await
+            .inspect_err(|error| {
+                desk.connectors().failed(setup.serving.source, error);
+                desk.tell_connectors();
+            })?;
         let server = Arc::new(server);
         *slot = Some((setup, server.clone()));
         Ok(server)
@@ -196,7 +198,7 @@ impl Proxy {
     pub async fn look(&self, desk: &Desk, setup: &Setup) -> Result<ConnectorUse, String> {
         let source = setup.serving.source;
         let looking = async {
-            let server = Server::start(crate::new_thread(), setup).await?;
+            let server = Server::start(desk, crate::new_thread(), setup).await?;
             server.learn(desk).await
         };
         let learned = looking
@@ -231,7 +233,7 @@ impl Proxy {
         let params = agents_side::without_its_protocol(params);
         let server = self.server(desk, thread, name).await?;
         let first = server.client.request(method, params.clone()).await;
-        if first.is_ok() || !server.client.forgot_us() {
+        if first.is_ok() || !server.client.should_greet_again() {
             return first;
         }
         self.server(desk, thread, name)
@@ -478,11 +480,12 @@ fn read_page(reply: &Value) -> Result<Page, String> {
 }
 
 impl Server {
-    async fn start(thread: ThreadId, setup: &Setup) -> Result<Self, Refusal> {
+    async fn start(desk: &Desk, thread: ThreadId, setup: &Setup) -> Result<Self, Refusal> {
+        let known = desk.connectors().era(&setup.serving);
         let starting = async {
             Ok(Self {
                 serving: setup.serving.clone(),
-                client: Client::connect(setup.place(thread).await).await?,
+                client: Client::connect(&setup.place(thread).await, known).await?,
                 pages: Default::default(),
             })
         };
@@ -493,8 +496,7 @@ impl Server {
 
     async fn learn(&self, desk: &Desk) -> Result<Learned, Refusal> {
         let tools = self.tools(desk).await?;
-        let hello = self.client.hello();
-        Ok(desk.connectors().learn(&self.serving, hello, &tools))
+        Ok(desk.connectors().learn(&self.serving, &self.client, tools))
     }
 
     async fn tools(&self, desk: &Desk) -> Result<Vec<Value>, Refusal> {
@@ -502,8 +504,8 @@ impl Server {
             return Ok(tools);
         }
         let tools = self.client.list_tools().await?;
-        let hello = self.client.hello();
-        desk.connectors().learn(&self.serving, hello, &tools);
+        desk.connectors()
+            .learn(&self.serving, &self.client, tools.clone());
         desk.tell_connectors();
         Ok(tools)
     }

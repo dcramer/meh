@@ -137,7 +137,7 @@ impl Translator {
         let end = match reply {
             _ if was_stopped => TurnEnd::Interrupted,
             Ok(reply) => ended(reply["stopReason"].as_str()),
-            Err(RpcError::Refused(SIGN_IN_NEEDED, _)) => {
+            Err(RpcError::Refused(SIGN_IN_NEEDED, ..)) => {
                 outputs.push(Output::SignedOut);
                 TurnEnd::Interrupted
             }
@@ -516,7 +516,7 @@ mod tests {
     #[test]
     fn a_limit_with_a_reset_time_pauses_and_one_without_fails() {
         let end = |said: &str| {
-            let error = RpcError::Refused(-32603, said.to_owned());
+            let error = RpcError::Refused(-32603, said.to_owned(), Value::Null);
             events(translator().finish(Err(error), false, NOW))
         };
         let quota = "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your \
@@ -546,7 +546,11 @@ mod tests {
 
     #[test]
     fn a_lost_sign_in_asks_for_one_instead_of_failing() {
-        let error = RpcError::Refused(SIGN_IN_NEEDED, "Authentication required".into());
+        let error = RpcError::Refused(
+            SIGN_IN_NEEDED,
+            "Authentication required".into(),
+            Value::Null,
+        );
         let outputs = translator().finish(Err(error), false, NOW);
         assert_eq!(outputs[0], Output::SignedOut);
         assert!(matches!(

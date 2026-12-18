@@ -1,0 +1,394 @@
+use super::*;
+use axum::{
+    Json, Router,
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::post,
+};
+use std::{path::PathBuf, sync::Arc, time::Duration};
+
+const NEWEST: &str = "2026-07-28";
+const PRETEND: &str = include_str!("../../tests/data/mcp.sh");
+const META: &str = "io.modelcontextprotocol";
+
+struct Program {
+    folder: PathBuf,
+    place: Place,
+}
+
+impl Program {
+    fn that(speaks: &str) -> Self {
+        let folder = std::env::temp_dir().join(format!("meh-mcp-{:x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let heard = folder.join("heard").display().to_string();
+        let place = Place::Program(Start {
+            name: "pretend".into(),
+            command: "sh".into(),
+            args: vec![
+                "-c".into(),
+                PRETEND.into(),
+                "sh".into(),
+                speaks.into(),
+                heard,
+            ],
+            folder: folder.clone(),
+            environment: Default::default(),
+        });
+        Self { folder, place }
+    }
+
+    async fn connect(&self, known: Option<Era>) -> Client {
+        Client::connect(&self.place, known).await.unwrap()
+    }
+
+    fn heard(&self) -> Vec<Value> {
+        let heard = std::fs::read_to_string(self.folder.join("heard")).unwrap_or_default();
+        let heard = heard.lines().map(serde_json::from_str);
+        heard.collect::<Result<_, _>>().unwrap()
+    }
+}
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Speaking {
+    Old,
+    New,
+    Both,
+    Later,
+}
+
+struct Web {
+    speaks: Speaking,
+    heard: Vec<(HeaderMap, Value)>,
+    region: &'static str,
+    slow: Duration,
+    sends_streams: bool,
+}
+
+#[derive(Clone)]
+struct Site {
+    web: Arc<Mutex<Web>>,
+    url: String,
+}
+
+impl Site {
+    async fn that_speaks(speaks: Speaking) -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let site = Self {
+            url: format!("http://{}", listener.local_addr().unwrap()),
+            web: Arc::new(Mutex::new(Web {
+                speaks,
+                heard: vec![],
+                region: "Region",
+                slow: Duration::ZERO,
+                sends_streams: false,
+            })),
+        };
+        let router = Router::new()
+            .route("/", post(answer))
+            .with_state(site.clone());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        site
+    }
+
+    fn set(&self, change: impl FnOnce(&mut Web)) {
+        change(&mut self.web.lock().unwrap());
+    }
+
+    async fn connect(&self, known: Option<Era>) -> Result<Client, Refusal> {
+        let place = Place::Web(Address {
+            url: self.url.clone(),
+            secrets: [("X-Key".to_owned(), "hush".to_owned())].into(),
+            token: None,
+            settings: "Settings",
+        });
+        Client::connect(&place, known).await
+    }
+
+    fn methods(&self) -> Vec<String> {
+        let web = self.web.lock().unwrap();
+        let methods = web.heard.iter().map(|(_, asked)| asked["method"].as_str());
+        methods.map(|method| method.unwrap().to_owned()).collect()
+    }
+}
+
+async fn answer(
+    State(site): State<Site>,
+    headers: HeaderMap,
+    Json(asked): Json<Value>,
+) -> Response {
+    let slow = site.web.lock().unwrap().slow;
+    tokio::time::sleep(slow).await;
+    let mut web = site.web.lock().unwrap();
+    web.heard.push((headers.clone(), asked.clone()));
+    let header = |name: &str| headers.get(name).map(|value| value.to_str().unwrap());
+    let method = asked["method"].as_str().unwrap();
+    let refuse = |status: u16, code: i64, data: Value| {
+        let error = json!({"code": code, "message": format!("refused {code}"), "data": data});
+        let reply = json!({"jsonrpc": "2.0", "id": asked["id"], "error": error});
+        (StatusCode::from_u16(status).unwrap(), Json(reply)).into_response()
+    };
+    let meta = &asked["params"]["_meta"];
+    let version = meta[format!("{META}/protocolVersion")].as_str();
+    let is_new = version == Some(NEWEST);
+    match web.speaks {
+        Speaking::Later => return refuse(400, -32022, json!({"supported": ["2030-01-01"]})),
+        Speaking::New if !is_new => {
+            return refuse(400, -32022, json!({"supported": [NEWEST]}));
+        }
+        Speaking::Old if header("MCP-Protocol-Version") == Some(NEWEST) => {
+            return (StatusCode::BAD_REQUEST, "Bad Request: no session").into_response();
+        }
+        _ => {}
+    }
+    let region = format!("Mcp-Param-{}", web.region);
+    if is_new {
+        let subject = asked["params"]["name"]
+            .as_str()
+            .or(asked["params"]["uri"].as_str());
+        let region_differs = method == "tools/call"
+            && header(&region) != asked["params"]["arguments"]["region"].as_str();
+        if header("MCP-Protocol-Version") != version
+            || header("Mcp-Method") != Some(method)
+            || header("Mcp-Name") != subject
+            || region_differs
+            || !meta[format!("{META}/clientCapabilities")].is_object()
+        {
+            return refuse(400, -32020, Value::Null);
+        }
+    } else if method != "initialize" && header("Mcp-Session-Id") != Some("s1") {
+        return refuse(400, -32000, Value::Null);
+    }
+    let mut result = match method {
+        "server/discover" => json!({
+            "supportedVersions": [NEWEST], "capabilities": {"tools": {}}, "ttlMs": 0,
+        }),
+        "initialize" => json!({
+            "protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+            "serverInfo": {"name": "site", "version": "1"},
+        }),
+        "tools/list" => json!({"tools": [
+            {"name": "find", "inputSchema": {"type": "object", "properties": {
+                "region": {"type": "string", "x-mcp-header": web.region},
+            }}},
+            {"name": "broken", "inputSchema": {"type": "object", "properties": {
+                "size": {"type": "number", "x-mcp-header": "Size"},
+            }}},
+        ]}),
+        "tools/call" => json!({"content": [{"type": "text", "text": version}]}),
+        "resources/read" => json!({"contents": []}),
+        _ => return StatusCode::ACCEPTED.into_response(),
+    };
+    if is_new {
+        result["resultType"] = json!("complete");
+        result["_meta"][format!("{META}/serverInfo")] = json!({"name": "site", "version": "1"});
+    }
+    let reply = json!({"jsonrpc": "2.0", "id": asked["id"], "result": result});
+    let session = [("Mcp-Session-Id", "s1")];
+    if web.sends_streams {
+        let noted = json!({"jsonrpc": "2.0", "method": "notifications/progress", "params": {}});
+        let events = format!(": hello\n\ndata: {noted}\n\ndata: {reply}\n\n");
+        return ([("Content-Type", "text/event-stream")], events).into_response();
+    }
+    (session, Json(reply)).into_response()
+}
+
+fn text(answer: &Value) -> &Value {
+    &answer["content"][0]["text"]
+}
+
+fn find() -> Value {
+    json!({"name": "find", "arguments": {"region": "us-west1"}})
+}
+
+#[tokio::test]
+async fn a_program_is_spoken_to_in_the_newest_way_it_knows() {
+    for (speaks, era, way) in [
+        ("old", Era::Handshake, "found, the old way"),
+        ("new", Era::Stateless, "found, the new way"),
+        ("both", Era::Stateless, "found, the new way"),
+        ("exits", Era::Handshake, "found, the old way"),
+    ] {
+        let program = Program::that(speaks);
+        let client = program.connect(None).await;
+        assert_eq!(client.era(), era, "{speaks}");
+        assert_eq!(client.hello()["serverInfo"]["name"], "pretend", "{speaks}");
+        assert_eq!(client.hello()["instructions"], "Look first.", "{speaks}");
+        assert_eq!(client.list_tools().await.unwrap().len(), 4, "{speaks}");
+        let found = client.request("tools/call", find()).await.unwrap();
+        assert_eq!(text(&found), way, "{speaks}");
+        assert!(found.get("resultType").is_none() && found.get("_meta").is_none());
+        let greeted = program
+            .heard()
+            .iter()
+            .any(|it| it["method"] == "initialize");
+        assert_eq!(greeted, era == Era::Handshake, "{speaks}");
+    }
+}
+
+#[tokio::test]
+async fn every_request_to_a_newer_program_says_who_asks() {
+    let program = Program::that("new");
+    let client = program.connect(None).await;
+    client.list_tools().await.unwrap();
+    client.request("tools/call", find()).await.unwrap();
+    let heard = program.heard();
+    assert_eq!(heard.len(), 3);
+    for asked in heard {
+        let meta = &asked["params"]["_meta"];
+        assert_eq!(meta[format!("{META}/protocolVersion")], NEWEST, "{asked}");
+        assert_eq!(meta[format!("{META}/clientInfo")]["name"], "meh");
+        assert_eq!(
+            meta[format!("{META}/clientCapabilities")],
+            json!({"extensions": {APPS: {"mimeTypes": [PAGE]}}})
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_program_that_never_answers_the_question_is_greeted_the_old_way() {
+    let program = Program::that("silent");
+    let client = program.connect(None).await;
+    assert_eq!(client.era(), Era::Handshake);
+    let found = client.request("tools/call", find()).await.unwrap();
+    assert_eq!(text(&found), "found, the old way");
+}
+
+#[tokio::test]
+async fn a_newer_program_may_take_its_time_to_start() {
+    let program = Program::that("late");
+    let client = program.connect(None).await;
+    assert_eq!(client.era(), Era::Stateless);
+}
+
+#[tokio::test]
+async fn what_a_program_spoke_before_is_tried_first() {
+    let program = Program::that("exits");
+    program.connect(Some(Era::Handshake)).await;
+    let first = program.heard().remove(0);
+    assert_eq!(first["method"], "initialize", "the question would stop it");
+    let updated = Program::that("new");
+    let client = updated.connect(Some(Era::Handshake)).await;
+    assert_eq!(client.era(), Era::Stateless);
+}
+
+#[tokio::test]
+async fn a_server_from_the_future_is_an_error_that_says_so() {
+    let expected = "it only speaks MCP 2030-01-01, which meh doesn't";
+    let program = Program::that("later");
+    let refused = Client::connect(&program.place, None).await;
+    assert_eq!(refused.err().unwrap().message, expected);
+    let site = Site::that_speaks(Speaking::Later).await;
+    assert_eq!(site.connect(None).await.err().unwrap().message, expected);
+    assert_eq!(site.methods(), ["server/discover"], "and no handshake");
+}
+
+#[tokio::test]
+async fn a_result_that_asks_for_more_is_an_error() {
+    let program = Program::that("new");
+    let client = program.connect(None).await;
+    let asked = client.request("tools/call", json!({"name": "ask"})).await;
+    let expected = "it wants something before it goes on, which meh doesn't support: \
+                    elicitation/create";
+    assert_eq!(asked.unwrap_err().message, expected);
+}
+
+#[tokio::test]
+async fn an_address_is_spoken_to_in_the_newest_way_it_knows() {
+    for (speaks, era) in [
+        (Speaking::Old, Era::Handshake),
+        (Speaking::New, Era::Stateless),
+        (Speaking::Both, Era::Stateless),
+    ] {
+        let site = Site::that_speaks(speaks).await;
+        for sends_streams in [false, true] {
+            if era == Era::Stateless {
+                site.set(|web| web.sends_streams = sends_streams);
+            }
+            let client = site.connect(None).await.unwrap();
+            assert_eq!(client.era(), era, "{speaks:?}");
+            assert_eq!(client.hello()["serverInfo"]["name"], "site", "{speaks:?}");
+            client.list_tools().await.unwrap();
+            let found = client.request("tools/call", find()).await.unwrap();
+            let expected = (era == Era::Stateless).then_some(NEWEST);
+            assert_eq!(*text(&found), json!(expected), "{speaks:?}");
+            let asked = json!({"uri": "ui://a/ü"});
+            if era == Era::Handshake {
+                client.request("resources/read", asked).await.unwrap();
+            }
+        }
+        let web = site.web.lock().unwrap();
+        for (headers, asked) in &web.heard {
+            assert_eq!(headers["x-key"], "hush");
+            if era == Era::Stateless {
+                assert!(!headers.contains_key("mcp-session-id"), "{asked}");
+            } else {
+                assert!(asked["method"] == "server/discover" || asked["params"]["_meta"].is_null());
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_newer_address_that_wakes_slowly_is_still_understood() {
+    let site = Site::that_speaks(Speaking::New).await;
+    site.set(|web| web.slow = Duration::from_secs(6));
+    let client = site.connect(None).await.unwrap();
+    assert_eq!(client.era(), Era::Stateless);
+}
+
+#[tokio::test]
+async fn a_tool_that_breaks_the_rules_for_headers_is_left_out_of_an_address() {
+    let names = async |speaks| {
+        let site = Site::that_speaks(speaks).await;
+        let tools = site.connect(None).await.unwrap().list_tools().await;
+        let tools = tools.unwrap().into_iter();
+        tools.map(|tool| tool["name"].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(names(Speaking::New).await, ["find"]);
+    assert_eq!(names(Speaking::Old).await, ["find", "broken"]);
+}
+
+#[tokio::test]
+async fn a_tool_whose_headers_changed_is_looked_up_and_called_again() {
+    let site = Site::that_speaks(Speaking::New).await;
+    let client = site.connect(None).await.unwrap();
+    client.list_tools().await.unwrap();
+    site.set(|web| web.region = "Where");
+    let found = client.request("tools/call", find()).await.unwrap();
+    assert_eq!(text(&found), NEWEST);
+    let expected = [
+        "server/discover",
+        "tools/list",
+        "tools/call",
+        "tools/list",
+        "tools/call",
+    ];
+    assert_eq!(site.methods(), expected);
+}
+
+#[tokio::test]
+async fn a_server_that_changed_its_version_is_greeted_again() {
+    for (before, after) in [
+        (Speaking::Old, Speaking::New),
+        (Speaking::New, Speaking::Old),
+    ] {
+        let site = Site::that_speaks(before).await;
+        let client = site.connect(None).await.unwrap();
+        client.list_tools().await.unwrap();
+        assert!(!client.should_greet_again());
+        site.set(|web| web.speaks = after);
+        let refused = client.request("tools/call", find()).await.unwrap_err();
+        assert!(client.should_greet_again(), "{before:?} to {after:?}");
+        assert_eq!(refused.code, rpc::INTERNAL, "an agent mustn't act on it");
+        let client = site.connect(Some(client.era())).await.unwrap();
+        client.list_tools().await.unwrap();
+        client.request("tools/call", find()).await.unwrap();
+    }
+}

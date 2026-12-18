@@ -1,14 +1,22 @@
 use crate::rpc;
+use era::{Greeted, Speaks};
 use serde_json::{Value, json};
-use std::sync::Mutex;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
+mod era;
 mod http;
+mod mirrored;
 mod stdio;
+#[cfg(test)]
+mod tests;
 
+pub use era::Era;
 pub use http::{Address, same_place_only};
 pub use stdio::Start;
 
-const PROTOCOL: &str = "2025-06-18";
 const APPS: &str = "io.modelcontextprotocol/ui";
 pub const PAGE: &str = "text/html;profile=mcp-app";
 
@@ -63,6 +71,24 @@ impl From<Refusal> for String {
     }
 }
 
+struct Trouble {
+    refusal: Refusal,
+    data: Value,
+    status: Option<u16>,
+    is_from_the_server: bool,
+}
+
+impl<T: Into<Refusal>> From<T> for Trouble {
+    fn from(refusal: T) -> Self {
+        Self {
+            refusal: refusal.into(),
+            data: Value::Null,
+            status: None,
+            is_from_the_server: false,
+        }
+    }
+}
+
 pub enum Place {
     Program(Start),
     Web(Address),
@@ -73,21 +99,39 @@ enum Link {
     Web(http::Web),
 }
 
+impl Link {
+    fn open(place: &Place) -> Result<Self, Refusal> {
+        Ok(match place {
+            Place::Program(start) => Self::Program(stdio::Program::start(start)?),
+            Place::Web(address) => Self::Web(http::Web::new(address)?),
+        })
+    }
+}
+
 pub struct Client {
     link: Link,
+    speaks: Speaks,
+    is_out_of_date: AtomicBool,
     hello: Value,
     tools: Mutex<Option<Vec<Value>>>,
 }
 
 impl Client {
-    pub async fn connect(place: Place) -> Result<Self, Refusal> {
-        let link = match place {
-            Place::Program(start) => Link::Program(stdio::Program::start(&start)?),
-            Place::Web(address) => Link::Web(http::Web::new(address)?),
-        };
+    pub async fn connect(place: &Place, known: Option<Era>) -> Result<Self, Refusal> {
+        let mut link = Link::open(place)?;
+        let mut greeted = era::greet(&link, known).await;
+        let stopped_at_the_question =
+            matches!(&link, Link::Program(program) if program.is_closed());
+        if greeted.is_err() && stopped_at_the_question {
+            link = Link::open(place)?;
+            greeted = era::shake_hands(&link).await;
+        }
+        let Greeted { speaks, hello } = greeted.map_err(Trouble::for_whoever_asked)?;
         Ok(Self {
-            hello: link.greet().await?,
             link,
+            speaks,
+            is_out_of_date: AtomicBool::new(false),
+            hello,
             tools: Mutex::default(),
         })
     }
@@ -96,8 +140,40 @@ impl Client {
         &self.hello
     }
 
+    pub fn era(&self) -> Era {
+        self.speaks.era
+    }
+
     pub async fn request(&self, method: &str, params: Value) -> Answer {
-        self.link.request(method, params).await
+        let mut answer = self.ask(method, params.clone()).await;
+        let headers_differ = |why: &Trouble| why.refusal.code == era::HEADERS_DIFFER;
+        if method == "tools/call" && answer.as_ref().is_err_and(headers_differ) {
+            self.list_tools().await?;
+            answer = self.ask(method, params).await;
+        }
+        answer.map_err(Trouble::for_whoever_asked)
+    }
+
+    async fn ask(&self, method: &str, params: Value) -> Result<Value, Trouble> {
+        let tool = (method == "tools/call" && self.puts_parameters_in_headers())
+            .then(|| self.tool(&params["name"]))
+            .flatten();
+        let sent = self.speaks.send(&self.link, method, params, tool.as_ref());
+        sent.await.inspect_err(|why| {
+            if self.speaks.is_out_of_date(why) {
+                self.is_out_of_date.store(true, Ordering::Relaxed);
+            }
+        })
+    }
+
+    fn puts_parameters_in_headers(&self) -> bool {
+        matches!(self.link, Link::Web(_)) && self.speaks.puts_parameters_in_headers()
+    }
+
+    fn tool(&self, name: &Value) -> Option<Value> {
+        let tools = self.tools.lock().unwrap();
+        let mut tools = tools.iter().flatten();
+        tools.find(|tool| tool["name"] == *name).cloned()
     }
 
     pub fn known_tools(&self) -> Option<Vec<Value>> {
@@ -123,7 +199,8 @@ impl Client {
             } else {
                 json!({"cursor": cursor})
             };
-            let mut reply = self.request("tools/list", params).await?;
+            let reply = self.ask("tools/list", params).await;
+            let mut reply = reply.map_err(Trouble::for_whoever_asked)?;
             if let Value::Array(more) = reply["tools"].take() {
                 size += more
                     .iter()
@@ -139,50 +216,38 @@ impl Client {
                 break;
             }
         }
+        if self.puts_parameters_in_headers() {
+            tools.retain(|tool| {
+                let checked = mirrored::check(tool);
+                if let Err(why) = &checked {
+                    tracing::warn!(
+                        target: meh_telemetry::OTHERS,
+                        "a tool is left out, {}: its x-mcp-header {why}",
+                        tool["name"]
+                    );
+                }
+                checked.is_ok()
+            });
+        }
         *self.tools.lock().unwrap() = Some(tools.clone());
         Ok(tools)
     }
 
     pub fn is_closed(&self) -> bool {
         match &self.link {
-            Link::Program(program) => program.is_closed(),
-            Link::Web(web) => web.is_lost(),
+            Link::Program(program) => program.is_closed() || self.should_greet_again(),
+            Link::Web(_) => self.should_greet_again(),
         }
     }
 
-    pub fn forgot_us(&self) -> bool {
-        matches!(&self.link, Link::Web(web) if web.is_lost())
+    pub fn should_greet_again(&self) -> bool {
+        let has_forgotten_us = matches!(&self.link, Link::Web(web) if web.is_lost());
+        has_forgotten_us || self.is_out_of_date.load(Ordering::Relaxed)
     }
 
     pub fn use_token(&self, token: Option<String>) {
         if let Link::Web(web) = &self.link {
             web.use_token(token);
-        }
-    }
-}
-
-impl Link {
-    async fn greet(&self) -> Answer {
-        let hello = json!({
-            "protocolVersion": PROTOCOL,
-            "capabilities": {"extensions": {APPS: {"mimeTypes": [PAGE]}}},
-            "clientInfo": {"name": "meh", "version": meh_link::release::VERSION},
-        });
-        let hello = self.request("initialize", hello).await?;
-        match self {
-            Self::Program(program) => program.notify("notifications/initialized")?,
-            Self::Web(web) => {
-                web.speak(hello["protocolVersion"].as_str());
-                web.notify("notifications/initialized").await?;
-            }
-        }
-        Ok(hello)
-    }
-
-    async fn request(&self, method: &str, params: Value) -> Answer {
-        match self {
-            Self::Program(program) => program.request(method, params).await,
-            Self::Web(web) => web.request(method, params).await,
         }
     }
 }

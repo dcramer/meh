@@ -5,6 +5,11 @@ tools='{"name":"find","inputSchema":{"type":"object"}},{"name":"ask","inputSchem
 can='{"tools":{"listChanged":true},"resources":{"subscribe":true},"completions":{},"logging":{},"experimental":{"a/b":{}}}'
 listening=
 
+if [ "$speaks" = late ]; then
+  sleep 6
+  speaks=new
+fi
+
 answer() { printf '{"jsonrpc":"2.0","id":%s,"result":{%s}}\n' "$id" "$done$1"; }
 refuse() { printf '{"jsonrpc":"2.0","id":%s,"error":%s}\n' "$id" "$1"; }
 say() { printf '{"jsonrpc":"2.0","method":"%s","params":{%s}}\n' "$1" "$2"; }

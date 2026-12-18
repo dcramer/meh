@@ -1,0 +1,272 @@
+use super::{APPS, Link, PAGE, Refusal, Trouble, mirrored};
+use crate::rpc;
+use reqwest::header::{HeaderMap, HeaderValue};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{pin::pin, time::Duration};
+
+const NEWEST: &str = "2026-07-28";
+const OFFERED: &str = "2025-06-18";
+const WITH_A_HANDSHAKE: [&str; 4] = ["2025-11-25", OFFERED, "2025-03-26", "2024-11-05"];
+const PROBING: Duration = Duration::from_secs(5);
+const OF_THE_PROTOCOL: &str = "io.modelcontextprotocol/";
+pub const HEADERS_DIFFER: i64 = -32020;
+const NEEDS_MORE_OF_US: i64 = -32021;
+const UNKNOWN_VERSION: i64 = -32022;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Era {
+    Handshake,
+    Stateless,
+}
+
+pub struct Speaks {
+    pub era: Era,
+    version: Option<String>,
+}
+
+pub struct Greeted {
+    pub speaks: Speaks,
+    pub hello: Value,
+}
+
+enum Probed {
+    Stateless(Greeted),
+    Refused(Trouble),
+    Handshake,
+}
+
+pub async fn greet(link: &Link, known: Option<Era>) -> Result<Greeted, Trouble> {
+    if known == Some(Era::Handshake)
+        && let Ok(greeted) = shake_hands(link).await
+    {
+        return Ok(greeted);
+    }
+    let speaks = Speaks::newest();
+    let mut probe = pin!(speaks.send(link, "server/discover", json!({}), None));
+    let in_time = tokio::time::timeout(PROBING, &mut probe).await;
+    let is_late = in_time.is_err();
+    match in_time.map_or(Probed::Handshake, read_probe) {
+        Probed::Stateless(greeted) => return Ok(greeted),
+        Probed::Refused(why) => return Err(why),
+        Probed::Handshake => {}
+    }
+    let greeted = shake_hands(link).await;
+    if greeted.is_err()
+        && is_late
+        && let Ok(answer) = tokio::time::timeout(PROBING, probe).await
+        && let Probed::Stateless(greeted) = read_probe(answer)
+    {
+        return Ok(greeted);
+    }
+    greeted
+}
+
+pub async fn shake_hands(link: &Link) -> Result<Greeted, Trouble> {
+    let mut speaks = Speaks {
+        era: Era::Handshake,
+        version: None,
+    };
+    let asked = json!({
+        "protocolVersion": OFFERED,
+        "capabilities": capabilities(),
+        "clientInfo": who_we_are(),
+    });
+    let hello = speaks.send(link, "initialize", asked, None).await?;
+    speaks.version = hello["protocolVersion"].as_str().map(str::to_owned);
+    match link {
+        Link::Program(program) => program.notify("notifications/initialized", json!({}))?,
+        Link::Web(web) => {
+            let headers = speaks.headers("notifications/initialized", &Value::Null, None)?;
+            web.notify(headers, "notifications/initialized").await?;
+        }
+    }
+    Ok(Greeted { speaks, hello })
+}
+
+fn read_probe(probed: Result<Value, Trouble>) -> Probed {
+    let versions = match &probed {
+        Ok(hello) => &hello["supportedVersions"],
+        Err(why) if why.refusal.code == UNKNOWN_VERSION => &why.data["supported"],
+        Err(why) if is_only_said_by_newer_servers(why.refusal.code) => &Value::Null,
+        Err(_) => return Probed::Handshake,
+    };
+    let versions: Vec<_> = versions.as_array().into_iter().flatten().collect();
+    match probed {
+        Ok(hello) if versions.iter().any(|version| *version == NEWEST) => {
+            Probed::Stateless(Greeted {
+                speaks: Speaks::newest(),
+                hello,
+            })
+        }
+        Ok(_) if versions.is_empty() => Probed::Handshake,
+        _ if versions
+            .iter()
+            .any(|version| WITH_A_HANDSHAKE.iter().any(|ours| *version == ours)) =>
+        {
+            Probed::Handshake
+        }
+        Err(why) if versions.is_empty() || versions.iter().any(|version| *version == NEWEST) => {
+            Probed::Refused(why)
+        }
+        _ => {
+            let versions: Vec<_> = versions.iter().filter_map(|it| it.as_str()).collect();
+            let versions = versions.join(" and ");
+            Probed::Refused(format!("it only speaks MCP {versions}, which meh doesn't").into())
+        }
+    }
+}
+
+fn is_only_said_by_newer_servers(code: i64) -> bool {
+    matches!(code, HEADERS_DIFFER | NEEDS_MORE_OF_US | UNKNOWN_VERSION)
+}
+
+fn capabilities() -> Value {
+    json!({"extensions": {APPS: {"mimeTypes": [PAGE]}}})
+}
+
+fn who_we_are() -> Value {
+    json!({"name": "meh", "version": meh_link::release::VERSION})
+}
+
+impl Speaks {
+    fn newest() -> Self {
+        Self {
+            era: Era::Stateless,
+            version: Some(NEWEST.to_owned()),
+        }
+    }
+
+    pub async fn send(
+        &self,
+        link: &Link,
+        method: &str,
+        params: Value,
+        tool: Option<&Value>,
+    ) -> Result<Value, Trouble> {
+        let params = self.with_our_protocol(params);
+        let result = match link {
+            Link::Program(program) => program.request(method, params).await?,
+            Link::Web(web) => {
+                let headers = self.headers(method, &params, tool)?;
+                web.request(headers, method, params).await?
+            }
+        };
+        self.read(result)
+    }
+
+    fn with_our_protocol(&self, mut params: Value) -> Value {
+        if self.era == Era::Stateless {
+            let ours = [
+                ("protocolVersion", json!(self.version)),
+                ("clientInfo", who_we_are()),
+                ("clientCapabilities", capabilities()),
+            ];
+            for (key, value) in ours {
+                params["_meta"][format!("{OF_THE_PROTOCOL}{key}")] = value;
+            }
+        }
+        params
+    }
+
+    fn headers(
+        &self,
+        method: &str,
+        params: &Value,
+        tool: Option<&Value>,
+    ) -> Result<HeaderMap, Trouble> {
+        let mut headers = HeaderMap::new();
+        if let Some(version) = &self.version {
+            let version = HeaderValue::try_from(version);
+            let version = version.map_err(|_| "its version of MCP isn't one")?;
+            headers.insert("MCP-Protocol-Version", version);
+        }
+        if self.era == Era::Handshake {
+            return Ok(headers);
+        }
+        headers.insert("Mcp-Method", mirrored::encoded(method));
+        let subject = match method {
+            "tools/call" | "prompts/get" => params["name"].as_str(),
+            "resources/read" => params["uri"].as_str(),
+            _ => None,
+        };
+        if let Some(subject) = subject {
+            headers.insert("Mcp-Name", mirrored::encoded(subject));
+        }
+        if let Some(tool) = tool {
+            headers.extend(mirrored::headers(tool, &params["arguments"])?);
+        }
+        Ok(headers)
+    }
+
+    fn read(&self, mut result: Value) -> Result<Value, Trouble> {
+        let Some(all) = result
+            .as_object_mut()
+            .filter(|_| self.era == Era::Stateless)
+        else {
+            return Ok(result);
+        };
+        match all.remove("resultType") {
+            None => {}
+            Some(kind) if kind == "complete" => {}
+            Some(kind) if kind == "input_required" => {
+                let wanted = all.get("inputRequests").and_then(Value::as_object);
+                let wanted = wanted.into_iter().flat_map(|all| all.values());
+                let wanted: Vec<_> = wanted.filter_map(|one| one["method"].as_str()).collect();
+                let wanted = match wanted[..] {
+                    [] => "to be asked again".to_owned(),
+                    _ => wanted.join(" and "),
+                };
+                return Err(format!(
+                    "it wants something before it goes on, which meh doesn't support: {wanted}"
+                )
+                .into());
+            }
+            Some(kind) => {
+                return Err(format!("its result is of a kind meh doesn't know: {kind}").into());
+            }
+        }
+        if let Some(meta) = all.get_mut("_meta").and_then(Value::as_object_mut) {
+            let who = meta.remove(&format!("{OF_THE_PROTOCOL}serverInfo"));
+            let is_empty = meta.is_empty();
+            if is_empty {
+                all.remove("_meta");
+            }
+            if let Some(who) = who
+                && all.contains_key("supportedVersions")
+            {
+                all.insert("serverInfo".to_owned(), who);
+            }
+        }
+        Ok(result)
+    }
+
+    pub fn puts_parameters_in_headers(&self) -> bool {
+        self.era == Era::Stateless
+    }
+
+    pub fn is_out_of_date(&self, why: &Trouble) -> bool {
+        let code = why.refusal.code;
+        match self.era {
+            Era::Handshake => is_only_said_by_newer_servers(code),
+            Era::Stateless if code == UNKNOWN_VERSION => true,
+            Era::Stateless => {
+                let turned_away = matches!(why.status, Some(400 | 404 | 405));
+                let has_a_meaning =
+                    is_only_said_by_newer_servers(code) || matches!(code, -32700 | -32603..=-32600);
+                turned_away && !(why.is_from_the_server && has_a_meaning)
+            }
+        }
+    }
+}
+
+impl Trouble {
+    pub fn for_whoever_asked(self) -> Refusal {
+        let mut refusal = self.refusal;
+        if is_only_said_by_newer_servers(refusal.code) {
+            refusal.code = rpc::INTERNAL;
+        }
+        refusal
+    }
+}
