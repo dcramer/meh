@@ -23,7 +23,7 @@ pub struct Start {
     pub environment: Environment,
 }
 
-const LISTENING_AGAIN: Duration = Duration::from_secs(60);
+pub const LISTENING_AGAIN: Duration = Duration::from_secs(60);
 const NOT_LISTENING: u64 = 0;
 
 pub struct Program {

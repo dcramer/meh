@@ -27,17 +27,21 @@ pub fn log_errors(name: &str, child: &mut Child) {
         return;
     };
     let name = name.to_owned();
-    tokio::spawn(async move {
-        let mut reader = BufReader::new(stderr);
-        let mut line = vec![];
-        while matches!(read_line(&mut reader, &mut line, LONGEST_LOGGED).await, Ok(n) if n > 0) {
-            let said = plain(&String::from_utf8_lossy(&line));
-            if !said.is_empty() {
-                tracing::info!(target: meh_telemetry::OTHERS, "{name}: {said}");
-            }
-            line.clear();
+    tokio::spawn(each_line_said(stderr, move |said| {
+        tracing::info!(target: meh_telemetry::OTHERS, "{name}: {said}");
+    }));
+}
+
+async fn each_line_said(from: impl AsyncRead + Unpin, hear: impl Fn(String)) {
+    let mut reader = BufReader::new(from);
+    let mut line = vec![];
+    while matches!(read_line(&mut reader, &mut line, LONGEST_LOGGED).await, Ok(n) if n > 0) {
+        let said = plain(&String::from_utf8_lossy(&line));
+        if !said.is_empty() {
+            hear(said);
         }
-    });
+        line.clear();
+    }
 }
 
 async fn read_line(
@@ -302,6 +306,17 @@ mod tests {
         let line = "\x1b[2m2026-12-15\x1b[0m \x1b[31mERROR\x1b[0m no such folder\n";
         assert_eq!(plain(line), "2026-12-15 ERROR no such folder");
         assert_eq!(plain("plain [0m]\n"), "plain [0m]");
+    }
+
+    #[tokio::test]
+    async fn a_long_log_line_is_cut_and_nothing_of_it_is_lost() {
+        let longest = usize::try_from(LONGEST_LOGGED).unwrap();
+        let text = format!("first\n\n{}\nlast", "a".repeat(2 * longest + 5));
+        let heard = std::cell::RefCell::new(vec![]);
+        each_line_said(text.as_bytes(), |said| heard.borrow_mut().push(said)).await;
+        let sizes: Vec<_> = heard.borrow().iter().map(String::len).collect();
+        assert_eq!(sizes, [5, longest, longest, 5, 4]);
+        assert_eq!(heard.borrow().last().unwrap(), "last");
     }
 
     #[tokio::test]

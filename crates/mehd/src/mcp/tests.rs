@@ -69,6 +69,7 @@ struct Web {
     region: &'static str,
     slow: Duration,
     sends_streams: bool,
+    page: Option<usize>,
     began: usize,
     hung_up_on: usize,
 }
@@ -90,6 +91,7 @@ impl Site {
                 region: "Region",
                 slow: Duration::ZERO,
                 sends_streams: false,
+                page: None,
                 began: 0,
                 hung_up_on: 0,
             })),
@@ -194,6 +196,9 @@ async fn answer(
             "protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
             "serverInfo": {"name": "site", "version": "1"},
         }),
+        "tools/list" if web.page.is_some() => json!({"nextCursor": "more", "tools": [
+            {"name": "large", "description": "a".repeat(web.page.unwrap())},
+        ]}),
         "tools/list" => json!({"ttlMs": 700, "tools": [
             {"name": "find", "inputSchema": {"type": "object", "properties": {
                 "region": {"type": "string", "x-mcp-header": web.region},
@@ -480,6 +485,48 @@ async fn a_program_says_when_its_tools_changed_in_every_version() {
         assert_eq!(client.list_tools().await.unwrap().tools.len(), 5);
         assert!(!client.tools_changed() && client.known_tools().is_some());
     }
+}
+
+#[tokio::test]
+async fn pages_of_tools_have_a_limit_together() {
+    let site = Site::that_speaks(Speaking::New).await;
+    let client = site.connect(None).await.unwrap();
+    site.set(|web| web.page = Some(LARGEST_ANSWER / 3));
+    let refused = client.list_tools().await.err().unwrap();
+    assert_eq!(refused.message, TOO_LARGE);
+    assert_eq!(
+        site.methods(),
+        [&["server/discover"][..], &["tools/list"; 3]].concat()
+    );
+    assert!(client.known_tools().is_none());
+    site.set(|web| web.page = None);
+    assert!(client.list_tools().await.is_ok(), "and it carries on");
+}
+
+#[tokio::test]
+async fn a_program_that_stops_saying_what_changed_is_asked_to_again() {
+    let program = Program::that("new");
+    let client = program.connect(None).await;
+    client.list_tools().await.unwrap();
+    let listens = || {
+        let heard = program.heard().into_iter();
+        let asked = heard.filter(|it| it["method"] == "subscriptions/listen");
+        asked.count()
+    };
+    let hush = json!({"name": "hush"});
+    client.request("tools/call", hush).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(listens(), 1, "not right away");
+    assert!(!client.tools_changed());
+    tokio::time::pause();
+    tokio::time::advance(stdio::LISTENING_AGAIN).await;
+    tokio::time::resume();
+    soon(|| listens() == 2).await;
+    assert!(client.tools_changed(), "it may have missed some");
+    client.list_tools().await.unwrap();
+    let grow = json!({"name": "grow"});
+    client.request("tools/call", grow).await.unwrap();
+    assert!(client.tools_changed());
 }
 
 #[tokio::test]
