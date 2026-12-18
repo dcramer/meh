@@ -38,7 +38,7 @@ This page says why. What an extension can do changes there first, and a test run
 | **On and off,** shared by every device | `Op::Extension { id, on }`, and Settings > Extensions |
 | **Trying one in a thread:** the `extension_try` tool, `EventKind::Trying`, and what the app says back | `mehd/src/desk/trying.rs`, `meh-app/src/panel/trial.rs`. A new one starts as `crates/meh-extensions/starter` |
 | **Keeping one,** for every app | `Op::ExtensionKept`, with its manifest and code in the shared settings: 64 KB at most, signed, and never from an agent |
-| **Asking GitHub:** `thread.ask`, only about the thread's own repository | `mehd/src/gateway/outside.rs`, over `POST /v1/threads/{thread}/ask` |
+| **Asking GitHub:** `thread.ask`, checked against what was agreed to | `mehd/src/gateway/outside.rs`, over `POST /v1/threads/{thread}/ask`. `May` and the hash are in `meh-proto/src/extension.rs` |
 | **Starting a thread and keeping a note on one,** after a click | `StartThread.notes`, `ThreadCommand::Note` and `EventKind::Noted` |
 | **Markdown, and rows you can search** | `View::Markdown` and `find` on `View::Rows` |
 | **Three examples:** Coverage, Leftovers and Issues | `crates/meh-extensions/examples`, each a package of its own, tested in the engine. Nobody gets them by themselves. [What they taught us](#the-examples) |
@@ -241,9 +241,9 @@ Agreeing to that is what installs it, and it gets nothing else.
 | Scope | People read | It gets | Who checks | |
 | --- | --- | --- | --- | --- |
 | `changes` | See what a thread changed | The changed files and their diffs | The app | Here |
-| `read` | Read `coverage/` in a thread's folder. For `true`: read any file there, also ones with passwords | Those files, never through a link that leaves the folder | The app | `true` is here, paths are next |
-| `ask` | Read what you can see on GitHub. Read what you can see in Sentry | Requests to that service with your sign-in, if they only read | The gateway | GitHub is here, for the thread's own repository. The rest is next |
-| `say` | Write messages for you to send | The composer | The app | Next. Today a click sends |
+| `read` | Read `coverage/` in a thread's folder. For `true`: read any file there, also ones with passwords | Those files, never through a link that leaves the folder | The app | Here |
+| `ask` | Read what you can see on GitHub. Read what you can see in Sentry | Requests to that service with your sign-in, if they only read | The gateway | GitHub is here. Connectors are next |
+| `say` | Message a thread or start one when you click | A message, and a new thread, right after the click | The app | Here |
 | `threads` | See your threads | Their names, state, tokens and pull requests | The app | With the first board |
 | `change_pull_request` | Comment on, approve and merge pull requests | The same, done by the gateway. meh asks before each, in its own words | The gateway | If Pull request moves |
 
@@ -251,9 +251,8 @@ Agreeing to that is what installs it, and it gets nothing else.
 the only way there, and it adds yours only for the extensions that were agreed to. Inside one, an extension asks for
 what it needs. Finer scopes, such as issues but not code, would be more to read before agreeing, and to keep up with.
 
-**What it knows about the thread needs no scope.** A panel is told the thread's title, its pull request and what it kept
-there, and uses them however it likes. Its repository is told only to one that may ask GitHub, so far. That for all, the
-branch and the project's name are next: people put an issue's
+**What it knows about the thread needs no scope.** A panel is told the thread's title, project, repository, branch, pull
+request and what it kept there, and uses them however it likes. People put an issue's
 number in a branch, and a Sentry project is often named after a repository.
 
 **meh writes the words,** from this list, so an author can't make one sound milder. A scope that this meh doesn't know
@@ -265,7 +264,7 @@ stops the extension from loading, so nobody agrees to half of what it wants.
 
 There's nothing to ask for, so nobody can be talked into it:
 
-- **Sending a message, or starting a thread, without you.** It writes the text and you press Send.
+- **Sending a message, or starting a thread, without a click.**
 - **Changing anything in a service.** That waits for the [sandbox](../web/site/src/content/docs/docs/sandbox.mdx), and
   then for something that needs it.
 - **A sign-in, a key, or an address of its own choosing.**
@@ -278,7 +277,7 @@ meh looks at the whole list, not only at each line:
 | With | It could | So |
 | --- | --- | --- |
 | `read` or `changes`, and `ask` | Put your code in a search | Its page says "It could send your files to Sentry", as a line of its own |
-| `ask` and `say` | Pass on [what a stranger wrote](#what-strangers-write) | You see the text in the composer first |
+| `ask` and `say` | Pass on [what a stranger wrote](#what-strangers-write) | It takes a click, and what's hidden is taken out |
 | `read` or `changes`, and a link | Put your code in the address of a page that you open | A link to anywhere but a service it may use shows its whole address, and asks |
 
 #### Every request is checked again
@@ -370,10 +369,9 @@ extension should remove its notes, which it doesn't yet.
 
 #### What's here today
 
-`may` has `read`, `changes`, `say` and `ask: ["api.github.com"]`, and only the app checks it. The gateway checks that an
-app is asking, that it's a `GET`, and that it's about the thread's own repository, but not for which extension. One
-that's being tried gets GitHub without a question ([#201](https://github.com/dcramer/meh/issues/201)). A panel that
-asked GitHub is drawn again each minute, and asks whether anything changed before it reads again.
+`may` with `read`, `changes`, `say` and `ask` for `api.github.com`, and the gateway's checks. A panel that asked GitHub is
+drawn again each minute while meh is in front, and asks whether anything changed before it reads again. The warning for a
+link that leaves the services it may use isn't here yet.
 
 ### What WebAssembly doesn't hold back
 
@@ -381,7 +379,7 @@ An extension's code can't open a file, start a program or reach the network. But
 
 | | Why | So |
 | --- | --- | --- |
-| **`say`** | An agent does what it reads, as your user, and has no [sandbox](../web/site/src/content/docs/docs/sandbox.mdx) yet | It only writes in the composer, and you send. A new version waits for a yes |
+| **`say`** | An agent does what it reads, as your user, and has no [sandbox](../web/site/src/content/docs/docs/sandbox.mdx) yet | It takes a click. A new version waits for a yes |
 | **What strangers write** | Anybody can open an issue on a public repository, and an agent would follow it | It goes to an agent only after a click, and only what was shown: [see below](#what-strangers-write) |
 | **A panel that lies** | It can write "Signed out. Paste your key" | A panel always has the extension's name on it, and only settings take keys |
 
@@ -396,10 +394,9 @@ wrong, and send the agent something else. So:
 - **Pictures are never loaded.** They become links, so opening an issue tells nobody that you did.
 - **An agent that tries an extension** hears that it drew something, and not what GitHub said.
 
-Today an extension that forgets `visible()` can still send more than it showed, and the app can't tell. **So `say` will
-write in the composer instead of sending.** What you read there is what goes, with characters that aren't drawn taken out,
-and you can change it first. It goes under what you'd already typed, and a new thread opens with it. One rule for every
-extension that isn't ours, and no extra window to click away. It costs one more press.
+**From one that may `ask`, meh takes out what's hidden in all it sends,** so forgetting `visible()` sends nothing more. It
+does that inside the wall, so it's for mistakes: one that means harm can show one thing and send another. We thought of
+writing it in the composer first, for you to send. That's one more press each time, and a click should do what it says.
 
 ### Would ours work as extensions?
 
@@ -516,7 +513,7 @@ Turning one off also turns off what opens it. A change clicked in a conversation
 | --- | --- | --- |
 | **1. The engine** | Done: what's [built](#whats-built) | Turning off Changes on one computer takes it out of the panel on another |
 | **2. Your own** | Done: `extension_try`, hot reload and **Keep it**. Next: commands, text in the composer, and its own settings | An agent writes the one above in a thread, and it redraws on save. Once kept, it's in every app |
-| **3. Scopes** | The gateway checks which extension asks, trying one asks before GitHub, all of GitHub instead of one repository, `say` writes in the composer, paths for `read`, and the branch and project's name | A test for each [check](#every-request-is-checked-again) tries to get past it, and can't |
+| **3. Scopes** | Done: the gateway checks which extension asks, trying one asks before GitHub, all of GitHub instead of one repository, hidden text is taken out of what's sent, paths for `read`, and the branch and project's name | A test for each [check](#every-request-is-checked-again) tries to get past it, and can't |
 | **4. Other services** | `ask` for connectors, with Sentry first and then Linear | Linear needs only a package. If it needs more of meh, we stop, and build the few services we use into meh |
 | **5. From Git** | Adding by address, and updates | Somebody else's extension is in every app, and a push to its repository updates it |
 | **6. A page over all threads** | `threads`, and a place in the sidebar for a board or a list. [People make those](#what-people-build-for-bb), and ours can't. Not decided | A board of every thread, by what each waits for |

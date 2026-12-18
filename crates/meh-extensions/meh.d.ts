@@ -9,9 +9,11 @@ declare module "meh" {
   export interface Thread {
     readonly id: string;
     readonly title: string;
+    readonly project: string;
     readonly pull_request?: PullRequest;
     readonly github?: { readonly repository: string; readonly me?: string };
     readonly kept?: Json;
+    branch(): Promise<string | null>;
     changes(): Promise<Change[]>;
     diff(path: string): Promise<string>;
     list(path?: string): Promise<Entry[] | null>;

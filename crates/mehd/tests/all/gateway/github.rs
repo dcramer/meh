@@ -11,8 +11,12 @@ use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
-use meh_link::api::{AskOutside, GitHubRepository, SignInStarted};
+use meh_link::{
+    api::{AskOutside, GitHubRepository, SignInStarted},
+    shared::Package,
+};
 use meh_proto::{
+    extension::{By, GITHUB, mark},
     known::Known,
     pr::{PrCard, PrChange, PrId},
 };
@@ -826,7 +830,7 @@ async fn waiting_for_a_review_again_misses_none_that_came_before() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_extension_asks_about_its_own_repository_through_the_gateway() {
+async fn an_extension_asks_github_through_the_gateway_once_somebody_agreed() {
     let github = GitHub::start().await;
     let remote = remote_in(Net::with_github(&github.at).await).await;
     let (mut news, mut index) = remote.ready().await;
@@ -844,14 +848,31 @@ async fn an_extension_asks_about_its_own_repository_through_the_gateway() {
         github.set(|how| drop(how.pages.insert(at, body.to_owned())));
     };
     let asks = || github.how.lock().unwrap().page_asks.len();
+    let may = json!({"extensions": {"tools.meh": {"may": {"ask": [GITHUB]}}}});
+    let package = Package {
+        manifest: may.to_string().into(),
+        code: "1".into(),
+    };
     let ask = async |client: &Client, path: &str, at_most_s: u64| {
         let url = format!("https://api.github.com{path}");
-        let ask = AskOutside { url, at_most_s };
+        let by = Some(By {
+            id: "own:issues".into(),
+            mark: mark(&package.manifest, &package.code),
+            tried: false,
+        });
+        let ask = AskOutside { url, at_most_s, by };
         let path = format!("/v1/threads/{thread}/ask");
         client.post::<Known<Value>>(&path, &ask).await
     };
     let issues = "/repos/acme/api/issues?state=open";
     page("[1]");
+    let unknown = ask(app, issues, 60).await;
+    assert!(refusal(unknown.map(|it| it.is)).contains("is off, or was removed"));
+    let kept = Op::ExtensionKept {
+        id: "own:issues".into(),
+        package: Some(package.clone()),
+    };
+    change(app, [kept]).await;
     let signed_out = ask(app, issues, 60).await;
     assert!(refusal(signed_out.map(|it| it.is)).contains("GitHub isn't signed in"));
     sign_in(&github, app, &mut news, &mut index).await;
@@ -864,10 +885,26 @@ async fn an_extension_asks_about_its_own_repository_through_the_gateway() {
     page("[1, 2]");
     assert_eq!(ask(app, issues, 0).await.unwrap().is, json!([1, 2]));
 
+    let elsewhere = "/repos/acme/web/issues".to_owned();
+    github.set(|how| drop(how.pages.insert(elsewhere.clone(), "[7]".into())));
+    assert_eq!(ask(app, &elsewhere, 60).await.unwrap().is, json!([7]));
     let before = asks();
-    let other = ask(app, "/repos/acme/web/issues", 60).await;
-    assert!(refusal(other.map(|it| it.is)).contains("it can only ask about acme/api"));
-    assert!(ask(app, "/user", 60).await.is_err());
+    let nobody = AskOutside {
+        url: format!("https://api.github.com{issues}"),
+        at_most_s: 60,
+        by: None,
+    };
+    let path = format!("/v1/threads/{thread}/ask");
+    let older = app.post::<Known<Value>>(&path, &nobody).await;
+    assert!(refusal(older.map(|it| it.is)).contains("a newer meh"));
+    let turned = |on| Op::Extension {
+        id: "own:issues".into(),
+        on,
+    };
+    change(app, [turned(false)]).await;
+    let off = ask(app, issues, 60).await;
+    assert!(refusal(off.map(|it| it.is)).contains("is off"));
+    change(app, [turned(true)]).await;
     let worker = ask(&remote.client, issues, 60).await;
     assert!(worker.is_err(), "only an app runs extensions");
     assert_eq!(asks(), before);

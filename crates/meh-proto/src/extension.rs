@@ -1,7 +1,8 @@
-use crate::folder::Watched;
+use crate::folder::{Look, Watched};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use sha2::{Digest as _, Sha256};
+use std::{collections::BTreeMap, fmt::Write as _};
 
 pub const MANIFEST: &str = "plugin.json";
 pub const CODE: &str = "tools.meh/main.ts";
@@ -39,6 +40,103 @@ pub fn name_of(id: &str) -> &str {
     id.strip_prefix(OWN).unwrap_or(id)
 }
 
+pub const GITHUB: &str = "api.github.com";
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum Reads {
+    All(bool),
+    Under(Vec<String>),
+}
+
+impl Default for Reads {
+    fn default() -> Self {
+        Self::All(false)
+    }
+}
+
+impl Reads {
+    pub fn is_any(&self) -> bool {
+        match self {
+            Self::All(all) => *all,
+            Self::Under(places) => !places.is_empty(),
+        }
+    }
+
+    fn has(&self, path: &str) -> bool {
+        match self {
+            Self::All(all) => *all,
+            Self::Under(places) => places.iter().any(|place| {
+                let place = place.trim_end_matches('/');
+                let rest = path.strip_prefix(place).filter(|_| !place.is_empty());
+                rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+            }),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct May {
+    pub read: Reads,
+    pub changes: bool,
+    pub say: bool,
+    pub ask: Vec<String>,
+}
+
+impl May {
+    pub fn asks(&self, host: &str) -> bool {
+        self.ask.iter().any(|may| may == host)
+    }
+
+    pub fn looks(&self, look: &Look) -> bool {
+        match look {
+            Look::Changes | Look::Diff { .. } => self.changes,
+            Look::List { path } | Look::Read { path } => self.read.has(path),
+            Look::Branch => true,
+        }
+    }
+}
+
+pub fn may_in(manifest: &str) -> Result<May, String> {
+    #[derive(Deserialize)]
+    struct Meh {
+        #[serde(default)]
+        may: May,
+    }
+    #[derive(Deserialize)]
+    struct Clients {
+        #[serde(rename = "tools.meh")]
+        meh: Meh,
+    }
+    #[derive(Deserialize)]
+    struct Manifest {
+        extensions: Clients,
+    }
+    let it: Manifest = serde_json::from_str(manifest)
+        .map_err(|error| format!("{MANIFEST} can't be read: {error}"))?;
+    Ok(it.extensions.meh.may)
+}
+
+pub fn mark(manifest: &str, code: &str) -> String {
+    let mut all = Sha256::new();
+    all.update((manifest.len() as u64).to_le_bytes());
+    all.update(manifest);
+    all.update(code);
+    all.finalize().iter().fold(String::new(), |mut mark, byte| {
+        let _ = write!(mark, "{byte:02x}");
+        mark
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct By {
+    pub id: String,
+    pub mark: String,
+    #[serde(default)]
+    pub tried: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tried {
     pub read: Vec<Watched>,
@@ -46,12 +144,62 @@ pub struct Tried {
     pub problem: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drew: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_for: Option<String>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn it_reads_only_the_places_it_named() {
+        let may = |read: Value| serde_json::from_value::<May>(json!({"read": read})).unwrap();
+        let reads = |may: &May, path: &str| {
+            let path = path.to_owned();
+            let read = Look::Read { path: path.clone() };
+            assert_eq!(may.looks(&read), may.looks(&Look::List { path }));
+            may.looks(&read)
+        };
+        let some = may(json!(["coverage/", "lcov.info"]));
+        for path in ["coverage", "coverage/a/b.json", "lcov.info"] {
+            assert!(reads(&some, path), "{path}");
+        }
+        for path in [
+            "",
+            ".env",
+            "coverage-old/a",
+            "lcov.info.bak",
+            "a/coverage/b",
+        ] {
+            assert!(!reads(&some, path), "{path}");
+            assert!(reads(&may(json!(true)), path), "{path}");
+            assert!(!reads(&may(json!([""])), path), "{path}");
+            assert!(!reads(&may(json!(false)), path), "{path}");
+        }
+        assert!(!some.looks(&Look::Changes) && some.looks(&Look::Branch));
+    }
+
+    #[test]
+    fn what_it_may_is_read_whole_or_not_at_all() {
+        let manifest = |may: Value| json!({"extensions": {"tools.meh": {"may": may}}}).to_string();
+        assert_eq!(may_in(&manifest(json!({}))), Ok(May::default()));
+        assert!(
+            may_in(&manifest(json!({"ask": [GITHUB]})))
+                .unwrap()
+                .asks(GITHUB)
+        );
+        let newer = may_in(&manifest(json!({"say": true, "microphone": true})));
+        assert!(newer.unwrap_err().contains("microphone"));
+    }
+
+    #[test]
+    fn a_mark_tells_any_two_apart() {
+        assert_eq!(mark("a", "b"), mark("a", "b"));
+        assert_ne!(mark("a", "bc"), mark("ab", "c"));
+        assert_ne!(mark("a", "b"), mark("a", "c"));
+    }
 
     #[test]
     fn a_thread_holds_a_few_small_notes() {

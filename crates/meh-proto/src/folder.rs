@@ -8,6 +8,7 @@ pub enum Look {
     Diff { path: String },
     List { path: String },
     Read { path: String },
+    Branch,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

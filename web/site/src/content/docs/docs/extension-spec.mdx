@@ -98,15 +98,16 @@ export default extension<At>({
 
 ## The thread
 
-What a panel knows about the thread beside it. It can use these however it likes:
+What a panel knows about the thread beside it. It needs no scope for these, and can use them however it likes:
 
 | | |
 | --- | --- |
 | `thread.id`, `thread.title` | |
+| `thread.project` | The project's name |
+| `thread.branch()` | A promise of the branch that's checked out, or of `null` |
 | `thread.pull_request` | `number`, `url` and `state`, if it has one |
-| `thread.github` | `repository`, such as `acme/api`, and `me`, your name there if you're signed in. Only for one that may ask GitHub |
+| `thread.github` | `repository`, such as `acme/api`, if the project is on GitHub. For one that may ask GitHub also `me`, your name there if you're signed in |
 | `thread.kept` | What this extension kept about the thread |
-| **Next:** the branch, the project's name, and the repository for every extension | People put an issue's number in a branch, and a project in Sentry is often named after a repository |
 
 What it can call. Each returns a promise. When one that reads fails, its error says why:
 
@@ -134,12 +135,13 @@ author can't make it sound milder.
 | In `may` | You read | |
 | --- | --- | --- |
 | `"changes": true` | See what a thread changed | |
-| `"read": true` | Read files in a thread's folder | **Next:** a list such as `["coverage/"]`, for only those |
-| `"ask": ["api.github.com"]` | Read a thread's repository on GitHub | **Next:** all you can see on GitHub, and other services |
+| `"read": ["coverage/", "lcov.info"]` | Read `coverage/` and `lcov.info` in a thread's folder | Those files, and all in those folders |
+| `"read": true` | Read any file in a thread's folder | Also ones with passwords, so name places if you can |
+| `"ask": ["api.github.com"]` | Read what you can see on GitHub | [How that works](#services-and-sign-ins). With `read` or `changes`, meh adds that it could send what it reads there. **Next:** other services |
 | `"say": true` | Message a thread or start one when you click | |
 
 There's no scope for sending without a click, changing anything in a service, reading a conversation, starting a program
-or seeing a sign-in. Asking for one does nothing.
+or seeing a sign-in. A meh that doesn't know a scope doesn't load the extension, and says which one it is.
 
 ## Services and sign-ins
 
@@ -150,27 +152,27 @@ The extension names an address. The gateway adds your sign-in, makes the request
 const issues = await thread.ask(`https://api.github.com/repos/${thread.github?.repository}/issues`);
 ```
 
-| | Today |
+| | |
 | --- | --- |
-| **Where** | `https://api.github.com/repos/…`, for the thread's own repository |
+| **Where** | Anything under `https://api.github.com/` that you can see, also private repositories |
 | **What** | `GET`, and only JSON. 2 MB at most for each answer |
 | **How fresh** | An answer can be up to a minute old. Everyone who asks the same shares it |
 | **Not signed in** | `thread.github.me` is empty. Say so, and that it's under **Settings > Connectors** |
 
-**Next:** `ask` says which services get your sign-in, and the gateway checks it.
+**The gateway checks each request:** is this the code you agreed to, is it still on, and may it use that service? One that
+you turned off, removed or replaced gets nothing from then on.
 
-- **GitHub is one scope:** all you can see there, not only one repository.
-- **So is each [connector](/docs/mcp/) you signed in to,** such as `"mcp.sentry.dev"` or `"mcp.linear.app"`. An extension
-  calls its tools by name, and gets what the tool returns:
+**One you're trying asks first.** The panel says "Let it use GitHub?", once in each thread.
 
-  ```ts
-  const found = await thread.call("mcp.sentry.dev", "search_issues", { query: "is:unresolved" });
-  ```
+**Next:** each [connector](/docs/mcp/) you signed in to can be in `ask` too, such as `"mcp.sentry.dev"` or
+`"mcp.linear.app"`. An extension calls its tools by name, and gets what the tool returns:
+
+```ts
+const found = await thread.call("mcp.sentry.dev", "search_issues", { query: "is:unresolved" });
+```
 
 - **Only tools that the service marks as only reading.** Nothing is changed there.
 - **Only services that are under Connectors or that meh knows.** An extension can't bring one along.
-- **Each request is checked** against the code you agreed to. One you turned off or removed gets nothing from then on.
-- **One you're trying** asks once in each thread before it gets a sign-in. Today it doesn't ask.
 
 ## What it draws
 
@@ -199,8 +201,10 @@ There's no HTML, and no colours of your own.
 Anybody can write an issue, and an agent may do what it says. So show it before it's sent, and send what was shown:
 
 - Draw it with `ui.markdown`.
-- Put `visible(text)` in the button's `about`, and send that. It takes out hidden comments and characters. Getting the text
-  again after the click could send something else.
+- Put that text in the button's `about`, and send that. Getting it again after the click could send something else.
+
+From an extension that may ask a service, meh takes hidden comments and characters out of all it sends. `visible(text)`
+does the same, for text you show without `ui.markdown`.
 
 ## Limits
 

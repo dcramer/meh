@@ -2,10 +2,10 @@ use crate::{shell::Shell, ui::sentence};
 use gpui_kit::App;
 use meh_client::link::Link;
 pub use meh_extensions::Thread as Known;
-use meh_extensions::{Ask, Call, Extension, GITHUB, GitHub, May, Outside, Say, ours};
+use meh_extensions::{Ask, Call, Extension, GitHub, Outside, Say, ours};
 use meh_link::{api::AskOutside, shared::Package};
 use meh_proto::{
-    extension::{is_own, name_of},
+    extension::{By, GITHUB, May, Reads, is_own, name_of},
     folder::{Found, Watched},
     id::ThreadId,
     pr::github_repository,
@@ -38,16 +38,22 @@ struct Trail {
 struct Host {
     link: Link,
     thread: ThreadId,
+    by: By,
     trail: Arc<Mutex<Trail>>,
 }
 
 type Answering = Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;
 
 impl Host {
-    fn new(link: Link, thread: ThreadId) -> Self {
+    fn new(link: Link, thread: ThreadId, it: &Extension) -> Self {
         Self {
             link,
             thread,
+            by: By {
+                id: it.id.clone(),
+                mark: it.mark.clone(),
+                tried: it.trial.is_some(),
+            },
             trail: Arc::default(),
         }
     }
@@ -79,6 +85,7 @@ impl Host {
                     let ask = AskOutside {
                         url,
                         at_most_s: ASKED_WITHIN_S,
+                        by: Some(host.by.clone()),
                     };
                     let known = host.link.ask_outside(host.thread, ask).await;
                     let known = known.map_err(|error| error.to_string())?;
@@ -109,7 +116,7 @@ pub struct Drawn {
 }
 
 pub async fn draw(link: Link, it: &Extension, thread: Known, call: Call) -> Drawn {
-    let host = Host::new(link, thread.id);
+    let host = Host::new(link, thread.id, it);
     let drawn = it.panel(&thread, &call, |ask| host.answer(ask)).await;
     settle(drawn, host.left())
 }
@@ -162,9 +169,10 @@ pub async fn glances(
     all: Vec<Arc<Extension>>,
     thread: Known,
 ) -> (Vec<Plugin>, Vec<Watched>) {
-    let host = Host::new(link, thread.id);
     let mut plugins = vec![];
+    let mut watched = vec![];
     for it in all {
+        let host = Host::new(link.clone(), thread.id, &it);
         let glance = it.glance(&thread, |ask| host.answer(ask)).await;
         let glance = glance.unwrap_or_else(|why| {
             tracing::warn!(meh.panel = it.id, "couldn't glance: {why}");
@@ -183,8 +191,12 @@ pub async fn glances(
             }),
             ..Plugin::default()
         });
+        for it in host.left().watched {
+            watched.retain(|had: &Watched| had.look != it.look);
+            watched.push(it);
+        }
     }
-    (plugins, host.left().watched)
+    (plugins, watched)
 }
 
 pub struct Rehearsed {
@@ -193,7 +205,7 @@ pub struct Rehearsed {
 }
 
 pub async fn rehearse(link: Link, it: &Extension, thread: Known) -> Rehearsed {
-    let host = Host::new(link.clone(), thread.id);
+    let host = Host::new(link.clone(), thread.id, it);
     let glance = it.glance(&thread, |ask| host.answer(ask)).await;
     let call = Call::Panel { at: Value::Null };
     let drawn = draw(link, it, thread, call).await;
@@ -215,25 +227,47 @@ pub fn is_an_extension(id: &str) -> bool {
     is_own(id) || ours().iter().any(|it| it.id == id)
 }
 
+fn in_words(all: &[String]) -> String {
+    match all {
+        [some @ .., last] if !some.is_empty() => format!("{} and {last}", some.join(", ")),
+        _ => all.concat(),
+    }
+}
+
+pub fn services(may: &May) -> String {
+    let names = may.ask.iter().map(|to| match to.as_str() {
+        GITHUB => "GitHub".to_owned(),
+        other => other.to_owned(),
+    });
+    in_words(&names.collect::<Vec<_>>())
+}
+
 pub fn what_it_may(may: &May) -> String {
-    let all = [
-        (may.read, "read files in a thread's folder"),
-        (may.changes, "see what a thread changed"),
-        (
-            may.ask.iter().any(|host| host == GITHUB),
-            "read a thread's repository on GitHub",
-        ),
-        (may.say, "message a thread or start one when you click"),
-    ];
-    let all: Vec<_> = all.into_iter().filter(|(may, _)| *may).collect();
-    let words = |all: &[(bool, &str)]| {
-        let words: Vec<_> = all.iter().map(|(_, words)| *words).collect();
-        words.join(", ")
+    let reads = match &may.read {
+        Reads::All(true) => Some("read any file in a thread's folder".to_owned()),
+        Reads::Under(places) if may.read.is_any() => {
+            Some(format!("read {} in a thread's folder", in_words(places)))
+        }
+        _ => None,
     };
-    match all.as_slice() {
-        [] => "It can't read or change anything.".to_owned(),
-        [(_, one)] => format!("It can {one}."),
-        [some @ .., (_, last)] => format!("It can {} and {last}.", words(some)),
+    let (sees, asks) = (may.changes, !may.ask.is_empty());
+    let services = services(may);
+    let all = [
+        reads,
+        sees.then(|| "see what a thread changed".to_owned()),
+        asks.then(|| format!("read what you can see on {services}")),
+        may.say
+            .then(|| "message a thread or start one when you click".to_owned()),
+    ];
+    let all: Vec<_> = all.into_iter().flatten().collect();
+    if all.is_empty() {
+        return "It can't read or change anything.".to_owned();
+    }
+    let can = format!("It can {}.", in_words(&all));
+    if asks && (sees || may.read.is_any()) {
+        format!("{can} It could send what it reads here to {services}.")
+    } else {
+        can
     }
 }
 
@@ -306,6 +340,7 @@ impl Shell {
         Some(Known {
             id: thread,
             title: listed.summary.title.clone(),
+            project: project.map(|it| it.name.clone()).unwrap_or_default(),
             pull_request: listed.summary.pr.clone(),
             github: repository.map(|repository| GitHub {
                 repository,
@@ -328,7 +363,7 @@ mod tests {
     fn what_one_may_do_reads_as_a_sentence() {
         let may = |read, changes, say| {
             what_it_may(&May {
-                read,
+                read: Reads::All(read),
                 changes,
                 say,
                 ..May::default()
@@ -341,7 +376,7 @@ mod tests {
         assert_eq!(may(false, true, false), "It can see what a thread changed.");
         assert_eq!(
             may(true, true, true),
-            "It can read files in a thread's folder, see what a thread changed and message a thread or \
+            "It can read any file in a thread's folder, see what a thread changed and message a thread or \
              start one when you click."
         );
         let asks = May {
@@ -351,8 +386,17 @@ mod tests {
         };
         assert_eq!(
             what_it_may(&asks),
-            "It can read a thread's repository on GitHub and message a thread or start one when you \
-             click."
+            "It can read what you can see on GitHub and message a thread or start one when you click."
+        );
+        let both = May {
+            read: Reads::Under(vec!["coverage/".into(), "lcov.info".into()]),
+            say: false,
+            ..asks
+        };
+        assert_eq!(
+            what_it_may(&both),
+            "It can read coverage/ and lcov.info in a thread's folder and read what you can see on \
+             GitHub. It could send what it reads here to GitHub."
         );
     }
 

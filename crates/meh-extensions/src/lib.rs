@@ -4,7 +4,7 @@ mod wall;
 
 use meh_proto::{
     event::PullRequest,
-    extension::{self, Notes},
+    extension::{self, GITHUB, May, Notes},
     folder::Look,
     id::ThreadId,
     ui::View,
@@ -12,23 +12,13 @@ use meh_proto::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
+    collections::BTreeSet,
     future::Future,
     sync::{Arc, LazyLock, Mutex},
 };
 use wall::{Now, Wall};
 
 pub const API: u32 = 1;
-pub const GITHUB: &str = "api.github.com";
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(default)]
-pub struct May {
-    pub read: bool,
-    pub changes: bool,
-    pub say: bool,
-    pub ask: Vec<String>,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Panel {
     pub name: String,
@@ -94,17 +84,10 @@ fn host(url: &str) -> Option<&str> {
     url.strip_prefix("https://")?.split(['/', '?', '#']).next()
 }
 
-impl May {
-    fn asks(&self, host: &str) -> bool {
-        self.ask.iter().any(|may| may == host)
-    }
-}
-
 impl Ask {
     fn is_allowed(&self, may: &May) -> bool {
         match self {
-            Self::Look(Look::Changes | Look::Diff { .. }) => may.changes,
-            Self::Look(Look::List { .. } | Look::Read { .. }) => may.read,
+            Self::Look(look) => may.looks(look),
             Self::Outside(Outside::Ask { url }) => host(url).is_some_and(|host| may.asks(host)),
             Self::Say(Say::Send { .. } | Say::Start { .. }) => may.say,
             Self::Say(Say::Keep { .. }) => true,
@@ -116,6 +99,7 @@ impl Ask {
 pub struct Thread {
     pub id: ThreadId,
     pub title: String,
+    pub project: String,
     pub pull_request: Option<PullRequest>,
     #[serde(skip)]
     pub github: Option<GitHub>,
@@ -169,6 +153,7 @@ pub struct Drawn {
 struct Asked<'a> {
     #[serde(flatten)]
     call: &'a Call,
+    asks: bool,
     thread: Its<'a>,
 }
 
@@ -176,14 +161,21 @@ struct Asked<'a> {
 struct Its<'a> {
     #[serde(flatten)]
     thread: &'a Thread,
-    github: Option<&'a GitHub>,
+    github: Option<GitHub>,
     kept: Option<&'a Value>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Trial {
+    pub may_ask: BTreeSet<String>,
 }
 
 pub struct Extension {
     pub id: String,
     pub about: String,
     pub is: Ours,
+    pub mark: String,
+    pub trial: Option<Trial>,
     code: String,
     wall: Mutex<Option<Wall>>,
 }
@@ -199,6 +191,8 @@ impl Extension {
             id: it.name,
             about: it.description,
             is: it.extensions.meh,
+            mark: extension::mark(manifest, code),
+            trial: None,
             code: strip::without_types(code)?,
             wall: Mutex::default(),
         })
@@ -223,6 +217,18 @@ impl Extension {
             id: extension::own_id(&it.id),
             ..it
         })
+    }
+
+    pub fn tried(manifest: &str, code: &str, may_ask: BTreeSet<String>) -> Result<Self, String> {
+        Ok(Self {
+            trial: Some(Trial { may_ask }),
+            ..Self::own(manifest, code)?
+        })
+    }
+
+    pub fn waits(&self) -> bool {
+        let trial = self.trial.as_ref();
+        trial.is_some_and(|trial| !self.is.may.ask.iter().all(|to| trial.may_ask.contains(to)))
     }
 
     pub async fn glance<F>(
@@ -262,13 +268,17 @@ impl Extension {
             Some(wall) => wall,
             None => Wall::around(&self.code)?,
         };
-        let github = thread.github.as_ref();
+        let asks = !self.is.may.ask.is_empty();
+        let github = thread.github.clone().map(|github| GitHub {
+            me: github.me.filter(|_| self.is.may.asks(GITHUB)),
+            ..github
+        });
         let thread = Its {
             thread,
-            github: github.filter(|_| self.is.may.asks(GITHUB)),
+            github,
             kept: thread.notes.get(&self.id),
         };
-        let asked = Asked { call, thread };
+        let asked = Asked { call, asks, thread };
         let mut now = wall.call(&asked)?;
         loop {
             let asks = match now {
@@ -314,6 +324,9 @@ impl Extension {
                 "{} didn't say in plugin.json that it does that",
                 self.id
             ));
+        }
+        if matches!(ask, Ask::Outside(_)) && self.waits() {
+            return Err("nobody has agreed to that yet".to_owned());
         }
         let is_clicked = matches!(call, Call::Act { .. });
         if matches!(ask, Ask::Say(_)) && !is_clicked {

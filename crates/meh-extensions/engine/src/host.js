@@ -1,9 +1,10 @@
 (() => {
-  const { __ask: ask, __done: done, __failed: failed } = globalThis;
-  for (const name of ["__ask", "__done", "__failed"]) delete globalThis[name];
+  const { __ask: ask, __done: done, __failed: failed, __visible: visible } = globalThis;
+  for (const name of ["__ask", "__done", "__failed", "__visible"]) delete globalThis[name];
   const waiting = new Map();
   let last = 0;
   let it;
+  let says = String;
 
   const wants = (name, about) => {
     last += 1;
@@ -20,13 +21,14 @@
     ...known,
     github: github ?? undefined,
     kept: kept ?? undefined,
+    branch: () => wants("branch"),
     changes: () => wants("changes"),
     diff: (path) => wants("diff", { path }),
     list: (path = "") => wants("list", { path }),
     read: (path) => wants("read", { path }),
     ask: (url) => wants("ask", { url }),
-    send: (text) => wants("send", { text }),
-    start: ({ title, text, keep }) => wants("start", { title, text, keep }),
+    send: (text) => wants("send", { text: says(text) }),
+    start: ({ title, text, keep }) => wants("start", { title: says(title), text: says(text), keep }),
     async keep(what) {
       await wants("keep", { keep: what });
       this.kept = what ?? undefined;
@@ -37,7 +39,8 @@
     if (typeof extension?.panel !== "function") throw new Error("main.ts has to export default extension({ panel })");
     it = extension;
   };
-  const run = async ({ call, thread: known, at, does, about }) => {
+  const run = async ({ call, thread: known, at, does, about, asks }) => {
+    says = asks ? visible : String;
     const thread = threadOf(known);
     if (call === "glance") return it.glance?.(thread);
     if (call === "act") {

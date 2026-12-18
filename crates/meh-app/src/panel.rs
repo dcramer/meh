@@ -3,9 +3,12 @@ mod overview;
 mod strip;
 mod trial;
 
-pub use self::extensions::{Loaded, what_it_may};
+pub use self::{
+    extensions::{Loaded, what_it_may},
+    trial::Agreed,
+};
 use self::{
-    extensions::{draw, glances, in_order, is_an_extension},
+    extensions::{draw, glances, in_order, is_an_extension, services},
     trial::Trial,
 };
 use crate::{
@@ -737,6 +740,16 @@ impl Shell {
         let (Some(thread), Some(link)) = (self.side.thread, self.link(cx)) else {
             return;
         };
+        if it.waits() {
+            self.side.waiting = false;
+            let view = View::Nothing {
+                title: format!("Let it use {}?", services(&it.is.may)),
+                text: "It can then read all that you can see there. It never gets your sign-in."
+                    .into(),
+            };
+            self.set_view(view, window, cx);
+            return opening.shown_once_drawn(window);
+        }
         let Some(known) = self.known(thread, cx) else {
             return;
         };
@@ -1394,6 +1407,10 @@ fn ask_again(window: &mut Window, cx: &mut Context<Shell>) -> Task<()> {
     cx.spawn_in(window, async move |shell, cx| {
         cx.background_executor().timer(ASKS_AGAIN_AFTER).await;
         let _ = shell.update_in(cx, |shell, window, cx| {
+            if !window.is_window_active() {
+                shell.side.asking_again = Some(ask_again(window, cx));
+                return;
+            }
             shell.show_tool(shell.side.looking.clone(), window, cx);
         });
     })

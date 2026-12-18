@@ -1,4 +1,4 @@
-use super::extensions::{Known, Rehearsed, rehearse, what_it_may};
+use super::extensions::{Known, Rehearsed, rehearse, services, what_it_may};
 use crate::{
     logos::Assets,
     look::look,
@@ -23,7 +23,10 @@ use meh_proto::{
     id::ThreadId,
     thread::Trying,
 };
-use std::sync::Arc;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 #[derive(Default)]
 pub struct Trial {
@@ -56,20 +59,30 @@ struct Went {
 
 type Before = Option<(Package, Arc<Extension>)>;
 
+pub type Agreed = BTreeMap<(ThreadId, u64), BTreeSet<String>>;
+
 async fn go(
     link: Link,
     folder: String,
     thread: Known,
     before: Before,
+    may_ask: BTreeSet<String>,
 ) -> Result<Went, ClientError> {
     let (files, package) = read(link.clone(), thread.id, folder).await?;
     let loaded = package.as_ref().map_err(Clone::clone);
     let loaded = loaded.and_then(|package| match before {
-        Some((was, it)) if was == *package => Ok(it),
-        _ => load(package).map(Arc::new),
+        Some((was, it)) if was == *package && !it.waits() => Ok(it),
+        _ => load(package, may_ask).map(Arc::new),
     });
     let package = package.ok();
     Ok(match loaded {
+        Ok(it) if it.waits() => Went {
+            files,
+            package,
+            it: Some(it),
+            drew: Ok(String::new()),
+            watched: vec![],
+        },
         Ok(it) => {
             let Rehearsed { drew, watched } = rehearse(link, &it, thread).await;
             Went {
@@ -120,8 +133,8 @@ async fn read(link: Link, thread: ThreadId, folder: String) -> Result<Read, Clie
     Ok((files, package))
 }
 
-fn load(package: &Package) -> Result<Extension, String> {
-    let it = Extension::own(&package.manifest, &package.code)?;
+fn load(package: &Package, may_ask: BTreeSet<String>) -> Result<Extension, String> {
+    let it = Extension::tried(&package.manifest, &package.code, may_ask)?;
     let icon = &it.is.panel.icon;
     let has_icon = Assets.load(&format!("icons/{icon}.svg"));
     if !matches!(has_icon, Ok(Some(_))) {
@@ -162,14 +175,19 @@ impl Shell {
         let trial = &self.side.trial;
         let before = trial.package.clone().zip(trial.it.clone());
         let before = before.filter(|_| trial.trouble.is_none());
-        let asked = link.run(go(link.clone(), of.folder.clone(), known, before));
+        let may_ask = self.agreed.get(&(thread, of.since)).cloned();
+        let may_ask = may_ask.unwrap_or_default();
+        let asked = link.run(go(link.clone(), of.folder.clone(), known, before, may_ask));
         self.ask_either(asked, window, cx, move |shell, went, window, cx| {
             if shell.side.thread != Some(thread) || shell.side.trial.of.as_ref() != Some(&of) {
                 return;
             }
             let Ok(went) = went else { return };
             let read = went.files.iter().chain(&went.watched).cloned().collect();
+            let waits = went.it.as_ref().filter(|it| it.waits());
+            let waits_for = waits.map(|it| services(&it.is.may));
             let (drew, problem) = match went.drew {
+                Ok(_) if waits_for.is_some() => (None, None),
                 Ok(drew) => (Some(drew), None),
                 Err(why) => (None, Some(why)),
             };
@@ -198,6 +216,7 @@ impl Shell {
                 read,
                 problem,
                 drew,
+                waits_for,
             };
             shell.say_how_it_went(thread, tried, window, cx);
         });
@@ -206,6 +225,21 @@ impl Shell {
     fn is_trial_shown(&self) -> bool {
         let tried = self.side.trial.it.as_ref();
         tried.is_some_and(|it| self.side.tool().as_ref() == Some(&it.id))
+    }
+
+    pub fn trial_waits(&self) -> Option<String> {
+        let it = self.side.trial.it.as_ref()?;
+        (self.is_trial_shown() && it.waits()).then(|| services(&it.is.may))
+    }
+
+    fn let_it_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let trial = &self.side.trial;
+        let (Some(thread), Some(of), Some(it)) = (self.side.thread, &trial.of, &trial.it) else {
+            return;
+        };
+        let to = it.is.may.ask.iter().cloned().collect();
+        self.agreed.insert((thread, of.since), to);
+        self.load_trial(window, cx);
     }
 
     pub fn has_trial_trouble(&self) -> bool {
@@ -250,13 +284,20 @@ impl Shell {
             .on_click(cx.listener(|shell, _, _, cx| shell.stop_trying(cx)));
         let keep = ui::button("keep-extension", "Keep it", Weight::Main, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.ask_to_keep(window, cx)));
+        let waits = self.trial_waits();
+        let agree = waits.is_some().then(|| {
+            ui::button("let-it-ask", "Let it", Weight::Main, cx)
+                .on_click(cx.listener(|shell, _, window, cx| shell.let_it_ask(window, cx)))
+        });
+        let can_keep = is_fine && waits.is_none();
         let row = div()
             .flex()
             .items_center()
             .gap(px(6.))
             .child(ui::quiet("Only in this thread", cx).flex_1().min_w_0())
             .child(stop)
-            .children(is_fine.then_some(keep));
+            .children(agree)
+            .children(can_keep.then_some(keep));
         let strip = div()
             .flex()
             .flex_col()

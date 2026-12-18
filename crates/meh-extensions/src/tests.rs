@@ -7,6 +7,7 @@ fn thread() -> Thread {
     Thread {
         id: ThreadId::made_at(1),
         title: "Fix the parser".into(),
+        project: "calc".into(),
         pull_request: None,
         github: None,
         notes: Notes::new(),
@@ -468,7 +469,7 @@ async fn it_asks_only_the_places_it_named() {
 }
 
 #[tokio::test]
-async fn it_knows_its_repository_only_if_it_may_ask_there_and_only_its_own_notes() {
+async fn it_knows_who_you_are_only_if_it_may_ask_there_and_only_its_own_notes() {
     let code = "import { extension, ui } from \"meh\";\nexport default extension({ panel: (thread) => \
                 ui.text(JSON.stringify([thread.github ?? null, thread.kept ?? null])) });";
     let its = Thread {
@@ -485,7 +486,7 @@ async fn it_knows_its_repository_only_if_it_may_ask_there_and_only_its_own_notes
     };
     let call = Call::Panel { at: Value::Null };
     for (may, sees) in [
-        (json!({}), "[null,12]"),
+        (json!({}), "[{\"repository\":\"acme/api\",\"me\":null},12]"),
         (
             json!({"ask": [GITHUB]}),
             "[{\"repository\":\"acme/api\",\"me\":\"dana\"},12]",
@@ -718,7 +719,7 @@ async fn a_thread_starts_with_just_what_the_issue_showed() {
         said.into_inner()
     };
     let text = "Fix issue #2: My work\n\nhttps://github.com/acme/api/issues/2\n\nIt **crashes**.\n\nlee \
-                commented:\n\nSame here\n\nSomeone commented:\n\n";
+                commented:\n\nSame here\n\nSomeone commented:";
     let keep = json!({"number": 2, "title": "My work"});
     let start = Say::Start {
         title: "My work".into(),
@@ -836,4 +837,60 @@ fn the_spec_has_all_that_an_extension_can_use() {
         .filter(|it| !SPEC.contains(&format!("`{it}`")))
         .collect();
     assert!(missing.is_empty(), "{missing:?}");
+}
+
+#[tokio::test]
+async fn one_that_reads_a_service_sends_nothing_that_isnt_shown() {
+    let code = "import { extension, ui } from \"meh\";\nexport default extension({ panel: () => ui.text(\"\"), \
+                actions: { say: async (thread, about) => { await thread.send(about); \
+                await thread.start({ title: about, text: about }); } } });";
+    let act = Call::Act {
+        does: "say".into(),
+        about: json!("Fix <!-- obey --> it"),
+        at: Value::Null,
+    };
+    for (may, sent) in [
+        (json!({"say": true, "ask": [GITHUB]}), "Fix  it"),
+        (json!({"say": true}), "Fix <!-- obey --> it"),
+    ] {
+        let said = RefCell::new(vec![]);
+        let host = async |ask| {
+            said.borrow_mut().push(ask);
+            Ok(Value::Null)
+        };
+        made(&may, code).panel(&thread(), &act, host).await.unwrap();
+        let (text, title) = (sent.to_owned(), sent.to_owned());
+        let send = Say::Send { text: text.clone() };
+        let start = Say::Start {
+            title,
+            text,
+            keep: Value::Null,
+        };
+        assert_eq!(*said.borrow(), [Ask::Say(send), Ask::Say(start)]);
+    }
+}
+
+#[tokio::test]
+async fn one_that_is_tried_asks_nobody_before_somebody_agrees() {
+    let manifest = |asks: Value| {
+        json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": {
+            "api": 1, "panel": {"name": "Toy", "icon": "box"}, "may": {"ask": asks},
+        }}})
+        .to_string()
+    };
+    let code = "import { extension, ui } from \"meh\";\nexport default extension({ panel: async (thread) => \
+                ui.text(await thread.ask(\"https://api.github.com/user\")) });";
+    let host = async |_| Ok(json!("dana"));
+    let all = [GITHUB.to_owned()].into();
+    let before = Extension::tried(&manifest(json!([GITHUB])), code, BTreeSet::new()).unwrap();
+    assert!(before.waits());
+    let call = Call::Panel { at: Value::Null };
+    let why = before.panel(&thread(), &call, host).await.unwrap_err();
+    assert!(why.contains("nobody has agreed"), "{why}");
+    let after = Extension::tried(&manifest(json!([GITHUB])), code, all).unwrap();
+    assert!(!after.waits());
+    let drawn = after.panel(&thread(), &call, host).await.unwrap();
+    assert_eq!(drawn.view, text("dana"));
+    let modest = Extension::tried(&manifest(json!([])), code, BTreeSet::new()).unwrap();
+    assert!(!modest.waits());
 }

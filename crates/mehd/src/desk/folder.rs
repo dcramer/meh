@@ -84,6 +84,7 @@ fn answer(tree: &Worktree, look: &Look) -> Result<Value, String> {
         }
         Look::List { path } => json!(entries(&there(tree, path)?)?),
         Look::Read { path } => json!(file(&there(tree, path)?)?),
+        Look::Branch => json!(worktree::checked_out(tree).map_err(say)?),
     })
 }
 

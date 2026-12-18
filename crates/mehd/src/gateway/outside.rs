@@ -3,11 +3,11 @@ use super::{
     github::GitHub,
     kept::{self, Kept, Source, Trouble},
 };
-use meh_link::api::AskOutside;
+use meh_link::{api::AskOutside, shared::State};
 use meh_proto::{
+    extension::{By, GITHUB, mark, may_in},
     id::{DeviceId, ThreadId},
     known::Known,
-    pr::github_repository,
 };
 use reqwest::{Method, Response};
 use serde_json::Value;
@@ -18,7 +18,6 @@ use std::{
 };
 use url::Url;
 
-const GITHUB: &str = "api.github.com";
 const LARGEST: usize = 2 * 1024 * 1024;
 const MOST_HELD: usize = 8 * 1024 * 1024;
 
@@ -30,7 +29,7 @@ fn refused(why: impl Into<String>) -> Trouble {
 }
 
 impl Page {
-    fn of(url: &str, repository: Option<&str>) -> kept::Result<Self> {
+    fn of(url: &str) -> kept::Result<Self> {
         let url = Url::parse(url).map_err(|_| refused(format!("{url} isn't an address")))?;
         let is_plain = url.scheme() == "https"
             && url.port().is_none()
@@ -39,21 +38,27 @@ impl Page {
         if !is_plain || url.host_str() != Some(GITHUB) {
             return Err(refused(format!("meh only asks https://{GITHUB} so far")));
         }
-        let repository = repository.ok_or_else(|| refused("this project isn't on GitHub"))?;
-        let path = url.path();
-        let of_its = path.strip_prefix("/repos/").and_then(|rest| {
-            let (its, rest) = rest.split_at_checked(repository.len())?;
-            let is_whole = rest.is_empty() || rest.starts_with('/');
-            (its.eq_ignore_ascii_case(repository) && is_whole).then_some(rest)
-        });
-        let hides_a_way_out = path.contains('%');
-        if of_its.is_none() || hides_a_way_out {
-            return Err(refused(format!(
-                "it can only ask about {repository}, under /repos/{repository}"
-            )));
-        }
         let query = url.query().map(|query| format!("?{query}"));
-        Ok(Self(format!("{path}{}", query.unwrap_or_default())))
+        Ok(Self(format!("{}{}", url.path(), query.unwrap_or_default())))
+    }
+}
+
+fn agreed(state: &State, by: &By, is_trying: bool) -> kept::Result<()> {
+    if by.tried {
+        let why = "nobody is trying that extension any more";
+        return if is_trying { Ok(()) } else { Err(refused(why)) };
+    }
+    let kept = state.extensions.get(&by.id);
+    let kept = kept.filter(|_| !state.extensions_off.contains(&by.id));
+    let kept = kept.ok_or_else(|| refused("that extension is off, or was removed"))?;
+    if mark(&kept.manifest, &kept.code) != by.mark {
+        return Err(refused("that extension was replaced"));
+    }
+    let may = may_in(&kept.manifest).map_err(refused)?;
+    if may.asks(GITHUB) {
+        Ok(())
+    } else {
+        Err(refused("nobody agreed that it may use GitHub"))
     }
 }
 
@@ -95,7 +100,7 @@ async fn whole(mut reply: Response) -> kept::Result<Arc<str>> {
     String::from_utf8(all).map(Into::into).map_err(|_| odd())
 }
 
-fn mark(reply: &Response) -> String {
+fn stamp(reply: &Response) -> String {
     let etag = reply.headers().get("etag");
     let etag = etag.and_then(|etag| etag.to_str().ok());
     etag.map_or_else(|| format!("at {}", crate::now_ms()), str::to_owned)
@@ -106,7 +111,7 @@ impl Source for Outside {
     type Value = Arc<str>;
 
     async fn peek(&self, pages: &[Page]) -> kept::Result<BTreeMap<Page, kept::Result<String>>> {
-        let marks = self.each(pages, Method::HEAD, async |reply| Ok(mark(&reply)));
+        let marks = self.each(pages, Method::HEAD, async |reply| Ok(stamp(&reply)));
         Ok(marks.await)
     }
 
@@ -167,15 +172,20 @@ impl Gateway {
         thread: ThreadId,
         ask: &AskOutside,
     ) -> Result<Known<Value>> {
-        let page = {
+        let by = ask.by.as_ref();
+        let by = by.ok_or_else(|| refused("this needs a newer meh on this computer"))?;
+        {
             let core = self.core();
             core.only_an_app(device)?;
             let listed = core.index.threads.get(&thread);
-            let project = listed.ok_or(GatewayError::NoThread)?.project;
-            let project = core.shared.state().projects.get(&project);
-            let remote = project.and_then(|project| project.remote.as_deref());
-            Page::of(&ask.url, remote.and_then(github_repository).as_deref())?
-        };
+            let is_trying = listed
+                .ok_or(GatewayError::NoThread)?
+                .summary
+                .trying
+                .is_some();
+            agreed(core.shared.state(), by, is_trying)?;
+        }
+        let page = Page::of(&ask.url)?;
         let known = self
             .0
             .asked
@@ -194,45 +204,72 @@ impl Gateway {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_link::shared::Package;
+    use serde_json::json;
 
     #[test]
-    fn only_the_projects_own_repository_can_be_asked_about() {
-        let page = |url: &str| Page::of(url, Some("acme/api")).map(|page| page.0);
-        let base = "https://api.github.com";
-        for (path, asks) in [
-            ("/repos/acme/api", "/repos/acme/api"),
-            (
-                "/repos/Acme/API/issues?state=open",
-                "/repos/Acme/API/issues?state=open",
-            ),
-            ("/repos/acme/api/a/../issues", "/repos/acme/api/issues"),
-        ] {
-            assert_eq!(page(&format!("{base}{path}")), Ok(asks.to_owned()));
-        }
-        for path in [
-            "/user",
-            "/graphql",
-            "/repos/acme/api-secret/issues",
-            "/repos/acme/other/issues",
-            "/repos/acme/api/../other",
-            "/repos/acme/api/%2e%2e/other",
-            "/repos/acme/api/..%2Fother",
-            "//evil.example/repos/acme/api",
-        ] {
-            assert!(page(&format!("{base}{path}")).is_err(), "{path}");
-        }
+    fn only_github_can_be_asked() {
+        let page = |url: &str| Page::of(url).map(|page| page.0);
+        let issues = "/repos/acme/api/issues?state=open";
+        assert_eq!(
+            page(&format!("https://api.github.com{issues}")),
+            Ok(issues.to_owned())
+        );
         for url in [
-            "http://api.github.com/repos/acme/api",
-            "https://api.github.com:8443/repos/acme/api",
-            "https://me@api.github.com/repos/acme/api",
-            "https://api.github.com.evil.example/repos/acme/api",
-            "https://127.0.0.1/repos/acme/api",
+            "http://api.github.com/user",
+            "https://api.github.com:8443/user",
+            "https://me@api.github.com/user",
+            "https://api.github.com.evil.example/user",
+            "https://127.0.0.1/user",
             "file:///etc/passwd",
-            "repos/acme/api",
+            "user",
         ] {
             assert!(page(url).is_err(), "{url}");
         }
-        assert!(Page::of(&format!("{base}/repos/acme/api"), None).is_err());
+    }
+
+    #[test]
+    fn it_asks_only_as_what_was_agreed_to() {
+        let package = |may: Value| Package {
+            manifest: json!({"extensions": {"tools.meh": {"may": may}}})
+                .to_string()
+                .into(),
+            code: "1".into(),
+        };
+        let by = |id: &str, package: &Package| By {
+            id: id.to_owned(),
+            mark: mark(&package.manifest, &package.code),
+            tried: false,
+        };
+        let (asks, says) = (
+            package(json!({"ask": [GITHUB]})),
+            package(json!({"say": true})),
+        );
+        let mut state = State::default();
+        state.extensions.insert("own:a".into(), asks.clone());
+        state.extensions.insert("own:b".into(), says.clone());
+        assert_eq!(agreed(&state, &by("own:a", &asks), false), Ok(()));
+        let edited = Package {
+            code: "2".into(),
+            ..asks.clone()
+        };
+        for wrong in [
+            by("own:b", &says),
+            by("own:b", &asks),
+            by("own:a", &edited),
+            by("own:c", &asks),
+            by("changes", &asks),
+        ] {
+            assert!(agreed(&state, &wrong, true).is_err(), "{wrong:?}");
+        }
+        let tried = By {
+            tried: true,
+            ..by("own:a", &edited)
+        };
+        assert_eq!(agreed(&state, &tried, true), Ok(()));
+        assert!(agreed(&state, &tried, false).is_err());
+        state.extensions_off.insert("own:a".into());
+        assert!(agreed(&state, &by("own:a", &asks), false).is_err());
     }
 
     #[test]

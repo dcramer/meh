@@ -335,6 +335,11 @@ pub fn pushed(tree: &Worktree, branch: &str) -> Option<String> {
     commit.ok().map(|commit| commit.trim().to_owned())
 }
 
+pub fn checked_out(tree: &Worktree) -> Result<Option<String>> {
+    let branch = git(&tree.path, ["branch", "--show-current"])?;
+    Ok(Some(branch.trim().to_owned()).filter(|branch| !branch.is_empty()))
+}
+
 pub fn unsaved(tree: &Worktree) -> Result<Unsaved> {
     let uncommitted = !git(
         &tree.path,
@@ -971,6 +976,18 @@ mod tests {
             ..lost
         };
         assert!(receive(&there, &odd, None, None).is_err());
+    }
+
+    #[test]
+    fn the_branch_is_the_one_an_agent_switched_to() {
+        let repo = Repo::new();
+        let tree = repo.thread("Fix race");
+        let now = || checked_out(&tree).unwrap();
+        assert_eq!(now().as_deref(), Some("meh/fix-race"));
+        git(&tree.path, ["switch", "--quiet", "-c", "eng-123"]).unwrap();
+        assert_eq!(now().as_deref(), Some("eng-123"));
+        git(&tree.path, ["switch", "--quiet", "--detach"]).unwrap();
+        assert_eq!(now(), None);
     }
 
     #[test]
