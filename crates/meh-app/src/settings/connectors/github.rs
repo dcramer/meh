@@ -10,9 +10,12 @@ use crate::{
 use gpui_kit::*;
 use meh_client::{
     connectors::{GitHub, Row as Connector},
-    popular::{self, AUTHORIZATION, GITHUB, GITHUB_TOKENS},
+    servers::{self, AUTHORIZATION},
 };
-use meh_link::shared::Op;
+use meh_link::{
+    popular::{GITHUB, GITHUB_TOKENS},
+    shared::Op,
+};
 use meh_proto::id::ConnectorId;
 
 fn together<E: IntoElement>(controls: impl IntoIterator<Item = E>) -> Div {
@@ -171,7 +174,7 @@ impl Shell {
             return;
         };
         let (server, secret) = super::with_key(&it.name, it.server, AUTHORIZATION.into());
-        let token = popular::as_sent(&server, &secret, token);
+        let token = servers::as_sent(&server, &secret, token);
         let name = it.name;
         #[expect(
             clippy::disallowed_methods,
@@ -187,7 +190,7 @@ impl Shell {
 
     fn add_github_tools(&mut self, token: String, window: &mut Window, cx: &mut Context<Self>) {
         let (server, secret) = super::with_key(GITHUB.name, GITHUB.server(), AUTHORIZATION.into());
-        let token = popular::as_sent(&server, &secret, token);
+        let token = servers::as_sent(&server, &secret, token);
         let group = self.fields.connectors.adds_to.clone();
         self.set_up_connector(
             GITHUB.name.into(),

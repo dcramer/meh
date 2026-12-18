@@ -3,11 +3,13 @@ import * as fs from 'node:fs';
 import { createServer as createProxy } from 'node:http';
 import { createServer } from 'node:https';
 import { join, resolve } from 'node:path';
+import * as sentry from './sentry.mjs';
 import { answers } from './tickets.mjs';
 
-const LIST = resolve(import.meta.dirname, '../../crates/meh-client/src/popular.rs');
+const LIST = resolve(import.meta.dirname, '../../crates/meh-link/src/popular.rs');
 const LETS_EVERYBODY_IN = ['mcp.context7.com', 'mcp.deepwiki.com'];
 const SAYS_NO = 'mcp.notion.com';
+const SENTRY = 'mcp.sentry.dev';
 const IS_DOWN = 'mcp.neon.tech';
 const TAKES_A_TOKEN = 'api.githubcopilot.com';
 
@@ -74,7 +76,7 @@ async function answer(request, response) {
   if (!isLetIn(host, request.headers.authorization)) return say({}, 401);
   const { id, method, params } = JSON.parse(body);
   if (id === undefined) return response.writeHead(202).end();
-  return say({ jsonrpc: '2.0', id, result: answers[method]?.(params ?? {}) ?? {} });
+  return say({ jsonrpc: '2.0', id, result: (host === SENTRY ? sentry.does : answers)[method]?.(params ?? {}) ?? {} });
 }
 
 export async function serve(folder) {

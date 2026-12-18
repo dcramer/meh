@@ -18,7 +18,7 @@ use lines::{Mine, Pointed};
 use meh_client::{
     connectors::{self, Found, GitHub, Row as Connector, Shown},
     link::Link,
-    popular, servers,
+    servers,
     sidebar::Page,
     words,
 };
@@ -26,12 +26,10 @@ use meh_desktop::browser::Door;
 use meh_link::{
     api::{FoundServer, for_worker},
     client::ClientError,
+    popular::{self, Needs, Popular},
     shared::{Connector as Added, McpServer, Op},
 };
-use meh_proto::{
-    extension::Known,
-    id::{ConnectorId, DeviceId},
-};
+use meh_proto::id::{ConnectorId, DeviceId};
 use std::collections::BTreeMap;
 use still::Still;
 
@@ -76,6 +74,14 @@ impl State {
 
     fn is_signing_in(&self, id: ConnectorId) -> bool {
         self.signing_in.contains_key(&id)
+    }
+
+    fn on_its_way(&self, it: &Popular, group: Option<&String>) -> Option<ConnectorId> {
+        let server = it.server();
+        let is_it = |added: &Added| added.server == server && added.group.as_ref() == group;
+        let mut added = self.just_added.iter();
+        let found = added.find(|(id, added)| self.is_busy_with(*id) && is_it(added));
+        found.map(|(id, _)| *id)
     }
 
     fn is_busy_with(&self, id: ConnectorId) -> bool {
@@ -286,13 +292,54 @@ impl Shell {
             setup.trouble = Some("That isn't a command or an address.".into());
             return cx.notify();
         };
-        let (name, server) = match popular::known(&server) {
+        let (name, server) = match servers::known(&server) {
             Some(it) => (it.name.to_owned(), it.server()),
             None => (name, server),
         };
         let group = setup.group.take();
         self.close_setup(window, cx);
         self.set_up_connector(name, server, group, Key::None, window, cx);
+    }
+
+    pub fn connect_to(
+        &mut self,
+        it: &'static Popular,
+        group: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .fields
+            .connectors
+            .on_its_way(it, group.as_ref())
+            .is_none()
+        {
+            self.set_up_connector(it.name.into(), it.server(), group, Key::None, window, cx);
+        }
+    }
+
+    pub fn render_connect_to(
+        &self,
+        it: &'static Popular,
+        group: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let its = &self.fields.connectors;
+        match its.on_its_way(it, group.as_ref()) {
+            Some(id) if its.is_signing_in(id) => self.connector_sign_in(id, cx).into_any_element(),
+            Some(_) => ui::busy("Adding", cx).into_any_element(),
+            None => {
+                let words = match it.needs {
+                    Needs::SignIn => "Sign in",
+                    _ => "Add",
+                };
+                ui::button("connect", words, Weight::Plain, cx)
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.connect_to(it, group.clone(), window, cx);
+                    }))
+                    .into_any_element()
+            }
+        }
     }
 
     fn set_up_connector(
@@ -309,7 +356,7 @@ impl Shell {
         let name = connectors::free_name(index, &self.fields.connectors.just_added, &name);
         let id = ConnectorId::made_at(meh_client::now_ms());
         let signs_in = matches!(server, McpServer::Http { sign_in: true, .. });
-        let is_githubs = popular::takes_a_token(&server);
+        let is_githubs = servers::takes_a_token(&server);
         let mut ops = vec![Op::Connector {
             id,
             name: name.clone(),
@@ -399,45 +446,6 @@ impl Shell {
         };
         let ready = std::future::ready(Ok(()));
         self.sign_in_after(id, it.name, it.server, ready, window, cx);
-    }
-
-    pub fn connect_to(
-        &mut self,
-        known: &'static Known,
-        group: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(link) = self.link(cx) else { return };
-        let id = ConnectorId::made_at(meh_client::now_ms());
-        let connector = Added {
-            name: connectors::free_name(
-                &self.hub.read(cx).index,
-                &self.fields.connectors.just_added,
-                known.name,
-            ),
-            server: McpServer::Http {
-                url: known.url.to_owned(),
-                secrets: BTreeMap::new(),
-                sign_in: true,
-            },
-            group: group.clone(),
-        };
-        let added = Op::Connector {
-            id,
-            name: connector.name.clone(),
-            server: connector.server.clone(),
-        };
-        let grouped = group.map(|group| Op::ConnectorGroup {
-            id,
-            group: Some(group),
-        });
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "a new thing waits for the gateway"
-        )]
-        let changed = link.change([added].into_iter().chain(grouped).collect());
-        self.sign_in_after(id, connector.name, connector.server, changed, window, cx);
     }
 
     fn sign_in_after(
@@ -597,7 +605,7 @@ impl Shell {
                 };
                 let connectors = &shell.hub.read(cx).index.state.connectors;
                 let value = match connectors.get(&id) {
-                    Some(it) => popular::as_sent(&it.server, &name, value),
+                    Some(it) => servers::as_sent(&it.server, &name, value),
                     None => value,
                 };
                 Answer::Waits(Wait {
@@ -707,6 +715,30 @@ mod tests {
         let words = inside_github(&shown.github);
         assert!(words.contains("acme-code") && words.contains("api.githubcopilot.com"));
         assert!(words.contains(shown.github.about));
+    }
+
+    #[test]
+    fn a_second_click_finds_the_one_on_its_way_until_it_is_given_up() {
+        let (notion, id) = (
+            popular::at("mcp.notion.com").unwrap(),
+            ConnectorId::made_at(1),
+        );
+        let work = Some("work".to_owned());
+        let added = Added {
+            name: "Notion".into(),
+            server: notion.server(),
+            group: work.clone(),
+        };
+        let mut state = State::default();
+        state.just_added.push((id, added));
+        assert_eq!(state.on_its_way(notion, work.as_ref()), None);
+        state.signing_in.insert(id, Task::ready(()));
+        assert_eq!(state.on_its_way(notion, work.as_ref()), Some(id));
+        assert_eq!(state.on_its_way(notion, None), None);
+        let linear = popular::at("mcp.linear.app").unwrap();
+        assert_eq!(state.on_its_way(linear, work.as_ref()), None);
+        state.signing_in.clear();
+        assert_eq!(state.on_its_way(notion, work.as_ref()), None);
     }
 
     #[test]

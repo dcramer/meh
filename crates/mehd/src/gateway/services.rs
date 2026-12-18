@@ -7,9 +7,8 @@ use crate::{
     mcp::{Address, Cause, Client, Place, Refusal},
     secrets::{connector_secret, connector_sign_in, signs_in},
 };
-use meh_link::{api::CallService, shared::McpServer};
+use meh_link::{api::CallService, popular::service_name, shared::McpServer};
 use meh_proto::{
-    extension::service_name,
     id::{ConnectorId, DeviceId, ThreadId},
     known::Known,
 };

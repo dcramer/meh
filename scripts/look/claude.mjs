@@ -278,10 +278,11 @@ async function turn(run, words) {
       mkdirSync(join(here, 'coverage'), { recursive: true });
       writeFileSync(join(here, 'coverage/lcov.info'), covered.map(([path, hit]) => `SF:${path}\nLF:100\nLH:${hit}\nend_of_record\n`).join(''));
       cpSync(new URL(which, examples), join(here, 'panels', which), { recursive: true });
+      const asks = words.match(/\bmcp\.[\w.-]+\b|\bapi\.[\w.-]+\b/)?.[0] ?? process.env.MEH_PRETEND_SENTRY;
       if (which === 'errors' && !words.includes('real')) {
         for (const file of ['plugin.json', 'tools.meh/main.ts']) {
           const path = join(here, 'panels/errors', file);
-          writeFileSync(path, readFileSync(path, 'utf8').replaceAll('mcp.sentry.dev', process.env.MEH_PRETEND_SENTRY));
+          writeFileSync(path, readFileSync(path, 'utf8').replaceAll('mcp.sentry.dev', asks));
         }
       }
       await say(await told());

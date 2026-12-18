@@ -33,7 +33,7 @@ const answers = {
   },
 };
 
-const does = {
+export const does = {
   initialize: () => ({ protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'sentry', version: '1' } }),
   'tools/list': () => ({ tools: tools.map((name) => ({ name, inputSchema: { type: 'object' }, annotations: reads })) }),
   'tools/call': ({ name, arguments: input }) => ({ content: [], structuredContent: answers[name](input) }),

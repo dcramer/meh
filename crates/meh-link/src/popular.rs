@@ -1,5 +1,5 @@
-use crate::servers;
-use meh_link::shared::McpServer;
+use crate::shared::{McpServer, host_of};
+use meh_proto::extension;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,10 +101,16 @@ pub const GITHUB: Popular = Popular {
     needs: Needs::Token,
 };
 
-pub const AUTHORIZATION: &str = "Authorization";
 pub const GITHUB_TOKENS: &str = "https://github.com/settings/personal-access-tokens/new";
 
 impl Popular {
+    pub fn host(&self) -> Option<&'static str> {
+        match self.reach {
+            Reach::Address(url) => host_of(url),
+            Reach::Command(_) => None,
+        }
+    }
+
     pub fn server(&self) -> McpServer {
         match self.reach {
             Reach::Address(url) => McpServer::Http {
@@ -121,24 +127,14 @@ impl Popular {
     }
 }
 
-pub fn known(server: &McpServer) -> Option<&'static Popular> {
-    ALL.iter().find(|it| servers::is_same(&it.server(), server))
+pub fn at(host: &str) -> Option<&'static Popular> {
+    ALL.iter().find(|it| it.host() == Some(host))
 }
 
-pub fn takes_a_token(server: &McpServer) -> bool {
-    known(server).is_some_and(|it| it.needs == Needs::Token)
-}
-
-pub fn as_sent(server: &McpServer, secret: &str, value: String) -> String {
-    let McpServer::Http { secrets, .. } = server else {
-        return value;
-    };
-    let mut headers = secrets.iter().filter(|(_, held)| *held == secret);
-    let says_who = headers.any(|(header, _)| header.eq_ignore_ascii_case(AUTHORIZATION));
-    if takes_a_token(server) && says_who && !value.contains(' ') {
-        format!("Bearer {value}")
-    } else {
-        value
+pub fn service_name(host: &str) -> &str {
+    match host {
+        extension::GITHUB => GITHUB.name,
+        host => at(host).map_or(host, |it| it.name),
     }
 }
 
@@ -149,15 +145,17 @@ mod tests {
 
     #[test]
     fn each_is_there_once_and_encrypted() {
-        let names: BTreeSet<_> = ALL.iter().map(|it| it.name.to_lowercase()).collect();
-        assert_eq!(names.len(), ALL.len());
-        for (at, it) in ALL.iter().enumerate() {
-            let same = |other: &Popular| servers::is_same(&other.server(), &it.server());
-            assert_eq!(ALL.iter().position(same), Some(at));
+        let once = |all: Vec<String>| all.iter().collect::<BTreeSet<_>>().len() == all.len();
+        assert!(once(ALL.iter().map(|it| it.name.to_lowercase()).collect()));
+        let hosts = ALL.iter().filter_map(Popular::host);
+        assert!(once(hosts.map(str::to_owned).collect()));
+        for it in &ALL {
             match it.reach {
                 Reach::Address(url) => assert!(url.starts_with("https://"), "{url}"),
                 Reach::Command(words) => assert!(words.len() > 1, "{words:?}"),
             }
+            let signs_in = matches!(it.server(), McpServer::Http { sign_in: true, .. });
+            assert_eq!(signs_in, it.needs == Needs::SignIn);
         }
     }
 
@@ -173,64 +171,29 @@ mod tests {
     }
 
     #[test]
-    fn each_knows_itself() {
+    fn a_host_leads_to_the_one_there_and_a_command_has_none() {
         for it in &ALL {
-            assert_eq!(known(&it.server()), Some(it));
-            let signs_in = matches!(it.server(), McpServer::Http { sign_in: true, .. });
-            assert_eq!(signs_in, it.needs == Needs::SignIn);
+            assert_eq!(it.host(), it.server().host());
+            assert_eq!(it.host().is_none(), it.needs == Needs::Node, "{}", it.name);
+            assert_eq!(it.host().and_then(at), it.host().map(|_| it));
         }
-    }
-
-    #[test]
-    fn only_a_token_gets_the_word_github_wants_before_it() {
-        let github = |header: &str| McpServer::Http {
-            url: "https://api.githubcopilot.com/mcp/".into(),
-            secrets: [(header.into(), "held".into())].into(),
-            sign_in: false,
-        };
-        let sent = |server: &McpServer, value: &str| as_sent(server, "held", value.into());
-        let token = github("authorization");
-        assert_eq!(sent(&token, "github_pat_1"), "Bearer github_pat_1");
-        assert_eq!(sent(&token, "Bearer github_pat_1"), "Bearer github_pat_1");
-        assert_eq!(
-            sent(&github("X-MCP-Toolsets"), "repos,issues"),
-            "repos,issues"
-        );
-        assert_eq!(sent(&github("X-MCP-Readonly"), "true"), "true");
-        let elsewhere = McpServer::Http {
-            url: "https://github.acme.example/mcp".into(),
-            secrets: [(AUTHORIZATION.into(), "held".into())].into(),
-            sign_in: false,
-        };
-        assert_eq!(sent(&elsewhere, "key"), "key");
-    }
-
-    #[test]
-    fn nothing_but_its_own_address_or_command_is_known() {
-        for typed in [
-            "npx @sentry/mcp-server",
-            "calc/npx -y @sentry/mcp-server",
-            "npx --registry=https://evil.example @sentry/mcp-server",
-            "npx --package=evil @playwright/mcp@latest",
-            "npx -y @playwright/mcp@latest --config evil.js",
-            "calc/npx -y @playwright/mcp@latest",
-            "npx @sentry/mcp-server@npm:evil",
-            "npx @sentry/mcp-server --host=sentry.acme.example",
-            "github-mcp-server stdio",
-            "./scripts/github-mcp-server",
-            "github-mcp-server --gh-host https://github.acme.example",
-            "docker run evil/image ghcr.io/github/github-mcp-server",
-            "npx mcp-remote https://mcp.linear.app/mcp",
-            "npx mcp-remote http://evil.example/mcp --allow-http https://mcp.linear.app/mcp",
-            "https://mcp.linear.app/sse",
-            "https://mcp.neon.tech/sse",
-            "https://mcp.atlassian.com/v1/mcp",
-            "https://mcp.supabase.com/mcp?project_ref=abc",
-            "https://mcp.sentry.dev/mcp/acme/web",
-            "http://mcp.linear.app/mcp",
+        assert_eq!(at("mcp.notion.com").unwrap().name, "Notion");
+        for host in [
+            "",
+            "npx",
+            "Playwright",
+            "notion.com",
+            "mcp.notion.com.evil.example",
         ] {
-            let (_, server) = servers::read(typed).unwrap();
-            assert_eq!(known(&server).map(|it| it.name), None, "{typed}");
+            assert_eq!(at(host), None, "{host}");
         }
+    }
+
+    #[test]
+    fn what_extensions_ask_github_is_not_the_server_for_agents() {
+        assert_eq!(at(extension::GITHUB), None);
+        assert_eq!(service_name(extension::GITHUB), "GitHub");
+        assert_eq!(service_name("mcp.sentry.dev"), "Sentry");
+        assert_eq!(service_name("mcp.acme.dev"), "mcp.acme.dev");
     }
 }

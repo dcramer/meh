@@ -22,7 +22,6 @@ pub mod notifications;
 pub mod on_page;
 pub mod outbox;
 pub mod pleasantries;
-pub mod popular;
 pub mod reach;
 pub mod said;
 pub mod search;

@@ -45,10 +45,14 @@ use meh_client::{
     words,
 };
 use meh_extensions::{Call, Extension, Say, ours};
-use meh_link::{api::ThreadCommand, shared::Op};
+use meh_link::{
+    api::ThreadCommand,
+    popular::{Needs, service_name},
+    shared::Op,
+};
 use meh_proto::{
     content::Block,
-    extension::{is_own, service_name},
+    extension::is_own,
     folder::Watched,
     id::ThreadId,
     ui::{Button, Does, Icon, Row, Tab as Plugin, View},
@@ -281,25 +285,27 @@ impl Shell {
     }
 
     fn render_missing(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let opens = |name: &'static str, words: &'static str, at: At, cx: &mut Context<Self>| {
+            ui::button(name, words, Weight::Plain, cx)
+                .on_click(cx.listener(move |shell, _, window, cx| shell.go(at, window, cx)))
+                .into_any_element()
+        };
         let button = match self.side.missing.as_ref()?.1 {
             Missing::GitHub => ui::button("sign-in-to-github", "Sign in", Weight::Plain, cx)
-                .on_click(cx.listener(|shell, _, window, cx| shell.sign_in_to_github(window, cx))),
-            Missing::SignIn(id) => self.connector_sign_in(id, cx),
-            Missing::New(known) => ui::button("connect", "Sign in", Weight::Plain, cx).on_click(
-                cx.listener(move |shell, _, window, cx| {
-                    let index = &shell.hub.read(cx).index;
-                    let listed = shell.side.thread.and_then(|it| index.threads.get(&it));
-                    let project = listed.and_then(|it| index.state.projects.get(&it.project));
-                    let group = project.and_then(|it| it.group.clone());
-                    shell.connect_to(known, group, window, cx);
-                }),
-            ),
+                .on_click(cx.listener(|shell, _, window, cx| shell.sign_in_to_github(window, cx)))
+                .into_any_element(),
+            Missing::SignIn(id) => self.connector_sign_in(id, cx).into_any_element(),
+            Missing::New(it) => {
+                let index = &self.hub.read(cx).index;
+                let listed = self.side.thread.and_then(|it| index.threads.get(&it));
+                let project = listed.and_then(|it| index.state.projects.get(&it.project));
+                let group = project.and_then(|it| it.group.clone());
+                self.render_connect_to(it, group, cx)
+            }
+            Missing::Token => opens("open-github", "GitHub", At::GitHub, cx),
             Missing::OtherGroup | Missing::Unknown => {
-                ui::button("open-connectors", "Connectors", Weight::Plain, cx).on_click(
-                    cx.listener(|shell, _, window, cx| {
-                        shell.go(At::Settings(Settings::Connectors), window, cx);
-                    }),
-                )
+                let at = At::Settings(Settings::Connectors);
+                opens("open-connectors", "Connectors", at, cx)
             }
         };
         let row = div().flex().justify_center().pt(px(14.)).child(button);
@@ -789,7 +795,9 @@ impl Shell {
         let (Some(thread), Some(link)) = (self.side.thread, self.link(cx)) else {
             return;
         };
-        self.side.missing = None;
+        if self.side.missing.take().is_some() {
+            self.side.view = None;
+        }
         if it.waits() {
             self.side.waiting = false;
             let view = View::Nothing {
@@ -1474,9 +1482,17 @@ fn what_it_misses(service: &str, missing: Missing) -> View {
             format!("Sign in to {service}"),
             "This panel never gets your sign-in.".to_owned(),
         ),
-        Missing::New(_) => (
+        Missing::New(it) if it.needs == Needs::SignIn => (
             format!("Sign in to {service}"),
             "Your agents can then use it too. This panel never gets your sign-in.".to_owned(),
+        ),
+        Missing::New(_) => (
+            format!("Add {service}"),
+            "Your agents can then use it too.".to_owned(),
+        ),
+        Missing::Token => (
+            format!("{service} needs a token"),
+            "This panel never gets it.".to_owned(),
         ),
         Missing::OtherGroup => (
             format!("{service} is in another group"),

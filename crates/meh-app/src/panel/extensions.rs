@@ -5,10 +5,11 @@ pub use meh_extensions::Thread as Known;
 use meh_extensions::{Ask, Call, Extension, GitHub, Outside, Say, ours};
 use meh_link::{
     api::{AskOutside, CallService},
+    popular::service_name,
     shared::Package,
 };
 use meh_proto::{
-    extension::{By, May, Reads, is_own, name_of, service_name},
+    extension::{By, May, Reads, is_own, name_of},
     folder::{Found, Watched},
     id::ThreadId,
     pr::github_repository,

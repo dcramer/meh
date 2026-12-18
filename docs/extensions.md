@@ -41,7 +41,7 @@ This page says why. What an extension can do changes there first, and a test run
 | **Keeping one,** for every app | `Op::ExtensionKept`, with its manifest and code in the shared settings: 64 KB at most, signed, and never from an agent |
 | **Asking GitHub:** `thread.ask`, checked against what was agreed to | `mehd/src/gateway/outside.rs`, over `POST /v1/threads/{thread}/ask`. `May` and the hash are in `meh-proto/src/extension.rs` |
 | **Other services:** `thread.call`, for tools of a connector that only read | `mehd/src/gateway/services.rs`, over `POST /v1/threads/{thread}/call`. `mehd/src/mcp.rs` talks to the service, for this and for the proxy |
-| **Signing in from the panel** | `meh-client/src/connectors.rs` says what's missing. meh knows Sentry and Linear: `KNOWN` in `meh-proto/src/extension.rs` |
+| **Signing in from the panel** | `meh-client/src/connectors.rs` says what's missing. What's popular under Settings > Connectors is one click here too: `ALL` in `meh-link/src/popular.rs`, which the gateway takes names from as well |
 | **A choice for a project,** after a click | `Op::ProjectChoice` |
 | **Starting a thread and keeping a note on one,** after a click | `StartThread.notes`, `ThreadCommand::Note` and `EventKind::Noted` |
 | **Markdown, and rows you can search** | `View::Markdown` and `find` on `View::Rows` |

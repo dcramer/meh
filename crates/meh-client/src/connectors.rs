@@ -1,10 +1,7 @@
-use crate::{
-    limits::capital,
-    popular::{self, GITHUB, Needs, Popular},
-    servers, words,
-};
+use crate::{limits::capital, servers, words};
 use meh_link::{
     api::{ConnectorUse, FoundServer, Index},
+    popular::{self, GITHUB, Needs, Popular},
     shared::{Connector, McpServer},
 };
 use meh_proto::{
@@ -83,7 +80,7 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
         wants_sign_in,
         was_never_signed_in: is_signed_in_to(&connector.server)
             && !index.sign_ins.contains_key(&id),
-        takes_a_token: popular::takes_a_token(&connector.server),
+        takes_a_token: servers::takes_a_token(&connector.server),
         problems,
         tools: newest.map(|its| its.tools.clone()).unwrap_or_default(),
         weight: weight.unwrap_or_default(),
@@ -94,7 +91,8 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
 pub enum Missing {
     GitHub,
     SignIn(ConnectorId),
-    New(&'static extension::Known),
+    Token,
+    New(&'static Popular),
     OtherGroup,
     Unknown,
 }
@@ -106,13 +104,20 @@ pub fn missing(index: &Index, project: ProjectId, host: &str) -> Option<Missing>
     }
     if let Some((id, _)) = index.state.service(project, host) {
         let its = row(index, id, index.state.connectors.get(&id)?);
-        return its.wants_sign_in.map(|_| Missing::SignIn(id));
+        return its.wants_sign_in.map(|_| match its.takes_a_token {
+            true => Missing::Token,
+            false => Missing::SignIn(id),
+        });
     }
     let mut all = index.state.connectors.values();
     if all.any(|it| it.server.host() == Some(host)) {
         return Some(Missing::OtherGroup);
     }
-    Some(extension::known(host).map_or(Missing::Unknown, Missing::New))
+    Some(match popular::at(host) {
+        Some(it) if it.needs == Needs::Token => Missing::Token,
+        Some(it) => Missing::New(it),
+        None => Missing::Unknown,
+    })
 }
 
 pub fn ready(index: &Index, project: ProjectId) -> BTreeSet<String> {
@@ -141,7 +146,7 @@ fn wants_sign_in(
             Some(its) => its.is_over.then_some("Its sign-in expired"),
         },
         McpServer::Http { secrets, .. } if secrets.is_empty() && is_refused => {
-            Some(match popular::takes_a_token(&connector.server) {
+            Some(match servers::takes_a_token(&connector.server) {
                 true => "It needs a token",
                 false => "It wants you to sign in",
             })
@@ -249,7 +254,7 @@ impl Offer {
                 ..found
             };
         }
-        match popular::known(&is.server) {
+        match servers::known(&is.server) {
             Some(it) => Self {
                 name: it.name.to_owned(),
                 server: with_what_is_set(it, is),
@@ -334,7 +339,7 @@ pub fn shown(
     let of_github: Vec<_> = of_github.collect();
     let (tools, yours): (Vec<_>, Vec<_>) = all
         .iter()
-        .partition(|(_, its)| popular::known(&its.server) == Some(&GITHUB));
+        .partition(|(_, its)| servers::known(&its.server) == Some(&GITHUB));
     let as_rows = |its: Vec<&(ConnectorId, Connector)>| -> Vec<Row> {
         its.into_iter()
             .map(|(id, its)| row(index, *id, its))
@@ -535,6 +540,92 @@ mod tests {
         let group = Some("home".to_owned());
         index.state.apply(Op::ProjectGroup { id: project, group });
         assert_eq!(missing(&index, linear), Some(Missing::OtherGroup));
+    }
+
+    #[test]
+    fn a_panel_offers_what_is_popular_and_says_what_it_takes() {
+        let project = ProjectId::made_at(1);
+        let mut index = Index::default();
+        index.state.projects.insert(project, Project::default());
+        for it in &popular::ALL {
+            let Some(host) = it.host() else {
+                assert_eq!(it.name, "Playwright");
+                continue;
+            };
+            let expected = match it.needs {
+                Needs::Token => Missing::Token,
+                _ => Missing::New(it),
+            };
+            assert_eq!(missing(&index, project, host), Some(expected));
+        }
+        let playwright = popular::ALL.iter().find(|it| it.host().is_none()).unwrap();
+        index.state.apply(Op::Connector {
+            id: ConnectorId::made_at(1),
+            name: playwright.name.into(),
+            server: playwright.server(),
+        });
+        for asked in ["Playwright", "npx", "playwright.dev"] {
+            assert_eq!(missing(&index, project, asked), Some(Missing::Unknown));
+        }
+        assert_eq!(ready(&index, project), BTreeSet::new());
+    }
+
+    #[test]
+    fn what_a_panel_adds_is_yours_on_the_page_and_no_longer_offered() {
+        let (project, id) = (ProjectId::made_at(1), ConnectorId::made_at(1));
+        let work = Some("work".to_owned());
+        for (host, still_misses) in [
+            ("mcp.context7.com", None),
+            ("mcp.notion.com", Some(Missing::SignIn(id))),
+        ] {
+            let mut index = Index::default();
+            index.state.projects.insert(project, Project::default());
+            let group = work.clone();
+            index.state.apply(Op::ProjectGroup { id: project, group });
+            let Some(Missing::New(it)) = missing(&index, project, host) else {
+                panic!("{host} isn't offered");
+            };
+            let is_offered = |shown: &Shown| shown.offers.iter().any(|offer| offer.name == it.name);
+            assert!(is_offered(&shown(&index, &BTreeMap::new(), &[])));
+
+            let name = it.name.to_owned();
+            let server = it.server();
+            index.state.apply(Op::Connector { id, name, server });
+            let group = work.clone();
+            index.state.apply(Op::ConnectorGroup { id, group });
+            assert_eq!(missing(&index, project, host), still_misses);
+            let shown = shown(&index, &BTreeMap::new(), &[]);
+            assert!(!is_offered(&shown), "{host}");
+            let yours: Vec<_> = shown.yours.iter().map(|it| (it.id, &it.group)).collect();
+            assert_eq!(yours, [(id, &work)]);
+
+            let group = Some("home".to_owned());
+            index.state.apply(Op::ProjectGroup { id: project, group });
+            assert_eq!(missing(&index, project, host), Some(Missing::OtherGroup));
+        }
+    }
+
+    #[test]
+    fn a_panel_never_offers_a_sign_in_where_only_a_token_works() {
+        let project = ProjectId::made_at(1);
+        let mut index = Index::default();
+        index.state.projects.insert(project, Project::default());
+        let id = ConnectorId::made_at(1);
+        index.state.apply(Op::Connector {
+            id,
+            name: GITHUB.name.into(),
+            server: GITHUB.server(),
+        });
+        let host = GITHUB.host().unwrap();
+        assert_eq!(missing(&index, project, host), None);
+        let refused = ConnectorUse {
+            was_refused: true,
+            ..ConnectorUse::default()
+        };
+        let mut worker = WorkerInfo::default();
+        worker.connectors.insert(id, refused);
+        index.workers.insert(DeviceId::made_at(1), worker);
+        assert_eq!(missing(&index, project, host), Some(Missing::Token));
     }
 
     #[test]

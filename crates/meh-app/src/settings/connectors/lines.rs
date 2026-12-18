@@ -31,6 +31,9 @@ pub struct Pointed {
 
 impl Shell {
     pub(super) fn stand_at(&mut self, at: Mine, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.at, At::Settings(Page::Connectors) | At::GitHub) {
+            return cx.notify();
+        }
         let focus = cx.focus_handle().tab_stop(true).tab_index(0);
         focus.focus(window, cx);
         self.fields.connectors.pointed = Some(Pointed {
@@ -194,16 +197,22 @@ impl Shell {
         let stands_out = |button: Stateful<Div>| button.bg(on_a_lit_row);
         if self.fields.connectors.is_signing_in(id) {
             return stands_out(ui::button(key("stop"), "Cancel", Weight::Plain, cx)).on_click(
-                cx.listener(move |shell, _, window, cx| {
+                cx.listener(move |shell, event: &ClickEvent, window, cx| {
                     cx.stop_propagation();
+                    if event.click_count() > 1 {
+                        return;
+                    }
                     shell.fields.connectors.signing_in.remove(&id);
                     shell.stand_at(Mine::Connector(id), window, cx);
                 }),
             );
         }
         stands_out(ui::button(key("sign-in"), "Sign in", Weight::Plain, cx)).on_click(cx.listener(
-            move |shell, _, window, cx| {
+            move |shell, event: &ClickEvent, window, cx| {
                 cx.stop_propagation();
+                if event.click_count() > 1 {
+                    return;
+                }
                 shell.sign_in_to_connector(id, window, cx);
                 shell.stand_at(Mine::Connector(id), window, cx);
             },

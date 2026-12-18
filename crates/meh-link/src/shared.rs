@@ -147,14 +147,18 @@ pub enum Op {
 
 impl McpServer {
     pub fn host(&self) -> Option<&str> {
-        let Self::Http { url, .. } = self else {
-            return None;
-        };
-        let rest = url.strip_prefix("https://");
-        let rest = rest.or_else(|| url.strip_prefix("http://"))?;
-        let host = rest.split(['/', '?', '#']).next()?;
-        (!host.is_empty() && !host.contains('@')).then_some(host)
+        match self {
+            Self::Http { url, .. } => host_of(url),
+            Self::Command { .. } => None,
+        }
     }
+}
+
+pub fn host_of(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("https://");
+    let rest = rest.or_else(|| url.strip_prefix("http://"))?;
+    let host = rest.split(['/', '?', '#']).next()?;
+    (!host.is_empty() && !host.contains('@')).then_some(host)
 }
 
 impl State {
