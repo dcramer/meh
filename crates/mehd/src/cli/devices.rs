@@ -148,7 +148,7 @@ fn list(reach: &Reach, tag: Option<&str>, out: Out) {
             "device": id, "name": name, "online": info.online, "gone_ms": info.gone_ms,
             "running": running, "tags": tags, "group": group, "gateway": is_gateway,
             "this": reach.own() == Some(id), "release": info.release, "system": info.system,
-            "problems": info.problems, "update": info.update, "load": load,
+            "problems": info.all_problems().collect::<Vec<_>>(), "update": info.update, "load": load,
             "short_of": load.map(Load::short_of).unwrap_or_default(),
         }));
     }

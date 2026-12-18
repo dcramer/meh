@@ -137,7 +137,7 @@ pub enum Sending {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asked {
     version: String,
-    problem: Option<String>,
+    failed_at: Option<u64>,
 }
 
 impl Asked {
@@ -145,7 +145,7 @@ impl Asked {
         let new = info.update.as_ref().filter(|_| info.online)?;
         Some(Self {
             version: new.version.clone(),
-            problem: new.problem.clone(),
+            failed_at: new.failed_at(),
         })
     }
 
@@ -156,8 +156,8 @@ impl Asked {
         let Some(now) = now.filter(|now| now.version == self.version) else {
             return false;
         };
-        let has_failed = now.problem.is_some() && now.problem != self.problem;
-        self.problem = now.problem;
+        let has_failed = now.failed_at.is_some() && now.failed_at != self.failed_at;
+        self.failed_at = now.failed_at;
         !has_failed
     }
 }
@@ -222,7 +222,7 @@ pub fn sign(update: &Update, sending: Option<Sending>, name: &str) -> Option<Sig
 
 fn coming(info: &WorkerInfo) -> Option<Version> {
     let new = info.update.as_ref()?;
-    let went_back = new.was_sent && new.problem.is_some();
+    let went_back = new.was_sent && new.went_wrong();
     read(&new.version).filter(|_| !went_back)
 }
 
@@ -236,7 +236,7 @@ fn is_coming(info: &WorkerInfo, build: &Build) -> bool {
 
 pub fn went_back(info: &WorkerInfo, build: &Build) -> bool {
     let new = info.update.as_ref();
-    let failed = new.filter(|new| new.was_sent && new.problem.is_some());
+    let failed = new.filter(|new| new.was_sent && new.went_wrong());
     failed.is_some_and(|new| match new.sum.is_empty() {
         true => read(&new.version) == build.version(),
         false => new.sum == build.sum,
@@ -260,7 +260,7 @@ fn without_this_app(
     let Some(new) = &info.update else {
         return after_the_gateway(index, gateway, id, info);
     };
-    let went_wrong = info.online && new.problem.is_some();
+    let went_wrong = info.online && new.went_wrong();
     let act = match went_wrong {
         true if new.was_sent => None,
         true => Some(Act::TryAgain),
@@ -319,18 +319,10 @@ fn read(version: &str) -> Option<Version> {
 }
 
 fn new_version(new: &NewVersion, is_automatic: bool, now: u64) -> String {
-    let version = capital(&version_name(&new.version));
-    if let Some(problem) = &new.problem {
-        let back = problem.strip_prefix("It went back, because it ");
-        return match back {
-            Some(why) if is_automatic && !new.was_sent => {
-                format!("{version} {why}, so meh rolled it back. It'll try again within a day.")
-            }
-            Some(why) => format!("{version} {why}, so meh rolled it back."),
-            None if new.was_sent => format!("{version} didn't work. {problem}"),
-            None => format!("{version} is out. {problem}"),
-        };
+    if let Some(failure) = new.failure(is_automatic) {
+        return capital(&failure);
     }
+    let version = capital(&version_name(&new.version));
     match new.by_ms {
         Some(by) => format!(
             "{version} installs once nothing's running, or by {} regardless.",
@@ -633,7 +625,7 @@ pub(crate) mod tests {
         assert_eq!((shows, act), (Shows::Ready, Some(Act::Update)));
         assert_eq!(words, "Update linux-01. 0.4.4 is out.");
 
-        bench.offer(first, None, Some("It went back, because it crashed"));
+        bench.offer_failed(first, 1);
         let (shows, act, words) = shown(&bench, first).unwrap();
         assert_eq!((shows, act), (Shows::Ready, Some(Act::TryAgain)));
         assert_eq!(words, "Try again on linux-01");
@@ -648,26 +640,27 @@ pub(crate) mod tests {
         let mut bench = Bench::new();
         let first = bench.first;
         assert_eq!(Asked::to_start(bench.at(first)), None, "nothing is new");
-        let crashed = Some("It went back, because it crashed");
-        bench.offer(first, None, crashed);
+        bench.offer_failed(first, 1);
         let asked = Asked::to_start(bench.at(first)).unwrap();
         let sign = sign(&bench.says(first), Some(Sending::Asked), "linux-01").unwrap();
         assert_eq!((sign.shows, sign.act), (Shows::Updating, None));
 
-        let after = |bench: &mut Bench, steps: &[(Option<u64>, Option<&str>)]| {
+        let after = |bench: &mut Bench, steps: &[(Option<u64>, Option<u64>)]| {
             let mut asked = asked.clone();
-            let step = |(by, problem): &(Option<u64>, Option<&str>)| {
-                bench.offer(first, *by, *problem);
+            let step = |(by, failed): &(Option<u64>, Option<u64>)| {
+                match failed {
+                    Some(at) => bench.offer_failed(first, *at),
+                    None => bench.offer(first, *by, None),
+                }
                 asked.goes_on(Some(bench.at(first)))
             };
             steps.iter().map(step).collect::<Vec<_>>()
         };
-        let getting_it = [(None, crashed), (None, None), (Some(NOW), None)];
+        let getting_it = [(None, Some(1)), (None, None), (Some(NOW), None)];
         assert_eq!(after(&mut bench, &getting_it), [true, true, true]);
-        let again = [(None, None), (None, crashed)];
+        let again = [(None, None), (None, Some(2))];
         assert_eq!(after(&mut bench, &again), [true, false], "it failed again");
-        let otherwise = [(None, Some("Update failed: the disk is full"))];
-        assert_eq!(after(&mut bench, &otherwise), [false]);
+        assert_eq!(after(&mut bench, &[(None, Some(2))]), [false]);
 
         bench.offer(first, None, None);
         bench.at(first).is_proving = true;
@@ -714,12 +707,12 @@ pub(crate) mod tests {
         let mut bench = Bench::new();
         let first = bench.first;
         bench.takes(first, "0.5.0-dev.141", true);
-        let sent = |by_ms, problem: Option<&str>| NewVersion {
+        let sent = |by_ms, rolled_back: Option<&str>| NewVersion {
             version: "0.5.0-dev.142".into(),
             by_ms,
-            problem: problem.map(str::to_owned),
+            rolled_back: rolled_back.map(str::to_owned),
             was_sent: true,
-            sum: String::new(),
+            ..NewVersion::default()
         };
         bench.at(first).update = Some(sent(Some(NOW), None));
         assert_eq!(
@@ -727,9 +720,10 @@ pub(crate) mod tests {
             Some(Act::Update)
         );
 
-        bench.at(first).update = Some(sent(None, Some("It went back, because it crashed")));
+        let crashed = sent(None, Some("crashed"));
+        bench.at(first).update = Some(crashed.clone());
         let says = bench.says(first);
-        assert_eq!(says.words, "Build 142 crashed, so meh rolled it back.");
+        assert_eq!(says.words, capital(&crashed.failure(true).unwrap()));
         assert_eq!((says.act, says.went_wrong), (None, true));
         assert_eq!(bench.says_with(first, "0.5.0-dev.143").act, Some(Act::Send));
     }
@@ -743,13 +737,13 @@ pub(crate) mod tests {
         let offers = |bench: &Bench| {
             !older_than_this_app(&bench.index, std::slice::from_ref(&ours)).is_empty()
         };
-        let waits = |sum: &str, problem: Option<&str>| {
+        let waits = |sum: &str, rolled_back: Option<&str>| {
             Some(NewVersion {
                 version: "0.5.0-dev.142".into(),
-                by_ms: None,
-                problem: problem.map(str::to_owned),
+                rolled_back: rolled_back.map(str::to_owned),
                 was_sent: true,
                 sum: sum.into(),
+                ..NewVersion::default()
             })
         };
         bench.at(first).update = waits(&ours.build.sum, None);
@@ -759,7 +753,7 @@ pub(crate) mod tests {
         bench.at(first).update = waits("the one before", None);
         assert!(offers(&bench));
 
-        let crashed = "It went back, because it crashed";
+        let crashed = "crashed";
         bench.at(first).update = waits("the one before", Some(crashed));
         assert!(!went_back(bench.at(first), &ours.build));
         bench.at(first).update = waits(&ours.build.sum, Some(crashed));
@@ -795,10 +789,8 @@ pub(crate) mod tests {
         assert_eq!(older(&bench).len(), 2);
         bench.at(first).update = Some(NewVersion {
             version: "0.5.0-dev.142".into(),
-            by_ms: None,
-            problem: None,
             was_sent: true,
-            sum: String::new(),
+            ..NewVersion::default()
         });
         assert_eq!(older(&bench), [second], "the first has it, and waits");
         bench.at(second).online = false;
@@ -915,8 +907,16 @@ pub(crate) mod tests {
                 version: "0.4.4".into(),
                 by_ms,
                 problem: problem.map(str::to_owned),
-                was_sent: false,
-                sum: String::new(),
+                ..NewVersion::default()
+            });
+        }
+
+        fn offer_failed(&mut self, id: DeviceId, at: u64) {
+            self.at(id).update = Some(NewVersion {
+                version: "0.4.4".into(),
+                rolled_back: Some("stopped 3 times".into()),
+                failed_ms: Some(at),
+                ..NewVersion::default()
             });
         }
 
@@ -1028,16 +1028,10 @@ pub(crate) mod tests {
     fn one_that_went_back_says_why() {
         let mut bench = Bench::new();
         let first = bench.first;
-        bench.offer(
-            first,
-            None,
-            Some("It went back, because it stopped 3 times"),
-        );
+        bench.offer_failed(first, 1);
         let says = bench.says(first);
-        assert_eq!(
-            says.words,
-            "0.4.4 stopped 3 times, so meh rolled it back. It'll try again within a day."
-        );
+        let failure = bench.at(first).update.as_ref().unwrap().failure(true);
+        assert_eq!(Some(says.words), failure);
         assert_eq!((says.act, says.went_wrong), (Some(Act::TryAgain), true));
 
         bench.offer(first, None, Some("Update failed: couldn't reach meh.tools"));
@@ -1045,5 +1039,17 @@ pub(crate) mod tests {
             bench.says(first).words,
             "0.4.4 is out. Update failed: couldn't reach meh.tools"
         );
+    }
+
+    #[test]
+    fn what_an_older_mehd_says_about_a_rollback_is_shown_as_it_is() {
+        let mut bench = Bench::new();
+        let first = bench.first;
+        let sentence = "It went back, because it stopped 3 times";
+        let sent = serde_json::json!({"version": "0.4.4", "problem": sentence});
+        bench.at(first).update = serde_json::from_value(sent).unwrap();
+        let says = bench.says(first);
+        assert_eq!(says.words, format!("0.4.4 is out. {sentence}"));
+        assert_eq!((says.act, says.went_wrong), (Some(Act::TryAgain), true));
     }
 }

@@ -30,13 +30,32 @@ const APPS: &str = "io.modelcontextprotocol/ui";
 const PAGE: &str = "text/html;profile=mcp-app";
 const STARTING: Duration = Duration::from_secs(120);
 const LARGEST_PAGE: usize = 8 * 1024 * 1024;
+const NOT_LET_IN: &str = "it says you aren't allowed in";
 
 type Answer = Result<Value, Refusal>;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Cause {
+    NotLetIn,
+    NoProgram,
+    #[default]
+    Other,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Refusal {
     pub code: i64,
     pub message: String,
+    pub cause: Cause,
+}
+
+impl Refusal {
+    fn because(cause: Cause, message: String) -> Self {
+        Self {
+            cause,
+            ..message.into()
+        }
+    }
 }
 
 impl From<String> for Refusal {
@@ -44,6 +63,7 @@ impl From<String> for Refusal {
         Self {
             code: rpc::INTERNAL,
             message,
+            cause: Cause::default(),
         }
     }
 }
@@ -136,7 +156,7 @@ impl Proxy {
         name: &str,
     ) -> Result<Arc<Server>, String> {
         let started = match desk.mcp_server(thread, name) {
-            Ok(setup) => self.start(desk, thread, setup).await,
+            Ok(setup) => self.start(desk, thread, setup).await.map_err(String::from),
             Err(error) => Err(error),
         };
         let told = (thread, name.to_owned());
@@ -162,7 +182,7 @@ impl Proxy {
         desk: &Desk,
         thread: ThreadId,
         setup: Setup,
-    ) -> Result<Arc<Server>, String> {
+    ) -> Result<Arc<Server>, Refusal> {
         let key = setup.slot(thread);
         let slot = self.slots.lock().unwrap().entry(key).or_default().clone();
         let mut slot = slot.lock().await;
@@ -206,7 +226,7 @@ impl Proxy {
         }
         let looking = async {
             let server = self.server(desk, thread, name).await?;
-            server.learn(desk).await
+            Ok::<_, String>(server.learn(desk).await?)
         };
         looking.await.or_else(|error| known.ok_or(error))
     }
@@ -288,21 +308,24 @@ impl Proxy {
 
     async fn tell_if_locked_out(&self, desk: &Desk, thread: ThreadId, name: &str, answer: &Answer) {
         let key = (thread, name.to_owned());
-        let refused = answer.as_ref().err().map(|refusal| &refusal.message);
-        let Some(refused) = refused.filter(|text| text.starts_with(ConnectorUse::NOT_LET_IN))
-        else {
+        let refused = answer.as_ref().err();
+        let Some(refused) = refused.filter(|refusal| refusal.cause == Cause::NotLetIn) else {
             self.locked_out.lock().unwrap().remove(&key);
             return;
         };
         if self.locked_out.lock().unwrap().insert(key) {
-            let text = format!("{name}: {refused}.");
+            let text = format!("{name}: {}.", refused.message);
             let _ = desk.worker().record(thread, EventKind::note(text)).await;
         }
     }
 
     async fn call_tool(&self, desk: &Desk, thread: ThreadId, name: &str, params: Value) -> Answer {
         let server = self.server(desk, thread, name).await?;
-        let tool = server.tool(desk, &params, "model").await?;
+        let tool = server.tool(desk, &params, "model").await;
+        let tool = tool.map_err(|refusal| Refusal {
+            code: rpc::INTERNAL,
+            ..refusal
+        })?;
         desk.connectors().count(server.serving.source);
         desk.tell_connectors();
         let mut result = self
@@ -483,7 +506,7 @@ fn read_page(reply: &Value) -> Result<Page, String> {
 }
 
 impl Server {
-    async fn start(thread: ThreadId, setup: &Setup) -> Result<Self, String> {
+    async fn start(thread: ThreadId, setup: &Setup) -> Result<Self, Refusal> {
         let starting = async {
             let link = match &setup.serving.server {
                 McpServer::Command { command, args, .. } => {
@@ -499,10 +522,10 @@ impl Server {
         };
         tokio::time::timeout(STARTING, starting)
             .await
-            .unwrap_or_else(|_| Err("it took too long".to_owned()))
+            .unwrap_or_else(|_| Err("it took too long".into()))
     }
 
-    async fn greet(serving: Serving, link: Link) -> Result<Self, String> {
+    async fn greet(serving: Serving, link: Link) -> Result<Self, Refusal> {
         let hello = json!({
             "protocolVersion": PROTOCOL,
             "capabilities": {"extensions": {APPS: {"mimeTypes": [PAGE]}}},
@@ -527,12 +550,12 @@ impl Server {
         })
     }
 
-    async fn learn(&self, desk: &Desk) -> Result<Learned, String> {
+    async fn learn(&self, desk: &Desk) -> Result<Learned, Refusal> {
         let tools = self.tools(desk).await?;
         Ok(desk.connectors().learn(&self.serving, &self.hello, &tools))
     }
 
-    async fn tools(&self, desk: &Desk) -> Result<Vec<Value>, String> {
+    async fn tools(&self, desk: &Desk) -> Result<Vec<Value>, Refusal> {
         let changed = self.link.saw_tools_change();
         let known = self.tools.lock().unwrap().clone().filter(|_| !changed);
         if let Some(tools) = known {
@@ -560,16 +583,14 @@ impl Server {
         Ok(tools)
     }
 
-    async fn tool(&self, desk: &Desk, params: &Value, whom: &str) -> Result<Value, String> {
+    async fn tool(&self, desk: &Desk, params: &Value, whom: &str) -> Result<Value, Refusal> {
         let tools = self.tools(desk).await?;
         let found = tools
             .into_iter()
             .find(|tool| tool["name"] == params["name"] && is_for(tool, whom));
         found.ok_or_else(|| {
-            format!(
-                "there's no tool called {}",
-                params["name"].as_str().unwrap_or("that")
-            )
+            let name = params["name"].as_str().unwrap_or("that");
+            format!("there's no tool called {name}").into()
         })
     }
 
@@ -595,7 +616,7 @@ fn run(
     args: &[String],
     setup: &Setup,
     environment: &Environment,
-) -> Result<Link, String> {
+) -> Result<Link, Refusal> {
     let mut child = Command::new(command)
         .args(args)
         .current_dir(&setup.folder)
@@ -606,8 +627,11 @@ fn run(
         .kill_on_drop(true)
         .spawn()
         .map_err(|error| match error.kind() {
-            std::io::ErrorKind::NotFound => format!("{command} isn't installed on this device"),
-            _ => error.to_string(),
+            std::io::ErrorKind::NotFound => Refusal::because(
+                Cause::NoProgram,
+                format!("{command} isn't installed on this device"),
+            ),
+            _ => error.to_string().into(),
         })?;
     let pipes = child.stdout.take().zip(child.stdin.take());
     let (stdout, stdin) = pipes.ok_or("it has no pipes")?;
@@ -649,7 +673,10 @@ impl Link {
                         rpc::RpcError::Closed => {
                             "it stopped. Its last words are in mehd's log".into()
                         }
-                        rpc::RpcError::Refused(code, message) => Refusal { code, message },
+                        rpc::RpcError::Refused(code, message) => Refusal {
+                            code,
+                            ..message.into()
+                        },
                         error @ rpc::RpcError::Unlisted(_) => error.to_string().into(),
                     })
             }
@@ -657,11 +684,11 @@ impl Link {
         }
     }
 
-    async fn notify(&self, method: &str) -> Result<(), String> {
+    async fn notify(&self, method: &str) -> Result<(), Refusal> {
         match self {
             Self::Program { peer, .. } => peer
                 .notify(method, json!({}))
-                .map_err(|error| error.to_string()),
+                .map_err(|error| error.to_string().into()),
             Self::Web(web) => web
                 .post(json!({"jsonrpc": "2.0", "method": method}))
                 .await
@@ -753,7 +780,7 @@ impl Web {
         })
     }
 
-    async fn post(&self, message: Value) -> Result<reqwest::Response, String> {
+    async fn post(&self, message: Value) -> Result<reqwest::Response, Refusal> {
         let mut request = self
             .http
             .post(&self.url)
@@ -785,21 +812,19 @@ impl Web {
         })?;
         match response.status().as_u16() {
             200..300 => Ok(response),
-            401 | 403 if self.token.lock().unwrap().is_some() => Err(format!(
-                "{}. Sign in again in {}",
-                ConnectorUse::NOT_LET_IN,
-                self.settings
-            )),
-            401 | 403 => Err(format!(
-                "{}. Set its secret in {}",
-                ConnectorUse::NOT_LET_IN,
-                self.settings
-            )),
+            401 | 403 => {
+                let what = match self.token.lock().unwrap().is_some() {
+                    true => "Sign in again",
+                    false => "Set its secret",
+                };
+                let message = format!("{NOT_LET_IN}. {what} in {}", self.settings);
+                Err(Refusal::because(Cause::NotLetIn, message))
+            }
             404 if self.session.lock().unwrap().is_some() => {
                 self.lost.store(true, Ordering::Relaxed);
-                Err("it forgot this session. Try again".to_owned())
+                Err("it forgot this session. Try again".into())
             }
-            status => Err(format!("it answered with an error, {status}")),
+            status => Err(format!("it answered with an error, {status}").into()),
         }
     }
 
@@ -849,10 +874,7 @@ fn answer(mut reply: Value, id: u64) -> Option<Answer> {
             .as_str()
             .unwrap_or("it refused without saying why");
         let code = error["code"].as_i64().unwrap_or(rpc::INTERNAL);
-        return Some(Err(Refusal {
-            code,
-            message: why.to_owned(),
-        }));
+        return Some(Err(Refusal { code, ..why.into() }));
     }
     Some(Ok(reply["result"].take()))
 }
@@ -933,7 +955,7 @@ mod tests {
         let refused = json!({"id": 1, "error": {"code": -32601, "message": "Method not found"}});
         let refusal = Refusal {
             code: -32601,
-            message: "Method not found".to_owned(),
+            ..Refusal::from("Method not found")
         };
         assert_eq!(answer(refused.clone(), 1), Some(Err(refusal)));
         assert_eq!(answer(refused, 2), None, "that was for another request");

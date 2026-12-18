@@ -204,9 +204,7 @@ mod tests {
             worker.update = Some(NewVersion {
                 version: "0.4.3".into(),
                 by_ms,
-                problem: None,
-                was_sent: false,
-                sum: String::new(),
+                ..NewVersion::default()
             });
         };
         due(&mut bench, Some(NOW + SOON_MS + 1));

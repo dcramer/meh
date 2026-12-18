@@ -168,10 +168,10 @@ mod tests {
     fn went_back(carried: &Carried) -> Option<NewVersion> {
         Some(NewVersion {
             version: carried.build.version.clone(),
-            by_ms: None,
-            problem: Some("It went back, because it crashed".into()),
+            rolled_back: Some("crashed".into()),
             was_sent: true,
             sum: carried.build.sum.clone(),
+            ..NewVersion::default()
         })
     }
 

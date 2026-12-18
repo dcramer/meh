@@ -67,20 +67,37 @@ async fn tools(programs: &Programs, info: Option<WorkerInfo>, path: Option<&str>
                 Some(version) => (true, format!("{name}: {version}")),
                 None => (false, format!("{name} is installed, but it doesn't start")),
             },
-            None if is_coming => match info.problems.iter().find(|why| why.starts_with(name)) {
-                Some(why) => (false, why.clone()),
-                None => (true, format!("{name} is being installed")),
-            },
+            None if is_coming => {
+                none = false;
+                let Some(check) = about_one_thats_missing(&info, of) else {
+                    continue;
+                };
+                check
+            }
             None => continue,
         };
         none = false;
         checks.push(check);
     }
+    checks.extend(only_said(&info).map(|why| (false, why.clone())));
     if none {
         let text = "no agents here. meh installs one when you first use it";
         checks.push((true, text.to_owned()));
     }
     checks
+}
+
+fn about_one_thats_missing(info: &WorkerInfo, of: Harness) -> Option<Check> {
+    if let Some(why) = info.agent_failure(of) {
+        return Some((false, why));
+    }
+    let is_known = only_said(info).next().is_none();
+    is_known.then(|| (true, format!("{} is being installed", of.name())))
+}
+
+fn only_said(info: &WorkerInfo) -> impl Iterator<Item = &String> {
+    let is_older = info.failed_agents.is_none();
+    info.problems.iter().filter(move |_| is_older)
 }
 
 pub async fn problems() -> Vec<String> {
@@ -266,6 +283,8 @@ pub fn as_json(checks: &[Check]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_link::api::AgentFailure;
+    use std::collections::BTreeMap;
 
     #[test]
     fn reports_carry_no_secrets() {
@@ -283,6 +302,27 @@ mod tests {
             assert!(!clean.contains(secret), "{clean}");
         }
         assert!(clean.contains("192.168.1.24:7433"));
+    }
+
+    #[test]
+    fn an_agent_thats_missing_is_only_fine_while_nothing_says_otherwise() {
+        let about = |info: &WorkerInfo| about_one_thats_missing(info, Harness::Codex);
+        let mut info = WorkerInfo {
+            failed_agents: Some(BTreeMap::new()),
+            problems: vec!["git is missing".into()],
+            ..WorkerInfo::default()
+        };
+        assert!(about(&info).unwrap().0);
+        assert_eq!(only_said(&info).next(), None);
+        let failed = [("Codex".to_owned(), AgentFailure::default())];
+        info.failed_agents = Some(failed.into());
+        assert!(!about(&info).unwrap().0);
+
+        info.failed_agents = None;
+        assert_eq!(about(&info), None, "an older mehd only says it");
+        assert_eq!(only_said(&info).collect::<Vec<_>>(), ["git is missing"]);
+        info.problems.clear();
+        assert!(about(&info).unwrap().0);
     }
 
     #[test]

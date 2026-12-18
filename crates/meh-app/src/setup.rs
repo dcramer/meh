@@ -459,19 +459,20 @@ impl Shell {
         }
     }
 
-    fn settling_problem(&self, cx: &App) -> Option<String> {
+    fn settles_on<'a>(&self, cx: &'a App) -> Option<&'a WorkerInfo> {
         let gateway = self.settling.as_ref()?.gateway;
-        let info = self.hub.read(cx).index.workers.get(&gateway)?;
-        compose::agent_problem(info).map(|problem| sentence(problem))
+        self.hub.read(cx).index.workers.get(&gateway)
     }
 
     pub fn is_getting_agents_ready(&self, cx: &App) -> bool {
-        self.settling.is_some() && self.settling_problem(cx).is_none()
+        let info = self.settles_on(cx);
+        self.settling.is_some() && !info.is_some_and(compose::may_have_failed)
     }
 
     pub fn why_no_agent_is_ready(&self, cx: &App) -> Option<String> {
         let is_first = self.hub.read(cx).index.state.profiles.is_empty();
-        self.settling_problem(cx).filter(|_| is_first)
+        let info = self.settles_on(cx).filter(|_| is_first)?;
+        compose::why_its_agents_arent_ready(info).map(|why| sentence(&why))
     }
 
     fn find_accounts(&mut self, worker: DeviceId, window: &mut Window, cx: &mut Context<Self>) {
@@ -1185,13 +1186,11 @@ impl Shell {
         agents: &Agents,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let problems = info.problems.iter();
-        let mut lines: Vec<_> = problems
-            .map(|problem| failed(problem.clone(), cx))
-            .collect();
+        let problems = info.all_problems();
+        let mut lines: Vec<_> = problems.map(|problem| failed(problem, cx)).collect();
         let is_looking = info.installing.is_none() && info.agents.is_empty();
         if is_looking {
-            if info.problems.is_empty() {
+            if lines.is_empty() {
                 lines.push(busy("Looking for the agents you use", cx));
             }
             return lines;
@@ -1236,7 +1235,7 @@ impl Shell {
         match compose::presence(info, harness) {
             Presence::Here => {}
             Presence::Coming | Presence::Unknown => return Some("Installing".into()),
-            Presence::Failed | Presence::Absent => return None,
+            Presence::ComingOrFailed | Presence::Failed | Presence::Absent => return None,
         }
         let Some(found) = &agents.found else {
             return Some("Looking for who's signed in".into());

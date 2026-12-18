@@ -9,7 +9,7 @@ use crate::{
     worktree,
 };
 use meh_link::{
-    api::{FoundAccount, Lent, Report, WorkerInfo},
+    api::{AgentFailure, FoundAccount, Lent, Report, WorkerInfo},
     shared::{Profile, State},
 };
 use meh_proto::{
@@ -322,18 +322,18 @@ impl Desk {
             let coming = used.difference(&agents.installed).copied().collect();
             info.installing = Some(names(&coming));
             let failed = agents.failed.iter().filter(|(of, _)| used.contains(of));
-            info.problems = failed
-                .map(|(of, error)| {
-                    let is_outdated = agents.outdated.contains(of);
-                    let what = if is_outdated {
-                        "is too old"
-                    } else {
-                        "isn't installed yet"
-                    };
-                    format!("{} {what}: {error}. It keeps trying", of.name())
-                })
-                .chain(held.trouble.iter().cloned())
-                .collect();
+            let failed = failed.map(|(of, error)| {
+                let failure = AgentFailure {
+                    why: error.clone(),
+                    is_outdated: agents.outdated.contains(of),
+                };
+                (of.name().to_owned(), failure)
+            });
+            info.failed_agents = Some(failed.collect());
+            let for_older_apps: Vec<_> = info.agent_failures().collect();
+            info.problems_about_agents = for_older_apps.len();
+            info.problems = for_older_apps;
+            info.problems.extend(held.trouble.iter().cloned());
         }
         let back = info.profiles.difference(&held.info.profiles);
         let back: BTreeSet<_> = back.copied().collect();

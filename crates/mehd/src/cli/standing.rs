@@ -236,7 +236,7 @@ fn wrong(reach: &Reach, now: u64) -> Vec<String> {
             lines.push(format!("{since}  meh doctor {name}"));
             continue;
         }
-        for problem in &info.problems {
+        for problem in info.all_problems() {
             lines.push(format!("{name}: {problem}"));
         }
         if let Some(update) = &info.update
@@ -250,7 +250,7 @@ fn wrong(reach: &Reach, now: u64) -> Vec<String> {
 }
 
 fn needs_a_word(update: &NewVersion, is_automatic: bool) -> bool {
-    update.problem.is_some() || (update.by_ms.is_none() && !is_automatic)
+    update.went_wrong() || (update.by_ms.is_none() && !is_automatic)
 }
 
 pub async fn status(out: Out) -> Result<()> {
@@ -290,15 +290,16 @@ pub async fn status(out: Out) -> Result<()> {
         serde_json::from_value(status["agents"].take()).map_err(|error| error.to_string())?;
     let is_automatic = is_automatic(reach::way()?).await;
     if let Some(update) = &info.update {
-        let what = updates::say(update, is_automatic.unwrap_or(true), now_ms());
+        let is_automatic = is_automatic.unwrap_or(!update.went_wrong());
+        let what = updates::say(update, is_automatic, now_ms());
         out.say(format!("{what}. To install it now, run: meh update"));
     }
-    for problem in &info.problems {
+    for problem in info.all_problems() {
         out.say(format!("Problem: {problem}"));
     }
     status["update"] = json!(info.update);
     status["automatic_updates"] = json!(is_automatic);
-    status["problems"] = json!(info.problems);
+    status["problems"] = info.all_problems().collect();
     if let Some(status) = status.as_object_mut() {
         status.remove("agents");
     }
@@ -334,10 +335,11 @@ mod tests {
             problem: problem.map(str::to_owned),
             was_sent: false,
             sum: String::new(),
+            ..NewVersion::default()
         };
         assert!(!needs_a_word(&update(Some(5), None), true));
         assert!(!needs_a_word(&update(None, None), true));
         assert!(needs_a_word(&update(None, None), false));
-        assert!(needs_a_word(&update(None, Some("it went back")), true));
+        assert!(needs_a_word(&update(None, Some("no network")), true));
     }
 }

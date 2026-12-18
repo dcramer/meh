@@ -51,19 +51,20 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let log = Log::of(&home);
     log.swap_when_full();
     let telemetry = meh_telemetry::start_logging_to("mehd", log);
-    let go_back = |why: &str| {
+    let go_back = |did: &str| {
         let trial = trial.as_ref()?;
-        Some(update::go_back(trial, &home, &own, why))
+        Some(update::go_back(trial, &home, &own, did))
     };
-    if let Some(why) = trial.as_ref().and_then(Trial::is_hopeless)
-        && let Some(error) = go_back(&why)
+    if let Some(did) = trial.as_ref().and_then(Trial::is_hopeless)
+        && let Some(error) = go_back(&did)
     {
         return Err(error.into());
     }
     let mut config = match started {
         Ok(config) => config,
         Err(error) => {
-            return Err(go_back(&error.to_string()).unwrap_or(error).into());
+            let did = format!("couldn't start: {error}");
+            return Err(go_back(&did).unwrap_or(error).into());
         }
     };
     if run.gateway {
@@ -79,7 +80,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let daemon = match started {
         Ok(daemon) => daemon,
         Err(error) => {
-            if let Some(error) = go_back(&format!("it couldn't start: {error}")) {
+            if let Some(error) = go_back(&format!("couldn't start: {error}")) {
                 return Err(error.into());
             }
             meh_telemetry::report!(error, "couldn't start");
@@ -109,7 +110,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         _ = interrupt.recv() => Next::Stop,
         ready = daemon.updated(), if updates => Next::Update(ready),
         () = moving::start_again() => Next::Again,
-        why = daemon.proven(trial.as_ref()) => Next::GoBack(why),
+        did = daemon.proven(trial.as_ref()) => Next::GoBack(did),
     };
     tracing::info!("stopping");
     daemon.stop().await;
@@ -135,7 +136,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 () = tokio::time::sleep(BEFORE_STARTING_AGAIN) => Err(update::start_over(&own).into()),
             }
         }
-        Next::GoBack(why) => match go_back(&why) {
+        Next::GoBack(did) => match go_back(&did) {
             Some(error) => Err(error.into()),
             None => Ok(()),
         },

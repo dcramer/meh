@@ -18,13 +18,12 @@ use gpui_kit::component::{Sizable as _, input::Input};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    compose,
     find::is_many,
     setup::{self, Offer},
     standing::Standing,
     words, wsl,
 };
-use meh_link::client;
+use meh_link::{api::WorkerInfo, client};
 use meh_proto::id::DeviceId;
 
 const FACE_WIDTH: Pixels = px(440.);
@@ -555,7 +554,7 @@ impl Shell {
                 .map(|trouble| trouble_line(trouble, cx)),
         );
         let info = worker.and_then(|worker| hub.index.workers.get(&worker));
-        let problems = info.into_iter().flat_map(compose::device_problems);
+        let problems = info.into_iter().flat_map(WorkerInfo::device_problems);
         content.extend(problems.map(|problem| trouble_line(problem, cx)));
 
         let typed = setup.field.read(cx).value();

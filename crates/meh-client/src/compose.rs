@@ -324,6 +324,7 @@ pub fn all_tags(index: &Index) -> BTreeSet<String> {
 pub enum Presence {
     Here,
     Coming,
+    ComingOrFailed,
     Failed,
     Absent,
     Unknown,
@@ -334,15 +335,33 @@ pub fn presence(info: &WorkerInfo, harness: Harness) -> Presence {
     match &info.installing {
         _ if names(&info.agents) => Presence::Here,
         Some(coming) if !names(coming) => Presence::Absent,
-        _ if info
-            .problems
-            .iter()
-            .any(|why| why.starts_with(harness.name())) =>
-        {
-            Presence::Failed
+        _ if info.agent_failure(harness).is_some() => Presence::Failed,
+        Some(_) if info.failed_agents.is_none() && may_have_failed(info) => {
+            Presence::ComingOrFailed
         }
         Some(_) => Presence::Coming,
         None => Presence::Unknown,
+    }
+}
+
+pub fn may_have_failed(info: &WorkerInfo) -> bool {
+    match &info.failed_agents {
+        Some(failed) => !failed.is_empty(),
+        None => !info.problems.is_empty(),
+    }
+}
+
+pub fn why_its_not_installed(info: &WorkerInfo, harness: Harness) -> Vec<String> {
+    match &info.failed_agents {
+        Some(_) => info.agent_failure(harness).into_iter().collect(),
+        None => info.problems.clone(),
+    }
+}
+
+pub fn why_its_agents_arent_ready(info: &WorkerInfo) -> Option<String> {
+    match &info.failed_agents {
+        Some(_) => info.agent_failures().next(),
+        None => info.problems.first().cloned(),
     }
 }
 
@@ -351,21 +370,6 @@ pub fn has_its_agents(info: &WorkerInfo) -> bool {
         Some(coming) => coming.is_empty(),
         None => !info.agents.is_empty(),
     }
-}
-
-fn is_about_an_agent(problem: &str) -> bool {
-    let mut agents = Harness::ALL.into_iter();
-    agents.any(|harness| problem.starts_with(harness.name()))
-}
-
-pub fn agent_problem(info: &WorkerInfo) -> Option<&String> {
-    let mut problems = info.problems.iter();
-    problems.find(|problem| is_about_an_agent(problem))
-}
-
-pub fn device_problems(info: &WorkerInfo) -> impl Iterator<Item = &String> {
-    let problems = info.problems.iter();
-    problems.filter(|problem| !is_about_an_agent(problem))
 }
 
 pub fn notice(index: &Index, project: ProjectId, start: &Start) -> Option<String> {
@@ -517,7 +521,7 @@ mod tests {
     use super::*;
     use crate::sidebar::tests::Bench;
     use meh_link::{
-        api::WorkerInfo,
+        api::{AgentFailure, WorkerInfo},
         keys::DeviceKey,
         pairing::DeviceKind,
         shared::{Device, Profile},
@@ -601,14 +605,45 @@ mod tests {
 
     #[test]
     fn a_missing_git_is_not_an_agent_that_is_missing() {
-        let git = "git 2.20 or newer isn't installed. Threads can't start without it";
-        let codex = "Codex isn't installed yet: no network. It keeps trying";
-        let info = WorkerInfo {
-            problems: vec![git.into(), codex.into()],
-            ..Default::default()
+        let info = with_a_failure(Harness::Codex, "git is missing");
+        assert_eq!(
+            info.device_problems().collect::<Vec<_>>(),
+            ["git is missing"]
+        );
+        let failures: Vec<_> = info.agent_failures().collect();
+        assert_eq!(why_its_not_installed(&info, Harness::Codex), failures);
+        assert_eq!(why_its_agents_arent_ready(&info).as_ref(), failures.first());
+        assert!(why_its_not_installed(&info, Harness::ClaudeCode).is_empty());
+    }
+
+    fn with_a_failure(harness: Harness, about_the_device: &str) -> WorkerInfo {
+        let failure = AgentFailure {
+            why: "no network".into(),
+            is_outdated: false,
         };
-        assert_eq!(agent_problem(&info).unwrap(), codex);
-        assert_eq!(device_problems(&info).collect::<Vec<_>>(), [git]);
+        WorkerInfo {
+            online: true,
+            installing: Some(vec![harness.name().into()]),
+            failed_agents: Some([(harness.name().into(), failure)].into()),
+            problems: vec!["for an older app".into(), about_the_device.into()],
+            problems_about_agents: 1,
+            ..WorkerInfo::default()
+        }
+    }
+
+    #[test]
+    fn what_an_older_mehd_says_is_shown_and_nothing_more() {
+        let said = ["Codex isn't installed yet: no network", "git is missing"];
+        let sent = serde_json::json!({
+            "online": true, "installing": ["Codex"], "problems": said,
+        });
+        let info: WorkerInfo = serde_json::from_value(sent).unwrap();
+        assert_eq!(info.all_problems().collect::<Vec<_>>(), said);
+        assert_eq!(why_its_not_installed(&info, Harness::Codex), said);
+        assert_eq!(why_its_agents_arent_ready(&info).as_deref(), Some(said[0]));
+        assert_eq!(info.agent_failures().next(), None);
+        assert_eq!(presence(&info, Harness::Codex), Presence::ComingOrFailed);
+        assert!(may_have_failed(&info), "so it can't say to wait");
     }
 
     #[test]
@@ -1029,33 +1064,28 @@ mod tests {
 
     #[test]
     fn an_agent_is_there_coming_or_not_used() {
-        let info = |agents: &[&str], installing: Option<&[&str]>, problems: &[&str]| {
+        let info = |agents: &[&str], installing: Option<&[&str]>| {
             let own = |list: &[&str]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
             WorkerInfo {
                 online: true,
                 agents: own(agents),
                 installing: installing.map(own),
-                problems: own(problems),
                 ..WorkerInfo::default()
             }
         };
         let of = |info: &WorkerInfo| {
             [Harness::ClaudeCode, Harness::Codex].map(|harness| presence(info, harness))
         };
-        let only_claude = info(&["Claude Code"], Some(&[]), &[]);
+        let only_claude = info(&["Claude Code"], Some(&[]));
         assert_eq!(of(&only_claude), [Presence::Here, Presence::Absent]);
         assert!(has_its_agents(&only_claude));
-        let adding = info(&["Claude Code"], Some(&["Codex"]), &[]);
+        let adding = info(&["Claude Code"], Some(&["Codex"]));
         assert_eq!(of(&adding), [Presence::Here, Presence::Coming]);
         assert!(!has_its_agents(&adding));
-        let problem = "Codex isn't installed yet: couldn't reach nodejs.org. It keeps trying";
-        let failing = info(&[], Some(&["Codex"]), &["git isn't installed", problem]);
+        let failing = with_a_failure(Harness::Codex, "git is missing");
         assert_eq!(of(&failing), [Presence::Absent, Presence::Failed]);
-        assert_eq!(
-            of(&info(&[], None, &[])),
-            [Presence::Unknown, Presence::Unknown]
-        );
-        assert!(!has_its_agents(&info(&[], None, &[])));
-        assert!(has_its_agents(&info(&["Claude Code", "Codex"], None, &[])));
+        assert_eq!(of(&info(&[], None)), [Presence::Unknown, Presence::Unknown]);
+        assert!(!has_its_agents(&info(&[], None)));
+        assert!(has_its_agents(&info(&["Claude Code", "Codex"], None)));
     }
 }

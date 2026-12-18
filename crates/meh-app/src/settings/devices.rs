@@ -243,7 +243,8 @@ impl Shell {
         let hub = self.hub.read(cx);
         let update = self.update_of(id, cx);
         let info = hub.index.workers.get(&id);
-        let has_problem = info.is_some_and(|info| info.online && !info.problems.is_empty());
+        let has_problem =
+            info.is_some_and(|info| info.online && info.all_problems().next().is_some());
         let load = hub.index.loads.get(&id);
         let has_low_disk = load.is_some_and(|load| load.is_short_of(Short::Disk));
         has_problem || has_low_disk || update.went_wrong
@@ -435,8 +436,8 @@ impl Shell {
             };
             rows.push(row.control(self.way_back(id, cx)).render(cx));
         }
-        for problem in info.problems.iter().filter(|_| info.online) {
-            rows.push(failed(capital(problem), cx).render(cx));
+        for problem in info.all_problems().filter(|_| info.online) {
+            rows.push(failed(capital(&problem), cx).render(cx));
         }
         if self.has_failed_to_update(id, update, cx) {
             let act = self.sign(id, update, cx).and_then(|sign| sign.act);

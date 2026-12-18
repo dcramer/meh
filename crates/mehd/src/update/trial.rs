@@ -30,8 +30,11 @@ pub struct Trial {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Failed {
     pub version: String,
+    #[serde(default)]
     pub why: String,
-    at_ms: u64,
+    #[serde(default)]
+    pub did: Option<String>,
+    pub at_ms: u64,
     #[serde(default)]
     was_sent: bool,
     #[serde(default)]
@@ -113,7 +116,7 @@ impl Trial {
     }
 
     pub fn is_hopeless(&self) -> Option<String> {
-        (self.starts > STARTS).then(|| format!("it stopped {STARTS} times"))
+        (self.starts > STARTS).then(|| format!("stopped {STARTS} times"))
     }
 
     pub fn was_stopped(&self, home: &Home) {
@@ -136,11 +139,12 @@ impl Trial {
         let _ = std::fs::remove_file(folder(home).join("failed.json"));
     }
 
-    pub fn give_up(&self, home: &Home, own: &Path, why: &str) -> io::Result<()> {
+    pub fn give_up(&self, home: &Home, own: &Path, did: &str) -> io::Result<()> {
         let folder = folder(home);
         let failed = Failed {
             version: self.to.clone(),
-            why: why.to_owned(),
+            why: format!("it {did}"),
+            did: Some(did.to_owned()),
             at_ms: now_ms(),
             was_sent: self.was_sent,
             sum: self.sum.clone(),
@@ -273,13 +277,17 @@ pub mod tests {
         db.execute_batch("UPDATE notes SET said = 'new'").unwrap();
         std::mem::forget(db);
         trial
-            .give_up(&home, &own, "it can't reach the gateway")
+            .give_up(&home, &own, "can't reach the gateway")
             .unwrap();
 
         assert_eq!(std::fs::read_to_string(&own).unwrap(), "the old one");
         assert_eq!(says(&store), "old");
         let failed = failed(&home, Version::own()).unwrap();
-        assert_eq!(failed.why, "it can't reach the gateway");
+        assert_eq!(failed.did.as_deref(), Some("can't reach the gateway"));
+        assert_eq!(
+            failed.why, "it can't reach the gateway",
+            "for an older mehd"
+        );
         assert_eq!(
             super::failed(&home, "99.0.0".parse().unwrap()),
             None,
@@ -301,10 +309,10 @@ pub mod tests {
 
         begin(&home, &own, Version::own(), Some("its sum")).unwrap();
         let trial = Trial::resume(&home).unwrap();
-        trial.give_up(&home, &own, "it crashed").unwrap();
+        trial.give_up(&home, &own, "crashed").unwrap();
         assert_eq!(std::fs::read_to_string(&store).unwrap(), "from today");
         let failed = sent_one_failed(&home).unwrap();
-        assert_eq!(failed.why, "it crashed");
+        assert_eq!(failed.did.as_deref(), Some("crashed"));
         assert_eq!(failed.sum, "its sum");
         std::fs::remove_dir_all(home.0).unwrap();
     }

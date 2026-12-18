@@ -188,6 +188,7 @@ async fn start_what_is_out(link: &Link, own: DeviceId) -> Result<bool, ClientErr
 }
 
 async fn changed(link: &Link, own: DeviceId, before: &WorkerInfo) -> Result<(), ClientError> {
+    let mut failed = failed_at(before);
     loop {
         tokio::time::sleep(BETWEEN).await;
         let Ok(index) = link.index().await else {
@@ -199,8 +200,8 @@ async fn changed(link: &Link, own: DeviceId, before: &WorkerInfo) -> Result<(), 
         if is_another(before, now) {
             return Ok(());
         }
-        if let Some(problem) = new_problem(before, now) {
-            return Err(refused(problem.to_owned()));
+        if let Some(why) = why_it_failed_again(now, &mut failed) {
+            return Err(refused(why));
         }
     }
 }
@@ -213,10 +214,15 @@ fn is_another(before: &WorkerInfo, now: &WorkerInfo) -> bool {
     is_rebuilt || before.release != now.release
 }
 
-fn new_problem<'a>(before: &WorkerInfo, now: &'a WorkerInfo) -> Option<&'a str> {
-    let of = |info: &'a WorkerInfo| info.update.as_ref()?.problem.as_deref();
-    let known = before.update.as_ref().and_then(|it| it.problem.as_deref());
-    of(now).filter(|problem| Some(*problem) != known)
+fn failed_at(info: &WorkerInfo) -> Option<u64> {
+    info.update.as_ref()?.failed_at()
+}
+
+fn why_it_failed_again(now: &WorkerInfo, known: &mut Option<u64>) -> Option<String> {
+    let failed = failed_at(now);
+    let is_new = failed != std::mem::replace(known, failed);
+    let update = now.update.as_ref().filter(|_| is_new)?;
+    update.why_it_failed()
 }
 
 #[cfg(test)]
@@ -256,10 +262,22 @@ mod tests {
 
     #[test]
     fn a_problem_from_an_earlier_try_doesnt_count() {
-        let old = runs("0.1.0", None, Some("It went back"));
-        assert_eq!(new_problem(&old, &old), None);
-        let now = runs("0.1.0", None, Some("Couldn't get it"));
-        assert_eq!(new_problem(&old, &now), Some("Couldn't get it"));
+        let failed = |at| {
+            let mut info = runs("0.1.0", None, Some("no network"));
+            info.update.as_mut().unwrap().failed_ms = at;
+            info
+        };
+        let mut known = failed_at(&failed(Some(1)));
+        assert_eq!(why_it_failed_again(&failed(Some(1)), &mut known), None);
+        let why = why_it_failed_again(&failed(Some(2)), &mut known);
+        assert_eq!(why.as_deref(), Some("no network"));
+
+        let trying = runs("0.1.0", None, None);
+        let from_an_older_mehd = failed(None);
+        let mut known = failed_at(&from_an_older_mehd);
+        let steps = [&from_an_older_mehd, &trying, &from_an_older_mehd];
+        let said = steps.map(|now| why_it_failed_again(now, &mut known));
+        assert_eq!(said, [None, None, Some("no network".into())]);
     }
 
     #[test]

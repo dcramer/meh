@@ -14,6 +14,7 @@ use crate::{
     keys::PublicKey,
     load::Load,
     pairing::{Bytes, Introduction, Welcome},
+    release::name as version_name,
     shared::{McpServer, Profile, State, Where},
 };
 use meh_proto::{
@@ -259,6 +260,10 @@ pub struct WorkerInfo {
     pub agents: Vec<String>,
     pub installing: Option<Vec<String>>,
     pub problems: Vec<String>,
+    #[serde(default)]
+    pub failed_agents: Option<BTreeMap<String, AgentFailure>>,
+    #[serde(default)]
+    pub problems_about_agents: usize,
     pub stale: BTreeSet<ThreadId>,
     pub unsaved: Vec<UnsavedFolder>,
     pub disk_bytes: u64,
@@ -281,6 +286,43 @@ pub struct WorkerInfo {
     pub clones_to: Option<String>,
     pub wsl: Option<InWsl>,
     pub to_stay_on: Option<String>,
+}
+
+impl WorkerInfo {
+    pub fn agent_failure(&self, harness: Harness) -> Option<String> {
+        let failure = self.failed_agents.as_ref()?.get(harness.name())?;
+        Some(failure.words(harness.name()))
+    }
+
+    pub fn agent_failures(&self) -> impl Iterator<Item = String> {
+        let failed = self.failed_agents.iter().flatten();
+        failed.map(|(name, failure)| failure.words(name))
+    }
+
+    pub fn device_problems(&self) -> impl Iterator<Item = &String> {
+        self.problems.iter().skip(self.problems_about_agents)
+    }
+
+    pub fn all_problems(&self) -> impl Iterator<Item = String> {
+        self.agent_failures().chain(self.device_problems().cloned())
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentFailure {
+    pub why: String,
+    pub is_outdated: bool,
+}
+
+impl AgentFailure {
+    pub fn words(&self, agent: &str) -> String {
+        let what = match self.is_outdated {
+            true => "is too old",
+            false => "isn't installed yet",
+        };
+        format!("{agent} {what}: {}. It keeps trying", self.why)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -312,15 +354,8 @@ pub struct ConnectorUse {
     pub looked_ms: u64,
     pub calls_this_week: u64,
     pub problem: Option<String>,
-}
-
-impl ConnectorUse {
-    pub const NOT_LET_IN: &str = "it says you aren't allowed in";
-
-    pub fn was_not_let_in(&self) -> bool {
-        let problem = self.problem.as_deref();
-        problem.is_some_and(|problem| problem.starts_with(Self::NOT_LET_IN))
-    }
+    pub was_refused: bool,
+    pub lacks_its_program: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -351,6 +386,43 @@ pub struct NewVersion {
     pub was_sent: bool,
     #[serde(default)]
     pub sum: String,
+    #[serde(default)]
+    pub rolled_back: Option<String>,
+    #[serde(default)]
+    pub failed_ms: Option<u64>,
+}
+
+impl NewVersion {
+    pub fn went_wrong(&self) -> bool {
+        self.rolled_back.is_some() || self.problem.is_some()
+    }
+
+    pub fn failed_at(&self) -> Option<u64> {
+        self.went_wrong()
+            .then(|| self.failed_ms.unwrap_or_default())
+    }
+
+    pub fn why_it_failed(&self) -> Option<String> {
+        match &self.rolled_back {
+            Some(did) => {
+                let version = version_name(&self.version);
+                Some(format!("{version} {did}, so meh rolled it back."))
+            }
+            None => self.problem.clone(),
+        }
+    }
+
+    pub fn failure(&self, is_automatic: bool) -> Option<String> {
+        let why = self.why_it_failed()?;
+        let version = version_name(&self.version);
+        let tries_again = is_automatic && !self.was_sent;
+        Some(match (&self.rolled_back, self.was_sent) {
+            (Some(_), _) if tries_again => format!("{why} It'll try again within a day."),
+            (Some(_), _) => why,
+            (None, true) => format!("{version} didn't work. {why}"),
+            (None, false) => format!("{version} is out. {why}"),
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -730,6 +802,33 @@ mod wire;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agent_that_failed_says_why() {
+        let failure = |is_outdated| AgentFailure {
+            why: "no network".into(),
+            is_outdated,
+        };
+        let missing = "Codex isn't installed yet: no network. It keeps trying";
+        assert_eq!(failure(false).words("Codex"), missing);
+        let outdated = "Codex is too old: no network. It keeps trying";
+        assert_eq!(failure(true).words("Codex"), outdated);
+    }
+
+    #[test]
+    fn a_version_that_was_rolled_back_says_why() {
+        let mut new = NewVersion {
+            version: "0.4.4".into(),
+            rolled_back: Some("stopped 3 times".into()),
+            ..NewVersion::default()
+        };
+        let why = "0.4.4 stopped 3 times, so meh rolled it back.";
+        let again = format!("{why} It'll try again within a day.");
+        assert_eq!(new.failure(true), Some(again));
+        assert_eq!(new.failure(false).as_deref(), Some(why));
+        new.was_sent = true;
+        assert_eq!(new.failure(true).as_deref(), Some(why));
+    }
 
     #[test]
     fn secrets_are_never_described_or_printed() {

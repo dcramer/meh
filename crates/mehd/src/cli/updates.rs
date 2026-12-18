@@ -26,11 +26,8 @@ pub enum Whose {
 
 pub fn say(update: &NewVersion, is_automatic: bool, now: u64) -> String {
     let version = version_name(&update.version);
-    let problem = update.problem.as_ref();
-    let problem = problem.map(|it| it.replace("It went back,", "meh rolled it back,"));
-    match (problem, update.by_ms) {
-        (Some(problem), _) if update.was_sent => format!("{version} didn't work. {problem}"),
-        (Some(problem), _) => format!("{version} is out. {problem}"),
+    match (update.failure(is_automatic), update.by_ms) {
+        (Some(failure), _) => failure.trim_end_matches('.').to_owned(),
         (None, Some(by)) => format!(
             "{version} installs once nothing's running, or by {} regardless",
             words::when(by, now)
@@ -41,7 +38,7 @@ pub fn say(update: &NewVersion, is_automatic: bool, now: u64) -> String {
 }
 
 fn is_startable(update: &NewVersion) -> bool {
-    !(update.was_sent && update.problem.is_some())
+    !(update.was_sent && update.went_wrong())
 }
 
 fn own(reach: &Reach) -> Result<DeviceId> {
@@ -231,6 +228,7 @@ mod tests {
             problem: problem.map(str::to_owned),
             was_sent: false,
             sum: String::new(),
+            ..NewVersion::default()
         };
         assert_eq!(
             say(&update(None, None), false, now),
@@ -241,10 +239,11 @@ mod tests {
         assert!(waiting.starts_with("0.4.3 installs once nothing's running, or by "));
         let failed = say(&update(None, Some("Update failed: no network")), true, now);
         assert_eq!(failed, "0.4.3 is out. Update failed: no network");
-        let crashed = Some("It went back, because it crashed");
-        assert_eq!(
-            say(&update(None, crashed), true, now),
-            "0.4.3 is out. meh rolled it back, because it crashed"
-        );
+        let crashed = NewVersion {
+            rolled_back: Some("crashed".into()),
+            ..update(None, None)
+        };
+        let failure = crashed.failure(true).unwrap();
+        assert_eq!(format!("{}.", say(&crashed, true, now)), failure);
     }
 }

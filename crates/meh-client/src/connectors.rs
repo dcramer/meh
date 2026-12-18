@@ -47,11 +47,11 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
         .filter(|its| !its.tools.is_empty())
         .max_by_key(|its| its.looked_ms);
     let calls: u64 = uses.iter().map(|(_, its)| its.calls_this_week).sum();
-    let is_refused = uses.iter().any(|(_, its)| its.was_not_let_in());
+    let is_refused = uses.iter().any(|(_, its)| its.was_refused);
     let wants_sign_in = wants_sign_in(index, id, connector, is_refused);
     let problems = match wants_sign_in {
         Some(_) => vec![],
-        None => problems(index, &uses, connector),
+        None => problems(index, &uses),
     };
     let called = match calls {
         0 => "Not called this week".to_owned(),
@@ -96,32 +96,26 @@ fn wants_sign_in(
     }
 }
 
-fn problems(
-    index: &Index,
-    uses: &[(DeviceId, &ConnectorUse)],
-    connector: &Connector,
-) -> Vec<String> {
-    let program = match &connector.server {
-        McpServer::Command { command, .. } => Some(command.as_str()),
-        McpServer::Http { .. } => None,
-    };
-    let mut said: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+fn problems(index: &Index, uses: &[(DeviceId, &ConnectorUse)]) -> Vec<String> {
+    let mut said: BTreeMap<&str, (bool, Vec<String>)> = BTreeMap::new();
     for (worker, its) in uses {
         if let Some(problem) = &its.problem {
             let device = index.state.devices.get(worker);
             let name = device.map_or_else(String::new, |device| device.name.clone());
-            said.entry(problem).or_default().push(name);
+            let (starts_with_a_name, names) = said.entry(problem).or_default();
+            *starts_with_a_name |= its.lacks_its_program;
+            names.push(name);
         }
     }
     let is_only_computer = index.workers.len() < 2;
     said.into_iter()
-        .map(|(problem, names)| match is_only_computer {
-            true if program.is_some_and(|program| problem.starts_with(program)) => {
-                problem.to_owned()
-            }
-            true => capital(problem),
-            false => format!("On {}, {problem}", words::all(&names)),
-        })
+        .map(
+            |(problem, (starts_with_a_name, names))| match is_only_computer {
+                true if starts_with_a_name => problem.to_owned(),
+                true => capital(problem),
+                false => format!("On {}, {problem}", words::all(&names)),
+            },
+        )
         .collect()
 }
 
@@ -216,6 +210,7 @@ mod tests {
             looked_ms: tools.len() as u64,
             calls_this_week,
             problem: problem.map(str::to_owned),
+            ..ConnectorUse::default()
         }
     }
 
@@ -285,8 +280,11 @@ mod tests {
         on_a_computer(&mut index, id, uses(&[], 0, Some("couldn't reach it")));
         assert_eq!(rows(&index)[0].problems, ["Couldn't reach it"]);
         assert_eq!(rows(&index)[0].wants_sign_in, None);
-        let refused = Some(ConnectorUse::NOT_LET_IN);
-        on_a_computer(&mut index, id, uses(&[], 0, refused));
+        let refused = ConnectorUse {
+            was_refused: true,
+            ..uses(&[], 0, Some("it says no"))
+        };
+        on_a_computer(&mut index, id, refused.clone());
         let row = &rows(&index)[0];
         assert_eq!(row.wants_sign_in, Some("It wants you to sign in"));
         assert!(row.problems.is_empty() && row.weight.is_empty());
@@ -296,8 +294,19 @@ mod tests {
             secrets: [("Authorization".into(), "Linear Authorization".into())].into(),
             sign_in: false,
         });
-        on_a_computer(&mut index, id, uses(&[], 0, refused));
+        on_a_computer(&mut index, id, refused);
         assert_eq!(rows(&index)[0].wants_sign_in, None);
+        assert_eq!(rows(&index)[0].problems, ["It says no"]);
+    }
+
+    #[test]
+    fn a_refusal_that_an_older_mehd_only_says_is_shown() {
+        let (mut index, id) = with(remote(false));
+        let sent = serde_json::json!({"problem": "it says you aren't allowed in"});
+        on_a_computer(&mut index, id, serde_json::from_value(sent).unwrap());
+        let row = &rows(&index)[0];
+        assert_eq!(row.problems, ["It says you aren't allowed in"]);
+        assert_eq!(row.wants_sign_in, None);
     }
 
     #[test]
@@ -308,11 +317,32 @@ mod tests {
             secrets: vec![],
         });
         let missing = "npx isn't installed on this device";
-        on_a_computer(&mut index, id, uses(&[], 0, Some(missing)));
+        let lacks_it = ConnectorUse {
+            lacks_its_program: true,
+            ..uses(&[], 0, Some(missing))
+        };
+        on_a_computer(&mut index, id, lacks_it);
         assert_eq!(rows(&index)[0].problems, [missing]);
         index.workers.clear();
         on_a_computer(&mut index, id, uses(&[], 0, Some("it stopped")));
         assert_eq!(rows(&index)[0].problems, ["It stopped"]);
+    }
+
+    #[test]
+    fn an_older_and_a_newer_mehd_that_say_the_same_share_a_line() {
+        let (mut index, id) = with(remote(false));
+        for (at, lacks_its_program) in [(1, false), (2, true)] {
+            let its = ConnectorUse {
+                lacks_its_program,
+                ..uses(&[], 0, Some("npx is missing"))
+            };
+            let info = WorkerInfo {
+                connectors: [(id, its)].into(),
+                ..WorkerInfo::default()
+            };
+            index.workers.insert(DeviceId::made_at(at), info);
+        }
+        assert_eq!(rows(&index)[0].problems.len(), 1);
     }
 
     #[test]

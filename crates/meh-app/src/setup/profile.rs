@@ -13,7 +13,7 @@ use crate::{
 use gpui_kit::{component::input::InputState, *};
 use meh_client::{
     browser::Door,
-    compose::{Presence, presence},
+    compose::{self, Presence, presence},
     link::Asked,
     setup, words,
 };
@@ -723,9 +723,9 @@ impl Shell {
             Stage::Installing => {
                 let agent = adding.harness.name();
                 let info = self.hub.read(cx).index.workers.get(&adding.worker);
-                let why = info.into_iter().flat_map(|info| &info.problems);
-                let why = why.filter(|why| why.starts_with(agent));
-                let mut content: Vec<_> = why.map(|why| failed(why.clone(), cx)).collect();
+                let why = info.map(|info| compose::why_its_not_installed(info, adding.harness));
+                let why = why.into_iter().flatten();
+                let mut content: Vec<_> = why.map(|why| failed(why, cx)).collect();
                 content.push(busy("This can take a minute", cx));
                 content.push(self.foot(None, vec![], cx));
                 (format!("Installing {agent} on {device}"), content)

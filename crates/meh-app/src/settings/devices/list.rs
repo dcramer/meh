@@ -250,8 +250,8 @@ impl Shell {
         let update = self.update_of(id, cx);
         let mut warnings = Warnings::default();
         let info = index.workers.get(&id).filter(|info| info.online);
-        for problem in info.iter().flat_map(|info| &info.problems) {
-            warnings.add(Tone::Failed, capital(problem));
+        for problem in info.iter().flat_map(|info| info.all_problems()) {
+            warnings.add(Tone::Failed, capital(&problem));
         }
         if self.has_failed_to_update(id, &update, cx) {
             warnings.add(Tone::Failed, update.words);

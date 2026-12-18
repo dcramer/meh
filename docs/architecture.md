@@ -62,7 +62,7 @@ These look like the gateway's job, and aren't:
 
 - [Adding a project or an account](https://github.com/dcramer/meh/issues/164) is decided in the desktop app.
 - [Which device gets the app's `mehd`](https://github.com/dcramer/meh/issues/165) is decided by each app for itself.
-- [What's wrong with a device](https://github.com/dcramer/meh/issues/166) is read out of sentences.
+- [What `meh setup` and a few commands answer](https://github.com/dcramer/meh/issues/191) is read out of sentences.
 - [What only the desktop app does](https://github.com/dcramer/meh/issues/167) is in the crate that both apps share.
 - [What a thread is doing](https://github.com/dcramer/meh/issues/146) has more than one answer, so `meh` and the app can differ.
 

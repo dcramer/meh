@@ -161,7 +161,7 @@ impl Door {
                 let asked = host.ask_server(thread, name, method, params["params"].take());
                 Reply::Ok(match asked.await {
                     Ok(result) => json!({"result": result}),
-                    Err(Refusal { code, message }) => {
+                    Err(Refusal { code, message, .. }) => {
                         json!({"error": {"code": code, "message": message}})
                     }
                 })

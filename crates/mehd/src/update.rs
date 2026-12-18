@@ -304,11 +304,10 @@ impl Updates {
                 (since, hold) = (None, None);
                 self.now.send_replace(false);
                 let failed = trial::sent_one_failed(home).map(|failed| NewVersion {
-                    version: failed.version,
-                    by_ms: None,
-                    problem: Some(went_back(&failed.why)),
+                    version: failed.version.clone(),
                     was_sent: true,
-                    sum: failed.sum,
+                    sum: failed.sum.clone(),
+                    ..rolled_back(failed)
                 });
                 desk.set_info(|info| (info.update, info.hold) = (failed, None));
                 if wanted.changed().await.is_err() {
@@ -316,28 +315,27 @@ impl Updates {
                 }
                 continue;
             };
-            let say = |by_ms, problem, hold: Option<&Hold>| {
+            let say = |how: NewVersion, hold: Option<&Hold>| {
                 let held = hold.map(Hold::told);
                 let version = version.to_string();
                 let update = NewVersion {
                     version,
-                    by_ms,
-                    problem,
                     was_sent: sent.is_some(),
                     sum: sent.as_ref().map_or("", |sent| sent.sum()).to_owned(),
+                    ..how
                 };
                 desk.set_info(|info| (info.update, info.hold) = (Some(update), held));
             };
             if !*self.now.borrow() && sent.is_none() {
                 if let Some(failed) = trial::failed(home, version) {
                     hold = None;
-                    say(None, Some(went_back(&failed.why)), None);
+                    say(rolled_back(failed), None);
                     self.asked_within(LOOK / 6, &mut wanted).await;
                     continue;
                 }
                 if desk.state().no_updates {
                     (since, hold) = (None, None);
-                    say(None, None, None);
+                    say(NewVersion::default(), None);
                     self.asked_within(QUIET, &mut wanted).await;
                     continue;
                 }
@@ -346,7 +344,7 @@ impl Updates {
                 Some(sent) => Ok(sent.path().to_owned()),
                 None => {
                     if *self.now.borrow() {
-                        say(None, None, hold.as_ref());
+                        say(NewVersion::default(), hold.as_ref());
                     }
                     self.get(version, home).await
                 }
@@ -363,7 +361,11 @@ impl Updates {
                     let holding = hold
                         .take()
                         .unwrap_or_else(|| Hold::new(desk.worker(), by_ms));
-                    say(Some(by_ms), None, Some(&holding));
+                    let waits = NewVersion {
+                        by_ms: Some(by_ms),
+                        ..NewVersion::default()
+                    };
+                    say(waits, Some(&holding));
                     tracing::info!("{version} is ready, and starts once nothing is running");
                     let is_optional = sent.is_none();
                     tokio::select! {
@@ -380,7 +382,7 @@ impl Updates {
                 Err(error) => {
                     meh_telemetry::report!(error, %version, "couldn't update");
                     hold = None;
-                    say(None, Some(format!("Update failed: {error}")), None);
+                    say(not_installed(&error), None);
                     self.now.send_replace(false);
                     self.asked_within(LOOK, &mut wanted).await;
                 }
@@ -431,7 +433,7 @@ impl Updates {
             let reaches = reached.wait_for(|reached| *reached);
             let in_time = tokio::time::timeout(trial::REACHES_WITHIN, reaches).await;
             if in_time.is_err() {
-                return "it couldn't reach the gateway".to_owned();
+                return "couldn't reach the gateway".to_owned();
             }
             tokio::time::sleep(trial::STAYS_UP).await;
             trial.pass(home);
@@ -490,8 +492,21 @@ async fn starts(program: &Path, version: Version) -> Result<(), UpdateError> {
     Err(UpdateError::Broken(why.trim().to_owned()))
 }
 
-fn went_back(why: &str) -> String {
-    format!("It went back, because {why}")
+fn not_installed(error: &UpdateError) -> NewVersion {
+    NewVersion {
+        problem: Some(format!("Update failed: {error}")),
+        failed_ms: Some(now_ms()),
+        ..NewVersion::default()
+    }
+}
+
+fn rolled_back(failed: trial::Failed) -> NewVersion {
+    NewVersion {
+        problem: Some(format!("It went back, because {}", failed.why)),
+        rolled_back: failed.did,
+        failed_ms: Some(failed.at_ms),
+        ..NewVersion::default()
+    }
 }
 
 fn says_it_is(said: &str, version: Version) -> bool {
@@ -513,9 +528,9 @@ pub fn become_new(ready: &Ready, home: &Home, own: &Path) -> io::Error {
     start_over(own)
 }
 
-pub fn go_back(trial: &Trial, home: &Home, own: &Path, why: &str) -> io::Error {
-    tracing::error!("exception.message" = why, "the new version doesn't work");
-    if let Err(error) = trial.give_up(home, own, why) {
+pub fn go_back(trial: &Trial, home: &Home, own: &Path, did: &str) -> io::Error {
+    tracing::error!("exception.message" = did, "the new version doesn't work");
+    if let Err(error) = trial.give_up(home, own, did) {
         return error;
     }
     start_over(own)
@@ -816,6 +831,38 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    #[test]
+    fn a_rollback_is_known_as_one_and_an_older_app_still_reads_about_it() {
+        let failed = |file| serde_json::from_value::<trial::Failed>(file).unwrap();
+        let told = rolled_back(failed(serde_json::json!({
+            "version": "0.4.4", "why": "it stopped 3 times", "did": "stopped 3 times", "at_ms": 7,
+        })));
+        assert_eq!(told.rolled_back.as_deref(), Some("stopped 3 times"));
+        assert_eq!(told.failed_at(), Some(7));
+        let sentence = "It went back, because it stopped 3 times";
+        assert_eq!(told.problem.as_deref(), Some(sentence));
+
+        let by_an_older_mehd = rolled_back(failed(serde_json::json!({
+            "version": "0.4.4", "why": "it stopped 3 times", "at_ms": 7,
+        })));
+        assert_eq!(by_an_older_mehd.rolled_back, None);
+        assert_eq!(by_an_older_mehd.failed_at(), Some(7));
+        assert_eq!(by_an_older_mehd.problem.as_deref(), Some(sentence));
+
+        let by_one_that_leaves_the_sentence_out = rolled_back(failed(serde_json::json!({
+            "version": "0.4.4", "did": "stopped 3 times", "at_ms": 7,
+        })));
+        assert!(by_one_that_leaves_the_sentence_out.rolled_back.is_some());
+    }
+
+    #[test]
+    fn an_update_that_couldnt_be_installed_says_when() {
+        let before = now_ms();
+        let told = not_installed(&UpdateError::Broken("no".into()));
+        assert!(told.failed_ms.is_some_and(|at| at >= before));
+        assert_eq!(told.rolled_back, None);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_new_version_has_to_reach_its_gateway_and_keep_running() {
         let home =
@@ -828,7 +875,7 @@ mod tests {
         let updates = Updates::default();
         let began = Instant::now();
         let why = updates.prove(trial.as_ref(), &home).await;
-        assert_eq!(why, "it couldn't reach the gateway");
+        assert_eq!(why, "couldn't reach the gateway");
         assert_eq!(began.elapsed(), trial::REACHES_WITHIN);
 
         updates.reached_gateway();

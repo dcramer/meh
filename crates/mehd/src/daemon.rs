@@ -287,8 +287,8 @@ impl Daemon {
             std::future::pending().await
         };
         tokio::select! {
-            why = self.updates.prove(trial, &self.home) => why,
-            why = passed => why,
+            did = self.updates.prove(trial, &self.home) => did,
+            did = passed => did,
         }
     }
 

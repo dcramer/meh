@@ -1,4 +1,8 @@
-use crate::{log_error, now_ms, proxy::plain_name, worker::Worker};
+use crate::{
+    log_error, now_ms,
+    proxy::{Cause, Refusal, plain_name},
+    worker::Worker,
+};
 use meh_link::{
     api::ConnectorUse,
     shared::{Connector, McpServer, State},
@@ -124,7 +128,7 @@ struct Kept {
     learned: BTreeMap<String, Learned>,
     calls: BTreeMap<ConnectorId, BTreeMap<u64, u64>>,
     #[serde(skip)]
-    problems: BTreeMap<ConnectorId, String>,
+    problems: BTreeMap<ConnectorId, Refusal>,
 }
 
 impl Kept {
@@ -174,10 +178,10 @@ impl Connectors {
         learned
     }
 
-    pub fn failed(&self, source: Source, why: &str) {
+    pub fn failed(&self, source: Source, why: &Refusal) {
         if let Source::Connector(id) = source {
             let mut kept = self.kept.lock().unwrap();
-            kept.problems.insert(id, why.to_owned());
+            kept.problems.insert(id, why.clone());
         }
     }
 
@@ -214,12 +218,16 @@ impl Connectors {
                 return None;
             };
             let learned = kept.learned.get(&serving.key());
+            let problem = kept.problems.get(&id);
+            let is_because = |cause| problem.is_some_and(|its| its.cause == cause);
             let used = ConnectorUse {
                 tools: learned.map(Learned::names).unwrap_or_default(),
                 tokens: learned.map(Learned::tokens).unwrap_or_default(),
                 looked_ms: learned.map(|it| it.looked_ms).unwrap_or_default(),
                 calls_this_week: kept.calls_this_week(id),
-                problem: kept.problems.get(&id).cloned(),
+                problem: problem.map(|its| its.message.clone()),
+                was_refused: is_because(Cause::NotLetIn),
+                lacks_its_program: is_because(Cause::NoProgram),
             };
             (used != ConnectorUse::default()).then_some((id, used))
         };

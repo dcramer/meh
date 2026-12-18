@@ -288,12 +288,25 @@ async fn a_computer_has_only_the_agents_you_use() {
     assert!(desk.info().problems.is_empty(), "it isn't wanted");
     launcher.0.lock().unwrap().installed.remove(&Harness::Codex);
     desk.use_agent(Harness::Codex, true);
-    let said = "Codex isn't installed yet: couldn't reach nodejs.org. It keeps trying";
-    assert_eq!(desk.info().problems, [said]);
+    let codex = |desk: &Desk| {
+        let info = desk.info();
+        let said: Vec<_> = info.agent_failures().collect();
+        assert_eq!(info.problems, said, "an older app only reads these");
+        assert_eq!(info.all_problems().collect::<Vec<_>>(), said);
+        info.failed_agents.unwrap().remove("Codex").unwrap()
+    };
+    assert_eq!(codex(&desk).why, "couldn't reach nodejs.org");
+    assert!(!codex(&desk).is_outdated);
     launcher.0.lock().unwrap().outdated.insert(Harness::Codex);
     desk.show_agents();
-    let said = "Codex is too old: couldn't reach nodejs.org. It keeps trying";
-    assert_eq!(desk.info().problems, [said]);
+    assert!(codex(&desk).is_outdated);
+    desk.set_trouble(vec!["git is missing".into()]);
+    let info = desk.info();
+    assert_eq!(
+        info.device_problems().collect::<Vec<_>>(),
+        ["git is missing"]
+    );
+    assert_eq!(info.problems.len(), 2);
 
     desk.use_agent(Harness::Codex, false);
     drop(desk);
@@ -2810,27 +2823,54 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     .await;
 
     tracker.seen.lock().unwrap().refuses = true;
+    let refused = "it says you aren't allowed in. Sign in again in Settings, under Connectors";
     for _ in 0..2 {
         let params = json!({"name": "find", "arguments": {}});
         let asked = desk
             .proxy()
             .agent(desk, threads[0], "Tracker", "tools/call", params);
-        let refused = asked.await.unwrap_err().message;
-        assert_eq!(
-            refused,
-            "it says you aren't allowed in. Sign in again in Settings, under Connectors"
-        );
+        assert_eq!(asked.await.unwrap_err().message, refused);
     }
     let events = desk.worker().after(threads[0], 0, 100).unwrap();
     let lines = events.into_iter().filter_map(|event| match event.kind {
-        EventKind::Note { text, .. } if text.contains("Sign in again") => Some(text),
+        EventKind::Note { text, .. } if text.contains(refused) => Some(text),
         _ => None,
     });
     assert_eq!(
         lines.collect::<Vec<_>>(),
-        ["Tracker: it says you aren't allowed in. Sign in again in Settings, under Connectors."],
+        [format!("Tracker: {refused}.")],
         "said once"
     );
+    let looked = app.post::<Value>(&path("look"), &json!({})).await;
+    assert!(looked.is_err());
+    until(&mut news, &mut index, |index| {
+        let used = index.workers.get(&remote.worker);
+        let used = used.and_then(|info| info.connectors.get(&id));
+        used.is_some_and(|used| used.was_refused && !used.lacks_its_program)
+    })
+    .await;
+
+    let missing = ConnectorId::made_at(99);
+    let server = McpServer::Command {
+        command: "no-such-program".into(),
+        args: vec![],
+        secrets: vec![],
+    };
+    let op = Op::Connector {
+        id: missing,
+        name: "Missing".into(),
+        server,
+    };
+    change(app, [op]).await;
+    let look = format!("/v1/connectors/{missing}/look");
+    let looked = app.post::<Value>(&look, &json!({})).await;
+    assert!(looked.is_err());
+    until(&mut news, &mut index, |index| {
+        let used = index.workers.get(&remote.worker);
+        let used = used.and_then(|info| info.connectors.get(&missing));
+        used.is_some_and(|used| used.lacks_its_program && !used.was_refused)
+    })
+    .await;
 
     let written = Command::new("grep")
         .args(["-rlaE", "access-[0-9]|refresh-[0-9]"])
