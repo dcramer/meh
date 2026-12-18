@@ -82,7 +82,7 @@ impl Gateway {
                 self.tell(News::Load { worker, load });
             }
             Report::Answer { order, result } => {
-                let link = core.links.get_mut(&worker);
+                let link = core.links.get_mut(worker);
                 if let Some(reply) = link.and_then(|link| link.pending.remove(&order)) {
                     let _ = reply.send(result);
                 }

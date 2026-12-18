@@ -168,9 +168,10 @@ impl Gateway {
             let took_its_place = core.index.workers.iter();
             let took_its_place = took_its_place
                 .filter(|(_, info)| info.machine.as_ref() == Some(&machine))
+                .filter(|(id, _)| core.index.state.devices.contains_key(id))
                 .map(|(id, _)| *id);
             for id in took_its_place.collect::<Vec<_>>() {
-                core.links.remove(&id);
+                self.end_link(core, id);
             }
         }
         core.index.apps.remove(&device);
@@ -190,11 +191,17 @@ mod tests {
         },
         secrets::{Secrets, key_name},
     };
-    use meh_link::keys::DeviceKey;
+    use meh_link::{
+        api::{Order, Report, WorkerInfo},
+        keys::DeviceKey,
+        pairing::{DeviceKind, Introduction},
+    };
     use meh_proto::{
         id::{ProfileId, ProjectId},
         profile::{Account, Harness},
     };
+    use std::collections::BTreeMap;
+    use tokio::sync::mpsc::UnboundedReceiver;
 
     #[test]
     fn a_change_that_couldnt_be_saved_leaves_nothing_behind() {
@@ -284,6 +291,74 @@ mod tests {
         assert!(!gateway.index().workers.contains_key(&worker));
         assert!(!gateway.is_linked(worker));
         assert_eq!(bench.after_a_restart(), bench.shown());
+        let store = Store::open(&bench.database()).unwrap();
+        assert!(store.workers().unwrap().is_empty());
+    }
+
+    fn pair_on_one_machine(bench: &Bench, at: u64) -> (DeviceId, UnboundedReceiver<Order>) {
+        let device = Introduction {
+            id: DeviceId::made_at(at),
+            key: DeviceKey::generate().public(),
+            name: format!("device {at}"),
+            kind: DeviceKind::Computer,
+        };
+        let id = device.id;
+        bench.gateway.set(Op::Device { device }).unwrap();
+        (id, link_on_one_machine(bench, id))
+    }
+
+    fn link_on_one_machine(bench: &Bench, worker: DeviceId) -> UnboundedReceiver<Order> {
+        let (link, orders) = bench.gateway.link(worker);
+        let info = WorkerInfo {
+            machine: Some("one-machine".into()),
+            ..WorkerInfo::default()
+        };
+        let hello = Report::Hello {
+            info,
+            threads: BTreeMap::new(),
+            projects: BTreeMap::new(),
+            profiles: BTreeMap::new(),
+        };
+        bench.gateway.report(worker, link, vec![hello]).unwrap();
+        orders
+    }
+
+    #[test]
+    fn the_other_worker_on_a_removed_devices_machine_is_offline_until_it_links_again() {
+        let bench = Bench::new();
+        let gateway = &bench.gateway;
+        let (first, _first_orders) = pair_on_one_machine(&bench, 2);
+        let (second, mut orders) = pair_on_one_machine(&bench, 3);
+        let is_online = || {
+            let shown = gateway.index().workers[&second].online;
+            assert_eq!(shown, gateway.is_linked(second));
+            shown
+        };
+        assert!(is_online());
+
+        let (_, mut news) = gateway.news();
+        gateway.set(Op::DeviceGone { id: first }).unwrap();
+        while orders.try_recv().is_ok() {}
+        assert!(orders.is_closed(), "it has to link again");
+        assert!(!is_online());
+        assert!(gateway.index().workers[&second].gone_ms.is_some());
+        let mut all = std::iter::from_fn(|| news.try_recv().ok());
+        let went = |(_, it)| matches!(it, News::Worker { worker, info } if worker == second && !info.online);
+        assert!(all.any(went), "apps hear of it");
+
+        let _orders = link_on_one_machine(&bench, second);
+        assert!(is_online());
+    }
+
+    #[test]
+    fn devices_on_one_machine_that_are_removed_together_are_all_forgotten() {
+        let mut bench = Bench::new();
+        let gateway = bench.gateway.clone();
+        let all = [2, 3].map(|at| pair_on_one_machine(&bench, at));
+        let gone = all.each_ref().map(|(id, _)| Op::DeviceGone { id: *id });
+        let gone = gone.map(|op| bench.sign(op, now_ms()));
+        gateway.change(gateway.id(), &gone).unwrap();
+        assert!(gateway.index().workers.is_empty());
         let store = Store::open(&bench.database()).unwrap();
         assert!(store.workers().unwrap().is_empty());
     }

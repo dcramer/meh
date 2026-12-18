@@ -65,6 +65,6 @@ impl Gateway {
         core.attempts.clear();
         core.sessions.remove(&id);
         core.adding.remove(&id);
-        self.went_offline(core, id);
+        self.end_link(core, id);
     }
 }

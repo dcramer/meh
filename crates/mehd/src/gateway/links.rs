@@ -9,6 +9,7 @@ use meh_proto::id::DeviceId;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
+    ops::Deref,
     time::{Duration, Instant},
 };
 use tokio::sync::{mpsc, oneshot};
@@ -25,6 +26,23 @@ pub(super) struct Link {
     pub(super) packs: Option<BTreeMap<String, String>>,
 }
 
+#[derive(Default)]
+pub(super) struct Links(HashMap<DeviceId, Link>);
+
+impl Links {
+    pub(super) fn get_mut(&mut self, worker: DeviceId) -> Option<&mut Link> {
+        self.0.get_mut(&worker)
+    }
+}
+
+impl Deref for Links {
+    type Target = HashMap<DeviceId, Link>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
 impl Core {
     fn next(&mut self) -> u64 {
         self.next += 1;
@@ -39,7 +57,7 @@ impl Core {
     ) -> Result<oneshot::Receiver<Answer>> {
         let id = self.next();
         let offline = GatewayError::Offline(self.device_name(worker));
-        let Some(link) = self.links.get_mut(&worker) else {
+        let Some(link) = self.links.get_mut(worker) else {
             return Err(offline);
         };
         link.orders
@@ -80,7 +98,7 @@ impl Gateway {
             lent: None,
             packs: None,
         };
-        core.links.insert(worker, link);
+        core.links.0.insert(worker, link);
         let state = Box::new(core.index.state.clone());
         let _ = core.send(worker, None, order::State { state });
         core.send_skills(worker);
@@ -102,11 +120,11 @@ impl Gateway {
         {
             return;
         }
-        self.went_offline(&mut core, worker);
+        self.end_link(&mut core, worker);
     }
 
-    pub(super) fn went_offline(&self, core: &mut Core, worker: DeviceId) {
-        if core.links.remove(&worker).is_none() {
+    pub(super) fn end_link(&self, core: &mut Core, worker: DeviceId) {
+        if core.links.0.remove(&worker).is_none() {
             return;
         }
         core.index.loads.remove(&worker);
@@ -141,7 +159,7 @@ impl Gateway {
 
     pub fn report(&self, worker: DeviceId, link: u64, reports: Vec<Report>) -> Result<bool> {
         let mut core = self.core();
-        match core.links.get_mut(&worker) {
+        match core.links.get_mut(worker) {
             Some(current) if current.id == link => current.heard = Instant::now(),
             _ => return Ok(false),
         }

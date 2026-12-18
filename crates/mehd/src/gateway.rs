@@ -60,7 +60,7 @@ use builds::Builds;
 use challenges::{Challenges, Used};
 use following::Watched;
 use kept::{Held, Kept};
-use links::Link;
+use links::Links;
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{Index, Moved, News, TerminalChunk},
@@ -194,7 +194,7 @@ struct Core {
     ages: Ages,
     tokens: HashMap<String, (DeviceId, Instant)>,
     sessions: HashMap<DeviceId, watch::Sender<()>>,
-    links: HashMap<DeviceId, Link>,
+    links: Links,
     open_apps: HashMap<DeviceId, usize>,
     watches: HashMap<ThreadId, Watched>,
     terminals: HashMap<String, broadcast::Sender<TerminalChunk>>,
@@ -342,7 +342,7 @@ impl Gateway {
             ages,
             tokens: HashMap::new(),
             sessions: HashMap::new(),
-            links: HashMap::new(),
+            links: Links::default(),
             open_apps: HashMap::new(),
             watches: HashMap::new(),
             terminals: HashMap::new(),

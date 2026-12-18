@@ -356,7 +356,7 @@ mod tests {
         });
         is_asked(&mut old).await;
         drop(old);
-        gateway.core().links.remove(&behind[0]);
+        gateway.end_link(&mut gateway.core(), behind[0]);
         assert!(updating.await.unwrap().contains_key(&behind[0]));
     }
 }

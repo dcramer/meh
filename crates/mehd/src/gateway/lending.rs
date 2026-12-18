@@ -16,7 +16,7 @@ impl Core {
             }
             let what = order::Lend { lent: lent.clone() };
             if self.send(worker, None, what).is_ok()
-                && let Some(link) = self.links.get_mut(&worker)
+                && let Some(link) = self.links.get_mut(worker)
             {
                 link.lent = Some(lent);
             }

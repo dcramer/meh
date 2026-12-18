@@ -575,7 +575,7 @@ impl Core {
 
     pub(super) fn send_skills(&mut self, worker: DeviceId) {
         let packs = self.packs_for(worker);
-        let Some(link) = self.links.get_mut(&worker) else {
+        let Some(link) = self.links.get_mut(worker) else {
             return;
         };
         if link.packs.as_ref() != Some(&packs) {
