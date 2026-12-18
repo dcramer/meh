@@ -1,0 +1,105 @@
+use super::{
+    Gateway, Result,
+    chatgpt::{self, Session},
+};
+use crate::secrets::{chatgpt_name, is_chatgpt, key_of};
+use meh_link::api::{ChatGptStarted, FinishChatGpt, Lent, StartChatGpt, order};
+use meh_proto::{id::DeviceId, profile::Account};
+use serde_json::Value;
+
+impl Gateway {
+    pub async fn begin_chatgpt(
+        &self,
+        device: DeviceId,
+        start: StartChatGpt,
+    ) -> Result<ChatGptStarted> {
+        let again = {
+            let mut core = self.core();
+            self.audit(&mut core, device, "started signing in to ChatGPT", false);
+            let profile = start
+                .again
+                .and_then(|id| core.index.state.profiles.get(&id));
+            let kept = profile.and_then(key_of).filter(|name| is_chatgpt(name));
+            kept.and_then(|name| Session::read(&core.secrets.get(&name)?))
+        };
+        let host = self.0.key.public().thumbprint();
+        let begun = self.0.openai.begin(start.redirect, &host, again).await?;
+        let (url, attempt) = begun;
+        self.core().chatgpts.insert(device, attempt);
+        Ok(ChatGptStarted { url })
+    }
+
+    pub async fn finish_chatgpt(&self, device: DeviceId, finish: FinishChatGpt) -> Result<Value> {
+        let attempt = self.core().chatgpts.remove(&device).ok_or_else(|| {
+            chatgpt::Error::Refused("that sign-in isn't open any more. Start again".to_owned())
+        })?;
+        let session = self.0.openai.finish(attempt, &finish.back).await?;
+        let name = chatgpt_name(&session.id);
+        let lent = session
+            .access()
+            .map(|token| (name.clone(), token.to_owned()));
+        let what = order::TryChatGpt {
+            account: Account::ChatGpt {
+                id: session.id.clone(),
+                email: session.email.clone(),
+            },
+            lent: Lent(lent.into_iter().collect()),
+        };
+        {
+            let _one = self.0.renewing.lock().await;
+            let mut core = self.changing()?;
+            core.new_secrets.insert(name, session.kept());
+            self.settle(&mut core)?;
+        }
+        self.relay(finish.worker, device, what).await
+    }
+
+    #[doc(hidden)]
+    pub fn end_chatgpts_soon(&self) {
+        let core = self.core();
+        for (name, kept) in core.secrets.chatgpts() {
+            if let Some(mut session) = Session::read(&kept) {
+                session.end_soon();
+                let _ = core.secrets.set(&name, &session.kept());
+            }
+        }
+    }
+
+    pub async fn renew_chatgpts(&self) {
+        let _one = self.0.renewing.lock().await;
+        let Ok(kept) = self.changing().map(|core| core.secrets.chatgpts()) else {
+            return;
+        };
+        for (name, kept) in kept {
+            let Some(mut session) = Session::read(&kept).filter(Session::needs_renewing) else {
+                continue;
+            };
+            match self.0.openai.renew(&mut session).await {
+                Ok(()) => {}
+                Err(chatgpt::Error::Over) => session.end(),
+                Err(error) => {
+                    tracing::warn!("exception.message" = %error, "couldn't renew a ChatGPT sign-in");
+                    continue;
+                }
+            }
+            let mut core = self.core();
+            if core.secrets.get(&name).is_none() {
+                self.revoke(session);
+                continue;
+            }
+            if let Err(error) = core.secrets.set(&name, &session.kept()) {
+                meh_telemetry::report!(error, "couldn't save a ChatGPT sign-in");
+            }
+            core.lend();
+        }
+    }
+
+    pub(super) fn revoke(&self, session: Session) {
+        let gateway = self.clone();
+        tokio::spawn(async move {
+            if let Err(error) = gateway.0.openai.revoke(&session).await {
+                tracing::warn!("exception.message" = %error, "couldn't end a ChatGPT sign-in");
+            }
+        });
+    }
+}
