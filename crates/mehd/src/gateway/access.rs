@@ -1,7 +1,7 @@
 use super::{Core, Gateway, GatewayError, Result};
 use axum::http::Method;
 use meh_link::{
-    api::{ForThread, Index, ThreadCommand},
+    api::{ForThread, Index, ProjectSource, ThreadCommand, for_worker::WorkerCommand},
     pairing::DeviceKind,
     shared::Op,
 };
@@ -35,6 +35,8 @@ impl Access {
                     | ("GET" | "POST", "/v1/notifications")
                     | ("POST", "/v1/here")
                     | ("POST", "/v1/changes")
+                    | ("POST", "/v1/projects")
+                    | ("POST", "/v1/workers/{worker}")
                     | ("POST", "/v1/threads")
                     | ("POST", "/v1/threads/{thread}")
                     | ("GET", "/v1/threads/{thread}/log")
@@ -58,6 +60,22 @@ impl Access {
 
     fn has_change(self, author: DeviceId, op: &Op) -> bool {
         self == Self::Everything || matches!(op, Op::DeviceGone { id } if *id == author)
+    }
+
+    fn has_source(self, from: &ProjectSource) -> bool {
+        match self {
+            Self::Everything => true,
+            Self::Work => false,
+            Self::Threads => matches!(from, ProjectSource::New(_)),
+        }
+    }
+
+    fn has_worker_command(self, command: &WorkerCommand) -> bool {
+        match self {
+            Self::Everything => true,
+            Self::Work => false,
+            Self::Threads => matches!(command, WorkerCommand::LookForNew(_)),
+        }
     }
 
     fn has_command(self, command: &ForThread) -> bool {
@@ -84,7 +102,7 @@ impl Access {
         let why = match self {
             _ if is_allowed => return Ok(()),
             Self::Work => "only a client can do that. This device just runs threads",
-            _ => "a phone can only read threads, start them and answer. Do this in the desktop app",
+            _ => "a phone can only use threads and start new projects. Do this in the desktop app",
         };
         Err(GatewayError::Worker(why.into()))
     }
@@ -136,6 +154,16 @@ impl Gateway {
     pub(super) fn may_command(&self, device: DeviceId, command: &ForThread) -> Result<()> {
         let access = self.access(&self.core(), device)?;
         access.only_if(access.has_command(command))
+    }
+
+    pub(super) fn may_add(&self, device: DeviceId, from: &ProjectSource) -> Result<()> {
+        let access = self.access(&self.core(), device)?;
+        access.only_if(access.has_source(from))
+    }
+
+    pub(super) fn may_tell_worker(&self, device: DeviceId, command: &WorkerCommand) -> Result<()> {
+        let access = self.access(&self.core(), device)?;
+        access.only_if(access.has_worker_command(command))
     }
 
     pub(super) fn may_change(&self, core: &Core, author: DeviceId, op: &Op) -> Result<()> {

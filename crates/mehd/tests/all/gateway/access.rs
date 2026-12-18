@@ -5,7 +5,7 @@ use meh_link::{
     search::{Results, Search},
 };
 
-const ONLY_THREADS: &str = "a phone can only read threads, start them and answer";
+const ONLY_THREADS: &str = "a phone can only use threads and start new projects";
 
 async fn phone_code(by: &Client) -> NewCode {
     let want = WantCode {
@@ -15,7 +15,7 @@ async fn phone_code(by: &Client) -> NewCode {
     by.post("/v1/codes", &want).await.unwrap()
 }
 
-async fn phone(net: &Net, by: &Client) -> Client {
+pub(super) async fn phone(net: &Net, by: &Client) -> Client {
     let code = phone_code(by).await;
     net.join_with(code, "phone", DeviceKind::Phone).await
 }
@@ -43,11 +43,9 @@ async fn a_phone_cant_manage_the_gateway() {
     let thread = ThreadId::made_at(1);
     for path in [
         "/v1/codes".to_owned(),
-        format!("/v1/workers/{worker}"),
         "/v1/builds".to_owned(),
         "/v1/builds/abc".to_owned(),
         "/v1/updates".to_owned(),
-        "/v1/projects".to_owned(),
         "/v1/profiles".to_owned(),
         format!("/v1/projects/{project}/secrets"),
         format!("/v1/connectors/{connector}/secrets"),
@@ -68,6 +66,24 @@ async fn a_phone_cant_manage_the_gateway() {
         format!("/v1/threads/{thread}/ask"),
     ] {
         is_refused(&path, phone.post(&path, &json!({})).await);
+    }
+    let add = json!({"remote": "https://github.com/acme/api.git"});
+    let folder = json!({"worker": worker, "path": "~/src/api"});
+    for from in [add, folder] {
+        let asked = json!({"id": project, "from": from});
+        is_refused("a project", phone.post("/v1/projects", &asked).await);
+    }
+    for what in [
+        json!({"do": "known_repositories"}),
+        json!({"do": "known_clone_folders"}),
+        json!({"do": "clone_to", "folder": "~/src"}),
+        json!({"do": "checkout", "project": project, "path": "~/src/api"}),
+        json!({"do": "find_accounts"}),
+        json!({"do": "update"}),
+        json!({"do": "terminal", "terminal": "one", "action": {"action": "read"}}),
+    ] {
+        let path = format!("/v1/workers/{worker}");
+        is_refused(&what.to_string(), phone.post(&path, &what).await);
     }
     for path in [
         "/v1/audit",

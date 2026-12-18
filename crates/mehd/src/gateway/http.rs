@@ -455,6 +455,7 @@ async fn worker(
     Json(command): Json<WorkerCommand>,
 ) -> Result<Json<Value>> {
     Span::current().record("rpc.method", command.method());
+    gateway.may_tell_worker(device, &command)?;
     gateway
         .command_worker(device, worker, command)
         .await
@@ -496,6 +497,7 @@ async fn add_project(
     Caller(device): Caller,
     Json(add): Json<AddProject>,
 ) -> Result<Json<ProjectId>> {
+    gateway.may_add(device, &add.from)?;
     let adding = async move { gateway.add_project(device, add).await };
     let added = tokio::spawn(adding.in_current_span()).await;
     added.map_err(io::Error::other)?.map(Json)

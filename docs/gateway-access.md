@@ -22,16 +22,18 @@ it. A new way to lock a device out needs its row here, with the way back.
 | Access | Who | May |
 | --- | --- | --- |
 | **Everything** | Desktop apps, scripts and the gateway's own device | All of it: threads, devices, keys, settings and the gateway itself |
-| **Threads** | Phones | Read, start and answer threads, and leave. Nothing that loses work for good |
+| **Threads** | Phones | Read, start and answer threads, start a new project, and leave. Nothing that loses work for good |
 | **Work** | Workers | Run threads over `/link/`, ask what [an agent needs](#what-a-worker-may-ask), update itself and leave. Of the index it only gets its own threads |
 
-A phone is easier to lose than a computer, so it manages nothing. It can't say whether a device is yours either, and
-doesn't count as another client when your only app is in doubt. Someone with only a phone does the rest
+A phone is easier to lose than a computer, so it manages nothing. It can start a new project just as the desktop app
+does, with a path and files to commit too, and look at what's at that path first. An agent it writes to could do as much
+already. It can't add a repository that's already there, or ask a worker anything else. It can't say whether a device is
+yours either, and doesn't count as another client when your only app is in doubt. Someone with only a phone does the rest
 at the gateway, with `meh setup code` and `meh device`.
 
 The table is `gateway/access.rs`, and it's checked before anything runs: requests in `http.rs`, changes to the shared
-settings by who signed them, and what's sent to a thread. It lists what phones and workers may do, so a new request is
-closed to both until somebody opens it, and a new thread command won't compile until somebody decides.
+settings by who signed them, and what's sent to a thread or a worker. It lists what phones and workers may do, so a new
+request is closed to both until somebody opens it, and a new thread command won't compile until somebody decides.
 
 `meh` is a client, so on a worker it needs a client's key: the app's, or a script's in the same folder. Without one it
 shows how the worker is doing and updates it. `cli/reach.rs` picks the key.
@@ -69,7 +71,7 @@ A worker without a group may have every project, so groups are what makes this t
 | **A device you didn't add joins** | The others ask if it's yours | It asks you |
 | **A key is in two places** | The others ask: **Suspend** or **Ignore** | It says so itself and offers **Remove…**, which cuts off both copies. Then connect again, with a new key |
 | **A client is suspended** | Resume it in another | `meh device resume` on the gateway, or connect again |
-| **A client is lost or stolen,** a phone too | Remove it in another. A lost phone could only use threads | `meh device remove` on the gateway |
+| **A client is lost or stolen,** a phone too | Remove it in another. A lost phone could only use threads and start new projects | `meh device remove` on the gateway |
 | **Every client is gone, and one that nobody vouched for is left** | | It stays in doubt. The next app you connect at the gateway is trusted, and asks you about it |
 
 With one computer for everything, **Connect again** needs no code: the gateway is right there.

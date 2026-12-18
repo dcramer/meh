@@ -121,11 +121,13 @@ Send the token as `Authorization: Bearer …` with everything below. It lasts 10
 
 ### What a phone may ask
 
-A device of the kind `phone` gets threads and nothing else:
+A device of the kind `phone` gets threads and new projects, and nothing else:
 
 - **Read:** the index, the news, notifications, search, and a thread's log, events, turns and files.
 - **Do:** say that it's used, mark notifications as read, start a thread, and send one anything except to delete it, let
   go of its worktree, archive it with unsaved work, or use its panel, folder or extensions.
+- **Projects:** [start a new one](/docs/projects/#starting-a-new-one), and send a device the command `look_for_new` for it.
+  Not add a repository you already have.
 - **Settings:** remove itself.
 
 Anything else is `refused`. Show it nothing that asks for more.

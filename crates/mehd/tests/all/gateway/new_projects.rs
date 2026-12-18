@@ -276,3 +276,31 @@ async fn only_the_device_its_made_on_can_say_a_new_projects_remote() {
     .await;
     assert!(says(&its).is_some());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_starts_one_as_the_desktop_app_does() {
+    let mut r = remote().await;
+    drop(r.ready().await);
+    r.app = super::access::phone(&r.net, &r.app).await;
+    let named = r.make(&new(r.worker, "Pocket")).await;
+    let clones = r.net.dir.join("gpu-01/repositories");
+    assert_eq!(r.checkout(named), clones.join("Pocket"));
+
+    let folder = r.user().join("files");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("a.txt"), "a").unwrap();
+    let seen = r.look("~/files").await;
+    let made = NewProject {
+        path: Some("~/files".into()),
+        commit: seen.files.and_then(|files| files.mark),
+        ..new(r.worker, &seen.name)
+    };
+    let asked = json!({"id": ProjectId::made_at(2), "from": made});
+    let id: ProjectId = r.app.post("/v1/projects", &asked).await.unwrap();
+    assert_eq!(r.checkout(id), folder);
+    assert_eq!(committed(&folder), "a.txt");
+
+    r.project = named;
+    let thread = r.start("one").await;
+    assert!(r.desk.worker().local(thread).is_ok());
+}
