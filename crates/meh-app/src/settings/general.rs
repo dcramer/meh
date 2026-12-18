@@ -100,7 +100,10 @@ impl Shell {
                 .detail("You'll always hear when one needs you.")
                 .control(notify),
         ];
-        let rows = rows.into_iter().chain(self.tray_row(cx));
+        let rows = rows
+            .into_iter()
+            .chain(self.tray_row(cx))
+            .chain(self.speech_row(cx));
         section("This app", rows.map(|row| row.render(cx)))
     }
 

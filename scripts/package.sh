@@ -53,8 +53,8 @@ if [ -n "$windows" ]; then
   scripts/windows.sh --only-build --release
   cp "$target/windows/meh-app.exe" "$work/meh.exe"
   cp "$target/windows/WebView2Loader.dll" "$work/"
+  cp -r "$target/windows/speech" "$work/"
   carry "$work"
-  scripts/speech.sh x86_64-pc-windows-gnu "$work/speech"
   makensis -V2 -DVERSION="$version" -DNUMBERS="$numbers.$build" -DFROM="$work" -DTO="$to/meh-windows-x64.exe" crates/meh-app/windows/setup.nsi
   echo "made $to/meh-windows-x64.exe"
   exit
@@ -85,8 +85,9 @@ case "$name" in
     cp "$icons/meh.icns" "$bundle/Resources/"
     sed "s/@VERSION@/$version/; s/@NUMBERS@/$numbers/" crates/meh-app/macos/Info.plist > "$bundle/Info.plist"
     codesign --verify --strict "$bundle/MacOS/$name"
-    scripts/mac-sign.sh --identifier tools.meh.speech "$bundle/MacOS/speech/meh-speech"
-    scripts/mac-sign.sh "$work/disk/meh.app"
+    microphone=crates/meh-app/macos/microphone.plist
+    scripts/mac-sign.sh --entitlements "$microphone" --identifier tools.meh.speech "$bundle/MacOS/speech/meh-speech"
+    scripts/mac-sign.sh --entitlements "$microphone" "$work/disk/meh.app"
     ln -s /Applications "$work/disk/Applications"
     disk="$to/meh-mac-$chip.dmg"
     hdiutil create -quiet -ov -volname meh -srcfolder "$work/disk" -format UDZO "$disk"

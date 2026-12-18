@@ -27,6 +27,7 @@ pub mod servers;
 pub mod setup;
 pub mod sidebar;
 pub mod sky;
+pub mod speech;
 pub mod ssh;
 pub mod subthreads;
 pub mod system;

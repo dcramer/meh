@@ -221,8 +221,9 @@ const stageHeight = "parseInt(document.querySelector('.stage').style.height)";
 
 test("a page an agent made is as tall as what's in it, and grows with it", async () => {
   const { tab } = await host.open("shownPages");
-  const height = await tab.until<number>(`const h = ${stageHeight}; return h !== 240 && document.querySelector('iframe').clientHeight === h && h`);
-  assert.equal(await tab.inFrame("return document.documentElement.scrollHeight - innerHeight"), 0);
+  await tab.until(`return ${stageHeight} !== 240`);
+  await tab.untilInFrame("return document.readyState === 'complete' && document.documentElement.scrollHeight === innerHeight");
+  const height = await tab.run<number>(`return ${stageHeight}`);
   await tab.clickInFrame("#more");
   await tab.until(`return ${stageHeight} > ${height + 200}`);
   assert.deepEqual(tab.errors, []);
@@ -366,7 +367,7 @@ test("keys the page has no use for go to the host", async () => {
 
 test("Esc closes what's open in the page, and the host hears whether something is", async () => {
   const { tab } = await host.open("gallery", { height: 1700 });
-  const heard = async () => (await calls(tab)).flatMap<string | boolean>((call) => (call.call === "closable" ? [call.on] : call.call === "key" || call.call === "releasedEscape" ? [call.call] : []));
+  const heard = async () => (await calls(tab)).flatMap<string | boolean>((call) => (call.call === "closable" ? [call.on] : call.call === "key" || call.call === "released" ? [call.call] : []));
   const isOpen = () => tab.run<boolean>("return document.querySelector('.viewer')?.open ?? false");
   const look = () => tab.run("document.querySelector('.tile').click()");
   await look();
@@ -377,9 +378,9 @@ test("Esc closes what's open in the page, and the host hears whether something i
   await look();
   await tab.key("Escape");
   assert.equal(await isOpen(), false);
-  assert.deepEqual(await heard(), [true, false, true, false, "releasedEscape"]);
+  assert.deepEqual(await heard(), [true, false, true, false, "released"]);
   await tab.key("Escape");
-  assert.deepEqual((await heard()).slice(5), ["key", "releasedEscape"]);
+  assert.deepEqual((await heard()).slice(5), ["key", "released"]);
 });
 
 test("the thread's state is told once each time it changes", async () => {

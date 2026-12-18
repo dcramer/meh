@@ -83,6 +83,10 @@ impl Shell {
             self.dismiss(window, cx);
             return true;
         }
+        if self.talk.is_some() {
+            self.take_back_what_you_said(window, cx);
+            return true;
+        }
         let page = self.page.as_ref().filter(|_| !self.is_side_alone(window));
         if let Some(page) = page.filter(|page| page.read(cx).has_something_open()) {
             page.read(cx).dismiss();

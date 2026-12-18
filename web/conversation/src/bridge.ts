@@ -99,7 +99,7 @@ export type Call =
   | { call: "system"; lessMotion: boolean }
   | { call: "place"; place: Place | null }
   | { call: "key"; key: string; ctrl: boolean; meta: boolean; alt: boolean; shift: boolean }
-  | { call: "releasedEscape" }
+  | { call: "released"; key: string }
   | { call: "closable"; on: boolean }
   | { call: "queues"; on: boolean }
   | { call: "pressed" }

@@ -6,6 +6,7 @@ mod licenses;
 mod profiles;
 mod projects;
 mod search;
+mod speech;
 mod trail;
 mod usage;
 

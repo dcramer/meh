@@ -1,124 +1,78 @@
+mod ear;
+mod microphone;
+mod rate;
+
 use anyhow::Context as _;
-use meh_proto::speech::{Heard, Sound};
+use ear::Ear;
+use meh_proto::speech::{Heard, Order, Trouble};
+use microphone::Microphone;
 use std::{
-    io::{self, Write as _},
+    io::{self, BufRead as _, Write as _},
     path::PathBuf,
-    sync::mpsc::{Receiver, channel},
-};
-use transcribe_cpp::{
-    Model, ParakeetBufferedStreamOptions, Result, RunOptions, Session, Stream, StreamExtension,
-    StreamOptions,
+    sync::mpsc::{Receiver, Sender, channel},
 };
 
-const PART_MS: i32 = 560;
-const BEFORE_IT_MS: i32 = 5_600;
+pub enum Sound {
+    Part(Vec<f32>),
+    End,
+}
 
 fn main() -> anyhow::Result<()> {
     let model = std::env::args_os().nth(1).map(PathBuf::from);
     let model = model.context("say where the model is")?;
-    let sounds = listen();
-    let mut ear = match Ear::open(model) {
-        Ok(ear) => ear,
-        Err(error) => return say(&Heard::Failed(error.to_string())),
-    };
-    let runs_on = ear.session.model().backend();
+    let (hears, sounds) = channel();
+    std::thread::spawn(move || {
+        take_orders(&hears);
+        std::process::exit(0);
+    });
+    listen(model, &sounds).or_else(|error| say(&Heard::Failed(Trouble::Engine(error.to_string()))))
+}
+
+fn listen(model: PathBuf, sounds: &Receiver<Sound>) -> anyhow::Result<()> {
+    let mut ear = Ear::open(model)?;
+    let runs_on = ear.runs_on();
     say(&Heard::Ready { runs_on })?;
-    while let Some(samples) = ear.follow(&sounds)? {
-        say(&ear.hear(&samples))?;
+    while let Some(samples) = ear.follow(sounds)? {
+        let is_silent = samples.iter().all(|sample| *sample == 0.0);
+        say(&match (samples.is_empty(), is_silent) {
+            (true, _) => Heard::Text(String::new()),
+            (_, true) => Heard::Failed(Trouble::OnlySilence),
+            _ => Heard::Text(ear.hear(&samples)?),
+        })?;
     }
     Ok(())
 }
 
-fn listen() -> Receiver<Sound> {
-    let (tells, told) = channel();
-    std::thread::spawn(move || {
-        let mut from = io::stdin().lock();
-        while let Ok(Some(sound)) = Sound::read(&mut from) {
-            if tells.send(sound).is_err() {
-                return;
-            }
-        }
-    });
-    told
-}
-
-struct Ear {
-    session: Session,
-    writes_along: bool,
-}
-
-impl Ear {
-    fn open(model: PathBuf) -> Result<Self> {
-        transcribe_cpp::init_backends_default()?;
-        let model = Model::load(model)?;
-        Ok(Self {
-            session: model.session()?,
-            writes_along: model.capabilities()?.supports_streaming,
-        })
-    }
-
-    fn follow(&mut self, sounds: &Receiver<Sound>) -> anyhow::Result<Option<Vec<f32>>> {
-        let mut stream = match self.writes_along.then(|| stream(&mut self.session)) {
-            Some(Ok(stream)) => Some(stream),
-            Some(Err(error)) => {
-                eprintln!("can't write along: {error}");
-                None
-            }
-            None => None,
+fn take_orders(hears: &Sender<Sound>) {
+    let mut open = None;
+    for line in io::stdin().lock().lines() {
+        let Ok(order) = line.map_err(anyhow::Error::from).and_then(|line| {
+            serde_json::from_str::<Order>(&line).with_context(|| format!("can't read {line:?}"))
+        }) else {
+            return;
         };
-        let mut all = vec![];
-        loop {
-            let Ok(first) = sounds.recv() else {
-                return Ok(None);
-            };
-            let written = all.len();
-            for sound in std::iter::once(first).chain(sounds.try_iter()) {
-                match sound {
-                    Sound::Part(samples) => all.extend(samples),
-                    Sound::End => return Ok(Some(all)),
-                }
-            }
-            let Some(writes) = &mut stream else { continue };
-            match writes.feed(&all[written..]) {
-                Ok(update) if update.committed_changed => {
-                    say(&Heard::SoFar(writes.text().full.trim().to_owned()))?;
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    eprintln!("stopped writing along: {error}");
-                    stream = None;
+        match order {
+            Order::Start if open.is_some() => {}
+            Order::Start => match Microphone::open(hears.clone()) {
+                Ok(microphone) => open = Some(microphone),
+                Err(trouble) => drop(say(&Heard::Failed(trouble))),
+            },
+            Order::Stop => {
+                if let Some(microphone) = open.take() {
+                    microphone.close();
+                    if hears.send(Sound::End).is_err() {
+                        return;
+                    }
                 }
             }
         }
     }
-
-    fn hear(&mut self, samples: &[f32]) -> Heard {
-        if samples.is_empty() {
-            return Heard::Text(String::new());
-        }
-        match self.session.run(samples, &RunOptions::default()) {
-            Ok(heard) => Heard::Text(heard.text.trim().to_owned()),
-            Err(error) => Heard::Failed(error.to_string()),
-        }
-    }
 }
 
-fn stream(session: &mut Session) -> Result<Stream<'_>> {
-    let sizes = ParakeetBufferedStreamOptions {
-        left_ms: Some(BEFORE_IT_MS),
-        chunk_ms: Some(PART_MS),
-        right_ms: Some(PART_MS),
-    };
-    let options = StreamOptions {
-        family: Some(StreamExtension::ParakeetBuffered(sizes)),
-        ..Default::default()
-    };
-    session.stream(&RunOptions::default(), &options)
-}
-
-fn say(heard: &Heard) -> anyhow::Result<()> {
+pub fn say(heard: &Heard) -> anyhow::Result<()> {
+    let mut line = serde_json::to_vec(heard)?;
+    line.push(b'\n');
     let mut to = io::stdout().lock();
-    serde_json::to_writer(&mut to, heard)?;
-    to.write_all(b"\n")?;
+    to.write_all(&line)?;
     Ok(to.flush()?)
 }

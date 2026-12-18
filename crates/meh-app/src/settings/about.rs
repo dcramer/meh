@@ -7,7 +7,7 @@ use crate::{
 use flate2::read::GzDecoder;
 use gpui_kit::*;
 use meh_client::{
-    licenses::{BUILT_ON, Credit, INSTALLED, Kind, Licenses, TYPE},
+    licenses::{BUILT_ON, Credit, DOWNLOADED, INSTALLED, Kind, Licenses, TYPE},
     words,
 };
 use std::sync::LazyLock;
@@ -42,6 +42,8 @@ impl Shell {
         content.extend(BUILT_ON.iter().map(|it| credit_row(it, cx)));
         content.push(section("Type", cx));
         content.extend(TYPE.iter().map(|it| credit_row(it, cx)));
+        content.push(section("Models you can download", cx));
+        content.extend(DOWNLOADED.iter().map(|it| credit_row(it, cx)));
         content.push(section(
             "Installed by meh if you don't have them, on their own terms",
             cx,

@@ -28,6 +28,7 @@ Steps, in order:
                             Also right: and hover:
   drag:One>Another
   type:text  key:ctrl+k
+  hold:Hold to talk         keep the mouse down there, or keys with holdkey:ctrl+i. letgo ends it
   scroll:3                  down, where the mouse is, so hover first. -3 is up
   wait:Continue             until it's there. gone:Continue until it isn't
   pause:500                 milliseconds
@@ -189,8 +190,8 @@ async function inside({ app, mehd, size, wsl, many, github: isOnGitHub }) {
     const carries = join(base, `mehd-linux-${process.arch}`);
     if (!fs.existsSync(carries)) fs.symlinkSync(mehd, carries);
     const own = { MEH_CARRIES: base, MEH_CARRIES_VERSION: execFileSync(mehd, ['--version'], { encoding: 'utf8' }).trim().split(' ').pop() };
-    const { MEH_CARRIES, MEH_CARRIES_VERSION, MEH_PRETEND_LOAD } = process.env;
-    const env = { ...environment(display), MEH_PRETEND: wsl ? 'desk' : 'atlas', MEH_GITHUB: itsGitHub, ...(!wsl && { MEHD: mehd }), ...own, ...(wsl && { MEH_PRETEND_WSL: '1' }), ...(many && { MEH_PRETEND_MANY: many }), ...(MEH_CARRIES && { MEH_CARRIES, MEH_CARRIES_VERSION }), ...(MEH_PRETEND_LOAD && { MEH_PRETEND_LOAD }) };
+    const { MEH_CARRIES, MEH_CARRIES_VERSION, MEH_PRETEND_LOAD, MEH_SPEECH_HEARS, MEH_SPEECH_MODELS } = process.env;
+    const env = { ...environment(display), MEH_PRETEND: wsl ? 'desk' : 'atlas', MEH_GITHUB: itsGitHub, ...(!wsl && { MEHD: mehd }), ...own, ...(wsl && { MEH_PRETEND_WSL: '1' }), ...(many && { MEH_PRETEND_MANY: many }), ...(MEH_CARRIES && { MEH_CARRIES, MEH_CARRIES_VERSION }), ...(MEH_PRETEND_LOAD && { MEH_PRETEND_LOAD }), ...(MEH_SPEECH_HEARS && { MEH_SPEECH_HEARS }), ...(MEH_SPEECH_MODELS && { MEH_SPEECH_MODELS }) };
     running = spawn(app, { cwd: home, env, stdio: ['ignore', log('app'), log('app')] });
   };
   open();
@@ -245,6 +246,8 @@ async function inside({ app, mehd, size, wsl, many, github: isOnGitHub }) {
     }
   }
 
+  let held;
+  const named = (keys) => keys.split('+').map((key) => KEYS[key.toLowerCase()] ?? key).join('+');
   const steps = {
     click: async (name) => mouse('mousemove', ...(await reach(name)), 'sleep', '0.05', 'click', '1'),
     right: async (name) => mouse('mousemove', ...(await reach(name)), 'sleep', '0.05', 'click', '3'),
@@ -260,7 +263,16 @@ async function inside({ app, mehd, size, wsl, many, github: isOnGitHub }) {
       mouse('mouseup', '1');
     },
     type: (words) => mouse('type', '--delay', '15', '--', words),
-    key: (keys) => mouse('key', keys.split('+').map((key) => KEYS[key.toLowerCase()] ?? key).join('+')),
+    key: (keys) => mouse('key', named(keys)),
+    async hold(name) {
+      mouse('mousemove', ...(await reach(name)), 'sleep', '0.05', 'mousedown', '1');
+      held = ['mouseup', '1'];
+    },
+    holdkey(keys) {
+      mouse('keydown', named(keys));
+      held = ['keyup', named(keys)];
+    },
+    letgo: () => mouse(...held),
     scroll: (by) => mouse('click', '--repeat', String(Math.abs(by)), '--delay', '40', by < 0 ? '4' : '5'),
     async wait(name) {
       for (const end = Date.now() + 20_000; !pick(spots(), name).length; await sleep(120)) {

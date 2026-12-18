@@ -120,7 +120,9 @@ pub enum Said {
         alt: bool,
         shift: bool,
     },
-    ReleasedEscape,
+    Released {
+        key: String,
+    },
     Closable {
         on: bool,
     },

@@ -1,4 +1,6 @@
-use crate::{leaving::Leaving, look, setup::Pick, tunnel::Tunnels, updates::AppUpdates};
+use crate::{
+    leaving::Leaving, look, setup::Pick, speech::Speech, tunnel::Tunnels, updates::AppUpdates,
+};
 use gpui_kit::*;
 use meh_client::sidebar::State;
 use meh_client::{
@@ -66,6 +68,7 @@ pub struct Hub {
     pub status: Status,
     pub tunnels: Tunnels,
     pub updates: AppUpdates,
+    pub speech: Entity<Speech>,
     pub leaving: Option<Leaving>,
     pub starting: bool,
     pub start_failed: Option<String>,
@@ -104,6 +107,7 @@ impl Hub {
         let network = Network::start()?;
         let tunnels = Tunnels::new(network.handle());
         let updates = AppUpdates::new(Updater::new(&folder));
+        let speech = cx.new(|cx| Speech::new(&folder, network.handle(), cx));
         let hub = cx.new(|_| Self {
             folder,
             prefs,
@@ -117,6 +121,7 @@ impl Hub {
             status: Status::Connecting,
             tunnels,
             updates,
+            speech,
             leaving: None,
             starting: false,
             start_failed: None,
@@ -138,6 +143,8 @@ impl Hub {
                 hub.connect(paired, cx);
             }
             hub.keep_app_updated(cx);
+            let wanted = hub.prefs.speech;
+            hub.speech.update(cx, |speech, cx| speech.start(wanted, cx));
             hub.find_carried(cx);
         });
         Ok(hub)

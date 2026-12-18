@@ -97,7 +97,7 @@ impl Composer {
     }
 }
 
-fn draft_key(at: At) -> Option<String> {
+pub fn draft_key(at: At) -> Option<String> {
     match at {
         At::Thread(thread) => Some(thread.to_string()),
         At::New(_) => Some(prefs::NEW.to_owned()),
@@ -120,7 +120,7 @@ fn above(text: String, typed: &str) -> String {
 }
 
 impl Shell {
-    fn composer_changed(&mut self, cx: &mut Context<Self>) {
+    pub fn composer_changed(&mut self, cx: &mut Context<Self>) {
         let Some(key) = draft_key(self.at) else {
             return;
         };
@@ -219,6 +219,7 @@ impl Shell {
             (_, Some(agent)) => format!("Reply to {agent}"),
             _ => "Reply".to_owned(),
         };
+        let words = self.talks_here().map_or(words, str::to_owned);
         if self.composer.placeholder != words {
             self.composer.placeholder.clone_from(&words);
             self.composer.field.update(cx, |field, cx| {
@@ -342,6 +343,9 @@ impl Shell {
     }
 
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.talks_here().is_some() {
+            return self.stop_talking(cx);
+        }
         let text = self.composer.field.read(cx).value().trim().to_owned();
         if text.is_empty() && self.composer.attached.is_empty() {
             return;
@@ -995,6 +999,7 @@ impl Shell {
             )
             .children(beside)
             .child(attach)
+            .children(self.render_talk(cx))
             .child(main);
         let box_ = div()
             .id("composer")

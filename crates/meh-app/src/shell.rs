@@ -1,6 +1,7 @@
 use crate::{
     Back, CloseWindow, Confirm, Dismiss, Down, Forward, GoIn, GoOut, Jump, NewThread, NextThread,
-    NextWaiting, OpenSettings, Pick, PreviousThread, ShowKeys, ToggleSidebar, ToggleTerminal, Up,
+    NextWaiting, OpenSettings, Pick, PreviousThread, ShowKeys, Talk as TalkAction, ToggleSidebar,
+    ToggleTerminal, Up,
     composer::Composer,
     decode,
     edge::Held,
@@ -17,6 +18,7 @@ use crate::{
     places::Places,
     settings::Fields,
     setup::{Settling, Setup, add_device::Added, first_run::own_name},
+    speech::{Talk, TalkKey},
     tips::Tips,
     toasts::Toasts,
     ui::{self, Holes, Spots, Weight, heading, sentence},
@@ -43,12 +45,7 @@ use meh_proto::{
     profile::Model,
 };
 use serde_json::json;
-use std::{
-    cell::Cell,
-    collections::BTreeMap,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
 
 const SPACE_BELOW_TO_ABOVE: f32 = 1.4;
 const PAUSE: Duration = Duration::from_millis(200);
@@ -146,6 +143,8 @@ pub struct Shell {
     _ticking: Task<()>,
     taking_keys: Task<()>,
     pub escape: Escape,
+    pub talk: Option<Talk>,
+    pub talk_key: TalkKey,
 }
 
 struct Opening;
@@ -269,7 +268,11 @@ impl Shell {
                     .unwrap_or_else(|| shell.focus.clone());
                 next.focus(window, cx);
             }),
+            cx.observe(&hub.read(cx).speech.clone(), |_, _, cx| cx.notify()),
             cx.observe_window_activation(window, |shell, window, cx| {
+                if !window.is_window_active() {
+                    shell.talk_key_lifted(cx);
+                }
                 shell.see_if_its_front(window, cx);
                 shell.read_open(window, cx);
             }),
@@ -372,6 +375,8 @@ impl Shell {
             _ticking: ticking,
             taking_keys: Task::ready(()),
             escape: Escape::default(),
+            talk: None,
+            talk_key: TalkKey::default(),
         };
         if !paired {
             shell.setup = Some(Setup::first(&shell.hub, window, cx));
@@ -730,6 +735,7 @@ impl Shell {
     }
 
     fn arrive(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_talking(cx);
         self.at = at;
         self.was_there = self.is_there(at, cx);
         (self.showing.held, self.left_unread) = (None, None);
@@ -983,7 +989,7 @@ impl Shell {
                     cx,
                 );
             }
-            Said::ReleasedEscape => self.escape.release(Instant::now()),
+            Said::Released { key } => self.a_key_was_released(&key.to_lowercase(), cx),
             Said::System { less_motion } => {
                 let less = *less_motion;
                 self.hub.update(cx, |hub, cx| hub.set_less_motion(less, cx));
@@ -1830,9 +1836,18 @@ impl Render for Shell {
             .on_action(
                 cx.listener(|shell, _: &Dismiss, window, cx| shell.escape("window", window, cx)),
             )
-            .capture_key_up(cx.listener(|shell, event: &KeyUpEvent, _, _| {
-                if event.keystroke.key == "escape" {
-                    shell.escape.release(Instant::now());
+            .on_action(
+                cx.listener(|shell, _: &TalkAction, window, cx| shell.talk_key_pressed(window, cx)),
+            )
+            .capture_key_up(cx.listener(|shell, event: &KeyUpEvent, _, cx| {
+                shell.a_key_was_released(&event.keystroke.key, cx);
+            }))
+            .on_modifiers_changed(cx.listener(|shell, event: &ModifiersChangedEvent, _, cx| {
+                shell.modifiers_were_released(event.modifiers, cx);
+            }))
+            .capture_key_down(cx.listener(|shell, event: &KeyDownEvent, window, cx| {
+                if shell.takes_while_talking(&event.keystroke, window, cx) {
+                    cx.stop_propagation();
                 }
             }))
             .on_action(cx.listener(|shell, _: &Up, _, cx| shell.move_choice(-1, cx)))

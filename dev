@@ -39,6 +39,11 @@ USAGE
 }
 fail() { echo "$*" >&2; exit 1; }
 
+speech_beside() {
+  mkdir -p "$1/speech"
+  ln -sfn ../meh-speech "$1/speech/meh-speech"
+}
+
 command=${1:-}
 [ $# = 0 ] || shift
 if [ "$command" != setup ]; then
@@ -60,8 +65,9 @@ case "$command" in
       esac
       export MEH_GITHUB_APP='pretend pretend'
       node scripts/traces.mjs --receive
-      cargo build --locked -p mehd -p meh-app
+      cargo build --locked -p mehd -p meh-app -p meh-speech
       built=${CARGO_TARGET_DIR:-target}/debug
+      speech_beside "$built"
       shift
       set -- start "$built/meh-app" "$built/mehd" "$@"
     fi
@@ -194,8 +200,16 @@ if [ "$app" = windows ]; then
   exec scripts/windows.sh $only $release -- "$@"
 fi
 
+built=${CARGO_TARGET_DIR:-target}/$([ -n "$release" ] && echo release || echo debug)
+program=$built/meh-app
 cargo build --locked $release -p mehd -p meh-app
-program=${CARGO_TARGET_DIR:-target}/$([ -n "$release" ] && echo release || echo debug)/meh-app
+if [ -n "$release" ]; then
+  rm -rf "$built/speech"
+  scripts/speech.sh "$(rustc -vV | sed -n 's/^host: //p')" "$built/speech"
+else
+  cargo build --locked -p meh-speech
+  speech_beside "$built"
+fi
 if [ "$command" = build ]; then
   echo "built $program"
   exit

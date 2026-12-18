@@ -70,6 +70,8 @@ else
   cp "$built/meh-app.exe" "$target/windows/"
 fi
 cp "$(find "$built/build" -path '*/x64/WebView2Loader.dll' | head -n 1)" "$target/windows/"
+rm -rf "$target/windows/speech"
+scripts/speech.sh "$TARGET" "$target/windows/speech"
 echo "built $target/windows/meh-app.exe"
 [ -n "$run" ] || exit 0
 
@@ -83,6 +85,8 @@ until cp "$target/windows/meh-app.exe" "$folder/" 2> /dev/null; do
   [ "$tries" -lt 20 ] || fail "couldn't replace meh-app.exe in $folder. Quit meh on Windows, also from the tray, then run this again"
   sleep 0.5
 done
+rm -rf "$folder/speech"
+cp -r "$target/windows/speech" "$folder/"
 if [ "$profile" = debug ] && [ -s target/traces-to ]; then
   MEH_TRACES_TO=$(cat target/traces-to)
   export MEH_TRACES_TO

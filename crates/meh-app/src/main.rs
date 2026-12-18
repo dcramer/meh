@@ -34,6 +34,7 @@ mod settings;
 mod setup;
 mod shell;
 mod sidebar;
+mod speech;
 mod terminal;
 mod tips;
 mod toasts;
@@ -73,7 +74,8 @@ actions!(
         Down,
         GoIn,
         GoOut,
-        Confirm
+        Confirm,
+        Talk
     ]
 );
 

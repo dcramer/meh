@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+cpal = { version = "0.18", default-features = false }
 meh-proto.workspace = true
 serde_json.workspace = true
 

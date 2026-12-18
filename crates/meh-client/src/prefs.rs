@@ -1,4 +1,5 @@
 use crate::{
+    speech::Listener,
     tabs::Tabs,
     wsl::{Awake, InWsl},
 };
@@ -89,6 +90,7 @@ pub struct Prefs {
     pub install: Option<Uuid>,
     pub no_updates: bool,
     pub models: BTreeMap<ProfileId, Vec<Model>>,
+    pub speech: Option<Listener>,
 }
 
 pub const NEW: &str = "new";

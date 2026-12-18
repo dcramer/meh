@@ -515,7 +515,7 @@ document.addEventListener("keydown", (event) => {
 });
 
 document.addEventListener("keyup", ({ key }) => {
-  if (key === "Escape") send({ call: "releasedEscape" });
+  if (/^(?:Escape|i|Control|Meta)$/i.test(key)) send({ call: "released", key });
 });
 
 document.addEventListener(

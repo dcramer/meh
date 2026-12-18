@@ -123,7 +123,7 @@ impl Feed {
     }
 }
 
-fn failed(url: &str) -> impl Fn(reqwest::Error) -> FetchError {
+pub(crate) fn failed(url: &str) -> impl Fn(reqwest::Error) -> FetchError {
     move |error| {
         if error.is_connect() || error.is_timeout() {
             let host = error.url().and_then(|url| url.host_str()).unwrap_or(url);

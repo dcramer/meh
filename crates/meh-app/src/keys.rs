@@ -1,7 +1,7 @@
 use crate::{
     ActualSize, Back, CloseWindow, Confirm, Dismiss, Down, Forward, GoIn, GoOut, Jump, NewThread,
-    NextThread, NextWaiting, OpenSettings, Pick, PreviousThread, Quit, ShowKeys, ToggleSidebar,
-    ToggleTerminal, Up, ZoomIn, ZoomOut,
+    NextThread, NextWaiting, OpenSettings, Pick, PreviousThread, Quit, ShowKeys, Talk,
+    ToggleSidebar, ToggleTerminal, Up, ZoomIn, ZoomOut,
 };
 use gpui_kit::*;
 
@@ -95,6 +95,7 @@ macro_rules! shortcuts {
 shortcuts! {
     main "n" => NewThread, "New thread";
     main "k" => Jump, "Jump to anything";
+    main "i" => Talk, "Talk. Hold, or press to start and stop";
     main "shift-n" => NextWaiting, "Next thread that needs you, or is unread";
     ctrl "tab" => NextThread, "Next thread";
     ctrl "shift-tab" => PreviousThread, "Previous thread";

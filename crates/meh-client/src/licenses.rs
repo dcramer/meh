@@ -90,7 +90,7 @@ pub struct Credit {
     pub packages: &'static [&'static str],
 }
 
-pub const BUILT_ON: [Credit; 8] = [
+pub const BUILT_ON: [Credit; 9] = [
     Credit {
         name: "GPUI and gpui-component",
         by: "Zed Industries, Longbridge",
@@ -120,6 +120,13 @@ pub const BUILT_ON: [Credit; 8] = [
         packages: &["rustls", "aws-lc-rs"],
     },
     Credit {
+        name: "transcribe.cpp and ggml",
+        by: "The transcribe.cpp and ggml authors",
+        does: "Speech to text.",
+        license: "MIT",
+        packages: &["transcribe-cpp"],
+    },
+    Credit {
         name: "SQLite",
         by: "D. Richard Hipp and team",
         does: "Shared settings and every thread's log.",
@@ -146,6 +153,23 @@ pub const BUILT_ON: [Credit; 8] = [
         does: "Diagnostics, when you turn them on.",
         license: "MIT, Apache-2.0",
         packages: &["sentry"],
+    },
+];
+
+pub const DOWNLOADED: [Credit; 2] = [
+    Credit {
+        name: "Parakeet Ultra",
+        by: "Moondream, from NVIDIA's Parakeet v3",
+        does: "Speech to text, when it's Accurate.",
+        license: "CC-BY-4.0",
+        packages: &[],
+    },
+    Credit {
+        name: "Nemotron Labs Unified ASR",
+        by: "NVIDIA",
+        does: "Speech to text, when it's Live.",
+        license: "OpenMDW-1.1",
+        packages: &[],
     },
 ];
 
