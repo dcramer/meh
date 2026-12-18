@@ -51,10 +51,3 @@ impl Actor {
         }
     }
 }
-
-pub(super) async fn comes(at: Option<Instant>) {
-    match at {
-        Some(at) => tokio::time::sleep_until(at).await,
-        None => std::future::pending().await,
-    }
-}

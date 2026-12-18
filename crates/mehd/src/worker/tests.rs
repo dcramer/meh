@@ -315,13 +315,16 @@ impl Bench {
         self.worker.send(thread, content, person).await.unwrap();
     }
 
-    async fn told_that_it_waits(&mut self) -> String {
-        loop {
-            let update = tokio::time::timeout(Duration::from_secs(5), self.updates.recv());
-            if let Update::WaitsForYou { text, .. } = update.await.expect("timed out").unwrap() {
-                return text;
+    #[track_caller]
+    fn told_that_it_waits(&mut self) -> impl Future<Output = String> {
+        let told = async {
+            loop {
+                if let Update::WaitsForYou { text, .. } = self.updates.recv().await.unwrap() {
+                    return text;
+                }
             }
-        }
+        };
+        meh_testing::soon(told)
     }
 
     async fn finish(&mut self) -> Summary {
@@ -338,19 +341,43 @@ impl Bench {
         }
     }
 
-    async fn until(&mut self, mut wanted: impl FnMut(&EventKind) -> bool) -> Summary {
-        loop {
-            let wait = tokio::time::timeout(Duration::from_secs(5), self.updates.recv());
-            if let Update::Event { event, summary, .. } = wait.await.expect("timed out").unwrap()
-                && wanted(&event.kind)
-            {
-                return *summary;
+    #[track_caller]
+    fn until(
+        &mut self,
+        mut wanted: impl FnMut(&EventKind) -> bool,
+    ) -> impl Future<Output = Summary> {
+        let others = Arc::new(Mutex::new(vec![]));
+        let heard = others.clone();
+        let comes = async move {
+            loop {
+                let update = self.updates.recv().await.unwrap();
+                if let Update::Event { event, summary, .. } = update {
+                    if wanted(&event.kind) {
+                        return *summary;
+                    }
+                    others.lock().unwrap().push(event.kind);
+                }
             }
-        }
+        };
+        meh_testing::soon_or_say(comes, move || heard)
     }
 
-    async fn started(&mut self) {
-        self.until(|kind| *kind == EventKind::TurnStarted).await;
+    #[track_caller]
+    fn started(&mut self) -> impl Future<Output = Summary> {
+        self.until(|kind| *kind == EventKind::TurnStarted)
+    }
+
+    #[track_caller]
+    fn line(&self, is_wanted: impl FnMut(&Room) -> bool) -> impl Future<Output = ()> {
+        let mut room = self.worker.room();
+        let last = room.clone();
+        let comes = async move { drop(room.wait_for(is_wanted).await.unwrap()) };
+        meh_testing::soon_or_say(comes, move || format!("{:#?}", *last.borrow()))
+    }
+
+    #[track_caller]
+    fn is_settled(&self) -> impl Future<Output = ()> {
+        meh_testing::soon(self.worker.settled())
     }
 }
 
@@ -467,7 +494,7 @@ async fn background_work_that_keeps_taking_mehd_down_isnt_started_again_by_itsel
         bench.finish().await;
     }
     bench.restart();
-    bench.rests().await;
+    bench.is_settled().await;
     assert_eq!(bench.fake.heard().len(), MOST_CUT_OFFS + 1);
     bench.say_as_a_person(thread, "go on").await;
     bench.started().await;
@@ -536,22 +563,17 @@ async fn an_update_puts_off_new_turns_and_lets_the_others_finish() {
     let is_over = |kind: &EventKind| matches!(kind, EventKind::TurnFinished { .. });
     bench.thread("one").await;
     bench.started().await;
-    let mut line = bench.worker.room();
     let two = bench.thread("two").await;
-    line.wait_for(|room| room.put_off().contains(&two))
-        .await
-        .unwrap();
+    bench.line(|room| room.put_off().contains(&two)).await;
 
     let hold = Hold::new(&bench.worker, 100);
     let three = bench.thread("three").await;
-    line.wait_for(|room| room.put_off().contains(&three))
-        .await
-        .unwrap();
+    bench.line(|room| room.put_off().contains(&three)).await;
     let told = hold.told();
     assert_eq!((told.running, told.threads.len()), (1, 2));
     bench.fake.say(finished(TurnEnd::Finished));
     bench.until(is_over).await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    bench.is_settled().await;
     assert_eq!(
         bench.fake.heard(),
         ["send one"],
@@ -572,12 +594,9 @@ async fn a_turn_can_start_anyway_while_an_update_holds_the_others() {
     let mut bench = Bench::new();
     let is_over = |kind: &EventKind| matches!(kind, EventKind::TurnFinished { .. });
     let hold = Hold::new(&bench.worker, 100);
-    let mut line = bench.worker.room();
     let one = bench.thread("one").await;
     let two = bench.thread("two").await;
-    line.wait_for(|room| room.put_off().len() == 2)
-        .await
-        .unwrap();
+    bench.line(|room| room.put_off().len() == 2).await;
     assert!(bench.fake.heard().is_empty());
 
     bench.worker.start_anyway(one).await.unwrap();
@@ -590,9 +609,7 @@ async fn a_turn_can_start_anyway_while_an_update_holds_the_others() {
     bench.until(is_over).await;
 
     bench.tell(one, "again").await;
-    line.wait_for(|room| room.put_off().contains(&one))
-        .await
-        .unwrap();
+    bench.line(|room| room.put_off().contains(&one)).await;
     assert_eq!(bench.fake.heard(), ["send one"], "that was for one turn");
 }
 
@@ -605,16 +622,13 @@ async fn one_that_starts_anyway_still_waits_for_a_free_place() {
     bench.thread("one").await;
     bench.started().await;
     let hold = Hold::new(&bench.worker, 100);
-    let mut line = bench.worker.room();
     let two = bench.thread("two").await;
-    line.wait_for(|room| room.put_off().contains(&two))
-        .await
-        .unwrap();
+    bench.line(|room| room.put_off().contains(&two)).await;
 
     bench.worker.start_anyway(two).await.unwrap();
-    line.wait_for(|room| room.waits_for_room().is_some_and(|it| it.threads == [two]))
-        .await
-        .unwrap();
+    bench
+        .line(|room| room.waits_for_room().is_some_and(|it| it.threads == [two]))
+        .await;
     assert!(hold.told().threads.is_empty(), "the update isn't why");
     assert_eq!(bench.fake.heard(), ["send one"]);
     bench.fake.say(finished(TurnEnd::Finished));
@@ -858,9 +872,7 @@ async fn a_panic_while_using_the_database_breaks_the_worker_but_it_can_stop() {
     assert!(bench.worker.is_broken());
     assert_eq!(bench.worker.threads(), [thread]);
     let stopping = bench.worker.stop();
-    tokio::time::timeout(Duration::from_secs(10), stopping)
-        .await
-        .unwrap();
+    meh_testing::soon(stopping).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
@@ -883,7 +895,6 @@ async fn a_busy_computer_runs_threads_in_turn() {
     bench.updates = bench.worker.updates();
     bench.thread("one").await;
     bench.started().await;
-    let mut room = bench.worker.room();
     let mut waiting = vec![];
     for text in ["two", "three"] {
         waiting.push(bench.thread(text).await);
@@ -891,9 +902,7 @@ async fn a_busy_computer_runs_threads_in_turn() {
             most: 1,
             threads: waiting.clone(),
         });
-        room.wait_for(|room| room.waits_for_room() == line)
-            .await
-            .unwrap();
+        bench.line(|room| room.waits_for_room() == line).await;
     }
     let log = bench.worker.after(waiting[0], 0, 100).unwrap();
     let is_note = |event: &Event| matches!(event.kind, EventKind::Note { .. });
@@ -904,7 +913,7 @@ async fn a_busy_computer_runs_threads_in_turn() {
         bench.started().await;
         assert_eq!(bench.fake.heard().last().unwrap(), next);
     }
-    assert_eq!(room.borrow().waits_for_room(), None);
+    assert_eq!(bench.worker.room().borrow().waits_for_room(), None);
 }
 
 #[tokio::test]
@@ -914,11 +923,8 @@ async fn a_chosen_limit_counts_right_away_and_after_a_restart() {
     bench.worker.set_most_turns(Some(1)).unwrap();
     bench.thread("one").await;
     bench.started().await;
-    let mut room = bench.worker.room();
     bench.thread("two").await;
-    room.wait_for(|room| room.waits_for_room().is_some())
-        .await
-        .unwrap();
+    bench.line(|room| room.waits_for_room().is_some()).await;
     bench.worker.set_most_turns(Some(2)).unwrap();
     bench.started().await;
     assert_eq!(bench.fake.heard(), ["send one", "send two"]);
@@ -1481,20 +1487,15 @@ async fn an_update_waits_for_the_turn_and_starts_no_other() {
     bench
         .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
         .await;
-    for _ in 0..100 {
-        if bench.worker.hold_turns() {
-            bench.tell(thread, "two").await;
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            assert_eq!(
-                bench.fake.heard(),
-                ["send one"],
-                "kept for after the update"
-            );
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("the turn is over, so the update can go ahead");
+    bench.is_settled().await;
+    assert!(bench.worker.hold_turns(), "the turn is over");
+    bench.tell(thread, "two").await;
+    bench.is_settled().await;
+    assert_eq!(
+        bench.fake.heard(),
+        ["send one"],
+        "kept for after the update"
+    );
 }
 
 #[tokio::test]
@@ -1673,11 +1674,7 @@ async fn one_dead_sign_in_is_told_once_and_a_message_tries_it_again() {
             }
         }
     };
-    assert!(
-        tokio::time::timeout(Duration::from_secs(5), works)
-            .await
-            .unwrap()
-    );
+    assert!(meh_testing::soon(works).await);
 }
 
 #[tokio::test]
@@ -1685,10 +1682,10 @@ async fn you_can_say_not_to_resume() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
-    let until_ms = now_ms() + 150;
+    bench.fake.0.lock().unwrap().has_no_accounts = true;
     bench.fake.say(EventKind::Paused {
         window: "w".into(),
-        until_ms,
+        until_ms: now_ms(),
         auto_resume: true,
         tries_again: false,
         cut_off: None,
@@ -1698,7 +1695,9 @@ async fn you_can_say_not_to_resume() {
         .until(|kind| matches!(kind, EventKind::Paused { .. }))
         .await;
     bench.worker.dont_resume(thread).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    bench.fake.0.lock().unwrap().has_no_accounts = false;
+    bench.worker.signed_in(BTreeSet::from([bench.profile]));
+    bench.is_settled().await;
     assert_eq!(bench.worker.summary(thread).unwrap().mark(), Mark::Paused);
     assert_eq!(bench.fake.heard(), ["send one"]);
 
@@ -1751,10 +1750,6 @@ impl Bench {
     fn launches(&self) -> Vec<Option<String>> {
         self.fake.0.lock().unwrap().launches.clone()
     }
-
-    async fn rests(&self) {
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
 }
 
 #[tokio::test]
@@ -1796,13 +1791,13 @@ async fn an_agent_is_told_what_was_counted_in_its_session_so_far() {
         let end = TurnEnd::Finished;
         bench.fake.say(EventKind::TurnFinished { end, usage });
         bench.until(is_over).await;
-        bench.rests().await;
+        bench.is_settled().await;
         bench.restart();
         bench.tell(thread, text).await;
     }
     bench.started().await;
     bench.finish().await;
-    bench.rests().await;
+    bench.is_settled().await;
     bench.fake.0.lock().unwrap().gone.push("session-1".into());
     bench.restart();
     bench.tell(thread, "four").await;
@@ -1870,7 +1865,7 @@ async fn a_turn_you_stopped_stays_stopped_after_a_restart() {
     bench.fake.0.lock().unwrap().wont_stop = true;
     bench.worker.interrupt(thread).await.unwrap();
     bench.restart();
-    bench.rests().await;
+    bench.is_settled().await;
     let stopped = finished(TurnEnd::Interrupted);
     assert_eq!(bench.times(thread, |kind| *kind == stopped), 1);
     assert_eq!(bench.times(thread, is_cut_off), 0);
@@ -1896,7 +1891,7 @@ async fn a_thread_that_keeps_being_cut_off_waits_for_you() {
     }
     bench.tell(thread, "two").await;
     bench.restart();
-    bench.rests().await;
+    bench.is_settled().await;
     let summary = bench.worker.summary(thread).unwrap();
     assert_eq!(summary.mark(), Mark::Failed);
     let said = summary.said.unwrap();
@@ -2012,7 +2007,7 @@ async fn what_an_agent_refuses_waits_and_goes_with_the_next_message() {
     assert_eq!(failed.said.as_deref(), Some("It won't listen."));
     bench.worker.wake(thread, "news".into()).await.unwrap();
     bench.until(is_over).await;
-    bench.rests().await;
+    bench.is_settled().await;
     assert_eq!(bench.fake.heard(), ["send one"], "it isn't tried forever");
 
     bench.wont_listen(None);
@@ -2266,10 +2261,7 @@ async fn a_conversation_you_cleared_goes_on_in_its_new_session() {
     let thread = bench.idle_thread().await;
     let say = bench.fake.0.lock().unwrap().say.take().unwrap();
     say.send(Output::Session("session-7".into())).unwrap();
-    let session = || bench.worker.local(thread).unwrap().session;
-    while session().as_deref() != Some("session-7") {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    bench.is_settled().await;
     drop(say);
     bench.say_as_a_person(thread, "two").await;
     bench.started().await;
@@ -2283,7 +2275,7 @@ async fn an_agent_that_starts_again_is_told_if_its_session_has_no_plans() {
     let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
     say.send(Output::HasNoPlans(false)).unwrap();
     drop(say);
-    bench.rests().await;
+    bench.is_settled().await;
     bench.restart();
     bench.say_as_a_person(thread, "two").await;
     bench.started().await;
@@ -2365,7 +2357,7 @@ async fn an_agent_that_stops_as_soon_as_it_starts_isnt_started_forever() {
     bench.wont_listen(Some(NotSent::Stopped));
     bench.say_as_a_person(thread, "two").await;
     bench.until(is_over).await;
-    bench.rests().await;
+    bench.is_settled().await;
     assert_eq!(bench.launches().len(), 2);
     bench.say_as_a_person(thread, "three").await;
     bench.started().await;
@@ -2509,11 +2501,11 @@ async fn starting_over_can_fail_and_be_tried_again() {
         trouble(&bench, true);
         bench.say_as_a_person(thread, "two").await;
         bench.until(is_over).await;
-        bench.rests().await;
+        bench.is_settled().await;
         trouble(&bench, false);
         let tries = bench.launches().len();
         bench.restart();
-        bench.rests().await;
+        bench.is_settled().await;
         assert_eq!(bench.launches().len(), tries, "it waits for a person");
         bench.say_as_a_person(thread, "three").await;
         bench.started().await;
@@ -2885,7 +2877,7 @@ async fn it_carries_on_only_once_its_account_is_there() {
     bench.fake.0.lock().unwrap().has_no_accounts = true;
     bench.restart();
     let told = bench.thread("another").await;
-    bench.rests().await;
+    bench.is_settled().await;
     assert_eq!(bench.fake.heard(), ["send one"]);
     let mark = |bench: &Bench, thread| bench.worker.summary(thread).unwrap().mark();
     assert_eq!(mark(&bench, working), Mark::Paused);
@@ -2909,7 +2901,7 @@ async fn a_cut_off_turn_can_be_told_not_to_carry_on() {
     bench.worker.dont_resume(thread).await.unwrap();
     bench.fake.0.lock().unwrap().has_no_accounts = false;
     bench.restart();
-    bench.rests().await;
+    bench.is_settled().await;
     assert_eq!(bench.fake.heard(), ["send one"]);
     bench.say_as_a_person(thread, "go on").await;
     bench.started().await;
@@ -3068,14 +3060,9 @@ async fn a_setup_script_can_be_stopped() {
     assert_eq!(bench.fake.heard(), ["send one+two"]);
 }
 
-async fn appears(file: &Path) {
-    for _ in 0..500 {
-        if file.exists() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("{} never appeared", file.display());
+#[track_caller]
+fn appears(file: &Path) -> impl Future<Output = bool> {
+    meh_testing::until(async || file.exists(), |is_there| *is_there)
 }
 
 async fn passes(time: Duration) {
@@ -3187,17 +3174,12 @@ fn fill_the_disk(bench: &Bench) {
     bench.worker.shared.store.with(|store| store.fill());
 }
 
-async fn make_room(bench: &Bench, thread: ThreadId) {
+async fn make_room(bench: &Bench) {
+    bench.is_settled().await;
     let store = &bench.worker.shared.store;
     store.with(|store| store.limit(1_000_000));
-    for _ in 0..200 {
-        if !bench.worker.summary(thread).unwrap().running {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        passes(WRITE_AGAIN).await;
-    }
-    panic!("it never caught up");
+    passes(WRITE_AGAIN).await;
+    bench.is_settled().await;
 }
 
 fn says_the_disk_is_full(kind: &EventKind) -> bool {
@@ -3225,7 +3207,8 @@ async fn a_full_disk_stops_the_turn_and_nothing_said_is_lost() {
     let sent = bench.worker.send(thread, content, None).await;
     assert_eq!(sent.unwrap_err().to_string(), "the disk is full");
 
-    make_room(&bench, thread).await;
+    make_room(&bench).await;
+    assert!(!bench.worker.summary(thread).unwrap().running);
     bench.until(|kind| *kind == words).await;
     let summary = bench.until(says_the_disk_is_full).await;
     assert_eq!(summary.mark(), Mark::Failed);
@@ -3244,9 +3227,9 @@ async fn a_turn_that_ended_on_a_full_disk_still_ends() {
     fill_the_disk(&bench);
     bench.fake.say(long_words());
     bench.fake.say(finished(TurnEnd::Finished));
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    bench.is_settled().await;
     assert!(bench.worker.summary(thread).unwrap().running);
-    make_room(&bench, thread).await;
+    make_room(&bench).await;
     bench
         .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
         .await;
@@ -3262,15 +3245,7 @@ async fn mehd_starts_with_a_full_disk() {
     store.fill();
     bench.worker = Worker::start(store, Arc::new(bench.fake.clone())).unwrap();
     bench.updates = bench.worker.updates();
-    let store = &bench.worker.shared.store;
-    store.with(|store| store.limit(1_000_000));
-    for _ in 0..200 {
-        if bench.fake.heard().len() > 1 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        passes(WRITE_AGAIN).await;
-    }
+    make_room(&bench).await;
     assert_eq!(bench.fake.heard(), ["send one", "send one"], "it goes on");
     bench.worker.delete(thread).await.unwrap();
 }
@@ -3284,13 +3259,8 @@ async fn a_full_disk_uses_up_what_was_kept_for_it() {
     bench.started().await;
     fill_the_disk(&bench);
     bench.fake.say(long_words());
-    for _ in 0..200 {
-        if !bench.dir.join("spare").exists() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("it was kept");
+    bench.is_settled().await;
+    assert!(!bench.dir.join("spare").exists(), "it was kept");
 }
 
 #[tokio::test]
@@ -3717,9 +3687,8 @@ async fn news_that_waited_isnt_lost_when_you_say_something_first() {
     bench
         .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
         .await;
-    while !bench.worker.hold_turns() {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    bench.is_settled().await;
+    assert!(bench.worker.hold_turns());
     for news in ["It failed.", "It has conflicts."] {
         bench.worker.wake(thread, news.into()).await.unwrap();
     }
@@ -3804,9 +3773,10 @@ async fn a_folder_with_unsaved_work_goes_once_you_say_so() {
     assert_eq!(clean().await.unwrap(), Cleanup::Kept, "it wasn't archived");
 
     worker.drop_folder(thread).await.unwrap();
+    let dropped_ms = now_ms();
     worker.restore(thread).await.unwrap();
     assert!(work.exists(), "there's time to change your mind");
-    tokio::time::sleep(Duration::from_millis(5)).await;
+    meh_testing::until(async || now_ms(), |now| *now > dropped_ms).await;
     worker.archive(thread, Archived::ByHand).await.unwrap();
     assert_eq!(clean().await.unwrap(), Cleanup::Kept, "that was before");
 
@@ -3843,7 +3813,7 @@ async fn an_archived_thread_doesnt_start_on_what_was_queued() {
     bench.say_as_a_person(thread, "two").await;
     let worker = bench.worker.clone();
     worker.archive(thread, Archived::ByHand).await.unwrap();
-    bench.rests().await;
+    bench.is_settled().await;
     let summary = worker.summary(thread).unwrap();
     assert_eq!(
         (summary.archived, summary.running),

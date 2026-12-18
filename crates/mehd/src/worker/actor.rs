@@ -32,7 +32,10 @@ use std::{
     sync::{Arc, atomic::Ordering},
     time::Duration,
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::{
+    sync::{mpsc, oneshot},
+    time::Instant,
+};
 use tracing::Instrument;
 
 pub(super) const MOST_WAKES: u32 = 8;
@@ -106,6 +109,7 @@ impl Shared {
             is_quitting: false,
             settling: vec![],
             rests_at: None,
+            writes_at: None,
             counted_at_its_start: None,
         })
     }
@@ -180,7 +184,8 @@ pub(super) struct Actor {
     out_of_room: bool,
     is_quitting: bool,
     settling: Vec<oneshot::Sender<Result<()>>>,
-    rests_at: Option<tokio::time::Instant>,
+    rests_at: Option<Instant>,
+    writes_at: Option<Instant>,
     counted_at_its_start: Option<Usage>,
 }
 
@@ -189,14 +194,14 @@ impl Actor {
         self.deliver().await;
         self.end_step().await;
         loop {
+            let rests_at = self.when_to_rest();
+            let writes_at = self.when_to_write_again();
             if commands.is_empty() && !self.has_more_to_do() {
                 for reply in self.settling.drain(..) {
                     let _ = reply.send(Ok(()));
                 }
             }
-            let is_behind = self.is_behind();
             let resume = self.resume_in();
-            let rests_at = self.when_to_rest();
             tokio::select! {
                 command = commands.recv() => {
                     let Some((command, reply)) = command else { return };
@@ -227,9 +232,10 @@ impl Actor {
                     self.rests_at = None;
                     self.output(output).await;
                 }
-                () = resting::comes(rests_at) => self.rest().await,
+                () = comes(rests_at) => self.rest().await,
                 () = sleep(resume), if resume.is_some() => self.resume(self.why_now()).await,
-                () = tokio::time::sleep(WRITE_AGAIN), if is_behind => {
+                () = comes(writes_at) => {
+                    self.writes_at = None;
                     if self.write_rest().is_ok() {
                         self.deliver().await;
                     }
@@ -260,7 +266,9 @@ impl Actor {
             .is_some_and(|(_, outputs)| !outputs.is_empty() || outputs.is_closed());
         let may_start = self.waiting.is_some() && self.shared.slots.has_come_to(self.thread);
         let resumes_now = self.resume_in().is_some_and(|left| left.is_zero());
-        has_output || may_start || resumes_now || self.setup.is_some() || self.cleaning.is_some()
+        let is_due = |at: Option<Instant>| at.is_some_and(|at| at <= Instant::now());
+        let has_time_come = resumes_now || is_due(self.rests_at) || is_due(self.writes_at);
+        has_output || may_start || has_time_come || self.setup.is_some() || self.cleaning.is_some()
     }
 
     fn log(&mut self, kind: EventKind) -> Result<u64> {
@@ -1360,6 +1368,13 @@ impl Actor {
         !self.unwritten.is_empty() || self.is_unsaved
     }
 
+    fn when_to_write_again(&mut self) -> Option<Instant> {
+        let from_now = || Instant::now() + WRITE_AGAIN;
+        let at = self.writes_at.unwrap_or_else(from_now);
+        self.writes_at = self.is_behind().then_some(at);
+        self.writes_at
+    }
+
     fn resume_in(&self) -> Option<Duration> {
         let may_resume = self.summary.auto_resume && !self.is_behind() && self.account_is_ready();
         let until = self.summary.paused_until_ms.filter(|_| may_resume)?;
@@ -1488,6 +1503,13 @@ async fn next_output(
 async fn turn_came(waiting: &mut Option<WaitingForSlot>) -> Slot {
     match waiting {
         Some(waiting) => waiting.await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn comes(at: Option<Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at).await,
         None => std::future::pending().await,
     }
 }
