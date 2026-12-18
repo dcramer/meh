@@ -96,7 +96,8 @@ impl Group {
 
     fn hears(&mut self, id: DeviceId) {
         let info = self.info(id).clone();
-        self.handed.entry(id).or_default().heard(&info);
+        let now = self.now;
+        self.handed.entry(id).or_default().heard(&info, now);
     }
 
     fn tells(&mut self, id: DeviceId, update: Option<NewVersion>) {
@@ -517,4 +518,92 @@ fn only_what_can_be_a_mehd_is_whole() {
         },
     ];
     assert!(bad.iter().all(|build| !is_whole(build)));
+}
+
+#[test]
+fn a_fixed_build_of_a_number_that_went_back_reaches_the_workers() {
+    let fixed_versions = ["1.1.0-dev.7+bbbbbbb", "1.1.0-dev.7+aaaaaaa"];
+    for fixed in fixed_versions {
+        let mut group = Group::new("linux-x64", "1.0.0");
+        let mac = group.worker("darwin-arm64", "1.0.0");
+        let gateway = group.gateway;
+        let broken = NewVersion {
+            was_sent: true,
+            sum: "broken".into(),
+            rolled_back: Some("crashed".into()),
+            ..told("1.1.0-dev.7+aaaaaaa")
+        };
+        group.tells(gateway, Some(broken.clone()));
+        group.kept = vec![build("darwin-arm64", "1.1.0-dev.7+aaaaaaa")];
+        assert_eq!(group.next(), None);
+        group.now_runs(gateway, fixed);
+        group.tells(gateway, Some(broken));
+        group.kept = vec![build("linux-x64", fixed), build("darwin-arm64", fixed)];
+        assert_eq!(group.next(), Some((mac, fixed.to_owned())));
+    }
+}
+
+#[test]
+fn what_went_back_on_the_gateway_stays_away_once_its_newer() {
+    let mut group = Group::new("darwin-arm64", "1.0.0");
+    let worker = group.worker("linux-x64", "1.0.0");
+    let gateway = group.gateway;
+    let broken = build("darwin-arm64", "1.1.0");
+    let for_worker = build("linux-x64", "1.1.0");
+    group.kept = vec![broken.clone(), for_worker.clone()];
+    group.hands(gateway, Ended::Took);
+    let failed = NewVersion {
+        was_sent: true,
+        sum: broken.sum,
+        rolled_back: Some("crashed".into()),
+        ..told("1.1.0")
+    };
+    group.tells(gateway, Some(failed));
+    group.kept[0] = build("darwin-arm64", "1.2.0");
+    assert_eq!(group.step(worker), None, "it doesn't wait for that");
+    group.hands(gateway, Ended::Took);
+    group.now_runs(gateway, "1.2.0");
+    assert_eq!(group.next(), None);
+    let said = group.fleet().why_not_asked(worker, &for_worker);
+    assert_eq!(
+        said.unwrap_err(),
+        "your gateway went back from 1.1.0 before"
+    );
+    group.kept.pop();
+    let wants = group.fleet().wants(&[for_worker], |_| false).len();
+    assert_eq!(wants, 0);
+}
+
+#[test]
+fn a_device_that_lost_what_it_had_gets_it_again_without_a_longer_rest() {
+    let mut group = Group::new("linux-x64", "1.1.0");
+    let laptop = group.worker("linux-x64", "1.0.0");
+    group.kept = vec![build("linux-x64", "1.1.0")];
+    for _ in 0..9 {
+        group.hands(laptop, Ended::Took);
+        group.now += HOUR;
+        group.tells(laptop, None);
+    }
+
+    let mut rests = vec![];
+    for _ in 0..4 {
+        group.hands(laptop, Ended::Took);
+        group.now += MINUTE;
+        group.tells(laptop, None);
+        let Next::Later(Some(again)) = group.fleet().next() else {
+            panic!("one that loses it right away can't loop");
+        };
+        rests.push((again - group.now) / MINUTE);
+        group.now = again;
+    }
+    assert_eq!(rests, [9, 19, 39, 79]);
+}
+
+#[test]
+fn it_never_goes_back_to_a_build_it_ran() {
+    let mut group = Group::new("linux-x64", "1.0.0-dev.5+aaaaaaa");
+    let gateway = group.gateway;
+    group.now_runs(gateway, "1.0.0-dev.5+bbbbbbb");
+    group.kept = vec![build("linux-x64", "1.0.0-dev.5+aaaaaaa")];
+    assert_eq!(group.next(), None);
 }

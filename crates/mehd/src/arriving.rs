@@ -61,8 +61,8 @@ impl Arriving {
         })
     }
 
-    pub fn sum(&self) -> &str {
-        self.sent.sum()
+    pub fn is_for(&self, build: &Build) -> bool {
+        self.build.sum == build.sum && self.build.size == build.size
     }
 
     pub fn at(&self) -> u64 {

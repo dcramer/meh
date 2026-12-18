@@ -20,9 +20,11 @@ use meh_link::{
     release::name,
 };
 use meh_proto::id::DeviceId;
+use serde::de::DeserializeOwned;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
+    str::FromStr,
     time::{Duration, Instant},
 };
 use tokio::io::AsyncReadExt;
@@ -33,6 +35,8 @@ const HANDED: &str = "handed";
 const STEP: Percent = 5;
 const STALLED: Duration = Duration::from_secs(60);
 const SLOWEST_PART: Duration = Duration::from_secs(2 * 60);
+const LONGEST_HANDOUT: Duration = Duration::from_secs(60 * 60);
+const TOO_SLOW: &str = "it took more than an hour";
 const LOOKS_EVERY: Duration = Duration::from_secs(30);
 
 pub(super) struct Builds {
@@ -40,12 +44,13 @@ pub(super) struct Builds {
     kept: BTreeMap<String, KeptBuild>,
     handed: BTreeMap<DeviceId, Handed>,
     wanted: BTreeMap<String, Wanted>,
+    broken: BTreeSet<String>,
     sending: Option<(DeviceId, Percent)>,
 }
 
 struct Wanted {
     build: Build,
-    asked_for: Option<(DeviceId, DeviceId)>,
+    asked_for: BTreeSet<DeviceId>,
     percent: Option<Percent>,
     heard: Instant,
 }
@@ -60,11 +65,29 @@ pub fn folder(home: &Path) -> PathBuf {
     home.join("builds")
 }
 
+fn readable<K, V>(store: &Store, kind: &str) -> Result<BTreeMap<K, V>>
+where
+    K: FromStr + Ord + ToString,
+    V: DeserializeOwned,
+{
+    let mut all = BTreeMap::new();
+    for (id, held) in store.kept::<K, serde_json::Value>(kind)? {
+        match serde_json::from_value(held) {
+            Ok(held) => drop(all.insert(id, held)),
+            Err(error) => {
+                meh_telemetry::report!(error, "couldn't read what was kept about updates");
+                store.keep(kind, &id, None::<&serde_json::Value>)?;
+            }
+        }
+    }
+    Ok(all)
+}
+
 impl Builds {
     pub fn open(home: &Path, store: &Store) -> Result<Self> {
         let folder = folder(home);
         arriving::clear(&folder);
-        let mut kept: BTreeMap<String, KeptBuild> = store.kept(BUILD)?;
+        let mut kept: BTreeMap<String, KeptBuild> = readable(store, BUILD)?;
         let is_there = |it: &KeptBuild| {
             let file = folder.join(&it.name).metadata();
             file.is_ok_and(|file| file.len() == it.build.size)
@@ -84,8 +107,9 @@ impl Builds {
         Ok(Self {
             folder,
             kept,
-            handed: store.kept(HANDED)?,
+            handed: readable(store, HANDED)?,
             wanted: BTreeMap::new(),
+            broken: BTreeSet::new(),
             sending: None,
         })
     }
@@ -105,7 +129,7 @@ impl Builds {
             let (its, new) = (it.build.version(), build.version());
             it.build.sum != build.sum && its >= new
         });
-        was_given || is_arriving
+        was_given || is_arriving || self.broken.contains(&build.sum)
     }
 }
 
@@ -147,7 +171,7 @@ impl Core {
     }
 
     pub(super) fn heard_of_builds(&mut self, worker: DeviceId, info: &WorkerInfo) {
-        self.write_down(worker, |handed| handed.heard(info));
+        self.write_down(worker, |handed| handed.heard(info, now_ms()));
     }
 
     pub(super) fn forget_handed(&mut self, device: DeviceId) {
@@ -222,7 +246,7 @@ impl Gateway {
                 let what = format!("gave meh {}", name(&build.version));
                 let what = format!("{what} for {}", core.device_name(id));
                 self.audit(&mut core, device, &what, false);
-                Some((build, (id, first)))
+                Some((build, BTreeSet::from([first, id])))
             }
         };
         let fleet = core.fleet(self.0.own, updates);
@@ -236,11 +260,11 @@ impl Gateway {
         let wants = wanted.iter().map(|build| build.sum.clone()).collect();
         for build in wanted {
             let asked_for = asked.as_ref().filter(|(its, _)| its.sum == build.sum);
-            let asked_for = asked_for.map(|(_, who)| *who);
+            let asked_for = asked_for.map(|(_, who)| who.clone()).unwrap_or_default();
             let there = core.builds.wanted.get_mut(&build.file);
             if let Some(there) = there.filter(|it| it.build.sum == build.sum) {
                 there.build = build.clone();
-                there.asked_for = asked_for.or(there.asked_for);
+                there.asked_for.extend(asked_for);
                 continue;
             }
             let new = Wanted {
@@ -251,10 +275,10 @@ impl Gateway {
             };
             core.builds.wanted.insert(build.file.clone(), new);
         }
-        if let Some((build, (id, first))) = asked
+        if let Some((build, who)) = asked
             && core.builds.has(&build.sum).is_some()
         {
-            for id in [first, id] {
+            for id in who {
                 core.write_down(id, |handed| handed.asked(&build.version));
             }
         }
@@ -263,7 +287,8 @@ impl Gateway {
         Ok(Offered { wants })
     }
 
-    pub fn take_build_part(&self, sum: &str, part: &BuildPart) -> Result<BuildTaken> {
+    pub async fn take_build_part(&self, sum: &str, part: &BuildPart) -> Result<BuildTaken> {
+        let mut all = self.0.arriving.lock().await;
         let (build, folder) = {
             let core = self.changing()?;
             if let Some(kept) = core.builds.has(sum) {
@@ -287,8 +312,7 @@ impl Gateway {
             return Err(say("that's more than fits in a part"));
         }
         let (at, whole) = aside(|| {
-            let mut all = self.0.arriving.lock().unwrap();
-            let its = all.remove(&build.file).filter(|it| it.sum() == sum);
+            let its = all.remove(&build.file).filter(|it| it.is_for(&build));
             let mut its = match its {
                 Some(its) => its,
                 None => Arriving::start(&folder, build.clone())?,
@@ -307,7 +331,17 @@ impl Gateway {
             Ok::<_, GatewayError>((at, Some(its.finish().map_err(say)?)))
         })?;
         match whole {
-            Some((build, file)) => self.keep_build(build, file.path())?,
+            Some((build, file)) => {
+                if let Err(error) = self.updates().starts_here(&build, file.path()).await {
+                    let mut core = self.core();
+                    core.builds.wanted.remove(&build.file);
+                    core.builds.broken.insert(build.sum);
+                    drop(core);
+                    self.0.builds_changed.notify_one();
+                    return Err(say(error));
+                }
+                self.keep_build(build, file.path())?;
+            }
             None => self.say_how_much_arrived(&build, at),
         }
         Ok(BuildTaken { at })
@@ -356,14 +390,10 @@ impl Gateway {
             .then(|| core.builds.wanted.remove(&build_kind))
             .flatten();
         core.builds.kept.insert(kept.build.file.clone(), kept);
-        if let Some((id, first)) = wanted.and_then(|it| it.asked_for) {
-            for id in [first, id] {
-                core.write_down(id, |handed| handed.asked(&version));
-            }
+        for id in wanted.into_iter().flat_map(|it| it.asked_for) {
+            core.write_down(id, |handed| handed.asked(&version));
         }
-        let kind = &build_kind;
         drop(core);
-        self.0.arriving.lock().unwrap().remove(kind);
         self.0.builds_changed.notify_one();
         Ok(())
     }
@@ -496,7 +526,9 @@ impl Gateway {
             meh.version = build.version,
         );
         let sending = async {
-            let ended = self.send_parts(id, build, file).await;
+            let sent = self.send_parts(id, build, file);
+            let sent = tokio::time::timeout(LONGEST_HANDOUT, sent).await;
+            let ended = sent.unwrap_or_else(|_| Ended::Refused(TOO_SLOW.to_owned()));
             if !matches!(ended, Ended::Took) {
                 meh_telemetry::failed(&Span::current(), "not_handed_out");
             }

@@ -294,7 +294,7 @@ and then gives it to whoever needs it.
 | Request | Answers |
 | --- | --- |
 | `POST /v1/builds` `{"builds": [{"file", "version", "sum", "size", "proof"}]}` | `{"wants": [sum]}`: the ones to send, in that order. Often none |
-| `POST /v1/builds/{sum}` `{"at", "bytes", "packed"}` | `{"at"}`: where to go on from. It has all of it once that's the size |
+| `POST /v1/builds/{sum}` `{"at", "bytes", "packed"}` | `{"at"}`: where to go on from, which can be earlier. It has all of it once that's the size |
 | `POST /v1/updates` `{"devices": [id]}` | For each device its `version`, and whether that starts `now`, comes `after` another device, or the `problem` |
 
 - `sum` is the file's SHA-256, and `proof` is [our signature](/docs/updates/#by-hand). Without release keys, a gateway

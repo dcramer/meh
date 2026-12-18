@@ -82,7 +82,8 @@ gateway gets its own over the same link as any worker, so the same trial decides
 
 [`build.rs`](../crates/meh-link/src/build.rs) says what a device can take, and all sides use it: a release takes only what
 `release.txt` and the notice prove, and those come along. A build without release keys takes any. The gateway checks it
-when it's offered, when it's there and while it goes out, and each device checks it again.
+when it's offered, when it's there and while it goes out, and each device checks it again. One for the gateway's own
+kind of computer also has to start and say the version it was offered as, or the gateway doesn't keep it.
 
 A gateway from before this has no `handouts` in its index. The app sends that one its own kind directly, and nothing to
 workers.

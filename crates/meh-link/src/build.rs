@@ -10,6 +10,7 @@ use std::{
     path::Path,
 };
 
+pub const MOST_REPEATS: u32 = 3;
 pub const KINDS: [&str; 4] = [
     "mehd-linux-x64",
     "mehd-linux-arm64",

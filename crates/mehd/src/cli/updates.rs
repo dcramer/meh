@@ -13,7 +13,7 @@ use meh_link::{
         AskedUpdate, BuildPart, BuildTaken, Handout, NewVersion, News, OfferBuilds, Offered,
         Step as Handing, UpdateDevices, WorkerInfo, for_worker,
     },
-    build::{Build, PART, pack},
+    build::{Build, MOST_REPEATS, PART, pack},
     client::Stream,
     pairing::Bytes,
     release::{KEYS, name as version_name},
@@ -110,7 +110,7 @@ async fn give(reach: &Reach, id: DeviceId, build: &Build, from: &Path) -> Result
         return Ok(());
     }
     let mut file = File::open(from).await?;
-    let mut at = 0;
+    let (mut at, mut repeats) = (0, 0);
     while at < build.size {
         let bytes = part(&mut file, at, build.size, true).await?;
         let packed = true;
@@ -118,7 +118,8 @@ async fn give(reach: &Reach, id: DeviceId, build: &Build, from: &Path) -> Result
         let taken: BuildTaken = reach
             .post(&format!("/v1/builds/{}", build.sum), &part)
             .await?;
-        if taken.at <= at {
+        repeats += u32::from(taken.at <= at);
+        if repeats > MOST_REPEATS {
             return Err("your gateway didn't take all of it. Try again".into());
         }
         at = taken.at;

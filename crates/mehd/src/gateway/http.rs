@@ -403,7 +403,9 @@ async fn take_build_part(
     Path(sum): Path<String>,
     Json(part): Json<BuildPart>,
 ) -> Result<Json<BuildTaken>> {
-    gateway.take_build_part(&sum, &part).map(Json)
+    let taking = async move { gateway.take_build_part(&sum, &part).await };
+    let taken = tokio::spawn(taking.in_current_span()).await;
+    taken.map_err(io::Error::other)?.map(Json)
 }
 
 async fn update_devices(

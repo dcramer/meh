@@ -5,6 +5,7 @@ use meh_telemetry::Ours;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,6 +71,7 @@ pub struct Notices {
     feed: Feed,
     keys: &'static str,
     file: PathBuf,
+    taking: Arc<Mutex<()>>,
 }
 
 impl Notices {
@@ -82,6 +84,7 @@ impl Notices {
             feed: Feed::default(),
             keys,
             file: folder.join("notice"),
+            taking: Arc::default(),
         }
     }
 
@@ -96,6 +99,7 @@ impl Notices {
 
     pub fn take(&self, text: &str) -> Result<Notice, ReleaseError> {
         let new = Notice::read(text, self.keys)?;
+        let _taking = self.taking.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(kept) = self.kept().filter(|kept| kept.at >= new.at) {
             return Ok(kept);
         }

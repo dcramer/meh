@@ -15,7 +15,7 @@ use meh_link::{
         ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, WantCode, WorkerCommand,
         for_thread, for_worker, order,
     },
-    build::{Build, PART},
+    build::{Build, MOST_REPEATS, PART},
     client::{Client, ClientError, Paired, can_reach},
     keys::DeviceKey,
     pairing::Bytes,
@@ -826,14 +826,15 @@ impl Link {
             let Build { sum, size, .. } = &carried.build;
             let path = format!("/v1/builds/{sum}");
             let mut parts = carried.open().await.map_err(ClientError::NoBuild)?;
-            let mut at = 0;
+            let (mut at, mut repeats) = (0, 0);
             while at < *size {
                 has_taken(percent(before + at, whole));
                 let bytes = parts.packed(at).await.map_err(ClientError::NoBuild)?;
                 let (bytes, packed) = (Bytes(bytes), true);
                 let part = BuildPart { at, bytes, packed };
                 let taken: BuildTaken = self.client.post(&path, &part).await?;
-                if taken.at <= at {
+                repeats += u32::from(taken.at <= at);
+                if repeats > MOST_REPEATS {
                     let why = std::io::Error::other("the gateway didn't take all of it");
                     return Err(ClientError::NoBuild(why));
                 }

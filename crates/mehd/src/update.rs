@@ -25,6 +25,7 @@ use tokio::{sync::watch, time::Instant};
 use trial::Trial;
 
 const QUIET: Duration = Duration::from_secs(5);
+const ANSWERS_WITHIN: Duration = Duration::from_secs(60);
 const PATIENCE: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub const CANT_REPLACE: &str = "this meh can't replace its own file, so update it there";
@@ -179,6 +180,15 @@ impl Updates {
         build.is_released(offered, keys)
     }
 
+    pub async fn starts_here(&self, build: &Build, file: &Path) -> Result<(), UpdateError> {
+        let running = self.running.borrow().clone();
+        let is_our_kind = running.is_some_and(|running| running.file == build.file);
+        match build.version().filter(|_| is_our_kind) {
+            Some(version) => starts(file, version).await,
+            None => Ok(()),
+        }
+    }
+
     pub async fn take_part(&self, at: u64, bytes: &[u8]) -> Result<bool, String> {
         let whole = {
             let mut held = self.arriving.lock().unwrap();
@@ -214,12 +224,19 @@ impl Updates {
     }
 
     fn heed(&self, notice: Notice) {
-        notice.apply_to_reports();
+        let mut is_old = false;
         self.notice.send_if_modified(|now| {
-            let is_new = now.as_ref() != Some(&notice);
-            *now = Some(notice);
+            is_old = now.as_ref().is_some_and(|now| now.at > notice.at);
+            let is_new = !is_old && now.as_ref() != Some(&notice);
+            if is_new {
+                notice.apply_to_reports();
+                *now = Some(notice);
+            }
             is_new
         });
+        if is_old {
+            return;
+        }
         self.wanted.send_if_modified(|wanted| {
             let gone =
                 |wanted: &mut Wanted| wanted.sent.is_some() && self.is_withdrawn(wanted.version);
@@ -480,7 +497,8 @@ async fn says_its_version(program: &Path) -> io::Result<std::process::Output> {
     let mut tries = 1..TRIES;
     loop {
         let mut asked = tokio::process::Command::new(program);
-        match asked.arg("--version").output().await {
+        let said = asked.arg("--version").kill_on_drop(true).output();
+        match tokio::time::timeout(ANSWERS_WITHIN, said).await? {
             Err(error)
                 if error.kind() == io::ErrorKind::ExecutableFileBusy && tries.next().is_some() =>
             {

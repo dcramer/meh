@@ -30,6 +30,7 @@ pub struct KeptBuild {
 #[serde(default)]
 pub struct Handed {
     runs: String,
+    sum: String,
     ran: BTreeSet<String>,
     asked: Option<String>,
     tries: BTreeMap<String, Try>,
@@ -41,7 +42,10 @@ struct Try {
     version: String,
     count: u32,
     at_ms: u64,
+    has_it: bool,
     went_back: bool,
+    back_to: String,
+    was_fixed: bool,
     problem: Option<String>,
 }
 
@@ -71,13 +75,26 @@ impl Try {
 }
 
 impl Handed {
-    pub fn heard(&mut self, info: &WorkerInfo) {
+    pub fn heard(&mut self, info: &WorkerInfo, now: u64) {
         let Some(running) = &info.build else { return };
         let own = read(&info.release);
-        if self.runs != info.release {
-            self.runs.clone_from(&info.release);
+        if read(&self.runs) != own {
             self.ran.clear();
-            self.tries.retain(|_, it| read(&it.version) >= own);
+            let is_past = |it: &Try| read(&it.version) < own && (!it.went_back || it.was_fixed);
+            self.tries.retain(|_, it| !is_past(it));
+        }
+        self.runs.clone_from(&info.release);
+        self.sum.clone_from(&running.sum);
+        for (sum, its) in &mut self.tries {
+            let new = info.update.as_ref();
+            let has_it = new.is_some_and(|new| new.sum == *sum && !new.went_wrong());
+            let lost_it = its.has_it && !has_it;
+            if lost_it && now.saturating_sub(its.at_ms) >= REST.as_millis() as u64 {
+                its.count = 0;
+            }
+            its.has_it = has_it;
+            let runs_that = !info.is_proving && its.version == info.release;
+            its.was_fixed |= its.went_back && runs_that && its.back_to != running.sum;
         }
         let is_another = self.ran.insert(running.sum.clone());
         let has_it = self.asked.as_ref().is_some_and(|it| read(it) <= own);
@@ -90,7 +107,10 @@ impl Handed {
                 false => new.sum.clone(),
             };
             let its = self.tries.entry(which).or_default();
-            (its.version, its.went_back) = (new.version.clone(), true);
+            if !its.went_back {
+                (its.version, its.went_back) = (new.version.clone(), true);
+                its.back_to.clone_from(&running.sum);
+            }
         }
     }
 
@@ -128,9 +148,12 @@ impl Handed {
         })
     }
 
-    fn went_back_from_number(&self, version: Option<Version>) -> bool {
-        let mut tries = self.tries.values();
-        tries.any(|its| its.went_back && read(&its.version) == version)
+    fn keeps_from_others(&self, build: &Build) -> bool {
+        self.tries.iter().any(|(sum, its)| {
+            let is_it = *sum == build.sum && *sum != self.sum;
+            let is_its_version = its.version == build.version && !its.was_fixed;
+            its.went_back && (is_it || is_its_version)
+        })
     }
 
     fn is_asked(&self, version: Option<Version>) -> bool {
@@ -253,14 +276,18 @@ impl<'a> Fleet<'a> {
 
     fn is_proven_here(&self, build: &Build) -> bool {
         let (its, own) = (build.version(), self.runs(self.gateway));
-        let went_back = |it: &Handed| it.went_back_from_number(its);
-        let went_back = self.handed.get(&self.gateway).is_some_and(went_back);
-        its < own || (its == own && !self.gateway_gets().contains(&own) && !went_back)
+        let is_there = its < own || (its == own && !self.gateway_gets().contains(&own));
+        is_there && !self.went_back_here(build)
+    }
+
+    fn went_back_here(&self, build: &Build) -> bool {
+        let handed = self.handed.get(&self.gateway);
+        handed.is_some_and(|it| it.keeps_from_others(build))
     }
 
     fn is_after_the_gateway(&self, build: &Build) -> bool {
-        !self.is_proven_here(build)
-            && build.version() <= self.gateway_gets().into_iter().max().flatten()
+        let gets = self.gateway_gets().into_iter().max().flatten();
+        !self.is_proven_here(build) && !self.went_back_here(build) && build.version() <= gets
     }
 
     fn downloads(&self, id: DeviceId) -> bool {
@@ -274,7 +301,10 @@ impl<'a> Fleet<'a> {
         let couldnt = new.is_some_and(|new| {
             new.went_wrong() && !new.was_sent && read(&new.version) == build.version()
         });
-        id != self.gateway && self.downloads(id) && self.downloads(self.gateway) && !couldnt
+        let handed = self.handed.get(&id);
+        let is_asked = handed.is_some_and(|it| it.is_asked(build.version()));
+        let both_download = self.downloads(id) && self.downloads(self.gateway);
+        id != self.gateway && both_download && !couldnt && !is_asked
     }
 
     pub fn still_goes(&self, id: DeviceId, build: &Build) -> bool {
@@ -406,7 +436,8 @@ impl<'a> Fleet<'a> {
         let reach = reach.max(self.newest_on_the_gateway());
         let is_needed = |build: &&Build| {
             let mut all = self.index.workers.keys().copied();
-            build.version() <= reach && all.any(|id| self.takes(id, build))
+            let goes = |id| id == self.gateway || !self.went_back_here(build);
+            build.version() <= reach && all.any(|id| goes(id) && self.takes(id, build))
         };
         let is_new = |build: &&Build| {
             let kept = self.kept.get(build.file.as_str());
@@ -424,6 +455,10 @@ impl<'a> Fleet<'a> {
             return Err(format!("your gateway has a newer one for it, {has}"));
         }
         let gateway = self.gateway;
+        if id != gateway && self.went_back_here(build) {
+            let version = name(&build.version);
+            return Err(format!("your gateway went back from {version} before"));
+        }
         let comes_first = id != gateway && !self.is_proven_here(build);
         let is_for_both = self.its_kind(gateway) == Some(build.file.as_str())
             && self.why_not(gateway, build).is_ok();

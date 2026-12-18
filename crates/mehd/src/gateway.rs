@@ -64,7 +64,7 @@ pub(crate) use sign_in::random;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, OnceLock, Weak},
+    sync::{Arc, MutexGuard, OnceLock, Weak},
     time::{Duration, Instant},
 };
 use store::{Gone, Store};
@@ -145,7 +145,7 @@ struct Inner {
     core: Aside<Core>,
     worker: OnceLock<Worker>,
     updates: OnceLock<Updates>,
-    arriving: Mutex<BTreeMap<String, Arriving>>,
+    arriving: tokio::sync::Mutex<BTreeMap<String, Arriving>>,
     builds_changed: Notify,
     openai: chatgpt::OpenAi,
     github: github::GitHub,
@@ -473,7 +473,7 @@ impl Gateway {
             core: Aside::new(core),
             worker: OnceLock::new(),
             updates: OnceLock::new(),
-            arriving: Mutex::default(),
+            arriving: tokio::sync::Mutex::default(),
             builds_changed: Notify::new(),
             openai: chatgpt::OpenAi::new(openai),
             prs: Kept::new(github.clone(), held, {
@@ -493,8 +493,7 @@ impl Gateway {
     }
 
     pub fn is_broken(&self) -> bool {
-        let is_poisoned = self.0.core.is_poisoned() || self.0.arriving.is_poisoned();
-        is_poisoned || self.0.prs.is_broken() || self.0.github.is_broken()
+        self.0.core.is_poisoned() || self.0.prs.is_broken() || self.0.github.is_broken()
     }
 
     fn core(&self) -> MutexGuard<'_, Core> {

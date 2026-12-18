@@ -26,12 +26,15 @@ struct New {
 
 fn new(kind: &str, version: &str, size: usize) -> New {
     let seed = format!("{kind} {version} ");
-    let bytes: Vec<u8> = seed.bytes().cycle().take(size).collect();
+    made_of(kind, version, seed.bytes().cycle().take(size).collect())
+}
+
+fn made_of(kind: &str, version: &str, bytes: Vec<u8>) -> New {
     let build = Build {
         file: kind.into(),
         version: version.into(),
         sum: hex(Sha256::new_with_prefix(&bytes)),
-        size: size as u64,
+        size: bytes.len() as u64,
         proof: None,
     };
     New { build, bytes }
@@ -254,7 +257,13 @@ struct Handed {
 
 impl Handed {
     async fn new() -> Self {
+        Self::with(|_| Updates::default()).await
+    }
+
+    async fn with(updates: impl FnOnce(&Home) -> Updates) -> Self {
         let net = Net::new().await;
+        let updates = updates(&Home(net.dir.join("atlas")));
+        net.gateway.has_updates(updates);
         let app = net.join("laptop", DeviceKind::App).await;
         let own = Fake::new(&net.gateway, net.gateway.id(), LINUX, "1.0.0");
         own.is_on(How::Works);
@@ -515,11 +524,12 @@ fn offers(gateway: &Gateway, new: &New) -> usize {
         .len()
 }
 
-fn takes(gateway: &Gateway, new: &New, at: u64) -> u64 {
+async fn takes(gateway: &Gateway, new: &New, at: u64) -> u64 {
     let left = &new.bytes[at as usize..];
     let part = json!({"at": at, "bytes": Bytes(left[..left.len().min(PART)].to_vec())});
     let part = serde_json::from_value(part).unwrap();
-    gateway.take_build_part(&new.build.sum, &part).unwrap().at
+    let taken = gateway.take_build_part(&new.build.sum, &part).await;
+    taken.unwrap().at
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -530,7 +540,7 @@ async fn a_gateway_that_restarts_while_one_arrives_takes_it_from_the_start() {
     let own = Fake::new(&gateway, restarts.own, LINUX, "1.0.0");
     own.is_on(How::Works);
     assert_eq!(offers(&gateway, &new), 1);
-    assert_eq!(takes(&gateway, &new, 0), PART as u64);
+    assert_eq!(takes(&gateway, &new, 0).await, PART as u64);
     drop((own, gateway));
 
     let gateway = restarts.open();
@@ -543,8 +553,8 @@ async fn a_gateway_that_restarts_while_one_arrives_takes_it_from_the_start() {
     let own = Fake::new(&gateway, restarts.own, LINUX, "1.0.0");
     own.is_on(How::Works);
     assert_eq!(offers(&gateway, &new), 1);
-    assert_eq!(takes(&gateway, &new, 0), PART as u64);
-    assert_eq!(takes(&gateway, &new, PART as u64), 2 * PART as u64);
+    assert_eq!(takes(&gateway, &new, 0).await, PART as u64);
+    assert_eq!(takes(&gateway, &new, PART as u64).await, 2 * PART as u64);
     assert_eq!((files(), offers(&gateway, &new)), (1, 0));
 }
 
@@ -556,7 +566,8 @@ async fn a_gateway_that_restarts_while_it_hands_one_out_goes_on_by_itself() {
     let own = Fake::new(&gateway, restarts.own, LINUX, "1.0.0");
     own.is_on(How::GoesQuietAfterOnePart);
     offers(&gateway, &new);
-    takes(&gateway, &new, takes(&gateway, &new, 0));
+    let at = takes(&gateway, &new, 0).await;
+    takes(&gateway, &new, at).await;
     let handing = tokio::spawn(gateway.clone().hand_out());
     comes(|| own.handout().is_some_and(|it| it.step == Handing::Sending)).await;
     handing.abort();
@@ -585,14 +596,14 @@ async fn a_build_thats_damaged_on_disk_is_brought_again() {
     let own = Fake::new(&gateway, restarts.own, LINUX, "1.0.0");
     own.is_on(How::Works);
     offers(&gateway, &new);
-    takes(&gateway, &new, 0);
+    takes(&gateway, &new, 0).await;
     let file = std::fs::read_dir(restarts.dir.join("builds"));
     let file = file.unwrap().next().unwrap().unwrap().path();
     std::fs::write(file, vec![0; 1000]).unwrap();
     let handing = tokio::spawn(gateway.clone().hand_out());
     comes(|| offers(&gateway, &new) == 1).await;
     assert!(own.versions().is_empty());
-    takes(&gateway, &new, 0);
+    takes(&gateway, &new, 0).await;
     comes(|| own.versions() == ["1.1.0"]).await;
     handing.abort();
 }
@@ -728,4 +739,143 @@ async fn an_older_app_can_still_send_one_to_a_worker_itself() {
     comes(|| worker.info.lock().unwrap().update.is_some()).await;
     a_moment().await;
     assert_eq!(worker.versions(), ["1.0.0"], "the gateway leaves it alone");
+}
+
+async fn release_group() -> (Handed, Fake) {
+    let us = Signer::new();
+    let group = Handed::with(|home| Updates::checked_with(us.keys(), home)).await;
+    group.updates_are_off().await;
+    let worker = Fake::joins(&group.net, "gpu-01", LINUX, "1.0.0").await;
+    for fake in [&group.own, &worker] {
+        let mut info = fake.info.lock().unwrap();
+        info.build.as_mut().unwrap().takes_any = false;
+    }
+    group.own.is_on(How::Works);
+    worker.is_on(How::Works);
+    let new = us.signs(&new(LINUX, "1.1.0", 1000), us.notice(1, "1.1.0"));
+    assert_eq!(give(&group.app, &[&new]).await.len(), 1);
+    (group, worker)
+}
+
+fn is_out(worker: &Fake, problem: Option<&str>) {
+    worker.info.lock().unwrap().update = Some(NewVersion {
+        version: "1.1.0".into(),
+        problem: problem.map(str::to_owned),
+        failed_ms: problem.map(|_| 1),
+        ..NewVersion::default()
+    });
+    worker.is_on(How::Works);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn update_still_works_after_a_worker_restarted_before_installing() {
+    let (group, worker) = release_group().await;
+    ask(&group.app, &[group.own.id]).await;
+    comes(|| group.own.versions() == ["1.1.0"]).await;
+    group.own.restarts_as_new();
+    is_out(&worker, Some("Update failed: couldn't reach meh.tools"));
+    comes(|| {
+        let shown = worker.handout();
+        shown.is_some_and(|it| it.step == Handing::Ready)
+    })
+    .await;
+    ask(&group.app, &[worker.id]).await;
+    comes(|| worker.versions() == ["1.1.0"]).await;
+
+    worker.is_off();
+    is_out(&worker, None);
+    a_moment().await;
+    ask(&group.app, &[worker.id]).await;
+    comes(|| worker.versions() == ["1.1.0", "1.1.0"]).await;
+}
+
+fn program(kind: &str, says: &str, version: &str) -> New {
+    let script = format!("#!/bin/sh\necho mehd {says}\n");
+    made_of(kind, version, script.into_bytes())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_isnt_what_it_says_isnt_kept_and_blocks_nothing() {
+    let updates = Updates::default();
+    let kind = updates.look_at_itself().unwrap().file;
+    let group = Handed::with(|_| updates).await;
+    group.own.info.lock().unwrap().build.as_mut().unwrap().file = kind.clone();
+    group.own.is_on(How::Works);
+
+    let lies = program(&kind, "1.0.5", "99.0.0");
+    assert_eq!(offer(&group.app, &[&lies], None).await.len(), 1);
+    let error = part(&group.app, &lies, 0).await.unwrap_err();
+    assert!(error.to_string().contains("1.0.5"), "{error}");
+    assert!(offer(&group.app, &[&lies], None).await.is_empty());
+    let asked = offer(&group.app, &[&lies], Some(group.own.id)).await;
+    assert_eq!(asked.len(), 1, "someone can still try again");
+
+    let real = program(&kind, "1.1.0", "1.1.0");
+    assert_eq!(offer(&group.app, &[&real], None).await.len(), 1);
+    send(&group.app, &real).await;
+    comes(|| group.own.versions() == ["1.1.0"]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wrong_size_doesnt_block_the_real_one() {
+    let group = Handed::new().await;
+    let real = new(LINUX, "1.1.0", 2 * PART);
+    let wrong = New {
+        build: Build {
+            size: real.build.size + 1,
+            ..real.build.clone()
+        },
+        bytes: real.bytes.clone(),
+    };
+    offer(&group.app, &[&wrong], None).await;
+    part(&group.app, &wrong, 0).await.unwrap();
+    offer(&group.app, &[&real], None).await;
+    send(&group.app, &real).await;
+    comes(|| group.own.versions() == ["1.1.0"]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_that_ask_for_the_same_build_both_get_it() {
+    let group = Handed::new().await;
+    group.updates_are_off().await;
+    let one = Fake::joins(&group.net, "one", MAC, "0.9.0").await;
+    let two = Fake::joins(&group.net, "two", MAC, "0.9.0").await;
+    one.is_on(How::Works);
+    two.is_on(How::Works);
+    let new = new(MAC, "1.0.0", 2 * PART);
+    offer(&group.app, &[&new], Some(one.id)).await;
+    let at = part(&group.app, &new, 0).await.unwrap();
+    offer(&group.app, &[&new], Some(two.id)).await;
+    part(&group.app, &new, at).await.unwrap();
+    comes(|| one.versions() == ["1.0.0"] && two.versions() == ["1.0.0"]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_apps_can_send_the_last_part_together() {
+    let group = Handed::new().await;
+    group.updates_are_off().await;
+    let other = group.net.join("phone-2", DeviceKind::App).await;
+    for minor in 1..20 {
+        let new = new(LINUX, &format!("1.{minor}.0"), 1000);
+        assert_eq!(offer(&group.app, &[&new], None).await.len(), 1);
+        let both = tokio::join!(part(&group.app, &new, 0), part(&other, &new, 0));
+        assert_eq!((both.0.unwrap(), both.1.unwrap()), (1000, 1000));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_row_it_cant_read_doesnt_stop_the_gateway() {
+    let restarts = Restarts::new();
+    drop(restarts.open());
+    let store = rusqlite::Connection::open(restarts.dir.join("gateway.db")).unwrap();
+    let rows = [("build", LINUX), ("handed", &restarts.own.to_string())];
+    for (kind, id) in rows {
+        let row = "INSERT INTO kept (kind, id, held) VALUES (?1, ?2, '[7]')";
+        store.execute(row, [kind, id]).unwrap();
+    }
+    drop(store);
+    let gateway = restarts.open();
+    let own = Fake::new(&gateway, restarts.own, LINUX, "1.0.0");
+    own.is_on(How::Works);
+    assert_eq!(offers(&gateway, &new(LINUX, "1.1.0", 1000)), 1);
 }
