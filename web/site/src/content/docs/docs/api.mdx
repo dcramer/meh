@@ -118,6 +118,17 @@ the field out only until your device shows its first one. After that, a sign-in 
 
 Send the token as `Authorization: Bearer …` with everything below. It lasts 10 minutes.
 
+### What a phone may ask
+
+A device of the kind `phone` gets threads and nothing else:
+
+- **Read:** the index, the news, notifications, search, and a thread's log, events, turns and files.
+- **Do:** say that it's used, mark notifications as read, start a thread, and send one anything except to delete it, let
+  go of its worktree, archive it with unsaved work, or use its panel, folder or extensions.
+- **Settings:** remove itself.
+
+Anything else is `refused`. Show it nothing that asks for more.
+
 ## Everything at a glance
 
 `GET /v1/index` is one `Index`: the shared settings, every thread's summary, what each device
@@ -330,7 +341,8 @@ You make up each `id`, a ULID like a thread's. If what you add is there already,
 the ID it has. So use the ID in the answer, and send the same request again if you missed it.
 
 `POST /v1/codes` `{}` makes a pairing code, for clients only: `{"code", "expires_ms", "addresses"}`. With
-`{"code"}` it accepts the code a new device is showing.
+`{"code"}` it accepts the code a new device is showing. With `{"kind": "phone"}` the new code only lets a phone in, and
+the same goes for the other kinds.
 
 `GET /v1/audit?limit=200` is who did what, newest first: `[{"at_ms", "device", "what"}]`.
 

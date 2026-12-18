@@ -1,0 +1,244 @@
+use super::*;
+use meh_link::{
+    api::{TurnPage, UnsavedFolder, WantCode},
+    concern::{Concern, Suspended},
+    search::{Results, Search},
+};
+
+const ONLY_THREADS: &str = "a phone can only read threads, start them and answer";
+
+async fn phone_code(by: &Client) -> NewCode {
+    let want = WantCode {
+        code: None,
+        kind: Some(DeviceKind::Phone),
+    };
+    by.post("/v1/codes", &want).await.unwrap()
+}
+
+async fn phone(net: &Net, by: &Client) -> Client {
+    let code = phone_code(by).await;
+    net.join_with(code, "phone", DeviceKind::Phone).await
+}
+
+fn id_of(who: &Client) -> DeviceId {
+    who.paired().device
+}
+
+#[track_caller]
+fn is_refused(what: &str, answer: Result<Value, ClientError>) {
+    let why = refusal(answer);
+    assert!(why.contains(ONLY_THREADS), "{what}: {why}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_cant_manage_the_gateway() {
+    let net = Net::new().await;
+    let laptop = net.join("laptop", DeviceKind::App).await;
+    let phone = phone(&net, &laptop).await;
+    let (worker, project, connector) = (
+        net.gateway.id(),
+        ProjectId::made_at(1),
+        ConnectorId::made_at(1),
+    );
+    let thread = ThreadId::made_at(1);
+    for path in [
+        "/v1/codes".to_owned(),
+        format!("/v1/workers/{worker}"),
+        "/v1/builds".to_owned(),
+        "/v1/builds/abc".to_owned(),
+        "/v1/updates".to_owned(),
+        "/v1/projects".to_owned(),
+        "/v1/profiles".to_owned(),
+        format!("/v1/projects/{project}/secrets"),
+        format!("/v1/connectors/{connector}/secrets"),
+        format!("/v1/connectors/{connector}/import"),
+        format!("/v1/connectors/{connector}/sign-in"),
+        format!("/v1/connectors/{connector}/sign-in/finish"),
+        format!("/v1/connectors/{connector}/look"),
+        "/v1/gateway".to_owned(),
+        "/v1/gateway/out".to_owned(),
+        "/v1/gateway/expect".to_owned(),
+        "/v1/gateway/worker".to_owned(),
+        "/v1/gateway/settle".to_owned(),
+        "/v1/chatgpt".to_owned(),
+        "/v1/chatgpt/finish".to_owned(),
+        "/v1/github".to_owned(),
+        "/v1/github/finish".to_owned(),
+        "/v1/github/leave".to_owned(),
+        format!("/v1/threads/{thread}/ask"),
+    ] {
+        is_refused(&path, phone.post(&path, &json!({})).await);
+    }
+    for path in [
+        "/v1/audit",
+        "/v1/repositories",
+        "/v1/pulls/acme/api/1",
+        "/v1/terminals/one",
+    ] {
+        is_refused(path, phone.get(path).await);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_changes_nothing_but_can_leave() {
+    let net = Net::new().await;
+    let laptop = net.join("laptop", DeviceKind::App).await;
+    let phone = phone(&net, &laptop).await;
+    let (id, own) = (id_of(&laptop), id_of(&phone));
+    let (concern, since_ms) = (Concern::Joined, None);
+    let suspended = Some(Suspended {
+        since_ms: 1,
+        why: None,
+    });
+    let name = "mine".to_owned();
+    for op in [
+        Op::DeviceGone { id },
+        Op::DeviceSuspended { id, suspended },
+        Op::DeviceConcern {
+            id: own,
+            concern,
+            since_ms,
+        },
+        Op::DeviceName {
+            id: own,
+            name: name.clone(),
+        },
+        Op::DeviceThreads { id, on: true },
+        Op::AutomaticUpdates { on: false },
+        Op::Project {
+            id: ProjectId::made_at(1),
+            name,
+        },
+    ] {
+        let what = format!("{op:?}");
+        let changes = signed(&phone, [op]).await;
+        is_refused(&what, phone.post("/v1/changes", &changes).await);
+        is_refused(&what, laptop.post("/v1/changes", &changes).await);
+    }
+    change(&phone, [Op::DeviceGone { id: own }]).await;
+    assert!(!net.gateway.index().state.devices.contains_key(&own));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_code_for_a_phone_lets_nothing_else_in() {
+    let net = Net::new().await;
+    let laptop = net.join("laptop", DeviceKind::App).await;
+    let made = phone_code(&laptop).await;
+    let code = made.code.parse().unwrap();
+    let before = net.gateway.index().state.devices;
+    for kind in [DeviceKind::App, DeviceKind::Script, DeviceKind::Computer] {
+        let introduction = Introduction {
+            id: DeviceId::made_at(1),
+            key: DeviceKey::generate().public(),
+            name: "thief".into(),
+            kind,
+        };
+        let refused = client::pair(&net.address, &code, false, introduction).await;
+        let why = refusal(refused.map(|_| Value::Null));
+        assert!(why.contains("another kind of device"), "{why}");
+    }
+    assert_eq!(net.gateway.index().state.devices, before);
+    net.join_with(made, "phone", DeviceKind::Phone).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_isnt_somebody_who_can_say_whats_yours() {
+    let net = Net::new().await;
+    let laptop = net.join("laptop", DeviceKind::App).await;
+    let phone = phone(&net, &laptop).await;
+    let is_new = |who: &Client| {
+        let device = &net.gateway.index().state.devices[&id_of(who)];
+        device.concerns.contains_key(&Concern::Joined)
+    };
+    assert!(is_new(&phone));
+    let gone = Op::DeviceGone { id: id_of(&laptop) };
+    let its = Op::DeviceConcern {
+        id: id_of(&phone),
+        concern: Concern::Joined,
+        since_ms: None,
+    };
+    change(&laptop, [its, gone]).await;
+    let laptop = net.join("laptop", DeviceKind::App).await;
+    assert!(!is_new(&laptop), "a phone couldn't have answered");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_reads_starts_and_answers_threads() {
+    let remote = remote().await;
+    drop(remote.ready().await);
+    let phone = phone(&remote.net, &remote.app).await;
+    let mut news = phone.stream::<News>("/v1/news").await.unwrap();
+    news.next().await.unwrap();
+    let start = StartThread {
+        id: ThreadId::made_at(1),
+        on: Where::Anywhere,
+        project: remote.project,
+        profile: remote.profile,
+        choice: ModelChoice {
+            model: "m".into(),
+            effort: None,
+        },
+        content: vec![Block::text("one")],
+        parent: None,
+        sender: None,
+        title: None,
+        notes: Default::default(),
+    };
+    let thread: ThreadId = phone.post("/v1/threads", &start).await.unwrap();
+    let is_listed = async || remote.net.gateway.index().threads.contains_key(&thread);
+    meh_testing::until(is_listed, |is_listed| *is_listed).await;
+
+    let its = format!("/v1/threads/{thread}");
+    let send = json!({"do": "send", "content": [{"type": "text", "text": "two"}]});
+    phone.post::<Value>(&its, &send).await.unwrap();
+    settled(remote.desk.worker()).await;
+    let log: Vec<Event> = phone.get(&format!("{its}/log")).await.unwrap();
+    assert!(!log.is_empty());
+    let page: TurnPage = phone.get(&format!("{its}/turns")).await.unwrap();
+    let at = page.turns.first().unwrap().first;
+    phone
+        .get::<Value>(&format!("{its}/turns/{at}"))
+        .await
+        .unwrap();
+    phone
+        .stream::<ThreadNews>(&format!("{its}/events"))
+        .await
+        .unwrap();
+    let search = Search {
+        words: "one".into(),
+        project: None,
+        file: None,
+    };
+    phone.stream::<Results>(&search.path()).await.unwrap();
+    phone.get::<Value>("/v1/notifications").await.unwrap();
+    let seen = json!({"do": "seen"});
+    phone.post::<()>("/v1/notifications", &seen).await.unwrap();
+    phone.post::<()>("/v1/here", &()).await.unwrap();
+    let missing = format!("{its}/blobs/{}", "0".repeat(64));
+    let error = phone.get::<Value>(&missing).await.unwrap_err().to_string();
+    assert!(!error.contains(ONLY_THREADS), "{error}");
+
+    let unsaved = UnsavedFolder {
+        thread,
+        uncommitted: true,
+        unpushed: 0,
+    };
+    for command in [
+        json!({"do": "panel", "panel": "terminal", "action": null}),
+        json!({"do": "panels"}),
+        json!({"do": "unsaved_folders"}),
+        json!({"do": "drop_folder"}),
+        json!({"do": "delete"}),
+        json!({"do": "archive", "drop_folders": [unsaved]}),
+    ] {
+        let what = command.to_string();
+        is_refused(&what, phone.post(&its, &command).await);
+    }
+    for command in [
+        json!({"do": "rename", "title": "mine"}),
+        json!({"do": "archive"}),
+        json!({"do": "restore"}),
+    ] {
+        phone.post::<Value>(&its, &command).await.unwrap();
+    }
+}

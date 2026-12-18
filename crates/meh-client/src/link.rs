@@ -11,7 +11,7 @@ use meh_link::{
     },
     client::{Client, ClientError, Paired},
     keys::DeviceKey,
-    pairing::Bytes,
+    pairing::{Bytes, DeviceKind},
     search::{Results, Search},
     shared::{Change, Op, Signed, State},
 };
@@ -586,8 +586,14 @@ impl Link {
         self.post("/v1/codes".into(), WantCode::default())
     }
 
+    pub fn new_code_for(&self, kind: DeviceKind) -> Asked<NewCode> {
+        let kind = Some(kind);
+        self.post("/v1/codes".into(), WantCode { code: None, kind })
+    }
+
     pub fn accept_code(&self, code: String) -> Asked<()> {
-        self.post("/v1/codes".into(), WantCode { code: Some(code) })
+        let code = Some(code);
+        self.post("/v1/codes".into(), WantCode { code, kind: None })
     }
 
     pub fn start_thread(&self, start: StartThread) -> Asked<ThreadId> {

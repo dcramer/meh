@@ -60,10 +60,10 @@ async fn uses(remote: &Remote, project: ProjectId) {
 async fn two_clients_that_add_one_repository_at_once_make_one_project() {
     let r = remote().await;
     drop(r.ready().await);
-    let phone = r.net.join("phone", DeviceKind::Phone).await;
+    let desktop = r.net.join("desktop", DeviceKind::App).await;
     let before = r.net.projects().len();
     let (one, other) = (from(API), from("git@github.com:acme/api.git"));
-    let added = tokio::join!(add(&r.app, &one), add(&phone, &other));
+    let added = tokio::join!(add(&r.app, &one), add(&desktop, &other));
     assert_eq!(added.0, added.1);
     assert_eq!(r.net.projects()[&added.0].name, "api");
     assert_eq!(r.net.projects().len(), before + 1);
@@ -75,7 +75,7 @@ async fn two_clients_that_add_one_repository_at_once_make_one_project() {
         let folder = r.net.folder(&format!("both-{n}"), remote);
         let inside = format!("{folder}/src");
         let (one, other) = (at(r.worker, &folder), at(r.worker, &inside));
-        let added = tokio::join!(add(&r.app, &one), add(&phone, &other));
+        let added = tokio::join!(add(&r.app, &one), add(&desktop, &other));
         assert_eq!(added.0, added.1, "{remote:?}");
         assert_eq!(r.net.projects().len(), before + 2 + n);
         uses(&r, added.0).await;
@@ -328,7 +328,7 @@ async fn a_worker_from_before_folders_could_be_looked_at_needs_an_update() {
 async fn accounts_added_twice_are_one_profile_each() {
     let net = Net::new().await;
     let app = net.join("laptop", DeviceKind::App).await;
-    let phone = net.join("phone", DeviceKind::Phone).await;
+    let desktop = net.join("desktop", DeviceKind::App).await;
     let account = |email: &str| {
         let account = Account::Subscription {
             email: Some(email.into()),
@@ -345,7 +345,7 @@ async fn accounts_added_twice_are_one_profile_each() {
         ids.unwrap()
     };
     let (one, other) = (both(json!("Work")), both(json!("Work")));
-    let (ids, same) = tokio::join!(post(&app, &one), post(&phone, &other));
+    let (ids, same) = tokio::join!(post(&app, &one), post(&desktop, &other));
     assert_eq!(ids, same);
     assert_eq!(post(&app, &both(Value::Null)).await, ids);
     let profiles = net.gateway.index().state.profiles;

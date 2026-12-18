@@ -14,6 +14,26 @@ it. A new way to lock a device out needs its row here, with the way back.
    ask.
 5. **Whoever is locked out sees why,** and what to do next.
 6. **An old device can always connect,** because that's how it gets its update.
+7. **The gateway decides what a device may do, never the device.** It goes by the kind of device it let in, and a code can
+   be for one kind only.
+
+## What a device may do
+
+| Access | Who | May |
+| --- | --- | --- |
+| **Everything** | Desktop apps and scripts | All of it: threads, devices, keys, settings and the gateway itself |
+| **Threads** | Phones | Read, start and answer threads, and leave. Nothing that loses work for good |
+
+A phone is easier to lose than a computer, so it manages nothing. It can't say whether a device is yours either, and
+doesn't count as another client when your only app is in doubt. Someone with only a phone does the rest
+at the gateway, with `meh setup code` and `meh device`.
+
+The table is `gateway/access.rs`, and it's checked before anything runs: requests in `http.rs`, changes to the shared
+settings by who signed them, and what's sent to a thread. It lists what a phone may do, so a new request is closed to
+phones until somebody opens it, and a new thread command won't compile until somebody decides.
+
+Workers have everything here too, and are held back by `only_clients` where it matters. They should get a row of their
+own in that table instead.
 
 ## When a device comes back
 
@@ -27,12 +47,12 @@ it. A new way to lock a device out needs its row here, with the way back.
 
 ## When a device is in doubt
 
-| | With another client | It's your only client |
+| | With another app | It's your only client |
 | --- | --- | --- |
 | **A device you didn't add joins** | The others ask if it's yours | It asks you |
 | **A key is in two places** | The others ask: **Suspend** or **Ignore** | It says so itself and offers **Remove…**, which cuts off both copies. Then connect again, with a new key |
 | **A client is suspended** | Resume it in another | `meh device resume` on the gateway, or connect again |
-| **A client is lost or stolen** | Remove it in another | `meh device remove` on the gateway |
+| **A client is lost or stolen,** a phone too | Remove it in another. A lost phone could only use threads | `meh device remove` on the gateway |
 | **Every client is gone, and one that nobody vouched for is left** | | It stays in doubt. The next app you connect at the gateway is trusted, and asks you about it |
 
 With one computer for everything, **Connect again** needs no code: the gateway is right there.

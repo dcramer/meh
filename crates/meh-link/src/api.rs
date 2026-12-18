@@ -16,7 +16,7 @@ use crate::{
     keys::PublicKey,
     load::Load,
     notification::{Notification, Notifications},
-    pairing::{Bytes, Introduction, Welcome},
+    pairing::{Bytes, DeviceKind, Introduction, Welcome},
     release::{Version, name as version_name},
     shared::{McpServer, Profile, State, Where},
 };
@@ -70,6 +70,7 @@ pub struct PairFinished {
 #[serde(default)]
 pub struct WantCode {
     pub code: Option<String>,
+    pub kind: Option<DeviceKind>,
 }
 
 #[derive(Serialize, Deserialize)]

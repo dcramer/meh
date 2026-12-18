@@ -162,10 +162,13 @@ fn let_in(
 ) -> Result<Member> {
     let token = bearer(parts).ok_or(GatewayError::SignedOut)?;
     let (device, session) = gateway.who_has(token)?;
+    let route = parts.extensions.get::<MatchedPath>();
+    let route = route.map_or("", MatchedPath::as_str);
     if let Some(Extension(ConnectInfo(guest))) = guest {
         guest.is_known_now();
     }
     gateway.admits(device, parts.uri.path().starts_with("/link/"))?;
+    gateway.may_request(device, &parts.method, route)?;
     Ok(Member { device, session })
 }
 
@@ -346,7 +349,7 @@ async fn new_code(
     Json(want): Json<WantCode>,
 ) -> Result<Response> {
     let Some(code) = want.code else {
-        return Ok(Json(gateway.new_code_for(device)?).into_response());
+        return Ok(Json(gateway.new_code_for(device, want.kind)?).into_response());
     };
     gateway.accept_code(device, code.parse()?)?;
     Ok(Json(()).into_response())

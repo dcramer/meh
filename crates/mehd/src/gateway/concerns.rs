@@ -1,12 +1,14 @@
-use super::{Core, Gateway, GatewayError, Result, has_a_screen};
+use super::{Core, Gateway, GatewayError, Result};
 use crate::now_ms;
-use meh_link::{concern::Concern, shared::Op};
+use meh_link::{concern::Concern, pairing::DeviceKind, shared::Op};
 use meh_proto::id::DeviceId;
 
 impl Core {
     pub fn has_somebody_to_tell(&self) -> bool {
         let mut devices = self.shared.state().devices.values();
-        devices.any(|it| has_a_screen(it) && it.concerns.is_empty() && it.suspended.is_none())
+        devices.any(|it| {
+            it.kind == DeviceKind::App && it.concerns.is_empty() && it.suspended.is_none()
+        })
     }
 
     pub fn only_beyond_doubt(&self, author: DeviceId) -> Result<()> {

@@ -1,3 +1,4 @@
+mod access;
 mod adding;
 mod ages;
 mod builds;
@@ -181,6 +182,7 @@ struct Inner {
 struct LetIn {
     offer: Offer,
     is_from_here: bool,
+    only: Option<DeviceKind>,
 }
 
 struct Core {
@@ -804,20 +806,21 @@ impl Gateway {
     }
 
     pub fn offer(&self, code: Code) {
-        self.only_take(Offer::new(code, now_ms()), true);
+        self.only_take(Offer::new(code, now_ms()), true, None);
     }
 
     pub fn accept_code(&self, device: DeviceId, code: Code) -> Result<()> {
         self.asked_for_code(device)?;
-        self.only_take(Offer::from_device(code, now_ms()), false);
+        self.only_take(Offer::from_device(code, now_ms()), false, None);
         Ok(())
     }
 
-    fn only_take(&self, offer: Offer, is_from_here: bool) {
+    fn only_take(&self, offer: Offer, is_from_here: bool, only: Option<DeviceKind>) {
         let mut core = self.core();
         core.offer = Some(LetIn {
             offer,
             is_from_here,
+            only,
         });
         core.attempts.clear();
     }
@@ -830,18 +833,18 @@ impl Gateway {
     }
 
     pub fn new_code(&self) -> NewCode {
-        self.shown_code(true)
+        self.shown_code(true, None)
     }
 
-    pub fn new_code_for(&self, device: DeviceId) -> Result<NewCode> {
+    pub fn new_code_for(&self, device: DeviceId, only: Option<DeviceKind>) -> Result<NewCode> {
         self.asked_for_code(device)?;
-        Ok(self.shown_code(false))
+        Ok(self.shown_code(false, only))
     }
 
-    fn shown_code(&self, is_from_here: bool) -> NewCode {
+    fn shown_code(&self, is_from_here: bool, only: Option<DeviceKind>) -> NewCode {
         let code = Code::generate();
         let shown = code.reveal().to_owned();
-        self.only_take(Offer::new(code, now_ms()), is_from_here);
+        self.only_take(Offer::new(code, now_ms()), is_from_here, only);
         let core = self.core();
         let addresses = core
             .shared
@@ -878,7 +881,8 @@ impl Gateway {
             .attempts
             .remove(&finish.attempt)
             .ok_or(PairError::Expired)?;
-        let is_from_here = core.offer.as_ref().ok_or(PairError::Expired)?.is_from_here;
+        let let_in = core.offer.as_ref().ok_or(PairError::Expired)?;
+        let (is_from_here, only) = (let_in.is_from_here, let_in.only);
         let own = self.0.certificate.fingerprint();
         let (gateway, key) = (self.0.own, self.0.key.public());
         let device = finish.introduction.clone();
@@ -892,6 +896,10 @@ impl Gateway {
         let confirmation = attempt.accept(own, &device, &finish.confirmation, &welcome)?;
         if let Some(name) = already_there(&core.index, finish.machine.as_deref()) {
             return Err(GatewayError::SetUpAlready(name));
+        }
+        if only.is_some_and(|only| only != device.kind) {
+            let why = "that code lets in another kind of device. Get a new one from the app";
+            return Err(GatewayError::Worker(why.into()));
         }
         let id = device.id;
         let op = Op::Device { device };
@@ -1066,6 +1074,7 @@ impl Gateway {
     fn may_send(&self, core: &Core, change: &Change) -> Result<()> {
         let author = change.stamp.device;
         core.not_suspended(author)?;
+        core.may_change(author, &change.op)?;
         let why = match &change.op {
             Op::Device { .. } => "a device can only be added with a code",
             Op::Gateway { .. } => "only the gateway says where it is",
@@ -2090,6 +2099,7 @@ impl Gateway {
         thread: ThreadId,
         command: ForThread,
     ) -> Result<Value> {
+        self.may_command(device, &command)?;
         let worker = self.worker_of(thread)?;
         match command {
             ForThread::ThreadCommand(ThreadCommand::Send { .. }) => {

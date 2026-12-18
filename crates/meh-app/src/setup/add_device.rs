@@ -283,10 +283,15 @@ impl Shell {
             return;
         };
         let id = setup.id;
-        if let Some(new) = self.new_device(id) {
-            new.code = None;
-        }
-        self.ask_either(link.new_code(), window, cx, move |shell, code, _, cx| {
+        let Some(new) = self.new_device(id) else {
+            return;
+        };
+        new.code = None;
+        let asked = match new.view {
+            View::Phone => link.new_code_for(DeviceKind::Phone),
+            _ => link.new_code(),
+        };
+        self.ask_either(asked, window, cx, move |shell, code, _, cx| {
             let Some(new) = shell.new_device(id) else {
                 return;
             };

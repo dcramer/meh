@@ -20,7 +20,8 @@ Nothing connects to your [gateway](/docs/gateway/) until you pair it with a code
 />
 
 **Add device** in the app does this for you. For a phone or an iPad, it shows the link as a square code: point the
-camera at it, or open meh there and it scans it itself. For the app on another computer, it shows the link to paste.
+camera at it, or open meh there and it scans it itself. That code only lets a phone in, and a phone only gets
+[threads](/docs/security/#who-holds-which-key). For the app on another computer, it shows the link to paste.
 For a script, or a client you add by hand, `meh setup code` on the gateway prints a link.
 
 ## Why six characters are enough
@@ -45,8 +46,8 @@ recorded today can't be read later.
 The desktop app says so at the bottom of the sidebar, and it stays there until you answer. Click it, then choose
 **It's mine** or **Remove…**. If meh isn't in front, you get a notification too.
 
-You're only asked about devices this app didn't add itself. One answer counts in all your apps, and only a client you
-already had can give it: a new one can't vouch for itself. If you have none left, connect an app with a link from
+You're only asked about devices this app didn't add itself. One answer counts in all your apps, and only an app or script
+you already had can give it: a new one can't vouch for itself, and a phone can't vouch at all. If you have none left, connect an app with a link from
 `meh setup code`, run on the gateway. That one is trusted. If you didn't add the device, remove it, then look for
 another one of yours that did: `meh audit` lists what each one did.
 
@@ -74,7 +75,7 @@ This cuts a device off at once, until you resume it. It keeps its name, group, t
 aren't sure yet, and remove the device when you are.
 
 Choose **Suspend** or **Resume** in the device's menu in **Settings > Devices**, or run
-[`meh device suspend`](/docs/command/#running-a-device) on the gateway. Only a client or the gateway can. No device can suspend or resume
+[`meh device suspend`](/docs/command/#running-a-device) on the gateway. Only a desktop app, a script or the gateway can. No device can suspend or resume
 itself, and your gateway can't be suspended.
 
 - **A worker** gets no new threads and forgets the keys it was lent. What's already running there carries on, but
@@ -86,8 +87,8 @@ itself, and your gateway can't be suspended.
 
 Choose it in **Settings > Devices**. It's cut off at once and for good. To let it back in, pair it again.
 
-Only a client or the gateway can remove a device. A worker can only remove itself, so somebody who takes over a
-worker can't lock you out.
+Only a desktop app, a script or the gateway can remove a device. A worker or a phone can only remove itself, so
+somebody who takes over one can't lock you out.
 
 A removed worker still has its threads, code and own sign-ins on disk. If it's yours, sign out there and run
 [`meh setup uninstall`](/docs/setup/#remove-meh).

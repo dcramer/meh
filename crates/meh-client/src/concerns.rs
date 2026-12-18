@@ -82,8 +82,7 @@ pub fn open(index: &Index, own: DeviceId) -> Vec<Open> {
 pub fn has_another_client(index: &Index, own: DeviceId) -> bool {
     let mut others = index.state.devices.iter().filter(|(id, _)| **id != own);
     others.any(|(_, device)| {
-        let has_a_screen = matches!(device.kind, DeviceKind::App | DeviceKind::Phone);
-        has_a_screen && device.concerns.is_empty() && device.suspended.is_none()
+        device.kind == DeviceKind::App && device.concerns.is_empty() && device.suspended.is_none()
     })
 }
 
@@ -259,11 +258,12 @@ mod tests {
             (2, DeviceKind::Computer),
             (3, DeviceKind::Script),
             (4, DeviceKind::Phone),
+            (5, DeviceKind::App),
         ]);
         let ids: Vec<_> = index.state.devices.keys().copied().collect();
         assert!(has_another_client(&index, ids[0]));
-        let phone = index.state.devices.get_mut(&ids[3]).unwrap();
-        phone.concerns.insert(Concern::Joined, 1);
+        let app = index.state.devices.get_mut(&ids[4]).unwrap();
+        app.concerns.insert(Concern::Joined, 1);
         assert!(!has_another_client(&index, ids[0]));
     }
 
