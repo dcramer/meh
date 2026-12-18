@@ -84,6 +84,8 @@
 - Run agents as their makers ship them: it keeps us within their terms, and their cache working. Never change a
   system prompt or tool list. meh's own tools and instructions come only from its MCP server. Read `docs/terms.md`
   before adding an option.
+- Clients show and ask. The gateway decides what's shared, and a worker decides about its threads. Before adding a rule
+  to `meh-app`, `meh-client`, `meh-phone`, `ios`, `web/conversation` or `mehd/src/cli`, read `docs/architecture.md`.
 - What meh needs from another service, only the gateway asks for. Write a `Source` and hold it in a `Kept`, as
   `gateway/github.rs` and `gateway/prs.rs` do. Workers ask with an `Ask`, clients hear `News`.
 - The desktop and iPhone apps look the same, and only their layout differs. A change to a mark, icon, size, colour or
@@ -106,6 +108,7 @@
 | --- | --- |
 | Setup, Windows from WSL, releases | `README.md` |
 | Design: why, what's next, how each part works | `web/site/src/content/docs/docs`, from `design.mdx` and `roadmap.mdx` |
+| Who decides what: gateway, worker or client | `docs/architecture.md` |
 | Colours, type, voice, drawings and logo | `DESIGN.md` |
 | The first design, a record | `docs/design.md` |
 | Installers and updates, before changing either | `docs/installers.md` |

@@ -22,6 +22,7 @@ there was any code, kept as a record.
 | [`web/site`](web/site) | [meh.tools](https://meh.tools) and its docs, as static pages for Vercel |
 | [`agents`](agents) | The way to Claude Code, pinned by checksum, and the agents the tests run with |
 | [`api.mdx`](web/site/src/content/docs/docs/api.mdx) | The gateway's API, for your own client. It's a page of the docs |
+| [`docs/architecture.md`](docs/architecture.md) | What the gateway, workers and clients each decide, and where new code goes |
 | [`docs/installers.md`](docs/installers.md) | How meh is installed and updates itself on each system, and why |
 | [`docs/telemetry.md`](docs/telemetry.md) | Traces, logs and errors, and how to see them with `sentry local` |
 | [`docs/motion.md`](docs/motion.md) | How meh moves, its small words, and a gallery of both |

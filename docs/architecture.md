@@ -1,0 +1,69 @@
+# Who decides what
+
+meh has a gateway, workers and clients. Each decision has one owner, and clients own very few. How each part works is
+in [the docs](../web/site/src/content/docs/docs/index.mdx). This is about where new code goes.
+
+## The owners
+
+| | Decides | Such as |
+| --- | --- | --- |
+| **Gateway** | What's shared, or takes more than one device to know | Who's let in, settings, which worker gets a thread, sign-ins, what other services say, which device rings |
+| **Worker** | Everything about its own threads | What a message does, when a turn starts and ends, folders, when a thread is archived |
+| **Client** | What this person sees on this screen, and what belongs to this device | Layout, order, words, drafts, notifications it was sent, its microphone, its window |
+
+So the logic isn't all on the gateway. It passes on what happens in a thread, and doesn't decide it. That's why threads
+carry on when the gateway is off.
+
+## Clients
+
+Each is made for one job, and leaves out what that job doesn't need.
+
+| | For | Only it has |
+| --- | --- | --- |
+| **Desktop app** | Everything, setup included | Adding devices, installing `mehd`, the panel, speech |
+| **iPhone app** | Reading, answering and starting threads | The camera for pairing, an outbox for bad internet |
+| **`meh`** | Scripts and terminals | Names to type, JSON, exit codes |
+| **Conversation page** | Showing one thread, inside the two apps | How events become turns on the screen |
+
+Slim is about decisions, not lines. Drawing a window takes a lot of code, and that's fine.
+
+## Where a rule goes
+
+Ask in this order:
+
+1. **Would it still have to happen with every client closed?** It goes in the gateway or a worker.
+2. **Would it be wrong if two clients answered differently?** The gateway or a worker decides, and says the answer in its
+   own field. Clients show it.
+3. **Does a client need the answer before it can ask,** to show a choice or say why not? The rule goes in `meh-proto` or
+   `meh-link`, and both sides call it. The gateway still decides. `place::pick` works like this.
+4. **Is it only how something looks or reads?** It goes in `meh-client` if both apps show it, and in the app if not.
+
+Then:
+
+- **A client sends what someone wants,** not the steps to get there. If it takes several requests that only make sense
+  together, it should be one, or closing the app halfway leaves half of it.
+- **A client never reads meaning out of a sentence.** Words are for people. If a client has to act on it, it's a field.
+- **A client may guess, to be quick.** `meh-client/src/changes.rs` shows a change before it's confirmed, and drops it once
+  the gateway answers. It never keeps its guess.
+
+## What clients do on purpose
+
+These look like the gateway's job, and aren't:
+
+- **Setting up a device,** through SSH, WSL or a command. There may be no gateway yet.
+- **Moving between two gateways.** They don't know each other, and the app is let in to both. It introduces them, and they
+  do the rest.
+- **Opening the browser to sign in,** and catching the way back. The gateway or the worker keeps the sign-in, never the app.
+- **Updating itself,** and bringing the `mehd` that came with it.
+- **Running extensions.** They add to the app, so they run in it. [extensions.md](extensions.md#where-it-runs) says why.
+- **Speech to text,** so what you say stays on the device.
+
+## Where it isn't so yet
+
+- [Adding a project or an account](https://github.com/dcramer/meh/issues/164) is decided in the desktop app.
+- [Which device gets the app's `mehd`](https://github.com/dcramer/meh/issues/165) is decided by each app for itself.
+- [What's wrong with a device](https://github.com/dcramer/meh/issues/166) is read out of sentences.
+- [What only the desktop app does](https://github.com/dcramer/meh/issues/167) is in the crate that both apps share.
+- [What a thread is doing](https://github.com/dcramer/meh/issues/146) has more than one answer, so `meh` and the app can differ.
+
+The commit that fixes one takes it off this list.
