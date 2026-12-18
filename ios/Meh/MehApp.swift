@@ -20,11 +20,15 @@ struct MehApp: App {
                 .onChange(of: phase) {
                     if phase == .active {
                         gateway.tell(["ask": "in_front"])
+                        gateway.speech.front()
                     } else {
                         gateway.tell(["ask": "in_back"])
                         gateway.keepDrafts()
                     }
-                    if phase == .background { sendReports() }
+                    if phase == .background {
+                        gateway.speech.back()
+                        sendReports()
+                    }
                 }
         }
     }
@@ -57,6 +61,7 @@ struct Root: View {
     @Environment(\.colorScheme) private var system
     @AppStorage("look") private var choice = LookChoice.system.rawValue
     @State private var host: PageHost?
+    @State private var acts: Acts?
     @State private var place: Place = .nothing
     @State private var placed = false
 
@@ -71,8 +76,8 @@ struct Root: View {
             case .unpaired, .removed:
                 PairScreen()
             default:
-                if let host, placed {
-                    Shell(host: host, sidebarOut: shot?.screen.sidebarOut ?? true, place: $place)
+                if let host, let acts, placed {
+                    Shell(host: host, acts: acts, sidebarOut: shot?.screen.sidebarOut ?? true, place: $place)
                 } else {
                     look.ink.ignoresSafeArea()
                 }
@@ -109,6 +114,7 @@ struct Root: View {
         .task {
             gateway.tell(["ask": "theme", "theme": scheme == .dark ? "dark" : "light"])
             host = PageHost(gateway: gateway)
+            acts = Acts(gateway: gateway)
             for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
                 Platform.fit(scene, to: shot.map { $0.size ?? Platform.phoneSize })
             }

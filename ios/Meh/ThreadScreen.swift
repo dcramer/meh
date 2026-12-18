@@ -16,14 +16,14 @@ struct ThreadScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TopBar(title: info?.title ?? "", note: info?.projectName, device: device, showSidebar: showSidebar) { EmptyView() }
+            TopBar(title: info?.title ?? "", note: info?.projectName, device: device, showSidebar: showSidebar) { menu }
             ZStack {
                 PageView(host: host)
                 cover
             }
             VStack(spacing: 0) {
-                if let trouble = gateway.trouble {
-                    TroubleBar(words: trouble) { gateway.trouble = nil }
+                if let trouble = gateway.trouble ?? gateway.speech.trouble {
+                    TroubleBar(words: trouble) { (gateway.trouble, gateway.speech.trouble) = (nil, nil) }
                 }
                 if let next {
                     NextBar(title: next.title) {
@@ -31,7 +31,7 @@ struct ThreadScreen: View {
                         go(next.thread)
                     }
                 }
-                if let unreachable = gateway.unreachable { AwayLine(words: unreachable) }
+                if let away { AwayLine(words: away) }
                 composer
             }
             .frame(maxWidth: Layout.reading + Layout.margin * 2)
@@ -56,7 +56,7 @@ struct ThreadScreen: View {
     private var isJoined: Bool {
         let isAsking = info?.question == true || gateway.hasQueue
         return isAsking && gateway.pageWaiting[thread] == "no" && gateway.trouble == nil && next == nil
-            && gateway.unreachable == nil
+            && gateway.speech.trouble == nil && gateway.unreachable == nil
     }
 
     private var ground: UnevenRoundedRectangle {
@@ -64,6 +64,31 @@ struct ThreadScreen: View {
         return UnevenRoundedRectangle(
             topLeadingRadius: top, bottomLeadingRadius: Rounded.frame,
             bottomTrailingRadius: Rounded.frame, topTrailingRadius: top)
+    }
+
+    private var away: String? {
+        if let unreachable = gateway.unreachable { return unreachable }
+        guard gateway.pageWaiting[thread] != "offline", let livesOn = info?.livesOnOffline else { return nil }
+        return "\(livesOn)."
+    }
+
+    @ViewBuilder
+    private var menu: some View {
+        if info != nil {
+            Menu {
+                ThreadMenu(thread: thread)
+            } label: {
+                Icon(name: "ellipsis")
+                    .foregroundStyle(look.quiet)
+                    .frame(width: Size.row, height: Size.row)
+                    .contentShape(Rectangle())
+            }
+            .menuIndicator(.hidden)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .accessibilityLabel("More")
+            .named("More")
+        }
     }
 
     private var device: TopBarDevice? {
@@ -78,6 +103,8 @@ struct ThreadScreen: View {
             Cover(words: nil)
         case "gone":
             Cover(words: "This thread was deleted.")
+        case "offline":
+            Cover(words: info?.livesOnOffline.map { "\($0). It'll open once \(info?.workerName ?? "it") is back." })
         default:
             EmptyView()
         }
@@ -108,7 +135,13 @@ struct ThreadScreen: View {
                 .padding(.vertical, 11)
                 .padding(.leading, bleed)
                 .named("Message")
-            SendButton(isOff: draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending, action: send)
+            HStack(spacing: 0) {
+                TalkButton(draft: thread)
+                SendButton(
+                    isOff: draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending
+                        || gateway.speech.talks(in: thread),
+                    action: send)
+            }
         }
         .background(look.raise, in: ground)
         .overlay(alignment: .top) {
@@ -159,6 +192,10 @@ private struct Cover: View {
                 Text(words)
                     .font(.reading)
                     .foregroundStyle(look.quiet)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, Layout.margin * 2)
+                    .frame(maxWidth: Layout.narrow)
+                    .named("Cover")
             }
         }
         .allowsHitTesting(words != nil)

@@ -88,14 +88,33 @@ impl Start {
     }
 
     pub fn complete(&mut self, index: &Index, project: ProjectId, last: Option<&Where>) -> bool {
-        if self.on.is_some() && self.profile.is_some() {
+        let guessed_wrong = self.guessed_before_its_folder_was_known(index, project);
+        if self.on.is_some() && self.profile.is_some() && !guessed_wrong {
             return false;
         }
         let usual = Self::usual(index, project, last);
         let before = self.clone();
+        if guessed_wrong {
+            self.on = usual.on.clone().or(self.on.take());
+            if !self.picked.profile {
+                self.profile = usual.profile.or(self.profile);
+            }
+        }
         self.on = self.on.take().or(usual.on);
         self.profile = self.profile.or(usual.profile);
         *self != before
+    }
+
+    fn guessed_before_its_folder_was_known(&self, index: &Index, project: ProjectId) -> bool {
+        let Some(Where::Computer { id: on }) = self.on.as_ref().filter(|_| !self.picked.on) else {
+            return false;
+        };
+        let has_it = |info: &WorkerInfo| info.projects.contains(&project);
+        !index.workers.get(on).is_some_and(has_it)
+            && index
+                .workers
+                .values()
+                .any(|info| info.online && has_it(info))
     }
 
     pub fn worker(&self, index: &Index, project: ProjectId) -> Option<DeviceId> {
@@ -580,6 +599,47 @@ mod tests {
         };
         bench.index.state.profiles.insert(id, profile);
         id
+    }
+
+    #[test]
+    fn a_new_project_starts_where_its_folder_is_even_if_thats_heard_late() {
+        let mut bench = Bench::new();
+        bench.index.workers.clear();
+        bench.index.threads.clear();
+        let id = add_profile(&mut bench, 1, "Claude");
+        let info = || WorkerInfo {
+            online: true,
+            profiles: [id].into(),
+            ..WorkerInfo::default()
+        };
+        let laptop = add_computer(&mut bench, "DF7", info());
+        let workstation = add_computer(&mut bench, "workstation", info());
+        let project = ProjectId::made_at(77);
+        let at = |id| Some(Where::Computer { id });
+
+        let mut start = Start::usual(&bench.index, project, None);
+        assert_eq!(start.on, at(laptop), "nobody has said where it is");
+        let shared = meh_link::shared::Project {
+            remote: Some("git@x:y.git".into()),
+            ..Default::default()
+        };
+        bench.index.state.projects.insert(project, shared);
+        start.complete(&bench.index, project, None);
+        let there = bench.index.workers.get_mut(&workstation).unwrap();
+        there.projects.insert(project);
+        assert!(start.complete(&bench.index, project, None));
+        assert_eq!(start.on, at(workstation));
+        assert!(!start.complete(&bench.index, project, None), "it settles");
+
+        let mut picked = start.clone();
+        picked.pick_place(Where::Computer { id: laptop });
+        assert!(!picked.complete(&bench.index, project, None));
+        assert_eq!(picked.on, at(laptop), "you said so");
+
+        let last = Where::Computer { id: laptop };
+        let mut used = Start::usual(&bench.index, project, Some(&last));
+        assert!(!used.complete(&bench.index, project, Some(&last)));
+        assert_eq!(used.on, at(laptop), "you used it last");
     }
 
     #[test]

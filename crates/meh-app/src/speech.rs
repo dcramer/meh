@@ -7,9 +7,10 @@ pub use talk::Talk;
 
 use crate::{hub::hub, shell::Shell};
 use gpui_kit::*;
+use meh_client::speech::{Listener, Models, used, why_not};
 use meh_desktop::{
     prefs::Folder,
-    speech::{Helper, Listener, Models, program, used, why_not},
+    speech::{Helper, program},
 };
 use meh_proto::speech::{Heard, Order, Trouble};
 use meter::Meter;

@@ -1,6 +1,8 @@
 use crate::{
     drafts::{self, Drafts},
     page::Page,
+    speech::Speech,
+    starting::Starting,
     view,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -10,7 +12,7 @@ use meh_client::{
     compose,
     copies::{Copies, Copy, Limits, OLDER_TURNS},
     fence::Fence,
-    frames, holds,
+    folders, frames, holds,
     link::{Following, Link, Network, Told, forget_this_app},
     now_ms,
     outbox::{self, Outbox, Unsent, is_starting},
@@ -31,7 +33,7 @@ use meh_proto::{
     content::{Block, Data},
     event::Step,
     extension::Notes,
-    id::{BlobId, DeviceId, MessageId, ProjectId, QuestionId, ThreadId},
+    id::{BlobId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
     outline::Turn,
 };
 use rand::RngExt as _;
@@ -64,6 +66,7 @@ pub struct Phone {
     asks: UnboundedSender<Asked>,
     ear: Ear,
     fence: Arc<Mutex<Fence>>,
+    speech: Speech,
     _network: Network,
 }
 
@@ -108,9 +111,26 @@ enum Ask {
         thread: ThreadId,
         text: String,
     },
+    Compose {
+        project: ProjectId,
+    },
+    RunOn {
+        #[serde(default)]
+        device: Option<DeviceId>,
+    },
+    RunAs {
+        profile: ProfileId,
+    },
     Start {
         project: ProjectId,
         text: String,
+    },
+    BeforeArchiving {
+        thread: ThreadId,
+    },
+    Tell {
+        thread: ThreadId,
+        command: ThreadCommand,
     },
     Answer {
         thread: ThreadId,
@@ -173,6 +193,7 @@ impl Phone {
         let copies = Copies::new(COPIES);
         let fence = Arc::new(Mutex::new(Fence::raise()));
         let (board, happened) = Board::new(outbox);
+        let speech = Speech::start(&home, ear.clone(), &network.handle());
         let actor = Actor {
             drafts,
             fence: fence.clone(),
@@ -180,6 +201,7 @@ impl Phone {
             ear: ear.clone(),
             runtime: network.handle(),
             board,
+            starting: Starting::default(),
             standing: Standing::Unpaired,
             news: None,
             page: Page::new(ear.clone(), token, copies.clone()),
@@ -196,8 +218,13 @@ impl Phone {
             asks,
             ear,
             fence,
+            speech,
             _network: network,
         })
+    }
+
+    pub fn speech(&self) -> &Speech {
+        &self.speech
     }
 
     pub fn raise_fence(&self) -> u16 {
@@ -227,6 +254,7 @@ struct Actor {
     ear: Ear,
     runtime: Handle,
     board: Board,
+    starting: Starting,
     standing: Standing,
     news: Option<Following<Told>>,
     page: Page,
@@ -569,6 +597,9 @@ impl Actor {
             ..sidebar::Showing::default()
         };
         self.tell(view::build(&self.board.index, own, &showing));
+        if let Some(said) = self.starting.news(&self.board.index) {
+            self.tell(said);
+        }
         self.page
             .set_up(&self.theme, view::names(&self.board.index, own));
         let thread = self.page.thread;
@@ -736,6 +767,7 @@ impl Actor {
                 }
                 self.save(&paired);
                 self.board.starts_over();
+                self.starting = Starting::default();
                 self.copies.forget();
                 self.connect(paired.clone());
                 self.reply(id, Ok(json!({"gateway": paired.gateway_name})));
@@ -752,6 +784,7 @@ impl Actor {
             Done::Forgot(id) => {
                 self.news = None;
                 self.board.forgets();
+                self.starting = Starting::default();
                 self.page.close();
                 self.copies.forget();
                 self.drafts = Drafts::default();
@@ -873,6 +906,34 @@ impl Actor {
             }
             Ask::Say { thread, text } => self.say(id, thread, text),
             Ask::Start { project, text } => self.start(id, project, &text),
+            Ask::Tell { thread, command } => {
+                self.show(|board| board.tell(thread, command));
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::BeforeArchiving { thread } => {
+                let index = &self.board.index;
+                let asks = folders::before_archiving(index, thread, &[]);
+                let asks =
+                    asks.map(|it| json!({"title": it.title, "text": it.text, "button": it.button}));
+                let open = self.page.thread;
+                let leaves = open.and_then(|open| sidebar::project_left(index, open, thread));
+                self.reply(id, Ok(json!({"asks": asks, "leaves": leaves})));
+            }
+            Ask::Compose { project } => {
+                self.starting.go_to(&self.board.index, project);
+                self.dirty = true;
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::RunOn { device } => {
+                self.starting.run_on(device);
+                self.dirty = true;
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::RunAs { profile } => {
+                self.starting.run_as(profile);
+                self.dirty = true;
+                self.reply(id, Ok(Value::Null));
+            }
             Ask::Answer { thread, text } => {
                 let question = self
                     .board
@@ -1222,7 +1283,7 @@ impl Actor {
             return self.reply(id, Err("Say what it should do first".into()));
         }
         let index = &self.board.index;
-        let usual = compose::Start::usual(index, project, None);
+        let usual = self.starting.in_project(index, project);
         let Some(profile) = usual.profile else {
             let why = "No profile can start threads in this project. Add one on your computer";
             return self.reply(id, Err(why.into()));
@@ -1245,6 +1306,7 @@ impl Actor {
             notes: Notes::new(),
         };
         let thread = start.id;
+        self.starting = Starting::default();
         if let Some(message) = self.board.start(start, worker) {
             self.send_from(drafts::NEW, message);
         }
@@ -1467,6 +1529,7 @@ mod tests {
             ear: ear.clone(),
             runtime: runtime.handle().clone(),
             board,
+            starting: Starting::default(),
             standing: Standing::Online,
             news: None,
             page: Page::new(ear, "token".into(), copies.clone()),
@@ -1983,6 +2046,45 @@ mod tests {
         assert!(is_there(&bench));
         let trouble = bench.trouble();
         assert_eq!(trouble, "Couldn't change that: can't reach gateway");
+    }
+
+    #[test]
+    fn an_archived_thread_goes_at_once_and_comes_back_if_that_fails() {
+        let mut bench = bench();
+        let thread = showing(&mut bench, &json!([]));
+        bench.heard();
+        bench.ask(json!({"ask": "before_archiving", "thread": thread}));
+        let heard = bench.heard();
+        let said = heard.iter().find(|said| said["heard"] == "reply").unwrap();
+        let project = bench.actor.board.index.threads[&thread].project;
+        assert_eq!(said["ok"], json!({"asks": null, "leaves": project}));
+
+        let is_archived = |bench: &Bench| sidebar::is_archived(&bench.actor.board.index, thread);
+        bench.ask(json!({"ask": "tell", "thread": thread, "command": {"do": "archive"}}));
+        assert!(is_archived(&bench));
+        bench.happens();
+        assert!(!is_archived(&bench));
+        let trouble = bench.trouble();
+        assert!(trouble.starts_with("Couldn't archive"), "{trouble}");
+    }
+
+    #[test]
+    fn a_thread_whose_device_is_off_says_so_or_shows_what_it_has() {
+        let mut bench = bench();
+        let thread = bench.thread(None);
+        let waits = |bench: &Bench| {
+            let heard = bench.heard();
+            let mut waiting = heard.iter().filter(|said| said["heard"] == "waiting");
+            waiting.next_back().expect("it says")["waiting"].clone()
+        };
+        bench.ask(json!({"ask": "open", "thread": thread}));
+        bench.actor.page.news(ThreadNews::Offline);
+        assert_eq!(waits(&bench), "offline", "there's nothing to show");
+        bench.show(thread);
+        bench.actor.page.news(ThreadNews::Offline);
+        assert_eq!(waits(&bench), "away", "what was read stays");
+        bench.actor.page.news(ThreadNews::CaughtUp);
+        assert_eq!(waits(&bench), "no");
     }
 
     #[test]

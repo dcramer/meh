@@ -16,10 +16,13 @@ use meh_proto::{
     extension::Notes,
     id::{ConnectorId, DeviceId, ProjectId, ThreadId},
 };
-use std::{error::Error, time::Duration};
+use serde_json::json;
+use std::{error::Error, fs, path::Path, time::Duration};
 use tokio::runtime::Handle;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+const SECOND_DEVICE: &str = "studio";
 
 const THREADS: [(&str, &str); 5] = [
     (
@@ -40,9 +43,9 @@ const THREADS: [(&str, &str); 5] = [
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let invitation = std::env::args()
-        .nth(1)
-        .ok_or("say the link from meh setup code")?;
+    let mut said = std::env::args().skip(1);
+    let invitation = said.next().ok_or("say the link from meh setup code")?;
+    let second = said.next().ok_or("say the second device's MEH_HOME")?;
     let (addresses, code) = client::read_invitation(&invitation).ok_or("that isn't a link")?;
     let code: Code = code.ok_or("the link has no code")?;
     let address = addresses.first().ok_or("the link has no address")?;
@@ -83,6 +86,7 @@ async fn main() -> Result<()> {
         tokio::time::sleep(Duration::from_millis(300)).await;
     }
     wait_for_questions(&link, 2).await?;
+    add_second_device(&link, Path::new(&second)).await?;
     let code = link.new_code().await?;
     println!("{}", client::invitation(&code.addresses, &code.code));
     Ok(())
@@ -100,7 +104,34 @@ async fn add_calc(link: &Link, gateway: DeviceId) -> Result<ProjectId> {
         worker: gateway,
         path: calc.path.clone(),
     };
-    Ok(link.add_project(from).await?)
+    let project = link.add_project(from).await?;
+    let has_it = |index: &Index| {
+        let gateway = index.workers.get(&gateway);
+        gateway.is_some_and(|worker| worker.projects.contains(&project))
+    };
+    wait_until(link, has_it, "the gateway never said it has calc").await?;
+    Ok(project)
+}
+
+async fn add_second_device(link: &Link, home: &Path) -> Result<()> {
+    let code = link.new_code().await?;
+    let invitation = client::invitation(&code.addresses, &code.code);
+    let (addresses, code) = client::read_invitation(&invitation).ok_or("that isn't a link")?;
+    let address = addresses.first().ok_or("the code has no address")?;
+    let code: Code = code.ok_or("the link has no code")?;
+    fs::create_dir_all(home)?;
+    let key = DeviceKey::renew(&home.join("device.key"))?;
+    let device = DeviceId::made_at(now_ms());
+    let introduction = Introduction {
+        id: device,
+        key: key.public(),
+        name: SECOND_DEVICE.into(),
+        kind: DeviceKind::Computer,
+    };
+    let (paired, _) = client::pair(address, &code, false, introduction).await?;
+    let role = json!({"role": "worker", "paired": paired});
+    let config = json!({"device": device, "name": SECOND_DEVICE, "role": role});
+    Ok(fs::write(home.join("meh.json"), config.to_string())?)
 }
 
 async fn start(link: &Link, project: ProjectId, title: &str, words: &str) -> Result<()> {
@@ -125,18 +156,26 @@ async fn start(link: &Link, project: ProjectId, title: &str, words: &str) -> Res
     Ok(())
 }
 
-async fn wait_for_questions(link: &Link, wanted: usize) -> Result<Index> {
+async fn wait_for_questions(link: &Link, wanted: usize) -> Result<()> {
+    let ask = |index: &Index| {
+        let threads = index.threads.values();
+        let asking = threads.filter(|listed| listed.summary.question.is_some());
+        asking.count() >= wanted
+    };
+    wait_until(
+        link,
+        ask,
+        "the pretend agents asked nothing within a minute",
+    )
+    .await
+}
+
+async fn wait_until(link: &Link, is_so: impl Fn(&Index) -> bool, never: &str) -> Result<()> {
     for _ in 0..240 {
-        let index = link.index().await?;
-        let asking = index
-            .threads
-            .values()
-            .filter(|listed| listed.summary.question.is_some())
-            .count();
-        if asking >= wanted {
-            return Ok(index);
+        if is_so(&link.index().await?) {
+            return Ok(());
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-    Err("the pretend agents asked nothing within a minute".into())
+    Err(never.into())
 }

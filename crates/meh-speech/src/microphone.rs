@@ -1,21 +1,14 @@
-use crate::{
-    Sound,
-    rate::{Rate, SAMPLES_PER_SECOND},
-    say,
-};
+use crate::say;
 use cpal::{
     Data, Error, ErrorKind, FromSample as _, SampleFormat, Stream,
     traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _},
 };
 use meh_proto::speech::{Heard, Trouble};
+use meh_speech::{Picked, Sound, pass_on};
 use std::{
-    sync::mpsc::{Receiver, Sender, channel},
+    sync::mpsc::{Sender, channel},
     thread::JoinHandle,
 };
-
-const SAMPLES_PER_LEVEL: usize = SAMPLES_PER_SECOND as usize / 20;
-const QUIETEST_DB: f32 = -62.0;
-const LOUDEST_DB: f32 = -12.0;
 
 pub struct Microphone {
     source: Source,
@@ -33,12 +26,10 @@ impl Microphone {
         let (picks_up, picked_up) = channel();
         #[cfg(debug_assertions)]
         if let Some(path) = std::env::var_os("MEH_SPEECH_HEARS") {
-            let (plays, rate) = file::Plays::start(path.into(), picks_up)?;
+            let plays = file::Plays::start(path.into(), picks_up)?;
             return Ok(Self {
                 source: Source::File(plays),
-                passes_on: std::thread::spawn(move || {
-                    pass_on(&picked_up, Rate::from(rate), &hears)
-                }),
+                passes_on: std::thread::spawn(move || pass_on(&picked_up, &hears, say_level)),
             });
         }
         let device = cpal::default_host()
@@ -46,13 +37,17 @@ impl Microphone {
             .ok_or(Trouble::NoMicrophone)?;
         let config = device.default_input_config().map_err(trouble)?;
         let channels = usize::from(config.channels()).max(1);
-        let rate = Rate::from(config.sample_rate());
+        let samples_per_second = config.sample_rate();
         let stream = device
             .build_input_stream_raw(
                 config.into(),
                 config.sample_format(),
                 move |data, _| {
-                    let _ = picks_up.send(as_one_channel(data, channels));
+                    let samples = as_one_channel(data, channels);
+                    let _ = picks_up.send(Picked {
+                        samples,
+                        samples_per_second,
+                    });
                 },
                 |error| match error.kind() {
                     ErrorKind::DeviceChanged | ErrorKind::Xrun | ErrorKind::RealtimeDenied => {
@@ -66,7 +61,7 @@ impl Microphone {
         stream.play().map_err(trouble)?;
         Ok(Self {
             source: Source::Device(stream),
-            passes_on: std::thread::spawn(move || pass_on(&picked_up, rate, &hears)),
+            passes_on: std::thread::spawn(move || pass_on(&picked_up, &hears, say_level)),
         })
     }
 
@@ -88,25 +83,8 @@ fn trouble(error: Error) -> Trouble {
     }
 }
 
-fn pass_on(picked_up: &Receiver<Vec<f32>>, mut rate: Rate, hears: &Sender<Sound>) {
-    let mut since_level = vec![];
-    for samples in picked_up {
-        let samples = rate.convert(&samples);
-        since_level.extend(&samples);
-        if since_level.len() >= SAMPLES_PER_LEVEL {
-            let _ = say(&Heard::Level(level(&since_level)));
-            since_level.clear();
-        }
-        if hears.send(Sound::Part(samples)).is_err() {
-            return;
-        }
-    }
-}
-
-fn level(samples: &[f32]) -> f32 {
-    let power = samples.iter().map(|it| it * it).sum::<f32>() / samples.len() as f32;
-    let db = 10.0 * power.max(f32::MIN_POSITIVE).log10();
-    ((db - QUIETEST_DB) / (LOUDEST_DB - QUIETEST_DB)).clamp(0.0, 1.0)
+fn say_level(level: f32) {
+    let _ = say(&Heard::Level(level));
 }
 
 fn as_one_channel(data: &Data, channels: usize) -> Vec<f32> {
@@ -151,7 +129,7 @@ mod file {
     }
 
     impl Plays {
-        pub fn start(path: PathBuf, picks_up: Sender<Vec<f32>>) -> Result<(Self, u32), Trouble> {
+        pub fn start(path: PathBuf, picks_up: Sender<Picked>) -> Result<Self, Trouble> {
             let read =
                 std::fs::read(path).map_err(|error| Trouble::Microphone(error.to_string()))?;
             let (header, sound) = read
@@ -169,13 +147,17 @@ mod file {
             let plays = std::thread::spawn(move || {
                 let quiet = std::iter::repeat(vec![1e-4; part]);
                 for samples in samples.chunks(part).map(<[f32]>::to_vec).chain(quiet) {
-                    if told.load(Ordering::Relaxed) || picks_up.send(samples).is_err() {
+                    let picked = Picked {
+                        samples,
+                        samples_per_second: rate,
+                    };
+                    if told.load(Ordering::Relaxed) || picks_up.send(picked).is_err() {
                         return;
                     }
                     std::thread::sleep(Duration::from_millis(20));
                 }
             });
-            Ok((Self { stops, plays }, rate))
+            Ok(Self { stops, plays })
         }
 
         pub fn stop(self) {
@@ -192,13 +174,5 @@ mod tests {
     #[test]
     fn every_channel_of_a_microphone_counts() {
         assert_eq!(mix(&[1.0, 0.0, -1.0, -0.5], 2, |it: f32| it), [0.5, -0.75]);
-    }
-
-    #[test]
-    fn the_level_goes_from_silence_to_loud() {
-        assert_eq!(level(&[0.0; 100]), 0.0);
-        assert_eq!(level(&[1.0; 100]), 1.0);
-        let speech = level(&[0.03; 100]);
-        assert!((0.3..0.8).contains(&speech), "{speech}");
     }
 }

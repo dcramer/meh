@@ -5814,6 +5814,7 @@ dependencies = [
  "meh-link",
  "meh-pages",
  "meh-proto",
+ "meh-speech",
  "meh-telemetry",
  "meh-testing",
  "rand 0.10.5",

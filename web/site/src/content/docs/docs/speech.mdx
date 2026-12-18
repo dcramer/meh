@@ -8,15 +8,16 @@ import Steps from "../../../drawings/Steps.astro";
 
 <Plate name="microphone" alt="A moon with a bored face, in front of an old microphone." />
 
-The desktop app can write down what you say. The device you're at does the work, so your voice never leaves it, even
+Both apps can write down what you say. The device you're at does the work, so your voice never leaves it, even
 when the thread runs somewhere else. Only the text does, once you send it.
 
-It's off until you want it. Pick an engine in **Settings > General > Speech to text**, and meh downloads it.
+It's off until you want it. On a computer, pick an engine in **Settings > General > Speech to text**, and meh downloads
+it. [A phone has its own way.](#on-a-phone)
 
 <Steps
   steps={[
     ["You hold a key", "And talk"],
-    ["You let go", "A model on your computer turns it into text"],
+    ["You let go", "A model on your device turns it into text"],
     ["It's in the composer", "To read, change and send"],
   ]}
 />
@@ -45,17 +46,32 @@ On a fast PC, without its graphics card, 11 seconds of speech took a fifth of a 
 a second. An engine uses about a gigabyte of memory, more if you talk for minutes. It stops 5 minutes after you last
 talked.
 
+## On a phone
+
+**Settings > Speech to text** downloads Nemotron Unified, 485 MB. It's the one that writes while you talk, and the only
+one there. The download waits for Wi-Fi unless you tap **Download now**, and it only goes on while meh is open. Close it
+halfway and it carries on from there the next time. **Remove** deletes it at once.
+
+Then there's a microphone beside **Send**.
+
+- **Hold it and talk,** or tap it once to start and again to stop.
+- **The x** throws away what you said.
+- **A call stops it,** and so does leaving the app. What you said isn't lost: meh finishes writing it down once you're back.
+- **It lets go of the memory** a minute after you last talked, or sooner if your phone needs it.
+
 ## It can't hear you?
 
 - **macOS** asks the first time. After that it's in **System Settings > Privacy & Security > Microphone**.
+- **An iPhone** asks the first time too. After that it's in **Settings > Privacy & Security > Microphone**.
 - **Windows** has it in **Settings > Privacy & security > Microphone**. Desktop apps have a switch of their own there.
 - **Linux** uses the input that's chosen in your sound settings. It needs ALSA's library, `libasound2`, which most
   desktops have.
 
 ## How it works
 
-- **The engine is [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp).** It comes with the app, as a small
-  program of its own. If it crashes, the app doesn't.
+- **The engine is [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp).** It comes with the app. On a
+  computer it's a small program of its own, so if it crashes, the app doesn't. A phone doesn't allow that, so there it
+  runs inside the app.
 - **The models are open.** Moondream made Parakeet Ultra from NVIDIA's Parakeet v3. Nemotron Unified is short for
   NVIDIA's Nemotron Labs Unified ASR 0.6B. They come from Hugging Face, and meh checks that it got the right file.
 - **Your voice is only in memory.** It's never saved or logged, and neither is the text.
@@ -74,4 +90,5 @@ talked.
 Words only you use: names of projects, branches and functions aren't in any dictionary. We gave the engine a list of
 words to expect, and it fixed 2 of about 10. So there's no list yet.
 
-The phone app won't have any of this: a phone's keyboard already does it.
+A phone's keyboard can write down what you say too. Ours is the model you can have on your computer, and it goes over all of
+it once more when you stop.

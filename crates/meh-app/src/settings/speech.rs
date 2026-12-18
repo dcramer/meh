@@ -7,8 +7,7 @@ use crate::{
     ui::{self, Weight, sentence},
 };
 use gpui_kit::*;
-use meh_client::words;
-use meh_desktop::speech::Listener;
+use meh_client::{speech::Listener, words};
 
 fn name(choice: Option<Listener>) -> &'static str {
     choice.map_or("Off", Listener::name)

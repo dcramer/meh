@@ -29,6 +29,7 @@ pub mod sending;
 pub mod servers;
 pub mod sidebar;
 pub mod sky;
+pub mod speech;
 pub mod subthreads;
 pub mod system;
 pub mod tabs;

@@ -4,7 +4,7 @@ use meh_client::{
     project_name, sidebar,
     system::{System, device_icon},
 };
-use meh_link::api::Index;
+use meh_link::{api::Index, shared::Where};
 use meh_proto::id::DeviceId;
 use serde_json::{Value, json};
 
@@ -37,6 +37,13 @@ pub fn device_name(index: &Index, device: DeviceId) -> String {
 
 fn icon(index: &Index, device: DeviceId) -> &'static str {
     device_icon(index, device, System::of(index, device))
+}
+
+pub fn place_icon(index: &Index, on: &Where) -> &'static str {
+    match on {
+        Where::Computer { id } => icon(index, *id),
+        Where::Anywhere | Where::Tag { .. } => "globe",
+    }
 }
 
 pub fn build(index: &Index, own: DeviceId, showing: &sidebar::Showing) -> Value {
@@ -276,7 +283,12 @@ mod tests {
             "plug",
             "folder",
         ];
-        let all: Vec<_> = places.chain(systems).chain(devices).collect();
+        let anywhere = [place_icon(&index, &Where::Anywhere)];
+        let all: Vec<_> = places
+            .chain(systems)
+            .chain(devices)
+            .chain(anywhere)
+            .collect();
         assert!(all.len() > systems.len() + devices.len());
         for icon in all {
             assert!(has_drawing(icon), "{icon} isn't in the phone's icons");

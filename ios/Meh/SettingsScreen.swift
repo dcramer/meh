@@ -49,6 +49,7 @@ struct SettingsScreen: View {
                                 Segments(choices: LookChoice.allCases.map { ($0.rawValue, $0.name) }, chosen: $choice)
                             }
                         }
+                        SpeechRow()
                     }
                     VStack(alignment: .leading, spacing: 12) {
                         RowGroup(title: "Devices") {

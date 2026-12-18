@@ -26,6 +26,7 @@ pub enum Waiting {
     No,
     Loading,
     Offline,
+    Away,
     Gone,
 }
 
@@ -35,6 +36,7 @@ impl Waiting {
             Self::No => "no",
             Self::Loading => "loading",
             Self::Offline => "offline",
+            Self::Away => "away",
             Self::Gone => "gone",
         }
     }
@@ -256,6 +258,12 @@ impl Page {
                     self.load();
                 }
             }
+            ThreadNews::Offline if self.copy.is_some() => {
+                self.set_waiting(Waiting::Away);
+                if !self.shown {
+                    self.load();
+                }
+            }
             ThreadNews::Offline => self.set_waiting(Waiting::Offline),
             ThreadNews::Gone => {
                 self.set_waiting(Waiting::Gone);
@@ -358,7 +366,7 @@ impl Page {
         if !self.setup.is_null() {
             self.begin();
         }
-        if self.waiting == Waiting::No || self.shown {
+        if matches!(self.waiting, Waiting::No | Waiting::Away) || self.shown {
             self.load();
         }
     }

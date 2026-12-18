@@ -3,7 +3,7 @@ use crate::{
     Talk as TalkAction, composer::draft_key, keys, look::look, names::Named as _, shell::Shell, ui,
 };
 use gpui_kit::*;
-use meh_desktop::speech::Written;
+use meh_client::speech::Written;
 use meh_proto::speech::Trouble;
 use std::time::{Duration, Instant};
 

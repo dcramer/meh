@@ -1,8 +1,5 @@
-use crate::{
-    speech::Listener,
-    wsl::{Awake, InWsl},
-};
-use meh_client::{compose::NEW, said::Place, tabs::Tabs};
+use crate::wsl::{Awake, InWsl};
+use meh_client::{compose::NEW, said::Place, speech::Listener, tabs::Tabs};
 use meh_link::{
     client::Paired,
     keys::{DeviceKey, replace_private},

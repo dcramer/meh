@@ -61,6 +61,10 @@ struct ThreadInfo: Codable, Sendable {
     let pr: Int?
     let parent: String?
     let lastActiveMs: UInt64
+
+    var livesOnOffline: String? {
+        online ? nil : "\(workerName) is offline, and this conversation lives there"
+    }
 }
 
 struct ProjectInfo: Codable, Identifiable, Hashable, Sendable {
@@ -83,6 +87,31 @@ struct ProfileInfo: Codable, Identifiable, Sendable {
     let id: String
     let name: String
     let agent: String
+}
+
+struct StartPlace: Codable, Identifiable, Sendable {
+    let device: String?
+    let name: String
+    let icon: String
+    let about: String
+    let refused: Bool
+    let chosen: Bool
+    var id: String { device ?? "anywhere" }
+}
+
+struct StartProfile: Codable, Identifiable, Sendable {
+    let id: String
+    let name: String
+    let about: String
+    let refused: Bool
+    let chosen: Bool
+}
+
+struct StartChoices: Codable, Sendable {
+    let project: String
+    let places: [StartPlace]
+    let profiles: [StartProfile]
+    let notice: String?
 }
 
 private struct ViewHeard: Codable {
@@ -176,6 +205,7 @@ final class Gateway {
     var projects: [ProjectInfo] = []
     var devices: [DeviceInfo] = []
     var profiles: [ProfileInfo] = []
+    private(set) var start: StartChoices?
     var hasView = false
     var pageWaiting: [String: String] = [:]
     var hasQueue = false
@@ -187,6 +217,7 @@ final class Gateway {
     var open: String?
     var goTo: String?
     var startOver: String?
+    let speech: Speech
 
     @ObservationIgnored var runPage: ((String) -> Void)?
     @ObservationIgnored var pageAsked: ((PageAsk) -> Void)?
@@ -202,11 +233,14 @@ final class Gateway {
     static let newThread = "new"
 
     init(home: URL) {
+        let speech = Speech()
+        self.speech = speech
         listener.gateway = self
         let context = Unmanaged.passRetained(listener).toOpaque()
         try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         Self.keepOutOfBackups(home)
         phone = meh_phone_start(home.path, hear, context)
+        speech.start(phone: phone, gateway: self)
         if phone == nil {
             standing = .offline("This \(Platform.device) couldn't start its connection")
         }
@@ -308,6 +342,7 @@ final class Gateway {
         switch kind {
         case "standing": hearStanding(said)
         case "view": hearView(data)
+        case "start": start = Self.read(StartChoices.self, from: data)
         case "page":
             if let js = said["js"] as? String { runPage?(js) }
         case "waiting":
@@ -340,6 +375,8 @@ final class Gateway {
             }
         case "trouble":
             trouble = said["text"] as? String
+        case "speech_model": speech.hear(model: said)
+        case "speech": speech.hear(said)
         case "answered":
             if let thread = said["thread"] as? String { answered.insert(thread) }
         default: break
@@ -356,6 +393,7 @@ final class Gateway {
             hasView = false
             sections = []
             threads = [:]
+            start = nil
         case "connecting": standing = .connecting
         case "online": standing = .online
         case "offline": standing = .offline(why)
@@ -365,10 +403,14 @@ final class Gateway {
         }
     }
 
-    private func hearView(_ data: Data) {
+    private static func read<T: Decodable>(_ kind: T.Type, from data: Data) -> T? {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        guard let view = try? decoder.decode(ViewHeard.self, from: data) else { return }
+        return try? decoder.decode(kind, from: data)
+    }
+
+    private func hearView(_ data: Data) {
+        guard let view = Self.read(ViewHeard.self, from: data) else { return }
         greeting = view.greeting
         allQuiet = view.allQuiet
         workers = view.workers

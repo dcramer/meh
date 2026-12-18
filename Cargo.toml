@@ -46,6 +46,7 @@ meh-extensions = { path = "crates/meh-extensions" }
 meh-link = { path = "crates/meh-link" }
 meh-pages = { path = "crates/meh-pages" }
 meh-proto = { path = "crates/meh-proto" }
+meh-speech = { path = "crates/meh-speech", default-features = false }
 meh-client = { path = "crates/meh-client" }
 meh-desktop = { path = "crates/meh-desktop" }
 meh-telemetry = { path = "crates/meh-telemetry" }

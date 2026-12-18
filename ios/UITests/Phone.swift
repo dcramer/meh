@@ -30,6 +30,10 @@ final class Phone {
         app.descendants(matching: .any).matching(identifier: name).firstMatch
     }
 
+    func row(_ title: String) -> XCUIElement {
+        app.buttons[title].firstMatch
+    }
+
     func page(saying words: String) -> XCUIElement {
         app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
     }
@@ -59,8 +63,21 @@ final class Phone {
     }
 
     func openThread(_ title: String) {
-        tap(title)
+        see(row(title), title).tap()
         see(named("Message"), "the thread \(title)")
+    }
+
+    func start(_ words: String) {
+        tap("New thread")
+        send(words)
+        see(page(saying: words), "the thread it started")
+    }
+
+    func send(_ words: String) {
+        let message = see(named("Message"), "the composer")
+        message.tap()
+        message.typeText(words)
+        tap("Send")
     }
 
     var window: CGRect { app.windows.firstMatch.frame }

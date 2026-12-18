@@ -1,21 +1,14 @@
-mod ear;
 mod microphone;
-mod rate;
 
 use anyhow::Context as _;
-use ear::Ear;
 use meh_proto::speech::{Heard, Order, Trouble};
+use meh_speech::{Ear, Sound, without_words};
 use microphone::Microphone;
 use std::{
     io::{self, BufRead as _, Write as _},
     path::PathBuf,
     sync::mpsc::{Receiver, Sender, channel},
 };
-
-pub enum Sound {
-    Part(Vec<f32>),
-    End,
-}
 
 fn main() -> anyhow::Result<()> {
     let model = std::env::args_os().nth(1).map(PathBuf::from);
@@ -32,12 +25,10 @@ fn listen(model: PathBuf, sounds: &Receiver<Sound>) -> anyhow::Result<()> {
     let mut ear = Ear::open(model)?;
     let runs_on = ear.runs_on();
     say(&Heard::Ready { runs_on })?;
-    while let Some(samples) = ear.follow(sounds)? {
-        let is_silent = samples.iter().all(|sample| *sample == 0.0);
-        say(&match (samples.is_empty(), is_silent) {
-            (true, _) => Heard::Text(String::new()),
-            (_, true) => Heard::Failed(Trouble::OnlySilence),
-            _ => Heard::Text(ear.hear(&samples)?),
+    while let Some(samples) = ear.follow(sounds, |heard| drop(say(&heard))) {
+        say(&match without_words(&samples) {
+            Some(heard) => heard,
+            None => Heard::Text(ear.hear(&samples)?),
         })?;
     }
     Ok(())

@@ -34,6 +34,7 @@ extension EnvironmentValues {
 
 struct Shell: View {
     let host: PageHost
+    let acts: Acts
     @State var sidebarOut: Bool
     @Binding var place: Place
     @GestureState private var pulled: CGFloat = 0
@@ -52,6 +53,9 @@ struct Shell: View {
             }
         }
         .background(look.ink.ignoresSafeArea())
+        .modifier(Asking(acts: acts))
+        .environment(acts)
+        .onChange(of: acts.left) { place = .newThread }
         .animation(Motion.usual, value: sidebarOut)
         .onChange(of: place) { _, now in
             if case .thread(let thread) = now {

@@ -1,4 +1,4 @@
-use crate::{Sound, say};
+use crate::Sound;
 use meh_proto::speech::Heard;
 use std::{path::PathBuf, sync::mpsc::Receiver};
 use transcribe_cpp::{
@@ -28,7 +28,11 @@ impl Ear {
         self.session.model().backend()
     }
 
-    pub fn follow(&mut self, sounds: &Receiver<Sound>) -> anyhow::Result<Option<Vec<f32>>> {
+    pub fn follow(
+        &mut self,
+        sounds: &Receiver<Sound>,
+        mut tells: impl FnMut(Heard),
+    ) -> Option<Vec<f32>> {
         let mut stream = match self.writes_along.then(|| stream(&mut self.session)) {
             Some(Ok(stream)) => Some(stream),
             Some(Err(error)) => {
@@ -40,19 +44,19 @@ impl Ear {
         let mut all = vec![];
         loop {
             let Ok(first) = sounds.recv() else {
-                return Ok(None);
+                return None;
             };
             let written = all.len();
             for sound in std::iter::once(first).chain(sounds.try_iter()) {
                 match sound {
                     Sound::Part(samples) => all.extend(samples),
-                    Sound::End => return Ok(Some(all)),
+                    Sound::End => return Some(all),
                 }
             }
             let Some(writes) = &mut stream else { continue };
             match writes.feed(&all[written..]) {
                 Ok(update) if update.committed_changed => {
-                    say(&Heard::SoFar(writes.text().full.trim().to_owned()))?;
+                    tells(Heard::SoFar(writes.text().full.trim().to_owned()));
                 }
                 Ok(_) => {}
                 Err(error) => {
