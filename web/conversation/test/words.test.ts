@@ -189,12 +189,12 @@ test("attachments say what made them", () => {
   assert.equal(words(madeBy("show")), "");
 });
 
-test("a gallery says how many it has from where", () => {
+test("a gallery says where its pictures are from, and nothing when it doesn't know", () => {
   const block: Block = { type: "image", mime: "image/png", data: { base64: "" } };
   const pictures = (by: Step | string, n: number) => Array.from({ length: n }, (_, i) => ({ block, by, key: `${i}`, ref: { seq: 1, index: i } }));
   assert.equal(words(gallery(pictures("preview", 3))), "3 screenshots from Preview");
   assert.equal(words(gallery([...pictures("preview", 1), ...pictures({ id: "1", action: "run", subject: "cargo bench", status: "done" }, 2)])), "1 screenshot from Preview, 2 images from `cargo bench`");
-  assert.equal(words(gallery(pictures("show", 2))), "2 images");
+  assert.equal(words(gallery(pictures("show", 2))), "");
 });
 
 test("a folded question is the sentence that asks", () => {

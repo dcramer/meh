@@ -135,7 +135,8 @@ doesn't change.** Someone who knows one app should read the other without learni
   something needs you. Don't use it to decorate, or for a button.
 - **Filled is for you, and an outline is the agent's.** A dot is `needs-you` when an agent asked something, `failed`
   when it stopped, and `news` when there's something you haven't read. A grey outline is work that goes on without you,
-  and it's dashed when that's later. Nothing means that nobody has to do anything.
+  and it's dashed when that's later. Nothing means that nobody has to do anything. It's one ring everywhere: in the
+  sidebar, on what runs in a conversation and on a plan's steps.
 - **A mark flashes while its agent works, and only then.** An agent that asked and works on is a flashing amber dot.
   Once it can't go on without you, the dot is solid. What waits stays still.
 - **In the sidebar, marks are on the right,** in one column. Point at a row and its menu takes the mark's place.
@@ -173,6 +174,8 @@ menu shows at most five: the one that's chosen, then what was used last. What ad
 in [`find.rs`](crates/meh-client/src/find.rs) says when, for every menu, for the pages in settings and for the sidebar.
 
 ## Elevation & Depth
+
+What you said has a lighter ground than what the agent made, so you find it when you scroll.
 
 No shadows. A lighter ground groups things, and a popup also gets a `line` around it. A toast is `text` with `ink` on
 it, like the main button: dark by day, pale by night. What happened is on top, and why is quieter below.

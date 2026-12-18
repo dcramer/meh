@@ -654,6 +654,61 @@ test("pictures take their place before they arrive, and a click looks at them", 
   assert.deepEqual(await tab.run("return [document.querySelector('.viewer').open, document.activeElement === tile]"), [false, true]);
 });
 
+test("pictures side by side are as tall as each other, and whole", async () => {
+  for (const width of [1000, 390]) {
+    const { tab } = await host.open("gallery", {
+      width,
+      height: 2400,
+      edit: (scene) => {
+        const pictures = scene.events.flatMap((event) => (event.kind === "shown" ? event.content : []));
+        const asked = scene.events.find((event) => event.kind === "user_message") as { content: unknown[] };
+        asked.content = [...asked.content, ...pictures.slice(1, 4)];
+      },
+    });
+    const rows = await tab.run<{ height: number; fits: boolean; off: number }[][]>(`return [...document.querySelectorAll(".tiles.several")].map((row) => [...row.children].map((tile) => {
+      const { width, height } = tile.getBoundingClientRect();
+      const image = tile.querySelector("img");
+      const box = (row.closest(".you .what") ?? row.closest(".gallery")).getBoundingClientRect();
+      const fits = tile.getBoundingClientRect().right <= box.right + 0.5;
+      return { height, fits, off: Math.abs(width / height - image.naturalWidth / image.naturalHeight) };
+    }))`);
+    assert.equal(rows.length, 3);
+    for (const row of rows) {
+      const heights = row.map(({ height }) => height);
+      assert.ok(Math.max(...heights) - Math.min(...heights) < 1, `${width}: ${heights}`);
+      assert.ok(row.every(({ fits }) => fits), `${width}: sticks out`);
+      assert.ok(row.every(({ off }) => off < 0.03), `${width}: ${row.map(({ off }) => off)}`);
+    }
+    await tab.close();
+  }
+});
+
+test("what runs is marked alike, and what runs beside the agent is the next line", async () => {
+  const { tab, scene } = await host.open("queue");
+  await teller(tab, scene)({ kind: "background", tasks: [{ id: "b1", subject: "Run the whole test suite" }] });
+  const marks = await tab.run<string[]>(`return [".now-line .mark", ".background .mark", ".plan .doing .mark"].map((all) => document.querySelector(all + " .icon").innerHTML)`);
+  assert.equal(new Set(marks).size, 1, marks.join("\n"));
+  const flashes = await tab.run<string[]>(`return [".now-line", ".background", ".plan"].filter((all) => document.querySelector(all + " .icon.is-running"))`);
+  assert.deepEqual(flashes, [".now-line"]);
+  const apart = await tab.run<number>(`const top = (all) => document.querySelector(all).getBoundingClientRect().top; return top(".background .act:not([hidden])") - top(".now-line .act")`);
+  assert.equal(apart, 24);
+  const rows = await tab.run<number[]>(`return [...document.querySelectorAll(".plan li")].map((row) => row.getBoundingClientRect().height)`);
+  assert.ok(rows.every((height) => height === 20), `${rows}`);
+});
+
+test("a step by itself has its time beside it, and steps in a list have theirs in a column", async () => {
+  const { tab, scene } = await host.open("running");
+  const tell = teller(tab, scene);
+  await tell({ kind: "agent_message", id: "m8", content: [{ type: "text", text: "One more." }] });
+  await tell({ kind: "step", id: "s8", action: "run", subject: "cargo bench", status: "running" });
+  await tell({ kind: "step", id: "s8", action: "run", subject: "cargo bench", status: "done" }, undefined, 113_000);
+  const gap = await tab.run<number>(`
+    const row = [...document.querySelectorAll(".steps .step-line")].find((one) => one.textContent.includes("cargo bench"));
+    const words = document.createRange(); words.selectNodeContents(row.querySelector(".said"));
+    return row.querySelector(".took").getBoundingClientRect().left - words.getBoundingClientRect().right`);
+  assert.ok(gap > 0 && gap < 12, `${gap}`);
+});
+
 test("a message has its own copy button, with the keyboard too, and a long one of yours is cut", async () => {
   const { tab } = await host.open("finished", {
     edit: (scene) => {

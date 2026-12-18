@@ -6,6 +6,10 @@ import * as words from "./words.ts";
 
 const MOST_TILES = 4;
 const TALLEST_PX = 240;
+const GAP_PX = 6;
+const NARROWEST = 0.45;
+const WIDEST = 3;
+const UNKNOWN = 4 / 3;
 
 export class GalleryView implements ItemView {
   readonly el: HTMLElement;
@@ -46,7 +50,10 @@ export class Tiles {
     this.#pictures = pictures;
     const shown = pictures.slice(0, MOST_TILES);
     this.el.className = `tiles ${pictures.length === 1 ? "one" : "several"}`;
-    this.el.style.setProperty("--tiles", String(shown.length));
+    const across = shown.reduce((sum, picture) => sum + shapeInRow(picture), 0);
+    const gaps = GAP_PX * (shown.length - 1);
+    this.el.style.width = pictures.length === 1 ? "" : `min(var(--row), ${Math.round(across * TALLEST_PX + gaps)}px)`;
+    this.el.style.setProperty("--tall", `round(down, min(${TALLEST_PX}px, (var(--row) - ${gaps}px) / ${across}), 1px)`);
     shown.forEach((picture, i) => {
       const from = src(picture);
       let tile = this.#drawn.get(picture.key);
@@ -81,9 +88,17 @@ export class Tiles {
   }
 }
 
-function shape(tile: HTMLElement, { block }: Picture, alone: boolean) {
-  const size = block.type === "image" ? block.size : undefined;
+const sizeOf = ({ block }: Picture) => (block.type === "image" ? block.size : undefined);
+
+function shapeInRow(picture: Picture): number {
+  const size = sizeOf(picture);
+  return size ? Math.min(WIDEST, Math.max(NARROWEST, size.width / size.height)) : UNKNOWN;
+}
+
+function shape(tile: HTMLElement, picture: Picture, alone: boolean) {
+  const size = sizeOf(picture);
   tile.classList.toggle("unsized", alone && !size);
+  tile.style.flexGrow = alone ? "" : String(shapeInRow(picture));
   tile.style.aspectRatio = alone && size ? `${size.width} / ${size.height}` : "";
   tile.style.width = alone && size ? `${Math.min(size.width, (TALLEST_PX * size.width) / size.height)}px` : "";
 }

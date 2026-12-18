@@ -135,7 +135,7 @@ const catchingUp = el("div", { class: "entry line", hidden: true }, el("span"), 
 const earlier = el("div", { class: "entry line", hidden: true }, el("span"), el("div", { class: "on-its-way" }, "Loading."));
 const column = el("main", {}, earlier, conversation.el, onItsWay.el, background.el, waits.el, heldLine.el, catchingUp);
 const latest = el("button", { class: "latest", hidden: true, onclick: () => scroll.toBottom() }, icon("down"), el("span"));
-const box = el("div", { class: "scroll" }, column, el("div", { class: "fade" }));
+const box = el("div", { class: "scroll" }, el("div", { class: "fade-top" }), column, el("div", { class: "fade" }));
 box.tabIndex = -1;
 const root = document.documentElement;
 const answer = (call: Call) => {

@@ -4,7 +4,7 @@ import type { Id, Wait, WakeUp } from "./proto.ts";
 import { goesOn, waiting } from "./words.ts";
 
 function lineOf(...said: (string | HTMLElement)[]): HTMLElement {
-  return el("div", { class: "entry line" }, el("span", { class: "mark" }, icon("wait")), el("div", {}, ...said));
+  return el("div", { class: "entry line" }, el("span", { class: "mark" }, icon("later")), el("div", {}, ...said));
 }
 
 export class Waits {

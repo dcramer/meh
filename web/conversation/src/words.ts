@@ -255,7 +255,9 @@ export function gallery(pictures: Picture[]): Part[] {
     if (known) known.count++;
     else same.set(key, { noun, from, count: 1 });
   }
-  return listed([...same.values()].map(({ noun, from, count: n }) => [count(n, noun), ...(from ? [" from ", from] : [])]));
+  const all = [...same.values()];
+  if (all.every(({ from }) => !from)) return [];
+  return listed(all.map(({ noun, from, count: n }) => [count(n, noun), ...(from ? [" from ", from] : [])]));
 }
 
 export const unanswered = (question: string, agent: string): Part[] => [`${agent} asked, “`, { said: question }, "” It stopped before you answered."];

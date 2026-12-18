@@ -62,6 +62,6 @@ export const frame = "await new Promise(requestAnimationFrame); await new Promis
 
 export function teller(tab: Tab, scene: { events: Event[]; summary: Summary }) {
   let seq = scene.events.length;
-  return (kind: EventKind, change: Partial<Summary> = {}) =>
-    tab.run(`meh.append(${JSON.stringify({ seq: ++seq, at_ms: Date.now(), ...kind })}, ${JSON.stringify({ ...scene.summary, ...change, seq })}); ${frame}`);
+  return (kind: EventKind, change: Partial<Summary> = {}, laterMs = 0) =>
+    tab.run(`meh.append(${JSON.stringify({ seq: ++seq, at_ms: Date.now() + laterMs, ...kind })}, ${JSON.stringify({ ...scene.summary, ...change, seq })}); ${frame}`);
 }
