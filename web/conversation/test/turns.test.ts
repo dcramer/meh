@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Item, type ItemOf, type Turn, lead, stateOf, stillIn, stretches } from "../src/items.ts";
+import type { Sending } from "../src/bridge.ts";
 import type { Block, Event, EventKind, PrCard, SubthreadEnd, SubthreadNow } from "../src/proto.ts";
 import { Turns } from "../src/turns.ts";
 import { Log } from "../src/log.ts";
@@ -720,4 +721,28 @@ test("what was found is somewhere in the conversation, also when it's folded or 
   assert.deepEqual(spot(7), [0, "answer q", null]);
   assert.deepEqual(spot(10), [0, null, null], "nothing shows it, so it's the turn before");
   assert.deepEqual(spot(12), [1, "12", "1"], "another turn's step can have the same ID");
+});
+
+const sent = (id: string, words = "Also the docs", at_ms = 0): Sending => ({ id, at_ms, queued: true, starts: false, goes_back: false, busy: true, waits: null, not_sent: null, content: [{ type: "text", text: words }] });
+
+test("a message that an older worker gave an ID of its own isn't there twice", () => {
+  const turns = turnsOf(started);
+  const [first, second] = [sent("mine"), sent("mine too")];
+  assert.ok(turns.isStillSending(first));
+  turns.apply({ seq: 2, at_ms: 1000, ...queued("theirs", "Also the docs") });
+  assert.ok(!turns.isStillSending(first));
+  assert.ok(turns.isStillSending(second), "the same words sent again are another message");
+  turns.apply({ seq: 3, at_ms: 2000, ...queued("theirs too", "Also the docs") });
+  assert.ok(!turns.isStillSending(second));
+  assert.ok(!turns.isStillSending(first));
+});
+
+test("the same words from before, or that arrived as another message of yours, aren't what's being sent", () => {
+  const turns = turnsOf(started);
+  const [first, second] = [sent("mine"), sent("mine too")];
+  turns.isStillSending(first);
+  turns.apply({ seq: 2, at_ms: 1000, ...queued("mine", "Also the docs") });
+  assert.ok(!turns.isStillSending(first));
+  assert.ok(turns.isStillSending(second));
+  assert.ok(turns.isStillSending(sent("later", "Also the docs", MINUTE)));
 });

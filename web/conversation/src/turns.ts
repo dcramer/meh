@@ -34,6 +34,9 @@ export function moved(queue: readonly Queued[], { message, before }: Move): Queu
   return others.toSpliced(at < 0 ? others.length : at, 0, one);
 }
 
+export const textOf = (content: Block[]) => content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n\n");
+
+const CLOCKS_DIFFER_MS = 5000;
 const NOTHING_FOR_YOU = /^\W*nothing for you\W*$/i;
 
 const ARCHIVED: Record<string, string> = {
@@ -53,7 +56,9 @@ export class Turns {
   readonly queue: Queued[] = [];
   readonly waits: Wait[] = [];
   wakeUps: readonly WakeUp[] = [];
-  readonly #heard = new Set<Id>();
+  readonly #heard = new Map<Id, { text: string; at: number; isYours: boolean }>();
+  readonly #sent = new Set<Id>();
+  readonly #arrivedAs = new Map<Id, Id>();
   #isTold = false;
   background: Task[] = [];
   asideRev = 0;
@@ -86,8 +91,24 @@ export class Turns {
     return [...this.#questions.values()].at(-1) ?? null;
   }
 
-  isStillSending({ id, starts }: Sending): boolean {
-    return starts ? !this.#isTold : !this.#heard.has(id);
+  isStillSending(message: Sending): boolean {
+    this.#sent.add(message.id);
+    if (message.starts) return !this.#isTold;
+    return !this.#heard.has(message.id) && !this.#hasAnotherId(message);
+  }
+
+  #hasAnotherId({ id, at_ms, content, waits, not_sent }: Sending): boolean {
+    if (this.#arrivedAs.has(id)) return true;
+    if (waits !== null || not_sent !== null) return false;
+    const taken = new Set(this.#arrivedAs.values());
+    const text = textOf(content);
+    for (const [other, heard] of this.#heard) {
+      const isFree = heard.isYours && !this.#sent.has(other) && !taken.has(other);
+      if (!isFree || heard.text !== text || heard.at < at_ms - CLOCKS_DIFFER_MS) continue;
+      this.#arrivedAs.set(id, other);
+      return true;
+    }
+    return false;
   }
 
   get hasRunningSubthread(): boolean {
@@ -122,7 +143,7 @@ export class Turns {
         break;
       case "user_message": {
         const { id, device, from: sender } = event;
-        this.#heard.add(id);
+        this.#heard.set(id, { text: textOf(event.content), at, isYours: device !== null });
         this.#isTold ||= device !== null;
         const message: Queued = { id, from: device === null ? "thread" : "you", ...(sender && { sender }), content: withoutIntroduction(event.content, sender), seq };
         if (event.queued) {
