@@ -78,7 +78,7 @@ function saysWhenAToolIsDone(thread) {
 
 const SIGNS_IN = /^CLAUDE_CODE_(USE_|SKIP_\w+_AUTH$|OAUTH_|API_KEY_|CLIENT_)/;
 
-function environment({ claude, config_dir, as_it_is, api_key, env }) {
+function environment({ claude, config_dir, as_it_is, on_plan, api_key, env }) {
   const result = { ...process.env, ...env };
   const inClaudeCode = 'CLAUDECODE' in result;
   for (const name of Object.keys(result)) {
@@ -88,6 +88,10 @@ function environment({ claude, config_dir, as_it_is, api_key, env }) {
   if (!as_it_is) {
     delete result.ANTHROPIC_API_KEY;
     delete result.ANTHROPIC_AUTH_TOKEN;
+  }
+  if (keepsToOneAccount({ as_it_is, on_plan })) {
+    delete result.ANTHROPIC_BASE_URL;
+    delete result.ANTHROPIC_UNIX_SOCKET;
   }
   if (api_key) {
     result.ANTHROPIC_API_KEY = api_key;
@@ -112,6 +116,8 @@ const OTHER_WAYS_TO_PAY = [
   'CLAUDE_CODE_USE_GATEWAY',
 ];
 
+const ANTHROPICS_OWN_ADDRESS = 'https://api.anthropic.com';
+
 const keepsToOneAccount = ({ as_it_is, on_plan }) => !as_it_is || on_plan;
 
 function paying(params) {
@@ -122,6 +128,7 @@ function paying(params) {
     return { env: { CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: '1' }, settingsDelivery };
   }
   const env = Object.fromEntries(OTHER_WAYS_TO_PAY.map((name) => [name, '']));
+  env.ANTHROPIC_BASE_URL = ANTHROPICS_OWN_ADDRESS;
   if (!as_it_is) env.CLAUDE_CODE_OAUTH_TOKEN = '';
   if (api_key) env.ANTHROPIC_API_KEY = api_key;
   return { settings: { apiKeyHelper: '', env }, settingsDelivery };
@@ -257,7 +264,7 @@ const find = (thread) => {
 };
 
 async function inspect(params, read) {
-  const { inbox, claude } = open({ ...params, folder: params.folder ?? process.cwd() });
+  const { inbox, claude } = open({ ...params, folder: import.meta.dirname });
   try {
     return await read(claude);
   } finally {

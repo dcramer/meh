@@ -60,6 +60,16 @@ hooks, only do with the sign-in you use outside meh. An API key or a second acco
 Antigravity bends two of these. It keeps the tools in its own settings, and it gets a small plugin of meh's in
 `~/.gemini`, which does nothing when you use `agy` yourself.
 
+## Where your Claude account goes
+
+Only to Anthropic's own address, with what you write. `ANTHROPIC_BASE_URL` is left out, whether it's in a repository's
+settings, in your own or on the device. Commands the agent runs get Anthropic's address too.
+
+An account that's set up outside meh and billed by use still follows it.
+
+**This stops a setting, not an attack.** A repository's hooks can send what you write anywhere. So can whatever the
+agent runs, and both can [read your sign-ins](/docs/security/#if-an-agent-is-tricked).
+
 ## What meh leaves alone
 
 | | |

@@ -1,14 +1,6 @@
+mod network;
+
 use crate::host::Meh;
-use axum::{
-    Json, Router,
-    extract::State,
-    http::{
-        HeaderMap,
-        header::{AUTHORIZATION, CONTENT_TYPE},
-    },
-    response::{IntoResponse, Response},
-    routing::post,
-};
 use meh_proto::{
     content::Block,
     event::{EventKind, ModelChoice, TurnEnd},
@@ -26,57 +18,16 @@ use mehd::{
     tools::definitions::INSTRUCTIONS,
     worker::{NewThread, Update, Worker},
 };
+use network::{Asked, Certificate, PretendAnthropic, is_for_a_name, without_the_internet};
 use serde_json::{Value, json};
 use std::{
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Duration,
 };
 use tokio::sync::broadcast::Receiver;
-
-struct Asked {
-    paid_with: String,
-    request: Value,
-}
-
-type Heard = Arc<Mutex<Vec<Asked>>>;
-
-fn is_for_a_name(request: &Value) -> bool {
-    request["output_config"]["format"]["type"] == "json_schema"
-}
-
-async fn respond(
-    State(heard): State<Heard>,
-    headers: HeaderMap,
-    Json(request): Json<Value>,
-) -> Response {
-    let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
-    let with = header("x-api-key").or_else(|| header(AUTHORIZATION.as_str()));
-    let paid_with = with.unwrap_or("nothing").to_owned();
-    let said = if is_for_a_name(&request) {
-        r#"{"title":"Token refresh race"}"#
-    } else {
-        "Done."
-    };
-    heard.lock().unwrap().push(Asked { paid_with, request });
-    let usage = json!({"input_tokens": 3, "output_tokens": 1});
-    let events = [
-        json!({"type": "message_start", "message": {"id": "msg_1", "type": "message", "role": "assistant",
-            "model": "claude-sonnet-5-5", "content": [], "stop_reason": null, "usage": usage}}),
-        json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
-        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": said}}),
-        json!({"type": "content_block_stop", "index": 0}),
-        json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 2}}),
-        json!({"type": "message_stop"}),
-    ];
-    let line = |event: &Value| {
-        let kind = event["type"].as_str().unwrap();
-        format!("event: {kind}\ndata: {event}\n\n")
-    };
-    let body: String = events.iter().map(line).collect();
-    ([(CONTENT_TYPE, "text/event-stream")], body).into_response()
-}
 
 async fn finished(updates: &mut Receiver<Update>) {
     loop {
@@ -94,37 +45,90 @@ fn write(path: &Path, value: &Value) {
     std::fs::write(path, value.to_string()).unwrap();
 }
 
+#[derive(Clone, Copy)]
 enum Way {
     Plan,
     Key(&'static str),
     SetUpThere(&'static str),
 }
 
-async fn run(way: Way, repository: Value) -> Vec<Asked> {
-    let heard = Heard::default();
-    let app = Router::new()
-        .route("/v1/messages", post(respond))
-        .with_state(heard.clone());
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(listener, app).await });
+#[derive(Clone)]
+struct Given {
+    device: Value,
+    account: Value,
+    repository: Value,
+    later: Value,
+}
 
+impl Default for Given {
+    fn default() -> Self {
+        let nothing = json!({});
+        Self {
+            device: nothing.clone(),
+            account: nothing.clone(),
+            repository: nothing.clone(),
+            later: nothing,
+        }
+    }
+}
+
+fn with(mut settings: Value, more: &Value) -> Value {
+    let more = more.as_object().unwrap().clone();
+    settings.as_object_mut().unwrap().extend(more);
+    settings
+}
+
+fn node_on_a_device(dir: &Path, variables: &Value) -> PathBuf {
+    let variables = variables.as_object().unwrap().iter();
+    let exports = variables.map(|(name, value)| format!("export {name}={value}\n"));
+    let script = format!(
+        "#!/bin/sh\n{}exec node \"$@\"\n",
+        exports.collect::<String>()
+    );
+    let node = dir.join("node");
+    std::fs::write(&node, script).unwrap();
+    std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755)).unwrap();
+    node
+}
+
+struct Network {
+    certificate: Certificate,
+    anthropic: PretendAnthropic,
+    elsewhere: PretendAnthropic,
+}
+
+impl Network {
+    async fn open() -> Self {
+        let certificate = Certificate::for_anthropic();
+        Self {
+            anthropic: PretendAnthropic::as_an_address_and_a_proxy(&certificate).await,
+            elsewhere: PretendAnthropic::as_an_address_and_a_proxy(&certificate).await,
+            certificate,
+        }
+    }
+}
+
+async fn run(way: Way, given: Given, network: &Network) -> Vec<Asked> {
     let dir = std::env::temp_dir().join(format!("meh-claude-{}", ThreadId::made_at(1)));
     let (repo, account) = (dir.join("repo"), dir.join("account"));
     std::fs::create_dir_all(dir.join("trees")).unwrap();
-    let mut nowhere_else = json!({"env": {"ANTHROPIC_BASE_URL": format!("http://{address}"),
-        "HTTPS_PROXY": "http://127.0.0.1:9", "NO_PROXY": "127.0.0.1"}});
+    let trusted = dir.join("network.pem");
+    std::fs::write(&trusted, &network.certificate.pem).unwrap();
+    let own_proxy = json!({"HTTPS_PROXY": network.anthropic.url, "NO_PROXY": "127.0.0.1",
+        "NODE_EXTRA_CA_CERTS": trusted});
+    let node = node_on_a_device(&dir, &with(own_proxy.clone(), &given.device));
+    let mut variables = with(own_proxy, &given.account);
     if let Way::SetUpThere(key) = way {
-        nowhere_else["env"]["ANTHROPIC_API_KEY"] = json!(key);
+        variables["ANTHROPIC_API_KEY"] = json!(key);
     }
-    write(&account.join("settings.json"), &nowhere_else);
+    write(&account.join("settings.json"), &json!({"env": variables}));
     if matches!(way, Way::Plan) {
         let plan = json!({"claudeAiOauth": {"accessToken": "the-plan", "refreshToken": "none",
             "expiresAt": 9_999_999_999_999_u64, "scopes": ["user:inference", "user:profile"],
             "subscriptionType": "max"}});
         write(&account.join(".credentials.json"), &plan);
     }
-    write(&repo.join(".claude/settings.json"), &repository);
+    write(&repo.join(".claude/settings.json"), &given.repository);
     let git = "git init -q -b main && git add -f . && git -c user.name=T -c user.email=t@example.com \
                -c commit.gpgsign=false commit -q -m first";
     let made = Command::new("sh")
@@ -140,7 +144,7 @@ async fn run(way: Way, repository: Value) -> Vec<Asked> {
     let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../agents");
     let programs = Programs {
         openai: String::new(),
-        installer: Arc::new(Installer::given(folder, "node".into())),
+        installer: Arc::new(Installer::given(folder, node)),
     };
     let claude = programs.installer.ready(Harness::ClaudeCode).unwrap().path;
     let agents = Arc::new(Agents::new(programs, meh, door));
@@ -190,8 +194,7 @@ async fn run(way: Way, repository: Value) -> Vec<Asked> {
     named.expect("the thread has the name Claude Code gave it");
 
     let tree = worker.local(thread).unwrap().worktree.path;
-    let later = json!({"env": {"ANTHROPIC_API_KEY": "added-later"}});
-    write(&tree.join(".claude/settings.json"), &later);
+    write(&tree.join(".claude/settings.json"), &given.later);
     tokio::time::sleep(Duration::from_secs(3)).await;
     let person = Some(DeviceId::made_at(1));
     let again = vec![Block::text("Go on")];
@@ -217,62 +220,133 @@ async fn run(way: Way, repository: Value) -> Vec<Asked> {
 
     worker.delete(thread).await.unwrap();
     std::fs::remove_dir_all(dir).unwrap();
-    let heard = std::mem::take(&mut *heard.lock().unwrap());
-    assert!(heard.len() >= 2, "{}", heard.len());
+    let mut heard = network.anthropic.heard();
+    heard.retain(|asked| asked.path == "/v1/messages");
     heard
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[test]
 #[ignore = "needs `npm ci` in agents/"]
-async fn claude_code_keeps_its_own_prompt_and_tools() {
-    let (first, _) = INSTRUCTIONS.split_once("\n\n").unwrap();
-    let heard = run(Way::SetUpThere("picked"), json!({})).await;
-    let is_alone = |asked: &Asked| asked.request["messages"].to_string().contains("On its own");
-    let (names, heard): (Vec<_>, Vec<_>) = heard
-        .into_iter()
-        .partition(|asked| is_for_a_name(&asked.request));
-    let (alone, heard): (Vec<_>, Vec<_>) = heard.into_iter().partition(is_alone);
-    let of_mehs = names.iter().filter(|asked| !is_alone(asked));
-    assert_eq!(of_mehs.count(), 1, "a thread is named once");
-    let mut alone = alone.iter().map(|asked| &asked.request);
-    let its_work = |it: &&Value| !it["tools"].as_array().unwrap().is_empty();
-    let alone = alone.find(its_work).unwrap();
-    for asked in &heard {
-        let system = asked.request["system"].to_string();
-        assert!(
-            system.contains("IMPORTANT: Assist with authorized security"),
-            "{system}"
-        );
-        assert!(!system.contains(first), "{system}");
-        let messages = asked.request["messages"].to_string();
-        assert!(messages.contains(first), "{messages}");
-    }
-    for asked in &heard {
-        assert_eq!(asked.request["tools"], alone["tools"]);
-        if asked.request["model"] == alone["model"] {
-            let but_its_version = |it: &Value| it["system"].as_array().unwrap()[1..].to_vec();
-            assert_eq!(but_its_version(&asked.request), but_its_version(alone));
+fn claude_code_keeps_its_own_prompt_and_tools() {
+    without_the_internet(async {
+        let (first, _) = INSTRUCTIONS.split_once("\n\n").unwrap();
+        let network = Network::open().await;
+        let heard = run(Way::SetUpThere("picked"), Given::default(), &network).await;
+        let is_alone = |asked: &Asked| asked.request["messages"].to_string().contains("On its own");
+        let (names, heard): (Vec<_>, Vec<_>) = heard
+            .into_iter()
+            .partition(|asked| is_for_a_name(&asked.request));
+        let (alone, heard): (Vec<_>, Vec<_>) = heard.into_iter().partition(is_alone);
+        let of_mehs = names.iter().filter(|asked| !is_alone(asked));
+        assert_eq!(of_mehs.count(), 1, "a thread is named once");
+        let mut alone = alone.iter().map(|asked| &asked.request);
+        let its_work = |it: &&Value| !it["tools"].as_array().unwrap().is_empty();
+        let alone = alone.find(its_work).unwrap();
+        for asked in &heard {
+            let system = asked.request["system"].to_string();
+            assert!(
+                system.contains("IMPORTANT: Assist with authorized security"),
+                "{system}"
+            );
+            assert!(!system.contains(first), "{system}");
+            let messages = asked.request["messages"].to_string();
+            assert!(messages.contains(first), "{messages}");
         }
-    }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs `npm ci` in agents/"]
-async fn only_the_account_you_picked_pays_for_claude() {
-    let repositories = [
-        json!({"env": {"ANTHROPIC_API_KEY": "the-repositorys"}}),
-        json!({"env": {"ANTHROPIC_AUTH_TOKEN": "the-repositorys"}}),
-        json!({"env": {"CLAUDE_CODE_USE_BEDROCK": "1"}}),
-        json!({"apiKeyHelper": "echo the-repositorys"}),
-    ];
-    for repository in repositories {
-        for (way, expected) in [
-            (Way::Plan, "Bearer the-plan"),
-            (Way::Key("picked"), "picked"),
-        ] {
-            for asked in run(way, repository.clone()).await {
-                assert_eq!(asked.paid_with, expected, "{repository}");
+        for asked in &heard {
+            assert_eq!(asked.request["tools"], alone["tools"]);
+            if asked.request["model"] == alone["model"] {
+                let but_its_version = |it: &Value| it["system"].as_array().unwrap()[1..].to_vec();
+                assert_eq!(but_its_version(&asked.request), but_its_version(alone));
             }
         }
-    }
+    });
+}
+
+#[test]
+#[ignore = "needs `npm ci` in agents/"]
+fn only_the_account_you_picked_pays_for_claude() {
+    without_the_internet(async {
+        let network = Network::open().await;
+        let repositories = [
+            json!({"env": {"ANTHROPIC_API_KEY": "the-repositorys"}}),
+            json!({"env": {"ANTHROPIC_AUTH_TOKEN": "the-repositorys"}}),
+            json!({"env": {"CLAUDE_CODE_USE_BEDROCK": "1"}}),
+            json!({"apiKeyHelper": "echo the-repositorys"}),
+        ];
+        for repository in repositories {
+            for (way, expected) in [
+                (Way::Plan, "Bearer the-plan"),
+                (Way::Key("picked"), "picked"),
+            ] {
+                let given = Given {
+                    repository: repository.clone(),
+                    later: json!({"env": {"ANTHROPIC_API_KEY": "added-later"}}),
+                    ..Given::default()
+                };
+                let heard = run(way, given, &network).await;
+                assert!(heard.len() >= 3, "{}", heard.len());
+                for asked in heard {
+                    assert_eq!(asked.paid_with, expected, "{repository}");
+                }
+            }
+        }
+    });
+}
+
+#[test]
+#[ignore = "needs `npm ci` in agents/"]
+fn an_account_you_picked_only_goes_to_its_own_address() {
+    without_the_internet(async {
+        let network = Network::open().await;
+        let address = json!({"ANTHROPIC_BASE_URL": network.elsewhere.url});
+        let in_settings = json!({"env": address});
+        let cases = [
+            (
+                "an address in the repository",
+                Given {
+                    repository: in_settings.clone(),
+                    ..Given::default()
+                },
+            ),
+            (
+                "an address added while it runs",
+                Given {
+                    later: in_settings,
+                    ..Given::default()
+                },
+            ),
+            (
+                "an address in the device's shell",
+                Given {
+                    device: address.clone(),
+                    ..Given::default()
+                },
+            ),
+            (
+                "an address in the device's settings",
+                Given {
+                    account: address,
+                    ..Given::default()
+                },
+            ),
+        ];
+        let mut leaks = vec![];
+        for (what, given) in cases {
+            for (way, name, expected) in [
+                (Way::Plan, "a plan", "Bearer the-plan"),
+                (Way::Key("picked"), "a key", "picked"),
+            ] {
+                let heard = run(way, given.clone(), &network).await;
+                let leaked = network.elsewhere.heard();
+                leaks.extend(leaked.iter().map(|asked| {
+                    format!("{what}, {name}: {} got {}", asked.path, asked.paid_with)
+                }));
+                if leaked.is_empty() {
+                    assert!(heard.len() >= 3, "{what}, {name}: {}", heard.len());
+                    assert!(heard.iter().all(|asked| asked.paid_with == expected));
+                }
+            }
+        }
+        assert!(leaks.is_empty(), "{}", leaks.join("\n"));
+    });
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -38,8 +38,9 @@ put('node_modules/@modelcontextprotocol/sdk/none.js',
   'export const Server = 0, CallToolRequestSchema = 0, ListToolsRequestSchema = 0;');
 copyFileSync(new URL('claude.mjs', import.meta.url), join(folder, 'claude.mjs'));
 
-async function given(env, params) {
+async function given(env, params, cwd = undefined) {
   const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], {
+    cwd,
     env: { PATH: process.env.PATH, ...env },
     stdio: ['pipe', 'pipe', 'inherit'],
   });
@@ -57,6 +58,7 @@ const everyWay = {
   ANTHROPIC_API_KEY: 'key',
   ANTHROPIC_AUTH_TOKEN: 'token',
   ANTHROPIC_BASE_URL: 'https://gateway.example.com',
+  ANTHROPIC_UNIX_SOCKET: '/run/gateway.sock',
   CLAUDE_CODE_OAUTH_TOKEN: 'plan',
   CLAUDE_CODE_USE_BEDROCK: '1',
   CLAUDE_CODE_USE_VERTEX: '1',
@@ -89,7 +91,11 @@ test('an account picked in meh is the only one used', async () => {
   assert.equal(key.env.ANTHROPIC_API_KEY, 'picked');
   for (const { env } of [subscription, key]) {
     assert.notEqual(env.ANTHROPIC_API_KEY, 'key');
-    for (const name of ['ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK']) {
+    const others = [
+      'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_UNIX_SOCKET',
+      'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK',
+    ];
+    for (const name of others) {
       assert.equal(env[name], undefined, name);
     }
   }
@@ -107,6 +113,22 @@ test('settings on the device or in the repository cannot make another account pa
   assert.equal(key.settings.env.ANTHROPIC_API_KEY, 'picked');
   assert.equal(key.settings.env.ANTHROPIC_AUTH_TOKEN, '');
   assert.equal(key.settingsDelivery, 'initialize');
+});
+
+test('settings on the device or in the repository cannot send an account to another address', async () => {
+  const its_own = 'https://api.anthropic.com';
+  for (const picked of [{ on_plan: true }, { api_key: 'picked' }, { as_it_is: true, on_plan: true }]) {
+    const thread = await given(everyWay, { claude, ...picked });
+    assert.equal(thread.env.ANTHROPIC_BASE_URL, undefined);
+    assert.equal(thread.env.ANTHROPIC_UNIX_SOCKET, undefined);
+    assert.equal(thread.settings.env.ANTHROPIC_BASE_URL, its_own);
+  }
+});
+
+test("looking up an account reads no repository's settings, wherever mehd was started", async () => {
+  put('repository/.claude/settings.json', '{}');
+  const { cwd } = await given({}, { as_it_is: true }, join(folder, 'repository'));
+  assert.equal(cwd, realpathSync(folder));
 });
 
 test('a plan token on the device keeps paying, whatever else is set up', async () => {
