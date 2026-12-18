@@ -13,8 +13,8 @@ impl Moment {
     pub fn lines(self, hour: i8) -> &'static [&'static str] {
         match (self, hour) {
             (Self::NewThread, 5..=11) => &["Good morning.", "Morning."],
-            (Self::NewThread, 12..=17) => &["Good afternoon.", "Afternoon."],
-            (Self::NewThread, 18..=22) => &["Good evening.", "Evening."],
+            (Self::NewThread, 12..=16) => &["Good afternoon.", "Afternoon."],
+            (Self::NewThread, 17..=22) => &["Good evening.", "Evening."],
             (Self::NewThread, _) => &["It's late.", "It's late. This can run while you sleep."],
             (Self::AllQuiet, _) => &[
                 "Nothing needs you.",
@@ -52,6 +52,12 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn evening_starts_at_five() {
+        assert!(Moment::NewThread.lines(16).contains(&"Afternoon."));
+        assert!(Moment::NewThread.lines(17).contains(&"Evening."));
     }
 
     #[test]
