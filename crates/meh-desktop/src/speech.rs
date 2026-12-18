@@ -1,175 +1,176 @@
-mod helper;
-mod written;
-
-pub use helper::{Helper, program};
-pub use written::Written;
-
-use meh_link::{
-    large::{Large, part_of},
-    release::FetchError,
-};
-use serde::{Deserialize, Serialize};
+use meh_proto::speech::{Heard, Order, Trouble};
 use std::{
     io,
     path::{Path, PathBuf},
+    process::Stdio,
+    time::Instant,
 };
+use tokio::{
+    io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader},
+    process::{Child, Command},
+    sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+    task::AbortHandle,
+};
+use tracing::Instrument as _;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Listener {
-    ParakeetUltra,
-    NemotronUnified,
+pub fn program() -> Option<PathBuf> {
+    let app = std::env::current_exe().ok()?;
+    let name = format!("meh-speech{}", std::env::consts::EXE_SUFFIX);
+    let program = app.parent()?.join("speech").join(name);
+    program.is_file().then_some(program)
 }
 
-impl Listener {
-    pub const ALL: [Self; 2] = [Self::ParakeetUltra, Self::NemotronUnified];
+#[derive(Debug)]
+pub struct Helper {
+    orders: UnboundedSender<Order>,
+    runs: AbortHandle,
+}
 
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::ParakeetUltra => "Parakeet Ultra",
-            Self::NemotronUnified => "Nemotron Unified",
-        }
+impl Helper {
+    pub fn start(
+        runtime: &tokio::runtime::Handle,
+        program: PathBuf,
+        model: PathBuf,
+    ) -> (Self, UnboundedReceiver<Heard>) {
+        let (orders, ordered) = unbounded_channel();
+        let (hears, heard) = unbounded_channel();
+        let span = tracing::info_span!("speech", ready_ms = tracing::field::Empty);
+        let run = async move {
+            let why = match start(&program, &model) {
+                Ok(child) => match run(child, ordered, &hears).await {
+                    Ok(()) => "it stopped by itself".to_owned(),
+                    Err(error) => error.to_string(),
+                },
+                Err(error) => error.to_string(),
+            };
+            tracing::warn!("exception.message" = why, "speech to text ended");
+            let _ = hears.send(Heard::Failed(Trouble::Engine(why)));
+        };
+        let runs = runtime.spawn(run.instrument(span)).abort_handle();
+        (Self { orders, runs }, heard)
     }
 
-    pub fn about(self) -> &'static str {
-        match self {
-            Self::ParakeetUltra => "Writes when you stop. The most accurate.",
-            Self::NemotronUnified => "Writes while you talk. Best at English.",
-        }
-    }
-
-    fn model(self) -> Large<'static> {
-        match self {
-            Self::ParakeetUltra => Large {
-                url: "https://huggingface.co/handy-computer/parakeet-ultra-gguf/resolve/a1539be1b849ea7463b88343e5277b373d0c4ea9/parakeet-ultra-Q4_K_M.gguf",
-                sum: "c69b7a5f9071a7afd8a1818ef7ae542c386c4b01ed0cac380c19a99947646bf9",
-                bytes: 486_280_096,
-            },
-            Self::NemotronUnified => Large {
-                url: "https://huggingface.co/handy-computer/nemotron-labs-unified-asr-0.6b-gguf/resolve/b4e9896606dea32ab54d35ad8751e54864fb1af2/nemotron-labs-unified-asr-0.6b-Q4_K_M.gguf",
-                sum: "60135c7fea8cfcce6df60da3edfc2de7cd372238b6dc32f8308d1e1b78eb3e21",
-                bytes: 485_229_440,
-            },
-        }
-    }
-
-    pub fn bytes(self) -> u64 {
-        self.model().bytes
-    }
-
-    fn file(self) -> &'static str {
-        let url = self.model().url;
-        url.rsplit_once('/').map_or(url, |(_, file)| file)
+    pub fn tell(&self, order: Order) {
+        let _ = self.orders.send(order);
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct Models {
-    folder: PathBuf,
-    from: Option<String>,
+impl Drop for Helper {
+    fn drop(&mut self) {
+        self.runs.abort();
+    }
 }
 
-impl Models {
-    pub fn new(app: &Path) -> Self {
-        Self {
-            folder: app.join("speech"),
-            from: std::env::var("MEH_SPEECH_MODELS").ok(),
-        }
-    }
+fn start(program: &Path, model: &Path) -> io::Result<Child> {
+    let mut command = std::process::Command::new(program);
+    crate::without_window(&mut command);
+    Command::from(command)
+        .arg(model)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+}
 
-    pub fn path(&self, listener: Listener) -> PathBuf {
-        self.folder.join(listener.file())
-    }
-
-    pub fn has(&self, listener: Listener) -> bool {
-        let found = std::fs::metadata(self.path(listener));
-        found.is_ok_and(|found| found.len() == listener.bytes())
-    }
-
-    pub async fn download(
-        &self,
-        listener: Listener,
-        mut tells: impl FnMut(u8),
-    ) -> Result<(), FetchError> {
-        tokio::fs::create_dir_all(&self.folder).await?;
-        let model = listener.model();
-        let mirrored = self
-            .from
-            .as_ref()
-            .map(|from| format!("{from}/{}", listener.file()));
-        let url = mirrored.as_deref().unwrap_or(model.url);
-        let mut last = None;
-        Large { url, ..model }
-            .fetch(&self.path(listener), |has| {
-                let percent = (has * 100 / listener.bytes()) as u8;
-                if last.replace(percent) != Some(percent) {
-                    tells(percent);
+async fn run(
+    mut child: Child,
+    mut ordered: UnboundedReceiver<Order>,
+    hears: &UnboundedSender<Heard>,
+) -> io::Result<()> {
+    let closed = || io::Error::from(io::ErrorKind::BrokenPipe);
+    let mut to = child.stdin.take().ok_or_else(closed)?;
+    let mut said = BufReader::new(child.stdout.take().ok_or_else(closed)?).lines();
+    let mut notes = BufReader::new(child.stderr.take().ok_or_else(closed)?).lines();
+    let started = Instant::now();
+    let mut stopped = None;
+    let mut notes_end = false;
+    loop {
+        tokio::select! {
+            order = ordered.recv() => {
+                let Some(order) = order else { return Ok(()) };
+                if order == Order::Stop {
+                    stopped = Some(Instant::now());
                 }
-            })
-            .await
-    }
-
-    pub fn remove_unused(&self, wanted: Option<Listener>) -> io::Result<()> {
-        let mut unused = Listener::ALL.to_vec();
-        unused.retain(|listener| Some(*listener) != wanted);
-        for listener in unused {
-            let model = self.path(listener);
-            for file in [part_of(&model), model] {
-                match std::fs::remove_file(file) {
-                    Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-                    _ => {}
+                let mut line = serde_json::to_vec(&order)?;
+                line.push(b'\n');
+                to.write_all(&line).await?;
+                to.flush().await?;
+            }
+            line = said.next_line() => {
+                let Some(line) = line? else {
+                    let status = child.wait().await?;
+                    return Err(io::Error::other(format!("it ended with {status}")));
+                };
+                let heard = serde_json::from_str(&line)?;
+                match &heard {
+                    Heard::Ready { runs_on } => {
+                        let ready_ms = started.elapsed().as_millis() as u64;
+                        tracing::Span::current().record("ready_ms", ready_ms);
+                        tracing::info!(ready_ms, runs_on, "speech to text is ready");
+                    }
+                    Heard::Text(_) => {
+                        let took_ms = stopped.take().map(|it| it.elapsed().as_millis() as u64);
+                        tracing::info!(took_ms, "turned speech into text");
+                    }
+                    Heard::Failed(trouble) => tracing::warn!(?trouble, "couldn't listen"),
+                    Heard::Level(_) | Heard::SoFar(_) => {}
+                }
+                if hears.send(heard).is_err() {
+                    return Ok(());
                 }
             }
+            note = notes.next_line(), if !notes_end => match note? {
+                Some(note) => tracing::debug!(note, "speech engine"),
+                None => notes_end = true,
+            },
         }
-        Ok(())
     }
 }
 
-pub fn why_not(error: &FetchError) -> String {
-    match error {
-        FetchError::Unreachable(_) | FetchError::Io(_) => error.to_string(),
-        FetchError::Download { .. } => "the download broke off".into(),
-        FetchError::Checksum(_) | FetchError::TooBig(_) => "what arrived isn't the model".into(),
-    }
-}
-
-pub fn used(wanted: Option<Listener>, there: &[Listener]) -> Option<Listener> {
-    let wanted = wanted?;
-    let has_it = there.contains(&wanted);
-    has_it.then_some(wanted).or_else(|| there.first().copied())
-}
-
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_last_one_goes_on_until_the_one_you_chose_is_there() {
-        use Listener::{NemotronUnified as Live, ParakeetUltra as Accurate};
-        assert_eq!(used(Some(Live), &[Accurate, Live]), Some(Live));
-        assert_eq!(used(Some(Live), &[Accurate]), Some(Accurate));
-        assert_eq!(used(Some(Live), &[]), None);
-        assert_eq!(used(None, &[Accurate, Live]), None, "it's off");
+    async fn next(heard: &mut UnboundedReceiver<Heard>) -> Heard {
+        meh_testing::soon(heard.recv()).await.unwrap()
     }
 
-    #[test]
-    fn only_the_one_you_use_stays_on_disk() {
-        let app = std::env::temp_dir().join(format!("meh-speech-{:x}", rand::random::<u64>()));
-        let models = Models::new(&app);
-        models.remove_unused(None).unwrap();
-        let paths = Listener::ALL.map(|listener| models.path(listener));
-        std::fs::create_dir_all(paths[0].parent().unwrap()).unwrap();
-        for path in &paths {
-            std::fs::write(part_of(path), "half").unwrap();
-            let whole = std::fs::File::create(path).unwrap();
-            whole.set_len(Listener::ALL[0].bytes()).unwrap();
+    fn pretend(text: &str) -> PathBuf {
+        let folder = format!("meh-speech-{:x}/meh-speech", rand::random::<u64>());
+        let program = std::env::temp_dir().join(folder);
+        crate::pretend::program(&program, text);
+        program
+    }
+
+    #[tokio::test]
+    async fn it_takes_orders_and_says_what_it_hears() {
+        let program = pretend(
+            "#!/bin/sh\necho '{\"ready\":{\"runs_on\":\"'$1'\"}}'\nwhile read order; do echo '{\"text\":'$order'}'; done\n",
+        );
+        let runtime = tokio::runtime::Handle::current();
+        let (helper, mut heard) = Helper::start(&runtime, program, "model".into());
+        helper.tell(Order::Start);
+        helper.tell(Order::Stop);
+        let runs_on = "model".to_owned();
+        assert_eq!(next(&mut heard).await, Heard::Ready { runs_on });
+        assert_eq!(next(&mut heard).await, Heard::Text("start".into()));
+        assert_eq!(next(&mut heard).await, Heard::Text("stop".into()));
+        drop(helper);
+        assert_eq!(heard.recv().await, None);
+    }
+
+    #[tokio::test]
+    async fn a_crash_is_said_and_not_waited_for() {
+        let runtime = tokio::runtime::Handle::current();
+        for program in [pretend("#!/bin/sh\nexit 3\n"), "/nowhere".into()] {
+            let (_helper, mut heard) = Helper::start(&runtime, program, "model".into());
+            let failed = next(&mut heard).await;
+            assert!(
+                matches!(failed, Heard::Failed(Trouble::Engine(_))),
+                "{failed:?}"
+            );
+            assert_eq!(heard.recv().await, None);
         }
-        assert!(models.has(Listener::ALL[0]));
-        assert!(!models.has(Listener::ALL[1]), "it isn't the right size");
-        models.remove_unused(Some(Listener::ALL[0])).unwrap();
-        assert!(paths[0].exists() && part_of(&paths[0]).exists());
-        assert!(!paths[1].exists() && !part_of(&paths[1]).exists());
-        models.remove_unused(None).unwrap();
-        assert!(!paths[0].exists() && !part_of(&paths[0]).exists());
     }
 }
