@@ -112,6 +112,11 @@ impl Actor {
         outputs.is_some_and(UnboundedReceiver::is_closed)
     }
 
+    pub(super) fn agent_has_last_words(&self) -> bool {
+        let outputs = self.agent.as_ref().map(|(_, outputs)| outputs);
+        self.agent_is_gone() && outputs.is_some_and(|outputs| !outputs.is_empty())
+    }
+
     fn forget_agent(&mut self) {
         (self.agent, self.native) = (None, None);
         if let Some(saved) = self.counted_at_its_start.take() {

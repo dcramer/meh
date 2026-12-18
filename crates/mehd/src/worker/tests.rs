@@ -1,7 +1,7 @@
 use super::offers::MayOffer;
 use super::{
     actor::{
-        MOST_WAKES, NOBODY_ASKED, WRITE_AGAIN,
+        MOST_NOTED, MOST_WAKES, NOBODY_ASKED, WRITE_AGAIN,
         cut_off::MOST_CUT_OFFS,
         folder::{CLEANUP_LIMIT, SETUP_LIMIT},
         starting_over::{MOST_DONE, MOST_SAID},
@@ -54,6 +54,8 @@ struct Script {
     closes_after: Option<Arc<tokio::sync::Notify>>,
     is_slow: bool,
     has_no_plans: Vec<bool>,
+    longest: Option<usize>,
+    wont_steer: Option<NotSent>,
 }
 
 #[derive(Clone, Default)]
@@ -111,6 +113,19 @@ impl Agent for Fake {
         }
     }
     fn send<'a>(&'a mut self, content: &'a [Block], _: &'a ModelChoice) -> Reply<'a, (), NotSent> {
+        let longest = self.0.lock().unwrap().longest;
+        let length = content.iter().map(|block| match block {
+            Block::Text { text }
+            | Block::Resource {
+                data: Data::Text(text),
+                ..
+            } => text.len(),
+            _ => 0,
+        });
+        let length: usize = length.sum();
+        if longest.is_some_and(|longest| length > longest) {
+            return Box::pin(async { Err(NotSent::Never("too long".into())) });
+        }
         let wont_listen = self.0.lock().unwrap().wont_listen.clone();
         if !matches!(wont_listen, Some(NotSent::Refused(_) | NotSent::Stopped)) {
             self.hear("send", content);
@@ -129,8 +144,11 @@ impl Agent for Fake {
         Box::pin(async { Ok(()) })
     }
     fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, (), NotSent> {
-        self.hear("steer", content);
-        Box::pin(async { Ok(()) })
+        let wont_steer = self.0.lock().unwrap().wont_steer.clone();
+        if !matches!(wont_steer, Some(NotSent::Refused(_))) {
+            self.hear("steer", content);
+        }
+        Box::pin(async { wont_steer.map_or(Ok(()), Err) })
     }
     fn interrupt(&self) -> Reply<'_, ()> {
         self.panic_if_told_to();
@@ -2027,6 +2045,219 @@ async fn what_an_agent_will_never_take_doesnt_hold_up_what_comes_after() {
     bench.started().await;
     let expected = "send two+<meh-note>\nThe checks passed.\n</meh-note>";
     assert_eq!(bench.fake.heard().pop().unwrap(), expected);
+}
+
+#[tokio::test]
+async fn only_what_is_too_long_for_an_agent_is_left_out_and_you_hear_which() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.fake.0.lock().unwrap().longest = Some(200);
+    bench.say_as_a_person(thread, "short").await;
+    let long = format!("A long log\n{}", "x".repeat(300));
+    bench.say_as_a_person(thread, &long).await;
+    bench.finish().await;
+    let note = "The agent didn't get \"A long log\". Too long.";
+    bench.until(|kind| says(kind, note)).await;
+    assert_eq!(bench.fake.heard(), ["send one", "send short"]);
+    bench.finish().await;
+
+    let log = Block::Resource {
+        uri: "file:///build.log".into(),
+        mime: "text/plain".into(),
+        data: Data::Text("y".repeat(300)),
+    };
+    let content = vec![Block::text("Why?"), log];
+    let person = Some(DeviceId::made_at(1));
+    bench.worker.send(thread, content, person).await.unwrap();
+    let note = "The agent didn't get \"file:///build.log\". Too long.";
+    bench.until(|kind| says(kind, note)).await;
+    assert_eq!(bench.fake.heard().pop().unwrap(), "send Why?");
+    bench.finish().await;
+    let failed = |kind: &EventKind| is_over(kind) && *kind != finished(TurnEnd::Finished);
+    assert_eq!(bench.times(thread, failed), 0);
+}
+
+#[tokio::test]
+async fn long_notes_are_cut_so_that_all_of_them_and_the_message_get_through() {
+    let mut bench = Bench::new();
+    let thread = bench.idle_thread().await;
+    bench.fake.0.lock().unwrap().longest = Some(MOST_NOTED + 2000);
+    let long = "y".repeat(MOST_NOTED * 3);
+    let report = "z".repeat(MOST_NOTED * 2 / 7);
+    for note in [&*long, "The checks failed.", &*report, &*long] {
+        bench.worker.note(thread, note.into()).await.unwrap();
+    }
+    bench.say_as_a_person(thread, "two").await;
+    bench.started().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    assert!(heard.starts_with("send two+<meh-note>\nyyy"));
+    assert!(heard.contains("y… (The rest was too long.)\n\nThe checks failed.\n\nzzz"));
+    assert!(heard.contains(&report), "only the longest are cut");
+    bench.finish().await;
+    bench.worker.wake(thread, long).await.unwrap();
+    bench.started().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    assert!(heard.contains("y… (The rest was too long.)"));
+}
+
+#[tokio::test]
+async fn notes_wait_when_a_message_only_fits_without_them() {
+    let mut bench = Bench::new();
+    let thread = bench.idle_thread().await;
+    bench.fake.0.lock().unwrap().longest = Some(400);
+    let note = "The checks failed. ".repeat(12);
+    bench.worker.note(thread, note.clone()).await.unwrap();
+    let long = "x".repeat(300);
+    bench.say_as_a_person(thread, &long).await;
+    bench.started().await;
+    assert_eq!(bench.fake.heard().pop().unwrap(), format!("send {long}"));
+    bench.finish().await;
+
+    let too_long = "x".repeat(500);
+    bench.say_as_a_person(thread, &too_long).await;
+    bench.until(is_over).await;
+    bench.say_as_a_person(thread, "short").await;
+    bench.started().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    assert!(heard.starts_with("send short+<meh-note>"), "{heard}");
+    assert_eq!(heard.matches(&note).count(), 1);
+}
+
+#[tokio::test]
+async fn a_short_note_outlives_every_message_the_agent_refuses() {
+    let mut bench = Bench::new();
+    let thread = bench.idle_thread().await;
+    for note in ["y".repeat(MOST_NOTED * 2), "The checks failed.".into()] {
+        bench.worker.note(thread, note).await.unwrap();
+    }
+    bench.wont_listen(Some(refused()));
+    for _ in 0..3 {
+        bench.say_as_a_person(thread, "Go on").await;
+        bench.until(is_over).await;
+    }
+    bench.wont_listen(None);
+    bench.say_as_a_person(thread, "two").await;
+    bench.started().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    assert_eq!(heard.matches("The checks failed.").count(), 1);
+}
+
+#[tokio::test]
+async fn news_that_came_with_a_message_it_only_fits_without_gets_its_own_turn() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.fake.0.lock().unwrap().longest = Some(400);
+    let long = "x".repeat(380);
+    bench.say_as_a_person(thread, &long).await;
+    let news = "The checks failed.";
+    bench.worker.wake(thread, news.into()).await.unwrap();
+    bench.finish().await;
+    bench.started().await;
+    assert_eq!(bench.fake.heard().pop().unwrap(), format!("send {long}"));
+    bench.finish().await;
+    bench.started().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    assert!(heard.starts_with(&format!("send {news}")), "{heard}");
+    bench.finish().await;
+    assert_eq!(bench.worker.local(thread).unwrap().nudge, None);
+}
+
+#[tokio::test]
+async fn an_answer_counts_as_delivered_once_the_agent_has_it() {
+    for (length, is_taken) in [(380, true), (500, false)] {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        bench.fake.0.lock().unwrap().longest = Some(400);
+        let person = DeviceId::made_at(1);
+        let ask = bench.worker.ask_user(thread, "Which?".into(), vec![], None);
+        ask.await.unwrap();
+        let question = bench.worker.summary(thread).unwrap().question.unwrap();
+        let answer = "The left one".to_owned();
+        let answer = bench.worker.answer(thread, question, answer, person);
+        answer.await.unwrap();
+        let long = "x".repeat(length);
+        bench.say_as_a_person(thread, &long).await;
+        let is_told = |kind: &EventKind| matches!(kind, EventKind::Delivered { answers, .. } if *answers == [question]);
+        bench.finish().await;
+        if is_taken {
+            bench.started().await;
+            assert_eq!(bench.fake.heard().pop().unwrap(), format!("send {long}"));
+            assert_eq!(bench.times(thread, is_told), 0);
+            bench.finish().await;
+        } else {
+            bench.until(is_over).await;
+            assert_eq!(bench.times(thread, is_told), 0);
+            bench.say_as_a_person(thread, "short").await;
+        }
+        bench.started().await;
+        assert!(bench.fake.heard().pop().unwrap().contains("The left one"));
+        assert_eq!(bench.times(thread, is_told), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_first_message_nobody_took_starts_a_new_session_next_time() {
+    let mut bench = Bench::new();
+    bench.fake.0.lock().unwrap().longest = Some(200);
+    bench.wont_listen(Some(refused()));
+    let content = vec![Block::text("short"), Block::text("x".repeat(300))];
+    let new = NewThread {
+        content,
+        ..bench.new_thread("")
+    };
+    let thread = bench.worker.create(new).await.unwrap();
+    bench.until(is_over).await;
+    bench.fake.0.lock().unwrap().longest = None;
+    bench.wont_listen(None);
+    bench.say_as_a_person(thread, "two").await;
+    bench.started().await;
+    assert_eq!(bench.launches(), [None, None]);
+}
+
+#[tokio::test]
+async fn what_an_agent_said_just_before_it_exited_is_kept() {
+    for _ in 0..12 {
+        let mut bench = Bench::new();
+        let thread = bench.idle_thread().await;
+        bench.fake.say(EventKind::TurnStarted);
+        bench.fake.say(EventKind::AgentMessage {
+            id: MessageId::made_at(5),
+            content: vec![Block::text("The tests passed.")],
+        });
+        bench.fake.say(finished(TurnEnd::Finished));
+        bench.fake.0.lock().unwrap().say = None;
+        bench.say_as_a_person(thread, "two").await;
+        bench.started().await;
+        bench.started().await;
+        let said = |kind: &EventKind| {
+            matches!(kind, EventKind::AgentMessage { content, .. }
+                if *content == [Block::text("The tests passed.")])
+        };
+        assert_eq!(bench.times(thread, said), 1);
+        assert_eq!(bench.fake.heard(), ["send one", "send two"]);
+    }
+}
+
+#[tokio::test]
+async fn a_message_an_agent_doesnt_take_between_two_steps_goes_with_the_next_turn() {
+    for unsure in [false, true] {
+        let mut bench = Bench::new();
+        bench.fake.0.lock().unwrap().steerable = true;
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        let why = if unsure { NotSent::Unsure } else { refused() };
+        bench.fake.0.lock().unwrap().wont_steer = Some(why);
+        bench.say_as_a_person(thread, "two").await;
+        bench.worker.tool_done(thread).await.unwrap();
+        assert_eq!(bench.times(thread, is_delivered), 0);
+        bench.finish().await;
+        bench.started().await;
+        assert_eq!(bench.fake.heard().pop().unwrap(), "send two");
+        assert_eq!(bench.times(thread, is_delivered), 1);
+    }
 }
 
 #[tokio::test]

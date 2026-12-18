@@ -18,8 +18,9 @@ use crate::{
 use cut_off::shows_it_heard;
 use folder::{Cleaning, SettingUp, finished};
 use meh_proto::{
-    content::Block,
+    content::{Block, Data},
     event::{CutOff, Event, EventKind, Offer, StepStatus, TurnEnd, Usage, WaitEnd},
+    gist,
     id::{MessageId, QuestionId, ThreadId},
     thread::Summary,
     words,
@@ -769,6 +770,9 @@ impl Actor {
             return;
         }
         let working = self.summary.running && self.agent.is_some();
+        if self.agent_has_last_words() {
+            return;
+        }
         let is_held = self.summary.paused_until_ms.is_some() || self.summary.sign_in.is_some();
         let at_once = |(agent, _): &Running| agent.capabilities().steers_at_once;
         let between = between || self.agent.as_ref().is_some_and(at_once);
@@ -828,17 +832,16 @@ impl Actor {
         }
         self.local.wakes += u32::from(nobody_asked && !is_first_turn);
         self.local.next_turn_is_free = false;
-        let nudge = self.local.nudge.take();
-        self.is_being_told(nudge.clone().filter(|_| queued.is_none()));
-        let content = match (&queued, nudge) {
-            (None, nudge) => nudge
-                .map(|news| Block::text(self.with_a_quiet_end(news)))
+        let content = if let Some(queued) = &queued {
+            self.is_being_told([]);
+            queued.content.clone()
+        } else {
+            let nudge = self.local.nudge.take();
+            self.is_being_told(nudge.clone());
+            nudge
+                .map(|news| Block::text(self.with_a_quiet_end(cut(&news, MOST_NOTED))))
                 .into_iter()
-                .collect(),
-            (Some(queued), nudge) => {
-                self.local.notes.extend(nudge);
-                queued.content.clone()
-            }
+                .collect()
         };
         self.save();
         self.start_turn(&content, queued).await;
@@ -952,12 +955,15 @@ impl Actor {
     async fn launch_and_send(&mut self, content: &[Block], queued: Option<Queued>) {
         let queued = queued.as_ref();
         let mut content = content.to_vec();
+        let news = queued.and_then(|_| self.local.nudge.take());
+        self.local.notes.extend(news.clone());
         if self.agent_is_gone() {
             self.leave_agent();
         }
+        let (mut is_new, mut notes_wait, mut left_out) = (false, false, vec![]);
         let names_threads = loop {
             let was_running = self.agent.is_some();
-            let (mut is_new, mut so_far) = (false, None);
+            let mut so_far = None;
             if !was_running {
                 match self.start_agent(&content, queued.is_none()).await {
                     Ok(((agent, _), _)) if !agent.is_signed_in() => return self.start_unheard(),
@@ -981,7 +987,9 @@ impl Actor {
                     }
                 }
             }
-            content = self.with_notes(&content, queued.is_none());
+            if !notes_wait {
+                content = self.with_notes(&content, queued.is_none());
+            }
             content.splice(0..0, so_far.as_deref().map(note));
             let choice = self.summary.choice.clone();
             let Some((agent, _)) = &mut self.agent else {
@@ -1002,9 +1010,20 @@ impl Actor {
                     continue;
                 }
                 NotSent::Unsure => return self.agent_was_cut_off(None),
+                NotSent::Never(_) if queued.is_some() && self.take_notes_out(&mut content) => {
+                    notes_wait = true;
+                    continue;
+                }
+                NotSent::Never(why) if let Some(longest) = take_longest(&mut content) => {
+                    left_out.push((longest, why));
+                    continue;
+                }
                 NotSent::Never(_) if queued.is_some() => {
                     self.take_back();
+                    let answers = std::mem::take(&mut self.local.answers);
                     self.handed(queued);
+                    self.local.answers = answers;
+                    self.save();
                 }
                 NotSent::Never(_) => {}
                 NotSent::Stopped | NotSent::Refused(_) => {
@@ -1018,10 +1037,25 @@ impl Actor {
             }
             return self.fail(error.to_string());
         };
+        self.tell_next(news);
         self.handed(queued);
+        self.say_what_it_didnt_get(&left_out);
         if !self.local.titled && !names_threads {
             let thread = self.thread;
             let _ = self.shared.updates.send(Update::NeedsTitle { thread });
+        }
+    }
+
+    fn say_what_it_didnt_get(&mut self, left_out: &[(Block, String)]) {
+        for (block, why) in left_out {
+            let name = match block {
+                Block::Text { text } => gist::line(text),
+                Block::Resource { uri, .. } => Some(uri.clone()),
+                _ => None,
+            };
+            let name = name.unwrap_or_default();
+            let text = format!("The agent didn't get \"{name}\". {}", sentence(why));
+            self.record(EventKind::note(text));
         }
     }
 
@@ -1067,12 +1101,37 @@ impl Actor {
         let mut notes = std::mem::take(&mut self.local.notes);
         notes.extend(std::mem::take(&mut self.local.contexts).into_values());
         if !notes.is_empty() {
-            let notes = notes.join("\n\n");
-            content.insert(if first { 0 } else { content.len() }, note(&notes));
-            self.is_being_told([notes]);
+            let most = most_of_each(&notes, MOST_NOTED);
+            let notes: Vec<_> = notes.iter().map(|note| cut(note, most)).collect();
+            let all = note(&notes.join("\n\n"));
+            content.insert(if first { 0 } else { content.len() }, all);
+            self.is_being_told(notes);
             self.save();
         }
         content
+    }
+
+    fn take_notes_out(&mut self, content: &mut Vec<Block>) -> bool {
+        let Some(unheard) = &mut self.local.unheard else {
+            return false;
+        };
+        let notes = std::mem::take(&mut unheard.notes);
+        let all = notes.join("\n\n");
+        content.retain(|block| !noted(block).is_some_and(|text| all.contains(text)));
+        let has_some = !notes.is_empty();
+        self.local.notes.splice(0..0, notes);
+        self.save();
+        has_some
+    }
+
+    fn tell_next(&mut self, news: Option<String>) {
+        let Some(news) = news else { return };
+        let notes = &mut self.local.notes;
+        if let Some(at) = notes.iter().rposition(|note| *note == news) {
+            notes.remove(at);
+            self.nudge(news);
+            self.save();
+        }
     }
 
     fn hold(&mut self, queued: Option<&Queued>) {
@@ -1087,7 +1146,11 @@ impl Actor {
         if queued.is_none() && self.local.answers.is_empty() {
             return;
         }
-        let answers = std::mem::take(&mut self.local.answers);
+        let answers = if self.local.nudge.is_none() {
+            std::mem::take(&mut self.local.answers)
+        } else {
+            vec![]
+        };
         let messages = queued.map_or_else(Vec::new, |queued| queued.waiting.clone());
         if let Some(queued) = queued {
             self.local.delivered = queued.last;
@@ -1362,8 +1425,55 @@ pub(super) fn waits_for_you() -> String {
     format!("It had {MOST_WAKES} turns without you, so now it waits for you.")
 }
 
+pub(super) const MOST_NOTED: usize = 200_000;
+
+fn most_of_each(notes: &[String], mut room: usize) -> usize {
+    let mut lengths: Vec<_> = notes.iter().map(|note| note.chars().count()).collect();
+    lengths.sort_unstable();
+    for (at, length) in lengths.iter().enumerate() {
+        let share = room / (lengths.len() - at);
+        if *length > share {
+            return share;
+        }
+        room -= length;
+    }
+    MOST_NOTED
+}
+
+fn cut(text: &str, room: usize) -> String {
+    match text.char_indices().nth(room) {
+        Some((end, _)) => format!("{}… (The rest was too long.)", &text[..end]),
+        None => text.to_owned(),
+    }
+}
+
+const NOTE: &str = "<meh-note>\n";
+const NOTE_ENDS: &str = "\n</meh-note>";
+
+fn take_longest(content: &mut Vec<Block>) -> Option<Block> {
+    let length = |block: &Block| match block {
+        Block::Text { text } if text.starts_with(NOTE) => 0,
+        Block::Text { text }
+        | Block::Resource {
+            data: Data::Text(text),
+            ..
+        } => text.len(),
+        _ => 0,
+    };
+    let said = content.iter().filter(|block| length(block) > 0).count();
+    let longest = (0..content.len()).max_by_key(|at| length(&content[*at]))?;
+    (said > 1).then(|| content.remove(longest))
+}
+
 fn note(text: &str) -> Block {
-    Block::text(format!("<meh-note>\n{text}\n</meh-note>"))
+    Block::text(format!("{NOTE}{text}{NOTE_ENDS}"))
+}
+
+fn noted(block: &Block) -> Option<&str> {
+    match block {
+        Block::Text { text } => text.strip_prefix(NOTE)?.strip_suffix(NOTE_ENDS),
+        _ => None,
+    }
 }
 
 async fn next_output(
