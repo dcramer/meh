@@ -75,8 +75,8 @@ jobs:
           NAME: ${{ matrix.name }}
           TARGET: ${{ matrix.target }}
         run: |
-          # An empty key isn't the same as none.
-          [ -n "$MEH_RELEASE_KEYS" ] || unset MEH_RELEASE_KEYS
+          # An empty or blank key isn't the same as none.
+          case "$MEH_RELEASE_KEYS" in *[![:space:]]*) ;; *) unset MEH_RELEASE_KEYS ;; esac
           MEH_VERSION=$(scripts/version.sh)
           export MEH_VERSION
           rustup target add "$TARGET"
@@ -145,7 +145,7 @@ jobs:
           MEH_RELEASE_KEYS: ${{ vars.MEH_RELEASE_KEYS }}
           MEH_SENTRY_DSN: ${{ vars.MEH_SENTRY_DSN }}
         run: |
-          [ -n "$MEH_RELEASE_KEYS" ] || unset MEH_RELEASE_KEYS
+          case "$MEH_RELEASE_KEYS" in *[![:space:]]*) ;; *) unset MEH_RELEASE_KEYS ;; esac
           chmod +x mehds/*
           scripts/package.sh ${FOR:+"$FOR"} "mehds/$MEHD" out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
