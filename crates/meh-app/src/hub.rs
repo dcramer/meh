@@ -94,11 +94,17 @@ pub struct Hub {
     following: Option<Task<()>>,
     saving: Option<Task<()>>,
     notified: BTreeSet<ThreadId>,
+    added_here: BTreeSet<DeviceId>,
+    announced: BTreeSet<DeviceId>,
     pub last_used: Option<WindowId>,
     pub moves_to: Option<DeviceId>,
 }
 
 impl EventEmitter<HubEvent> for Hub {}
+
+fn joined_tag(id: DeviceId) -> String {
+    format!("joined-{id}")
+}
 
 struct Shared(Entity<Hub>);
 impl Global for Shared {}
@@ -152,6 +158,8 @@ impl Hub {
             following: None,
             saving: None,
             notified: BTreeSet::new(),
+            added_here: BTreeSet::new(),
+            announced: BTreeSet::new(),
             last_used: None,
             moves_to: None,
         });
@@ -382,6 +390,7 @@ impl Hub {
                 });
                 if settings {
                     self.follow_settings(cx);
+                    self.follow_joined(cx);
                 }
                 self.updates.follow(&self.index);
                 self.learn_addresses(cx);
@@ -531,6 +540,47 @@ impl Hub {
         }
     }
 
+    pub fn joined(&self) -> Vec<DeviceId> {
+        devices::joined(&self.index, self.device)
+    }
+
+    pub fn added_here(&mut self, device: DeviceId, cx: &mut Context<Self>) {
+        self.added_here.insert(device);
+        self.follow_joined(cx);
+    }
+
+    fn follow_joined(&mut self, cx: &mut Context<Self>) {
+        let joined = self.joined();
+        let (ours, new): (Vec<_>, Vec<_>) = joined
+            .into_iter()
+            .partition(|id| self.added_here.contains(id));
+        for id in &ours {
+            self.added_here.remove(id);
+        }
+        if !ours.is_empty() {
+            let is_ours = |id| Op::DeviceNew { id, since_ms: None };
+            self.change(ours.into_iter().map(is_ours).collect(), cx);
+        }
+        let answered: Vec<_> = self
+            .announced
+            .extract_if(.., |id| !new.contains(id))
+            .collect();
+        for id in answered {
+            cx.dismiss_system_notification(&joined_tag(id)).detach();
+        }
+        let is_seen = cx.active_window().is_some();
+        for id in new {
+            if self.announced.insert(id) && !is_seen {
+                cx.show_system_notification(SystemNotification {
+                    tag: joined_tag(id).into(),
+                    title: format!("{} joined", self.device_name(id)).into(),
+                    body: "If it isn't yours, remove it in Settings.".into(),
+                    actions: vec![],
+                });
+            }
+        }
+    }
+
     fn clear_answered(&mut self, cx: &mut Context<Self>) {
         let waits = |thread: &ThreadId| {
             self.index
@@ -611,6 +661,7 @@ impl Hub {
                 }
                 if was_there && is_setting {
                     hub.follow_settings(cx);
+                    hub.follow_joined(cx);
                 }
                 cx.notify();
                 if let Err(error) = answer

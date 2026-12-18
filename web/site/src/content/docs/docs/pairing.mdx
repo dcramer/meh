@@ -40,9 +40,23 @@ gateway's certificate, and talks to no other.
 Every connection uses TLS 1.3, with a key exchange that also holds against quantum computers. So traffic that's
 recorded today can't be read later.
 
+## When a device joins
+
+The desktop app says so at the bottom of the sidebar, and it stays there until you answer. Click it, then choose
+**It's mine** or **Remove…**. If meh isn't in front, you get a notification too.
+
+You're only asked about devices this app didn't add itself. One answer counts in all your apps, and only a client you
+already had can give it: a new one can't vouch for itself. If you didn't add the device, remove it, then look for
+another one of yours that did: `meh audit` lists what each one did.
+
+The iPhone app doesn't show this yet.
+
 ## Removing a device
 
 Choose it in **Settings > Devices**. It's cut off at once and for good. To let it back in, pair it again.
+
+Only a client or the gateway can remove a device. A worker can only remove itself, so somebody who takes over a
+worker can't lock you out.
 
 A removed worker still has its threads, code and own sign-ins on disk. If it's yours, sign out there and run
 [`meh setup uninstall`](/docs/setup/#remove-meh).

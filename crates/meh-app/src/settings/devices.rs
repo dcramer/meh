@@ -65,6 +65,7 @@ impl Shell {
         };
         let mut content = vec![head.action(add).render()];
         let list = self.device_list(listed, &search, self.room_on_a_page(window), cx);
+        content.extend(self.render_new_devices(cx));
         content.extend(search.field);
         content.push(list);
         if !tunnels.is_empty() {
@@ -77,6 +78,44 @@ impl Shell {
         content.push(self.render_clients(cx));
         content.push(self.render_updates(cx));
         content
+    }
+
+    pub fn joined(&self, cx: &App) -> Vec<DeviceId> {
+        match self.is_adding_a_device() {
+            true => vec![],
+            false => self.hub.read(cx).joined(),
+        }
+    }
+
+    fn render_new_devices(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let new = self.joined(cx).into_iter().enumerate();
+        let rows: Vec<_> = new
+            .filter_map(|(at, id)| self.joined_row(at, id, cx))
+            .collect();
+        (!rows.is_empty()).then(|| section("New", rows))
+    }
+
+    fn joined_row(&self, at: usize, id: DeviceId, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let hub = self.hub.read(cx);
+        let device = hub.index.state.devices.get(&id)?;
+        let what = match device.kind {
+            DeviceKind::Computer => "Runs threads",
+            DeviceKind::App => "App",
+            DeviceKind::Phone => "Phone",
+            DeviceKind::Script => "Script",
+        };
+        let since = words::when(device.new_since_ms?, meh_client::now_ms());
+        let row = Row::new(device.name.clone())
+            .icon(logos::device(hub, id), cx)
+            .detail(format!("{what}, joined {since}"));
+        let remove = ui::button(("joined-remove", at), "Remove…", Weight::Plain, cx)
+            .on_click(cx.listener(move |shell, _, window, cx| shell.ask_to_remove(id, window, cx)));
+        let mine =
+            ui::button(("joined-mine", at), "It's mine", Weight::Plain, cx).on_click(cx.listener(
+                move |shell, _, _, cx| shell.change(Op::DeviceNew { id, since_ms: None }, cx),
+            ));
+        let both = div().flex().gap(px(8.)).child(remove).child(mine);
+        Some(row.control(both).render(cx))
     }
 
     fn update_all(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -197,7 +236,7 @@ impl Shell {
 
     pub fn a_device_needs_you(&self, cx: &App) -> bool {
         let mut workers = self.hub.read(cx).index.workers.keys();
-        workers.any(|id| self.needs_you(*id, cx))
+        workers.any(|id| self.needs_you(*id, cx)) || !self.joined(cx).is_empty()
     }
 
     fn needs_you(&self, id: DeviceId, cx: &App) -> bool {
@@ -795,35 +834,10 @@ impl Shell {
             ));
         }
         if !is_gateway {
-            let what = if own {
-                "This app forgets your threads and has to be set up again. The threads carry on."
-                    .to_owned()
-            } else if device.kind == DeviceKind::App {
-                "It's cut off right away. You can add it again later.".to_owned()
-            } else {
-                "It's cut off right away, and forgets the keys your gateway lent it. You can add it again later. meh stays on it, with its threads and its own sign-ins. To sign out and remove meh there too, run these on it, in this order:"
-                    .to_owned()
-            };
-            let mut sign_outs = vec![];
-            if device.kind == DeviceKind::Computer {
-                sign_outs = compose::sign_outs_on(&hub.index, id);
-                sign_outs.push(("meh".to_owned(), UNINSTALL.to_owned()));
-            }
             lines.push(Line {
                 danger: true,
                 ..Line::new("Remove…", move |shell, window, cx| {
-                    shell.confirm_removal(
-                        format!("Remove {name}?"),
-                        what.clone(),
-                        sign_outs.clone(),
-                        "Remove device",
-                        then(move |shell, window, cx| {
-                            shell.change(Op::DeviceGone { id }, cx);
-                            shell.leave_removed(Page::Devices, window, cx);
-                        }),
-                        window,
-                        cx,
-                    );
+                    shell.ask_to_remove(id, window, cx)
                 })
             });
         }
@@ -834,6 +848,37 @@ impl Shell {
         };
         lines.extend((!release.is_empty()).then(|| Line::note(release::title(release))));
         self.show_menu(at, lines, window, cx);
+    }
+
+    fn ask_to_remove(&mut self, id: DeviceId, window: &mut Window, cx: &mut Context<Self>) {
+        let hub = self.hub.read(cx);
+        let Some(device) = hub.index.state.devices.get(&id) else {
+            return;
+        };
+        let what = if id == hub.device {
+            "This app forgets your threads and has to be set up again. The threads carry on."
+        } else if device.kind != DeviceKind::Computer {
+            "It's cut off right away. You can add it again later."
+        } else {
+            "It's cut off right away, and forgets the keys your gateway lent it. You can add it again later. meh stays on it, with its threads and its own sign-ins. To sign out and remove meh there too, run these on it, in this order:"
+        };
+        let mut sign_outs = vec![];
+        if device.kind == DeviceKind::Computer {
+            sign_outs = compose::sign_outs_on(&hub.index, id);
+            sign_outs.push(("meh".to_owned(), UNINSTALL.to_owned()));
+        }
+        self.confirm_removal(
+            format!("Remove {}?", device.name),
+            what,
+            sign_outs,
+            "Remove device",
+            then(move |shell, window, cx| {
+                shell.change(Op::DeviceGone { id }, cx);
+                shell.leave_removed(Page::Devices, window, cx);
+            }),
+            window,
+            cx,
+        );
     }
 
     pub fn remove_agent(&mut self, harness: Harness, cx: &mut Context<Self>) {

@@ -123,3 +123,80 @@ async fn only_the_gateway_says_where_it_is() {
         assert!(why.contains("only the gateway"), "{why}");
     }
 }
+
+impl Net {
+    fn is_new(&self, id: DeviceId) -> bool {
+        let devices = self.gateway.index().state.devices;
+        devices[&id].new_since_ms.is_some()
+    }
+}
+
+async fn says(who: &Client, op: Op) -> Result<Value, ClientError> {
+    let changes = signed(who, [op]).await;
+    who.post("/v1/changes", &changes).await
+}
+
+fn mine(who: &Client) -> Op {
+    let (id, since_ms) = (who.paired().device, None);
+    Op::DeviceNew { id, since_ms }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_is_new_until_one_you_had_says_its_yours() {
+    let net = Net::new().await;
+    let laptop = net.join("laptop", DeviceKind::App).await;
+    assert!(
+        !net.is_new(laptop.paired().device),
+        "nobody was there to ask"
+    );
+    let worker = net.join("gpu-01", DeviceKind::Computer).await;
+    let phone = net.join("phone", DeviceKind::Phone).await;
+    for new in [&worker, &phone] {
+        assert!(net.is_new(new.paired().device));
+    }
+
+    let itself = says(&phone, mine(&phone)).await;
+    assert!(refusal(itself).contains("new itself"));
+    let another = says(&phone, mine(&worker)).await;
+    assert!(refusal(another).contains("new itself"));
+    let by_a_worker = says(&worker, mine(&phone)).await;
+    assert!(refusal(by_a_worker).contains("new itself"));
+    let (id, since_ms) = (laptop.paired().device, Some(1));
+    let blamed = says(&laptop, Op::DeviceNew { id, since_ms }).await;
+    assert!(refusal(blamed).contains("only the gateway"));
+
+    says(&laptop, mine(&worker)).await.unwrap();
+    assert!(!net.is_new(worker.paired().device));
+    let by_a_worker = says(&worker, mine(&phone)).await;
+    assert!(refusal(by_a_worker).contains("only a client"));
+    says(&laptop, mine(&phone)).await.unwrap();
+    says(&phone, mine(&worker)).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_is_left_can_be_told_again() {
+    let net = Net::new().await;
+    let laptop = net.join("laptop", DeviceKind::App).await;
+    let phone = net.join("phone", DeviceKind::Phone).await;
+    let id = laptop.paired().device;
+    says(&laptop, Op::DeviceGone { id }).await.unwrap();
+    assert!(
+        !net.is_new(phone.paired().device),
+        "there's no other to ask"
+    );
+    let worker = net.join("gpu-01", DeviceKind::Computer).await;
+    assert!(net.is_new(worker.paired().device));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_cant_remove_your_devices_but_can_leave() {
+    let net = Net::new().await;
+    let laptop = net.join("laptop", DeviceKind::App).await;
+    let worker = net.join("gpu-01", DeviceKind::Computer).await;
+    let id = laptop.paired().device;
+    let refused = says(&worker, Op::DeviceGone { id }).await;
+    assert!(refusal(refused).contains("only a client can remove a device"));
+    let id = worker.paired().device;
+    says(&worker, Op::DeviceGone { id }).await.unwrap();
+    assert!(!net.gateway.index().state.devices.contains_key(&id));
+}

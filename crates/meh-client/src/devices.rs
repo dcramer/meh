@@ -488,6 +488,17 @@ pub fn own_settings(index: &Index, gateway: DeviceId) -> Option<String> {
     (!has.is_empty()).then(|| words::all(&has))
 }
 
+pub fn joined(index: &Index, own: DeviceId) -> Vec<DeviceId> {
+    let devices = &index.state.devices;
+    let is_new = |id: &DeviceId| devices.get(id).is_some_and(|it| it.new_since_ms.is_some());
+    if is_new(&own) {
+        return vec![];
+    }
+    let mut new: Vec<_> = devices.keys().copied().filter(is_new).collect();
+    new.sort_by_key(|id| devices[id].new_since_ms);
+    new
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -510,6 +521,26 @@ pub(crate) mod tests {
         bench.at(first).is_restarting = true;
         assert!(is_restarting(&bench, 1));
         assert!(!is_restarting(&bench, 30));
+    }
+
+    #[test]
+    fn new_devices_are_listed_as_they_came_except_to_one_thats_new_itself() {
+        let mut bench = Bench::new();
+        let (first, second) = (bench.first, bench.second);
+        let own = DeviceId::made_at(NOW);
+        let of_first = bench.index.state.devices[&first].clone();
+        bench.index.state.devices.insert(own, of_first);
+        assert_eq!(joined(&bench.index, own), []);
+
+        let mut is_new = |id, since_ms| {
+            let devices = &mut bench.index.state.devices;
+            devices.get_mut(&id).unwrap().new_since_ms = since_ms;
+            joined(&bench.index, own)
+        };
+        assert_eq!(is_new(first, Some(NOW + 1)), [first]);
+        assert_eq!(is_new(second, Some(NOW)), [second, first]);
+        assert_eq!(is_new(first, None), [second]);
+        assert_eq!(is_new(own, Some(NOW + 2)), []);
     }
 
     #[test]
@@ -858,6 +889,7 @@ pub(crate) mod tests {
                     group: None,
                     no_threads: false,
                     most_turns: None,
+                    new_since_ms: None,
                 };
                 index.state.devices.insert(id, device);
                 let info = WorkerInfo {

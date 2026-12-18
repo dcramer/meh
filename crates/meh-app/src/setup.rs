@@ -147,7 +147,7 @@ pub enum Moved {
     Installed,
     AskRepositories(DeviceId),
     Joined(DeviceId),
-    Paired,
+    Paired(Vec<DeviceId>),
 }
 
 fn new_field(
@@ -330,10 +330,12 @@ impl Setup {
                 Status::Connecting => Moved::No,
             },
             Step::Profile(adding) if adding.has_its_agent(hub) => Moved::Installed,
-            Step::Computer(new) if new.has_paired(&hub.index.state.devices) => Moved::Paired,
-            Step::Computer(new) => new
-                .has_joined(&hub.index.workers, self.reaching.is_some())
-                .map_or(Moved::No, Moved::Joined),
+            Step::Computer(new) => match new.has_paired(&hub.index.state.devices) {
+                Some(devices) => Moved::Paired(devices),
+                None => new
+                    .has_joined(&hub.index.workers, self.reaching.is_some())
+                    .map_or(Moved::No, Moved::Joined),
+            },
             Step::Joined { worker, agents } => match agents.asks(info(worker)) {
                 true => Moved::AskAccounts(*worker),
                 false => Moved::No,
@@ -379,7 +381,14 @@ impl Shell {
                 self.say_it_shares_anyway(cx);
                 self.close_setup(window, cx);
             }
-            Moved::Paired => self.close_setup(window, cx),
+            Moved::Paired(devices) => {
+                self.close_setup(window, cx);
+                if let [app] = devices[..] {
+                    self.hub.update(cx, |hub, cx| hub.added_here(app, cx));
+                    let name = self.hub.read(cx).device_name(app);
+                    self.done_unseen(format!("{name} joined"), cx);
+                }
+            }
             Moved::Connected(gateway) => {
                 self.say_it_shares_anyway(cx);
                 self.settling = Some(Settling {
@@ -396,6 +405,7 @@ impl Shell {
             Moved::Installed => self.agent_installed(window, cx),
             Moved::AskRepositories(worker) => self.find_repositories(worker, window, cx),
             Moved::Joined(worker) => {
+                self.hub.update(cx, |hub, cx| hub.added_here(worker, cx));
                 if let Some(setup) = &mut self.setup {
                     (setup.waiting, setup.trouble, setup.reaching) = (false, None, None);
                     setup.is_back = matches!(&setup.step, Step::Computer(new) if new.knew(worker));

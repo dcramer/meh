@@ -71,6 +71,7 @@ A toast covers what someone is reading, so it's for what they can't see. Find th
 | What someone typed won't do | Under the field, with the dialog still open |
 | It didn't work, and nothing on screen says so | `failed`: what didn't happen, then why. `failed_for_now` also has **Try again** |
 | It worked, and nothing on screen says so: a file was saved, a move you walked away from is done | `done_unseen` |
+| It has to wait for your answer, even until tomorrow: a device joined | A line at the bottom of the sidebar, like `render_joined_line`, for as long as it's true |
 | It can't be done now, such as sending to a device that's offline | `cant`: why, and what to do |
 
 A toast stays for as long as it takes to read. A failure stays twice as long, and can be closed. Time only

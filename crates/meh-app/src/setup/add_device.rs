@@ -21,7 +21,7 @@ use meh_client::{
     words, wsl,
 };
 use meh_link::{
-    api::NewCode,
+    api::{NewCode, WorkerInfo},
     client,
     pairing::{Code, DeviceKind},
     shared::{Device, Op, Where},
@@ -105,7 +105,7 @@ impl NewDevice {
 
     pub fn has_joined(
         &self,
-        workers: &BTreeMap<DeviceId, meh_link::api::WorkerInfo>,
+        workers: &BTreeMap<DeviceId, WorkerInfo>,
         is_reaching: bool,
     ) -> Option<DeviceId> {
         let is_online = |id: &DeviceId| workers.get(id).is_some_and(|info| info.online);
@@ -131,12 +131,14 @@ impl NewDevice {
         self.known.contains(&device)
     }
 
-    pub fn has_paired(&self, devices: &BTreeMap<DeviceId, Device>) -> bool {
+    pub fn has_paired(&self, devices: &BTreeMap<DeviceId, Device>) -> Option<Vec<DeviceId>> {
         let is_waiting = matches!(self.view, View::Phone | View::App | View::NothingYet);
         let is_an_app =
             |device: &Device| matches!(device.kind, DeviceKind::App | DeviceKind::Phone);
-        let mut new = devices.iter().filter(|(id, _)| !self.known.contains(id));
-        is_waiting && new.any(|(_, device)| is_an_app(device))
+        let new = devices.iter().filter(|(id, _)| !self.known.contains(id));
+        let apps = new.filter(|(_, device)| is_an_app(device));
+        let apps: Vec<_> = apps.map(|(id, _)| *id).collect();
+        (is_waiting && !apps.is_empty()).then_some(apps)
     }
 }
 
@@ -355,6 +357,10 @@ impl Shell {
         self.adds_a_device().is_some_and(|(_, new)| new.is_late)
     }
 
+    pub fn is_adding_a_device(&self) -> bool {
+        self.is_adding() || self.adds_a_device().is_some()
+    }
+
     fn is_adding(&self) -> bool {
         let is_going = |added: &Added| matches!(added.stands, Stands::Waits | Stands::Works);
         self.adding.iter().any(is_going)
@@ -438,7 +444,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.adding[at].stands = match joined {
-            Ok(device) => Stands::Joined(device),
+            Ok(device) => {
+                self.hub.update(cx, |hub, cx| hub.added_here(device, cx));
+                Stands::Joined(device)
+            }
             Err(why) => Stands::Failed(sentence(&why)),
         };
         self.add_the_next(window, cx);

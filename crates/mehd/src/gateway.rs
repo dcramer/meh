@@ -40,7 +40,9 @@ use meh_link::{
     place::{self, Computer},
     release::Version,
     search::Searched,
-    shared::{Change, Op, Profile, Project, Refused, Shared, Signed, State, Where, same_remote},
+    shared::{
+        Change, Device, Op, Profile, Project, Refused, Shared, Signed, State, Where, same_remote,
+    },
     tls::GatewayCertificate,
 };
 use meh_proto::{
@@ -220,6 +222,10 @@ fn secret() -> String {
     URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
 }
 
+fn has_a_screen(device: &Device) -> bool {
+    matches!(device.kind, DeviceKind::App | DeviceKind::Phone)
+}
+
 impl Core {
     fn next(&mut self) -> u64 {
         self.next += 1;
@@ -243,6 +249,11 @@ impl Core {
         }
         let why = format!("only a client can {what}. Open meh, then Settings");
         Err(GatewayError::Worker(why.into()))
+    }
+
+    fn has_somebody_to_tell(&self) -> bool {
+        let mut devices = self.shared.state().devices.values();
+        devices.any(|device| has_a_screen(device) && device.new_since_ms.is_none())
     }
 
     fn only_an_app(&self, id: DeviceId) -> Result<()> {
@@ -814,6 +825,8 @@ impl Gateway {
         let what = op.describe(&core.index.state);
         let mut ops = vec![op];
         ops.extend(another.map(|name| Op::DeviceName { id, name }));
+        let since_ms = core.has_somebody_to_tell().then(now_ms);
+        ops.extend(since_ms.map(|_| Op::DeviceNew { id, since_ms }));
         self.decide(&mut core, ops)?;
         core.offer = None;
         core.attempts.clear();
@@ -930,12 +943,30 @@ impl Gateway {
         (core.index.clone(), self.0.news.subscribe())
     }
 
-    fn may_send(&self, change: &Change) -> Result<()> {
+    fn may_send(&self, core: &Core, change: &Change) -> Result<()> {
+        let author = change.stamp.device;
+        let devices = &core.shared.state().devices;
         let why = match &change.op {
             Op::Device { .. } => "a device can only be added with a code",
             Op::Gateway { .. } => "only the gateway says where it is",
             Op::DeviceGone { id } if *id == self.0.own => {
                 "that's your gateway. Make another device the gateway first"
+            }
+            Op::DeviceGone { id } if author != self.0.own && author != *id => {
+                return core.only_clients(author, "remove a device");
+            }
+            Op::DeviceNew { since_ms, .. } if since_ms.is_some() => {
+                "only the gateway says that a device is new"
+            }
+            Op::DeviceNew { .. }
+                if devices
+                    .get(&author)
+                    .is_some_and(|it| it.new_since_ms.is_some()) =>
+            {
+                "this device is new itself. Another one of yours has to say so"
+            }
+            Op::DeviceNew { .. } => {
+                return core.only_clients(author, "say that a device is yours");
             }
             _ => return Ok(()),
         };
@@ -946,13 +977,26 @@ impl Gateway {
         let mut core = self.changing()?;
         for signed in changes {
             if let Ok(change) = serde_json::from_str::<Change>(&signed.change) {
-                self.may_send(&change)?;
+                self.may_send(&core, &change)?;
             }
         }
         for what in self.accept(&mut core, changes)? {
             self.audit(&mut core, device, &what, false);
         }
-        Ok(())
+        self.trust_who_is_left(&mut core)
+    }
+
+    fn trust_who_is_left(&self, core: &mut Core) -> Result<()> {
+        if core.has_somebody_to_tell() {
+            return Ok(());
+        }
+        let devices = core.shared.state().devices.iter();
+        let left = devices.filter(|(_, it)| has_a_screen(it) && it.new_since_ms.is_some());
+        let since_ms = None;
+        let ops: Vec<_> = left
+            .map(|(id, _)| Op::DeviceNew { id: *id, since_ms })
+            .collect();
+        self.decide(core, ops)
     }
 
     pub fn set(&self, op: Op) -> Result<()> {
@@ -1578,11 +1622,9 @@ impl Gateway {
     }
 
     fn alert(&self, core: &Core, thread: ThreadId, why: Why, text: String) {
-        let has_a_screen = |id: &DeviceId| {
-            let device = core.index.state.devices.get(id);
-            device.is_some_and(|its| matches!(its.kind, DeviceKind::App | DeviceKind::Phone))
-        };
-        let connected = core.open_apps.keys().filter(|id| has_a_screen(id));
+        let devices = &core.index.state.devices;
+        let connected = core.open_apps.keys();
+        let connected = connected.filter(|id| devices.get(id).is_some_and(has_a_screen));
         let app = connected.max_by_key(|id| core.used.get(id));
         if let Some(app) = app {
             let _ = self

@@ -46,6 +46,10 @@ pub enum Op {
         id: DeviceId,
         most: Option<u32>,
     },
+    DeviceNew {
+        id: DeviceId,
+        since_ms: Option<u64>,
+    },
 
     Diagnostics {
         diagnostics: Diagnostics,
@@ -133,7 +137,8 @@ impl State {
             | Op::DeviceGroup { id, .. }
             | Op::Gateway { id, .. }
             | Op::DeviceThreads { id, .. }
-            | Op::DeviceTurns { id, .. } => self.devices.contains_key(id),
+            | Op::DeviceTurns { id, .. }
+            | Op::DeviceNew { id, .. } => self.devices.contains_key(id),
             Op::Diagnostics { .. } | Op::AutomaticUpdates { .. } | Op::Extension { .. } => true,
             Op::Connector { id, .. } | Op::ConnectorGone { id } | Op::ConnectorGroup { id, .. } => {
                 self.connectors.contains_key(id)
@@ -292,6 +297,7 @@ impl Op {
             Self::Gateway { id, .. } => format!("device/{id}/gateway"),
             Self::DeviceThreads { id, .. } => format!("device/{id}/threads"),
             Self::DeviceTurns { id, .. } => format!("device/{id}/turns"),
+            Self::DeviceNew { id, .. } => format!("device/{id}/new"),
             Self::Diagnostics { .. } => "diagnostics".to_owned(),
             Self::AutomaticUpdates { .. } => "automatic-updates".to_owned(),
             Self::Extension { id, .. } => format!("extension/{id}"),
@@ -370,6 +376,8 @@ impl Op {
                 let most = most.map_or_else(|| "an automatic number of".into(), |n| n.to_string());
                 format!("let {} run {most} agents at once", device(id))
             }
+            Self::DeviceNew { id, since_ms: None } => format!("said {} is theirs", device(id)),
+            Self::DeviceNew { id, .. } => format!("noted that {} is new", device(id)),
 
             Self::Diagnostics { diagnostics } => {
                 let to = match (diagnostics.is_on(), &diagnostics.dsn) {
@@ -471,6 +479,8 @@ pub struct Device {
     pub no_threads: bool,
     #[serde(default)]
     pub most_turns: Option<u32>,
+    #[serde(default)]
+    pub new_since_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -702,6 +712,7 @@ fn apply(state: &mut State, op: Op) {
                     group: None,
                     no_threads: false,
                     most_turns: None,
+                    new_since_ms: None,
                 },
             );
         }
@@ -728,6 +739,7 @@ fn apply(state: &mut State, op: Op) {
         }
         Op::DeviceThreads { id, on } => with!(devices, id, |it| it.no_threads = !on),
         Op::DeviceTurns { id, most } => with!(devices, id, |it| it.most_turns = most),
+        Op::DeviceNew { id, since_ms } => with!(devices, id, |it| it.new_since_ms = since_ms),
         Op::Diagnostics { diagnostics } => state.diagnostics = diagnostics,
         Op::AutomaticUpdates { on } => state.no_updates = !on,
         Op::Extension { id, on: true } => drop(state.extensions_off.remove(&id)),

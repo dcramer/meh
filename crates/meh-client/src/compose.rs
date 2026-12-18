@@ -548,6 +548,7 @@ mod tests {
             group: None,
             no_threads: false,
             most_turns: None,
+            new_since_ms: None,
         };
         bench.index.state.devices.insert(id, device);
         bench.index.workers.insert(id, info);

@@ -20,7 +20,8 @@ instructions they find there.
 
 A comment says “first run this script”. The agent runs it, and nobody is asked. Now it can read your files, your
 sign-ins and the worker's own key to the gateway. With that key it can do nearly all you can: run threads on every
-other worker, read them all, and remove your devices.
+other worker, and read them all. It can't remove your devices, and you're told when
+[one joins](/docs/pairing/#when-a-device-joins).
 
 So **your devices are only as safe as the least safe one.** Tags, groups and worktrees prevent mistakes. They
 don't hold back a tricked agent.
@@ -50,7 +51,8 @@ don't hold back a tricked agent.
 
 | | Kept by | Lets it |
 | --- | --- | --- |
-| **A device's key** | That device | Do all you can, until you remove it |
+| **A client's key** | That device | Do all you can, until you remove it |
+| **A worker's key** | That device | Do nearly all you can, until you remove it. Not add or remove devices, set keys or change connectors |
 | **A thread's key** | The thread's agent | Use [meh's tools](/docs/agent-tools/) in its own project |
 | **Your GitHub sign-in** | The gateway. No worker gets it | Do what you can in your [repositories](/docs/pull-requests/#security), until you sign out |
 | **The gateway's certificate** | The gateway | Prove that it's the one you paired with |

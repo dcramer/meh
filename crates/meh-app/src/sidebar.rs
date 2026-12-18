@@ -1,6 +1,7 @@
 use crate::{
     edge::Edge,
     hub::{Hub, Status},
+    logos,
     look::{Look, look},
     names::Named as _,
     over::{Line, then},
@@ -131,6 +132,7 @@ impl Shell {
                     .children(pages),
             )
             .child(div().flex_1())
+            .children(self.render_joined_line(cx))
             .children(self.render_trouble_line(cx))
             .child(div().h(px(8.)))
             .child(self.render_edge(Edge::Sidebar, cx))
@@ -208,6 +210,7 @@ impl Shell {
                     ),
                 )
             }))
+            .children(self.render_joined_line(cx))
             .children(self.render_trouble_line(cx))
             .child(
                 div()
@@ -263,6 +266,23 @@ impl Shell {
                     .on_click(cx.listener(|shell, _, window, cx| shell.show_jump(window, cx))),
             )
             .child(self.render_sidebar_toggle(cx))
+    }
+
+    fn render_joined_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.at.page() == Some(Page::Devices) {
+            return None;
+        }
+        let new = self.joined(cx);
+        let hub = self.hub.read(cx);
+        let icon = logos::device(hub, *new.first()?);
+        let who = match new[..] {
+            [only] => hub.device_name(only),
+            _ => words::count(new.len() as u64, "device"),
+        };
+        let line = line("joined", icon, format!("{who} joined"), "", false, cx).on_click(
+            cx.listener(|shell, _, window, cx| shell.go(At::Settings(Page::Devices), window, cx)),
+        );
+        Some(div().px(px(8.)).pt(px(6.)).child(line).into_any_element())
     }
 
     fn render_trouble_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -840,7 +860,7 @@ fn line(
         .lit(on.then_some(look.pick), look.hover)
         .ring(look.focus)
         .child(ui::icon(icon).text_color(look.quiet))
-        .child(title)
+        .child(div().min_w_0().truncate().child(title))
         .when(!right.is_empty(), |line| {
             line.child(
                 div()
