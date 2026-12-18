@@ -29,6 +29,7 @@ use meh_proto::{
 };
 use std::{path::Path, process::Command as Process, time::Duration};
 
+mod histories;
 mod resting;
 
 const TURNS_ALONE: usize = MOST_WAKES as usize;
@@ -36,6 +37,7 @@ const TURNS_ALONE: usize = MOST_WAKES as usize;
 #[derive(Default)]
 struct Script {
     heard: Vec<String>,
+    session_began_at: usize,
     launches: Vec<Option<String>>,
     counted: Vec<u64>,
     say: Option<mpsc::UnboundedSender<Output>>,
@@ -52,6 +54,7 @@ struct Script {
     titles: Vec<Option<String>>,
     is_busy: bool,
     closes_after: Option<Arc<tokio::sync::Notify>>,
+    starts_after: Option<Arc<tokio::sync::Notify>>,
     is_slow: bool,
     has_no_plans: Vec<bool>,
     longest: Option<usize>,
@@ -184,6 +187,9 @@ impl Launcher for Fake {
     fn launch(&self, launch: Launch) -> Reply<'_, Running, NotStarted> {
         let mut script = self.0.lock().unwrap();
         script.launches.push(launch.resume.clone());
+        if launch.resume.is_none() {
+            script.session_began_at = script.heard.len();
+        }
         script.titles.push(launch.title);
         script.counted.push(launch.counted.output);
         script.has_no_plans.push(launch.has_no_plans);
@@ -199,10 +205,16 @@ impl Launcher for Fake {
         if script.signed_out {
             return Box::pin(async { Ok(NotSignedIn::running()) });
         }
-        let (say, outputs) = mpsc::unbounded_channel();
-        script.say = Some(say);
-        let agent: Box<dyn Agent> = Box::new(self.clone());
-        Box::pin(async { Ok((agent, outputs)) })
+        let starts_after = script.starts_after.clone();
+        Box::pin(async move {
+            if let Some(starts_after) = starts_after {
+                starts_after.notified().await;
+            }
+            let (say, outputs) = mpsc::unbounded_channel();
+            self.0.lock().unwrap().say = Some(say);
+            let agent: Box<dyn Agent> = Box::new(self.clone());
+            Ok((agent, outputs))
+        })
     }
     fn is_ready(&self, _: ProfileId) -> bool {
         !self.0.lock().unwrap().has_no_accounts
