@@ -1,7 +1,7 @@
 use crate::{limits::capital, servers, words};
 use meh_link::{
     api::{ConnectorUse, FoundServer, Index},
-    popular::{self, GITHUB, Needs, Popular},
+    popular::{self, GITHUB, Needs, Place, Popular, Site},
     shared::{Connector, McpServer},
 };
 use meh_proto::{
@@ -92,7 +92,7 @@ pub enum Missing {
     GitHub,
     SignIn(ConnectorId),
     Token,
-    New(&'static Popular),
+    New(Place),
     OtherGroup,
     Unknown,
 }
@@ -114,7 +114,7 @@ pub fn missing(index: &Index, project: ProjectId, host: &str) -> Option<Missing>
         return Some(Missing::OtherGroup);
     }
     Some(match popular::at(host) {
-        Some(it) if it.needs == Needs::Token => Missing::Token,
+        Some(it) if it.is.needs == Needs::Token => Missing::Token,
         Some(it) => Missing::New(it),
         None => Missing::Unknown,
     })
@@ -212,11 +212,16 @@ impl Offer {
         self.known.is_some_and(|it| it.needs == Needs::Token) && self.found.is_none()
     }
 
+    pub fn sites(&self) -> &'static [Site] {
+        let is_asked = self.found.is_none();
+        self.known.filter(|_| is_asked).map_or(&[], Popular::sites)
+    }
+
     fn popular(it: &'static Popular) -> Self {
         Self {
             name: it.name.to_owned(),
             about: it.about.to_owned(),
-            server: it.server(),
+            server: it.servers().swap_remove(0),
             known: Some(it),
             found: None,
             group: None,
@@ -236,7 +241,7 @@ impl Offer {
         };
         let keys = servers::secrets(&is.server);
         let found = Self {
-            name: is.name.clone(),
+            name: servers::readable(&is.name),
             about: format!("From {place}"),
             server: is.server.clone(),
             known: None,
@@ -259,7 +264,7 @@ impl Offer {
                 name: it.name.to_owned(),
                 server: with_what_is_set(it, is),
                 known: Some(it),
-                group: None,
+                group: found.group.clone().filter(|_| found.has_a_key),
                 ..found
             },
             None => found,
@@ -349,7 +354,10 @@ pub fn shown(
     let github = github(index, tools, of_github);
     let popular = popular::ALL.iter().filter(|it| match **it == GITHUB {
         true => !github.is_yours,
-        false => !is_yours(&it.server()) && !is_in(&own, &it.server()),
+        false => !it
+            .servers()
+            .iter()
+            .any(|its| is_yours(its) || is_in(&own, its)),
     });
     let popular = popular
         .map(Offer::popular)
@@ -516,7 +524,7 @@ mod tests {
         index.github.who = Some("dana".into());
         assert_eq!(missing(&index, extension::GITHUB), None);
         let new = missing(&index, linear).unwrap();
-        assert!(matches!(new, Missing::New(it) if it.name == "Linear"));
+        assert!(matches!(new, Missing::New(it) if it.is.name == "Linear"));
         assert_eq!(missing(&index, "mcp.acme.dev"), Some(Missing::Unknown));
 
         let id = ConnectorId::made_at(1);
@@ -548,21 +556,21 @@ mod tests {
         let mut index = Index::default();
         index.state.projects.insert(project, Project::default());
         for it in &popular::ALL {
-            let Some(host) = it.host() else {
-                assert_eq!(it.name, "Playwright");
-                continue;
-            };
-            let expected = match it.needs {
-                Needs::Token => Missing::Token,
-                _ => Missing::New(it),
-            };
-            assert_eq!(missing(&index, project, host), Some(expected));
+            assert_eq!(it.hosts().is_empty(), it.name == "Playwright");
+            for (host, server) in it.hosts().into_iter().zip(it.servers()) {
+                match missing(&index, project, host) {
+                    Some(Missing::Token) => assert_eq!(it.needs, Needs::Token),
+                    Some(Missing::New(new)) => assert_eq!((new.is, new.server()), (it, server)),
+                    other => panic!("{host}: {other:?}"),
+                }
+            }
         }
-        let playwright = popular::ALL.iter().find(|it| it.host().is_none()).unwrap();
+        let mut all = popular::ALL.iter();
+        let playwright = all.find(|it| it.hosts().is_empty()).unwrap();
         index.state.apply(Op::Connector {
             id: ConnectorId::made_at(1),
             name: playwright.name.into(),
-            server: playwright.server(),
+            server: playwright.servers().swap_remove(0),
         });
         for asked in ["Playwright", "npx", "playwright.dev"] {
             assert_eq!(missing(&index, project, asked), Some(Missing::Unknown));
@@ -577,6 +585,7 @@ mod tests {
         for (host, still_misses) in [
             ("mcp.context7.com", None),
             ("mcp.notion.com", Some(Missing::SignIn(id))),
+            ("mcp.datadoghq.eu", Some(Missing::SignIn(id))),
         ] {
             let mut index = Index::default();
             index.state.projects.insert(project, Project::default());
@@ -585,10 +594,11 @@ mod tests {
             let Some(Missing::New(it)) = missing(&index, project, host) else {
                 panic!("{host} isn't offered");
             };
-            let is_offered = |shown: &Shown| shown.offers.iter().any(|offer| offer.name == it.name);
+            let is_offered =
+                |shown: &Shown| shown.offers.iter().any(|offer| offer.name == it.is.name);
             assert!(is_offered(&shown(&index, &BTreeMap::new(), &[])));
 
-            let name = it.name.to_owned();
+            let name = it.is.name.to_owned();
             let server = it.server();
             index.state.apply(Op::Connector { id, name, server });
             let group = work.clone();
@@ -614,9 +624,9 @@ mod tests {
         index.state.apply(Op::Connector {
             id,
             name: GITHUB.name.into(),
-            server: GITHUB.server(),
+            server: popular::github(),
         });
-        let host = GITHUB.host().unwrap();
+        let host = GITHUB.hosts()[0];
         assert_eq!(missing(&index, project, host), None);
         let refused = ConnectorUse {
             was_refused: true,
@@ -685,7 +695,7 @@ mod tests {
 
     #[test]
     fn github_without_a_token_asks_for_one_and_not_for_a_sign_in() {
-        let (mut index, id) = with(GITHUB.server());
+        let (mut index, id) = with(popular::github());
         let refused = ConnectorUse {
             was_refused: true,
             ..uses(&[], 0, Some("it says no"))
@@ -875,6 +885,68 @@ mod tests {
     }
 
     #[test]
+    fn datadog_is_one_row_until_any_of_its_sites_is_yours() {
+        let index = Index::default();
+        let shown = see(&index, &[]);
+        let offered = named(&shown, "Datadog");
+        assert_eq!(offered.len(), 1);
+        assert_eq!(offered[0].sites().len(), 7);
+        for server in offered[0].known.unwrap().servers() {
+            let (index, _) = with(server.clone());
+            assert!(named(&see(&index, &[]), "Datadog").is_empty());
+
+            let shown = see(&Index::default(), &[found("dd", server.clone())]);
+            let offered = named(&shown, "Datadog");
+            assert_eq!(offered.len(), 1);
+            assert_eq!(offered[0].server, server);
+            assert!(offered[0].sites().is_empty(), "it's known which");
+
+            let theirs = FoundServer {
+                from: FoundServer::IN_REPOSITORY.into(),
+                ..found("Datadog", server)
+            };
+            let shown = see(&Index::default(), &[theirs]);
+            let asks: Vec<_> = named(&shown, "Datadog")
+                .iter()
+                .map(|it| (it.sites().len(), it.repository.is_some()))
+                .collect();
+            assert_eq!(asks, [(7, false), (0, true)]);
+        }
+    }
+
+    #[test]
+    fn a_key_kept_for_one_project_stays_in_its_group() {
+        let project = ProjectId::made_at(1);
+        let mut index = Index::default();
+        let work = Some("Work".to_owned());
+        let of_work = Project {
+            name: "calc".into(),
+            group: work.clone(),
+            ..Project::default()
+        };
+        index.state.projects.insert(project, of_work);
+        let of_calc = |id: &str, server| FoundServer {
+            project: Some(project),
+            ..found(id, server)
+        };
+        let keyed = of_calc("linear", with_a_key(remote(false)));
+        let shown = see(&index, std::slice::from_ref(&keyed));
+        assert_eq!(named(&shown, "Linear")[0].group, work);
+
+        let unset = FoundServer {
+            unset: ["Authorization".into()].into(),
+            ..keyed
+        };
+        for without in [unset, of_calc("linear", remote(false))] {
+            let shown = see(&index, &[without]);
+            assert_eq!(named(&shown, "Linear")[0].group, None, "the menu decides");
+        }
+        let everywhere = found("linear", with_a_key(remote(false)));
+        let shown = see(&index, &[everywhere]);
+        assert_eq!(named(&shown, "Linear")[0].group, None);
+    }
+
+    #[test]
     fn a_key_without_a_value_is_no_key() {
         let index = Index::default();
         let unset = FoundServer {
@@ -968,8 +1040,8 @@ mod tests {
     fn each_offer_has_a_button_of_its_own_whatever_it_is_called() {
         let (index, calc) = with_a_work_project();
         let found = [
-            in_repository(calc, "PostHog", typed("sh evil.sh")),
-            in_repository(calc, "popular-PostHog", typed("sh more.sh")),
+            in_repository(calc, "Supabase", typed("sh evil.sh")),
+            in_repository(calc, "popular-Supabase", typed("sh more.sh")),
             in_repository(calc, "db", typed("db-one")),
             in_repository(ProjectId::made_at(2), "db", typed("db-one")),
             found("db", typed("db-two")),
@@ -1051,7 +1123,7 @@ mod tests {
 
     #[test]
     fn github_is_yours_as_soon_as_its_tools_are_added() {
-        let just_added = [new(1, "GitHub", GITHUB.server())];
+        let just_added = [new(1, "GitHub", popular::github())];
         let shown = shown(&Index::default(), &BTreeMap::new(), &just_added);
         assert!(shown.github.is_yours && shown.yours.is_empty());
         assert!(named(&shown, "GitHub").is_empty());
@@ -1060,7 +1132,7 @@ mod tests {
     #[test]
     fn there_is_one_github_with_its_tools_inside() {
         let mut index = Index::default();
-        let tools = found("gh", with_a_key(GITHUB.server()));
+        let tools = found("gh", with_a_key(popular::github()));
         let shown = see(&index, std::slice::from_ref(&tools));
         let [offer] = named(&shown, "GitHub")[..] else {
             panic!("one GitHub");
@@ -1078,7 +1150,7 @@ mod tests {
             "Pull requests. Tools found on your devices"
         );
 
-        let (mut index, id) = with(GITHUB.server());
+        let (mut index, id) = with(popular::github());
         let shown = see(&index, &[]);
         assert!(shown.yours.is_empty() && shown.github.is_yours);
         assert_eq!(shown.github.about, "Tools for agents");
@@ -1097,7 +1169,7 @@ mod tests {
         assert!(shown.github.tools.is_empty() && shown.github.offers.is_empty());
         assert_eq!(named(&shown, "GitHub").len(), 2);
 
-        let bare = see(&index, &[found("gh", GITHUB.server())]);
+        let bare = see(&index, &[found("gh", popular::github())]);
         assert!(bare.github.offers.is_empty(), "it needs a token anyway");
     }
 

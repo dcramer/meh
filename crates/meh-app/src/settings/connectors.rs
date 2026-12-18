@@ -26,7 +26,7 @@ use meh_desktop::browser::Door;
 use meh_link::{
     api::{FoundServer, for_worker},
     client::ClientError,
-    popular::{self, Needs, Popular},
+    popular::{self, Needs, Place},
     shared::{Connector as Added, McpServer, Op},
 };
 use meh_proto::id::{ConnectorId, DeviceId};
@@ -39,11 +39,16 @@ enum Key {
     Typed { secret: String, token: String },
 }
 
+struct SigningIn {
+    _work: Task<()>,
+    is_in_browser: bool,
+}
+
 #[derive(Default)]
 pub struct State {
     found: BTreeMap<DeviceId, Vec<FoundServer>>,
     trying: BTreeMap<ConnectorId, Task<()>>,
-    signing_in: BTreeMap<ConnectorId, Task<()>>,
+    signing_in: BTreeMap<ConnectorId, SigningIn>,
     refused: BTreeMap<ConnectorId, String>,
     just_added: Vec<(ConnectorId, Added)>,
     pointed: Option<Pointed>,
@@ -72,11 +77,27 @@ impl State {
         it.problems.iter().chain(refused).cloned().collect()
     }
 
+    fn how_far_it_is(&self, id: ConnectorId) -> Option<&'static str> {
+        let it = self.signing_in.get(&id)?;
+        Some(if it.is_in_browser { WAITING } else { OPENING })
+    }
+
+    fn to_take_up(
+        &self,
+        server: &McpServer,
+        is_there: impl Fn(&ConnectorId) -> bool,
+    ) -> Option<ConnectorId> {
+        let given_up = |id: &ConnectorId| !is_there(id) && !self.is_busy_with(*id);
+        let mut added = self.just_added.iter();
+        let found = added.find(|(id, added)| added.server == *server && given_up(id));
+        found.map(|(id, _)| *id)
+    }
+
     fn is_signing_in(&self, id: ConnectorId) -> bool {
         self.signing_in.contains_key(&id)
     }
 
-    fn on_its_way(&self, it: &Popular, group: Option<&String>) -> Option<ConnectorId> {
+    fn on_its_way(&self, it: Place, group: Option<&String>) -> Option<ConnectorId> {
         let server = it.server();
         let is_it = |added: &Added| added.server == server && added.group.as_ref() == group;
         let mut added = self.just_added.iter();
@@ -90,6 +111,7 @@ impl State {
 }
 
 const NOT_SET_UP: &str = "Couldn't set up that connector";
+const OPENING: &str = "Opening your browser";
 const WAITING: &str = "Waiting for your browser";
 
 impl Shell {
@@ -203,8 +225,7 @@ impl Shell {
             .children(who);
         let mut rows = vec![];
         if let Some(why) = it.wants_sign_in {
-            let is_waiting = self.fields.connectors.is_signing_in(id);
-            let words = if is_waiting { WAITING } else { why };
+            let words = self.fields.connectors.how_far_it_is(id).unwrap_or(why);
             let sign_in = (!it.takes_a_token).then(|| self.connector_sign_in(id, cx));
             let row = Row::new(words).lead(needs_you(cx)).show_some(sign_in);
             rows.push(row.render(cx));
@@ -292,8 +313,8 @@ impl Shell {
             setup.trouble = Some("That isn't a command or an address.".into());
             return cx.notify();
         };
-        let (name, server) = match servers::known(&server) {
-            Some(it) => (it.name.to_owned(), it.server()),
+        let (name, server) = match servers::as_listed(&server) {
+            Some((it, server)) => (it.name.to_owned(), server),
             None => (name, server),
         };
         let group = setup.group.take();
@@ -303,7 +324,7 @@ impl Shell {
 
     pub fn connect_to(
         &mut self,
-        it: &'static Popular,
+        it: Place,
         group: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -314,13 +335,13 @@ impl Shell {
             .on_its_way(it, group.as_ref())
             .is_none()
         {
-            self.set_up_connector(it.name.into(), it.server(), group, Key::None, window, cx);
+            self.set_up_connector(it.is.name.into(), it.server(), group, Key::None, window, cx);
         }
     }
 
     pub fn render_connect_to(
         &self,
-        it: &'static Popular,
+        it: Place,
         group: Option<String>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -329,7 +350,7 @@ impl Shell {
             Some(id) if its.is_signing_in(id) => self.connector_sign_in(id, cx).into_any_element(),
             Some(_) => ui::busy("Adding", cx).into_any_element(),
             None => {
-                let words = match it.needs {
+                let words = match it.is.needs {
                     Needs::SignIn => "Sign in",
                     _ => "Add",
                 };
@@ -353,8 +374,11 @@ impl Shell {
     ) {
         let Some(link) = self.link(cx) else { return };
         let index = &self.hub.read(cx).index;
-        let name = connectors::free_name(index, &self.fields.connectors.just_added, &name);
-        let id = ConnectorId::made_at(meh_client::now_ms());
+        let its = &mut self.fields.connectors;
+        let given_up = its.to_take_up(&server, |id| index.state.connectors.contains_key(id));
+        its.just_added.retain(|(id, _)| Some(*id) != given_up);
+        let name = connectors::free_name(index, &its.just_added, &name);
+        let id = given_up.unwrap_or_else(|| ConnectorId::made_at(meh_client::now_ms()));
         let signs_in = matches!(server, McpServer::Http { sign_in: true, .. });
         let is_githubs = servers::takes_a_token(&server);
         let mut ops = vec![Op::Connector {
@@ -362,7 +386,7 @@ impl Shell {
             name: name.clone(),
             server: server.clone(),
         }];
-        if group.is_some() {
+        if group.is_some() || given_up.is_some() {
             let group = group.clone();
             ops.push(Op::ConnectorGroup { id, group });
         }
@@ -423,7 +447,11 @@ impl Shell {
                         let words = words.trim_end_matches('.').to_owned();
                         shell.fields.connectors.refused.insert(id, words);
                     }
-                    Err(error) => shell.failed(NOT_SET_UP, &error.to_string(), cx),
+                    Err(error) => {
+                        let its = &mut shell.fields.connectors;
+                        its.refused.insert(id, NOT_SET_UP.to_owned());
+                        shell.failed(NOT_SET_UP, &error.to_string(), cx);
+                    }
                 }
                 cx.notify();
             });
@@ -465,7 +493,13 @@ impl Shell {
                     let failed = format!("Couldn't sign in to {name}");
                     let work = async {
                         let (door, page) = open_the_browser(&link, id).await?;
-                        let _ = shell.update(cx, |_, cx| cx.open_url(&page));
+                        let _ = shell.update(cx, |shell, cx| {
+                            cx.open_url(&page);
+                            if let Some(it) = shell.fields.connectors.signing_in.get_mut(&id) {
+                                it.is_in_browser = true;
+                            }
+                            cx.notify();
+                        });
                         let signs_in =
                             signing_in(&server).map(|server| Op::Connector { id, name, server });
                         come_back(&link, id, door, signs_in).await
@@ -484,7 +518,11 @@ impl Shell {
                 cx.notify();
             });
         });
-        self.fields.connectors.signing_in.insert(id, work);
+        let started = SigningIn {
+            _work: work,
+            is_in_browser: false,
+        };
+        self.fields.connectors.signing_in.insert(id, started);
         cx.notify();
     }
 
@@ -516,7 +554,7 @@ impl Shell {
         }
         for secret in servers::secrets(&connector.server) {
             lines.push(Line::new(
-                format!("Set {secret}…"),
+                format!("Set {}…", servers::quoted(&secret)),
                 move |shell, window, cx| shell.set_connector_secret(id, secret.clone(), window, cx),
             ));
         }
@@ -598,7 +636,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.ask_for_secret(
-            format!("What's {name}? Your gateway keeps it for every device that needs it."),
+            format!(
+                "What's {}? Your gateway keeps it for every device that needs it.",
+                servers::quoted(&name)
+            ),
             move |shell, value, _, cx| {
                 let Some(link) = shell.link(cx) else {
                     return Answer::Done;
@@ -707,7 +748,7 @@ mod tests {
     fn a_search_finds_what_is_inside_github() {
         let added = Added {
             name: "acme-code".into(),
-            server: popular::GITHUB.server(),
+            server: popular::github(),
             group: None,
         };
         let added = [(ConnectorId::made_at(1), added)];
@@ -715,6 +756,49 @@ mod tests {
         let words = inside_github(&shown.github);
         assert!(words.contains("acme-code") && words.contains("api.githubcopilot.com"));
         assert!(words.contains(shown.github.about));
+    }
+
+    fn started() -> SigningIn {
+        SigningIn {
+            _work: Task::ready(()),
+            is_in_browser: false,
+        }
+    }
+
+    #[test]
+    fn adding_one_again_takes_up_what_was_given_up_before_it_arrived() {
+        let [first, second] = [1, 2].map(ConnectorId::made_at);
+        let cloudflare = popular::at("mcp.cloudflare.com").unwrap().server();
+        let added = Added {
+            name: "Cloudflare".into(),
+            server: cloudflare.clone(),
+            group: None,
+        };
+        let mut state = State::default();
+        let nowhere = |_: &ConnectorId| false;
+        assert_eq!(state.to_take_up(&cloudflare, nowhere), None);
+        state.just_added.push((first, added));
+        state.signing_in.insert(first, started());
+        assert_eq!(state.to_take_up(&cloudflare, nowhere), None);
+        state.signing_in.remove(&first);
+        assert_eq!(state.to_take_up(&cloudflare, nowhere), Some(first));
+        assert_eq!(
+            state.to_take_up(&cloudflare, |id| *id == second),
+            Some(first)
+        );
+        assert_eq!(state.to_take_up(&cloudflare, |id| *id == first), None);
+        let linear = popular::at("mcp.linear.app").unwrap().server();
+        assert_eq!(state.to_take_up(&linear, nowhere), None);
+    }
+
+    #[test]
+    fn it_waits_for_the_browser_only_once_that_is_open() {
+        let (mut state, id) = (State::default(), ConnectorId::made_at(1));
+        assert_eq!(state.how_far_it_is(id), None);
+        state.signing_in.insert(id, started());
+        assert_eq!(state.how_far_it_is(id), Some(OPENING));
+        state.signing_in.get_mut(&id).unwrap().is_in_browser = true;
+        assert_eq!(state.how_far_it_is(id), Some(WAITING));
     }
 
     #[test]
@@ -732,7 +816,7 @@ mod tests {
         let mut state = State::default();
         state.just_added.push((id, added));
         assert_eq!(state.on_its_way(notion, work.as_ref()), None);
-        state.signing_in.insert(id, Task::ready(()));
+        state.signing_in.insert(id, started());
         assert_eq!(state.on_its_way(notion, work.as_ref()), Some(id));
         assert_eq!(state.on_its_way(notion, None), None);
         let linear = popular::at("mcp.linear.app").unwrap();

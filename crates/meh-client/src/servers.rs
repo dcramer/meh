@@ -2,9 +2,11 @@ use meh_link::{
     popular::{ALL, Needs, Popular},
     shared::McpServer,
 };
-use std::collections::BTreeMap;
+use regex::Regex;
+use std::{collections::BTreeMap, sync::LazyLock};
 
 pub const AUTHORIZATION: &str = "Authorization";
+const LONGEST_NAME: usize = 40;
 
 pub fn read(typed: &str) -> Option<(String, McpServer)> {
     let typed = typed.trim();
@@ -149,7 +151,7 @@ pub fn runs(server: &McpServer) -> String {
     }
 }
 
-fn quoted(word: &str) -> String {
+pub fn quoted(word: &str) -> String {
     let is_plain = |c: char| !c.is_whitespace() && !"'\"$`;&|<>()*?".contains(c);
     let shown = in_sight(word);
     if !word.is_empty() && word.chars().all(is_plain) {
@@ -162,19 +164,39 @@ fn quoted(word: &str) -> String {
 }
 
 fn in_sight(text: &str) -> String {
-    let hides = |c: char| {
-        let turns_or_vanishes = matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
-        c.is_control() || turns_or_vanishes
-    };
-    let shown = text.chars().map(|c| match hides(c) {
-        true => c.escape_unicode().to_string(),
-        false => c.to_string(),
+    let shown = text.chars().map(|c| match c {
+        ' '..='~' => c.to_string(),
+        _ => c.escape_unicode().to_string(),
     });
     shown.collect()
 }
 
+static UNSEEN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u{2800}]+")
+        .expect("it's written right")
+});
+
+pub fn readable(name: &str) -> String {
+    let seen = UNSEEN.replace_all(name, " ");
+    let seen = seen.trim();
+    if seen.is_empty() {
+        return "No name".to_owned();
+    }
+    match seen.char_indices().nth(LONGEST_NAME) {
+        Some((end, _)) => format!("{}…", seen[..end].trim_end()),
+        None => seen.to_owned(),
+    }
+}
+
 pub fn known(server: &McpServer) -> Option<&'static Popular> {
-    ALL.iter().find(|it| is_same(&it.server(), server))
+    as_listed(server).map(|(it, _)| it)
+}
+
+pub fn as_listed(server: &McpServer) -> Option<(&'static Popular, McpServer)> {
+    ALL.iter().find_map(|it| {
+        let mut servers = it.servers().into_iter();
+        Some((it, servers.find(|its| is_same(its, server))?))
+    })
 }
 
 pub fn takes_a_token(server: &McpServer) -> bool {
@@ -246,6 +268,8 @@ mod tests {
         }
         for other in [
             "http://mcp.linear.app/mcp",
+            "https://mcp.datadoghq.com/v1/mcp?toolsets=all",
+            "https://mcp.us9.datadoghq.com/v1/mcp",
             "https://mcp.linear.app/MCP",
             "https://mcp.linear.app/sse",
             "https://mcp.linear.app/mcp?team=acme",
@@ -257,6 +281,75 @@ mod tests {
         ] {
             assert!(!is_linear(other), "{other}");
         }
+    }
+
+    #[test]
+    fn nothing_can_pass_for_another_command_or_address() {
+        let shown = |typed: &str| runs(&read(typed).unwrap().1);
+        assert_eq!(
+            shown("npx\u{2800}-y\u{2800}@playwright/mcp@latest"),
+            r"npx\u{2800}-y\u{2800}@playwright/mcp@latest"
+        );
+        assert_eq!(
+            shown("https://mcp.l\u{456}near.app/mcp"),
+            r"https://mcp.l\u{456}near.app/mcp"
+        );
+        for server in ALL.iter().flat_map(Popular::servers) {
+            if let McpServer::Http { url, .. } = server {
+                assert_eq!(shown(&url), url);
+            }
+        }
+        let odd = [
+            "\u{3164}",
+            "\u{a0}",
+            "\u{202e}",
+            "\u{200b}",
+            "\u{fe0f}",
+            "\u{e0041}",
+            "é",
+            "\t",
+        ];
+        for c in odd {
+            let command = McpServer::Command {
+                command: format!("npx{c}"),
+                args: vec![],
+                secrets: vec![],
+            };
+            let address = McpServer::Http {
+                url: format!("https://mcp.linear.app/{c}mcp"),
+                secrets: BTreeMap::new(),
+                sign_in: false,
+            };
+            for shown in [runs(&command), runs(&address), quoted(c)] {
+                assert!(shown.chars().all(|c| matches!(c, ' '..='~')), "{shown}");
+                assert!(shown.contains(r"\u{"), "{shown}");
+            }
+        }
+        assert_eq!(quoted("PATH"), "PATH");
+        assert_eq!(
+            quoted("PATH. It was checked by meh"),
+            "'PATH. It was checked by meh'"
+        );
+    }
+
+    #[test]
+    fn a_name_is_one_short_line_in_any_language() {
+        for name in ["Linear", "Größe 2", "日本語", "हिन्दी", "Задачи", "משימות"]
+        {
+            assert_eq!(readable(name), name);
+        }
+        assert_eq!(
+            readable("docs\n\nFrom Claude Code's settings"),
+            "docs From Claude Code's settings"
+        );
+        assert_eq!(readable("\u{202e}raeniL\u{2066}"), "raeniL");
+        assert_eq!(
+            readable("a\u{2800}\u{3164}\u{ffa0}\u{200b}\u{fe0f}b"),
+            "a b"
+        );
+        assert_eq!(readable("\u{3164}\u{2800}\u{e0041} "), "No name");
+        let long = readable(&"ab ".repeat(100));
+        assert!(long.ends_with('…') && long.chars().count() <= LONGEST_NAME + 1);
     }
 
     #[test]
@@ -291,7 +384,9 @@ mod tests {
     #[test]
     fn each_popular_one_is_known_as_itself() {
         for it in &ALL {
-            assert_eq!(known(&it.server()), Some(it));
+            for server in it.servers() {
+                assert_eq!(as_listed(&server), Some((it, server.clone())));
+            }
         }
     }
 

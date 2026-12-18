@@ -239,6 +239,7 @@ pub struct Dialog {
     pub title: String,
     pub text: String,
     pub commands: Vec<(String, String)>,
+    scroll: ScrollHandle,
     pub field: Option<Entity<InputState>>,
     other: Other,
     removes: bool,
@@ -328,6 +329,19 @@ impl Shell {
     ) {
         let of = Some(of);
         self.show_list(Kind::Menu { at, of, lines }, window, cx);
+    }
+
+    pub fn show_menu_without_a_default(
+        &mut self,
+        at: Point<Pixels>,
+        asks: &str,
+        choices: Vec<Line>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let lines = [Line::heading(asks)].into_iter().chain(choices);
+        self.show_menu(at, lines.collect(), window, cx);
+        self.choose(0);
     }
 
     pub fn menu_is_of(&mut self, thread: ThreadId) {
@@ -569,6 +583,7 @@ impl Shell {
             title: title.into(),
             text: text.into(),
             commands,
+            scroll: ScrollHandle::new(),
             field: None,
             other: Other::Cancel,
             removes: false,
@@ -678,6 +693,7 @@ impl Shell {
             title: title.into(),
             text: String::new(),
             commands: vec![],
+            scroll: ScrollHandle::new(),
             field: Some(field),
             other: Other::Cancel,
             removes: false,
@@ -1325,20 +1341,14 @@ impl Shell {
                         .flex_col()
                         .flex_none()
                         .gap(px(4.))
+                        .pt(px(4.))
+                        .pb(px(6.))
                         .child(ui::quiet(label.clone(), cx).text_size(px(12.)))
                         .child(self.command_box(command.clone(), cx))
+                        .into_any_element()
                 });
-                popup.child(
-                    div()
-                        .id("commands")
-                        .flex()
-                        .flex_col()
-                        .gap(px(10.))
-                        .pt(px(4.))
-                        .max_h(commands_height)
-                        .overflow_y_scroll()
-                        .children(commands),
-                )
+                let (scroll, most) = (&dialog.scroll, commands_height);
+                popup.child(scrolling("commands", commands, scroll, most))
             })
             .when_some(dialog.field.as_ref(), |popup, field| {
                 let input = Input::new(field).disabled(dialog.waits);

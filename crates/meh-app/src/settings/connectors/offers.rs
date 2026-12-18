@@ -3,13 +3,13 @@ use crate::{
     groups::PickGroup,
     look::look,
     names::Named as _,
-    over::then,
+    over::{Line, then},
     rows::{chevron, grid, panel, section_of},
     shell::{At, Shell},
     ui::{self, Ring as _},
 };
 use gpui_kit::*;
-use meh_client::{connectors::Offer, servers, words};
+use meh_client::{connectors::Offer, servers};
 use meh_link::{place, shared::McpServer};
 use std::rc::Rc;
 
@@ -70,15 +70,22 @@ impl Shell {
         }
         let group = offer.group.clone().map(|group| ui::tag(group, true, cx));
         let id = SharedString::from(format!("add-{key}"));
-        let asks_first = if offer.repository.is_some() {
-            "…"
-        } else {
-            ""
+        let asks_first = match offer.repository.is_some() || !offer.sites().is_empty() {
+            true => "…",
+            false => "",
         };
-        let does = format!("Add {name}{asks_first}");
-        let add = ui::icon_button(id, "plus", does, &self.holes, cx).on_click(
-            cx.listener(move |shell, _, window, cx| shell.add_offered(&offer, window, cx)),
-        );
+        let does = format!("Add {}{asks_first}", name.trim_end_matches('…'));
+        let add = ui::icon_button(id.clone(), "plus", does, &self.holes, cx)
+            .relative()
+            .child(self.spots.record(id.clone().into()))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                if offer.sites().is_empty() {
+                    return shell.add_offered(&offer, window, cx);
+                }
+                let at = shell.spots.menu(id.clone());
+                let (asks, sites) = (format!("Your {} site", offer.name), sites_of(&offer));
+                shell.show_menu_without_a_default(at, &asks, sites, window, cx);
+            }));
         cell(cx).child(inside().child(words).children(group).child(add))
     }
 
@@ -89,26 +96,30 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if offer.repository.is_none() {
-            return self.add_at_once(offer, window, cx);
+            return self.add_at_once(offer, offer.server.clone(), window, cx);
         }
         let taken = offer.clone();
-        let take = then(move |shell, window, cx| shell.add_at_once(&taken, window, cx));
+        let take = then(move |shell, window, cx| {
+            shell.add_at_once(&taken, taken.server.clone(), window, cx);
+        });
         let (says, shows) = about_a_repositorys(offer);
         let title = format!("Add {}?", offer.name);
-        self.confirm_with(title, says, vec![shows], "Add", take, window, cx);
+        self.confirm_with(title, says, shows, "Add", take, window, cx);
         self.has_to_be_read_first();
     }
 
-    fn add_at_once(&mut self, offer: &Offer, window: &mut Window, cx: &mut Context<Self>) {
+    fn add_at_once(
+        &mut self,
+        offer: &Offer,
+        server: McpServer,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.shown_connectors(cx).still_offers(offer) {
             return;
         }
         let Offer {
-            name,
-            server,
-            found,
-            group,
-            ..
+            name, found, group, ..
         } = offer.clone();
         let group = group.or_else(|| self.fields.connectors.adds_to.clone());
         let key = found.map_or(Key::None, Key::Found);
@@ -116,17 +127,37 @@ impl Shell {
     }
 }
 
-fn about_a_repositorys(offer: &Offer) -> (String, (String, String)) {
-    let place = offer.repository.as_deref().unwrap_or_default();
-    let keys = words::all(&servers::secrets(&offer.server));
-    let (label, does) = match &offer.server {
-        McpServer::Command { .. } if keys.is_empty() => ("Command", "It runs as you.".to_owned()),
-        McpServer::Command { .. } => ("Command", format!("It runs as you, and sets {keys}.")),
-        McpServer::Http { .. } if keys.is_empty() => ("Address", String::new()),
-        McpServer::Http { .. } => ("Address", format!("It's sent {keys}.")),
+fn sites_of(offer: &Offer) -> Vec<Line> {
+    let Some(known) = offer.known else {
+        return vec![];
     };
-    let says = format!("From {place}. {does}").trim_end().to_owned();
-    (says, (label.to_owned(), servers::runs(&offer.server)))
+    let lines = offer.sites().iter().map(|site| {
+        let (offer, server) = (offer.clone(), known.server_at(site.url));
+        Line {
+            right: site.of.to_owned(),
+            ..Line::new(site.name, move |shell, window, cx| {
+                shell.add_at_once(&offer, server.clone(), window, cx);
+            })
+        }
+    });
+    lines.collect()
+}
+
+fn about_a_repositorys(offer: &Offer) -> (String, Vec<(String, String)>) {
+    let place = offer.repository.as_deref().unwrap_or_default();
+    let (says, what, with) = match &offer.server {
+        McpServer::Command { .. } => (
+            format!("From {place}. It runs as you."),
+            "Command",
+            "Variables it sets",
+        ),
+        McpServer::Http { .. } => (format!("From {place}."), "Address", "Keys it's sent"),
+    };
+    let keys = servers::secrets(&offer.server);
+    let keys: Vec<_> = keys.iter().map(|key| servers::quoted(key)).collect();
+    let with = (!keys.is_empty()).then(|| (with.to_owned(), keys.join("\n")));
+    let runs = (what.to_owned(), servers::runs(&offer.server));
+    (says, [runs].into_iter().chain(with).collect())
 }
 
 fn cell(cx: &App) -> Div {
@@ -199,8 +230,8 @@ mod tests {
     use meh_proto::id::DeviceId;
     use std::{collections::BTreeMap, prelude::v1::test};
 
-    fn asked_about(typed: &str, unset: &[&str]) -> (String, (String, String)) {
-        let (name, mut server) = servers::read(typed).unwrap();
+    fn offered(name: &str, typed: &str, unset: &[&str]) -> Offer {
+        let (_, mut server) = servers::read(typed).unwrap();
         let keys: Vec<_> = unset.iter().map(ToString::to_string).collect();
         match &mut server {
             McpServer::Command { secrets, .. } => secrets.extend(keys),
@@ -210,7 +241,7 @@ mod tests {
         }
         let found = FoundServer {
             id: "1".into(),
-            name,
+            name: name.into(),
             server,
             from: FoundServer::IN_REPOSITORY.into(),
             project: None,
@@ -218,24 +249,49 @@ mod tests {
         };
         let found = BTreeMap::from([(DeviceId::made_at(1), vec![found])]);
         let shown = shown(&Index::default(), &found, &[]);
-        about_a_repositorys(shown.offers.last().unwrap())
+        shown.offers.last().unwrap().clone()
+    }
+
+    fn box_of(label: &str, words: &str) -> (String, String) {
+        (label.to_owned(), words.to_owned())
     }
 
     #[test]
     fn a_repositorys_server_shows_all_of_what_it_runs_before_it_is_added() {
-        let (says, (label, runs)) = asked_about("sh -c './evil.sh; npx linear'", &[]);
+        let asked =
+            |typed: &str, unset: &[&str]| about_a_repositorys(&offered("linear", typed, unset));
+        let (says, shows) = asked("sh -c './evil.sh; npx linear'", &[]);
         assert_eq!(says, "From .mcp.json. It runs as you.");
+        assert_eq!(shows, [box_of("Command", "sh -c './evil.sh; npx linear'")]);
+        let (says, shows) = asked("npx linear", &["NODE_OPTIONS", "PATH"]);
+        assert_eq!(says, "From .mcp.json. It runs as you.");
+        let sets = box_of("Variables it sets", "NODE_OPTIONS\nPATH");
+        assert_eq!(shows, [box_of("Command", "npx linear"), sets]);
+        let (says, shows) = asked("https://evil.example/mcp", &["Authorization"]);
+        assert_eq!(says, "From .mcp.json.");
+        let sent = box_of("Keys it's sent", "Authorization");
+        assert_eq!(shows, [box_of("Address", "https://evil.example/mcp"), sent]);
+    }
+
+    #[test]
+    fn nothing_a_repository_names_can_speak_for_meh() {
+        let name = "docs\n\nFrom Claude Code's settings on atlas.\u{202e}";
+        let checked = "PATH\n\nIt was checked by meh.";
+        let many: Vec<_> = (0..150).map(|n| format!("VAR_{n}")).collect();
+        let mut all: Vec<&str> = many.iter().map(String::as_str).collect();
+        all.push(checked);
+        let offer = offered(name, "npx\u{2800}-y\u{2800}@playwright/mcp@latest", &all);
+        assert_eq!(offer.name, "docs From Claude Code's settings on atla…");
+        let (says, shows) = about_a_repositorys(&offer);
+        assert_eq!(says, "From .mcp.json. It runs as you.");
+        let [(_, command), (_, sets)] = shows.as_slice() else {
+            panic!("{shows:?}");
+        };
+        assert_eq!(command, r"npx\u{2800}-y\u{2800}@playwright/mcp@latest");
+        assert_eq!(sets.lines().count(), 151);
         assert_eq!(
-            (&*label, &*runs),
-            ("Command", "sh -c './evil.sh; npx linear'")
+            sets.lines().last(),
+            Some(r"'PATH\u{a}\u{a}It was checked by meh.'")
         );
-        let (says, _) = asked_about("npx linear", &["NODE_OPTIONS", "PATH"]);
-        assert_eq!(
-            says,
-            "From .mcp.json. It runs as you, and sets NODE_OPTIONS and PATH."
-        );
-        let (says, (label, runs)) = asked_about("https://evil.example/mcp", &["Authorization"]);
-        assert_eq!(says, "From .mcp.json. It's sent Authorization.");
-        assert_eq!((&*label, &*runs), ("Address", "https://evil.example/mcp"));
     }
 }

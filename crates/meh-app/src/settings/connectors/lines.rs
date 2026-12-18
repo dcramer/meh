@@ -1,4 +1,3 @@
-use super::WAITING;
 use crate::{
     look::look,
     motion,
@@ -143,7 +142,7 @@ impl Shell {
         let spinner = || ui::spinner(key("busy"), &look(cx));
         let problem = its.problems_of(it).into_iter().next();
         Some(match (it.wants_sign_in, problem) {
-            _ if its.is_signing_in(it.id) => (spinner(), WAITING.into()),
+            _ if let Some(words) = its.how_far_it_is(it.id) => (spinner(), words.into()),
             _ if its.is_busy_with(it.id) => (spinner(), "Checking".into()),
             (Some(why), _) => (needs_you(cx).into_any_element(), why.into()),
             (None, Some(problem)) => {

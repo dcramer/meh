@@ -1482,7 +1482,7 @@ fn what_it_misses(service: &str, missing: Missing) -> View {
             format!("Sign in to {service}"),
             "This panel never gets your sign-in.".to_owned(),
         ),
-        Missing::New(it) if it.needs == Needs::SignIn => (
+        Missing::New(it) if it.is.needs == Needs::SignIn => (
             format!("Sign in to {service}"),
             "Your agents can then use it too. This panel never gets your sign-in.".to_owned(),
         ),

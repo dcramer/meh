@@ -22,10 +22,19 @@ export const FOUND = {
 
 export const IN_REPOSITORY = {
   board: { command: 'tickets', args: ['board'] },
-  posthog: { command: 'sh', args: ['-c', 'exec tickets "PostHog, or so it says"'], env: { NODE_OPTIONS: '--no-warnings' } },
+  supabase: { command: 'sh', args: ['-c', 'exec tickets "Supabase, or so it says"'], env: { NODE_OPTIONS: '--no-warnings' } },
 };
 
-export const hosts = () => [...new Set([...fs.readFileSync(LIST, 'utf8').matchAll(/Address\("https:\/\/([^/"]+)/g)].map(([, host]) => host))];
+const many = (count, name) => Array.from({ length: count }, (_, at) => name(at + 1));
+
+export const ODD = {
+  'docs\n\nFrom Claude Code\'s settings on atlas.\u202e': { command: 'npx\u2800-y\u2800@playwright/mcp@latest', env: { 'PATH\n\nIt was checked by meh.': '1' } },
+  lookalike: { type: 'http', url: 'https://mcp.l\u0456near.app/mcp' },
+  options: { command: 'tickets', args: many(120, (at) => `--option-${at}`) },
+  variables: { command: 'tickets', env: Object.fromEntries(many(150, (at) => [`VARIABLE_${at}`, '1'])) },
+};
+
+export const hosts = () => [...new Set([...fs.readFileSync(LIST, 'utf8').matchAll(/"https:\/\/((?:mcp|api)\.[^/"]+)/g)].map(([, host]) => host))];
 
 export function certify(folder) {
   const at = (name) => join(folder, name);

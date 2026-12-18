@@ -13,7 +13,7 @@ use meh_client::{
     servers::{self, AUTHORIZATION},
 };
 use meh_link::{
-    popular::{GITHUB, GITHUB_TOKENS},
+    popular::{self, GITHUB, GITHUB_TOKENS},
     shared::Op,
 };
 use meh_proto::id::ConnectorId;
@@ -189,7 +189,8 @@ impl Shell {
     }
 
     fn add_github_tools(&mut self, token: String, window: &mut Window, cx: &mut Context<Self>) {
-        let (server, secret) = super::with_key(GITHUB.name, GITHUB.server(), AUTHORIZATION.into());
+        let (server, secret) =
+            super::with_key(GITHUB.name, popular::github(), AUTHORIZATION.into());
         let token = servers::as_sent(&server, &secret, token);
         let group = self.fields.connectors.adds_to.clone();
         self.set_up_connector(

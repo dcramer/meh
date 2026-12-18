@@ -5,7 +5,15 @@ use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reach {
     Address(&'static str),
+    Sites(&'static [Site]),
     Command(&'static [&'static str]),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Site {
+    pub name: &'static str,
+    pub of: &'static str,
+    pub url: &'static str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,7 +32,7 @@ pub struct Popular {
     pub needs: Needs,
 }
 
-pub const ALL: [Popular; 12] = [
+pub const ALL: [Popular; 13] = [
     Popular {
         name: "Sentry",
         about: "Errors, traces and logs",
@@ -63,6 +71,12 @@ pub const ALL: [Popular; 12] = [
         needs: Needs::Node,
     },
     Popular {
+        name: "Datadog",
+        about: "Logs, metrics and traces",
+        reach: Reach::Sites(DATADOG),
+        needs: Needs::SignIn,
+    },
+    Popular {
         name: "Supabase",
         about: "Postgres, sign-ins and storage",
         reach: Reach::Address("https://mcp.supabase.com/mcp"),
@@ -75,15 +89,15 @@ pub const ALL: [Popular; 12] = [
         needs: Needs::SignIn,
     },
     Popular {
-        name: "PostHog",
-        about: "Product analytics and flags",
-        reach: Reach::Address("https://mcp.posthog.com/mcp"),
-        needs: Needs::SignIn,
-    },
-    Popular {
         name: "Neon",
         about: "Postgres databases",
         reach: Reach::Address("https://mcp.neon.tech/mcp"),
+        needs: Needs::SignIn,
+    },
+    Popular {
+        name: "PlanetScale",
+        about: "MySQL and Postgres databases",
+        reach: Reach::Address("https://mcp.pscale.dev/mcp/planetscale"),
         needs: Needs::SignIn,
     },
     Popular {
@@ -94,47 +108,127 @@ pub const ALL: [Popular; 12] = [
     },
 ];
 
+const DATADOG: &[Site] = &[
+    Site {
+        name: "US1",
+        of: "datadoghq.com",
+        url: "https://mcp.datadoghq.com/v1/mcp",
+    },
+    Site {
+        name: "US3",
+        of: "us3.datadoghq.com",
+        url: "https://mcp.us3.datadoghq.com/v1/mcp",
+    },
+    Site {
+        name: "US5",
+        of: "us5.datadoghq.com",
+        url: "https://mcp.us5.datadoghq.com/v1/mcp",
+    },
+    Site {
+        name: "EU1",
+        of: "datadoghq.eu",
+        url: "https://mcp.datadoghq.eu/v1/mcp",
+    },
+    Site {
+        name: "AP1",
+        of: "ap1.datadoghq.com",
+        url: "https://mcp.ap1.datadoghq.com/v1/mcp",
+    },
+    Site {
+        name: "AP2",
+        of: "ap2.datadoghq.com",
+        url: "https://mcp.ap2.datadoghq.com/v1/mcp",
+    },
+    Site {
+        name: "UK1",
+        of: "uk1.datadoghq.com",
+        url: "https://mcp.uk1.datadoghq.com/v1/mcp",
+    },
+];
+
+const GITHUB_ADDRESS: &str = "https://api.githubcopilot.com/mcp/";
+
 pub const GITHUB: Popular = Popular {
     name: "GitHub",
     about: "Pull requests, issues and code",
-    reach: Reach::Address("https://api.githubcopilot.com/mcp/"),
+    reach: Reach::Address(GITHUB_ADDRESS),
     needs: Needs::Token,
 };
 
 pub const GITHUB_TOKENS: &str = "https://github.com/settings/personal-access-tokens/new";
 
 impl Popular {
-    pub fn host(&self) -> Option<&'static str> {
+    pub fn sites(&self) -> &'static [Site] {
         match self.reach {
-            Reach::Address(url) => host_of(url),
-            Reach::Command(_) => None,
+            Reach::Sites(sites) => sites,
+            _ => &[],
         }
     }
 
-    pub fn server(&self) -> McpServer {
+    fn addresses(&self) -> Vec<&'static str> {
         match self.reach {
-            Reach::Address(url) => McpServer::Http {
-                url: url.into(),
-                secrets: BTreeMap::new(),
-                sign_in: self.needs == Needs::SignIn,
-            },
-            Reach::Command(words) => McpServer::Command {
+            Reach::Address(url) => vec![url],
+            Reach::Sites(sites) => sites.iter().map(|site| site.url).collect(),
+            Reach::Command(_) => vec![],
+        }
+    }
+
+    pub fn hosts(&self) -> Vec<&'static str> {
+        let addresses = self.addresses().into_iter();
+        addresses.filter_map(host_of).collect()
+    }
+
+    pub fn server_at(&self, url: &str) -> McpServer {
+        McpServer::Http {
+            url: url.into(),
+            secrets: BTreeMap::new(),
+            sign_in: self.needs == Needs::SignIn,
+        }
+    }
+
+    pub fn servers(&self) -> Vec<McpServer> {
+        match self.reach {
+            Reach::Command(words) => vec![McpServer::Command {
                 command: words[0].into(),
                 args: words[1..].iter().map(ToString::to_string).collect(),
                 secrets: vec![],
-            },
+            }],
+            _ => {
+                let addresses = self.addresses().into_iter();
+                addresses.map(|url| self.server_at(url)).collect()
+            }
         }
     }
 }
 
-pub fn at(host: &str) -> Option<&'static Popular> {
-    ALL.iter().find(|it| it.host() == Some(host))
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub is: &'static Popular,
+    url: &'static str,
+}
+
+impl Place {
+    pub fn server(&self) -> McpServer {
+        self.is.server_at(self.url)
+    }
+}
+
+pub fn at(host: &str) -> Option<Place> {
+    ALL.iter().find_map(|is| {
+        let mut addresses = is.addresses().into_iter();
+        let url = addresses.find(|url| host_of(url) == Some(host))?;
+        Some(Place { is, url })
+    })
+}
+
+pub fn github() -> McpServer {
+    GITHUB.server_at(GITHUB_ADDRESS)
 }
 
 pub fn service_name(host: &str) -> &str {
     match host {
         extension::GITHUB => GITHUB.name,
-        host => at(host).map_or(host, |it| it.name),
+        host => at(host).map_or(host, |it| it.is.name),
     }
 }
 
@@ -147,15 +241,18 @@ mod tests {
     fn each_is_there_once_and_encrypted() {
         let once = |all: Vec<String>| all.iter().collect::<BTreeSet<_>>().len() == all.len();
         assert!(once(ALL.iter().map(|it| it.name.to_lowercase()).collect()));
-        let hosts = ALL.iter().filter_map(Popular::host);
+        let hosts = ALL.iter().flat_map(Popular::hosts);
         assert!(once(hosts.map(str::to_owned).collect()));
         for it in &ALL {
-            match it.reach {
-                Reach::Address(url) => assert!(url.starts_with("https://"), "{url}"),
-                Reach::Command(words) => assert!(words.len() > 1, "{words:?}"),
+            for url in it.addresses() {
+                assert!(url.starts_with("https://"), "{url}");
             }
-            let signs_in = matches!(it.server(), McpServer::Http { sign_in: true, .. });
-            assert_eq!(signs_in, it.needs == Needs::SignIn);
+            assert_eq!(it.addresses().len(), it.hosts().len());
+            assert!(!it.servers().is_empty());
+            for server in it.servers() {
+                let signs_in = matches!(server, McpServer::Http { sign_in: true, .. });
+                assert_eq!(signs_in, it.needs == Needs::SignIn);
+            }
         }
     }
 
@@ -173,11 +270,18 @@ mod tests {
     #[test]
     fn a_host_leads_to_the_one_there_and_a_command_has_none() {
         for it in &ALL {
-            assert_eq!(it.host(), it.server().host());
-            assert_eq!(it.host().is_none(), it.needs == Needs::Node, "{}", it.name);
-            assert_eq!(it.host().and_then(at), it.host().map(|_| it));
+            assert_eq!(
+                it.hosts().is_empty(),
+                it.needs == Needs::Node,
+                "{}",
+                it.name
+            );
+            for (host, server) in it.hosts().into_iter().zip(it.servers()) {
+                let place = at(host).unwrap();
+                assert_eq!((place.is, place.server()), (it, server));
+            }
         }
-        assert_eq!(at("mcp.notion.com").unwrap().name, "Notion");
+        assert_eq!(at("mcp.notion.com").unwrap().is.name, "Notion");
         for host in [
             "",
             "npx",
@@ -187,6 +291,21 @@ mod tests {
         ] {
             assert_eq!(at(host), None, "{host}");
         }
+    }
+
+    #[test]
+    fn each_site_of_datadog_is_datadog() {
+        let sites = at("mcp.datadoghq.com").unwrap().is.sites();
+        let names: Vec<_> = sites.iter().map(|site| site.name).collect();
+        assert_eq!(names, ["US1", "US3", "US5", "EU1", "AP1", "AP2", "UK1"]);
+        for site in sites {
+            assert_eq!(site.url, format!("https://mcp.{}/v1/mcp", site.of));
+            let place = at(&format!("mcp.{}", site.of)).unwrap();
+            assert_eq!(place.is.name, "Datadog");
+            assert_eq!(place.server(), place.is.server_at(site.url));
+        }
+        assert_eq!(at("mcp.us2.ddog-gov.com"), None);
+        assert!(at("mcp.sentry.dev").unwrap().is.sites().is_empty());
     }
 
     #[test]
