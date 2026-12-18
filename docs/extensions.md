@@ -8,7 +8,7 @@ what people are told is on [the plugins page](../web/site/src/content/docs/docs/
 
 - **An extension is a folder** in the open [Agent Plugins](https://agent-plugins.org/specification) format, with our part in
   `tools.meh/`. Cursor, Codex and others can use the rest of it.
-- **Its code is TypeScript, and it runs inside WebAssembly,** in mehd on the thread's worker. No build step, and a save shows
+- **Its code is TypeScript, not Rust, and it runs inside WebAssembly,** in mehd on the thread's worker. No build step, and a save shows
   up in milliseconds. It can reach only what mehd hands it.
 - **It draws with meh's own parts.** It returns a `View`, as our panels do today, and each client draws that.
 - **The gateway owns everything shared:** the catalog, what's installed, what each may do, its keys and its requests.
@@ -139,10 +139,12 @@ kept in the shared settings. mehd checks that copy and never the manifest, so an
 
 | `may` | People read | It gets |
 | --- | --- | --- |
-| `read: [globs]` | Read `coverage/` in a thread's folder | Those files, never through a link that leaves the folder |
+| `read: [globs]` | Read `coverage/` in a thread's folder | Those files and what's in those folders, never through a link that leaves the thread's |
 | `changes` | See what a thread changed | The changed files and their diffs |
 | `conversation` | Read your conversations | The thread's messages and steps |
+| `usage` | See what threads use | Tokens and cost, for each turn and subthread |
 | `pull_request` | See the pull request | What the gateway already knows of it |
+| `change_pull_request` | Comment on, approve and merge pull requests | The same, done by the gateway. meh asks before each, in its own words |
 | `ask: [hosts]` | Connect to api.codecov.io | A request, made by the gateway |
 | `say` | Tell agents what to do | Messages to the thread, after somebody clicks |
 
@@ -162,6 +164,40 @@ An extension's code can't open a file, start a program or reach the network. But
 | **A tool, a skill or `say`** | An agent reads it, and does what it says as your user | Its page says "Agents follow what it says". A new version waits for a yes |
 | **A command** | It is a program, as your user | Not before the sandbox, and then inside it |
 | **A panel that lies** | It can write "Signed out. Paste your key" | A panel always has the extension's name on it, and only settings take keys |
+
+### Would ours work as extensions?
+
+| | | What it needs |
+| --- | --- | --- |
+| **Usage** | Yes | `usage` |
+| **Files** | Yes | `read`, for everything |
+| **Changes** | Yes | `changes`, and `say` to ask for a pull request. Comments on a line would need more from `View` |
+| **Pull request** | Yes | `pull_request`, `change_pull_request` and `say` |
+| **Terminal** | Only the panel around it | `View::Terminal`. The shell is mehd's and the screen is the app's, both native |
+| **Dev server** | Only the panel around it | `View::Page`. The browser is the app's, and the way to another device is the gateway's |
+| **Speech to text** | No | A microphone, the composer and [an engine in C++](../web/site/src/content/docs/docs/speech.mdx) |
+
+So meh has the heavy parts, such as a terminal, a browser and a diff, and an extension puts them together. An extension
+that wants its own command in a terminal has to wait for the sandbox, since that's a program.
+
+**Speech doesn't fit in three ways.** An extension runs on the thread's worker, and the microphone is where you are. The
+model takes over a gigabyte in memory, and an extension gets 32 MB. The engine is native code that wants every core, and
+QuickJS would never catch up. It stays part of the app. It can still have a line in Extensions, with a switch, so that nobody
+gets half a gigabyte they didn't ask for. **Being on the list and running in WebAssembly are two things:** what's ours can be
+native, and what isn't can't.
+
+### What it can't do
+
+- **Run where you are.** Nothing of it is in the app, so it has no shortcuts, no microphone and no say in the composer.
+  The same file could run in the app one day, but then each client has to run it, iPhone too.
+- **Answer before the worker does.** A click goes to the worker and back. That's fine for opening a file, and not for dragging or
+  for a list that narrows as you type. Those have to be a part of `View`, which the app does by itself.
+- **Look like nothing else in meh.** Until there are pages in HTML, it has only our parts.
+- **Do things while nobody looks.** No timers, and nothing in the background. That comes with
+  [schedules](../web/site/src/content/docs/docs/roadmap.mdx), if at all.
+- **Use what needs Node.** Packages that are only JavaScript work, once they're copied in. What opens files, sockets or
+  native code doesn't.
+- **Work hard.** A view that takes 100 ms is stopped.
 
 ### Running
 
@@ -225,8 +261,12 @@ of them are `is_for_apps`, so an agent can write an extension but not install on
   panel. The overview and web pages aren't extensions, since the panel is nothing without them.
 - **Connectors stay a page.** One that came with an extension says which, and goes with it.
 
-Ours stay in Rust, behind the same trait. Usage moves to TypeScript, because it only reads and draws. If that comes out worse
-than the Rust, the API isn't ready.
+Usage moves to TypeScript first, because it only reads and draws. If that comes out worse than the Rust, the API isn't
+ready. Files, Changes and Pull request follow, one at a time. They still come with mehd, so they work without the catalog.
+Terminal and Dev server stay in Rust, behind the same trait.
+
+The app knows three of them by name: a file in a conversation opens Files, a change opens Changes, and a shortcut opens
+Terminal. Turning one off has to turn that off too.
 
 ## The order
 
@@ -257,11 +297,10 @@ that's fixed.
 
 ## To decide
 
-1. **TypeScript, or Rust?** TypeScript. It's what agents write well, and it's the only one that reloads on save.
-2. **Do updates that agents listen to wait for a yes?** Yes, until there's a sandbox. It's the one place meh asks about an
+1. **Do updates that agents listen to wait for a yes?** Yes, until there's a sandbox. It's the one place meh asks about an
    update, and that's a price.
-3. **Who reads what's submitted?** We do, for every version. If that's too much, list only our own and connectors.
-4. **"Extensions" or "Plugins"?** Extensions, everywhere people look. The page and the roadmap change with it.
+2. **Who reads what's submitted?** We do, for every version. If that's too much, list only our own and connectors.
+3. **"Extensions" or "Plugins"?** Extensions, everywhere people look. The page and the roadmap change with it.
 
 ## What was measured
 
