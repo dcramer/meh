@@ -1,6 +1,7 @@
 use super::{
     Key,
-    lines::{Mine, described, said_beside_its_mark},
+    fit::{Act, Entry},
+    lines::{Mine, described},
 };
 use crate::{
     emblem,
@@ -14,7 +15,7 @@ use crate::{
 use gpui_kit::*;
 use meh_client::{
     connectors::{GitHub, Row as Connector},
-    servers::{self, AUTHORIZATION},
+    servers::{self, AUTHORIZATION, LeadsTo},
 };
 use meh_link::{
     popular::{self, GITHUB, GITHUB_TOKENS},
@@ -42,30 +43,53 @@ impl Shell {
             _ => tools,
         };
         let says = standing.as_ref().map(|(_, words)| words.clone());
-        let is_brief = it.needs_you && !self.has_room_for_two(window);
-        let row = Row::new(GITHUB.name)
-            .two_lines()
-            .lead(emblem::githubs(emblem::IN_A_ROW, cx))
-            .detail(GITHUB.site)
-            .focus(self.focus_of(Mine::GitHub));
-        let is_quiet = standing.is_none();
-        let row = row.show_some(standing.map(|it| said_beside_its_mark(it, is_brief, cx)));
-        let row = match github.who.clone().filter(|_| github.is_signed_in()) {
-            Some(who) if is_quiet => row.state(who, cx),
-            None if it.needs_you => row.control(self.github_sign_in(cx)),
-            None if is_quiet => row.state(it.state.unwrap_or_default(), cx),
-            _ => row,
+        let (mark, words) = match standing {
+            Some((mark, words)) => (Some(mark), Some(words)),
+            None => {
+                let who = github.who.clone().filter(|_| github.is_signed_in());
+                let words = who.or_else(|| it.state.map(str::to_owned));
+                (None, words.map(SharedString::from))
+            }
         };
+        let act = it.needs_you.then(|| {
+            let [whole, icon] = [false, true].map(|is_an_icon| {
+                let button = self.github_sign_in(is_an_icon, cx);
+                button.into_any_element()
+            });
+            Act {
+                words: Some("Sign in"),
+                draw: Box::new(move |is_an_icon| if is_an_icon { icon } else { whole }),
+            }
+        });
+        let entry = Entry {
+            icon: emblem::githubs(emblem::IN_A_ROW, cx),
+            name: GITHUB.name.into(),
+            from: None,
+            leads_to: LeadsTo::Host(GITHUB.site.to_owned()),
+            group: None,
+            mark,
+            words,
+            has_failed: false,
+            act,
+            remove: None,
+            opens: true,
+        };
+        let row = self.connector_row(entry, window, cx);
+        let row = row.focus(self.focus_of(Mine::GitHub));
         let open = cx.listener(|shell, _, window, cx| shell.go(At::GitHub, window, cx));
         row.opens("github-row", open)
             .render(cx)
-            .aria_description(described(it.about, says))
+            .aria_description(described(it.about, says, None))
             .tooltip(ui::tip(it.about, &self.holes))
             .children(self.brings_into_view(Mine::GitHub))
     }
 
-    fn github_sign_in(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        ui::button("github", "Sign in", Weight::Plain, cx)
+    fn github_sign_in(&self, is_an_icon: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let button = match is_an_icon {
+            true => ui::icon_button("github", "log-in", "Sign in to GitHub", &self.holes, cx),
+            false => ui::button("github", "Sign in", Weight::Plain, cx),
+        };
+        button
             .bg(look(cx).raise_3)
             .on_click(cx.listener(|shell, _, window, cx| {
                 cx.stop_propagation();
@@ -103,7 +127,7 @@ impl Shell {
                 row.control(together([who, leave]).gap(px(16.)))
             }
             None if github.cannot_sign_in => row,
-            None => row.control(self.github_sign_in(cx)),
+            None => row.control(self.github_sign_in(false, cx)),
         };
         let row = match is_needed {
             true => row.lead(needs_you(cx)),

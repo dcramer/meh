@@ -1,3 +1,4 @@
+use super::fit::{Act, Entry};
 use crate::{
     emblem::{self, emblem},
     look::look,
@@ -16,6 +17,7 @@ use meh_proto::id::ConnectorId;
 use std::{cell::Cell, rc::Rc};
 
 const ROOM_AROUND: Pixels = px(12.);
+const SIDES: f32 = 16.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mine {
@@ -107,43 +109,57 @@ impl Shell {
             true => emblem::githubs(emblem::IN_A_ROW, cx),
             false => emblem(None, emblem::IN_A_ROW, cx),
         };
-        let row = Row::new(it.name.clone()).two_lines();
-        let row = row.lead(icon).detail(it.leads_to.clone());
-        let signs_in = self.can_sign_in(&it);
-        let sign_in = signs_in.then(|| self.connector_sign_in(id, cx));
-        let take_away = self
-            .can_be_taken_away(&it)
-            .then(|| self.take_connector_away(id, &it.name, cx));
+        let act = self.can_sign_in(&it).then(|| self.sign_in_act(id, cx));
+        let take_away = self.can_be_taken_away(&it).then(|| {
+            self.take_connector_away(id, &it.name, cx)
+                .into_any_element()
+        });
         let mine = Mine::Connector(id);
-        let is_brief = signs_in && !self.has_room_for_two(window);
         let standing = self.standing(&it, cx);
+        let has_failed = problem.is_some();
         let says = standing.as_ref().map(|(_, words)| words.clone());
-        let row = row
-            .show_some(it.group.map(|group| ui::tag(group, true, cx)))
-            .show_some(standing.map(|it| said_beside_its_mark(it, is_brief, cx)))
-            .show_some(sign_in)
-            .show_some(take_away)
-            .focus(self.focus_of(mine))
-            .opens(
-                key("connector"),
-                cx.listener(move |shell, _, window, cx| {
-                    if shell.hub.read(cx).index.state.connectors.contains_key(&id) {
-                        shell.go(At::Connector(id), window, cx);
-                    }
-                }),
-            );
+        let described = described(it.leads_to.as_str(), says.clone(), it.group.as_deref());
+        let entry = Entry {
+            icon,
+            name: it.name.clone().into(),
+            from: None,
+            leads_to: it.leads_to,
+            group: it.group,
+            mark: standing.map(|(mark, _)| mark),
+            words: says,
+            has_failed,
+            act,
+            remove: take_away,
+            opens: true,
+        };
+        let row = self.connector_row(entry, window, cx);
+        let row = row.focus(self.focus_of(mine)).opens(
+            key("connector"),
+            cx.listener(move |shell, _, window, cx| {
+                if shell.hub.read(cx).index.state.connectors.contains_key(&id) {
+                    shell.go(At::Connector(id), window, cx);
+                }
+            }),
+        );
         let row = match self.is_new(id) {
             true => row.arrives(key("new")),
             false => row,
         };
         let row = row
             .render(cx)
-            .aria_description(described(&it.leads_to, says))
+            .aria_description(described)
             .children(self.brings_into_view(mine));
         match problem {
             Some(problem) => row.tooltip(ui::tip(problem, &self.holes)),
             None => row,
         }
+    }
+
+    pub(super) fn connector_row(&self, entry: Entry, window: &Window, cx: &App) -> Row {
+        let name = entry.name.clone();
+        let room = self.room_on_a_page(window) - SIDES * 2.;
+        let drawn = entry.draw(room, window, cx);
+        Row::new(name).two_lines(drawn.who, drawn.ends, drawn.has_chevron)
     }
 
     pub(super) fn standing(&self, it: &Connector, cx: &App) -> Option<(AnyElement, SharedString)> {
@@ -157,7 +173,7 @@ impl Shell {
             (Some(why), _) => (needs_you(cx).into_any_element(), why.into()),
             (None, Some(problem)) => {
                 let mark = ui::icon("x").text_color(look(cx).failed);
-                (mark.into_any_element(), problem.into())
+                (mark.into_any_element(), it.briefly(&problem).into())
             }
             (None, None) if self.is_new(it.id) => {
                 let tick = ui::icon("check").text_color(look(cx).quiet);
@@ -200,29 +216,53 @@ impl Shell {
         Some(canvas(look, |_, (), _, _| {}).absolute().inset_0())
     }
 
-    pub fn connector_sign_in(&self, id: ConnectorId, cx: &mut Context<Self>) -> Stateful<Div> {
-        let key = |what: &str| SharedString::from(format!("{what}-{id}"));
-        let on_a_lit_row = look(cx).raise_3;
-        let stands_out = |button: Stateful<Div>| button.bg(on_a_lit_row);
-        if self.fields.connectors.is_signing_in(id) {
-            return stands_out(ui::button(key("stop"), "Cancel", Weight::Plain, cx)).on_click(
-                cx.listener(move |shell, event: &ClickEvent, window, cx| {
-                    cx.stop_propagation();
-                    if event.click_count() > 1 {
-                        return;
-                    }
-                    shell.fields.connectors.signing_in.remove(&id);
-                    shell.stand_at(Mine::Connector(id), window, cx);
-                }),
-            );
+    fn sign_in_act(&self, id: ConnectorId, cx: &mut Context<Self>) -> Act {
+        let [whole, icon] = [false, true].map(|is_an_icon| {
+            let button = self.sign_in_button(id, is_an_icon, cx);
+            button.into_any_element()
+        });
+        Act {
+            words: Some(match self.fields.connectors.is_signing_in(id) {
+                true => "Cancel",
+                false => "Sign in",
+            }),
+            draw: Box::new(move |is_an_icon| if is_an_icon { icon } else { whole }),
         }
-        stands_out(ui::button(key("sign-in"), "Sign in", Weight::Plain, cx)).on_click(cx.listener(
+    }
+
+    pub fn connector_sign_in(&self, id: ConnectorId, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.sign_in_button(id, false, cx)
+    }
+
+    fn sign_in_button(
+        &self,
+        id: ConnectorId,
+        is_an_icon: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let is_signing_in = self.fields.connectors.is_signing_in(id);
+        let (what, words, icon) = match is_signing_in {
+            true => ("stop", "Cancel", "x"),
+            false => ("sign-in", "Sign in", "log-in"),
+        };
+        let key = SharedString::from(format!("{what}-{id}"));
+        let button = match is_an_icon {
+            true => ui::icon_button(key, icon, words, &self.holes, cx),
+            false => ui::button(key, words, Weight::Plain, cx),
+        };
+        let on_a_lit_row = look(cx).raise_3;
+        button.bg(on_a_lit_row).on_click(cx.listener(
             move |shell, event: &ClickEvent, window, cx| {
                 cx.stop_propagation();
                 if event.click_count() > 1 {
                     return;
                 }
-                shell.sign_in_to_connector(id, window, cx);
+                match is_signing_in {
+                    true => {
+                        shell.fields.connectors.signing_in.remove(&id);
+                    }
+                    false => shell.sign_in_to_connector(id, window, cx),
+                }
                 shell.stand_at(Mine::Connector(id), window, cx);
             },
         ))
@@ -267,24 +307,19 @@ impl Shell {
     }
 }
 
-pub(super) fn said_beside_its_mark(
-    (mark, words): (AnyElement, SharedString),
-    is_brief: bool,
-    cx: &App,
-) -> Div {
-    let words = (!is_brief).then(|| ui::quiet(words, cx).min_w_0().truncate());
-    div()
-        .min_w_0()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .child(div().flex_none().child(mark))
-        .children(words)
-}
-
-pub(super) fn described(host: &str, says: Option<SharedString>) -> SharedString {
-    let says = says.map(|says| format!("{says}. {host}"));
-    says.unwrap_or_else(|| host.to_owned()).into()
+pub(super) fn described(
+    host: &str,
+    says: Option<SharedString>,
+    group: Option<&str>,
+) -> SharedString {
+    let group = group.map(|group| format!("For {group}"));
+    let says = says.map(|says| says.to_string());
+    let all = [says, group, Some(host.to_owned())];
+    all.into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(". ")
+        .into()
 }
 
 fn next_to(all: &[Mine], gone: ConnectorId) -> Option<Mine> {

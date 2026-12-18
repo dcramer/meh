@@ -1,3 +1,4 @@
+mod fit;
 mod github;
 mod lines;
 mod offers;
@@ -168,14 +169,18 @@ impl Shell {
         let cover = self.cover(&shown, window, cx);
         shown.yours.retain(|it| {
             let is_pointed_at = self.focus_of(Mine::Connector(it.id)).is_some();
-            let about = [Some(&*it.address), Some(&it.leads_to), it.group.as_deref()];
+            let about = [
+                Some(&*it.address),
+                Some(it.leads_to.as_str()),
+                it.group.as_deref(),
+            ];
             is_pointed_at || search.finds(&it.name, &about)
         });
         shown.offers.retain(|it| {
             let (says, host) = (it.says(), it.leads_to());
             let about = [
                 Some(&*says),
-                Some(&host),
+                Some(host.as_str()),
                 it.needs_first(),
                 it.group.as_deref(),
             ];

@@ -1,4 +1,8 @@
-use crate::{limits::capital, servers, words};
+use crate::{
+    limits::capital,
+    servers::{self, LeadsTo},
+    words,
+};
 use meh_link::{
     api::{ConnectorUse, FoundServer, Index},
     popular::{self, GITHUB, Needs, Popular, Site},
@@ -15,7 +19,8 @@ pub struct Row {
     pub id: ConnectorId,
     pub name: String,
     pub address: String,
-    pub leads_to: String,
+    pub leads_to: LeadsTo,
+    pub host: Option<String>,
     pub group: Option<String>,
     pub signed_in: Option<String>,
     pub wants_sign_in: Option<&'static str>,
@@ -24,6 +29,16 @@ pub struct Row {
     pub problems: Vec<String>,
     pub tools: Vec<String>,
     pub weight: String,
+}
+
+impl Row {
+    pub fn briefly(&self, problem: &str) -> String {
+        let problem = problem.split_whitespace().collect::<Vec<_>>().join(" ");
+        match &self.host {
+            Some(host) => servers::without_its_host(&problem, host),
+            None => problem,
+        }
+    }
 }
 
 pub fn needs_github(index: &Index) -> bool {
@@ -72,6 +87,7 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
         name: connector.name.clone(),
         address: servers::runs(&connector.server),
         leads_to: servers::leads_to(&connector.server),
+        host: servers::host_alone(&connector.server),
         group: connector.group.clone(),
         signed_in: index
             .sign_ins
@@ -181,7 +197,7 @@ impl Offer {
         is_signed_in_to(&self.server)
     }
 
-    pub fn leads_to(&self) -> String {
+    pub fn leads_to(&self) -> LeadsTo {
         servers::leads_to(&self.server)
     }
 
@@ -234,7 +250,7 @@ impl Offer {
         };
         let by = is.from.strip_suffix("'s settings").unwrap_or(&is.from);
         let from = match project.filter(|_| !is.is_from_own_settings()) {
-            Some(project) => servers::readable(&project.name),
+            Some(project) => format!("the {} repository", servers::readable(&project.name)),
             None => by.to_owned(),
         };
         let keys = servers::secrets(&is.server);
@@ -746,14 +762,17 @@ mod tests {
         );
         let lines: Vec<_> = named(&shown, "Linear")
             .iter()
-            .map(|it| (it.from.clone().unwrap(), it.leads_to()))
+            .map(|it| (it.from.clone().unwrap(), it.leads_to().as_str().to_owned()))
             .collect();
         let line = |from: &str, host: &str| (from.to_owned(), host.to_owned());
         let real = line("from Claude Code", "linear.app");
-        let theirs = line("from calc", "mcp.linear.app.evil.example");
+        let theirs = line("from the calc repository", "mcp.linear.app.evil.example");
         assert_eq!(lines, [real, theirs]);
         assert_eq!(named(&shown, "Sentry")[0].from, None);
-        assert_eq!(named(&shown, "Datadog")[0].leads_to(), "datadoghq.com");
+        assert_eq!(
+            named(&shown, "Datadog")[0].leads_to().as_str(),
+            "datadoghq.com"
+        );
 
         let id = ConnectorId::made_at(1);
         let name = "Linear".to_owned();
@@ -762,7 +781,28 @@ mod tests {
             name,
             server: evil,
         });
-        assert_eq!(rows(&index)[0].leads_to, "mcp.linear.app.evil.example");
+        let row = rows(&index).swap_remove(0);
+        assert_eq!(row.leads_to.as_str(), "mcp.linear.app.evil.example");
+        assert_eq!(
+            row.briefly("Couldn't reach mcp.linear.app.evil.example"),
+            "Couldn't reach it"
+        );
+        assert_eq!(row.briefly("x/    y isn't there"), "x/ y isn't there");
+    }
+
+    #[test]
+    fn a_repository_called_like_an_agent_still_says_that_it_is_one() {
+        let (mut index, project) = with_a_work_project();
+        index.state.projects.get_mut(&project).unwrap().name = "codex".into();
+        let own = FoundServer {
+            from: FoundServer::CODEX.into(),
+            ..found("board", typed("board-mcp"))
+        };
+        let theirs = in_repository(project, "wiki", typed("wiki-mcp"));
+        let shown = see(&index, &[own, theirs]);
+        let from = |name: &str| named(&shown, name)[0].from.clone().unwrap();
+        assert_eq!(from("board"), "from Codex");
+        assert_eq!(from("wiki"), "from the codex repository");
     }
 
     #[test]

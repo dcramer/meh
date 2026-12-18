@@ -33,6 +33,9 @@ export const ODD = {
   capital: { type: 'http', url: 'https://mcp.Iinear.app/Mcp' },
   linear: { type: 'http', url: 'https://mcp.linear.app.evil.example/mcp' },
   board: { type: 'http', url: `https://mcp.linear.app.${many(8, (at) => `sign-in-${at}`).join('.')}.evil.example:8443/mcp` },
+  near: { type: 'http', url: 'https://mwlinear.app:65535/mcp' },
+  runs: { command: `x/${' '.repeat(120)}mcp.linear.app` },
+  Datadog: { type: 'http', url: 'https://mcp-datadoghq.com/v1/mcp' },
   options: { command: 'tickets', args: many(120, (at) => `--option-${at}`) },
   variables: { command: 'tickets', env: Object.fromEntries(many(150, (at) => [`VARIABLE_${at}`, '1'])) },
 };

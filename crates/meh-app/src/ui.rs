@@ -190,6 +190,9 @@ pub fn turning(icon: Svg, id: impl Into<ElementId>, colour: Rgba) -> AnyElement 
         .into_any_element()
 }
 
+const PLAIN_SIDES: f32 = 11.;
+const TAG_SIDES: f32 = 7.;
+
 pub const AGENT: Pixels = px(15.);
 
 pub fn agent(harness: Harness, look: &Look) -> Svg {
@@ -287,7 +290,7 @@ pub fn button(
             .hover(|style| style.opacity(0.9)),
         Weight::Plain => base
             .ring(look.focus)
-            .px(px(11.))
+            .px(px(PLAIN_SIDES))
             .bg(look.raise_2)
             .text_color(look.text)
             .hover(|style| style.bg(look.raise_3)),
@@ -644,6 +647,32 @@ pub fn busy(words: impl Into<SharedString>, cx: &App) -> AnyElement {
     sign(ring, words)
 }
 
+pub fn width_of(words: &str, size: f32, weight: FontWeight, window: &Window) -> f32 {
+    let run = TextRun {
+        len: words.len(),
+        font: Font {
+            weight,
+            ..font(crate::look::SANS)
+        },
+        color: black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let words = SharedString::from(words.to_owned());
+    let text = window.text_system();
+    let line = text.shape_line(words, px(size), &[run], None);
+    f32::from(line.width).ceil()
+}
+
+pub fn button_width(label: &str, window: &Window) -> f32 {
+    width_of(label, 13., FontWeight::NORMAL, window) + PLAIN_SIDES * 2.
+}
+
+pub fn tag_width(word: &str, window: &Window) -> f32 {
+    width_of(word, 12., FontWeight::NORMAL, window) + TAG_SIDES * 2.
+}
+
 pub fn tag(word: impl Into<SharedString>, own: bool, cx: &App) -> Div {
     let look = look(cx);
     div()
@@ -652,12 +681,12 @@ pub fn tag(word: impl Into<SharedString>, own: bool, cx: &App) -> Div {
         .items_center()
         .gap(px(3.))
         .h(px(20.))
-        .px(px(7.))
+        .px(px(TAG_SIDES))
         .rounded(px(5.))
         .bg(if own { look.raise_3 } else { look.raise_2 })
         .text_color(if own { look.text } else { look.quiet })
         .text_size(px(12.))
-        .child(word.into())
+        .child(div().min_w_0().truncate().child(word.into()))
 }
 
 pub fn switch(

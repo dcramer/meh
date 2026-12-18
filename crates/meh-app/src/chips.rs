@@ -92,21 +92,7 @@ impl Chip {
 }
 
 fn text_width(words: &str, window: &Window) -> f32 {
-    let run = TextRun {
-        len: words.len(),
-        font: font(crate::look::SANS),
-        color: black(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let line = window.text_system().shape_line(
-        SharedString::from(words.to_owned()),
-        px(13.),
-        &[run],
-        None,
-    );
-    f32::from(line.width).ceil()
+    ui::width_of(words, 13., FontWeight::NORMAL, window)
 }
 
 impl Shell {

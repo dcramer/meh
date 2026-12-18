@@ -1,11 +1,14 @@
-use super::Key;
+use super::{
+    Key,
+    fit::{Act, Entry},
+};
 use crate::{
     emblem::{self, emblem},
     groups::PickGroup,
     look::look,
     names::Named as _,
     over::{Line, then},
-    rows::{TWO_LINES, chevron, grid, name_and_host, panel, section_of},
+    rows::{TWO_LINES, chevron, grid, panel, section_of},
     shell::{At, Shell},
     ui::{self, Ring as _},
 };
@@ -15,6 +18,9 @@ use meh_link::{place, shared::McpServer};
 use std::rc::Rc;
 
 const WIDE_ENOUGH_FOR_TWO: f32 = 560.;
+const BETWEEN_CELLS: f32 = 2.;
+const LEFT: f32 = 16.;
+const RIGHT: f32 = 12.;
 
 impl Shell {
     pub(super) fn render_offers(
@@ -28,7 +34,9 @@ impl Shell {
             true => 2,
             false => 1,
         };
-        let cells = offers.into_iter().map(|offer| self.render_offer(offer, cx));
+        let cells = offers
+            .into_iter()
+            .map(|offer| self.render_offer(offer, window, cx));
         let cells: Vec<_> = cells.collect();
         let beside = div().children(self.where_it_goes(cx));
         section_of(title, beside, grid(cells, columns))
@@ -61,32 +69,61 @@ impl Shell {
         Some(select.into_any_element())
     }
 
-    fn render_offer(&self, offer: Offer, cx: &mut Context<Self>) -> Div {
+    fn room_in_a_cell(&self, window: &Window) -> f32 {
+        let room = self.room_on_a_page(window);
+        let cell = match self.has_room_for_two(window) {
+            true => (room - BETWEEN_CELLS) / 2.,
+            false => room,
+        };
+        cell - LEFT - RIGHT
+    }
+
+    fn render_offer(&self, offer: Offer, window: &Window, cx: &mut Context<Self>) -> Div {
         let (name, key) = (offer.name.clone(), offer.key());
         let (says, host) = (offer.says(), offer.leads_to());
         let icon = match offer.is_githubs() {
             true => emblem::githubs(emblem::IN_A_ROW, cx),
             false => emblem(None, emblem::IN_A_ROW, cx),
         };
-        let words = name_and_host(name.clone(), offer.from.clone(), host.clone(), cx);
         let needs = offer.needs_first();
-        let tip = ui::tip(says.clone(), &self.holes);
-        let described = [Some(&*says), needs, Some(&*host)];
-        let described = described.into_iter().flatten().collect::<Vec<_>>();
-        let described = SharedString::from(described.join(". "));
+        let tip = [Some(&*says), needs];
+        let tip = tip.into_iter().flatten().collect::<Vec<_>>().join(". ");
+        let described = SharedString::from(format!("{tip}. {}", host.as_str()));
+        let tip = ui::tip(tip, &self.holes);
+        let entry = Entry {
+            icon,
+            name: name.clone().into(),
+            from: offer.from.clone(),
+            leads_to: host,
+            group: offer.group.clone(),
+            mark: None,
+            words: needs.map(SharedString::from),
+            has_failed: false,
+            act: None,
+            remove: None,
+            opens: false,
+        };
+        let entry = |act: AnyElement| Entry {
+            act: Some(Act {
+                words: None,
+                draw: Box::new(|_| act),
+            }),
+            ..entry
+        };
+        let room = self.room_in_a_cell(window);
         if offer.has_a_page() {
             let open = cx.listener(|shell, _, window, cx| shell.go(At::GitHub, window, cx));
+            let chevron = under_the_icons(chevron(cx)).into_any_element();
+            let drawn = entry(chevron).draw(room, window, cx);
             return cell(cx).child(
                 opening(&key, name, cx)
                     .on_click(open)
                     .aria_description(described)
                     .tooltip(tip)
-                    .child(icon)
-                    .child(words)
-                    .child(under_the_icons(chevron(cx))),
+                    .child(drawn.who)
+                    .children(drawn.ends),
             );
         }
-        let group = offer.group.clone().map(|group| ui::tag(group, true, cx));
         let id = SharedString::from(format!("add-{key}"));
         let asks_first = match offer.repository.is_some() || !offer.sites().is_empty() {
             true => "…",
@@ -105,26 +142,10 @@ impl Shell {
                 let (asks, sites) = (format!("Your {} site", offer.name), sites_of(&offer));
                 shell.show_menu_without_a_default(at, &asks, sites, window, cx);
             }));
-        let who = inside()
-            .id(SharedString::from(format!("about-{key}")))
-            .flex_1()
-            .min_w_0()
-            .pr(px(0.))
-            .tooltip(tip)
-            .child(icon)
-            .child(words);
-        let needs = needs.map(|needs| ui::quiet(needs, cx).text_size(px(12.)).flex_none());
-        let ends = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(8.))
-            .pl(px(8.))
-            .pr(px(12.))
-            .children(needs)
-            .children(group)
-            .child(add);
-        cell(cx).flex_nowrap().child(who).child(ends)
+        let drawn = entry(add.into_any_element()).draw(room, window, cx);
+        let who = drawn.who.id(SharedString::from(format!("about-{key}")));
+        let who = who.h_full().tooltip(tip);
+        cell(cx).child(inside().child(who).children(drawn.ends))
     }
 
     pub(super) fn add_offered(
@@ -213,9 +234,9 @@ fn inside() -> Div {
         .h(TWO_LINES)
         .flex()
         .items_center()
-        .gap(px(12.))
-        .pl(px(16.))
-        .pr(px(12.))
+        .gap(px(8.))
+        .pl(px(LEFT))
+        .pr(px(RIGHT))
 }
 
 fn opening(key: &str, name: String, cx: &App) -> Stateful<Div> {
@@ -226,8 +247,8 @@ fn opening(key: &str, name: String, cx: &App) -> Stateful<Div> {
         .named(name)
         .relative()
         .tab_index(0)
-        .pl(px(16. - RING))
-        .pr(px(12. - RING))
+        .pl(px(LEFT - RING))
+        .pr(px(RIGHT - RING))
         .rounded(px(10.))
         .cursor_pointer()
         .hover(|style| style.bg(look.raise_2))

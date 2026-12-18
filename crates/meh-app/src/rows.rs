@@ -16,6 +16,11 @@ pub const TWO_LINES: Pixels = px(48.);
 
 type Open = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
+struct TwoLines {
+    parts: Vec<AnyElement>,
+    has_chevron: bool,
+}
+
 #[derive(Default)]
 pub struct Row {
     name: SharedString,
@@ -27,7 +32,7 @@ pub struct Row {
     is_a_thing: bool,
     is_refused: bool,
     is_code: bool,
-    has_two_lines: bool,
+    two_lines: Option<TwoLines>,
     arrives: Option<ElementId>,
     focus: Option<FocusHandle>,
 }
@@ -113,8 +118,12 @@ impl Row {
         self
     }
 
-    pub fn two_lines(mut self) -> Self {
-        self.has_two_lines = true;
+    pub fn two_lines(mut self, who: Div, ends: Vec<AnyElement>, has_chevron: bool) -> Self {
+        let parts = std::iter::once(who.into_any_element()).chain(ends);
+        self.two_lines = Some(TwoLines {
+            parts: parts.collect(),
+            has_chevron,
+        });
         self
     }
 
@@ -140,9 +149,6 @@ impl Row {
         } else {
             FontWeight::MEDIUM
         };
-        let has_two_lines = self.has_two_lines;
-        let two_lines =
-            has_two_lines.then(|| name_and_host(self.name.clone(), None, self.detail.clone(), cx));
         let words = div()
             .flex_1()
             .min_w(px(200.))
@@ -173,7 +179,6 @@ impl Row {
                         .child(detail.min_w_0()),
                 )
             });
-        let words = two_lines.unwrap_or(words);
         let lead = self.lead.map(|lead| {
             div()
                 .flex()
@@ -186,29 +191,43 @@ impl Row {
             let together = div()
                 .ml_auto()
                 .flex()
-                .when(has_two_lines, Styled::min_w_0)
-                .when(!has_two_lines, |ends| ends.max_w_full().flex_wrap())
+                .max_w_full()
+                .flex_wrap()
                 .items_center()
                 .justify_end()
-                .gap_x(px(if has_two_lines { 8. } else { 16. }))
+                .gap_x(px(16.))
                 .gap_y(px(8.))
                 .children(self.ends);
             vec![together.into_any_element()]
         } else {
             self.ends
         };
-        let opens = self.opens.is_some();
+        let has_two_lines = self.two_lines.is_some();
+        let has_chevron = match &self.two_lines {
+            Some(it) => it.has_chevron,
+            None => self.opens.is_some(),
+        };
         let parts = div()
             .flex_1()
             .min_w_0()
             .flex()
-            .when(!has_two_lines, Styled::flex_wrap)
+            .flex_wrap()
             .items_center()
-            .gap_x(px(if has_two_lines { 12. } else { 16. }))
+            .gap_x(px(16.))
             .gap_y(px(8.))
             .children(lead)
             .child(words)
             .children(ends);
+        let parts = match self.two_lines {
+            Some(it) => div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .children(it.parts),
+            None => parts,
+        };
         let parts = match self.arrives {
             Some(id) => motion::arrive(parts.relative(), id, motion::USUAL, cx),
             None => parts.into_any_element(),
@@ -216,13 +235,13 @@ impl Row {
         let row = panel(cx)
             .flex_nowrap()
             .map(|row| match (has_two_lines, self.is_a_thing) {
-                (true, _) => row.h(TWO_LINES).py(px(0.)),
+                (true, _) => row.h(TWO_LINES).py(px(0.)).gap_x(px(8.)),
                 (false, true) => row.min_h(px(60.)),
                 (false, false) => row.min_h(px(52.)),
             })
             .when(self.is_nested, |row| row.pl(px(32.)))
             .child(parts)
-            .when(opens, |row| row.child(chevron(cx)));
+            .when(has_chevron, |row| row.child(chevron(cx)));
         match self.opens {
             None => row.id(self.name),
             Some((id, open)) => row
@@ -238,42 +257,6 @@ impl Row {
                 .on_click(open),
         }
     }
-}
-
-pub fn name_and_host(
-    name: impl Into<SharedString>,
-    from: Option<String>,
-    host: impl Into<SharedString>,
-    cx: &App,
-) -> Div {
-    let line = || div().min_w_0().line_height(px(18.));
-    let name = line()
-        .truncate()
-        .text_size(px(13.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(name.into());
-    let from = from.map(|from| {
-        let from = ui::quiet(from, cx);
-        from.line_height(px(18.))
-            .flex_none()
-            .max_w(relative(0.6))
-            .truncate()
-    });
-    let host = line()
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .text_ellipsis_start()
-        .text_size(px(12.))
-        .text_color(look(cx).quiet)
-        .child(host.into());
-    let name = div().flex().items_baseline().gap(px(6.)).child(name);
-    div()
-        .flex_1()
-        .min_w(px(110.))
-        .flex()
-        .flex_col()
-        .child(name.children(from))
-        .child(host)
 }
 
 pub fn chevron(cx: &App) -> Svg {
