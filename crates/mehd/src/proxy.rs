@@ -17,12 +17,14 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+use tracing::Instrument;
 
 mod agents_side;
 
 pub use crate::mcp::same_place_only;
 
 const STARTING: Duration = Duration::from_secs(120);
+const LOOKING_AGAIN: Duration = Duration::from_secs(5);
 const LARGEST_PAGE: usize = 8 * 1024 * 1024;
 
 #[derive(Clone)]
@@ -80,6 +82,13 @@ pub struct Proxy {
     slots: Mutex<HashMap<SlotKey, Shared>>,
     said: Mutex<HashMap<(ThreadId, String), String>>,
     locked_out: Mutex<HashSet<(ThreadId, String)>>,
+    shown: Mutex<HashMap<(ThreadId, String), Arc<Shown>>>,
+}
+
+#[derive(PartialEq)]
+struct Shown {
+    hello: Value,
+    tools: Vec<Value>,
 }
 
 struct Server {
@@ -174,25 +183,59 @@ impl Proxy {
         (was.still_fits(setup) && !server.client.is_closed()).then(|| server.clone())
     }
 
-    fn known(&self, desk: &Desk, thread: ThreadId, name: &str) -> Option<Learned> {
+    fn known(&self, desk: &Desk, thread: ThreadId, name: &str) -> Option<(Learned, bool)> {
         let setup = desk.mcp_server(thread, name).ok()?;
         let learned = desk.connectors().learned(&setup.serving)?;
         let changed = self
             .running(&setup, thread)
             .is_some_and(|server| server.client.tools_changed());
-        (!changed).then_some(learned)
+        let is_current = !changed && !learned.is_old();
+        Some((learned, is_current))
+    }
+
+    async fn look_up(&self, desk: &Desk, thread: ThreadId, name: &str) -> Result<Learned, String> {
+        let server = self.server(desk, thread, name).await?;
+        Ok(server.learn(desk).await?)
     }
 
     async fn learned(&self, desk: &Desk, thread: ThreadId, name: &str) -> Result<Learned, String> {
         let known = self.known(desk, thread, name);
-        if let Some(known) = known.as_ref().filter(|known| !known.is_old()) {
-            return Ok(known.clone());
+        match known {
+            None => self.look_up(desk, thread, name).await,
+            Some((learned, true)) => Ok(learned),
+            Some((learned, false)) => {
+                let (desk, name) = (desk.clone(), name.to_owned());
+                let looking = async move { desk.proxy().look_up(&desk, thread, &name).await }
+                    .in_current_span();
+                let carries_on_when_its_late = tokio::spawn(looking);
+                let looked = tokio::time::timeout(LOOKING_AGAIN, carries_on_when_its_late).await;
+                Ok(looked
+                    .ok()
+                    .and_then(Result::ok)
+                    .and_then(Result::ok)
+                    .unwrap_or(learned))
+            }
         }
-        let looking = async {
-            let server = self.server(desk, thread, name).await?;
-            Ok::<_, String>(server.learn(desk).await?)
-        };
-        looking.await.or_else(|error| known.ok_or(error))
+    }
+
+    async fn shown(&self, desk: &Desk, thread: ThreadId, name: &str) -> Result<Arc<Shown>, String> {
+        let key = (thread, name.to_owned());
+        if let Some(shown) = self.shown.lock().unwrap().get(&key) {
+            return Ok(shown.clone());
+        }
+        let Learned { hello, tools, .. } = self.learned(desk, thread, name).await?;
+        let new = Shown { hello, tools };
+        let mut shown = self.shown.lock().unwrap();
+        let same = shown.values().find(|other| ***other == new).cloned();
+        let new = same.unwrap_or_else(|| Arc::new(new));
+        Ok(shown.entry(key).or_insert(new).clone())
+    }
+
+    pub fn agent_starts(&self, thread: ThreadId) {
+        self.shown
+            .lock()
+            .unwrap()
+            .retain(|(its, _), _| *its != thread);
     }
 
     pub async fn look(&self, desk: &Desk, setup: &Setup) -> Result<ConnectorUse, String> {
@@ -208,6 +251,7 @@ impl Proxy {
     }
 
     pub fn forget(&self, thread: ThreadId) {
+        self.agent_starts(thread);
         self.slots
             .lock()
             .unwrap()
@@ -253,16 +297,14 @@ impl Proxy {
     ) -> Answer {
         match method {
             "initialize" => {
-                let hello = self.learned(desk, thread, name).await?.hello;
-                Ok(agents_side::greeting(&params, &hello))
+                let shown = self.shown(desk, thread, name).await?;
+                Ok(agents_side::greeting(&params, &shown.hello))
             }
             "ping" => Ok(json!({})),
             "tools/list" => {
-                let tools = self.learned(desk, thread, name).await?.tools;
-                let tools: Vec<_> = tools
-                    .into_iter()
-                    .filter(|tool| is_for(tool, "model"))
-                    .collect();
+                let shown = self.shown(desk, thread, name).await?;
+                let tools = shown.tools.iter().filter(|tool| is_for(tool, "model"));
+                let tools: Vec<_> = tools.collect();
                 Ok(json!({"tools": tools}))
             }
             "tools/call" => {
@@ -495,27 +537,23 @@ impl Server {
     }
 
     async fn learn(&self, desk: &Desk) -> Result<Learned, Refusal> {
-        let tools = self.tools(desk).await?;
-        Ok(desk.connectors().learn(&self.serving, &self.client, tools))
-    }
-
-    async fn tools(&self, desk: &Desk) -> Result<Vec<Value>, Refusal> {
-        if let Some(tools) = self.client.known_tools() {
-            return Ok(tools);
-        }
-        let tools = self.client.list_tools().await?;
-        desk.connectors()
-            .learn(&self.serving, &self.client, tools.clone());
+        let listed = self.client.list_tools().await?;
+        let learned = desk.connectors().learn(&self.serving, &self.client, listed);
         desk.tell_connectors();
-        Ok(tools)
+        Ok(learned)
     }
 
     async fn tool(&self, desk: &Desk, params: &Value, whom: &str) -> Result<Value, Refusal> {
-        let tools = self.tools(desk).await?;
-        let found = tools
-            .into_iter()
-            .find(|tool| tool["name"] == params["name"] && is_for(tool, whom));
-        found.ok_or_else(|| {
+        let named = |tools: Vec<Value>| {
+            let mut tools = tools.into_iter();
+            tools.find(|tool| tool["name"] == params["name"])
+        };
+        let known = self.client.known_tools().and_then(named);
+        let found = match known {
+            Some(tool) => Some(tool),
+            None => named(self.learn(desk).await?.tools),
+        };
+        found.filter(|tool| is_for(tool, whom)).ok_or_else(|| {
             let name = params["name"].as_str().unwrap_or("that");
             format!("there's no tool called {name}").into()
         })

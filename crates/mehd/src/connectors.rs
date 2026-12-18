@@ -1,6 +1,6 @@
 use crate::{
     log_error,
-    mcp::{Cause, Client, Era, Refusal},
+    mcp::{Cause, Client, Era, Listed, Refusal},
     now_ms,
     proxy::plain_name,
     worker::Worker,
@@ -97,11 +97,17 @@ pub struct Learned {
     looked_ms: u64,
     #[serde(default)]
     era: Option<Era>,
+    #[serde(default)]
+    fresh_for_ms: Option<u64>,
 }
 
 impl Learned {
     pub fn is_old(&self) -> bool {
-        now_ms().saturating_sub(self.looked_ms) > DAY_MS
+        self.age_ms() >= self.fresh_for_ms.unwrap_or(DAY_MS).min(DAY_MS)
+    }
+
+    fn age_ms(&self) -> u64 {
+        now_ms().saturating_sub(self.looked_ms)
     }
 
     fn tokens(&self) -> u64 {
@@ -168,20 +174,23 @@ impl Connectors {
     }
 
     pub fn era(&self, serving: &Serving) -> Option<Era> {
-        let learned = self.learned(serving).filter(|learned| !learned.is_old());
+        let learned = self
+            .learned(serving)
+            .filter(|learned| learned.age_ms() < DAY_MS);
         learned.and_then(|learned| learned.era)
     }
 
-    pub fn learn(&self, serving: &Serving, client: &Client, tools: Vec<Value>) -> Learned {
+    pub fn learn(&self, serving: &Serving, client: &Client, listed: Listed) -> Learned {
         let mut kept = self.kept.lock().unwrap();
         if let Source::Connector(id) = serving.source {
             kept.problems.remove(&id);
         }
         let learned = Learned {
             hello: client.hello().clone(),
-            tools,
+            tools: listed.tools,
             looked_ms: now_ms(),
             era: Some(client.era()),
+            fresh_for_ms: listed.fresh_for_ms.filter(|_| serving.is_remote()),
         };
         kept.learned.insert(serving.key(), learned.clone());
         self.save(&kept);

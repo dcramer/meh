@@ -173,7 +173,7 @@ async fn answer(
             "protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
             "serverInfo": {"name": "site", "version": "1"},
         }),
-        "tools/list" => json!({"tools": [
+        "tools/list" => json!({"ttlMs": 700, "tools": [
             {"name": "find", "inputSchema": {"type": "object", "properties": {
                 "region": {"type": "string", "x-mcp-header": web.region},
             }}},
@@ -220,7 +220,11 @@ async fn a_program_is_spoken_to_in_the_newest_way_it_knows() {
         assert_eq!(client.era(), era, "{speaks}");
         assert_eq!(client.hello()["serverInfo"]["name"], "pretend", "{speaks}");
         assert_eq!(client.hello()["instructions"], "Look first.", "{speaks}");
-        assert_eq!(client.list_tools().await.unwrap().len(), 4, "{speaks}");
+        assert_eq!(
+            client.list_tools().await.unwrap().tools.len(),
+            4,
+            "{speaks}"
+        );
         let found = client.request("tools/call", find()).await.unwrap();
         assert_eq!(text(&found), way, "{speaks}");
         assert!(found.get("resultType").is_none() && found.get("_meta").is_none());
@@ -239,7 +243,14 @@ async fn every_request_to_a_newer_program_says_who_asks() {
     client.list_tools().await.unwrap();
     client.request("tools/call", find()).await.unwrap();
     let heard = program.heard();
-    assert_eq!(heard.len(), 3);
+    let methods: Vec<_> = heard.iter().map(|asked| &asked["method"]).collect();
+    let expected = [
+        "server/discover",
+        "subscriptions/listen",
+        "tools/list",
+        "tools/call",
+    ];
+    assert_eq!(methods, expected);
     for asked in heard {
         let meta = &asked["params"]["_meta"];
         assert_eq!(meta[format!("{META}/protocolVersion")], NEWEST, "{asked}");
@@ -348,7 +359,7 @@ async fn a_tool_that_breaks_the_rules_for_headers_is_left_out_of_an_address() {
     let names = async |speaks| {
         let site = Site::that_speaks(speaks).await;
         let tools = site.connect(None).await.unwrap().list_tools().await;
-        let tools = tools.unwrap().into_iter();
+        let tools = tools.unwrap().tools.into_iter();
         tools.map(|tool| tool["name"].clone()).collect::<Vec<_>>()
     };
     assert_eq!(names(Speaking::New).await, ["find"]);
@@ -390,5 +401,40 @@ async fn a_server_that_changed_its_version_is_greeted_again() {
         let client = site.connect(Some(client.era())).await.unwrap();
         client.list_tools().await.unwrap();
         client.request("tools/call", find()).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_program_says_when_its_tools_changed_in_every_version() {
+    for speaks in ["old", "new"] {
+        let program = Program::that(speaks);
+        let client = program.connect(None).await;
+        assert_eq!(client.list_tools().await.unwrap().tools.len(), 4);
+        assert!(client.known_tools().is_some());
+        let grow = json!({"name": "grow"});
+        client.request("tools/call", grow).await.unwrap();
+        assert!(client.tools_changed(), "{speaks}");
+        assert!(client.known_tools().is_none(), "{speaks}");
+        assert!(poll_once(client.list_tools()).await.is_none());
+        assert!(client.tools_changed(), "nobody has seen them yet");
+        assert_eq!(client.list_tools().await.unwrap().tools.len(), 5);
+        assert!(!client.tools_changed() && client.known_tools().is_some());
+    }
+}
+
+#[tokio::test]
+async fn only_newer_servers_say_how_long_their_tools_stay_the_same() {
+    for (speaks, expected) in [(Speaking::Old, None), (Speaking::New, Some(700))] {
+        let site = Site::that_speaks(speaks).await;
+        let client = site.connect(None).await.unwrap();
+        let listed = client.list_tools().await.unwrap();
+        assert_eq!(listed.fresh_for_ms, expected, "{speaks:?}");
+    }
+}
+async fn poll_once<T>(asked: impl Future<Output = T>) -> Option<T> {
+    tokio::select! {
+        biased;
+        answer = asked => Some(answer),
+        () = std::future::ready(()) => None,
     }
 }

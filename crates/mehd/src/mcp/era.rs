@@ -242,6 +242,21 @@ impl Speaks {
         Ok(result)
     }
 
+    pub fn listen_for_new_tools(&self, link: &Link, hello: &Value) {
+        let Link::Program(program) = link else {
+            return;
+        };
+        if self.era == Era::Stateless && hello["capabilities"]["tools"]["listChanged"] == true {
+            let wanted = json!({"notifications": {"toolsListChanged": true}});
+            program.listen(self.with_our_protocol(wanted));
+        }
+    }
+
+    pub fn fresh_for_ms(&self, result: &Value) -> Option<u64> {
+        let said = result["ttlMs"].as_u64().unwrap_or(0);
+        (self.era == Era::Stateless).then_some(said)
+    }
+
     pub fn puts_parameters_in_headers(&self) -> bool {
         self.era == Era::Stateless
     }

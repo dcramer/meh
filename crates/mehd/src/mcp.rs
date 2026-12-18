@@ -108,12 +108,27 @@ impl Link {
     }
 }
 
+pub struct Listed {
+    pub tools: Vec<Value>,
+    pub fresh_for_ms: Option<u64>,
+}
+
 pub struct Client {
     link: Link,
     speaks: Speaks,
     is_out_of_date: AtomicBool,
     hello: Value,
     tools: Mutex<Option<Vec<Value>>>,
+}
+
+struct UnseenChange<'a>(Option<&'a Client>);
+
+impl Drop for UnseenChange<'_> {
+    fn drop(&mut self) {
+        if let Some(client) = self.0 {
+            client.set_tools_changed(true);
+        }
+    }
 }
 
 impl Client {
@@ -127,6 +142,7 @@ impl Client {
             greeted = era::shake_hands(&link).await;
         }
         let Greeted { speaks, hello } = greeted.map_err(Trouble::for_whoever_asked)?;
+        speaks.listen_for_new_tools(&link, &hello);
         Ok(Self {
             link,
             speaks,
@@ -177,22 +193,31 @@ impl Client {
     }
 
     pub fn known_tools(&self) -> Option<Vec<Value>> {
-        let changed = match &self.link {
-            Link::Program(program) => program.saw_tools_change(),
-            Link::Web(_) => false,
-        };
-        self.tools.lock().unwrap().clone().filter(|_| !changed)
+        let known = self.tools.lock().unwrap().clone();
+        known.filter(|_| !self.tools_changed())
     }
 
     pub fn tools_changed(&self) -> bool {
-        match &self.link {
-            Link::Program(program) => program.tools_changed(),
-            Link::Web(_) => false,
+        matches!(&self.link, Link::Program(program) if program.tools_changed())
+    }
+
+    fn set_tools_changed(&self, changed: bool) {
+        if let Link::Program(program) = &self.link {
+            program.set_tools_changed(changed);
         }
     }
 
-    pub async fn list_tools(&self) -> Result<Vec<Value>, Refusal> {
+    pub async fn list_tools(&self) -> Result<Listed, Refusal> {
+        let mut unseen = UnseenChange(self.tools_changed().then_some(self));
+        self.set_tools_changed(false);
+        let listed = self.list_every_page().await?;
+        unseen.0 = None;
+        Ok(listed)
+    }
+
+    async fn list_every_page(&self) -> Result<Listed, Refusal> {
         let (mut tools, mut size, mut cursor) = (vec![], 0, Value::Null);
+        let mut fresh_for_ms: Option<u64> = None;
         for _ in 0..100 {
             let params = if cursor.is_null() {
                 json!({})
@@ -201,6 +226,8 @@ impl Client {
             };
             let reply = self.ask("tools/list", params).await;
             let mut reply = reply.map_err(Trouble::for_whoever_asked)?;
+            let its = self.speaks.fresh_for_ms(&reply);
+            fresh_for_ms = fresh_for_ms.into_iter().chain(its).min();
             if let Value::Array(more) = reply["tools"].take() {
                 size += more
                     .iter()
@@ -230,7 +257,10 @@ impl Client {
             });
         }
         *self.tools.lock().unwrap() = Some(tools.clone());
-        Ok(tools)
+        Ok(Listed {
+            tools,
+            fresh_for_ms,
+        })
     }
 
     pub fn is_closed(&self) -> bool {

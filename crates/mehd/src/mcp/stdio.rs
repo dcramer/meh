@@ -4,7 +4,15 @@ use crate::{
     rpc::{self, Incoming, Peer, RpcError},
 };
 use serde_json::{Value, json};
-use std::{path::PathBuf, process::Stdio, sync::atomic::Ordering};
+use std::{
+    path::PathBuf,
+    process::Stdio,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 use tokio::process::{Child, Command};
 
 pub struct Start {
@@ -15,8 +23,12 @@ pub struct Start {
     pub environment: Environment,
 }
 
+const LISTENING_AGAIN: Duration = Duration::from_secs(60);
+const NOT_LISTENING: u64 = 0;
+
 pub struct Program {
     peer: Peer,
+    listening: Arc<AtomicU64>,
     _child: Child,
 }
 
@@ -44,6 +56,8 @@ impl Program {
         let (peer, mut incoming) = rpc::connect_within(LARGEST_ANSWER as u64, stdout, stdin, None);
         let answering = peer.clone();
         let changed = peer.news();
+        let listening = Arc::new(AtomicU64::new(NOT_LISTENING));
+        let listens = listening.clone();
         tokio::spawn(async move {
             while let Some(message) = incoming.recv().await {
                 match message {
@@ -53,17 +67,25 @@ impl Program {
                     Incoming::Request { id, method, .. } => {
                         let _ = answering.refuse(id, &method);
                     }
-                    Incoming::Notification { method, .. } => {
-                        if method == "notifications/tools/list_changed" {
+                    Incoming::Notification { method, params } => match method.as_str() {
+                        "notifications/tools/list_changed" => {
                             changed.store(true, Ordering::Relaxed);
                         }
-                    }
+                        "notifications/cancelled" => {
+                            let which = params["requestId"].as_u64();
+                            if which == Some(listens.load(Ordering::Relaxed)) {
+                                answering.stop_waiting_for(listens.load(Ordering::Relaxed));
+                            }
+                        }
+                        _ => {}
+                    },
                     Incoming::Reply { .. } => {}
                 }
             }
         });
         Ok(Self {
             peer,
+            listening,
             _child: child,
         })
     }
@@ -94,6 +116,30 @@ impl Program {
             .map_err(|error| error.to_string())
     }
 
+    pub fn listen(&self, params: Value) {
+        let (peer, listening) = (self.peer.clone(), self.listening.clone());
+        let ask = move || {
+            let asked = peer.ask("subscriptions/listen", params.clone()).ok()?;
+            listening.store(asked.id, Ordering::Relaxed);
+            Some(asked.answer)
+        };
+        let before_anything_else_is_asked = ask();
+        let peer = self.peer.clone();
+        tokio::spawn(async move {
+            let mut asked = before_anything_else_is_asked;
+            while let Some(until_it_ends) = asked {
+                let ended = until_it_ends.await;
+                if peer.is_closed() || matches!(ended, Err(RpcError::Refused(..))) {
+                    return;
+                }
+                tokio::time::sleep(LISTENING_AGAIN).await;
+                asked = ask();
+                let may_have_missed_some = true;
+                peer.news().store(may_have_missed_some, Ordering::Relaxed);
+            }
+        });
+    }
+
     pub fn is_closed(&self) -> bool {
         self.peer.is_closed()
     }
@@ -102,7 +148,7 @@ impl Program {
         self.peer.news().load(Ordering::Relaxed)
     }
 
-    pub fn saw_tools_change(&self) -> bool {
-        self.peer.news().swap(false, Ordering::Relaxed)
+    pub fn set_tools_changed(&self, changed: bool) {
+        self.peer.news().store(changed, Ordering::Relaxed);
     }
 }

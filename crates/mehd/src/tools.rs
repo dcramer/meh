@@ -349,9 +349,11 @@ impl Host for Arc<Tools> {
     }
 
     fn servers(&self, thread: ThreadId) -> Vec<String> {
-        self.desk()
-            .map(|desk| desk.mcp_servers(thread))
-            .unwrap_or_default()
+        let Ok(desk) = self.desk() else {
+            return vec![];
+        };
+        desk.proxy().agent_starts(thread);
+        desk.mcp_servers(thread)
     }
 
     fn ask_server(

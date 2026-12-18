@@ -2,6 +2,7 @@ use crate::adapter::terms::{self, Rules};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
+    pin::Pin,
     sync::{Arc, Mutex, atomic::AtomicBool},
 };
 use tokio::{
@@ -102,6 +103,11 @@ pub struct Peer {
     calls: Arc<Mutex<Calls>>,
     news: Arc<AtomicBool>,
     rules: Option<Rules>,
+}
+
+pub struct Asked {
+    pub id: u64,
+    pub answer: Pin<Box<dyn Future<Output = Result<Value, RpcError>> + Send>>,
 }
 
 pub fn connect(
@@ -211,9 +217,13 @@ pub fn call(mut message: Value, params: Value) -> Value {
 
 impl Peer {
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+        self.ask(method, params)?.answer.await
+    }
+
+    pub fn ask(&self, method: &str, params: Value) -> Result<Asked, RpcError> {
+        self.check(method, &params)?;
         let (reply, wait) = oneshot::channel();
         let id = {
-            self.check(method, &params)?;
             let mut calls = self.calls.lock().unwrap();
             if let Some(why) = &calls.closed {
                 return Err(why.clone());
@@ -224,7 +234,14 @@ impl Peer {
             id
         };
         self.send(call(json!({"id": id, "method": method}), params))?;
-        wait.await.unwrap_or(Err(RpcError::Unanswered))
+        Ok(Asked {
+            id,
+            answer: Box::pin(async { wait.await.unwrap_or(Err(RpcError::Unanswered)) }),
+        })
+    }
+
+    pub fn stop_waiting_for(&self, id: u64) -> bool {
+        self.calls.lock().unwrap().waiting.remove(&id).is_some()
     }
 
     pub fn request_in_order(&self, method: &str, params: Value) -> Result<u64, RpcError> {
