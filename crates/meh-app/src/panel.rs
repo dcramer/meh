@@ -707,8 +707,6 @@ impl Shell {
             ui::button("shown", tab.name.clone(), Weight::Quiet, cx)
                 .flex_row_reverse()
                 .max_w(px(180.))
-                .overflow_hidden()
-                .whitespace_nowrap()
                 .text_color(look.quiet)
                 .child(ui::dot(look.news).flex_none())
                 .on_click(cx.listener(move |shell, _, window, cx| shell.pick_tab(&key, window, cx)))

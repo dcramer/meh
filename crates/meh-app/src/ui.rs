@@ -254,7 +254,7 @@ pub fn button(
         .text_size(px(13.))
         .cursor_pointer()
         .active(|style| style.opacity(PRESSED))
-        .child(label);
+        .child(div().min_w_0().truncate().child(label));
     match weight {
         Weight::Main => base
             .ring_outside(&look)
