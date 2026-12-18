@@ -51,6 +51,7 @@ cargo nextest run --locked -p mehd --test all --run-ignored only -E \
 ```
 
 `test(/^gone::/)` runs them the same way, and checks that a thread goes on after its session's files are deleted.
+`test(/^idle::/)` checks that it goes on after its agent exits between two turns.
 
 Claude Code is compared with itself, run without meh. Codex's prompt is compared with the one OpenAI publishes for that
 model. Nothing like it runs for Antigravity.

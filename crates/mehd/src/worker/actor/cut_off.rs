@@ -1,5 +1,5 @@
 use super::Actor;
-use crate::{now_ms, processes, store::Unheard};
+use crate::{adapter::Running, now_ms, processes, store::Unheard};
 use meh_proto::{
     event::{CutOff, EventKind, StepStatus, TurnEnd, Usage},
     words,
@@ -93,6 +93,14 @@ impl Actor {
         }
         self.was_cut_off(CutOff::Agent, error);
         self.deliver().await;
+    }
+
+    pub(super) fn leave_an_agent_that_is_gone(&mut self) {
+        let is_gone = |(_, outputs): &mut Running| outputs.is_closed();
+        if self.agent.take_if(is_gone).is_some() {
+            self.native = None;
+            self.lose_background(CutOff::Agent, false);
+        }
     }
 
     pub(in crate::worker) fn was_cut_off(&mut self, by: CutOff, error: Option<String>) {

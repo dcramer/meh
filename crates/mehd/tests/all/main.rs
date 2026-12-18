@@ -4,8 +4,10 @@ mod codex;
 mod gateway;
 mod gone;
 mod host;
+mod idle;
 mod moving;
 mod network;
+mod offline;
 mod real;
 
 use rustix::io::{FdFlags, fcntl_setfd};

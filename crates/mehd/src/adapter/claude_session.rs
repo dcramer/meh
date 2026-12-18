@@ -174,14 +174,14 @@ impl Sidecar {
             launch.folder,
             launch.counted,
         )));
-        tokio::spawn(pump(inbox, translator.clone(), outputs.clone()));
         let claude = Claude {
             peer: self.peer.clone(),
             thread: launch.thread,
             session,
-            translator,
-            outputs,
+            translator: translator.clone(),
+            outputs: outputs.downgrade(),
         };
+        tokio::spawn(pump(inbox, translator, outputs));
         match pays_instead(&started["account"], sign_in) {
             Some(way) => Err(paid_by_another(&way).into()),
             None => Ok((claude, receiver)),
@@ -405,7 +405,7 @@ pub struct Claude {
     thread: ThreadId,
     session: String,
     translator: Arc<Mutex<Translator>>,
-    outputs: mpsc::UnboundedSender<Output>,
+    outputs: mpsc::WeakUnboundedSender<Output>,
 }
 
 impl Drop for Claude {
@@ -450,8 +450,10 @@ impl Agent for Claude {
 
     fn send<'a>(&'a mut self, content: &'a [Block], choice: &'a ModelChoice) -> Reply<'a, ()> {
         Box::pin(async move {
-            for output in self.translator.lock().unwrap().begin() {
-                let _ = self.outputs.send(output);
+            if let Some(outputs) = self.outputs.upgrade() {
+                for output in self.translator.lock().unwrap().begin() {
+                    let _ = outputs.send(output);
+                }
             }
             let params = json!({
                 "thread": self.thread,
@@ -512,6 +514,9 @@ impl Agent for Claude {
 mod tests {
     use super::*;
     use meh_proto::event::EventKind;
+    use tokio::io::{
+        AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf,
+    };
 
     #[test]
     fn whatever_claude_code_already_uses_has_a_name() {
@@ -673,6 +678,80 @@ mod tests {
         assert!(inbox.recv().await.is_none());
         while !sidecar.is_closed() {
             tokio::task::yield_now().await;
+        }
+    }
+
+    struct Node {
+        heard: Lines<BufReader<ReadHalf<DuplexStream>>>,
+        says: WriteHalf<DuplexStream>,
+    }
+
+    impl Node {
+        async fn hears(&mut self, method: &str) -> Value {
+            let line = self.heard.next_line().await.unwrap().unwrap();
+            let message: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(message["method"], method, "{message}");
+            message
+        }
+
+        async fn says(&mut self, message: Value) {
+            let line = format!("{message}\n");
+            self.says.write_all(line.as_bytes()).await.unwrap();
+        }
+    }
+
+    async fn started() -> (Claude, mpsc::UnboundedReceiver<Output>, Node, Sidecar) {
+        let (ours, theirs) = tokio::io::duplex(1 << 16);
+        let (reader, writer) = tokio::io::split(ours);
+        let (heard, says) = tokio::io::split(theirs);
+        let heard = BufReader::new(heard).lines();
+        let mut node = Node { heard, says };
+        let sidecar = Sidecar::connect(reader, writer, Arc::new(Told(mpsc::unbounded_channel().0)));
+        let claude = Program::default();
+        let launch = crate::adapter::Launch {
+            thread: ThreadId::made_at(1),
+            title: None,
+            profile: meh_proto::id::ProfileId::made_at(1),
+            folder: "/work".into(),
+            resume: None,
+            counted: meh_proto::event::Usage::default(),
+            choice: ModelChoice {
+                model: "sonnet".into(),
+                effort: None,
+            },
+            port: None,
+        };
+        let (sign_in, environment) = (SignIn::default(), BTreeMap::new());
+        let start = sidecar.start(
+            &claude,
+            launch,
+            &sign_in,
+            &environment,
+            "",
+            Path::new("meh"),
+        );
+        let answers = async {
+            let start = node.hears("start").await;
+            node.says(json!({"id": start["id"], "result": {}})).await;
+        };
+        let (started, ()) = tokio::join!(start, answers);
+        let (claude, outputs) = started.unwrap();
+        (claude, outputs, node, sidecar)
+    }
+
+    #[tokio::test]
+    async fn an_idle_claude_that_exits_ends_what_it_says() {
+        for all_of_them in [true, false] {
+            let (claude, mut outputs, mut node, _sidecar) = started().await;
+            let closed = json!({"thread": claude.thread, "error": null});
+            if !all_of_them {
+                node.says(json!({"method": "closed", "params": closed}))
+                    .await;
+            }
+            let still_there = (!all_of_them).then_some(node);
+            let ended = tokio::time::timeout(Duration::from_secs(5), outputs.recv());
+            assert_eq!(ended.await.expect("nobody noticed"), None);
+            drop(still_there);
         }
     }
 

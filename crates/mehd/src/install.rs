@@ -207,7 +207,7 @@ pub struct Agents {
     pub versions: BTreeMap<Harness, AgentVersion>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Program {
     pub path: PathBuf,
     pub version: Option<Version>,

@@ -1,0 +1,225 @@
+use crate::{
+    host::Meh,
+    network::{Certificate, PretendAnthropic, is_for_a_name},
+};
+use axum::{
+    Json, Router,
+    extract::State,
+    http::header::CONTENT_TYPE,
+    response::{IntoResponse, Response},
+    routing::post,
+};
+use meh_proto::{
+    content::Block,
+    event::{EventKind, ModelChoice, TurnEnd},
+    id::{DeviceId, ProfileId, ProjectId, ThreadId},
+    profile::Harness,
+};
+use mehd::{
+    adapter::{
+        Launcher, SignIn, Work,
+        agents::{Agents, Programs},
+    },
+    door::Door,
+    install::Installer,
+    store::Store,
+    worker::{NewThread, Update, Worker},
+};
+use serde_json::{Value, json};
+use std::{
+    path::PathBuf,
+    process::Command,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::sync::broadcast::Receiver;
+
+type Heard = Arc<Mutex<Vec<String>>>;
+
+async fn as_openai(State(heard): State<Heard>, Json(request): Json<Value>) -> Response {
+    heard.lock().unwrap().push(request["input"].to_string());
+    let said = json!({"type": "message", "role": "assistant", "id": "m",
+        "content": [{"type": "output_text", "text": "Done."}]});
+    let usage = json!({"input_tokens": 3, "output_tokens": 1, "total_tokens": 4});
+    let events = [
+        json!({"type": "response.created", "response": {"id": "r"}}),
+        json!({"type": "response.output_item.done", "output_index": 0, "item": said}),
+        json!({"type": "response.completed", "response": {"id": "r", "usage": usage}}),
+    ];
+    let line = |event: &Value| {
+        let kind = event["type"].as_str().unwrap();
+        format!("event: {kind}\ndata: {event}\n\n")
+    };
+    let body: String = events.iter().map(line).collect();
+    ([(CONTENT_TYPE, "text/event-stream")], body).into_response()
+}
+
+pub async fn ends(updates: &mut Receiver<Update>) -> TurnEnd {
+    loop {
+        let update = tokio::time::timeout(Duration::from_secs(60), updates.recv());
+        if let Update::Event { event, .. } = update.await.expect("it took too long").unwrap()
+            && let EventKind::TurnFinished { end, .. } = event.kind
+        {
+            return end;
+        }
+    }
+}
+
+pub struct Offline {
+    pub account: PathBuf,
+    pub profile: ProfileId,
+    pub harness: Harness,
+    as_it_is: bool,
+    dir: PathBuf,
+    meh: Arc<Meh>,
+    door: Arc<Door>,
+    anthropic: PretendAnthropic,
+    by_codex: Heard,
+}
+
+impl Offline {
+    pub async fn new(harness: Harness, as_it_is: bool) -> Self {
+        let certificate = Certificate::for_anthropic();
+        let anthropic = PretendAnthropic::as_an_address_and_a_proxy(&certificate).await;
+        let by_codex = Heard::default();
+        let app = Router::new()
+            .route("/v1/responses", post(as_openai))
+            .with_state(by_codex.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await });
+
+        let dir = std::env::temp_dir().join(format!("meh-offline-{}", ThreadId::made_at(1)));
+        let (repo, account) = (dir.join("repo"), dir.join("account"));
+        for folder in [&repo, &account, &dir.join("trees")] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let trusted = dir.join("network.pem");
+        std::fs::write(&trusted, &certificate.pem).unwrap();
+        let mut settings = json!({"env": {"HTTPS_PROXY": anthropic.url, "NO_PROXY": "127.0.0.1",
+            "NODE_EXTRA_CA_CERTS": trusted}});
+        if as_it_is {
+            settings["env"]["ANTHROPIC_API_KEY"] = json!("made-up");
+        }
+        std::fs::write(account.join("settings.json"), settings.to_string()).unwrap();
+        let config = format!(
+            "model_provider = \"fake\"\n[model_providers.fake]\nname = \"Fake\"\n\
+             base_url = \"http://{address}/v1\"\nwire_api = \"responses\"\n\
+             requires_openai_auth = true\n"
+        );
+        std::fs::write(account.join("config.toml"), config).unwrap();
+        let git = "git init -q -b main && git -c user.name=T -c user.email=t@example.com \
+                   -c commit.gpgsign=false commit -q --allow-empty -m first";
+        let made = Command::new("sh")
+            .args(["-c", git])
+            .current_dir(&repo)
+            .status();
+        assert!(made.unwrap().success());
+
+        let door = Door::new(&dir.join("run"), env!("CARGO_BIN_EXE_mehd").into());
+        let meh = Arc::<Meh>::default();
+        let nobody = Arc::new(|_, _| Box::pin(async { Err("no".to_owned()) }) as Work<_>);
+        door.clone().open(meh.clone(), nobody).await.unwrap();
+        Self {
+            account,
+            profile: ProfileId::made_at(1),
+            harness,
+            as_it_is,
+            dir,
+            meh,
+            door,
+            anthropic,
+            by_codex,
+        }
+    }
+
+    pub fn start(&self) -> (Arc<Agents>, Worker) {
+        let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../agents");
+        let programs = Programs {
+            openai: String::new(),
+            installer: Arc::new(Installer::given(folder, "node".into())),
+        };
+        let agents = Arc::new(Agents::new(programs, self.meh.clone(), self.door.clone()));
+        let sign_in = SignIn {
+            home: Some(self.account.clone()),
+            api_key: (!self.as_it_is).then(|| "made-up".to_owned()),
+            as_it_is: self.as_it_is,
+            ..SignIn::default()
+        };
+        agents.set_profile(self.profile, self.harness, sign_in);
+        let store = Store::open(&self.dir.join("threads.db")).unwrap();
+        let worker = Worker::start(store, agents.clone()).unwrap();
+        (agents, worker)
+    }
+
+    pub async fn thread(&self, worker: &Worker, text: &str) -> ThreadId {
+        let model = match self.harness {
+            Harness::ClaudeCode => "sonnet",
+            _ => "fake-model",
+        };
+        let new = NewThread {
+            id: ThreadId::made_at(1),
+            title: None,
+            setup: Default::default(),
+            project: ProjectId::made_at(1),
+            profile: self.profile,
+            choice: ModelChoice {
+                model: model.into(),
+                effort: None,
+            },
+            repo: self.dir.join("repo"),
+            root: self.dir.join("trees"),
+            from: "main".into(),
+            parent: None,
+            sender: None,
+            content: vec![Block::text(text)],
+            device: None,
+            notes: Default::default(),
+        };
+        worker.create(new).await.unwrap()
+    }
+
+    pub async fn say(&self, worker: &Worker, thread: ThreadId, text: &str) {
+        let person = Some(DeviceId::made_at(1));
+        let content = vec![Block::text(text)];
+        worker.send(thread, content, person).await.unwrap();
+    }
+
+    pub fn last_heard(&self, said: &str) -> String {
+        let by_claude = self
+            .anthropic
+            .heard()
+            .into_iter()
+            .filter(|asked| asked.path == "/v1/messages" && !is_for_a_name(&asked.request));
+        let by_claude = by_claude.map(|asked| asked.request["messages"].to_string());
+        let mut all: Vec<_> = by_claude.collect();
+        all.append(&mut self.by_codex.lock().unwrap());
+        all.into_iter().rfind(|heard| heard.contains(said)).unwrap()
+    }
+}
+
+impl Drop for Offline {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+pub struct Process {
+    pub pid: String,
+    pub command: String,
+}
+
+pub fn processes_of(thread: ThreadId) -> Vec<Process> {
+    let mark = format!("MEH_THREAD={thread}");
+    let read = |pid: &str, what: &str| std::fs::read(format!("/proc/{pid}/{what}")).ok();
+    let all = std::fs::read_dir("/proc").unwrap();
+    let all = all.filter_map(|entry| {
+        let pid = entry.ok()?.file_name().into_string().ok()?;
+        let environment = read(&pid, "environ")?;
+        let mut variables = environment.split(|byte| *byte == 0);
+        variables.find(|variable| *variable == mark.as_bytes())?;
+        let command = String::from_utf8_lossy(&read(&pid, "cmdline")?).replace('\0', " ");
+        Some(Process { pid, command })
+    });
+    all.collect()
+}

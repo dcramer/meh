@@ -1849,6 +1849,36 @@ async fn a_turn_whose_agent_died_carries_on_with_a_new_one() {
     assert_eq!(bench.times(thread, is_over), 0);
 }
 
+#[tokio::test]
+async fn a_message_gets_through_once_when_the_idle_agent_just_exited() {
+    for turn in 0..20 {
+        let mut bench = Bench::new();
+        let ran_something = turn % 2 == 0;
+        let thread = if ran_something {
+            leaves_tests_running(&mut bench).await
+        } else {
+            let thread = bench.thread("one").await;
+            bench.started().await;
+            bench.finish().await;
+            thread
+        };
+        bench.fake.0.lock().unwrap().say = None;
+        bench.say_as_a_person(thread, "two").await;
+        bench.started().await;
+        if !bench.fake.heard().pop().unwrap().starts_with("send two") {
+            bench.finish().await;
+            bench.started().await;
+        }
+        let heard = bench.fake.heard().join("\n");
+        assert_eq!(heard.matches("send two").count(), 1, "{heard}");
+        let told = usize::from(ran_something);
+        assert_eq!(heard.matches("Run the tests").count(), told, "{heard}");
+        assert_eq!(bench.launches(), [None, Some("session-1".into())]);
+        let failed = |kind: &EventKind| is_over(kind) && *kind != finished(TurnEnd::Finished);
+        assert_eq!(bench.times(thread, failed), 0);
+    }
+}
+
 fn says_it_started_over(kind: &EventKind) -> bool {
     says(kind, "own record of this thread is gone")
 }

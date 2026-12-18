@@ -338,7 +338,7 @@ pub struct Session {
     id: String,
     options: tokio::sync::Mutex<Value>,
     state: Arc<Mutex<State>>,
-    outputs: mpsc::UnboundedSender<Output>,
+    outputs: mpsc::WeakUnboundedSender<Output>,
 }
 
 impl Session {
@@ -373,16 +373,16 @@ impl Session {
             translator: Translator::new(options.folder),
             session: id.clone(),
             state: state.clone(),
-            outputs: outputs.clone(),
+            outputs,
         };
-        tokio::spawn(pump.run(incoming));
         let session = Self {
             peer,
             id,
             options: config.into(),
             state,
-            outputs,
+            outputs: pump.outputs.downgrade(),
         };
+        tokio::spawn(pump.run(incoming));
         Ok((session, receiver))
     }
 
@@ -392,7 +392,9 @@ impl Session {
         let mut state = self.state.lock().unwrap();
         state.was_stopped = false;
         self.ask(&mut state, input(content).into(), true)?;
-        let _ = self.outputs.send(Output::Event(EventKind::TurnStarted));
+        if let Some(outputs) = self.outputs.upgrade() {
+            let _ = outputs.send(Output::Event(EventKind::TurnStarted));
+        }
         Ok(())
     }
 
@@ -929,6 +931,17 @@ mod tests {
         assert_eq!(next(&mut outputs).await, EventKind::TurnStarted);
         let error = "Antigravity stopped unexpectedly".to_owned();
         assert_eq!(outputs.recv().await, Some(Output::CutOff(error)));
+    }
+
+    #[tokio::test]
+    async fn an_idle_agent_that_exits_ends_what_it_says() {
+        let (session, mut outputs, agy) = started().await;
+        drop(agy);
+        let wait = std::time::Duration::from_secs(5);
+        let ended = tokio::time::timeout(wait, outputs.recv()).await;
+        assert_eq!(ended.expect("nobody noticed"), None);
+        let (hello, choice) = (says("hello"), choice("", None));
+        assert!(session.send(&hello, &choice).await.is_err());
     }
 
     #[tokio::test]

@@ -933,6 +933,7 @@ impl Actor {
     }
 
     async fn launch_and_send(&mut self, content: &[Block], queued: Option<Queued>) {
+        self.leave_an_agent_that_is_gone();
         let (mut is_new, mut so_far) = (false, None);
         if self.agent.is_none() {
             match self.start_agent(content, queued.is_none()).await {

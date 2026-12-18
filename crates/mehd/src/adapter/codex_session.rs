@@ -94,7 +94,7 @@ pub struct Session {
     thread: String,
     choice: ModelChoice,
     state: Arc<Mutex<State>>,
-    outputs: mpsc::UnboundedSender<Output>,
+    outputs: mpsc::WeakUnboundedSender<Output>,
 }
 
 pub struct Meh<'a> {
@@ -408,14 +408,14 @@ impl Session {
             translator,
             thread: thread.to_owned(),
             state: state.clone(),
-            outputs: outputs.clone(),
+            outputs,
         };
         let session = Self {
             peer,
             thread: thread.to_owned(),
             choice: options.choice,
             state,
-            outputs,
+            outputs: pump.outputs.downgrade(),
         };
         tokio::spawn(pump.run(incoming));
         Ok((session, receiver))
@@ -463,6 +463,7 @@ impl Session {
     }
 
     pub fn answer(&self, question: QuestionId, answer: &str) -> Result<()> {
+        let outputs = self.outputs.upgrade().ok_or(SessionError::NotRunning)?;
         let mut state = self.state.lock().unwrap();
         let Some(mut asking) = state.asking.take_if(|a| a.current.0 == question) else {
             return Err(SessionError::NoQuestion);
@@ -472,7 +473,7 @@ impl Session {
             .insert(asking.current.1.clone(), json!({"answers": [answer]}));
         match asking.rest.pop_front() {
             Some(next) => {
-                asking.current = ask(&next, &self.outputs);
+                asking.current = ask(&next, &outputs);
                 state.asking = Some(asking);
             }
             None => self
@@ -913,6 +914,15 @@ mod tests {
         drop(fake);
         let error = "Codex stopped unexpectedly".to_owned();
         assert_eq!(outputs.recv().await, Some(Output::CutOff(error)));
+    }
+
+    #[tokio::test]
+    async fn an_idle_codex_that_exits_ends_what_it_says() {
+        let (session, mut outputs, fake, _) = start(None).await;
+        drop(fake);
+        let ended = tokio::time::timeout(Duration::from_secs(5), outputs.recv());
+        assert_eq!(ended.await.expect("nobody noticed"), None);
+        assert!(session.send(&[Block::text("hello")]).await.is_err());
     }
 
     #[tokio::test]
