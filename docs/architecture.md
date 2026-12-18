@@ -48,6 +48,7 @@ Then:
 - **A client sends what someone wants,** not the steps to get there. If it takes several requests that only make sense
   together, it should be one, or closing the app halfway leaves half of it.
 - **A client never reads meaning out of a sentence.** Words are for people. If a client has to act on it, it's a field.
+  What a command says went wrong is a `Problem` with a `Reason`, which `--json` prints. A shell script uses its exit code.
 - **What you change shows before it's confirmed.** The app sends it and shows what will come of it meanwhile. News from the
   gateway takes the guess's place, and the app never keeps one. If it's refused, the app puts things back and says so.
   `meh-client/src/changes.rs` does this. When nobody can know what comes of it, such as an update or a sign-in, the app
@@ -67,7 +68,6 @@ These look like the gateway's job, and aren't:
 
 ## Where it isn't so yet
 
-- [What `meh setup` and a few commands answer](https://github.com/dcramer/meh/issues/191) is read out of sentences.
 - [What a thread is doing](https://github.com/dcramer/meh/issues/146) has more than one answer, so `meh` and the app can differ.
 
 The commit that fixes one takes it off this list.

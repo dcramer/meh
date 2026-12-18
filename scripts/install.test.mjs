@@ -95,13 +95,13 @@ test("a newer mehd stays", async () => {
 test("why mehd doesn't start is said", async () => {
   await has("99.0.0");
   const mehd = join(home, ".local/bin/mehd");
-  const answers = (why) => writeProgram(mehd, `[ "$1" = --version ] && echo "mehd 99.0.0" && exit\necho "${why}" >&2; exit 1`);
+  const answers = (why, code = 1) => writeProgram(mehd, `[ "$1" = --version ] && echo "mehd 99.0.0" && exit\necho "${why}" >&2; exit ${code}`);
   await answers("mehd didn't start: port 7433 is taken");
   const failed = await install();
   assert.ok(!failed.ok);
   assert.match(failed.said, /port 7433 is taken/);
 
-  await answers("this device isn't set up");
+  await answers("nothing here yet", 8);
   const fresh = await install();
   assert.ok(fresh.ok, fresh.said);
   assert.match(fresh.said, /Next, run: meh setup gateway/);

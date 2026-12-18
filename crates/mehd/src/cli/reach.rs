@@ -3,7 +3,7 @@ use crate::{
     door,
     names::{self, Named},
     now_ms,
-    problem::{Problem, Result},
+    problem::{Exit, Problem, Result},
 };
 use meh_link::{
     answer::Request,
@@ -112,7 +112,8 @@ fn computer() -> Result<Option<Way>> {
 }
 
 pub fn not_set_up() -> Problem {
-    Problem::from("this device isn't set up").hint("meh setup gateway, or meh setup join <address>")
+    Problem::new(Exit::NotSetUp, "this device isn't set up")
+        .hint("meh setup gateway, or meh setup join <address>")
 }
 
 pub struct Reach {

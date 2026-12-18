@@ -10,7 +10,7 @@ use crate::{
     words,
 };
 use meh_link::{
-    api::{WorkerInfo, for_worker},
+    api::{Diagnosis, WorkerInfo, for_worker},
     load::Load,
     place,
     shared::Op,
@@ -178,7 +178,7 @@ pub async fn doctor(device: Option<&str>, report: bool, out: Out) -> Result<()> 
     }
     let home = config::home();
     if report {
-        let report = doctor::report(&home).await;
+        let report = doctor::diagnose(&home).await.report;
         out.say(&report);
         out.data(&json!({"report": report}));
         return Ok(());
@@ -188,7 +188,7 @@ pub async fn doctor(device: Option<&str>, report: bool, out: Out) -> Result<()> 
         out.say(format!("{} {text}", if *fine { "✓" } else { "✗" }));
     }
     out.data(&doctor::as_json(&checks));
-    match checks.iter().filter(|(fine, _)| !fine).count() {
+    match doctor::count_problems(&checks) {
         0 => Ok(()),
         1 => Err("1 thing needs attention".into()),
         count => Err(format!("{count} things need attention").into()),
@@ -201,14 +201,10 @@ async fn elsewhere(reach: &Reach, id: DeviceId, out: Out) -> Result<()> {
     if !info.online {
         return Err(is_offline(&name, info));
     }
-    let report = reach.worker(id, for_worker::DebugReport {}).await?;
+    let Diagnosis { report, problems } = reach.worker(id, for_worker::Diagnose {}).await?;
     out.say(&report);
     out.data(&json!({"device": id, "report": report}));
-    let is_bad = report
-        .lines()
-        .filter(|line| line.starts_with("BAD "))
-        .count();
-    match is_bad {
+    match problems {
         0 => Ok(()),
         count => Err(format!("{} on {name}", words::count(count, "problem")).into()),
     }

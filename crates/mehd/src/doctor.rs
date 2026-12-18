@@ -7,7 +7,7 @@ use crate::{
     search_path::{self, Answer},
     service,
 };
-use meh_link::api::WorkerInfo;
+use meh_link::api::{Diagnosis, WorkerInfo};
 use meh_proto::profile::Harness;
 use serde_json::{Value, json};
 use std::{path::Path, process::Stdio, time::Duration};
@@ -223,7 +223,7 @@ pub async fn check(home: &Home) -> Vec<Check> {
     checks
 }
 
-pub async fn report(home: &Home) -> String {
+pub async fn diagnose(home: &Home) -> Diagnosis {
     let checks = check(home).await;
     let mut lines = vec![format!(
         "meh {} on {} {}",
@@ -240,7 +240,14 @@ pub async fn report(home: &Home) -> String {
     let tail: Vec<_> = log.lines().rev().take(200).collect();
     lines.push("\nLatest from the log:".to_owned());
     lines.extend(tail.into_iter().rev().map(str::to_owned));
-    redact(&lines.join("\n"))
+    Diagnosis {
+        report: redact(&lines.join("\n")),
+        problems: count_problems(&checks),
+    }
+}
+
+pub fn count_problems(checks: &[Check]) -> usize {
+    checks.iter().filter(|(fine, _)| !fine).count()
 }
 
 pub fn redact(text: &str) -> String {

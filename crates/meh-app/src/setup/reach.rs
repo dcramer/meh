@@ -351,14 +351,18 @@ impl Shell {
                 from_afar(&why, &host),
                 Next::TryAgain,
             ),
-            SshError::Elsewhere(why) => (
+            SshError::Elsewhere {
+                gateway: other,
+                answers,
+            } => (
                 format!("{host} has another gateway"),
                 format!(
-                    "{}. It can leave that one and join {gateway}. Its threads stay on {host}, but the other gateway can't reach them any more. A thread running there stops.",
-                    why.split(". Try there")
-                        .next()
-                        .unwrap_or(&why)
-                        .replace("that device", &host)
+                    "It belongs to {other}{}. It can leave that one and join {gateway}. Its threads stay on {host}, but {other} can't reach them any more. A thread running there stops.",
+                    if answers {
+                        ""
+                    } else {
+                        ", which doesn't answer"
+                    },
                 ),
                 Next::Leave,
             ),
@@ -372,9 +376,9 @@ impl Shell {
                     _ => format!("Couldn't set up {host}"),
                 };
                 let said = error.to_string().replace("ssh ", "SSH ");
-                let why = match said.starts_with(&host) {
-                    true => format!("{said}."),
-                    false => sentence(&said),
+                let why = match error {
+                    SshError::NotLetIn(_) => format!("{said}."),
+                    _ => sentence(&said),
                 };
                 (title, why, next)
             }

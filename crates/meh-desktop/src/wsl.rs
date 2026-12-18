@@ -1,6 +1,6 @@
 use crate::{
-    carried,
-    setup::{Joining, LocalError, complaint, link_in},
+    carried, said,
+    setup::{Joining, LocalError, complaint},
     standing::{self, Standing},
 };
 use meh_link::{client, pairing::Code};
@@ -206,7 +206,7 @@ pub fn set_up(system: &str, code: &Code, leaves: bool) -> Result<(String, Code),
 
 fn read_set_up(output: &Output, code: &Code) -> Result<(String, Code), LocalError> {
     let said = String::from_utf8_lossy(&output.stdout);
-    let link = link_in(&said).ok_or_else(|| complaint(output))?;
+    let link = said::link(&said).ok_or_else(|| complaint(output))?;
     let own = client::read_invitation(&link).and_then(|(_, code)| code);
     Ok((link, own.unwrap_or_else(|| code.clone())))
 }
@@ -270,7 +270,7 @@ fn failed(error: std::io::Error) -> LocalError {
 mod tests {
     use super::*;
     #[cfg(unix)]
-    use meh_link::{client::Paired, keys::DeviceKey, pairing::Bytes};
+    use meh_link::{client::Paired, keys::DeviceKey, pairing::Bytes, problem::Reason};
 
     #[test]
     fn only_systems_people_work_in_are_offered() {
@@ -311,8 +311,8 @@ mod tests {
         std::fs::create_dir_all(home.join(".meh")).unwrap();
         let does = r#"echo "$*" >> "$HOME/asked"
 case $* in
-  *far*) echo "error: can't reach far:1" >&2; exit 4 ;;
-  *taken*) echo "error: it belongs to office" >&2; exit 1 ;;
+  *far*) echo '{"error":{"exit":"unreachable","text":"it is far"}}' >&2; exit 4 ;;
+  *taken*) echo '{"error":{"exit":"failed","reason":{"code":"has_another_gateway","gateway":"office","answers":true},"text":"it belongs to office"}}' >&2; exit 1 ;;
 esac
 [ ! -e "$HOME/next" ] || mv "$HOME/next" "$HOME/.meh/meh.json"
 echo "Joined atlas""#;
@@ -325,19 +325,24 @@ echo "Joined atlas""#;
         let asked = || std::fs::read_to_string(home.join("asked")).unwrap();
         assert_eq!(
             asked(),
-            "setup join far:1 --code K7Q4M2\nsetup join atlas:7433 --code K7Q4M2\n"
+            "setup join far:1 --code K7Q4M2 --json\nsetup join atlas:7433 --code K7Q4M2 --json\n"
         );
 
         assert!(join(&to).status.success());
-        let again = "setup join atlas:7433 --code K7Q4M2 --leave\n";
+        let again = "setup join atlas:7433 --code K7Q4M2 --json --leave\n";
         assert!(asked().ends_with(again), "it belonged to this gateway");
 
         let taken = Joining {
             addresses: vec!["taken:1".into()],
             ..to
         };
-        let refused = complaint(&join(&taken)).to_string();
-        assert_eq!(refused, "it belongs to office");
+        let refused = complaint(&join(&taken));
+        assert_eq!(refused.to_string(), "it belongs to office");
+        let whose = Reason::HasAnotherGateway {
+            gateway: "office".into(),
+            answers: true,
+        };
+        assert_eq!(refused.reason(), Some(&whose));
         std::fs::remove_dir_all(home).unwrap();
     }
 
@@ -451,7 +456,7 @@ echo "Joined atlas""#;
         assert!(output.status.success());
         let asked = std::fs::read_to_string(home.join("asked")).unwrap();
         assert_eq!(asked, "start\n");
-        write_program(&program, "echo 'error: it is stuck' >&2; exit 1");
+        write_program(&program, "echo 'it is stuck' >&2; exit 1");
         let output = run_in(&home, "again", program.to_str().unwrap(), "-");
         assert!(!output.status.success());
         std::fs::remove_dir_all(home).unwrap();
@@ -497,7 +502,7 @@ echo "Joined atlas""#;
     fn a_new_gateway_gets_the_code_and_your_own_path() {
         let code: Code = "K7Q4M2".parse().unwrap();
         let output = run(
-            r#"[ "$1 $2" = "setup gateway" ] || exit 1; case $PATH in /own/tools:*) echo "meh: $4, https://10.0.0.2:7433" ;; esac"#,
+            r#"[ "$1 $2" = "setup gateway" ] || exit 1; case $PATH in /own/tools:*) echo '{"link":"https://10.0.0.2:7433"}'; echo "$4" ;; esac"#,
         );
         assert!(String::from_utf8_lossy(&output.stdout).contains("K7Q4M2"));
         let (link, used) = read_set_up(&output, &code).unwrap();
@@ -512,7 +517,7 @@ echo "Joined atlas""#;
     fn a_gateway_that_is_running_is_left_running() {
         let code: Code = "K7Q4M2".parse().unwrap();
         let output = run(
-            r#"[ "$1 $2" = "setup code" ] || { echo "restarted it" >&2; exit 1; }; printf 'https://10.0.0.2:7433/#ABC234\n\nIt works once\n'"#,
+            r#"[ "$1 $2" = "setup code" ] || { echo "restarted it" >&2; exit 1; }; echo '{"link":"https://10.0.0.2:7433/#ABC234"}'"#,
         );
         let (link, used) = read_set_up(&output, &code).unwrap();
         assert_eq!(
@@ -531,8 +536,11 @@ echo "Joined atlas""#;
             let output = run_in(&home, action, mehd.to_str().unwrap(), "K7Q4M2");
             String::from_utf8(output.stdout).unwrap()
         };
-        assert_eq!(said("up"), "setup gateway --code K7Q4M2\n");
-        assert_eq!(said("switch"), "setup gateway --code K7Q4M2 --leave\n");
+        assert_eq!(said("up"), "setup gateway --code K7Q4M2 --json\n");
+        assert_eq!(
+            said("switch"),
+            "setup gateway --code K7Q4M2 --json --leave\n"
+        );
         std::fs::remove_dir_all(home).unwrap();
     }
 
@@ -607,9 +615,10 @@ echo "Joined atlas""#;
     #[cfg(unix)]
     fn what_mehd_says_is_wrong_is_passed_on() {
         let code: Code = "K7Q4M2".parse().unwrap();
-        let output = run(r#"echo "error: this device belongs to atlas ($2)" >&2; exit 1"#);
+        let output =
+            run(r#"echo '{"error":{"exit":"failed","text":"no room for a gateway"}}' >&2; exit 1"#);
         let error = read_set_up(&output, &code).unwrap_err().to_string();
-        assert_eq!(error, "this device belongs to atlas (gateway)");
+        assert_eq!(error, "no room for a gateway");
     }
 
     #[test]
@@ -619,9 +628,7 @@ echo "Joined atlas""#;
         let warning = "echo 'wsl: Processing /etc/fstab with mount -a failed.' >&2";
         let error = |mehd: &str| read_set_up(&run(mehd), &code).unwrap_err().to_string();
         assert_eq!(
-            error(&format!(
-                "{warning}; echo 'error: no room left' >&2; exit 1"
-            )),
+            error(&format!("{warning}; echo 'no room left' >&2; exit 1")),
             "no room left"
         );
         assert_eq!(

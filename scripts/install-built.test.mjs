@@ -123,7 +123,7 @@ test("mehd is put in place and started", async () => {
 });
 
 test("a new device hears how to set mehd up, and other trouble is said", async () => {
-  const fresh = await installMehd(`echo "error: this device isn't set up" >&2; exit 1`);
+  const fresh = await installMehd("echo 'nothing here yet' >&2; exit 8");
   assert.ok(fresh.ok, fresh.said);
   assert.match(fresh.said, /meh setup gateway/);
   const taken = await installMehd("echo 'port 7433 is taken' >&2; exit 1");

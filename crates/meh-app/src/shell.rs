@@ -1564,7 +1564,6 @@ impl Shell {
         let own = own_name();
         let words = match &hub.start_failed {
             Some(error) => {
-                let error = error.strip_prefix("mehd didn't start: ").unwrap_or(error);
                 format!(
                     "It didn't start on this {own}: {}.",
                     error.trim_end_matches('.')

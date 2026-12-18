@@ -62,9 +62,9 @@ run() {
       fi
       leave=''
       [ "$what" = up ] || leave=--leave
-      "$meh" setup code 2> /dev/null || "$meh" setup gateway --code "$more" $leave
+      "$meh" setup code --json 2> /dev/null || "$meh" setup gateway --code "$more" --json $leave
       ;;
-    again) "$meh" start > /dev/null ;;
+    again) "$meh" start --json > /dev/null ;;
     join)
       gateway=${more%%,*} more=${more#*,}
       code=${more%%,*} more=${more#*,}
@@ -76,7 +76,7 @@ run() {
       [ "$(own_gateway)" != "$gateway" ] || leave=--leave
       status=1
       for address in $(echo "$more" | tr , ' '); do
-        said=$("$meh" setup join "$address" --code "$code" $leave 2>&1 > /dev/null)
+        said=$("$meh" setup join "$address" --code "$code" --json $leave 2>&1 > /dev/null)
         status=$?
         [ "$status" = 4 ] || break
       done
@@ -95,7 +95,7 @@ run() {
           echo "meh isn't set up in WSL any more" >&2
           exit 1
         fi
-        "$meh" start > /dev/null || exit 1
+        "$meh" start --json > /dev/null || exit 1
       fi
       echo running
       exec 9> "${XDG_RUNTIME_DIR:-/tmp}/meh-awake-$(id -u)"

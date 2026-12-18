@@ -23,7 +23,7 @@ mod panics;
 mod passage;
 mod pc;
 pub mod ports;
-pub mod problem;
+pub use meh_link::problem;
 mod processes;
 mod proxy;
 mod reporting;

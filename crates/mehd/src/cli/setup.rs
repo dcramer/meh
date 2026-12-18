@@ -9,7 +9,7 @@ use crate::{
     door,
     home::Home,
     log, now_ms,
-    problem::{Problem, Result},
+    problem::{Exit, Problem, Reason, Result},
     service,
 };
 use meh_link::{
@@ -77,10 +77,15 @@ pub async fn run(what: Setup, out: Out) -> Result<()> {
 
 fn taken(error: JoinError) -> Problem {
     match error {
-        JoinError::Taken(name) => Problem::from(format!("this device already belongs to {name}"))
-            .hint("meh setup reset, to leave it first"),
+        JoinError::Taken(gateway) => belongs_to(gateway, true),
         other => other.to_string().into(),
     }
+}
+
+fn belongs_to(gateway: String, answers: bool) -> Problem {
+    Problem::from(format!("this device already belongs to {gateway}"))
+        .because(Reason::HasAnotherGateway { gateway, answers })
+        .hint("meh setup reset, to leave it first")
 }
 
 async fn leave_to_join(home: &Home, config: &mut Config, leave: bool) -> Result<()> {
@@ -98,25 +103,29 @@ async fn leave_if_lost(home: &Home, config: &mut Config, leave: bool) -> Result<
     };
     let name = paired.gateway_name.clone();
     if !config.has_lost_its_gateway(home).await? {
-        return Err(taken(JoinError::Taken(name)));
+        return Err(belongs_to(name, true));
     }
     if !leave && !std::io::stdin().is_terminal() {
-        return Err(lost(&name));
+        return Err(lost(name));
     }
     let question = format!(
         "This device belongs to {name}, which doesn't answer. Leave it? Its threads stay on this device"
     );
     if !confirm(&question, leave)? {
-        return Err(taken(JoinError::Taken(name)));
+        return Err(belongs_to(name, false));
     }
     service::remove(home)?;
     Ok(config.leave(home)?)
 }
 
-fn lost(gateway: &str) -> Problem {
+fn lost(gateway: String) -> Problem {
     Problem::from(format!(
         "this device belongs to {gateway}, which doesn't answer"
     ))
+    .because(Reason::HasAnotherGateway {
+        gateway,
+        answers: false,
+    })
     .hint("meh setup reset, to leave it, and then this again")
 }
 
@@ -319,14 +328,15 @@ async fn join_as_script(address: &str, code: Option<Code>, name: &str, out: Out)
 }
 
 async fn show_code(home: &Home, out: Out) -> Result<()> {
-    let not_here = |problem: Problem| {
-        if problem.text == "this device isn't a gateway" {
-            problem.hint("the same command on your gateway, or Settings, Devices in the app")
-        } else {
-            problem
+    match Config::load(home)?.role {
+        Role::Gateway { .. } => {}
+        Role::Worker { .. } => {
+            return Err(Problem::from("this device isn't a gateway")
+                .hint("the same command on your gateway, or Settings, Devices in the app"));
         }
-    };
-    let new = owner(home, "code", Value::Null).await.map_err(not_here)?;
+        Role::Undecided | Role::Joining { .. } => return Err(not_set_up()),
+    }
+    let new = owner(home, "code", Value::Null).await?;
     let code = new["code"].as_str().unwrap_or_default();
     let ways = new["addresses"].as_array().into_iter().flatten();
     let ways: Vec<_> = ways.filter_map(Value::as_str).map(str::to_owned).collect();
@@ -459,7 +469,7 @@ pub fn stop(out: Out) -> Result<()> {
 fn start_service(home: &Home, out: Out) -> Result<()> {
     let user = std::env::var("USER").unwrap_or_else(|_| "you".to_owned());
     let started = service::start(&service::program()?, home);
-    match started.map_err(|error| format!("couldn't start mehd: {error}"))? {
+    match started.map_err(|error| couldnt_start(&error.to_string()))? {
         service::Started::Service => {
             out.say(format!(
                 "Installed as a service for {user}, which starts by itself"
@@ -476,6 +486,12 @@ fn start_service(home: &Home, out: Out) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn couldnt_start(why: &str) -> Problem {
+    let why = why.to_owned();
+    Problem::new(Exit::NotStarted, format!("couldn't start mehd: {why}"))
+        .because(Reason::DidntStart { why: Some(why) })
 }
 
 async fn is_already_up(home: &Home) -> bool {
@@ -501,11 +517,12 @@ async fn wait_for(home: &Home) -> Result<Value> {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     let why = last_words(&log::latest(home, 64 * 1024));
-    let text = why.map_or_else(
+    let text = why.as_ref().map_or_else(
         || "mehd didn't start".to_owned(),
         |why| format!("mehd didn't start: {why}"),
     );
     Err(Problem::unreachable(text)
+        .because(Reason::DidntStart { why })
         .detail(format!("Its log is {}", log::file(home).display()))
         .hint("meh logs, or meh doctor"))
 }
@@ -531,7 +548,7 @@ pub async fn owner(home: &Home, method: &'static str, params: Value) -> Result<V
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{adapter::Work, config::Hosted, problem::Exit};
+    use crate::{adapter::Work, config::Hosted};
     use meh_link::{client::Paired, pairing::Bytes};
     use meh_proto::id::ThreadId;
     use std::sync::{
@@ -571,12 +588,18 @@ mod tests {
             problem.to_string(),
             "this device already belongs to atlas\n  Try: meh setup reset, to leave it first"
         );
+        let reason = |answers| {
+            let gateway = "atlas".to_owned();
+            Some(Reason::HasAnotherGateway { gateway, answers })
+        };
+        assert_eq!(problem.reason, reason(true));
+        assert_eq!(lost("atlas".to_owned()).reason, reason(false));
     }
 
     #[test]
     fn a_computer_whose_gateway_is_lost_says_how_to_go_on() {
         assert_eq!(
-            lost("atlas").to_string(),
+            lost("atlas".to_owned()).to_string(),
             "this device belongs to atlas, which doesn't answer\n  Try: meh setup reset, to leave it, and then this again"
         );
     }

@@ -16,8 +16,8 @@ link=''
 if [ "${1:-}" = --join ]; then
   [ $# = 1 ] || fail '--join takes nothing else'
   meh=$(command -v meh || echo "$HOME/.local/bin/meh")
-  said=$("$meh" setup code) || fail "to join $host to a gateway elsewhere, get a link there with meh setup code, then: ./dev send $host setup join '<link>'"
-  link=$(echo "$said" | grep -o 'https://[^ ]*' | head -n 1)
+  said=$("$meh" setup code --json) || fail "to join $host to a gateway elsewhere, get a link there with meh setup code, then: ./dev send $host setup join '<link>'"
+  link=$(echo "$said" | sed -n 's/^  "link": "\([^"]*\)".*/\1/p')
 fi
 
 folder=$(mktemp -d)
@@ -53,9 +53,8 @@ if [ $# = 0 ] || [ -n "$link" ]; then
 $(cat << 'THERE'
 meh=$HOME/.local/bin/meh
 try() {
-  said=$("$meh" "$@" 2>&1) && echo "$said" && return
-  echo "$said" >&2
-  case "$said" in *"couldn't start mehd"*) ;; *) return 1 ;; esac
+  "$meh" "$@" && return
+  [ $? = 7 ] || return 1
   echo 'trying that once more' >&2
   "$meh" "$@"
 }

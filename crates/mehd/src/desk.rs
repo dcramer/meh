@@ -1068,7 +1068,16 @@ impl Desk {
                 .await
             }
             WorkerCommand::DebugReport(report) => {
-                answer(report, async |_| fine(doctor::report(self.home()).await)).await
+                answer(report, async |_| {
+                    fine(doctor::diagnose(self.home()).await.report)
+                })
+                .await
+            }
+            WorkerCommand::Diagnose(diagnose) => {
+                answer(diagnose, async |_| {
+                    fine(doctor::diagnose(self.home()).await)
+                })
+                .await
             }
             WorkerCommand::Terminal(terminal) => {
                 answer_now(terminal, |its| self.terminal(&its.terminal, its.action))

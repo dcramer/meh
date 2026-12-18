@@ -514,7 +514,7 @@ impl Hub {
             let _ = hub.update(cx, |hub, cx| {
                 hub.starting = false;
                 if let (Err(error), Status::Connecting) = (started, &hub.status) {
-                    hub.start_failed = Some(error.to_string());
+                    hub.start_failed = Some(error.why_it_didnt_start());
                     hub.status = Status::Offline(error.to_string());
                 }
                 cx.notify();

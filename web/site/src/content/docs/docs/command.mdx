@@ -102,7 +102,7 @@ projects and devices:
 
 ## In a script
 
-- `--json` gives you JSON, and errors as JSON on stderr. `meh thread follow` and `meh logs` print one object per line.
+- `--json` gives you JSON, and errors as JSON on stderr, as below. `meh thread follow` and `meh logs` print one object per line.
 - Without `--json`, columns are split by tabs when they don't go to a terminal.
 - Nothing asks a question without a terminal. What can't be undone needs `--yes` there.
 
@@ -115,6 +115,26 @@ projects and devices:
 | 4 | A device or the gateway can't be reached |
 | 5 | Out of time |
 | 6 | With `--until-done`: it needs you, or stopped before it was finished |
+| 7 | `mehd` couldn't be started |
+| 8 | This device isn't set up |
+
+An error's `text` is for people and can change. What went wrong is in `exit`, and for some errors also in `reason.code`:
+
+```json
+{
+  "error": {
+    "exit": "failed",
+    "reason": { "code": "has_another_gateway", "gateway": "atlas", "answers": true },
+    "text": "this device already belongs to atlas",
+    "hint": "meh setup reset, to leave it first"
+  }
+}
+```
+
+| `reason.code` | |
+| --- | --- |
+| `has_another_gateway` | This device belongs to `gateway`. `answers` says if that gateway still does |
+| `didnt_start` | `mehd` didn't start. `why` says more, if it's known |
 
 ```sh
 thread=$(meh thread start "Update the changelog" --json | jq -r .thread)

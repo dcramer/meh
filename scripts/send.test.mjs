@@ -45,7 +45,7 @@ case "$1" in
   status) echo "it's running" ;;
   *)
     for word in "$@"; do echo "asked: $word"; done
-    [ -z "$FAILS" ] || [ -e "$HOME/tried" ] || { touch "$HOME/tried"; echo "error: $FAILS" >&2; exit 1; } ;;
+    [ -z "$FAILS" ] || [ -e "$HOME/tried" ] || { touch "$HOME/tried"; echo "error: $FAILS" >&2; exit "\${CODE:-1}"; } ;;
 esac`;
 
 let folder, there;
@@ -134,7 +134,7 @@ test("a new device and a gateway both end with a link", async () => {
 });
 
 test("a start that timed out is tried once more, and nothing else is", async () => {
-  const slow = await send(["atlas"], { FAILS: "couldn't start mehd: Connection timed out" });
+  const slow = await send(["atlas"], { FAILS: "Connection timed out", CODE: "7" });
   assert.ok(slow.ok, slow.said);
   assert.equal(slow.said.match(/asked: gateway/g).length, 2);
   await rm(join(there, "tried"));
@@ -146,7 +146,7 @@ test("a start that timed out is tried once more, and nothing else is", async () 
 test("--join uses a link from the gateway on this computer", async () => {
   const link = "https://10.0.0.2:7433/#K7Q4M2,10.0.0.3:7433";
   const own = join(folder, "programs/meh");
-  await writeFile(own, `#!/bin/sh\n[ "$*" = "setup code" ] && printf '%s\\n\\nPaste it' '${link}'\n`);
+  await writeFile(own, `#!/bin/sh\n[ "$*" = "setup code --json" ] && printf '{\\n  "code": "K7Q4M2",\\n  "link": "%s"\\n}\\n' '${link}'\n`);
   await chmod(own, 0o755);
   const joined = await send(["atlas", "--join"]);
   assert.ok(joined.ok, joined.said);

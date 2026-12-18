@@ -581,6 +581,12 @@ pub enum Why {
     Finished,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Diagnosis {
+    pub report: String,
+    pub problems: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TurnPage {
     pub summary: Summary,

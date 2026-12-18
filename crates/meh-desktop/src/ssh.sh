@@ -38,24 +38,21 @@ fi
 [ -e "$meh" ] || ln -s mehd "$meh"
 echo 'meh-placed'
 
+not_started=7 unreachable=4
+
 attempt() {
-  said=$("$meh" "$@" 2>&1)
+  said=$("$meh" "$@" --json 2>&1)
   status=$?
-  case $status-$said in
-    0-*) ;;
-    *"couldn't start mehd"*)
-      if said=$("$meh" start 2>&1); then status=0; else status=1; fi
-      ;;
-  esac
+  was_started=''
+  if [ "$status" = "$not_started" ]; then
+    if said=$("$meh" start --json 2>&1); then status=0 was_started=yes; else status=1; fi
+  fi
 }
 
 be_gateway() {
   set -- setup gateway "$@"
   attempt "$@"
-  [ "$status" != 0 ] || case $said in
-    *https://*) ;;
-    *) attempt "$@" ;;
-  esac
+  [ -z "$was_started" ] || attempt "$@"
 }
 
 case $what in
@@ -73,7 +70,7 @@ case $what in
     [ "$what" = join ] || leave=--leave
     for address in $more; do
       attempt setup join "$address" --code "$code" $leave
-      [ "$status" = 4 ] || break
+      [ "$status" = "$unreachable" ] || break
     done
     [ "$status" != 0 ] || printf 'meh-device %s\n' "$(own_device)"
     ;;

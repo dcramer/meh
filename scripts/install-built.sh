@@ -55,8 +55,9 @@ as_mehd() {
   cp "$built/mehd" "$bin/mehd.new"
   mv -f "$bin/mehd.new" "$bin/mehd"
   ln -sf mehd "$bin/meh"
-  if "$bin/meh" start 2> "$built/why"; then return; fi
-  grep -q "isn't set up" "$built/why" || fail "$(cat "$built/why")"
+  not_set_up=8
+  if "$bin/meh" start 2> "$built/why"; then return; else started=$?; fi
+  [ "$started" = "$not_set_up" ] || fail "$(cat "$built/why")"
   echo "installed $bin/meh. Next, open the app, or run: meh setup gateway, or meh setup join <address>"
 }
 

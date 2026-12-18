@@ -7,6 +7,7 @@ RELEASES="${MEH_RELEASES:-https://meh.tools/releases}"
 BIN="${MEH_BIN:-$HOME/.local/bin}"
 APP="$HOME/.local/lib/meh"
 MENU="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+NOT_SET_UP=8
 
 say() { printf 'meh: %s\n' "$*"; }
 fail() { printf 'meh: %s\n' "$*" >&2; exit 1; }
@@ -99,8 +100,8 @@ main() {
     gateway) set -- setup gateway ;;
     join) set -- setup join "$address" ;;
     *)
-      if "$BIN/meh" start 2> "$folder/why"; then return; fi
-      if ! grep -q "isn't set up" "$folder/why"; then
+      if "$BIN/meh" start 2> "$folder/why"; then return; else started=$?; fi
+      if [ "$started" != "$NOT_SET_UP" ]; then
         cat "$folder/why" >&2
         exit 1
       fi

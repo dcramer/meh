@@ -1,10 +1,11 @@
-use crate::{
-    carried::Carried,
-    setup::{Joining, link_in},
-    without_window,
-};
+use crate::{carried::Carried, said, setup::Joining, without_window};
 use meh_client::link::Following;
-use meh_link::{client, pairing::Code, release::Version};
+use meh_link::{
+    client,
+    pairing::Code,
+    problem::{Exit, Problem, Reason},
+    release::Version,
+};
 use meh_proto::id::DeviceId;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -27,8 +28,6 @@ use tokio::{
 
 const SCRIPT: &str = concat!(include_str!("path.sh"), include_str!("ssh.sh"));
 const ASKS: &str = "MEH_SSH_ASKS";
-const UNREACHABLE: &str = "4";
-const HAS_ANOTHER: [&str; 2] = ["which doesn't answer", crate::setup::STILL_BELONGS];
 const LAST_WORDS: Duration = Duration::from_secs(3);
 
 #[derive(Clone)]
@@ -107,6 +106,8 @@ pub enum SshError {
     Run(String),
     #[error("{0}")]
     Refused(String),
+    #[error("{0} didn't let you in. Check the name before the @, and the password")]
+    NotLetIn(String),
     #[error("connect as yourself, not root. Agents get the same rights as the user they run as")]
     Root,
     #[error("meh runs agents on Linux and macOS, and that's {0}")]
@@ -117,8 +118,8 @@ pub enum SshError {
     Windows,
     #[error("it can't reach your gateway")]
     CantReach(String),
-    #[error("{0}")]
-    Elsewhere(String),
+    #[error("it belongs to {gateway}")]
+    Elsewhere { gateway: String, answers: bool },
     #[error(
         "it already runs threads for {0}. Connect to {0} instead, by its name or with the link that meh setup code prints there"
     )]
@@ -144,7 +145,12 @@ impl SshError {
     pub fn is_about_getting_in(&self) -> bool {
         matches!(
             self,
-            Self::NoSsh | Self::Run(_) | Self::Refused(_) | Self::Ended | Self::Windows
+            Self::NoSsh
+                | Self::Run(_)
+                | Self::Refused(_)
+                | Self::NotLetIn(_)
+                | Self::Ended
+                | Self::Windows
         )
     }
 }
@@ -426,7 +432,7 @@ fn read_end(status: &str, said: &str, goal: &Goal, there: &There) -> Result<Reac
             ))
         }
         ("0", _) => {
-            let link = link_in(said).ok_or_else(|| SshError::Said(complaint(said)))?;
+            let link = said::link(said).ok_or_else(|| why_it_failed(status, said, goal, there))?;
             let own = client::read_invitation(&link).and_then(|(_, code)| code);
             if link.starts_with("https://127.") && elsewhere(there.address.as_deref()).is_some() {
                 return Err(SshError::ShutIn);
@@ -439,23 +445,37 @@ fn read_end(status: &str, said: &str, goal: &Goal, there: &There) -> Result<Reac
                 }),
             })
         }
-        (UNREACHABLE, Goal::Join { .. }) if there.role != "gateway" => {
-            let mut lines = said.lines().skip_while(|line| !line.starts_with("error: "));
-            let why = lines.nth(1).map(str::trim);
-            let why = why.filter(|why| !why.is_empty() && !why.starts_with("Try: "));
+        _ => Err(why_it_failed(status, said, goal, there)),
+    }
+}
+
+fn why_it_failed(status: &str, said: &str, goal: &Goal, there: &There) -> SshError {
+    let Some(problem) = said::problem(said) else {
+        let first = said.lines().map(str::trim).find(|line| !line.is_empty());
+        return SshError::Said(first.unwrap_or("it stopped without saying why").to_owned());
+    };
+    let is_out_of_reach = status.parse() == Ok(Exit::Unreachable as u8);
+    match (&problem.reason, goal) {
+        (
+            Some(Reason::HasAnotherGateway { gateway, answers }),
+            Goal::Join { leaves: false, .. },
+        ) => SshError::Elsewhere {
+            gateway: gateway.clone(),
+            answers: *answers,
+        },
+        (
+            Some(Reason::HasAnotherGateway {
+                gateway,
+                answers: true,
+            }),
+            Goal::Gateway { .. },
+        ) => SshError::RunsFor(gateway.clone()),
+        (_, Goal::Join { .. }) if is_out_of_reach && there.role != "gateway" => {
+            let why = problem.details.first().map(String::as_str);
             let why = why.unwrap_or("Put both on one network, or on Tailscale.");
-            Err(SshError::CantReach(why.to_owned()))
+            SshError::CantReach(why.to_owned())
         }
-        (_, Goal::Join { leaves: false, .. })
-            if HAS_ANOTHER.iter().any(|words| said.contains(words)) =>
-        {
-            Err(SshError::Elsewhere(complaint(said)))
-        }
-        (_, Goal::Gateway { .. }) => Err(match crate::setup::whose(said) {
-            Some(gateway) => SshError::RunsFor(gateway.to_owned()),
-            None => SshError::Said(complaint(said)),
-        }),
-        _ => Err(SshError::Said(complaint(said))),
+        _ => SshError::Said(from_there(&problem)),
     }
 }
 
@@ -478,22 +498,11 @@ fn addresses(link: &str, reached_at: Option<&str>) -> Vec<String> {
     all
 }
 
-fn complaint(said: &str) -> String {
-    let mut lines = said.lines().map(str::trim);
-    let error = lines.clone().find(|line| line.starts_with("error: "));
-    let line = error.or_else(|| lines.find(|line| !line.is_empty()));
-    let line = line.unwrap_or("it stopped without saying why");
-    let line = line
-        .strip_prefix("error: ")
-        .or_else(|| line.strip_prefix("meh: "))
-        .unwrap_or(line)
-        .replace("this device", "that device");
-    let hint = said
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("Try: "));
-    match hint {
-        Some(hint) => format!("{line}. Try there: {hint}"),
-        None => line,
+fn from_there(problem: &Problem) -> String {
+    let text = problem.text.replace("this device", "that device");
+    match &problem.hint {
+        Some(hint) => format!("{text}. Try there: {hint}"),
+        None => text,
     }
 }
 
@@ -512,9 +521,7 @@ fn why_not(host: &str, complaints: &str) -> SshError {
         return SshError::Refused("you didn't trust its key, so nothing was sent".to_owned());
     }
     if complaints.contains("Permission denied") {
-        return SshError::Refused(format!(
-            "{host} didn't let you in. Check the name before the @, and the password"
-        ));
+        return SshError::NotLetIn(host.to_owned());
     }
     if complaints.contains("Could not resolve hostname") {
         return SshError::Refused(
@@ -667,25 +674,24 @@ exec env -i PATH="$PATH" HOME="$here/there" SHELL=/bin/sh SSH_CONNECTION="10.0.0
 echo "$*" >> "$HOME/asked"
 echo "$PATH" > "$HOME/path"
 case "$*" in
-  *unreachable*) printf "error: can't reach it\n  Install Tailscale here.\n  Try: again\n" >&2; exit 4 ;;
-  *lost*--leave | *busy*--leave) ;;
-  *busy*) printf "error: this device already belongs to office\n  Try: meh setup reset, to leave it first\n" >&2; exit 1 ;;
-  *lost*) echo "error: this device belongs to office, which doesn't answer" >&2; exit 1 ;;
-  *taken*) printf "error: it belongs to atlas\n  Try: meh setup reset\n" >&2; exit 1 ;;
+  *unreachable*) echo '{"error":{"exit":"unreachable","text":"it is far","details":["Install Tailscale here."],"hint":"again"}}' >&2; exit 4 ;;
+  *lost*--leave* | *busy*--leave*) ;;
+  *busy*) echo '{"error":{"exit":"failed","reason":{"code":"has_another_gateway","gateway":"office","answers":true},"text":"taken"}}' >&2; exit 1 ;;
+  *lost*) echo '{"error":{"exit":"failed","reason":{"code":"has_another_gateway","gateway":"office","answers":false},"text":"lost"}}' >&2; exit 1 ;;
+  *older*) echo '{"error":{"exit":"failed","text":"this device already belongs to atlas","hint":"meh setup reset"}}' >&2; exit 1 ;;
   "setup gateway --code"*)
-    [ -e "$HOME/started" ] || { echo "error: couldn't start mehd: timed out" >&2; exit 1; }
-    echo "  https://192.168.1.24:7433" ;;
-  "setup gateway")
+    [ -e "$HOME/started" ] || { echo '{"error":{"exit":"not_started","text":"timed out"}}' >&2; exit 7; }
+    echo '{"link":"https://192.168.1.24:7433"}' ;;
+  "setup gateway --json")
     touch "$HOME/started"
-    echo "meh: installed as a service for you"
-    [ ! -e "$HOME/busy" ] || { printf "error: port 7433 is taken\n  Try: meh logs\n" >&2; exit 1; }
-    echo "  https://192.168.1.24:7433/#DEF567" ;;
-  "setup code")
-    [ ! -e "$HOME/stopped" ] || { echo "error: mehd isn't running on this device" >&2; exit 4; }
-    echo "https://192.168.1.24:7433/#ABC234" ;;
-  *stuck*) echo "error: couldn't start mehd: timed out" >&2; exit 1 ;;
-  start)
-    [ ! -e "$HOME/stopped" ] || { echo "error: mehd isn't running on this device" >&2; exit 4; }
+    [ ! -e "$HOME/busy" ] || { echo '{"error":{"exit":"failed","text":"port 7433 is taken","hint":"meh logs"}}' >&2; exit 1; }
+    echo '{"link":"https://192.168.1.24:7433/#DEF567"}' ;;
+  "setup code --json")
+    [ ! -e "$HOME/stopped" ] || { echo '{"error":{"exit":"unreachable","text":"it has stopped"}}' >&2; exit 4; }
+    echo '{"link":"https://192.168.1.24:7433/#ABC234"}' ;;
+  *stuck*) echo '{"error":{"exit":"not_started","text":"timed out"}}' >&2; exit 7 ;;
+  "start --json")
+    [ ! -e "$HOME/stopped" ] || { echo '{"error":{"exit":"unreachable","text":"it still doesnt start on this device"}}' >&2; exit 4; }
     touch "$HOME/started" ;;
 esac
 "#;
@@ -798,7 +804,7 @@ esac
         assert!(is_program(&place.0.join("there/.local/bin/meh")));
         assert_eq!(
             place.read("asked"),
-            "setup join unreachable:1 --code K7Q4M2\nsetup join atlas:7433 --code K7Q4M2\n"
+            "setup join unreachable:1 --code K7Q4M2 --json\nsetup join atlas:7433 --code K7Q4M2 --json\n"
         );
         let nowhere = place.set_up(join(&["unreachable:1"]), &carried).await;
         let why = "Install Tailscale here.".to_owned();
@@ -817,7 +823,7 @@ esac
         assert_eq!(code.unwrap().reveal(), "K7Q4M2");
         assert_eq!(
             place.read("asked"),
-            "setup gateway --code K7Q4M2\nstart\nsetup gateway --code K7Q4M2\n"
+            "setup gateway --code K7Q4M2 --json\nstart --json\nsetup gateway --code K7Q4M2 --json\n"
         );
     }
 
@@ -834,12 +840,15 @@ esac
             };
             assert_eq!(code.unwrap().reveal(), "ABC234", "it made one of its own");
         }
-        assert_eq!(place.read("asked"), "setup code\nsetup code\n");
+        assert_eq!(
+            place.read("asked"),
+            "setup code --json\nsetup code --json\n"
+        );
         assert!(place.read(".local/bin/mehd").contains("dev.1"));
 
         place.has_role("worker");
-        let refused = place.set_up(join(&["taken:1"]), &carried).await;
-        let said = "it belongs to atlas. Try there: meh setup reset";
+        let refused = place.set_up(join(&["older:1"]), &carried).await;
+        let said = "that device already belongs to atlas. Try there: meh setup reset";
         assert_eq!(refused.unwrap_err(), SshError::Said(said.into()));
         assert!(place.read(".local/bin/mehd").contains("dev.1"));
     }
@@ -864,7 +873,7 @@ esac
         assert_eq!(device, id(3));
         assert_eq!(
             place.read("asked"),
-            "setup join atlas:7433 --code K7Q4M2 --leave\n"
+            "setup join atlas:7433 --code K7Q4M2 --leave --json\n"
         );
         assert!(place.read(".local/bin/mehd").contains("dev.2"));
 
@@ -889,9 +898,10 @@ esac
         let place = Place::new();
         place.mehd("there/.local/bin/mehd", "0.1.0-dev.1");
         place.is_worker(3, 9);
-        for its_gateway in ["lost:1", "busy:1"] {
+        for (its_gateway, answers) in [("lost:1", false), ("busy:1", true)] {
             let refused = place.set_up(join(&[its_gateway]), &[]).await.unwrap_err();
-            assert!(matches!(refused, SshError::Elsewhere(_)), "{refused}");
+            let gateway = "office".to_owned();
+            assert_eq!(refused, SshError::Elsewhere { gateway, answers });
             let mut goal = join(&[its_gateway]);
             if let Goal::Join { leaves, .. } = &mut goal {
                 *leaves = true;
@@ -937,7 +947,10 @@ esac
             panic!("it's a gateway");
         };
         assert_eq!(code.unwrap().reveal(), "DEF567");
-        assert_eq!(place.read("asked"), "setup code\nsetup gateway\n");
+        assert_eq!(
+            place.read("asked"),
+            "setup code --json\nsetup gateway --json\n"
+        );
 
         place.program("there/busy", "");
         let busy = place.set_up(join(&["atlas:7433"]), &[]).await;
@@ -951,11 +964,11 @@ esac
         place.mehd("there/.local/bin/mehd", "0.1.0-dev.1");
         place.program("there/stopped", "");
         let joined = place.set_up(join(&["stuck:1", "atlas:7433"]), &[]).await;
-        let said = "mehd isn't running on that device";
+        let said = "it still doesnt start on that device";
         assert_eq!(joined.unwrap_err(), SshError::Said(said.into()));
         assert_eq!(
             place.read("asked"),
-            "setup join stuck:1 --code K7Q4M2\nstart\n",
+            "setup join stuck:1 --code K7Q4M2 --json\nstart --json\n",
             "it joined, so it doesn't join again"
         );
     }
@@ -985,10 +998,6 @@ esac
                 "connect to host atlas port 22: Connection refused",
             ),
             (
-                "you@atlas: Permission denied (publickey,password).\r\n",
-                "you@atlas didn't let you in. Check the name before the @, and the password",
-            ),
-            (
                 "Host key verification failed.\r\n",
                 "you didn't trust its key, so nothing was sent",
             ),
@@ -997,6 +1006,9 @@ esac
             let refused = place.set_up(join(&["atlas:7433"]), &[]).await;
             assert_eq!(refused.unwrap_err(), SshError::Refused(why.into()));
         }
+        let denied = "you@atlas: Permission denied (publickey,password).\r\n";
+        let refused = why_not("you@atlas", denied);
+        assert_eq!(refused, SshError::NotLetIn("you@atlas".into()));
         let changed =
             "@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\nHost key verification failed.\n";
         let SshError::Refused(why) = why_not("you@atlas", changed) else {
@@ -1052,11 +1064,15 @@ esac
             let there = There::read(&line).unwrap();
             read_end(status, said, &gateway(), &there)
         };
-        let taken = "error: this device already belongs to my atlas\n  Try: meh setup reset, to leave it first\n";
-        let refused = end("1", taken, "10.0.0.2").unwrap_err();
+        let its = |answers| {
+            let gateway = "my atlas".to_owned();
+            let problem = Problem::from("this device is taken")
+                .because(Reason::HasAnotherGateway { gateway, answers });
+            serde_json::json!({ "error": problem }).to_string()
+        };
+        let refused = end("1", &its(true), "10.0.0.2").unwrap_err();
         assert_eq!(refused, SshError::RunsFor("my atlas".into()));
-        let lost = "error: this device belongs to atlas, which doesn't answer\n  Try: meh setup reset, to leave it, and then this again\n";
-        let refused = end("1", lost, "10.0.0.2").unwrap_err();
+        let refused = end("1", &its(false), "10.0.0.2").unwrap_err();
         assert!(matches!(refused, SshError::Said(_)), "{refused}");
     }
 
@@ -1064,7 +1080,8 @@ esac
     fn a_gateway_only_its_own_device_can_reach_says_so_at_once() {
         let end = |link: &str, at: &str| {
             let line = format!("meh-there Linux x86_64 1000 - - {at} - -");
-            read_end("0", link, &gateway(), &There::read(&line).unwrap())
+            let said = serde_json::json!({ "link": link }).to_string();
+            read_end("0", &said, &gateway(), &There::read(&line).unwrap())
         };
         let alone = "https://127.0.0.1:7433/#K7Q4M2";
         assert_eq!(end(alone, "203.0.113.5").unwrap_err(), SshError::ShutIn);

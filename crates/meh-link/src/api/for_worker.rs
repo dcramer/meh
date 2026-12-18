@@ -1,6 +1,6 @@
 use super::{
-    CloneFolders, FoundAccount, FoundRepository, FoundServer, Hidden, Moved, TerminalAction,
-    TerminalChunk, UsageReport,
+    CloneFolders, Diagnosis, FoundAccount, FoundRepository, FoundServer, Hidden, Moved,
+    TerminalAction, TerminalChunk, UsageReport,
 };
 use crate::{answer::requests, build::Build, load::LoadReport, pairing::Bytes, release::name};
 use meh_proto::{
@@ -29,6 +29,7 @@ requests! {
         Usage { since_ms: u64 } => UsageReport;
         Load {} => LoadReport;
         DebugReport {} => String;
+        Diagnose {} => Diagnosis;
         LookForUpdate {} => Option<String>;
         Update {} => ();
         TakeBuild { build: Build } => ();
@@ -94,6 +95,7 @@ impl WorkerCommand {
             | Self::FindServers(_)
             | Self::Models(_)
             | Self::DebugReport(_)
+            | Self::Diagnose(_)
             | Self::LookForUpdate(_)
             | Self::TakePart(_)
             | Self::CouldHost(_)

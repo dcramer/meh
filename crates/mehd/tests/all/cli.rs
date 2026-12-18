@@ -3,6 +3,7 @@ use meh_link::{
     client::{Client, Paired},
     keys::DeviceKey,
     pairing::DeviceKind,
+    problem::{Problem, Reason},
     shared::{Change, Op, Setup, Signed},
 };
 use meh_proto::{
@@ -46,6 +47,13 @@ struct Said {
 impl Said {
     fn json(&self) -> Value {
         serde_json::from_str(&self.out).unwrap_or_else(|_| panic!("{}{}", self.out, self.problem))
+    }
+
+    fn reason(&self) -> Option<Reason> {
+        let said: Value = serde_json::from_str(&self.problem).unwrap();
+        let problem: Problem = serde_json::from_value(said["error"].clone()).unwrap();
+        assert_eq!(problem.exit as i32, self.code, "{}", self.problem);
+        problem.reason
     }
 }
 
@@ -338,7 +346,7 @@ fn meh_alone_never_starts_or_makes_anything() {
     assert!(said.out.contains("meh setup gateway"), "{}", said.out);
     assert!(!place.folder.join("home/.meh").exists());
     let said = place.run("meh thread");
-    assert_eq!((said.code, said.out.as_str()), (1, ""));
+    assert_eq!((said.code, said.out.as_str()), (8, ""));
     assert_eq!(
         said.problem,
         "error: this device isn't set up\n  Try: meh setup gateway, or meh setup join <address>\n"
@@ -590,13 +598,44 @@ async fn a_gateway_that_others_know_keeps_its_port() {
     place.done("meh stop");
     place.running = None;
     let _another_program = std::net::TcpListener::bind(("127.0.0.1", place.port.number)).unwrap();
-    let said = place.run("meh setup gateway --code K7Q4M2");
+    let said = place.run("meh setup gateway --code K7Q4M2 --json");
     assert_eq!(said.code, 4);
-    assert!(
-        said.problem.contains("already uses port"),
-        "{}",
-        said.problem
-    );
+    let Some(Reason::DidntStart { why: Some(why) }) = said.reason() else {
+        panic!("{}", said.problem);
+    };
+    assert!(why.contains("already uses port"), "{why}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_says_which_gateway_it_has_and_if_that_answers() {
+    let mut place = Place::with_a_gateway().await;
+    let home = place.folder.join("worker").display().to_string();
+    let on_worker = [("MEH_HOME", home.as_str())];
+    let link = place.done("meh setup code --json").json()["link"].clone();
+    let join = format!("meh setup join '{}' --json", link.as_str().unwrap());
+    let joined = place.run_with(&join, &on_worker);
+    assert_eq!(joined.code, 0, "{}", joined.problem);
+    let name = joined.json()["name"].as_str().unwrap().to_owned();
+
+    let has = |answers| {
+        let gateway = "atlas".to_owned();
+        Some(Reason::HasAnotherGateway { gateway, answers })
+    };
+    let become_one = "meh setup gateway --code K7Q4M2 --json";
+    let refused = place.run_with(become_one, &on_worker);
+    assert_eq!((refused.code, refused.reason()), (1, has(true)));
+
+    let looks = format!("meh doctor '{name}' --json");
+    let has_a_report = |said: &Said| !said.out.is_empty();
+    let looked = place.until(&looks, has_a_report).await;
+    let report = looked.json()["report"].as_str().unwrap().to_owned();
+    let is_bad = report.lines().any(|line| line.starts_with("BAD "));
+    assert_eq!(looked.code, i32::from(is_bad), "{report}");
+
+    place.stop();
+    let refused = place.run_with(become_one, &on_worker);
+    assert_eq!((refused.code, refused.reason()), (1, has(false)));
+    assert_eq!(place.run_with("meh stop", &on_worker).code, 0);
 }
 
 #[test]

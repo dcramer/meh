@@ -1,5 +1,6 @@
 use crate::{
     carried::BUILT_HERE,
+    said,
     standing::{self, Standing},
 };
 use meh_link::{
@@ -7,6 +8,7 @@ use meh_link::{
     client::{self, ClientError, Paired},
     keys::DeviceKey,
     pairing::{Code, DeviceKind, Introduction},
+    problem::{Exit, Problem, Reason},
     release::Version,
     shared::{State, same_remote},
 };
@@ -110,8 +112,26 @@ pub enum LocalError {
     },
     #[error("couldn't put mehd in {at}: {error}")]
     Install { at: String, error: std::io::Error },
+    #[error("{}", on_one_line(&.0.to_string()))]
+    Problem(Problem),
     #[error("{0}")]
     Said(String),
+}
+
+impl LocalError {
+    pub fn reason(&self) -> Option<&Reason> {
+        match self {
+            Self::Problem(problem) => problem.reason.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub fn why_it_didnt_start(&self) -> String {
+        match self.reason() {
+            Some(Reason::DidntStart { why: Some(why) }) => why.clone(),
+            _ => self.to_string(),
+        }
+    }
 }
 
 pub(crate) fn brought(name: &str) -> Option<PathBuf> {
@@ -224,17 +244,16 @@ fn was_removed_from(config: Option<Vec<u8>>, gateway: DeviceId) -> bool {
 }
 
 fn join_with(mehd: &Path, to: &Joining, leaves: bool) -> Result<(), LocalError> {
-    const UNREACHABLE: i32 = 4;
     let mut last = LocalError::Said("the gateway says it has no address".into());
     for address in &to.addresses {
-        let mut arguments = vec!["setup", "join", address, "--code", &to.code];
+        let mut arguments = vec!["setup", "join", address, "--code", &to.code, "--json"];
         arguments.extend(leaves.then_some("--leave"));
         let output = run(mehd, &arguments)?;
         if output.status.success() {
             return Ok(());
         }
         last = complaint(&output);
-        if output.status.code() != Some(UNREACHABLE) {
+        if !matches!(&last, LocalError::Problem(it) if it.exit == Exit::Unreachable) {
             break;
         }
     }
@@ -248,21 +267,12 @@ pub fn standing_here() -> Option<Standing> {
 
 pub fn start_here() -> Result<(), LocalError> {
     let mehd = find_mehd()?;
-    let output = run(&mehd, &["start"])?;
+    let output = run(&mehd, &["start", "--json"])?;
     if output.status.success() {
         Ok(())
     } else {
         Err(complaint(&output))
     }
-}
-
-pub(crate) const STILL_BELONGS: &str = "already belongs to";
-
-pub fn whose(said: &str) -> Option<&str> {
-    let (_, name) = said
-        .lines()
-        .find_map(|line| line.split_once("this device already belongs to "))?;
-    Some(name.split_once(". Try: ").map_or(name, |(name, _)| name))
 }
 
 pub fn set_up_here(code: &Code, leaves: bool) -> Result<String, LocalError> {
@@ -271,16 +281,10 @@ pub fn set_up_here(code: &Code, leaves: bool) -> Result<String, LocalError> {
 }
 
 fn run_gateway(mehd: &Path, code: &Code, leaves: bool) -> Result<String, LocalError> {
-    let mut arguments = vec!["setup", "gateway", "--code", code.reveal()];
+    let mut arguments = vec!["setup", "gateway", "--code", code.reveal(), "--json"];
     arguments.extend(leaves.then_some("--leave"));
     let output = run(mehd, &arguments)?;
-    link_in(&String::from_utf8_lossy(&output.stdout)).ok_or_else(|| complaint(&output))
-}
-
-pub(crate) fn link_in(said: &str) -> Option<String> {
-    said.split_whitespace()
-        .find(|word| word.starts_with("https://"))
-        .map(str::to_owned)
+    said::link(&String::from_utf8_lossy(&output.stdout)).ok_or_else(|| complaint(&output))
 }
 
 fn run(mehd: &Path, arguments: &[&str]) -> Result<std::process::Output, LocalError> {
@@ -298,16 +302,15 @@ fn run(mehd: &Path, arguments: &[&str]) -> Result<std::process::Output, LocalErr
 
 pub(crate) fn complaint(output: &std::process::Output) -> LocalError {
     let said = String::from_utf8_lossy(&output.stderr);
+    if let Some(problem) = said::problem(&said) {
+        return LocalError::Problem(problem);
+    }
     let without_warnings = without_wsls_warnings(&said);
     let complaint = if without_warnings.trim().is_empty() {
         said.trim()
     } else {
         without_warnings.trim()
     };
-    let complaint = complaint
-        .strip_prefix("error: ")
-        .or_else(|| complaint.strip_prefix("meh: "))
-        .unwrap_or(complaint);
     LocalError::Said(if complaint.is_empty() {
         "mehd stopped without saying why".into()
     } else {
@@ -476,7 +479,7 @@ mod tests {
         let mehd = folder.join("mehd");
         let does = r#"#!/bin/sh
 echo "$*" >> "${0%/*}/asked"
-case $* in *far*) echo "error: can't reach far:1" >&2; exit 4 ;; esac
+case $* in *far*) echo '{"error":{"exit":"unreachable","text":"it is far"}}' >&2; exit 4 ;; esac
 "#;
         crate::pretend::program(&mehd, does);
         let gateway = DeviceId::made_at(1);
@@ -487,10 +490,10 @@ case $* in *far*) echo "error: can't reach far:1" >&2; exit 4 ;; esac
         };
         join_with(&mehd, &to(&["far:1", "atlas:7433"]), false).unwrap();
         let refused = join_with(&mehd, &to(&["far:1"]), true).unwrap_err();
-        assert_eq!(refused.to_string(), "can't reach far:1");
+        assert_eq!(refused.to_string(), "it is far");
         assert_eq!(
             std::fs::read_to_string(folder.join("asked")).unwrap(),
-            "setup join far:1 --code K7Q4M2\nsetup join atlas:7433 --code K7Q4M2\nsetup join far:1 --code K7Q4M2 --leave\n"
+            "setup join far:1 --code K7Q4M2 --json\nsetup join atlas:7433 --code K7Q4M2 --json\nsetup join far:1 --code K7Q4M2 --json --leave\n"
         );
         let config =
             format!(r#"{{"role":{{"role":"worker","paired":{{"gateway":"{gateway}"}}}}}}"#);
@@ -639,7 +642,6 @@ case $* in *far*) echo "error: can't reach far:1" >&2; exit 4 ;; esac
         let said =
             "this device already belongs to atlas\n  Try: meh setup reset, to leave it first";
         let read = "this device already belongs to atlas. Try: meh setup reset, to leave it first";
-        assert_eq!((whose(said), whose(read)), (Some("atlas"), Some("atlas")));
         assert_eq!(on_one_line(said), read);
     }
 

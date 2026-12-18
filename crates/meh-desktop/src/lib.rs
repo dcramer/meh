@@ -8,6 +8,7 @@ pub mod licenses;
 pub mod moving;
 pub mod newer;
 pub mod prefs;
+mod said;
 pub mod setup;
 pub mod speech;
 pub mod ssh;

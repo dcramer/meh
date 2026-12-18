@@ -46,6 +46,7 @@ use meh_link::{
     client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
     pairing::Code,
+    problem::Reason,
 };
 use meh_proto::{id::DeviceId, profile::Harness};
 use std::{
@@ -808,11 +809,14 @@ impl Shell {
                     shell.pair_in(system, addresses, code, cx)
                 }
                 Err(error) => {
-                    let error = error.to_string();
-                    let still = setup::whose(&error).map(|gateway| {
-                        format!("It still belongs to {gateway}. Remove it there first.")
-                    });
-                    shell.setup_failed(still.unwrap_or(error), cx);
+                    let words = match error.reason() {
+                        Some(Reason::HasAnotherGateway {
+                            gateway,
+                            answers: true,
+                        }) => format!("It still belongs to {gateway}. Remove it there first."),
+                        _ => error.to_string(),
+                    };
+                    shell.setup_failed(words, cx);
                     look_for_systems(cx);
                 }
             });
