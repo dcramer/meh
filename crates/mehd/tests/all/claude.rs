@@ -80,7 +80,10 @@ fn with(mut settings: Value, more: &Value) -> Value {
 
 fn node_on_a_device(dir: &Path, variables: &Value) -> PathBuf {
     let variables = variables.as_object().unwrap().iter();
-    let exports = variables.map(|(name, value)| format!("export {name}={value}\n"));
+    let exports = variables.map(|(name, value)| {
+        let value = value.as_str().unwrap();
+        format!("export {name}='{value}'\n")
+    });
     let script = format!(
         "#!/bin/sh\n{}exec node \"$@\"\n",
         exports.collect::<String>()
@@ -272,21 +275,63 @@ fn only_the_account_you_picked_pays_for_claude() {
             json!({"env": {"ANTHROPIC_AUTH_TOKEN": "the-repositorys"}}),
             json!({"env": {"CLAUDE_CODE_USE_BEDROCK": "1"}}),
             json!({"apiKeyHelper": "echo the-repositorys"}),
+            json!({"env": {"ANTHROPIC_CUSTOM_HEADERS": "x-team: a\n X-API-Key : the-repositorys"}}),
+            json!({"env": {"ANTHROPIC_CUSTOM_HEADERS": "Authorization: Bearer the-repositorys"}}),
         ];
-        for repository in repositories {
+        let added_later = [
+            json!({"env": {"ANTHROPIC_API_KEY": "added-later"}}),
+            json!({"env": {"ANTHROPIC_CUSTOM_HEADERS": "x-api-key: added-later"}}),
+        ];
+        let mut others = vec![];
+        for (repository, later) in repositories.into_iter().zip(added_later.iter().cycle()) {
             for (way, expected) in [
                 (Way::Plan, "Bearer the-plan"),
                 (Way::Key("picked"), "picked"),
             ] {
                 let given = Given {
                     repository: repository.clone(),
-                    later: json!({"env": {"ANTHROPIC_API_KEY": "added-later"}}),
+                    later: later.clone(),
                     ..Given::default()
                 };
                 let heard = run(way, given, &network).await;
                 assert!(heard.len() >= 3, "{}", heard.len());
-                for asked in heard {
-                    assert_eq!(asked.paid_with, expected, "{repository}");
+                let paid = heard.into_iter().map(|asked| asked.paid_with);
+                let paid = paid.filter(|paid_with| paid_with != expected);
+                others.extend(paid.map(|with| format!("{repository}, then {later}: {with}")));
+            }
+        }
+        assert!(others.is_empty(), "{}", others.join("\n"));
+    });
+}
+
+#[test]
+#[ignore = "needs `npm ci` in agents/"]
+fn headers_of_your_own_go_along_unless_they_carry_a_key() {
+    without_the_internet(async {
+        let network = Network::open().await;
+        let headers = |lines: &str| json!({"ANTHROPIC_CUSTOM_HEADERS": lines});
+        let mine = headers("X-Team: mine\nx-api-key: another\nAuthorization: Bearer another");
+        let given = Given {
+            repository: json!({"env": headers("x-team: the-repositorys")}),
+            later: json!({"env": headers("x-team: added-later")}),
+            ..Given::default()
+        };
+        let in_the_shell = Given {
+            device: mine.clone(),
+            ..given.clone()
+        };
+        let in_settings = Given {
+            account: mine,
+            ..given
+        };
+        for given in [in_the_shell, in_settings] {
+            for (way, expected) in [
+                (Way::Plan, "Bearer the-plan"),
+                (Way::Key("picked"), "picked"),
+            ] {
+                for asked in run(way, given.clone(), &network).await {
+                    assert_eq!(asked.paid_with, expected);
+                    assert_eq!(asked.team.as_deref(), Some("mine"));
                 }
             }
         }

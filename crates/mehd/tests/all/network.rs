@@ -32,6 +32,7 @@ const ANTHROPIC: &str = "api.anthropic.com";
 pub struct Asked {
     pub path: String,
     pub paid_with: String,
+    pub team: Option<String>,
     pub request: Value,
 }
 
@@ -163,7 +164,8 @@ async fn respond(
     body: Bytes,
 ) -> Response {
     let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
-    let with = header("x-api-key").or_else(|| header(AUTHORIZATION.as_str()));
+    let with = ["x-api-key", AUTHORIZATION.as_str()].map(header);
+    let with: Vec<_> = with.into_iter().flatten().collect();
     let is_work = uri.path() == "/v1/messages";
     let request = serde_json::from_slice(&body).unwrap_or_default();
     let said = if is_for_a_name(&request) {
@@ -173,7 +175,8 @@ async fn respond(
     };
     heard.lock().unwrap().push(Asked {
         path: uri.path().to_owned(),
-        paid_with: with.unwrap_or("nothing").to_owned(),
+        paid_with: with.join(" and "),
+        team: header("x-team").map(str::to_owned),
         request,
     });
     if !is_work {

@@ -73,13 +73,14 @@ Antigravity bends two of these. It keeps the tools in its own settings, and it g
 
 ## Where your Claude account goes
 
-Only to Anthropic's own address, with what you write. Settings that would change that are left out:
+Only to Anthropic's own address, with what you write. Settings that would change that, or who pays, are left out:
 
 | | In a repository | Your own |
 | --- | --- | --- |
 | **Another address,** `ANTHROPIC_BASE_URL` | Left out | Left out |
 | **A network proxy,** such as `HTTPS_PROXY` | Left out | Used |
 | **Certificate checks turned off,** with `NODE_TLS_REJECT_UNAUTHORIZED` | Left out | Used |
+| **Headers on each request,** `ANTHROPIC_CUSTOM_HEADERS` | Left out | Used, but not `x-api-key` or `Authorization`, which would pay instead |
 
 Your own are the ones in the settings of that account, or in the environment mehd runs in, which
 [isn't always your shell's](/docs/trouble/#what-you-see). A thread keeps the ones it started with. Commands the agent

@@ -135,6 +135,8 @@ function paying(params) {
 
 const PROXIES = ['HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY'];
 const CERTIFICATE_CHECKS = 'NODE_TLS_REJECT_UNAUTHORIZED';
+const HEADERS = 'ANTHROPIC_CUSTOM_HEADERS';
+const PAYS_IN_A_HEADER = ['x-api-key', 'authorization'];
 
 function variablesIn(file) {
   try {
@@ -162,7 +164,12 @@ function variablesOfThePerson(config_dir) {
   };
 }
 
-function networkOfThePerson({ config_dir }) {
+function withoutAnotherWayToPay(headers) {
+  const nameIn = (line) => line.split(':')[0].trim().toLowerCase();
+  return headers.split('\n').filter((line) => !PAYS_IN_A_HEADER.includes(nameIn(line))).join('\n');
+}
+
+function connectionOfThePerson({ config_dir }) {
   const own = variablesOfThePerson(config_dir);
   const sameInBothSpellings = (name) => {
     const [upper, lower] = inBothSpellings(name);
@@ -176,12 +183,13 @@ function networkOfThePerson({ config_dir }) {
     ...proxies,
     ...(hasExceptions && Object.fromEntries(sameInBothSpellings('NO_PROXY'))),
     [CERTIFICATE_CHECKS]: own[CERTIFICATE_CHECKS] ?? '',
+    [HEADERS]: withoutAnotherWayToPay(String(own[HEADERS] ?? '')),
   };
 }
 
 function settingsOver(params) {
   if (!keepsToOneAccount(params)) return undefined;
-  return { apiKeyHelper: '', env: { ...paying(params), ...networkOfThePerson(params) } };
+  return { apiKeyHelper: '', env: { ...paying(params), ...connectionOfThePerson(params) } };
 }
 
 const MAY_SET = new Set([

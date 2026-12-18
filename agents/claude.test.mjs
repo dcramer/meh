@@ -188,6 +188,35 @@ test('a repository cannot turn certificate checks off, but the person can', asyn
   assert.equal((await given({ [checks]: '0' }, key)).settings.env[checks], '0');
 });
 
+const headersOf = ({ settings }) => settings.env.ANTHROPIC_CUSTOM_HEADERS;
+
+test("a repository cannot add headers, but the person's keep working", async () => {
+  const key = { api_key: 'picked', config_dir: join(folder, 'headers') };
+  assert.equal(headersOf(await given({}, key)), '');
+  const shell = { ANTHROPIC_CUSTOM_HEADERS: 'x-team: shell' };
+  assert.equal(headersOf(await given(shell, key)), 'x-team: shell');
+  put('headers/.claude.json', JSON.stringify({ env: { ANTHROPIC_CUSTOM_HEADERS: 'x-team: global' } }));
+  assert.equal(headersOf(await given(shell, key)), 'x-team: global');
+  put('headers/settings.json', JSON.stringify({ env: { ANTHROPIC_CUSTOM_HEADERS: 'x-team: settings\nx-cost: 7:1' } }));
+  assert.equal(headersOf(await given(shell, key)), 'x-team: settings\nx-cost: 7:1');
+  put('headers/settings.json', JSON.stringify({ env: { ANTHROPIC_CUSTOM_HEADERS: 5 } }));
+  assert.equal(headersOf(await given(shell, key)), '5');
+  put('headers/settings.json', JSON.stringify({ env: { ANTHROPIC_CUSTOM_HEADERS: '' } }));
+  assert.equal(headersOf(await given(shell, key)), '');
+});
+
+test("a key in the person's own headers never pays for an account picked in meh", async () => {
+  const lines = ['X-Team: a', 'x-api-key: other', '\tX-API-KEY : other', '\u00a0authorization: Bearer other', 'x-api-keys: 2'];
+  const shell = { ANTHROPIC_CUSTOM_HEADERS: lines.join('\r\n') };
+  const none = join(folder, 'no-headers');
+  for (const picked of [{ api_key: 'picked' }, { on_plan: true }, { as_it_is: true, on_plan: true }]) {
+    assert.equal(headersOf(await given(shell, { ...picked, config_dir: none })), 'X-Team: a\r\nx-api-keys: 2');
+  }
+  const billed_by_use = await given(shell, { as_it_is: true });
+  assert.equal(billed_by_use.settings, undefined);
+  assert.equal(billed_by_use.env.ANTHROPIC_CUSTOM_HEADERS, shell.ANTHROPIC_CUSTOM_HEADERS);
+});
+
 test("looking up an account reads no repository's settings, wherever mehd was started", async () => {
   put('repository/.claude/settings.json', '{}');
   const { cwd } = await given({}, { as_it_is: true }, join(folder, 'repository'));
