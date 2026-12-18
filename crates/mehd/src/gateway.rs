@@ -12,6 +12,7 @@ mod changes;
 mod chatgpt;
 mod chatgpt_accounts;
 mod clicks;
+mod commands;
 mod concerns;
 mod connectors;
 mod following;
@@ -48,7 +49,7 @@ use crate::{
     aside::Aside,
     install::Sources,
     now_ms,
-    secrets::{GITHUB, Secrets, key_name},
+    secrets::{GITHUB, Secrets},
     update::Updates,
     worker::Worker,
 };
@@ -59,13 +60,12 @@ use following::Watched;
 use kept::{Held, Kept};
 use links::Link;
 use meh_link::{
-    answer::{Answer, Failure, FailureKind, Request, answer, answer_now, fine, read, written},
+    answer::{Answer, Failure, FailureKind, answer, answer_now, fine, written},
     api::{
-        Ask, Commits, ForThread, Index, Listed, Moved, NewCode, News, PairFinish, PairFinished,
-        PairStart, PairStarted, StartThread, TerminalChunk, ThreadCommand, UsableProfile, What,
-        WorkerCommand, WorkerInfo,
+        Ask, Index, Listed, Moved, NewCode, News, PairFinish, PairFinished, PairStart, PairStarted,
+        TerminalChunk, UsableProfile, What, WorkerInfo,
         ask::{self, KnownComputer, KnownThread},
-        family, for_worker, order,
+        for_worker, order,
     },
     concern::Concern,
     keys::DeviceKey,
@@ -73,18 +73,16 @@ use meh_link::{
     place::{self, Computer},
     release::Version,
     search::Searched,
-    shared::{Device, Op, Refused, Shared, State, Where},
+    shared::{Device, Op, Refused, Shared, State},
     tls::GatewayCertificate,
 };
 use meh_proto::{
-    event::Archived,
-    id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, ThreadId},
+    id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     pr::{PrDetail, PrId},
-    profile::{Account, Harness, Model},
+    profile::{Harness, Model},
 };
 use moving::{Expecting, Moving};
 use receipts::Receipts;
-use serde_json::Value;
 pub(crate) use sign_in::random;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -633,54 +631,6 @@ impl Gateway {
             .worker)
     }
 
-    pub async fn start(&self, device: DeviceId, start: StartThread) -> Result<ThreadId> {
-        self.audit(
-            &mut self.core(),
-            device,
-            &format!("started thread {}", start.id),
-            false,
-        );
-        let id = start.id;
-        self.begin(Some(device), start, None).await?;
-        Ok(id)
-    }
-
-    async fn begin(
-        &self,
-        device: Option<DeviceId>,
-        mut start: StartThread,
-        from: Option<Commits>,
-    ) -> Result<DeviceId> {
-        let id = start.id;
-        let worker = {
-            let mut core = self.core();
-            let known = core.index.threads.get(&id).map(|listed| listed.worker);
-            let worker = match known.or_else(|| core.placed.get(&id).copied()) {
-                Some(worker) => worker,
-                None => place::pick_or_wait_for_a_sign_in(
-                    &core.index,
-                    start.project,
-                    start.profile,
-                    &start.on,
-                )
-                .map_err(Failure::from)?,
-            };
-            core.placed.insert(id, worker);
-            worker
-        };
-        start.on = Where::Computer { id: worker };
-        let order = order::Start {
-            start: Box::new(start),
-            from,
-        };
-        let result = self.relay_once_its_back(worker, device, order).await;
-        if let Err(GatewayError::Worker(_)) = &result {
-            self.core().placed.remove(&id);
-        }
-        read::<order::Start>(result?)?;
-        Ok(worker)
-    }
-
     async fn profiles(
         &self,
         asker: DeviceId,
@@ -850,157 +800,6 @@ impl Gateway {
         };
         its.map(known).collect()
     }
-
-    pub async fn command(
-        &self,
-        device: DeviceId,
-        thread: ThreadId,
-        command: ForThread,
-    ) -> Result<Value> {
-        self.may_command(device, &command)?;
-        let worker = self.worker_of(thread)?;
-        self.core().note_click(worker, thread, &command, now_ms());
-        match command {
-            ForThread::ThreadCommand(ThreadCommand::Send { .. }) => {
-                self.core().only_up_to_date(worker)?;
-            }
-            ForThread::ThreadCommand(ThreadCommand::Read { upto }) => {
-                self.read_thread(device, thread, upto).await?;
-                return Ok(Value::Null);
-            }
-            ForThread::ThreadCommand(ThreadCommand::Unread) if self.put_back(thread)? => {
-                return Ok(Value::Null);
-            }
-            _ => {}
-        }
-        if let Some(did) = command.describe() {
-            let core = &mut self.core();
-            let title = core
-                .index
-                .threads
-                .get(&thread)
-                .map_or("", |listed| &listed.summary.title);
-            let what = format!("{did} thread {thread} \"{title}\"");
-            self.audit(core, device, &what, command.is_ongoing());
-        }
-        let deleting = command == ThreadCommand::Delete.into();
-        let below: Vec<_> = if deleting || command == ThreadCommand::Restore.into() {
-            let threads = &self.core().index.threads;
-            let below = family(threads, thread)
-                .into_iter()
-                .map(|id| (id, &threads[&id]));
-            let follows =
-                |child: &Listed| deleting || child.summary.archived == Some(Archived::WithParent);
-            below
-                .filter(|(_, child)| follows(child))
-                .map(|(id, child)| (id, child.worker))
-                .collect()
-        } else {
-            vec![]
-        };
-        let result = self
-            .tell_thread(worker, device, thread, command.clone())
-            .await?;
-        for (child, worker) in below {
-            if let Err(error) = self
-                .tell_thread(worker, device, child, command.clone())
-                .await
-            {
-                tracing::warn!("exception.message" = %error, "gen_ai.conversation.id" = %child, "a subthread didn't follow its parent");
-            }
-        }
-        Ok(result)
-    }
-
-    async fn tell_thread(
-        &self,
-        worker: DeviceId,
-        device: DeviceId,
-        thread: ThreadId,
-        command: ForThread,
-    ) -> Result<Value> {
-        let deleting = command == ThreadCommand::Delete.into();
-        match self.pass_to_thread(worker, device, thread, command).await {
-            Err(GatewayError::Offline(_)) if deleting => {
-                let mut core = self.core();
-                core.store.delete_later(thread, worker)?;
-                self.unlist(&mut core, thread);
-                Ok(Value::Null)
-            }
-            result => result,
-        }
-    }
-
-    async fn pass_to_thread(
-        &self,
-        worker: DeviceId,
-        device: impl Into<Option<DeviceId>>,
-        thread: ThreadId,
-        mut command: ForThread,
-    ) -> Result<Value> {
-        let is_said = match &mut command {
-            ForThread::ThreadCommand(ThreadCommand::Send { id, .. }) => {
-                id.get_or_insert_with(|| MessageId::made_at(now_ms()));
-                true
-            }
-            _ => false,
-        };
-        let device = device.into();
-        let order = order::Thread { thread, command };
-        match is_said {
-            true => self.relay_once_its_back(worker, device, order).await,
-            false => self.relay(worker, device, order).await,
-        }
-    }
-
-    pub async fn ask_worker<R: Request + Into<WorkerCommand>>(
-        &self,
-        device: impl Into<Option<DeviceId>>,
-        worker: DeviceId,
-        request: R,
-    ) -> Result<R::Reply> {
-        let command = request.into();
-        let answer = self
-            .relay(worker, device, order::Worker { command })
-            .await?;
-        Ok(read::<R>(answer)?)
-    }
-
-    pub async fn command_worker(
-        &self,
-        device: DeviceId,
-        worker: DeviceId,
-        command: WorkerCommand,
-    ) -> Result<Value> {
-        if let Some(did) = command.describe() {
-            let core = &mut self.core();
-            let what = format!("{did} on {}", core.device_name(worker));
-            self.audit(core, device, &what, command.is_ongoing());
-        }
-        let key = match &command {
-            WorkerCommand::SetKey(for_worker::SetKey { harness, key }) => {
-                match Account::key(key.0.trim()) {
-                    Account::ApiKey { ends, .. } => {
-                        Some((key_name(*harness, &ends), key.0.trim().to_owned()))
-                    }
-                    Account::Subscription { .. }
-                    | Account::ChatGpt { .. }
-                    | Account::AgentPlatform { .. }
-                    | Account::OnDevice { .. } => None,
-                }
-            }
-            _ => None,
-        };
-        let reply = self
-            .relay(worker, device, order::Worker { command })
-            .await?;
-        if let Some((name, key)) = key {
-            let mut core = self.changing()?;
-            core.new_secrets.insert(name, key);
-            self.settle(&mut core)?;
-        }
-        Ok(reply)
-    }
 }
 
 fn already_there(index: &Index, machine: Option<&str>) -> Option<String> {
@@ -1029,7 +828,7 @@ fn another_name(state: &State, device: &Introduction) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bench::{Bench, allow, with_a_thread};
+    use bench::{Bench, allow};
     use meh_link::pairing::Joining;
 
     #[test]
@@ -1096,31 +895,5 @@ mod tests {
             pair().unwrap_err(),
             GatewayError::Pairing(PairError::Expired)
         ));
-    }
-
-    #[tokio::test]
-    async fn a_thread_that_couldnt_be_deleted_isnt_deleted_later() {
-        let bench = Bench::new();
-        let gateway = &bench.gateway;
-        let (worker, link, thread) = with_a_thread(&bench);
-        gateway.unlink(worker, link);
-        let before = bench.shown();
-        let delete = || gateway.command(gateway.id(), thread, ThreadCommand::Delete.into());
-        let deletions = || {
-            let store = Store::open(&bench.database()).unwrap();
-            store.deletions(worker).unwrap()
-        };
-        let database = bench.refuse("DELETE ON threads");
-        let error = delete().await.unwrap_err();
-        assert!(error.to_string().contains("disk full"), "{error}");
-        allow(&database);
-        assert_eq!(bench.shown(), before);
-        assert_eq!(bench.after_a_restart(), before);
-        assert!(deletions().is_empty());
-
-        delete().await.unwrap();
-        assert!(gateway.index().threads.is_empty());
-        assert_eq!(bench.after_a_restart(), bench.shown());
-        assert_eq!(deletions(), [thread]);
     }
 }
