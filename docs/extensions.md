@@ -6,9 +6,10 @@ what people are told is on [the plugins page](../web/site/src/content/docs/docs/
 
 ## The short answer
 
-- **An extension extends the app:** its panel, its menus, its search, and what it does when something happens to a thread.
-  It never changes how an agent runs. That would have to hold with every app closed, so it belongs to the gateway. Extensions
-  for the gateway may come one day, and [aren't part of this](#hooks-that-arent-here).
+- **An extension extends the app:** its panel, its menus, its search and its sidebar. It never changes how an agent runs.
+- **Its hooks only watch.** They hear what happens to a thread, and can show it. Changing something takes a click.
+- **What agents can do comes from MCP servers.** You add your own under Connectors, and meh's MCP proxy gives them to every
+  agent. That's there already, and stays apart from this.
 - **It's a folder** in the open [Agent Plugins](https://agent-plugins.org/specification) format, with our part in
   `tools.meh/`.
 - **Its code is TypeScript, not Rust, and it runs inside WebAssembly,** in the desktop app. No build step, and a save shows
@@ -24,7 +25,7 @@ what people are told is on [the plugins page](../web/site/src/content/docs/docs/
 | | Today | What's in the way |
 | --- | --- | --- |
 | **Knowing what happens** | The app has every thread's `Summary` in its `Index`, and hears each change as `News`: running, waiting for you, failed, its pull request, its tokens | Nothing compares the old one with the new one |
-| **Doing something about it** | `ThreadCommand` has all of it: send, pin, rename, archive and more | Nothing says that an extension sent it, and not you |
+| **Doing something about it** | `ThreadCommand` has all of it: send, pin, rename, archive and more | Nothing says that an extension sent it for you |
 | **Menus and search** | Both are lists of `Line`: a name, a key and what it does | Each list is put together in Rust |
 | **Panels** | `Panel` in `mehd/src/panels.rs`: a name, an icon, a line for the overview, and `act`, which takes JSON and returns a `View` | They're only in mehd. `ALL` is a fixed array |
 | **Drawing** | `View` in `meh-proto/src/ui.rs`, 15 kinds. The app draws them without knowing whose they are | A kind the app doesn't know fails the whole answer, and app and mehd can be different versions |
@@ -38,7 +39,7 @@ what people are told is on [the plugins page](../web/site/src/content/docs/docs/
 | --- | --- | --- |
 | **In the desktop app** (this) | It can add to anything the app draws. The app knows every thread already, and a click is answered at once | Only while an app is open, and in each one that is. A file comes over the link |
 | **In mehd, on the thread's worker,** as in our first design | Next to the files, once, with every app closed | It can add a panel and nothing else, since the rest of the app isn't there |
-| **On the gateway** | Once, for every thread, always | It has no screen and no files. It's the place for rules, not for this |
+| **On the gateway** | Once, for every thread, always | It has no screen and no files. Extensions for it may come one day, and aren't part of this |
 
 ### What runs it
 
@@ -98,12 +99,12 @@ second-look/
 {
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "second-look",
-  "description": "Has every pull request reviewed, and asks for a changelog",
+  "description": "Marks pull requests nobody looked at, and has them reviewed",
   "extensions": {
     "tools.meh": {
       "api": 1,
-      "commands": { "changelog": { "name": "Ask for a changelog", "in": ["search", "thread"] } },
-      "may": { "threads": true, "say": true, "by_itself": true }
+      "commands": { "review": { "name": "Have it reviewed", "in": ["search", "thread"] } },
+      "may": { "threads": true, "say": true }
     }
   }
 }
@@ -114,13 +115,16 @@ import { extension } from "meh";
 
 export default extension({
   on: {
-    "pull_request.opened": (thread, pr) => thread.start(`Review pull request ${pr.number}. Change nothing.`),
+    "pull_request.opened": (thread) => thread.mark("eye", "Not reviewed yet"),
+    "pull_request.reviewed": (thread) => thread.unmark(),
   },
   commands: {
-    changelog: (thread) => thread.send("Add what you changed to CHANGELOG.md."),
+    review: (thread) => thread.start("Review this pull request. Change nothing."),
   },
 });
 ```
+
+The hooks put an icon on the thread and take it away. The review starts when somebody picks **Have it reviewed**.
 
 A panel is one more function, which returns a `View`:
 
@@ -138,13 +142,13 @@ that was kept from a thread has only its own name.
 
 | | Where | When |
 | --- | --- | --- |
-| **A hook,** which runs when something happens | Nowhere. See [Hooks](#hooks) | First |
+| **A hook,** which watches | Nowhere by itself. See [Hooks](#hooks) | First |
 | **A command** | Search, a thread's menu, or both | First |
 | **Text in the composer,** for you to read and send | The composer, from a command | First |
 | **A notification** | As meh's own, with the extension's name, and only if you have those on | First |
 | **A panel** and its line on the overview | The panel | First |
 | **Settings** of its own | Its page in settings | First |
-| **A mark on a thread** | Its row in the sidebar: one icon, with a tip. No text and no count | Later |
+| **A mark on a thread** | Its row in the sidebar: one icon, with a tip. No text and no count | First |
 | **A shortcut** | You choose it, on its page. It can't bring one | Later |
 | **A page** in HTML | The locked frame | After [#11](https://github.com/dcramer/meh/issues/11) |
 
@@ -156,36 +160,30 @@ A handful, and each is something the app hears already.
 
 | Hook | When | It also gets |
 | --- | --- | --- |
-| `thread.started` | A thread begins | Who started it: you, an agent or an extension |
+| `thread.started` | A thread begins | Who started it: you or an agent |
 | `thread.finished` | A turn ends | `done`, `failed` or `stopped`, and its tokens |
 | `thread.needs_you` | It asks something, or has to be signed in | Which |
 | `thread.archived` | It's put away | Why: by hand, merged, closed or empty |
 | `thread.opened` | You open it in this window | |
 | `pull_request.opened`, `.failed`, `.passed`, `.reviewed`, `.merged`, `.closed` | Its pull request changes | The pull request, as the gateway knows it |
-| `sending` | You press Send in this app, before it goes | The message. It can say what's wrong, and you get **Send anyway** |
 
-`sending` is the only one that comes before something, and it's between you and the composer. It can't change the message
-unseen, and messages from a phone or an agent don't pass it. It can wait until the others work.
+**A hook watches. It changes nothing in meh.** It's told afterwards, and nothing waits for its answer.
 
-With these, somebody can:
+| In a hook, it can | It can't |
+| --- | --- |
+| Mark the thread, redraw its own panel, notify you, `keep` something for later, and `ask` its hosts | Send a message, start, stop, pin, rename or archive a thread, or touch a pull request |
 
-- Start a review in a subthread for each pull request, as above.
-- Pin a thread when its checks fail.
-- Send "Update the changelog" once a pull request is approved.
-- Have their own rules for what's worth a notification.
-- Stop a message with a password in it.
+What it can't do there, it can do from a command or a button in its panel, since then somebody clicked. The app
+keeps the two apart: it refuses such a call from a hook, also from one that waited for something first.
 
-**What makes them safe to have:**
+That buys a lot:
 
-- **They happen after the fact.** The agent doesn't wait for a hook, and a hook that fails or hangs changes nothing. It's
-  stopped after 100 ms of work.
-- **Two open apps do it once.** Both hear of a new pull request. What a hook does carries a name for what caused it, such as
-  `acme/second-look, pull request 12, opened`, and a thread's worker does each name once.
-- **There's no catching up.** A hook runs for what the app hears while it's open, also in the tray. What happened before it
-  started is over. Whatever can't be missed isn't an extension's job.
-- **They can't go round in circles.** A message from a hook counts as waking a thread, and after 3 of those in a row it waits
-  for you, as today. A thread that a hook started can't make that extension start another.
-- **You see whose it was.** The conversation says "second-look sent this", as it does for a message from another thread.
+- **Two open apps are no problem.** Both hear of a new pull request, and both put the same mark on it. Nothing starts twice.
+- **Nothing goes round in circles,** since a hook can't cause what another one hears.
+- **A bad one is a nuisance.** It can mark and notify too much, until you turn it off. It can't tell an agent anything until you click.
+
+**There's no catching up.** A hook runs for what the app hears while it's open, also in the tray. A mark that has
+to be right is better made from what the thread is now, when the app starts, than from a hook alone.
 
 ### Hooks that aren't here
 
@@ -195,19 +193,18 @@ The agents have hooks too, and most of theirs reach into the agent's own loop.
 | --- | --- | --- | --- | --- | --- |
 | Hear that a session starts or a turn ends | Yes | Yes | Yes | Yes | **Yes** |
 | Hear that it needs you | Yes | When it asks permission | No | No | **Yes** |
-| Step in before a message is sent | Yes | Yes | Before each request | Yes | **Yours, in the composer** |
+| Step in before a message is sent | Yes | Yes | Before each request | Yes | No |
 | Refuse or change a tool call | Yes | Yes | Yes | Yes | No |
 | Change or add to a tool's result | Yes | Yes | Yes | Yes | No |
-| Keep it going when it wants to stop | Yes | Yes | Yes | Yes | No. A message afterwards does |
+| Keep it going when it wants to stop | Yes | Yes | Yes | Yes | No |
 | Step in around compaction or a request to the model | Yes | Yes | Before a request | Yes | No |
 | Hear of a pull request, or of a thread on another device | No | No | No | No | **Yes** |
 
-What says No is a rule for agents. It would have to hold on every device, for a message from a phone, and with every app
-closed. An extension in one open app can't promise that, so it doesn't pretend to. If meh gets extensions for the gateway,
-such rules go there, each worker applies them through the agents' own hooks, and [the makers' terms](terms.md) come first.
-Today meh's one hook in each agent only says that a tool is done.
+What says No changes how an agent works. It would have to hold on every device, for a message from a phone, and with every
+app closed, and an extension in one open app can't promise that. If it ever comes, it's for the gateway, and
+[the makers' terms](terms.md) come first. Today meh's one hook in each agent only says that a tool is done.
 
-Until then, people's own hooks still run: Claude Code reads its user, project and local settings in meh too, for the
+People's own hooks still run: Claude Code reads its user, project and local settings in meh too, for the
 sign-in it also has outside meh.
 
 ### What it may do
@@ -218,10 +215,9 @@ kept in the shared settings. The app checks that copy and never the manifest, so
 | `may` | People read | It gets |
 | --- | --- | --- |
 | `threads` | See your threads | Their names, state, tokens and pull requests, and the hooks about them |
-| `manage` | Pin, rename and archive threads | Those commands |
-| `say` | Send messages to agents | Messages to a thread, and new threads |
-| `by_itself` | Do that without you clicking | `manage` and `say` from a hook. Without it, only from a command or its panel |
-| `conversation` | Read your conversations | Messages and steps, and `sending` |
+| `manage` | Pin, rename and archive threads | Those, after a click |
+| `say` | Send messages to agents | Messages to a thread, and new threads, after a click |
+| `conversation` | Read your conversations | Messages and steps |
 | `read: [globs]` | Read `coverage/` in a thread's folder | Those files and what's in those folders, never through a link that leaves the thread's |
 | `changes` | See what a thread changed | The changed files and their diffs |
 | `change_pull_request` | Comment on, approve and merge pull requests | The same, done by the gateway. meh asks before each, in its own words |
@@ -264,7 +260,9 @@ WebAssembly are two things:** what's ours can be native, and what isn't can't.
 
 ### What it can't do
 
-- **Change how an agent runs.** No tools, no skills, no say in a tool call. Connectors give agents tools.
+- **Change how an agent runs.** No say in a tool call, and no tools or skills. Tools come from your own MCP servers, through
+  Connectors.
+- **Do something by itself.** A hook can show that a review is missing, and not start one.
 - **Work with every app closed.** No timers either. That comes with
   [schedules](../web/site/src/content/docs/docs/roadmap.mdx), if at all.
 - **Show on the iPhone.** It has no panel. It shares the desktop's Rust, so the same file could run there one day, once
@@ -306,9 +304,8 @@ There are two, and they're the same machinery: put the new text in a new instanc
   sends the new text over. One that doesn't load leaves the last one up, with the error and its line above it.
 
 A tried extension sees that thread only: its hooks, its files and its conversation, without asking, because the agent that
-wrote it had them anyway. It gets no hosts, no keys and no other threads, and does nothing by itself. A hook that would
-have sent something says so instead. **Keep it** sends it to the gateway, asks for what it needs, and then every app has
-it.
+wrote it had them anyway. It gets no hosts, no keys and no other threads. **Keep it** sends it to the gateway, asks for what it
+needs, and then every app has it.
 
 ### Installing and updating
 
@@ -351,10 +348,10 @@ Terminal. Turning one off has to turn that off too.
 | | What | It's done when |
 | --- | --- | --- |
 | **1. The page** | On and off in the shared settings, the list and a page for each, and `View` that survives what it doesn't know | Turning off Terminal on one computer takes it out of the panel on another |
-| **2. The engine, hooks and commands** | `engine.wasm`, the `meh` module, `may`, the hooks without `sending`, commands, text in the composer, notifications, `meh extension try` and **Keep it** | An agent writes the review above in a thread. Kept, it starts one review for each pull request, with two apps open |
+| **2. The engine, hooks and commands** | `engine.wasm`, the `meh` module, `may`, hooks, commands, marks, text in the composer, notifications, `meh extension try` and **Keep it** | An agent writes the one above in a thread. Kept, the mark is there in every app, and a click starts the review |
 | **3. Panels** | A panel from an extension beside mehd's, `thread.read`, and Usage in TypeScript | An agent writes a panel, and it redraws on save |
 | **4. From Git** | Adding by address, updates, requests through the gateway, and keys | Somebody else's extension is in every app, and a push to its repository updates it |
-| **5. The rest** | `sending`, marks, shortcuts, and HTML pages after #11 | |
+| **5. The rest** | Shortcuts, and HTML pages after #11 | |
 
 Step 1 alone is five switches that nobody needs, so 1 and 2 go out together.
 
@@ -364,8 +361,6 @@ Step 1 alone is five switches that nobody needs, so 1 and 2 go out together.
   compiled WebAssembly. Either it gets an entitlement, or Macs use Pulley, Wasmtime's interpreter. That took 33 ms for a
   view that takes 0.8 ms compiled, so it would do.
 - **On Windows and on ARM.** Only x86-64 Linux with glibc is measured.
-- **Once with two apps.** That both give what happened the same name, also when one of them was offline for a moment and
-  hears several changes as one.
 - **Waiting.** `await thread.read()` has to give way to the rest of the app. The test only called straight through.
 - **Errors.** That a mistake names the line in the `.ts` file, after the types are taken out.
 - **Git on the gateway.** It passes on what workers ask of GitHub today, and may not have `git` itself.
@@ -373,9 +368,7 @@ Step 1 alone is five switches that nobody needs, so 1 and 2 go out together.
 
 ## To decide
 
-1. **May a hook send messages and start threads by itself?** Yes, for one whose page says so and that you agreed to. Without
-   that, hooks can only notify, and the useful ones are gone.
-2. **"Extensions" or "Plugins"?** Extensions, everywhere people look.
+**"Extensions" or "Plugins"?** Extensions, everywhere people look.
 
 [The plugins page](../web/site/src/content/docs/docs/plugins.mdx) and the roadmap still say that one runs on the worker,
 gives agents tools and steps in before a tool. They change once this is agreed.
