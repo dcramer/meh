@@ -141,6 +141,37 @@ fn words_are_back_after_a_while_and_leave_once_it_shows_that_they_arrived() {
 }
 
 #[test]
+fn one_that_arrives_after_its_words_were_back_takes_them_along() {
+    for (found, was_taken) in [(Found::Its, true), (Found::Nothing, false)] {
+        let home = Home::new();
+        let mut answers = home.open();
+        let mut bench = Bench::new();
+        let asks = |summary: &mut meh_proto::thread::Summary| summary.question = Some(question(1));
+        let thread = bench.thread("a", asks);
+        let number = answers.add(says(thread, question(1), "Yes"), NOW);
+        went(&mut answers, number, ClientError::Lost);
+        answers.tidy(&bench.index, gateway(), NOW);
+        assert_eq!(looks(&mut answers, NOW).len(), 1);
+        let notice = answers.looked(number, Ok(Found::Nothing), NOW);
+        let Some(Notice::Back(_, Why::Failed { is_certain, .. })) = notice else {
+            panic!("{notice:?}");
+        };
+        assert!(!is_certain, "its worker may still be busy");
+        assert_eq!(looks(&mut answers, NOW + TRIES_AFTER_MS[0]).len(), 1);
+
+        let listed = bench.index.threads.get_mut(&thread).unwrap();
+        listed.summary.question = None;
+        answers.tidy(&bench.index, gateway(), NOW);
+        assert_eq!(answers.looked(number, Ok(Found::Nothing), NOW), None);
+        assert_eq!(looks(&mut answers, NOW).len(), 1, "that began before");
+        let notice = answers.looked(number, Ok(found), NOW);
+        assert_eq!(matches!(notice, Some(Notice::Arrived(_))), was_taken);
+        assert!(!answers.waits(true));
+        assert!(!file(&home.0).exists());
+    }
+}
+
+#[test]
 fn it_looks_less_and_less_often_until_the_gateway_is_back() {
     let home = Home::new();
     let mut answers = home.open();

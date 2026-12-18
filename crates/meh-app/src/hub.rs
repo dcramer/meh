@@ -767,7 +767,14 @@ impl Hub {
                     }
                     cx.emit(HubEvent::NotAnswered(answer, problem));
                 }
-                Notice::Answered(answer) => cx.emit(HubEvent::Answered(answer)),
+                Notice::Answered(answer) => {
+                    let is_unseen = answer.is_back && cx.windows().is_empty();
+                    if let Some(words) = answer.typed.as_ref().filter(|_| is_unseen) {
+                        let left = |typed: &str| compose::without(words, typed);
+                        self.change_draft(answer.thread.to_string(), left, cx);
+                    }
+                    cx.emit(HubEvent::Answered(answer));
+                }
                 Notice::SettingsAreBack => {
                     self.follow_settings(cx);
                     self.follow_asks(cx);

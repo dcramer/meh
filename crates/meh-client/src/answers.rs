@@ -47,6 +47,8 @@ enum Now {
         tries: usize,
         next_ms: u64,
         is_looking: bool,
+        is_over: bool,
+        is_last: bool,
     },
     Arrived,
 }
@@ -218,6 +220,8 @@ impl Answers {
                 let Now::Unsure {
                     next_ms,
                     is_looking,
+                    is_over,
+                    is_last,
                     ..
                 } = &mut answer.now
                 else {
@@ -226,7 +230,7 @@ impl Answers {
                 if *is_looking || *next_ms > now_ms {
                     return None;
                 }
-                *is_looking = true;
+                (*is_looking, *is_last) = (true, *is_over);
                 Some(Look {
                     number: answer.number,
                     thread: answer.thread,
@@ -251,26 +255,41 @@ impl Answers {
             tries,
             next_ms,
             is_looking,
+            is_over,
+            is_last,
             ..
         } = &mut self.all[at].now
         else {
             return None;
         };
+        let was_refused = matches!(
+            why,
+            Why::Failed {
+                is_certain: true,
+                ..
+            }
+        );
         let why = match found {
             Ok(Found::Its) => return Some(self.arrived(at)),
             Ok(Found::Another) => Why::AnsweredAlready,
-            Ok(Found::Nothing) => match why.clone() {
+            Ok(Found::Nothing) if was_refused => why.clone(),
+            Ok(Found::Nothing) if *is_last => match why.clone() {
                 Why::Failed { why, .. } => Why::Failed {
                     why,
                     is_certain: true,
                 },
                 why => why,
             },
-            Err(_) => {
+            unknown => {
                 *is_looking = false;
-                *next_ms = now_ms + TRIES_AFTER_MS[(*tries).min(TRIES_AFTER_MS.len() - 1)];
+                *next_ms = if *is_over && !*is_last {
+                    now_ms
+                } else {
+                    now_ms + TRIES_AFTER_MS[(*tries).min(TRIES_AFTER_MS.len() - 1)]
+                };
                 *tries += 1;
-                return None;
+                let is_back = unknown.is_ok() && !*is_over;
+                return is_back.then(|| self.comes_back(at)).flatten();
             }
         };
         if self.all[at].is_back {
@@ -282,19 +301,31 @@ impl Answers {
     }
 
     pub fn gives_back(&mut self, now_ms: u64) -> Vec<Notice> {
-        let mut back = vec![];
-        for answer in self.all.iter_mut().filter(|answer| !answer.is_back) {
-            if let Now::Unsure { why, since_ms, .. } = &answer.now
-                && now_ms.saturating_sub(*since_ms) >= LOOKS_BEFORE_IT_GIVES_BACK_MS
-            {
-                answer.is_back = true;
-                back.push(Notice::Back(answer.clone(), why.clone()));
+        let has_waited = |answer: &Answer| match answer.now {
+            Now::Unsure { since_ms, .. } => {
+                now_ms.saturating_sub(since_ms) >= LOOKS_BEFORE_IT_GIVES_BACK_MS
             }
+            _ => false,
+        };
+        let waited = (0..self.all.len()).filter(|at| has_waited(&self.all[*at]));
+        let waited: Vec<_> = waited.collect();
+        let back = waited.into_iter().filter_map(|at| self.comes_back(at));
+        back.collect()
+    }
+
+    fn comes_back(&mut self, at: usize) -> Option<Notice> {
+        let answer = &mut self.all[at];
+        let Now::Unsure { why, .. } = &answer.now else {
+            return None;
+        };
+        if answer.is_back {
+            return None;
         }
-        if !back.is_empty() {
-            self.keep();
-        }
-        back
+        let why = why.clone();
+        answer.is_back = true;
+        let notice = Notice::Back(answer.clone(), why);
+        self.keep();
+        Some(notice)
     }
 
     pub fn is_back(&mut self) {
@@ -316,6 +347,17 @@ impl Answers {
         });
         let mut has_moved = false;
         for answer in &mut self.all {
+            let listed = index.threads.get(&answer.thread);
+            let asks = listed.and_then(|listed| listed.summary.question);
+            if let Now::Unsure {
+                is_over, next_ms, ..
+            } = &mut answer.now
+                && !*is_over
+                && listed.is_some()
+                && asks != Some(answer.question)
+            {
+                (*is_over, *next_ms) = (true, 0);
+            }
             if answer.gateway != gateway && index.threads.contains_key(&answer.thread) {
                 (answer.gateway, has_moved) = (gateway, true);
             }
@@ -386,6 +428,8 @@ fn unsure(why: Why, now_ms: u64) -> Now {
         tries: 0,
         next_ms: 0,
         is_looking: false,
+        is_over: false,
+        is_last: false,
     }
 }
 

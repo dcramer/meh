@@ -103,6 +103,7 @@ The first design was made as screenshots in December 2026. These are its decisio
   or was closed before it heard back, it looks in the thread. What you typed is back in the composer, above what was typed
   since, if it isn't there or the app couldn't look for 15 seconds. If it turns out to have arrived after all, it leaves
   again. A question can have changed by then, so only a person sends it again.
+  An answer given in a notification goes only to the question it showed.
 - **No tab bar, no sideways swipe between threads, no pull to refresh.** The sidebar is the only top
   level. Since iOS 26, Back works from anywhere on the screen, and the conversation scrolls code sideways.
 - **Sentence case everywhere,** notification actions too, though Apple asks for title case there.

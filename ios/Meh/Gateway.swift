@@ -131,6 +131,7 @@ struct Alert: Sendable {
     let why: String
     let text: String
     let title: String?
+    let question: String?
     let choices: [String]
 }
 
@@ -375,6 +376,7 @@ final class Gateway {
                     why: said["why"] as? String ?? "",
                     text: said["text"] as? String ?? "",
                     title: said["title"] as? String,
+                    question: said["question"] as? String,
                     choices: said["choices"] as? [String] ?? []
                 ))
         case "drafts":
@@ -482,9 +484,11 @@ private enum Words {
 
     static func without(_ words: String, _ typed: String) -> String {
         let words = trimmed(words)
-        if trimmed(typed) == words { return "" }
         let start = typed.drop(while: \.isWhitespace)
-        return start.hasPrefix(words + "\n\n") ? String(start.dropFirst(words.count + 2)) : typed
+        guard start.hasPrefix(words) else { return typed }
+        let rest = start.dropFirst(words.count)
+        if let next = rest.first, next.isLetter || next.isNumber { return typed }
+        return String(rest.drop(while: \.isWhitespace))
     }
 
     private static func trimmed(_ text: String) -> String {

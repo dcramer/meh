@@ -22,13 +22,9 @@ pub fn above(words: &str, typed: &str) -> String {
 }
 
 pub fn without(words: &str, typed: &str) -> String {
-    let words = words.trim();
-    if typed.trim() == words {
-        return String::new();
-    }
-    let rest = typed.trim_start().strip_prefix(words);
-    let rest = rest.and_then(|rest| rest.strip_prefix("\n\n"));
-    rest.unwrap_or(typed).to_owned()
+    let rest = typed.trim_start().strip_prefix(words.trim());
+    let rest = rest.filter(|rest| !rest.starts_with(char::is_alphanumeric));
+    rest.map_or(typed, str::trim_start).to_owned()
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -572,6 +568,15 @@ mod tests {
     use meh_proto::{profile::Account, quota::Reading};
 
     const NOW: u64 = 1_797_300_000_000;
+
+    #[test]
+    fn words_that_went_leave_what_was_typed_after_them() {
+        assert_eq!(without("Yes ", "Yes"), "");
+        assert_eq!(without("Yes", "Yes\n\nAnd this"), "And this");
+        assert_eq!(without("Yes", "Yes and this"), "and this");
+        assert_eq!(without("Yes", "Yesterday"), "Yesterday");
+        assert_eq!(without("Yes", "No"), "No");
+    }
 
     #[test]
     fn a_new_thread_takes_the_last_project_or_the_only_one_and_never_guesses() {

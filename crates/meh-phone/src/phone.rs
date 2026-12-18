@@ -32,6 +32,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
+    event::{Event, EventKind},
     extension::Notes,
     id::{BlobId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
 };
@@ -137,6 +138,8 @@ enum Ask {
     },
     Answer {
         thread: ThreadId,
+        #[serde(default)]
+        question: Option<QuestionId>,
         text: String,
     },
     Blob {
@@ -271,6 +274,13 @@ fn page(ear: Ear, copies: Copies) -> (Conversation<ToSwift>, UnboundedReceiver<C
     let (mut page, came) = Conversation::new(ToSwift(ear), own, copies);
     page.set_inset(room_above(false), false);
     (page, came)
+}
+
+fn asked_last(events: &[Event]) -> Option<(QuestionId, &[String])> {
+    events.iter().rev().find_map(|event| match &event.kind {
+        EventKind::Asked { id, choices, .. } => Some((*id, choices.as_slice())),
+        _ => None,
+    })
 }
 
 fn waits(waiting: Waiting, is_shown: bool) -> &'static str {
@@ -488,9 +498,16 @@ impl Actor {
         self.reply(id, Err(format!("{what}: {why}")));
     }
 
-    fn answer_from_outside(&mut self, id: Option<u64>, thread: ThreadId, text: String) {
+    fn answer_from_outside(
+        &mut self,
+        id: Option<u64>,
+        thread: ThreadId,
+        question: Option<QuestionId>,
+        text: String,
+    ) {
         let listed = self.board.index.threads.get(&thread);
-        let Some(question) = listed.and_then(|it| it.summary.question) else {
+        let asks = listed.and_then(|it| it.summary.question);
+        let Some(question) = question.filter(|it| asks == Some(*it)) else {
             self.put_back(&thread.to_string(), &text);
             let why = "Nothing is waiting for that answer, so it's in the composer";
             return self.reply(id, Err(why.into()));
@@ -661,7 +678,7 @@ impl Actor {
                             .threads
                             .get(thread)
                             .map(|it| it.summary.title.clone());
-                        let mut said = json!({"heard": "alert", "thread": thread, "why": why, "text": text, "title": title, "choices": []});
+                        let mut said = json!({"heard": "alert", "thread": thread, "why": why, "text": text, "title": title, "question": null, "choices": []});
                         let asked = self
                             .board
                             .link
@@ -673,14 +690,10 @@ impl Actor {
                                 && let Ok(page) = asked.await
                             {
                                 let events = Copy::from(page).events;
-                                let choices =
-                                    events.iter().rev().find_map(|event| match &event.kind {
-                                        meh_proto::event::EventKind::Asked { choices, .. } => {
-                                            Some(choices.clone())
-                                        }
-                                        _ => None,
-                                    });
-                                said["choices"] = json!(choices.unwrap_or_default());
+                                if let Some((question, choices)) = asked_last(&events) {
+                                    said["question"] = json!(question);
+                                    said["choices"] = json!(choices);
+                                }
                             }
                             ear(said.to_string());
                         });
@@ -905,7 +918,11 @@ impl Actor {
                 self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
-            Ask::Answer { thread, text } => self.answer_from_outside(id, thread, text),
+            Ask::Answer {
+                thread,
+                question,
+                text,
+            } => self.answer_from_outside(id, thread, question, text),
             Ask::Blob { blob } => self.blob(id, blob),
             Ask::Frame { path } => self.frame(id, &path),
             Ask::Jump { typed } => {
@@ -1752,7 +1769,7 @@ mod tests {
         let question = QuestionId::made_at(1);
         let thread = bench.thread(Some(question));
         let key = thread.to_string();
-        bench.ask(json!({"ask": "answer", "thread": thread, "text": "Yes"}));
+        bench.ask(answers(thread, question, "Yes"));
         bench.ask(json!({"ask": "draft", "key": key, "text": "And this"}));
         let mut answer = bench.actor.board.answers().on_its_way(thread).cloned();
         let answer = answer.as_mut().expect("it's on its way");
@@ -1982,14 +1999,46 @@ mod tests {
         }
     }
 
+    fn answers(thread: ThreadId, question: QuestionId, text: &str) -> Value {
+        json!({"ask": "answer", "thread": thread, "question": question, "text": text})
+    }
+
+    #[test]
+    fn an_old_notification_never_answers_what_the_thread_asks_now() {
+        let mut bench = bench();
+        let (before, now) = (QuestionId::made_at(1), QuestionId::made_at(2));
+        let thread = bench.thread(Some(now));
+        bench.ask(answers(thread, before, "Yes"));
+        assert!(!bench.actor.board.answers().is_going(now));
+        assert_eq!(bench.typed(&thread.to_string()), Some("Yes"));
+        bench.ask(json!({"ask": "answer", "thread": thread, "text": "No"}));
+        assert!(!bench.actor.board.answers().is_going(now), "it can't tell");
+    }
+
+    #[test]
+    fn a_notification_knows_which_question_its_choices_are_for() {
+        let asks = |seq: u64, id: QuestionId, choice: &str| {
+            let event = json!({
+                "seq": seq, "at_ms": 1, "kind": "asked", "id": id,
+                "question": "Which?", "choices": [choice], "pick": null,
+            });
+            serde_json::from_value::<Event>(event).expect("an event")
+        };
+        let (before, now) = (QuestionId::made_at(1), QuestionId::made_at(2));
+        let events = [asks(1, before, "Old"), asks(2, now, "New")];
+        assert_eq!(asked_last(&events), Some((now, &["New".to_owned()][..])));
+        assert_eq!(asked_last(&[]), None);
+    }
+
     #[test]
     fn an_answer_from_a_notification_that_failed_is_in_the_composer() {
         let mut bench = bench();
-        let thread = bench.thread(Some(QuestionId::made_at(1)));
+        let question = QuestionId::made_at(1);
+        let thread = bench.thread(Some(question));
         let key = thread.to_string();
-        bench.ask(json!({"ask": "answer", "thread": thread, "text": "Yes"}));
+        bench.ask(answers(thread, question, "Yes"));
         assert_eq!(bench.typed(&key), None);
-        bench.ask(json!({"ask": "answer", "thread": thread, "text": "No"}));
+        bench.ask(answers(thread, question, "No"));
         assert_eq!(bench.typed(&key), Some("No"), "one at a time");
         bench.happens();
         assert_eq!(bench.typed(&key), Some("Yes\n\nNo"));

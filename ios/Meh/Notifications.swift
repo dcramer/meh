@@ -60,6 +60,7 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
             center.setNotificationCategories(Set(kinds.values))
             content.categoryIdentifier = kind
             content.userInfo["choices"] = alert.choices
+            content.userInfo["question"] = alert.question
         }
         let id = "\(alert.thread) \(alert.why) \(alert.text.hashValue)"
         center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
@@ -71,6 +72,7 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         let info = response.notification.request.content.userInfo
         guard let thread = info["thread"] as? String else { return }
         let choices = info["choices"] as? [String] ?? []
+        let question = info["question"] as? String
         let action = response.actionIdentifier
         let typed = (response as? UNTextInputNotificationResponse)?.userText
         await MainActor.run {
@@ -80,7 +82,9 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
                 answer = choices[at]
             }
             if let answer, !answer.isEmpty {
-                gateway?.tell(["ask": "answer", "thread": thread, "text": answer])
+                var ask: [String: Any] = ["ask": "answer", "thread": thread, "text": answer]
+                ask["question"] = question
+                gateway?.tell(ask)
             } else {
                 wanted = thread
             }
