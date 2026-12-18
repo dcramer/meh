@@ -6,15 +6,17 @@ struct ThreadScreen: View {
     let showSidebar: () -> Void
     let go: (String) -> Void
     @State private var sending = false
+    @State private var width: CGFloat = 0
     @FocusState private var typing: Bool
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
+    private var bleed: CGFloat { Layout.bleed(in: width) }
     private var info: ThreadInfo? { gateway.threads[thread] }
 
     var body: some View {
         VStack(spacing: 0) {
-            TopBar(title: info?.title ?? "", note: note, showSidebar: showSidebar) { EmptyView() }
+            TopBar(title: info?.title ?? "", note: info?.projectName, device: device, showSidebar: showSidebar) { EmptyView() }
             ZStack {
                 PageView(host: host)
                 cover
@@ -33,19 +35,20 @@ struct ThreadScreen: View {
                 }
                 composer
             }
-            .frame(maxWidth: Layout.reading)
+            .frame(maxWidth: Layout.reading + Layout.margin * 2)
         }
         .background(look.ink)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .environment(\.bleed, bleed)
         .onAppear { host.setGround(look) }
         .task(id: thread) { await sayForShot() }
         .onChange(of: look.isDark) { host.setGround(look) }
         .onChange(of: gateway.dragged) { typing = false }
     }
 
-    private var note: String? {
-        guard let info else { return nil }
-        let place = info.online ? "on \(info.workerName)" : "on \(info.workerName), offline"
-        return info.projectName.isEmpty ? place : "\(info.projectName), \(place)"
+    private var device: TopBarDevice? {
+        guard let info, gateway.workers > 1 || !info.online else { return nil }
+        return TopBarDevice(icon: info.workerIcon, name: info.online ? info.workerName : "\(info.workerName), offline")
     }
 
     @ViewBuilder
@@ -83,27 +86,14 @@ struct ThreadScreen: View {
                 .lineLimit(1...6)
                 .focused($typing)
                 .padding(.vertical, 11)
-                .padding(.leading, 14)
+                .padding(.leading, bleed)
                 .named("Message")
-            let empty = draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            Button(action: send) {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(look.ink)
-                    .frame(width: 32, height: 32)
-                    .background(empty ? look.bar : look.text, in: Circle())
-            }
-            .buttonStyle(.plain)
-            .disabled(empty || sending)
-            .accessibilityLabel("Send")
-            .named("Send")
-            .padding(6)
+            SendButton(isOff: draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending, action: send)
         }
         .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.frame))
-        .overlay(RoundedRectangle(cornerRadius: Rounded.frame).stroke(look.line))
-        .padding(.horizontal, 12)
+        .padding(.horizontal, Layout.margin - bleed)
         .padding(.top, 6)
-        .padding(.bottom, 10)
+        .padding(.bottom, Layout.margin - bleed)
     }
 
     private func sayForShot() async {
@@ -159,12 +149,13 @@ private struct Cover: View {
 private struct NextBar: View {
     let title: String
     let action: () -> Void
+    @Environment(\.bleed) private var bleed
     @Environment(\.look) private var look
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                MarkView(mark: .needsYou)
+                StateMark(state: .needsYou)
                 Text("Next")
                     .font(.sans(Size.control, .semibold))
                     .foregroundStyle(look.text)
@@ -173,17 +164,15 @@ private struct NextBar: View {
                     .foregroundStyle(look.quiet)
                     .lineLimit(1)
                 Spacer(minLength: 0)
-                Image(systemName: "arrow.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(look.quiet)
+                Icon(name: "arrow-right").foregroundStyle(look.quiet)
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, bleed)
             .frame(minHeight: Size.row)
             .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.card))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, Layout.margin - bleed)
         .padding(.top, 6)
         .named("Next")
     }
@@ -192,15 +181,12 @@ private struct NextBar: View {
 private struct TroubleBar: View {
     let words: String
     let dismiss: () -> Void
+    @Environment(\.bleed) private var bleed
     @Environment(\.look) private var look
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            MarkView(mark: .failed)
-            Text(words)
-                .font(.control)
-                .foregroundStyle(look.text)
-                .fixedSize(horizontal: false, vertical: true)
+            FailedLine(words: words)
             Spacer(minLength: 0)
             Button("Hide", action: dismiss)
                 .font(.control)
@@ -208,9 +194,9 @@ private struct TroubleBar: View {
                 .buttonStyle(.plain)
                 .named("Hide")
         }
-        .padding(12)
+        .padding(bleed)
         .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.card))
-        .padding(.horizontal, 12)
+        .padding(.horizontal, Layout.margin - bleed)
         .padding(.top, 6)
         .named("Trouble")
     }

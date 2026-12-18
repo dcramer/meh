@@ -2,28 +2,6 @@ import Foundation
 import MehPhone
 import Observation
 
-enum Mark: String, Codable, Sendable {
-    case needsYou = "needs_you"
-    case running
-    case waiting
-    case paused
-    case failed
-    case done
-    case idle
-
-    var said: String {
-        switch self {
-        case .needsYou: ", needs you"
-        case .running: ", running"
-        case .waiting: ", waiting"
-        case .paused: ", paused"
-        case .failed: ", failed"
-        case .done: ", done"
-        case .idle: ""
-        }
-    }
-}
-
 enum RowState: String, Codable, Sendable {
     case needsYou = "needs_you"
     case failed
@@ -39,12 +17,15 @@ struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
     let thread: String
     let title: String
     let state: RowState
+    let working: Bool
     let says: String
-    let depth: Int
+    let branchesGoOn: [Bool]
     let project: String?
+    let beside: String?
     let detail: String
     let lasted: String?
     var id: String { thread }
+    var depth: Int { branchesGoOn.count }
 
     var said: String {
         let within = project.map { ", in \($0)" } ?? ""
@@ -63,11 +44,11 @@ struct SidebarSection: Codable, Identifiable, Sendable {
 
 struct ThreadInfo: Codable, Sendable {
     let title: String
-    let mark: Mark
     let project: String
     let projectName: String
     let worker: String
     let workerName: String
+    let workerIcon: String
     let online: Bool
     let agent: String?
     let profileName: String?
@@ -91,7 +72,7 @@ struct ProjectInfo: Codable, Identifiable, Hashable, Sendable {
 struct DeviceInfo: Codable, Identifiable, Sendable {
     let id: String
     let name: String
-    let kind: String
+    let icon: String
     let gateway: Bool
     let you: Bool
     let online: Bool
@@ -106,6 +87,9 @@ struct ProfileInfo: Codable, Identifiable, Sendable {
 }
 
 private struct ViewHeard: Codable {
+    let greeting: String
+    let allQuiet: String
+    let workers: Int
     let sections: [SidebarSection]
     let waiting: [String]
     let threads: [String: ThreadInfo]
@@ -156,6 +140,9 @@ final class Gateway {
     var standing: Standing = .starting
     var gatewayName: String?
     var you: String?
+    private(set) var greeting = ""
+    private(set) var allQuiet = ""
+    private(set) var workers = 0
     var sections: [SidebarSection] = []
     var waiting: [String] = []
     var threads: [String: ThreadInfo] = [:]
@@ -331,6 +318,9 @@ final class Gateway {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         guard let view = try? decoder.decode(ViewHeard.self, from: data) else { return }
+        greeting = view.greeting
+        allQuiet = view.allQuiet
+        workers = view.workers
         sections = view.sections
         waiting = view.waiting
         threads = view.threads

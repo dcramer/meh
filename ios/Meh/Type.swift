@@ -6,6 +6,7 @@ enum Size {
     static let control: CGFloat = 13
     static let note: CGFloat = 12
     static let name: CGFloat = 18
+    static let greeting: CGFloat = 32
     static let row: CGFloat = 44
 }
 
@@ -32,9 +33,11 @@ extension Font {
     }
 
     static let pageTitle = sans(Size.title, .semibold)
+    static let heading = sans(Size.body, .semibold)
     static let reading = sans(Size.body)
     static let control = sans(Size.control)
     static let note = sans(Size.note)
     static let code = mono(Size.control)
+    static let greeting = Font.custom(Face.slab, fixedSize: Size.greeting).weight(.heavy)
     static let name = Font.custom(Face.slab, fixedSize: Size.name).weight(.heavy)
 }

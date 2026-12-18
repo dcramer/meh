@@ -2,14 +2,14 @@ import SwiftUI
 
 enum LookChoice: String, CaseIterable, Identifiable {
     case system
-    case dark
     case light
+    case dark
 
     var id: String { rawValue }
 
-    @MainActor var name: String {
+    var name: String {
         switch self {
-        case .system: "Same as this \(Platform.device)"
+        case .system: "System"
         case .dark: "Dark"
         case .light: "Light"
         }
@@ -40,20 +40,19 @@ struct SettingsScreen: View {
             TopBar(title: "Settings", showSidebar: showSidebar) { EmptyView() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Heading(words: "General")
-                        Text("Look")
-                            .font(.sans(Size.note, .semibold))
-                            .foregroundStyle(look.quiet)
-                        VStack(spacing: 2) {
-                            ForEach(LookChoice.allCases) { one in
-                                Choice(words: one.name, isOn: choice == one.rawValue) { choice = one.rawValue }
+                    RowGroup(title: "This app") {
+                        Panel {
+                            HStack(spacing: 16) {
+                                Text("Theme")
+                                    .font(.sans(Size.control, .medium))
+                                    .foregroundStyle(look.text)
+                                Spacer(minLength: 0)
+                                Segments(choices: LookChoice.allCases.map { ($0.rawValue, $0.name) }, chosen: $choice)
                             }
                         }
                     }
-                    VStack(alignment: .leading, spacing: 10) {
-                        Heading(words: "Devices")
-                        VStack(spacing: 2) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        RowGroup(title: "Devices") {
                             ForEach(gateway.devices) { device in
                                 DeviceRow(device: device) { removing = device }
                                     .confirmationDialog(
@@ -73,25 +72,27 @@ struct SettingsScreen: View {
                                 .disabled(making)
                         }
                     }
-                    if let trouble {
-                        Text(trouble).font(.control).foregroundStyle(look.quiet)
-                    }
-                    VStack(alignment: .leading, spacing: 10) {
-                        Heading(words: "This \(Platform.device)")
-                        Text(about)
-                            .font(.control)
-                            .foregroundStyle(look.quiet)
-                            .fixedSize(horizontal: false, vertical: true)
-                        PlainButton(words: "Unpair this \(Platform.device)", tint: look.failed) { unpairing = true }
-                            .confirmationDialog(
-                                "Unpair this \(Platform.device)? It forgets \(gateway.gatewayName ?? "your gateway"), and the gateway forgets it.",
-                                isPresented: $unpairing,
-                                titleVisibility: .visible
-                            ) {
-                                Button("Unpair this \(Platform.device)", role: .destructive) {
-                                    Task { try? await gateway.ask(["ask": "forget"]) }
-                                }
+                    if let trouble { FailedLine(words: trouble) }
+                    RowGroup(title: "This \(Platform.device)") {
+                        Panel {
+                            VStack(alignment: .leading, spacing: 12) {
+                                Text(about)
+                                    .font(.control)
+                                    .foregroundStyle(look.quiet)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                PlainButton(words: "Unpair this \(Platform.device)", tint: look.failed) { unpairing = true }
+                                    .confirmationDialog(
+                                        "Unpair this \(Platform.device)? It forgets \(gateway.gatewayName ?? "your gateway"), and the gateway forgets it.",
+                                        isPresented: $unpairing,
+                                        titleVisibility: .visible
+                                    ) {
+                                        Button("Unpair this \(Platform.device)", role: .destructive) {
+                                            Task { try? await gateway.ask(["ask": "forget"]) }
+                                        }
+                                    }
                             }
+                            .padding(.vertical, 6)
+                        }
                     }
                 }
                 .padding(16)
@@ -130,92 +131,33 @@ struct SettingsScreen: View {
     }
 }
 
-private struct Heading: View {
-    let words: String
-    @Environment(\.look) private var look
-
-    var body: some View {
-        Text(words)
-            .font(.pageTitle)
-            .foregroundStyle(look.text)
-            .accessibilityAddTraits(.isHeader)
-    }
-}
-
-private struct Choice: View {
-    let words: String
-    let isOn: Bool
-    let action: () -> Void
-    @Environment(\.look) private var look
-
-    var body: some View {
-        Button(action: action) {
-            HStack {
-                Text(words).font(.control).foregroundStyle(look.text)
-                Spacer()
-                if isOn {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(look.text)
-                }
-            }
-            .padding(.horizontal, 12)
-            .frame(height: Size.row)
-            .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.control))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isOn ? .isSelected : [])
-        .named(words)
-        .named(words)
-    }
-}
-
 private struct DeviceRow: View {
     let device: DeviceInfo
     let remove: () -> Void
     @Environment(\.look) private var look
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: symbol)
-                .font(.system(size: 14))
-                .foregroundStyle(look.quiet)
-                .frame(width: 20)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(device.name).font(.control).foregroundStyle(look.text)
-                Text(detail).font(.note).foregroundStyle(look.quiet)
-            }
-            Spacer(minLength: 0)
-            if !device.you && !device.gateway {
-                Button("Remove", action: remove)
-                    .font(.control)
+        Panel {
+            HStack(spacing: 16) {
+                Icon(name: device.icon)
                     .foregroundStyle(look.quiet)
-                    .buttonStyle(.plain)
-                    .frame(minHeight: Size.row)
-                    .named("Remove \(device.name)")
+                    .frame(width: 20)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(device.name).font(.sans(Size.control, .semibold)).foregroundStyle(look.text)
+                    Text(detail).font(.control).foregroundStyle(look.quiet)
+                }
+                Spacer(minLength: 0)
+                if !device.you && !device.gateway {
+                    PlainButton(words: "Remove", name: "Remove \(device.name)", action: remove)
+                }
             }
-        }
-        .padding(.horizontal, 12)
-        .frame(minHeight: Size.row + 8)
-        .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.control))
-    }
-
-    private var symbol: String {
-        switch device.kind {
-        case "phone": "iphone"
-        case "script": "terminal"
-        case "app": "macwindow"
-        default: "desktopcomputer"
         }
     }
 
     private var detail: String {
-        var parts: [String] = []
-        if device.you { parts.append("this \(Platform.device)") }
-        if device.gateway { parts.append("the gateway") }
-        if !device.you { parts.append(device.online ? "online" : "offline") }
-        return parts.joined(separator: ", ")
+        if device.you { return "This \(Platform.device)" }
+        let standing = device.online ? "online" : "offline"
+        return device.gateway ? "Gateway, \(standing)" : standing.capitalized
     }
 }
 
@@ -248,6 +190,6 @@ private struct CodeCard: View {
             }
         }
         .padding(14)
-        .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.card))
+        .background(look.panel, in: RoundedRectangle(cornerRadius: Rounded.popup))
     }
 }
