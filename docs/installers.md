@@ -74,10 +74,18 @@ the Linux app and its menu entry.
 | **Linux** | The app unpacks next to itself, then swaps the files |
 | **mehd** | It replaces its own file, and goes back if the new one doesn't work |
 
-The app also sends the mehd it comes with to devices that have an older one, by itself unless **Update automatically**
-is off. [`builds.rs`](../crates/meh-client/src/builds.rs) decides which and when. [`build.rs`](../crates/meh-link/src/build.rs)
-has the rules for that, and both sides use them: a release takes only what `release.txt` and the notice
-prove, and the app passes those on. A build without release keys takes any.
+The app also offers the mehd it comes with to the gateway, one of each kind, and sends the ones it wants. That's all the
+app does: [`giving.rs`](../crates/meh-client/src/giving.rs). The gateway keeps the newest of each kind in `~/.meh/builds`,
+and [`handing.rs`](../crates/mehd/src/gateway/handing.rs) has every rule for who gets one, when, after whom, and who wins
+when meh.tools has one too. [`builds.rs`](../crates/mehd/src/gateway/builds.rs) takes them in and sends them on. The
+gateway gets its own over the same link as any worker, so the same trial decides if it works.
+
+[`build.rs`](../crates/meh-link/src/build.rs) says what a device can take, and all sides use it: a release takes only what
+`release.txt` and the notice prove, and those come along. A build without release keys takes any. The gateway checks it
+when it's offered, when it's there and while it goes out, and each device checks it again.
+
+A gateway from before this has no `handouts` in its index. The app sends that one its own kind directly, and nothing to
+workers.
 
 The app's part is in [`updater.rs`](../crates/meh-client/src/updater.rs), and mehd's in
 [`update.rs`](../crates/mehd/src/update.rs) and [`trial.rs`](../crates/mehd/src/update/trial.rs).

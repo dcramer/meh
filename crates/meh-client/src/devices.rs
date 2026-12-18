@@ -1,7 +1,7 @@
-use crate::{carried::Carried, limits::capital, reach::Reach, words};
+use crate::{carried::Carried, giving::Percent, limits::capital, reach::Reach, words};
 use meh_link::pairing::DeviceKind;
 use meh_link::{
-    api::{AppInfo, Index, NewVersion, WorkerInfo},
+    api::{AppInfo, Handout, Index, NewVersion, Step, WorkerInfo},
     build::Build,
     load::Load,
     release::{Version, name as version_name},
@@ -14,7 +14,6 @@ pub enum Act {
     Update,
     TryAgain,
     Send,
-    SendAfterTheGateway,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -22,7 +21,7 @@ pub struct Update {
     pub words: String,
     pub act: Option<Act>,
     pub is_proving: bool,
-    pub is_behind: bool,
+    pub sending: Option<Percent>,
     pub went_wrong: bool,
     pub starts_itself: bool,
 }
@@ -37,47 +36,119 @@ pub fn update(
     let Some(info) = index.workers.get(&id) else {
         return Update::default();
     };
-    let said = without_this_app(index, gateway, id, info, now);
-    let now = to_send(index, gateway, id, carried).map(|it| (it, Act::Send));
-    let later = || {
-        Some((
-            after_its_gateway(index, gateway?, id, carried)?,
-            Act::SendAfterTheGateway,
-        ))
-    };
-    let Some((sends, act)) = now.or_else(later) else {
-        return said;
-    };
-    let Some(version) = sends.build.version() else {
-        return said;
-    };
-    if said.is_proving || (is_coming(info, &sends.build) && !said.went_wrong) {
-        return said;
+    if info.is_proving && info.online {
+        return Update {
+            is_proving: true,
+            ..Update::default()
+        };
     }
-    let has = version.name();
+    if let Some(handout) = index.handouts.as_ref().and_then(|all| all.get(&id)) {
+        return from_the_gateway(index, info, handout, now);
+    }
+    let said = from_itself(index, info, now);
+    let gateway = gateway.filter(|gateway| *gateway == id);
+    let sends = gateway.and_then(|gateway| to_send(index, gateway, carried));
+    let Some(build) = sends.map(|it| &it.build) else {
+        return said;
+    };
     Update {
-        words: match read(&info.release) == Some(version) {
-            _ if said.went_wrong => said.words,
-            true => format!("A different {has} is ready to install."),
-            false => format!("{} is ready to install.", capital(&has)),
+        words: match said.went_wrong {
+            true => said.words,
+            false => is_ready(info, &build.version),
         },
-        act: Some(act),
-        is_behind: true,
+        act: Some(Act::Send),
         starts_itself: false,
         ..said
     }
 }
 
+fn is_ready(info: &WorkerInfo, version: &str) -> String {
+    let has = version_name(version);
+    match read(&info.release) == read(version) {
+        true => format!("A different {has} is ready to install."),
+        false => format!("{} is ready to install.", capital(&has)),
+    }
+}
+
+fn from_the_gateway(index: &Index, info: &WorkerInfo, handout: &Handout, now: u64) -> Update {
+    let is_going = Update {
+        starts_itself: info.online,
+        ..Update::default()
+    };
+    let version = capital(&version_name(&handout.version));
+    match handout.step {
+        _ if !info.online && handout.step != Step::Ready => Update {
+            words: WHEN_ITS_BACK.to_owned(),
+            ..is_going
+        },
+        Step::Sending => Update {
+            sending: Some(handout.percent),
+            ..is_going
+        },
+        Step::Arriving => Update {
+            words: format!(
+                "{version} is on its way to your gateway, {}%",
+                handout.percent
+            ),
+            ..is_going
+        },
+        Step::Ready => Update {
+            words: is_ready(info, &handout.version),
+            act: info.online.then_some(Act::Update),
+            ..Update::default()
+        },
+        Step::Waiting | Step::Other => {
+            let after = handout.after.and_then(|id| index.state.devices.get(&id));
+            let again = handout
+                .again_ms
+                .map(|again| format!("Next try: {}", words::when(again, now)));
+            let words = match (&handout.problem, again, after) {
+                (Some(problem), again, _) => {
+                    let why = capital(problem.trim_end_matches('.'));
+                    let again = again.unwrap_or_default();
+                    format!("{version} couldn't be sent. {why}. {again}")
+                }
+                (None, Some(again), _) => format!("{version} was cut off. {again}"),
+                (None, None, Some(after)) => format!("Updates after {}", after.name),
+                (None, None, None) => format!("{version} is next"),
+            };
+            Update {
+                words: words.trim_end().to_owned(),
+                act: handout.again_ms.map(|_| Act::TryAgain),
+                went_wrong: handout.problem.is_some(),
+                starts_itself: handout.problem.is_none(),
+                ..Update::default()
+            }
+        }
+    }
+}
+
+pub fn starts_now(index: &Index, id: DeviceId) -> bool {
+    let is_handed = index
+        .handouts
+        .as_ref()
+        .is_some_and(|all| all.contains_key(&id));
+    let info = index.workers.get(&id);
+    !is_handed && info.is_some_and(|info| info.update.is_some())
+}
+
 pub fn to_send<'a>(
     index: &Index,
-    gateway: Option<DeviceId>,
-    id: DeviceId,
+    gateway: DeviceId,
     carried: &'a [Carried],
 ) -> Option<&'a Carried> {
-    let first = gateway.filter(|gateway| *gateway != id);
-    let first = first.map(|gateway| index.workers.get(&gateway).and_then(|it| read(&it.release)));
-    let mut fits = that_fit(index, id, carried);
-    fits.find(|it| first.is_none_or(|first| first >= it.build.version()))
+    let is_older_than_offers = index.handouts.is_none();
+    let info = index.workers.get(&gateway)?;
+    let new = that_fits(index, gateway, carried).filter(|_| is_older_than_offers)?;
+    let is_new = info.is_proving || is_coming(info, &new.build);
+    (!is_new).then_some(new)
+}
+
+pub fn that_fits<'a>(index: &Index, id: DeviceId, carried: &'a [Carried]) -> Option<&'a Carried> {
+    let info = index.workers.get(&id).filter(|info| info.online)?;
+    let (running, own) = (info.build.as_ref()?, read(&info.release)?);
+    let mut carried = carried.iter();
+    carried.find(|it| it.build.fits(running, own).is_ok())
 }
 
 const RESTARTS_WITHIN: Duration = Duration::from_secs(30);
@@ -92,45 +163,9 @@ pub fn unpacks(index: &Index, id: DeviceId) -> bool {
     build.is_some_and(|build| build.unpacks)
 }
 
-fn that_fit<'a>(
-    index: &Index,
-    id: DeviceId,
-    carried: &'a [Carried],
-) -> impl Iterator<Item = &'a Carried> {
-    let info = index.workers.get(&id).filter(|info| info.online);
-    let takes = info.and_then(|info| Some((info.build.clone()?, read(&info.release)?)));
-    let fits = move |it: &&Carried| {
-        let takes = takes.as_ref();
-        takes.is_some_and(|(running, own)| it.build.fits(running, *own).is_ok())
-    };
-    carried.iter().filter(fits)
-}
-
-pub fn can_send(
-    index: &Index,
-    gateway: Option<DeviceId>,
-    id: DeviceId,
-    carried: &[Carried],
-) -> bool {
-    let after = |gateway| after_its_gateway(index, gateway, id, carried).is_some();
-    to_send(index, gateway, id, carried).is_some() || gateway.is_some_and(after)
-}
-
-fn after_its_gateway<'a>(
-    index: &Index,
-    gateway: DeviceId,
-    id: DeviceId,
-    carried: &'a [Carried],
-) -> Option<&'a Carried> {
-    let first = that_fit(index, gateway, carried).next()?;
-    let mut fits = that_fit(index, id, carried);
-    fits.find(|it| gateway != id && it.build.version() <= first.build.version())
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sending {
-    Now,
-    InItsTurn,
+    Now(Percent),
     Asked,
 }
 
@@ -138,24 +173,37 @@ pub enum Sending {
 pub struct Asked {
     version: String,
     failed_at: Option<u64>,
+    handout: Option<Handout>,
 }
 
 impl Asked {
-    pub fn to_start(info: &WorkerInfo) -> Option<Self> {
-        let new = info.update.as_ref().filter(|_| info.online)?;
+    pub fn to_start(index: &Index, id: DeviceId) -> Option<Self> {
+        let info = index.workers.get(&id).filter(|info| info.online)?;
+        let handout = index.handouts.as_ref().and_then(|all| all.get(&id));
+        if let Some(handout) = handout {
+            return Some(Self {
+                version: handout.version.clone(),
+                failed_at: None,
+                handout: Some(handout.clone()),
+            });
+        }
+        let new = info.update.as_ref()?;
         Some(Self {
             version: new.version.clone(),
             failed_at: new.failed_at(),
+            handout: None,
         })
     }
 
-    pub fn goes_on(&mut self, info: Option<&WorkerInfo>) -> bool {
-        let now = info
-            .filter(|info| !info.is_proving)
-            .and_then(Self::to_start);
+    pub fn goes_on(&mut self, index: &Index, id: DeviceId) -> bool {
+        let is_proving = index.workers.get(&id).is_some_and(|info| info.is_proving);
+        let now = Self::to_start(index, id).filter(|_| !is_proving);
         let Some(now) = now.filter(|now| now.version == self.version) else {
             return false;
         };
+        if self.handout != now.handout {
+            return false;
+        }
         let has_failed = now.failed_at.is_some() && now.failed_at != self.failed_at;
         self.failed_at = now.failed_at;
         !has_failed
@@ -184,19 +232,17 @@ pub fn sign(update: &Update, sending: Option<Sending>, name: &str) -> Option<Sig
             act: None,
         })
     };
+    let updating = |percent| still(Shows::Updating, &format!("Updating, {percent}%"));
     match sending {
-        Some(Sending::Now) => return still(Shows::Updating, "Updating"),
+        Some(Sending::Now(percent)) => return updating(percent),
         _ if update.is_proving => {
             return still(Shows::Updating, "Updating. Making sure it works.");
         }
         Some(Sending::Asked) => return still(Shows::Updating, "Updating. It'll restart itself."),
-        Some(Sending::InItsTurn) => {
-            return still(
-                Shows::Waiting,
-                "Waiting for the gateway to update first. Keep this app open.",
-            );
-        }
         None => {}
+    }
+    if let Some(percent) = update.sending {
+        return updating(percent);
     }
     let Some(act) = update.act else {
         return update
@@ -204,9 +250,9 @@ pub fn sign(update: &Update, sending: Option<Sending>, name: &str) -> Option<Sig
             .then(|| still(Shows::Waiting, &update.words))?;
     };
     let words = match act {
-        Act::TryAgain => format!("Try again on {name}"),
+        Act::TryAgain if update.went_wrong => format!("Try again on {name}"),
+        Act::TryAgain => format!("{} Click to try now.", update.words),
         _ if update.starts_itself => format!("{} Click to update now.", update.words),
-        Act::SendAfterTheGateway => format!("Update {name} after the gateway. {}", update.words),
         _ if update.went_wrong => format!("Update {name}"),
         _ => format!("Update {name}. {}", update.words),
     };
@@ -243,22 +289,10 @@ pub fn went_back(info: &WorkerInfo, build: &Build) -> bool {
     })
 }
 
-fn without_this_app(
-    index: &Index,
-    gateway: Option<DeviceId>,
-    id: DeviceId,
-    info: &WorkerInfo,
-    now: u64,
-) -> Update {
-    if info.is_proving && info.online {
-        return Update {
-            is_proving: true,
-            ..Update::default()
-        };
-    }
+fn from_itself(index: &Index, info: &WorkerInfo, now: u64) -> Update {
     let is_automatic = !index.state.no_updates;
     let Some(new) = &info.update else {
-        return after_the_gateway(index, gateway, id, info);
+        return Update::default();
     };
     let went_wrong = info.online && new.went_wrong();
     let act = match went_wrong {
@@ -273,46 +307,13 @@ fn without_this_app(
         },
         act: act.filter(|_| info.online),
         is_proving: false,
-        is_behind: true,
+        sending: None,
         went_wrong,
         starts_itself: info.online && !went_wrong && (is_automatic || new.was_sent),
     }
 }
 
 const WHEN_ITS_BACK: &str = "Updates when it's back";
-
-fn after_the_gateway(
-    index: &Index,
-    gateway: Option<DeviceId>,
-    id: DeviceId,
-    info: &WorkerInfo,
-) -> Update {
-    let first = gateway.filter(|gateway| *gateway != id);
-    let Some((name, first)) = first.and_then(|gateway| {
-        let name = &index.state.devices.get(&gateway)?.name;
-        Some((name, index.workers.get(&gateway)?))
-    }) else {
-        return Update::default();
-    };
-    let offered = coming(first);
-    let updates_itself = !info.build.as_ref().is_some_and(|build| build.takes_any);
-    let (own, its) = (read(&info.release), read(&first.release));
-    let is_behind = own.is_some() && own < its.max(offered);
-    let has_to_wait = first.is_proving || own >= its;
-    let words = match (is_behind, info.online) {
-        _ if !updates_itself => String::new(),
-        (false, _) => String::new(),
-        (true, false) => WHEN_ITS_BACK.to_owned(),
-        (true, true) if has_to_wait => format!("Updates after {name}"),
-        (true, true) => String::new(),
-    };
-    Update {
-        starts_itself: info.online && !words.is_empty(),
-        words,
-        is_behind,
-        ..Update::default()
-    }
-}
 
 fn read(version: &str) -> Option<Version> {
     version.parse().ok()
@@ -345,20 +346,6 @@ pub fn seen(info: &AppInfo, now: u64) -> String {
         true => "Connected".to_owned(),
         false => format!("Seen {}", words::ago(info.seen_ms, now)),
     }
-}
-
-pub fn older_than_this_app(index: &Index, carried: &[Carried]) -> Vec<DeviceId> {
-    let is_older = |info: &WorkerInfo| {
-        let (Some(running), Some(own)) = (&info.build, read(&info.release)) else {
-            return false;
-        };
-        let news = |carried: &Carried| {
-            carried.build.fits(running, own).is_ok() && !is_coming(info, &carried.build)
-        };
-        info.online && carried.iter().any(news)
-    };
-    let older = index.workers.iter().filter(|(_, info)| is_older(info));
-    older.map(|(id, _)| *id).collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -494,6 +481,7 @@ pub(crate) mod tests {
     use meh_link::load::Room;
     use meh_link::shared::{Device, Project};
     use meh_proto::id::ProjectId;
+    use std::collections::BTreeMap;
 
     const NOW: u64 = 1_790_000_000_000;
 
@@ -573,12 +561,14 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn this_app_offers_what_the_device_would_take() {
+    fn an_older_gateway_gets_what_this_app_brings_and_workers_nothing() {
         let mut bench = Bench::new();
-        let first = bench.first;
+        let (first, second) = (bench.first, bench.second);
         let newer = "0.5.0-dev.142";
         assert_eq!(bench.says_with(first, newer).act, None, "it never said");
         bench.takes(first, "0.5.0-dev.141", true);
+        bench.takes(second, "0.5.0-dev.141", true);
+        assert_eq!(bench.says_with(second, newer), Update::default());
         let says = bench.says_with(first, newer);
         assert_eq!(says.words, "Build 142 is ready to install.");
         assert_eq!(says.act, Some(Act::Send));
@@ -586,6 +576,10 @@ pub(crate) mod tests {
         assert_eq!(says.words, "A different build 141 is ready to install.");
         assert_eq!(bench.says_with(first, "0.5.0-dev.141"), Update::default());
         assert_eq!(bench.says_with(first, "0.5.0-dev.140"), Update::default());
+        bench.index.handouts = Some(BTreeMap::new());
+        let says = bench.says_with(first, newer);
+        assert_eq!(says, Update::default(), "this one decides for itself");
+        bench.index.handouts = None;
         bench.at(first).online = false;
         assert_eq!(bench.says_with(first, newer).act, None);
 
@@ -596,9 +590,83 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_sign_says_what_a_click_does_or_what_its_waiting_for() {
+    fn a_device_says_what_the_gateway_says_about_it() {
         let mut bench = Bench::new();
         let (first, second) = (bench.first, bench.second);
+        bench.takes(second, "0.5.0-dev.141", true);
+        let mut shown = |handout: Handout| {
+            let version = "0.5.0-dev.142".to_owned();
+            let handout = Handout { version, ..handout };
+            bench.index.handouts = Some([(second, handout)].into());
+            let says = bench.says(second);
+            let sign = sign(&says, None, "gpu-01").unwrap();
+            (says.went_wrong, sign.shows, sign.act, sign.words)
+        };
+        let of = |step| Handout {
+            step,
+            percent: 40,
+            ..Handout::default()
+        };
+        let still = |shows, words: &str| (false, shows, None, words.to_owned());
+        assert_eq!(
+            shown(of(Step::Arriving)),
+            still(
+                Shows::Waiting,
+                "Build 142 is on its way to your gateway, 40%"
+            )
+        );
+        assert_eq!(
+            shown(of(Step::Sending)),
+            still(Shows::Updating, "Updating, 40%")
+        );
+        let after = Handout {
+            after: Some(first),
+            ..of(Step::Waiting)
+        };
+        assert_eq!(
+            shown(after),
+            still(Shows::Waiting, "Updates after linux-01")
+        );
+        assert_eq!(
+            shown(of(Step::Waiting)),
+            still(Shows::Waiting, "Build 142 is next")
+        );
+        let (_, shows, act, words) = shown(of(Step::Ready));
+        assert_eq!((shows, act), (Shows::Ready, Some(Act::Update)));
+        assert_eq!(words, "Update gpu-01. Build 142 is ready to install.");
+        let cut_off = Handout {
+            again_ms: Some(NOW),
+            ..of(Step::Waiting)
+        };
+        let (went_wrong, shows, act, words) = shown(cut_off.clone());
+        assert_eq!(
+            (went_wrong, shows, act),
+            (false, Shows::Waiting, Some(Act::TryAgain))
+        );
+        assert!(words.starts_with("Build 142 was cut off. Next try: "));
+        let failed = Handout {
+            problem: Some("the disk is full".into()),
+            ..cut_off
+        };
+        let (went_wrong, shows, act, words) = shown(failed);
+        assert_eq!(
+            (went_wrong, shows, act),
+            (true, Shows::Ready, Some(Act::TryAgain))
+        );
+        assert_eq!(words, "Try again on gpu-01");
+        let says = bench.says(second).words;
+        let why = "Build 142 couldn't be sent. The disk is full. Next try: ";
+        assert!(says.starts_with(why), "{says}");
+        assert!(!starts_now(&bench.index, second));
+
+        bench.at(second).online = false;
+        assert_eq!(bench.says(second).words, "Updates when it's back");
+    }
+
+    #[test]
+    fn a_sign_says_what_a_click_does_or_what_its_waiting_for() {
+        let mut bench = Bench::new();
+        let first = bench.first;
         let shown = |bench: &Bench, id| {
             let sign = sign(&bench.says(id), None, "linux-01")?;
             Some((sign.shows, sign.act, sign.words))
@@ -609,11 +677,9 @@ pub(crate) mod tests {
         let (shows, act, words) = shown(&bench, first).unwrap();
         assert_eq!((shows, act), (Shows::Waiting, Some(Act::Update)));
         assert_eq!(words, "0.4.4 is downloading. Click to update now.");
-        let (shows, act, words) = shown(&bench, second).unwrap();
-        assert_eq!((shows, act), (Shows::Waiting, None));
-        assert_eq!(words, "Updates after linux-01");
-        bench.at(second).online = false;
-        assert_eq!(shown(&bench, second), None, "its row says it's offline");
+        bench.at(first).online = false;
+        assert_eq!(shown(&bench, first), None, "its row says it's offline");
+        bench.at(first).online = true;
 
         bench.index.state.no_updates = true;
         let (shows, act, words) = shown(&bench, first).unwrap();
@@ -634,9 +700,9 @@ pub(crate) mod tests {
     fn a_device_asked_to_start_its_new_version_shows_it_until_something_comes_of_it() {
         let mut bench = Bench::new();
         let first = bench.first;
-        assert_eq!(Asked::to_start(bench.at(first)), None, "nothing is new");
+        assert_eq!(Asked::to_start(&bench.index, first), None, "nothing is new");
         bench.offer_failed(first, 1);
-        let asked = Asked::to_start(bench.at(first)).unwrap();
+        let asked = Asked::to_start(&bench.index, first).unwrap();
         let sign = sign(&bench.says(first), Some(Sending::Asked), "linux-01").unwrap();
         assert_eq!((sign.shows, sign.act), (Shows::Updating, None));
 
@@ -647,7 +713,7 @@ pub(crate) mod tests {
                     Some(at) => bench.offer_failed(first, *at),
                     None => bench.offer(first, *by, None),
                 }
-                asked.goes_on(Some(bench.at(first)))
+                asked.goes_on(&bench.index, first)
             };
             steps.iter().map(step).collect::<Vec<_>>()
         };
@@ -659,42 +725,51 @@ pub(crate) mod tests {
 
         bench.offer(first, None, None);
         bench.at(first).is_proving = true;
-        assert!(!asked.clone().goes_on(Some(bench.at(first))), "it started");
+        assert!(!asked.clone().goes_on(&bench.index, first), "it started");
         bench.at(first).is_proving = false;
         bench.at(first).online = false;
-        assert!(!asked.clone().goes_on(Some(bench.at(first))), "it restarts");
+        assert!(!asked.clone().goes_on(&bench.index, first), "it restarts");
         bench.at(first).online = true;
         bench.at(first).update = None;
-        assert!(!asked.clone().goes_on(Some(bench.at(first))), "it has it");
-        assert!(!asked.clone().goes_on(None));
+        assert!(!asked.clone().goes_on(&bench.index, first), "it has it");
+        bench.index.workers.remove(&first);
+        assert!(!asked.clone().goes_on(&bench.index, first));
+
+        let second = bench.second;
+        let mut handed = |step| {
+            let version = "0.4.4".to_owned();
+            let handout = Handout {
+                version,
+                step,
+                ..Handout::default()
+            };
+            bench.index.handouts = Some([(second, handout)].into());
+            bench.index.clone()
+        };
+        let ready = handed(Step::Ready);
+        let mut asked = Asked::to_start(&ready, second).unwrap();
+        assert!(asked.goes_on(&ready, second), "the gateway hasn't answered");
+        assert!(!asked.goes_on(&handed(Step::Waiting), second));
     }
 
     #[test]
     fn a_sign_follows_what_this_app_sends() {
         let mut bench = Bench::new();
-        let (first, second) = (bench.first, bench.second);
+        let first = bench.first;
         bench.takes(first, "0.5.0-dev.141", true);
-        bench.takes(second, "0.5.0-dev.141", true);
-        let shown = |id, sending| {
-            let update = bench.says_with(id, "0.5.0-dev.142");
-            sign(&update, sending, "linux-02").unwrap()
+        let shown = |sending| {
+            let update = bench.says_with(first, "0.5.0-dev.142");
+            sign(&update, sending, "linux-01").unwrap()
         };
-        let ready = shown(first, None);
+        let ready = shown(None);
         assert_eq!(
             ready.words,
-            "Update linux-02. Build 142 is ready to install."
+            "Update linux-01. Build 142 is ready to install."
         );
         assert_eq!((ready.shows, ready.act), (Shows::Ready, Some(Act::Send)));
-        let after = shown(second, None);
-        assert_eq!(
-            after.words,
-            "Update linux-02 after the gateway. Build 142 is ready to install."
-        );
-        assert_eq!(after.shows, Shows::Ready);
-        let queued = shown(second, Some(Sending::InItsTurn));
-        assert_eq!((queued.shows, queued.act), (Shows::Waiting, None));
-        let sending = shown(first, Some(Sending::Now));
+        let sending = shown(Some(Sending::Now(20)));
         assert_eq!((sending.shows, sending.act), (Shows::Updating, None));
+        assert_eq!(sending.words, "Updating, 20%");
     }
 
     #[test]
@@ -729,9 +804,8 @@ pub(crate) mod tests {
         let first = bench.first;
         bench.takes(first, "0.5.0-dev.141", true);
         let ours = carries("0.5.0-dev.142");
-        let offers = |bench: &Bench| {
-            !older_than_this_app(&bench.index, std::slice::from_ref(&ours)).is_empty()
-        };
+        let offers =
+            |bench: &Bench| to_send(&bench.index, first, std::slice::from_ref(&ours)).is_some();
         let waits = |sum: &str, rolled_back: Option<&str>| {
             Some(NewVersion {
                 version: "0.5.0-dev.142".into(),
@@ -753,43 +827,6 @@ pub(crate) mod tests {
         assert!(!went_back(bench.at(first), &ours.build));
         bench.at(first).update = waits(&ours.build.sum, Some(crashed));
         assert!(went_back(bench.at(first), &ours.build));
-    }
-
-    #[test]
-    fn the_gateway_gets_it_before_the_others() {
-        let mut bench = Bench::new();
-        let (first, second) = (bench.first, bench.second);
-        bench.takes(first, "0.5.0-dev.141", true);
-        bench.takes(second, "0.5.0-dev.141", true);
-        let newer = "0.5.0-dev.142";
-        let says = bench.says_with(second, newer);
-        assert_eq!(says.act, Some(Act::SendAfterTheGateway));
-        assert_eq!(says.words, "Build 142 is ready to install.");
-        bench.at(first).build = None;
-        let says = bench.says_with(second, newer);
-        assert_eq!(says.act, None, "its gateway would never have it");
-        bench.takes(first, newer, true);
-        assert_eq!(bench.says_with(second, newer).act, Some(Act::Send));
-        assert_eq!(bench.says(second).words, "", "it doesn't update by itself");
-    }
-
-    #[test]
-    fn every_older_device_is_counted_whichever_goes_first() {
-        let mut bench = Bench::new();
-        let (first, second) = (bench.first, bench.second);
-        bench.takes(first, "0.5.0-dev.141", true);
-        bench.takes(second, "0.5.0-dev.141", true);
-        let carried = [carries("0.5.0-dev.142")];
-        let older = |bench: &Bench| older_than_this_app(&bench.index, &carried);
-        assert_eq!(older(&bench).len(), 2);
-        bench.at(first).update = Some(NewVersion {
-            version: "0.5.0-dev.142".into(),
-            was_sent: true,
-            ..NewVersion::default()
-        });
-        assert_eq!(older(&bench), [second], "the first has it, and waits");
-        bench.at(second).online = false;
-        assert!(older(&bench).is_empty());
     }
 
     #[test]
@@ -975,43 +1012,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_gateway_goes_first_and_the_others_say_so() {
-        let mut bench = Bench::new();
-        let (first, second) = (bench.first, bench.second);
-        bench.offer(first, Some(NOW), None);
-        let says = bench.says(first);
-        assert!(
-            says.words
-                .starts_with("0.4.4 installs once nothing's running")
-        );
-        assert_eq!(says.act, Some(Act::Update));
-        assert_eq!(bench.says(second).words, "Updates after linux-01");
-        assert_eq!(bench.says(second).act, None);
-
-        *bench.at(first) = WorkerInfo {
-            online: true,
-            release: "0.4.4".into(),
-            is_proving: true,
-            ..WorkerInfo::default()
-        };
-        assert!(bench.says(first).is_proving);
-        assert_eq!(bench.says(second).words, "Updates after linux-01");
-
-        bench.at(first).is_proving = false;
-        assert_eq!(bench.says(second).words, "");
-        assert!(bench.says(second).is_behind);
-        bench.at(second).online = false;
-        assert_eq!(bench.says(second).words, "Updates when it's back");
-    }
-
-    #[test]
     fn builds_go_by_their_number() {
         let mut bench = Bench::new();
-        let (first, second) = (bench.first, bench.second);
+        let first = bench.first;
         bench.at(first).release = "0.5.0-dev.114+e3a62bd".into();
-        bench.at(second).release = "0.5.0-dev.99+698edcc".into();
-        assert!(bench.says(second).is_behind);
-        assert!(!bench.says(first).is_behind);
         bench.at(first).update = Some(NewVersion {
             version: "0.5.0-dev.120".into(),
             ..NewVersion::default()

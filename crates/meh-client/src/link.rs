@@ -1,20 +1,21 @@
 use crate::{
-    builds::Percent,
     carried::Carried,
     catching_up::{CatchUp, Stuck},
     copies::TURNS_AT_FIRST,
+    giving::{Give, Percent, percent},
     now_ms,
 };
 use meh_link::{
     answer::Request,
     api::{
-        AddProfiles, AddProject, BecomeWorker, ChatGptStarted, Expect, Expected, FinishChatGpt,
-        FinishSignIn, ForThread, FoundAccount, Index, MoveGateway, Moved, NewAccount, NewCode,
-        News, ProjectSource, PutAway, SetSecret, SignInStarted, StartChatGpt, StartSignIn,
-        StartThread, TakeSecrets, TerminalChunk, ThreadCommand, ThreadNews, TurnPage,
-        UnsavedFolder, WantCode, WorkerCommand, for_thread, for_worker, order,
+        AddProfiles, AddProject, AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ChatGptStarted,
+        Expect, Expected, FinishChatGpt, FinishSignIn, ForThread, FoundAccount, Index, MoveGateway,
+        Moved, NewAccount, NewCode, News, OfferBuilds, Offered, ProjectSource, PutAway, SetSecret,
+        SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeSecrets, TerminalChunk,
+        ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, WantCode, WorkerCommand,
+        for_thread, for_worker, order,
     },
-    build::{PART, pack},
+    build::{Build, PART},
     client::{Client, ClientError, Paired, can_reach},
     keys::DeviceKey,
     pairing::Bytes,
@@ -33,7 +34,7 @@ use meh_proto::{
 };
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -777,56 +778,125 @@ impl Link {
         self.ask(async move { client.tell_worker(worker, &command).await })
     }
 
-    pub fn send_build(
+    pub fn give(
         &self,
-        worker: DeviceId,
-        carried: Carried,
-        packed: bool,
+        give: Give,
+        asked_for: Option<DeviceId>,
         has_taken: impl Fn(Percent) + Send + Sync + 'static,
     ) -> Asked<()> {
         let link = self.clone();
         let span = tracing::info_span!(
-            "send_build",
-            sentry.op = "meh.send_build",
-            sentry.name = "send build",
+            "give_builds",
+            sentry.op = "meh.give_builds",
+            sentry.name = "give the gateway a newer mehd",
             otel.status_code = Empty,
             "error.type" = Empty,
-            meh.bytes = carried.build.size,
+            meh.bytes = Empty,
         );
-        let sending = async move {
-            let bytes = tokio::fs::read(&carried.path).await;
-            let bytes = bytes.map_err(ClientError::NoBuild)?;
-            let build = carried.build;
-            if bytes.len() as u64 != build.size {
-                let why = "it changed since this app opened. Restart the app first";
-                return Err(ClientError::NoBuild(std::io::Error::other(why)));
-            }
-            let whole = build.size;
-            let begin = for_worker::TakeBuild { build };
-            link.ask_worker_now(worker, begin).await?;
-            for (part, bytes) in bytes.chunks(PART).enumerate() {
-                let (at, size) = ((part * PART) as u64, bytes.len() as u64);
-                let bytes = match packed {
-                    true => pack(bytes).map_err(ClientError::NoBuild)?,
-                    false => bytes.to_vec(),
-                };
-                let bytes = Bytes(bytes);
-                let take = for_worker::TakePart { at, bytes, packed };
-                link.ask_worker_now(worker, take).await?;
-                has_taken(((at + size) * 100 / whole) as Percent);
-            }
-            Ok(())
-        };
-        self.ask(
-            async move {
-                let sent = sending.await;
-                if sent.is_err() {
-                    meh_telemetry::failed(&Span::current(), "not_sent");
+        let giving = async move {
+            let given = match give {
+                Give::Offer(carried) => link.offer(carried, asked_for, has_taken).await,
+                Give::Directly { carried, packed } => {
+                    link.send_directly(&carried, packed, has_taken).await
                 }
-                sent
+            };
+            if given.is_err() {
+                meh_telemetry::failed(&Span::current(), "not_given");
             }
-            .instrument(span),
-        )
+            given
+        };
+        self.ask(giving.instrument(span))
+    }
+
+    async fn offer(
+        &self,
+        carried: Vec<Carried>,
+        asked_for: Option<DeviceId>,
+        has_taken: impl Fn(Percent),
+    ) -> Result<()> {
+        let builds = carried.iter().map(|it| it.build.clone()).collect();
+        let offer = OfferBuilds { builds, asked_for };
+        let Offered { wants } = self.client.post("/v1/builds", &offer).await?;
+        let find = |sum: &String| carried.iter().find(|it| it.build.sum == *sum);
+        let wanted: Vec<_> = wants.iter().filter_map(find).collect();
+        let whole: u64 = wanted.iter().map(|it| it.build.size).sum();
+        Span::current().record("meh.bytes", whole);
+        let mut before = 0;
+        for carried in wanted {
+            let Build { sum, size, .. } = &carried.build;
+            let path = format!("/v1/builds/{sum}");
+            let mut parts = carried.open().await.map_err(ClientError::NoBuild)?;
+            let mut at = 0;
+            while at < *size {
+                has_taken(percent(before + at, whole));
+                let bytes = parts.packed(at).await.map_err(ClientError::NoBuild)?;
+                let (bytes, packed) = (Bytes(bytes), true);
+                let part = BuildPart { at, bytes, packed };
+                let taken: BuildTaken = self.client.post(&path, &part).await?;
+                if taken.at <= at {
+                    let why = std::io::Error::other("the gateway didn't take all of it");
+                    return Err(ClientError::NoBuild(why));
+                }
+                at = taken.at;
+            }
+            before += size;
+            has_taken(percent(before, whole));
+        }
+        Ok(())
+    }
+
+    async fn send_directly(
+        &self,
+        carried: &Carried,
+        packed: bool,
+        has_taken: impl Fn(Percent),
+    ) -> Result<()> {
+        let gateway = self.paired().gateway;
+        let build = carried.build.clone();
+        let whole = build.size;
+        let mut parts = carried.open().await.map_err(ClientError::NoBuild)?;
+        let begin = for_worker::TakeBuild { build };
+        self.ask_worker_now(gateway, begin).await?;
+        let mut at = 0;
+        while at < whole {
+            let bytes = match packed {
+                true => parts.packed(at).await,
+                false => parts.plain(at).await,
+            };
+            let bytes = Bytes(bytes.map_err(ClientError::NoBuild)?);
+            let take = for_worker::TakePart { at, bytes, packed };
+            self.ask_worker_now(gateway, take).await?;
+            at = whole.min(at + PART as u64);
+            has_taken(percent(at, whole));
+        }
+        Ok(())
+    }
+
+    pub fn update_devices(
+        &self,
+        mut devices: Vec<DeviceId>,
+        gateway_decides: bool,
+    ) -> Asked<BTreeMap<DeviceId, AskedUpdate>> {
+        let link = self.clone();
+        self.ask(async move {
+            if gateway_decides {
+                let asked = UpdateDevices { devices };
+                return link.client.post("/v1/updates", &asked).await;
+            }
+            let gateway = link.paired().gateway;
+            devices.sort_by_key(|id| *id == gateway);
+            let mut answers = BTreeMap::new();
+            for id in devices {
+                let started = link.ask_worker_now(id, for_worker::Update {}).await;
+                let answer = AskedUpdate {
+                    now: started.is_ok(),
+                    problem: started.err().map(|error| error.to_string()),
+                    ..AskedUpdate::default()
+                };
+                answers.insert(id, answer);
+            }
+            Ok(answers)
+        })
     }
 
     pub fn set_secret(&self, project: ProjectId, name: String, value: String) -> Asked<()> {

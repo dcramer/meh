@@ -171,6 +171,7 @@ impl Hub {
                 hub.connect(paired, cx);
             }
             hub.keep_app_updated(cx);
+            hub.keep_giving(cx);
             let wanted = hub.prefs.speech;
             hub.speech.update(cx, |speech, cx| speech.start(wanted, cx));
             hub.find_carried(cx);
@@ -398,7 +399,7 @@ impl Hub {
                 self.updates.follow(&self.index);
                 self.learn_addresses(cx);
                 self.clear_answered(cx);
-                self.send_builds(cx);
+                self.give_builds(cx);
                 self.keep_copies(is_back);
                 self.keep_index_soon(cx);
             }

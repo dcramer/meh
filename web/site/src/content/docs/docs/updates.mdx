@@ -29,10 +29,13 @@ Your agents depend on mehd, so it takes its time.
   ]}
 />
 
-**The app brings one too.** Each app comes with a mehd, and sends it to every device that has an older one: the gateway
-first, the others once it runs there. If you quit the app while it's sending, it shows how far it is and closes when
-that's done, or right away if you choose **Close anyway**. A device that didn't get all of it keeps what it has, and gets
-it the next time the app is open.
+**The app brings one too.** Each app comes with a mehd, and gives it to your gateway if anything of yours has an older
+one. The gateway checks it, updates itself first, and then sends it to the others, one after another. A device that's off
+gets it when it's back. If that fails, the gateway tries again after 10 minutes, and then waits longer each time, up to
+a day.
+
+Once the gateway has it, you can close the app. If you quit while it's still sending, it shows how far it is and closes
+when that's done, or right away if you choose **Close anyway**. Then the gateway gets it the next time an app is open.
 
 **New turns wait for it too,** so there's a moment when nothing is running. That goes for every turn on that device, also
 those agents start and those that go on after a wait. Their threads show how many others still have to finish, with two
@@ -88,8 +91,9 @@ automatically** to decide each time, or use [`meh update`](/docs/command/#runnin
 
 - **A device that can't reach meh.tools** gets the mehd that came with your app. If you turned off **Update
   automatically**, it has the same arrow. If several need it, **Update all** does the gateway first, then the others.
+  Updating one that needs a newer gateway updates the gateway too, once nothing's running there.
 - **A closed network** can have a mirror. Put its address in `MEH_RELEASES`, for the app and for mehd's service: on
   Linux with `systemctl --user edit mehd`. Agents still come from their makers.
 - **A build of your own** doesn't look for updates, but takes any newer one from an app you built, or
-  from a file with `meh update --from mehd`. An app with another
-  build of the same number sends it once, when it first sees the device. One that was rolled back isn't sent again.
+  from a file with `meh update --from mehd`. That goes through your gateway too, so it can't make a device newer than the
+  gateway. Another build of the same number is taken once. One that was rolled back isn't sent there again.

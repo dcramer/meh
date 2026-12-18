@@ -94,7 +94,7 @@ that are there. On a computer without a screen, `./dev install mehd` leaves out 
   run `meh update`. If none is running, it starts. On a new device it still has to be set up.
 
 Neither updates itself, so run it again for a newer one. The app also
-[sends its mehd to your other devices](#mehd-on-another-device), unless **Update automatically** is off.
+[gives its mehd to your gateway, which updates your other devices](#mehd-on-another-device), unless **Update automatically** is off.
 
 A mehd from a release only takes signed ones. To replace that, run `meh stop` first, which stops what's running.
 

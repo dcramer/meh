@@ -6,9 +6,9 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    builds::{Builds, By},
     carried::{self, Carried},
-    devices::{self, Asked},
+    devices::Asked,
+    giving::{Giving, REST},
     updater::{Prepared, Then, UpdateError, Updater},
 };
 use meh_link::{
@@ -39,7 +39,7 @@ pub struct AppUpdates {
     updater: Option<Arc<Updater>>,
     pub standing: Standing,
     pub carried: Vec<Carried>,
-    pub builds: Builds,
+    pub giving: Giving,
     asked: BTreeMap<DeviceId, (Asked, Task<()>)>,
     prepared: Option<Prepared>,
     work: Option<Task<()>>,
@@ -56,7 +56,7 @@ impl AppUpdates {
             updater: updater.map(Arc::new),
             standing,
             carried: vec![],
-            builds: Builds::default(),
+            giving: Giving::default(),
             asked: BTreeMap::new(),
             prepared: None,
             work: None,
@@ -71,13 +71,13 @@ impl AppUpdates {
 
     pub fn follow(&mut self, index: &Index) {
         self.asked
-            .retain(|id, (asked, _)| asked.goes_on(index.workers.get(id)));
+            .retain(|id, (asked, _)| asked.goes_on(index, *id));
     }
 }
 
 impl Hub {
     pub fn asked_to_start(&mut self, id: DeviceId, cx: &mut Context<Self>) {
-        let Some(asked) = self.index.workers.get(&id).and_then(Asked::to_start) else {
+        let Some(asked) = Asked::to_start(&self.index, id) else {
             return;
         };
         let gives_up = cx.spawn(async move |hub, cx| {
@@ -100,85 +100,73 @@ impl Hub {
             let _ = hub.update(cx, |hub, cx| {
                 hub.updates.carried = carried;
                 hub.prove_carried(cx);
-                hub.send_builds(cx);
+                hub.give_builds(cx);
                 cx.notify();
             });
         })
         .detach();
     }
 
-    pub fn update_from_here(
-        &mut self,
-        to: impl IntoIterator<Item = DeviceId>,
-        cx: &mut Context<Self>,
-    ) {
-        self.updates.builds.ask(to);
-        self.send_builds(cx);
+    pub fn update_from_here(&mut self, cx: &mut Context<Self>) {
+        self.updates.giving.ask();
+        self.give_builds(cx);
         cx.notify();
     }
 
-    pub fn send_builds(&mut self, cx: &mut Context<Self>) {
+    pub fn keep_giving(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |hub, cx| {
+            while hub.update(cx, |hub, cx| hub.give_builds(cx)).is_ok() {
+                cx.background_executor().timer(REST).await;
+            }
+        })
+        .detach();
+    }
+
+    pub fn give_builds(&mut self, cx: &mut Context<Self>) {
         let is_ready = self.status == Status::Online && self.leaving.is_none();
         let Some(link) = self.link.clone().filter(|_| is_ready) else {
             return;
         };
         let gateway = link.paired().gateway;
         let AppUpdates {
-            builds, carried, ..
+            giving, carried, ..
         } = &mut self.updates;
-        let now = meh_client::now_ms();
-        builds.look(&self.index, Some(gateway), carried, now);
-        for (id, carried) in builds.next(&self.index, Some(gateway), carried) {
-            let version = carried.build.version.clone();
-            tracing::info!(%id, version, "sending a device its new mehd");
-            let (tells, mut told) = unbounded_channel();
-            let sent = link.send_build(
-                id,
-                carried,
-                devices::unpacks(&self.index, id),
-                move |percent| {
-                    let _ = tells.send(percent);
-                },
-            );
-            cx.spawn(async move |hub, cx| {
-                while let Some(percent) = told.recv().await {
-                    let _ = hub.update(cx, |hub, cx| {
-                        if hub.updates.builds.has_taken(id, percent) {
-                            cx.notify();
-                        }
-                    });
-                }
-                let sent = sent.await;
+        let next = giving.next(&self.index, gateway, carried, meh_client::now_ms());
+        let Some(give) = next else {
+            return;
+        };
+        let (tells, mut told) = unbounded_channel();
+        let given = link.give(give, None, move |percent| {
+            let _ = tells.send(percent);
+        });
+        cx.spawn(async move |hub, cx| {
+            while let Some(percent) = told.recv().await {
                 let _ = hub.update(cx, |hub, cx| {
-                    hub.build_ended(id, gateway == id, sent.err(), cx);
+                    if hub.updates.giving.has_taken(percent) {
+                        cx.notify();
+                    }
                 });
-            })
-            .detach();
-        }
+            }
+            let given = given.await;
+            let _ = hub.update(cx, |hub, cx| hub.has_given(gateway, given.err(), cx));
+        })
+        .detach();
     }
 
-    fn build_ended(
-        &mut self,
-        id: DeviceId,
-        is_gateway: bool,
-        error: Option<ClientError>,
-        cx: &mut Context<Self>,
-    ) {
-        let now = meh_client::now_ms();
-        let builds = &mut self.updates.builds;
-        let by = builds.ended(id, error.is_none(), is_gateway, now);
+    fn has_given(&mut self, gateway: DeviceId, error: Option<ClientError>, cx: &mut Context<Self>) {
+        let was_asked = self.updates.giving.ended(meh_client::now_ms());
         if let Some(error) = error {
-            tracing::warn!("exception.message" = %error, %id, "couldn't send a device its new mehd");
-            if by == Some(By::You) {
+            tracing::warn!("exception.message" = %error, "couldn't give the gateway its new mehd");
+            if was_asked {
                 cx.emit(HubEvent::Problem(Problem {
-                    what: format!("Couldn't update {}", self.device_name(id)),
+                    what: format!("Couldn't update {}", self.device_name(gateway)),
                     why: self.why(&error),
                     again: None,
                 }));
             }
         }
         self.leave_if_done(cx);
-        self.send_builds(cx);
+        self.give_builds(cx);
         cx.notify();
     }
 
@@ -191,7 +179,7 @@ impl Hub {
             let proof = network.spawn(async move { updater.proof().await }).await;
             let _ = hub.update(cx, |hub, cx| {
                 carried::prove(&mut hub.updates.carried, proof.ok().flatten().as_ref());
-                hub.send_builds(cx);
+                hub.give_builds(cx);
                 cx.notify();
             });
         })

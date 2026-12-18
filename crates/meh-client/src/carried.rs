@@ -1,8 +1,15 @@
 use meh_link::{
-    build::{Build, KINDS, Proof, sum_of},
+    build::{Build, KINDS, PART, Proof, pack, sum_of},
     release::VERSION,
 };
-use std::path::{Path, PathBuf};
+use std::{
+    io::{self, SeekFrom},
+    path::{Path, PathBuf},
+};
+use tokio::{
+    fs::File,
+    io::{AsyncReadExt, AsyncSeekExt},
+};
 
 pub const BUILT_HERE: &str = match (cfg!(target_os = "macos"), cfg!(target_arch = "aarch64")) {
     (false, false) => KINDS[0],
@@ -15,6 +22,37 @@ pub const BUILT_HERE: &str = match (cfg!(target_os = "macos"), cfg!(target_arch 
 pub struct Carried {
     pub path: PathBuf,
     pub build: Build,
+}
+
+pub struct Parts {
+    file: File,
+    size: u64,
+}
+
+impl Carried {
+    pub async fn open(&self) -> io::Result<Parts> {
+        let file = File::open(&self.path).await?;
+        let size = self.build.size;
+        if file.metadata().await?.len() != size {
+            let why = "it changed since this app opened. Restart the app first";
+            return Err(io::Error::other(why));
+        }
+        Ok(Parts { file, size })
+    }
+}
+
+impl Parts {
+    pub async fn plain(&mut self, at: u64) -> io::Result<Vec<u8>> {
+        self.file.seek(SeekFrom::Start(at)).await?;
+        let left = self.size.saturating_sub(at).min(PART as u64);
+        let mut bytes = vec![0; usize::try_from(left).unwrap_or(PART)];
+        self.file.read_exact(&mut bytes).await?;
+        Ok(bytes)
+    }
+
+    pub async fn packed(&mut self, at: u64) -> io::Result<Vec<u8>> {
+        pack(&self.plain(at).await?)
+    }
 }
 
 pub fn all() -> Vec<Carried> {

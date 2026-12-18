@@ -5,6 +5,7 @@ mod load;
 
 use crate::{
     groups::Grouped,
+    hub::{Hub, HubEvent, Problem},
     logos,
     look::look,
     names::Named as _,
@@ -52,7 +53,6 @@ impl Shell {
         let listed = self.listed_devices(cx);
         let search = self.search_page(Page::Devices, listed.len(), window, cx);
         let hub = self.hub.read(cx);
-        let is_sending = hub.updates.builds.is_waiting();
         let ours = hub.prefs.tunnels.iter().map(|host| (host.clone(), None));
         let others = hub.prefs.other_tunnels.iter();
         let others = others.map(|other| (other.host.clone(), Some(other.name.clone())));
@@ -60,7 +60,7 @@ impl Shell {
         let add = ui::button("new-device", "Add device", Weight::Main, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.add_computer(window, cx)));
         let head = Head::new("Devices");
-        let head = match self.update_all(cx).filter(|_| !is_sending) {
+        let head = match self.update_all(cx) {
             Some(all) => head.action(all),
             None => head,
         };
@@ -126,24 +126,19 @@ impl Shell {
             Some((id, sign.act.filter(|_| sign.shows == Shows::Ready)?))
         };
         let ready: Vec<_> = workers.into_iter().filter_map(act).collect();
-        let is_theirs = |act| matches!(act, Act::Update | Act::TryAgain);
-        let (theirs, ours): (Vec<_>, Vec<_>) = ready.iter().partition(|(_, act)| is_theirs(*act));
-        let ids = |some: Vec<(DeviceId, Act)>| some.into_iter().map(|(id, _)| id);
-        let (theirs, ours): (Vec<_>, Vec<_>) = (ids(theirs).collect(), ids(ours).collect());
+        let sends = ready.iter().any(|(_, act)| *act == Act::Send);
+        let theirs = ready.iter().filter(|(_, act)| *act != Act::Send);
+        let theirs: Vec<_> = theirs.map(|(id, _)| *id).collect();
         (ready.len() > 1).then(|| {
             ui::button("update-all", "Update all", Weight::Plain, cx).on_click(cx.listener(
                 move |shell, _, window, cx| {
-                    shell.update_from_here(ours.clone(), cx);
-                    if !theirs.is_empty() {
-                        shell.update_devices(theirs.clone(), window, cx);
+                    if sends {
+                        shell.hub.update(cx, Hub::update_from_here);
                     }
+                    shell.update_devices(theirs.clone(), window, cx);
                 },
             ))
         })
-    }
-
-    fn update_from_here(&self, to: impl IntoIterator<Item = DeviceId>, cx: &mut Context<Self>) {
-        self.hub.update(cx, |hub, cx| hub.update_from_here(to, cx));
     }
 
     fn gateway(&self, cx: &App) -> Option<DeviceId> {
@@ -160,7 +155,9 @@ impl Shell {
     fn sign(&self, id: DeviceId, update: &Update, cx: &App) -> Option<Sign> {
         let hub = self.hub.read(cx);
         let asked = hub.updates.is_asked(id).then_some(Sending::Asked);
-        let sending = hub.updates.builds.of(id).or(asked);
+        let is_sent_here = hub.index.handouts.is_none() && self.gateway(cx) == Some(id);
+        let sent = hub.updates.giving.sent().filter(|_| is_sent_here);
+        let sending = sent.map(Sending::Now).or(asked);
         devices::sign(update, sending, &hub.device_name(id))
     }
 
@@ -171,7 +168,7 @@ impl Shell {
 
     fn sign_icon(&self, id: DeviceId, sign: Sign, cx: &Context<Self>) -> Stateful<Div> {
         let look = look(cx);
-        let key = SharedString::from(format!("update-{id}-{}", sign.words));
+        let key = SharedString::from(format!("update-{id}-{:?}", sign.shows));
         let (icon, colour) = match sign.shows {
             Shows::Ready => ("circle-arrow-up", look.text),
             Shows::Waiting => ("clock", look.faint),
@@ -209,14 +206,10 @@ impl Shell {
         act: Act,
         cx: &Context<Self>,
     ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-        let gateway = self.gateway(cx);
         cx.listener(move |shell, _, window, cx| {
             cx.stop_propagation();
             match act {
-                Act::Send => shell.update_from_here([id], cx),
-                Act::SendAfterTheGateway => {
-                    shell.update_from_here(gateway.into_iter().chain([id]), cx)
-                }
+                Act::Send => shell.hub.update(cx, Hub::update_from_here),
                 Act::Update | Act::TryAgain => shell.update_devices(vec![id], window, cx),
             }
         })
@@ -605,13 +598,17 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let running = ids.iter().map(|id| self.running_on(*id, cx));
+        let hub = self.hub.read(cx);
+        let starts = ids
+            .iter()
+            .filter(|id| devices::starts_now(&hub.index, **id));
+        let stops: Vec<_> = starts.filter(|id| self.running_on(**id, cx) > 0).collect();
+        let running = stops.iter().map(|id| self.running_on(**id, cx));
         let running = running.sum::<usize>() as u64;
         if running == 0 {
             return self.start_new_versions(&ids, window, cx);
         }
-        let hub = self.hub.read(cx);
-        let names: Vec<_> = ids.iter().map(|id| hub.device_name(*id)).collect();
+        let names: Vec<_> = stops.iter().map(|id| hub.device_name(**id)).collect();
         let (verb, they_stop) = match running {
             1 => ("is", "It stops, and goes"),
             _ => ("are", "They stop, and go"),
@@ -635,19 +632,43 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(link) = self.link(cx) else { return };
-        for id in ids {
-            let id = *id;
-            let asked = link.ask_worker(id, for_worker::Update {});
-            self.hub.update(cx, |hub, cx| hub.asked_to_start(id, cx));
-            self.ask_either(asked, window, cx, move |shell, started, _, cx| {
-                if let Err(why) = started {
-                    let name = shell.hub.read(cx).device_name(id);
-                    shell.hub.update(cx, |hub, cx| hub.didnt_start(id, cx));
-                    shell.failed(format!("Couldn't update {name}"), &why, cx);
+        let Some(link) = self.link(cx).filter(|_| !ids.is_empty()) else {
+            return;
+        };
+        let gateway_decides = self.hub.read(cx).index.handouts.is_some();
+        let asked = link.update_devices(ids.to_vec(), gateway_decides);
+        self.hub.update(cx, |hub, cx| {
+            ids.iter().for_each(|id| hub.asked_to_start(*id, cx));
+        });
+        let ids = ids.to_vec();
+        self.ask_either(asked, window, cx, move |shell, answers, _, cx| {
+            let answers = match answers {
+                Ok(answers) => answers,
+                Err(why) => {
+                    for id in &ids {
+                        shell.hub.update(cx, |hub, cx| hub.didnt_start(*id, cx));
+                    }
+                    let hub = shell.hub.read(cx);
+                    let names: Vec<_> = ids.iter().map(|id| hub.device_name(*id)).collect();
+                    let what = format!("Couldn't update {}", words::all(&names));
+                    return shell.failed(what, &why, cx);
                 }
-            });
-        }
+            };
+            for (id, answer) in answers {
+                let Some(problem) = answer.problem else {
+                    continue;
+                };
+                let name = shell.hub.read(cx).device_name(id);
+                shell.hub.update(cx, |hub, cx| {
+                    hub.didnt_start(id, cx);
+                    cx.emit(HubEvent::Problem(Problem {
+                        what: format!("Couldn't update {name}"),
+                        why: sentence(&problem),
+                        again: None,
+                    }));
+                });
+            }
+        });
     }
 
     fn render_tags(

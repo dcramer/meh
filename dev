@@ -32,7 +32,7 @@ The app is windows, linux or mac. Without one it's this computer's: on Linux in 
 that's windows, and it opens on your Windows desktop.
 
 The app also gets a mehd of this build for every kind of device, or on a Mac only for this Mac's kind.
-Add device puts it there, and the ones that have an older one get it by themselves, the gateway first.
+Add device puts it there, and the app gives it to your gateway, which updates the others by itself.
 --release builds it the way people get it. Anything after -- goes to the app:
 ./dev run windows -- --gallery
 USAGE

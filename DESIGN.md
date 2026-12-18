@@ -216,7 +216,7 @@ corporate. It's stiff, or it explains the plumbing:
 | Nothing needs you. Meh. | You're all caught up! 🎉 |
 | It's late. This can run while you sleep. | Unlock 24/7 productivity |
 | Updating | Updating. This app is sending it. |
-| Waiting for the gateway to update first. Keep this app open. | It goes after the gateway. |
+| Updates after atlas | It goes after the gateway. |
 | 0.4.4 crashed, so meh rolled it back. | 0.4.4 crashed, so it went back. |
 | Its sign-in expired | Its sign-in ran out |
 | No matches. | None by that name. |

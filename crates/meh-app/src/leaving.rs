@@ -8,7 +8,7 @@ use crate::{
     ui::{self, Weight},
 };
 use gpui_kit::*;
-use meh_client::{builds::Percent, words};
+use meh_client::giving::Percent;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Leaving {
@@ -66,7 +66,7 @@ impl Hub {
     }
 
     fn wait_to_leave(&mut self, how: Leaving, cx: &mut Context<Self>) -> bool {
-        let waits = self.updates.builds.is_sending();
+        let waits = self.updates.giving.sent().is_some();
         if waits {
             self.leaving = Some(how);
             cx.notify();
@@ -75,7 +75,7 @@ impl Hub {
     }
 
     pub fn leave_if_done(&mut self, cx: &mut Context<Self>) {
-        if !self.updates.builds.is_sending() {
+        if self.updates.giving.sent().is_none() {
             self.leave_anyway(cx);
         }
     }
@@ -96,7 +96,7 @@ impl Hub {
 
     pub fn stay(&mut self, cx: &mut Context<Self>) {
         self.leaving = None;
-        self.send_builds(cx);
+        self.give_builds(cx);
         cx.notify();
     }
 }
@@ -120,20 +120,10 @@ impl Shell {
         let look = look(cx);
         let hub = self.hub.read(cx);
         let how = hub.leaving?;
-        let sending = hub.updates.builds.sending();
-        let sending: Vec<_> = sending
-            .map(|(id, percent)| (hub.device_name(id), percent))
-            .collect();
-        let what = match sending.as_slice() {
-            [(name, _)] => name.clone(),
-            many => words::count(many.len() as u64, "device"),
-        };
-        let title = format!("Still updating {what}");
-        let bars = sending
-            .into_iter()
-            .enumerate()
-            .map(|(at, (name, percent))| bar(at, name, percent, cx));
-        let bars: Vec<_> = bars.collect();
+        let percent = hub.updates.giving.sent().unwrap_or(100);
+        let gateway = hub.gateway_name();
+        let title = format!("Still sending {gateway} an update");
+        let bar = bar(gateway, percent, cx);
         let stays = ui::button("stay", "Cancel", Weight::Plain, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)));
         let leaves = ui::button("leave", how.anyway(), Weight::Plain, cx).on_click(cx.listener(
@@ -156,14 +146,7 @@ impl Shell {
                     .child(title),
             )
             .child(div().text_color(look.quiet).child(how.then()))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .pt(px(8.))
-                    .children(bars),
-            )
+            .child(div().pt(px(8.)).child(bar))
             .child(
                 div()
                     .flex()
@@ -178,11 +161,11 @@ impl Shell {
     }
 }
 
-fn bar(at: usize, name: String, percent: Percent, cx: &App) -> AnyElement {
+fn bar(name: String, percent: Percent, cx: &App) -> AnyElement {
     let look = look(cx);
     let says = format!("{percent}%");
     div()
-        .id(("sending", at))
+        .id("sending")
         .role(Role::ProgressIndicator)
         .named(format!("{name}, {says}"))
         .flex()

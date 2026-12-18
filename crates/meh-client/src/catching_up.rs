@@ -1,6 +1,7 @@
 use crate::{
     carried::Carried,
     devices,
+    giving::Give,
     link::Link,
     setup::{self, LocalError},
     wsl,
@@ -114,22 +115,38 @@ async fn catch_up(
         return Err(refused(why));
     }
     let before = index.workers.get(&own).cloned().unwrap_or_default();
-    let is_updating = match devices::to_send(&index, Some(own), own, carried) {
-        Some(newer) => link
-            .send_build(own, newer.clone(), devices::unpacks(&index, own), |_| {})
-            .await
-            .map(|()| true)?,
-        None => match (start_what_is_out(link, own).await, here) {
+    let packed = devices::unpacks(&index, own);
+    let newer = devices::that_fits(&index, own, carried).cloned();
+    let gives = newer.map(|carried| match index.handouts {
+        Some(_) => Give::Offer(vec![carried]),
+        None => Give::Directly { carried, packed },
+    });
+    let mut why =
+        "this app has no newer one that fits it. Update it there, then try again".to_owned();
+    let given = match gives {
+        Some(give) => match link.give(give, Some(own), |_| {}).await {
+            Ok(()) => true,
+            Err(ClientError::Refused {
+                status: 409,
+                message,
+            }) => {
+                why = message;
+                false
+            }
+            Err(error) => return Err(error),
+        },
+        None => false,
+    };
+    let is_updating = given
+        || match (start_what_is_out(link, own).await, here) {
             (Err(error), None) => return Err(error),
             (started, _) => started.unwrap_or(false),
-        },
-    };
+        };
     if is_updating {
         return in_time(changed(link, own, &before)).await;
     }
     let Some(here) = here else {
-        let why = "this app has no newer one that fits it. Update it there, then try again";
-        return Err(refused(why.into()));
+        return Err(refused(why));
     };
     start_here(here.clone()).await?;
     in_time(answers(link, own)).await
@@ -203,6 +220,9 @@ async fn changed(link: &Link, own: DeviceId, before: &WorkerInfo) -> Result<(), 
         if let Some(why) = why_it_failed_again(now, &mut failed) {
             return Err(refused(why));
         }
+        if let Some(why) = why_it_wasnt_handed_out(&index, own) {
+            return Err(refused(why));
+        }
     }
 }
 
@@ -223,6 +243,10 @@ fn why_it_failed_again(now: &WorkerInfo, known: &mut Option<u64>) -> Option<Stri
     let is_new = failed != std::mem::replace(known, failed);
     let update = now.update.as_ref().filter(|_| is_new)?;
     update.why_it_failed()
+}
+
+fn why_it_wasnt_handed_out(index: &Index, own: DeviceId) -> Option<String> {
+    index.handouts.as_ref()?.get(&own)?.problem.clone()
 }
 
 #[cfg(test)]

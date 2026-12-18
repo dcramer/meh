@@ -1,5 +1,4 @@
 pub mod browser;
-pub mod builds;
 pub mod cache;
 pub mod carried;
 pub mod catching_up;
@@ -14,6 +13,7 @@ pub mod fence;
 pub mod find;
 pub mod folders;
 pub mod frames;
+pub mod giving;
 pub mod holds;
 pub mod installer;
 pub mod licenses;
