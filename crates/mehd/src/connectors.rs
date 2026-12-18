@@ -1,6 +1,8 @@
 use crate::{
-    log_error, now_ms,
-    proxy::{Cause, Refusal, plain_name},
+    log_error,
+    mcp::{Cause, Refusal},
+    now_ms,
+    proxy::plain_name,
     worker::Worker,
 };
 use meh_link::{

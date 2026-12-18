@@ -15,6 +15,7 @@ pub mod link;
 mod load;
 pub mod log;
 mod machine;
+mod mcp;
 mod migrate;
 pub mod moving;
 mod names;

@@ -1,8 +1,8 @@
 use crate::{
     adapter::{Host, Work},
+    mcp::Refusal,
     problem::{self, Problem},
     processes::{self, Environment},
-    proxy::Refusal,
 };
 use meh_proto::id::ThreadId;
 use serde::{Deserialize, Serialize};

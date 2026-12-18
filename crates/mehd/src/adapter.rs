@@ -14,8 +14,8 @@ mod title;
 
 use crate::{
     install,
+    mcp::Refusal,
     processes::{self, Environment},
-    proxy::Refusal,
     rpc::RpcError,
 };
 use meh_proto::{

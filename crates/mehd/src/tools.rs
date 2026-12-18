@@ -7,10 +7,10 @@ use crate::{
     adapter::{Host, Work},
     desk::Desk,
     log_error,
+    mcp::Refusal,
     names::{self, Named},
     new_thread, now_ms,
     problem::{self, Exit, Problem},
-    proxy::Refusal,
     traced,
     words::{self, say},
 };
