@@ -271,7 +271,7 @@ impl Config {
                 client::pair_once_let_in(&address, &code, introduction, machine).await?
             }
         };
-        key.replace(&home.0.join("device.key"))?;
+        let _kept = key.replace(&home.0.join("device.key"))?;
         self.device = device;
         self.role = Role::Worker {
             paired: Box::new(paired),

@@ -85,12 +85,16 @@ pub struct SignIn {
     pub device: DeviceId,
     pub challenge: Bytes,
     pub signature: Bytes,
+    #[serde(default)]
+    pub receipt: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
 pub struct Token {
     pub token: String,
     pub expires_in_ms: u64,
+    #[serde(default)]
+    pub receipt: Option<String>,
 }
 
 pub fn proof_of_key(gateway: DeviceId, challenge: &Bytes) -> Vec<u8> {

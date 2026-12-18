@@ -122,6 +122,7 @@ impl Gateway {
             Json(Token {
                 token: "in".into(),
                 expires_in_ms: 600_000,
+                receipt: None,
             })
         };
         let app = Router::new()

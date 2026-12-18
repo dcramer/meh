@@ -183,7 +183,7 @@ impl Folder {
         DeviceKey::load_or_create(&self.0.join("device.key"))
     }
 
-    pub fn keep_key(&self, key: &DeviceKey) -> io::Result<()> {
+    pub fn keep_key(&self, key: &DeviceKey) -> io::Result<DeviceKey> {
         std::fs::create_dir_all(&self.0)?;
         key.replace(&self.0.join("device.key"))
     }
@@ -219,10 +219,11 @@ mod tests {
     fn a_new_key_takes_the_place_of_the_one_before() {
         let folder = folder();
         let new = DeviceKey::generate();
-        folder.keep_key(&new).unwrap();
+        let kept = folder.keep_key(&new).unwrap();
+        assert_eq!(kept.file(), folder.key().unwrap().file());
         assert_eq!(folder.key().unwrap().public(), new.public());
         let newer = DeviceKey::generate();
-        folder.keep_key(&newer).unwrap();
+        let _kept = folder.keep_key(&newer).unwrap();
         assert_eq!(folder.key().unwrap().public(), newer.public());
         #[cfg(unix)]
         {

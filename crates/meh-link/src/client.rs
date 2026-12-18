@@ -5,6 +5,7 @@ use crate::{
     },
     keys::{DeviceKey, PublicKey, Purpose},
     pairing::{Bytes, CODE_LIFETIME_MS, Code, Fingerprint, Introduction, Joining, PairError},
+    receipt::Receipts,
     release::Version,
     shared::State,
     tls,
@@ -681,15 +682,25 @@ impl Client {
 
     async fn sign_in(&self, way: &Way) -> Result<Token> {
         let Way { http, address, .. } = way;
+        let key = &self.0.key;
+        let receipts = match key.file() {
+            Some(file) => Some(Receipts::beside(file, key.public()).await),
+            None => None,
+        };
         let Challenge { challenge } = post(http, address, "/v1/challenge", &()).await?;
         let proof = proof_of_key(self.0.paired.gateway, &challenge);
-        let signature = Bytes(self.0.key.sign(Purpose::SignIn, &proof));
+        let signature = Bytes(key.sign(Purpose::SignIn, &proof));
         let sign_in = SignIn {
             device: self.0.paired.device,
             challenge,
             signature,
+            receipt: receipts.as_ref().map(Receipts::last),
         };
-        post(http, address, "/v1/token", &sign_in).await
+        let mut token: Token = post(http, address, "/v1/token", &sign_in).await?;
+        if let (Some(receipts), Some(new)) = (receipts, token.receipt.take()) {
+            receipts.keep(new);
+        }
+        Ok(token)
     }
 }
 

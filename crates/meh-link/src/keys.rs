@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
+    sync::Arc,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,7 +80,11 @@ impl<'de> Deserialize<'de> for PublicKey {
 }
 
 #[derive(Clone)]
-pub struct DeviceKey(SigningKey);
+#[must_use]
+pub struct DeviceKey {
+    key: SigningKey,
+    file: Option<Arc<PathBuf>>,
+}
 
 impl PublicKey {
     pub fn thumbprint(&self) -> String {
@@ -93,7 +98,21 @@ impl PublicKey {
 
 impl DeviceKey {
     pub fn generate() -> Self {
-        Self(SigningKey::from_bytes(&rand::random()))
+        Self {
+            key: SigningKey::from_bytes(&rand::random()),
+            file: None,
+        }
+    }
+
+    pub fn file(&self) -> Option<&Path> {
+        self.file.as_deref().map(PathBuf::as_path)
+    }
+
+    fn kept_in(self, path: &Path) -> Self {
+        Self {
+            file: Some(Arc::new(path.to_owned())),
+            ..self
+        }
     }
 
     pub fn load_or_create(path: &Path) -> io::Result<Self> {
@@ -102,12 +121,13 @@ impl DeviceKey {
                 let bytes: [u8; 32] = bytes
                     .try_into()
                     .map_err(|_| io::Error::other(format!("{} is damaged", path.display())))?;
-                Ok(Self(SigningKey::from_bytes(&bytes)))
+                let key = SigningKey::from_bytes(&bytes);
+                Ok(Self { key, file: None }.kept_in(path))
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let key = Self::generate();
-                write_private(path, key.0.as_bytes())?;
-                Ok(key)
+                write_private(path, key.key.as_bytes())?;
+                Ok(key.kept_in(path))
             }
             Err(error) => Err(error),
         }
@@ -120,16 +140,17 @@ impl DeviceKey {
         }
     }
 
-    pub fn replace(&self, path: &Path) -> io::Result<()> {
-        replace_private(path, self.0.as_bytes())
+    pub fn replace(&self, path: &Path) -> io::Result<Self> {
+        replace_private(path, self.key.as_bytes())?;
+        Ok(self.clone().kept_in(path))
     }
 
     pub fn public(&self) -> PublicKey {
-        PublicKey(self.0.verifying_key().to_bytes())
+        PublicKey(self.key.verifying_key().to_bytes())
     }
 
     pub fn sign(&self, purpose: Purpose, message: &[u8]) -> Vec<u8> {
-        self.0.sign(&purpose.wrap(message)).to_bytes().to_vec()
+        self.key.sign(&purpose.wrap(message)).to_bytes().to_vec()
     }
 }
 

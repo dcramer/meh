@@ -231,7 +231,7 @@ impl Hub {
         wsl: Option<wsl::InWsl>,
         cx: &mut Context<Self>,
     ) -> std::io::Result<()> {
-        self.folder.keep_key(&key)?;
+        let key = self.folder.keep_key(&key)?;
         if let Some(before) = self.prefs.paired.clone() {
             let address = self.link.as_ref().and_then(Link::address);
             let address = address.or_else(|| before.addresses.first().cloned());

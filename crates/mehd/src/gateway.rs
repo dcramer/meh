@@ -9,6 +9,7 @@ mod handing;
 pub mod http;
 pub mod kept;
 mod prs;
+mod receipts;
 mod search;
 mod sign_in;
 mod store;
@@ -59,6 +60,7 @@ use meh_proto::{
     profile::{Account, Model},
     quota::Reading,
 };
+use receipts::Receipts;
 use serde_json::Value;
 pub(crate) use sign_in::random;
 use std::{
@@ -162,6 +164,7 @@ struct Core {
     offer: Option<Offer>,
     attempts: HashMap<String, Attempt>,
     used_challenges: Used,
+    receipts: Receipts,
     tokens: HashMap<String, (DeviceId, Instant)>,
     sessions: HashMap<DeviceId, watch::Sender<()>>,
     links: HashMap<DeviceId, Link>,
@@ -431,6 +434,7 @@ impl Gateway {
             handouts: Some(BTreeMap::new()),
         };
         let builds = Builds::open(dir, &store)?;
+        let receipts = Receipts::open(&store)?;
         let core = Core {
             shared,
             store,
@@ -438,6 +442,7 @@ impl Gateway {
             offer: None,
             attempts: HashMap::new(),
             used_challenges: Used::default(),
+            receipts,
             tokens: HashMap::new(),
             sessions: HashMap::new(),
             links: HashMap::new(),
@@ -887,7 +892,29 @@ impl Gateway {
         Ok(Token {
             token,
             expires_in_ms: TOKEN_LIFE.as_millis() as u64,
+            receipt: self.receipt_for(&mut core, sign_in),
         })
+    }
+
+    pub fn odd_sign_ins(&self, device: DeviceId) -> u32 {
+        self.core().receipts.odd_in_a_row(device)
+    }
+
+    fn receipt_for(&self, core: &mut Core, sign_in: &SignIn) -> Option<String> {
+        let device = sign_in.device;
+        if device == self.0.own {
+            return None;
+        }
+        let shown = sign_in.receipt.as_deref();
+        let checked = core.receipts.check(&core.store, device, shown);
+        let checked = checked.inspect_err(|error| {
+            meh_telemetry::report!(error, "couldn't save a device's receipt");
+        });
+        let checked = checked.ok()?;
+        if let Some((odd, in_a_row)) = checked.odd {
+            tracing::warn!(%device, in_a_row, "{}", odd.words());
+        }
+        checked.receipt
     }
 
     fn who_has(&self, token: &str) -> Result<(DeviceId, watch::Receiver<()>)> {
@@ -1256,6 +1283,9 @@ impl Gateway {
         core.offer = None;
         core.attempts.clear();
         core.sessions.remove(&device);
+        if let Err(error) = core.receipts.forget(&core.store, device) {
+            meh_telemetry::report!(&error, "couldn't forget a device's receipt");
+        }
         core.links.remove(&device);
         core.adding.remove(&device);
         let gone = core.index.workers.remove(&device);

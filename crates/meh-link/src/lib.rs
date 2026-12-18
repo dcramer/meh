@@ -10,6 +10,7 @@ pub mod notice;
 pub mod pairing;
 pub mod place;
 pub mod pretend;
+mod receipt;
 pub mod recent;
 pub mod release;
 pub mod search;

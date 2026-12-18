@@ -57,6 +57,7 @@ mod adding;
 mod builds;
 mod github;
 mod guarded;
+mod receipts;
 mod search;
 
 struct Echo(mpsc::UnboundedSender<Output>);

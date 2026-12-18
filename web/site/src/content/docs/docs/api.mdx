@@ -93,8 +93,13 @@ If somebody sits in between, the two sides see different certificates and this f
 
 `POST /v1/challenge` gives `{"challenge"}`, good for a minute. Sign these bytes with your
 device's key: `meh sign-in v1`, a zero byte, the gateway's ID, a zero byte, the challenge.
-Send `POST /v1/token` `{"device", "challenge", "signature"}` and get
-`{"token", "expires_in_ms"}`.
+Send `POST /v1/token` `{"device", "challenge", "signature", "receipt"}` and get
+`{"token", "expires_in_ms", "receipt"}`.
+
+The receipt is how the gateway notices that two devices have the same key. Keep each one before you use the token, show
+it at the next sign-in, and send `""` while you have none. Programs that share a key share its receipt too, so let only
+one of them sign in at a time. If an answer gets lost, the last receipt still works. For now, a wrong one is only noted in
+mehd's log, and you're let in. Leave the field out if you don't keep receipts.
 
 Send the token as `Authorization: Bearer …` with everything below. It lasts 10 minutes.
 

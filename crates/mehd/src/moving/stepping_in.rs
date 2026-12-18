@@ -67,8 +67,7 @@ async fn join(
     let code: Code = code
         .parse()
         .map_err(|_| refuse("that isn't a code".into()))?;
-    let key = DeviceKey::generate();
-    key.replace(&next_key(home))?;
+    let key = DeviceKey::generate().replace(&next_key(home))?;
     let mut config = Config::load(home)?;
     let introduction = Introduction {
         id: DeviceId::made_at(now_ms()),
