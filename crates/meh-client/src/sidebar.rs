@@ -2,6 +2,7 @@ use crate::{
     find::{is_many, score},
     folders, project_name,
     search::Typed,
+    system::{System, device_icon},
     words,
 };
 use meh_link::api::{Index, Listed, family};
@@ -500,6 +501,23 @@ pub enum Place {
     Connector(ConnectorId),
     Device(DeviceId),
     ProjectSettings(ProjectId),
+}
+
+impl Place {
+    pub fn icon(self, index: &Index) -> Option<&'static str> {
+        Some(match self {
+            Self::Thread(_) => return None,
+            Self::Project(_) => "folder",
+            Self::NewThread => "square-pen",
+            Self::Archived => "archive",
+            Self::AddProject => "folder-plus",
+            Self::AddComputer => "server",
+            Self::Keys => "keyboard",
+            Self::Connector(_) => "plug",
+            Self::Device(id) => device_icon(index, id, System::of(index, id)),
+            Self::Settings(_) | Self::Profile(_) | Self::ProjectSettings(_) => "settings",
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

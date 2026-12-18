@@ -7,6 +7,7 @@ struct NewThreadScreen: View {
     @State private var project: String?
     @State private var starting = false
     @State private var trouble: String?
+    @Environment(\.bleed) private var bleed
     @FocusState private var typing: Bool
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
@@ -22,60 +23,17 @@ struct NewThreadScreen: View {
                             .foregroundStyle(look.quiet)
                             .fixedSize(horizontal: false, vertical: true)
                     } else {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Project")
-                                .font(.sans(Size.note, .semibold))
-                                .foregroundStyle(look.quiet)
-                            Menu {
-                                ForEach(gateway.projects) { one in
-                                    Button(one.name) { project = one.id }
-                                }
-                            } label: {
-                                HStack {
-                                    Text(chosen?.name ?? "Pick one")
-                                        .font(.control)
-                                        .foregroundStyle(look.text)
-                                    Spacer()
-                                    Image(systemName: "chevron.up.chevron.down")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(look.quiet)
-                                }
-                                .padding(.horizontal, 12)
-                                .frame(height: Size.row)
-                                .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.control))
-                            }
-                            .menuIndicator(.hidden)
-                            .menuStyle(.button)
-                            .buttonStyle(.plain)
-                            .named("Project")
-                        }
-                        TextField(
-                            "Message", text: typed,
-                            prompt: Text("What should we work on?").foregroundStyle(look.quiet),
-                            axis: .vertical
-                        )
-                        .font(.reading)
-                        .foregroundStyle(look.text)
-                        .lineLimit(5...12)
-                        .focused($typing)
-                        .padding(14)
-                        .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.frame))
-                        .overlay(RoundedRectangle(cornerRadius: Rounded.frame).stroke(look.line))
-                        .named("Message")
-                        if let trouble {
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                MarkView(mark: .failed)
-                                Text(trouble)
-                                    .font(.control)
-                                    .foregroundStyle(look.text)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        MainButton(words: starting ? "Starting" : "Start", busy: starting, action: start)
-                            .disabled(chosen == nil || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || starting)
+                        Text(gateway.greeting)
+                            .font(.greeting)
+                            .foregroundStyle(look.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 24)
+                            .accessibilityAddTraits(.isHeader)
+                        composer
+                        if let trouble { FailedLine(words: trouble) }
                     }
                 }
-                .padding(16)
+                .padding(Layout.margin)
                 .frame(maxWidth: Layout.form)
                 .frame(maxWidth: .infinity)
             }
@@ -83,11 +41,59 @@ struct NewThreadScreen: View {
         }
         .background(look.ink)
         .onAppear {
-            if project == nil {
-                project = gateway.projects.first { $0.id == lastProject }?.id ?? gateway.projects.first?.id
-            }
             if let words = Shot.asked?.typed { gateway.type(words, in: Gateway.newThread) }
         }
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            TextField(
+                "Message", text: typed,
+                prompt: Text("What should we work on?").foregroundStyle(look.quiet),
+                axis: .vertical
+            )
+            .font(.reading)
+            .foregroundStyle(look.text)
+            .lineLimit(3...12)
+            .focused($typing)
+            .padding(.horizontal, bleed)
+            .padding(.top, 12)
+            .named("Message")
+            HStack(spacing: 8) {
+                projects
+                Spacer(minLength: 0)
+                SendButton(
+                    isOff: chosen == nil || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || starting,
+                    action: start)
+            }
+            .padding(.leading, 2)
+        }
+        .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.frame))
+        .padding(.horizontal, -bleed)
+    }
+
+    private var projects: some View {
+        Menu {
+            ForEach(gateway.projects) { one in
+                Button(one.name) { project = one.id }
+            }
+        } label: {
+            HStack(spacing: 7) {
+                Icon(name: "folder").foregroundStyle(look.quiet)
+                Text(chosen?.name ?? "Choose a project")
+                    .font(.control)
+                    .foregroundStyle(look.text)
+                    .lineLimit(1)
+                Icon(name: "chevron-down", size: 12).foregroundStyle(look.quiet)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: Size.row)
+            .contentShape(Rectangle())
+        }
+        .menuIndicator(.hidden)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .named("Project")
     }
 
     private var text: String { gateway.drafts[Gateway.newThread, default: ""] }
@@ -98,10 +104,12 @@ struct NewThreadScreen: View {
 
     private var chosen: ProjectInfo? {
         gateway.projects.first { $0.id == project }
+            ?? gateway.projects.first { $0.id == lastProject }
+            ?? gateway.projects.first
     }
 
     private func start() {
-        guard let project else { return }
+        guard let project = chosen?.id else { return }
         starting = true
         trouble = nil
         gateway.keepDrafts()

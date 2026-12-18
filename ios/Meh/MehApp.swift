@@ -60,9 +60,11 @@ struct Root: View {
             }
         }
         .environment(\.look, look)
+        .tint(look.text)
         .preferredColorScheme(chosen)
         .onChange(of: scheme) { gateway.tell(["ask": "theme", "theme": scheme == .dark ? "dark" : "light"]) }
         .onChange(of: gateway.hasView) { placeFirst() }
+        .onChange(of: gateway.threads.isEmpty) { placeFirst() }
         .onChange(of: gateway.standing) {
             if gateway.standing == .unpaired { placed = false }
         }
@@ -84,7 +86,7 @@ struct Root: View {
     }
 
     private func placeFirst() {
-        guard gateway.hasView, !placed else { return }
+        guard gateway.hasView, !placed || place == .nothing else { return }
         placed = true
         let rows = gateway.sections.flatMap(\.rows)
         let named = shot?.thread.flatMap { wanted in rows.first { $0.title.localizedCaseInsensitiveContains(wanted) } }

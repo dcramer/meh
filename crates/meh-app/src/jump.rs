@@ -172,18 +172,8 @@ impl Shell {
                 _ => None,
             };
             let icon = match place {
-                Place::Thread(_) => None,
-                Place::Project(_) => Some("folder"),
-                Place::NewThread => Some("square-pen"),
-                Place::Archived => Some("archive"),
-                Place::AddProject => Some("folder-plus"),
-                Place::AddComputer => Some("server"),
-                Place::Keys => Some("keyboard"),
-                Place::Connector(_) => Some("plug"),
                 Place::Device(id) => Some(logos::device(hub, id)),
-                Place::Settings(_) | Place::Profile(_) | Place::ProjectSettings(_) => {
-                    Some("settings")
-                }
+                _ => place.icon(index),
             };
             Line {
                 icon,

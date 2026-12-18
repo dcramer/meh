@@ -19,6 +19,7 @@ const ALSO_READ_BY = [
   { files: /^scripts\/(pages\.sh|packages\.sh|packages-to-install\.mjs)$/, crates: [PAGES] },
   { files: /^crates\/meh-app\/assets\/licenses\.json$/, crates: ['meh-client'] },
   { files: /^scripts\/version\.sh$/, crates: ['meh-version'] },
+  { files: /^ios\/Meh\/Assets\.xcassets\/Icons\//, crates: ['meh-phone'] },
 ];
 
 export const cratesHere = () => readdirSync(resolve(root, 'crates'));

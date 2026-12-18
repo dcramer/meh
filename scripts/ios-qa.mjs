@@ -171,14 +171,14 @@ async function flow() {
     await type('Message', 'Explain the tests');
   });
   await step('started', async () => {
-    await tap('Start');
+    await tap('Send');
     await page('Explain the tests');
   });
   await step('settings', async () => {
     await ask({ do: 'dismiss_keyboard' });
     await showSidebar();
     await tap('Settings');
-    await see(`Same as this ${device}`);
+    await see('System');
   });
   await step('settings-light', async () => {
     await tap('Light');
@@ -191,7 +191,7 @@ async function flow() {
     await looks('dark');
   });
   await step('settings-system', async () => {
-    await tap(`Same as this ${device}`);
+    await tap('System');
     await looks('dark');
   });
   await step('light-settings', async () => {

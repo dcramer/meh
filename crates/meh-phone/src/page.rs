@@ -42,6 +42,7 @@ pub struct Page {
     pub events: Vec<Event>,
     shown: bool,
     held: Option<(ThreadId, Option<Held>)>,
+    joined: bool,
     waiting: Waiting,
     pub sending: Sending,
     pub following: Option<Following<ThreadNews>>,
@@ -64,6 +65,7 @@ impl Page {
             events: vec![],
             shown: false,
             held: None,
+            joined: false,
             waiting: Waiting::No,
             sending: Sending::default(),
             following: None,
@@ -120,10 +122,22 @@ impl Page {
 
     fn begin(&self) {
         self.call("start", &[Self::json(&self.setup)]);
-        self.call("inset", &["8".into(), "false".into()]);
+        self.tell_joined();
         self.call("round", &["false".into()]);
         self.call("place", &["null".into()]);
         self.tell_held();
+    }
+
+    pub fn set_joined(&mut self, joined: bool) {
+        if self.joined != joined {
+            self.joined = joined;
+            self.tell_joined();
+        }
+    }
+
+    fn tell_joined(&self) {
+        let above = if self.joined { 0 } else { 8 };
+        self.call("inset", &[above.to_string(), self.joined.to_string()]);
     }
 
     fn set_waiting(&mut self, waiting: Waiting) {
@@ -299,5 +313,34 @@ impl Page {
             Block::Text { text } => Some(text.clone()),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn the_page_hears_when_the_composer_joins_it_and_again_when_it_loads() {
+        let heard = Arc::new(Mutex::new(vec![]));
+        let ear: Ear = {
+            let heard = heard.clone();
+            Arc::new(move |said| heard.lock().expect("heard").push(said))
+        };
+        let mut page = Page::new(ear, "token".into());
+        page.set_up("dark", json!({}));
+        let told = |inset: &str| {
+            let said = std::mem::take(&mut *heard.lock().expect("heard"));
+            let calls = said.iter().filter(|said| said.contains("meh.inset("));
+            calls.filter(|said| said.contains(inset)).count()
+        };
+        page.heard(json!({"call": "ready"}));
+        assert_eq!(told("meh.inset(8,false)"), 1);
+        page.set_joined(true);
+        page.set_joined(true);
+        assert_eq!(told("meh.inset(0,true)"), 1);
+        page.heard(json!({"call": "ready"}));
+        assert_eq!(told("meh.inset(0,true)"), 1);
     }
 }

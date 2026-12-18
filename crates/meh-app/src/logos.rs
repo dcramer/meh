@@ -1,7 +1,7 @@
 use crate::hub::Hub;
 use gpui_kit::{AssetSource, Result, SharedString, assets::AllAssets};
-use meh_client::system::System;
-use meh_link::{pairing::DeviceKind, shared::Where};
+use meh_client::system::{System, device_icon};
+use meh_link::shared::Where;
 use meh_proto::{id::DeviceId, profile::Harness};
 use std::borrow::Cow;
 
@@ -51,14 +51,6 @@ pub fn agent(harness: Harness) -> &'static str {
     }
 }
 
-fn system(system: System) -> &'static str {
-    match system {
-        System::Mac => "system-mac",
-        System::Linux => "system-linux",
-        System::Windows => "system-windows",
-    }
-}
-
 pub fn place(hub: &Hub, on: &Where) -> &'static str {
     match on {
         Where::Anywhere => "globe",
@@ -68,18 +60,11 @@ pub fn place(hub: &Hub, on: &Where) -> &'static str {
 }
 
 pub fn device(hub: &Hub, id: DeviceId) -> &'static str {
-    let kind = hub.index.state.devices.get(&id).map(|device| device.kind);
     let runs = match id == hub.device {
         true => System::here(),
         false => System::of(&hub.index, id),
     };
-    match (kind, runs) {
-        (Some(DeviceKind::Phone), _) => "smartphone",
-        (Some(DeviceKind::Script), _) => "terminal",
-        (_, Some(runs)) => system(runs),
-        (Some(DeviceKind::App), None) => "laptop",
-        (_, None) => "server",
-    }
+    device_icon(&hub.index, id, runs)
 }
 
 #[cfg(test)]
@@ -90,7 +75,7 @@ mod tests {
     #[test]
     fn every_agent_and_system_has_a_logo() {
         let agents = Harness::ALL.map(agent);
-        let systems = System::ALL.map(system);
+        let systems = System::ALL.map(System::icon);
         for name in agents.into_iter().chain(systems) {
             let path = format!("icons/{name}.svg");
             assert!(LOGOS.iter().any(|(logo, _)| *logo == path), "{name}");

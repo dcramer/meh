@@ -30,14 +30,7 @@ struct PairScreen: View {
                 }
                 if !pasting { viewfinder }
                 if let trouble {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        MarkView(mark: .failed)
-                        Text(trouble)
-                            .font(.control)
-                            .foregroundStyle(look.text)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .named("Trouble")
+                    FailedLine(words: trouble).named("Trouble")
                 }
                 if pasting {
                     Field(words: "Link", text: $link, prompt: "meh://pair/192.168.1.20:7433/#K7Q4M2")
@@ -198,18 +191,19 @@ struct MainButton: View {
     var body: some View {
         Button(action: action) {
             Text(words)
-                .font(.sans(Size.body, .semibold))
-                .foregroundStyle(look.ink)
+                .font(.sans(Size.control, .semibold))
+                .foregroundStyle(isEnabled || busy ? look.ink : look.faint)
                 .frame(maxWidth: .infinity, minHeight: Size.row)
-                .background(isEnabled || busy ? look.text : look.bar, in: RoundedRectangle(cornerRadius: Rounded.control))
+                .background(isEnabled || busy ? look.text : look.raise3, in: RoundedRectangle(cornerRadius: Rounded.control))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(Press())
         .named(words)
     }
 }
 
 struct PlainButton: View {
     let words: String
+    var name: String?
     var tint: Color?
     let action: () -> Void
     @Environment(\.look) private var look
@@ -223,7 +217,7 @@ struct PlainButton: View {
                 .frame(minHeight: Size.row)
                 .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
         }
-        .buttonStyle(.plain)
-        .named(words)
+        .buttonStyle(Press(whenOff: 0.5))
+        .named(name ?? words)
     }
 }

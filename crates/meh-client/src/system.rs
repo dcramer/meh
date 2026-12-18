@@ -1,4 +1,4 @@
-use meh_link::api::Index;
+use meh_link::{api::Index, pairing::DeviceKind};
 use meh_proto::id::DeviceId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +29,29 @@ impl System {
             _ => None,
         }
     }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Mac => "system-mac",
+            Self::Linux => "system-linux",
+            Self::Windows => "system-windows",
+        }
+    }
+}
+
+pub fn device_icon(index: &Index, device: DeviceId, runs: Option<System>) -> &'static str {
+    let kind = index.state.devices.get(&device).map(|device| device.kind);
+    drawn(kind, runs)
+}
+
+fn drawn(kind: Option<DeviceKind>, runs: Option<System>) -> &'static str {
+    match (kind, runs) {
+        (Some(DeviceKind::Phone), _) => "smartphone",
+        (Some(DeviceKind::Script), _) => "terminal",
+        (_, Some(runs)) => runs.icon(),
+        (Some(DeviceKind::App), None) => "laptop",
+        (_, None) => "server",
+    }
 }
 
 #[cfg(test)]
@@ -55,5 +78,16 @@ mod tests {
         assert_eq!(System::of(&index, app), Some(System::Windows));
         assert_eq!(System::of(&index, older), None);
         assert_eq!(System::of(&index, never_seen), None);
+    }
+
+    #[test]
+    fn a_device_is_drawn_as_what_it_is_then_as_what_it_runs() {
+        let drawn = |kind, runs| drawn(Some(kind), runs);
+        let mac = Some(System::Mac);
+        assert_eq!(drawn(DeviceKind::Phone, mac), "smartphone");
+        assert_eq!(drawn(DeviceKind::Script, mac), "terminal");
+        assert_eq!(drawn(DeviceKind::Computer, mac), "system-mac");
+        assert_eq!(drawn(DeviceKind::App, None), "laptop");
+        assert_eq!(drawn(DeviceKind::Computer, None), "server");
     }
 }

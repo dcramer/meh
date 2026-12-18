@@ -74,6 +74,9 @@ enum Ask {
         thread: ThreadId,
     },
     Close,
+    Join {
+        on: bool,
+    },
     PageSaid {
         said: Value,
     },
@@ -560,6 +563,10 @@ impl Actor {
                 self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
+            Ask::Join { on } => {
+                self.page.set_joined(on);
+                self.reply(id, Ok(Value::Null));
+            }
             Ask::Say { thread, text } => self.say(&link, id, thread, text),
             Ask::Start { project, text } => self.start(&link, id, project, text),
             Ask::Tell { thread, command } => self.asking(id, link.tell_thread(thread, command)),
@@ -601,11 +608,20 @@ impl Actor {
                             sidebar::Place::Settings(page) => json!({"settings": page.name()}),
                             _ => json!({"elsewhere": true}),
                         };
-                        let mark = match found.place {
-                            sidebar::Place::Thread(thread) => self.index.threads.get(&thread).map(|it| view::mark(it.summary.mark())),
+                        let summary = match found.place {
+                            sidebar::Place::Thread(thread) => {
+                                self.index.threads.get(&thread).map(|it| &it.summary)
+                            }
                             _ => None,
                         };
-                        json!({"place": place, "title": found.title, "detail": found.detail, "mark": mark})
+                        json!({
+                            "place": place,
+                            "title": found.title,
+                            "detail": found.detail,
+                            "icon": found.place.icon(&self.index),
+                            "state": summary.map(|it| view::state(sidebar::State::of(it))),
+                            "working": summary.is_some_and(sidebar::State::is_working),
+                        })
                     })
                     .collect();
                 self.reply(id, Ok(Value::Array(found)));

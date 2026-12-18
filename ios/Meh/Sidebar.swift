@@ -4,7 +4,9 @@ struct Found: Identifiable, Sendable {
     let id: Int
     let title: String
     let detail: String
-    let mark: Mark?
+    let icon: String?
+    let state: RowState
+    let working: Bool
     let place: Place?
 }
 
@@ -24,18 +26,24 @@ struct Sidebar: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if looking.trimmingCharacters(in: .whitespaces).isEmpty {
-                        Line(symbol: "plus", words: "New thread", isOn: place == .newThread) { go(.newThread) }
+                        Line(icon: "plus", words: "New thread", isOn: place == .newThread) { go(.newThread) }
                         ForEach(gateway.sections) { section in
-                            Text(section.name)
-                                .font(.sans(Size.note, .semibold))
-                                .foregroundStyle(look.quiet)
-                                .lineLimit(1)
-                                .padding(.leading, 12)
-                                .padding(.top, 18)
-                                .padding(.bottom, 4)
-                                .accessibilityAddTraits(.isHeader)
+                            let isPinned = section.project == nil
+                            if !isPinned {
+                                Text(section.name)
+                                    .font(.sans(Size.control, .semibold))
+                                    .foregroundStyle(look.text)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 9)
+                                    .padding(.top, 16)
+                                    .padding(.bottom, 4)
+                                    .accessibilityAddTraits(.isHeader)
+                            }
                             ForEach(section.rows) { row in
-                                RowView(row: row, isOpen: place == .thread(row.thread)) {
+                                RowView(
+                                    row: row, isPin: isPinned && row.depth == 0,
+                                    isOpen: place == .thread(row.thread)
+                                ) {
                                     go(.thread(row.thread))
                                 }
                             }
@@ -66,7 +74,7 @@ struct Sidebar: View {
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.immediately)
             trouble
-            Line(symbol: "gearshape", words: "Settings", isOn: place == .settings) { go(.settings) }
+            Line(icon: "settings", words: "Settings", isOn: place == .settings) { go(.settings) }
                 .padding(.horizontal, 8)
                 .padding(.bottom, 4)
         }
@@ -117,14 +125,17 @@ struct Sidebar: View {
                 id: at,
                 title: one["title"] as? String ?? "",
                 detail: one["detail"] as? String ?? "",
-                mark: (one["mark"] as? String).flatMap(Mark.init(rawValue:)),
+                icon: one["icon"] as? String,
+                state: (one["state"] as? String).flatMap(RowState.init(rawValue:)) ?? .quiet,
+                working: one["working"] as? Bool ?? false,
                 place: goes
             )
         }
     }
 
     private var head: some View {
-        HStack {
+        HStack(spacing: 7) {
+            Icon(name: "meh-face", size: 18).foregroundStyle(look.text)
             Text("meh")
                 .font(.name)
                 .kerning(-0.03 * Size.name)
@@ -132,16 +143,13 @@ struct Sidebar: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer()
         }
-        .padding(.leading, 20)
+        .padding(.leading, 17)
         .frame(height: Size.row)
     }
 
     private var jump: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 13))
-                .foregroundStyle(look.quiet)
-                .accessibilityHidden(true)
+            Icon(name: "search").foregroundStyle(look.quiet)
             TextField("Jump to anything", text: $looking, prompt: Text("Jump to anything").foregroundStyle(look.quiet))
                 .font(.control)
                 .foregroundStyle(look.text)
@@ -157,19 +165,21 @@ struct Sidebar: View {
                 Button {
                     looking = ""
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(look.faint)
+                    Icon(name: "x")
+                        .foregroundStyle(look.quiet)
+                        .frame(width: 32, height: 40)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear")
                 .named("Clear")
             }
         }
-        .padding(.horizontal, 12)
-        .frame(height: 36)
-        .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.popup))
-        .padding(.horizontal, 12)
+        .padding(.leading, 7)
+        .padding(.trailing, 4)
+        .frame(height: 40)
+        .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.control))
+        .padding(.horizontal, 8)
         .padding(.bottom, 6)
         .onAppear {
             if let typed = Shot.asked?.typed { looking = typed }
@@ -184,10 +194,9 @@ private struct TroubleLine: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: "bolt.horizontal")
-                .font(.system(size: 12))
+            Icon(name: "unplug")
                 .foregroundStyle(look.quiet)
-                .frame(width: 16)
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
             VStack(alignment: .leading, spacing: 2) {
                 Text(words)
                     .font(.control)
@@ -201,7 +210,7 @@ private struct TroubleLine: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 15)
         .padding(.vertical, 8)
         .accessibilityElement(children: .combine)
         .named("Trouble")
@@ -209,7 +218,7 @@ private struct TroubleLine: View {
 }
 
 private struct Line: View {
-    let symbol: String
+    let icon: String
     let words: String
     let isOn: Bool
     let action: () -> Void
@@ -218,16 +227,13 @@ private struct Line: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                Image(systemName: symbol)
-                    .font(.system(size: 13))
-                    .foregroundStyle(look.quiet)
-                    .frame(width: 16)
+                Icon(name: icon).foregroundStyle(look.quiet)
                 Text(words)
-                    .font(.sans(Size.control, isOn ? .semibold : .regular))
-                    .foregroundStyle(look.text)
+                    .font(.control)
+                    .foregroundStyle(isOn ? look.text : look.quiet)
                 Spacer()
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 7)
             .frame(height: Size.row)
             .background(isOn ? look.pick : .clear, in: RoundedRectangle(cornerRadius: Rounded.control))
             .contentShape(Rectangle())
@@ -239,6 +245,7 @@ private struct Line: View {
 
 private struct RowView: View {
     let row: SidebarRow
+    let isPin: Bool
     let isOpen: Bool
     let action: () -> Void
     @Environment(\.look) private var look
@@ -246,41 +253,75 @@ private struct RowView: View {
     var body: some View {
         let strong = isOpen || row.state.isForYou
         Button(action: action) {
-            HStack(alignment: row.project == nil ? .center : .firstTextBaseline, spacing: 8) {
-                StateMark(state: row.state)
-                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 6) {
-                        Text(row.title)
-                            .font(.sans(Size.control, strong ? .semibold : .regular))
-                            .foregroundStyle(strong ? look.text : look.quiet)
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                        ForEach([row.detail, row.lasted ?? ""].filter { !$0.isEmpty }, id: \.self) { words in
-                            Text(words)
-                                .font(.note)
-                                .foregroundStyle(look.faint)
-                                .lineLimit(1)
-                        }
-                    }
-                    if let project = row.project {
-                        Text(project)
-                            .font(.note)
-                            .foregroundStyle(look.quiet)
-                            .lineLimit(1)
-                    }
+            HStack(spacing: 6) {
+                Text(row.title)
+                    .font(.sans(Size.control, strong ? .semibold : .regular))
+                    .foregroundStyle(strong ? look.text : look.quiet)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let project = row.beside {
+                    Beside(words: project).frame(maxWidth: 96, alignment: .trailing).fixedSize(horizontal: true, vertical: false)
+                }
+                if !row.detail.isEmpty { Beside(words: row.detail).fixedSize() }
+                if let lasted = row.lasted { Beside(words: lasted).fixedSize() }
+                if isPin && row.state == .quiet {
+                    Icon(name: "pin", size: 12)
+                        .foregroundStyle(look.faint)
+                        .frame(width: 16)
+                } else if row.state != .quiet {
+                    StateMark(state: row.state, working: row.working)
                 }
             }
-            .padding(.leading, 6 + 19 * CGFloat(row.depth))
-            .padding(.trailing, 6)
-            .padding(.vertical, row.project == nil ? 0 : 6)
+            .padding(.leading, 9 + Branches.indent * CGFloat(row.depth))
+            .padding(.trailing, 7)
             .frame(minHeight: Size.row)
+            .background { Branches(goOn: row.branchesGoOn).stroke(look.bar, lineWidth: 1) }
             .background(isOpen ? look.pick : .clear, in: RoundedRectangle(cornerRadius: Rounded.control))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(row.said)
         .named(row.title)
+    }
+}
+
+private struct Beside: View {
+    let words: String
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Text(words)
+            .font(.note)
+            .foregroundStyle(look.faint)
+            .lineLimit(1)
+    }
+}
+
+private struct Branches: Shape {
+    static let indent: CGFloat = 20
+    private static let start: CGFloat = 14
+    private static let reach: CGFloat = 10
+    private static let corner: CGFloat = 5
+
+    let goOn: [Bool]
+
+    func path(in row: CGRect) -> Path {
+        var path = Path()
+        for (level, goesOn) in goOn.enumerated() {
+            let x = row.minX + Self.start + Self.indent * CGFloat(level) + 0.5
+            if goesOn {
+                path.move(to: CGPoint(x: x, y: row.minY))
+                path.addLine(to: CGPoint(x: x, y: row.maxY))
+            }
+            if level == goOn.count - 1 {
+                path.move(to: CGPoint(x: x, y: row.minY))
+                path.addLine(to: CGPoint(x: x, y: row.midY - Self.corner))
+                path.addQuadCurve(
+                    to: CGPoint(x: x + Self.corner, y: row.midY), control: CGPoint(x: x, y: row.midY))
+                path.addLine(to: CGPoint(x: x + Self.reach, y: row.midY))
+            }
+        }
+        return path
     }
 }
 
@@ -292,7 +333,11 @@ private struct FoundRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                MarkView(mark: found.mark ?? .idle)
+                if let icon = found.icon {
+                    Icon(name: icon).foregroundStyle(look.quiet)
+                } else {
+                    StateMark(state: found.state, working: found.working)
+                }
                 Text(found.title)
                     .font(.control)
                     .foregroundStyle(look.text)
@@ -303,7 +348,7 @@ private struct FoundRow: View {
                     .foregroundStyle(look.faint)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 7)
             .frame(minHeight: Size.row)
             .contentShape(Rectangle())
         }

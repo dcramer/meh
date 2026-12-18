@@ -86,6 +86,8 @@
   before adding an option.
 - What meh needs from another service, only the gateway asks for. Write a `Source` and hold it in a `Kept`, as
   `gateway/github.rs` and `gateway/prs.rs` do. Workers ask with an `Ask`, clients hear `News`.
+- The desktop and iPhone apps look the same, and only their layout differs. A change to a mark, icon, size, colour or
+  word in one goes in the other too. `DESIGN.md` says what's shared.
 - Anything clickable in the app gets a name: `.named("Remove")`.
 - What someone changes shows right away: send it with `Hub::tell` or `Hub::change`. A toast is only for what
   the screen can't show. `docs/motion.md` says where the rest goes.

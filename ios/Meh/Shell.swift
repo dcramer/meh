@@ -11,12 +11,16 @@ struct Layout {
     static let sidebar: CGFloat = 280
     static let readable: CGFloat = 320
     static let roomBeside: CGFloat = 56
-    static let reading: CGFloat = 724
+    static let reading: CGFloat = 700
+    static let margin: CGFloat = 16
     static let form: CGFloat = 640
+    static let pageIsNarrow: CGFloat = 520
     static let narrow: CGFloat = 440
 
     let size: CGSize
     let seam: Seam?
+
+    static func bleed(in width: CGFloat) -> CGFloat { width > pageIsNarrow ? 12 : 10 }
 
     var hasColumns: Bool { size.width >= Self.sidebar + Self.readable }
     var sidebarWidth: CGFloat { seam?.from ?? Self.sidebar }
@@ -25,6 +29,7 @@ struct Layout {
 
 extension EnvironmentValues {
     @Entry var sidebarIsBeside = false
+    @Entry var bleed: CGFloat = 10
 }
 
 struct Shell: View {
@@ -35,7 +40,7 @@ struct Shell: View {
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
-    private let edge: CGFloat = 24
+    private let edge = Layout.margin
 
     var body: some View {
         GeometryReader { space in
@@ -155,41 +160,51 @@ struct Shell: View {
     }
 }
 
+struct TopBarDevice {
+    let icon: String
+    let name: String
+}
+
 struct TopBar<Trailing: View>: View {
     let title: String
     var note: String?
+    var device: TopBarDevice?
     let showSidebar: () -> Void
     @ViewBuilder var trailing: Trailing
     @Environment(\.look) private var look
     @Environment(\.sidebarIsBeside) private var sidebarIsBeside
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                IconButton(
-                    symbol: "sidebar.left", name: sidebarIsBeside ? "Hide the sidebar" : "Show the sidebar",
-                    action: showSidebar)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
-                        .font(.sans(Size.control, .semibold))
-                        .foregroundStyle(look.text)
-                        .lineLimit(1)
-                    if let note {
-                        Text(note)
-                            .font(.note)
-                            .foregroundStyle(look.quiet)
-                            .lineLimit(1)
+        HStack(spacing: 0) {
+            IconButton(
+                icon: "panel-left", name: sidebarIsBeside ? "Hide the sidebar" : "Show the sidebar",
+                action: showSidebar)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.heading)
+                    .foregroundStyle(look.text)
+                    .lineLimit(1)
+                if let note {
+                    HStack(spacing: 10) {
+                        Text(note).lineLimit(1)
+                        if let device {
+                            HStack(spacing: 5) {
+                                Icon(name: device.icon, size: 12)
+                                Text(device.name).lineLimit(1)
+                            }
+                        }
                     }
+                    .font(.note)
+                    .foregroundStyle(look.quiet)
                 }
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                trailing
             }
-            .padding(.horizontal, 4)
-            .frame(height: 52)
-            Rectangle().fill(look.line).frame(height: 1)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            trailing
         }
+        .padding(.horizontal, 4)
+        .frame(height: 52)
     }
 }
 
@@ -204,9 +219,11 @@ struct Empty: View {
             TopBar(title: "", showSidebar: showSidebar) { EmptyView() }
             Spacer()
             VStack(spacing: 14) {
-                Text(gateway.threads.isEmpty ? "No threads yet." : "Nothing needs you. Meh.")
+                Text(gateway.threads.isEmpty ? "No threads yet." : gateway.allQuiet)
                     .font(.custom(Face.slab, fixedSize: Size.title).weight(.heavy))
                     .foregroundStyle(look.text)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
                 PlainButton(words: "New thread", action: start)
             }
             Spacer()
