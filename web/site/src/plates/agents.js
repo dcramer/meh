@@ -1,5 +1,5 @@
 import { ball, banded, plain } from "../face.js";
-import { ellipse } from "./tools.js";
+import { ellipse, smooth } from "./tools.js";
 
 const struck = (u, v, open) => plain(u, v, open) - 0.8 * ball(u, v);
 struck.hasFace = true;
@@ -57,6 +57,29 @@ export const agents = {
       body("moon", 622, 136, 78, { on: "smooth" });
       for (const y of [120, 150]) hatch(ellipse(566, y, 5, 7.5), 0, { gap: 2 });
       stars([30, 30, 5], [250, 50, 7], [372, 66, 5], [460, 40, 5], [540, 236, 6], [420, 238, 4], [690, 30, 5], [36, 244, 5]);
+    },
+  },
+
+  reading: {
+    size: [720, 300],
+    paint({ body, line, stars, fill, loop, paper, pencil }) {
+      body("moon", 132, 122, 78, { lids: 0.05, gaze: [0.06, 0.05] });
+      body("moon", 588, 122, 78, { lids: 0.35, gaze: [-0.06, 0.05], surface: banded });
+      body("moon", 360, 104, 86, { lids: -0.1, gaze: [0, 0.06], surface: plain });
+      const curl = (way, y, reach) => smooth([[360, y], [360 + way * 60, y - 17], [360 + way * 130, y - 14], [360 + way * reach, y + 4]]);
+      const page = (way, down) => [...curl(way, 184 + down, 188), ...curl(way, 272 + down, 206).reverse()];
+      const cover = [[166, 192], [554, 192], [576, 288], [144, 288]];
+      fill(cover);
+      loop(cover, 1.6);
+      for (const down of [9, 6, 3, 0]) for (const way of [-1, 1]) paper(page(way, down), (x) => 0.55 * Math.max(0, 1 - Math.abs(x - 360) / 46), { lean: 1.5, gap: 2.8 });
+      for (const way of [-1, 1]) {
+        for (let row = 0; row < 5; row++) {
+          const y = 203 + row * 14;
+          const words = curl(way, y, 192 + row * 3).filter(([x]) => Math.abs(x - 360) > 34 && Math.abs(x - 360) < (row === 4 ? 104 : 164));
+          line(words, row === 0 ? 4.4 : 1.8, pencil);
+        }
+      }
+      stars([36, 34, 6], [238, 28, 5], [482, 32, 6], [690, 40, 5], [44, 236, 5], [676, 232, 6], [100, 262, 4], [628, 270, 4]);
     },
   },
 };

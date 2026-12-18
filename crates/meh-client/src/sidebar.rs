@@ -2,6 +2,7 @@ use crate::{
     find::{is_many, score},
     folders, project_name,
     search::Typed,
+    skills,
     system::{System, device_icon},
     words,
 };
@@ -521,6 +522,7 @@ pub enum Place {
     Settings(Page),
     Profile(ProfileId),
     Connector(ConnectorId),
+    Skills(skills::Id),
     Device(DeviceId),
     ProjectSettings(ProjectId),
 }
@@ -537,6 +539,7 @@ impl Place {
             Self::AddComputer => "server",
             Self::Keys => "keyboard",
             Self::Connector(_) => "plug",
+            Self::Skills(_) => "book-open",
             Self::Device(id) => device_icon(index, id, System::of(index, id)),
             Self::Settings(_) | Self::Profile(_) | Self::ProjectSettings(_) => "settings",
         })
@@ -551,16 +554,18 @@ pub enum Page {
     Profiles,
     Projects,
     Connectors,
+    Skills,
     Extensions,
 }
 
 impl Page {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::General,
         Self::Devices,
         Self::Profiles,
         Self::Projects,
         Self::Connectors,
+        Self::Skills,
         Self::Extensions,
     ];
 
@@ -571,6 +576,7 @@ impl Page {
             Self::Profiles => "Profiles",
             Self::Projects => "Projects",
             Self::Connectors => "Connectors",
+            Self::Skills => "Skills",
             Self::Extensions => "Extensions",
         }
     }
@@ -632,6 +638,9 @@ pub fn jump(index: &Index, typed: &str, now: u64) -> Vec<Found> {
     }
     for (&id, connector) in &index.state.connectors {
         add(Place::Connector(id), connector.name.clone(), "Connector");
+    }
+    for it in skills::repositories(index) {
+        add(Place::Skills(it.id), it.name, "Skills");
     }
     for (&id, profile) in &index.state.profiles {
         let detail = "Profile, limits and usage";

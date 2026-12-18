@@ -24,7 +24,7 @@ export default defineConfig({
           label: "Working in threads",
           items: ["new-thread", "threads", "conversation", "worktrees", "pull-requests", "projects"].map(page),
         },
-        { label: "Agents", items: ["agents", "profiles", "agent-tools", "mcp"].map(page) },
+        { label: "Agents", items: ["agents", "profiles", "agent-tools", "mcp", "skills"].map(page) },
         { label: "Devices", items: ["gateway", "worker", "placement", "pairing", "shared-settings", "moving", "security"].map(page) },
         { label: "The programs", items: ["desktop", "extensions", "mehd", "updates", "look", "drawing"].map(page) },
         { label: "Not built yet", items: ["phone", "search", "sandbox", "localhost", "speech"].map(page) },

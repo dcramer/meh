@@ -42,12 +42,24 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Search {
+        let words = format!("Search {}", page.name().to_lowercase());
+        self.search_for(page.name(), words, count, window, cx)
+    }
+
+    pub fn search_for(
+        &mut self,
+        what: &'static str,
+        words: impl Into<SharedString>,
+        count: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Search {
         if !is_many(count) {
             return Search::default();
         }
-        let words = format!("Search {}", page.name().to_lowercase());
+        let words = words.into();
         let searches = &mut self.fields.searches;
-        let field = searches.entry(page.name()).or_insert_with(|| {
+        let field = searches.entry(what).or_insert_with(|| {
             let field = cx.new(|cx| InputState::new(window, cx).placeholder(words.clone()));
             cx.subscribe(&field, |_, _, event, cx| {
                 if matches!(event, InputEvent::Change) {

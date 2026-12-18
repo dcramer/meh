@@ -5,6 +5,7 @@ use crate::{
     ui::{self, sentence},
 };
 use gpui_kit::*;
+use meh_client::skills;
 use meh_link::{
     place,
     shared::{Op, State},
@@ -16,6 +17,7 @@ use std::rc::Rc;
 pub enum Grouped {
     Profile(ProfileId),
     Connector(ConnectorId),
+    Skills(skills::Id),
     Device(DeviceId),
     Project(ProjectId),
 }
@@ -27,18 +29,23 @@ impl Grouped {
         match self {
             Self::Profile(id) => state.profiles.get(&id)?.group.clone(),
             Self::Connector(id) => state.connectors.get(&id)?.group.clone(),
+            Self::Skills(id) => state.skills.get(id.find(state)?)?.group.clone(),
             Self::Device(id) => state.devices.get(&id)?.group.clone(),
             Self::Project(id) => state.projects.get(&id)?.group.clone(),
         }
     }
 
-    fn put_in(self, group: Option<String>) -> Op {
-        match self {
+    fn put_in(self, group: Option<String>, state: &State) -> Option<Op> {
+        Some(match self {
             Self::Profile(id) => Op::ProfileGroup { id, group },
             Self::Connector(id) => Op::ConnectorGroup { id, group },
+            Self::Skills(id) => Op::SkillsGroup {
+                repository: id.find(state)?.clone(),
+                group,
+            },
             Self::Device(id) => Op::DeviceGroup { id, group },
             Self::Project(id) => Op::ProjectGroup { id, group },
-        }
+        })
     }
 
     fn what_none_means(self) -> &'static str {
@@ -60,7 +67,9 @@ impl Shell {
     pub fn group_lines_of(&self, it: Grouped, cx: &App) -> Vec<Line> {
         let now = it.group(&self.hub.read(cx).index.state);
         let pick: PickGroup = Rc::new(move |shell, group, cx| {
-            shell.change(it.put_in(group), cx);
+            if let Some(op) = it.put_in(group, &shell.hub.read(cx).index.state) {
+                shell.change(op, cx);
+            }
         });
         self.group_lines(now.as_ref(), it.what_none_means(), &pick, cx)
     }

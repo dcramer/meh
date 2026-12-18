@@ -7,6 +7,7 @@ mod licenses;
 mod profiles;
 mod projects;
 mod search;
+mod skills;
 mod speech;
 mod trail;
 mod usage;
@@ -99,6 +100,7 @@ impl Shell {
             At::Profile(_) => self.ask_usage(window, cx),
             At::Device(id) => self.ask_load(id, window, cx),
             At::Settings(Page::Connectors) | At::GitHub => self.arrive_at_connectors(window, cx),
+            At::Skills(_) => drop(self.fields.searches.remove(skills::SEARCH)),
             At::Archived => self.arrive_at_archive(window, cx),
             At::Notifications => self.arrive_at_notifications(window, cx),
             At::Licenses => {
@@ -208,6 +210,8 @@ impl Shell {
             At::Settings(Page::Connectors) => self.render_connectors(window, cx),
             At::Connector(id) => self.render_connector(id, cx),
             At::GitHub => self.render_github_page(window, cx),
+            At::Settings(Page::Skills) => self.render_skills(window, cx),
+            At::Skills(id) => self.render_skills_of(id, window, cx),
             At::Settings(Page::Extensions) => self.render_extensions(cx),
             At::Settings(Page::Devices) => self.render_devices(window, cx),
             At::Device(id) => self.render_device(id, cx),

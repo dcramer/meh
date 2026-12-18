@@ -36,7 +36,7 @@ use meh_client::{
     pleasantries::{Moment, say},
     said::{self, BlockRef, Said},
     sidebar::{self, Page, Showing, State},
-    subthreads,
+    skills, subthreads,
     tabs::local_port,
 };
 use meh_desktop::prefs::{self, Look};
@@ -62,6 +62,7 @@ pub enum At {
     Profile(ProfileId),
     Connector(ConnectorId),
     GitHub,
+    Skills(skills::Id),
     Device(DeviceId),
     Project(ProjectId),
     Archived,
@@ -84,6 +85,7 @@ impl At {
             Self::Profile(_) => Some(Page::Profiles),
             Self::Project(_) => Some(Page::Projects),
             Self::Connector(_) | Self::GitHub => Some(Page::Connectors),
+            Self::Skills(_) => Some(Page::Skills),
             Self::Device(_) => Some(Page::Devices),
             Self::Credits | Self::Licenses => Some(Page::General),
             _ => None,
@@ -97,6 +99,7 @@ impl At {
             Self::New(Some(id)) | Self::Project(id) => state.projects.contains_key(&id),
             Self::Profile(id) => state.profiles.contains_key(&id),
             Self::Connector(id) => state.connectors.contains_key(&id),
+            Self::Skills(id) => id.find(state).is_some(),
             Self::Device(id) => state.devices.contains_key(&id),
             _ => true,
         }

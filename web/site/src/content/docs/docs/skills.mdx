@@ -1,0 +1,57 @@
+---
+title: Skills
+description: Add a repository of skills once, and every agent on every device has the ones you picked.
+---
+
+import Plate from "../../../drawings/Plate.astro";
+
+<Plate name="reading" alt="Three moons read from the same open book." />
+
+A [skill](https://agentskills.io) is a folder with instructions for one kind of work, such as how your team writes a
+pull request. Agents read the list of them, and open one when it fits.
+
+In **Settings > Skills**, add a repository on GitHub and switch on the skills you want. Every new thread then has them, in
+every project, with every agent, on every device. A thread that's already there gets them when its agent starts again.
+
+- **All** switches on every skill, and the ones added later. Otherwise a new one stays off until you say so.
+- **In a [group](/docs/profiles/#keeping-work-and-personal-apart),** only that group's projects have them.
+- **A private repository** needs you to [sign in to GitHub](/docs/pull-requests/#signing-in).
+
+## Updates
+
+A skill can make an agent run commands as you, so who can change one matters:
+
+| A repository | Its skills |
+| --- | --- |
+| **You can push to** | Follow its default branch by themselves, within minutes |
+| **Of anyone else** | Stay as they are when one that's on changes, until you click **Update**, even if you switch it off. **See changes** shows them on GitHub first |
+
+Your gateway only knows what you can push to once you sign in to GitHub. Until then every repository counts as someone
+else's, and it looks once an hour.
+
+:::caution[Read a skill before you switch it on]
+There's [no sandbox](/docs/sandbox/). A skill you didn't read is like a script you didn't read.
+:::
+
+## What meh takes
+
+Only skills: folders with a `SKILL.md`, below a folder called `skills`. If there are none, it takes those in
+`.claude/skills` or `.agents/skills`, and then those anywhere else. Those below `examples`, `templates`, `tests` or
+the like count as anywhere else. When two have the same name, the one nearest the
+top counts. A plugin's hooks and MCP servers stay out, and nothing runs when you add a repository.
+
+The gateway fetches them, and a device gets those that its projects use. A device that lost its gateway keeps using the ones it has.
+
+A repository can be up to 200 MB to download. Its skills together can be up to 32 MB, in 10,000 files.
+
+## How agents call them
+
+| | A skill called `ship` in `acme/skills` |
+| --- | --- |
+| **Claude Code, Codex** | `acme-skills:ship`, so it never hides one of the same name on the device |
+| **Antigravity** | `ship` |
+
+Codex only sees a skill's name until it opens it, so ask for one by name if it doesn't think of it.
+
+Skills in your project's repository, or in an agent's own settings, [still count](/docs/agents/#what-meh-changes) as
+before. A skill that uses a command, such as `sentry-cli`, needs that command and its sign-in on each device.

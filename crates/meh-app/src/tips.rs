@@ -23,6 +23,7 @@ const TIPS: &[&str] = &[
     "A thread can wait for another one. Tell it what to do once that's finished.",
     "Don't mind where it runs? Choose Anywhere instead of a device, and meh picks a free one.",
     "Add an MCP server in Settings > Connectors, and every agent on every device can use it.",
+    "Add a repository in Settings > Skills, and every agent on every device has the skills you pick.",
     "{terminal} opens a terminal in the thread's folder, even on another device.",
     "Ask an agent to check again in an hour. It sleeps until then, so the wait costs nothing.",
     "Ask for the tests on `linux` and `mac`. An agent can start a thread on each, side by side.",

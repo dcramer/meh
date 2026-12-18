@@ -97,6 +97,7 @@ pub enum Step {
     },
     Profile(Adding),
     Connector,
+    Skills,
     GitHub(SigningIn),
 }
 
@@ -359,6 +360,10 @@ impl Setup {
 
     pub fn connector(window: &mut Window, cx: &mut Context<Shell>) -> Self {
         Self::new(Step::Connector, "https://mcp.example.com", window, cx)
+    }
+
+    pub fn skills(window: &mut Window, cx: &mut Context<Shell>) -> Self {
+        Self::new(Step::Skills, "getsentry/skills", window, cx)
     }
 
     pub fn hub_changed(&mut self, hub: &Entity<Hub>, cx: &App) -> Moved {
@@ -777,6 +782,7 @@ impl Shell {
             }
             Step::Profile(_) => self.profile_next(window, cx),
             Step::Connector => self.connector_next(&typed, window, cx),
+            Step::Skills => self.skills_next(&typed, window, cx),
             Step::GitHub(SigningIn::Failed) => self.sign_in_to_github(window, cx),
             Step::GitHub(SigningIn::Browser { .. }) if !typed.is_empty() => {
                 self.back_from_github(typed, window, cx);
@@ -1179,6 +1185,7 @@ impl Shell {
         let leaves = setup.leaves_when_you_click_away();
         let (title, mut content) = match &setup.step {
             Step::Connector => self.render_add_connector(setup, cx),
+            Step::Skills => self.render_add_skills(setup, cx),
             Step::Computer(_) => self.render_add_device(cx),
             Step::Joined { worker, agents } => self.render_joined(*worker, agents, cx),
             Step::GitHub(signing_in) => self.render_github(signing_in, cx),

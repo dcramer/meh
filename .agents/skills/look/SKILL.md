@@ -40,6 +40,8 @@ pictures. Do it before saying a change to a screen is done.
   alone, and its requests to the internet fail. It costs nothing, and needs no password or special
   rights. Its traces go to `sentry local` on this computer.
 - A web page never opens. `do` says which one would have.
+- With `--github`, `acme/skills`, `acme/runbooks` and `dana/dotfiles` can be added under Settings > Skills. The last has no
+  skills. One skill of the first changes once you sign in to GitHub.
 - With `--github`, `LOOK_REPOS=130` gives the pretend account that many more repositories, and `LOOK_GITHUB=down` makes
   its lists fail.
 - The device shows how busy this computer really is. For another load, start it with `MEH_PRETEND_LOAD` set to a

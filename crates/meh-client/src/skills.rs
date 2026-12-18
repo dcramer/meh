@@ -1,0 +1,218 @@
+use crate::words::count;
+use meh_link::{
+    api::Index,
+    shared::{self, Op},
+};
+use meh_proto::skills::Picked;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Id(u64);
+
+impl Id {
+    pub fn of(repository: &str) -> Self {
+        let mut hasher = DefaultHasher::new();
+        repository.hash(&mut hasher);
+        Self(hasher.finish())
+    }
+
+    pub fn find(self, state: &shared::State) -> Option<&String> {
+        state.skills.keys().find(|its| Self::of(its) == self)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Repository {
+    pub id: Id,
+    pub repository: String,
+    pub name: String,
+    pub group: Option<String>,
+    pub picked: Picked,
+    pub skills: Vec<Skill>,
+    pub waits: Option<Waits>,
+    pub trouble: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Skill {
+    pub name: String,
+    pub about: String,
+    pub is_on: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Waits {
+    pub changed: Vec<String>,
+    pub newest: String,
+    pub compared: String,
+}
+
+impl Waits {
+    pub fn words(&self) -> String {
+        format!("{} changed", self.changed.len())
+    }
+}
+
+impl Repository {
+    pub fn is_reading(&self) -> bool {
+        self.skills.is_empty() && self.trouble.is_none()
+    }
+
+    pub fn is_all(&self) -> bool {
+        self.picked == Picked::All
+    }
+
+    pub fn how_many(&self) -> String {
+        let all = self.skills.len();
+        match self.skills.iter().filter(|skill| skill.is_on).count() {
+            _ if all == 0 => String::new(),
+            _ if self.is_all() => format!("All {}", count(all as u64, "skill")),
+            0 => format!("None of {} on", count(all as u64, "skill")),
+            on => format!("{on} of {} on", count(all as u64, "skill")),
+        }
+    }
+
+    pub fn turn(&self, skill: &str, on: bool) -> Op {
+        let all = self.skills.iter().map(|skill| skill.name.as_str());
+        self.pick(self.picked.with(all, skill, on))
+    }
+
+    pub fn turn_all(&self, on: bool) -> Op {
+        self.pick(match on {
+            true => Picked::All,
+            false => Picked::default(),
+        })
+    }
+
+    fn pick(&self, picked: Picked) -> Op {
+        Op::Skills {
+            repository: self.repository.clone(),
+            picked: Some(picked),
+        }
+    }
+
+    pub fn page(&self) -> String {
+        format!("https://github.com/{}", self.name)
+    }
+}
+
+pub fn repositories(index: &Index) -> Vec<Repository> {
+    let mut all: Vec<_> = index
+        .state
+        .skills
+        .iter()
+        .map(|(repository, its)| read(index, repository, its))
+        .collect();
+    all.sort_by_key(|it| it.name.to_lowercase());
+    all
+}
+
+pub fn repository(index: &Index, id: Id) -> Option<Repository> {
+    let repository = id.find(&index.state)?;
+    Some(read(index, repository, index.state.skills.get(repository)?))
+}
+
+fn read(index: &Index, repository: &str, its: &shared::Skills) -> Repository {
+    let known = index.skills.get(repository).cloned().unwrap_or_default();
+    let name = match known.name.is_empty() {
+        true => repository.to_owned(),
+        false => known.name,
+    };
+    let compared = format!(
+        "https://github.com/{name}/compare/{}..{}",
+        known.commit, known.newest
+    );
+    let waits = (!known.changed.is_empty()).then_some(Waits {
+        changed: known.changed,
+        newest: known.newest,
+        compared,
+    });
+    let skills = known.skills.into_iter().map(|skill| Skill {
+        is_on: its.picked.has(&skill.name),
+        name: skill.name,
+        about: skill.about,
+    });
+    Repository {
+        id: Id::of(repository),
+        repository: repository.to_owned(),
+        name,
+        group: its.group.clone(),
+        picked: its.picked.clone(),
+        skills: skills.collect(),
+        waits,
+        trouble: known.trouble,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_link::api::{KnownSkill, KnownSkills};
+
+    fn index(picked: Picked, known: Option<KnownSkills>) -> Index {
+        let mut index = Index::default();
+        let repository = "acme/skills".to_owned();
+        let picked = Some(picked);
+        index.state.apply(Op::Skills {
+            repository: repository.clone(),
+            picked,
+        });
+        index.skills.extend(known.map(|known| (repository, known)));
+        index
+    }
+
+    fn known() -> KnownSkills {
+        let skill = |name: &str| KnownSkill {
+            name: name.into(),
+            ..KnownSkill::default()
+        };
+        KnownSkills {
+            name: "Acme/skills".into(),
+            commit: "a".into(),
+            newest: "b".into(),
+            skills: vec![skill("ship"), skill("test")],
+            changed: vec!["ship".into()],
+            ..KnownSkills::default()
+        }
+    }
+
+    fn one(index: &Index) -> Repository {
+        let mut all = repositories(index);
+        assert_eq!(repository(index, all[0].id).as_ref(), all.first());
+        all.remove(0)
+    }
+
+    #[test]
+    fn a_repository_says_how_many_are_on_and_changes_show_right_away() {
+        let mut index = index(Picked::default(), Some(known()));
+        assert_eq!(one(&index).how_many(), "None of 2 skills on");
+        index.state.apply(one(&index).turn("ship", true));
+        assert_eq!(one(&index).how_many(), "1 of 2 skills on");
+        index.state.apply(one(&index).turn_all(true));
+        assert_eq!(one(&index).how_many(), "All 2 skills");
+        index.state.apply(one(&index).turn("ship", false));
+        assert_eq!(one(&index).how_many(), "1 of 2 skills on");
+        assert_eq!(one(&index).turn("test", false), one(&index).turn_all(false));
+    }
+
+    #[test]
+    fn a_change_waits_with_a_page_that_shows_all_of_it() {
+        let index = index(Picked::All, Some(known()));
+        let waits = one(&index).waits.unwrap();
+        assert_eq!(waits.words(), "1 changed");
+        let compared = "https://github.com/Acme/skills/compare/a..b";
+        assert_eq!((&*waits.compared, &*waits.newest), (compared, "b"));
+    }
+
+    #[test]
+    fn a_new_repository_is_read_until_its_skills_or_a_reason_is_there() {
+        assert!(one(&index(Picked::default(), None)).is_reading());
+        assert!(!one(&index(Picked::default(), Some(known()))).is_reading());
+        let trouble = Some("it has no skills".into());
+        let failed = KnownSkills {
+            trouble,
+            ..KnownSkills::default()
+        };
+        assert!(!one(&index(Picked::default(), Some(failed))).is_reading());
+    }
+}

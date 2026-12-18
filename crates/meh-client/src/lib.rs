@@ -28,6 +28,7 @@ pub mod search;
 pub mod sending;
 pub mod servers;
 pub mod sidebar;
+pub mod skills;
 pub mod sky;
 pub mod speech;
 pub mod subthreads;

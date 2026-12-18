@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import * as skills from './skills.mjs';
 
 export const repository = 'acme/calc';
 
@@ -114,6 +115,10 @@ export async function serve() {
     const { pathname, searchParams } = new URL(request.url, 'http://github');
     if (pathname === '/login/oauth/authorize') return response.writeHead(302, { location: sendBack(searchParams) }).end();
     if (pathname === '/graphql' && process.env.LOOK_GITHUB === 'down') return response.writeHead(502).end();
+    if (pathname.startsWith('/repos/') && !pathname.startsWith(`/repos/${repository}/`)) {
+      const said = skills.answer(pathname, Boolean(request.headers.authorization));
+      return response.writeHead(said === undefined ? 404 : 200).end(said);
+    }
     let body = '';
     for await (const part of request.setEncoding('utf8')) body += part;
     response.setHeader('content-type', 'application/json');

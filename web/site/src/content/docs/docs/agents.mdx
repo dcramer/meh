@@ -63,10 +63,12 @@ The thread says when that happened. Other trouble, such as a sign-in that stoppe
 | **Questions** | They use meh's [`ask_user`](/docs/agent-tools/), so any client can answer |
 | **Worktrees** | meh makes them. Claude Code can't move to one of its own, and has no plan mode |
 | **Tools** | They get [meh's](/docs/agent-tools/) and your [connectors](/docs/mcp/), not the ones in their own settings |
+| **Skills** | They get the [ones you picked](/docs/skills/), beside your project's own |
 | **Who pays** | Only the [account you picked](/docs/profiles/). Another key in your shell, in Claude Code's settings or in the repository's is left out, also for commands the agent runs. An account that's set up outside meh and billed by use, such as Amazon Bedrock, still follows those settings |
 
 Your repository's own files still count, such as `CLAUDE.md` and `AGENTS.md`. Your personal ones, with your skills and
 hooks, only do with the sign-in you use outside meh. An API key or a second account starts without them.
+[Skills you add in meh](/docs/skills/) are there with every sign-in.
 
 Antigravity bends two of these. It keeps the tools in its own settings, and it gets a small plugin of meh's in
 `~/.gemini`, which does nothing when you use `agy` yourself.

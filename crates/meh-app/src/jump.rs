@@ -190,6 +190,7 @@ impl Shell {
                     Place::Keys => shell.show_keys(window, cx),
                     Place::Profile(id) => shell.go(At::Profile(id), window, cx),
                     Place::Connector(id) => shell.go(At::Connector(id), window, cx),
+                    Place::Skills(id) => shell.go(At::Skills(id), window, cx),
                     Place::Device(id) => shell.go(At::Device(id), window, cx),
                     Place::Settings(page) => shell.go(At::Settings(page), window, cx),
                     Place::ProjectSettings(project) => shell.go(At::Project(project), window, cx),

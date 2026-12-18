@@ -7,8 +7,8 @@ use meh_link::{
         ForThread, FoundAccount, GitHubRepository, Index, Input, MoveGateway, Moved, NewAccount,
         NewCode, News, OfferBuilds, Offered, ProjectSource, PutAway, SetSecret, Sight,
         SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeSecrets, TerminalChunk,
-        ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, WantCode, WorkerCommand,
-        for_thread, for_worker, order,
+        ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, UpdateSkills, WantCode,
+        WorkerCommand, for_thread, for_worker, order,
     },
     client::{Client, ClientError, Paired},
     keys::DeviceKey,
@@ -809,6 +809,10 @@ impl Link {
 
     pub fn finish_github(&self, back: String) -> Asked<()> {
         self.post("/v1/github/finish".into(), FinishSignIn { back })
+    }
+
+    pub fn update_skills(&self, repository: String, to: String) -> Asked<()> {
+        self.post("/v1/skills/update".into(), UpdateSkills { repository, to })
     }
 
     pub fn leave_github(&self) -> Asked<()> {
