@@ -177,7 +177,7 @@ test("the work before a question folds, and what comes after your answer goes un
   assert.equal(await tab.run("return document.querySelector('.turn > .arrives').classList.contains('you')"), true);
   await tell(said("m9", "It builds."));
   await tell(finished, { running: false });
-  assert.match(await tab.run("return document.querySelector('.log').innerText.replace(/\\s+/g, ' ')"), /2 steps, 1 failed .*How should I handle it\?.* Keep the macros on 0\.8 for now Worked for .*, 1 step .*It builds\. 4 files \+4 −4/);
+  assert.match(await tab.run("return document.querySelector('.log').innerText.replace(/\\s+/g, ' ')"), /2 steps, 1 failed .*How should I handle it\?.* Keep the macros on 0\.8 for now \d\d:\d\d Worked for .*, 1 step .*It builds\. \d\d:\d\d 4 files \+4 −4/);
 });
 
 test("a reply shows at once, and a subthread is a card that opens it", async () => {
@@ -224,7 +224,7 @@ test("a card says which subthread needs you and what it asks, until it's answere
 test("a message from a thread names it and opens it, and an edit keeps who it's from", async () => {
   const { tab } = await host.open("messages");
   const words = (selector: string) => tab.run<string[]>(`return [...document.querySelectorAll('${selector}')].map((node) => node.innerText.replace(/\\s+/g, ' '))`);
-  assert.deepEqual(await words(".theirs .what"), ["From Install on macOS The build isn't notarized. Is that expected?"]);
+  assert.deepEqual(await words(".theirs .from > span, .theirs .words"), ["", "From Install on macOS", "The build isn't notarized. Is that expected?"]);
   assert.deepEqual((await words(".turn .entry.line")).slice(0, 3), ["Told Install on Linux, “Use the .deb, not the tarball.”", "Read Install on Windows", "Stopped Install on macOS"]);
   await tab.run("document.querySelector('.theirs .link').click(); document.querySelector('.turn .entry.line .link').click()");
   const opened = (await calls(tab)).flatMap((call) => (call.call === "openPanel" ? [call.detail] : []));
@@ -236,7 +236,7 @@ test("a message from a thread names it and opens it, and an edit keeps who it's 
 test("a message from a thread lines up with the lines about threads, and a long one is cut short", async () => {
   const { tab } = await host.open("heard", { width: 1000 });
   const left = (selector: string) => tab.run<number>(`return document.querySelector('${selector}').getBoundingClientRect().left`);
-  assert.equal(await left(".theirs .from > :last-child"), await left(".agent .md"));
+  assert.equal(await left(".theirs .from > .mark + span"), await left(".agent .md"));
   assert.equal(await left(".theirs .words"), (await left(".agent .md")) + 22);
   const shape = () => tab.run<[number, boolean][]>("return [...document.querySelectorAll('.theirs')].map((message) => [message.querySelector('.words').clientHeight, !!message.querySelector('.what > .link')])");
   const [short, long, picture] = await shape();
@@ -262,8 +262,8 @@ test("a message from a thread that's barely too long isn't cut", async () => {
 
 test("a subthread's task is as large as what you read, and says who gave it", async () => {
   const { tab } = await host.open("task");
-  const sizes = await tab.run<[string, string, string][]>("return [...document.querySelectorAll('.theirs, .agent')].map((entry) => [entry.className, entry.querySelector('.from')?.innerText.replace(/\\s+/g, ' ').trim() ?? '', getComputedStyle(entry.querySelector('.words')).fontSize])");
-  assert.deepEqual(sizes, [["entry theirs task", "From Release 2.5", "15px"], ["entry agent", "", "15px"], ["entry theirs", "From Release 2.5", "13px"]]);
+  const sizes = await tab.run<[string, string, string][]>("return [...document.querySelectorAll('.theirs, .agent')].map((entry) => [entry.className, entry.querySelector('.from > .mark + span')?.innerText.replace(/\\s+/g, ' ').trim() ?? '', getComputedStyle(entry.querySelector('.words')).fontSize])");
+  assert.deepEqual(sizes, [["entry theirs task", "From Release 2.5", "15px"], ["entry agent aside", "", "15px"], ["entry theirs", "From Release 2.5", "13px"]]);
 });
 
 test("a card tells a subthread that failed or was stopped from one that finished", async () => {
@@ -515,11 +515,11 @@ test("something in the background opens to its latest output, and can be stopped
   await hear("", null);
   assert.match(await line(), /^Run the whole test suite 8m \d\ds · no output for 8m$/);
   await tab.run("document.querySelector('.background .steps button').click()");
-  assert.match(await inside(), /^No output yet\s+Stop\s+\$ \.\/dev test\s+Copy$/);
+  assert.match(await inside(), /^No output yet\s+Stop\s+\$ \.\/dev test$/);
 
   await hear(Array.from({ length: 30 }, (_, i) => `\x1b[32mtest ${i}\x1b[0m`).join("\n"), 0);
   assert.match(await line(), /^Run the whole test suite 8m \d\ds$/);
-  assert.match(await inside(), /^Last output just now\s+Stop\s+\$ \.\/dev test\ntest 10\n[^]*test 29\s+Copy$/);
+  assert.match(await inside(), /^Last output just now\s+Stop\s+\$ \.\/dev test\ntest 10\n[^]*test 29$/);
 
   await hear("test 29", 6);
   assert.match(await line(), / · no output for 6m$/);
@@ -652,13 +652,59 @@ test("a message has its own copy button, with the keyboard too, and a long one o
   assert.ok((await tab.run<number>(height)) < 320);
   await tab.run(`${button("Show all")}.click(); ${frame}`);
   assert.ok((await tab.run<number>(height)) > 900);
-  await tab.run("window.copies = [...document.querySelectorAll('.when .copy')]; copies[0].click(); copies.at(-1).click()");
+  await tab.run("window.copies = [...document.querySelectorAll('.stamp .copy')]; copies[0].click(); copies.at(-1).click()");
   const copied = (await calls(tab)).flatMap((call) => (call.call === "copy" ? [call.text] : []));
   assert.match(copied[0]!, /^Line 1\nLine 2\n[^]*Line 40$/);
   assert.match(copied[1]!, /^Refresh is now single-flight/);
+  const looks = "return [copies[0].title, copies[0].querySelector('.icon').getAttribute('class')]";
+  assert.deepEqual(await tab.run(looks), ["Copied", "icon is-done"]);
+  await tab.until("return copies[0].title === 'Copy message'");
+  assert.deepEqual(await tab.run(looks), ["Copy message", "icon is-copy"]);
   await tab.send("Emulation.setFocusEmulationEnabled", { enabled: true });
   await tab.run("copies[0].focus({ focusVisible: true }); await new Promise((r) => setTimeout(r, 300))");
-  assert.equal(await tab.run("return getComputedStyle(copies[0]).opacity"), "1");
+  assert.equal(await tab.run("return getComputedStyle(copies[0].parentElement).opacity"), "1");
+});
+
+test("a message's time and copy button have room of their own", async () => {
+  for (const scene of ["finished", "heard", "task", "everything", "delegated"] as const) {
+    for (const width of [1000, 360]) {
+      const { tab } = await host.open(scene, { width, height: 2400 });
+      const seen = await tab.run<{ shown: number; covered: string[] }>(`
+        const drawn = [...document.querySelectorAll(".stamp")].filter((stamp) => stamp.checkVisibility());
+        const others = [...document.querySelectorAll(".log .entry, .log .what, .from > span")];
+        const covered = drawn.flatMap((stamp) => {
+          const box = stamp.getBoundingClientRect();
+          const isOver = (other) => {
+            const { left, right, top, bottom } = other.getBoundingClientRect();
+            return left < box.right && right > box.left && top < box.bottom - 0.5 && bottom > box.top + 0.5;
+          };
+          return others.filter((other) => !other.contains(stamp) && isOver(other)).map((other) => other.className + ": " + other.textContent.slice(0, 40));
+        });
+        return { shown: drawn.length, covered };
+      `);
+      assert.ok(seen.shown > 0, scene);
+      assert.deepEqual(seen.covered, [], `${scene} at ${width}`);
+      await tab.close();
+    }
+  }
+});
+
+test("what an agent says while it works has no time or copy button, and its answer does", async () => {
+  const stamps = "return [...document.querySelectorAll('.agent')].map((said) => said.querySelector('.stamp').checkVisibility())";
+  const { tab: working } = await host.open("running");
+  const shown = await working.run<boolean[]>(stamps);
+  assert.ok(shown.length > 0 && shown.every((one) => !one), `${shown}`);
+  const { tab: done } = await host.open("finished");
+  assert.equal((await done.run<boolean[]>(stamps)).at(-1), true);
+  await done.run(`document.querySelectorAll(".fold .act:enabled").forEach((fold) => fold.click()); ${frame}`);
+  assert.equal(await done.run("return [...document.querySelectorAll('.agent.past .stamp')].some((past) => past.checkVisibility())"), false);
+});
+
+test("a card's name shows without pointing at it", async () => {
+  const { tab } = await host.open("everything");
+  const names = await tab.run<string[]>("return [...document.querySelectorAll('figcaption .name')].map((name) => name.checkVisibility({ opacityProperty: true }) ? '' : name.textContent)");
+  assert.ok(names.length > 0);
+  assert.deepEqual(names.filter(Boolean), []);
 });
 
 test("Latest counts messages and questions, and stays above what covers the page", async () => {
@@ -767,7 +813,7 @@ test("an answer waits above the composer while the agent finishes what it's sayi
   await tell(finished, { running: false });
   await tell({ kind: "delivered", messages: [], answers: ["q1"] });
   assert.equal(await tray(), "");
-  assert.match(await tab.run("return document.querySelector('.log').innerText.replace(/\\s+/g, ' ')"), /I'd keep 0\.8\..*How should I handle it\?.* Keep the macros on 0\.8 for now$/);
+  assert.match(await tab.run("return document.querySelector('.log').innerText.replace(/\\s+/g, ' ')"), /I'd keep 0\.8\..*How should I handle it\?.* Keep the macros on 0\.8 for now \d\d:\d\d$/);
 });
 
 test("an answer you give while you read back takes you to it", async () => {

@@ -34,7 +34,7 @@ test("a new thread shows its first message before it has a log", async () => {
   const { tab, scene } = await host.open("finished");
   const late = message(1, "Hello there", { at_ms: Date.now() - 5000 });
   await tab.run(`meh.load("01JTHREAD0000000000000NEW1", ${JSON.stringify({ ...scene.summary, seq: 0, pr: null })}, [], null, ${JSON.stringify([late])})`);
-  assert.match(await seen(tab, "main"), /Hello there\s+Setting up its worktree\.$/);
+  assert.match(await seen(tab, "main"), /Hello there\s+\d\d:\d\d\s+Setting up its worktree\.$/);
 });
 
 test("it says it's sending only when that takes a while", async () => {

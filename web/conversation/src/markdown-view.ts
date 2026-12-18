@@ -1,10 +1,12 @@
 import type { Call } from "./bridge.ts";
-import { patchInto, el, grows, icon, patch } from "./dom.ts";
+import { type IconName, el, grows, icon, iconButton, name, patch, patchInto, setIcon } from "./dom.ts";
 import { type Inline, type Md, type Options, type Target, inline, parse } from "./markdown.ts";
 import { open as opens } from "./motion.ts";
 import { whose } from "./place.ts";
 
 export type Send = (call: Call) => void;
+
+const COPIED_MS = 1500;
 
 export interface Folds {
   key: string;
@@ -199,14 +201,23 @@ export function codeBlock(text: string, lang: string, send: Send): HTMLElement {
 }
 
 export function copyButton(send: Send, text: () => string, label = "Copy"): HTMLButtonElement {
-  const button = el("button", { class: "copy", label, onclick: () => copied(button, send, { call: "copy", text: text() }) }, "Copy");
+  const show = (mark: IconName, says: string) => {
+    setIcon(button, mark);
+    name(button, says);
+  };
+  const button = iconButton("copy", label, () => {
+    send({ call: "copy", text: text() });
+    show("done", "Copied");
+    setTimeout(() => show("copy", label), COPIED_MS);
+  });
+  button.classList.add("copy");
   return button;
 }
 
 export function copied(button: HTMLButtonElement, send: Send, call: Call) {
   send(call);
   button.textContent = "Copied";
-  setTimeout(() => (button.textContent = "Copy"), 1500);
+  setTimeout(() => (button.textContent = "Copy"), COPIED_MS);
 }
 
 export function diff(text: string): HTMLPreElement {

@@ -124,6 +124,7 @@ export class TurnView {
         if (isOver && item === lastWord(turn, all)) nodes.push(...this.#drawMade(news));
         const node = this.#item(item, news);
         node.classList.toggle("past", stretch.work.has(item));
+        node.classList.toggle("aside", item.is === "said" && (!stretch.settled || stretch.work.has(item)));
         nodes.push(node);
       }
     }

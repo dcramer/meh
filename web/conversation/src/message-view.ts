@@ -15,7 +15,10 @@ export class MessageView implements ItemView {
   readonly el: HTMLElement;
   #context: ViewContext;
   #key: string;
+  #what: HTMLElement;
   #words = el("div", { class: "words" });
+  #time = el("time");
+  #copy: HTMLButtonElement;
   #texts: MarkdownView[] = [];
   #rest: Tiles | null = null;
   #drawn = 0;
@@ -28,10 +31,14 @@ export class MessageView implements ItemView {
     this.#key = item.key;
     this.#whose = item.is !== "message" ? "agents" : item.from === "you" ? "yours" : "theirs";
     const answers = answersOf(item);
-    this.el = row(item, item.is === "message" && item.from === "thread" && el("p", { class: "from" }, el("span", { class: "mark" }, icon("heard")), el("span", {}, ...drawSender(item.sender, context.send))), answers !== null && this.#asked(answers.question), this.#words);
+    this.#copy = copyButton(context.send, () => this.#said, "Copy message");
+    const stamp = el("div", { class: "stamp" }, this.#copy, this.#time);
+    const from = item.is === "message" && item.from === "thread" && el("div", { class: "from" }, el("span", { class: "mark" }, icon("heard")), el("span", {}, ...drawSender(item.sender, context.send)), stamp);
+    this.el = row(item, from, answers !== null && this.#asked(answers.question), this.#words);
     this.el.classList.add({ yours: "you", theirs: "theirs", agents: "agent" }[this.#whose]);
     this.el.classList.toggle("task", item.is === "message" && !!item.isTask);
-    this.el.firstElementChild!.append(copyButton(context.send, () => this.#said, "Copy message"));
+    this.#what = this.el.querySelector<HTMLElement>(".what")!;
+    if (!from) this.el.append(stamp);
     this.update(item);
   }
 
@@ -39,6 +46,7 @@ export class MessageView implements ItemView {
     const { content, ...what } = item as ItemOf<"message" | "said" | "reply">;
     const texts = content.flatMap(({ block }) => (block.type === "text" ? [block.text] : []));
     this.#said = texts.join("\n\n");
+    this.#copy.hidden = !this.#said;
     const plain = what.is === "message" && what.from === "you";
     const { opened, keep } = this.#context;
     texts.forEach((text, i) => {
@@ -49,17 +57,16 @@ export class MessageView implements ItemView {
       }
       view.update(text, what.is === "said" && what.live);
     });
-    const when = this.el.querySelector("time")!;
     const device = this.#context.names.devices[answersOf(item)?.device ?? ""];
-    when.textContent = device ? `${clock(what.at)}, from ${device}` : clock(what.at);
-    when.title = fully(what.at);
+    this.#time.textContent = device ? `${clock(what.at)}, from ${device}` : clock(what.at);
+    this.#time.title = fully(what.at);
     this.#attach(content.filter(({ block }) => block.type !== "text"));
   }
 
   #attach(content: Placed[]) {
     if (this.#drawn === content.length) return;
     this.#drawn = content.length;
-    const what = this.el.lastElementChild!;
+    const what = this.#what;
     const pictures = content.filter(({ block }) => isPicture(block)).map((placed) => ({ ...placed, key: String(placed.ref.index), by: "" }));
     if (pictures.length) {
       this.#rest = new Tiles(this.#context);
@@ -82,7 +89,7 @@ export class MessageView implements ItemView {
 
   fit() {
     if (this.#whose !== "yours") return;
-    const what = this.el.lastElementChild as HTMLElement;
+    const what = this.#what;
     what.style.width = "";
     if (this.#rest || what.querySelector(":scope > .card, .md > :not(p)")) return;
     const range = document.createRange();

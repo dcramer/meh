@@ -6,7 +6,7 @@ import { type IconName, el, patch, setIcon } from "./dom.ts";
 import { type Item, type ItemOf, type Picture, type Turn, needsFix } from "./items.ts";
 import { type Send, drawSaid } from "./markdown-view.ts";
 import type { Block, PullRequest, Sender } from "./proto.ts";
-import { clock, clockOn, fully } from "./time.ts";
+import { clockOn } from "./time.ts";
 import * as words from "./words.ts";
 
 export interface ViewContext {
@@ -35,9 +35,8 @@ export interface ItemView {
 
 const CHATGPT_USAGE = "https://chatgpt.com/settings/usage";
 
-export function row(item: { key: string; at: number }, ...what: (Node | false)[]): HTMLElement {
-  const when = el("time", { title: fully(item.at) }, clock(item.at));
-  return el("div", { class: "entry", key: item.key }, el("div", { class: "when" }, when), el("div", { class: "what" }, ...what));
+export function row(item: { key: string }, ...what: (Node | false)[]): HTMLElement {
+  return el("div", { class: "entry", key: item.key }, el("div", { class: "what" }, ...what));
 }
 
 export function drawParts(parts: words.Part[], send: Send): Node[] {
