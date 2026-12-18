@@ -31,8 +31,8 @@ struct Sidebar: View {
                             let isPinned = section.project == nil
                             if !isPinned {
                                 Text(section.name)
-                                    .font(.sans(Size.control, .semibold))
-                                    .foregroundStyle(look.text)
+                                    .font(.sans(Size.note, .semibold))
+                                    .foregroundStyle(look.quiet)
                                     .lineLimit(1)
                                     .padding(.horizontal, 9)
                                     .padding(.top, 16)
@@ -251,12 +251,13 @@ private struct RowView: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        let strong = isOpen || row.state.isForYou
+        let isForYou = row.state.isForYou
+        let rest = row.depth == 0 ? look.thread : look.quiet
         Button(action: action) {
             HStack(spacing: 6) {
                 Text(row.title)
-                    .font(.sans(Size.control, strong ? .semibold : .regular))
-                    .foregroundStyle(strong ? look.text : look.quiet)
+                    .font(.sans(Size.control, isForYou ? .semibold : .regular))
+                    .foregroundStyle(isOpen || isForYou ? look.text : rest)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let project = row.beside {
@@ -275,7 +276,7 @@ private struct RowView: View {
             .padding(.leading, 9 + Branches.indent * CGFloat(row.depth))
             .padding(.trailing, 7)
             .frame(minHeight: Size.row)
-            .background { Branches(goOn: row.branchesGoOn).stroke(look.bar, lineWidth: 1) }
+            .background { Branches(goOn: row.branchesGoOn).stroke(look.branch, lineWidth: 1) }
             .background(isOpen ? look.pick : .clear, in: RoundedRectangle(cornerRadius: Rounded.control))
             .contentShape(Rectangle())
         }
@@ -292,6 +293,7 @@ private struct Beside: View {
     var body: some View {
         Text(words)
             .font(.note)
+            .monospacedDigit()
             .foregroundStyle(look.faint)
             .lineLimit(1)
     }

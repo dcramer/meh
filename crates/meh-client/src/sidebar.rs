@@ -362,16 +362,12 @@ fn detail(index: &Index, listed: &Listed) -> String {
         return match pause.why {
             _ if !pause.goes_on => "paused".into(),
             PausedBy::CutOff => "resuming".into(),
-            PausedBy::LimitWithoutATime => format!("tries again at {at}"),
-            PausedBy::Limit => format!("until {at}"),
+            PausedBy::Limit | PausedBy::LimitWithoutATime => at,
         };
     }
     if summary.mark() == Mark::Waiting {
         let first = summary.goes_on_at_ms();
-        return first.map_or_else(
-            || "later".into(),
-            |first| format!("until {}", words::clock(first)),
-        );
+        return first.map_or_else(|| "later".into(), words::clock);
     }
     summary
         .pr
@@ -1374,8 +1370,7 @@ pub(crate) mod tests {
                 detail(&bench.index, listed),
             )
         };
-        let until = format!("until {}", words::clock(9));
-        assert_eq!(says(Some(9)), ("waiting", State::Later, until));
+        assert_eq!(says(Some(9)), ("waiting", State::Later, words::clock(9)));
         assert_eq!(says(None), ("waiting", State::Later, "later".into()));
     }
 

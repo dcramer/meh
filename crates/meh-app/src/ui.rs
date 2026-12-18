@@ -106,6 +106,10 @@ impl Spots {
     }
 }
 
+pub fn even_digits() -> FontFeatures {
+    FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]))
+}
+
 pub fn icon(name: &str) -> Svg {
     svg()
         .path(SharedString::from(format!("icons/{name}.svg")))

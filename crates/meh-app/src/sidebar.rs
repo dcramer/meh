@@ -27,6 +27,7 @@ use meh_proto::id::{ProjectId, ThreadId};
 
 const BETWEEN: Pixels = px(1.);
 const ABOVE_PINS: Pixels = px(16.);
+const ABOVE_PROJECT: Pixels = px(14.);
 const LINE: Pixels = px(28.);
 const ROW: Pixels = px(26.);
 const SUBTHREAD: Pixels = px(24.);
@@ -91,7 +92,6 @@ impl Shell {
                     .rounded(px(6.))
                     .cursor_pointer()
                     .text_color(if on { look.text } else { look.quiet })
-                    .when(on, |row| row.font_weight(FontWeight::SEMIBOLD))
                     .lit(on.then_some(look.pick), look.hover)
                     .ring(look.focus)
                     .child(div().flex_1().child(page.name()))
@@ -222,6 +222,7 @@ impl Shell {
                     .items_center()
                     .gap(px(2.))
                     .p(px(8.))
+                    .pr(px(10.))
                     .child(
                         line("settings", "settings", "Settings", "", settings, cx)
                             .flex_1()
@@ -255,7 +256,7 @@ impl Shell {
             .gap(px(2.))
             .h(px(48.))
             .pl(zoom::room_for_lights(window, px(17.), cx))
-            .pr(px(8.))
+            .pr(px(10.))
             .child(
                 div()
                     .flex()
@@ -330,7 +331,8 @@ impl Shell {
         let name = project.map(|project| {
             let name = self
                 .render_project_name(project, &section, cx)
-                .text_color(look.text)
+                .text_size(px(12.))
+                .text_color(look.quiet)
                 .font_weight(FontWeight::SEMIBOLD);
             self.places.label(format!("name-{id}"), name, cx)
         });
@@ -340,7 +342,7 @@ impl Shell {
             .flex_col()
             .gap(BETWEEN)
             .mt(if project.is_some() {
-                px(8.)
+                ABOVE_PROJECT
             } else {
                 ABOVE_PINS
             })
@@ -488,6 +490,7 @@ impl Shell {
                     .text_size(px(12.))
                     .font_weight(FontWeight::NORMAL)
                     .text_color(look.faint)
+                    .font_features(ui::even_digits())
                     .child(lasted)
             });
         let project = row.project_beside_title().map(|project| {
@@ -532,6 +535,7 @@ impl Shell {
                 .text_size(px(12.))
                 .font_weight(FontWeight::NORMAL)
                 .text_color(look.faint)
+                .font_features(ui::even_digits())
                 .child(row.detail.clone())
         });
         let own = SharedString::from(format!("menu-{key}"));
@@ -587,14 +591,14 @@ impl Shell {
             .pr(px(7.))
             .rounded(px(6.))
             .cursor_pointer()
-            .text_color(if !selected && (!is_for_you) {
-                look.quiet
-            } else {
+            .text_color(if selected || is_for_you {
                 look.text
+            } else if row.depth() == 0 {
+                look.thread
+            } else {
+                look.quiet
             })
-            .when(selected || is_for_you, |line| {
-                line.font_weight(FontWeight::SEMIBOLD)
-            })
+            .when(is_for_you, |line| line.font_weight(FontWeight::SEMIBOLD))
             .lit(selected.then_some(look.pick), look.hover)
             .when(has_menu && !selected, |line| line.bg(look.hover))
             .ring(look.focus)
@@ -828,7 +832,7 @@ fn branches(row: &Row, look: &Look) -> Vec<Div> {
             .left(BRANCH + INDENT * level as f32)
             .top(px(-1.) - BETWEEN)
             .border_l_1()
-            .border_color(look.bar)
+            .border_color(look.branch)
     };
     let turn = row.depth().checked_sub(1).map(|level| {
         line(level)
