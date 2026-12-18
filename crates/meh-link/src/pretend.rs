@@ -1,4 +1,5 @@
 use crate::load::Load;
+use std::time::Duration;
 
 pub fn load() -> Option<Load> {
     let load = std::env::var("MEH_PRETEND_LOAD").ok()?;
@@ -15,4 +16,11 @@ pub fn crowd() -> Option<usize> {
     let size = std::env::var("MEH_PRETEND_MANY").ok()?;
     let size = cfg!(debug_assertions).then(|| size.parse())?;
     Some(size.expect("MEH_PRETEND_MANY is a number"))
+}
+
+pub fn wait_for_start() -> Option<Duration> {
+    let seconds = std::env::var("MEH_PRETEND_WAIT_FOR_START").ok()?;
+    let seconds = cfg!(debug_assertions).then(|| seconds.parse())?;
+    let seconds = seconds.expect("MEH_PRETEND_WAIT_FOR_START is a number of seconds");
+    Some(Duration::from_secs(seconds))
 }

@@ -30,6 +30,7 @@ use tokio::time::timeout;
 struct Computer {
     home: PathBuf,
     running: Option<Child>,
+    gives_up_soon: bool,
 }
 
 impl Computer {
@@ -42,6 +43,7 @@ impl Computer {
         Self {
             home,
             running: None,
+            gives_up_soon: false,
         }
     }
 
@@ -52,6 +54,9 @@ impl Computer {
             .env("HOME", &self.home)
             .env("MEH_AGENTS", self.home.join("none"))
             .env("MEH_NODE", self.home.join("none/node"));
+        if self.gives_up_soon {
+            command.env("MEH_PRETEND_WAIT_FOR_START", "1");
+        }
         command
     }
 
@@ -827,6 +832,7 @@ async fn a_move_out_that_was_given_up_on_is_undone() {
     let mut other = Another::new().await;
     sent_out(&mut net, &mut other).await;
 
+    net.atlas.gives_up_soon = true;
     net.atlas.run(&[]);
     linked(&net.app, &[&net.atlas, &net.gpu, &net.laptop]).await;
     assert_eq!(net.atlas.config().calls_off.len(), 1);
@@ -847,6 +853,7 @@ async fn a_gateway_that_cant_start_with_what_it_was_given_goes_back() {
 
     other.computer.run(&[]);
     other.is_as_before().await;
+    net.atlas.gives_up_soon = true;
     net.atlas.run(&[]);
     linked(&net.app, &[&net.atlas, &net.gpu, &net.laptop]).await;
     is_called_off(&net.atlas).await;

@@ -16,6 +16,7 @@ use meh_link::{
     keys::{DeviceKey, replace_private},
     listen,
     pairing::Bytes,
+    pretend,
     shared::Op,
     tls::GatewayCertificate,
 };
@@ -380,7 +381,8 @@ pub(crate) async fn answers(to: &Paired, key: &DeviceKey) -> bool {
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
     };
-    timeout(START, asks).await.is_ok()
+    let longest = pretend::wait_for_start().unwrap_or(START);
+    timeout(longest, asks).await.is_ok()
 }
 
 async fn there_for_everybody(to: &Paired, key: &DeviceKey) {
@@ -495,8 +497,11 @@ mod tests {
             from: None,
             to: Some(Box::new(paired(device, "gpu"))),
         });
+        let began = Instant::now();
         let config = finish(&home, &DeviceKey::generate()).await.unwrap();
         assert!(matches!(config.role, Role::Gateway { to: None, .. }));
+        let devices_without_a_gateway = began.elapsed();
+        assert!(devices_without_a_gateway < Duration::from_secs(30));
         std::fs::remove_dir_all(&home.0).unwrap();
     }
 }
