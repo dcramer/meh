@@ -7,7 +7,6 @@ pub mod claude_session;
 pub mod codex;
 pub mod codex_session;
 mod plan;
-mod process;
 mod sessions;
 pub mod terms;
 mod title;

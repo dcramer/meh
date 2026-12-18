@@ -1,12 +1,12 @@
 use super::{
     Agent, Capabilities, Cloud, NotSent, NotStarted, Output, Reply, SignIn,
     acp::{CAPABILITIES, SIGN_IN_NEEDED, Translator},
-    process::Process,
     terms,
 };
 use crate::{
     install::Program,
     now_ms,
+    process::Process,
     processes::Environment,
     rpc::{self, INTERNAL, Incoming, NOT_FOUND, Peer, RpcError},
     search_path,

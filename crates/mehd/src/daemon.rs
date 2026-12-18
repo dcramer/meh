@@ -316,6 +316,7 @@ impl Daemon {
 
     pub async fn stop(self) {
         self.desk.worker().stop().await;
+        self.desk.proxy().stop().await;
         let threads = self.desk.worker().threads();
         let _ = meh_telemetry::blocking(move || processes::stop_all(&threads)).await;
     }

@@ -1,15 +1,20 @@
-use super::{APPS, Link, PAGE, Place, Refusal, Trouble, mirrored};
+use super::{APPS, Link, PAGE, Place, Refusal, STOPPED, Trouble, mirrored};
 use crate::rpc;
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{pin::pin, time::Duration};
+use tokio::time::{sleep, timeout};
 
 const NEWEST: &str = "2026-07-28";
 const OFFERED: &str = "2025-06-18";
 const WITH_A_HANDSHAKE: [&str; 4] = ["2025-11-25", OFFERED, "2025-03-26", "2024-11-05"];
+const STARTING: Duration = Duration::from_secs(120);
 const PROBING: Duration = Duration::from_secs(5);
+pub const GREETING: Duration = Duration::from_secs(95);
 const ANSWERING: Duration = Duration::from_secs(10);
+const A_MOMENT: Duration = Duration::from_secs(1);
+const TOO_LONG: &str = "it took too long";
 const OF_THE_PROTOCOL: &str = "io.modelcontextprotocol/";
 pub const HEADERS_DIFFER: i64 = -32020;
 const NEEDS_MORE_OF_US: i64 = -32021;
@@ -45,33 +50,49 @@ enum Probed {
 }
 
 pub async fn greet(place: &Place, known: Option<Era>) -> Result<(Link, Greeted), Trouble> {
-    let link = Link::open(place)?;
     if known == Some(Era::Handshake) {
-        return greet_before_asking(link).await;
+        return greet_before_asking(place).await;
     }
-    match ask_before_greeting(&link).await {
-        Greeting::Done(greeted) => Ok((link, greeted)),
-        Greeting::Refused(why) => Err(why),
-        Greeting::Failed(why) => match link {
-            Link::Web(_) => Err(why),
-            Link::Program(broken_by_the_question) => {
-                drop(broken_by_the_question);
-                greet_before_asking(Link::open(place)?).await
-            }
-        },
+    let link = Link::open(place)?;
+    let why = match ask_before_greeting(&link).await {
+        Greeting::Done(greeted) => return Ok((link, greeted)),
+        Greeting::Refused(why) => {
+            link.end().await;
+            return Err(why);
+        }
+        Greeting::Failed(why) => why,
+    };
+    match link {
+        Link::Web(_) => Err(why),
+        Link::Program(broken_by_the_question) => {
+            broken_by_the_question.end().await;
+            greet_before_asking(place).await
+        }
     }
 }
 
-async fn greet_before_asking(link: Link) -> Result<(Link, Greeted), Trouble> {
-    let why = match shake_hands(&link).await {
-        Ok(greeted) => return Ok((link, greeted)),
+async fn greet_before_asking(place: &Place) -> Result<(Link, Greeted), Trouble> {
+    let link = Link::open(place)?;
+    let greeted = timeout(STARTING, greet_and_only_ask_if_refused(&link)).await;
+    match greeted.unwrap_or_else(|_| Err(TOO_LONG.into())) {
+        Ok(greeted) => Ok((link, greeted)),
+        Err(why) => {
+            link.end().await;
+            Err(why)
+        }
+    }
+}
+
+async fn greet_and_only_ask_if_refused(link: &Link) -> Result<Greeted, Trouble> {
+    let why = match shake_hands(link).await {
+        Ok(greeted) => return Ok(greeted),
         Err(why) => why,
     };
     let speaks = Speaks::newest();
-    let question = speaks.send(&link, "server/discover", json!({}), None);
-    let answer = tokio::time::timeout(ANSWERING, question).await;
+    let question = speaks.send(link, "server/discover", json!({}), None);
+    let answer = timeout(ANSWERING, question).await;
     match answer.map_or(Probed::Handshake, read_probe) {
-        Probed::Stateless(greeted) => Ok((link, greeted)),
+        Probed::Stateless(greeted) => Ok(greeted),
         Probed::Refused(why) => Err(why),
         Probed::Handshake => Err(why),
     }
@@ -80,18 +101,25 @@ async fn greet_before_asking(link: Link) -> Result<(Link, Greeted), Trouble> {
 async fn ask_before_greeting(link: &Link) -> Greeting {
     let speaks = Speaks::newest();
     let mut question = pin!(speaks.send(link, "server/discover", json!({}), None));
-    let in_time = tokio::time::timeout(PROBING, &mut question).await;
-    let mut is_unanswered = in_time.is_err();
+    let mut stopped = pin!(stops(link));
+    let in_time = tokio::select! {
+        biased;
+        answer = &mut question => Some(answer),
+        () = &mut stopped => return Greeting::Failed(STOPPED.into()),
+        () = sleep(PROBING) => None,
+    };
+    let mut is_unanswered = in_time.is_none();
     match in_time.map_or(Probed::Handshake, read_probe) {
         Probed::Stateless(greeted) => return Greeting::Done(greeted),
         Probed::Refused(why) => return Greeting::Refused(why),
         Probed::Handshake => {}
     }
     let limit = match link {
-        Link::Program(_) => ANSWERING,
-        Link::Web(_) => Duration::MAX,
+        Link::Program(_) => GREETING,
+        Link::Web(_) => STARTING - PROBING,
     };
-    let mut handshake = pin!(tokio::time::timeout(limit, shake_hands(link)));
+    let mut handshake = pin!(shake_hands(link));
+    let mut too_long = pin!(sleep(limit));
     let why = loop {
         tokio::select! {
             biased;
@@ -102,19 +130,30 @@ async fn ask_before_greeting(link: &Link) -> Greeting {
                 }
             }
             greeted = &mut handshake => match greeted {
-                Ok(Ok(greeted)) => return Greeting::Done(greeted),
-                Ok(Err(why)) => break why,
-                Err(_) => return Greeting::Failed("it took too long".into()),
-            }
+                Ok(greeted) => return Greeting::Done(greeted),
+                Err(why) => break why,
+            },
+            () = &mut stopped => return Greeting::Failed(STOPPED.into()),
+            () = &mut too_long => return Greeting::Failed(TOO_LONG.into()),
         }
     };
     if is_unanswered
-        && let Ok(answer) = tokio::time::timeout(PROBING, question).await
+        && let Ok(answer) = timeout(A_MOMENT, question).await
         && let Probed::Stateless(greeted) = read_probe(answer)
     {
         return Greeting::Done(greeted);
     }
     Greeting::Failed(why)
+}
+
+async fn stops(link: &Link) {
+    match link {
+        Link::Program(program) => {
+            program.exits().await;
+            sleep(A_MOMENT).await;
+        }
+        Link::Web(_) => std::future::pending().await,
+    }
 }
 
 async fn shake_hands(link: &Link) -> Result<Greeted, Trouble> {

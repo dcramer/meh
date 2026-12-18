@@ -13,10 +13,36 @@ if [ "$speaks" = odd ]; then
   speaks=new
 fi
 
-if [ "$speaks" = late ]; then
-  sleep 6
-  speaks=new
-fi
+echo "$$" >> "$heard.starts"
+
+case $speaks in
+  stubborn-*)
+    trap '' TERM
+    exec env -u MEH_THREAD "$0" "${speaks#stubborn-}" "$heard"
+    ;;
+esac
+
+case $speaks in
+  holding-*)
+    speaks=${speaks#holding-}
+    if [ -f "$heard.port" ] && kill -0 "$(cat "$heard.port")"; then
+      echo 'the port is taken' >&2
+      exit 1
+    fi
+    echo "$$" > "$heard.port"
+    ;;
+esac
+
+case $speaks in
+  late-*)
+    speaks=${speaks#late-}
+    sleep 7
+    ;;
+  waiting-*)
+    speaks=${speaks#waiting-}
+    while [ ! -f "$heard.go" ]; do sleep 0.05; done
+    ;;
+esac
 
 answer() { printf '{"jsonrpc":"2.0","id":%s,"result":{%s}}\n' "$id" "$done$1"; }
 refuse() { printf '{"jsonrpc":"2.0","id":%s,"error":%s}\n' "$id" "$1"; }
@@ -80,3 +106,5 @@ while IFS= read -r line; do
     *) refuse '{"code":-32601,"message":"Method not found"}' ;;
   esac
 done
+
+while [ -f "$heard.port" ]; do sleep 1; done

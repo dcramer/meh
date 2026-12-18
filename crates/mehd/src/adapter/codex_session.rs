@@ -1,11 +1,11 @@
 use super::{
     Agent, Capabilities, NotSent, NotStarted, Output, Reply, SignIn,
     codex::{CAPABILITIES, Translator},
-    process::Process,
     terms,
 };
 use crate::{
     now_ms,
+    process::Process,
     processes::Environment,
     rpc::{self, INVALID, INVALID_PARAMS, Incoming, Peer, RpcError},
     search_path,

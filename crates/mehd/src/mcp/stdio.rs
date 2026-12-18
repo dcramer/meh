@@ -1,5 +1,6 @@
-use super::{Cause, LARGEST_ANSWER, Refusal, TOO_LARGE, Trouble};
+use super::{Cause, LARGEST_ANSWER, Refusal, STOPPED, TOO_LARGE, Trouble};
 use crate::{
+    process::Process,
     processes::Environment,
     rpc::{self, Incoming, Peer, RpcError},
 };
@@ -13,7 +14,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio::process::{Child, Command};
+use tokio::process::Command;
 
 pub struct Start {
     pub name: String,
@@ -29,7 +30,7 @@ const NOT_LISTENING: u64 = 0;
 pub struct Program {
     peer: Peer,
     listening: Arc<AtomicU64>,
-    _child: Child,
+    process: Process,
 }
 
 struct Waiting<'a> {
@@ -56,6 +57,7 @@ impl Program {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
+            .process_group(0)
             .kill_on_drop(true)
             .spawn()
             .map_err(|error| match error.kind() {
@@ -101,16 +103,14 @@ impl Program {
         Ok(Self {
             peer,
             listening,
-            _child: child,
+            process: Process::new(child),
         })
     }
 
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, Trouble> {
         let asked = self.ask(method, params).await;
         asked.map_err(|error| match error {
-            RpcError::Closed | RpcError::Unanswered => {
-                "it stopped. Its last words are in mehd's log".into()
-            }
+            RpcError::Closed | RpcError::Unanswered => STOPPED.into(),
             RpcError::TooLarge => TOO_LARGE.into(),
             RpcError::Refused(code, message, data) => Trouble {
                 refusal: Refusal {
@@ -162,6 +162,14 @@ impl Program {
                 peer.news().store(may_have_missed_some, Ordering::Relaxed);
             }
         });
+    }
+
+    pub async fn end(&self) {
+        self.process.end().await;
+    }
+
+    pub async fn exits(&self) {
+        self.process.exits().await;
     }
 
     pub fn is_closed(&self) -> bool {

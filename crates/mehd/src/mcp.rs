@@ -21,6 +21,7 @@ const APPS: &str = "io.modelcontextprotocol/ui";
 pub const PAGE: &str = "text/html;profile=mcp-app";
 
 const LARGEST_ANSWER: usize = 32 * 1024 * 1024;
+const STOPPED: &str = "it stopped. Its last words are in mehd's log";
 const TOO_LARGE: &str = "it sent more than 32 MB at once, which meh doesn't take";
 
 pub type Answer = Result<Value, Refusal>;
@@ -118,6 +119,12 @@ impl Link {
             Place::Program(start) => Self::Program(stdio::Program::start(start)?),
             Place::Web(address) => Self::Web(http::Web::new(address)?),
         })
+    }
+
+    async fn end(&self) {
+        if let Self::Program(program) = self {
+            program.end().await;
+        }
     }
 }
 
@@ -267,6 +274,10 @@ impl Client {
             tools,
             fresh_for_ms,
         })
+    }
+
+    pub async fn end(&self) {
+        self.link.end().await;
     }
 
     pub fn is_closed(&self) -> bool {

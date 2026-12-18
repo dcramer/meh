@@ -5,13 +5,12 @@ use super::{
     acp_session::{self, Antigravity},
     claude_session::Sidecar,
     codex_session::{self, Codex, Options},
-    plan,
-    process::{Process, pipes},
-    sessions, terms, title,
+    plan, sessions, terms, title,
 };
 use crate::{
     door::Door,
     install::{self, Installer, Program},
+    process::{Process, pipes},
     processes::Environment,
     rpc::{Incoming, Peer, RpcError},
     search_path,

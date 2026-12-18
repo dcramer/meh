@@ -17,6 +17,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+use tokio::task::{AbortHandle, JoinSet};
 use tracing::Instrument;
 
 mod agents_side;
@@ -24,7 +25,6 @@ mod as_objects;
 
 pub use crate::mcp::same_place_only;
 
-const STARTING: Duration = Duration::from_secs(120);
 const LOOKING_AGAIN: Duration = Duration::from_secs(5);
 const LARGEST_PAGE: usize = 8 * 1024 * 1024;
 
@@ -84,6 +84,7 @@ pub struct Proxy {
     said: Mutex<HashMap<(ThreadId, String), String>>,
     locked_out: Mutex<HashSet<(ThreadId, String)>>,
     shown: Mutex<HashMap<(ThreadId, String), Arc<Shown>>>,
+    looking: Mutex<Vec<(ThreadId, AbortHandle)>>,
 }
 
 #[derive(PartialEq)]
@@ -165,7 +166,12 @@ impl Proxy {
             server.client.use_token(setup.token);
             return Ok(server.clone());
         }
-        *slot = None;
+        if let Some((_, before)) = slot.take() {
+            let is_unused = Arc::strong_count(&before) == 1;
+            if is_unused || before.client.is_closed() {
+                before.client.end().await;
+            }
+        }
         let server = Server::start(desk, thread, &setup)
             .await
             .inspect_err(|error| {
@@ -206,9 +212,12 @@ impl Proxy {
         }
         let looking = Self::look_up(desk.clone(), thread, name.to_owned());
         let carries_on_without_us = tokio::spawn(looking.in_current_span());
+        self.stop_looking(|_, looking| looking.is_finished());
+        let handle = carries_on_without_us.abort_handle();
+        self.looking.lock().unwrap().push((thread, handle));
         let Some((learned, _)) = known else {
             let looked = carries_on_without_us.await;
-            return looked.map_err(|error| error.to_string())?;
+            return looked.map_err(|_| "it was stopped".to_owned())?;
         };
         let looked = tokio::time::timeout(LOOKING_AGAIN, carries_on_without_us).await;
         let looked = looked.ok().and_then(Result::ok).and_then(Result::ok);
@@ -248,7 +257,18 @@ impl Proxy {
         Ok(learned.into())
     }
 
+    fn stop_looking(&self, is_over: impl Fn(ThreadId, &AbortHandle) -> bool) {
+        self.looking.lock().unwrap().retain(|(its, looking)| {
+            let is_over = is_over(*its, looking);
+            if is_over {
+                looking.abort();
+            }
+            !is_over
+        });
+    }
+
     pub fn forget(&self, thread: ThreadId) {
+        self.stop_looking(|its, _| its == thread);
         self.agent_starts(thread);
         self.slots
             .lock()
@@ -262,6 +282,22 @@ impl Proxy {
             .lock()
             .unwrap()
             .retain(|(its, _)| *its != thread);
+    }
+
+    pub async fn stop(&self) {
+        self.stop_looking(|_, _| true);
+        let slots: Vec<_> = std::mem::take(&mut *self.slots.lock().unwrap())
+            .into_values()
+            .collect();
+        let mut ending = JoinSet::new();
+        for slot in slots {
+            if let Ok(mut slot) = slot.try_lock_owned()
+                && let Some((_, server)) = slot.take()
+            {
+                ending.spawn(async move { server.client.end().await });
+            }
+        }
+        ending.join_all().await;
     }
 
     async fn request(
@@ -526,18 +562,13 @@ fn read_page(reply: &Value) -> Result<Page, String> {
 impl Server {
     async fn start(desk: &Desk, thread: ThreadId, setup: &Setup) -> Result<Self, Refusal> {
         let known = desk.connectors().era(&setup.serving);
-        let starting = async {
-            let client = Client::connect(&setup.place(thread).await, known).await?;
-            desk.connectors().speaks(&setup.serving, client.era());
-            Ok(Self {
-                serving: setup.serving.clone(),
-                client,
-                pages: Default::default(),
-            })
-        };
-        tokio::time::timeout(STARTING, starting)
-            .await
-            .unwrap_or_else(|_| Err("it took too long".into()))
+        let client = Client::connect(&setup.place(thread).await, known).await?;
+        desk.connectors().speaks(&setup.serving, client.era());
+        Ok(Self {
+            serving: setup.serving.clone(),
+            client,
+            pages: Default::default(),
+        })
     }
 
     async fn learn(&self, desk: &Desk) -> Result<Learned, Refusal> {

@@ -336,23 +336,19 @@ async fn an_agent_gets_what_only_newer_versions_allow_in_a_form_it_knows() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_that_the_question_breaks_is_only_asked_once() {
-    let place = Place::with_a_thread_and("hangs").await;
+    let place = Place::with_a_thread_and("late-sulks").await;
     let mut leaves_early = Agent::start(&place, "Notes");
     leaves_early.send("1", "initialize", json!({}));
     let times = |method: &str| {
         let heard = place.heard_by_the_server().into_iter();
         heard.filter(|it| it["method"] == method).count()
     };
-    let until = async |method: &str| {
-        for _ in 0..1500 {
-            if times(method) == 1 {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        panic!("never heard {method}: {:#?}", place.heard_by_the_server());
+    let until = |method: &'static str| {
+        let hears = async move || times(method);
+        meh_testing::until(hears, |times| *times == 1)
     };
-    until("server/discover").await;
+    let starts = place.folder.join("heard-by-notes.starts");
+    meh_testing::until(async || starts.exists(), |is_there| *is_there).await;
     drop(leaves_early);
     until("tools/list").await;
     assert_eq!(Agent::start(&place, "Notes").tools().len(), 4);
@@ -364,6 +360,33 @@ async fn a_command_that_the_question_breaks_is_only_asked_once() {
     let text = &found["result"]["content"][0]["text"];
     assert_eq!(text, "found, the old way", "{found}");
     assert_eq!(times("server/discover"), 1, "and its new process isn't");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_command_started_ends_with_its_thread_and_with_mehd() {
+    let place = Place::with_a_thread_and("stubborn-holding-old").await;
+    let port = place.folder.join("heard-by-notes.port");
+    let is_there = || {
+        let pid = std::fs::read_to_string(&port).unwrap();
+        let found = Command::new("kill").args(["-0", pid.trim()]).output();
+        found.unwrap().status.success()
+    };
+    assert_eq!(Agent::start(&place, "Notes").tools().len(), 4);
+    let mut agent = Agent::start(&place, "Notes");
+    let call = json!({"name": "find", "arguments": {}});
+    agent.probe_then_greet();
+    assert!(agent.ask("tools/call", call.clone())["result"].is_object());
+    assert!(is_there());
+    place.done("meh thread archive race --yes");
+    meh_testing::until(async || is_there(), |is_there| !is_there).await;
+
+    place.start_a_thread("Other").await;
+    let mut agent = Agent::start(&place, "Notes");
+    agent.probe_then_greet();
+    assert!(agent.ask("tools/call", call)["result"].is_object());
+    assert!(is_there());
+    place.done("meh stop");
+    assert!(!is_there());
 }
 
 #[derive(Default)]
@@ -450,13 +473,9 @@ async fn a_tool_an_agent_gives_up_on_is_stopped() {
         agent.probe_then_greet();
         agent.send("7", "tools/call", json!({"name": "slow", "arguments": {}}));
         let heard = async |is_it: &dyn Fn(&Value) -> bool| {
-            for _ in 0..500 {
-                if let Some(it) = place.heard_by_the_server().into_iter().find(is_it) {
-                    return it;
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-            panic!("never heard: {:#?}", place.heard_by_the_server());
+            let all = async || place.heard_by_the_server();
+            let all = meh_testing::until(all, |all| all.iter().any(is_it)).await;
+            all.into_iter().find(is_it).unwrap()
         };
         let call = heard(&|it| it["params"]["name"] == "slow").await;
         let gives_up = json!({"requestId": "7", "reason": "The person stopped it"});

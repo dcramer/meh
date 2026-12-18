@@ -42,6 +42,33 @@ impl Program {
         Client::connect(&self.place, known).await.unwrap()
     }
 
+    fn in_a_wrapper(speaks: &str) -> Self {
+        let mut program = Self::that(speaks);
+        if let Place::Program(start) = &mut program.place {
+            let runs_it = "env -u MEH_THREAD sh -c \"$0\" \"$@\"; echo done >&2";
+            start.args.insert(1, runs_it.into());
+        }
+        program
+    }
+
+    fn times_started(&self) -> usize {
+        let starts = std::fs::read_to_string(self.folder.join("heard.starts"));
+        starts.unwrap_or_default().lines().count()
+    }
+
+    fn is_there(&self) -> bool {
+        let pid = std::fs::read_to_string(self.folder.join("heard.port")).unwrap();
+        let found = std::process::Command::new("kill")
+            .args(["-0", pid.trim()])
+            .output();
+        found.unwrap().status.success()
+    }
+
+    async fn connect_after(&self, waits: impl Future<Output = ()>) -> Client {
+        let (client, ()) = tokio::join!(self.connect(None), waits);
+        client
+    }
+
     fn heard(&self) -> Vec<Value> {
         let heard = std::fs::read_to_string(self.folder.join("heard")).unwrap_or_default();
         let heard = heard.lines().map(serde_json::from_str);
@@ -307,9 +334,73 @@ async fn a_program_that_the_question_breaks_starts_afresh_and_isnt_asked() {
         let found = client.request("tools/call", find()).await.unwrap();
         assert_eq!(text(&found), "found, the old way", "{speaks}");
         let took = began.elapsed().as_secs();
-        assert!(took < 20, "{speaks}: {took} seconds of the 120 it has");
+        assert!(
+            took < 5,
+            "{speaks} is clear, and yet it took {took} seconds"
+        );
+        assert_eq!(program.times_started(), 2, "{speaks}");
     };
-    tokio::join!(connected("hangs"), connected("sulks"), connected("leaves"));
+    tokio::join!(connected("sulks"), connected("leaves"), connected("exits"));
+}
+
+async fn pass(time: Duration) {
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    tokio::time::pause();
+    tokio::time::advance(time).await;
+    tokio::time::resume();
+}
+
+#[tokio::test]
+async fn a_program_that_is_only_slow_is_started_once() {
+    for (speaks, era) in [
+        ("holding-waiting-old", Era::Handshake),
+        ("holding-waiting-silent", Era::Handshake),
+        ("holding-waiting-new", Era::Stateless),
+    ] {
+        for program in [Program::that(speaks), Program::in_a_wrapper(speaks)] {
+            let client = program.connect_after(async {
+                soon(|| program.times_started() == 1).await;
+                pass(Duration::from_secs(6)).await;
+                pass(Duration::from_secs(90)).await;
+                std::fs::write(program.folder.join("heard.go"), "").unwrap();
+            });
+            let client = client.await;
+            assert_eq!(client.era(), era, "{speaks}");
+            assert_eq!(program.times_started(), 1, "{speaks}");
+            client.request("tools/call", find()).await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_program_that_the_question_hangs_for_good_starts_afresh_in_the_end() {
+    let program = Program::in_a_wrapper("holding-hangs");
+    let client = program.connect_after(async {
+        soon(|| !program.heard().is_empty()).await;
+        pass(Duration::from_secs(6)).await;
+        soon(|| program.heard().len() == 2).await;
+        assert_eq!(program.times_started(), 1);
+        pass(era::GREETING).await;
+    });
+    let client = client.await;
+    assert_eq!(client.era(), Era::Handshake);
+    assert_eq!(program.times_started(), 2);
+    let found = client.request("tools/call", find()).await.unwrap();
+    assert_eq!(text(&found), "found, the old way");
+}
+
+#[tokio::test]
+async fn what_a_wrapper_started_ends_before_it_starts_again_and_with_its_client() {
+    let program = Program::in_a_wrapper("holding-sulks");
+    let client = program.connect(None).await;
+    assert_eq!(program.times_started(), 2, "the port was free again");
+    assert!(program.is_there());
+    client.end().await;
+    assert!(!program.is_there());
+    let client = program.connect(Some(Era::Handshake)).await;
+    assert!(program.is_there());
+    drop(client);
+    soon(|| !program.is_there()).await;
 }
 
 #[tokio::test]
@@ -336,7 +427,7 @@ async fn parameters_that_arent_an_object_are_refused() {
 
 #[tokio::test]
 async fn a_newer_program_may_take_its_time_to_start() {
-    let program = Program::that("late");
+    let program = Program::that("late-new");
     let client = program.connect(None).await;
     assert_eq!(client.era(), Era::Stateless);
 }
@@ -547,14 +638,9 @@ async fn poll_once<T>(asked: impl Future<Output = T>) -> Option<T> {
     }
 }
 
-async fn soon(is_so: impl Fn() -> bool) {
-    for _ in 0..500 {
-        if is_so() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    panic!("it never was so");
+#[track_caller]
+fn soon(is_so: impl Fn() -> bool) -> impl Future<Output = bool> {
+    meh_testing::until(async move || is_so(), |is_so| *is_so)
 }
 
 #[tokio::test]
@@ -568,7 +654,7 @@ async fn a_program_is_told_when_nobody_waits_any_more() {
         };
         tokio::select! {
             answer = client.request("tools/call", json!({"name": "slow"})) => panic!("{answer:?}"),
-            () = soon(|| slow().is_some()) => {}
+            _ = soon(|| slow().is_some()) => {}
         }
         let id = program.heard().last().unwrap()["id"].clone();
         let told = || program.heard().last().unwrap()["method"] == "notifications/cancelled";
@@ -596,7 +682,7 @@ async fn an_address_is_hung_up_on_and_an_older_one_is_told_too() {
         site.set(|web| web.slow = Duration::from_secs(60));
         tokio::select! {
             answer = client.request("tools/call", find()) => panic!("{answer:?}"),
-            () = soon(|| site.web.lock().unwrap().began > began) => {}
+            _ = soon(|| site.web.lock().unwrap().began > began) => {}
         }
         soon(|| site.web.lock().unwrap().hung_up_on == 1).await;
         if speaks == Speaking::Old {
