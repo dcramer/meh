@@ -16,7 +16,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     compose::{self, Presence},
-    devices::{self, Act, Sending, Shows, Sign, Stuck, Update},
+    devices::{self, Act, Sending, Shows, Sign, Update},
     limits::capital,
     sidebar::Page,
     words,
@@ -35,8 +35,6 @@ use std::collections::BTreeSet;
 pub use day::Measure;
 
 const UNINSTALL: &str = "meh setup uninstall";
-const NOTHING_TO_SEND: &str =
-    "It has no mehd to update your devices with. One opened with ./dev run does.";
 
 pub enum Check {
     Looking,
@@ -183,12 +181,6 @@ impl Shell {
         })
     }
 
-    fn stuck(&self, id: DeviceId, cx: &App) -> Option<Stuck> {
-        let hub = self.hub.read(cx);
-        let known = hub.updates.knows_carried;
-        known.then(|| devices::stuck(&hub.index, id, &hub.updates.carried))?
-    }
-
     fn moves_the_gateway(&self, id: DeviceId, cx: &App) -> Option<AnyElement> {
         let hub = self.hub.read(cx);
         let to = hub.moves_to?;
@@ -288,11 +280,6 @@ impl Shell {
             cx.listener(move |shell, _, _, cx| shell.change(Op::AutomaticUpdates { on: !on }, cx)),
         );
         let (words, button) = self.app_update(cx);
-        let words = words.or_else(|| {
-            let mut workers = self.hub.read(cx).index.workers.keys();
-            let has_none = workers.any(|id| self.stuck(*id, cx) == Some(Stuck::NothingToSend));
-            has_none.then(|| NOTHING_TO_SEND.to_owned())
-        });
         let own = words.map(|words| {
             let row = Row::new("This app").detail(words);
             match button {
@@ -527,9 +514,7 @@ impl Shell {
         }
         let sign = self.sign(id, update, cx);
         let still = sign.as_ref().filter(|sign| sign.act.is_none());
-        let why = self.stuck(id, cx).map(|why| why.words().to_owned());
-        let words = still.map(|sign| sign.words.clone()).or(why);
-        let words = words.unwrap_or_else(|| update.words.clone());
+        let words = still.map_or_else(|| update.words.clone(), |sign| sign.words.clone());
         if sign.is_none() && words.is_empty() {
             return None;
         }

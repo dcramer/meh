@@ -1,8 +1,4 @@
-use crate::{
-    carried::{BUILT_HERE, Carried},
-    limits::capital,
-    words,
-};
+use crate::{carried::Carried, limits::capital, words};
 use meh_link::pairing::DeviceKind;
 use meh_link::{
     api::{AppInfo, Index, NewVersion, WorkerInfo},
@@ -221,40 +217,6 @@ pub fn sign(update: &Update, sending: Option<Sending>, name: &str) -> Option<Sig
         },
         words,
         act: Some(act),
-    })
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stuck {
-    NothingToSend,
-    OtherKind,
-}
-
-impl Stuck {
-    pub fn words(self) -> &'static str {
-        match self {
-            Self::NothingToSend => {
-                "It doesn't update by itself, and this app has no mehd to send. One opened with ./dev run does."
-            }
-            Self::OtherKind => {
-                "It doesn't update by itself, and this app has no mehd for this kind of device. One opened with ./dev run on Linux or in WSL does."
-            }
-        }
-    }
-}
-
-pub fn stuck(index: &Index, id: DeviceId, carried: &[Carried]) -> Option<Stuck> {
-    let info = index.workers.get(&id).filter(|info| info.online)?;
-    if info.is_proving || info.update.is_some() {
-        return None;
-    }
-    let running = info.build.as_ref().filter(|build| build.takes_any)?;
-    if carried.iter().any(|it| it.build.file == running.file) {
-        return None;
-    }
-    Some(match running.file == BUILT_HERE {
-        true => Stuck::NothingToSend,
-        false => Stuck::OtherKind,
     })
 }
 
@@ -711,28 +673,6 @@ pub(crate) mod tests {
         assert_eq!((queued.shows, queued.act), (Shows::Waiting, None));
         let sending = shown(first, Some(Sending::Now));
         assert_eq!((sending.shows, sending.act), (Shows::Updating, None));
-    }
-
-    #[test]
-    fn a_device_that_cant_be_updated_from_here_says_why() {
-        let mut bench = Bench::new();
-        let first = bench.first;
-        let says = |bench: &Bench, carried: &[Carried]| stuck(&bench.index, first, carried);
-        assert_eq!(says(&bench, &[]), None, "a release gets them from us");
-        bench.takes(first, "0.5.0-dev.153", true);
-        bench.at(first).build.as_mut().unwrap().file = BUILT_HERE.into();
-        assert_eq!(says(&bench, &[]), Some(Stuck::NothingToSend));
-        let mut own = carries("0.5.0-dev.153");
-        own.build.file = BUILT_HERE.into();
-        assert_eq!(says(&bench, &[own]), None, "it has the newest there is");
-
-        bench.at(first).build.as_mut().unwrap().file = "mehd-plan9-x64".into();
-        assert_eq!(says(&bench, &[]), Some(Stuck::OtherKind));
-        bench.at(first).is_proving = true;
-        assert_eq!(says(&bench, &[]), None, "it just got one");
-        bench.at(first).is_proving = false;
-        bench.at(first).online = false;
-        assert_eq!(says(&bench, &[]), None);
     }
 
     #[test]
