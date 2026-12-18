@@ -99,6 +99,11 @@ pub struct Attempt {
     client: ClientAt,
 }
 
+struct Greeting {
+    lets_everybody_in: bool,
+    challenge: String,
+}
+
 #[derive(Deserialize)]
 struct Resource {
     resource: Option<String>,
@@ -164,8 +169,19 @@ impl SignIns {
             return Err(refused("that isn't an address sign-in can come back to"));
         }
         let at = safe(server)?;
-        let challenge = self.challenge(&at).await?;
+        let Greeting {
+            lets_everybody_in,
+            challenge,
+        } = self.greet(&at).await?;
         let resource = self.resource(&at, &challenge).await?;
+        let has_sign_in = resource
+            .as_ref()
+            .is_some_and(|resource| !resource.authorization_servers.is_empty());
+        if lets_everybody_in && !has_sign_in {
+            return Err(refused(
+                "it lets everybody in, so there's nothing to sign in to",
+            ));
+        }
         let issuer = resource
             .as_ref()
             .and_then(|resource| resource.authorization_servers.first().cloned())
@@ -289,7 +305,7 @@ impl SignIns {
         self.post(&session.client, at, &fields).await.map(drop)
     }
 
-    async fn challenge(&self, server: &Url) -> Result<String> {
+    async fn greet(&self, server: &Url) -> Result<Greeting> {
         let hello = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
             "protocolVersion": "2025-06-18", "capabilities": {},
             "clientInfo": {"name": "meh", "version": meh_link::release::VERSION},
@@ -301,14 +317,12 @@ impl SignIns {
             .header(ACCEPT, "application/json, text/event-stream")
             .body(hello.to_string());
         let reply = asking.send().await.map_err(|_| unreachable(server))?;
-        if reply.status().is_success() {
-            return Err(refused(
-                "it lets everybody in, so there's nothing to sign in to",
-            ));
-        }
         let header = reply.headers().get(WWW_AUTHENTICATE);
         let header = header.and_then(|header| header.to_str().ok());
-        Ok(header.unwrap_or_default().to_owned())
+        Ok(Greeting {
+            lets_everybody_in: reply.status().is_success(),
+            challenge: header.unwrap_or_default().to_owned(),
+        })
     }
 
     async fn resource(&self, server: &Url, challenge: &str) -> Result<Option<Resource>> {
@@ -678,6 +692,14 @@ mod tests {
         let router = Router::new()
             .route("/mcp", post(mcp))
             .route("/its-metadata", get(metadata))
+            .route("/open", post(|| async { "hello" }))
+            .route("/.well-known/oauth-protected-resource/open", get(metadata))
+            .route("/free", post(|| async { "hello" }))
+            .route(
+                "/.well-known/oauth-protected-resource/free",
+                get(|| async { Json(json!({"error": "not found"})) }),
+            )
+            .route("/plain", post(|| async { "hello" }))
             .route("/.well-known/oauth-authorization-server/login", get(issuer))
             .route("/register", post(register))
             .route("/token", post(token))
@@ -792,6 +814,26 @@ mod tests {
             let get = |name: &str| asks.get(name).map(String::as_str);
             assert_eq!(get("scope"), Some(asked).filter(|asked| !asked.is_empty()));
             assert_eq!(get("prompt"), None);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_server_that_says_hello_to_anybody_can_still_have_a_sign_in() {
+        let server = serve(|_| {}).await;
+        let sign_ins = SignIns::default();
+        let begin = async |path: &str| {
+            let address = format!("{}{path}", server.at);
+            let begun = sign_ins.begin(&address, REDIRECT.into()).await;
+            begun.map(|(url, _)| url).map_err(|error| error.to_string())
+        };
+        let page = begin("/open").await.unwrap();
+        assert!(page.starts_with(&format!("{}/authorize", server.at)));
+        for free in ["/free", "/plain"] {
+            assert_eq!(
+                begin(free).await.unwrap_err(),
+                "it lets everybody in, so there's nothing to sign in to",
+                "{free}"
+            );
         }
     }
 
