@@ -128,7 +128,10 @@ async fn only_a_client_sets_up_connectors_and_their_secrets() {
 #[tokio::test(flavor = "multi_thread")]
 async fn only_the_gateway_says_where_it_is() {
     let net = Net::new().await;
-    for kind in [DeviceKind::App, DeviceKind::Computer] {
+    for (kind, words) in [
+        (DeviceKind::App, "only the gateway"),
+        (DeviceKind::Computer, "only a client"),
+    ] {
         let member = net.join("one", kind).await;
         let elsewhere = Op::Gateway {
             id: net.gateway.id(),
@@ -137,7 +140,7 @@ async fn only_the_gateway_says_where_it_is() {
         };
         let elsewhere = signed(&member, [elsewhere]).await;
         let why = refusal(member.post("/v1/changes", &elsewhere).await);
-        assert!(why.contains("only the gateway"), "{why}");
+        assert!(why.contains(words), "{why}");
     }
 }
 
@@ -213,7 +216,7 @@ async fn a_device_is_new_until_one_you_had_says_its_yours() {
     let another = says(&desktop, mine(&worker)).await;
     assert!(refusal(another).contains("this device itself"));
     let by_a_worker = says(&worker, mine(&desktop)).await;
-    assert!(refusal(by_a_worker).contains("this device itself"));
+    assert!(refusal(by_a_worker).contains("only a client"));
     let (id, since_ms) = (laptop.paired().device, Some(1));
     let blamed = says(
         &laptop,
@@ -292,7 +295,7 @@ async fn a_worker_cant_remove_your_devices_but_can_leave() {
     let worker = net.join("gpu-01", DeviceKind::Computer).await;
     let id = laptop.paired().device;
     let refused = says(&worker, Op::DeviceGone { id }).await;
-    assert!(refusal(refused).contains("only a client can remove a device"));
+    assert!(refusal(refused).contains("only a client"));
     let id = worker.paired().device;
     says(&worker, Op::DeviceGone { id }).await.unwrap();
     assert!(!net.gateway.index().state.devices.contains_key(&id));

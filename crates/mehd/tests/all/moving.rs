@@ -791,7 +791,7 @@ async fn nothing_moves_without_being_asked_for_at_both_ends() {
     let worker = net.gpu.client();
     let asks = worker.post::<Moved>("/v1/gateway/out", &expected).await;
     let why = asks.unwrap_err().to_string();
-    assert!(why.contains("only an app"), "{why}");
+    assert!(why.contains("only a client"), "{why}");
     let from = json!({ "from": net.gpu.device() });
     let asks = worker.post::<Expected>("/v1/gateway/expect", &from).await;
     assert!(asks.is_err());

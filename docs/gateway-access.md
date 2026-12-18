@@ -21,19 +21,36 @@ it. A new way to lock a device out needs its row here, with the way back.
 
 | Access | Who | May |
 | --- | --- | --- |
-| **Everything** | Desktop apps and scripts | All of it: threads, devices, keys, settings and the gateway itself |
+| **Everything** | Desktop apps, scripts and the gateway's own device | All of it: threads, devices, keys, settings and the gateway itself |
 | **Threads** | Phones | Read, start and answer threads, and leave. Nothing that loses work for good |
+| **Work** | Workers | Run threads over `/link/`, ask what [an agent needs](#what-a-worker-may-ask), update itself and leave. Of the index it only gets its own threads |
 
 A phone is easier to lose than a computer, so it manages nothing. It can't say whether a device is yours either, and
 doesn't count as another client when your only app is in doubt. Someone with only a phone does the rest
 at the gateway, with `meh setup code` and `meh device`.
 
 The table is `gateway/access.rs`, and it's checked before anything runs: requests in `http.rs`, changes to the shared
-settings by who signed them, and what's sent to a thread. It lists what a phone may do, so a new request is closed to
-phones until somebody opens it, and a new thread command won't compile until somebody decides.
+settings by who signed them, and what's sent to a thread. It lists what phones and workers may do, so a new request is
+closed to both until somebody opens it, and a new thread command won't compile until somebody decides.
 
-Workers have everything here too, and are held back by `only_clients` where it matters. They should get a row of their
-own in that table instead.
+`meh` is a client, so on a worker it needs a client's key: the app's, or a script's in the same folder. Without one it
+shows how the worker is doing and updates it. `cli/reach.rs` picks the key.
+
+## What a worker may ask
+
+An agent's tools ask through its worker, so a worker's key can ask the same without an agent. `may_ask` in
+`gateway/its_projects.rs` checks each `Ask` against the shared settings, never against what the worker says about itself:
+
+| | Only |
+| --- | --- |
+| **Threads, devices, profiles, search, commits** | Of projects its [group](../web/site/src/content/docs/docs/profiles.mdx) lets it have. For the rest, there's no such thread |
+| **Start a thread** | Below one of its own, in the same project |
+| **Write to a thread** | As one of its own threads. It can interrupt one too, and nothing else |
+| **Fetch and push** | Repositories of its projects, and branches that start with `meh/` |
+| **Pull requests** | That go into or come from a repository of its projects. A repository renamed on GitHub counts under both names |
+| **Change one** | Right after a client clicked exactly that, once. `gateway/clicks.rs` remembers the click for 2 minutes |
+
+A worker without a group may have every project, so groups are what makes this tight.
 
 ## When a device comes back
 
@@ -85,7 +102,11 @@ This is for devices. A connector or profile that needs you says so in its own st
 
 - **Somebody on the gateway's computer** can read every key. Only [sandboxes](../web/site/src/content/docs/docs/sandbox.mdx)
   will help, and only against a tricked agent.
-- **An agent that uses its own device's key there** looks like the device.
+- **An agent that uses its own device's key there** looks like the device. It can do what a worker may, or everything if
+  an app or script has its key there too.
+- **What a worker may do is still a lot.** It gets all shared settings and the keys its projects use, and can write to
+  agents on other workers in the same projects. If the gateway runs one of those, that leads to every key it has. It
+  also says itself which repository a project without one has, and which pull request a thread's panel shows.
 - **What a copied key did before it was noticed.** It could let devices in and vouch for them, and nobody is asked about
   those again. `meh audit` on the gateway lists them.
 - **Suspending by itself** isn't built. When it is, rule 4 holds for the only client too: a key in two places is proof,

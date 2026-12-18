@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 
 pub struct PullRequest;
 
+const ID: &str = "pull_request";
+
 #[derive(Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 enum Action {
@@ -25,9 +27,26 @@ enum Action {
     FixChecks,
 }
 
+impl Action {
+    fn change(&self) -> Option<PrChange> {
+        Some(match self {
+            Self::Ready => PrChange::Ready,
+            Self::Approve => PrChange::Approve,
+            Self::Merge => PrChange::Merge,
+            Self::Reply { text } => PrChange::Comment { text: text.clone() },
+            Self::Fix { .. } | Self::FixChecks => return None,
+        })
+    }
+}
+
+pub fn change_in(panel: &str, action: &Value) -> Option<PrChange> {
+    let action = (panel == ID).then(|| Action::deserialize(action).ok())??;
+    action.change()
+}
+
 impl Panel for PullRequest {
     fn id(&self) -> &'static str {
-        "pull_request"
+        ID
     }
 
     fn name(&self) -> &'static str {
@@ -369,6 +388,7 @@ mod tests {
             yours: false,
             head: String::new(),
             merges_by: MergeMethod::Merge,
+            from: "acme/api".into(),
         }
     }
 

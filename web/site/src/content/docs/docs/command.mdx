@@ -9,7 +9,8 @@ import Plate from "../../../drawings/Plate.astro";
 
 `meh` says where things stand: what needs you, what you haven't read, what's running and what's waiting. It comes with
 [mehd](/docs/mehd/), so it's on every device that runs it. It's a client, like the app, and it's for
-people and their scripts. Agents have [tools](/docs/agent-tools/) instead.
+people and their scripts. Agents have [tools](/docs/agent-tools/) instead. A device that [only runs
+threads](#on-a-device-that-only-runs-threads) needs one more step.
 
 ```
 $ meh
@@ -74,12 +75,24 @@ A thread goes by its branch, with or without `meh/` in front: `fix-the-race`. It
 | `meh device suspend gpu-01` | [Cut one off](/docs/pairing/#suspending-a-device) until `meh device resume gpu-01`. Also an app, phone or script. Only on the gateway |
 | `meh device remove gpu-01` | Cut one off for good. Its threads stay on it. Also an app, phone or script. Only on the gateway |
 
+### On a device that only runs threads
+
+`meh` works right away on the gateway, and wherever you have the app. On any other worker it only says how that device is
+doing, checks it and updates it. To see and start threads there too, let `meh` in as a client:
+
+1. On the gateway, run `meh setup code`.
+2. On the worker, run `meh setup join <link> --script <name>` with the link it shows.
+
+From then on, agents on that device can [do whatever you can](/docs/security/#if-an-agent-is-tricked), because the key is
+in their reach. So do it only where you need it.
+
 ## Setting up
 
 | | |
 | --- | --- |
 | `meh setup gateway` | Make this device the [gateway](/docs/gateway/). `--listen 10.8.0.2` is for another address than the usual ones |
 | `meh setup join <link>` | Join a gateway, as a [worker](/docs/worker/). Its address works too, and then this shows a code to enter in the app |
+| `meh setup join <link> --script <name>` | Let a script in as a client of its own, or `meh` itself on a worker |
 | `meh setup code` | A link for one more client or device. Only on the gateway |
 | `meh setup reset` | Leave the gateway. On the gateway itself, stop being one: its settings stay until this device joins another |
 | `meh setup uninstall` | Remove meh from this device. Your threads stay unless you say otherwise. [Take it off your list](/docs/pairing/#removing-a-device) too |

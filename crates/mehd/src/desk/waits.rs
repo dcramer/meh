@@ -449,6 +449,7 @@ mod tests {
             yours: true,
             head: String::new(),
             merges_by: MergeMethod::Merge,
+            from: "acme/api".into(),
         }
     }
 

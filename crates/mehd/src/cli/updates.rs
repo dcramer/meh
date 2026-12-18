@@ -250,7 +250,10 @@ async fn ask(reach: &Reach, devices: Vec<DeviceId>) -> Result<BTreeMap<DeviceId,
 }
 
 pub async fn run(whose: Whose, check: bool, yes: bool, out: Out) -> Result<()> {
-    let reach = reach::connect().await?;
+    let reach = match whose {
+        Whose::Own => reach::connect_for_itself().await?,
+        Whose::Named(_) | Whose::All => reach::connect().await?,
+    };
     let wanted: Vec<DeviceId> = match &whose {
         Whose::Named(name) => vec![reach.device(name)?],
         Whose::All => reach.index.workers.keys().copied().collect(),

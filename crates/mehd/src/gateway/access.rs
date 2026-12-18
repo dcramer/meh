@@ -1,7 +1,7 @@
 use super::{Core, Gateway, GatewayError, Result};
 use axum::http::Method;
 use meh_link::{
-    api::{ForThread, ThreadCommand},
+    api::{ForThread, Index, ThreadCommand},
     pairing::DeviceKind,
     shared::Op,
 };
@@ -11,20 +11,24 @@ use meh_proto::id::DeviceId;
 pub enum Access {
     Everything,
     Threads,
+    Work,
 }
 
 impl Access {
     pub fn of(kind: DeviceKind) -> Self {
         match kind {
             DeviceKind::Phone => Self::Threads,
-            DeviceKind::App | DeviceKind::Script | DeviceKind::Computer => Self::Everything,
+            DeviceKind::Computer => Self::Work,
+            DeviceKind::App | DeviceKind::Script => Self::Everything,
         }
     }
 
     fn has_request(self, method: &Method, route: &str) -> bool {
-        self == Self::Everything
-            || matches!(
-                (method.as_str(), route),
+        let request = (method.as_str(), route);
+        match self {
+            Self::Everything => true,
+            Self::Threads => matches!(
+                request,
                 ("GET", "/v1/index")
                     | ("GET", "/v1/news")
                     | ("GET", "/v1/search")
@@ -38,7 +42,18 @@ impl Access {
                     | ("GET", "/v1/threads/{thread}/turns")
                     | ("GET", "/v1/threads/{thread}/turns/{at}")
                     | ("GET", "/v1/threads/{thread}/blobs/{blob}")
-            )
+            ),
+            Self::Work => {
+                route.starts_with("/link/")
+                    || matches!(
+                        request,
+                        ("GET", "/v1/index")
+                            | ("POST", "/v1/changes")
+                            | ("POST", "/v1/updates")
+                            | ("POST", "/v1/gateway/settle")
+                    )
+            }
+        }
     }
 
     fn has_change(self, author: DeviceId, op: &Op) -> bool {
@@ -46,8 +61,10 @@ impl Access {
     }
 
     fn has_command(self, command: &ForThread) -> bool {
-        self == Self::Everything
-            || match command {
+        match self {
+            Self::Everything => true,
+            Self::Work => false,
+            Self::Threads => match command {
                 ForThread::ThreadCommand(command) => loses_no_work(command),
                 ForThread::App(_) => true,
                 ForThread::Panels(_)
@@ -57,7 +74,17 @@ impl Access {
                 | ForThread::WatchFolder(_)
                 | ForThread::UnsavedFolders(_)
                 | ForThread::SayTried(_) => false,
-            }
+            },
+        }
+    }
+
+    fn only_if(self, is_allowed: bool) -> Result<()> {
+        let why = match self {
+            _ if is_allowed => return Ok(()),
+            Self::Work => "only a client can do that. This device just runs threads",
+            _ => "a phone can only read threads, start them and answer. Do this in the desktop app",
+        };
+        Err(GatewayError::Worker(why.into()))
     }
 }
 
@@ -89,32 +116,63 @@ fn loses_no_work(command: &ThreadCommand) -> bool {
     }
 }
 
-impl Core {
-    fn access(&self, device: DeviceId) -> Result<Access> {
-        let device = self.shared.state().devices.get(&device);
-        let device = device.ok_or(GatewayError::NotPaired)?;
-        Ok(Access::of(device.kind))
-    }
-
-    pub(super) fn may_change(&self, author: DeviceId, op: &Op) -> Result<()> {
-        allowed(self.access(author)?.has_change(author, op))
-    }
-}
-
 impl Gateway {
+    fn access(&self, core: &Core, id: DeviceId) -> Result<Access> {
+        let device = core.shared.state().devices.get(&id);
+        let kind = device.ok_or(GatewayError::NotPaired)?.kind;
+        Ok(match id == self.0.own {
+            true => Access::Everything,
+            false => Access::of(kind),
+        })
+    }
+
     pub(super) fn may_request(&self, device: DeviceId, method: &Method, route: &str) -> Result<()> {
-        allowed(self.core().access(device)?.has_request(method, route))
+        let access = self.access(&self.core(), device)?;
+        access.only_if(access.has_request(method, route))
     }
 
     pub(super) fn may_command(&self, device: DeviceId, command: &ForThread) -> Result<()> {
-        allowed(self.core().access(device)?.has_command(command))
+        let access = self.access(&self.core(), device)?;
+        access.only_if(access.has_command(command))
+    }
+
+    pub(super) fn may_change(&self, core: &Core, author: DeviceId, op: &Op) -> Result<()> {
+        let access = self.access(core, author)?;
+        access.only_if(access.has_change(author, op))
+    }
+
+    pub(super) fn may_update(&self, device: DeviceId, devices: &[DeviceId]) -> Result<()> {
+        let access = self.access(&self.core(), device)?;
+        let is_itself = devices.iter().all(|id| *id == device);
+        access.only_if(is_itself || access != Access::Work)
+    }
+
+    pub fn index_for(&self, device: DeviceId) -> Result<Index> {
+        let core = self.core();
+        match self.access(&core, device)? {
+            Access::Everything | Access::Threads => Ok(core.index.clone()),
+            Access::Work => Ok(only_its_own(&core.index, device)),
+        }
     }
 }
 
-fn allowed(is_allowed: bool) -> Result<()> {
-    if is_allowed {
-        return Ok(());
+fn only_its_own(index: &Index, worker: DeviceId) -> Index {
+    let threads = index.threads.iter();
+    let threads = threads.filter(|(_, listed)| listed.worker == worker);
+    let info = index.workers.get_key_value(&worker);
+    let handouts = index.handouts.as_ref().map(|all| {
+        let its = all.get_key_value(&worker).into_iter();
+        its.map(|(id, handout)| (*id, handout.clone())).collect()
+    });
+    Index {
+        state: index.state.clone(),
+        newest: index.newest,
+        threads: threads.map(|(id, its)| (*id, its.clone())).collect(),
+        workers: info
+            .map(|(id, info)| (*id, info.clone()))
+            .into_iter()
+            .collect(),
+        handouts,
+        ..Index::default()
     }
-    let why = "a phone can only read threads, start them and answer. Do this in the desktop app";
-    Err(GatewayError::Worker(why.into()))
 }

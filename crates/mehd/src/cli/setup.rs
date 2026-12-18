@@ -2,7 +2,7 @@ use super::{
     commands::Setup,
     confirm,
     out::Out,
-    reach::{app_folder, not_set_up},
+    reach::{app_folder, not_set_up, way},
 };
 use crate::{
     config::{self, Config, JoinError, Role},
@@ -324,11 +324,19 @@ async fn join_as_script(address: &str, code: Option<Code>, name: &str, out: Out)
     out.say(format!(
         "Joined {gateway} as the script {name}. Its key is in {folder}"
     ));
-    out.say(format!("Commands act as it with MEH_APP_HOME={folder}"));
+    out.say(match is_what_meh_uses()? {
+        true => "meh uses it here from now on".to_owned(),
+        false => format!("Commands act as it with MEH_APP_HOME={folder}"),
+    });
     out.data(&json!({
         "gateway": gateway, "name": name, "device": device, "folder": folder.to_string(),
     }));
     Ok(())
+}
+
+fn is_what_meh_uses() -> Result<bool> {
+    let is_elsewhere = std::env::var_os("MEH_APP_HOME").is_some();
+    Ok(!is_elsewhere && way()?.is_some_and(|way| !way.gateway_is_here))
 }
 
 async fn show_code(home: &Home, out: Out) -> Result<()> {

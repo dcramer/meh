@@ -23,6 +23,7 @@ pub type Prs = Kept<GitHub>;
 const STILL_ALLOWED: &str = "you're signed out here, but GitHub couldn't be told. To end meh's access, \
                              revoke it on GitHub, under Settings, Applications";
 
+const NOBODY_CLICKED: &str = "only you can change a pull request, in the app";
 const SIGN_IN: &str = "sign in to GitHub";
 const LOOK: Duration = Duration::from_secs(5);
 const WAITED_FOR: Duration = Duration::from_secs(30);
@@ -66,7 +67,7 @@ fn due(wanted: &BTreeMap<PrId, Duration>, looked: &BTreeMap<PrId, u64>, now: u64
     soon.map(|(id, _)| id.clone()).collect()
 }
 
-fn pr_of(summary: &Summary) -> Option<PrId> {
+pub(super) fn pr_of(summary: &Summary) -> Option<PrId> {
     PrId::of_url(&summary.pr.as_ref()?.url)
 }
 
@@ -95,8 +96,7 @@ impl Gateway {
         let its = threads.filter(|listed| pr_of(&listed.summary).as_ref() == Some(id));
         let workers: BTreeSet<_> = its.map(|listed| listed.worker).collect();
         for worker in workers {
-            let pr = Box::new(held.known.clone());
-            let _ = core.send(worker, None, order::Pr { pr });
+            self.tell_pr(&mut core, worker, id, held.known.clone());
         }
     }
 
@@ -104,17 +104,45 @@ impl Gateway {
         let threads = core.index.threads.values();
         let its = threads.filter(|listed| listed.worker == worker);
         let ids: BTreeSet<_> = its.filter_map(|listed| pr_of(&listed.summary)).collect();
-        for pr in ids.iter().filter_map(|id| self.0.prs.known(id)) {
-            let _ = core.send(worker, None, order::Pr { pr: Box::new(pr) });
+        for id in &ids {
+            if let Some(pr) = self.0.prs.known(id) {
+                self.tell_pr(core, worker, id, pr);
+            }
         }
+    }
+
+    fn tell_pr(&self, core: &mut Core, worker: DeviceId, id: &PrId, pr: Known<PrDetail>) {
+        let pr = Box::new(pr);
+        if self.knows_its_pr(core, worker, id, &pr.is) {
+            let _ = core.send(worker, None, order::Pr { pr });
+            return;
+        }
+        let (gateway, id) = (self.clone(), id.clone());
+        tokio::spawn(async move {
+            if gateway.may_see_pr(worker, &id, &pr.is).await.is_ok() {
+                let _ = gateway.core().send(worker, None, order::Pr { pr });
+            }
+        });
     }
 
     pub async fn pr(&self, id: &PrId, at_most: Duration) -> Result<Known<PrDetail>> {
         Ok(self.0.prs.get(id, at_most).await?)
     }
 
+    pub async fn pr_for(
+        &self,
+        worker: DeviceId,
+        id: &PrId,
+        at_most: Duration,
+    ) -> Result<Known<PrDetail>> {
+        let known = self.pr(id, at_most).await?;
+        self.may_see_pr(worker, id, &known.is).await?;
+        Ok(known)
+    }
+
     pub async fn open_pr(&self, device: DeviceId, new: NewPr) -> Result<Known<PrDetail>> {
         drop(self.changing()?);
+        self.may_open_pr(device, &new).await?;
         let opened = self.0.prs.change(self.0.github.open(&new)).await?;
         let what = format!(
             "opened pull request {}#{}",
@@ -130,9 +158,11 @@ impl Gateway {
         id: &PrId,
         change: PrChange,
     ) -> Result<Known<PrDetail>> {
-        drop(self.changing()?);
+        if !self.changing()?.was_clicked(device, id, &change, now_ms()) {
+            return Err(GatewayError::Worker(NOBODY_CLICKED.into()));
+        }
         let prs = &self.0.prs;
-        let before = prs.get(id, USUAL).await?.is;
+        let before = self.pr_for(device, id, USUAL).await?.is;
         let work = async {
             self.0.github.change(&before, &change).await?;
             Ok(id.clone())

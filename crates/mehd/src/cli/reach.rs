@@ -31,6 +31,19 @@ pub struct Way {
     key: DeviceKey,
     pub own: Option<DeviceId>,
     pub gateway_is_here: bool,
+    pub only_runs_threads: bool,
+}
+
+impl Way {
+    fn of_a_client((paired, key): (Paired, DeviceKey)) -> Self {
+        Self {
+            paired,
+            key,
+            own: None,
+            gateway_is_here: false,
+            only_runs_threads: false,
+        }
+    }
 }
 
 pub fn app_folder() -> PathBuf {
@@ -54,25 +67,23 @@ pub fn way() -> Result<Option<Way>> {
     let app = || paired_app(&app_folder());
     if std::env::var_os("MEH_APP_HOME").is_some() {
         let folder = app_folder();
-        let (paired, key) = app().ok_or_else(|| {
+        let client = app().ok_or_else(|| {
             let why = format!("nothing has joined from {}", folder.display());
             Problem::from(why).hint("meh setup join <link> --script <name>")
         })?;
-        return Ok(Some(Way {
-            paired,
-            key,
-            own: None,
-            gateway_is_here: false,
-        }));
+        return Ok(Some(Way::of_a_client(client)));
     }
-    if let Some(way) = computer()? {
-        return Ok(Some(way));
+    let computer = computer()?;
+    if computer.as_ref().is_some_and(|way| !way.only_runs_threads) {
+        return Ok(computer);
     }
-    Ok(app().map(|(paired, key)| Way {
-        paired,
-        key,
-        own: None,
-        gateway_is_here: false,
+    let Some(client) = app().map(Way::of_a_client) else {
+        return Ok(computer);
+    };
+    let its = computer.filter(|way| way.paired.gateway == client.paired.gateway);
+    Ok(Some(Way {
+        own: its.and_then(|way| way.own),
+        ..client
     }))
 }
 
@@ -108,6 +119,7 @@ fn computer() -> Result<Option<Way>> {
         key,
         own: Some(config.device),
         gateway_is_here,
+        only_runs_threads: !gateway_is_here,
     }))
 }
 
@@ -186,7 +198,26 @@ impl Way {
     }
 }
 
+fn only_runs_threads(gateway: &str) -> Problem {
+    Problem::refused(
+        "this device only runs threads, so meh can't show or change anything else here",
+    )
+    .detail(format!(
+        "To use meh here too, get a link with \"meh setup code\" on {gateway}."
+    ))
+    .detail("Agents on this device can then do whatever you can.")
+    .hint("meh setup join <link> --script <name>")
+}
+
 pub async fn connect() -> Result<Reach> {
+    let way = way()?.ok_or_else(not_set_up)?;
+    if way.only_runs_threads {
+        return Err(only_runs_threads(&way.paired.gateway_name));
+    }
+    way.reach().await
+}
+
+pub async fn connect_for_itself() -> Result<Reach> {
     way()?.ok_or_else(not_set_up)?.reach().await
 }
 

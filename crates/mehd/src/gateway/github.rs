@@ -33,6 +33,7 @@ const MARGIN_MS: u64 = 20 * 60 * 1000;
 const PEEKED_AT_ONCE: usize = 100;
 const READ_AT_ONCE: usize = 20;
 const PAGES: usize = 20;
+const NAMES_LAST: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct App {
@@ -176,10 +177,15 @@ fn points(headers: &HeaderMap, status: StatusCode, now_ms: u64) -> Option<Points
 #[derive(Clone)]
 pub struct GitHub(Arc<Inner>);
 
+struct Called {
+    now: String,
+    as_of_ms: u64,
+}
+
 struct Inner {
     http: reqwest::Client,
     git: reqwest::Client,
-    renamed: Mutex<BTreeMap<String, String>>,
+    renamed: Mutex<BTreeMap<String, Called>>,
     places: Places,
     token: Mutex<Option<Hidden>>,
     points: Mutex<Option<Points>>,
@@ -236,13 +242,47 @@ impl GitHub {
 
     pub fn now_called(&self, repository: &str) -> String {
         let renamed = self.0.renamed.lock().unwrap();
-        let now = renamed.get(repository).cloned();
+        let now = renamed.get(repository).map(|called| called.now.clone());
         now.unwrap_or_else(|| repository.to_owned())
+    }
+
+    pub async fn learn_names(&self, repositories: &[String]) -> Result<()> {
+        let oldest = now_ms().saturating_sub(NAMES_LAST.as_millis() as u64);
+        let unsure: Vec<_> = {
+            let renamed = self.0.renamed.lock().unwrap();
+            let is_sure = |name: &&String| {
+                let called = renamed.get(*name);
+                called.is_some_and(|called| called.as_of_ms > oldest)
+            };
+            repositories.iter().filter(|name| !is_sure(name)).collect()
+        };
+        for some in unsure.chunks(PEEKED_AT_ONCE) {
+            let mut query = "query {".to_owned();
+            for (at, name) in some.iter().enumerate() {
+                let (owner, name) = name.split_once('/').unwrap_or_default();
+                let (owner, name) = (json!(owner), json!(name));
+                let _ = write!(
+                    query,
+                    " r{at}: repository(owner: {owner}, name: {name}) {{ nameWithOwner }}"
+                );
+            }
+            query.push('}');
+            let (said, _) = self.ask(&query, json!({})).await?;
+            for (at, before) in some.iter().enumerate() {
+                let now = said[format!("r{at}")]["nameWithOwner"].as_str();
+                self.is_now_called(before, now.unwrap_or(before));
+            }
+        }
+        Ok(())
     }
 
     pub fn is_now_called(&self, before: &str, now: &str) {
         let mut renamed = self.0.renamed.lock().unwrap();
-        renamed.insert(before.to_owned(), now.to_owned());
+        let called = Called {
+            now: now.to_owned(),
+            as_of_ms: now_ms(),
+        };
+        renamed.insert(before.to_owned(), called);
     }
 
     fn app(&self) -> Result<&App> {
@@ -492,7 +532,7 @@ impl GitHub {
         let query =
             "query($owner: String!, $name: String!, $fromOwner: String!, $fromName: String!) {
             into: repository(owner: $owner, name: $name) { id defaultBranchRef { name } }
-            from: repository(owner: $fromOwner, name: $fromName) { id } }";
+            from: repository(owner: $fromOwner, name: $fromName) { id parent { id } } }";
         let variables = json!({
             "owner": into.owner(), "name": into.repository(),
             "fromOwner": from.owner(), "fromName": from.repository(),
@@ -500,6 +540,11 @@ impl GitHub {
         let (said, errors) = self.ask(query, variables).await?;
         if let Some(error) = errors.first() {
             return Err(refused(text(&error["message"])));
+        }
+        let from = &said["from"];
+        if ![&from["id"], &from["parent"]["id"]].contains(&&said["into"]["id"]) {
+            let (from, into) = (&new.from, &new.repository);
+            return Err(refused(format!("{from} isn't a fork of {into}")));
         }
         let input = json!({
             "repositoryId": said["into"]["id"],
@@ -653,13 +698,14 @@ impl Source for GitHub {
     }
 }
 
-const PEEKED: &str = "updatedAt title isDraft state headRefOid mergeable mergeStateStatus
+const PEEKED: &str = "updatedAt title isDraft state headRefOid headRepository { nameWithOwner } mergeable mergeStateStatus
     reviewDecision additions deletions
     comments { totalCount } reviews { totalCount } reviewThreads { totalCount }
     commits(last: 1) { nodes { commit { statusCheckRollup { state contexts { totalCount
         checkRunCountsByState { state count } statusContextCountsByState { state count } } } } } }";
 
 const FIELDS: &str = "id url title isDraft state headRefName headRefOid mergeable mergeStateStatus
+    headRepository { nameWithOwner }
     reviewDecision viewerDidAuthor additions deletions changedFiles
     latestReviews(first: 30) { nodes { id state body author { login } } }
     reviewThreads(first: 60) { nodes { isResolved
@@ -749,6 +795,7 @@ fn parse(pr: &Value, checks: &[Value]) -> Option<PrDetail> {
         title: text(&pr["title"]),
         branch: text(&pr["headRefName"]),
         head: text(&pr["headRefOid"]),
+        from: text(&pr["headRepository"]["nameWithOwner"]),
         state,
         checks: newest(checks.iter())
             .into_iter()

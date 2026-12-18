@@ -34,7 +34,7 @@ fn pr() -> Value {
             "node": "n", "number": 1, "url": "https://github.com/a/b/pull/1", "title": "t",
             "branch": "b", "state": "open", "checks": [], "reviews": [], "comments": [],
             "mergeable": "yes", "changes_requested": false, "size": null, "yours": true,
-            "head": "h", "merges_by": "merge"
+            "head": "h", "merges_by": "merge", "from": "a/b"
         },
         "as_of_ms": 1
     })

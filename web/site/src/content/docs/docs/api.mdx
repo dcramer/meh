@@ -129,6 +129,12 @@ A device of the kind `phone` gets threads and nothing else:
 
 Anything else is `refused`. Show it nothing that asks for more.
 
+### What a worker may ask
+
+A device of the kind `computer` runs threads. It gets the index with only its own threads and itself, can update and
+remove itself, and links to the gateway to do its work. Anything else is `refused`, so a program of yours joins as a
+`script`, on a worker too.
+
 ## Everything at a glance
 
 `GET /v1/index` is one `Index`: the shared settings, every thread's summary, what each device

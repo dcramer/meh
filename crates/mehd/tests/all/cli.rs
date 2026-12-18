@@ -575,6 +575,56 @@ async fn joining_again_brings_a_device_back_unless_it_was_removed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn on_a_worker_meh_shows_threads_once_you_joined_there() {
+    let place = Place::with_a_gateway().await;
+    let home = place.folder.join("worker").display().to_string();
+    let on_worker = [("MEH_HOME", home.as_str())];
+    let run = |line: &str| place.run_with(line, &on_worker);
+    let link = || {
+        let code = place.done("meh setup code --json").json();
+        code["link"].as_str().unwrap().to_owned()
+    };
+    let joined = run(&format!("meh setup join '{}'", link()));
+    assert_eq!(joined.code, 0, "{}", joined.problem);
+    let asks = async || run("meh status");
+    meh_testing::until(asks, |said| said.code == 0).await;
+
+    for line in ["meh thread", "meh device", "meh project", "meh audit"] {
+        let refused = run(line);
+        assert_ne!(refused.code, 0, "{line}: {}", refused.out);
+        let why = refused.problem;
+        assert!(why.contains("only runs threads"), "{line}: {why}");
+        assert!(why.contains("meh setup join <link> --script"), "{why}");
+    }
+    let said = run("meh");
+    assert_eq!(said.code, 0, "{}", said.problem);
+    assert!(
+        said.out.contains("To see your threads here"),
+        "{}",
+        said.out
+    );
+    assert!(said.out.contains("connected to atlas"), "{}", said.out);
+    let update = run("meh update --check");
+    assert_eq!(update.code, 0, "{}", update.problem);
+
+    let said = run(&format!("meh setup join '{}' --script here", link()));
+    assert_eq!(said.code, 0, "{}", said.problem);
+    assert!(said.out.contains("meh uses it here"), "{}", said.out);
+    for line in ["meh thread", "meh device", "meh"] {
+        let said = run(line);
+        assert_eq!(said.code, 0, "{line}: {}", said.problem);
+    }
+    let all = run("meh device --json").json();
+    let this = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|it| it["this"] == true);
+    assert_eq!(this.count(), 1, "it knows which device it's on: {all}");
+    assert_eq!(run("meh stop").code, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_suspended_script_is_refused_until_its_resumed() {
     let place = Place::with_a_gateway().await;
     let (robot, joined) = place.join_as_script("robot");

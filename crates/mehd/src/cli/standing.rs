@@ -38,6 +38,10 @@ pub async fn show(out: Out) -> Result<()> {
         out.data(&json!({"version": VERSION, "set_up": false}));
         return Ok(());
     };
+    if way.only_runs_threads {
+        out.say("To see your threads here: meh setup join <link> --script <name>\n");
+        return status(out).await;
+    }
     let reach = Arc::new(way.reach().await?);
     let now = now_ms();
     let all = reach.threads();

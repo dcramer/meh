@@ -15,6 +15,7 @@ use std::{
     task::{Context, Poll},
 };
 
+const MADE_BY_MEH: &str = "meh/";
 const MOST_ASKED: usize = 256 * 1024;
 
 #[derive(Debug, PartialEq)]
@@ -105,7 +106,9 @@ impl Core {
         let its = its.into_iter().flat_map(|info| info.branches.values());
         let its: BTreeSet<_> = its.map(String::as_str).collect();
         let mut names = names.iter().map(|name| name.strip_prefix("refs/heads/"));
-        names.all(|name| name.is_some_and(|name| its.contains(name)))
+        names.all(|name| {
+            name.is_some_and(|name| name.starts_with(MADE_BY_MEH) && its.contains(name))
+        })
     }
 }
 

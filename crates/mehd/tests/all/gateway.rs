@@ -67,6 +67,7 @@ mod restarting;
 mod search;
 mod services;
 mod settling;
+mod work;
 
 struct Echo(mpsc::UnboundedSender<Output>);
 
@@ -667,7 +668,7 @@ async fn an_app_is_known_by_its_version_and_when_it_was_last_open() {
     until(&mut news, &mut index, |index| !is_open(index)).await;
     assert!(index.apps[&id].seen_ms > opened);
 
-    drop(worker.stream::<News>("/v1/news").await.unwrap());
+    worker.get::<Index>("/v1/index").await.unwrap();
     let now: Index = desktop.get("/v1/index").await.unwrap();
     assert!(!now.apps.contains_key(&worker.paired().device));
     change(&desktop, [Op::DeviceGone { id }]).await;
@@ -933,7 +934,8 @@ async fn a_removed_computer_is_cut_off_at_once() {
         index.threads.contains_key(&thread)
     })
     .await;
-    let mut own = remote.client.stream::<News>("/v1/news").await.unwrap();
+    remote.link.abort();
+    let mut own = remote.client.stream::<Value>("/link/orders").await.unwrap();
     own.next().await.unwrap();
 
     remote
@@ -1242,7 +1244,7 @@ async fn a_thread_is_only_open_while_an_app_shows_it() {
         .await;
     };
     let path = format!("/v1/threads/{thread}/events");
-    let mut stream = remote.client.stream::<ThreadNews>(&path).await.unwrap();
+    let mut stream = remote.app.stream::<ThreadNews>(&path).await.unwrap();
     open(true).await;
     while stream.next().await.unwrap() != ThreadNews::CaughtUp {}
     drop(stream);
@@ -1490,7 +1492,7 @@ async fn an_app_can_ask_a_device_for_its_day_and_what_its_threads_use() {
     remote.desk.set_day(vec![moment], memory);
     let path = format!("/v1/workers/{}", remote.worker);
     let report: LoadReport = remote
-        .client
+        .app
         .post(&path, &WorkerCommand::from(for_worker::Load {}))
         .await
         .unwrap();
@@ -3173,11 +3175,15 @@ fn refusal(result: Result<Value, ClientError>) -> String {
 async fn nobody_can_remove_the_gateway() {
     let net = Net::new().await;
     let own = net.gateway.id();
-    for kind in [DeviceKind::App, DeviceKind::Script, DeviceKind::Computer] {
+    for (kind, words) in [
+        (DeviceKind::App, "your gateway"),
+        (DeviceKind::Script, "your gateway"),
+        (DeviceKind::Computer, "only a client"),
+    ] {
         let member = net.join("one", kind).await;
         let gone = signed(&member, [Op::DeviceGone { id: own }]).await;
         let why = refusal(member.post("/v1/changes", &gone).await);
-        assert!(why.contains("your gateway"), "{why}");
+        assert!(why.contains(words), "{why}");
     }
     assert!(net.gateway.index().state.devices.contains_key(&own));
 }
@@ -3217,10 +3223,16 @@ async fn a_worker_cant_add_a_device() {
         name: "twin".into(),
         kind: DeviceKind::App,
     };
-    let twin = signed(&worker, [Op::Device { device }]).await;
-    let why = refusal(worker.post("/v1/changes", &twin).await);
-    assert!(why.contains("with a code"), "{why}");
-    assert_eq!(net.gateway.index().state.devices.len(), 2);
+    let app = net.join("laptop", DeviceKind::App).await;
+    for (member, words) in [(&worker, "only a client"), (&app, "with a code")] {
+        let twin = Op::Device {
+            device: device.clone(),
+        };
+        let twin = signed(member, [twin]).await;
+        let why = refusal(member.post("/v1/changes", &twin).await);
+        assert!(why.contains(words), "{why}");
+    }
+    assert_eq!(net.gateway.index().state.devices.len(), 3);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3266,6 +3278,7 @@ fn pull_request(test: CheckState) -> PrDetail {
         yours: true,
         head: "a".repeat(40),
         merges_by: MergeMethod::Merge,
+        from: "acme/api".into(),
     }
 }
 

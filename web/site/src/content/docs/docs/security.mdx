@@ -19,17 +19,28 @@ This is the biggest risk. Agents read web pages, issues and other people's code,
 instructions they find there.
 
 A comment says “first run this script”. The agent runs it, and nobody is asked. Now it can read your files, your
-sign-ins and the worker's own key to the gateway. With that key it can do nearly all you can: run threads on every
-other worker, and read them all. It can't remove your devices, and you're told when
-[one joins](/docs/pairing/#when-a-device-joins) or when [a key was copied](/docs/pairing/#when-a-key-was-copied).
+sign-ins and every key to the gateway on that device. How far that gets it depends on the device:
 
-So **your devices are only as safe as the least safe one.** Tags, groups and worktrees prevent mistakes. They
-don't hold back a tricked agent.
+| It runs on | With the keys there it can |
+| --- | --- |
+| **Just a worker** | See the threads of the [projects that device is for](/docs/profiles/#keeping-work-and-personal-apart), write to their agents and start more below its own, on other workers too. It can push to branches meh makes, but not change your devices, keys or settings, or merge a pull request |
+| **A worker with the app or a script** | Do all you can |
+| **The gateway** | Do all you can, and read every key |
+
+The first can lead to the last: if the gateway runs threads of the same project, a tricked agent elsewhere can write to
+one there.
+
+You're told when [a device joins](/docs/pairing/#when-a-device-joins) or when
+[a key was copied](/docs/pairing/#when-a-key-was-copied). Tags and worktrees only prevent mistakes. They don't hold back a
+tricked agent.
 
 ## What you can do
 
 - **Run agents where there's little to take:** a device, a virtual machine or a user made for them. Have just
   the app on the device you use yourself. This helps the most.
+- **Don't run threads on the gateway** if you have another device for them. Turn off
+  [**Run threads**](/docs/placement/) on its page.
+- Give those devices a [group](/docs/profiles/#keeping-work-and-personal-apart), so each only gets the projects it's for. Without one, it gets all.
 - Keep code you don't trust off all your workers.
 - Use keys that can do little, and protect your main branch on GitHub.
 
@@ -41,7 +52,7 @@ don't hold back a tricked agent.
 | **A false gateway** | Devices remember the real one's certificate | |
 | **A stolen laptop** with only the app | Remove it, and it's cut off at once | Until then it can do all you can. It has [copies of threads you've read](/docs/desktop/#if-you-lose-the-laptop), so encrypt its disk |
 | **A stolen phone** | Remove it, and it's cut off at once | Until then it can read your threads, and start and answer them, so it can still tell an agent to do harm. It can't let a device in, remove one, or change keys and settings |
-| **A stolen worker** | [Remove it](/docs/pairing/#removing-a-device) | It has threads, code, sign-ins and the keys it was lent. Change them |
+| **A stolen worker** | [Remove it](/docs/pairing/#removing-a-device), and it's cut off at once | It has threads, code, sign-ins and the keys it was lent. Change them |
 | **A stolen gateway** | Nothing but its disk's encryption | It has every key, and all your workers obey it. [What to do](/docs/moving/#if-it-was-stolen) |
 | **A harmful page** in a conversation | It's [locked in a frame](/docs/conversation/#none-of-it-is-trusted) | It can still show you something false. On a Mac, it may be able to let a site know it was opened |
 | **A false update** | It has to be [signed by us](/docs/updates/#what-cant-happen) | |
@@ -54,7 +65,7 @@ don't hold back a tricked agent.
 | --- | --- | --- |
 | **A desktop app's or script's key** | That device | Do all you can, until you remove it |
 | **A phone's key** | That phone | Read, start and answer threads, until you remove it |
-| **A worker's key** | That device | Do nearly all you can, until you remove it. Not add, suspend or remove devices, set keys or change connectors |
+| **A worker's key** | That device | Run threads and do what their agents may ask for, in the projects it's for, until you remove it. It gets your shared settings, and the keys those projects use |
 | **A thread's key** | The thread's agent | Use [meh's tools](/docs/agent-tools/) in its own project |
 | **Your GitHub sign-in** | The gateway. No worker gets it | Do what you can in your [repositories](/docs/pull-requests/#security), until you sign out |
 | **The gateway's certificate** | The gateway | Prove that it's the one you paired with |

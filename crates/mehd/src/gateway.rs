@@ -5,12 +5,14 @@ mod asked;
 mod builds;
 mod challenges;
 mod chatgpt;
+mod clicks;
 mod concerns;
 mod connectors;
 mod git;
 pub mod github;
 mod handing;
 pub mod http;
+mod its_projects;
 pub mod kept;
 mod notifications;
 mod outside;
@@ -208,6 +210,7 @@ struct Core {
     used: HashMap<DeviceId, u64>,
     rows: notifications::Rows,
     placed: HashMap<ThreadId, DeviceId>,
+    clicks: clicks::Clicks,
     adding: HashMap<DeviceId, Arc<tokio::sync::Mutex<()>>>,
     secrets: Secrets,
     new_secrets: BTreeMap<String, String>,
@@ -473,6 +476,7 @@ impl Gateway {
             store,
             index,
             offer: None,
+            clicks: clicks::Clicks::default(),
             attempts: HashMap::new(),
             used_challenges: Used::default(),
             receipts,
@@ -1082,7 +1086,7 @@ impl Gateway {
     fn may_send(&self, core: &Core, change: &Change) -> Result<()> {
         let author = change.stamp.device;
         core.not_suspended(author)?;
-        core.may_change(author, &change.op)?;
+        self.may_change(core, author, &change.op)?;
         let why = match &change.op {
             Op::Device { .. } => "a device can only be added with a code",
             Op::Gateway { .. } => "only the gateway says where it is",
@@ -1640,7 +1644,7 @@ impl Gateway {
             .remotes
             .clone()
             .into_iter()
-            .filter(|(id, _)| unknown(id))
+            .filter(|(id, _)| unknown(id) && core.is_for(worker, *id))
             .collect();
         self.tell(News::Worker {
             worker,
@@ -2011,6 +2015,7 @@ impl Gateway {
     }
 
     async fn answer(&self, worker: DeviceId, what: Ask) -> Answer {
+        self.may_ask(worker, &what)?;
         match what {
             Ask::Computers(computers) => {
                 answer_now(computers, |its| fine(self.known_computers(its.project)))
@@ -2055,7 +2060,7 @@ impl Gateway {
             Ask::Pr(pr) => {
                 answer(pr, async |its| {
                     let at_most = Duration::from_millis(its.at_most_ms);
-                    self.pr(&its.pr, at_most).await
+                    self.pr_for(worker, &its.pr, at_most).await
                 })
                 .await
             }
@@ -2131,6 +2136,7 @@ impl Gateway {
     ) -> Result<Value> {
         self.may_command(device, &command)?;
         let worker = self.worker_of(thread)?;
+        self.core().note_click(worker, thread, &command, now_ms());
         match command {
             ForThread::ThreadCommand(ThreadCommand::Send { .. }) => {
                 self.core().only_up_to_date(worker)?;

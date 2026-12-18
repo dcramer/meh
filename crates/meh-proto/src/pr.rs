@@ -221,6 +221,8 @@ pub struct PrDetail {
     pub head: String,
     #[serde(default)]
     pub merges_by: MergeMethod,
+    #[serde(default)]
+    pub from: String,
 }
 
 impl PrDetail {
@@ -369,6 +371,7 @@ mod tests {
             yours: false,
             head: String::new(),
             merges_by: MergeMethod::Merge,
+            from: "acme/api".into(),
         }
     }
 

@@ -1,6 +1,6 @@
 mod info;
 pub mod preview;
-mod pull_request;
+pub mod pull_request;
 mod terminal;
 mod usage;
 

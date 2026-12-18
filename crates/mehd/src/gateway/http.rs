@@ -21,10 +21,10 @@ use meh_link::{
     api::{
         AddProfiles, AddProject, AskOutside, AskedUpdate, BecomeWorker, BuildPart, BuildTaken,
         CallService, ChatGptStarted, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn,
-        ForThread, GitHubRepository, Linked, MoveGateway, Moved, News, OLDEST_API, OfferBuilds,
-        Offered, PairFinish, PairStart, Problem, Report, SetSecret, Settle, SignIn, SignInStarted,
-        StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets, TurnPage, UpdateDevices,
-        WantCode, WorkerCommand,
+        ForThread, GitHubRepository, Index, Linked, MoveGateway, Moved, News, OLDEST_API,
+        OfferBuilds, Offered, PairFinish, PairStart, Problem, Report, SetSecret, Settle, SignIn,
+        SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets, TurnPage,
+        UpdateDevices, WantCode, WorkerCommand,
     },
     client::{SYSTEM, USER_AGENT},
     listen::{Guest, Limits, Strangers, encrypt},
@@ -356,8 +356,8 @@ async fn new_code(
     Ok(Json(()).into_response())
 }
 
-async fn index(State(gateway): State<Gateway>, _: Caller) -> Response {
-    Json(gateway.index()).into_response()
+async fn index(State(gateway): State<Gateway>, Caller(device): Caller) -> Result<Json<Index>> {
+    gateway.index_for(device).map(Json)
 }
 
 async fn change(
@@ -482,6 +482,7 @@ async fn update_devices(
     Caller(device): Caller,
     Json(UpdateDevices { devices }): Json<UpdateDevices>,
 ) -> Result<Json<BTreeMap<DeviceId, AskedUpdate>>> {
+    gateway.may_update(device, &devices)?;
     let updating = async move { gateway.update_devices(device, devices).await };
     let updated = tokio::spawn(updating.in_current_span()).await;
     updated.map_err(io::Error::other)?.map(Json)

@@ -12,13 +12,13 @@ use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
 use meh_link::{
-    api::{AskOutside, GitHubRepository, SignInStarted},
+    api::{AskOutside, GitHubRepository, Report, SignInStarted, ask},
     shared::Package,
 };
 use meh_proto::{
     extension::{By, GITHUB, mark},
     known::Known,
-    pr::{PrCard, PrChange, PrId},
+    pr::{NewPr, PrCard, PrChange, PrId},
 };
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, io::Write, process::Stdio};
@@ -303,12 +303,28 @@ async fn graphql(Shared(github): Shared<GitHub>, headers: HeaderMap, body: Strin
         );
     }
     if query.contains("defaultBranchRef") {
-        let into = json!({"id": "R_1", "defaultBranchRef": {"name": "main"}});
-        let said = json!({"data": {"into": into, "from": {"id": "R_1"}}});
+        let its = &asked["variables"];
+        let id = |owner: &str, name: &str| format!("{}/{}", its[owner], its[name]);
+        let into = json!({
+            "id": id("owner", "name"), "defaultBranchRef": {"name": "main"},
+        });
+        let from = json!({"id": id("fromOwner", "fromName"), "parent": null});
+        let said = json!({"data": {"into": into, "from": from}});
         return say(StatusCode::OK, said);
     }
     if query.contains("viewer {") {
         return say(StatusCode::OK, how.repositories(&asked["variables"]));
+    }
+    if query.contains(" r0: ") {
+        let all = query.split(": repository(owner: \"").skip(1).enumerate();
+        let names = all.map(|(at, rest)| {
+            let words: Vec<_> = rest.split('"').collect();
+            let name = format!("{}/{}", words[0], words[2]);
+            let now = name.replace("acme/before", "acme/api");
+            (format!("r{at}"), json!({"nameWithOwner": now}))
+        });
+        let data: serde_json::Map<_, _> = names.collect();
+        return say(StatusCode::OK, json!({"data": data}));
     }
     match query.contains("headRefName") {
         true => how.reads += 1,
@@ -365,6 +381,21 @@ impl How {
             self.prs.get_mut(&482).unwrap()["isDraft"] = json!(false);
         }
         json!({"data": {what: said}})
+    }
+}
+
+impl Remote {
+    async fn is_on_github(&self, name: &str) {
+        let remote = Some(format!("https://github.com/{name}.git"));
+        let id = self.project;
+        change(&self.app, [Op::ProjectRemote { id, remote }]).await;
+    }
+
+    async fn clicks(&self, thread: ThreadId, action: Value) -> Result<Value, ClientError> {
+        let click = json!({"do": "panel", "panel": "pull_request", "action": action});
+        self.app
+            .post(&format!("/v1/threads/{thread}"), &click)
+            .await
     }
 }
 
@@ -576,18 +607,18 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
         |state: PrState| move |index: &Index| card(index).is_some_and(|its| its.state == state);
     until(&mut news, &mut index, is(PrState::Draft)).await;
 
-    desk.change_pr(thread, PrChange::Ready).await.unwrap();
+    let by_itself = desk.change_pr(thread, PrChange::Merge).await.unwrap_err();
+    assert!(by_itself.words.contains("only you can"), "{by_itself}");
+    remote.clicks(thread, json!({"do": "ready"})).await.unwrap();
     until(&mut news, &mut index, is(PrState::Open)).await;
-    let text = "Looks good".to_owned();
-    desk.change_pr(thread, PrChange::Comment { text })
-        .await
-        .unwrap();
+    let reply = json!({"do": "reply", "text": "Looks good"});
+    remote.clicks(thread, reply).await.unwrap();
     github.change(482, json!({"headRefOid": "b".repeat(40)}));
-    let stale = desk.change_pr(thread, PrChange::Merge).await.unwrap_err();
-    assert!(stale.words.contains("Head branch was modified"), "{stale}");
+    let merge = || remote.clicks(thread, json!({"do": "merge"}));
+    let stale = refusal(merge().await);
+    assert!(stale.contains("Head branch was modified"), "{stale}");
     desk.pr_at_most(thread, Duration::ZERO).await.unwrap();
-    let merged = desk.change_pr(thread, PrChange::Merge).await.unwrap();
-    assert_eq!(merged.state, PrState::Merged);
+    merge().await.unwrap();
     until(&mut news, &mut index, is(PrState::Merged)).await;
     let told = github.told();
     assert_eq!(
@@ -690,6 +721,7 @@ async fn everybody_shares_one_copy_of_a_pull_request() {
     let github = GitHub::start().await;
     let remote = remote_in(Net::with_github(&github.at).await).await;
     let (mut news, mut index) = remote.ready().await;
+    remote.is_on_github("acme/api").await;
     let (gateway, desk, app) = (&remote.net.gateway, &remote.desk, &remote.app);
     github.change(482, checked(None));
     sign_in(&github, app, &mut news, &mut index).await;
@@ -761,6 +793,7 @@ async fn a_worker_that_was_away_hears_what_it_missed_once() {
     let github = GitHub::start().await;
     let remote = remote_in(Net::with_github(&github.at).await).await;
     let (mut news, mut index) = remote.ready().await;
+    remote.is_on_github("acme/api").await;
     github.change(482, checked(Some("SUCCESS")));
     sign_in(&github, &remote.app, &mut news, &mut index).await;
     let thread = remote.idle_with_a_pull_request().await;
@@ -804,6 +837,7 @@ async fn waiting_for_a_review_again_misses_none_that_came_before() {
     let github = GitHub::start().await;
     let remote = remote_in(Net::with_github(&github.at).await).await;
     let (mut news, mut index) = remote.ready().await;
+    remote.is_on_github("acme/api").await;
     github.change(482, checked(Some("SUCCESS")));
     sign_in(&github, &remote.app, &mut news, &mut index).await;
     let thread = remote.idle_with_a_pull_request().await;
@@ -1100,4 +1134,89 @@ async fn everybody_shares_one_list_of_your_repositories() {
     github.set(|how| how.is_down = true);
     let why = list(60).await.unwrap_err().to_string();
     assert_eq!(why, "couldn't reach GitHub", "nothing came in after");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_only_sees_and_changes_pull_requests_of_its_projects() {
+    let github = GitHub::start().await;
+    let remote = remote_in(Net::with_github(&github.at).await).await;
+    let (mut news, mut index) = remote.ready().await;
+    sign_in(&github, &remote.app, &mut news, &mut index).await;
+    github.change(482, checked(Some("SUCCESS")));
+    let thread = remote.idle_with_a_pull_request().await;
+    let look = || remote.desk.pr_at_most(thread, Duration::ZERO);
+
+    let no_project = "acme/api isn't one of this device's projects";
+    let why = look().await.unwrap_err().words;
+    assert!(why.contains(no_project), "{why}");
+    remote.is_on_github("acme/web").await;
+    let why = look().await.unwrap_err().words;
+    assert!(why.contains(no_project), "{why}");
+    let merge = json!({"do": "merge"});
+    let why = refusal(remote.clicks(thread, merge).await);
+    assert!(why.contains(no_project), "{why}");
+    let new = |from: &str| {
+        let new = NewPr {
+            repository: "acme/api".into(),
+            from: from.into(),
+            branch: "meh/fix-it".into(),
+            title: "Fix it".into(),
+            body: String::new(),
+            draft: false,
+        };
+        ask::OpenPr { new: Box::new(new) }
+    };
+    let why = remote.desk.ask(new("acme/api")).await.unwrap_err().words;
+    assert!(why.contains(no_project), "{why}");
+    let why = remote.desk.ask(new("acme/web")).await.unwrap_err().words;
+    assert!(why.contains("isn't a fork"), "{why}");
+    assert_eq!(github.told(), Vec::<String>::new());
+
+    let fork = json!({"headRepository": {"nameWithOwner": "Acme/Web"}});
+    github.change(482, fork);
+    look().await.expect("it comes from its project");
+    github.change(482, json!({"headRepository": null}));
+    look().await.unwrap_err();
+    remote.is_on_github("acme/before").await;
+    look().await.expect("its project was renamed on GitHub");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_cant_push_a_branch_meh_didnt_make_whatever_it_says() {
+    let github = GitHub::start().await;
+    let remote = remote_in(Net::with_github(&github.at).await).await;
+    let (mut news, mut index) = remote.ready().await;
+    remote.is_on_github("acme/api").await;
+    sign_in(&github, &remote.app, &mut news, &mut index).await;
+    let thread = remote.start("one").await;
+    remote.idle_after(thread, 0).await;
+    let its = remote.desk.worker().local(thread).unwrap().worktree.branch;
+    remote.link.abort();
+    let mut info = index.workers[&remote.worker].clone();
+    info.branches = [(thread, its.clone()), (ThreadId::made_at(1), "main".into())].into();
+    let says = [Report::Info { info }];
+    let mut link = remote.client.stream::<Value>("/link/orders").await.unwrap();
+    let linked = link.next().await.unwrap();
+    let report = json!({"link": linked["link"], "reports": says});
+    remote
+        .client
+        .post::<Value>("/link/reports", &report)
+        .await
+        .unwrap();
+
+    let push = async |branch: &str| {
+        let (old, new) = ("0".repeat(40), "a".repeat(40));
+        let line = format!("{old} {new} refs/heads/{branch}\0 report-status");
+        let body = format!("{:04x}{line}0000", line.len() + 4);
+        let path = "/link/git/acme/api/git-receive-pack";
+        let sent = remote
+            .client
+            .carry(Method::POST, path, HeaderMap::new(), body.into());
+        let reply = sent.await.unwrap();
+        (reply.status().as_u16(), reply.text().await.unwrap())
+    };
+    let (status, said) = push("main").await;
+    assert_eq!(status, 403, "{said}");
+    assert!(said.contains("own branch"), "{said}");
+    assert_ne!(push(&its).await.0, 403);
 }

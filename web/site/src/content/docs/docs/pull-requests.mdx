@@ -85,10 +85,13 @@ you archive it.
   protect the branch on GitHub.
 - **Only the gateway has your GitHub sign-in.** GitHub gives it a token that lasts 8 hours, and it gets new ones. No
   worker gets the token. When meh pushes, clones or fetches, git goes through the gateway, which adds it.
-- **The gateway only passes on what a worker needs:** the repositories of projects it may run, and pushes to its own
-  threads' branches. `meh audit` lists those pushes. That stops a script in a repository, but not someone who took the
-  [worker's own key](/docs/security/#if-an-agent-is-tricked). They can still push through the gateway, and read, comment on,
-  approve and merge pull requests wherever your GitHub sign-in can, until you remove that worker.
+- **The gateway only passes on what a worker needs:** the repositories of [projects it's for](/docs/profiles/#keeping-work-and-personal-apart), their
+  pull requests, and pushes to branches that start with `meh/`. `meh audit` lists those pushes. That holds for someone who
+  took the [worker's own key](/docs/security/#if-an-agent-is-tricked) too.
+- **Only you comment, approve, merge or mark as ready with your sign-in,** by clicking it in the app. The gateway
+  checks that you did.
+- **A pull request in a repository you haven't added** doesn't show here in full. Add it as a
+  [project](/docs/projects/), and it does.
 - **Anything else uses the worker's own git sign-in,** if it has one. That's when an agent runs `git push` itself, when
   you aren't signed in to GitHub here, and for repositories that aren't on GitHub.
 - **GitHub's answer goes to your own computer,** never to a server of ours. Paste that last page's address only into meh.
