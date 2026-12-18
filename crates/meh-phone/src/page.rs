@@ -7,7 +7,7 @@ use meh_client::{
 use meh_link::api::ThreadNews;
 use meh_proto::{
     content::Block,
-    event::{Event, EventKind},
+    event::{Event, EventKind, Step},
     id::{DeviceId, MessageId, ThreadId},
     thread::Summary,
 };
@@ -233,6 +233,12 @@ impl Page {
     pub fn wasnt_sent(&mut self, number: u64) {
         self.sending.forget(number);
         self.call("unsent", &[number.to_string()]);
+    }
+
+    pub fn step(&self, thread: ThreadId, seq: u64, step: Option<&Step>) {
+        if self.thread == Some(thread) {
+            self.call("step", &[Self::json(&seq), Self::json(&step)]);
+        }
     }
 
     pub fn reply(&self, text: &str) {

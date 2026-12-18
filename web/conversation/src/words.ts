@@ -173,9 +173,7 @@ function tool(subject: string, bare = false): Part {
 }
 
 export function exitCode(step: Step): number | null {
-  if (step.action !== "run" || step.status !== "failed") return null;
-  const said = /^Exit code (\d+)/.exec(output(step));
-  return said ? Number(said[1]) : null;
+  return step.brief?.exit_code ?? null;
 }
 
 export function isTrouble(step: Step): boolean {
@@ -194,7 +192,7 @@ function ending(steps: PlacedStep[]): Part[] {
   const failed = steps.filter((step) => step.status === "failed").length - codes.length;
   const cut = steps.filter((step) => step.cutOff).length;
   const last = steps.findLast((step) => step.action === "run");
-  const tests = last && last.status !== "running" ? testResult(output(last)) : null;
+  const tests = last ? testResult(last) : null;
   if (tests) return [` ${tests}`];
   if (steps.length === 1) return failed || codes.length ? [` ${failure(steps[0]!)}`] : cut ? [" It didn't finish."] : [];
   const ended = codes.length > 1 ? `${codes.length} commands ended with an exit code.` : `1 command ended with ${withCode(codes[0]!)}.`;
@@ -205,15 +203,8 @@ export function output(step: Step): string {
   return (step.result ?? []).flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
 }
 
-export function testResult(text: string): string | null {
-  const end = text.slice(-20_000);
-  let passed = 0;
-  let failed = 0;
-  for (const line of end.split("\n")) {
-    if (line.length > 200 || !/test result:|^\s*Tests?:?\s+\d|^=.* in [\d.]+s|^[#ℹ] (?:pass|fail) \d/.test(line)) continue;
-    passed += Number(/(\d+) passed/.exec(line)?.[1] ?? /[#ℹ] pass (\d+)/.exec(line)?.[1] ?? 0);
-    failed += Number(/(\d+) failed/.exec(line)?.[1] ?? /[#ℹ] fail (\d+)/.exec(line)?.[1] ?? 0);
-  }
+export function testResult(step: Step): string | null {
+  const { passed = 0, failed = 0 } = step.brief?.tests ?? {};
   if (failed) return `${failed} of ${count(passed + failed, "test")} failed.`;
   if (passed) return passed === 1 ? "The test passes." : `All ${passed} tests pass.`;
   return null;
@@ -222,7 +213,7 @@ export function testResult(text: string): string | null {
 export function stepLine(step: Step & { cutOff?: boolean }): Part[] {
   const now = isRunning(step);
   const said = named(step, now ? 0 : 1);
-  const tests = step.action === "run" && !now ? testResult(output(step)) : null;
+  const tests = testResult(step);
   const end = tests ?? (step.status === "failed" ? failure(step) : step.cutOff ? "It didn't finish." : "");
   return capitalised(end ? [...ended(said), ` ${end}`] : said);
 }

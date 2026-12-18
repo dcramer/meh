@@ -505,6 +505,7 @@ impl Client {
         let answer = check(self.request(Method::GET, path, None).await?).await?;
         Ok(Stream {
             response: answer.response,
+            received: 0,
             buffer: vec![],
             message: std::marker::PhantomData,
         })
@@ -589,11 +590,16 @@ impl Client {
 
 pub struct Stream<T> {
     response: Response,
+    received: u64,
     buffer: Vec<u8>,
     message: std::marker::PhantomData<fn() -> T>,
 }
 
 impl<T: DeserializeOwned> Stream<T> {
+    pub fn received(&self) -> u64 {
+        self.received
+    }
+
     pub async fn next(&mut self) -> Result<T> {
         loop {
             if let Some(message) = take_message(&mut self.buffer) {
@@ -601,7 +607,10 @@ impl<T: DeserializeOwned> Stream<T> {
                     .map_err(|e| ClientError::Unreadable(e.to_string()));
             }
             match self.response.chunk().await {
-                Ok(Some(chunk)) => self.buffer.extend_from_slice(&chunk),
+                Ok(Some(chunk)) => {
+                    self.received += chunk.len() as u64;
+                    self.buffer.extend_from_slice(&chunk);
+                }
                 Ok(None) | Err(_) => return Err(ClientError::Lost),
             }
         }

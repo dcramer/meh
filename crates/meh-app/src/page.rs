@@ -104,6 +104,9 @@ pub enum Said {
     NeedEvents {
         after: u64,
     },
+    NeedStep {
+        seq: u64,
+    },
     Drawn {
         script: f64,
     },
@@ -660,6 +663,9 @@ impl Page {
             let json = serde_json::to_string(events).unwrap_or_else(|_| "[]".into());
             (json, events.len())
         };
+        if let Some(handing_over) = &handing_over {
+            handing_over.record("meh.bytes", events.len());
+        }
         self.call(
             "load",
             &[
@@ -773,6 +779,7 @@ impl Page {
                     .iter()
                     .for_each(|event| self.call("append", &[event, &self.summary]));
             }
+            Posted::Said(thread, Said::NeedStep { seq }) => self.bring_step(thread, seq, cx),
             Posted::Said(thread, said) => {
                 if let Said::Place { place } = &said {
                     self.place = place.clone();
@@ -789,6 +796,22 @@ impl Page {
                 cx.emit(PageEvent::Said(thread, said));
             }
         }
+    }
+
+    fn bring_step(&self, thread: ThreadId, seq: u64, cx: &mut Context<Self>) {
+        let Some(link) = self.lock().link.clone() else {
+            return;
+        };
+        let asked = link.step(thread, seq);
+        cx.spawn(async move |page, cx| {
+            let step = asked.await.ok().flatten();
+            let _ = page.update(cx, |page, _| {
+                if page.thread() == Some(thread) {
+                    page.call("step", &[&seq, &step]);
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn reply(&self, text: &str) {

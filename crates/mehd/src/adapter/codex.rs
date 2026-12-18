@@ -359,6 +359,7 @@ impl Translator {
             result,
             helper,
             tool: Some(tool),
+            brief: None,
         }))]
     }
 

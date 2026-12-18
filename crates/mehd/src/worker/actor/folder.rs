@@ -285,6 +285,7 @@ fn setup_step(script: &str, status: StepStatus, error: Option<String>) -> EventK
         result: error.map(Block::text).into_iter().collect(),
         helper: None,
         tool: Some("setup".to_owned()),
+        brief: None,
     })
 }
 

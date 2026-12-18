@@ -47,6 +47,7 @@ use meh_link::{
     shared::{self, Profile, Project, State, shares},
 };
 use meh_proto::{
+    brief::in_brief,
     event::{Archived, EventKind, TurnEnd},
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     profile::Harness,
@@ -1367,11 +1368,11 @@ impl Session {
                 thread,
                 after,
                 limit,
-            } => desk
-                .worker()
-                .after(thread, after, limit)
-                .map(|events| json!(events))
-                .map_err(say),
+                brief,
+            } => {
+                let events = desk.worker().after(thread, after, limit).map_err(say)?;
+                Ok(json!(in_brief(events, brief)))
+            }
             What::Blob { thread, blob } => {
                 let (mime, bytes) = desk
                     .worker()

@@ -112,8 +112,8 @@ ui.load              open thread                      the app, with how many eve
   http.client        GET /v1/threads/{thread}/events  ends once the stream is open
     meh.catch_up     catch up                         the gateway, reading the thread from its device
       rpc.server     read                             200 events at a time
-  meh.receive        receive events                   until the thread is up to date
-  ui.load.step       hand over                        giving them to the conversation page
+  meh.receive        receive events                   until the thread is up to date. `meh.bytes` is what came
+  ui.load.step       hand over                        giving them to the conversation page, `meh.bytes` of them
   ui.load.step       draw                             until they're painted. `meh.script_ms` is its script alone
 ```
 

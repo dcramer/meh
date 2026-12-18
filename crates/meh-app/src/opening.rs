@@ -77,6 +77,7 @@ impl Opening {
                 sentry.op = "ui.load.step",
                 sentry.name = name,
                 meh.script_ms = Empty,
+                meh.bytes = Empty,
             )
         })
     }

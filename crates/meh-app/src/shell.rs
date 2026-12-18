@@ -1021,7 +1021,7 @@ impl Shell {
                 self.escape.forget_to_ask();
                 cx.notify();
             }
-            Said::NeedEvents { .. } | Said::Drawn { .. } => {}
+            Said::NeedEvents { .. } | Said::NeedStep { .. } | Said::Drawn { .. } => {}
         }
     }
 

@@ -961,3 +961,19 @@ test("turns that say one quiet thing stay together", async () => {
     return [...document.querySelectorAll(".turn")].slice(-2).map((turn) => turn.getBoundingClientRect().bottom - turn.lastElementChild.getBoundingClientRect().bottom)`);
   assert.ok(quiet! < answered! / 2, `${answered} after an answer, ${quiet} after a quiet turn`);
 });
+
+test("what a step printed is asked for when it opens, once, and can be asked for again if it didn't come", async () => {
+  const { tab } = await host.open("failure");
+  const wanted = () => tab.run<number[]>("return posted.filter((m) => m.call === 'needStep').map((m) => m.seq)");
+  const step = `[...document.querySelectorAll(".steps .step-line")].find((b) => b.textContent.includes("bun test"))`;
+  const output = () => tab.run<string>("return document.querySelector('.output').textContent");
+  await tab.run(`${unfold} ${frame} document.querySelector(".step-line").click(); ${frame}`);
+  assert.deepEqual(await wanted(), []);
+  await tab.run(`window.kept = steps; window.steps = {}; ${step}.click(); ${frame}`);
+  assert.match(await output(), /^\$ bun test.*Couldn't load this\..* Try again$/s);
+  await tab.run(`window.steps = kept; ${button("Try again")}.click(); ${frame}`);
+  assert.match(await output(), /Cannot find module "sharp"/);
+  await tab.run(`${step}.click(); ${frame} ${step}.click(); ${frame}`);
+  assert.match(await output(), /Cannot find module "sharp"/);
+  assert.equal((await wanted()).length, 2);
+});

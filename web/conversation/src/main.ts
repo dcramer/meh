@@ -19,6 +19,7 @@ import { Turns } from "./turns.ts";
 import { Conversation } from "./view.ts";
 import { Viewer } from "./viewer.ts";
 import { Waits } from "./waits.ts";
+import { WholeSteps } from "./whole-steps.ts";
 import { type Mood, agentName, stateLine } from "./words.ts";
 
 declare global {
@@ -90,10 +91,12 @@ const frames = new AppFrames({
 
 const viewer = new Viewer(send, tellClosable);
 const opened = new Set<string>();
+const wholeSteps = new WholeSteps((seq) => send({ call: "needStep", seq }));
 const mood: Mood = { thinking: false, trouble: "" };
 const context: ViewContext = {
   send,
   frames,
+  wholeSteps,
   opened,
   mood,
   get names() {
@@ -360,7 +363,10 @@ const page: Page = {
     frames.clear();
     tray.clear();
     if (viewer.open) viewer.close();
-    if (id !== thread) opened.clear();
+    if (id !== thread) {
+      opened.clear();
+      wholeSteps.clear();
+    }
     tellClosable();
     thread = id;
     log = new Log();
@@ -390,6 +396,7 @@ const page: Page = {
     document.body.replaceChildren(drawWhole(block, ref, { send, frames }));
     tellDrawn(began);
   },
+  step: (seq, step) => wholeSteps.came(seq, step),
   append(event, next, landed = null) {
     if (!thread || !summary) return;
     if (landed !== null) {

@@ -20,7 +20,7 @@ use meh_link::{
     shared::{Change, Op, Signed, State},
 };
 use meh_proto::{
-    event::Event,
+    event::{Event, EventKind, Step},
     hlc::{Clock, Stamp},
     id::{BlobId, ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     ui::{Shown, Tab},
@@ -198,6 +198,7 @@ pub struct Following<T> {
 struct Receiving {
     span: Span,
     events: u64,
+    bytes: u64,
 }
 
 impl Receiving {
@@ -209,14 +210,20 @@ impl Receiving {
             otel.status_code = Empty,
             "error.type" = Empty,
             meh.events = Empty,
+            meh.bytes = Empty,
         );
-        Self { span, events: 0 }
+        Self {
+            span,
+            events: 0,
+            bytes: 0,
+        }
     }
 }
 
 impl Drop for Receiving {
     fn drop(&mut self) {
         self.span.record("meh.events", self.events);
+        self.span.record("meh.bytes", self.bytes);
     }
 }
 
@@ -342,7 +349,7 @@ impl Link {
         self.following(move |out| async move {
             let (mut after, mut tries) = (after, 0);
             loop {
-                let path = format!("/v1/threads/{thread}/events?after={after}");
+                let path = format!("/v1/threads/{thread}/events?after={after}&brief=true");
                 let connecting = link.client.stream::<ThreadNews>(&path);
                 let within = opening.clone().unwrap_or_else(Span::none);
                 match connecting.instrument(within).await {
@@ -351,11 +358,17 @@ impl Link {
                         let mut receiving = opening.as_ref().map(receive);
                         loop {
                             let news = match stream.next().await {
+                                Ok(ThreadNews::Event { event }) => ThreadNews::Event {
+                                    event: event.brief(),
+                                },
                                 Ok(news) => news,
                                 Err(ClientError::Unreadable(_)) => continue,
                                 Err(_) => break,
                             };
                             tries = 0;
+                            if let Some(receiving) = &mut receiving {
+                                receiving.bytes = stream.received();
+                            }
                             match &news {
                                 ThreadNews::Event { event } => {
                                     after = after.max(event.seq);
@@ -602,6 +615,19 @@ impl Link {
             client
                 .bytes(&format!("/v1/threads/{thread}/blobs/{blob}"))
                 .await
+        })
+    }
+
+    pub fn step(&self, thread: ThreadId, seq: u64) -> Asked<Option<Step>> {
+        let client = self.client.clone();
+        let after = seq.saturating_sub(1);
+        self.ask(async move {
+            let path = format!("/v1/threads/{thread}/log?after={after}&limit=1");
+            let events: Vec<Event> = client.get(&path).await?;
+            Ok(events.into_iter().find_map(|event| match event.kind {
+                EventKind::Step(step) if event.seq == seq => Some(step),
+                _ => None,
+            }))
         })
     }
 

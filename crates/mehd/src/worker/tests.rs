@@ -1057,6 +1057,7 @@ fn step(id: &str, status: StepStatus) -> EventKind {
         result: vec![],
         helper: None,
         tool: None,
+        brief: None,
     })
 }
 
@@ -1482,6 +1483,7 @@ fn runs(subject: &str) -> EventKind {
         result: vec![],
         helper: None,
         tool: None,
+        brief: None,
     })
 }
 

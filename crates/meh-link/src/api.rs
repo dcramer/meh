@@ -768,6 +768,8 @@ pub enum What {
         thread: ThreadId,
         after: u64,
         limit: usize,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        brief: bool,
     },
     Blob {
         thread: ThreadId,
@@ -1066,6 +1068,7 @@ mod tests {
                 thread,
                 after: 3,
                 limit: 10,
+                brief: true,
             },
             What::Thread {
                 thread,

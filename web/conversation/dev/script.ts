@@ -30,7 +30,7 @@ export function script(steps = 200): Told[] {
     event({
       kind: "step", id, action, subject, status: i % 47 === 46 ? "failed" : "done",
       ...(action === "edit" && { files: [{ path: subject, added: i % 40, removed: i % 13 }] }),
-      ...(action === "run" && { result: text(`${"running a test ... ok\n".repeat(200)}test result: ok. ${i} passed; 0 failed`) }),
+      ...(action === "run" && { brief: { tests: { passed: i, failed: 0 } }, result: text(`${"running a test ... ok\n".repeat(200)}test result: ok. ${i} passed; 0 failed`) }),
     });
     if (i % 40 === 20) event({ kind: "shown", by: "preview", content: [{ type: "image", mime: "image/svg+xml", name: `page-${i}.png`, size: { width: 1280, height: 800 }, data: { blob: { id: `blob-screen-${(i / 20) % 8}`, bytes: 9 } } }] });
     if (i % 33 === 32) plan(Math.floor(i / 33));
@@ -52,7 +52,7 @@ export function many(turns: number, now: number, stepsEach = 6): Scene {
     add({ kind: "turn_started" });
     for (let j = 0; j < stepsEach; j++) {
       const path = `src/module_${i}/part_${j}.rs`;
-      add({ kind: "step", id: `s${i}/${j}`, action: j % 3 === 0 ? "read" : j % 3 === 1 ? "edit" : "run", subject: j % 3 === 2 ? `cargo test ${j}` : path, status: "done", ...(j % 3 === 1 && { files: [{ path, added: j + i, removed: j }] }), ...(j % 3 === 2 && { result: text("test result: ok. 4 passed; 0 failed") }) });
+      add({ kind: "step", id: `s${i}/${j}`, action: j % 3 === 0 ? "read" : j % 3 === 1 ? "edit" : "run", subject: j % 3 === 2 ? `cargo test ${j}` : path, status: "done", ...(j % 3 === 1 && { files: [{ path, added: j + i, removed: j }] }), ...(j % 3 === 2 && { brief: { tests: { passed: 4, failed: 0 } }, result: text("test result: ok. 4 passed; 0 failed") }) });
     }
     add({ kind: "agent_message", id: `a${i}`, content: text(`Module ${i} is done.\n\n- The guard is in \`module_${i}.rs\`\n- **${i + 1} tests** cover it\n\n\`\`\`rust\nlet guard = inflight.entry(${i}).or_default();\nguard.wait().await?;\n\`\`\`\n\nOne thing to know: the old path stays until every caller has moved, so both exist for now.`) });
     add({ kind: "turn_finished", outcome: "finished", usage });

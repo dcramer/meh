@@ -10,9 +10,11 @@ use meh_link::{
     shared::{Change, McpServer, Op, Signed, State, Where},
 };
 use meh_proto::{
+    brief::{Brief, Tests},
     content::Block,
     event::{
-        Awaited, Checks, Event, EventKind, ModelChoice, PrState, Sender, TurnEnd, Usage, Wait,
+        Awaited, Checks, Event, EventKind, ModelChoice, PrState, Sender, Step, StepKind,
+        StepStatus, TurnEnd, Usage, Wait,
     },
     hlc::Clock,
     id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
@@ -54,6 +56,22 @@ mod search;
 
 struct Echo(mpsc::UnboundedSender<Output>);
 
+const PRINTED: &str = "Exit code 101\ntest result: FAILED. 40 passed; 2 failed";
+
+fn ran(command: &str) -> EventKind {
+    EventKind::Step(Step {
+        id: "1".into(),
+        kind: StepKind::Run,
+        subject: command.into(),
+        status: StepStatus::Failed,
+        files: vec![],
+        result: vec![Block::text(PRINTED)],
+        helper: None,
+        tool: None,
+        brief: None,
+    })
+}
+
 impl Agent for Echo {
     fn session(&self) -> String {
         "echo".into()
@@ -72,17 +90,21 @@ impl Agent for Echo {
     }
     fn send<'a>(&'a mut self, content: &'a [Block], _: &'a ModelChoice) -> Reply<'a, ()> {
         let content = content.to_vec();
-        for kind in [
-            EventKind::TurnStarted,
-            EventKind::AgentMessage {
-                id: MessageId::made_at(1),
-                content,
-            },
-            EventKind::TurnFinished {
-                end: TurnEnd::Finished,
-                usage: Usage::default(),
-            },
-        ] {
+        let runs = content.iter().find_map(|block| match block {
+            Block::Text { text } => text.strip_prefix("run "),
+            _ => None,
+        });
+        let ran = runs.map(ran);
+        let said = EventKind::AgentMessage {
+            id: MessageId::made_at(1),
+            content,
+        };
+        let end = EventKind::TurnFinished {
+            end: TurnEnd::Finished,
+            usage: Usage::default(),
+        };
+        let all = [Some(EventKind::TurnStarted), ran, Some(said), Some(end)];
+        for kind in all.into_iter().flatten() {
             let _ = self.0.send(Output::Event(kind));
         }
         Box::pin(async { Ok(()) })
@@ -847,6 +869,68 @@ async fn a_removed_computer_is_cut_off_at_once() {
         matches!(refused, ClientError::Refused { status: 403, .. }),
         "{refused}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stream_in_brief_leaves_out_what_steps_printed_and_the_log_has_it() {
+    async fn next_step(events: &mut Stream<ThreadNews>) -> (u64, Step) {
+        soon(async {
+            loop {
+                if let ThreadNews::Event { event } = events.next().await.unwrap()
+                    && let EventKind::Step(step) = event.kind
+                {
+                    return (event.seq, step);
+                }
+            }
+        })
+        .await
+    }
+    let remote = remote().await;
+    remote.ready().await;
+    let thread = remote.start("run cargo test").await;
+    let path = format!("/v1/threads/{thread}/events");
+    let whole = remote.app.stream::<ThreadNews>(&path).await;
+    let (seq, step) = next_step(&mut whole.unwrap()).await;
+    assert_eq!(
+        (step.brief, &step.result[..]),
+        (None, &[Block::text(PRINTED)][..])
+    );
+
+    let tests = Some(Tests {
+        passed: 40,
+        failed: 2,
+    });
+    let brief = Some(Brief {
+        exit_code: Some(101),
+        tests,
+    });
+    let path = format!("{path}?brief=true");
+    let mut events = remote.app.stream::<ThreadNews>(&path).await.unwrap();
+    let kept = next_step(&mut events).await.1;
+    assert_eq!(
+        (kept.brief, &kept.result[..]),
+        (brief, &[Block::text("")][..])
+    );
+    while events.next().await.unwrap() != ThreadNews::CaughtUp {}
+    remote.send(thread, "run cargo test").await.unwrap();
+    let live = next_step(&mut events).await.1;
+    assert_eq!(
+        (live.brief, &live.result[..]),
+        (brief, &[Block::text("")][..])
+    );
+
+    let path = format!("/v1/threads/{thread}/log?after={}&limit=1", seq - 1);
+    let log: Vec<Event> = remote.app.get(&path).await.unwrap();
+    let [
+        Event {
+            kind: EventKind::Step(asked),
+            ..
+        },
+    ] = &log[..]
+    else {
+        panic!("{log:?}");
+    };
+    assert_eq!(asked.result, [Block::text(PRINTED)]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

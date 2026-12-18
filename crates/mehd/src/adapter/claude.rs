@@ -368,6 +368,7 @@ impl Translator {
             result: vec![],
             helper: helper.map(str::to_owned),
             tool: Some(name.to_owned()),
+            brief: None,
         })
     }
 

@@ -1,9 +1,10 @@
-import { cut, drawValue } from "./cards.ts";
+import { NOT_LOADED, cut, drawValue } from "./cards.ts";
 import { el, icon, patch } from "./dom.ts";
 import { type ItemView, type ViewContext, drawParts } from "./item-view.ts";
-import { type Item, type ItemOf, type PlacedStep, isRunning, standsAlone } from "./items.ts";
+import { type Item, type ItemOf, type PlacedStep, isRunning } from "./items.ts";
 import { codeBlock, diff } from "./markdown-view.ts";
 import { open as opens } from "./motion.ts";
+import type { Step } from "./proto.ts";
 import { spent } from "./time.ts";
 import * as words from "./words.ts";
 
@@ -125,13 +126,30 @@ class StepRow {
       this.#details?.remove();
       this.#details = null;
     } else if (!this.#details || this.#seq !== step.seq) {
-      const details = drawDetails(step, this.#context);
-      if (this.#details) this.#details.replaceWith(details);
-      else this.el.append(details);
-      this.#details = details;
       this.#seq = step.seq;
+      this.#drawDetails();
     }
     this.tick(Date.now());
+  }
+
+  #drawDetails(failed = false) {
+    const step = this.#step;
+    const { wholeSteps, keep } = this.#context;
+    const whole = step.brief ? wholeSteps.get(step.seq) : step;
+    const details = drawDetails(step, whole ?? null, this.#context);
+    if (!whole) details.append(failed ? this.#drawFailed() : el("p", { class: "on-its-way" }, "Loading."));
+    if (this.#details) this.#details.replaceWith(details);
+    else this.el.append(details);
+    this.#details = details;
+    if (whole || failed) return;
+    wholeSteps.bring(step.seq, (came) => {
+      if (this.#details === details && this.#seq === step.seq) keep(this.#button, () => this.#drawDetails(!came), true);
+    });
+  }
+
+  #drawFailed(): HTMLElement {
+    const again = el("button", { class: "link", onclick: () => this.#drawDetails() }, "Try again");
+    return el("p", {}, `${NOT_LOADED} `, again);
   }
 
   tick(now: number) {
@@ -143,26 +161,25 @@ class StepRow {
 }
 
 function canOpen(step: PlacedStep): boolean {
-  if (step.action === "run" || step.files?.length) return true;
-  return (step.result ?? []).some((block) => (block.type === "text" ? block.text.trim() : !standsAlone(block)));
+  return step.action === "run" || !!step.files?.length || !!step.brief;
 }
 
 const LINES_AT_FIRST = 20;
 
-function drawDetails(step: PlacedStep, context: ViewContext): HTMLElement {
+function drawDetails(step: PlacedStep, whole: Step | null, context: ViewContext): HTMLElement {
   const { send } = context;
   const code = words.exitCode(step);
-  const text = words.withoutColours(words.output(step)).replace(/^Exit code \d+\n?/, code === null ? "$&" : "").trimEnd();
-  const values = (step.result ?? []).flatMap((block) => (block.type === "structured" ? [drawValue(block.value)] : []));
+  const text = words.withoutColours(whole ? words.output(whole) : "").replace(/^Exit code \d+\n?/, code === null ? "$&" : "").trimEnd();
+  const values = (whole?.result ?? []).flatMap((block) => (block.type === "structured" ? [drawValue(block.value)] : []));
   const files = (step.files ?? []).map((file, _, all) => {
     const open = el("button", { class: "link", title: file.path, onclick: () => send({ call: "openPanel", name: "changes", detail: file.path }) }, "Open changes");
     return el("p", { class: "file" }, el("code", {}, file.path), ...(all.length > 1 ? drawParts(words.lines([file]), send) : []), " ", open);
   });
-  const shown = step.action === "run" ? drawOutput(`$ ${step.subject.trim()}`, text, step.id, context)
+  const shown = step.action === "run" ? drawOutput(`$ ${(whole ?? step).subject.trim()}`, text, step.id, context)
     : !text ? null
     : step.action === "edit" && /^@@ /m.test(text) ? diff(cut(text))
     : drawOutput("", text, step.id, context);
-  return el("div", { class: "output" }, ...files, shown, code !== null && words.testResult(text) && el("p", {}, `It ended with ${words.withCode(code)}.`), ...values);
+  return el("div", { class: "output" }, ...files, shown, code !== null && words.testResult(step) && el("p", {}, `It ended with ${words.withCode(code)}.`), ...values);
 }
 
 function drawOutput(command: string, text: string, id: string, { send, opened }: ViewContext): HTMLElement {

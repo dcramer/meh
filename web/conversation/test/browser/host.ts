@@ -1,5 +1,6 @@
 import type { Capabilities, Motion, Posted, Theme } from "../../src/bridge.ts";
 import type { Event, EventKind, Summary } from "../../src/proto.ts";
+import { inBrief } from "../../dev/brief.ts";
 import { type Scene, names, scenes } from "../../dev/scenes.ts";
 import { serve } from "../../dev/server.ts";
 import { type Tab, launch } from "./chrome.ts";
@@ -14,8 +15,10 @@ export async function start() {
     const tab = await chrome.tab();
     await tab.size(options.width ?? 1000, options.height ?? 900);
     await tab.inject(
-      `window.posted = []; window.pwned = () => { window.wasPwned = true };
-        window.ipc = { postMessage: (m) => (window === top ? window.posted.push(JSON.parse(m)) : top.postMessage({ stolen: m }, "*")) };
+      `window.posted = []; window.steps = {};
+        window.heard = (said) => { posted.push(said); if (said.call === "needStep") setTimeout(() => meh.step(said.seq, steps[said.seq] ?? null)); };
+        window.pwned = () => { window.wasPwned = true };
+        window.ipc = { postMessage: (m) => (window === top ? window.heard(JSON.parse(m)) : top.postMessage({ stolen: m }, "*")) };
         if (window === top) addEventListener("message", (e) => { if (e.data?.stolen) window.posted.push(JSON.parse(e.data.stolen)) });`,
     );
     if (options.before) await tab.inject(options.before);
@@ -23,8 +26,11 @@ export async function start() {
     await tab.until("return window.posted?.some((m) => m.call === 'ready')");
     const scene = structuredClone(scenes(Date.now())[name]!);
     options.edit?.(scene);
+    const steps = Object.fromEntries(scene.events.flatMap((event) => (event.kind === "step" ? [[event.seq, event]] : [])));
+    scene.events = scene.events.map(inBrief);
     const capabilities: Capabilities = { device: "desktop", frames: server.frames };
-    await tab.run(`meh.start(${JSON.stringify({ token: TOKEN, theme: options.theme ?? "dark", motion: options.motion ?? "system", capabilities, names })});
+    await tab.run(`Object.assign(window.steps, ${JSON.stringify(steps)});
+      meh.start(${JSON.stringify({ token: TOKEN, theme: options.theme ?? "dark", motion: options.motion ?? "system", capabilities, names })});
       meh.pullRequest(${JSON.stringify(scene.thread)}, ${JSON.stringify(scene.card ?? null)});
       meh.subthreads(${JSON.stringify(scene.thread)}, ${JSON.stringify(scene.subthreads ?? {})});
       meh.held(${JSON.stringify(scene.thread)}, ${JSON.stringify(scene.held ?? null)});

@@ -23,6 +23,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
+    event::Step,
     id::{BlobId, DeviceId, MessageId, ProjectId, ThreadId},
     thread::Summary,
 };
@@ -115,6 +116,7 @@ enum Done {
     Resent(MessageId, Result<(), ClientError>),
     Started(Option<u64>, String, Result<Value, String>),
     Forgot(Option<u64>),
+    Step(ThreadId, u64, Option<Step>),
 }
 
 #[derive(Clone, PartialEq)]
@@ -477,6 +479,7 @@ impl Actor {
                 }
                 self.reply(id, answer);
             }
+            Done::Step(thread, seq, step) => self.page.step(thread, seq, step.as_ref()),
             Done::Forgot(id) => {
                 self.news = None;
                 self.link = None;
@@ -660,6 +663,15 @@ impl Actor {
                 let act = serde_json::from_value(said["act"].clone()).ok()?;
                 Some(ThreadCommand::Suggestion { suggestion, act })
             }),
+            "needStep" => {
+                let seq = said["seq"].as_u64().unwrap_or_default();
+                let (asked, done) = (link.step(thread, seq), self.done.clone());
+                self.runtime.spawn(async move {
+                    let step = asked.await.ok().flatten();
+                    let _ = done.send(Done::Step(thread, seq, step));
+                });
+                None
+            }
             "copyBlock" => {
                 let block = &said["block"];
                 let found = self.page.block_text(

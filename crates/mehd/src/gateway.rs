@@ -39,6 +39,7 @@ use meh_link::{
     tls::GatewayCertificate,
 };
 use meh_proto::{
+    brief::in_brief,
     event::{Archived, Event},
     id::{BlobId, ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     pr::{PrDetail, PrId},
@@ -1950,14 +1951,18 @@ impl Gateway {
         thread: ThreadId,
         after: u64,
         limit: usize,
+        brief: bool,
     ) -> Result<Vec<Event>> {
         let what = What::Read {
             thread,
             after,
             limit: limit.min(PAGE),
+            brief,
         };
         let page = self.order(self.worker_of(thread)?, device, what).await?;
-        serde_json::from_value(page).map_err(|e| GatewayError::Worker(e.to_string()))
+        let page = serde_json::from_value(page);
+        page.map(|events| in_brief(events, brief))
+            .map_err(|e| GatewayError::Worker(e.to_string()))
     }
 
     fn terminal(&self, terminal: &str) -> broadcast::Receiver<TerminalChunk> {
@@ -2007,14 +2012,14 @@ impl Gateway {
         &self,
         device: DeviceId,
         thread: ThreadId,
-        mut last: u64,
+        (mut last, brief): (u64, bool),
         out: mpsc::Sender<ThreadNews>,
         mut asked_by: Option<String>,
     ) -> Result<()> {
         let mut watching = self.watch(thread)?;
         loop {
             let (span, from) = (catching_up(asked_by.take().as_deref()), last);
-            let caught_up = self.catch_up(device, thread, &mut last, &out);
+            let caught_up = self.catch_up(device, thread, (&mut last, brief), &out);
             let caught_up = caught_up.instrument(span.clone()).await;
             span.record("meh.events", last - from);
             let state = match caught_up {
@@ -2035,6 +2040,9 @@ impl Gateway {
                     () = out.closed() => return Ok(()),
                 };
                 let news = match wake {
+                    Ok(Wake::News(ThreadNews::Event { event })) if brief => ThreadNews::Event {
+                        event: event.brief(),
+                    },
                     Ok(Wake::News(news)) => news,
                     Ok(Wake::Back) | Err(broadcast::error::RecvError::Lagged(_)) => break,
                     Err(broadcast::error::RecvError::Closed) => return Ok(()),
@@ -2060,11 +2068,11 @@ impl Gateway {
         &self,
         device: DeviceId,
         thread: ThreadId,
-        last: &mut u64,
+        (last, brief): (&mut u64, bool),
         out: &mpsc::Sender<ThreadNews>,
     ) -> Result<()> {
         loop {
-            let page = self.events(device, thread, *last, PAGE).await?;
+            let page = self.events(device, thread, *last, PAGE, brief).await?;
             let Some(end) = page.last() else {
                 return Ok(());
             };

@@ -1,4 +1,4 @@
-import type { Block, Event, Id, Live, PrCard, SubthreadNow, Summary } from "./proto.ts";
+import type { Block, Event, Id, Live, PrCard, Step, SubthreadNow, Summary } from "./proto.ts";
 
 export type Theme = "light" | "dark";
 
@@ -55,6 +55,7 @@ export interface Page {
   start(setup: Setup): void;
   load(thread: Id, summary: Summary, events: Event[], place?: Place | null, sending?: Sending[]): void;
   only(thread: Id, ref: BlockRef, block: Block): void;
+  step(seq: number, step: Step | null): void;
   append(event: Event, summary: Summary, landed?: number | null): void;
   sending(message: Sending): void;
   unsent(number: number): void;
@@ -109,6 +110,7 @@ export type Call =
   | { call: "copyBlock"; block: BlockRef }
   | { call: "saveBlock"; block: BlockRef }
   | { call: "needEvents"; after: number }
+  | { call: "needStep"; seq: number }
   | { call: "drawn"; script: number }
   | {
       call: "app";

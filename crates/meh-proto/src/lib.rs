@@ -1,3 +1,4 @@
+pub mod brief;
 pub mod content;
 pub mod event;
 pub mod gist;

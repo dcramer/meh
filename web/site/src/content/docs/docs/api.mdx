@@ -150,6 +150,11 @@ from 1 with no gaps, so ask again with `after` set to the last `seq` you have. Y
 | `offline` | The device is offline. The stream stays open, and still has no gaps after |
 | `gone` | The thread was deleted |
 
+With `brief=true`, a step comes without what it printed, and with only the start of a long command. Its `brief`
+then has the `exit_code` and how many `tests` passed and failed, if it says. Most of a long thread is what
+commands printed, so it arrives much sooner. For all of a step, ask the log with `after` one before its `seq` and
+`limit=1`.
+
 An event has `seq`, `at_ms`, `kind`, and that kind's fields. The kinds are in
 [`event.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-proto/src/event.rs), and what messages are made of is in
 [`content.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-proto/src/content.rs).

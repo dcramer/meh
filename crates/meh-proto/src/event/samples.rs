@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    brief::Tests,
     content::{Data, Size},
     id::BlobId,
 };
@@ -125,6 +126,13 @@ pub fn every_kind() -> Vec<EventKind> {
         result: content(),
         helper: Some(text()),
         tool: None,
+        brief: Some(Brief {
+            exit_code: Some(1),
+            tests: Some(Tests {
+                passed: 1,
+                failed: 2,
+            }),
+        }),
     };
     let pr = PullRequest {
         number: 1,

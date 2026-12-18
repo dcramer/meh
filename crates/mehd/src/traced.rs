@@ -280,6 +280,7 @@ mod tests {
             id: "call-1".into(),
             kind: StepKind::Run,
             tool: Some("commandExecution".into()),
+            brief: None,
             subject: "cat secret-plan.md".into(),
             status,
             files: vec![],

@@ -1,4 +1,5 @@
 use crate::{
+    brief::Brief,
     content::Block,
     id::{DeviceId, MessageId, ProfileId, QuestionId, SuggestionId, ThreadId, WaitId},
 };
@@ -57,6 +58,8 @@ pub struct Step {
     pub helper: Option<String>,
     #[serde(skip)]
     pub tool: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<Brief>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,5 +1,6 @@
 import type { Page } from "../src/bridge.ts";
 import type { Event, Live, Summary } from "../src/proto.ts";
+import { inBrief } from "./brief.ts";
 import { type Scene, names } from "./scenes.ts";
 import { many, script } from "./script.ts";
 
@@ -42,7 +43,7 @@ function timed(act: () => void): Cost {
 }
 
 const split = ({ script, layout }: Cost): Cost => ({ script: script - layout, layout });
-const open = ({ thread, summary, events }: Scene) => split(timed(() => page.meh.load(thread, summary, events)));
+const open = ({ thread, summary, events }: Scene) => split(timed(() => page.meh.load(thread, summary, events.map(inBrief))));
 
 async function cost(act: () => void): Promise<Cost> {
   const spent = timed(act);

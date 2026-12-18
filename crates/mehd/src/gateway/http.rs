@@ -520,6 +520,12 @@ struct After {
     after: u64,
 }
 
+#[derive(Deserialize)]
+struct InBrief {
+    #[serde(default)]
+    brief: bool,
+}
+
 async fn log(
     State(gateway): State<Gateway>,
     Caller(device): Caller,
@@ -528,7 +534,7 @@ async fn log(
     Query(Limit { limit }): Query<Limit>,
 ) -> Result<Json<Vec<Event>>> {
     gateway
-        .events(device, thread, after, limit as usize)
+        .events(device, thread, after, limit as usize, false)
         .await
         .map(Json)
 }
@@ -636,6 +642,7 @@ async fn events(
     Caller(device): Caller,
     Path(thread): Path<ThreadId>,
     Query(After { after }): Query<After>,
+    Query(InBrief { brief }): Query<InBrief>,
 ) -> Result<Response> {
     gateway.worker_of(thread)?;
     let (out, received) = mpsc::channel(64);
@@ -651,7 +658,7 @@ async fn events(
             }
         };
         tokio::select! {
-            result = gateway.follow(device, thread, after, news_out, asked_by) => {
+            result = gateway.follow(device, thread, (after, brief), news_out, asked_by) => {
                 if let Err(error) = result {
                     tracing::warn!("exception.message" = %error, "gen_ai.conversation.id" = %thread, "stopped following a thread");
                 }

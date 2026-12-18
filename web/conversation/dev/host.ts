@@ -1,5 +1,6 @@
 import type { Capabilities, Posted, Theme } from "../src/bridge.ts";
 import type { Block, Event } from "../src/proto.ts";
+import { inBrief } from "./brief.ts";
 import { type Scene, names, scenes } from "./scenes.ts";
 import { many, script } from "./script.ts";
 
@@ -22,7 +23,7 @@ function show(name: string) {
   page.meh.pullRequest(scene.thread, scene.card ?? null);
   page.meh.subthreads(scene.thread, scene.subthreads ?? {});
   page.meh.held(scene.thread, scene.held ?? null);
-  page.meh.load(scene.thread, scene.summary, scene.events);
+  page.meh.load(scene.thread, scene.summary, scene.events.map(inBrief));
   const { live, then } = scene;
   if (name === "script") return play();
   if (then) {
@@ -61,7 +62,7 @@ function push(kind: object, skip = false) {
   const event = { seq: scene.events.length + 1, at_ms: Date.now(), ...kind } as Event;
   scene.events.push(event);
   scene.summary.seq = event.seq;
-  if (!skip) page.meh.append(event, scene.summary);
+  if (!skip) page.meh.append(inBrief(event), scene.summary);
 }
 
 function received(message: Posted) {
@@ -69,8 +70,14 @@ function received(message: Posted) {
   if (message.call === "ready" || message.token !== token || message.thread !== scene.thread) return;
   switch (message.call) {
     case "needEvents":
-      for (const event of scene.events.slice(message.after)) page.meh.append(event, scene.summary);
+      for (const event of scene.events.slice(message.after)) page.meh.append(inBrief(event), scene.summary);
       break;
+    case "needStep": {
+      const { seq } = message;
+      const step = scene.events[seq - 1];
+      setTimeout(() => page.meh.step(seq, step?.kind === "step" ? step : null), slow ? 1500 : 30);
+      break;
+    }
     case "answer":
       Object.assign(scene.summary, { question: null, waiting_since_ms: null });
       push({ kind: "answered", id: message.question, answer: message.text, device: Object.keys(names.devices)[1] });

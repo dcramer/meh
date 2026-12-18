@@ -94,6 +94,7 @@ fn step(status: StepStatus) -> EventKind {
         result: vec![Block::text("password=hunter2")],
         helper: None,
         tool: None,
+        brief: None,
     })
 }
 

@@ -6,6 +6,7 @@ import { type Item, type ItemOf, type Picture, type Turn, needsFix } from "./ite
 import { type Send, drawSaid } from "./markdown-view.ts";
 import type { Block, PullRequest, Sender } from "./proto.ts";
 import { clock, clockOn, fully } from "./time.ts";
+import type { WholeSteps } from "./whole-steps.ts";
 import * as words from "./words.ts";
 
 export interface ViewContext {
@@ -15,6 +16,7 @@ export interface ViewContext {
   readonly profile: string;
   readonly agent: string;
   readonly mood: words.Mood;
+  readonly wholeSteps: WholeSteps;
   opened: Set<string>;
   keep(node: Element, change: () => void, isGrowing?: boolean): void;
   reading(node: Element): boolean;

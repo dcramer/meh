@@ -18,6 +18,8 @@ export type Block =
   | { "type": "structured", value: unknown }
   | { "type": "app", server: string, uri: string, html: Data, domains: Array<string>, input: unknown, result: unknown };
 
+export type Brief = { exit_code?: number, tests?: Tests };
+
 export type Checks = "none" | "pending" | "passing" | "failing";
 
 export type CutOff = "meh" | "agent" | "unknown";
@@ -113,6 +115,7 @@ export type Step = {
   files?: Array<FileChange>;
   result?: Array<Block>;
   helper?: string;
+  brief?: Brief;
 };
 
 export type StepKind = "read" | "edit" | "run" | "search" | "other";
@@ -163,6 +166,8 @@ export type Summary = {
   background?: Array<BackgroundTask>;
   unread?: number;
 };
+
+export type Tests = { passed: number, failed: number };
 
 export type Usage = { input: number, output: number, cache_read: number, cache_write: number, cost_micros?: number };
 

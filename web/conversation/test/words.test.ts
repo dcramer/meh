@@ -23,7 +23,6 @@ const sentence = (...kinds: EventKind[]) => {
   return words(stepsSentence(group!.steps, group!.helper));
 };
 const line = (action: Step["action"], subject: string, more: Partial<Step> = {}) => words(stepLine({ id: "1", action, subject, status: "done", ...more }));
-const result = (text: string): { result: Block[] } => ({ result: [{ type: "text", text }] });
 
 test("the sentence says what the steps did, in the order they started", () => {
   assert.equal(
@@ -57,7 +56,7 @@ test("failures are said in words", () => {
 });
 
 test("a command's exit code is said as it is", () => {
-  const missing = (id: string) => step(id, "run", "ls x", { status: "failed", ...result("Exit code 2\nls: x: No such file") });
+  const missing = (id: string) => step(id, "run", "ls x", { status: "failed", brief: { exit_code: 2 } });
   assert.equal(sentence(missing("1")), "Ran `ls x`. It ended with exit code\u00a02.");
   assert.equal(sentence(step("1", "read", "a"), missing("2")), "Read `a`, ran `ls x`. 1 command ended with exit code\u00a02.");
   assert.equal(sentence(missing("1"), missing("2"), step("3", "run", "b", { status: "failed" })), "Ran 3 commands. 2 commands ended with an exit code. 1 step failed.");
@@ -93,19 +92,18 @@ test("a step's own line names files and tools the way people do", () => {
   assert.equal(line("other", "linear.get_issue"), "Linear: get issue");
   assert.equal(line("other", "claude_ai_Linear.getIssue"), "Linear: get issue");
   assert.equal(line("edit", "/home/you/src/Settings.tsx", { status: "running" }), "Editing `Settings.tsx`");
-  assert.equal(line("run", "npm test", result("Tests: 48 passed, 48 total")), "Ran `npm test`. All 48 tests pass.");
+  assert.equal(line("run", "npm test", { brief: { tests: { passed: 48, failed: 0 } } }), "Ran `npm test`. All 48 tests pass.");
   assert.equal(line("search", "x", { status: "failed" }), "Searched for `x`. It failed.");
   const [, file] = stepLine({ id: "1", action: "read", subject: "/home/you/a.ts", status: "done" });
   assert.deepEqual(file, { code: "a.ts", title: "/home/you/a.ts" });
 });
 
-test("test results are read from what the runner printed", () => {
-  assert.equal(testResult("test result: ok. 4 passed; 0 failed; 0 ignored\ntest result: ok. 3 passed; 0 failed"), "All 7 tests pass.");
-  assert.equal(testResult("===== 1 failed, 5 passed in 0.31s ====="), "1 of 6 tests failed.");
-  assert.equal(testResult("Tests:       12 passed, 12 total"), "All 12 tests pass.");
-  assert.equal(testResult("      Tests  1 passed (1)"), "The test passes.");
-  assert.equal(testResult("ℹ pass 9\nℹ fail 2"), "2 of 11 tests failed.");
-  assert.equal(testResult("I think 4 passed and 2 failed"), null);
+test("tests that ran are counted together", () => {
+  const ran = (passed: number, failed = 0) => testResult({ id: "1", action: "run", subject: "x", status: "done", brief: { tests: { passed, failed } } });
+  assert.equal(ran(7), "All 7 tests pass.");
+  assert.equal(ran(1), "The test passes.");
+  assert.equal(ran(5, 1), "1 of 6 tests failed.");
+  assert.equal(testResult({ id: "1", action: "run", subject: "x", status: "done" }), null);
 });
 
 const edit = (id: string, path: string) => step(id, "edit", path, { files: [{ path, added: 5, removed: 2 }] });

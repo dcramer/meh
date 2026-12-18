@@ -750,6 +750,7 @@ mod tests {
                 result: vec![],
                 helper: None,
                 tool: None,
+                brief: None,
             })
         };
         let id = QuestionId::made_at(1);
