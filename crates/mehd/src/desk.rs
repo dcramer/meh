@@ -822,6 +822,7 @@ impl Desk {
             }
             ThreadCommand::Choose { choice } => worker.choose(thread, choice).await,
             ThreadCommand::Rename { title } => worker.rename(thread, title).await,
+            ThreadCommand::StartAnyway => worker.start_anyway(thread).await,
             ThreadCommand::DontResume => worker.dont_resume(thread).await,
             ThreadCommand::Pin { pinned } => worker.pin(thread, pinned).await,
             ThreadCommand::Read { upto } => worker.read(thread, upto).await,

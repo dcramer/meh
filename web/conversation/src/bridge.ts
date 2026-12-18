@@ -46,6 +46,7 @@ export interface Held {
   left: number;
   of: number;
   until_ms: number;
+  can_start_anyway: boolean;
 }
 
 export type AppReply = { result: unknown } | { error: string };
@@ -89,6 +90,7 @@ export type Call =
   | { call: "stopAndSend" }
   | { call: "cancelWait"; wait: Id }
   | { call: "updateNow" }
+  | { call: "startAnyway" }
   | { call: "stopTask"; task: string }
   | { call: "broke"; kind: string; error: string; stack: string }
   | { call: "state"; text: string }

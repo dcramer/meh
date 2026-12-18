@@ -12,7 +12,7 @@ use crate::adapter::{
 };
 use crate::aside::tests::goes_on_while_locked;
 use crate::spare::Spare;
-use crate::update::hold::{Hold, LASTS};
+use crate::update::hold::Hold;
 use meh_link::api::UnsavedFolder;
 use meh_proto::{
     content::Data,
@@ -20,7 +20,7 @@ use meh_proto::{
     profile::Harness,
     thread::Mark,
 };
-use std::{path::Path, process::Command as Process};
+use std::{path::Path, process::Command as Process, time::Duration};
 
 #[derive(Default)]
 struct Script {
@@ -414,11 +414,11 @@ async fn an_update_puts_off_new_turns_and_lets_the_others_finish() {
     bench.thread("two").await;
     bench.until(is_note).await;
 
-    let hold = Hold::new(&bench.worker);
+    let hold = Hold::new(&bench.worker, 100);
     let mut line = bench.worker.in_line();
     let three = bench.thread("three").await;
     line.wait_for(|line| line.contains(&three)).await.unwrap();
-    let told = hold.told().unwrap();
+    let told = hold.told();
     assert_eq!((told.running, told.threads.len()), (1, 2));
     let log = bench.worker.after(three, 0, 100).unwrap();
     assert!(
@@ -443,32 +443,63 @@ async fn an_update_puts_off_new_turns_and_lets_the_others_finish() {
     assert_eq!(heard, ["send one", "send three", "send two"]);
 }
 
-#[tokio::test(start_paused = true)]
-async fn an_update_lets_turns_start_now_and_then() {
-    let bench = Bench::new();
-    let is_on = || *bench.worker.shared.puts_off.borrow();
-    let mut hold = Hold::new(&bench.worker);
-    for expected in [true, false, true] {
-        hold.take_turns();
-        assert_eq!(is_on(), expected);
-        tokio::time::advance(LASTS - Duration::from_secs(1)).await;
-        hold.take_turns();
-        assert_eq!(is_on(), expected, "it's not over yet");
-        tokio::time::advance(Duration::from_secs(1)).await;
-    }
-    hold.take_turns();
-    assert!(!is_on());
-    hold.until_it_restarts();
-    assert!(is_on(), "nothing starts just to be cut off");
+#[tokio::test]
+async fn a_turn_can_start_anyway_while_an_update_holds_the_others() {
+    let mut bench = Bench::new();
+    let is_over = |kind: &EventKind| matches!(kind, EventKind::TurnFinished { .. });
+    let hold = Hold::new(&bench.worker, 100);
+    let mut line = bench.worker.in_line();
+    let one = bench.thread("one").await;
+    let two = bench.thread("two").await;
+    line.wait_for(|line| line.len() == 2).await.unwrap();
+    assert!(bench.fake.heard().is_empty());
+
+    bench.worker.start_anyway(one).await.unwrap();
+    bench.started().await;
+    assert_eq!(bench.fake.heard(), ["send one"]);
+    assert_eq!(hold.told().threads, [two].into());
+    assert!(!bench.worker.hold_turns(), "the update waits for it");
+    bench.worker.start_anyway(one).await.unwrap();
+    bench.fake.say(finished(TurnEnd::Finished));
+    bench.until(is_over).await;
+
+    bench.tell(one, "again").await;
+    line.wait_for(|line| line.contains(&one)).await.unwrap();
+    assert_eq!(bench.fake.heard(), ["send one"], "that was for one turn");
 }
 
 #[tokio::test]
-async fn an_update_puts_nothing_off_for_what_may_never_end() {
+async fn one_that_starts_anyway_still_waits_for_a_free_place() {
     let mut bench = Bench::new();
-    leaves_tests_running(&mut bench).await;
-    let has_run_for = |time| bench.worker.has_run_in_the_background_for(time);
-    assert!(has_run_for(Duration::ZERO));
-    assert!(!has_run_for(LASTS));
+    let store = Store::open(&bench.dir.join("threads.db")).unwrap();
+    bench.worker = Worker::start_with(store, Arc::new(bench.fake.clone()), 1).unwrap();
+    bench.updates = bench.worker.updates();
+    bench.thread("one").await;
+    bench.started().await;
+    let hold = Hold::new(&bench.worker, 100);
+    let mut line = bench.worker.in_line();
+    let two = bench.thread("two").await;
+    line.wait_for(|line| line.contains(&two)).await.unwrap();
+
+    bench.worker.start_anyway(two).await.unwrap();
+    bench
+        .until(|kind| matches!(kind, EventKind::Note { .. }))
+        .await;
+    assert!(hold.told().threads.is_empty(), "the update isn't why");
+    assert_eq!(bench.fake.heard(), ["send one"]);
+    bench.fake.say(finished(TurnEnd::Finished));
+    bench.started().await;
+    assert_eq!(bench.fake.heard(), ["send one", "send two"]);
+}
+
+#[tokio::test]
+async fn nothing_starts_just_to_be_cut_off_by_an_update() {
+    let bench = Bench::new();
+    let is_on = || *bench.worker.shared.puts_off.borrow();
+    drop(Hold::new(&bench.worker, 100));
+    assert!(!is_on());
+    Hold::new(&bench.worker, 100).until_it_restarts();
+    assert!(is_on());
 }
 
 #[tokio::test]

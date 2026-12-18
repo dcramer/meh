@@ -316,11 +316,8 @@ impl Updates {
                 }
                 continue;
             };
-            if sent.is_none() {
-                hold = None;
-            }
-            let held = hold.as_ref().and_then(Hold::told);
-            let say = |by_ms, problem| {
+            let say = |by_ms, problem, hold: Option<&Hold>| {
+                let held = hold.map(Hold::told);
                 let version = version.to_string();
                 let update = NewVersion {
                     version,
@@ -329,16 +326,18 @@ impl Updates {
                     was_sent: sent.is_some(),
                     sum: sent.as_ref().map_or("", |sent| sent.sum()).to_owned(),
                 };
-                desk.set_info(|info| (info.update, info.hold) = (Some(update), held.clone()));
+                desk.set_info(|info| (info.update, info.hold) = (Some(update), held));
             };
             if !*self.now.borrow() && sent.is_none() {
                 if let Some(failed) = trial::failed(home, version) {
-                    say(None, Some(went_back(&failed.why)));
+                    hold = None;
+                    say(None, Some(went_back(&failed.why)), None);
                     self.asked_within(LOOK / 6, &mut wanted).await;
                     continue;
                 }
                 if desk.state().no_updates {
-                    say(None, None);
+                    (since, hold) = (None, None);
+                    say(None, None, None);
                     self.asked_within(QUIET, &mut wanted).await;
                     continue;
                 }
@@ -347,7 +346,7 @@ impl Updates {
                 Some(sent) => Ok(sent.path().to_owned()),
                 None => {
                     if *self.now.borrow() {
-                        say(None, None);
+                        say(None, None, hold.as_ref());
                     }
                     self.get(version, home).await
                 }
@@ -361,21 +360,27 @@ impl Updates {
                         )
                     };
                     let (end, by_ms) = *since.get_or_insert_with(day);
-                    say(Some(by_ms), None);
+                    let holding = hold
+                        .take()
+                        .unwrap_or_else(|| Hold::new(desk.worker(), by_ms));
+                    say(Some(by_ms), None, Some(&holding));
                     tracing::info!("{version} is ready, and starts once nothing is running");
-                    let mut holding = hold.take().unwrap_or_else(|| Hold::new(desk.worker()));
+                    let is_optional = sent.is_none();
                     tokio::select! {
-                        () = self.quiet(desk, end, &mut holding) => {
+                        biased;
+                        () = self.quiet(desk, end, &holding) => {
                             holding.until_it_restarts();
                             desk.set_info(|info| info.is_restarting = true);
                             return Ready { program, version, sent };
                         }
                         _ = wanted.changed() => hold = Some(holding),
+                        () = turned_off(desk), if is_optional => {}
                     }
                 }
                 Err(error) => {
                     meh_telemetry::report!(error, %version, "couldn't update");
-                    say(None, Some(format!("Couldn't get it: {error}")));
+                    hold = None;
+                    say(None, Some(format!("Couldn't get it: {error}")), None);
                     self.now.send_replace(false);
                     self.asked_within(LOOK, &mut wanted).await;
                 }
@@ -392,17 +397,16 @@ impl Updates {
         }
     }
 
-    async fn quiet(&self, desk: &Desk, end: Instant, hold: &mut Hold) {
+    async fn quiet(&self, desk: &Desk, end: Instant, hold: &Hold) {
         let mut now = self.now.subscribe();
         let mut line = desk.worker().in_line();
         while Instant::now() < end && !*now.borrow() {
             if desk.worker().hold_turns() {
                 return;
             }
-            hold.take_turns();
             line.mark_unchanged();
             let held = hold.told();
-            desk.set_info(|info| info.hold = held);
+            desk.set_info(|info| info.hold = Some(held));
             tokio::select! {
                 _ = now.wait_for(|now| *now) => {}
                 _ = line.changed() => {}
@@ -434,6 +438,12 @@ impl Updates {
         }
         self.proven.send_replace(true);
         std::future::pending().await
+    }
+}
+
+async fn turned_off(desk: &Desk) {
+    while !desk.state().no_updates {
+        tokio::time::sleep(QUIET).await;
     }
 }
 

@@ -306,6 +306,8 @@ pub struct Hold {
     pub until_ms: u64,
     pub running: usize,
     pub threads: BTreeSet<ThreadId>,
+    #[serde(default)]
+    pub can_start_anyway: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -448,6 +450,7 @@ pub enum ThreadCommand {
         title: String,
     },
     DontResume,
+    StartAnyway,
     Pin {
         pinned: bool,
     },

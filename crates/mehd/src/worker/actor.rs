@@ -84,6 +84,7 @@ impl Shared {
             cleaning: None,
             slot: None,
             waiting: None,
+            starts_anyway: false,
             traced: Traced::default(),
             tries_again: false,
             unwritten: VecDeque::new(),
@@ -153,6 +154,7 @@ pub(super) struct Actor {
     cleaning: Option<Cleaning>,
     slot: Option<OwnedSemaphorePermit>,
     waiting: Option<WaitingForSlot>,
+    starts_anyway: bool,
     traced: Traced,
     tries_again: bool,
     unwritten: VecDeque<(u64, EventKind)>,
@@ -203,7 +205,7 @@ impl Actor {
                 }
                 result = finished(self.cleaning.as_mut().map(|it| &mut it.running)) => self.cleaned_up(result).await,
                 slot = turn_came(&mut self.waiting) => {
-                    (self.slot, self.waiting) = (slot, None);
+                    (self.slot, self.waiting, self.starts_anyway) = (slot, None, false);
                     self.deliver().await;
                 }
             }
@@ -533,6 +535,13 @@ impl Actor {
                     cut_off: self.summary.cut_off,
                 })?;
             }
+            Command::StartAnyway => {
+                let is_held = self.waiting.is_some() && *self.shared.puts_off.borrow();
+                if is_held && !self.starts_anyway {
+                    self.waiting = None;
+                    self.starts_anyway = true;
+                }
+            }
             Command::SignedIn => {
                 if self.summary.sign_in.is_some() {
                     self.tries_again = true;
@@ -628,7 +637,7 @@ impl Actor {
         }
         self.setup = None;
         self.native = None;
-        (self.slot, self.waiting) = (None, None);
+        (self.slot, self.waiting, self.starts_anyway) = (None, None, false);
     }
 
     fn means_to_stop(&mut self, is_stopping: bool) {
@@ -759,21 +768,23 @@ impl Actor {
         }
         let slots = self.shared.slots.clone();
         let mut puts_off = self.shared.puts_off.subscribe();
-        let is_put_off = *puts_off.borrow();
+        let starts_anyway = self.starts_anyway;
+        let is_put_off = *puts_off.borrow() && !starts_anyway;
         if !is_put_off && let Ok(slot) = slots.clone().try_acquire_owned() {
-            self.slot = Some(slot);
+            (self.slot, self.starts_anyway) = (Some(slot), false);
             return true;
         }
-        let place = InLine::new(&self.shared.line, self.thread);
-        let ahead = place.ahead;
+        let place = (!starts_anyway).then(|| InLine::new(&self.shared.line, self.thread));
+        let ahead = place.as_ref().map_or(0, |place| place.ahead);
         self.waiting = Some(Box::pin(async move {
             let _place = place;
             loop {
-                if puts_off.wait_for(|is_on| !is_on).await.is_err() {
+                let may_start = puts_off.wait_for(|is_on| !is_on || starts_anyway);
+                if may_start.await.is_err() {
                     return None;
                 }
                 let slot = slots.clone().acquire_owned().await.ok()?;
-                if !*puts_off.borrow() {
+                if starts_anyway || !*puts_off.borrow() {
                     return Some(slot);
                 }
             }

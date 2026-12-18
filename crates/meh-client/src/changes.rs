@@ -292,6 +292,7 @@ fn means(command: &ThreadCommand, summary: &Summary) -> Option<EventKind> {
         | ThreadCommand::Interrupt
         | ThreadCommand::Answer { .. }
         | ThreadCommand::DontResume
+        | ThreadCommand::StartAnyway
         | ThreadCommand::Panels
         | ThreadCommand::Panel { .. }
         | ThreadCommand::App { .. }
@@ -329,6 +330,7 @@ impl Change {
             ThreadCommand::CancelWait { .. } => "stop that wait".into(),
             ThreadCommand::StopTask { .. } => "stop that".into(),
             ThreadCommand::Answer { .. } => "answer that".into(),
+            ThreadCommand::StartAnyway => format!("start {it}"),
             ThreadCommand::DontResume => format!("leave {it} stopped"),
             ThreadCommand::Panels
             | ThreadCommand::Panel { .. }

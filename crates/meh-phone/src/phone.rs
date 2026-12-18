@@ -638,6 +638,7 @@ impl Actor {
                 question,
                 answer: text("text"),
             }),
+            "startAnyway" => Some(ThreadCommand::StartAnyway),
             "dontResume" => Some(ThreadCommand::DontResume),
             "editMessage" => id(&said_id, "message").map(|message| {
                 let words = text("text");

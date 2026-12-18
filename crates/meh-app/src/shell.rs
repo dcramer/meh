@@ -896,6 +896,7 @@ impl Shell {
             Said::State { .. } | Said::Queues { .. } => cx.notify(),
             Said::OpenPanel { name, detail } => self.open_from_page(name, detail, window, cx),
             Said::OpenLink { url } => self.open_link(url, window, cx),
+            Said::StartAnyway => self.tell(thread, ThreadCommand::StartAnyway, cx),
             Said::DontResume => self.tell(thread, ThreadCommand::DontResume, cx),
             Said::Resume => self.carry_on(thread, window, cx),
             Said::SignIn => {

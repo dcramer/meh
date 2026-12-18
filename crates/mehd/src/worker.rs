@@ -31,7 +31,6 @@ use std::{
         Arc, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
 };
 use tokio::sync::{Semaphore, SemaphorePermit, broadcast, mpsc, oneshot, watch};
 
@@ -166,6 +165,7 @@ enum Command {
     CancelWait(WaitId),
     StopTask(String),
     DontResume,
+    StartAnyway,
     SignedIn,
     Ready,
     Ask {
@@ -318,14 +318,6 @@ impl Worker {
         let all = all.unwrap_or_default();
         all.values()
             .any(|(_, summary)| !summary.background.is_empty())
-    }
-
-    pub fn has_run_in_the_background_for(&self, time: Duration) -> bool {
-        let all = log_error("couldn't look for what's in the background", self.all());
-        let all = all.unwrap_or_default();
-        let mut tasks = all.values().flat_map(|(_, summary)| &summary.background);
-        let long_ago = now_ms().saturating_sub(time.as_millis() as u64);
-        tasks.any(|task| task.since_ms.is_some_and(|since| since <= long_ago))
     }
 
     pub fn in_line(&self) -> watch::Receiver<BTreeSet<ThreadId>> {
@@ -620,6 +612,10 @@ impl Worker {
 
     pub async fn stop_task(&self, thread: ThreadId, task: String) -> Result<()> {
         self.ask(thread, Command::StopTask(task)).await
+    }
+
+    pub async fn start_anyway(&self, thread: ThreadId) -> Result<()> {
+        self.ask(thread, Command::StartAnyway).await
     }
 
     pub async fn dont_resume(&self, thread: ThreadId) -> Result<()> {

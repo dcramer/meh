@@ -8,6 +8,7 @@ pub struct Held {
     pub left: usize,
     pub of: usize,
     pub until_ms: u64,
+    pub can_start_anyway: bool,
 }
 
 pub fn of(index: &Index, thread: ThreadId, now: u64) -> Option<Held> {
@@ -23,6 +24,7 @@ pub fn of(index: &Index, thread: ThreadId, now: u64) -> Option<Held> {
         left,
         of: hold.running.max(left),
         until_ms: hold.until_ms,
+        can_start_anyway: hold.can_start_anyway,
     })
 }
 
@@ -54,12 +56,14 @@ mod tests {
             until_ms: 100,
             running: 3,
             threads: [held].into(),
+            can_start_anyway: true,
         });
         let expected = |left| Held {
             device: "linux-02".into(),
             left,
             of: 3,
             until_ms: 100,
+            can_start_anyway: true,
         };
         assert_eq!(of(index, held, 10), Some(expected(1)));
         assert_eq!(of(index, running, 10), None);

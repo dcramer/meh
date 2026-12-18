@@ -1804,6 +1804,7 @@ impl Gateway {
             ThreadCommand::Answer { .. } => "answered",
             ThreadCommand::Choose { .. } => "changed the model of",
             ThreadCommand::Rename { .. } => "renamed",
+            ThreadCommand::StartAnyway => "didn't let an update hold",
             ThreadCommand::DontResume => "told not to resume",
             ThreadCommand::Pin { pinned: true } => "pinned",
             ThreadCommand::Pin { pinned: false } => "unpinned",
