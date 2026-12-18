@@ -7,10 +7,10 @@ cd "$(dirname "$0")/.."
 folders=$(node scripts/packages-to-install.mjs "$@")
 [ -n "$folders" ] || exit 0
 
-exec 9< web
-if command -v flock > /dev/null && ! flock --nonblock 9; then
+exec 9< scripts/packages.sh
+if ! perl -MFcntl=:flock -e 'exit !flock STDIN, LOCK_EX | LOCK_NB' <&9; then
   echo 'waiting for another ./dev to install npm packages'
-  flock 9
+  perl -MFcntl=:flock -e 'flock STDIN, LOCK_EX or die "cannot lock: $!\n"' <&9
 fi
 folders=$(node scripts/packages-to-install.mjs "$@")
 for folder in $folders; do
@@ -19,4 +19,6 @@ for folder in $folders; do
     echo "npm ci failed in $folder" >&2
     exit 1
   }
+  left=$(node scripts/packages-to-install.mjs "$folder")
+  [ -z "$left" ] || { echo "npm ci in $folder left out packages this computer needs. Run this again" >&2; exit 1; }
 done

@@ -14,7 +14,7 @@ echo "$2" >> "$INSTALLS"
 rm -rf "$2/node_modules"
 sleep 0.2
 mkdir "$2/node_modules"
-cp "$2/installed-here.json" "$2/node_modules/.package-lock.json"
+cp "$2/\${NPM_INSTALLS:-installed-here.json}" "$2/node_modules/.package-lock.json"
 `;
 
 function worktree(context) {
@@ -30,9 +30,11 @@ function worktree(context) {
 
   const lock = (web, version) => {
     const needed = { 'node_modules/needed': { version, integrity: `sha512-${version}` } };
+    const own = { 'node_modules/for-this-system': { version, optional: true, os: [process.platform], cpu: [process.arch] } };
     const elsewhere = { 'node_modules/for-another-system': { version, optional: true, os: ['none'] } };
-    write(`${web}/package-lock.json`, JSON.stringify({ packages: { '': { name: web }, ...needed, ...elsewhere } }));
-    write(`${web}/installed-here.json`, JSON.stringify({ packages: needed }));
+    write(`${web}/package-lock.json`, JSON.stringify({ packages: { '': { name: web }, ...needed, ...own, ...elsewhere } }));
+    write(`${web}/installed-here.json`, JSON.stringify({ packages: { ...needed, ...own } }));
+    write(`${web}/without-own.json`, JSON.stringify({ packages: needed }));
   };
   FOLDERS.forEach((web) => lock(web, '1.0.0'));
 
@@ -73,6 +75,16 @@ test('a failed install says which folder, and is tried again', (context) => {
   assert.deepEqual(installs(), ['web/conversation', ...FOLDERS]);
 });
 
+test('an install without this system\'s own package fails, and is tried again', (context) => {
+  const { run, installs } = worktree(context);
+  const partial = run({ NPM_INSTALLS: 'without-own.json' });
+  assert.equal(partial.status, 1);
+  assert.match(partial.stderr, /^npm ci in web\/conversation left out packages/m);
+
+  assert.equal(run().status, 0);
+  assert.deepEqual(installs(), ['web/conversation', ...FOLDERS]);
+});
+
 test('a lockfile that can\'t be read isn\'t taken for one that\'s installed', (context) => {
   const { write, run } = worktree(context);
   assert.equal(run().status, 0);
@@ -80,8 +92,7 @@ test('a lockfile that can\'t be read isn\'t taken for one that\'s installed', (c
   assert.notEqual(run().status, 0);
 });
 
-const hasFlock = spawnSync('flock', ['--version']).status === 0;
-test('two at once install once', { skip: !hasFlock && 'needs flock' }, async (context) => {
+test('two at once install once', async (context) => {
   const { runAlongside, installs } = worktree(context);
   await Promise.all([runAlongside(), runAlongside()]);
   assert.deepEqual(installs(), FOLDERS);

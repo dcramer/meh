@@ -6,13 +6,23 @@ const packagesIn = (lockfile) => {
   return packages;
 };
 
+const libc = () => (process.report.getReport().header.glibcVersionRuntime ? 'glibc' : 'musl');
+const allows = (list, own) => !list.includes(`!${own}`) && (list.includes(own) || list.every((name) => name.startsWith('!')));
+
+function isForThisComputer({ os, cpu, libc: libraries }) {
+  if (!os && !cpu) return false;
+  if (os && !allows(os, process.platform)) return false;
+  if (cpu && !allows(cpu, process.arch)) return false;
+  return !libraries || (process.platform === 'linux' && allows(libraries, libc()));
+}
+
 function isInstalled(folder) {
   const record = join(folder, 'node_modules/.package-lock.json');
   if (!existsSync(record)) return false;
   const wanted = packagesIn(join(folder, 'package-lock.json'));
   const installed = packagesIn(record);
   const isSame = (name) => installed[name].version === wanted[name]?.version && installed[name].integrity === wanted[name]?.integrity;
-  const canBeLeftOut = (name) => wanted[name].optional;
+  const canBeLeftOut = (name) => wanted[name].optional && !isForThisComputer(wanted[name]);
   return Object.keys(installed).every(isSame) && Object.keys(wanted).every((name) => name in installed || canBeLeftOut(name));
 }
 

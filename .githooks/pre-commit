@@ -1,8 +1,8 @@
 #!/bin/sh
 
 set -eu
-scripts/packages.sh web/conversation
 scanner=$PWD/web/conversation/node_modules/.bin/ast-grep
+[ -x "$scanner" ] || scripts/packages.sh web/conversation
 
 staged=$(mktemp -d "${TMPDIR:-/tmp}/meh-commit.XXXXXX")
 trap 'rm -rf "$staged"' EXIT
