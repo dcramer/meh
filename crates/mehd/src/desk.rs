@@ -48,9 +48,9 @@ use known_folders::KnownFolders;
 use meh_link::{
     answer::{Answer, Failure, FailureKind, answer, answer_now, fine},
     api::{
-        BlobReply, CloneFolders, Commits, ConnectorUse, FoundRepository, KnownProject, Lent, Order,
-        PutAway, Report, SeenFolder, StartThread, TerminalAction, TerminalChunk, ThreadCommand,
-        UnsavedFolder, UsageReport, UsedTurn, What, Why, WorkerCommand, WorkerInfo,
+        BlobReply, CloneFolders, Commits, ConnectorUse, ErrorCode, FoundRepository, KnownProject,
+        Lent, Order, PutAway, Report, SeenFolder, StartThread, TerminalAction, TerminalChunk,
+        ThreadCommand, UnsavedFolder, UsageReport, UsedTurn, What, Why, WorkerCommand, WorkerInfo,
         for_thread::{self, ForThread},
         order,
     },
@@ -69,6 +69,7 @@ use meh_proto::{
     quota::Reading,
     thread::{Doing, Summary},
 };
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -111,8 +112,22 @@ struct Inner {
     making: tokio::sync::Mutex<()>,
     forgetting: tokio::sync::Mutex<()>,
     way: Mutex<Option<Way>>,
+    refused: Mutex<Option<Refused>>,
     skills: skills::Skills,
     trials: Trials,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Refused {
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+impl Refused {
+    pub fn way_back(&self) -> Option<&'static str> {
+        let has_to_join_again = self.code == ErrorCode::NotPaired;
+        has_to_join_again.then_some("meh setup reset, and then meh setup join <address>")
+    }
 }
 
 #[derive(Default)]
@@ -267,6 +282,7 @@ impl Desk {
             making: tokio::sync::Mutex::default(),
             forgetting: tokio::sync::Mutex::default(),
             way: Mutex::default(),
+            refused: Mutex::default(),
             skills,
             trials,
         };
@@ -319,6 +335,14 @@ impl Desk {
         all.iter()
             .filter_map(Weak::upgrade)
             .any(|set| set.lock().unwrap().contains(&thread))
+    }
+
+    pub fn was_refused(&self, refused: Option<Refused>) {
+        *self.0.refused.lock().unwrap() = refused;
+    }
+
+    pub fn refused(&self) -> Option<Refused> {
+        self.0.refused.lock().unwrap().clone()
     }
 
     pub fn is_linked(&self) -> bool {

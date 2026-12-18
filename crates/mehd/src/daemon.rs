@@ -567,6 +567,7 @@ fn owner(
                     "gateway": gateway.as_ref().map(|_| listening.lock().unwrap().clone()),
                     "belongs_to": config.belongs_to(),
                     "linked": desk.is_linked(),
+                    "refused": desk.refused(),
                     "path": search_path::answer(),
                     "agents": desk.info(),
                     "running": desk.worker().all().map_err(|error| error.to_string())?

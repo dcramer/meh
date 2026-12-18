@@ -2,6 +2,7 @@ use mehd::{
     cli::{self, Begin, Run},
     config::{self, Config},
     daemon::Daemon,
+    home::is_because_another_runs,
     log::Log,
     moving::{self, moving_out},
     ports, search_path, service,
@@ -31,7 +32,9 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("mehd: {error}");
-            let _ = config::home().keep_failure(&error.to_string());
+            if !is_because_another_runs(&*error) {
+                let _ = config::home().keep_failure(&error.to_string());
+            }
             ExitCode::FAILURE
         }
     }

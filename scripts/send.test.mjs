@@ -162,9 +162,9 @@ test("--join uses a link from the gateway on this computer", async () => {
 });
 
 test("what follows the device is asked of meh there, word for word", async () => {
-  const { ok, said } = await send(["atlas", "thread", "start", "Don't break $HOME"]);
+  const { ok, said } = await send(["atlas", "device", "remove", "Dana's $HOME"]);
   assert.ok(ok, said);
-  assert.match(said, /asked: thread\nasked: start\nasked: Don't break \$HOME\n/);
+  assert.match(said, /asked: device\nasked: remove\nasked: Dana's \$HOME\n/);
 });
 
 for (const [what, asked, more, why] of [

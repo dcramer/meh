@@ -108,7 +108,7 @@ Such as to hear when something is wrong with this device, or with any of them:
 
 ```sh
 meh doctor --json | jq -r '.[] | select(.ok | not) | .text'
-meh --json | jq -r '.problems[], (.others // [])[].problem'
+meh status --json 2>&1 | jq -r '.error.text // empty, (.problems // [])[], (.others // [])[].problem'
 ```
 
 ### A script as a device of its own

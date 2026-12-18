@@ -92,6 +92,8 @@ async fn a_turn_carries_on_after_mehd_was_killed_and_what_it_left_is_gone() {
     assert!(second.problem.contains("meh is already running here"));
     let state = place.index().await.threads[&login].summary.now();
     assert!(state.is_running(), "the second one did harm: {state:?}");
+    let kept = place.folder.join("home/.meh/run/failure");
+    assert!(!kept.exists(), "it isn't why this one would ever stop");
 
     let mut left = Command::new("sleep")
         .arg("600")

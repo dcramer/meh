@@ -1,6 +1,7 @@
 use crate::{
     adapter::agents::Programs,
     config::{Config, Role},
+    desk::Refused,
     door,
     home::Home,
     install, log,
@@ -191,13 +192,20 @@ pub async fn check(home: &Home) -> Vec<Check> {
             ));
             if matches!(config.role, Role::Worker { .. }) {
                 let linked = status["linked"] == true;
-                let text = if linked {
-                    "connected to its gateway"
-                } else {
-                    "not connected to its gateway. Check that the gateway is on, and that this \
-                     device is on the same network or tailnet"
+                let refused: Option<Refused> =
+                    serde_json::from_value(status["refused"].clone()).unwrap_or_default();
+                let text = match refused {
+                    _ if linked => "connected to its gateway".to_owned(),
+                    Some(refused) => {
+                        let back = refused.way_back();
+                        let back = back.map_or_else(String::new, |back| format!(". Run: {back}"));
+                        format!("its gateway says {}{back}", refused.message)
+                    }
+                    None => "not connected to its gateway. Check that the gateway is on, and that \
+                             this device is on the same network or tailnet"
+                        .to_owned(),
                 };
-                checks.push((linked, text.to_owned()));
+                checks.push((linked, text));
             }
             if let Some(addresses) = status["gateway"].as_array() {
                 let list = addresses

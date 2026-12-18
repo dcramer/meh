@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     config::{self, Config, Role},
+    desk::Refused,
     home::Home,
     now_ms,
     problem::{Exit, Problem, Result},
@@ -134,6 +135,15 @@ fn is_connected(status: &Value, config: &Config) -> Result<()> {
         return Ok(());
     }
     let gateway = config.belongs_to().unwrap_or("its gateway");
+    let refused: Option<Refused> =
+        serde_json::from_value(status["refused"].clone()).unwrap_or_default();
+    if let Some(refused) = refused {
+        let said = Problem::refused(format!("{gateway} says {}", refused.message));
+        return Err(match refused.way_back() {
+            Some(back) => said.hint(back),
+            None => said,
+        });
+    }
     Err(Problem::unreachable(format!("not connected to {gateway}"))
         .detail("Check that it's on, and on the same network or tailnet as this device.")
         .hint("meh doctor"))
@@ -156,7 +166,8 @@ fn what_that_means(problem: Problem, home: &Home, config: &Config) -> Problem {
 async fn ask_the_gateway(is_connected: bool, out: Out) -> Option<Reach> {
     let way = reach::way().ok()??;
     let knows_the_rest = !way.only_runs_threads;
-    if !is_connected && !knows_the_rest {
+    let would_ask_itself = way.gateway_is_here;
+    if !is_connected && (would_ask_itself || !knows_the_rest) {
         return None;
     }
     let late = |_| Err(Problem::unreachable("it doesn't answer"));

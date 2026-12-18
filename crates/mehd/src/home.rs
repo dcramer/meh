@@ -1,5 +1,6 @@
 use crate::spare::Spare;
 use std::{
+    error::Error,
     fs::{File, TryLockError},
     io,
     path::PathBuf,
@@ -11,6 +12,16 @@ const LOOK: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Debug)]
 pub struct Home(pub PathBuf);
+
+#[derive(Debug, thiserror::Error)]
+#[error("meh is already running here")]
+struct AnotherRuns;
+
+pub fn is_because_another_runs(error: &(dyn Error + 'static)) -> bool {
+    let error = error.downcast_ref::<io::Error>();
+    let why = error.and_then(io::Error::get_ref);
+    why.is_some_and(<dyn Error + Send + Sync>::is::<AnotherRuns>)
+}
 
 impl Home {
     pub fn worktrees(&self) -> PathBuf {
@@ -59,10 +70,7 @@ impl Home {
                 }
                 Err(TryLockError::Error(error)) => return Err(error),
                 Err(TryLockError::WouldBlock) if waited >= LETS_GO_WITHIN => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::AddrInUse,
-                        "meh is already running here",
-                    ));
+                    return Err(io::Error::new(io::ErrorKind::AddrInUse, AnotherRuns));
                 }
                 Err(TryLockError::WouldBlock) => {
                     tokio::time::sleep(LOOK).await;

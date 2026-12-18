@@ -453,6 +453,45 @@ async fn meh_alone_says_what_it_knows_although_something_is_off() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_worker_thats_cut_off_says_so_and_how_to_come_back() {
+    let place = Place::with_a_gateway().await;
+    let home = place.folder.join("worker").display().to_string();
+    let on_worker = [("MEH_HOME", home.as_str()), ("MEH_PRETEND", "gpu-01")];
+    let run = |line: &str| place.run_with(line, &on_worker);
+    let link = place.done("meh setup code --json").json()["link"].clone();
+    let joined = run(&format!("meh setup join '{}'", link.as_str().unwrap()));
+    assert_eq!(joined.code, 0, "{}", joined.problem);
+    let until = |code: i32| meh_testing::until(async || run("meh"), move |said| said.code == code);
+    until(0).await;
+
+    place.done("meh device suspend gpu-01");
+    let suspended = until(3).await;
+    assert_eq!(
+        suspended.problem,
+        "error: atlas says this device is suspended. Resume it on another one of yours\n"
+    );
+    let doctor = run("meh doctor").out;
+    assert!(
+        doctor.contains("✗ its gateway says this device is suspended"),
+        "{doctor}"
+    );
+
+    place.done("meh device remove gpu-01 --yes");
+    assert_eq!(run("meh restart").code, 0);
+    let is_removed = |said: &Said| said.problem.contains("was removed");
+    let removed = meh_testing::until(async || run("meh"), is_removed).await;
+    assert_eq!(removed.code, 3);
+    let back = "  Try: meh setup reset, and then meh setup join <address>\n";
+    assert!(removed.problem.ends_with(back), "{removed:?}");
+    let doctor = run("meh doctor").out;
+    assert!(
+        doctor.contains("or was removed. Run: meh setup reset"),
+        "{doctor}"
+    );
+    assert_eq!(run("meh stop").code, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn only_a_person_at_a_terminal_is_asked() {
     let place = Place::with_a_gateway().await;
     let (robot, joined) = place.join_as_script("robot");

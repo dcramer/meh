@@ -1,5 +1,5 @@
 use crate::{
-    desk::{Desk, Session},
+    desk::{Desk, Refused, Session},
     gateway::Gateway,
     passage::Way,
     update::Updates,
@@ -88,6 +88,10 @@ pub async fn stay_linked(
                     tracing::warn!("the gateway refused this device: {message}");
                     last_error = message;
                 }
+                desk.was_refused(Some(Refused {
+                    code,
+                    message: last_error.clone(),
+                }));
                 desk.forget_lent();
                 let again = match code {
                     ErrorCode::Suspended => SUSPENDED_RETRY,
@@ -99,6 +103,7 @@ pub async fn stay_linked(
             Err(ClientError::Moved(to)) => return *to,
             Err(error) => error.to_string(),
         };
+        desk.was_refused(None);
         if linked {
             wait = Duration::from_secs(1);
         }
@@ -125,6 +130,7 @@ async fn link(
     let unreadable = |error: serde_json::Error| ClientError::Unreadable(error.to_string());
     let Linked { link } = serde_json::from_value(stream.next().await?).map_err(unreadable)?;
     *linked = true;
+    desk.was_refused(None);
     updates.reached_gateway();
     tracing::info!("linked to the gateway");
     meh_telemetry::happened("reach the gateway").tell();
