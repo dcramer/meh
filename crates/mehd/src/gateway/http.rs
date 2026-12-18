@@ -1,4 +1,4 @@
-use super::{Asked, Gateway, GatewayError};
+use super::{Gateway, GatewayError, following::Asked};
 use crate::{
     moving::{self, moving_out, stepping_in},
     passage::Errand,
