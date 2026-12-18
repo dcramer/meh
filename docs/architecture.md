@@ -48,8 +48,10 @@ Then:
 - **A client sends what someone wants,** not the steps to get there. If it takes several requests that only make sense
   together, it should be one, or closing the app halfway leaves half of it.
 - **A client never reads meaning out of a sentence.** Words are for people. If a client has to act on it, it's a field.
-- **A client may guess, to be quick.** `meh-client/src/changes.rs` shows a change before it's confirmed, and drops it once
-  the gateway answers. It never keeps its guess.
+- **What you change shows before it's confirmed.** The app sends it and shows what will come of it meanwhile. News from the
+  gateway takes the guess's place, and the app never keeps one. If it's refused, the app puts things back and says so.
+  `meh-client/src/changes.rs` does this. When nobody can know what comes of it, such as an update or a sign-in, the app
+  shows that it's under way instead. `docs/motion.md` has the rest.
 
 ## What clients do on purpose
 
