@@ -356,6 +356,7 @@ impl SignIns {
         let mut who = json!({
             "client_name": "meh",
             "client_uri": "https://meh.tools",
+            "application_type": "native",
             "redirect_uris": [redirect],
             "grant_types": ["authorization_code", "refresh_token"],
             "response_types": ["code"],
@@ -567,6 +568,7 @@ mod tests {
     struct Server {
         at: String,
         asked: Asked,
+        registered: Arc<Mutex<Vec<Value>>>,
         resource: String,
         pkce: Vec<String>,
         registers: bool,
@@ -603,8 +605,8 @@ mod tests {
         Json(said)
     }
 
-    async fn register(Json(who): Json<Value>) -> (StatusCode, Json<Value>) {
-        assert_eq!(who["scope"], "read write");
+    async fn register(State(server): State<Server>, Json(who): Json<Value>) -> impl IntoResponse {
+        server.registered.lock().unwrap().push(who);
         let client = json!({"client_id": "meh-1", "client_secret": "s3cret",
             "token_endpoint_auth_method": "client_secret_basic"});
         (StatusCode::CREATED, Json(client))
@@ -642,6 +644,7 @@ mod tests {
             resource: format!("{at}/mcp"),
             at,
             asked: Asked::default(),
+            registered: Arc::default(),
             pkce: vec!["S256".into()],
             registers: true,
             also_says: json!({}),
@@ -672,6 +675,10 @@ mod tests {
         assert_eq!(asks["resource"], address);
         assert_eq!(asks["scope"], "read write");
         assert_eq!(asks["client_id"], "meh-1");
+        let who = server.registered.lock().unwrap()[0].clone();
+        assert_eq!(who["scope"], "read write");
+        assert_eq!(who["application_type"], "native");
+        assert_eq!(who["redirect_uris"], json!([REDIRECT]));
 
         let back = format!("{REDIRECT}?code=c0de&state={}", asks["state"]);
         let mut session = sign_ins.finish(attempt, &back).await.unwrap();
