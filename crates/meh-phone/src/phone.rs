@@ -1,8 +1,3 @@
-#![expect(
-    clippy::disallowed_methods,
-    reason = "the phone has no Hub, and shows what it is sending from its own Sending"
-)]
-
 use crate::{
     drafts::{self, Drafts, GIVE_UP_MINUTES, Outgoing},
     page::{Page, has_message},
@@ -10,7 +5,10 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_client::{
-    blocks, compose,
+    blocks,
+    board::{Board, Happened, Notice, Problem},
+    changes::Shown,
+    compose,
     copies::{Copies, Copy, Limits, OLDER_TURNS},
     fence::Fence,
     frames, holds,
@@ -20,7 +18,7 @@ use meh_client::{
     sidebar,
 };
 use meh_link::{
-    api::{Index, News, StartThread, ThreadCommand, TurnPage, Why, for_thread, read_with},
+    api::{News, StartThread, ThreadCommand, TurnPage, Why, for_thread},
     client::{self, ClientError, Paired},
     keys::DeviceKey,
     pairing::{Code, DeviceKind, Introduction},
@@ -114,10 +112,6 @@ enum Ask {
         project: ProjectId,
         text: String,
     },
-    Tell {
-        thread: ThreadId,
-        command: ThreadCommand,
-    },
     Answer {
         thread: ThreadId,
         text: String,
@@ -176,14 +170,14 @@ impl Phone {
         let drafts = Drafts::load(&drafts::file(&home));
         let copies = Copies::new(COPIES);
         let fence = Arc::new(Mutex::new(Fence::raise()));
+        let (board, happened) = Board::new();
         let actor = Actor {
             drafts,
             fence: fence.clone(),
             home,
             ear: ear.clone(),
             runtime: network.handle(),
-            link: None,
-            index: Index::default(),
+            board,
             standing: Standing::Unpaired,
             news: None,
             page: Page::new(ear.clone(), token, copies.clone()),
@@ -194,10 +188,9 @@ impl Phone {
             dirty: false,
             in_front: false,
             covered: false,
-            reading: None,
             theme: "dark".into(),
         };
-        network.handle().spawn(actor.run(heard, finished));
+        network.handle().spawn(actor.run(heard, finished, happened));
         Ok(Self {
             asks,
             ear,
@@ -232,8 +225,7 @@ struct Actor {
     home: PathBuf,
     ear: Ear,
     runtime: Handle,
-    link: Option<Link>,
-    index: Index,
+    board: Board,
     standing: Standing,
     news: Option<Following<Told>>,
     page: Page,
@@ -244,7 +236,6 @@ struct Actor {
     dirty: bool,
     in_front: bool,
     covered: bool,
-    reading: Option<(ThreadId, Vec<(ThreadId, u64)>)>,
     theme: String,
 }
 
@@ -329,7 +320,7 @@ impl Actor {
     }
 
     fn own(&self) -> Option<DeviceId> {
-        self.link.as_ref().map(|link| link.paired().device)
+        self.board.link.as_ref().map(|link| link.paired().device)
     }
 
     fn tell_standing(&self) {
@@ -345,6 +336,7 @@ impl Actor {
             ),
         };
         let gateway = self
+            .board
             .link
             .as_ref()
             .map(|link| link.paired().gateway_name.clone());
@@ -424,7 +416,7 @@ impl Actor {
             if !outgoing.is_late(now_ms()) || self.going.contains_key(&thread) {
                 continue;
             }
-            match (&self.standing, &self.link) {
+            match (&self.standing, &self.board.link) {
                 (Standing::Connecting, _) => {}
                 (Standing::Online, Some(link)) => {
                     self.going.insert(thread, outgoing.message);
@@ -466,9 +458,13 @@ impl Actor {
         self.send_next();
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the page shows the message while it's sent"
+    )]
     fn send_next(&mut self) {
         self.give_up_late();
-        let Some(link) = self.link.clone() else {
+        let Some(link) = self.board.link.clone() else {
             return;
         };
         for outgoing in self.drafts.first_of_each() {
@@ -514,13 +510,17 @@ impl Actor {
     }
 
     fn started(&mut self) {
-        let threads = &self.index.threads;
+        let threads = &self.board.index.threads;
         if self.drafts.started(|thread| threads.contains_key(&thread)) {
             self.keep_drafts();
             self.tell_draft(drafts::NEW, "");
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the message box keeps the answer until the gateway has it"
+    )]
     fn answer(&mut self, link: &Link, question: QuestionId, answer: Answer) {
         let thread = answer.thread;
         if !answer.from_outside
@@ -590,6 +590,23 @@ impl Actor {
         self.reply(id, Err(why));
     }
 
+    fn show(&mut self, change: impl FnOnce(&mut Board)) {
+        change(&mut self.board);
+        self.dirty = true;
+    }
+
+    fn happened(&mut self, happened: Happened) {
+        for notice in self.board.happened(happened) {
+            match notice {
+                Notice::Problem(Problem { what, why, .. }) => {
+                    self.tell(json!({"heard": "trouble", "text": format!("{what}: {why}")}));
+                }
+                Notice::SettingsAreBack => {}
+            }
+        }
+        self.dirty = true;
+    }
+
     fn page_changed(&mut self) {
         let Some(thread) = self.page.thread else {
             return;
@@ -620,7 +637,12 @@ impl Actor {
         }
     }
 
-    async fn run(mut self, mut asks: UnboundedReceiver<Asked>, mut done: UnboundedReceiver<Done>) {
+    async fn run(
+        mut self,
+        mut asks: UnboundedReceiver<Asked>,
+        mut done: UnboundedReceiver<Done>,
+        mut happened: UnboundedReceiver<Happened>,
+    ) {
         self.tell_drafts();
         self.resume();
         self.tell_standing();
@@ -636,6 +658,7 @@ impl Actor {
                     None => return,
                 },
                 Some(finished) = done.recv() => self.finished(finished),
+                Some(it) = happened.recv() => self.happened(it),
                 Some(told) = next(self.news.as_mut()) => self.told(told),
                 Some(news) = next(self.page.following.as_mut()) => {
                     if let Some(own) = self.own() {
@@ -657,7 +680,7 @@ impl Actor {
     }
 
     fn bring_older(&mut self) {
-        let Some(link) = self.link.clone() else {
+        let Some(link) = self.board.link.clone() else {
             return;
         };
         let Some((thread, before)) = self.page.wants_older() else {
@@ -677,35 +700,25 @@ impl Actor {
     fn flush(&mut self) {
         self.dirty = false;
         let Some(own) = self.own() else { return };
-        self.tell(view::build(&self.index, own, self.page.thread));
-        self.page.set_up(&self.theme, view::names(&self.index, own));
-        let thread = self.page.thread;
-        let held = |thread| (thread, holds::of(&self.index, thread, now_ms()));
-        self.page.set_held(thread.map(held));
         self.read_open();
+        self.tell(view::build(&self.board.index, own, self.page.thread));
+        self.page
+            .set_up(&self.theme, view::names(&self.board.index, own));
+        let thread = self.page.thread;
+        let held = |thread| (thread, holds::of(&self.board.index, thread, now_ms()));
+        self.page.set_held(thread.map(held));
     }
 
     fn read_open(&mut self) {
         let is_seen = self.in_front && !self.covered && self.standing == Standing::Online;
-        let open = self.page.thread.filter(|_| is_seen);
-        let unread = open.map(|thread| (thread, read_with(&self.index, thread)));
-        let unread = unread.filter(|(_, unread)| !unread.is_empty());
-        if unread == self.reading {
+        let Some(thread) = self.page.thread.filter(|_| is_seen) else {
             return;
-        }
-        if let (Some((thread, all)), Some(link)) = (&unread, &self.link) {
-            let own = all.iter().find(|(id, _)| id == thread);
-            let seq = || Some(self.index.threads.get(thread)?.summary.seq);
-            if let Some(upto) = own.map(|(_, upto)| *upto).or_else(seq) {
-                let asked = link.tell_thread(*thread, ThreadCommand::Read { upto });
-                self.runtime.spawn(async move { drop(asked.await) });
-            }
-        }
-        self.reading = unread;
+        };
+        self.board.read(thread);
     }
 
     fn say_its_used(&self) {
-        if let Some(link) = &self.link {
+        if let Some(link) = &self.board.link {
             link.say_its_used();
         }
     }
@@ -726,7 +739,7 @@ impl Actor {
     }
 
     fn follow_diagnostics(&self) {
-        let state = &self.index.state;
+        let state = &self.board.index.state;
         state.apply_to_reports();
         if let Err(error) = reporting::save(&self.home, state) {
             meh_telemetry::report!(error, "couldn't save the diagnostics setting");
@@ -743,7 +756,7 @@ impl Actor {
         match Link::new(paired, key, self.runtime.clone()) {
             Ok(link) => {
                 self.news = Some(link.follow());
-                self.link = Some(link);
+                self.board.link = Some(link);
                 self.set_standing(Standing::Connecting);
             }
             Err(error) => self.set_standing(Standing::Offline(words(&error))),
@@ -765,12 +778,17 @@ impl Actor {
                             Why::Finished => "finished",
                         };
                         let title = self
+                            .board
                             .index
                             .threads
                             .get(thread)
                             .map(|it| it.summary.title.clone());
                         let mut said = json!({"heard": "alert", "thread": thread, "why": why, "text": text, "title": title, "choices": []});
-                        let asked = self.link.as_ref().map(|link| link.turns(*thread, None, 2));
+                        let asked = self
+                            .board
+                            .link
+                            .as_ref()
+                            .map(|link| link.turns(*thread, None, 2));
                         let ear = self.ear.clone();
                         self.runtime.spawn(async move {
                             if let Some(asked) = asked
@@ -793,21 +811,21 @@ impl Actor {
                 }
                 let learns = matches!(news, News::All { .. } | News::State { .. });
                 let is_back = matches!(news, News::All { .. });
-                self.index.apply(news);
+                self.board.index.beneath(|index| index.apply(news));
                 if learns {
                     self.follow_diagnostics();
                 }
                 self.started();
                 if is_back {
-                    self.reading = None;
-                    self.copies.is_back(&self.index);
+                    self.board.is_back();
+                    self.copies.is_back(&self.board.index);
                 }
-                if let Some(link) = &self.link {
-                    self.copies.keep_up(link, &self.index);
+                if let Some(link) = &self.board.link {
+                    self.copies.keep_up(link, &self.board.index);
                 }
                 if learns
-                    && let Some(link) = &self.link
-                    && let Some(addresses) = link.learn(&self.index.state)
+                    && let Some(link) = &self.board.link
+                    && let Some(addresses) = link.learn(&self.board.index.state)
                 {
                     let mut paired = link.paired().clone();
                     paired.addresses = addresses;
@@ -834,7 +852,7 @@ impl Actor {
                     return self.reply(id, Err(format!("Couldn't keep this phone's key: {error}")));
                 }
                 self.save(&paired);
-                self.index = Index::default();
+                self.board.index = Shown::default();
                 self.copies.forget();
                 self.connect(paired.clone());
                 self.reply(id, Ok(json!({"gateway": paired.gateway_name})));
@@ -843,7 +861,7 @@ impl Actor {
             Done::Sent(thread, message, answer) => self.sent(thread, message, answer),
             Done::Looked(thread, log) => self.looked(thread, log),
             Done::Started(id, thread, answer) => {
-                let is_there = self.index.threads.contains_key(&thread);
+                let is_there = self.board.index.threads.contains_key(&thread);
                 let answer = match answer {
                     Err(error) if !is_there => {
                         let why = words(&error);
@@ -875,9 +893,9 @@ impl Actor {
             Done::AppCalled(thread, call, reply) => self.page.app_reply(thread, call, &reply),
             Done::Forgot(id) => {
                 self.news = None;
-                self.link = None;
+                self.board.link = None;
                 self.page.close();
-                self.index = Index::default();
+                self.board.index = Shown::default();
                 self.copies.forget();
                 self.drafts = Drafts::default();
                 self.going.clear();
@@ -939,7 +957,7 @@ impl Actor {
             return self.reply(id, Ok(Value::Null));
         }
         if matches!(ask, Ask::InFront) {
-            if let Some(link) = &self.link {
+            if let Some(link) = &self.board.link {
                 link.look_again();
             }
             (self.in_front, self.dirty) = (true, true);
@@ -948,13 +966,13 @@ impl Actor {
         }
         if matches!(ask, Ask::Leaving) {
             let ear = self.ear.clone();
-            self.runtime.spawn_blocking(move || {
+            meh_telemetry::blocking(move || {
                 meh_telemetry::leaving();
                 ear(json!({"heard": "reply", "id": id, "ok": null}).to_string());
             });
             return;
         }
-        let Some(link) = self.link.clone() else {
+        let Some(link) = self.board.link.clone() else {
             return self.reply(id, Err("This phone isn't paired with a gateway yet".into()));
         };
         match ask {
@@ -996,9 +1014,9 @@ impl Actor {
             }
             Ask::Say { thread, text } => self.say(id, thread, text),
             Ask::Start { project, text } => self.start(&link, id, project, text),
-            Ask::Tell { thread, command } => self.asking(id, link.tell_thread(thread, command)),
             Ask::Answer { thread, text } => {
                 let question = self
+                    .board
                     .index
                     .threads
                     .get(&thread)
@@ -1029,7 +1047,7 @@ impl Actor {
             }
             Ask::Frame { path } => self.frame(&link, id, &path),
             Ask::Jump { typed } => {
-                let found: Vec<Value> = sidebar::jump(&self.index, &typed, now_ms())
+                let found: Vec<Value> = sidebar::jump(&self.board.index, &typed, now_ms())
                     .into_iter()
                     .map(|found| {
                         let place = match found.place {
@@ -1041,7 +1059,7 @@ impl Actor {
                         };
                         let summary = match found.place {
                             sidebar::Place::Thread(thread) => {
-                                self.index.threads.get(&thread).map(|it| &it.summary)
+                                self.board.index.threads.get(&thread).map(|it| &it.summary)
                             }
                             _ => None,
                         };
@@ -1049,7 +1067,7 @@ impl Actor {
                             "place": place,
                             "title": found.title,
                             "detail": found.detail,
-                            "icon": found.place.icon(&self.index),
+                            "icon": found.place.icon(&self.board.index),
                             "state": summary.map(|it| view::state(sidebar::State::of(it))),
                             "working": summary.is_some_and(sidebar::State::is_working),
                         })
@@ -1066,7 +1084,8 @@ impl Actor {
                 });
             }
             Ask::RemoveDevice { device } => {
-                self.asking(id, link.change(vec![Op::DeviceGone { id: device }]))
+                self.show(|board| board.change(vec![Op::DeviceGone { id: device }]));
+                self.reply(id, Ok(Value::Null));
             }
         }
     }
@@ -1112,7 +1131,7 @@ impl Actor {
         let Some((thread, said)) = self.page.heard(said) else {
             return;
         };
-        let Some(link) = self.link.clone() else {
+        let Some(link) = self.board.link.clone() else {
             return;
         };
         match said {
@@ -1135,7 +1154,7 @@ impl Actor {
             | Said::Suggestion { .. }
             | Said::StopTask { .. } => {
                 if let Some(command) = said.command(self.page.events()) {
-                    self.asking(None, link.tell_thread(thread, command));
+                    self.show(|board| board.tell(thread, command));
                 }
             }
             Said::Resume | Said::AskToFix { .. } => {
@@ -1145,7 +1164,7 @@ impl Actor {
                         content,
                         from: None,
                     };
-                    self.asking(None, link.tell_thread(thread, command));
+                    self.show(|board| board.tell(thread, command));
                 }
             }
             Said::OpenLink { url } => match read_link(&url) {
@@ -1227,7 +1246,7 @@ impl Actor {
     }
 
     fn go(&self, thread: ThreadId) {
-        if self.index.threads.contains_key(&thread) {
+        if self.board.index.threads.contains_key(&thread) {
             self.tell(json!({"heard": "go", "thread": thread}));
         }
     }
@@ -1263,7 +1282,8 @@ impl Actor {
         {
             return Some(summary.clone());
         }
-        self.index
+        self.board
+            .index
             .threads
             .get(&thread)
             .map(|listed| listed.summary.clone())
@@ -1312,7 +1332,7 @@ impl Actor {
         if text.is_empty() {
             return self.reply(id, Err("Say what it should do first".into()));
         }
-        let index = &self.index;
+        let index = &self.board.index;
         let new = || {
             let usual = compose::Start::usual(index, project, None);
             let profile = usual.profile?;
@@ -1517,6 +1537,7 @@ mod tests {
     struct Bench {
         actor: Actor,
         done: UnboundedReceiver<Done>,
+        happened: UnboundedReceiver<Happened>,
         heard: Receiver<String>,
         home: PathBuf,
         _runtime: tokio::runtime::Runtime,
@@ -1551,14 +1572,15 @@ mod tests {
         .expect("paired");
         let link = Link::new(paired, key, runtime.handle().clone()).expect("a link");
         let copies = Copies::new(COPIES);
+        let (mut board, happened) = Board::new();
+        board.link = Some(link);
         let actor = Actor {
             fence: Arc::new(Mutex::new(Fence::raise())),
             drafts: Drafts::default(),
             home: home.clone(),
             ear: ear.clone(),
             runtime: runtime.handle().clone(),
-            link: Some(link),
-            index: Index::default(),
+            board,
             standing: Standing::Online,
             news: None,
             page: Page::new(ear, "token".into(), copies.clone()),
@@ -1569,12 +1591,12 @@ mod tests {
             dirty: false,
             in_front: false,
             covered: false,
-            reading: None,
             theme: "dark".into(),
         };
         Bench {
             actor,
             done: finished,
+            happened,
             heard,
             home,
             _runtime: runtime,
@@ -1604,13 +1626,16 @@ mod tests {
                 project,
                 summary: serde_json::from_value(summary).expect("a summary"),
             };
-            self.actor.index.threads.insert(thread, listed);
+            self.actor
+                .board
+                .index
+                .beneath(|index| index.threads.insert(thread, listed));
             thread
         }
 
         fn page_of(&self, thread: ThreadId, events: Vec<Event>) -> TurnPage {
             TurnPage {
-                summary: self.actor.index.threads[&thread].summary.clone(),
+                summary: self.actor.board.index.threads[&thread].summary.clone(),
                 turns: vec![Turn {
                     first: 1,
                     last: 1,
@@ -1621,7 +1646,7 @@ mod tests {
         }
 
         fn show(&mut self, thread: ThreadId) {
-            let link = self.actor.link.clone().expect("a link");
+            let link = self.actor.board.link.clone().expect("a link");
             self.actor.page.open(&link, thread);
             self.actor.page.set_up("dark", json!({}));
             self.actor.page.heard(json!({"call": "ready"}));
@@ -1904,21 +1929,23 @@ mod tests {
         let mut bench = bench();
         let thread = bench.thread(None);
         bench.show(thread);
-        let unread = |bench: &mut Bench, seq| {
-            let listed = bench.actor.index.threads.get_mut(&thread);
-            listed.expect("it's there").summary.unread = Some(seq);
+        let is_read = |bench: &mut Bench, seq| {
+            bench.actor.board.index.beneath(|index| {
+                let listed = index.threads.get_mut(&thread);
+                listed.expect("it's there").summary.unread = Some(seq);
+            });
             bench.actor.flush();
-            bench.actor.reading.clone().map(|(_, unread)| unread)
+            !bench.is_unread(thread)
         };
-        assert_eq!(unread(&mut bench, 1), None, "the app isn't in front");
+        assert!(!is_read(&mut bench, 1), "the app isn't in front");
         bench.ask(json!({"ask": "covered", "on": true}));
         bench.ask(json!({"ask": "in_front"}));
-        assert_eq!(unread(&mut bench, 1), None);
+        assert!(!is_read(&mut bench, 1), "the sidebar is over it");
         bench.ask(json!({"ask": "covered", "on": false}));
-        assert_eq!(unread(&mut bench, 1), Some(vec![(thread, 1)]));
-        assert_eq!(unread(&mut bench, 4), Some(vec![(thread, 4)]));
+        assert!(is_read(&mut bench, 1));
+        assert!(is_read(&mut bench, 4), "what came since");
         bench.ask(json!({"ask": "in_back"}));
-        assert_eq!(unread(&mut bench, 5), None);
+        assert!(!is_read(&mut bench, 5));
     }
 
     #[test]
@@ -2028,6 +2055,41 @@ mod tests {
         assert_eq!(opens(subthread), [goes]);
         let gone = ThreadId::made_at(9);
         assert_eq!(opens(link(meh_client::link_to(gone))), [] as [Value; 0]);
+    }
+
+    impl Bench {
+        fn happens(&mut self) {
+            let happens = meh_testing::soon(self.happened.recv());
+            let happened = self._runtime.block_on(happens).expect("it runs");
+            self.actor.happened(happened);
+        }
+
+        fn is_unread(&self, thread: ThreadId) -> bool {
+            let threads = &self.actor.board.index.threads;
+            threads[&thread].summary.unread.is_some()
+        }
+    }
+
+    #[test]
+    fn a_device_you_remove_is_gone_at_once_and_back_if_that_failed() {
+        let mut bench = bench();
+        let laptop = DeviceId::made_at(7);
+        let device =
+            json!({"name": "laptop", "kind": "computer", "key": DeviceKey::generate().public()});
+        let device = serde_json::from_value(device).expect("a device");
+        let index = &mut bench.actor.board.index;
+        index.beneath(|index| index.state.devices.insert(laptop, device));
+        bench.ask(json!({"ask": "remove_device", "device": laptop}));
+        let is_there = |bench: &Bench| {
+            let devices = &bench.actor.board.index.state.devices;
+            devices.contains_key(&laptop)
+        };
+        assert!(!is_there(&bench));
+        bench.heard();
+        bench.happens();
+        assert!(is_there(&bench));
+        let trouble = bench.trouble();
+        assert_eq!(trouble, "Couldn't change that: can't reach gateway");
     }
 
     #[test]

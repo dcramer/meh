@@ -1,4 +1,5 @@
 pub mod blocks;
+pub mod board;
 pub mod cache;
 pub mod changes;
 pub mod compose;

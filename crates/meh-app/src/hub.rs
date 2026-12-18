@@ -4,6 +4,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
+    board::{self, Board, Happened, Problem},
     cache::{Cache, Shelf, pack, unpack},
     changes::{Change, Shown},
     concerns,
@@ -22,8 +23,8 @@ use meh_desktop::{
     wsl,
 };
 use meh_link::{
-    api::{Index, News, StartThread, ThreadCommand, Why, read_with},
-    client::{ClientError, Paired},
+    api::{Index, News, StartThread, ThreadCommand, Why},
+    client::Paired,
     concern::Concern,
     keys::DeviceKey,
     notification::ForNotifications,
@@ -37,11 +38,11 @@ use meh_proto::{
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ops::Deref,
     time::{Duration, Instant},
 };
 use tracing::Instrument as _;
 
-const NEWS_FOLLOWS_WITHIN: Duration = Duration::from_secs(5);
 const USED_FOR: Duration = Duration::from_secs(60);
 const LOOKS_AT_WHAT_WAITS_EVERY: Duration = Duration::from_secs(1);
 
@@ -62,12 +63,6 @@ pub enum HubEvent {
     Unsent(ThreadId, NotSent),
 }
 
-pub struct Problem {
-    pub what: String,
-    pub why: String,
-    pub again: Option<Change>,
-}
-
 const COPIES: Limits = Limits {
     early: 200,
     bytes: 16 << 20,
@@ -82,8 +77,8 @@ pub struct Hub {
     pub key: DeviceKey,
     pub device: DeviceId,
     network: Network,
-    pub link: Option<Link>,
-    pub index: Shown,
+    pub board: Board,
+    hearing: Option<Task<()>>,
     cache: Cache,
     kept_index: Shelf,
     keeping_index: Option<Task<()>>,
@@ -116,6 +111,14 @@ pub struct Hub {
 }
 
 impl EventEmitter<HubEvent> for Hub {}
+
+impl Deref for Hub {
+    type Target = Board;
+
+    fn deref(&self) -> &Board {
+        &self.board
+    }
+}
 
 fn concern_tag((id, concern): (DeviceId, Concern)) -> String {
     format!("{}-{id}", concern.name())
@@ -154,14 +157,15 @@ impl Hub {
         let updates = AppUpdates::new(Updater::new(&folder));
         let speech = cx.new(|cx| Speech::new(&folder, network.handle(), cx));
         let waiting = Outbox::open(outbox::folder(&folder.0));
+        let (board, mut happened) = Board::new();
         let hub = cx.new(|_| Self {
             folder,
             prefs,
             key,
             device,
             network,
-            link: None,
-            index: Shown::default(),
+            board,
+            hearing: None,
             copies: Copies::on_disk(COPIES, &cache),
             kept_index: cache.shelf("index", INDEX_BYTES),
             keeping_index: None,
@@ -194,6 +198,13 @@ impl Hub {
         });
         cx.set_global(Shared(hub.clone()));
         hub.update(cx, |hub, cx| {
+            hub.hearing = Some(cx.spawn(async move |hub, cx| {
+                while let Some(it) = happened.recv().await {
+                    if hub.update(cx, |hub, cx| hub.happened(it, cx)).is_err() {
+                        return;
+                    }
+                }
+            }));
             if let Some(paired) = hub.prefs.paired.clone() {
                 hub.show_kept_index();
                 hub.connect(paired, cx);
@@ -213,9 +224,9 @@ impl Hub {
     }
 
     pub fn is_gateway_updating(&self) -> bool {
-        let gateway = self.link.as_ref().map(|link| link.paired().gateway);
+        let gateway = self.board.link.as_ref().map(|link| link.paired().gateway);
         gateway.zip(self.gone_since).is_some_and(|(id, since)| {
-            meh_client::devices::is_restarting(&self.index, id, since.elapsed())
+            meh_client::devices::is_restarting(&self.board.index, id, since.elapsed())
         })
     }
 
@@ -260,7 +271,7 @@ impl Hub {
     ) -> std::io::Result<()> {
         let key = self.folder.keep_key(&key)?;
         if let Some(before) = self.prefs.paired.clone() {
-            let address = self.link.as_ref().and_then(Link::address);
+            let address = self.board.link.as_ref().and_then(Link::address);
             let address = address.or_else(|| before.addresses.first().cloned());
             let address = address.unwrap_or_default();
             self.prefs.leave_tunnels(&before, address, paired.gateway);
@@ -268,7 +279,7 @@ impl Hub {
         (self.device, self.key) = (paired.device, key);
         self.prefs.device = Some(self.device);
         (self.prefs.wsl, self.prefs.thread) = (wsl, None);
-        self.index = Shown::default();
+        self.board.index = Shown::default();
         self.forget_copies();
         self.pair(paired, cx);
         Ok(())
@@ -320,7 +331,7 @@ impl Hub {
             }
         };
         let mut following = link.follow();
-        self.link = Some(link);
+        self.board.link = Some(link);
         self.following = Some(cx.spawn(async move |hub, cx| {
             while let Some(told) = following.news.recv().await {
                 if hub.update(cx, |hub, cx| hub.told(told, cx)).is_err() {
@@ -337,7 +348,7 @@ impl Hub {
 
     pub fn start_gateway(&mut self, cx: &mut Context<Self>) {
         self.tried = true;
-        let gateway = self.link.as_ref().map(|link| link.paired().gateway);
+        let gateway = self.board.link.as_ref().map(|link| link.paired().gateway);
         match gateway.and_then(|gateway| self.in_wsl(gateway)).cloned() {
             Some(wsl) => self.starting(cx, move || wsl::keep(&wsl.system)),
             None => self.starting(cx, setup::start_here),
@@ -345,7 +356,7 @@ impl Hub {
     }
 
     fn keep_wsl_awake(&mut self, cx: &mut Context<Self>) {
-        let devices = self.index.state.devices.iter();
+        let devices = self.board.index.state.devices.iter();
         let computers = devices.filter(|(_, device)| device.kind == DeviceKind::Computer);
         let ours: BTreeSet<_> = computers.map(|(id, _)| *id).collect();
         if !wsl::is_here() || self.awake_for == ours {
@@ -392,11 +403,11 @@ impl Hub {
     }
 
     pub fn reach(&self) -> Reach {
-        let Some(gateway) = self.link.as_ref().map(|link| link.paired().gateway) else {
+        let Some(gateway) = self.board.link.as_ref().map(|link| link.paired().gateway) else {
             return Reach::ItsNetwork;
         };
-        let its_own = Reach::of(&self.index, gateway);
-        let worker = self.index.workers.get(&gateway);
+        let its_own = Reach::of(&self.board.index, gateway);
+        let worker = self.board.index.workers.get(&gateway);
         let says_so = worker.is_some_and(|worker| worker.wsl.is_some());
         match self.in_wsl(gateway) {
             Some(_) if !says_so && its_own != Reach::Anywhere => Reach::OnlyItsPc,
@@ -409,7 +420,7 @@ impl Hub {
     }
 
     pub fn keep_tunnels(&mut self) {
-        self.tunnels.keep(&self.prefs, self.link.as_ref());
+        self.tunnels.keep(&self.prefs, self.board.link.as_ref());
     }
 
     fn told(&mut self, told: Told, cx: &mut Context<Self>) {
@@ -431,12 +442,13 @@ impl Hub {
                 }
                 self.status = Status::Online;
                 if is_back {
+                    self.board.is_back();
                     self.outbox.is_back();
                 }
                 (self.start_failed, self.gone_since) = (None, None);
                 self.tried = true;
                 let crowd = &self.crowd;
-                self.index.beneath(|index| {
+                self.board.index.beneath(|index| {
                     index.apply(news);
                     crowd.iter().for_each(|crowd| crowd.join(index));
                 });
@@ -445,7 +457,7 @@ impl Hub {
                     self.follow_settings(cx);
                     self.follow_concerns(cx);
                 }
-                self.updates.follow(&self.index);
+                self.updates.follow(&self.board.index);
                 self.learn_addresses(cx);
                 self.clear_answered(cx);
                 self.give_builds(cx);
@@ -465,7 +477,7 @@ impl Hub {
             Told::Refused(why) => {
                 self.status = Status::Refused(why);
                 self.forget_copies();
-                if let Some(link) = &self.link {
+                if let Some(link) = &self.board.link {
                     self.outbox.was_refused_by(link.paired().gateway);
                 }
                 self.send_what_waits(cx);
@@ -491,10 +503,10 @@ impl Hub {
 
     fn keep_copies(&self, is_back: bool) {
         if is_back {
-            self.copies.is_back(&self.index);
+            self.copies.is_back(&self.board.index);
         }
-        if let Some(link) = &self.link {
-            self.copies.keep_up(link, &self.index);
+        if let Some(link) = &self.board.link {
+            self.copies.keep_up(link, &self.board.index);
         }
     }
 
@@ -507,7 +519,7 @@ impl Hub {
     fn show_kept_index(&mut self) {
         let kept = self.kept_index.get("index");
         if let Some(kept) = kept.and_then(|kept| unpack(&kept)) {
-            self.index.beneath(|index| *index = kept);
+            self.board.index.beneath(|index| *index = kept);
         }
     }
 
@@ -525,7 +537,7 @@ impl Hub {
         if self.keeping_index.take().is_none() {
             return;
         }
-        let mut index = self.index.beneath(|index| index.clone());
+        let mut index = self.board.index.beneath(|index| index.clone());
         index.threads.retain(|_, listed| listed.summary.seq > 0);
         if let Some(packed) = pack(&index) {
             self.kept_index.put("index", packed);
@@ -551,8 +563,8 @@ impl Hub {
         content: Vec<Block>,
         cx: &mut Context<Self>,
     ) -> Option<Asking> {
-        let gateway = self.link.as_ref()?.paired().gateway;
-        let summary = &self.index.threads.get(&thread)?.summary;
+        let gateway = self.board.link.as_ref()?.paired().gateway;
+        let summary = &self.board.index.threads.get(&thread)?.summary;
         let now = meh_client::now_ms();
         let id = self.outbox.say(gateway, thread, summary, content, now);
         self.send_first(id, Asking::message(thread, id), cx)
@@ -564,7 +576,7 @@ impl Hub {
         worker: DeviceId,
         cx: &mut Context<Self>,
     ) -> Option<Asking> {
-        let gateway = self.link.as_ref()?.paired().gateway;
+        let gateway = self.board.link.as_ref()?.paired().gateway;
         let (thread, now) = (start.id, meh_client::now_ms());
         let id = self.outbox.start(gateway, start, worker, now);
         self.send_first(id, Asking::thread(thread), cx)
@@ -589,7 +601,7 @@ impl Hub {
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut Outbox, &Shown),
     ) {
-        change(&mut self.outbox, &self.index);
+        change(&mut self.outbox, &self.board.index);
         self.send_what_waits(cx);
     }
 
@@ -600,17 +612,22 @@ impl Hub {
     pub fn unsent(&self, thread: ThreadId) -> Vec<Row> {
         let is_online = self.status == Status::Online;
         let gateway = self.gateway_name();
-        self.outbox.rows(thread, &self.index, &gateway, is_online)
+        self.outbox
+            .rows(thread, &self.board.index, &gateway, is_online)
     }
 
     fn send_what_waits(&mut self, cx: &mut Context<Self>) {
-        let link = self.link.clone().filter(|_| self.status == Status::Online);
+        let link = self
+            .board
+            .link
+            .clone()
+            .filter(|_| self.status == Status::Online);
         if let Some(link) = link {
             let (own, gateway) = (link.paired().device, link.paired().gateway);
             let now = meh_client::now_ms();
             let outbox = &mut self.outbox;
             let tidy = |index: &mut Index| outbox.tidy(index, gateway, now);
-            for gone in self.index.beneath(tidy) {
+            for gone in self.board.index.beneath(tidy) {
                 let (what, why) = match gone {
                     Gone::Thread => ("Couldn't send your message", "its thread was deleted"),
                     Gone::Project => ("Couldn't start your thread", "its project was removed"),
@@ -618,7 +635,7 @@ impl Hub {
                 };
                 self.tell_problem(what, why, cx);
             }
-            for errand in self.outbox.next(&self.index, own, now) {
+            for errand in self.outbox.next(&self.board.index, own, now) {
                 self.send_one(errand, &link, cx);
             }
         }
@@ -626,7 +643,7 @@ impl Hub {
             self.tell_problem("Couldn't keep your message on this device", &error, cx);
         }
         let outbox = &mut self.outbox;
-        self.index.beneath(|index| outbox.show(index));
+        self.board.index.beneath(|index| outbox.show(index));
         if self.sending.is_none() && self.outbox.is_waiting() {
             self.sending = Some(cx.spawn(async move |hub, cx| {
                 loop {
@@ -663,7 +680,7 @@ impl Hub {
                     Some(Notice::NotSent(thread, why)) => cx.emit(HubEvent::Unsent(thread, why)),
                     Some(Notice::NotChanged(thread, command, why)) => {
                         let change = Change::Thread { thread, command };
-                        hub.tell_problem(&change.didnt_happen(&hub.index), &why, cx);
+                        hub.tell_problem(&change.didnt_happen(&hub.board.index), &why, cx);
                     }
                     None => {}
                 }
@@ -683,7 +700,7 @@ impl Hub {
         let learned = self
             .link
             .as_ref()
-            .and_then(|link| link.learn(&self.index.state));
+            .and_then(|link| link.learn(&self.board.index.state));
         if let (Some(addresses), Some(paired)) = (learned, &mut self.prefs.paired) {
             paired.addresses = addresses;
             self.save(cx);
@@ -691,7 +708,7 @@ impl Hub {
     }
 
     pub fn keep_addresses(&mut self, cx: &mut Context<Self>) {
-        let addresses = self.link.as_ref().map(Link::addresses);
+        let addresses = self.board.link.as_ref().map(Link::addresses);
         if let (Some(addresses), Some(paired)) = (addresses, &mut self.prefs.paired) {
             paired.addresses = addresses;
             self.save(cx);
@@ -735,12 +752,12 @@ impl Hub {
         if !wanted || looking {
             return;
         }
-        let Some((project, title)) = meh_client::path(&self.index, thread) else {
+        let Some((project, title)) = meh_client::path(&self.board.index, thread) else {
             return;
         };
         let title = format!("{title} ({project})");
         ring(Tag::Thread(thread), title, text, cx);
-        if why == Why::NeedsYou || self.index.notifications.unread.contains_key(&thread) {
+        if why == Why::NeedsYou || self.board.index.notifications.unread.contains_key(&thread) {
             self.notified.insert(Tag::Thread(thread), vec![thread]);
         }
     }
@@ -756,14 +773,14 @@ impl Hub {
 
     pub fn is_used(&mut self) {
         let is_known = self.used.is_some_and(|at| at.elapsed() < USED_FOR);
-        if let Some(link) = self.link.as_ref().filter(|_| !is_known) {
+        if let Some(link) = self.board.link.as_ref().filter(|_| !is_known) {
             link.say_its_used();
             self.used = Some(Instant::now());
         }
     }
 
     pub fn concerns(&self) -> Vec<concerns::Open> {
-        concerns::open(&self.index, self.device)
+        concerns::open(&self.board.index, self.device)
     }
 
     pub fn concern_line(&self, concern: Concern, devices: &[DeviceId]) -> String {
@@ -814,9 +831,9 @@ impl Hub {
 
     fn clear_answered(&mut self, cx: &mut Context<Self>) {
         let waits = |thread: &ThreadId| {
-            let listed = self.index.threads.get(thread);
+            let listed = self.board.index.threads.get(thread);
             let needs_you = listed.is_some_and(|it| it.summary.now().needs.is_some());
-            needs_you || self.index.notifications.unread.contains_key(thread)
+            needs_you || self.board.index.notifications.unread.contains_key(thread)
         };
         let answered = self
             .notified
@@ -826,47 +843,38 @@ impl Hub {
         }
     }
 
-    #[expect(clippy::disallowed_methods, reason = "this is what shows it")]
     pub fn change(&mut self, ops: Vec<Op>, cx: &mut Context<Self>) {
-        let Some(link) = self.link.clone() else {
-            return;
-        };
-        self.show_early(link.change(ops.clone()), Change::Settings(ops), cx);
+        self.board.change(ops);
+        cx.notify();
     }
 
     pub fn read(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
-        if self.link.is_none() || read_with(&self.index, thread).is_empty() {
-            return;
-        }
-        if let Some(listed) = self.index.threads.get(&thread) {
-            let upto = listed.summary.unread.unwrap_or(listed.summary.seq);
-            self.tell(thread, ThreadCommand::Read { upto }, cx);
+        if self.board.read(thread) {
+            cx.notify();
         }
     }
 
-    #[expect(clippy::disallowed_methods, reason = "this is what shows it")]
     pub fn tell(&mut self, thread: ThreadId, command: ThreadCommand, cx: &mut Context<Self>) {
-        let Some(link) = self.link.clone() else {
-            return;
-        };
         let now = meh_client::now_ms();
-        if self.outbox.put_away(thread, &command, &self.index, now) {
+        let is_paired = self.board.link.is_some();
+        if is_paired
+            && self
+                .outbox
+                .put_away(thread, &command, &self.board.index, now)
+        {
             return self.send_what_waits(cx);
         }
-        let asked = link.tell_thread(thread, command.clone());
-        self.show_early(asked, Change::Thread { thread, command }, cx);
+        self.board.tell(thread, command);
+        cx.notify();
     }
 
-    #[expect(clippy::disallowed_methods, reason = "this is what shows it")]
     pub fn change_notifications(&mut self, change: ForNotifications, cx: &mut Context<Self>) {
-        if let Some(link) = self.link.clone() {
-            let asked = link.change_notifications(change.clone());
-            self.show_early(asked, Change::Notifications(change), cx);
-        }
+        self.board.change_notifications(change);
+        cx.notify();
     }
 
     pub fn see_notifications(&mut self, cx: &mut Context<Self>) {
-        if notifications::news(&self.index).is_some() {
+        if notifications::news(&self.board.index).is_some() {
             self.change_notifications(ForNotifications::Seen, cx);
         }
     }
@@ -879,54 +887,17 @@ impl Hub {
         }
     }
 
-    fn show_early<T: Send + 'static>(
-        &mut self,
-        asked: Asked<T>,
-        change: Change,
-        cx: &mut Context<Self>,
-    ) {
-        let failed = change.didnt_happen(&self.index);
-        let is_setting = matches!(change, Change::Settings(_));
-        let is_reading = matches!(
-            change,
-            Change::Thread {
-                command: ThreadCommand::Read { .. },
-                ..
-            } | Change::Notifications(ForNotifications::Seen)
-        );
-        let now = meh_client::now_ms();
-        let shown = self.index.add(change.clone(), now);
+    fn happened(&mut self, happened: Happened, cx: &mut Context<Self>) {
+        for notice in self.board.happened(happened) {
+            match notice {
+                board::Notice::Problem(problem) => cx.emit(HubEvent::Problem(problem)),
+                board::Notice::SettingsAreBack => {
+                    self.follow_settings(cx);
+                    self.follow_concerns(cx);
+                }
+            }
+        }
         cx.notify();
-        cx.spawn(async move |hub, cx| {
-            let answer = asked.await;
-            if is_reading && answer.is_err() {
-                return;
-            }
-            if answer.is_ok() && shown.is_some() {
-                cx.background_executor().timer(NEWS_FOLLOWS_WITHIN).await;
-            }
-            let _ = hub.update(cx, |hub, cx| {
-                let was_there = shown.is_some_and(|it| hub.index.forget(it));
-                if was_there && answer.is_ok() {
-                    tracing::warn!("a change was made, but no news of it came");
-                }
-                if was_there && is_setting {
-                    hub.follow_settings(cx);
-                    hub.follow_concerns(cx);
-                }
-                cx.notify();
-                if let Err(error) = answer
-                    && (was_there || shown.is_none())
-                {
-                    cx.emit(HubEvent::Problem(Problem {
-                        what: failed,
-                        why: hub.why(&error),
-                        again: Some(change),
-                    }));
-                }
-            });
-        })
-        .detach();
     }
 
     pub fn report<T: Send + 'static>(
@@ -948,15 +919,6 @@ impl Hub {
         .detach();
     }
 
-    pub fn why(&self, error: &ClientError) -> String {
-        match error {
-            ClientError::Unreachable { .. } | ClientError::Lost => {
-                format!("can't reach {}", self.gateway_name())
-            }
-            error => error.to_string(),
-        }
-    }
-
     pub fn answer_diagnostics(&mut self, share: bool, cx: &mut Context<Self>) {
         self.remember(cx, |prefs| prefs.diagnostics.share = Some(share));
         self.prefs.diagnostics.apply(self.prefs.install);
@@ -966,14 +928,14 @@ impl Hub {
     }
 
     fn follow_diagnostics(&mut self, cx: &mut Context<Self>) {
-        let theirs = self.index.state.diagnostics.clone();
+        let theirs = self.board.index.state.diagnostics.clone();
         let ours = self.prefs.diagnostics.clone();
         if theirs.share.is_some() || ours.share.is_none() {
-            let install = self.index.state.install;
+            let install = self.board.index.state.install;
             self.remember(cx, |prefs| {
                 (prefs.diagnostics, prefs.install) = (theirs, install);
             });
-            self.index.state.apply_to_reports();
+            self.board.index.state.apply_to_reports();
         } else if !std::mem::replace(&mut self.answered, true) {
             self.change(vec![Op::Diagnostics { diagnostics: ours }], cx);
         }
@@ -990,7 +952,8 @@ impl Hub {
     }
 
     pub fn device_name(&self, device: DeviceId) -> String {
-        self.index
+        self.board
+            .index
             .state
             .devices
             .get(&device)
@@ -1004,7 +967,7 @@ impl Hub {
     fn system_of(&self, device: DeviceId) -> Option<String> {
         let known = self.prefs.awake.iter().find(|it| it.device == device);
         let known = known.map(|known| known.system.clone());
-        known.or_else(|| devices::system_on(&self.index, device, &setup::own_name()))
+        known.or_else(|| devices::system_on(&self.board.index, device, &setup::own_name()))
     }
 
     pub fn place_here(&self, device: DeviceId) -> Option<Pick> {
@@ -1015,19 +978,11 @@ impl Hub {
     }
 
     pub fn device_in(&self, place: &Pick) -> Option<DeviceId> {
-        let ours = self.index.state.devices.keys().copied();
+        let ours = self.board.index.state.devices.keys().copied();
         let mut its: Vec<_> = ours
             .filter(|id| self.place_here(*id).as_ref() == Some(place))
             .collect();
-        its.sort_by_key(|id| (devices::is_online(&self.index, *id), *id));
+        its.sort_by_key(|id| (devices::is_online(&self.board.index, *id), *id));
         its.pop()
-    }
-
-    pub fn gateway_name(&self) -> String {
-        let Some(paired) = self.link.as_ref().map(|link| link.paired()) else {
-            return "your gateway".into();
-        };
-        let device = self.index.state.devices.get(&paired.gateway);
-        device.map_or_else(|| paired.gateway_name.clone(), |device| device.name.clone())
     }
 }

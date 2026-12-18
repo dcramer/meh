@@ -31,7 +31,6 @@ struct SettingsScreen: View {
     @State private var making = false
     @State private var removing: DeviceInfo?
     @State private var unpairing = false
-    @State private var trouble: String?
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
@@ -72,7 +71,7 @@ struct SettingsScreen: View {
                                 .disabled(making)
                         }
                     }
-                    if let trouble { FailedLine(words: trouble) }
+                    if let trouble = gateway.trouble { FailedLine(words: trouble) }
                     RowGroup(title: "This \(Platform.device)") {
                         Panel {
                             VStack(alignment: .leading, spacing: 12) {
@@ -107,11 +106,8 @@ struct SettingsScreen: View {
     }
 
     private func remove(_ device: DeviceInfo) {
-        Task {
-            do { try await gateway.ask(["ask": "remove_device", "device": device.id]) } catch {
-                trouble = error.localizedDescription
-            }
-        }
+        gateway.trouble = nil
+        gateway.tell(["ask": "remove_device", "device": device.id])
     }
 
     private var about: String {
@@ -122,9 +118,10 @@ struct SettingsScreen: View {
 
     private func makeCode() {
         making = true
+        gateway.trouble = nil
         Task {
             do { code = try await gateway.askObject(["ask": "new_code"]) } catch {
-                trouble = error.localizedDescription
+                gateway.trouble = error.localizedDescription
             }
             making = false
         }

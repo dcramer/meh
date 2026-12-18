@@ -55,8 +55,8 @@ Then:
   gateway that sends no code.
 - **What you change shows before it's confirmed.** The app sends it and shows what will come of it meanwhile. News from the
   gateway takes the guess's place, and the app never keeps one. If it's refused, the app puts things back and says so.
-  `meh-client/src/changes.rs` does this. When nobody can know what comes of it, such as an update or a sign-in, the app
-  shows that it's under way instead. `docs/motion.md` has the rest.
+  `Board` in `meh-client/src/board.rs` does this for both apps. When nobody can know what comes of it, such as an update
+  or a sign-in, the app shows that it's under way instead. `docs/motion.md` has the rest.
 
 ## When you should hear of something
 

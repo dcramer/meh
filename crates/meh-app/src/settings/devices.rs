@@ -5,7 +5,7 @@ mod load;
 
 use crate::{
     groups::Grouped,
-    hub::{Hub, HubEvent, Problem},
+    hub::{Hub, HubEvent},
     logos,
     look::look,
     names::Named as _,
@@ -17,6 +17,7 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
+    board::Problem,
     compose::{self, Presence},
     concerns::{self, Answer},
     devices::{self, Act, Sending, Shows, Sign, Update},

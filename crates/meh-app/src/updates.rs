@@ -1,11 +1,11 @@
 use crate::{
-    hub::{Hub, HubEvent, Problem, Status},
+    hub::{Hub, HubEvent, Status},
     leaving::Leaving,
     shell::Shell,
     ui::{self, Weight, sentence},
 };
 use gpui_kit::*;
-use meh_client::devices::Asked;
+use meh_client::{board::Problem, devices::Asked};
 use meh_desktop::{
     carried::{self, Carried},
     giving::{self, Giving, REST},
@@ -131,7 +131,7 @@ impl Hub {
         let AppUpdates {
             giving, carried, ..
         } = &mut self.updates;
-        let next = giving.next(&self.index, gateway, carried, meh_client::now_ms());
+        let next = giving.next(&self.board.index, gateway, carried, meh_client::now_ms());
         let Some(give) = next else {
             return;
         };

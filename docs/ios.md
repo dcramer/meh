@@ -73,6 +73,8 @@ The first design was made as screenshots in December 2026. These are its decisio
   all of it, so a new one doesn't compile until the phone has an answer too. Swift only opens links, fills the clipboard
   and offers a file to save. What needs the desktop's panel or settings, such as Open changes or Sign in, says that
   it's done on your computer.
+- **A thread counts as read once you can see it:** the sidebar isn't over it and the app is in front. The app
+  opens with the sidebar out, so a thread behind it stays unread.
 - **A long thread opens at its end,** as on the desktop: its newest 30 turns first, then the older ones, and a
   turn's work when you open it. Older turns go in above what you read, so the page has to move its scroll position.
   While a fling goes on, WebKit on iOS takes that back and you'd land somewhere else. So on a phone, `whenStill` in

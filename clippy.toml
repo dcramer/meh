@@ -3,7 +3,7 @@ disallowed-methods = [
     { path = "tokio::runtime::Handle::spawn_blocking", reason = "it loses the trace: use meh_telemetry::blocking" },
     { path = "tokio::runtime::Runtime::spawn_blocking", reason = "it loses the trace: use meh_telemetry::blocking" },
     { path = "gpui::App::write_to_clipboard", reason = "nobody sees it was copied: use Shell::copy with a copy_button" },
-    { path = "meh_client::link::Link::change", reason = "the screen waits for the gateway: use Hub::change" },
-    { path = "meh_client::link::Link::change_notifications", reason = "the screen waits for the gateway: use Hub::change_notifications" },
-    { path = "meh_client::link::Link::tell_thread", reason = "the screen waits for the device: use Hub::tell" },
+    { path = "meh_client::link::Link::change", reason = "the screen waits for the gateway: use Board::change" },
+    { path = "meh_client::link::Link::change_notifications", reason = "the screen waits for the gateway: use Board::change_notifications" },
+    { path = "meh_client::link::Link::tell_thread", reason = "the screen waits for the device: use Board::tell" },
 ]

@@ -6,7 +6,7 @@ use crate::{
     composer::Composer,
     edge::Held,
     escape::Escape,
-    hub::{Hub, HubEvent, Problem, Status, hub},
+    hub::{Hub, HubEvent, Status, hub},
     leaving, logos,
     look::{SLAB, look},
     motion::{News, pace},
@@ -28,7 +28,9 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    blocks, compose, frames, holds,
+    blocks,
+    board::Problem,
+    compose, frames, holds,
     link::{Asked, Link},
     notes,
     pleasantries::{Moment, say},

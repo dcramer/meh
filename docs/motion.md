@@ -49,11 +49,12 @@ have a copy of the numbers, and a test fails if they differ.
 ## What you change shows right away
 
 Archive a thread, flip a switch, give something a new name: you know what comes of it, so the app shows
-that at once and tells the gateway meanwhile. `Hub::tell` and `Hub::change` lay the change over what the
-gateway says (`crates/meh-client/src/changes.rs`). If it fails, they put things back and say so.
+that at once and tells the gateway meanwhile. In both apps that's `Board::tell` and `Board::change`
+(`crates/meh-client/src/board.rs`), which lay the change over what the gateway says (`changes.rs`). If it fails, they
+put things back and say so.
 
-The build checks this. `Hub::index` can only be read, a new command doesn't compile until `changes.rs` says what
-it shows, and Clippy refuses to send one past the hub. An exception needs an `#[expect]` that says what shows
+The build checks this. `Board::index` can only be read, a new command doesn't compile until `changes.rs` says what
+it shows, and Clippy refuses to send one past the board. An exception needs an `#[expect]` that says what shows
 it instead.
 
 When you can't know what comes of it, such as an update or a sign-in, show that it's under way on what was
