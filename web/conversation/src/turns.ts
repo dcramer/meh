@@ -525,7 +525,7 @@ export class Turns {
     if (outcome !== "finished") this.#dropQuestions();
     let turn = this.last;
     if (!turn || turn.state === "done") {
-      if (outcome !== "failed") return;
+      if (outcome === "finished") return;
       turn = this.#open(String(event.seq));
     }
     if (turn.state === "paused" && outcome === "interrupted") return this.#touch(turn);
@@ -533,7 +533,7 @@ export class Turns {
     this.#finishedAt = at;
     const key = String(event.seq);
     if (outcome === "failed") turn.end = this.#push(turn, { key, is: "failed", error: event.error ?? "" }, at).item;
-    if (outcome === "interrupted" && turn.begun) {
+    if (outcome === "interrupted") {
       this.#stopped = this.#push(turn, { key, is: "stopped", canResume: true }, at);
       turn.end = this.#stopped.item;
     }

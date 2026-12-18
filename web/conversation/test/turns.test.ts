@@ -546,6 +546,12 @@ test("you stopping it is a line, and a limit stopping it isn't a second one", ()
   assert.deepEqual(is(shown(turnsOf(you("a"), started, interrupted).last!)), ["message", "stopped"]);
 });
 
+test("a thread that's stopped before its turn began says so, and can go on", () => {
+  assert.deepEqual(is(shown(turnsOf(you("a"), interrupted).last!)), ["message", "stopped"]);
+  const woken = turnsOf(you("a"), started, said("m", "Done."), finished, { kind: "note", text: "The checks failed." }, interrupted);
+  assert.equal(woken.last!.items.at(-1)!.is, "stopped");
+});
+
 test("a subthread's end joins the row that started it", () => {
   const [group, note_] = items(you("a"), started, begin("t"), note("x"), end("t")).slice(1);
   assert.deepEqual([group!.is, note_!.is], ["subthreads", "note"]);
