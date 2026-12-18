@@ -38,7 +38,10 @@ export class Scroll {
   }
 
   isReading(node: Element): boolean {
-    if (this.#following) return false;
+    return !this.#following && this.sees(node);
+  }
+
+  sees(node: Element): boolean {
     const { top, bottom } = node.getBoundingClientRect();
     const box = this.#box.getBoundingClientRect();
     return bottom > box.top && top < box.bottom;

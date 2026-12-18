@@ -2,6 +2,7 @@ use crate::{
     builds::Percent,
     carried::Carried,
     catching_up::{CatchUp, Stuck},
+    copies::TURNS_AT_FIRST,
     now_ms,
 };
 use meh_link::{
@@ -9,7 +10,7 @@ use meh_link::{
         BecomeWorker, ChatGptStarted, ConnectorUse, Expect, Expected, FinishChatGpt, FinishSignIn,
         FoundAccount, Index, MoveGateway, Moved, NewCode, News, SetSecret, SignInStarted,
         StartChatGpt, StartSignIn, StartThread, TakeSecrets, TerminalChunk, ThreadCommand,
-        ThreadNews, WantCode, WorkerCommand,
+        ThreadNews, TurnPage, WantCode, WorkerCommand,
     },
     build::{PART, pack},
     client::{Client, ClientError, Paired, can_reach},
@@ -23,6 +24,7 @@ use meh_proto::{
     event::{Event, EventKind, Step},
     hlc::{Clock, Stamp},
     id::{BlobId, ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
+    outline::Turn,
     ui::{Shown, Tab},
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -190,6 +192,12 @@ impl<T> Future for Asked<T> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Since {
+    Start,
+    Newest(u64),
+}
+
 pub struct Following<T> {
     pub news: UnboundedReceiver<T>,
     task: AbortHandle,
@@ -343,13 +351,17 @@ impl Link {
         }
     }
 
-    pub fn follow_thread(&self, thread: ThreadId, after: u64) -> Following<ThreadNews> {
+    pub fn follow_thread(&self, thread: ThreadId, since: Since) -> Following<ThreadNews> {
         let link = self.clone();
         let mut opening = Some(Span::current()).filter(|span| !span.is_none());
         self.following(move |out| async move {
-            let (mut after, mut tries) = (after, 0);
+            let (mut after, turns) = match since {
+                Since::Start => (0, String::new()),
+                Since::Newest(after) => (after, format!("&turns={TURNS_AT_FIRST}")),
+            };
+            let mut tries = 0;
             loop {
-                let path = format!("/v1/threads/{thread}/events?after={after}&brief=true");
+                let path = format!("/v1/threads/{thread}/events?after={after}&brief=true{turns}");
                 let connecting = link.client.stream::<ThreadNews>(&path);
                 let within = opening.clone().unwrap_or_else(Span::none);
                 match connecting.instrument(within).await {
@@ -370,6 +382,14 @@ impl Link {
                                 receiving.bytes = stream.received();
                             }
                             match &news {
+                                ThreadNews::Turns { page } => {
+                                    after = page.summary.seq;
+                                    if let Some(receiving) = &mut receiving {
+                                        let turns = page.turns.iter();
+                                        receiving.events +=
+                                            turns.map(|turn| turn.events.len() as u64).sum::<u64>();
+                                    }
+                                }
                                 ThreadNews::Event { event } => {
                                     after = after.max(event.seq);
                                     if let Some(receiving) = &mut receiving {
@@ -605,8 +625,13 @@ impl Link {
         )
     }
 
-    pub fn events(&self, thread: ThreadId, after: u64) -> Asked<Vec<Event>> {
-        self.get(format!("/v1/threads/{thread}/log?after={after}&limit=1000"))
+    pub fn turns(&self, thread: ThreadId, before: Option<u64>, limit: usize) -> Asked<TurnPage> {
+        let before = before.map_or_else(String::new, |before| format!("&before={before}"));
+        self.get(format!("/v1/threads/{thread}/turns?limit={limit}{before}"))
+    }
+
+    pub fn turn(&self, thread: ThreadId, at: u64) -> Asked<Option<Turn>> {
+        self.get(format!("/v1/threads/{thread}/turns/{at}"))
     }
 
     pub fn blob(&self, thread: ThreadId, blob: BlobId) -> Asked<(String, Vec<u8>)> {

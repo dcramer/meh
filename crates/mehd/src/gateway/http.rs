@@ -1,4 +1,4 @@
-use super::{Gateway, GatewayError};
+use super::{Asked, Gateway, GatewayError};
 use crate::{
     moving::{self, moving_out, stepping_in},
     passage::Errand,
@@ -21,7 +21,7 @@ use meh_link::{
         BecomeWorker, BlobReply, ChatGptStarted, Expect, Expected, FinishChatGpt, FinishSignIn,
         Linked, MoveGateway, Moved, News, OLDEST_API, PairFinish, PairStart, Problem, Report,
         SetSecret, Settle, SignIn, SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeIn,
-        TakeSecrets, ThreadCommand, WantCode, WorkerCommand,
+        TakeSecrets, ThreadCommand, TurnPage, WantCode, WorkerCommand,
     },
     client::{SYSTEM, USER_AGENT},
     listen::encrypt,
@@ -34,6 +34,7 @@ use meh_proto::{
     event::Event,
     id::{BlobId, ConnectorId, DeviceId, ProjectId, ThreadId},
     known::Known,
+    outline::Turn,
     pr::{PrDetail, PrId},
 };
 use serde::{Deserialize, Serialize};
@@ -120,6 +121,8 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/threads/{thread}", post(command))
         .route("/v1/threads/{thread}/log", get(log))
         .route("/v1/threads/{thread}/events", get(events))
+        .route("/v1/threads/{thread}/turns", get(turns))
+        .route("/v1/threads/{thread}/turns/{at}", get(turn))
         .route("/v1/threads/{thread}/blobs/{blob}", get(blob))
         .route("/v1/search", get(search))
         .route("/v1/workers/{worker}", post(worker))
@@ -524,6 +527,38 @@ struct After {
 struct InBrief {
     #[serde(default)]
     brief: bool,
+    #[serde(default)]
+    turns: Option<usize>,
+}
+
+#[derive(Deserialize)]
+struct Before {
+    #[serde(default)]
+    before: Option<u64>,
+    #[serde(default = "a_few")]
+    limit: usize,
+}
+
+fn a_few() -> usize {
+    20
+}
+
+async fn turns(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path(thread): Path<ThreadId>,
+    Query(Before { before, limit }): Query<Before>,
+) -> Result<Json<TurnPage>> {
+    let page = gateway.turns(device, thread, before, limit).await;
+    page.map(Json)
+}
+
+async fn turn(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path((thread, at)): Path<(ThreadId, u64)>,
+) -> Result<Json<Option<Turn>>> {
+    gateway.turn(device, thread, at).await.map(Json)
 }
 
 async fn log(
@@ -642,13 +677,18 @@ async fn events(
     Caller(device): Caller,
     Path(thread): Path<ThreadId>,
     Query(After { after }): Query<After>,
-    Query(InBrief { brief }): Query<InBrief>,
+    Query(InBrief { brief, turns }): Query<InBrief>,
 ) -> Result<Response> {
     gateway.worker_of(thread)?;
     let (out, received) = mpsc::channel(64);
     let (news_out, mut news) = mpsc::channel(64);
     let mut session = gateway.session(device);
     let asked_by = meh_telemetry::here();
+    let asked = Asked {
+        after,
+        brief,
+        turns,
+    };
     tokio::spawn(async move {
         let send = async {
             while let Some(news) = news.recv().await {
@@ -658,7 +698,7 @@ async fn events(
             }
         };
         tokio::select! {
-            result = gateway.follow(device, thread, (after, brief), news_out, asked_by) => {
+            result = gateway.follow(device, thread, asked, news_out, asked_by) => {
                 if let Err(error) = result {
                     tracing::warn!("exception.message" = %error, "gen_ai.conversation.id" = %thread, "stopped following a thread");
                 }

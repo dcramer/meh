@@ -41,8 +41,10 @@ you scroll. Folded work isn't there at all until you open it.
 | One event | 4 ms |
 | Elements in the page | 4,000 |
 
-`npm run bench` checks this with 800 turns, in Chrome and in WebKitGTK. It's the page's own work: a long thread still
-takes longer to arrive.
+`npm run bench` checks this with 800 turns, in Chrome and in WebKitGTK.
+
+A long thread doesn't take longer to arrive either. [Its last turns come first](/docs/desktop/#staying-up-to-date), and
+the older ones without their work. That's enough to know their height, so nothing jumps when you scroll there.
 
 ## Nothing you're reading moves
 

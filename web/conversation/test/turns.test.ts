@@ -3,8 +3,9 @@ import { test } from "node:test";
 import { type Item, type ItemOf, type Turn, lead, stillIn, stretches } from "../src/items.ts";
 import type { Block, Event, EventKind, PrCard, SubthreadEnd, SubthreadNow } from "../src/proto.ts";
 import { Turns } from "../src/turns.ts";
-import { made } from "../src/words.ts";
-import { events } from "./from-rust.ts";
+import { Log } from "../src/log.ts";
+import { made, worked } from "../src/words.ts";
+import { events, outlined, told } from "./from-rust.ts";
 import { MINUTE, delivered, failed, finished, interrupted, log, queued, replied, said, started, step, turnsOf, you } from "./log-of.ts";
 
 const note = (text: string): EventKind => ({ kind: "note", text });
@@ -16,6 +17,11 @@ const plan = (...status: ("pending" | "doing" | "done")[]): EventKind => ({ kind
 const image: Block = { type: "image", mime: "image/png", data: { base64: "" } };
 const file: Block = { type: "resource", uri: "file:///a.csv", mime: "text/csv", data: { base64: "" } };
 
+const reduced = (events: Event[]) => {
+  const turns = new Turns();
+  for (const event of events) turns.apply(event);
+  return turns;
+};
 const is = (items: Item[]) => items.map((item) => item.is);
 const items = (...kinds: EventKind[]) => turnsOf(...kinds).all.flatMap((turn) => turn.items);
 const shown = (turn: Turn) => [...lead(turn), ...stretches(turn).flatMap(({ items, work }) => items.filter((item) => !work.has(item)))];
@@ -30,6 +36,36 @@ test("the page takes every event as Rust sends it", () => {
   const turns = new Turns();
   for (const event of events) turns.apply(event);
   assert.ok(turns.all.length);
+});
+
+test("folded, a turn looks the same whether its work is here or not", () => {
+  const looks = (events: Event[]) => reduced(events).all.map((turn) => ({
+    key: turn.key,
+    shown: shown(turn).map(({ key }) => key),
+    said: stretches(turn).map((stretch) => [worked(stretch), stretch.work.size > 0]),
+    made: made(turn),
+    pictures: turn.gallery?.pictures.map(({ key }) => key),
+  }));
+  assert.ok(outlined.some((event) => event.kind === "skipped"));
+  assert.deepEqual(looks(outlined), looks(told));
+});
+
+test("once its work is here, it's as if it never was away", () => {
+  const log = new Log(outlined);
+  const [end] = told.filter((event) => event.kind === "turn_finished");
+  assert.ok(log.put(told.filter((event) => event.seq <= end!.seq)));
+  const plain = (events: Event[]) => JSON.stringify(reduced(events).all[0]!.items);
+  assert.equal(plain(log.events), plain(told));
+});
+
+test("text on its way is still there after a turn is read again", () => {
+  const before = turnsOf(you("a"), started);
+  before.hear({ live: "text", message: "m", append: "Half a" }, 1);
+  const again = turnsOf(you("a"), started);
+  again.goOnFrom(before);
+  again.hear({ live: "text", message: "m", append: " word" }, 2);
+  const said = only(again.last!.items, "said");
+  assert.deepEqual(said.content[0]!.block, { type: "text", text: "Half a word" });
 });
 
 test("a turn is your message, its work and its answer", () => {

@@ -5,6 +5,7 @@ use crate::{
     web::Web,
 };
 use gpui_kit::*;
+use meh_client::copies::Copies;
 use std::rc::Rc;
 
 pub struct Large {
@@ -29,7 +30,7 @@ impl Large {
         else {
             return None;
         };
-        let page = Page::new(window, cx);
+        let page = Page::new(Copies::default(), window, cx);
         page.update(cx, |page, _| {
             page.open_only(&link, thread, event, at, block)
         });

@@ -27,8 +27,8 @@ use meh_link::{
         AppInfo, Ask, Challenge, ChatGptStarted, Commits, Expected, FinishChatGpt, Index,
         KnownProject, Lent, Listed, Moved, NewCode, News, Order, PairFinish, PairFinished,
         PairStart, PairStarted, Report, SignIn, StartChatGpt, StartThread, TerminalChunk,
-        ThreadCommand, ThreadNews, Token, UsableProfile, What, Why, WorkerCommand, WorkerInfo,
-        family, proof_of_key,
+        ThreadCommand, ThreadNews, Token, TurnPage, UsableProfile, What, Why, WorkerCommand,
+        WorkerInfo, family, proof_of_key,
     },
     keys::{DeviceKey, Purpose},
     pairing::{Attempt, Bytes, Code, DeviceKind, Introduction, Offer, PairError, Welcome},
@@ -42,6 +42,7 @@ use meh_proto::{
     brief::in_brief,
     event::{Archived, Event},
     id::{BlobId, ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
+    outline::Turn,
     pr::{PrDetail, PrId},
     profile::{Account, Model},
     quota::Reading,
@@ -65,6 +66,7 @@ const WORKER_SILENCE: Duration = Duration::from_secs(45);
 const ORDER_LIMIT: Duration = Duration::from_secs(15 * 60);
 const MODELS_LIMIT: Duration = Duration::from_secs(30);
 const PAGE: usize = 200;
+const MOST_TURNS: usize = 100;
 
 #[derive(Debug, thiserror::Error)]
 pub enum GatewayError {
@@ -1965,6 +1967,28 @@ impl Gateway {
             .map_err(|e| GatewayError::Worker(e.to_string()))
     }
 
+    pub async fn turns(
+        &self,
+        device: DeviceId,
+        thread: ThreadId,
+        before: Option<u64>,
+        limit: usize,
+    ) -> Result<TurnPage> {
+        let what = What::Turns {
+            thread,
+            before,
+            limit: limit.clamp(1, MOST_TURNS),
+        };
+        let page = self.order(self.worker_of(thread)?, device, what).await?;
+        serde_json::from_value(page).map_err(|e| GatewayError::Worker(e.to_string()))
+    }
+
+    pub async fn turn(&self, device: DeviceId, thread: ThreadId, at: u64) -> Result<Option<Turn>> {
+        let what = What::Turn { thread, at };
+        let turn = self.order(self.worker_of(thread)?, device, what).await?;
+        serde_json::from_value(turn).map_err(|e| GatewayError::Worker(e.to_string()))
+    }
+
     fn terminal(&self, terminal: &str) -> broadcast::Receiver<TerminalChunk> {
         let mut core = self.core();
         core.terminals
@@ -2012,14 +2036,16 @@ impl Gateway {
         &self,
         device: DeviceId,
         thread: ThreadId,
-        (mut last, brief): (u64, bool),
+        asked: Asked,
         out: mpsc::Sender<ThreadNews>,
         mut asked_by: Option<String>,
     ) -> Result<()> {
         let mut watching = self.watch(thread)?;
+        let brief = asked.brief || asked.turns.is_some();
+        let mut last = asked.after;
         loop {
             let (span, from) = (catching_up(asked_by.take().as_deref()), last);
-            let caught_up = self.catch_up(device, thread, (&mut last, brief), &out);
+            let caught_up = self.catch_up(device, thread, (&mut last, asked), &out);
             let caught_up = caught_up.instrument(span.clone()).await;
             span.record("meh.events", last - from);
             let state = match caught_up {
@@ -2064,13 +2090,38 @@ impl Gateway {
         }
     }
 
+    fn is_far_behind(&self, thread: ThreadId, last: u64) -> Result<bool> {
+        let core = self.core();
+        let listed = core.index.threads.get(&thread);
+        let newest = listed.ok_or(GatewayError::NoThread)?.summary.seq;
+        Ok(last == 0 || newest.saturating_sub(last) > PAGE as u64)
+    }
+
     async fn catch_up(
         &self,
         device: DeviceId,
         thread: ThreadId,
-        (last, brief): (&mut u64, bool),
+        (last, asked): (&mut u64, Asked),
         out: &mpsc::Sender<ThreadNews>,
     ) -> Result<()> {
+        if let Some(limit) = asked.turns
+            && self.is_far_behind(thread, *last)?
+        {
+            match self.turns(device, thread, None, limit).await {
+                Ok(page) => {
+                    *last = page.summary.seq;
+                    let page = Box::new(page);
+                    if out.send(ThreadNews::Turns { page }).await.is_err() {
+                        return Ok(());
+                    }
+                }
+                Err(GatewayError::Worker(why)) => {
+                    tracing::info!("exception.message" = %why, "sending a thread by events");
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        let brief = asked.brief || asked.turns.is_some();
         loop {
             let page = self.events(device, thread, *last, PAGE, brief).await?;
             let Some(end) = page.last() else {
@@ -2084,6 +2135,13 @@ impl Gateway {
             }
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Asked {
+    after: u64,
+    brief: bool,
+    turns: Option<usize>,
 }
 
 fn catching_up(asked_by: Option<&str>) -> Span {

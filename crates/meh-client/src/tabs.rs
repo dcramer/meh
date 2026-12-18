@@ -118,11 +118,17 @@ pub struct Thing {
 #[derive(Clone, Debug, Default)]
 pub struct Things {
     newest_last: Vec<Thing>,
+    first: u64,
     read: u64,
 }
 
 impl Things {
     pub fn read(&mut self, events: &[Event]) {
+        let first = events.first().map_or(self.first, |event| event.seq);
+        if first < self.first {
+            *self = Self::default();
+        }
+        self.first = first;
         let from = events.partition_point(|event| event.seq <= self.read);
         for event in &events[from..] {
             self.read = event.seq;
@@ -362,6 +368,16 @@ mod tests {
         assert_eq!(tabs.news().unwrap().name, "Tray icon");
         tabs.open(tabs.open[2].clone());
         assert_eq!(tabs.news().unwrap().name, "Docs");
+    }
+
+    #[test]
+    fn what_was_shown_in_older_turns_is_listed_before_the_rest() {
+        let mut events = vec![drawing(5, "Logo"), page(6, DOCS, "Docs")];
+        let mut all = things(&events);
+        events.insert(0, drawing(2, "Tray icon"));
+        all.read(&events);
+        let listed: Vec<_> = all.newest_first().map(|it| it.tab.name.as_str()).collect();
+        assert_eq!(listed, ["Docs", "Logo", "Tray icon"]);
     }
 
     #[test]

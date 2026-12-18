@@ -1373,6 +1373,18 @@ impl Session {
                 let events = desk.worker().after(thread, after, limit).map_err(say)?;
                 Ok(json!(in_brief(events, brief)))
             }
+            What::Turns {
+                thread,
+                before,
+                limit,
+            } => {
+                let page = desk.worker().turn_page(thread, before, limit);
+                Ok(json!(page.map_err(say)?))
+            }
+            What::Turn { thread, at } => {
+                let turn = desk.worker().turn(thread, at).map_err(say)?;
+                Ok(json!(turn))
+            }
             What::Blob { thread, blob } => {
                 let (mime, bytes) = desk
                     .worker()

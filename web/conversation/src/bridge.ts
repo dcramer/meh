@@ -56,6 +56,8 @@ export interface Page {
   load(thread: Id, summary: Summary, events: Event[], place?: Place | null, sending?: Sending[]): void;
   only(thread: Id, ref: BlockRef, block: Block): void;
   step(seq: number, step: Step | null): void;
+  turn(seq: number, events: Event[] | null): void;
+  older(events: Event[]): void;
   append(event: Event, summary: Summary, landed?: number | null): void;
   sending(message: Sending): void;
   unsent(number: number): void;
@@ -111,6 +113,7 @@ export type Call =
   | { call: "saveBlock"; block: BlockRef }
   | { call: "needEvents"; after: number }
   | { call: "needStep"; seq: number }
+  | { call: "needTurn"; seq: number }
   | { call: "drawn"; script: number }
   | {
       call: "app";

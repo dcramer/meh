@@ -90,7 +90,7 @@ async fn follow(
                     out.say(format!("{} is offline. Waiting for it.", thread.computer));
                 }
                 ThreadNews::Gone => return Err(format!("{name} was deleted").into()),
-                ThreadNews::Live { .. } => {}
+                ThreadNews::Live { .. } | ThreadNews::Turns { .. } => {}
             }
             if until_done && is_caught_up && is_over(&summary) {
                 return ended(&summary, name);

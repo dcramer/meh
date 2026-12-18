@@ -1,14 +1,16 @@
 use crate::phone::Ear;
 use meh_client::{
+    copies::{Copies, Copy},
     holds::Held,
-    link::{Following, Link},
+    link::{Following, Link, Since},
     sending::Sending,
 };
-use meh_link::api::ThreadNews;
+use meh_link::api::{ThreadNews, TurnPage};
 use meh_proto::{
     content::Block,
     event::{Event, EventKind, Step},
     id::{DeviceId, MessageId, ThreadId},
+    outline::Turn,
     thread::Summary,
 };
 use serde_json::{Value, json};
@@ -38,8 +40,9 @@ pub struct Page {
     ready: bool,
     setup: Value,
     pub thread: Option<ThreadId>,
-    pub summary: Option<Summary>,
-    pub events: Vec<Event>,
+    copies: Copies,
+    copy: Option<Copy>,
+    asked_before: Option<u64>,
     shown: bool,
     held: Option<(ThreadId, Option<Held>)>,
     joined: bool,
@@ -54,15 +57,16 @@ pub enum Heard {
 }
 
 impl Page {
-    pub fn new(ear: Ear, token: String) -> Self {
+    pub fn new(ear: Ear, token: String, copies: Copies) -> Self {
         Self {
             ear,
             token,
             ready: false,
             setup: Value::Null,
             thread: None,
-            summary: None,
-            events: vec![],
+            copies,
+            copy: None,
+            asked_before: None,
             shown: false,
             held: None,
             joined: false,
@@ -152,20 +156,37 @@ impl Page {
         }
         self.close();
         self.thread = Some(thread);
-        self.set_waiting(Waiting::Loading);
-        self.following = Some(link.follow_thread(thread, 0));
+        self.copy = self.copies.open(thread);
+        let after = self.copy.as_ref().map_or(0, Copy::seq);
+        if after > 0 {
+            self.set_waiting(Waiting::No);
+            self.load();
+        } else {
+            self.set_waiting(Waiting::Loading);
+        }
+        self.following = Some(link.follow_thread(thread, Since::Newest(after)));
+    }
+
+    pub fn summary(&self) -> Option<&Summary> {
+        self.copy.as_ref().map(|copy| &copy.summary)
+    }
+
+    fn events(&self) -> &[Event] {
+        self.copy.as_ref().map_or(&[], |copy| &copy.events)
     }
 
     pub fn close(&mut self) {
         self.following = None;
-        self.thread = None;
-        self.summary = None;
-        self.events.clear();
+        let copy = self.copy.take();
+        if let Some(thread) = self.thread.take() {
+            self.copies.close(thread, copy);
+        }
+        self.asked_before = None;
         self.shown = false;
     }
 
     fn load(&mut self) {
-        let (Some(thread), Some(summary)) = (self.thread, &self.summary) else {
+        let (Some(thread), Some(summary)) = (self.thread, self.summary()) else {
             return;
         };
         let sending = self.sending.to(thread);
@@ -174,7 +195,7 @@ impl Page {
             &[
                 Self::json(&thread),
                 Self::json(summary),
-                Self::json(&self.events),
+                Self::json(&self.events()),
                 "null".into(),
                 Self::json(&sending),
             ],
@@ -184,9 +205,22 @@ impl Page {
 
     pub fn news(&mut self, news: ThreadNews, own: DeviceId) {
         match news {
+            ThreadNews::Turns { page } => {
+                let copy = Copy::from(*page);
+                if let Some(thread) = self.thread {
+                    for event in &copy.events {
+                        self.sending.landed(thread, own, event);
+                    }
+                }
+                self.copy = Some(copy);
+                if self.shown {
+                    self.load();
+                }
+            }
             ThreadNews::Event { event } => self.event(event, own),
             ThreadNews::Live { live } => self.call("live", &[Self::json(&live)]),
             ThreadNews::CaughtUp => {
+                self.asked_before = None;
                 self.set_waiting(Waiting::No);
                 if !self.shown {
                     self.load();
@@ -201,11 +235,11 @@ impl Page {
     }
 
     fn event(&mut self, event: Event, own: DeviceId) {
-        let applied = match &mut self.summary {
-            Some(summary) if summary.seq > 0 => summary.apply(&event),
-            _ => Summary::start(&event).map(|summary| self.summary = Some(summary)),
+        let added = match &mut self.copy {
+            Some(copy) => copy.add(event.clone()),
+            None => Copy::start(event.clone()).map(|copy| self.copy = Some(copy)),
         };
-        if applied.is_err() {
+        if added.is_err() {
             return;
         }
         let landed = self
@@ -216,14 +250,38 @@ impl Page {
                 "append",
                 &[
                     Self::json(&event),
-                    Self::json(&self.summary),
+                    Self::json(&self.summary()),
                     Self::json(&landed),
                 ],
             );
         }
-        if self.events.last().is_none_or(|last| last.seq < event.seq) {
-            self.events.push(event);
+    }
+
+    pub fn wants_older(&mut self) -> Option<(ThreadId, u64)> {
+        let before = self.copy.as_ref()?.before()?;
+        if self.waiting != Waiting::No || self.asked_before == Some(before) {
+            return None;
         }
+        self.asked_before = Some(before);
+        Some((self.thread?, before))
+    }
+
+    pub fn older(&mut self, thread: ThreadId, page: TurnPage) {
+        let Some(copy) = self.copy.as_mut().filter(|_| self.thread == Some(thread)) else {
+            return;
+        };
+        let older = copy.put_older(page);
+        if self.shown && !older.is_empty() {
+            self.call("older", &[Self::json(&older)]);
+        }
+    }
+
+    pub fn turn(&mut self, thread: ThreadId, seq: u64, turn: Option<Turn>) {
+        let Some(copy) = self.copy.as_mut().filter(|_| self.thread == Some(thread)) else {
+            return;
+        };
+        let whole = turn.map(|turn| copy.put_turn(turn));
+        self.call("turn", &[Self::json(&seq), Self::json(&whole)]);
     }
 
     pub fn sends(
@@ -262,8 +320,7 @@ impl Page {
     pub fn has_question(&self, thread: ThreadId) -> bool {
         self.thread == Some(thread)
             && self
-                .summary
-                .as_ref()
+                .summary()
                 .is_some_and(|summary| summary.question.is_some())
     }
 
@@ -288,13 +345,13 @@ impl Page {
         if said["call"] == "needEvents" {
             let after = said["after"].as_u64().unwrap_or_default();
             let missed: Vec<String> = self
-                .events
+                .events()
                 .iter()
                 .filter(|event| event.seq > after)
                 .map(Self::json)
                 .collect();
             for event in missed {
-                self.call("append", &[event, Self::json(&self.summary)]);
+                self.call("append", &[event, Self::json(&self.summary())]);
             }
             return Heard::Nothing;
         }
@@ -302,7 +359,7 @@ impl Page {
     }
 
     pub fn block_text(&self, seq: u64, index: usize) -> Option<String> {
-        let event = self.events.iter().find(|event| event.seq == seq)?;
+        let event = self.events().iter().find(|event| event.seq == seq)?;
         let content = match &event.kind {
             EventKind::UserMessage { content, .. } | EventKind::AgentMessage { content, .. } => {
                 content
@@ -328,7 +385,7 @@ mod tests {
             let heard = heard.clone();
             Arc::new(move |said| heard.lock().expect("heard").push(said))
         };
-        let mut page = Page::new(ear, "token".into());
+        let mut page = Page::new(ear, "token".into(), Copies::default());
         page.set_up("dark", json!({}));
         let told = |inset: &str| {
             let said = std::mem::take(&mut *heard.lock().expect("heard"));

@@ -67,6 +67,7 @@ export type EventKind =
   | { "kind": "unread", unread: boolean }
   | { "kind": "archived", why: Archived }
   | { "kind": "restored" }
+  | { "kind": "skipped" } & Skipped
   | { "kind": "unknown" };
 
 export type FileChange = { path: string, added: number, removed: number };
@@ -106,6 +107,8 @@ export type PullRequest = { number: number, url: string, state: PrState, checks:
 export type Sender = { thread: Id, title: string };
 
 export type Size = { width: number, height: number };
+
+export type Skipped = { last: number, steps: number, failed: number, files?: Array<FileChange> };
 
 export type Step = {
   id: string;

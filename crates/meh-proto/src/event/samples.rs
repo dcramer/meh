@@ -303,6 +303,16 @@ pub fn every_kind() -> Vec<EventKind> {
             why: Archived::Merged,
         },
         EventKind::Restored,
+        EventKind::Skipped(Skipped {
+            last: 1,
+            steps: 1,
+            failed: 1,
+            files: vec![FileChange {
+                path: text(),
+                added: 1,
+                removed: 2,
+            }],
+        }),
         EventKind::Unknown,
     ];
     let mut seen = std::collections::HashSet::new();
@@ -347,8 +357,9 @@ pub fn every_kind() -> Vec<EventKind> {
             EventKind::Suggested(_) => 36,
             EventKind::SuggestionOver { .. } => 37,
             EventKind::ThreadSplitOff { .. } => 38,
+            EventKind::Skipped(_) => 39,
         });
     }
-    assert_eq!(seen.len(), 39, "a kind is missing from the list");
+    assert_eq!(seen.len(), 40, "a kind is missing from the list");
     kinds
 }

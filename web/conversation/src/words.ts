@@ -58,7 +58,7 @@ function ended(parts: Part[]): Part[] {
 }
 
 export function worked({ items, workedMs, steps }: Stretch): string {
-  const failed = items.flatMap((item) => (item.is === "steps" ? item.steps : [])).filter(isTrouble).length;
+  const failed = items.reduce((sum, item) => sum + (item.is === "steps" ? item.steps.filter(isTrouble).length : item.is === "away" ? item.failed : 0), 0);
   const time = workedMs < 1000 ? "less than 1s" : spent(workedMs);
   return [`Worked for ${time}`, steps ? count(steps, "step") : "", failed ? `${failed} failed` : ""].filter(Boolean).join(", ");
 }

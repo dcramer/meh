@@ -16,6 +16,7 @@ use too.
 | `/v1/token` | Every 10 minutes, for a new pass |
 | `/v1/news` | Everything, then each change |
 | `/v1/threads/…/events` | One thread, as it happens |
+| `/v1/threads/…/turns` | One thread, a page of turns at a time |
 | `/v1/threads/…` | To send, answer or stop |
 | `/v1/search` | To find what was said and done |
 
@@ -158,6 +159,31 @@ commands printed, so it arrives much sooner. For all of a step, ask the log with
 An event has `seq`, `at_ms`, `kind`, and that kind's fields. The kinds are in
 [`event.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-proto/src/event.rs), and what messages are made of is in
 [`content.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-proto/src/content.rs).
+
+### A page of turns at a time
+
+`GET /v1/threads/{thread}/turns?limit=20` gives the newest turns, in the order they happened:
+
+```json
+{
+  "summary": {…},
+  "turns": [{"first": 412, "last": 460, "events": […]}],
+  "before": 412
+}
+```
+
+`before` is the cursor. Ask again with `before=412` for the turns before those, until it's `null`. You get at most 100
+at a time.
+
+A turn that's over comes as you'd see it folded: what was said, asked and changed, without the work in between. Where
+that was there's an event of the kind `skipped`, with the `last` event it stands for, how many `steps` there were, how
+many `failed`, and which `files` changed. `GET /v1/threads/{thread}/turns/{seq}` gives all events of the turn that `seq`
+is in, as with `brief=true`. The turn that's going on comes with all of them.
+
+To show a thread and follow it, add `turns=30` to `events`. With `after=0`, or when you're far behind, you first get
+`turns`, with a `page` of the newest 30 that takes the place of what you had. Then come the events after it.
+
+### Files and commands
 
 `GET /v1/threads/{thread}/blobs/{blob}` gives the bytes of anything too large for an event.
 A blob never changes. Agents make them, so never trust one as a page of your own.

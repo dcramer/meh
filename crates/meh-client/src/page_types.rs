@@ -3,11 +3,13 @@ use crate::{
     subthreads,
 };
 use meh_proto::{
+    content::{Block, Data},
     event::{
-        Archived, Awaited, BackgroundTask, Checks, CutOff, Event, EventKind, Live, PrState,
-        PullRequest, Wait,
+        Archived, Awaited, BackgroundTask, Checks, CutOff, Event, EventKind, FileChange, Live,
+        ModelChoice, PrState, PullRequest, Step, StepKind, StepStatus, TurnEnd, Usage, Wait,
         samples::{every_kind, every_live, id},
     },
+    outline::outline,
     pr::{PrCard, Size},
     thread::Summary,
 };
@@ -266,11 +268,146 @@ fn listed<T: TS + Serialize>(name: &str, samples: &[T]) -> String {
     format!("\nexport const {name}: {of}[] = [\n{lines}];\n")
 }
 
+fn told() -> Vec<Vec<Event>> {
+    let text = |text: &str| vec![Block::text(text)];
+    let says = |id, said| EventKind::AgentMessage {
+        id: self::id(id),
+        content: text(said),
+    };
+    let asks = |id, said| EventKind::UserMessage {
+        id: self::id(id),
+        content: text(said),
+        device: Some(self::id(1)),
+        queued: false,
+        from: None,
+    };
+    let step = |id: &str, status, files: &[(&str, u32)], result| {
+        let file = |(path, added): &(&str, u32)| FileChange {
+            path: (*path).into(),
+            added: *added,
+            removed: 1,
+        };
+        EventKind::Step(Step {
+            id: id.into(),
+            kind: match files {
+                [] => StepKind::Run,
+                _ => StepKind::Edit,
+            },
+            subject: files.first().map_or("make", |(path, _)| path).into(),
+            status,
+            files: files.iter().map(file).collect(),
+            result,
+            helper: None,
+            tool: None,
+            brief: None,
+        })
+    };
+    let starts = |id| step(id, StepStatus::Running, &[], vec![]);
+    let picture = Block::Image {
+        mime: "image/png".into(),
+        data: Data::Base64("aGk=".into()),
+        name: None,
+        size: None,
+    };
+    let over = || EventKind::TurnFinished {
+        end: TurnEnd::Finished,
+        usage: Usage::default(),
+    };
+    let question = id(1);
+    let turns = [
+        vec![
+            EventKind::Created {
+                title: "Fix the login page".into(),
+                profile: id(1),
+                choice: ModelChoice {
+                    model: "opus".into(),
+                    effort: None,
+                },
+                parent: None,
+            },
+            asks(1, "Fix the login page"),
+            EventKind::TurnStarted,
+            says(2, "Looking at it."),
+            starts("a"),
+            step("a", StepStatus::Failed, &[], text("make: no rule")),
+            step("b", StepStatus::Done, &[("login.rs", 3)], text("ok")),
+            says(3, "Here's what I'd do."),
+            EventKind::Asked {
+                id: question,
+                question: "Which way?".into(),
+                choices: vec!["This".into(), "That".into()],
+                pick: Some(0),
+                blocks: true,
+                offer: None,
+            },
+            EventKind::Answered {
+                id: question,
+                answer: "This".into(),
+                device: id(1),
+                queued: false,
+            },
+            step(
+                "c",
+                StepStatus::Done,
+                &[("login.rs", 2), ("page.rs", 1)],
+                text("ok"),
+            ),
+            starts("d"),
+            step("d", StepStatus::Done, &[], vec![picture]),
+            says(4, "Nearly there."),
+            starts("e"),
+            step("e", StepStatus::Failed, &[], text("Exit code 1\n2 failed")),
+            says(5, "It's fixed."),
+            over(),
+        ],
+        vec![
+            asks(6, "Now the tests"),
+            EventKind::TurnStarted,
+            says(7, "Running them."),
+            starts("f"),
+            step(
+                "f",
+                StepStatus::Done,
+                &[],
+                text("test result: ok. 4 passed; 0 failed"),
+            ),
+            says(8, "They pass."),
+            over(),
+        ],
+        vec![asks(9, "And the docs"), EventKind::TurnStarted, starts("g")],
+    ];
+    let mut seq = 0;
+    let mut event = |kind| {
+        seq += 1;
+        Event {
+            seq,
+            at_ms: seq * 60_000,
+            kind,
+        }
+    };
+    let turns = turns.into_iter();
+    let turn = |kinds: Vec<EventKind>| kinds.into_iter().map(&mut event).collect();
+    turns.map(turn).collect()
+}
+
+fn outlined() -> Vec<Event> {
+    let is_over = |turn: &Vec<Event>| {
+        let last = turn.last().map(|event| &event.kind);
+        matches!(last, Some(EventKind::TurnFinished { .. }))
+    };
+    let turns = told().into_iter();
+    let turn = |turn| if is_over(&turn) { outline(turn) } else { turn };
+    turns.flat_map(turn).collect()
+}
+
 fn samples() -> String {
+    let told: Vec<_> = told().into_iter().flatten().map(Event::brief).collect();
     [
         "import type { Event, Live, PrCard, SubthreadNow, Summary } from \"../src/proto.ts\";\n"
             .to_owned(),
         listed("events", &events()),
+        listed("told", &told),
+        listed("outlined", &outlined()),
         listed("live", &full_and_not(every_live())),
         listed("summaries", &full_and_not(vec![summary()])),
         listed("cards", &cards()),

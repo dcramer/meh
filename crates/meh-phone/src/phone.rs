@@ -10,12 +10,14 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_client::{
-    apply, compose, holds,
+    apply, compose,
+    copies::{Copies, Copy, Limits, OLDER_TURNS},
+    holds,
     link::{Following, Link, Network, Told, forget_this_app},
     now_ms, sidebar,
 };
 use meh_link::{
-    api::{Index, News, StartThread, ThreadCommand, Why},
+    api::{Index, News, StartThread, ThreadCommand, TurnPage, Why},
     client::{self, ClientError, Paired},
     keys::DeviceKey,
     pairing::{Code, DeviceKind, Introduction},
@@ -25,6 +27,7 @@ use meh_proto::{
     content::Block,
     event::Step,
     id::{BlobId, DeviceId, MessageId, ProjectId, ThreadId},
+    outline::Turn,
     thread::Summary,
 };
 use rand::RngExt as _;
@@ -39,6 +42,11 @@ use std::{
 use tokio::{
     runtime::Handle,
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+};
+
+const COPIES: Limits = Limits {
+    early: 50,
+    bytes: 8 << 20,
 };
 
 pub type Ear = Arc<dyn Fn(String) + Send + Sync>;
@@ -120,6 +128,8 @@ enum Done {
     Started(Option<u64>, String, Result<Value, String>),
     Forgot(Option<u64>),
     Step(ThreadId, u64, Option<Step>),
+    Turn(ThreadId, u64, Option<Turn>),
+    Older(ThreadId, Box<TurnPage>),
 }
 
 #[derive(Clone, PartialEq)]
@@ -140,6 +150,7 @@ impl Phone {
         let (done, finished) = unbounded_channel();
         let token = format!("{:032x}", rand::rng().random::<u128>());
         let drafts = Drafts::load(&drafts::file(&home));
+        let copies = Copies::new(COPIES);
         let actor = Actor {
             drafts,
             home,
@@ -149,7 +160,8 @@ impl Phone {
             index: Index::default(),
             standing: Standing::Unpaired,
             news: None,
-            page: Page::new(ear.clone(), token),
+            page: Page::new(ear.clone(), token, copies.clone()),
+            copies,
             done,
             dirty: false,
             theme: "dark".into(),
@@ -186,6 +198,7 @@ struct Actor {
     standing: Standing,
     news: Option<Following<Told>>,
     page: Page,
+    copies: Copies,
     done: UnboundedSender<Done>,
     dirty: bool,
     theme: String,
@@ -340,11 +353,30 @@ impl Actor {
                 Some(news) = next(self.page.following.as_mut()) => {
                     if let Some(own) = self.own() {
                         self.page.news(news, own);
+                        self.bring_older();
                     }
                 }
                 _ = tick.tick(), if self.dirty => self.flush(),
             }
         }
+    }
+
+    fn bring_older(&mut self) {
+        let Some(link) = self.link.clone() else {
+            return;
+        };
+        let Some((thread, before)) = self.page.wants_older() else {
+            return;
+        };
+        let (asked, done) = (
+            link.turns(thread, Some(before), OLDER_TURNS),
+            self.done.clone(),
+        );
+        self.runtime.spawn(async move {
+            if let Ok(page) = asked.await {
+                let _ = done.send(Done::Older(thread, Box::new(page)));
+            }
+        });
     }
 
     fn flush(&mut self) {
@@ -406,12 +438,13 @@ impl Actor {
                             .get(thread)
                             .map(|it| it.summary.title.clone());
                         let mut said = json!({"heard": "alert", "thread": thread, "why": why, "text": text, "title": title, "choices": []});
-                        let asked = self.link.as_ref().map(|link| link.events(*thread, 0));
+                        let asked = self.link.as_ref().map(|link| link.turns(*thread, None, 2));
                         let ear = self.ear.clone();
                         self.runtime.spawn(async move {
                             if let Some(asked) = asked
-                                && let Ok(events) = asked.await
+                                && let Ok(page) = asked.await
                             {
+                                let events = Copy::from(page).events;
                                 let choices =
                                     events.iter().rev().find_map(|event| match &event.kind {
                                         meh_proto::event::EventKind::Asked { choices, .. } => {
@@ -427,7 +460,13 @@ impl Actor {
                     _ => {}
                 }
                 let learns = matches!(news, News::All { .. } | News::State { .. });
+                if matches!(news, News::All { .. }) {
+                    self.copies.try_again();
+                }
                 apply(&mut self.index, news);
+                if let Some(link) = &self.link {
+                    self.copies.keep_up(link, &self.index);
+                }
                 if learns
                     && let Some(link) = &self.link
                     && let Some(addresses) = link.learn(&self.index.state)
@@ -457,6 +496,7 @@ impl Actor {
                 }
                 self.save(&paired);
                 self.index = Index::default();
+                self.copies.forget();
                 self.connect(paired.clone());
                 self.reply(id, Ok(json!({"gateway": paired.gateway_name})));
             }
@@ -483,11 +523,17 @@ impl Actor {
                 self.reply(id, answer);
             }
             Done::Step(thread, seq, step) => self.page.step(thread, seq, step.as_ref()),
+            Done::Turn(thread, seq, turn) => self.page.turn(thread, seq, turn),
+            Done::Older(thread, page) => {
+                self.page.older(thread, *page);
+                self.bring_older();
+            }
             Done::Forgot(id) => {
                 self.news = None;
                 self.link = None;
                 self.page.close();
                 self.index = Index::default();
+                self.copies.forget();
                 self.drafts = Drafts::default();
                 let _ = std::fs::remove_file(drafts::file(&self.home));
                 self.tell_drafts();
@@ -688,6 +734,15 @@ impl Actor {
                 });
                 None
             }
+            "needTurn" => {
+                let seq = said["seq"].as_u64().unwrap_or_default();
+                let (asked, done) = (link.turn(thread, seq), self.done.clone());
+                self.runtime.spawn(async move {
+                    let turn = asked.await.ok().flatten();
+                    let _ = done.send(Done::Turn(thread, seq, turn));
+                });
+                None
+            }
             "copyBlock" => {
                 let block = &said["block"];
                 let found = self.page.block_text(
@@ -716,7 +771,7 @@ impl Actor {
 
     fn summary_of(&self, thread: ThreadId) -> Option<Summary> {
         if self.page.thread == Some(thread)
-            && let Some(summary) = &self.page.summary
+            && let Some(summary) = self.page.summary()
         {
             return Some(summary.clone());
         }

@@ -1,7 +1,7 @@
 use meh_link::{
     api::{
         FoundAccount, FoundServer, Index, Moved, NewCode, News, StartThread, ThreadCommand,
-        ThreadNews, Why, WorkerCommand,
+        ThreadNews, TurnPage, Why, WorkerCommand,
     },
     client::{self, Client, ClientError, Paired, Stream},
     keys::DeviceKey,
@@ -18,6 +18,7 @@ use meh_proto::{
     },
     hlc::Clock,
     id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
+    outline::Turn,
     pr::{Check, CheckState, MergeMethod, Mergeable, PrDetail, Review, Verdict},
     profile::{Account, Harness, Model},
     thread::Mark,
@@ -873,6 +874,70 @@ async fn a_removed_computer_is_cut_off_at_once() {
         matches!(refused, ClientError::Refused { status: 403, .. }),
         "{refused}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_comes_by_turns_and_then_as_it_happens() {
+    async fn next(events: &mut Stream<ThreadNews>) -> ThreadNews {
+        soon(async { events.next().await.unwrap() }).await
+    }
+    async fn until_over(events: &mut Stream<ThreadNews>) -> u64 {
+        loop {
+            if let ThreadNews::Event { event } = next(events).await
+                && let EventKind::TurnFinished { .. } = event.kind
+            {
+                return event.seq;
+            }
+        }
+    }
+    let remote = remote().await;
+    remote.ready().await;
+    let thread = remote.start("run cargo test").await;
+    let path = format!("/v1/threads/{thread}");
+    let all = format!("{path}/events");
+    let mut watching = remote.app.stream::<ThreadNews>(&all).await.unwrap();
+    let first_end = until_over(&mut watching).await;
+    remote.send(thread, "run cargo build").await.unwrap();
+    let end = until_over(&mut watching).await;
+
+    let events = format!("{path}/events?turns=1");
+    let mut events = remote.app.stream::<ThreadNews>(&events).await.unwrap();
+    let ThreadNews::Turns { page } = next(&mut events).await else {
+        panic!("a page of turns comes first");
+    };
+    let [newest] = &page.turns[..] else {
+        panic!("{page:?}");
+    };
+    assert_eq!((newest.first, newest.last), (first_end + 1, end));
+    assert_eq!(page.before, Some(newest.first));
+    let is_skipped = |event: &&Event| matches!(event.kind, EventKind::Skipped(_));
+    let skipped: Vec<_> = newest.events.iter().filter(is_skipped).collect();
+    assert_eq!(skipped.len(), 1);
+    assert_eq!(next(&mut events).await, ThreadNews::CaughtUp);
+
+    let older = format!("{path}/turns?before={}", newest.first);
+    let older: TurnPage = remote.app.get(&older).await.unwrap();
+    assert_eq!((older.turns[0].first, older.before), (1, None));
+
+    let whole = format!("{path}/turns/{}", skipped[0].seq);
+    let whole: Turn = remote.app.get(&whole).await.unwrap();
+    assert_eq!((whole.first, whole.last), (newest.first, newest.last));
+    let brief =
+        |event: &Event| matches!(&event.kind, EventKind::Step(step) if step.brief.is_some());
+    assert!(whole.events.iter().any(brief));
+
+    remote.send(thread, "hello").await.unwrap();
+    let ThreadNews::Event { event } = next(&mut events).await else {
+        panic!("what happens after comes by itself");
+    };
+    assert_eq!(event.seq, end + 1);
+
+    let path = format!("{path}/events?turns=1&after={end}");
+    let mut events = remote.app.stream::<ThreadNews>(&path).await.unwrap();
+    let ThreadNews::Event { event } = next(&mut events).await else {
+        panic!("an app that is only a little behind gets what it missed");
+    };
+    assert_eq!(event.seq, end + 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

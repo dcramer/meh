@@ -62,8 +62,21 @@ turn off **Settings > General > Close to the tray**.
 When it connects, the app gets every thread's title and state, and the settings. Then it gets each change as it
 happens, and the events of the thread you have open. After a break it asks for what it missed.
 
-The app keeps no conversations, only drafts, its own settings, where your gateway is, and its key to it. So a lost
-laptop loses no work, but [remove it](/docs/pairing/#removing-a-device) right away: its key can do all you can.
+A thread opens with its last 30 turns, and the ones before them follow. What an agent did in a turn is loaded when you
+open that turn, and what a step printed when you open that step.
+
+So that you rarely wait, the app loads the newest turns of your active threads before you open them, and keeps what you
+opened when you go to another. Going back to one is immediate, and only what's new is loaded.
+
+| | |
+| --- | --- |
+| **Loaded early** | Up to 200 threads that aren't archived. First those that are pinned or need you, then the latest |
+| **Memory** | At most 16 MB, compressed. A thread's newest turns usually take under 10 KB |
+| **When it's full** | The thread you've gone longest without opening makes room |
+| **When you delete a thread** | It's gone from here right away |
+
+None of that is written to disk. What the app keeps there is only drafts, its own settings, where your gateway is, and
+its key to it. So a lost laptop loses no work, but [remove it](/docs/pairing/#removing-a-device) right away: its key can do all you can.
 
 ## Keys
 

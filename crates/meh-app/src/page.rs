@@ -5,15 +5,16 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
+    copies::{Copies, Copy, OLDER_TURNS},
     frames,
     holds::Held,
-    link::{Following, Link},
+    link::{Following, Link, Since},
     prefs::Place,
     sending::Sending,
     subthreads,
     tabs::Things,
 };
-use meh_link::api::{SuggestionAct, ThreadNews};
+use meh_link::api::{SuggestionAct, ThreadNews, TurnPage};
 use meh_proto::{
     content::{Block, Data},
     event::{Event, EventKind},
@@ -26,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     borrow::Cow,
-    collections::{BTreeMap, VecDeque},
+    collections::BTreeMap,
     rc::Rc,
     sync::{Arc, Mutex},
 };
@@ -34,7 +35,6 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::Span;
 use wry::{RequestAsyncResponder, http::Response};
 
-const KEPT: usize = 12;
 const DRAW: &str = "draw";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,6 +107,9 @@ pub enum Said {
     NeedStep {
         seq: u64,
     },
+    NeedTurn {
+        seq: u64,
+    },
     Drawn {
         script: f64,
     },
@@ -158,8 +161,19 @@ type Unsent = BTreeMap<BlobId, (String, Vec<u8>)>;
 struct Served {
     link: Option<Link>,
     thread: Option<ThreadId>,
-    events: Vec<Event>,
+    copy: Option<Copy>,
+    only: Option<Event>,
     unsent: Unsent,
+}
+
+impl Served {
+    fn events(&self) -> &[Event] {
+        match (&self.only, &self.copy) {
+            (Some(only), _) => std::slice::from_ref(only),
+            (None, Some(copy)) => &copy.events,
+            (None, None) => &[],
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -180,12 +194,6 @@ pub struct HeldThread {
     pub held: Option<Held>,
 }
 
-struct Kept {
-    thread: ThreadId,
-    events: Vec<Event>,
-    summary: Option<Summary>,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Waiting {
     No,
@@ -199,12 +207,11 @@ pub struct Page {
     token: String,
     ready: bool,
     served: Arc<Mutex<Served>>,
-    summary: Option<Summary>,
     shown: bool,
     pub waiting: Waiting,
     place: Option<Place>,
     finds: Option<(u64, Vec<String>)>,
-    kept: VecDeque<Kept>,
+    copies: Copies,
     sending: Sending,
     starting: BTreeMap<ThreadId, Summary>,
     following: Option<Task<()>>,
@@ -243,7 +250,7 @@ fn said_by_a_person(event: &Event) -> Option<MessageId> {
 }
 
 impl Page {
-    pub fn new(window: &Window, cx: &mut App) -> Entity<Self> {
+    pub fn new(copies: Copies, window: &Window, cx: &mut App) -> Entity<Self> {
         let served = Arc::<Mutex<Served>>::default();
         let (post, mut posts) = unbounded_channel();
         let token = format!("{:032x}", rand::rng().random::<u128>());
@@ -259,12 +266,11 @@ impl Page {
             token,
             ready: false,
             served,
-            summary: None,
             shown: false,
             waiting: Waiting::No,
             place: None,
             finds: None,
-            kept: VecDeque::new(),
+            copies,
             sending: Sending::default(),
             starting: BTreeMap::new(),
             following: None,
@@ -453,37 +459,37 @@ impl Page {
         }
         self.close();
         if let Some(summary) = self.starting.get(&thread).cloned() {
-            self.serve(link, thread, vec![]);
-            self.summary = Some(summary);
+            self.copies.open(thread);
+            self.serve(link, thread, Some(Copy::starting(summary)));
             self.place = None;
             self.load();
             return cx.notify();
         }
-        let at = self.kept.iter().position(|kept| kept.thread == thread);
-        let kept = at.and_then(|at| self.kept.remove(at));
-        let (events, summary) = kept.map_or((vec![], None), |kept| (kept.events, kept.summary));
-        let after = events.last().map_or(0, |event| event.seq);
-        self.serve(link, thread, events);
-        self.summary = summary;
+        let copy = self.copies.open(thread);
+        let after = copy.as_ref().map_or(0, Copy::seq);
+        self.serve(link, thread, copy);
         self.waiting = Waiting::Loading;
         self.place = place;
         self.opens(Screen::Thread);
+        if let Some(opening) = &self.opening {
+            opening.was_here(after > 0);
+        }
         if after > 0 {
             self.load();
         }
-        self.follow(link, thread, after, cx);
+        self.follow(link, thread, Since::Newest(after), cx);
         cx.notify();
     }
 
-    fn serve(&self, link: &Link, thread: ThreadId, events: Vec<Event>) {
+    fn serve(&self, link: &Link, thread: ThreadId, copy: Option<Copy>) {
         let mut served = self.lock();
         served.link = Some(link.clone());
         served.thread = Some(thread);
-        served.events = events;
+        served.copy = copy;
     }
 
-    fn follow(&mut self, link: &Link, thread: ThreadId, after: u64, cx: &mut Context<Self>) {
-        let ask = || link.follow_thread(thread, after);
+    fn follow(&mut self, link: &Link, thread: ThreadId, since: Since, cx: &mut Context<Self>) {
+        let ask = || link.follow_thread(thread, since);
         let following = match &self.opening {
             Some(opening) => opening.within(ask),
             None => ask(),
@@ -503,7 +509,7 @@ impl Page {
         }
         let link = self.lock().link.clone();
         if let Some(link) = link {
-            self.follow(&link, thread, 0, cx);
+            self.follow(&link, thread, Since::Start, cx);
         }
     }
 
@@ -550,12 +556,11 @@ impl Page {
 
     pub fn has_message(&self, thread: ThreadId, id: MessageId) -> bool {
         let is_it = |event: &Event| said_by_a_person(event) == Some(id);
-        let served = self.lock();
-        if served.thread == Some(thread) {
-            return served.events.iter().any(is_it);
+        let has_it = |copy: &Copy| copy.events.iter().any(is_it);
+        if self.thread() == Some(thread) {
+            return self.lock().copy.as_ref().is_some_and(has_it);
         }
-        let mut kept = self.kept.iter().filter(|kept| kept.thread == thread);
-        kept.any(|kept| kept.events.iter().any(is_it))
+        self.copies.with(thread, has_it).unwrap_or(false)
     }
 
     fn drop_unsent(&self) {
@@ -572,7 +577,8 @@ impl Page {
         at: BlockRef,
         block: Block,
     ) {
-        self.serve(link, thread, vec![event]);
+        self.lock().only = Some(event);
+        self.serve(link, thread, None);
         self.only = Some((at, block));
         self.opens(Screen::Block);
         self.load();
@@ -630,19 +636,13 @@ impl Page {
         self.state.clear();
         self.closable = false;
         self.queues = false;
-        let (thread, events) = {
+        let (thread, copy) = {
             let mut served = self.lock();
             served.link = None;
-            (served.thread.take(), std::mem::take(&mut served.events))
+            (served.thread.take(), served.copy.take())
         };
-        let summary = self.summary.take();
-        if let Some(thread) = thread.filter(|_| !events.is_empty()) {
-            self.kept.push_front(Kept {
-                thread,
-                events,
-                summary,
-            });
-            self.kept.truncate(KEPT);
+        if let Some(thread) = thread {
+            self.copies.close(thread, copy);
         }
     }
 
@@ -656,15 +656,12 @@ impl Page {
             self.drawing = step(DRAW);
             return;
         }
-        let (Some(thread), Some(summary)) = (self.thread(), &self.summary) else {
+        let Some(thread) = self.thread().filter(|_| self.lock().copy.is_some()) else {
             return;
         };
         let handing_over = step("hand over");
-        let (events, count) = {
-            let events = &self.lock().events;
-            let json = serde_json::to_string(events).unwrap_or_else(|_| "[]".into());
-            (json, events.len())
-        };
+        let (events, count) =
+            self.read(|copy| (erased::Json::json(&copy.events), copy.events.len()));
         if let Some(handing_over) = &handing_over {
             handing_over.record("meh.bytes", events.len());
         }
@@ -672,7 +669,7 @@ impl Page {
             "load",
             &[
                 &thread,
-                summary,
+                &self.summary(),
                 &erased::Ready(events),
                 &self.place,
                 &self.sending.to(thread),
@@ -693,6 +690,22 @@ impl Page {
     fn news(&mut self, news: Vec<ThreadNews>, cx: &mut Context<Self>) {
         for news in news {
             match news {
+                ThreadNews::Turns { page } => {
+                    let copy = Copy::from(*page);
+                    let known = self.read(Copy::seq);
+                    let new = copy.events.iter().filter(|event| event.seq > known);
+                    for event in new {
+                        let arrived = self.thread().zip(said_by_a_person(event));
+                        self.landed(event);
+                        if let Some((thread, id)) = arrived {
+                            cx.emit(PageEvent::Arrived(thread, id));
+                        }
+                    }
+                    self.lock().copy = Some(copy);
+                    if self.shown {
+                        self.load();
+                    }
+                }
                 ThreadNews::Event { event } => {
                     let arrived = self.thread().zip(said_by_a_person(&event));
                     self.event(event);
@@ -706,6 +719,7 @@ impl Page {
                     if !self.shown {
                         self.load();
                     }
+                    self.bring_older(cx);
                 }
                 ThreadNews::Offline => {
                     self.waiting = Waiting::Offline;
@@ -724,24 +738,73 @@ impl Page {
     }
 
     fn event(&mut self, event: Event) {
-        let applied = match &mut self.summary {
-            Some(summary) if summary.seq > 0 => summary.apply(&event),
-            _ => Summary::start(&event).map(|summary| self.summary = Some(summary)),
+        let added = {
+            let copy = &mut self.lock().copy;
+            match copy {
+                Some(copy) => copy.add(event.clone()),
+                None => Copy::start(event.clone()).map(|started| *copy = Some(started)),
+            }
         };
-        if applied.is_err() {
+        if added.is_err() {
             return;
         }
         let landed = self.landed(&event);
         if self.shown {
-            self.call("append", &[&event, &self.summary, &landed]);
+            self.call("append", &[&event, &self.summary(), &landed]);
         }
         if landed.is_some() {
             self.drop_unsent();
         }
-        let mut served = self.lock();
-        if served.events.last().is_none_or(|last| last.seq < event.seq) {
-            served.events.push(event);
+    }
+
+    fn read<T: Default>(&self, read: impl FnOnce(&Copy) -> T) -> T {
+        self.lock().copy.as_ref().map(read).unwrap_or_default()
+    }
+
+    fn change<T>(&self, change: impl FnOnce(&mut Copy) -> T) -> Option<T> {
+        self.lock().copy.as_mut().map(change)
+    }
+
+    fn summary(&self) -> Option<Summary> {
+        self.read(|copy| Some(copy.summary.clone()))
+    }
+
+    fn bring_older(&self, cx: &mut Context<Self>) {
+        let (link, thread) = {
+            let served = self.lock();
+            (served.link.clone(), served.thread)
+        };
+        let (Some(link), Some(thread)) = (link, thread) else {
+            return;
+        };
+        cx.spawn(async move |page, cx| {
+            loop {
+                let before = page.update(cx, |page, _| {
+                    let is_open = page.thread() == Some(thread);
+                    page.read(Copy::before).filter(|_| is_open)
+                });
+                let Ok(Some(before)) = before else { return };
+                let asked = link.turns(thread, Some(before), OLDER_TURNS);
+                let Ok(older) = asked.await else { return };
+                let took = page.update(cx, |page, cx| page.take_older(thread, older, cx));
+                if !took.unwrap_or(false) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn take_older(&self, thread: ThreadId, page: TurnPage, cx: &mut Context<Self>) -> bool {
+        if self.thread() != Some(thread) {
+            return false;
         }
+        let older = self.change(|copy| copy.put_older(page)).unwrap_or_default();
+        if self.shown && !older.is_empty() {
+            self.call("older", &[&older]);
+        }
+        cx.notify();
+        !older.is_empty()
     }
 
     fn landed(&mut self, event: &Event) -> Option<u64> {
@@ -770,18 +833,16 @@ impl Page {
             Posted::Said(thread, _) if Some(thread) != self.thread() => {}
             Posted::Said(_, Said::Drawn { script }) => self.drawn(script),
             Posted::Said(_, Said::NeedEvents { after }) => {
-                let missed: Vec<_> = self
-                    .lock()
-                    .events
-                    .iter()
-                    .filter(|e| e.seq > after)
-                    .cloned()
-                    .collect();
+                let is_missing = |event: &&Event| event.seq > after;
+                let missed: Vec<_> =
+                    self.read(|copy| copy.events.iter().filter(is_missing).cloned().collect());
+                let summary = self.summary();
                 missed
                     .iter()
-                    .for_each(|event| self.call("append", &[event, &self.summary]));
+                    .for_each(|event| self.call("append", &[event, &summary]));
             }
             Posted::Said(thread, Said::NeedStep { seq }) => self.bring_step(thread, seq, cx),
+            Posted::Said(thread, Said::NeedTurn { seq }) => self.bring_turn(thread, seq, cx),
             Posted::Said(thread, said) => {
                 if let Said::Place { place } = &said {
                     self.place = place.clone();
@@ -816,6 +877,24 @@ impl Page {
         .detach();
     }
 
+    fn bring_turn(&self, thread: ThreadId, seq: u64, cx: &mut Context<Self>) {
+        let Some(link) = self.lock().link.clone() else {
+            return;
+        };
+        let asked = link.turn(thread, seq);
+        cx.spawn(async move |page, cx| {
+            let turn = asked.await.ok().flatten();
+            let _ = page.update(cx, |page, _| {
+                if page.thread() != Some(thread) {
+                    return;
+                }
+                let whole = turn.and_then(|turn| page.change(|copy| copy.put_turn(turn)));
+                page.call("turn", &[&seq, &whole]);
+            });
+        })
+        .detach();
+    }
+
     pub fn reply(&self, text: &str) {
         self.call("reply", &[&text]);
     }
@@ -844,16 +923,13 @@ impl Page {
     }
 
     pub fn choice(&self, question: QuestionId, number: usize) -> Option<String> {
-        self.lock()
-            .events
-            .iter()
-            .rev()
-            .find_map(|event| match &event.kind {
-                EventKind::Asked { id, choices, .. } if *id == question => {
-                    choices.get(number.checked_sub(1)?).cloned()
-                }
-                _ => None,
-            })
+        let chosen = |event: &Event| match &event.kind {
+            EventKind::Asked { id, choices, .. } if *id == question => {
+                choices.get(number.checked_sub(1)?).cloned()
+            }
+            _ => None,
+        };
+        self.read(|copy| copy.events.iter().rev().find_map(chosen))
     }
 
     pub fn app_reply(&self, id: u64, reply: &Result<Value, String>) {
@@ -865,12 +941,14 @@ impl Page {
     }
 
     pub fn block(&self, at: BlockRef) -> Option<Block> {
-        frames::block(&self.lock().events, at.seq, at.index).cloned()
+        self.read(|copy| frames::block(&copy.events, at.seq, at.index).cloned())
     }
 
     pub fn reworded(&self, message: MessageId, text: &str) -> Option<Vec<Block>> {
         let served = self.lock();
         let content = served
+            .copy
+            .as_ref()?
             .events
             .iter()
             .rev()
@@ -895,15 +973,11 @@ impl Page {
     }
 
     pub fn read_things(&self, things: &mut Things) {
-        things.read(&self.lock().events);
+        self.read(|copy| things.read(&copy.events));
     }
 
     pub fn event_at(&self, seq: u64) -> Option<Event> {
-        self.lock()
-            .events
-            .iter()
-            .find(|event| event.seq == seq)
-            .cloned()
+        self.read(|copy| copy.events.iter().find(|event| event.seq == seq).cloned())
     }
 }
 
@@ -1107,7 +1181,7 @@ fn serve_frame(served: Arc<Mutex<Served>>) -> Serve {
                 .link
                 .clone()
                 .filter(|_| served.thread == Some(thread))?;
-            let block = frames::block(&served.events, seq, index)?;
+            let block = frames::block(served.events(), seq, index)?;
             let (html, domains) = frames::html(block)?;
             fence::open_to(domains);
             let before = goes_before(block);

@@ -1,5 +1,6 @@
 import { Aloud } from "./aloud.ts";
 import { AppFrames } from "./app-frame.ts";
+import { Asks, WholeSteps } from "./asks.ts";
 import { Background } from "./background.ts";
 import type { AppReply, BlockRef, Call, Capabilities, Held, Motion, Names, Page, Place, Posted, Sending, Setup, Theme } from "./bridge.ts";
 import { drawWhole } from "./cards.ts";
@@ -16,11 +17,10 @@ import { lineWith, pointOut } from "./found.ts";
 import { Scroll } from "./scroll.ts";
 import { SendingView, inTray } from "./sending.ts";
 import { Tray } from "./tray.ts";
-import { Turns } from "./turns.ts";
+import { type Spot, Turns } from "./turns.ts";
 import { Conversation } from "./view.ts";
 import { Viewer } from "./viewer.ts";
 import { Waits } from "./waits.ts";
-import { WholeSteps } from "./whole-steps.ts";
 import { type Mood, agentName, stateLine } from "./words.ts";
 
 declare global {
@@ -93,11 +93,13 @@ const frames = new AppFrames({
 const viewer = new Viewer(send, tellClosable);
 const opened = new Set<string>();
 const wholeSteps = new WholeSteps((seq) => send({ call: "needStep", seq }));
+const wholeTurns = new Asks<true>((seq) => send({ call: "needTurn", seq }));
 const mood: Mood = { thinking: false, trouble: "" };
 const context: ViewContext = {
   send,
   frames,
   wholeSteps,
+  wholeTurns,
   opened,
   mood,
   get names() {
@@ -122,7 +124,8 @@ const background = new Background(context);
 const tray = new Tray(send, tellClosable, (on) => send({ call: "queues", on }));
 const aloud = new Aloud();
 const catchingUp = el("div", { class: "entry line", hidden: true }, el("span"), el("div", {}, "Catching up."));
-const column = el("main", {}, conversation.el, onItsWay.el, background.el, waits.el, heldLine.el, catchingUp);
+const earlier = el("div", { class: "entry line", hidden: true }, el("span"), el("div", { class: "on-its-way" }, "Loading."));
+const column = el("main", {}, earlier, conversation.el, onItsWay.el, background.el, waits.el, heldLine.el, catchingUp);
 const latest = el("button", { class: "latest", hidden: true, onclick: () => scroll.toBottom() }, icon("down"), el("span"));
 const box = el("div", { class: "scroll" }, column, el("div", { class: "fade" }));
 box.tabIndex = -1;
@@ -228,7 +231,8 @@ let toldState = "";
 function tellState() {
   if (!summary) return;
   const now = Date.now();
-  const times = { created: log.events[0]?.at_ms ?? null, started, background: turns.background[0]?.since ?? null };
+  const [begin] = log.events;
+  const times = { created: begin?.kind === "created" ? begin.at_ms : null, started, background: turns.background[0]?.since ?? null };
   const said = stateLine(summary, times, now);
   if (document.title !== summary.title) document.title = summary.title;
   if (said === toldState) return;
@@ -287,15 +291,38 @@ function askForMissing() {
 
 function add(events: Event[], next: Summary, news: boolean) {
   if (!summary || next.seq >= summary.seq) summary = next;
-  const from = log.events.length;
-  log.add(events, next);
-  for (let i = from; i < log.events.length; i++) {
-    const event = log.events[i]!;
-    turns.apply(event);
-    if (event.kind === "turn_started") started = event.at_ms;
+  for (const event of log.add(events, next)) {
+    apply(event);
     if (news) aloud.hear(event, turns, agentName(names, summary.profile));
   }
   setMood();
+}
+
+function apply(event: Event) {
+  turns.apply(event);
+  if (event.kind === "turn_started") started = event.at_ms;
+}
+
+function replay() {
+  const before = turns;
+  turns = new Turns();
+  turns.showPr(pullRequest?.thread === thread ? pullRequest.card : null);
+  turns.showSubthreads(subthreads?.of === thread ? subthreads.now : {});
+  log.events.forEach(apply);
+  turns.goOnFrom(before);
+  pointedOut = null;
+  seen += turns.news - before.news;
+  earlier.hidden = log.first <= 1;
+}
+
+function put(events: Event[], fold: HTMLElement | null = null): boolean {
+  if (!summary || !log.put(events)) return false;
+  replay();
+  const retake = () => conversation.retake(turns);
+  if (fold && scroll.sees(fold)) scroll.keep(fold, retake);
+  else scroll.resize(retake);
+  drawNow();
+  return true;
 }
 
 function setMood(thinking = false, trouble = "") {
@@ -318,28 +345,53 @@ function tellMotion() {
   onSystemMotion((lessMotion) => send({ call: "system", lessMotion }));
 }
 
+let returning: Place | null = null;
+
 function openAt(place: Place | null | undefined) {
   scroll.toBottom();
   fill();
   const node = place && !dock.isOpen && conversation.find(place.key);
   if (node) scroll.goTo(node, place.offset);
+  returning = place && !node && log.first > 1 ? place : null;
   fill();
   showLatest();
 }
 
-let wanted: { seq: number; words: string[] } | null = null;
+let wanted: { seq: number; words: string[]; isAway?: boolean } | null = null;
+
+let pointedOut: { spot: Spot; words: string[] } | null = null;
+
+function pointAgain(): HTMLElement | null {
+  if (!pointedOut) return null;
+  const { spot, words } = pointedOut;
+  const line = lineWith(conversation.reveal(spot), words);
+  openAround(line);
+  pointOut(line, words);
+  return line;
+}
+
+function pointAtNothing() {
+  pointedOut = null;
+  pointOut(null);
+}
 
 function goToWanted() {
-  const event = wanted && log.events[wanted.seq - 1];
-  if (!event) return;
-  const { words } = wanted!;
+  const event = wanted && log.at(wanted.seq);
+  if (!wanted || !event) return;
+  const { words } = wanted;
+  if (event.kind === "skipped" && !wanted.isAway) {
+    const asked = wanted;
+    return wholeTurns.bring(event.seq, (came) => {
+      if (came || wanted !== asked) return;
+      asked.isAway = true;
+      goToWanted();
+    });
+  }
   wanted = null;
   const spot = turns.spot(event);
   if (!spot) return;
-  const line = lineWith(conversation.reveal(spot), words);
-  openAround(line);
-  scroll.goTo(line, box.clientHeight / 4);
-  pointOut(line, words);
+  pointedOut = { spot, words };
+  scroll.goTo(pointAgain()!, box.clientHeight / 4);
   fill();
   showLatest();
 }
@@ -369,18 +421,20 @@ const page: Page = {
       opened.clear();
       wholeSteps.clear();
     }
+    wholeTurns.clear();
     tellClosable();
     thread = id;
-    log = new Log();
+    log = new Log(events);
     turns = new Turns();
     drawnAside = toldState = "";
-    pointOut(null);
+    pointAtNothing();
     summary = asked = started = wanted = null;
     sending = unsent;
     hasLanded = false;
-    turns.showPr(pullRequest?.thread === id ? pullRequest.card : null);
-    turns.showSubthreads(subthreads?.of === id ? subthreads.now : {});
-    add(events, next, false);
+    summary = next;
+    log.add([], next);
+    replay();
+    setMood();
     conversation.show(turns);
     seen = turns.news;
     opening = true;
@@ -398,7 +452,16 @@ const page: Page = {
     document.body.replaceChildren(drawWhole(block, ref, { send, frames }));
     tellDrawn(began);
   },
-  step: (seq, step) => wholeSteps.came(seq, step),
+  step(seq, step) {
+    wholeSteps.came(seq, step);
+    pointAgain();
+  },
+  turn(seq, events) {
+    wholeTurns.came(seq, events && put(events, conversation.foldOver(seq)) ? true : null);
+  },
+  older(events) {
+    if (put(events) && returning && scroll.following) openAt(returning);
+  },
   append(event, next, landed = null) {
     if (!thread || !summary) return;
     if (landed !== null) {
@@ -522,7 +585,7 @@ document.addEventListener(
   "pointerdown",
   () => {
     typing = false;
-    pointOut(null);
+    pointAtNothing();
     send({ call: "pressed" });
   },
   { capture: true, passive: true },

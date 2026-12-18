@@ -1,4 +1,5 @@
 import type { AppFrames } from "./app-frame.ts";
+import type { Asks, WholeSteps } from "./asks.ts";
 import type { BlockRef, Names } from "./bridge.ts";
 import { drawCard } from "./cards.ts";
 import { type IconName, el, patch, setIcon } from "./dom.ts";
@@ -6,7 +7,6 @@ import { type Item, type ItemOf, type Picture, type Turn, needsFix } from "./ite
 import { type Send, drawSaid } from "./markdown-view.ts";
 import type { Block, PullRequest, Sender } from "./proto.ts";
 import { clock, clockOn, fully } from "./time.ts";
-import type { WholeSteps } from "./whole-steps.ts";
 import * as words from "./words.ts";
 
 export interface ViewContext {
@@ -17,6 +17,7 @@ export interface ViewContext {
   readonly agent: string;
   readonly mood: words.Mood;
   readonly wholeSteps: WholeSteps;
+  readonly wholeTurns: Asks<true>;
   opened: Set<string>;
   keep(node: Element, change: () => void, isGrowing?: boolean): void;
   reading(node: Element): boolean;

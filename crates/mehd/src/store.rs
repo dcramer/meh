@@ -1,4 +1,5 @@
 mod search;
+mod turns;
 
 use crate::{
     migrate::{Failure, MigrateError, Step, migrate},
@@ -68,7 +69,7 @@ impl StoreError {
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 4] = [
+const STEPS: [Step; 6] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -96,6 +97,8 @@ const STEPS: [Step; 4] = [
     Step::Code(keep_whats_big_apart),
     Step::Sql(search::TABLES),
     Step::Code(search::note_whats_there),
+    Step::Sql(turns::TABLE),
+    Step::Code(turns::outline_whats_there),
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -265,6 +268,7 @@ impl Store {
         lift(&tx, thread, &mut event)?;
         insert_event(&tx, thread, &event)?;
         search::note(&tx, thread, &event)?;
+        turns::note(&tx, thread, &event)?;
         tx.execute(
             "UPDATE threads SET summary = ?2 WHERE id = ?1",
             params![thread.to_string(), serde_json::to_string(&summary)?],
@@ -666,7 +670,7 @@ fn said(query: &mut rusqlite::CachedStatement, thread: ThreadId) -> Result<Optio
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use meh_proto::{
         event::{ModelChoice, TurnEnd},
@@ -686,7 +690,7 @@ mod tests {
         }
     }
 
-    fn with_thread(store: &mut Store) -> (ThreadId, ProjectId) {
+    pub fn with_thread(store: &mut Store) -> (ThreadId, ProjectId) {
         let (thread, project) = (ThreadId::made_at(1), ProjectId::made_at(1));
         let worktree = Worktree {
             path: "/w".into(),
@@ -713,7 +717,9 @@ mod tests {
     fn steps_that_shipped_stay_as_they_were() {
         assert_eq!(
             crate::migrate::tests::shapes(&STEPS),
-            ["3d826390", "3d826390", "d9e10c28", "d9e10c28"],
+            [
+                "3d826390", "3d826390", "d9e10c28", "d9e10c28", "3a166ab7", "3a166ab7"
+            ],
             "add a step instead of changing one, and its shape here"
         );
     }

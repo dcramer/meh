@@ -11,7 +11,7 @@ use crate::{
 };
 use actor::{Actor, folder::nothing_lost};
 use meh_link::{
-    api::UnsavedFolder,
+    api::{TurnPage, UnsavedFolder},
     search::{Hit, Search},
     shared::Setup,
 };
@@ -26,6 +26,7 @@ use meh_proto::{
         BlobId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, SuggestionId, ThreadId,
         WaitId,
     },
+    outline::Turn,
     quota::Reading,
     thread::Summary,
 };
@@ -395,6 +396,20 @@ impl Worker {
             .shared
             .store
             .with(|store| store.after(thread, after, limit))?)
+    }
+
+    pub fn turn_page(
+        &self,
+        thread: ThreadId,
+        before: Option<u64>,
+        limit: usize,
+    ) -> Result<TurnPage> {
+        let store = &self.shared.store;
+        Ok(store.with(|store| store.turn_page(thread, before, limit))?)
+    }
+
+    pub fn turn(&self, thread: ThreadId, at: u64) -> Result<Option<Turn>> {
+        Ok(self.shared.store.with(|store| store.turn(thread, at))?)
     }
 
     pub fn summary(&self, thread: ThreadId) -> Result<Summary> {

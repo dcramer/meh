@@ -26,6 +26,7 @@ export type Item = { key: string; at: number; rev: number } & (
   | { is: "note"; text: string }
   | { is: "quiet"; text: string }
   | { is: "contact"; did: "told" | "read" | "stopped" | "started"; thread: Id; title: string; message: string }
+  | { is: "away"; seq: number; failed: number }
   | { is: "stopped"; canResume: boolean }
   | { is: "failed"; error: string }
 );

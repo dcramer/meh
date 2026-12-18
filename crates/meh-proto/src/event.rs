@@ -2,6 +2,7 @@ use crate::{
     brief::Brief,
     content::Block,
     id::{DeviceId, MessageId, ProfileId, QuestionId, SuggestionId, ThreadId, WaitId},
+    outline::Skipped,
 };
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +13,15 @@ pub struct Event {
     pub at_ms: u64,
     #[serde(flatten)]
     pub kind: EventKind,
+}
+
+impl Event {
+    pub fn last_seq(&self) -> u64 {
+        match &self.kind {
+            EventKind::Skipped(skipped) => skipped.last,
+            _ => self.seq,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -389,6 +399,7 @@ pub enum EventKind {
         why: Archived,
     },
     Restored,
+    Skipped(Skipped),
     #[serde(other)]
     Unknown,
 }

@@ -1,5 +1,5 @@
 import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Subthread, type Turn, hasEnded, isNews, isPicture, isRunning, needsFix, standsAlone } from "./items.ts";
-import type { BackgroundTask, Block, Event, Id, Live, PrCard, PullRequest, Sender, Step, SubthreadNow, Wait } from "./proto.ts";
+import type { BackgroundTask, Block, Event, FileChange, Id, Live, PrCard, PullRequest, Sender, Step, SubthreadNow, Wait } from "./proto.ts";
 import { introduction } from "./words.ts";
 
 export interface Queued {
@@ -314,6 +314,9 @@ export class Turns {
       case "restored":
         this.#say({ key, is: "note", text: "Restored from the archive." }, at, this.#between(seq));
         break;
+      case "skipped":
+        this.#skip(event, at);
+        break;
       case "renamed":
       case "pinned":
       case "unread":
@@ -337,6 +340,22 @@ export class Turns {
       block.text += live.append;
       this.#touch(turn, known);
     }
+  }
+
+  goOnFrom(before: Turns) {
+    const live = before.last?.items.findLast((item) => item.is === "said" && item.live);
+    if (live?.is !== "said") return;
+    const text = live.content.map(({ block }) => (block.type === "text" ? block.text : "")).join("");
+    this.hear({ live: "text", message: live.key, append: text }, live.at);
+  }
+
+  #skip({ seq, steps, failed, files }: Extract<Event, { kind: "skipped" }>, at: number) {
+    const turn = this.#working();
+    this.#startClock(turn, at);
+    this.#endStepGroups();
+    turn.steps += steps;
+    for (const file of files ?? []) change(turn, file, 1);
+    this.#push(turn, { key: `away ${seq}`, is: "away", seq, failed }, at);
   }
 
   #working(): Turn {
@@ -686,8 +705,10 @@ function wasForNobody({ items, leadCount, answer, end }: Turn): boolean {
 }
 
 function count(turn: Turn, step: Step | undefined, sign: 1 | -1) {
-  for (const { path, added, removed } of step?.files ?? []) {
-    const file = turn.files.get(path) ?? { added: 0, removed: 0 };
-    turn.files.set(path, { added: file.added + sign * added, removed: file.removed + sign * removed });
-  }
+  for (const file of step?.files ?? []) change(turn, file, sign);
+}
+
+function change(turn: Turn, { path, added, removed }: FileChange, sign: 1 | -1) {
+  const file = turn.files.get(path) ?? { added: 0, removed: 0 };
+  turn.files.set(path, { added: file.added + sign * added, removed: file.removed + sign * removed });
 }

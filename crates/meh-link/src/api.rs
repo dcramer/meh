@@ -16,6 +16,7 @@ use meh_proto::{
         ThreadId, WaitId,
     },
     known::Known,
+    outline::Turn,
     pr::{NewPr, PrCard, PrChange, PrDetail, PrId},
     profile::{Account, Harness, Model},
     quota::Reading,
@@ -395,8 +396,16 @@ pub enum Why {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TurnPage {
+    pub summary: Summary,
+    pub turns: Vec<Turn>,
+    pub before: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ThreadNews {
+    Turns { page: Box<TurnPage> },
     Event { event: Event },
     Live { live: Live },
     CaughtUp,
@@ -778,6 +787,16 @@ pub enum What {
         limit: usize,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         brief: bool,
+    },
+    Turns {
+        thread: ThreadId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<u64>,
+        limit: usize,
+    },
+    Turn {
+        thread: ThreadId,
+        at: u64,
     },
     Blob {
         thread: ThreadId,

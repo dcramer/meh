@@ -40,6 +40,28 @@ export class Conversation {
     this.#place();
   }
 
+  foldOver(seq: number): HTMLElement | null {
+    for (const { view } of this.#shown) {
+      const fold = view.foldOver(seq);
+      if (fold) return fold;
+    }
+    return null;
+  }
+
+  retake(turns: Turns) {
+    const heights = new Map(this.#turns?.all.map((turn, at) => [turn.key, this.#heights[at]!]));
+    const places = new Map(turns.all.map((turn, at) => [turn.key, at]));
+    this.#turns = turns;
+    turns.changes();
+    this.#heights = turns.all.map((turn) => heights.get(turn.key) ?? guess(turn, this.#width));
+    this.#release(this.#shown.filter(({ view }) => !places.has(view.turn.key)));
+    for (const shown of this.#shown) {
+      shown.at = places.get(shown.view.turn.key)!;
+      shown.view.take(turns.all[shown.at]!);
+    }
+    if (turns.last) this.#bring(turns.all.length - 1);
+  }
+
   update(isKnown = false) {
     const all = this.#turns?.all ?? [];
     for (const turn of this.#turns?.changes() ?? []) {

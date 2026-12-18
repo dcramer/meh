@@ -55,6 +55,7 @@ impl Opening {
             meh.screen = screen,
             meh.panel = (!panel.is_empty()).then_some(panel.as_str()),
             meh.events = Empty,
+            meh.was_here = Empty,
         );
         Self {
             span,
@@ -80,6 +81,10 @@ impl Opening {
                 meh.bytes = Empty,
             )
         })
+    }
+
+    pub fn was_here(&self, was_here: bool) {
+        self.span.record("meh.was_here", was_here);
     }
 
     pub fn has_events(&self, count: usize) {

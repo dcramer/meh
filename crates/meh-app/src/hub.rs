@@ -5,6 +5,7 @@ use gpui_kit::*;
 use meh_client::sidebar::State;
 use meh_client::{
     changes::{Change, Shown},
+    copies::{Copies, Limits},
     crowd::Crowd,
     devices,
     link::{Asked, Link, Network, Told},
@@ -55,6 +56,11 @@ pub struct Problem {
     pub again: Option<Change>,
 }
 
+const COPIES: Limits = Limits {
+    early: 200,
+    bytes: 16 << 20,
+};
+
 pub struct Hub {
     folder: Folder,
     pub prefs: Prefs,
@@ -63,6 +69,7 @@ pub struct Hub {
     network: Network,
     pub link: Option<Link>,
     pub index: Shown,
+    pub copies: Copies,
     crowd: Option<Crowd>,
     new_threads: Starting,
     pub status: Status,
@@ -116,6 +123,7 @@ impl Hub {
             network,
             link: None,
             index: Shown::default(),
+            copies: Copies::new(COPIES),
             crowd: Crowd::pretended(),
             new_threads: Starting::default(),
             status: Status::Connecting,
@@ -211,6 +219,7 @@ impl Hub {
         self.prefs.device = Some(self.device);
         (self.prefs.wsl, self.prefs.thread) = (wsl, None);
         self.index = Shown::default();
+        self.copies.forget();
         self.new_threads.clear();
         self.pair(paired, cx);
         Ok(())
@@ -350,6 +359,7 @@ impl Hub {
             Told::News(News::Alert { thread, why, text }) => self.alert(thread, why, &text, cx),
             Told::News(news) => {
                 let settings = matches!(news, News::All { .. } | News::State { .. });
+                let is_back = matches!(news, News::All { .. });
                 self.status = Status::Online;
                 (self.start_failed, self.gone_since) = (None, None);
                 self.tried = true;
@@ -366,6 +376,7 @@ impl Hub {
                 self.learn_addresses(cx);
                 self.clear_answered(cx);
                 self.send_builds(cx);
+                self.keep_copies(is_back);
             }
             Told::Offline(_) if self.starting => {}
             Told::Offline(why) => {
@@ -386,6 +397,15 @@ impl Hub {
             }
         }
         cx.notify();
+    }
+
+    fn keep_copies(&self, is_back: bool) {
+        if is_back {
+            self.copies.try_again();
+        }
+        if let Some(link) = &self.link {
+            self.copies.keep_up(link, &self.index);
+        }
     }
 
     fn follow_settings(&mut self, cx: &mut Context<Self>) {

@@ -5,7 +5,7 @@ use std::sync::{LazyLock, RwLock};
 
 const LONGEST: usize = 400;
 
-const FACTS: [&str; 40] = [
+const FACTS: [&str; 41] = [
     "code.file.path",
     "code.function.name",
     "code.line.number",
@@ -32,6 +32,7 @@ const FACTS: [&str; 40] = [
     "meh.panel",
     "meh.screen",
     "meh.script_ms",
+    "meh.was_here",
     "network.protocol.version",
     "otel.kind",
     "otel.status_code",

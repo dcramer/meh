@@ -293,7 +293,7 @@ impl Shell {
             }));
         }
         window.on_window_should_close(cx, |_, cx| leaving::may_close(cx));
-        let page = page::Page::new(window, cx);
+        let page = page::Page::new(hub.read(cx).copies.clone(), window, cx);
         watching.push(cx.observe_in(&page, window, |shell, _, window, cx| {
             shell.things_changed(window, cx);
             cx.notify();
@@ -1027,7 +1027,10 @@ impl Shell {
                 self.escape.forget_to_ask();
                 cx.notify();
             }
-            Said::NeedEvents { .. } | Said::NeedStep { .. } | Said::Drawn { .. } => {}
+            Said::NeedEvents { .. }
+            | Said::NeedStep { .. }
+            | Said::NeedTurn { .. }
+            | Said::Drawn { .. } => {}
         }
     }
 

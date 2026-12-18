@@ -119,7 +119,8 @@ ui.load              open thread                      the app, with how many eve
 
 `open panel` says which in `meh.panel`, and `update panel` is one that was already there. `open page`, `open block`
 and `open search` are a web page in the panel, something large from a thread, and a search. What's left before it
-shows ends as `cancelled`. In an `open thread` whose events the app still had, it's drawn first and caught up after.
+shows ends as `cancelled`. In an `open thread` that the app still had or had loaded early, `meh.was_here` is true: it's
+drawn first and caught up after.
 
 Anything that takes over 500 ms also logs `slow to show`, with `meh.took_ms`. To see those:
 `./dev trace --log slow to show`. A new screen gets this from `Opening` in

@@ -1,4 +1,5 @@
 import { el, icon, inUse, patch, setIcon } from "./dom.ts";
+import { AwayView } from "./away-view.ts";
 import { GalleryView } from "./gallery.ts";
 import { CardView, type ItemView, LineView, PlanView, type ViewContext, drawParts } from "./item-view.ts";
 import { type Item, type ItemOf, type Stretch, type Subthread, type Turn, answersOf, isRunning, lead, runningNow, stretches } from "./items.ts";
@@ -17,7 +18,7 @@ type Drawn = { view: ItemView; rev: number };
 
 export class TurnView {
   readonly el: HTMLElement;
-  readonly turn: Turn;
+  turn: Turn;
   nodes: HTMLElement[] = [];
   #context: ViewContext;
   #items = new Map<string, Drawn>();
@@ -35,6 +36,12 @@ export class TurnView {
     this.el = el("section", { class: "turn", key: turn.key });
   }
 
+  foldOver(seq: number): HTMLElement | null {
+    const away = this.turn.items.find((item) => item.is === "away" && item.seq === seq);
+    const over = away && stretches(this.turn).find((stretch) => stretch.work.has(away));
+    return (over && this.#folds.get(`work ${over.key}`)?.el) ?? null;
+  }
+
   view(key: string): HTMLElement | undefined {
     return this.#items.get(key)?.view.el;
   }
@@ -50,6 +57,13 @@ export class TurnView {
     if (step) view?.update(item, this.turn);
     view?.showWhole?.();
     return view?.el ?? this.el;
+  }
+
+  take(turn: Turn) {
+    this.turn = turn;
+    this.#rev = -1;
+    for (const drawn of this.#items.values()) drawn.rev = -1;
+    this.sync();
   }
 
   sync(news = false) {
@@ -93,6 +107,7 @@ export class TurnView {
     const all = stretches(turn);
     const isOver = !!all.length && all.every((stretch) => stretch.settled);
     const folds = new Set<string>();
+    let isAway = false;
     for (const stretch of all) {
       const key = `work ${stretch.key}`;
       if (!stretch.settled) this.#going.add(key);
@@ -104,6 +119,8 @@ export class TurnView {
       }
       for (const item of stretch.items) {
         if ((!open && stretch.work.has(item)) || isElsewhere(item)) continue;
+        if (item.is === "away" && isAway) continue;
+        isAway ||= item.is === "away";
         if (isOver && item === lastWord(turn, all)) nodes.push(...this.#drawMade(news));
         const node = this.#item(item, news);
         node.classList.toggle("past", stretch.work.has(item));
@@ -148,11 +165,16 @@ export class TurnView {
   #fold(key: string, stretch: Stretch, open: boolean): HTMLElement {
     let fold = this.#folds.get(key);
     if (!fold) {
-      const made: Fold = new Fold(this.#context, () => this.#toggle(made, key));
+      const made: Fold = new Fold(this.#context, () => this.#toggle(made, key), () => this.#fetch());
       this.#folds.set(key, (fold = made));
     }
     fold.show(this.turn.quiet ? words.nothingForYou(this.turn) : words.worked(stretch), stretch.work.size > 0, open);
     return fold.el;
+  }
+
+  #fetch() {
+    const away = this.turn.items.find((item) => item.is === "away");
+    if (away?.is === "away") this.#context.wholeTurns.bring(away.seq, () => {});
   }
 
   #openRunning() {
@@ -230,6 +252,8 @@ export class TurnView {
       case "said":
       case "reply":
         return new MessageView(item, context);
+      case "away":
+        return new AwayView(item, context);
       case "steps":
         return new StepsView(item, context);
       case "gallery":
@@ -261,9 +285,10 @@ class Fold {
   #said = el("span");
   #button: HTMLButtonElement;
 
-  constructor(context: ViewContext, toggle: () => void) {
+  constructor(context: ViewContext, toggle: () => void, near: () => void) {
     this.#context = context;
     this.#button = el("button", { class: "act", onclick: toggle }, this.#said, icon("opens"));
+    this.#button.addEventListener("pointerenter", near);
     this.el = el("div", { class: "entry fold" }, this.#button);
   }
 
