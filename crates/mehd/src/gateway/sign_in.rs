@@ -13,6 +13,7 @@ use url::{Host, Url};
 pub const NOT_OPEN: &str = "that sign-in isn't open any more. Start again";
 const MARGIN_MS: u64 = 20 * 60 * 1000;
 const LARGEST: usize = 256 * 1024;
+const STAYS_SIGNED_IN: &str = "offline_access";
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -117,6 +118,14 @@ struct Issuer {
     #[serde(default)]
     code_challenge_methods_supported: Vec<String>,
     authorization_response_iss_parameter_supported: Option<bool>,
+    scopes_supported: Option<Vec<String>>,
+}
+
+impl Issuer {
+    fn can_stay_signed_in(&self) -> bool {
+        let scopes = self.scopes_supported.iter().flatten();
+        scopes.into_iter().any(|scope| scope == STAYS_SIGNED_IN)
+    }
 }
 
 #[derive(Deserialize)]
@@ -167,6 +176,13 @@ impl SignIns {
             scopes
                 .filter(|scopes| !scopes.is_empty())
                 .map(|scopes| scopes.join(" "))
+        });
+        let scope = scope.map(|scope| {
+            if found.can_stay_signed_in() && !stays_signed_in(&scope) {
+                format!("{scope} {STAYS_SIGNED_IN}")
+            } else {
+                scope
+            }
         });
         let client = self
             .register(&at, &found, &redirect, scope.as_deref())
@@ -476,6 +492,10 @@ fn unreachable(at: &Url) -> Error {
     Error::Unreachable(at.host_str().unwrap_or("it").to_owned())
 }
 
+fn stays_signed_in(scope: &str) -> bool {
+    scope.split(' ').any(|scope| scope == STAYS_SIGNED_IN)
+}
+
 fn is_same(one: &str, other: &str) -> bool {
     one.trim_end_matches('/') == other.trim_end_matches('/')
 }
@@ -573,6 +593,7 @@ mod tests {
         pkce: Vec<String>,
         registers: bool,
         also_says: Value,
+        scope: String,
     }
 
     async fn mcp(State(server): State<Server>, headers: HeaderMap) -> impl IntoResponse {
@@ -580,7 +601,10 @@ mod tests {
             return (StatusCode::OK, [(WWW_AUTHENTICATE, String::new())]);
         }
         let metadata = format!("{}/its-metadata", server.at);
-        let challenge = format!("Bearer resource_metadata=\"{metadata}\", scope=\"read write\"");
+        let challenge = format!(
+            "Bearer resource_metadata=\"{metadata}\", scope=\"{}\"",
+            server.scope
+        );
         (StatusCode::UNAUTHORIZED, [(WWW_AUTHENTICATE, challenge)])
     }
 
@@ -648,6 +672,7 @@ mod tests {
             pkce: vec!["S256".into()],
             registers: true,
             also_says: json!({}),
+            scope: "read write".into(),
         };
         change(&mut server);
         let router = Router::new()
@@ -733,6 +758,41 @@ mod tests {
         let back = format!("{REDIRECT}?code=c&state={state}&iss=https://evil.example");
         assert!(sign_ins.finish(attempt, &back).await.is_err());
         assert!(server.asked.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_asks_to_stay_where_it_can() {
+        let sign_ins = SignIns::default();
+        for (challenge, listed, asked) in [
+            (
+                "read",
+                json!(["read", "offline_access"]),
+                "read offline_access",
+            ),
+            (
+                "offline_access read",
+                json!(["offline_access"]),
+                "offline_access read",
+            ),
+            ("read", json!(["read"]), "read"),
+            ("read", json!(null), "read"),
+            ("", json!(["offline_access"]), ""),
+        ] {
+            let server = serve(|server| {
+                server.scope = challenge.into();
+                server.also_says = json!({"scopes_supported": listed});
+            });
+            let address = format!("{}/mcp", server.await.at);
+            let (url, _) = sign_ins.begin(&address, REDIRECT.into()).await.unwrap();
+            let asks: BTreeMap<_, _> = Url::parse(&url)
+                .unwrap()
+                .query_pairs()
+                .into_owned()
+                .collect();
+            let get = |name: &str| asks.get(name).map(String::as_str);
+            assert_eq!(get("scope"), Some(asked).filter(|asked| !asked.is_empty()));
+            assert_eq!(get("prompt"), None);
+        }
     }
 
     #[tokio::test]
