@@ -670,6 +670,33 @@ pub fn seems_signed_in(of: Harness) -> bool {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SignOfASignIn {
+    is_kept: bool,
+    account: Option<String>,
+}
+
+pub fn sign_of_a_sign_in(of: Harness, own: Option<&Path>) -> SignOfASignIn {
+    let folder = own.map_or_else(|| settings_folder(of), Path::to_owned);
+    match of {
+        Harness::ClaudeCode => {
+            let about = own.map_or_else(|| folder_from("CLAUDE_CONFIG_DIR", ""), Path::to_owned);
+            let about = std::fs::read(about.join(".claude.json")).unwrap_or_default();
+            let about: Value = serde_json::from_slice(&about).unwrap_or_default();
+            let account = about["oauthAccount"]["accountUuid"].as_str();
+            SignOfASignIn {
+                is_kept: folder.join(".credentials.json").is_file(),
+                account: account.map(str::to_owned),
+            }
+        }
+        Harness::Codex => SignOfASignIn {
+            is_kept: folder.join("auth.json").is_file(),
+            account: None,
+        },
+        Harness::Antigravity => SignOfASignIn::default(),
+    }
+}
+
 fn has_another_way_into_claude(settings: &[u8], shell: impl Fn(&str) -> Option<String>) -> bool {
     let settings: Value = serde_json::from_slice(settings).unwrap_or_default();
     let is_set = |name: &str| {

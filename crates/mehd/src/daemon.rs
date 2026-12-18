@@ -43,6 +43,7 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 
 const NETWORK: Duration = Duration::from_secs(20);
 const ACCOUNTS: Duration = Duration::from_secs(30 * 60);
+const GLANCE: Duration = Duration::from_secs(5);
 const TRY_AGAIN: Duration = Duration::from_secs(10);
 const ASK_THE_SHELL_AGAIN: Duration = Duration::from_secs(60);
 
@@ -390,6 +391,7 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
     let mut looked = None;
     loop {
         let used = desk.used_agents();
+        let signs = desk.signs_of_sign_ins();
         installer.expect(&used);
         desk.show_agents();
         let mut installing = JoinSet::new();
@@ -420,11 +422,13 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
         let here = installer.now().installed;
         if looked
             .as_ref()
-            .is_none_or(|(at, them): &(Instant, _)| *them != here || at.elapsed() >= ACCOUNTS)
+            .is_none_or(|(at, them, its): &(Instant, _, _)| {
+                *them != here || *its != signs || at.elapsed() >= ACCOUNTS
+            })
         {
             desk.look_for_accounts().await;
             desk.set_trouble(doctor::problems().await);
-            looked = Some((Instant::now(), here));
+            looked = Some((Instant::now(), here, signs.clone()));
         }
         let rest = if ready { ACCOUNTS } else { wait };
         wait = if ready {
@@ -439,6 +443,11 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
                 () = &mut sleep => break,
                 () = desk.agents_changed() => {
                     if desk.used_agents() != used {
+                        break;
+                    }
+                }
+                () = tokio::time::sleep(GLANCE) => {
+                    if desk.signs_of_sign_ins() != signs || desk.used_agents() != used {
                         break;
                     }
                 }
@@ -561,6 +570,7 @@ fn owner(
                     "linked": desk.is_linked(),
                     "path": search_path::answer(),
                     "agents": desk.info(),
+                    "own_sign_ins": desk.own_sign_ins(),
                     "running": desk.worker().all().map_err(|error| error.to_string())?
                         .values().filter(|(_, summary)| summary.now().is_running()).count(),
                 })),

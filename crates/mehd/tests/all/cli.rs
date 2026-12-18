@@ -34,6 +34,9 @@ while IFS= read -r line; do
     *'"method":"ask"'*) result='"A title"' ;;
     *) result='{}' ;;
   esac
+  case "$line" in
+    *'"method":"inspect"'*) [ ! -e "$HOME/signed-out" ] || result='{"account":{},"models":[]}' ;;
+  esac
   [ -z "$id" ] || printf '{"id":%s,"result":%s}\n' "$id" "$result"
 done
 "#;
@@ -467,6 +470,48 @@ fn both_programs_say_their_version_and_what_they_are_for() {
         let script = place.done(&format!("meh completions {shell}")).out;
         assert!(script.contains("MEH_COMPLETE"), "{script}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn signing_in_or_out_outside_meh_is_noticed() {
+    let place = Place::new();
+    let signed_out = place.folder.join("home/signed-out");
+    let about_the_account = place.folder.join("home/.claude.json");
+    std::fs::write(&signed_out, "").unwrap();
+    let place = place.start_as_a_gateway().await;
+    let (client, _) = place.client("app").await;
+    let profile = Op::Profile {
+        id: ProfileId::made_at(now_ms()),
+        harness: Harness::ClaudeCode,
+        account: Account::Subscription {
+            email: Some("dana@acme.dev".into()),
+            plan: Some("max".into()),
+        },
+    };
+    place.change(&client, [profile]).await;
+    let has_asked = |_: &Said| {
+        let heard = std::fs::read_to_string(place.folder.join("home/heard"));
+        heard.is_ok_and(|heard| heard.contains(r#""method":"inspect""#))
+    };
+    place.until("meh profile", has_asked).await;
+    let says = |words: &'static str| move |said: &Said| said.out.contains(words);
+    place
+        .until("meh doctor", says(", with no sign-in of its own"))
+        .await;
+    assert!(!place.done("meh profile").out.contains("atlas"));
+
+    std::fs::remove_file(&signed_out).unwrap();
+    let account = json!({"oauthAccount": {"accountUuid": "dana"}});
+    std::fs::write(&about_the_account, account.to_string()).unwrap();
+    place.until("meh profile", says("atlas")).await;
+    place
+        .until("meh doctor", says("(Claude Code), signed in\n"))
+        .await;
+
+    std::fs::write(&signed_out, "").unwrap();
+    std::fs::write(&about_the_account, "{}").unwrap();
+    let is_gone = |said: &Said| !said.out.contains("atlas");
+    place.until("meh profile", is_gone).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

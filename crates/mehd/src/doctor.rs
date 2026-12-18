@@ -1,6 +1,7 @@
 use crate::{
     adapter::agents::Programs,
     config::{Config, Role},
+    desk::OwnSignIn,
     door,
     home::Home,
     install, log,
@@ -10,7 +11,7 @@ use crate::{
 use meh_link::api::{Diagnosis, WorkerInfo};
 use meh_proto::profile::Harness;
 use serde_json::{Value, json};
-use std::{path::Path, process::Stdio, time::Duration};
+use std::{collections::BTreeMap, path::Path, process::Stdio, time::Duration};
 use tokio::process::Command;
 
 pub type Check = (bool, String);
@@ -43,7 +44,22 @@ fn git_is_recent(version: &str) -> bool {
     (parts.next(), parts.next()) >= (Some(2), Some(20))
 }
 
-async fn tools(programs: &Programs, info: Option<WorkerInfo>, path: Option<&str>) -> Vec<Check> {
+fn about_its_sign_in(own: Option<OwnSignIn>) -> &'static str {
+    match own {
+        None => "",
+        Some(OwnSignIn::Nobody) => ", with no sign-in of its own",
+        Some(OwnSignIn::WithoutAProfile) => ", signed in with an account that has no profile",
+        Some(OwnSignIn::WithAProfile) => ", signed in",
+        Some(OwnSignIn::Refused) => ", signed in, but its maker refused that",
+    }
+}
+
+async fn tools(
+    programs: &Programs,
+    info: Option<WorkerInfo>,
+    own_sign_ins: &BTreeMap<String, OwnSignIn>,
+    path: Option<&str>,
+) -> Vec<Check> {
     let mut checks = vec![];
     match version(Path::new("git"), path).await {
         Some(git) if git_is_recent(&git) => checks.push((true, git)),
@@ -64,7 +80,10 @@ async fn tools(programs: &Programs, info: Option<WorkerInfo>, path: Option<&str>
         let is_coming = info.installing.iter().flatten().any(|its| its == name);
         let check = match program {
             Some(program) => match version(&program.path, path).await {
-                Some(version) => (true, format!("{name}: {version}")),
+                Some(version) => {
+                    let sign_in = about_its_sign_in(own_sign_ins.get(name).copied());
+                    (true, format!("{name}: {version}{sign_in}"))
+                }
                 None => (false, format!("{name} is installed, but it doesn't start")),
             },
             None if is_coming => {
@@ -159,10 +178,12 @@ pub async fn check(home: &Home) -> Vec<Check> {
     let socket = home.0.join("run/mehd.sock");
     let status =
         meh_telemetry::blocking(move || door::ask(&socket, None, "status", Value::Null)).await;
-    let (mut info, mut path) = (None, None);
+    let (mut info, mut path, mut own_sign_ins) = (None, None, BTreeMap::new());
     match status {
         Ok(Ok(status)) => {
             info = serde_json::from_value(status["agents"].clone()).ok();
+            own_sign_ins =
+                serde_json::from_value(status["own_sign_ins"].clone()).unwrap_or_default();
             path = serde_json::from_value::<Option<Answer>>(status["path"].clone())
                 .ok()
                 .flatten();
@@ -218,7 +239,7 @@ pub async fn check(home: &Home) -> Vec<Check> {
     if config.belongs_to().is_some() {
         checks.extend(path.iter().map(about));
         let path = path.as_ref().map(|answer| answer.path.as_str());
-        checks.extend(tools(&install::programs(home), info, path).await);
+        checks.extend(tools(&install::programs(home), info, &own_sign_ins, path).await);
     }
     checks
 }

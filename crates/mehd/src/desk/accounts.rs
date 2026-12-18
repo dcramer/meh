@@ -1,7 +1,8 @@
 use super::{Desk, Held};
 use crate::{
     adapter::{Cloud, SignIn},
-    install, log_error, now_ms, search_path,
+    install::{self, SignOfASignIn},
+    log_error, now_ms, search_path,
     secrets::{chatgpt_name, cloud_name, is_chatgpt, key_name, key_of},
     terminal::Start,
     words::say,
@@ -71,7 +72,56 @@ impl Place {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OwnSignIn {
+    Nobody,
+    WithoutAProfile,
+    WithAProfile,
+    Refused,
+}
+
+pub type SignsOfSignIns = Vec<(Harness, Option<PathBuf>, SignOfASignIn)>;
+
 impl Desk {
+    pub fn signs_of_sign_ins(&self) -> SignsOfSignIns {
+        let places: Vec<_> = {
+            let held = self.0.held.lock().unwrap();
+            let own = held.places.iter().filter(|place| !place.as_it_is);
+            own.map(|place| (place.harness, place.folder.clone()))
+                .collect()
+        };
+        let signs = places.into_iter().map(|(harness, folder)| {
+            let sign = install::sign_of_a_sign_in(harness, folder.as_deref());
+            (harness, folder, sign)
+        });
+        signs.collect()
+    }
+
+    pub fn own_sign_ins(&self) -> BTreeMap<String, OwnSignIn> {
+        let held = self.0.held.lock().unwrap();
+        let about = |of: Harness| {
+            let its = held.places.iter().filter(|place| place.harness == of);
+            let found: Vec<_> = its.filter(|place| place.account.is_some()).collect();
+            let has_a_profile = |place: &&&Place| {
+                let mut profiles = held.state.profiles.values();
+                profiles.any(|profile| place.is_for(profile))
+            };
+            let known: Vec<_> = found.iter().filter(has_a_profile).collect();
+            if found.is_empty() {
+                OwnSignIn::Nobody
+            } else if known.is_empty() {
+                OwnSignIn::WithoutAProfile
+            } else if known.iter().all(|place| place.refused) {
+                OwnSignIn::Refused
+            } else {
+                OwnSignIn::WithAProfile
+            }
+        };
+        let all = Harness::ALL.into_iter();
+        all.map(|of| (of.name().to_owned(), about(of))).collect()
+    }
+
     pub async fn look_for_accounts(&self) -> Vec<FoundAccount> {
         let mut places = {
             let held = self.0.held.lock().unwrap();
@@ -106,6 +156,13 @@ impl Desk {
                 let is_new =
                     place.as_it_is || signed_in.contains(&(place.harness, place.folder.clone()));
                 place.refused = held.refused && !is_new;
+                if held.account != place.account {
+                    tracing::info!(
+                        "gen_ai.agent.name" = place.harness.name(),
+                        is_signed_in = place.account.is_some(),
+                        "an agent's sign-in changed"
+                    );
+                }
                 held.clone_from(place);
             }
         }
