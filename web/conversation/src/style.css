@@ -66,7 +66,7 @@ main { max-width: 700px; margin: 0 auto; padding-top: 4px; padding-bottom: calc(
 
 .log { padding-top: 24px; --hang: calc(-1 * var(--bleed)); }
 :is(.codebox, .plan, .card, .app, .made, .output > .code) { margin-inline: var(--hang, 0px); }
-:is(.you .what, .card > *) { --hang: 0px; }
+:is(.you .what, .theirs .what, .card > *) { --hang: 0px; }
 .you .what { --ground: var(--raise-2); --chip: var(--raise-3); }
 .turn { contain: layout style; padding-bottom: 28px; }
 .turn:has(> :only-child:is(.line, .fold)) { padding-bottom: 10px; }
@@ -81,19 +81,30 @@ main { max-width: 700px; margin: 0 auto; padding-top: 4px; padding-bottom: calc(
 .what { display: flex; flex-direction: column; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
 .words { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .words:empty { display: none; }
-.from { font-size: 12px; line-height: 18px; color: var(--quiet); }
 .you .what { color: var(--text); background: var(--raise); border-radius: 12px; padding: 8px var(--bleed); margin: 0 calc(-1 * var(--bleed)) 0 auto; gap: 8px; width: fit-content; max-width: 80%; }
-.theirs .what { background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--body); }
 .you .words { text-wrap: balance; }
 .you .words p { text-wrap: inherit; }
-.you .from { margin-bottom: -6px; }
 .words.cut { max-height: calc(12 * 1.6em); overflow: hidden; }
+.theirs { --shown: 120px; }
+.theirs .what { gap: 8px; padding-left: var(--indent); }
+.theirs .from { display: grid; grid-template-columns: var(--mark) minmax(0, 1fr); gap: 6px; margin: 0 0 -4px calc(-6px - var(--mark) - var(--indent)); font-size: 13px; line-height: 20px; color: var(--quiet); }
+.from > :last-child { display: flex; gap: 0.3em; min-width: 0; white-space: nowrap; }
+.from .link { overflow: hidden; text-overflow: ellipsis; color: var(--text); font-weight: 600; text-decoration: none; }
+.from .link:hover { text-decoration: underline; }
+.from .link:focus-visible { outline-offset: -2px; }
+.theirs .words.cut { max-height: var(--shown); mask-image: linear-gradient(#000 calc(var(--shown) - 28px), transparent var(--shown)); }
+.cut .past, .cut .past ~ *, .cut .md:has(> .past) ~ .md { display: none; }
+.theirs:not(.task) .words { font-size: 13px; line-height: 20px; }
+.theirs:not(.task) :is(.words, .md) { gap: 8px; }
+.theirs:not(.task) .words :not(pre, .link) > code { display: inline-block; max-width: 100%; vertical-align: bottom; padding: 0; background: none; color: inherit; font-size: 12px; }
+.theirs:not(.task) .md :is(h2, h3, h4, h5, h6) { margin: 4px 0 -4px; font-size: 13px; line-height: 20px; color: var(--text); }
+.task { --shown: 288px; padding-bottom: 24px; }
 .what > .asked { font-size: 13px; line-height: 20px; color: var(--quiet); }
 .asked .md { gap: 8px; }
 .what > .link { font-size: 13px; color: var(--quiet); align-self: flex-start; }
 
 .entry.line { display: grid; grid-template-columns: var(--mark) minmax(0, 1fr); gap: 6px; margin-left: calc(-6px - var(--mark)); font-size: 13px; line-height: 20px; color: var(--quiet); overflow-wrap: anywhere; }
-.line .mark { display: flex; padding-top: 3px; }
+:is(.line, .from) .mark { display: flex; padding-top: 3px; }
 .line .button { height: 26px; margin: -3px 0 -3px 6px; }
 .line .code { margin: 8px var(--hang) 0; }
 
@@ -431,6 +442,8 @@ kbd { font: 600 12px/20px var(--mono); color: var(--quiet); background: var(--ke
 @media (max-width: 520px) {
   :root { --bleed: 10px; }
   .entry.line { margin-left: 0; }
+  .theirs .what { padding-left: calc(6px + var(--mark)); }
+  .theirs .from { margin-left: calc(-6px - var(--mark)); }
   .scroll { padding: 0 16px; }
   .tray, .dock { left: calc(16px - var(--bleed)); right: calc(16px - var(--bleed)); }
 }

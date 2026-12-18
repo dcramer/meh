@@ -68,6 +68,7 @@ export class Turns {
   #hasPr: Turn | null = null;
   #worked: Turn | null = null;
   #finishedAt: number | null = null;
+  #awaitsTask = false;
 
   get last(): Turn | undefined {
     return this.all.at(-1);
@@ -104,6 +105,9 @@ export class Turns {
     const { seq, at_ms: at } = event;
     const key = String(seq);
     switch (event.kind) {
+      case "created":
+        this.#awaitsTask = !!event.parent;
+        break;
       case "user_message": {
         const { id, device, from: sender } = event;
         const message: Queued = { id, from: device === null ? "thread" : "you", ...(sender && { sender }), content: withoutIntroduction(event.content, sender), seq };
@@ -388,7 +392,9 @@ export class Turns {
     this.#goesOn();
     const turn = this.#taking(messages[0]!.seq);
     for (const { id, from, sender, content, seq, answers } of messages) {
-      const message = { key: answers ? `answer ${id}` : id, is: "message", from, ...(sender && { sender }), content: place(content, seq) } as const;
+      const isTask = this.#awaitsTask && from === "thread";
+      this.#awaitsTask = false;
+      const message = { key: answers ? `answer ${id}` : id, is: "message", from, ...(sender && { sender }), ...(isTask && { isTask }), content: place(content, seq) } as const;
       if (!answers) {
         this.#say(message, at, turn);
         continue;

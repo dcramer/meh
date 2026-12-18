@@ -1,5 +1,5 @@
 import { drawCard } from "./cards.ts";
-import { el } from "./dom.ts";
+import { el, icon } from "./dom.ts";
 import { Tiles } from "./gallery.ts";
 import { type ItemView, type ViewContext, drawSender, row } from "./item-view.ts";
 import { type Item, type ItemOf, type Placed, answersOf, isPicture } from "./items.ts";
@@ -7,7 +7,9 @@ import { MarkdownView, copyButton, drawSaid } from "./markdown-view.ts";
 import { clock, fully } from "./time.ts";
 import { asks } from "./words.ts";
 
-const LINES_BEFORE_CUT = 12;
+const SHORT = { chars: 300, lines: 6 };
+const HIDES_AT_LEAST = { yours: 2, theirs: 60 };
+const NOT_WORDS = ".md > :not(p, ul, ol, blockquote, h2, h3, h4, h5, h6)";
 
 export class MessageView implements ItemView {
   readonly el: HTMLElement;
@@ -18,17 +20,17 @@ export class MessageView implements ItemView {
   #rest: Tiles | null = null;
   #drawn = 0;
   #said = "";
-  #yours: boolean;
+  #whose: "yours" | "theirs" | "agents";
   #more: HTMLElement | null = null;
 
   constructor(item: ItemOf<"message" | "said" | "reply">, context: ViewContext) {
     this.#context = context;
     this.#key = item.key;
-    this.#yours = item.is === "message";
+    this.#whose = item.is !== "message" ? "agents" : item.from === "you" ? "yours" : "theirs";
     const answers = answersOf(item);
-    this.el = row(item, item.is === "message" && item.from === "thread" && el("p", { class: "from" }, ...drawSender(item.sender, context.send)), answers !== null && this.#asked(answers.question), this.#words);
-    this.el.classList.add(item.is === "message" ? "you" : "agent");
-    this.el.classList.toggle("theirs", item.is === "message" && item.from === "thread");
+    this.el = row(item, item.is === "message" && item.from === "thread" && el("p", { class: "from" }, el("span", { class: "mark" }, icon("heard")), el("span", {}, ...drawSender(item.sender, context.send))), answers !== null && this.#asked(answers.question), this.#words);
+    this.el.classList.add({ yours: "you", theirs: "theirs", agents: "agent" }[this.#whose]);
+    this.el.classList.toggle("task", item.is === "message" && !!item.isTask);
     this.el.firstElementChild!.append(copyButton(context.send, () => this.#said, "Copy message"));
     this.update(item);
   }
@@ -78,7 +80,7 @@ export class MessageView implements ItemView {
   }
 
   fit() {
-    if (!this.#yours) return;
+    if (this.#whose !== "yours") return;
     const what = this.el.lastElementChild as HTMLElement;
     what.style.width = "";
     if (this.#rest || what.querySelector(":scope > .card, .md > :not(p)")) return;
@@ -117,12 +119,20 @@ export class MessageView implements ItemView {
     return node;
   }
 
+  #endBeforeWhatDoesntFit() {
+    const { bottom } = this.#words.getBoundingClientRect();
+    const isHalfIn = (block: Element) => block.previousElementSibling !== null && block.getBoundingClientRect().bottom > bottom;
+    [...this.#words.querySelectorAll(NOT_WORDS)].find(isHalfIn)?.classList.add("past");
+  }
+
   #cut() {
     const { opened, keep } = this.#context;
     const key = `whole ${this.#key}`;
-    if (!this.#yours || opened.has(key) || (this.#said.length < 300 && this.#said.split("\n").length <= LINES_BEFORE_CUT)) return;
+    if (this.#whose === "agents" || opened.has(key)) return;
+    if (this.#said.length < SHORT.chars && this.#said.split("\n").length <= SHORT.lines) return;
     this.#words.classList.add("cut");
-    if (this.#words.scrollHeight <= this.#words.clientHeight + 1) return this.#words.classList.remove("cut");
+    if (this.#words.scrollHeight < this.#words.clientHeight + HIDES_AT_LEAST[this.#whose]) return this.#words.classList.remove("cut");
+    if (this.#whose === "theirs") this.#endBeforeWhatDoesntFit();
     this.#more = el("button", { class: "link", onclick: () => keep(this.#words, () => this.showWhole()) }, "Show all");
     this.#words.after(this.#more);
   }

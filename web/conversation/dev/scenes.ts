@@ -99,6 +99,14 @@ function scene(title: string, lines: Line[], now: number, more: Partial<Summary>
 }
 
 const INSTALLS = { windows: "01JTHREADINSTALLWINDOWS000", linux: "01JTHREADINSTALLLINUX00000", macos: "01JTHREADINSTALLMACOS00000" };
+const RELEASE = "01JTHREADRELEASE0000000000";
+
+const tasked = ({ events, ...rest }: Scene): Scene => ({
+  ...rest,
+  summary: { ...rest.summary, parent: RELEASE },
+  events: events.map((event) => (event.kind === "created" ? { ...event, parent: RELEASE } : event)),
+});
+
 const handedOut: Line[] = [
   [12, { kind: "user_message", id: "m1", device: DESK, content: text("Check that 2.5 installs everywhere, and fix what doesn't.") }],
   [12, { kind: "turn_started" }],
@@ -313,6 +321,34 @@ export function scenes(now: number): Record<string, Scene> {
       [4, { kind: "subthread_finished", thread: INSTALLS.macos, summary: "Stopped.", end: "stopped" }],
       [3, { kind: "user_message", id: "t2", device: null, queued: true, from: { thread: INSTALLS.linux, title: "Install on Linux" }, content: text('From the thread "Install on Linux", not the person:\n\nThe .deb installs. Do you want the tarball checked too?') }],
     ], now, { running: true }),
+
+    heard: scene("Fix the settings test", [
+      [30, { kind: "user_message", id: "m1", device: DESK, content: text("Fix the settings test and push it.") }],
+      [30, { kind: "turn_started" }],
+      [20, { kind: "agent_message", id: "m2", content: text("This is a known flaky test: #112 says it fails on a busy computer, and the load here is above 30. The other 103 browser tests passed, so I'm running the whole check once more. I'll push only if it passes.") }],
+      [18, { kind: "user_message", id: "t1", device: null, from: { thread: INSTALLS.macos, title: "Analyze wasted time across meh session transcripts" }, content: text("FYI from the thread that pushed acd7b0a to `main`: the built pages `crates/meh-app/assets/conversation.html` and `shown.html` are no longer committed. The app builds them from `web/conversation` when it's compiled. If you changed them, you get one last conflict when you rebase: `git rm` the file, and keep your changes in `web/conversation/src`. Nothing to build or commit for it after that.") }],
+      [17, { kind: "agent_message", id: "m3", content: text("That's already sorted here: I'm rebased onto `acd7b0a`, and my change has only the sources, not the built pages. The full check is still running.") }],
+      [12, { kind: "user_message", id: "t2", device: null, from: { thread: INSTALLS.linux, title: "Install on Linux" }, content: text(`Three things broke on Linux:\n\n1. The \`.deb\` has no icon.\n2. The tarball has no updater.\n3. \`mehd\` starts before the network is up.\n\n\`\`\`sh\nsystemctl --user status mehd\njournalctl --user -u mehd -n 50\n\`\`\`\n\nI fixed the first. ${"The other two need a decision about how we package it. ".repeat(4)}`) }],
+      [11, { kind: "thread_told", thread: INSTALLS.linux, title: "Install on Linux", message: "Leave the tarball alone." }],
+      [10, { kind: "user_message", id: "t3", device: null, content: [...text("It should look like this."), shot(0)] }],
+      [9, { kind: "agent_message", id: "m4", content: text("Pushed. The check passed the second time.") }],
+      [9, { kind: "turn_finished", outcome: "finished", usage }],
+    ], now),
+
+    task: tasked(scene("Install on Linux", [
+      [8, { kind: "user_message", id: "t1", device: null, from: { thread: RELEASE, title: "Release 2.5" }, content: text("Check that meh 2.5 installs on Linux, from the `.deb` and from the tarball, on a computer that never had it.\n\n- Install it, start `mehd`, and open the app once.\n- Update from 2.4 to 2.5, and see that threads survive.\n- Fix what's broken in `scripts/package-linux.sh`, and only there.\n\nDon't publish anything. Say what you tried, what broke and what you changed.") }],
+      [8, { kind: "turn_started" }],
+      [7, { kind: "agent_message", id: "m1", content: text("I'll start with the `.deb` in a clean container.") }],
+      [6, { kind: "step", id: "s1", action: "run", subject: "docker run --rm -it debian:13", status: "done" }],
+      [5, { kind: "user_message", id: "t2", device: null, from: { thread: RELEASE, title: "Release 2.5" }, content: text("Leave the tarball out. Nobody downloads it.") }],
+      [4, { kind: "step", id: "s2", action: "run", subject: "./scripts/package-linux.sh", status: "running" }],
+    ], now, { running: true })),
+
+    longTask: tasked(scene("Install on Windows", [
+      [8, { kind: "user_message", id: "t1", device: null, from: { thread: RELEASE, title: "Release 2.5" }, content: text(`## Goal\n\nCheck that meh 2.5 installs on Windows.\n\n## Steps\n\n${Array.from({ length: 5 }, (_, i) => `${i + 1}. Install it the ${["first", "second", "third", "fourth", "fifth"][i]} way, and write down what Windows warns about.`).join("\n")}\n\n\`\`\`powershell\n.\\meh-setup.exe /S\nGet-Process mehd\n\`\`\`\n\nThen remove it, and see what stays behind.`) }],
+      [8, { kind: "turn_started" }],
+      [7, { kind: "agent_message", id: "m1", content: text("I'll start with a clean account.") }],
+    ], now, { running: true })),
 
     cutShort: scene("Release 2.5", [...handedOut,
       [6, { kind: "subthread_finished", thread: INSTALLS.windows, summary: "Installs and updates. SmartScreen warns once." }],

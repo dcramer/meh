@@ -10,7 +10,7 @@ export type Suggested = Suggestion & { started: Id | null };
 export type Picture = Placed & { key: string; by: Step | string };
 
 export type Item = { key: string; at: number; rev: number } & (
-  | { is: "message"; from: "you" | "thread"; sender?: Sender; content: Placed[]; answers?: Answers }
+  | { is: "message"; from: "you" | "thread"; sender?: Sender; isTask?: boolean; content: Placed[]; answers?: Answers }
   | { is: "said"; content: Placed[]; live: boolean }
   | { is: "reply"; content: Placed[] }
   | { is: "steps"; helper: string | null; steps: PlacedStep[] }

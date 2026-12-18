@@ -199,6 +199,39 @@ test("a message from a thread names it and opens it, and an edit keeps who it's 
   assert.deepEqual((await calls(tab)).findLast((call) => call.call === "editMessage"), { token: "the-token", thread: "01JTHREADRELEASE0000000000", call: "editMessage", message: "t2", text: 'From the thread "Install on Linux", not the person:\n\nCheck it too?' });
 });
 
+test("a message from a thread lines up with the lines about threads, and a long one is cut short", async () => {
+  const { tab } = await host.open("heard", { width: 1000 });
+  const left = (selector: string) => tab.run<number>(`return document.querySelector('${selector}').getBoundingClientRect().left`);
+  assert.equal(await left(".theirs .from > :last-child"), await left(".agent .md"));
+  assert.equal(await left(".theirs .words"), (await left(".agent .md")) + 22);
+  const shape = () => tab.run<[number, boolean][]>("return [...document.querySelectorAll('.theirs')].map((message) => [message.querySelector('.words').clientHeight, !!message.querySelector('.what > .link')])");
+  const [short, long, picture] = await shape();
+  assert.deepEqual([short![1], long![1], picture![1]], [false, true, false]);
+  const shown = () => tab.run<string>("return document.querySelectorAll('.theirs .words')[1].innerText");
+  assert.match(await shown(), /network is up\.\s*$/, "it ends before the code that doesn't fit, not halfway into it");
+  await tab.run(`${button("Show all")}.click(); ${frame}`);
+  const [, whole] = await shape();
+  assert.ok(whole![0] > 200 && !whole![1], `${whole}`);
+  assert.match(await shown(), /journalctl[^]*package it\.\s*$/);
+});
+
+test("a message from a thread that's barely too long isn't cut", async () => {
+  const cut = async (lines: number) => {
+    const { tab } = await host.open("heard", { edit: ({ events }) => {
+      const event = events.find((event) => event.kind === "user_message" && event.id === "t2")!;
+      if (event.kind === "user_message") event.content = [{ type: "text", text: Array.from({ length: lines }, (_, i) => `Line ${i + 1}  `).join("\n") }];
+    } });
+    return tab.run<boolean>("return !!document.querySelectorAll('.theirs')[1].querySelector('.what > .link')");
+  };
+  assert.deepEqual([await cut(8), await cut(9)], [false, true]);
+});
+
+test("a subthread's task is as large as what you read, and says who gave it", async () => {
+  const { tab } = await host.open("task");
+  const sizes = await tab.run<[string, string, string][]>("return [...document.querySelectorAll('.theirs, .agent')].map((entry) => [entry.className, entry.querySelector('.from')?.innerText.replace(/\\s+/g, ' ').trim() ?? '', getComputedStyle(entry.querySelector('.words')).fontSize])");
+  assert.deepEqual(sizes, [["entry theirs task", "From Release 2.5", "15px"], ["entry agent", "", "15px"], ["entry theirs", "From Release 2.5", "13px"]]);
+});
+
 test("a card tells a subthread that failed or was stopped from one that finished", async () => {
   const { tab } = await host.open("cutShort");
   const rows = await tab.run<string[]>("return [...document.querySelectorAll('.subthreads li')].map((row) => `${row.querySelector('.mark [aria-label]')?.getAttribute('aria-label') ?? ''} ${row.innerText.replace(/\\s+/g, ' ')}`.trim())");
