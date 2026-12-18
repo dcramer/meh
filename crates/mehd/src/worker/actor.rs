@@ -105,6 +105,7 @@ impl Shared {
             is_quitting: false,
             settling: vec![],
             rests_at: None,
+            counted_at_its_start: None,
         })
     }
 
@@ -179,6 +180,7 @@ pub(super) struct Actor {
     is_quitting: bool,
     settling: Vec<oneshot::Sender<Result<()>>>,
     rests_at: Option<tokio::time::Instant>,
+    counted_at_its_start: Option<Usage>,
 }
 
 impl Actor {
@@ -710,6 +712,7 @@ impl Actor {
         {
             let _ = tokio::time::timeout(INTERRUPTS_WITHIN, agent.interrupt()).await;
         }
+        self.counted_at_its_start = None;
         self.setup = None;
         self.native = None;
         (self.slot, self.waiting, self.starts_anyway) = (None, None, false);
@@ -961,6 +964,8 @@ impl Actor {
                     Ok((running, before)) => {
                         (is_new, so_far) = (self.local.session.is_none(), before);
                         self.local.session = Some(running.0.session());
+                        self.local.has_no_plans |= is_new;
+                        self.counted_at_its_start = Some(self.local.counted);
                         self.agent = Some(running);
                         self.save();
                     }
@@ -1040,6 +1045,7 @@ impl Actor {
             folder: self.local.worktree.path.clone(),
             resume: self.local.session.clone(),
             counted: self.local.counted,
+            has_no_plans: self.local.has_no_plans,
             choice: self.summary.choice.clone(),
             port: self.local.port,
         }
@@ -1251,6 +1257,16 @@ impl Actor {
                     .shared
                     .updates
                     .send(Update::Quota { profile, readings });
+            }
+            Some(Output::Session(session)) => {
+                self.local.leave_session();
+                self.local.session = Some(session);
+                self.counted_at_its_start = Some(self.local.counted);
+                self.save();
+            }
+            Some(Output::HasNoPlans(has_none)) => {
+                self.local.has_no_plans = has_none;
+                self.save();
             }
             Some(Output::Title(title)) => {
                 if let Err(error) = self.suggest(title) {

@@ -54,3 +54,35 @@ pub fn pipes(process: &mut Child) -> Result<(ChildStdout, ChildStdin), String> {
     let pipes = process.stdout.take().zip(process.stdin.take());
     pipes.ok_or_else(|| "the agent has no pipes".to_owned())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::AsyncReadExt;
+
+    #[tokio::test]
+    async fn a_process_has_ended_once_ending_it_is_done() {
+        for takes_long in ["trap 'sleep 0.3; exit' TERM", "true"] {
+            let mut child = tokio::process::Command::new("sh")
+                .args([
+                    "-c",
+                    &format!("{takes_long}; echo ready; while :; do sleep 0.1; done"),
+                ])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .process_group(0)
+                .spawn()
+                .unwrap();
+            let id = child.id().unwrap().to_string();
+            let (mut out, _stdin) = pipes(&mut child).unwrap();
+            out.read_u8().await.unwrap();
+            let is_there = || {
+                let found = Command::new("kill").args(["-0", &id]).output();
+                found.unwrap().status.success()
+            };
+            assert!(is_there());
+            Process::new(child).end().await;
+            assert!(!is_there(), "{takes_long}");
+        }
+    }
+}

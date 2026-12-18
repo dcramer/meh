@@ -11,7 +11,7 @@ use axum::{
 };
 use meh_proto::{
     content::Block,
-    event::{EventKind, ModelChoice, TurnEnd},
+    event::{EventKind, ModelChoice, TurnEnd, Usage},
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     profile::Harness,
 };
@@ -66,12 +66,16 @@ async fn as_openai(State(heard): State<Heard>, Json(request): Json<Value>) -> Re
 }
 
 pub async fn ends(updates: &mut Receiver<Update>) -> TurnEnd {
+    ends_with(updates).await.0
+}
+
+pub async fn ends_with(updates: &mut Receiver<Update>) -> (TurnEnd, Usage) {
     loop {
         let update = tokio::time::timeout(Duration::from_secs(60), updates.recv());
         if let Update::Event { event, .. } = update.await.expect("it took too long").unwrap()
-            && let EventKind::TurnFinished { end, .. } = event.kind
+            && let EventKind::TurnFinished { end, usage } = event.kind
         {
-            return end;
+            return (end, usage);
         }
     }
 }

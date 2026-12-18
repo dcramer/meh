@@ -11,7 +11,7 @@ use meh_proto::{
 };
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -25,6 +25,8 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     inline_apps: true,
     names_threads: true,
 };
+
+const LATE_MS: u64 = 60 * 1000;
 
 pub struct Translator {
     folder: PathBuf,
@@ -44,7 +46,13 @@ pub struct Translator {
     has_asked: bool,
     just_ended: bool,
     watches: bool,
-    says_what_it_plans: bool,
+    knows_its_plans: bool,
+    told_its_plans: bool,
+    told_no_plans: bool,
+    planned_once: HashSet<String>,
+    on_disk: HashSet<String>,
+    turn_ended_ms: u64,
+    pub session: String,
     wake_ups: Vec<WakeUp>,
     told_wake_ups: Vec<WakeUp>,
 }
@@ -69,15 +77,23 @@ impl Translator {
             has_asked: false,
             just_ended: false,
             watches: false,
-            says_what_it_plans: false,
+            knows_its_plans: true,
+            told_its_plans: false,
+            told_no_plans: true,
+            planned_once: HashSet::new(),
+            on_disk: HashSet::new(),
+            turn_ended_ms: 0,
+            session: String::new(),
             wake_ups: vec![],
             told_wake_ups: vec![],
         }
     }
 
-    pub fn going_on(folder: impl Into<PathBuf>, counted: Usage) -> Self {
+    pub fn going_on(folder: impl Into<PathBuf>, counted: Usage, has_no_plans: bool) -> Self {
         Self {
             total: counted,
+            knows_its_plans: has_no_plans,
+            told_no_plans: has_no_plans,
             ..Self::new(folder)
         }
     }
@@ -119,7 +135,7 @@ impl Translator {
     pub fn can_rest(&self) -> bool {
         let is_at_work = self.in_turn || self.just_ended || !self.background.is_empty();
         let goes_on = self.watches || !self.wake_ups.is_empty();
-        self.says_what_it_plans && !is_at_work && !goes_on
+        self.knows_its_plans && !is_at_work && !goes_on
     }
 
     pub fn did_not_go_on(&mut self) -> Vec<Output> {
@@ -134,6 +150,7 @@ impl Translator {
         if self.in_turn {
             out.extend(self.did_not_go_on());
         }
+        out.extend(self.tell_if_it_has_no_plans());
         out
     }
 
@@ -164,7 +181,8 @@ impl Translator {
                 self.plan().into_iter().collect()
             }
             Some("user") => {
-                self.wake_ups.extend(just_planned(message));
+                let planned = self.just_planned(message);
+                self.wake_ups.extend(planned);
                 self.jobs.extend(self.left_running(message));
                 let blocks = message["message"]["content"]
                     .as_array()
@@ -178,6 +196,9 @@ impl Translator {
                 if message["subtype"] == "status" && message["status"] == "requesting" =>
             {
                 self.asks()
+            }
+            Some("system") if message["subtype"] == "init" => {
+                self.goes_on_in(&message["session_id"])
             }
             Some("system") if message["subtype"] == "compact_boundary" => {
                 vec![Output::Event(EventKind::Compacted)]
@@ -194,6 +215,18 @@ impl Translator {
             Some("result") => self.turn_finished(message, now_ms),
             _ => vec![],
         }
+    }
+
+    fn goes_on_in(&mut self, session: &Value) -> Vec<Output> {
+        let Some(session) = session.as_str() else {
+            return vec![];
+        };
+        if self.session.is_empty() || self.session == session {
+            return vec![];
+        }
+        session.clone_into(&mut self.session);
+        self.total = Usage::default();
+        vec![Output::Session(session.to_owned())]
     }
 
     fn asks(&mut self) -> Vec<Output> {
@@ -216,14 +249,32 @@ impl Translator {
     }
 
     pub fn plans(&mut self, wake_ups: &Value) -> Vec<Output> {
-        self.says_what_it_plans = true;
-        self.wake_ups = wake_ups
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(wake_up)
-            .collect();
-        self.tell_what_it_plans()
+        (self.knows_its_plans, self.told_its_plans) = (true, true);
+        let planned = wake_ups.as_array().map_or(&[][..], Vec::as_slice);
+        self.wake_ups = planned.iter().filter_map(wake_up).collect();
+        let ids_of = |is: fn(&&Value) -> bool| {
+            let ids = planned.iter().filter(is);
+            let ids = ids.filter_map(|planned| planned["id"].as_str());
+            ids.map(str::to_owned).collect()
+        };
+        self.planned_once = ids_of(|planned| planned["recurring"] == false);
+        self.on_disk = ids_of(|planned| planned["on_disk"] == true);
+        let mut out = self.tell_what_it_plans();
+        out.extend(self.tell_if_it_has_no_plans());
+        out
+    }
+
+    pub fn finds_on_disk(&mut self, jobs: &Value) {
+        if self.told_its_plans {
+            return;
+        }
+        let jobs = jobs.as_array().into_iter().flatten();
+        let jobs: Vec<_> = jobs.filter_map(wake_up).collect();
+        let was_there = std::mem::take(&mut self.on_disk);
+        self.on_disk = jobs.iter().map(|job| job.id.clone()).collect();
+        self.wake_ups
+            .retain(|it| !was_there.contains(&it.id) && !self.on_disk.contains(&it.id));
+        self.wake_ups.extend(jobs);
     }
 
     fn tell_what_it_plans(&mut self) -> Vec<Output> {
@@ -233,6 +284,56 @@ impl Translator {
         self.told_wake_ups.clone_from(&self.wake_ups);
         let wake_ups = self.wake_ups.clone();
         vec![Output::Event(EventKind::WakeUps { wake_ups })]
+    }
+
+    fn just_planned(&mut self, message: &Value) -> Option<WakeUp> {
+        let result = &message["tool_use_result"];
+        let once = result["scheduledFor"].as_f64();
+        let at = once.or_else(|| result["nextFireAt"].as_f64())?;
+        let tool = &message["message"]["content"][0]["tool_use_id"];
+        let id = result["id"].as_str().or_else(|| tool.as_str())?;
+        if at <= 0.0 {
+            return None;
+        }
+        if once.is_some() || result["recurring"] == false {
+            self.planned_once.insert(id.to_owned());
+        }
+        Some(WakeUp {
+            id: id.to_owned(),
+            text: String::new(),
+            at_ms: Some(at as u64),
+        })
+    }
+
+    fn tell_if_it_has_no_plans(&mut self) -> Option<Output> {
+        let has_none = self.knows_its_plans && self.wake_ups.is_empty();
+        let told = std::mem::replace(&mut self.told_no_plans, has_none);
+        (told != has_none).then_some(Output::HasNoPlans(has_none))
+    }
+
+    pub fn is_late_at_ms(&self) -> Option<u64> {
+        let due = self.wake_ups.iter().filter_map(|wake_up| wake_up.at_ms);
+        let due = due.min().filter(|_| !self.in_turn)?;
+        Some(due.max(self.turn_ended_ms) + LATE_MS)
+    }
+
+    pub fn forget_what_is_late(&mut self, now_ms: u64) -> Vec<Output> {
+        if self.is_late_at_ms().is_some_and(|at| at <= now_ms) {
+            self.forget_what_was_due(now_ms - LATE_MS);
+        }
+        let mut out = self.tell_what_it_plans();
+        out.extend(self.tell_if_it_has_no_plans());
+        out
+    }
+
+    fn forget_what_was_due(&mut self, by_ms: u64) {
+        let was_due = |wake_up: &WakeUp| wake_up.at_ms.is_some_and(|at| at <= by_ms);
+        let once = &self.planned_once;
+        self.wake_ups
+            .retain(|wake_up| !was_due(wake_up) || !once.contains(&wake_up.id));
+        for again in self.wake_ups.iter_mut().filter(|it| was_due(it)) {
+            again.at_ms = None;
+        }
     }
 
     fn background(&mut self, tasks: &Value) -> Vec<Output> {
@@ -497,6 +598,10 @@ impl Translator {
 
     fn turn_finished(&mut self, result: &Value, now_ms: u64) -> Vec<Output> {
         let usage = self.count(read_total(result));
+        self.turn_ended_ms = now_ms;
+        if !std::mem::take(&mut self.told_its_plans) {
+            self.forget_what_was_due(now_ms);
+        }
         self.in_turn = false;
         self.has_asked = false;
         self.writing = None;
@@ -560,19 +665,6 @@ fn wake_up(planned: &Value) -> Option<WakeUp> {
         id: planned["id"].as_str()?.to_owned(),
         text: text.unwrap_or_default(),
         at_ms: planned["next_fire_at"].as_f64().map(|at| at as u64),
-    })
-}
-
-fn just_planned(message: &Value) -> Option<WakeUp> {
-    let result = &message["tool_use_result"];
-    let at = result["scheduledFor"].as_f64();
-    let at = at.or_else(|| result["nextFireAt"].as_f64())?;
-    let tool = &message["message"]["content"][0]["tool_use_id"];
-    let id = result["id"].as_str().or_else(|| tool.as_str())?;
-    (at > 0.0).then(|| WakeUp {
-        id: id.to_owned(),
-        text: String::new(),
-        at_ms: Some(at as u64),
     })
 }
 
@@ -769,7 +861,7 @@ mod tests {
         let mut counted = finishes(&mut before, 100);
         counted.add(&finishes(&mut before, 130));
 
-        let mut claude = Translator::going_on("/work", counted);
+        let mut claude = Translator::going_on("/work", counted, true);
         let used = finishes(&mut claude, 137);
         assert_eq!((used.output, used.cost_micros), (7, Some(70_000)));
         let nothing = finishes(&mut claude, 0);
@@ -925,7 +1017,6 @@ mod tests {
     #[test]
     fn can_rest_once_nothing_runs_and_it_has_said_that_nothing_is_planned() {
         let mut claude = Translator::new("/work");
-        assert!(!claude.can_rest(), "a resumed one may still plan something");
         claude.begin();
         claude.plans(&json!([]));
         assert!(!claude.can_rest(), "a turn");
@@ -950,6 +1041,162 @@ mod tests {
         assert!(!claude.can_rest(), "it goes on by itself later");
         claude.plans(&json!([]));
         assert!(claude.can_rest());
+    }
+
+    #[test]
+    fn clearing_a_conversation_goes_on_in_a_new_session_and_counts_from_nothing() {
+        let begins =
+            |session: &str| json!({"type": "system", "subtype": "init", "session_id": session});
+        let used = |claude: &mut Translator, output: u64| {
+            let result = json!({"type": "result", "subtype": "success",
+                "modelUsage": {"one": {"outputTokens": output}}});
+            match events(claude.message(&result, NOW)).pop() {
+                Some(EventKind::TurnFinished { usage, .. }) => usage.output,
+                other => panic!("{other:?}"),
+            }
+        };
+        let mut claude = Translator::new("/work");
+        claude.session = "first".into();
+        assert_eq!(claude.message(&begins("first"), NOW), []);
+        assert_eq!(used(&mut claude, 10), 10);
+        let out = claude.message(&begins("second"), NOW);
+        assert_eq!(out[0], Output::Session("second".into()));
+        assert_eq!(used(&mut claude, 12), 12, "more than before it was cleared");
+        assert_eq!(claude.message(&begins("second"), NOW), []);
+        assert_eq!(used(&mut claude, 15), 3);
+    }
+
+    #[test]
+    fn a_job_on_disk_is_over_once_its_gone_from_there() {
+        let on_disk = |id: &str| json!({"id": id, "prompt": "Look", "on_disk": true});
+        let ids = |claude: &Translator| {
+            let known = claude.wake_ups.iter().map(|it| it.id.clone());
+            known.collect::<Vec<_>>()
+        };
+        let mut claude = Translator::new("/work");
+        claude.begin();
+        claude.plans(&json!([on_disk("d1"), {"id": "m1", "prompt": "Look"}]));
+        claude.finds_on_disk(&json!([]));
+        claude.message(&over("human"), NOW);
+        assert_eq!(ids(&claude), ["d1", "m1"], "the Stop hook has just said so");
+
+        claude.begin();
+        claude.finds_on_disk(&json!([on_disk("d1"), on_disk("d2")]));
+        claude.message(&over("human"), NOW);
+        assert_eq!(ids(&claude), ["m1", "d1", "d2"]);
+        claude.begin();
+        claude.finds_on_disk(&json!([]));
+        let told = events(claude.message(&over("human"), NOW));
+        assert!(matches!(told[0], EventKind::WakeUps { .. }), "{told:?}");
+        assert_eq!(ids(&claude), ["m1"]);
+    }
+
+    #[test]
+    fn a_wake_up_that_was_due_during_a_long_turn_gets_its_minute_after_it() {
+        let once = json!([{"id": "c1", "recurring": false, "prompt": "Look",
+            "next_fire_at": NOW}]);
+        let ended = NOW + 10 * LATE_MS;
+        let mut claude = Translator::new("/work");
+        claude.begin();
+        assert_eq!(
+            claude.is_late_at_ms(),
+            None,
+            "nothing is late during a turn"
+        );
+        claude.plans(&once);
+        assert_eq!(claude.is_late_at_ms(), None);
+        claude.message(&over("human"), ended);
+        assert_eq!(claude.is_late_at_ms(), Some(ended + LATE_MS));
+        assert_eq!(claude.forget_what_is_late(ended + LATE_MS - 1), []);
+        let told = claude.forget_what_is_late(ended + LATE_MS);
+        assert!(told.contains(&Output::HasNoPlans(true)), "{told:?}");
+        assert!(claude.can_rest());
+    }
+
+    #[test]
+    fn a_wake_up_planned_in_a_turn_you_stopped_happens_once() {
+        let planned = |tool: &str, result: Value| {
+            let content = json!([{"type": "tool_result", "tool_use_id": tool, "content": "ok"}]);
+            json!({"type": "user", "message": {"content": content}, "tool_use_result": result})
+        };
+        let mut claude = Translator::new("/work");
+        claude.begin();
+        for result in [
+            planned("t1", json!({"scheduledFor": NOW})),
+            planned(
+                "t2",
+                json!({"id": "c", "nextFireAt": NOW, "recurring": false}),
+            ),
+            planned(
+                "t3",
+                json!({"id": "d", "nextFireAt": NOW, "recurring": true}),
+            ),
+        ] {
+            claude.message(&result, NOW);
+        }
+        claude.message(&over("human"), NOW);
+        let left: Vec<_> = claude
+            .wake_ups
+            .iter()
+            .map(|it| (&*it.id, it.at_ms))
+            .collect();
+        assert_eq!(left, [("d", None)]);
+    }
+
+    #[test]
+    fn a_wake_up_that_was_due_is_gone_after_a_turn_you_stopped() {
+        let later = NOW + 5000;
+        let once = json!({"id": "c1", "recurring": false, "prompt": "Look", "next_fire_at": NOW});
+        let other = json!({"id": "c2", "recurring": false, "prompt": "Look",
+            "next_fire_at": later});
+        let again = json!({"id": "c3", "recurring": true, "prompt": "Look", "next_fire_at": NOW});
+        let mut claude = Translator::new("/work");
+        claude.begin();
+        claude.plans(&json!([once, other, again]));
+        claude.message(&over("human"), NOW);
+        let ids = |claude: &Translator| {
+            let known = claude.wake_ups.iter();
+            known
+                .map(|it| (it.id.clone(), it.at_ms))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&claude).len(), 3, "Claude has just said so itself");
+        claude.begin();
+        let told = events(claude.message(&over("human"), NOW));
+        assert!(matches!(told[0], EventKind::WakeUps { .. }), "{told:?}");
+        let left = [("c2".to_owned(), Some(later)), ("c3".to_owned(), None)];
+        assert_eq!(ids(&claude), left);
+
+        assert_eq!(claude.is_late_at_ms(), Some(later + LATE_MS));
+        assert_eq!(claude.forget_what_is_late(later + LATE_MS - 1), []);
+        claude.forget_what_is_late(later + LATE_MS);
+        assert_eq!(ids(&claude), left[1..]);
+        assert_eq!(claude.is_late_at_ms(), None);
+        assert!(!claude.can_rest(), "it still has one that comes again");
+    }
+
+    #[test]
+    fn one_you_stopped_can_rest_unless_it_may_have_planned_something_before() {
+        let stops = |mut claude: Translator| {
+            claude.begin();
+            claude.message(&over("human"), NOW);
+            claude
+        };
+        assert!(stops(Translator::new("/work")).can_rest());
+        let goes_on = |has_no_plans| Translator::going_on("/work", Usage::default(), has_no_plans);
+        assert!(stops(goes_on(true)).can_rest());
+
+        let mut unknown = goes_on(false);
+        unknown.begin();
+        let told = unknown.message(&over("human"), NOW);
+        assert!(!told.contains(&Output::HasNoPlans(true)), "{told:?}");
+        assert!(!unknown.can_rest());
+        let told = unknown.plans(&json!([]));
+        assert!(told.contains(&Output::HasNoPlans(true)), "{told:?}");
+        assert!(unknown.can_rest());
+        let planned = json!([{"id": "c1", "prompt": "Look again", "recurring": true}]);
+        let told = unknown.plans(&planned);
+        assert!(told.contains(&Output::HasNoPlans(false)), "{told:?}");
     }
 
     #[test]
@@ -1037,7 +1284,7 @@ mod tests {
                 at_ms: *at_ms,
             };
             let wake_ups = ids.iter().map(wake_up).collect();
-            Output::Event(EventKind::WakeUps { wake_ups })
+            EventKind::WakeUps { wake_ups }
         };
         let mut claude = Translator::new("/work");
         claude.begin();
@@ -1050,14 +1297,14 @@ mod tests {
             ("a", "Look at the checks", Some(1_797_562_397_349)),
             ("b", "", None),
         ];
-        assert_eq!(claude.plans(&planned), [wake_ups(&known)]);
+        assert_eq!(events(claude.plans(&planned)), [wake_ups(&known)]);
         assert_eq!(claude.plans(&planned), [], "that's no news");
         assert_eq!(
             kinds(&events(claude.message(&over("human"), NOW))),
             ["finished"]
         );
         claude.begin();
-        assert_eq!(claude.plans(&json!([])), [wake_ups(&[])]);
+        assert_eq!(events(claude.plans(&json!([]))), [wake_ups(&[])]);
     }
 
     #[test]
@@ -1068,16 +1315,20 @@ mod tests {
         };
         let mut claude = Translator::new("/work");
         claude.begin();
+        let [soon, later] = [NOW + 7, NOW + 9];
         let results = [
-            planned("t1", json!({"scheduledFor": 7, "clampedDelaySeconds": 60})),
+            planned(
+                "t1",
+                json!({"scheduledFor": soon, "clampedDelaySeconds": 60}),
+            ),
             planned(
                 "t2",
-                json!({"id": "c", "humanSchedule": "Daily", "nextFireAt": 9.5}),
+                json!({"id": "c", "humanSchedule": "Daily", "nextFireAt": later as f64 + 0.5}),
             ),
             planned("t3", json!({"scheduledFor": 0, "stopped": true})),
         ];
         for result in results {
-            assert_eq!(claude.message(&result, NOW), []);
+            assert_eq!(events(claude.message(&result, NOW)), []);
         }
         claude.interrupting();
         let stopped = json!({"type": "result", "subtype": "error_during_execution"});
@@ -1090,7 +1341,7 @@ mod tests {
             panic!("{ends:?}");
         };
         let at: Vec<_> = wake_ups.iter().map(|one| (&*one.id, one.at_ms)).collect();
-        assert_eq!(at, [("t1", Some(7)), ("c", Some(9))]);
+        assert_eq!(at, [("t1", Some(soon)), ("c", Some(later))]);
     }
 
     #[test]

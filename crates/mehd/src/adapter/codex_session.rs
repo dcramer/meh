@@ -1038,6 +1038,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_closed_codex_has_ended() {
+        let (session, _outputs, _fake, _) = start(None).await;
+        let child = Command::new("sleep").arg("60").process_group(0).spawn();
+        let child = child.unwrap();
+        let pid = child.id().unwrap().to_string();
+        let codex = Codex {
+            session,
+            process: Process::new(child),
+        };
+        codex.close().await.unwrap();
+        let found = std::process::Command::new("kill")
+            .args(["-0", &pid])
+            .output();
+        assert!(!found.unwrap().status.success());
+    }
+
+    #[tokio::test]
     async fn an_idle_codex_that_exits_ends_what_it_says() {
         let (session, mut outputs, fake, _) = start(None).await;
         drop(fake);

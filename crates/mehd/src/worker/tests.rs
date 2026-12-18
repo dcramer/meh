@@ -52,6 +52,8 @@ struct Script {
     titles: Vec<Option<String>>,
     is_busy: bool,
     closes_after: Option<Arc<tokio::sync::Notify>>,
+    is_slow: bool,
+    has_no_plans: Vec<bool>,
 }
 
 #[derive(Clone, Default)]
@@ -121,7 +123,9 @@ impl Agent for Fake {
             }
             return Box::pin(async { Err(why) });
         }
-        self.say(EventKind::TurnStarted);
+        if !self.0.lock().unwrap().is_slow {
+            self.say(EventKind::TurnStarted);
+        }
         Box::pin(async { Ok(()) })
     }
     fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, (), NotSent> {
@@ -164,6 +168,7 @@ impl Launcher for Fake {
         script.launches.push(launch.resume.clone());
         script.titles.push(launch.title);
         script.counted.push(launch.counted.output);
+        script.has_no_plans.push(launch.has_no_plans);
         if launch
             .resume
             .is_some_and(|session| script.gone.contains(&session))
@@ -2025,6 +2030,79 @@ async fn what_an_agent_will_never_take_doesnt_hold_up_what_comes_after() {
 }
 
 #[tokio::test]
+async fn a_conversation_you_cleared_goes_on_in_its_new_session() {
+    let mut bench = Bench::new();
+    let thread = bench.idle_thread().await;
+    let say = bench.fake.0.lock().unwrap().say.take().unwrap();
+    say.send(Output::Session("session-7".into())).unwrap();
+    let session = || bench.worker.local(thread).unwrap().session;
+    while session().as_deref() != Some("session-7") {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    drop(say);
+    bench.say_as_a_person(thread, "two").await;
+    bench.started().await;
+    assert_eq!(bench.launches(), [None, Some("session-7".into())]);
+}
+
+#[tokio::test]
+async fn an_agent_that_starts_again_is_told_if_its_session_has_no_plans() {
+    let mut bench = Bench::new();
+    let thread = bench.idle_thread().await;
+    let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
+    say.send(Output::HasNoPlans(false)).unwrap();
+    drop(say);
+    bench.rests().await;
+    bench.restart();
+    bench.say_as_a_person(thread, "two").await;
+    bench.started().await;
+    bench.fake.0.lock().unwrap().gone.push("session-1".into());
+    bench.finish().await;
+    for text in ["three", "four"] {
+        bench.restart();
+        bench.say_as_a_person(thread, text).await;
+        bench.started().await;
+        bench.finish().await;
+    }
+    let told = bench.fake.0.lock().unwrap().has_no_plans.clone();
+    assert_eq!(told[1..], [false, false, false, true], "a new one has none");
+}
+
+#[tokio::test]
+async fn an_agent_that_died_goes_on_from_the_total_it_started_with() {
+    let mut bench = Bench::new();
+    let thread = bench.idle_thread().await;
+    let uses = async |bench: &mut Bench, text: &str, output: u64| {
+        bench.say_as_a_person(thread, text).await;
+        bench.started().await;
+        let usage = Usage {
+            output,
+            ..Usage::default()
+        };
+        let end = TurnEnd::Finished;
+        bench.fake.say(EventKind::TurnFinished { end, usage });
+        bench.until(is_over).await;
+    };
+    uses(&mut bench, "two", 100).await;
+    bench.restart();
+    uses(&mut bench, "three", 7).await;
+    bench.fake.0.lock().unwrap().say = None;
+    uses(&mut bench, "four", 5).await;
+    let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
+    say.send(Output::Session("session-7".into())).unwrap();
+    drop(say);
+    uses(&mut bench, "five", 3).await;
+    bench.restart();
+    uses(&mut bench, "six", 1).await;
+    let counted = bench.fake.0.lock().unwrap().counted.clone();
+    assert_eq!(
+        counted,
+        [0, 100, 100, 3],
+        "it saves its total when it's closed"
+    );
+}
+
+#[tokio::test]
 async fn a_message_for_an_agent_that_just_stopped_goes_to_the_next_one() {
     for is_news in [true, false] {
         let mut bench = Bench::new();
@@ -3242,6 +3320,24 @@ async fn the_last_step_is_done_when_the_turn_is_unless_it_goes_on() {
     ask.await.unwrap();
     bench.finish().await;
     assert_eq!(bench.times(thread, |kind| *kind == done), 1, "it asked");
+
+    let other = bench.thread("one").await;
+    bench.started().await;
+    let doing = plan(PlanStatus::Doing);
+    bench.worker.record(other, doing).await.unwrap();
+    let later = WakeUp {
+        id: "c1".into(),
+        text: String::new(),
+        at_ms: None,
+    };
+    let wake_ups = vec![later];
+    bench.fake.say(EventKind::WakeUps { wake_ups });
+    bench.finish().await;
+    assert_eq!(
+        bench.times(other, |kind| *kind == done),
+        0,
+        "it goes on later"
+    );
 }
 
 #[tokio::test]

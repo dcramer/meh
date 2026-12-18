@@ -1,6 +1,6 @@
 use crate::{
     network::without_the_internet,
-    offline::{Offline, ends, processes_of},
+    offline::{Offline, ends, ends_with, processes_of},
 };
 use meh_proto::{event::TurnEnd, id::ThreadId, profile::Harness, thread::Mark};
 use mehd::worker::Limits;
@@ -75,15 +75,21 @@ async fn stops_while_idle_and_comes_back(harness: Harness) {
     let thread = offline.thread(&worker, &serve).await;
     assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
     let session = worker.local(thread).unwrap().session.unwrap();
+    let mut used = vec![];
     for said in ["Is it dry?", "Is it dry now?"] {
         only_the_server_is_left(thread).await;
         offline.say(&worker, thread, said).await;
-        assert_eq!(ends(&mut updates).await, TurnEnd::Finished, "{harness:?}");
+        let (end, usage) = ends_with(&mut updates).await;
+        assert_eq!(end, TurnEnd::Finished, "{harness:?}");
+        used.push(usage);
         let heard = offline.last_heard(said);
         assert_eq!(heard.matches(said).count(), 1, "{heard}");
         assert!(heard.contains("setsid nohup"), "{heard}");
         assert_eq!(worker.local(thread).unwrap().session, Some(session.clone()));
     }
+
+    assert!(used[0].output > 0);
+    assert_eq!(used[0], used[1], "a turn counts once");
 
     let tool = serve.split(' ').nth(1).unwrap();
     let runs_on = format!("Use {tool} {runs_on}");
@@ -96,6 +102,36 @@ async fn stops_while_idle_and_comes_back(harness: Harness) {
     only_the_server_is_left(thread).await;
     worker.delete(thread).await.unwrap();
     assert!(names_of(thread).is_empty());
+}
+
+async fn keeps_what_was_said_since_it_was_cleared() {
+    let offline = Offline::new(Harness::ClaudeCode, false).await;
+    let limits = Limits {
+        rests_after: SOON,
+        ..Limits::default()
+    };
+    let (_agents, worker) = offline.start_with(limits);
+    let mut updates = worker.updates();
+    let thread = offline.thread(&worker, "The shed is red").await;
+    ends(&mut updates).await;
+    let first = worker.local(thread).unwrap().session;
+    let mut used = vec![];
+    for said in ["/clear", "The shed is blue", "What colour is it?"] {
+        offline.say(&worker, thread, said).await;
+        used.push(ends_with(&mut updates).await.1.output);
+    }
+    assert!(used[1] > 0 && used[2] > 0, "{used:?}");
+    while !processes_of(thread).is_empty() {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    offline.say(&worker, thread, "And now?").await;
+    let (_, usage) = ends_with(&mut updates).await;
+    assert_eq!(usage.output, used[2]);
+    let heard = offline.last_heard("And now?");
+    assert!(heard.contains("The shed is blue"), "{heard}");
+    assert!(!heard.contains("The shed is red"), "{heard}");
+    assert_ne!(worker.local(thread).unwrap().session, first);
+    worker.delete(thread).await.unwrap();
 }
 
 async fn says_what_it_goes_on_with() {
@@ -162,4 +198,10 @@ fn claude_stops_while_idle_and_comes_back() {
 #[ignore = "needs `npm ci` in agents/"]
 fn codex_stops_while_idle_and_comes_back() {
     without_the_internet(stops_while_idle_and_comes_back(Harness::Codex));
+}
+
+#[test]
+#[ignore = "needs `npm ci` in agents/"]
+fn claude_keeps_what_was_said_since_it_was_cleared() {
+    without_the_internet(keeps_what_was_said_since_it_was_cleared());
 }

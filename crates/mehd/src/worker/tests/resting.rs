@@ -118,6 +118,120 @@ async fn an_agent_that_does_or_waits_for_something_stays() {
 }
 
 #[tokio::test]
+async fn an_agent_with_a_turn_in_line_stays() {
+    let mut bench = Bench::with_agents_that_rest_soon();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let hold = Hold::new(&bench.worker, 100);
+    bench.finish().await;
+    let mut room = bench.worker.room();
+    bench.say_as_a_person(thread, "two").await;
+    room.wait_for(|room| room.put_off().contains(&thread))
+        .await
+        .unwrap();
+    bench.stays("a turn in line").await;
+    drop(hold);
+    bench.started().await;
+    assert_eq!(bench.fake.heard(), ["send one", "send two"]);
+}
+
+#[tokio::test]
+async fn an_agent_stays_while_what_it_said_cant_be_saved() {
+    let mut bench = Bench::with_agents_that_rest_soon();
+    bench.thread("one").await;
+    bench.started().await;
+    bench.finish().await;
+    fill_the_disk(&bench);
+    let words = long_words();
+    bench.fake.say(words.clone());
+    bench.stays("what it said isn't saved").await;
+    let store = &bench.worker.shared.store;
+    store.with(|store| store.limit(1_000_000));
+    for _ in 0..200 {
+        if bench.closed() > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        passes(WRITE_AGAIN).await;
+    }
+    bench.closes(1).await;
+    bench.until(|kind| *kind == words).await;
+}
+
+#[tokio::test]
+async fn an_agent_that_rested_goes_on_from_all_that_was_counted() {
+    let mut bench = Bench::with_agents_that_rest_soon();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let end = TurnEnd::Finished;
+    let usage = Usage {
+        output: 100,
+        ..Usage::default()
+    };
+    bench.fake.say(EventKind::TurnFinished { end, usage });
+    bench.closes(1).await;
+    bench.say_as_a_person(thread, "two").await;
+    bench.started().await;
+    assert_eq!(bench.fake.0.lock().unwrap().counted, [0, 100]);
+}
+
+#[tokio::test]
+async fn an_agent_that_dies_after_it_was_cleared_goes_on_from_the_new_session() {
+    let mut bench = Bench::with_agents_that_rest_soon();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let ends = |output| EventKind::TurnFinished {
+        end: TurnEnd::Finished,
+        usage: Usage {
+            output,
+            ..Usage::default()
+        },
+    };
+    bench.fake.say(ends(100));
+    bench.closes(1).await;
+    bench.say_as_a_person(thread, "two").await;
+    bench.started().await;
+    let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
+    say.send(Output::Session("session-7".into())).unwrap();
+    drop(say);
+    bench.fake.say(ends(7));
+    bench.fake.0.lock().unwrap().say = None;
+    bench.until(is_over).await;
+    bench.say_as_a_person(thread, "three").await;
+    bench.started().await;
+    assert_eq!(bench.fake.0.lock().unwrap().counted, [0, 100, 0]);
+}
+
+#[tokio::test]
+async fn an_agent_that_has_a_message_but_no_turn_yet_stays() {
+    let mut bench = Bench::with_agents_that_rest_soon();
+    let thread = bench.idle_thread().await;
+    bench.fake.0.lock().unwrap().is_slow = true;
+    bench.say_as_a_person(thread, "two").await;
+    bench.stays("it has just got a message").await;
+    bench.fake.say(EventKind::TurnStarted);
+    bench.finish().await;
+    bench.closes(1).await;
+}
+
+#[tokio::test]
+async fn whatever_an_agent_says_starts_its_time_again() {
+    let mut bench = Bench::with_agents_that_rest_soon();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.finish().await;
+    for _ in 0..8 {
+        tokio::time::sleep(SOON / 2).await;
+        let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
+        say.send(Output::Quota(vec![])).unwrap();
+        drop(say);
+        assert_eq!(bench.closed(), 0);
+        bench.worker.pin(thread, true).await.unwrap();
+    }
+    bench.closes(1).await;
+}
+
+#[tokio::test]
 async fn an_agent_whose_wait_meh_keeps_can_stop_and_hears_how_it_ended() {
     let mut bench = Bench::with_agents_that_rest_soon();
     let thread = bench.thread("one").await;

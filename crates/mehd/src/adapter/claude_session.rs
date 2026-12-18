@@ -46,6 +46,7 @@ enum Note {
     Message(Value),
     Title(String),
     WakeUps(Value),
+    OnDisk(Value),
     Reached(oneshot::Sender<()>),
     Closed(Option<String>),
 }
@@ -187,10 +188,12 @@ impl Sidecar {
             }
         };
         let (outputs, receiver) = mpsc::unbounded_channel();
-        let translator = Arc::new(Mutex::new(Translator::going_on(
-            launch.folder,
-            launch.counted,
-        )));
+        let mut translator = match launch.resume {
+            Some(_) => Translator::going_on(launch.folder, launch.counted, launch.has_no_plans),
+            None => Translator::new(launch.folder),
+        };
+        translator.session.clone_from(&session);
+        let translator = Arc::new(Mutex::new(translator));
         let claude = Claude {
             peer: self.peer.clone(),
             run,
@@ -235,6 +238,7 @@ async fn route(
                     "closed" => Note::Closed(text("error")),
                     "title" => Note::Title(text("title").unwrap_or_default()),
                     "wake_ups" => Note::WakeUps(params["wake_ups"].take()),
+                    "on_disk" => Note::OnDisk(params["wake_ups"].take()),
                     _ => Note::Message(params["message"].take()),
                 };
                 let ends = matches!(note, Note::Closed(_));
@@ -303,12 +307,20 @@ async fn pump(
             let translator = translator.lock().unwrap();
             (translator.may_go_on(), translator.jobs())
         };
+        let is_late = translator.lock().unwrap().is_late_at_ms();
+        let is_late_in = is_late.map(|at_ms| at_ms.saturating_sub(now_ms()));
         let note = tokio::select! {
             biased;
             note = inbox.recv() => note,
             _ = looks.tick(), if !jobs.is_empty() => {
                 for live in watching.look(&jobs).await {
                     let _ = outputs.send(Output::Live(live));
+                }
+                continue;
+            }
+            () = tokio::time::sleep(Duration::from_millis(is_late_in.unwrap_or_default())), if is_late_in.is_some() => {
+                for output in translator.lock().unwrap().forget_what_is_late(now_ms()) {
+                    let _ = outputs.send(output);
                 }
                 continue;
             }
@@ -331,6 +343,7 @@ async fn pump(
                     let _ = outputs.send(output);
                 }
             }
+            Note::OnDisk(jobs) => translator.lock().unwrap().finds_on_disk(&jobs),
             Note::Title(said) => {
                 if let Some(title) = title::read(&said) {
                     let _ = outputs.send(Output::Title(title));
@@ -760,6 +773,7 @@ mod tests {
             folder: "/work".into(),
             resume: None,
             counted: meh_proto::event::Usage::default(),
+            has_no_plans: false,
             choice: ModelChoice {
                 model: "sonnet".into(),
                 effort: None,
@@ -835,6 +849,7 @@ mod tests {
             };
             let (sent, ()) = tokio::join!(sends(&mut claude), refuses);
             assert_eq!(sent, Err(expected));
+            assert!(outputs.try_recv().is_err(), "that's no turn");
         }
         let takes = async {
             let send = node.hears("send").await;
@@ -867,6 +882,49 @@ mod tests {
             assert_eq!(ended.await.expect("nobody noticed"), None);
             drop(still_there);
         }
+    }
+
+    #[tokio::test]
+    async fn a_wake_up_that_never_came_is_forgotten() {
+        let (notes, inbox) = mpsc::unbounded_channel();
+        let (say, mut outputs) = mpsc::unbounded_channel();
+        let translator = Arc::new(Mutex::new(Translator::new("/work")));
+        tokio::spawn(pump(inbox, translator, say));
+        let missed = json!([{"id": "c1", "recurring": false, "prompt": "Look",
+            "next_fire_at": now_ms() - 60 * 60 * 1000}]);
+        let _ = notes.send(Note::WakeUps(missed));
+        let mut left = vec![];
+        while left.len() < 2 {
+            let said = tokio::time::timeout(Duration::from_secs(5), outputs.recv());
+            if let Output::Event(EventKind::WakeUps { wake_ups }) = said.await.unwrap().unwrap() {
+                left.push(wake_ups.len());
+            }
+        }
+        assert_eq!(left, [1, 0]);
+    }
+
+    #[tokio::test]
+    async fn a_job_on_disk_that_ran_in_a_turn_you_stopped_is_over() {
+        let (claude, mut outputs, mut node, _sidecar) = started().await;
+        let job = json!([{"id": "d1", "prompt": "Look", "on_disk": true}]);
+        let over = json!({"type": "result", "subtype": "success"});
+        for (method, key, value) in [
+            ("wake_ups", "wake_ups", &job),
+            ("message", "message", &over),
+            ("on_disk", "wake_ups", &json!([])),
+            ("message", "message", &over),
+        ] {
+            let params = json!({"run": claude.run, key: value});
+            node.says(json!({"method": method, "params": params})).await;
+        }
+        let mut left = vec![];
+        while left.len() < 2 {
+            let said = tokio::time::timeout(Duration::from_secs(5), outputs.recv());
+            if let Output::Event(EventKind::WakeUps { wake_ups }) = said.await.unwrap().unwrap() {
+                left.push(wake_ups.len());
+            }
+        }
+        assert_eq!(left, [1, 0]);
     }
 
     #[tokio::test(start_paused = true)]

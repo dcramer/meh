@@ -95,7 +95,7 @@ impl Actor {
     }
 
     pub(super) fn agent_was_cut_off(&mut self, error: Option<String>) {
-        (self.agent, self.native) = (None, None);
+        self.forget_agent();
         if self.was_working() {
             self.traced.span().in_scope(|| {
                 tracing::error!(
@@ -112,8 +112,16 @@ impl Actor {
         outputs.is_some_and(UnboundedReceiver::is_closed)
     }
 
-    pub(super) fn leave_agent(&mut self) {
+    fn forget_agent(&mut self) {
         (self.agent, self.native) = (None, None);
+        if let Some(saved) = self.counted_at_its_start.take() {
+            self.local.counted = saved;
+            self.save();
+        }
+    }
+
+    pub(super) fn leave_agent(&mut self) {
+        self.forget_agent();
         self.lose_what_it_left(CutOff::Agent, false);
     }
 

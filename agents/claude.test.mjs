@@ -308,12 +308,16 @@ test('what Claude Code goes on with by itself is told, also what it only kept on
   });
   sidecar.stdin.write(JSON.stringify({ id: 1, method: 'start', params: { run: 1, thread: 'one', claude_code, resume: 'plans', as_it_is: true, folder: join(folder, 'repo'), tools: [], program: 'meh' } }) + '\n');
   const told = [];
+  const found = [];
   for await (const line of createInterface({ input: sidecar.stdout })) {
     const { method, params } = JSON.parse(line);
     if (method === 'wake_ups') told.push(params.wake_ups);
+    if (method === 'on_disk') found.push(params.wake_ups);
     if (method === 'closed') sidecar.stdin.end();
   }
-  assert.deepEqual(told, [[a, b, c], [b, c]], 'an older one that says nothing about it is no news');
+  const [bOnDisk, cOnDisk] = [b, c].map((job) => ({ ...job, on_disk: true }));
+  assert.deepEqual(told, [[a, b, cOnDisk], [bOnDisk, cOnDisk]], 'an older one that says nothing about it is no news');
+  assert.deepEqual(found.at(-1), [bOnDisk, cOnDisk], 'a turn you stopped has no Stop hook');
 });
 
 async function titles(...threads) {

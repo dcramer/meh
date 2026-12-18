@@ -329,7 +329,39 @@ fn capital(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::pr::{Check, CheckState, MergeMethod, Mergeable, Review, Verdict};
+    use meh_proto::{
+        event::{Event, ModelChoice},
+        id::{ProfileId, ProjectId},
+        pr::{Check, CheckState, MergeMethod, Mergeable, Review, Verdict},
+    };
+
+    #[tokio::test]
+    async fn waits_are_looked_at_again_when_what_a_thread_goes_on_with_changes() {
+        let (updates, mut heard) = tokio::sync::broadcast::channel(4);
+        let choice = ModelChoice {
+            model: "m".into(),
+            effort: None,
+        };
+        let created = EventKind::Created {
+            title: "one".into(),
+            profile: ProfileId::made_at(1),
+            choice,
+            parent: None,
+        };
+        let event = |kind| Event {
+            seq: 1,
+            at_ms: 1,
+            kind,
+        };
+        let _ = updates.send(Update::Event {
+            thread: ThreadId::made_at(1),
+            project: ProjectId::made_at(1),
+            summary: Box::new(Summary::start(&event(created)).unwrap()),
+            event: event(EventKind::WakeUps { wake_ups: vec![] }),
+        });
+        drop(updates);
+        assert!(changed(&mut heard).await);
+    }
 
     fn pr(checks: &[CheckState]) -> PrDetail {
         let check = |(at, state): (usize, &CheckState)| Check {

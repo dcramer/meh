@@ -83,7 +83,8 @@ function saysWhenAToolIsDone(run) {
 
 function plannedOnDisk(folder) {
   try {
-    return JSON.parse(readFileSync(join(folder, '.claude/scheduled_tasks.json'), 'utf8')).tasks ?? [];
+    const { tasks } = JSON.parse(readFileSync(join(folder, '.claude/scheduled_tasks.json'), 'utf8'));
+    return (tasks ?? []).map((task) => ({ ...task, on_disk: true }));
   } catch {
     return [];
   }
@@ -325,6 +326,7 @@ async function pump(params, session) {
   let error = null;
   try {
     for await (const message of session.claude) {
+      if (message.type === 'result') notify('on_disk', { run, wake_ups: plannedOnDisk(params.folder) });
       if (worthSending(message)) notify('message', { run, message });
       lookForItsTitle(message);
     }

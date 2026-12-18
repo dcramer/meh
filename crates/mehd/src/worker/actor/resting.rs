@@ -8,11 +8,8 @@ impl Actor {
             || summary.question.is_some()
             || !summary.background.is_empty()
             || !summary.wake_ups.is_empty();
-        let has_more_coming = self.local.unheard.is_some()
-            || self.waiting.is_some()
-            || self.setup.is_some()
-            || self.cleaning.is_some()
-            || !self.unwritten.is_empty();
+        let has_more_coming =
+            self.local.unheard.is_some() || self.waiting.is_some() || !self.unwritten.is_empty();
         self.agent.is_some() && !is_at_work && !has_more_coming
     }
 
@@ -47,7 +44,9 @@ impl Actor {
             return;
         };
         let closed = tokio::time::timeout(CLOSES_WITHIN, agent.close()).await;
-        if !matches!(closed, Ok(Ok(()))) {
+        if matches!(closed, Ok(Ok(()))) {
+            self.counted_at_its_start = None;
+        } else {
             tracing::warn!("gen_ai.conversation.id" = %self.thread, "an agent didn't close");
         }
     }

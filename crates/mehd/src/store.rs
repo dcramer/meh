@@ -151,6 +151,8 @@ pub struct Local {
     pub starts_over: bool,
     #[serde(default)]
     pub counted: Usage,
+    #[serde(default)]
+    pub has_no_plans: bool,
 }
 
 impl Local {

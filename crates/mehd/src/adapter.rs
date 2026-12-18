@@ -38,6 +38,8 @@ pub enum Output {
     Event(EventKind),
     Live(Live),
     Quota(Vec<Reading>),
+    HasNoPlans(bool),
+    Session(String),
     Title(String),
     SignedOut,
     CutOff(String),
@@ -168,6 +170,7 @@ pub struct Launch {
     pub folder: PathBuf,
     pub resume: Option<String>,
     pub counted: Usage,
+    pub has_no_plans: bool,
     pub choice: ModelChoice,
     pub port: Option<u16>,
 }
