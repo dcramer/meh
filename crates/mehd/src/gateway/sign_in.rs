@@ -167,16 +167,20 @@ pub struct SignIns {
 
 impl Default for SignIns {
     fn default() -> Self {
-        let http = meh_link::tls::internet()
+        Self::through(meh_link::tls::internet())
+    }
+}
+
+impl SignIns {
+    fn through(http: reqwest::ClientBuilder) -> Self {
+        let http = http
             .timeout(Duration::from_secs(30))
             .redirect(same_place_only());
         Self {
             http: http.build().expect("the client's settings are fixed"),
         }
     }
-}
 
-impl SignIns {
     pub async fn begin(&self, server: &str, redirect: String) -> Result<(String, Attempt)> {
         if !comes_back_to_this_device(&redirect) {
             return Err(refused("that isn't an address sign-in can come back to"));
@@ -600,12 +604,15 @@ mod tests {
     use super::*;
     use axum::{
         Json, Router,
-        extract::State,
+        extract::{Request, State},
         http::{HeaderMap, StatusCode},
-        response::IntoResponse,
+        middleware::{Next, from_fn_with_state},
+        response::{IntoResponse, Response},
         routing::{get, post},
     };
+    use meh_link::{listen::encrypt, tls::GatewayCertificate};
     use std::sync::{Arc, Mutex};
+    use tokio::net::TcpListener;
 
     type Asked = Arc<Mutex<Vec<BTreeMap<String, String>>>>;
 
@@ -619,23 +626,30 @@ mod tests {
         registers: bool,
         also_says: Value,
         scope: String,
+        metadata: String,
+        issuer: String,
+        heard: Arc<Mutex<Vec<String>>>,
+    }
+
+    async fn hear(State(server): State<Server>, asked: Request, next: Next) -> Response {
+        let path = asked.uri().path().to_owned();
+        server.heard.lock().unwrap().push(path);
+        next.run(asked).await
     }
 
     async fn mcp(State(server): State<Server>, headers: HeaderMap) -> impl IntoResponse {
         if headers.contains_key(AUTHORIZATION) {
             return (StatusCode::OK, [(WWW_AUTHENTICATE, String::new())]);
         }
-        let metadata = format!("{}/its-metadata", server.at);
         let challenge = format!(
-            "Bearer resource_metadata=\"{metadata}\", scope=\"{}\"",
-            server.scope
+            "Bearer resource_metadata=\"{}\", scope=\"{}\"",
+            server.metadata, server.scope
         );
         (StatusCode::UNAUTHORIZED, [(WWW_AUTHENTICATE, challenge)])
     }
 
     async fn metadata(State(server): State<Server>) -> Json<Value> {
-        let issuer = format!("{}/login", server.at);
-        Json(json!({"resource": server.resource, "authorization_servers": [issuer]}))
+        Json(json!({"resource": server.resource, "authorization_servers": [server.issuer]}))
     }
 
     async fn issuer(State(server): State<Server>) -> Json<Value> {
@@ -687,22 +701,52 @@ mod tests {
     }
 
     async fn serve(change: impl FnOnce(&mut Server)) -> Server {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let at = format!("http://{}", listener.local_addr().unwrap());
+        let (server, router) = server_at(at, change);
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        server
+    }
+
+    async fn serve_encrypted(host: &str, change: impl FnOnce(&mut Server)) -> Server {
+        let certificate = GatewayCertificate::generate().unwrap();
+        let config = Arc::new(certificate.server_config().unwrap());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener = encrypt(listener, config.into(), None).unwrap();
+        let at = format!("https://{host}:{}", listener.address.port());
+        let (server, router) = server_at(at, change);
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        server
+    }
+
+    const ELSEWHERE: &str = "mcp.example";
+
+    fn sign_ins_that_reach_elsewhere() -> SignIns {
+        let http = meh_link::tls::internet()
+            .tls_danger_accept_invalid_certs(true)
+            .resolve(ELSEWHERE, ([127, 0, 0, 1], 0).into());
+        SignIns::through(http)
+    }
+
+    fn server_at(at: String, change: impl FnOnce(&mut Server)) -> (Server, Router) {
         let mut server = Server {
             resource: format!("{at}/mcp"),
-            at,
             asked: Asked::default(),
             registered: Arc::default(),
             pkce: vec!["S256".into()],
             registers: true,
             also_says: json!({}),
             scope: "read write".into(),
+            metadata: format!("{at}/its-metadata"),
+            issuer: format!("{at}/login"),
+            heard: Arc::default(),
+            at,
         };
         change(&mut server);
         let router = Router::new()
             .route("/mcp", post(mcp))
             .route("/its-metadata", get(metadata))
+            .route("/.well-known/oauth-protected-resource/mcp", get(metadata))
             .route("/open", post(|| async { "hello" }))
             .route("/.well-known/oauth-protected-resource/open", get(metadata))
             .route("/free", post(|| async { "hello" }))
@@ -714,9 +758,10 @@ mod tests {
             .route("/.well-known/oauth-authorization-server/login", get(issuer))
             .route("/register", post(register))
             .route("/token", post(token))
+            .route("/revoke", post(|| async {}))
+            .layer(from_fn_with_state(server.clone(), hear))
             .with_state(server.clone());
-        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        server
+        (server, router)
     }
 
     const REDIRECT: &str = "http://127.0.0.1:5000/auth/callback";
@@ -774,6 +819,54 @@ mod tests {
         }
         assert!(safe_for(&elsewhere, "https://login.example/token").is_ok());
         assert!(safe_for(&here, "http://login.example/token").is_err());
+    }
+
+    #[tokio::test]
+    async fn signing_in_elsewhere_never_reaches_what_runs_beside_the_gateway() {
+        type Lure = fn(&mut Server, &str);
+        let refused: [(&str, Lure); 4] = [
+            ("issuer", |server, beside| {
+                server.issuer = format!("{beside}/login");
+            }),
+            ("authorization", |server, beside| {
+                server.also_says = json!({"authorization_endpoint": format!("{beside}/authorize")});
+            }),
+            ("token", |server, beside| {
+                server.also_says = json!({"token_endpoint": format!("{beside}/token")});
+            }),
+            ("registration", |server, beside| {
+                server.also_says = json!({"registration_endpoint": format!("{beside}/register")});
+            }),
+        ];
+        let sign_ins = sign_ins_that_reach_elsewhere();
+        let beside = serve_encrypted("127.0.0.1", |_| {}).await;
+        for (what, lure) in refused {
+            let server = serve_encrypted(ELSEWHERE, |server| lure(server, &beside.at)).await;
+            let address = format!("{}/mcp", server.at);
+            let begun = sign_ins.begin(&address, REDIRECT.into()).await;
+            let refused = begun.map(|(url, _)| url).unwrap_err().to_string();
+            assert!(refused.contains("your gateway itself"), "{what}: {refused}");
+        }
+
+        let ignored: [(&str, Lure); 3] = [
+            ("nothing", |_, _| {}),
+            ("metadata", |server, beside| {
+                server.metadata = format!("{beside}/its-metadata");
+            }),
+            ("revocation", |server, beside| {
+                server.also_says = json!({"revocation_endpoint": format!("{beside}/revoke")});
+            }),
+        ];
+        for (what, lure) in ignored {
+            let server = serve_encrypted(ELSEWHERE, |server| lure(server, &beside.at)).await;
+            let address = format!("{}/mcp", server.at);
+            let begun = sign_ins.begin(&address, REDIRECT.into()).await;
+            let (_, attempt) = begun.map_err(|error| format!("{what}: {error}")).unwrap();
+            let back = format!("{REDIRECT}?code=c0de&state={}", attempt.state);
+            let session = sign_ins.finish(attempt, &back).await.unwrap();
+            sign_ins.revoke(&session).await.unwrap();
+        }
+        assert_eq!(*beside.heard.lock().unwrap(), Vec::<String>::new());
     }
 
     #[tokio::test]
