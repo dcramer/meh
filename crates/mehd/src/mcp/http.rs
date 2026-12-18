@@ -231,15 +231,15 @@ async fn whole(mut response: Response) -> Result<Vec<u8>, String> {
 async fn turned_away(status: u16, response: Response) -> Trouble {
     let said = whole(response).await.unwrap_or_default();
     let said: Value = serde_json::from_slice(&said).unwrap_or_default();
-    let why = if said["error"]["code"].is_i64() {
-        refused(&said["error"])
-    } else {
-        format!("it answered with an error, {status}").into()
-    };
-    Trouble {
-        status: Some(status),
-        ..why
+    let without_its_words = format!("it answered with an error, {status}");
+    let mut why = Trouble::from(without_its_words);
+    if let Some(code) = said["error"]["code"].as_i64() {
+        why.refusal.code = code;
+        why.data = said["error"]["data"].clone();
+        why.is_from_the_server = true;
     }
+    why.status = Some(status);
+    why
 }
 
 fn refused(error: &Value) -> Trouble {

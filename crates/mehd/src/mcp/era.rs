@@ -165,11 +165,19 @@ fn read_probe(probed: Result<Value, Trouble>) -> Probed {
             Probed::Refused(why)
         }
         _ => {
-            let versions: Vec<_> = versions.iter().filter_map(|it| it.as_str()).collect();
-            let versions = versions.join(" and ");
+            let versions = versions.iter().filter_map(|version| version.as_str());
+            let versions: Vec<_> = versions.filter(|version| is_a_date(version)).collect();
+            let versions = match versions[..] {
+                [] => "in another version".to_owned(),
+                _ => versions.join(" and "),
+            };
             Probed::Refused(format!("it only speaks MCP {versions}, which meh doesn't").into())
         }
     }
+}
+
+fn is_a_date(version: &str) -> bool {
+    version.len() == NEWEST.len() && version.chars().all(|c| c.is_ascii_digit() || c == '-')
 }
 
 fn is_only_said_by_newer_servers(code: i64) -> bool {
