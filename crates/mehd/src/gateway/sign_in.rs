@@ -159,7 +159,7 @@ impl SignIns {
             .as_ref()
             .and_then(|resource| resource.authorization_servers.first().cloned())
             .unwrap_or_else(|| at.origin().ascii_serialization());
-        let found = self.issuer(&issuer).await?;
+        let found = self.issuer(&at, &issuer).await?;
         let scope = part(&challenge, "scope").or_else(|| {
             let scopes = resource.map(|resource| resource.scopes_supported);
             scopes
@@ -178,7 +178,7 @@ impl SignIns {
             client,
         };
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(&attempt.verifier));
-        let mut url = safe(&found.authorization_endpoint)?;
+        let mut url = safe_for(&at, &found.authorization_endpoint)?;
         url.query_pairs_mut()
             .append_pair("response_type", "code")
             .append_pair("client_id", &attempt.client.id)
@@ -287,7 +287,8 @@ impl SignIns {
     }
 
     async fn resource(&self, server: &Url, challenge: &str) -> Result<Option<Resource>> {
-        let named = part(challenge, "resource_metadata").and_then(|url| safe(&url).ok());
+        let named =
+            part(challenge, "resource_metadata").and_then(|url| safe_for(server, &url).ok());
         let usual = well_known(server, "oauth-protected-resource");
         for at in named.into_iter().chain(usual) {
             let Some(found) = self.get::<Resource>(&at).await? else {
@@ -304,8 +305,8 @@ impl SignIns {
         Ok(None)
     }
 
-    async fn issuer(&self, issuer: &str) -> Result<Issuer> {
-        let at = safe(issuer)?;
+    async fn issuer(&self, server: &Url, issuer: &str) -> Result<Issuer> {
+        let at = safe_for(server, issuer)?;
         let mut places = well_known(&at, "oauth-authorization-server");
         places.extend(well_known(&at, "openid-configuration"));
         let path = at.path().trim_end_matches('/');
@@ -354,7 +355,10 @@ impl SignIns {
         if let Some(scope) = scope {
             who["scope"] = scope.into();
         }
-        let post = self.http.post(safe(at)?);
+        let token_endpoint = safe_for(server, &issuer.token_endpoint)?.into();
+        let revocation_endpoint = issuer.revocation_endpoint.clone();
+        let revocation_endpoint = revocation_endpoint.filter(|at| safe_for(server, at).is_ok());
+        let post = self.http.post(safe_for(server, at)?);
         let post = post.header(CONTENT_TYPE, "application/json");
         let reply = post.body(who.to_string()).send().await;
         let reply = reply.map_err(|_| unreachable(server))?;
@@ -367,8 +371,8 @@ impl SignIns {
             id: client.client_id,
             secret: client.client_secret.filter(|_| method != Some("none")),
             sends_secret_in_body: method == Some("client_secret_post"),
-            token_endpoint: safe(&issuer.token_endpoint)?.into(),
-            revocation_endpoint: issuer.revocation_endpoint.clone(),
+            token_endpoint,
+            revocation_endpoint,
         })
     }
 
@@ -485,6 +489,16 @@ fn safe(url: &str) -> Result<Url> {
             "{url} isn't encrypted, so meh won't sign in there"
         )))
     }
+}
+
+fn safe_for(server: &Url, url: &str) -> Result<Url> {
+    let url = safe(url)?;
+    if is_loopback(&url) && !is_loopback(server) {
+        return Err(refused(
+            "its sign-in points at your gateway itself, so meh won't use it",
+        ));
+    }
+    Ok(url)
 }
 
 pub fn comes_back_to_this_device(redirect: &str) -> bool {
@@ -662,6 +676,26 @@ mod tests {
         assert!(matches!(over, Err(Error::Over)));
         again.end();
         assert!(again.is_over() && !again.needs_renewing());
+    }
+
+    #[test]
+    fn a_server_elsewhere_cant_send_meh_to_what_runs_beside_the_gateway() {
+        let at = |url: &str| Url::parse(url).unwrap();
+        let (elsewhere, here) = (
+            at("https://mcp.example/mcp"),
+            at("http://127.0.0.1:9000/mcp"),
+        );
+        for beside in [
+            "http://127.0.0.1:8080/token",
+            "http://localhost:8080/token",
+            "http://[::1]:8080/token",
+            "http://2130706433/token",
+        ] {
+            assert!(safe_for(&elsewhere, beside).is_err(), "{beside}");
+            assert!(safe_for(&here, beside).is_ok(), "{beside}");
+        }
+        assert!(safe_for(&elsewhere, "https://login.example/token").is_ok());
+        assert!(safe_for(&here, "http://login.example/token").is_err());
     }
 
     #[tokio::test]

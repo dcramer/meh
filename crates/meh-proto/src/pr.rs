@@ -15,7 +15,7 @@ pub struct NotAPr;
 
 fn is_plain(name: &str) -> bool {
     let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
-    !name.is_empty() && name.chars().all(plain)
+    !matches!(name, "" | "." | "..") && name.chars().all(plain)
 }
 
 pub fn github_repository(remote: &str) -> Option<String> {
@@ -409,6 +409,8 @@ mod tests {
             "git@gitlab.com:acme/api.git",
             "/srv/api.git",
             "https://github.com/acme",
+            "https://github.com/../orders",
+            "https://github.com/acme/..",
         ] {
             assert_eq!(github_repository(other), None, "{other}");
         }
