@@ -18,6 +18,7 @@ use meh_proto::{id::ProfileId, profile::Harness};
 
 const GAP: f32 = 4.;
 const METER: f32 = 22.;
+pub const CHIP_PADDING: Pixels = px(8.);
 const GETTING_READY: &str = "Getting your agents ready";
 
 #[derive(Clone, Copy)]
@@ -197,7 +198,7 @@ impl Shell {
             chips.push(chip.opens(Kind::Computers));
         }
         match profile {
-            Some(_) if started && limit.meter.is_none() => {}
+            Some(_) if started && !limit.is_known => {}
             Some((_, profile)) => {
                 let lead = Lead::Agent(profile.harness);
                 let mut chip = Chip::new("profile", lead, profile.name.clone());
@@ -258,11 +259,18 @@ impl Shell {
         self.spots.forget(&gone);
         chips
             .into_iter()
-            .map(|chip| self.render_chip(chip, cx))
+            .enumerate()
+            .map(|(at, chip)| {
+                let has_ground = chip.open_ended || chip.signs_in;
+                let hangs = at == 0 && !has_ground;
+                self.render_chip(chip, cx)
+                    .when(hangs, |chip| chip.ml(-CHIP_PADDING))
+                    .into_any_element()
+            })
             .collect()
     }
 
-    fn render_chip(&self, chip: Chip, cx: &mut Context<Self>) -> AnyElement {
+    fn render_chip(&self, chip: Chip, cx: &mut Context<Self>) -> Stateful<Div> {
         let look = look(cx);
         let lead = match chip.lead {
             Lead::None => None,
@@ -285,7 +293,7 @@ impl Shell {
             .items_center()
             .gap(px(7.))
             .h(px(28.))
-            .px(px(8.))
+            .px(CHIP_PADDING)
             .rounded(px(6.))
             .text_size(px(13.))
             .ring(look.focus)
@@ -329,7 +337,7 @@ impl Shell {
             .child(self.spots.record(chip.id.into()))
             .when(shortened, |row| row.tooltip(tip));
         match chip.opens {
-            None => row.into_any_element(),
+            None => row,
             Some(kind) => row
                 .role(Role::Button)
                 .named(chip.name)
@@ -343,8 +351,7 @@ impl Shell {
                     } else {
                         shell.open_picker(kind.clone(), window, cx)
                     }
-                }))
-                .into_any_element(),
+                })),
         }
     }
 

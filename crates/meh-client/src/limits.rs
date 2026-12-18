@@ -13,6 +13,7 @@ const TREND: u64 = 10 * MINUTE;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Chip {
+    pub is_known: bool,
     pub meter: Option<f64>,
     pub words: Option<String>,
     pub old: bool,
@@ -24,12 +25,18 @@ pub fn chip(room: &Room, now: u64) -> Chip {
             percent,
             window,
             as_of_ms,
-        } => Chip {
+        } if *percent < LOW => Chip {
+            is_known: true,
             meter: Some(*percent),
-            words: (*percent < LOW).then(|| format!("{percent:.0}% of {window} left")),
+            words: Some(format!("{percent:.0}% of {window} left")),
             old: is_old(*as_of_ms, now),
         },
+        Room::Left { .. } => Chip {
+            is_known: true,
+            ..Chip::default()
+        },
         Room::Out { until_ms } => Chip {
+            is_known: true,
             meter: Some(0.0),
             words: Some(format!("out until {}", when(*until_ms, now))),
             old: false,
@@ -257,20 +264,18 @@ mod tests {
     }
 
     #[test]
-    fn the_chip_only_has_words_when_theyre_needed() {
+    fn the_chip_only_shows_whats_left_when_thats_little() {
         assert_eq!(
             chip(&left(71.0, NOW), NOW),
             Chip {
-                meter: Some(71.0),
-                words: None,
-                old: false
+                is_known: true,
+                ..Chip::default()
             }
         );
-        assert_eq!(
-            chip(&left(9.2, NOW), NOW).words.unwrap(),
-            "9% of 5-hour left"
-        );
-        assert!(chip(&left(71.0, NOW - 2 * HOUR), NOW).old);
+        let low = chip(&left(9.2, NOW), NOW);
+        assert_eq!(low.meter, Some(9.2));
+        assert_eq!(low.words.unwrap(), "9% of 5-hour left");
+        assert!(chip(&left(9.2, NOW - 2 * HOUR), NOW).old);
         let out = Room::Out {
             until_ms: NOW + HOUR,
         };
