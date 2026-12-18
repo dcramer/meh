@@ -62,6 +62,8 @@ export class Turns {
   #pause: Of<"pause"> | null = null;
   #news: Of<"pr"> | null = null;
   #stopped: Of<"stopped"> | null = null;
+  #yourTurn: Of<"yourTurn"> | null = null;
+  #awaited: { wait: Wait; line: Of<"quiet"> } | null = null;
   #pr: PullRequest | null = null;
   #now: Record<Id, SubthreadNow> = {};
   #card: PrCard | null = null;
@@ -184,13 +186,17 @@ export class Turns {
         this.asideRev++;
         break;
       case "wait_over": {
-        const isTold = this.#hasResultsOf(this.waits.find((wait) => wait.id === event.id));
-        this.#stopWaiting((wait) => wait.id === event.id);
-        if (event.note && !isTold) this.#say({ key, is: "quiet", text: event.note }, at, this.#between(seq));
+        const wait = this.waits.find((one) => one.id === event.id);
+        const isTold = this.#hasResultsOf(wait);
+        this.#stopWaiting((one) => one === wait);
+        if (!event.note || isTold) break;
+        const line = this.#say({ key, is: "quiet", text: event.note }, at, this.#between(seq));
+        this.#awaited = wait ? { wait, line } : null;
         break;
       }
       case "note":
-        this.#say({ key, is: "note", text: event.text }, at, this.#between(seq));
+        if (event.waits_for_you) this.#handToYou({ key, is: "yourTurn", text: event.text }, at, seq);
+        else this.#say({ key, is: "note", text: event.text }, at, this.#between(seq));
         break;
       case "asked": {
         const { id, question, choices, pick } = event;
@@ -247,6 +253,7 @@ export class Turns {
         Object.assign(subthread.is, { ended: at, end: event.end, said: event.summary });
         for (const { turn, item } of subthread.shown) this.#touch(turn, item);
         if (this.last?.state === "done" || this.last?.state === "ahead") this.#showSubthread(subthread, this.#between(seq), key, at);
+        this.#leaveOutWhatResultsSay();
         break;
       }
       case "thread_told":
@@ -255,14 +262,14 @@ export class Turns {
       case "thread_read":
       case "thread_stopped": {
         const did = event.kind === "thread_read" ? "read" : "stopped";
-        const last = this.last?.items.at(-1);
+        const last = this.last && this.#latest(this.last);
         const isAgain = last?.is === "contact" && last.did === did && last.thread === event.thread;
         if (!isAgain) this.#say({ key, is: "contact", did, thread: event.thread, title: event.title, message: "" }, at);
         break;
       }
       case "model_changed": {
         const turn = this.#between(seq);
-        const last = turn.items.at(-1);
+        const last = this.#latest(turn);
         if (last?.is !== "model") this.#say({ key, is: "model", choice: event.choice }, at, turn);
         else {
           last.choice = event.choice;
@@ -308,6 +315,7 @@ export class Turns {
       }
       case "archived":
         this.#dropQuestions();
+        this.#takeBack();
         this.#stopWaiting(() => true);
         this.#say({ key, is: "note", text: `Archived${ARCHIVED[event.why] ?? ""}.` }, at, this.#between(seq));
         break;
@@ -363,7 +371,7 @@ export class Turns {
   }
 
   #showSubthread({ is, shown }: { is: Subthread; shown: Of<"subthreads">[] }, turn: Turn, key: string, at: number) {
-    const last = turn.items.length > turn.leadCount ? turn.items.at(-1) : null;
+    const last = turn.items.length > turn.leadCount ? this.#latest(turn) : null;
     is.shownIn = last?.is === "subthreads" ? last.key : key;
     if (last?.is !== "subthreads") {
       shown.push(this.#say({ key, is: "subthreads", threads: [is] }, at, turn));
@@ -435,7 +443,7 @@ export class Turns {
     const { last } = this;
     if (last?.state === "running") return last;
     this.#dropQuestions();
-    const joins = last?.state === "ahead" && last.items.some((item) => item.is === "message");
+    const joins = last?.state === "ahead" && (!last.items.length || last.items.some((item) => item.is === "message"));
     return joins ? last : this.#open(String(seq));
   }
 
@@ -518,6 +526,30 @@ export class Turns {
       for (const step of going) step.cutOff = true;
       if (going.length) this.#touch(turn, item);
     }
+  }
+
+  #handToYou(line: Extract<Fresh, { is: "yourTurn" }>, at: number, seq: number) {
+    this.#takeBack();
+    this.#yourTurn = this.#say(line, at, this.#between(seq));
+  }
+
+  #takeBack() {
+    if (this.#yourTurn) this.#leaveOut(this.#yourTurn);
+    this.#yourTurn = null;
+  }
+
+  #leaveOutWhatResultsSay() {
+    if (!this.#awaited || !this.#hasResultsOf(this.#awaited.wait)) return;
+    this.#leaveOut(this.#awaited.line);
+    this.#awaited = null;
+  }
+
+  #leaveOut({ turn, item }: { turn: Turn; item: Item }) {
+    const at = turn.items.indexOf(item);
+    if (at < 0) return;
+    turn.items.splice(at, 1);
+    if (at < turn.leadCount) turn.leadCount--;
+    this.#touch(turn);
   }
 
   #hold(pause: Extract<Fresh, { is: "pause" }>, at: number, seq: number) {
@@ -607,9 +639,17 @@ export class Turns {
 
   #push<F extends Fresh>(turn: Turn, fresh: F, at: number): Of<F["is"]> {
     const item = { ...fresh, at, rev: 0 } as unknown as ItemOf<F["is"]>;
-    turn.items.push(item);
+    turn.items.splice(turn.items.length - (this.#isYourTurn(turn) ? 1 : 0), 0, item);
     this.#touch(turn);
     return { turn, item };
+  }
+
+  #isYourTurn(turn: Turn): boolean {
+    return this.#yourTurn?.turn === turn;
+  }
+
+  #latest(turn: Turn): Item | undefined {
+    return turn.items.at(this.#isYourTurn(turn) ? -2 : -1);
   }
 
   #endStepGroups() {
@@ -676,6 +716,7 @@ export class Turns {
   }
 
   #goesOn() {
+    this.#takeBack();
     if (!this.#stopped?.item.canResume) return;
     this.#stopped.item.canResume = false;
     this.#touch(this.#stopped.turn, this.#stopped.item);

@@ -193,7 +193,7 @@ impl Actor {
         let agent = harness.map_or("The agent", |harness| harness.name());
         let text =
             format!("{agent}'s own record of this thread is gone, so it started over from meh's.");
-        self.record(EventKind::Note { text });
+        self.record(EventKind::note(text));
     }
 
     fn so_far(&self, news: &[Block]) -> Result<Option<String>> {

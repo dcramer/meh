@@ -2750,7 +2750,7 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     }
     let events = desk.worker().after(threads[0], 0, 100).unwrap();
     let lines = events.into_iter().filter_map(|event| match event.kind {
-        EventKind::Note { text } if text.contains("Sign in again") => Some(text),
+        EventKind::Note { text, .. } if text.contains("Sign in again") => Some(text),
         _ => None,
     });
     assert_eq!(

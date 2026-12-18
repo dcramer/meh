@@ -490,7 +490,7 @@ mod tests {
         Event {
             seq,
             at_ms: seq,
-            kind: EventKind::Note { text },
+            kind: EventKind::note(text),
         }
     }
 

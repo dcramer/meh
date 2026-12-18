@@ -46,7 +46,7 @@ export type EventKind =
   | { "kind": "step" } & Step
   | { "kind": "background", tasks: Array<BackgroundTask> }
   | { "kind": "shown", content: Array<Block>, by: string }
-  | { "kind": "note", text: string }
+  | { "kind": "note", text: string, waits_for_you?: boolean }
   | { "kind": "asked", id: Id, question: string, choices: Array<string>, pick: number | null, blocks?: boolean, offer?: Offer }
   | { "kind": "answered", id: Id, answer: string, device: Id, queued?: boolean }
   | { "kind": "suggested" } & Suggestion

@@ -36,6 +36,8 @@ const heard = new Map();
 const stopped = new Set();
 const unnamed = new Set();
 const left = new Map();
+const rounds = new Set();
+const tells = new Set();
 let made = 0;
 let turns = 0;
 
@@ -97,6 +99,18 @@ async function turn(thread, words) {
       await tool('update_plan', { items: [{ content: 'Fix the footer', status: 'in_progress' }], scope: 'new_task' });
       await step('Read', { file_path: 'calc.py' }, 'def add(a, b):\n    return a - b\n', 300);
       await say('The footer stays below the form now.');
+      return end();
+    }
+    if (/were waiting for/.test(words) && rounds.has(thread)) {
+      await tool('wait', { for: 'time', minutes: 0.05 });
+      await say("I'll look again soon.");
+      return end();
+    }
+    if (/were waiting for/.test(words) && tells.delete(thread)) {
+      const listed = await tool('thread_list', { scope: 'project' });
+      const [, other] = /^(\S+) ".*rounds/im.exec(listed?.content?.[0]?.text ?? '') ?? [];
+      await tool('thread_send', { thread: other, message: 'The docs are on `main`, so the rest can go ahead. What moved:\n\n- How to add is in `docs/add.md`.\n- Numbers below zero are in `docs/below-zero.md`, with **three** examples.\n\nThe tests have not landed. I would land them first.' });
+      await say('The docs say `add` adds. I told the thread that asked.');
       return end();
     }
     if (/were waiting for/.test(words)) {
@@ -181,6 +195,19 @@ async function turn(thread, words) {
       await tool('thread_suggest', { title: 'Update the docs', why: 'They still say `add` subtracts.', prompt: 'A quick look at the docs' });
       await step('Bash', { command: 'python3 -m unittest' }, 'OK', 300);
       await say('`add` works, and its tests pass.');
+      return end();
+    }
+    if (what === 'rounds') {
+      rounds.add(thread);
+      await tool('thread_start', { title: 'Check the docs', prompt: 'It tells the thread that asked' });
+      await tool('wait', { for: 'time', minutes: 0.05 });
+      await say("A subthread is on it. I'll look again soon.");
+      return end();
+    }
+    if (what === 'tells') {
+      tells.add(thread);
+      await tool('wait', { for: 'time', minutes: 0.6 });
+      await say("I'll look once the docs are built.");
       return end();
     }
     if (what === 'nest') {

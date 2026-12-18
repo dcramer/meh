@@ -49,6 +49,7 @@ What you type decides what the pretend agents do:
 | `slow` | A thread that keeps running. What you say meanwhile is queued |
 | `meanwhile` | A question, and work that goes on while you haven't answered. From Claude only |
 | `wait` | A thread that waits 40 minutes for something. `wait short` takes 6 seconds, and then has nothing for you |
+| `rounds` | A thread that goes on by itself until it has no turns left and waits for you, after 20 seconds. Then its subthread writes to it. From Claude only |
 | `background` | A thread whose tests run on in the background for 10 minutes, and print something every second or so. `background short` takes 6 seconds, and then goes on. From Claude only |
 | `reply` | A reply, with the work behind it. From Claude only |
 | `pull` | A pull request, with checks that take 15 seconds. `pull draft` makes it a draft, and one of the checks fails with `pull red`. Needs `--github`, and to be signed in there. From Claude only |

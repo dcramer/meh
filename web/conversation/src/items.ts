@@ -25,6 +25,7 @@ export type Item = { key: string; at: number; rev: number } & (
   | { is: "model"; choice: ModelChoice }
   | { is: "note"; text: string }
   | { is: "quiet"; text: string }
+  | { is: "yourTurn"; text: string }
   | { is: "contact"; did: "told" | "read" | "stopped" | "started"; thread: Id; title: string; message: string }
   | { is: "away"; seq: number; failed: number }
   | { is: "stopped"; canResume: boolean }
@@ -92,6 +93,7 @@ function isTalk(item: Item): boolean {
     case "reply":
     case "question":
     case "note":
+    case "yourTurn":
       return true;
     case "contact":
       return item.did === "started";

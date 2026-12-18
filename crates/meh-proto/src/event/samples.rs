@@ -219,7 +219,11 @@ pub fn every_kind() -> Vec<EventKind> {
             content: content(),
             by: text(),
         },
-        EventKind::Note { text: text() },
+        EventKind::note(text()),
+        EventKind::Note {
+            text: text(),
+            waits_for_you: true,
+        },
         EventKind::Asked {
             id: question,
             question: text(),

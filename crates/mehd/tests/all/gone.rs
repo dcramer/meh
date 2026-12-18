@@ -218,7 +218,7 @@ async fn goes_on_without_its_session(harness: Harness, as_it_is: bool) {
     assert_ne!(first, second);
     let log = worker.after(thread, 0, 100).unwrap();
     let told = log.iter().filter(
-        |event| matches!(&event.kind, EventKind::Note { text } if text.contains("is gone")),
+        |event| matches!(&event.kind, EventKind::Note { text, .. } if text.contains("is gone")),
     );
     assert_eq!(told.count(), 1);
     worker.delete(thread).await.unwrap();

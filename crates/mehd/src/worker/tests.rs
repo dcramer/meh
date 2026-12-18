@@ -258,6 +258,15 @@ impl Bench {
         self.worker.send(thread, content, person).await.unwrap();
     }
 
+    async fn told_that_it_waits(&mut self) -> String {
+        loop {
+            let update = tokio::time::timeout(Duration::from_secs(5), self.updates.recv());
+            if let Update::WaitsForYou { text, .. } = update.await.expect("timed out").unwrap() {
+                return text;
+            }
+        }
+    }
+
     async fn finish(&mut self) -> Summary {
         self.fake.say(finished(TurnEnd::Finished));
         self.until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
@@ -716,7 +725,7 @@ async fn a_thread_that_keeps_panicking_stops_alone() {
     }
     bench
         .until(
-            |kind| matches!(kind, EventKind::Note { text } if text.contains("keeps going wrong")),
+            |kind| matches!(kind, EventKind::Note { text, .. } if text.contains("keeps going wrong")),
         )
         .await;
     assert!(!bench.worker.is_broken());
@@ -772,7 +781,7 @@ async fn a_busy_computer_runs_threads_in_turn() {
         bench.thread(text).await;
         bench
             .until(|kind| {
-                if let EventKind::Note { text } = kind {
+                if let EventKind::Note { text, .. } = kind {
                     waiting.push(text.clone());
                 }
                 matches!(kind, EventKind::Note { .. })
@@ -791,6 +800,13 @@ async fn a_busy_computer_runs_threads_in_turn() {
         bench.fake.say(finished(TurnEnd::Finished));
         bench.started().await;
         assert_eq!(bench.fake.heard().last().unwrap(), next);
+    }
+}
+
+fn held() -> EventKind {
+    EventKind::Note {
+        text: waits_for_you(),
+        waits_for_you: true,
     }
 }
 
@@ -813,15 +829,9 @@ async fn a_pull_request_wakes_a_thread_a_few_times_at_most() {
         .await;
     bench.worker.wake(thread, "fix 4".into()).await.unwrap();
     let log = bench.worker.after(thread, 0, 100).unwrap();
-    let note = log.iter().rev().find_map(|event| match &event.kind {
-        EventKind::Note { text } => Some(text.as_str()),
-        _ => None,
-    });
-    let note = note.unwrap();
-    assert!(
-        note.starts_with("fix 4 This thread has carried on 3 times"),
-        "{note}"
-    );
+    assert_eq!(log.last().unwrap().kind, held());
+    let told = format!("fix 4 {}", waits_for_you());
+    assert_eq!(bench.told_that_it_waits().await, told);
     bench.say_as_a_person(thread, "two").await;
     bench.started().await;
     let heard = bench.fake.heard();
@@ -838,11 +848,31 @@ async fn threads_start_a_few_turns_in_a_row_at_most() {
     bench.use_up_turns_without_a_person(thread).await;
     bench.finish().await;
     bench.restart();
-    bench.tell(thread, "one too many").await;
+    let from = Sender {
+        thread: ThreadId::made_at(7),
+        title: "Another".into(),
+    };
+    let content = vec![Block::text("one too many")];
+    let send = Command::Send {
+        id: None,
+        content: content.clone(),
+        device: None,
+        from: Some(from.clone()),
+        traceparent: None,
+    };
+    bench.worker.ask(thread, send).await.unwrap();
+    let told = format!("\"Another\" wrote to it. {}", waits_for_you());
+    assert_eq!(bench.told_that_it_waits().await, told);
     let log = bench.worker.after(thread, 0, 100).unwrap();
-    let note = format!("one too many {}", waits_for_you());
-    assert_eq!(log.last().unwrap().kind, EventKind::Note { text: note });
-    assert_eq!(bench.worker.summary(thread).unwrap().mark(), Mark::Idle);
+    let said = log.iter().rev().find_map(|event| match &event.kind {
+        EventKind::UserMessage { content, from, .. } => Some((content.clone(), from.clone())),
+        _ => None,
+    });
+    assert_eq!(said, Some((content, Some(from))), "you can read it");
+    assert_eq!(log.last().unwrap().kind, held());
+    let summary = bench.worker.summary(thread).unwrap();
+    assert_eq!(summary.mark(), Mark::Idle);
+    assert!(!summary.due && summary.unread.is_some());
     assert_eq!(bench.fake.heard().len(), 4);
 
     bench.say_as_a_person(thread, "go on").await;
@@ -2368,7 +2398,7 @@ async fn passes(time: Duration) {
 }
 
 fn says(kind: &EventKind, words: &str) -> bool {
-    matches!(kind, EventKind::Note { text } if text.contains(words))
+    matches!(kind, EventKind::Note { text, .. } if text.contains(words))
 }
 
 #[tokio::test]

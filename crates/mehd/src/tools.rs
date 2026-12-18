@@ -271,7 +271,7 @@ impl Tools {
                     .ok_or("message is missing")?
                     .to_owned();
                 worker
-                    .record(thread, EventKind::Note { text })
+                    .record(thread, EventKind::note(text))
                     .await
                     .map_err(say)?;
                 Ok("Noted.".to_owned())

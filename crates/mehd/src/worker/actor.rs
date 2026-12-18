@@ -43,6 +43,7 @@ struct Queued {
     waiting: Vec<MessageId>,
     last: u64,
     from_a_person: bool,
+    senders: Vec<String>,
 }
 
 pub(super) fn texts(content: &[Block]) -> impl Iterator<Item = String> {
@@ -115,7 +116,7 @@ impl Shared {
             );
             let text = "Something in this thread keeps going wrong in meh, so it's stopped until \
                         meh restarts.";
-            actor.record(EventKind::Note { text: text.into() });
+            actor.record(EventKind::note(text));
         }
         Ok(actor)
     }
@@ -367,12 +368,8 @@ impl Actor {
                     self.tries_again |= needs_sign_in;
                 }
                 let id = id.unwrap_or_else(|| MessageId::made_at(now_ms()));
-                let queued = self.cant_hear_yet();
-                if device.is_none() && !queued && self.local.wakes >= MOST_WAKES {
-                    let said = texts(&content).collect::<Vec<_>>().join("\n\n");
-                    self.wake(said.clone(), &said);
-                    return Ok(());
-                }
+                let has_no_turns_left = device.is_none() && self.local.wakes >= MOST_WAKES;
+                let queued = self.cant_hear_yet() || has_no_turns_left;
                 self.log(EventKind::UserMessage {
                     id,
                     content,
@@ -538,7 +535,7 @@ impl Actor {
                 };
                 agent.stop_task(&id).await.map_err(WorkerError::Agent)?;
                 let text = format!("Stopped this in the background: {subject}.");
-                self.record(EventKind::Note { text });
+                self.record(EventKind::note(text));
             }
             Command::DontResume => {
                 let Some(until_ms) = self.summary.paused_until_ms else {
@@ -828,7 +825,7 @@ impl Actor {
             ahead => format!(", {ahead} ahead"),
         };
         let text = format!("Waiting for {name}{ahead}. It runs {most} at once.");
-        self.record(EventKind::Note { text });
+        self.record(EventKind::note(text));
         false
     }
 
@@ -840,6 +837,7 @@ impl Actor {
         let mut messages = vec![];
         let mut last = 0;
         let mut people = BTreeSet::new();
+        let mut senders = vec![];
         let mut after = self.local.delivered;
         loop {
             let page = store.after(self.thread, after, 500)?;
@@ -852,11 +850,13 @@ impl Actor {
                         content,
                         queued,
                         device,
-                        ..
+                        from,
                     } => {
                         if device.is_some() {
                             people.insert(id);
                         }
+                        let sender = from.map(|from| format!("\"{}\"", from.title));
+                        senders.extend(sender.filter(|sender| !senders.contains(sender)));
                         messages.push((id, content, queued));
                         last = event.seq;
                     }
@@ -893,6 +893,7 @@ impl Actor {
             waiting,
             last,
             from_a_person,
+            senders,
         }))
     }
 
@@ -1046,7 +1047,7 @@ impl Actor {
             self.nudge(why);
         } else {
             self.local.notes.push(why);
-            self.wait_for_you(format!("{note} {}", waits_for_you()));
+            self.wait_for_you(note);
         }
         self.save();
     }
@@ -1057,7 +1058,8 @@ impl Actor {
         self.local.notes.extend(self.local.nudge.take());
         self.handed(queued);
         self.save();
-        self.wait_for_you(waits_for_you());
+        let senders = queued.map_or(&[][..], |queued| &queued.senders);
+        self.wait_for_you(&wrote(senders));
     }
 
     fn had_nothing_for_you(&self) -> bool {
@@ -1065,9 +1067,13 @@ impl Actor {
         nothing.unwrap_or(false)
     }
 
-    fn wait_for_you(&mut self, text: String) {
+    fn wait_for_you(&mut self, news: &str) {
         self.record(EventKind::Unread { unread: true });
-        self.record(EventKind::Note { text: text.clone() });
+        self.record(EventKind::Note {
+            text: waits_for_you(),
+            waits_for_you: true,
+        });
+        let text = format!("{news} {}", waits_for_you()).trim().to_owned();
         let thread = self.thread;
         let _ = self
             .shared
@@ -1097,7 +1103,7 @@ impl Actor {
         self.forget_background();
         if !what.is_empty() {
             let text = format!("{why}: {}.", words::all(&what));
-            self.record(EventKind::Note { text });
+            self.record(EventKind::note(text));
         }
     }
 
@@ -1273,8 +1279,15 @@ impl Actor {
     }
 }
 
+fn wrote(senders: &[String]) -> String {
+    if senders.is_empty() {
+        return String::new();
+    }
+    format!("{} wrote to it.", words::all(senders))
+}
+
 pub(super) fn waits_for_you() -> String {
-    format!("This thread has carried on {MOST_WAKES} times without you, so now it waits for you.")
+    format!("It had {MOST_WAKES} turns without you, so now it waits for you.")
 }
 
 fn note(text: &str) -> Block {

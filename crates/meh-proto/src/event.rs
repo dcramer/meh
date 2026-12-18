@@ -131,6 +131,15 @@ pub struct Offer {
     pub prompt: String,
 }
 
+impl EventKind {
+    pub fn note(text: impl Into<String>) -> Self {
+        Self::Note {
+            text: text.into(),
+            waits_for_you: false,
+        }
+    }
+}
+
 impl Offer {
     pub const NEW_THREAD: &str = "New thread";
     pub const HERE: &str = "Do it here";
@@ -309,6 +318,8 @@ pub enum EventKind {
     },
     Note {
         text: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        waits_for_you: bool,
     },
     Asked {
         id: QuestionId,

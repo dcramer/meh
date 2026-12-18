@@ -134,6 +134,8 @@ function scene(title: string, lines: Line[], now: number, more: Partial<Summary>
   return { thread, summary, events, ...(live && { live }) };
 }
 
+const ANALYSIS = "01JTHREADANALYSIS000000000";
+const YOUR_TURN: EventKind = { kind: "note", text: "It had 3 turns without you, so now it waits for you.", waits_for_you: true };
 const INSTALLS = { windows: "01JTHREADINSTALLWINDOWS000", linux: "01JTHREADINSTALLLINUX00000", macos: "01JTHREADINSTALLMACOS00000" };
 const RELEASE = "01JTHREADRELEASE0000000000";
 
@@ -348,6 +350,20 @@ export function scenes(now: number): Record<string, Scene> {
         [INSTALLS.macos]: { state: "needs_you", is_working: false, asks: "Which certificate should sign the installer?", device: "mac-mini", pr: null },
       },
     },
+
+    yourTurn: scene("Release 2.5", [...handedOut,
+      [9, { kind: "waiting", id: "w1", for: { what: "threads", threads: [INSTALLS.linux] }, text: "\"Install on Linux\"", until_ms: now + 56 * MINUTE }],
+      [9, { kind: "agent_message", id: "m3", content: text("All three are going. I'll put the release together from what they find.") }],
+      [9, { kind: "turn_finished", outcome: "finished", usage }],
+      [7, { kind: "wait_over", id: "w1", end: "happened", note: "\"Install on Linux\" is finished." }],
+      [7, YOUR_TURN],
+      [7, { kind: "subthread_finished", thread: INSTALLS.linux, title: "Install on Linux", summary: "The .deb installs. The tarball has no updater.", end: "finished" }],
+      [6, { kind: "subthread_finished", thread: INSTALLS.windows, title: "Install on Windows", summary: "Installs and updates. SmartScreen warns once.", end: "finished" }],
+      [5, { kind: "user_message", id: "t1", device: null, queued: true, from: { thread: ANALYSIS, title: "Analyze architecture pain points in commits" }, content: text('From the thread "Analyze architecture pain points in commits", not the person:\n\nThe typed replies are on `main` as f7482e7, so the split of `gateway.rs` can go ahead. What moved:\n\n- Requests and what each one answers are in `crates/meh-link/src/api/`: `order.rs`, `ask.rs` and `for_thread.rs`.\n- In `gateway.rs`, `order` sends a typed request to a worker and returns its reply. `ask_worker` does the same for a command.\n- The audit wording for commands is `describe()` beside each command.\n\n#100 has not landed. I would land it before the split, so it isn\'t rebased twice.') }],
+      [5, { kind: "delivered", messages: ["t1"] }],
+      [5, YOUR_TURN],
+      [3, { kind: "subthread_finished", thread: INSTALLS.macos, title: "Install on macOS", summary: "The build isn't notarized, so macOS won't open it.", end: "finished" }],
+    ], now),
 
     messages: scene("Release 2.5", [...handedOut,
       [7, { kind: "thread_told", thread: INSTALLS.linux, title: "Install on Linux", message: "Use the .deb, not the tarball.\n\nIt has the updater." }],

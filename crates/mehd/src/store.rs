@@ -730,13 +730,7 @@ pub mod tests {
         let (thread, _) = with_thread(&mut store);
         for n in 0..5 {
             store
-                .append(
-                    thread,
-                    n,
-                    EventKind::Note {
-                        text: n.to_string(),
-                    },
-                )
+                .append(thread, n, EventKind::note(n.to_string()))
                 .unwrap();
         }
         assert_eq!(
@@ -801,7 +795,7 @@ pub mod tests {
         let mut first = Store::open(&path).unwrap();
         let mut second = Store::open(&path).unwrap();
         let (thread, _) = with_thread(&mut first);
-        let note = || EventKind::Note { text: "x".into() };
+        let note = || EventKind::note("x");
 
         first.db.execute_batch("BEGIN IMMEDIATE").unwrap();
         let gets_ahead = move |_| {

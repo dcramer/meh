@@ -967,6 +967,11 @@ impl Actor {
             }),
             "startAnyway" => Some(ThreadCommand::StartAnyway),
             "dontResume" => Some(ThreadCommand::DontResume),
+            "resume" => Some(ThreadCommand::Send {
+                id: Some(MessageId::made_at(now_ms())),
+                content: vec![Block::text("Carry on where you left off.")],
+                from: None,
+            }),
             "editMessage" => id(&said_id, "message").map(|message| {
                 let words = text("text");
                 if words.trim().is_empty() {
@@ -1630,6 +1635,17 @@ mod tests {
         bench.actor.finished(Done::Answered(answer, Ok(())));
         assert_eq!(bench.typed(&key), None);
         assert!(bench.heard().iter().any(|said| said["heard"] == "answered"));
+    }
+
+    #[test]
+    fn resume_in_a_conversation_reaches_the_gateway() {
+        let mut bench = bench();
+        let thread = bench.thread(None);
+        bench.show(thread);
+        bench.heard();
+        bench.ask(json!({"ask": "page_said", "said": {"token": "token", "call": "resume", "thread": thread}}));
+        let ignored = |said: &Value| said["heard"] == "said";
+        assert!(!bench.heard().iter().any(ignored));
     }
 
     #[test]

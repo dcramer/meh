@@ -69,7 +69,7 @@ export function drawNumbered(said: string, pr: PullRequest, send: Send): Node[] 
 
 const TRY_AGAIN_MS = 10_000;
 
-type Line = "question" | "pause" | "pr" | "model" | "note" | "quiet" | "contact" | "stopped" | "failed";
+type Line = "question" | "pause" | "pr" | "model" | "note" | "quiet" | "yourTurn" | "contact" | "stopped" | "failed";
 
 export class LineView implements ItemView {
   readonly el: HTMLElement;
@@ -113,6 +113,8 @@ export class LineView implements ItemView {
       case "note":
       case "quiet":
         return ["note", ...drawSaid(item.text, send)];
+      case "yourTurn":
+        return ["paused", ...drawSaid(item.text, send), " ", this.#resume()];
       case "contact": {
         const open = drawThread(item, send);
         if (item.did === "told") return ["told", "Told ", open, ", ", ...drawSaid(words.quoted(item.message), send)];

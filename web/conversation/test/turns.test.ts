@@ -9,6 +9,7 @@ import { events, outlined, told } from "./from-rust.ts";
 import { MINUTE, delivered, failed, finished, interrupted, log, queued, replied, said, started, step, turnsOf, you } from "./log-of.ts";
 
 const note = (text: string): EventKind => ({ kind: "note", text });
+const yourTurn: EventKind = { kind: "note", text: "It waits for you.", waits_for_you: true };
 const asked: EventKind = { kind: "asked", id: "q", question: "Which?", choices: ["A", "B"], pick: 0 };
 const answer: EventKind = { kind: "answered", id: "q", answer: "A", device: "phone" };
 const pr = { number: 1, url: "https://x.test/1", state: "open", checks: "failing", changes_requested: false } as const;
@@ -247,6 +248,32 @@ test("a result that ends a wait is what the next turn starts with, and says it a
   const nothing = turnsOf(...before, end("s"), end("t"), waitOver, started, said("n", "Nothing for you."), finished).last!;
   assert.deepEqual([nothing.quiet, is(shown(nothing))], [true, ["subthreads"]]);
   assert.deepEqual(is(turnsOf(...before, end("s"), waitOver).last!.items), ["subthreads", "quiet"]);
+});
+
+test("what a wait was for is said once, whichever is heard first", () => {
+  const before = [you("a"), started, begin("s"), waitFor("s"), said("m"), finished];
+  for (const news of [[end("s"), waitOver], [waitOver, end("s")]]) {
+    const { last } = turnsOf(...before, ...news, yourTurn);
+    assert.deepEqual([is(last!.items), rows(last!.items)], [["subthreads", "yourTurn"], [["s Done."]]]);
+  }
+  const asks = turnsOf(...before, waitOver, end("u"), yourTurn).last!;
+  assert.deepEqual(is(asks.items), ["quiet", "yourTurn"]);
+});
+
+test("a thread that waits for you says so once, below all that came since", () => {
+  const from = { thread: "t", title: "T" };
+  const told = (id: string): EventKind[] => [you(id, "Look.", { device: null, from, queued: true }), delivered(id), yourTurn];
+  const before = [you("a"), started, begin("s"), begin("t"), said("m"), finished, end("s"), yourTurn];
+  const { all } = turnsOf(...before, ...told("b"), ...told("c"), end("t"), news("Opened."));
+  assert.deepEqual(all.slice(1).map((turn) => is(turn.items)), [["subthreads"], ["message", "message", "subthreads", "pr", "yourTurn"]]);
+  const joined = turnsOf(...before, end("t")).last!;
+  assert.deepEqual(rows(joined.items), [["s Done.", "t Done."]]);
+});
+
+test("once a thread goes on, nothing says that it waited for you", () => {
+  const before = [you("a"), started, said("m"), finished, yourTurn];
+  assert.deepEqual(turnsOf(...before, you("b"), started, said("n"), finished).all.map((turn) => is(turn.items)), [["message", "said"], ["message", "said"]]);
+  assert.deepEqual(is(turnsOf(...before, { kind: "archived", why: "merged" }).last!.items), ["note"]);
 });
 
 test("a failure always shows, and so does a pull request that needs fixing", () => {

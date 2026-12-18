@@ -160,7 +160,7 @@ fn say(kind: &EventKind, name: &str) -> Option<String> {
             };
             format!("  {what} {subject}{failed}")
         }
-        EventKind::Note { text } => format!("  {text}"),
+        EventKind::Note { text, .. } => format!("  {text}"),
         EventKind::Shown { content, .. } => format!("  showed {}", text_of(content)),
         EventKind::Asked {
             question, choices, ..

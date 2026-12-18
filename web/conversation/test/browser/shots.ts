@@ -38,6 +38,7 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "delegated", scene: "delegated", height: 760 },
   { name: "handed-out", scene: "handedOut", height: 560 },
   { name: "needs-you-elsewhere", scene: "needsYou", height: 560 },
+  { name: "your-turn", scene: "yourTurn", height: 760 },
   { name: "messages", scene: "messages", height: 760 },
   { name: "heard", scene: "heard", height: 1000 },
   { name: "task", scene: "task", height: 640 },

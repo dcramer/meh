@@ -150,7 +150,7 @@ impl Proxy {
                 let before = self.said.lock().unwrap().insert(told, error.clone());
                 if before.as_ref() != Some(&error) {
                     let text = format!("{error}.");
-                    let _ = desk.worker().record(thread, EventKind::Note { text }).await;
+                    let _ = desk.worker().record(thread, EventKind::note(text)).await;
                 }
                 Err(error)
             }
@@ -296,7 +296,7 @@ impl Proxy {
         };
         if self.locked_out.lock().unwrap().insert(key) {
             let text = format!("{name}: {refused}.");
-            let _ = desk.worker().record(thread, EventKind::Note { text }).await;
+            let _ = desk.worker().record(thread, EventKind::note(text)).await;
         }
     }
 
@@ -323,7 +323,7 @@ impl Proxy {
                 Ok(()) => {}
                 Err(error) => {
                     let text = format!("Couldn't show {name}'s app: {error}");
-                    let _ = desk.worker().record(thread, EventKind::Note { text }).await;
+                    let _ = desk.worker().record(thread, EventKind::note(text)).await;
                 }
             }
         }
