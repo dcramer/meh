@@ -354,15 +354,23 @@ fn stop_within(patience: Duration, home: &Home) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::{net::UnixListener, process::ExitStatusExt};
+    use std::{
+        io::Read,
+        os::unix::{net::UnixListener, process::ExitStatusExt},
+    };
 
     #[test]
     fn a_mehd_that_hangs_is_stopped_too() {
         let home = std::env::temp_dir().join(format!("meh-hangs-{:x}", rand::random::<u64>()));
         fs::create_dir_all(home.join("run")).unwrap();
-        let mut hung = Command::new("sleep").arg("600").spawn().unwrap();
+        let hears_nothing = "trap '' TERM; echo ready; exec sleep 600";
+        let mut hung = Command::new("sh");
+        let hung = hung.args(["-c", hears_nothing]).stdout(Stdio::piped());
+        let mut hung = hung.spawn().unwrap();
+        let mut ready = [0; 6];
+        let said = hung.stdout.as_mut().unwrap().read_exact(&mut ready);
+        said.unwrap();
         let pid = hung.id().to_string();
-        assert!(ok(Command::new("kill").args(["-STOP", &pid])));
         fs::write(home.join("run/mehd.pid"), &pid).unwrap();
         let listens = UnixListener::bind(home.join("run/mehd.sock")).unwrap();
         let ends = thread::spawn(move || {
