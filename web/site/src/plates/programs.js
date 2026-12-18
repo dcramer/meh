@@ -83,6 +83,21 @@ export const programs = {
     },
   },
 
+  caliper: {
+    size: [720, 320],
+    paint({ body, hatch, line, stars }) {
+      const [x, y, r] = [360, 192, 98];
+      const [left, right] = [x - r - 2, x + r + 2];
+      hatch([[left - 62, 40], [680, 40], [680, 72], [left - 62, 72]], (_, b) => 1 - (b - 40) / 46, { gap: 2.7 });
+      for (let i = 0; i < 38; i++) line([[left + 6 + i * 11, 72], [left + 6 + i * 11, i % 5 ? 65 : 58]], 1.1);
+      body("moon", x, y, r, { lids: 0.35, gaze: [-0.03, 0.03] });
+      const jaw = (inner, way) => [[inner, 28], [inner, 262], [inner - way * 9, 274], [inner - way * 22, 196], [inner - way * 52, 122], [inner - way * 62, 84], [inner - way * 62, 28]];
+      hatch(jaw(left, 1), (a) => 0.95 - (a - left + 62) / 120, { lean: 1.57, gap: 2.7 });
+      hatch(jaw(right, -1), (a) => 0.8 - (a - right) / 90, { lean: 1.57, gap: 2.7 });
+      stars([60, 60, 6], [130, 180, 5], [70, 280, 7], [210, 270, 4], [560, 150, 6], [650, 120, 4], [630, 260, 7], [530, 290, 4]);
+    },
+  },
+
   burin: {
     size: [720, 320],
     paint({ body, inside, lathe, loop, stars, hatch }) {

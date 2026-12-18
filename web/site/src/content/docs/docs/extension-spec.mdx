@@ -1,0 +1,224 @@
+---
+title: The extension spec
+description: Every file, field and call of an extension, what it may reach, and how it gets a sign-in without seeing it.
+---
+
+import Plate from "../../../drawings/Plate.astro";
+
+<Plate name="caliper" alt="A moon with a bored face, held between the jaws of a caliper." />
+
+What an [extension](/docs/extensions/) is made of, for writing one yourself or with an agent.
+
+The types are in [`meh.d.ts`](https://github.com/dcramer/meh/blob/main/crates/meh-extensions/meh.d.ts), and three whole
+examples in [`examples`](https://github.com/dcramer/meh/tree/main/crates/meh-extensions/examples). Where this page and the
+types differ, the types are right. **Next** marks what's decided but not built. It can still change.
+
+## The folder
+
+```
+long-files/
+├── plugin.json
+└── tools.meh/
+    └── main.ts
+```
+
+It's a plugin in the open [Agent Plugins](https://agent-plugins.org/specification) format, with meh's part in `tools.meh`.
+The code is one TypeScript file that can only import `"meh"`. There's nothing to build. To keep one, both files together
+can be 64 KB at most.
+
+## plugin.json
+
+```json
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "long-files",
+  "description": "Files this thread added a lot to",
+  "extensions": {
+    "tools.meh": {
+      "api": 1,
+      "panel": { "name": "Long files", "icon": "ruler" },
+      "may": { "changes": true, "say": true }
+    }
+  }
+}
+```
+
+| Field | |
+| --- | --- |
+| `name` | Lowercase letters, digits and hyphens, 40 at most. Keeping one with the same name replaces it |
+| `description` | One line |
+| `api` | `1`. A meh that's older than the number says so, and doesn't load it |
+| `panel.name` | What its tab says |
+| `panel.icon` | A name from [Lucide](https://lucide.dev/icons/) |
+| `may` | Its [scopes](#scopes). Leave it out if it needs none |
+| `opens` | `"file"` or `"change"`, if it should open when one is clicked elsewhere in the app. `at` is then `{ file: "src/a.ts" }` or `{ change: "src/a.ts" }`. Files and Changes come first while they're on |
+
+## main.ts
+
+```ts
+import { extension, ui } from "meh";
+
+type At = { file: string };
+
+const LONG = 200;
+
+export default extension<At>({
+  async glance(thread) {
+    const long = (await thread.changes()).filter((it) => it.added > LONG);
+    return long.length ? { badge: long.length, more: `Over ${LONG} lines added` } : undefined;
+  },
+
+  async panel(thread, at) {
+    if (at) return ui.diff(at.file, await thread.diff(at.file));
+    const long = (await thread.changes()).filter((it) => it.added > LONG);
+    if (!long.length) return ui.nothing("Nothing long", `No file got more than ${LONG} new lines.`);
+    const paths = long.map((it) => it.path);
+    return ui.column(
+      ui.rows<At>(long.map((it) => ({ title: it.path, mono: true, counts: [it.added, it.removed], open: { file: it.path } }))),
+      ui.buttons(ui.button("Split them up", "split", { about: paths, primary: true })),
+    );
+  },
+
+  actions: {
+    split: (thread, about) => thread.send(`Split these into smaller files:\n\n${(about as string[]).join("\n")}`),
+  },
+});
+```
+
+| You write | It's called | It returns |
+| --- | --- | --- |
+| `panel(thread, at)` | To draw the panel. `at` is the `open` of the row that was clicked, and nothing at first | [What to draw](#what-it-draws) |
+| `glance(thread)` | For its line on the overview. Optional | `says`, `more`, `counts`, `badge` and `failed`, each optional, or nothing |
+| `actions` | When a button with that name is clicked, with the button's `about`. The panel is drawn again after it | Nothing |
+
+- **It's drawn again when something it read is different,** or what it knows about the thread. There's nothing to subscribe
+  to. One that asked a service is also drawn again each minute.
+- **It may be started anew at any time,** so a variable can be gone by the next call. Use `thread.keep` for what should
+  last.
+
+## The thread
+
+What a panel knows about the thread beside it. It can use these however it likes:
+
+| | |
+| --- | --- |
+| `thread.id`, `thread.title` | |
+| `thread.pull_request` | `number`, `url` and `state`, if it has one |
+| `thread.github` | `repository`, such as `acme/api`, and `me`, your name there if you're signed in. Only for one that may ask GitHub |
+| `thread.kept` | What this extension kept about the thread |
+| **Next:** the branch, the project's name, and the repository for every extension | People put an issue's number in a branch, and a project in Sentry is often named after a repository |
+
+What it can call. Each returns a promise. When one that reads fails, its error says why:
+
+| Call | Needs | It does |
+| --- | --- | --- |
+| `thread.changes()` | `changes` | Lists the changed files, each with `path`, `added` and `removed` |
+| `thread.diff(path)` | `changes` | One file's diff |
+| `thread.list(path)` | `read` | What's in a folder, each with `name` and `folder`. `null` for a file |
+| `thread.read(path)` | `read` | `{ text }`, or `{ too_big: true }` over 512 KB, or `{ not_text: true }`. Fails if it isn't there |
+| `thread.ask(url)` | `ask` | Gets JSON from [a service](#services-and-sign-ins) |
+| `thread.send(text)` | `say`, and a click | Sends a message to this thread |
+| `thread.start({ title, text, keep })` | `say`, and a click | Starts a thread in the same project. `keep` is what the new one has in `kept` |
+| `thread.keep(what)` | A click | Keeps JSON of up to 1 KB about this thread, on all your devices. `undefined` removes it |
+
+Paths start at the thread's folder. Anything outside it is refused, also through a link, and so is `.git`.
+
+**"A click" means it only works in `actions`.** An extension never sends or starts anything by itself. These three happen
+after the action, once the panel is drawn again. If either fails, none of them happens.
+
+## Scopes
+
+An extension gets nothing until it asks for it in `may` and you agree, all of it or none. meh writes what you read, so an
+author can't make it sound milder.
+
+| In `may` | You read | |
+| --- | --- | --- |
+| `"changes": true` | See what a thread changed | |
+| `"read": true` | Read files in a thread's folder | **Next:** a list such as `["coverage/"]`, for only those |
+| `"ask": ["api.github.com"]` | Read a thread's repository on GitHub | **Next:** all you can see on GitHub, and other services |
+| `"say": true` | Message a thread or start one when you click | |
+
+There's no scope for sending without a click, changing anything in a service, reading a conversation, starting a program
+or seeing a sign-in. Asking for one does nothing.
+
+## Services and sign-ins
+
+**An extension never has a key, and never asks you for one.** You sign in once, and [your gateway](/docs/gateway/) keeps it.
+The extension names an address. The gateway adds your sign-in, makes the request and returns only the answer.
+
+```ts
+const issues = await thread.ask(`https://api.github.com/repos/${thread.github?.repository}/issues`);
+```
+
+| | Today |
+| --- | --- |
+| **Where** | `https://api.github.com/repos/…`, for the thread's own repository |
+| **What** | `GET`, and only JSON. 2 MB at most for each answer |
+| **How fresh** | An answer can be up to a minute old. Everyone who asks the same shares it |
+| **Not signed in** | `thread.github.me` is empty. Say so, and that it's under **Settings > Connectors** |
+
+**Next:** `ask` says which services get your sign-in, and the gateway checks it.
+
+- **GitHub is one scope:** all you can see there, not only one repository.
+- **So is each [connector](/docs/mcp/) you signed in to,** such as `"mcp.sentry.dev"` or `"mcp.linear.app"`. An extension
+  calls its tools by name, and gets what the tool returns:
+
+  ```ts
+  const found = await thread.call("mcp.sentry.dev", "search_issues", { query: "is:unresolved" });
+  ```
+
+- **Only tools that the service marks as only reading.** Nothing is changed there.
+- **Only services that are under Connectors or that meh knows.** An extension can't bring one along.
+- **Each request is checked** against the code you agreed to. One you turned off or removed gets nothing from then on.
+- **One you're trying** asks once in each thread before it gets a sign-in. Today it doesn't ask.
+
+## What it draws
+
+With meh's own parts, so it looks like the rest and works by keyboard:
+
+| | |
+| --- | --- |
+| `ui.column(…)` | One under the other. It leaves out `false`, `null` and `undefined` |
+| `ui.heading(text)`, `ui.text(text)`, `ui.quiet(text)` | Words |
+| `ui.markdown(text)` | Markdown, without what you couldn't see. Pictures become links |
+| `ui.facts({ Branch: "main" })` | Names and values |
+| `ui.rows(rows, { find })` | A list. `find` puts a search box above it, with that as its hint |
+| `ui.diff(path, text)`, `ui.code(path, text)` | A diff or a file, in colour |
+| `ui.meter(label, percent)` | A bar, from 0 to 100 |
+| `ui.buttons(…)` | `ui.button(label, action, { about, primary, confirm })` or `ui.link(label, url)`. `confirm` is a question to ask first |
+| `ui.nothing(title, text)` | For when there's nothing to show. Say why |
+| `ui.under(at, view)` | The same view, where **Back** goes to `at`. Without it, **Back** goes to the start |
+
+A row has a `title`, and can have an `icon`, `mono`, `detail`, `counts`, `body`, `indent`, `open` and `buttons`. The icons are
+`folder`, `file`, `passed`, `failed`, `running`, `skipped` and `person`.
+
+There's no HTML, and no colours of your own.
+
+## What strangers wrote
+
+Anybody can write an issue, and an agent may do what it says. So show it before it's sent, and send what was shown:
+
+- Draw it with `ui.markdown`.
+- Put `visible(text)` in the button's `about`, and send that. It takes out hidden comments and characters. Getting the text
+  again after the click could send something else.
+
+## Limits
+
+| | |
+| --- | --- |
+| **Computing** | A billion steps for each call, about a tenth of a second. Waiting doesn't count |
+| **Memory** | 32 MB |
+| **What it returns or asks at once** | 4 MB, and 256 questions |
+| **Notes** | 1 KB for each extension on a thread, and 16 extensions |
+
+It has no network, files, timers, programs, Node or npm. What it can reach is on this page.
+
+## When something's wrong
+
+| | What happens |
+| --- | --- |
+| It doesn't load, or `panel` fails | The panel says why, and the line in `main.ts` |
+| That happens while you're trying it | The last one that worked stays, and the agent hears what's wrong |
+| `glance` fails | Its line on the overview is empty |
+| It takes too long or too much memory | meh stops that call. The next one starts anew |
+| It draws a part this meh doesn't know | That part says to update meh. The rest is drawn |

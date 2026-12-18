@@ -24,6 +24,9 @@ people are told is on [the extensions page](../web/site/src/content/docs/docs/ex
 - **The gateway owns everything shared:** what's installed, what each may do, the sign-ins and the requests.
 - **Settings > Extensions lists them,** ours and yours.
 
+**For whoever writes one, [the spec](../web/site/src/content/docs/docs/extension-spec.mdx) says every field, call and limit.**
+This page says why. What an extension can do changes there first, and a test runs the example in it.
+
 ## What's built
 
 | | Where |
@@ -248,8 +251,9 @@ Agreeing to that is what installs it, and it gets nothing else.
 the only way there, and it adds yours only for the extensions that were agreed to. Inside one, an extension asks for
 what it needs. Finer scopes, such as issues but not code, would be more to read before agreeing, and to keep up with.
 
-**What it knows about the thread needs no scope.** A panel is told the thread's title, its repository, its pull request
-and what it kept there, and uses them however it likes. The branch and the project's name are next: people put an issue's
+**What it knows about the thread needs no scope.** A panel is told the thread's title, its pull request and what it kept
+there, and uses them however it likes. Its repository is told only to one that may ask GitHub, so far. That for all, the
+branch and the project's name are next: people put an issue's
 number in a branch, and a Sentry project is often named after a repository.
 
 **meh writes the words,** from this list, so an author can't make one sound milder. A scope that this meh doesn't know
@@ -310,6 +314,8 @@ usual API, so an extension uses the server's tools.
 
 - **It names the service, and no tools.** The same sign-in serves agents and extensions, and a tool with a new name needs
   no new yes.
+- **It calls a tool by name:** `thread.call("mcp.sentry.dev", "search_issues", { … })`. It gets the data the tool returns,
+  or its text if there's none.
 - **The gateway calls it,** not the thread's worker. One answer serves every device, and it works while the worker is
   off. mehd already has what it takes to talk to one. Connectors that run as a command stay with agents, since they run
   on the worker.

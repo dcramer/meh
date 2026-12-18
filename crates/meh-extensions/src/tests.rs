@@ -763,3 +763,77 @@ async fn hundreds_of_long_issues_can_be_listed() {
         .await;
     assert!(matches!(drawn.unwrap().view, View::Rows { rows, .. } if rows.len() == 300));
 }
+
+const SPEC: &str = include_str!("../../../web/site/src/content/docs/docs/extension-spec.mdx");
+
+fn first_in_spec(language: &str) -> &'static str {
+    let (_, after) = SPEC.split_once(&format!("```{language}\n")).unwrap();
+    after.split_once("```").unwrap().0
+}
+
+fn members<'a>(types: &'a str, of: &str) -> Vec<&'a str> {
+    let (_, after) = types.split_once(of).unwrap();
+    let (inside, _) = after.split_once("\n  }").unwrap();
+    let lines = inside.lines().filter_map(|line| line.strip_prefix("    "));
+    lines
+        .map(|line| line.trim_start_matches("readonly "))
+        .filter_map(|line| line.split(['(', '<', '?', ':']).next())
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_example_in_the_spec_works() {
+    let it = Extension::own(first_in_spec("json"), first_in_spec("ts")).unwrap();
+    let about_changes = |ask: Ask| async move {
+        match ask {
+            Ask::Look(Look::Changes) => Ok(json!([
+                {"path": "a.ts", "added": 900, "removed": 2},
+                {"path": "b.ts", "added": 3, "removed": 0},
+            ])),
+            Ask::Look(Look::Diff { path }) => Ok(json!(format!("+ {path}"))),
+            Ask::Say(Say::Send { text }) => {
+                assert_eq!(text, "Split these into smaller files:\n\na.ts");
+                Ok(Value::Null)
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    let glance = it.glance(&thread(), about_changes).await.unwrap().unwrap();
+    assert_eq!(glance.badge, Some(1));
+    let at = json!({"file": "a.ts"});
+    let one = it
+        .panel(&thread(), &Call::Panel { at }, about_changes)
+        .await;
+    assert!(matches!(one.unwrap().view, View::Diff { text, .. } if text == "+ a.ts"));
+    let all = Call::Panel { at: Value::Null };
+    let all = it.panel(&thread(), &all, about_changes).await.unwrap();
+    let does = buttons_of(&all.view).remove(0).does;
+    let meh_proto::ui::Does::Action(action) = does else {
+        panic!("{does:?}")
+    };
+    let split = Call::Act {
+        does: action["does"].as_str().unwrap().into(),
+        about: action["about"].clone(),
+        at: Value::Null,
+    };
+    it.panel(&thread(), &split, about_changes).await.unwrap();
+}
+
+#[test]
+fn the_spec_has_all_that_an_extension_can_use() {
+    let types = include_str!("../meh.d.ts");
+    let thread = members(types, "export interface Thread {\n");
+    let ui = members(types, "export const ui: {\n");
+    assert!(thread.len() > 10 && ui.len() > 12, "{thread:?} {ui:?}");
+    let thread = thread.iter().map(|name| format!("`thread.{name}"));
+    let ui = ui.iter().map(|name| format!("`ui.{name}("));
+    let missing: Vec<_> = thread.chain(ui).filter(|it| !SPEC.contains(it)).collect();
+    assert!(missing.is_empty(), "{missing:?}");
+    let row = members(types, "export type Row<At = Json> = {\n");
+    let missing: Vec<_> = row
+        .iter()
+        .filter(|it| !SPEC.contains(&format!("`{it}`")))
+        .collect();
+    assert!(missing.is_empty(), "{missing:?}");
+}

@@ -47,6 +47,8 @@ To change one you kept, ask in any thread. The agent gets a copy, and keeping th
 - **It's TypeScript,** in one file of at most 64 KB.
 - **An agent can write one, but not install it.** Only you can keep it.
 
+[The extension spec](/docs/extension-spec/) has every field, call and limit.
+
 It never changes how an agent runs. For tools that agents can use, add a [connector](/docs/mcp/).
 
 ## When a panel shows what strangers wrote
@@ -61,6 +63,6 @@ in there. A panel that somebody else wrote may send more than it shows.
 | --- | --- |
 | **Add one from Git** | Yours or somebody else's, by its address. You see what it may do before you say yes |
 | **Commands** | In search and in a thread's menu |
-| **Other services** | Such as Linear or Sentry, with a key you give your gateway |
+| **Other services** | Such as Linear or Sentry, [with the sign-in of a connector](/docs/extension-spec/#services-and-sign-ins). No keys to paste |
 
 There won't be a store, and we won't review what other people write.

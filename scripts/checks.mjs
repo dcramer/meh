@@ -21,6 +21,7 @@ const ALSO_READ_BY = [
   { files: /^crates\/meh-app\/assets\/licenses\.json$/, crates: ['meh-desktop'] },
   { files: /^scripts\/version\.sh$/, crates: ['meh-version'] },
   { files: /^web\/site\/src\/content\/docs\/docs\/api\.mdx$/, crates: ['mehd'] },
+  { files: /^web\/site\/src\/content\/docs\/docs\/extension-spec\.mdx$/, crates: ['meh-extensions'] },
   { files: /^ios\/Meh\/Assets\.xcassets\/Icons\//, crates: ['meh-phone'] },
 ];
 
