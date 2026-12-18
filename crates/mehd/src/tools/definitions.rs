@@ -208,7 +208,8 @@ pub const TOOLS: &[Tool] = &[
         arguments: &[
             text(
                 "question",
-                "One question, with what they need to know to answer it",
+                "One short question, in a paragraph of its own. Then what they need to know to \
+                 answer it, in Markdown",
             )
             .required(),
             argument("choices", Kind::List, "What they can choose from. Up to 9"),

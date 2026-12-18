@@ -139,6 +139,11 @@ export function scenes(now: number): Record<string, Scene> {
     ], now, { pr }) },
 
     asksInLong: asking(long(now), "The queries in `billing` were never checked against the database, and 0.9 checks all of them. How should I fix the 11 that fail?", ["Check them against the dev database", "Keep them unchecked", "Leave `billing` on 0.8"], now),
+    asksLast: asking(scene("Release 2.4", [
+      [9, { kind: "user_message", id: "u1", device: DESK, content: text("The Mac is back online.") }],
+      [9, { kind: "turn_started" }],
+      [4, { kind: "agent_message", id: "a1", content: text("The Mac is awake: it refuses the connection now, instead of timing out. The Windows installer doesn't depend on it, so I'll build that meanwhile.") }],
+    ], now), "Your Mac is awake and I can reach it, but I can't build there yet: it refuses SSH, and no agent account is signed in there for a thread. Either one of these is enough. Which will you do?\n\n**Remote Login:** on the Mac, System Settings > General > Sharing > Remote Login. Then, on this computer: `ssh-copy-id sam@studio-mac`, with your Mac's user name if that isn't it.\n\n**Sign in to Claude there:** in the Claude profile's settings, sign in on studio-mac. I'd then start a thread there that builds it.", ["Remote Login is on, and I ran `ssh-copy-id`", "Claude is signed in on the Mac", "Run the Release workflow on GitHub instead, once"], now),
     asksMuch: asking(scene("Settings page redesign", [
       [9, { kind: "user_message", id: "u1", device: DESK, content: text("Split settings into tabs.") }],
       [9, { kind: "turn_started" }],

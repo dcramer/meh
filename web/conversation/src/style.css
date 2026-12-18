@@ -164,8 +164,8 @@ main { max-width: 700px; margin: 0 auto; padding-top: 4px; padding-bottom: calc(
 code { font-family: var(--mono); font-size: 13px; }
 :is(.line, table) code { font-size: 12px; }
 .line code { color: var(--code); }
-.words :not(pre) > code { padding: 1px 5px; border-radius: 4px; background: var(--chip); color: var(--text); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-.words .link > code { padding: 0; background: none; }
+:is(.words, .asks) :not(pre) > code { padding: 1px 5px; border-radius: 4px; background: var(--chip); color: var(--text); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+:is(.words, .asks) .link > code { padding: 0; background: none; }
 .words .md :is(p, h2, h3, h4, h5, h6, blockquote) { max-width: 650px; }
 strong { font-weight: 600; color: var(--text); }
 .added { color: var(--added); }
@@ -341,7 +341,12 @@ figcaption code { font-size: 12px; }
 .asks .needs-you { justify-self: center; margin-top: 8px; }
 .asks .headline { font-size: 18px; line-height: 26px; font-weight: 600; color: var(--text); text-wrap: balance; }
 .asks .headline code { font-size: 16px; }
-.asks .md:not(:has(> .headline)) > p:first-child { font-weight: 600; color: var(--text); }
+.asks .md > :not(.codebox, .wide) { max-width: 650px; }
+@media (min-width: 521px) {
+  .asks .headline:last-child:not(:first-child) { position: sticky; bottom: 16px; max-width: none; background: var(--raise); box-shadow: 0 16px var(--raise); }
+  .asks .headline:last-child:not(:first-child)::before { content: ""; position: absolute; bottom: 100%; left: 0; right: 0; height: 12px; background: linear-gradient(to bottom, transparent, var(--raise)); }
+}
+.asks .lead { font-weight: 600; color: var(--text); }
 .hint { padding: 0 8px; font-size: 12px; color: var(--quiet); }
 .options { flex: none; display: flex; flex-direction: column; gap: 4px; max-height: calc(var(--most) - 130px); overflow-y: auto; }
 .option { flex: none; display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 10px; align-items: baseline; width: 100%; padding: 8px; border-radius: 8px; background: var(--raise-2); color: var(--text); line-height: 24px; }

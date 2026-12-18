@@ -1,9 +1,9 @@
 import { el } from "./dom.ts";
+import { standOut } from "./headline.ts";
 import type { ItemOf } from "./items.ts";
 import { MarkdownView, type Send, drawSaid } from "./markdown-view.ts";
 import type { Id } from "./proto.ts";
 import { looksSecret } from "./secret.ts";
-import { isHeadline } from "./words.ts";
 
 const ANSWER_MS = 10_000;
 
@@ -29,9 +29,7 @@ export class QuestionCard {
 
     const question = new MarkdownView(send);
     question.update(asked.question);
-    const paragraphs = [...question.el.children].filter((block) => block.tagName === "P");
-    const headline = paragraphs.findLast((paragraph) => isHeadline(paragraph.textContent ?? ""));
-    headline?.classList.add("headline");
+    standOut(question.el);
     this.#options = asked.choices.map((choice, i) => {
       const about = el("span", { class: "pick" });
       const button = el(

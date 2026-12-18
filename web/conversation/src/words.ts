@@ -303,16 +303,41 @@ export function status(turn: Turn, mood: Mood, now: number): string {
   return `${what}${plan}.${more ? ` ${more}` : ""}`;
 }
 
+const BETWEEN_SENTENCES = /(?<!\b(?:vs|cf|e\.g|i\.e)\.)(?<=[.?!][)"”*_`]*)\s+/;
 const ENDS_IN_A_QUESTION = /\?[)"”*_`]*$/;
 const LONGEST_HEADLINE = 160;
 
-export function isHeadline(paragraph: string): boolean {
-  const said = paragraph.trim();
-  return said.length <= LONGEST_HEADLINE && ENDS_IN_A_QUESTION.test(said);
+export type Span = { from: number; to: number; next: number };
+
+export function isShort(paragraph: string): boolean {
+  return paragraph.trim().length <= LONGEST_HEADLINE;
+}
+
+export function headline(paragraph: string): Span | null {
+  const said = paragraph.trimEnd();
+  const all = sentences(said);
+  const last = all.findLastIndex(({ from, to }) => ENDS_IN_A_QUESTION.test(said.slice(from, to)));
+  if (last < 0) return null;
+  const { to, next } = all[last]!;
+  let first = last;
+  const goesWithIt = ({ from, to: end }: Span) => to - from <= LONGEST_HEADLINE && ENDS_IN_A_QUESTION.test(said.slice(from, end));
+  while (first > 0 && goesWithIt(all[first - 1]!)) first--;
+  const { from } = all[first]!;
+  return to - from <= LONGEST_HEADLINE ? { from, to, next } : null;
+}
+
+function sentences(said: string): Span[] {
+  const spans: Span[] = [];
+  let from = 0;
+  for (const { index, 0: space } of said.matchAll(new RegExp(BETWEEN_SENTENCES, "g"))) {
+    spans.push({ from, to: index, next: index + space.length });
+    from = index + space.length;
+  }
+  return [...spans, { from, to: said.length, next: said.length }];
 }
 
 export function asks(question: string): string {
-  const all = question.split(/\n+|(?<=[.?!][)"”*_`]*)\s+/).map((one) => one.replace(/^\s*(?:[#>*-]+|\d+\.)\s+/, "").trim()).filter(Boolean);
+  const all = question.split(/\n+/).flatMap((line) => line.split(BETWEEN_SENTENCES)).map((one) => one.replace(/^\s*(?:[#>*-]+|\d+\.)\s+/, "").trim()).filter(Boolean);
   return all.findLast((one) => ENDS_IN_A_QUESTION.test(one)) ?? all[0] ?? "";
 }
 

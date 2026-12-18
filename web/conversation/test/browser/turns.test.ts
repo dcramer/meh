@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import type { Scene } from "../../dev/scenes.ts";
 import { many } from "../../dev/script.ts";
 import type { Event, EventKind } from "../../src/proto.ts";
 import { type Tab, sleep } from "./chrome.ts";
@@ -753,6 +754,47 @@ test("choices stay in sight under a long explanation, and what's asked stands ou
     return [...document.querySelectorAll(".option")].every((option) => { const { top, bottom } = option.getBoundingClientRect(); return top >= dock.top && bottom <= dock.bottom; })`);
   assert.equal(seen, true);
   assert.equal(await tab.run("const it = document.querySelector('.context'); return it.scrollHeight > it.clientHeight"), true);
+});
+
+const asksThis = (question: string) => ({
+  edit: (scene: Scene) => void Object.assign(scene.events.findLast((event) => event.kind === "asked")!, { question }),
+});
+const asksIn = "return [...document.querySelectorAll('.asks .md > *')].map((block) => [block.className, block.innerText.trim()])";
+const WHY = "The build needs a database now, and CI has none, so every query has to be checked some other way before anything is merged. Nothing in CI has changed yet, and it can wait.";
+
+test("what's asked is set apart from the paragraph it's in", async () => {
+  const cases: [string, [string, string][]][] = [
+    [`${WHY} Which will you do?\n\n**One:** wait.`, [["", WHY], ["headline", "Which will you do?"], ["", "One: wait."]]],
+    [`**Which will you do?** ${WHY}`, [["headline", "Which will you do?"], ["", WHY]]],
+    [`**${WHY} Which will you do?**`, [["", WHY], ["headline", "Which will you do?"]]],
+    [`${WHY}\nIs \`a? b\` right?\nI think so.`, [["", WHY], ["headline", "Is a? b right?"], ["", "I think so."]]],
+    ["Tell me the branch.", [["lead", "Tell me the branch."]]],
+    [WHY, [["", WHY]]],
+  ];
+  for (const [question, blocks] of cases) {
+    const { tab } = await host.open("question", asksThis(question));
+    assert.deepEqual(await tab.run(asksIn), blocks);
+    assert.equal(await tab.run("return document.querySelectorAll('.asks p:not(.headline) > strong').length"), question.includes("**One:**") ? 1 : 0);
+  }
+});
+
+test("a link beside what's asked still opens", async () => {
+  const { tab } = await host.open("question", asksThis(`${WHY} See [the plan](https://example.com/plan). Which will you do? Or read [the log](https://example.com/log).`));
+  await tab.run("document.querySelectorAll('.asks .link').forEach((link) => link.click())");
+  const opened = (await calls(tab)).flatMap((call) => (call.call === "openLink" ? [call.url] : []));
+  assert.deepEqual(opened, ["https://example.com/plan", "https://example.com/log"]);
+});
+
+test("what's asked at the end of a long explanation is in sight, above the choices", async () => {
+  const { tab } = await host.open("asksMuch", { height: 760 });
+  await tab.run(`meh.inset(96, true); ${settled}`);
+  const [asked, context] = await tab.run<{ top: number; bottom: number }[]>("return ['.headline', '.context'].map((s) => document.querySelector(s).getBoundingClientRect().toJSON())");
+  assert.ok(asked!.top > context!.top + 24 && asked!.bottom <= context!.bottom, JSON.stringify([asked, context]));
+});
+
+test("three choices fit in a short window without scrolling", async () => {
+  const { tab } = await host.open("question", { width: 700, height: 436 });
+  assert.equal(await tab.run("const it = document.querySelector('.options'); return it.scrollHeight - it.clientHeight"), 0);
 });
 
 test("a link to this computer says which computer it means", async () => {

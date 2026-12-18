@@ -5,7 +5,7 @@ import { type ItemOf, type Turn, needsFix, stretches } from "../src/items.ts";
 import type { Block, EventKind, PullRequest, Step, Summary } from "../src/proto.ts";
 import { spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
-import { asks, gallery, isHeadline, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, repository, stateLine, status, stepLine, stepsSentence, testResult, took, unanswered, waiting, worked } from "../src/words.ts";
+import { asks, gallery, headline, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, repository, stateLine, status, stepLine, stepsSentence, testResult, took, unanswered, waiting, worked } from "../src/words.ts";
 import { MINUTE, finished, log, said, started, step, turnsOf, words, you } from "./log-of.ts";
 
 const names: Names = {
@@ -201,11 +201,26 @@ test("a folded question is the sentence that asks", () => {
   assert.equal(asks("Tell me the branch. I'll wait."), "Tell me the branch.");
 });
 
-test("only a short paragraph that asks something is a headline", () => {
-  assert.equal(isHeadline("sqlx 0.9 has no offline mode. How should I handle it?"), true);
-  assert.equal(isHeadline("Which first? (The tabs, or the links?)"), true);
-  assert.equal(isHeadline("Before I go on, here's what I found."), false);
-  assert.equal(isHeadline(`${"The old tabs are linked from many pages. ".repeat(5)}Which first?`), false);
+const apart = (paragraph: string) => {
+  const span = headline(paragraph);
+  return span && [paragraph.slice(0, span.from), paragraph.slice(span.from, span.to), paragraph.slice(span.next)];
+};
+const reasons = "The old tabs are linked from many pages. ".repeat(5);
+
+test("only what a paragraph asks is its headline", () => {
+  assert.deepEqual(apart("Which first? (The tabs, or the links?)"), ["", "Which first? (The tabs, or the links?)", ""]);
+  assert.deepEqual(apart("sqlx 0.9 has no offline mode. How should I handle it?"), ["sqlx 0.9 has no offline mode. ", "How should I handle it?", ""]);
+  assert.deepEqual(apart(`${reasons}Which first?`), [reasons, "Which first?", ""]);
+  assert.deepEqual(apart(`Which first? ${reasons}`), ["", "Which first?", reasons]);
+  assert.deepEqual(apart(`${reasons}Which first? I'd start with the tabs.`), [reasons, "Which first?", "I'd start with the tabs."]);
+  assert.deepEqual(apart(`${reasons}The tabs? Or the links?`), [reasons, "The tabs? Or the links?", ""]);
+  assert.deepEqual(apart(`${reasons}Is it tabs vs. links?`), [reasons, "Is it tabs vs. links?", ""]);
+});
+
+test("what asks nothing, or asks at length, has no headline", () => {
+  assert.equal(headline("Before I go on, here's what I found."), null);
+  assert.equal(headline(reasons), null);
+  assert.equal(headline(`Should I move ${"the tabs and ".repeat(20)}the links?`), null);
 });
 
 test("a question it stopped asking says so", () => {
