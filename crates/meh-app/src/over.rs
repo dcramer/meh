@@ -64,7 +64,7 @@ pub enum Sits {
 pub struct Line {
     pub icon: Option<&'static str>,
     pub harness: Option<Harness>,
-    pub mark: Option<State>,
+    pub mark: Option<(State, bool)>,
     pub title: String,
     pub detail: String,
     pub right: String,
@@ -1032,7 +1032,10 @@ impl Shell {
                 line.harness
                     .map(|harness| ui::agent(harness, &look).into_any_element())
             })
-            .or_else(|| line.mark.map(|mark| ui::mark(mark, &look, cx)));
+            .or_else(|| {
+                line.mark
+                    .map(|(state, is_working)| ui::mark(state, is_working, &look, cx))
+            });
         let lead = lead.map(|lead| {
             div()
                 .flex()

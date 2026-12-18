@@ -112,16 +112,20 @@ pub fn icon(name: &str) -> Svg {
         .flex_none()
 }
 
-pub fn mark(state: State, look: &Look, cx: &App) -> AnyElement {
-    let dot = |colour| dot(colour).into_any_element();
-    let ring = |name, colour| icon(name).size(px(10.)).text_color(colour);
-    match state {
-        State::NeedsYou => dot(look.needs_you),
-        State::Failed => dot(look.failed),
-        State::Unread => dot(look.news),
-        State::Working => motion::breathe(ring("circle", look.quiet), cx).into_any_element(),
-        State::Later => ring("circle-dashed", look.faint).into_any_element(),
-        State::Quiet => div().into_any_element(),
+pub fn mark(state: State, is_working: bool, look: &Look, cx: &App) -> AnyElement {
+    let colour = match state {
+        State::NeedsYou => look.needs_you,
+        State::Failed => look.failed,
+        State::Unread => look.news,
+        State::Working => look.quiet,
+        State::Later => look.bar,
+        State::Quiet => return div().into_any_element(),
+    };
+    let dot = icon("dot").size(px(8.)).text_color(colour);
+    if is_working {
+        motion::flash(dot, cx).into_any_element()
+    } else {
+        dot.into_any_element()
     }
 }
 
@@ -131,16 +135,16 @@ pub fn dot(colour: Rgba) -> Div {
 
 pub fn live_mark(
     state: State,
+    is_working: bool,
     id: impl Into<SharedString>,
     news: &News,
     look: &Look,
     cx: &App,
 ) -> AnyElement {
+    let mark = mark(state, is_working, look, cx);
     match news.of(id, state, motion::SLOW, cx) {
-        Some(news) if state == State::NeedsYou => {
-            motion::ripple(dot(look.needs_you), look.needs_you, news, cx)
-        }
-        _ => mark(state, look, cx),
+        Some(news) if state == State::NeedsYou => motion::ripple(mark, look.needs_you, news, cx),
+        _ => mark,
     }
 }
 

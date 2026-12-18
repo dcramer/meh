@@ -551,6 +551,7 @@ fn ask(question: &Value, outputs: &mpsc::UnboundedSender<Output>) -> (QuestionId
         question: text,
         choices,
         pick,
+        blocks: true,
     }));
     (id, question["id"].as_str().unwrap_or_default().to_owned())
 }
@@ -835,7 +836,10 @@ mod tests {
             .await;
 
         let Some(Output::Event(EventKind::Asked {
-            id: first, pick, ..
+            id: first,
+            pick,
+            blocks: true,
+            ..
         })) = outputs.recv().await
         else {
             panic!()

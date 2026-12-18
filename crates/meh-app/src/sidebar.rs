@@ -26,8 +26,7 @@ const LINE: Pixels = px(28.);
 const ROW: Pixels = px(26.);
 const SUBTHREAD: Pixels = px(24.);
 const BRANCH: Pixels = px(14.);
-const INDENT: Pixels = px(19.);
-const MARK_BELOW_MIDDLE: Pixels = px(7.);
+const INDENT: Pixels = px(20.);
 const TITLE: Pixels = px(18.);
 const PROJECT_BESIDE: Pixels = px(96.);
 const MORE: Pixels = px(22.);
@@ -473,8 +472,19 @@ impl Shell {
                 .text_color(look.faint)
                 .into_any_element()
         } else {
-            ui::live_mark(row.state, format!("mark-{key}"), &self.news, &look, cx)
+            let id = format!("mark-{key}");
+            ui::live_mark(row.state, row.is_working, id, &self.news, &look, cx)
         };
+        let has_mark = is_pin || row.state != State::Quiet;
+        let mark = has_mark.then(|| {
+            div()
+                .w(px(16.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(mark)
+        });
         let detail = (!row.detail.is_empty()).then(|| {
             div()
                 .flex_none()
@@ -515,10 +525,9 @@ impl Shell {
             .group(group.clone())
             .relative()
             .flex()
-            .gap(px(8.))
             .items_center()
             .h(height(&row))
-            .pl(px(7.) + INDENT * row.depth() as f32)
+            .pl(px(9.) + INDENT * row.depth() as f32)
             .pr(px(7.))
             .rounded(px(6.))
             .cursor_pointer()
@@ -535,16 +544,6 @@ impl Shell {
             .ring(look.focus)
             .children(branches)
             .child(
-                div()
-                    .w(px(16.))
-                    .h(TITLE)
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(mark),
-            )
-            .child(
                 div().flex_1().min_w_0().child(
                     div()
                         .relative()
@@ -558,6 +557,7 @@ impl Shell {
                         .children(project.map(at_rest))
                         .children(detail.map(at_rest))
                         .children(lasted.map(at_rest))
+                        .children(mark.map(at_rest))
                         .child(pointed_at(
                             div()
                                 .absolute()
@@ -782,33 +782,21 @@ fn branches(row: &Row, look: &Look) -> Vec<Div> {
         div()
             .absolute()
             .left(BRANCH + INDENT * level as f32)
+            .top(px(-1.) - BETWEEN)
+            .border_l_1()
             .border_color(look.bar)
     };
-    let above = px(-1.) - BETWEEN;
-    let below = px(-1.);
-    let middle = height(row) / 2.;
-    let has_mark = row.state != State::Quiet;
-    let depth = row.depth();
-    let turn = depth.checked_sub(1).map(|level| {
+    let turn = row.depth().checked_sub(1).map(|level| {
         line(level)
-            .top(above)
-            .h(middle - above)
-            .w(px(if has_mark { 10. } else { 28. }))
-            .border_l_1()
+            .h(height(row) / 2. + px(1.) + BETWEEN)
+            .w(px(10.))
             .border_b_1()
             .rounded_bl(px(5.))
     });
     let past = row.branches_go_on.iter().enumerate();
     let past = past.filter(|(_, goes_on)| **goes_on);
-    let past = past.map(|(level, _)| line(level).top(above).bottom(below).border_l_1());
-    let from = match (has_mark, depth) {
-        (true, _) => Some(middle + MARK_BELOW_MIDDLE),
-        (false, 0) => None,
-        (false, _) => Some(middle),
-    };
-    let own = from.filter(|_| row.has_subthreads);
-    let own = own.map(|from| line(depth).top(from).bottom(below).border_l_1());
-    turn.into_iter().chain(past).chain(own).collect()
+    let past = past.map(|(level, _)| line(level).bottom(px(-1.)));
+    turn.into_iter().chain(past).collect()
 }
 
 fn line(

@@ -71,6 +71,7 @@ export interface PullRequest {
 
 export interface SubthreadNow {
   state: "needs_you" | "failed" | "unread" | "working" | "later" | "quiet";
+  is_working: boolean;
   asks: string | null;
   device: string | null;
   pr: number | null;

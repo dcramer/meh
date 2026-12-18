@@ -103,11 +103,12 @@ thing at most that catches your eye. All the character is in the drawings, and t
   grey underline.
 - **`dark` and `light`** are for the app. There, colour means something happened, and amber only ever means that
   something needs you. Don't use it to decorate, or for a button.
-- **A mark says whose turn it is.** Filled is yours: `needs-you` when an agent is stuck without you, `failed` when it
-  stopped, and `news` when there's something you haven't read. An outline is the agent's. It's grey,
-  because work going on isn't news. While it works, the ring slowly dims and brightens. What goes on later is dashed
-  and stays still.
-  Nothing means that nobody has to do anything.
+- **A dot's colour says what it wants from you.** `needs-you` when an agent asked something, `failed` when it
+  stopped, and `news` when there's something you haven't read. Grey is nothing: work going on isn't news. What goes on
+  later is a fainter grey. No dot means that nobody has to do anything.
+- **A dot flashes while its agent works, and only then,** whatever its colour. An agent that asked and works on is a
+  flashing amber dot. Once it can't go on without you, the dot is solid.
+- **In the sidebar, dots are on the right,** in one column. Point at a row and its menu takes the dot's place.
 - **The colour goes on the mark, not the words.** The mark says it, so the row doesn't say it again. What needs you is
   first in its project, then what failed, then what's unread, and a screen reader hears which it is. One word is
   coloured: a pull request's status on its card, as on GitHub.

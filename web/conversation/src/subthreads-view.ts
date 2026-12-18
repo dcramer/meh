@@ -76,10 +76,11 @@ class Row {
   update(now: number) {
     const state = stateOf(this.#thread);
     const said = state === "needs-you" ? (this.#thread.now?.asks ?? "") : this.#thread.said;
-    const drawn = `${state} ${said}`;
+    const worksOn = state === "needs-you" && this.#thread.now?.is_working === true;
+    const drawn = `${state} ${worksOn} ${said}`;
     if (drawn !== this.#drawn) {
       this.#drawn = drawn;
-      this.#mark.replaceChildren(MARKS[state]());
+      this.#mark.replaceChildren(worksOn ? dot("needs-you is-working", "Needs you, still running") : MARKS[state]());
       this.#said.hidden = !said;
       this.#said.replaceChildren(...drawSaid(said, this.#context.send));
     }
@@ -94,18 +95,12 @@ class Row {
 
 const MARKS: Record<SubthreadState, () => Element> = {
   "needs-you": () => dot("needs-you", "Needs you"),
-  later,
+  later: () => dot("dot is-later", "Goes on later"),
   running: () => icon("running"),
   finished: () => icon("done"),
   stopped: () => icon("stopped"),
   failed: () => dot("dot is-failed", "Failed"),
 };
-
-function later(): Element {
-  const ring = icon("pending");
-  ring.setAttribute("aria-label", "Goes on later");
-  return ring;
-}
 
 function dot(kind: string, label: string): HTMLElement {
   const mark = el("span", { class: kind, label });

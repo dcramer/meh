@@ -559,6 +559,7 @@ impl Actor {
                     question,
                     choices,
                     pick,
+                    blocks: false,
                 })?;
             }
             Command::Ready => {}

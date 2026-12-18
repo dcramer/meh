@@ -1643,6 +1643,7 @@ async fn a_question_stays_open_when_its_turn_is_cut_off() {
         question: "Which?".into(),
         choices: vec![],
         pick: None,
+        blocks: true,
     });
     bench
         .until(|kind| matches!(kind, EventKind::Asked { .. }))
@@ -1689,6 +1690,7 @@ async fn a_question_is_answered_once() {
         question,
         choices,
         pick: None,
+        blocks: true,
     });
     bench
         .until(|kind| matches!(kind, EventKind::Asked { .. }))

@@ -29,6 +29,8 @@ pub struct Summary {
     pub parent: Option<ThreadId>,
     pub running: bool,
     pub question: Option<QuestionId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blocked: bool,
     pub waiting_since_ms: Option<u64>,
     pub paused_until_ms: Option<u64>,
     pub auto_resume: bool,
@@ -97,6 +99,7 @@ impl Summary {
             parent: *parent,
             running: false,
             question: None,
+            blocked: false,
             waiting_since_ms: None,
             paused_until_ms: None,
             auto_resume: false,
@@ -135,6 +138,7 @@ impl Summary {
             EventKind::Renamed { title } => self.title.clone_from(title),
             EventKind::TurnStarted => {
                 self.running = true;
+                self.blocked = false;
                 self.due = false;
                 self.failed = false;
                 self.go_on();
@@ -154,8 +158,14 @@ impl Summary {
             {
                 self.step = gist::step(step);
             }
-            EventKind::Asked { id, question, .. } => {
+            EventKind::Asked {
+                id,
+                question,
+                blocks,
+                ..
+            } => {
                 self.question = Some(*id);
+                self.blocked = *blocks;
                 self.said = gist::question(question);
                 self.waiting_since_ms = Some(event.at_ms);
             }
@@ -276,6 +286,11 @@ impl Summary {
         self.running || !self.background.is_empty()
     }
 
+    pub fn is_working(&self) -> bool {
+        let in_a_turn = self.running && !self.blocked;
+        in_a_turn || !self.background.is_empty()
+    }
+
     pub fn is_unread(&self) -> bool {
         let is_over = matches!(self.mark(), Mark::Idle | Mark::Done | Mark::Failed);
         self.unread.is_some() && is_over && !self.due
@@ -320,6 +335,7 @@ impl Summary {
     }
 
     fn stop_waiting(&mut self) {
+        self.blocked = false;
         if self.question.take().is_some() {
             self.said = None;
         }
@@ -428,6 +444,7 @@ mod tests {
             question: "Which?".into(),
             choices: vec![],
             pick: None,
+            blocks: false,
         };
         assert_eq!(log.push(asked), Mark::NeedsYou);
         assert_eq!(log.0.waiting_since_ms, Some(30));
@@ -444,6 +461,43 @@ mod tests {
         );
         assert_eq!(log.push(answer(id)), Mark::Running);
         assert_eq!(log.push(finished(TurnEnd::Finished)), Mark::Idle);
+    }
+
+    #[test]
+    fn an_agent_that_asked_works_on_unless_the_question_blocks_it() {
+        let id = QuestionId::made_at(1);
+        let asked = |blocks| {
+            let mut log = Log::new();
+            log.push(EventKind::TurnStarted);
+            let asked = EventKind::Asked {
+                id,
+                question: "Which?".into(),
+                choices: vec![],
+                pick: None,
+                blocks,
+            };
+            assert_eq!(log.push(asked), Mark::NeedsYou);
+            log
+        };
+        let mut log = asked(false);
+        assert!(log.0.is_working());
+        assert_eq!(log.push(finished(TurnEnd::Finished)), Mark::NeedsYou);
+        assert!(!log.0.is_working(), "its turn is over");
+
+        let mut log = asked(true);
+        assert!(!log.0.is_working() && log.0.running);
+        log.push(EventKind::Answered {
+            id,
+            answer: "A".into(),
+            device: DeviceId::made_at(1),
+            queued: false,
+        });
+        assert!(log.0.is_working());
+
+        let mut log = asked(true);
+        log.push(finished(TurnEnd::Finished));
+        assert_eq!(log.push(EventKind::TurnStarted), Mark::NeedsYou);
+        assert!(log.0.is_working(), "a new turn isn't held up by it");
     }
 
     #[test]
@@ -509,6 +563,7 @@ mod tests {
                 question: "?".into(),
                 choices: vec![],
                 pick: None,
+                blocks: false,
             });
             log
         };
@@ -571,6 +626,7 @@ mod tests {
             question: "Which?".into(),
             choices: vec![],
             pick: None,
+            blocks: false,
         });
         assert_eq!(log.push(cut_off), Mark::NeedsYou);
         assert_eq!(log.push(EventKind::TurnStarted), Mark::NeedsYou);
@@ -697,6 +753,7 @@ mod tests {
             question: "One is broken. Fix it?".into(),
             choices: vec![],
             pick: None,
+            blocks: false,
         };
         let mut after = |kind| {
             log.push(kind);

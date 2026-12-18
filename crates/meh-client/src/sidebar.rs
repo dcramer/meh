@@ -52,6 +52,10 @@ impl State {
         }
     }
 
+    pub fn is_working(summary: &Summary) -> bool {
+        summary.is_working() || Self::of(summary) == Self::Working
+    }
+
     pub fn is_for_you(self) -> bool {
         matches!(self, Self::NeedsYou | Self::Failed | Self::Unread)
     }
@@ -80,12 +84,12 @@ pub struct Row {
     pub thread: ThreadId,
     pub title: String,
     pub state: State,
+    pub is_working: bool,
     pub says: &'static str,
     pub project: Option<String>,
     pub detail: String,
     pub background: Option<InBackground>,
     pub branches_go_on: Vec<bool>,
-    pub has_subthreads: bool,
 }
 
 impl Row {
@@ -260,7 +264,6 @@ fn family_rows(index: &Index, showing: &Showing, top: ThreadId, below: &[ThreadI
         }
         rows.push(Row {
             branches_go_on,
-            has_subthreads: !children.is_empty(),
             ..row(index, thread)
         });
     }
@@ -274,17 +277,18 @@ fn row(index: &Index, thread: ThreadId) -> Row {
         thread,
         title: summary.title.clone(),
         state: State::of(summary),
+        is_working: State::is_working(summary),
         says: says(summary),
         project: None,
         detail: detail(index, listed),
         background: in_background(index, listed),
         branches_go_on: vec![],
-        has_subthreads: false,
     }
 }
 
 fn says(summary: &Summary) -> &'static str {
     match summary.mark() {
+        Mark::NeedsYou if summary.is_working() => "needs you, still running",
         Mark::NeedsYou => "needs you",
         Mark::Running if summary.running => "running",
         Mark::Running => "running in the background",
@@ -608,6 +612,7 @@ pub(crate) mod tests {
             parent: None,
             running: false,
             question: None,
+            blocked: false,
             waiting_since_ms: None,
             paused_until_ms: None,
             auto_resume: false,
@@ -755,6 +760,36 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn what_needs_you_says_whether_its_still_running() {
+        let mut bench = Bench::new();
+        let asks = |s: &mut Summary| s.question = Some(QuestionId::made_at(1));
+        bench.thread("Over", asks);
+        bench.thread("Works on", |s| {
+            asks(s);
+            s.running = true;
+        });
+        bench.thread("Held up", |s| {
+            asks(s);
+            (s.running, s.blocked) = (true, true);
+        });
+        bench.thread("About to start", |s| s.due = true);
+        let sections = sections(&bench.index, &Showing::default());
+        let row = |title: &str| {
+            let row = sections[0].rows.iter().find(|row| row.title == title);
+            row.map(|row| (row.state, row.is_working, row.says))
+                .unwrap()
+        };
+        assert_eq!(row("Over"), (State::NeedsYou, false, "needs you"));
+        let still = "needs you, still running";
+        assert_eq!(row("Works on"), (State::NeedsYou, true, still));
+        assert_eq!(row("Held up"), (State::NeedsYou, false, "needs you"));
+        assert_eq!(
+            row("About to start"),
+            (State::Working, true, "about to start")
+        );
+    }
+
+    #[test]
     fn archiving_asks_only_when_it_would_stop_something() {
         let mut bench = Bench::new();
         let top = bench.thread("Top", |_| {});
@@ -820,18 +855,16 @@ pub(crate) mod tests {
             ],
         );
         let rows = sections[0].rows.iter();
-        let branches: Vec<_> = rows
-            .map(|row| (row.branches_go_on.as_slice(), row.has_subthreads))
-            .collect();
+        let branches: Vec<_> = rows.map(|row| row.branches_go_on.as_slice()).collect();
         assert_eq!(
             branches,
             [
-                (&[][..], true),
-                (&[true], true),
-                (&[true, true], false),
-                (&[true, false], false),
-                (&[false], true),
-                (&[false, false], false),
+                &[][..],
+                &[true],
+                &[true, true],
+                &[true, false],
+                &[false],
+                &[false, false],
             ],
         );
     }

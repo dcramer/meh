@@ -266,8 +266,16 @@ test("a card says which subthread needs you and what it asks, until it's answere
   assert.deepEqual([windows, linux], ["Install on Windows surface-07, #491, 4m Installs and updates. SmartScreen warns once.", "Goes on later Install on Linux 9m"]);
   assert.equal(macos, "Needs you Install on macOS mac-mini Which certificate should sign the installer?");
   const mac = "01JTHREADINSTALLMACOS00000";
-  const now = { ...scene.subthreads, [mac]: { ...scene.subthreads![mac], state: "working", asks: null } };
-  await tab.run(`meh.subthreads(${JSON.stringify(scene.thread)}, ${JSON.stringify(now)}); ${frame}`);
+  const change = (change: object) => {
+    const now = { ...scene.subthreads, [mac]: { ...scene.subthreads![mac], ...change } };
+    return tab.run(`meh.subthreads(${JSON.stringify(scene.thread)}, ${JSON.stringify(now)}); ${frame}`);
+  };
+  const flashing = () => tab.run<number>("return document.getAnimations().filter((a) => a.animationName === 'flash').length");
+  assert.equal(await flashing(), 0);
+  await change({ is_working: true });
+  assert.match((await rows())[2]!, /^Needs you, still running Install on macOS/);
+  assert.equal(await flashing(), 1, "it asked, and works on");
+  await change({ state: "working", is_working: true, asks: null });
   assert.deepEqual(await rows(), [windows, linux, "Running Install on macOS mac-mini, 9m"]);
 });
 

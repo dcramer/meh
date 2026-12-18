@@ -6,8 +6,8 @@
   --usual: calc(200ms * var(--pace));
   --slow: calc(480ms * var(--pace));
   --step: calc(40ms * var(--pace));
-  --breath: calc(4000ms * var(--pace));
-  --dimmest: 0.45;
+  --flash: calc(2400ms * var(--pace));
+  --dimmest: 0.3;
   --rise: 6px;
   --ground: var(--deep);
   --chip: var(--raise-2);
@@ -30,13 +30,13 @@
 .arrives { animation: arrive var(--usual) var(--curve) backwards; }
 .opens, .latest, .warning, .viewer[open] { animation: arrive var(--quick) var(--curve) backwards; }
 .arrives .needs-you::after { content: ""; position: absolute; inset: 0; border: 1px solid var(--needs-you); border-radius: 50%; opacity: 0; animation: ripple var(--slow) var(--curve); }
-.icon.is-running { animation: breathe var(--breath) ease-in-out infinite; }
+:is(.icon.is-running, .is-working) { animation: flash var(--flash) ease-in-out infinite; }
 button, .link { transition: background-color var(--quick), color var(--quick), opacity var(--quick), text-decoration-color var(--quick), scale var(--quick) var(--curve); }
 :is(.option, .button, .icon-button, .copy, .latest):active:enabled { scale: 0.98; }
 
 @keyframes arrive { from { opacity: 0; translate: 0 var(--rise); } }
 @keyframes ripple { from { opacity: 0.8; } to { inset: -7px; opacity: 0; } }
-@keyframes breathe { 50% { opacity: var(--dimmest); } }
+@keyframes flash { 50% { opacity: var(--dimmest); } }
 
 :root[data-motion="less"] *, :root[data-motion="less"] ::before, :root[data-motion="less"] ::after { animation: none !important; transition: none !important; }
 @media (prefers-reduced-motion: reduce) {
@@ -137,6 +137,7 @@ main { max-width: 700px; margin: 0 auto; padding-top: 4px; padding-bottom: calc(
 .subthreads .facts { text-align: right; overflow-wrap: anywhere; }
 .dot { width: 8px; height: 8px; border-radius: 50%; }
 .dot.is-failed { background: var(--failed); }
+.dot.is-later { background: var(--bar); }
 .made .pr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0 10px; width: 100%; }
 .pr > .icon { grid-row: span 2; width: 16px; height: 16px; }
 .pr .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 600; }
@@ -156,7 +157,8 @@ main { max-width: 700px; margin: 0 auto; padding-top: 4px; padding-bottom: calc(
 .ring .whole { stroke: var(--line); }
 .ring .so-far { stroke: var(--quiet); stroke-linecap: butt; stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset var(--slow) var(--curve); }
 .icon.is-pending { stroke-dasharray: 0.075 0.05; stroke-linecap: butt; }
-.icon:is(.is-running, .is-background) { stroke: var(--quiet); }
+.icon.is-running { fill: var(--quiet); stroke: none; }
+.icon.is-background { stroke: var(--quiet); }
 .needs-you { position: relative; width: 9px; height: 9px; border-radius: 50%; background: var(--needs-you); flex: none; }
 
 code { font-family: var(--mono); font-size: 13px; }

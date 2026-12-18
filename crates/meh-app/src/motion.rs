@@ -11,8 +11,8 @@ pub const QUICK: Duration = Duration::from_millis(120);
 pub const USUAL: Duration = Duration::from_millis(200);
 pub const SLOW: Duration = Duration::from_millis(480);
 pub const STEP: Duration = Duration::from_millis(40);
-const BREATH: Duration = Duration::from_millis(4000);
-const DIMMEST: f32 = 0.45;
+const FLASH: Duration = Duration::from_millis(2400);
+const DIMMEST: f32 = 0.3;
 const IN_TURN: usize = 6;
 pub const RISE: f32 = 6.;
 const CURVE: [f32; 4] = [0.2, 0.8, 0.2, 1.];
@@ -105,7 +105,7 @@ pub fn pop(icon: Svg, id: impl Into<ElementId>, cx: &App) -> AnyElement {
     .into_any_element()
 }
 
-pub fn ripple(dot: Div, colour: Rgba, id: impl Into<ElementId>, cx: &App) -> AnyElement {
+pub fn ripple(dot: AnyElement, colour: Rgba, id: impl Into<ElementId>, cx: &App) -> AnyElement {
     const REACH: f32 = 7.;
     let going = Animation::new(paced(SLOW, cx)).with_easing(curve());
     let ring = div()
@@ -123,14 +123,14 @@ pub fn ripple(dot: Div, colour: Rgba, id: impl Into<ElementId>, cx: &App) -> Any
         .into_any_element()
 }
 
-pub fn breathe(icon: Svg, cx: &App) -> Svg {
+pub fn flash(icon: Svg, cx: &App) -> Svg {
     const FRAMES_A_SECOND: f32 = 30.;
-    let breath = TimedTransformation::new(paced(BREATH, cx))
+    let flash = TimedTransformation::new(paced(FLASH, cx))
         .to(Transformation::default().with_alpha(DIMMEST))
         .with_alpha_easing(gpui_kit::Easing::EaseInOut)
         .alternate()
         .with_max_fps(FRAMES_A_SECOND);
-    icon.with_timed_transformation(breath)
+    icon.with_timed_transformation(flash)
 }
 
 #[derive(Clone, Default)]
@@ -200,7 +200,7 @@ mod tests {
         assert_eq!(says("usual"), paced(USUAL));
         assert_eq!(says("slow"), paced(SLOW));
         assert_eq!(says("step"), paced(STEP));
-        assert_eq!(says("breath"), paced(BREATH));
+        assert_eq!(says("flash"), paced(FLASH));
         assert_eq!(says("dimmest"), DIMMEST.to_string());
         assert_eq!(says("rise"), format!("{RISE}px"));
         let curve = CURVE.map(|value| value.to_string()).join(", ");

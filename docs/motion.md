@@ -37,7 +37,7 @@ For the conversation page, run `npm run dev` in `web/conversation` and choose th
 | A value changes: a switch, a meter | `follow` | a CSS transition |
 | A list's order changes | `Places` | `slide` |
 | A thread needs you | `ui::live_mark` | in the styles already |
-| An agent is working | `breathe`, which `ui::mark` does by itself | in the styles already |
+| An agent is working | `flash`, which `ui::mark` does when you say it works | in the styles already |
 | You wait for meh itself | `ui::spinner` | `ring`, which fills as it gets there |
 | Something finished | `pop` | |
 | Something needs you | `ripple` | in the styles already |
@@ -85,13 +85,14 @@ counts while the window is in front and the pointer is somewhere else. There are
   message box. It follows the pointer, reads along and falls asleep, and none of that is news. It's
   the only thing that moves for company, on the one screen where nothing is going on yet, and it
   has nothing to say. Don't add a second.
-- **Work going on breathes.** The ring dims to about half and comes back, once every 4 seconds, and all of them in
-  the app together. You see it when you look at it, and not from the corner of your eye. It says that the agent is
-  alive, not that you should look, so it has no colour, and nothing in it turns, grows, appears or blinks. The
-  sidebar and the conversation show the same ring, as it's the same work. What goes on later stays still.
-- **What never ends stays cheap, and has no steps you can see.** Work can last for hours, so the app draws the ring
+- **Work going on flashes, and nothing else does.** The dot fades to about a third and comes back, once every 2.4
+  seconds, and all of them in the app together. It says that the agent is working, whatever the dot's colour: one that
+  asked you something and works on flashes amber, and one that can't go on without you is solid. Nothing in it turns,
+  grows or jumps. The sidebar and the conversation show the same dot, as it's the same work. What goes on later stays
+  still.
+- **What never ends stays cheap, and has no steps you can see.** Work can last for hours, so the app draws the dot
   30 times a second at most, and nothing is laid out again for it. That's smooth only because each step is a few
-  shades of grey: something that moves or changes faster needs more, so slow it down instead.
+  shades: something that moves or changes faster needs more, so slow it down instead.
 - **Only waiting for meh turns.** `ui::spinner` is for what you're watching and what's soon over, such as setting up
   a device. An agent's work is neither.
 - **A tip takes its turn.** Under the same box, another one arrives every 15 seconds. It stays put while

@@ -270,9 +270,9 @@ export function scenes(now: number): Record<string, Scene> {
         [5, { kind: "turn_finished", outcome: "finished", usage }],
       ], now),
       subthreads: {
-        [INSTALLS.windows]: { state: "quiet", asks: null, device: "surface-07", pr: 491 },
-        [INSTALLS.linux]: { state: "later", asks: null, device: null, pr: null },
-        [INSTALLS.macos]: { state: "needs_you", asks: "Which certificate should sign the installer?", device: "mac-mini", pr: null },
+        [INSTALLS.windows]: { state: "quiet", is_working: false, asks: null, device: "surface-07", pr: 491 },
+        [INSTALLS.linux]: { state: "later", is_working: false, asks: null, device: null, pr: null },
+        [INSTALLS.macos]: { state: "needs_you", is_working: false, asks: "Which certificate should sign the installer?", device: "mac-mini", pr: null },
       },
     },
 

@@ -9,13 +9,14 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::*;
 use meh_client::{pleasantries::Moment, prefs, sidebar::State};
 
-const MARKS: [(State, &str); 6] = [
-    (State::Working, "Working"),
-    (State::NeedsYou, "Needs you"),
-    (State::Failed, "Failed"),
-    (State::Unread, "Unread"),
-    (State::Later, "Goes on later"),
-    (State::Quiet, "Nothing"),
+const MARKS: [(State, bool, &str); 7] = [
+    (State::Working, true, "Working"),
+    (State::NeedsYou, false, "Needs you"),
+    (State::NeedsYou, true, "Needs you, still working"),
+    (State::Failed, false, "Failed"),
+    (State::Unread, false, "Unread"),
+    (State::Later, false, "Goes on later"),
+    (State::Quiet, false, "Nothing"),
 ];
 
 const ROWS: [&str; 5] = [
@@ -180,12 +181,12 @@ impl Gallery {
 
     fn marks(&self, cx: &mut Context<Self>) -> Div {
         let look = look(cx);
-        let (mark, name) = MARKS[self.mark];
-        let all = MARKS.map(|(mark, name)| {
-            let mark = ui::mark(mark, &look, cx);
+        let (state, is_working, name) = MARKS[self.mark];
+        let all = MARKS.map(|(state, is_working, name)| {
+            let mark = ui::mark(state, is_working, &look, cx);
             row().gap(px(7.)).child(mark).child(ui::quiet(name, cx))
         });
-        let live = ui::live_mark(mark, "live", &self.news, &look, cx);
+        let live = ui::live_mark(state, is_working, "live", &self.news, &look, cx);
         div()
             .flex()
             .flex_col()
@@ -329,7 +330,7 @@ impl Render for Gallery {
             ),
             part(
                 "Marks",
-                "live_mark: what needs you moves once, and the ring of work going on breathes",
+                "live_mark: what needs you moves once, and a dot flashes while its agent works",
                 self.marks(cx),
             ),
             part(

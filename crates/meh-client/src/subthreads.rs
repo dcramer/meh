@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Now {
     pub state: State,
+    pub is_working: bool,
     pub asks: Option<String>,
     pub device: Option<String>,
     pub pr: Option<u64>,
@@ -29,6 +30,7 @@ pub fn of(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Now> {
             let summary = &listed.summary;
             let now = Now {
                 state: State::of(summary),
+                is_working: State::is_working(summary),
                 asks: asks(summary),
                 device: elsewhere(listed),
                 pr: summary.pr.as_ref().map(|pr| pr.number),
@@ -92,11 +94,11 @@ mod tests {
         let told = |id| serde_json::to_value(&now[&id]).unwrap();
         assert_eq!(
             told(here),
-            json!({"state": "working", "asks": null, "device": null, "pr": null})
+            json!({"state": "working", "is_working": true, "asks": null, "device": null, "pr": null})
         );
         assert_eq!(
             told(there),
-            json!({"state": "needs_you", "asks": "Which certificate?", "device": "mac-mini", "pr": null})
+            json!({"state": "needs_you", "is_working": false, "asks": "Which certificate?", "device": "mac-mini", "pr": null})
         );
         assert_eq!(told(signed_out)["asks"], "Sign in to Claude again");
         assert!(of(&bench.index, other).is_empty());

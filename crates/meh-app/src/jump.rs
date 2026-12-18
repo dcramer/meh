@@ -16,10 +16,10 @@ impl Shell {
             .map(|found| {
                 let place = found.place;
                 let mark = match place {
-                    Place::Thread(thread) => index
-                        .threads
-                        .get(&thread)
-                        .map(|listed| State::of(&listed.summary)),
+                    Place::Thread(thread) => index.threads.get(&thread).map(|listed| {
+                        let summary = &listed.summary;
+                        (State::of(summary), State::is_working(summary))
+                    }),
                     _ => None,
                 };
                 let icon = match place {

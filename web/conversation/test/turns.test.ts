@@ -121,7 +121,7 @@ test("a stopped subthread is over, and one that failed stays in sight", () => {
 test("a subthread that's over is back in sight when it goes on or needs you", () => {
   const turns = turnsOf(you("a"), started, begin("t"), end("t"), said("m"), finished);
   const now = (state: SubthreadNow["state"]) => {
-    turns.showSubthreads({ t: { state, asks: null, device: null, pr: null } });
+    turns.showSubthreads({ t: { state, is_working: state === "working", asks: null, device: null, pr: null } });
     return rows(shown(turns.last!)).length;
   };
   const states = ["quiet", "unread", "failed", "working", "later", "needs_you"] as const;

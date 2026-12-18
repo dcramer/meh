@@ -320,6 +320,7 @@ pub fn question(events: &[Event], wanted: QuestionId) -> Option<Question> {
             question,
             choices,
             pick,
+            ..
         } if *id == wanted => Some(Question {
             text: question.clone(),
             choices: choices.clone(),

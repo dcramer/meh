@@ -247,6 +247,8 @@ pub enum EventKind {
         question: String,
         choices: Vec<String>,
         pick: Option<usize>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        blocks: bool,
     },
     Answered {
         id: QuestionId,
@@ -483,6 +485,7 @@ mod tests {
                 question: text(),
                 choices: vec![text()],
                 pick: Some(0),
+                blocks: true,
             },
             EventKind::Answered {
                 id: question,
