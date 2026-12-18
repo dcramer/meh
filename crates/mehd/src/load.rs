@@ -20,7 +20,9 @@ const WINDOWS_DRIVE: &str = "/mnt/c";
 pub async fn measure(desk: Desk) {
     let folder = desk.home().0.clone();
     let most_turns = desk.worker().most_turns();
-    let mut meter = Meter::new(folder);
+    let Some(mut meter) = log_error("couldn't measure how busy it is", Meter::new(folder)) else {
+        return;
+    };
     let mut day = Day::kept(desk.worker());
     let mut readings = (0..A_MINUTE).cycle();
     loop {
@@ -53,14 +55,14 @@ struct Meter {
 }
 
 impl Meter {
-    fn new(folder: PathBuf) -> Self {
-        let mut system = System::new();
+    fn new(folder: PathBuf) -> Result<Self, sysinfo::Error> {
+        let mut system = System::new()?;
         system.refresh_cpu_usage();
-        Self {
+        Ok(Self {
             system,
             folder,
             busy: VecDeque::new(),
-        }
+        })
     }
 
     fn wait(&self) -> Duration {
@@ -78,7 +80,7 @@ impl Meter {
             self.busy.pop_front();
         }
         let busy = self.busy.iter().sum::<f32>() / self.busy.len() as f32;
-        let average = System::load_average().five;
+        let average = System::load_average().map_or(0., |average| average.five);
         Load {
             cores: self.system.cpus().len() as u32,
             cpu_percent: busy.round().clamp(0., 100.) as u8,
@@ -121,7 +123,7 @@ mod tests {
 
     #[test]
     fn this_computer_can_be_measured() {
-        let mut meter = Meter::new(std::env::temp_dir());
+        let mut meter = Meter::new(std::env::temp_dir()).unwrap();
         std::thread::sleep(meter.wait());
         let load = meter.read();
         assert!(load.cores >= 1, "{load:?}");
@@ -134,7 +136,7 @@ mod tests {
 
     #[test]
     fn cpu_use_is_that_of_the_last_minute() {
-        let mut meter = Meter::new(std::env::temp_dir());
+        let mut meter = Meter::new(std::env::temp_dir()).unwrap();
         meter.busy = VecDeque::from([400.; A_MINUTE]);
         for _ in 0..A_MINUTE {
             meter.read();

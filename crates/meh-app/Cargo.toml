@@ -34,7 +34,7 @@ smallvec = "1"
 tokio.workspace = true
 tracing.workspace = true
 wry = "0.58"
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 
 [dev-dependencies]
 meh-telemetry = { workspace = true, features = ["test"] }

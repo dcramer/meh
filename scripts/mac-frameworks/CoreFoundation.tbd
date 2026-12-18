@@ -9,11 +9,15 @@ exports:
       - _CFDataCreate
       - _CFDataGetBytes
       - _CFDataGetLength
+      - _CFDataGetTypeID
       - _CFDateCreate
       - _CFErrorCopyDescription
       - _CFErrorGetCode
+      - _CFGetTypeID
       - _CFRelease
+      - _CFRetain
       - _CFStringCreateWithBytes
+      - _CFStringCreateWithBytesNoCopy
       - _CFStringCreateWithCStringNoCopy
       - _CFStringGetBytes
       - _CFStringGetCStringPtr
