@@ -136,8 +136,9 @@ export const live: Live[] = [
 ];
 
 export const summaries: Summary[] = [
-  {"seq":1,"title":"Title","profile":"00000000000000000000000001","choice":{"model":"opus"},"parent":"00000000000000000000000001","running":false,"question":"00000000000000000000000001","blocked":true,"waiting_since_ms":1,"paused_until_ms":1,"auto_resume":false,"tries_again":false,"cut_off":"agent","failed":false,"pr":{"number":1,"url":"https://example.com/1","state":"open","checks":"passing","changes_requested":true},"usage":{"input":0,"output":0,"cache_read":0,"cache_write":0},"last_active_ms":0,"pinned":false,"archived":"by_hand","archived_at_ms":1,"restored":false,"due":true,"waits":[{"id":"00000000000000000000000001","for":{"what":"checks"},"text":"text","until_ms":1}],"wake_ups":[{"id":"1","text":"text","at_ms":1}],"sign_in":"text","said":"text","step":"text","background":[{"id":"1","subject":"text","since_ms":1}],"unread":1},
-  {"seq":1,"title":"Title","profile":"00000000000000000000000001","choice":{"model":"opus"},"parent":null,"running":false,"question":null,"waiting_since_ms":null,"paused_until_ms":null,"auto_resume":false,"tries_again":false,"failed":false,"pr":null,"usage":{"input":0,"output":0,"cache_read":0,"cache_write":0},"last_active_ms":0,"pinned":false,"archived":null,"archived_at_ms":null,"restored":false},
+  {"seq":1,"title":"Asks","profile":"00000000000000000000000001","now":{"needs":"answer","doing":{"is":"working","how":"turn"},"failed":false},"waiting_since_ms":1,"background":0,"pr":{"number":1,"url":"https://example.com/1","state":"open","checks":"passing","changes_requested":true}},
+  {"seq":1,"title":"Paused","profile":"00000000000000000000000001","now":{"needs":null,"doing":{"is":"later","how":{"paused":{"until_ms":1,"why":"limit","goes_on":false}}},"failed":false},"waiting_since_ms":null,"background":0,"pr":null},
+  {"seq":1,"title":"Waits","profile":"00000000000000000000000001","now":{"needs":null,"doing":{"is":"later","how":{"waiting":{"first_ms":1}}},"failed":false},"waiting_since_ms":null,"background":0,"pr":null},
 ];
 
 export const cards: PrCard[] = [

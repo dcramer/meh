@@ -10,6 +10,7 @@ use meh_client::{
     frames,
     holds::Held,
     link::{Following, Link, Since},
+    on_page::OnPage,
     sending::Sending,
     subthreads,
     tabs::Things,
@@ -691,7 +692,7 @@ impl Page {
             "load",
             &[
                 &thread,
-                &self.summary(),
+                &self.on_page(),
                 &erased::Ready(events),
                 &self.place,
                 &self.sending.to(thread),
@@ -765,7 +766,8 @@ impl Page {
         let Some(thread) = self.thread().filter(|_| self.waiting == Waiting::No) else {
             return;
         };
-        let (seq, is_working) = self.read(|copy| (copy.summary.seq, copy.summary.is_working()));
+        let (seq, is_working) =
+            self.read(|copy| (copy.summary.seq, copy.summary.now().is_working()));
         if !is_working && self.kept != Some((thread, seq)) {
             self.kept = Some((thread, seq));
             self.read(|copy| self.copies.keep(thread, copy));
@@ -785,7 +787,7 @@ impl Page {
         }
         let landed = self.landed(&event);
         if self.shown {
-            self.call("append", &[&event, &self.summary(), &landed]);
+            self.call("append", &[&event, &self.on_page(), &landed]);
         }
         if landed.is_some() {
             self.drop_unsent();
@@ -800,8 +802,8 @@ impl Page {
         self.lock().copy.as_mut().map(change)
     }
 
-    fn summary(&self) -> Option<Summary> {
-        self.read(|copy| Some(copy.summary.clone()))
+    fn on_page(&self) -> Option<OnPage> {
+        self.read(|copy| Some(OnPage::from(&copy.summary)))
     }
 
     fn bring_older(&self, cx: &mut Context<Self>) {
@@ -871,10 +873,10 @@ impl Page {
                 let is_missing = |event: &&Event| event.seq > after;
                 let missed: Vec<_> =
                     self.read(|copy| copy.events.iter().filter(is_missing).cloned().collect());
-                let summary = self.summary();
+                let now = self.on_page();
                 missed
                     .iter()
-                    .for_each(|event| self.call("append", &[event, &summary]));
+                    .for_each(|event| self.call("append", &[event, &now]));
             }
             Posted::Said(thread, Said::NeedStep { seq }) => self.bring_step(thread, seq, cx),
             Posted::Said(thread, Said::NeedTurn { seq }) => self.bring_turn(thread, seq, cx),

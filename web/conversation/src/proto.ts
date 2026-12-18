@@ -26,6 +26,13 @@ export type CutOff = "meh" | "agent" | "unknown";
 
 export type Data = { "text": string } | { "base64": string } | { "blob": { id: Id, bytes: number, text?: boolean } };
 
+export type Doing =
+  | { "is": "working", "how": Work }
+  | { "is": "starting" }
+  | { "is": "later", "how": Later }
+  | { "is": "over" }
+  | { "is": "archived" };
+
 export type Event = { seq: number, at_ms: number } & EventKind;
 
 export type EventKind =
@@ -77,6 +84,12 @@ export type FileChange = { path: string, added: number, removed: number };
 
 export type Id = string;
 
+export type Later =
+  | "after_you"
+  | { "paused": Pause }
+  | { "waiting": { first_ms: number | null } }
+  | { "wake_up": { first_ms: number | null } };
+
 export type Live =
   | { "live": "text", message: Id, append: string }
   | { "live": "trouble", text: string }
@@ -86,7 +99,15 @@ export type Live =
 
 export type ModelChoice = { model: string, effort?: string };
 
+export type Need = "sign_in" | "answer";
+
+export type Now = { needs: Need | null, doing: Doing, failed: boolean };
+
 export type Offer = { title: string, prompt: string };
+
+export type Pause = { until_ms: number, why: PausedBy, goes_on: boolean };
+
+export type PausedBy = "cut_off" | "limit" | "limit_without_a_time";
 
 export type PlanItem = { text: string, status: PlanStatus };
 
@@ -146,38 +167,13 @@ export type Summary = {
   seq: number;
   title: string;
   profile: Id;
-  choice: ModelChoice;
-  parent: Id | null;
-  running: boolean;
-  question: Id | null;
-  blocked?: boolean;
+  now: Now;
   waiting_since_ms: number | null;
-  paused_until_ms: number | null;
-  auto_resume: boolean;
-  tries_again: boolean;
-  cut_off?: CutOff;
-  failed: boolean;
+  background: number;
   pr: PullRequest | null;
-  usage: Usage;
-  last_active_ms: number;
-  pinned: boolean;
-  archived: Archived | null;
-  archived_at_ms: number | null;
-  restored: boolean;
-  due?: boolean;
-  waits?: Array<Wait>;
-  wake_ups?: Array<WakeUp>;
-  sign_in?: string;
-  said?: string;
-  step?: string;
-  background?: Array<BackgroundTask>;
-  unread?: number;
-  trying?: Trying;
 };
 
 export type Tests = { passed: number, failed: number };
-
-export type Trying = { folder: string, since: number };
 
 export type Usage = { input: number, output: number, cache_read: number, cache_write: number, cost_micros?: number };
 
@@ -186,3 +182,5 @@ export type Wait = { id: Id, for: Awaited, text: string, until_ms: number };
 export type WaitEnd = "happened" | "too_late" | "cancelled";
 
 export type WakeUp = { id: string, text?: string, at_ms?: number };
+
+export type Work = "turn" | "held_up" | "background";

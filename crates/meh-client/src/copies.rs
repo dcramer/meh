@@ -7,7 +7,7 @@ use meh_proto::{
     event::Event,
     id::{BlobId, ThreadId},
     outline::Turn,
-    thread::{ApplyError, Mark, Summary},
+    thread::{ApplyError, Summary},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -439,7 +439,7 @@ impl Kept {
         };
         let likely = |listed: &Listed| {
             let summary = &listed.summary;
-            let first = summary.pinned || summary.mark() == Mark::NeedsYou;
+            let first = summary.pinned || summary.now().needs.is_some();
             (first, summary.last_active_ms)
         };
         let threads = index.threads.iter();
@@ -462,7 +462,7 @@ impl Kept {
             return false;
         }
         match self.copies.get(&thread) {
-            Some((packed, _)) => packed.seq < now.seq && !now.is_working(),
+            Some((packed, _)) => packed.seq < now.seq && !now.now().is_working(),
             None => true,
         }
     }

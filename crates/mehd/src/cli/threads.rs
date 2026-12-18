@@ -17,7 +17,7 @@ use meh_proto::{
     event::{Event, EventKind, FileChange},
     folder::{Found, Look},
     id::{QuestionId, ThreadId},
-    thread::{Mark, Summary},
+    thread::{Doing, Later, Mark, Need, Pause, PausedBy, Summary, Work},
 };
 use serde_json::json;
 
@@ -56,7 +56,7 @@ pub async fn run(what: Option<Thread>, out: Out) -> Result<()> {
         Some(Thread::Answer { thread, answer }) => answer_it(&reach, &thread, answer, out).await,
         Some(Thread::Stop { thread }) => {
             let (thread, name) = find(&reach, &thread)?;
-            let is_running = thread.summary().is_busy();
+            let is_running = thread.summary().now().is_running();
             if is_running {
                 reach.tell(thread.id, ThreadCommand::Interrupt).await?;
             }
@@ -71,7 +71,7 @@ pub async fn run(what: Option<Thread>, out: Out) -> Result<()> {
         Some(Thread::Archive { thread, yes }) => {
             let (thread, name) = find(&reach, &thread)?;
             let question = format!("{name} is running. Archiving it stops that");
-            if thread.summary().archiving_stops_it() && !confirm(&question, yes)? {
+            if thread.summary().now().is_working_or_about_to() && !confirm(&question, yes)? {
                 return Ok(());
             }
             let archive = ThreadCommand::Archive {
@@ -108,38 +108,38 @@ fn urgency(summary: &Summary) -> u8 {
 
 pub fn state(summary: &Summary, now: u64) -> String {
     let until = |ms| words::when(ms, now);
-    match summary.mark() {
-        _ if summary.archived.is_some() => "archived".to_owned(),
-        _ if summary.is_about_to_start() => "about to start".to_owned(),
-        Mark::NeedsYou if summary.sign_in.is_some() => "needs you to sign in".to_owned(),
-        Mark::NeedsYou => "needs you".to_owned(),
-        Mark::Running if !summary.running => "running in the background".to_owned(),
-        Mark::Running => "running".to_owned(),
-        Mark::Failed => "failed".to_owned(),
-        Mark::Paused if summary.cut_off.is_some() && summary.auto_resume => {
-            "cut off, will pick up on its own".to_owned()
+    let paused = |pause: Pause| match pause.why {
+        PausedBy::CutOff if pause.goes_on => "cut off, will pick up on its own".to_owned(),
+        PausedBy::CutOff => "cut off".to_owned(),
+        _ if !pause.goes_on => "out of usage".to_owned(),
+        PausedBy::LimitWithoutATime => {
+            format!("out of usage, tries again at {}", until(pause.until_ms))
         }
-        Mark::Paused if summary.cut_off.is_some() => "cut off".to_owned(),
-        Mark::Paused => match summary.paused_until_ms {
-            Some(ms) if summary.auto_resume && summary.tries_again => {
-                format!("out of usage, tries again at {}", until(ms))
-            }
-            Some(ms) if summary.auto_resume => format!("out of usage until {}", until(ms)),
-            _ => "out of usage".to_owned(),
-        },
-        Mark::Waiting => format!("waiting for {}", waits(summary, now)),
-        Mark::Done => "merged".to_owned(),
-        Mark::Idle if summary.is_unread() => "finished, unread".to_owned(),
-        Mark::Idle => "finished".to_owned(),
-    }
+        PausedBy::Limit => format!("out of usage until {}", until(pause.until_ms)),
+    };
+    let its = summary.now();
+    let words = match (its.doing, summary.mark()) {
+        (Doing::Archived, _) => "archived",
+        _ if its.needs == Some(Need::SignIn) => "needs you to sign in",
+        _ if its.needs == Some(Need::Answer) => "needs you",
+        (Doing::Starting, _) => "about to start",
+        (Doing::Working(Work::Background), _) => "running in the background",
+        (Doing::Working(_), _) => "running",
+        (Doing::Later(Later::Paused(pause)), _) => return paused(pause),
+        (_, Mark::Failed) => "failed",
+        (Doing::Later(_), _) => return format!("waiting for {}", waits(summary, now)),
+        (Doing::Over, Mark::Done) => "merged",
+        (Doing::Over, _) if summary.is_unread() => "finished, unread",
+        (Doing::Over, _) => "finished",
+    };
+    words.to_owned()
 }
 
 pub fn waits(summary: &Summary, now: u64) -> String {
     let own = (!summary.wake_ups.is_empty()).then(|| "its own wake-up".to_owned());
     let on = summary.waits.iter().map(|wait| wait.text.clone());
     let on: Vec<_> = on.chain(own).collect();
-    let until = summary.waits.iter().map(|wait| wait.until_ms).max();
-    let until = until.or_else(|| summary.goes_on_at_ms());
+    let until = summary.goes_on_at_ms();
     let until = until.map(|ms| format!(", until {}", words::when(ms, now)));
     format!("{}{}", words::all(&on), until.unwrap_or_default())
 }
@@ -389,9 +389,17 @@ async fn answer_it(reach: &Reach, wanted: &str, answer: Option<String>, out: Out
 mod tests {
     use super::*;
     use crate::problem::Exit;
+    use meh_client::sidebar;
+    use meh_link::{
+        api::{Index, Listed},
+        shared::Project,
+    };
     use meh_proto::{
-        event::{ModelChoice, WakeUp},
-        id::ProfileId,
+        event::{
+            Archived, Awaited, BackgroundTask, Checks, ModelChoice, PrState, PullRequest, Wait,
+            WakeUp,
+        },
+        id::{DeviceId, ProfileId, ProjectId, WaitId},
     };
 
     #[test]
@@ -417,8 +425,7 @@ mod tests {
         assert_eq!(open.read("3").unwrap(), "3");
     }
 
-    #[test]
-    fn what_needs_you_comes_first_and_then_what_you_havent_read() {
+    fn idle() -> Summary {
         let created = Event {
             seq: 1,
             at_ms: 0,
@@ -432,7 +439,12 @@ mod tests {
                 parent: None,
             },
         };
-        let idle = Summary::start(&created).unwrap();
+        Summary::start(&created).unwrap()
+    }
+
+    #[test]
+    fn what_needs_you_comes_first_and_then_what_you_havent_read() {
+        let idle = idle();
         let with = |change: fn(&mut Summary)| {
             let mut summary = idle.clone();
             change(&mut summary);
@@ -457,5 +469,131 @@ mod tests {
             }];
         });
         assert_eq!(state(&planned, 0), "waiting for its own wake-up");
+    }
+
+    #[test]
+    fn it_says_the_first_time_a_thread_goes_on_as_the_app_does() {
+        let mut summary = idle();
+        waits(&mut summary);
+        let minutes = |minutes: u64| Wait {
+            id: WaitId::made_at(minutes),
+            until_ms: minutes * 60_000,
+            ..summary.waits[0].clone()
+        };
+        summary.waits = vec![minutes(90), minutes(30)];
+        let first = words::when(30 * 60_000, 0);
+        assert!(state(&summary, 0).ends_with(&format!(", until {first}")));
+    }
+
+    fn waits(it: &mut Summary) {
+        it.waits = vec![Wait {
+            id: WaitId::made_at(1),
+            what: Awaited::Checks,
+            text: "checks".into(),
+            until_ms: 1,
+        }];
+    }
+
+    fn merged(it: &mut Summary) {
+        it.pr = Some(PullRequest {
+            number: 482,
+            url: String::new(),
+            state: PrState::Merged,
+            checks: Checks::Passing,
+            changes_requested: false,
+        });
+    }
+
+    fn runs_behind(it: &mut Summary) {
+        it.background = vec![BackgroundTask {
+            id: "b".into(),
+            subject: "Run the tests".into(),
+            since_ms: None,
+        }];
+    }
+
+    fn in_the_app(summary: &Summary) -> String {
+        let (thread, project) = (ThreadId::made_at(1), ProjectId::made_at(1));
+        let mut index = Index::default();
+        index.state.projects.insert(project, Project::default());
+        let listed = Listed {
+            worker: DeviceId::made_at(1),
+            project,
+            summary: summary.clone(),
+        };
+        index.threads.insert(thread, listed);
+        let sections = sidebar::sections(&index, &sidebar::Showing::default());
+        let row = &sections[0].rows[0];
+        format!("{:?} \"{}\"", row.state, row.says)
+    }
+
+    #[test]
+    fn the_app_meh_and_the_tools_say_the_same_of_a_thread() {
+        let says = |changes: &[fn(&mut Summary)]| {
+            let mut summary = idle();
+            changes.iter().for_each(|change| change(&mut summary));
+            let (meh, app) = (state(&summary, 0), in_the_app(&summary));
+            let meh = meh.split(", until").next().unwrap().to_owned();
+            [app, meh, crate::tools::state(&summary).to_owned()].join(" / ")
+        };
+        let unread = |it: &mut Summary| it.unread = Some(1);
+        let failed = |it: &mut Summary| it.failed = true;
+        let due = |it: &mut Summary| it.due = true;
+        let paused = |it: &mut Summary| it.paused_until_ms = Some(1);
+        let asks = |it: &mut Summary| it.question = Some(QuestionId::made_at(1));
+        let signed_out = |it: &mut Summary| it.sign_in = Some("Sign in".into());
+        let quiet = "Quiet \"\" / finished / finished";
+        assert_eq!(says(&[]), quiet);
+        let new = "Unread \"unread\" / finished, unread / finished";
+        assert_eq!(says(&[unread]), new);
+        assert_eq!(says(&[merged]), "Quiet \"merged\" / merged / merged");
+        assert_eq!(says(&[failed]), "Quiet \"failed\" / failed / failed");
+        let runs = "Working \"running\" / running / running";
+        assert_eq!(says(&[|it| it.running = true, merged]), runs);
+        assert_eq!(
+            says(&[runs_behind]),
+            "Working \"running in the background\" / running in the background / running something in the background"
+        );
+
+        let starts = "Working \"about to start\" / about to start / about to start";
+        let befores: [fn(&mut Summary); 4] = [unread, failed, merged, waits];
+        for before in befores {
+            assert_eq!(says(&[before, due]), starts);
+        }
+        let later = "Later \"waiting\" / waiting for checks / waiting for something, and then it carries on";
+        assert_eq!(says(&[waits]), later);
+        assert_eq!(says(&[waits, merged]), later);
+        assert_eq!(says(&[waits, merged, unread]), later, "more comes");
+        assert_eq!(says(&[waits, failed]), "Quiet \"failed\" / failed / failed");
+        let stays = "Later \"paused\" / out of usage / out of usage, until someone sends a message";
+        assert_eq!(says(&[paused, waits, due]), stays);
+
+        let asked = "NeedsYou \"needs you\" / needs you / waiting for the person";
+        assert_eq!(says(&[asks]), asked);
+        assert_eq!(says(&[asks, due]), asked);
+        let out =
+            "NeedsYou \"needs you\" / needs you to sign in / held until the person signs in again";
+        assert_eq!(says(&[signed_out]), out);
+        assert_eq!(says(&[signed_out, asks]), out, "it can't hear an answer");
+    }
+
+    #[test]
+    fn an_archived_thread_is_that_and_nothing_else() {
+        let mut summary = idle();
+        summary.archived = Some(Archived::Merged);
+        summary.due = true;
+        let said = |it: &Summary| (state(it, 0), crate::tools::state(it));
+        assert_eq!(said(&summary), ("archived".into(), "archived"));
+        merged(&mut summary);
+        assert_eq!(said(&summary), ("archived".into(), "merged and archived"));
+    }
+
+    #[test]
+    fn meh_lists_one_about_to_start_with_what_runs() {
+        let mut starts = idle();
+        starts.due = true;
+        let mut runs = idle();
+        runs.running = true;
+        assert_eq!(urgency(&starts), urgency(&runs));
     }
 }

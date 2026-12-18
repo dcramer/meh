@@ -59,7 +59,7 @@ use meh_proto::{
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     profile::Harness,
     quota::Reading,
-    thread::Summary,
+    thread::{Doing, Summary},
 };
 use serde_json::Value;
 use std::{
@@ -1373,11 +1373,12 @@ fn alert(kind: &EventKind, summary: &Summary) -> Option<(Why, String)> {
         EventKind::TurnFinished {
             end: TurnEnd::Finished,
             ..
-        } if summary.question.is_none() => {
-            let text = match summary.background.first() {
-                Some(task) => format!("{title} still has something running: {}", task.subject),
-                None if summary.goes_on_later() => format!("{title} carries on later by itself"),
-                None => format!("{title} is done"),
+        } if summary.now().needs.is_none() => {
+            let text = match (summary.now().doing, summary.background.first()) {
+                (Doing::Starting, _) => return None,
+                (_, Some(task)) => format!("{title} still has something running: {}", task.subject),
+                (Doing::Later(_), _) => format!("{title} carries on later by itself"),
+                _ => format!("{title} is done"),
             };
             Some((Why::Finished, text))
         }
@@ -1562,4 +1563,58 @@ fn may_note(notes: &Notes, by: &str, note: &Value) -> Result<(), String> {
         return Err("too many extensions keep something about this thread".to_owned());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_proto::{
+        content::Block,
+        event::{Event, ModelChoice, Usage},
+        id::{MessageId, ProfileId},
+    };
+
+    #[test]
+    fn a_thread_that_starts_again_isnt_called_done() {
+        let kinds = |queued: bool| {
+            let created = EventKind::Created {
+                title: "Fix race".into(),
+                profile: ProfileId::made_at(1),
+                choice: ModelChoice {
+                    model: "m".into(),
+                    effort: None,
+                },
+                parent: None,
+            };
+            let message = EventKind::UserMessage {
+                id: MessageId::made_at(1),
+                content: vec![Block::text("Also the docs")],
+                device: None,
+                queued: true,
+                from: None,
+            };
+            let finished = EventKind::TurnFinished {
+                end: TurnEnd::Finished,
+                usage: Usage::default(),
+            };
+            let message = queued.then_some(message);
+            let turn = [EventKind::TurnStarted].into_iter().chain(message);
+            [created].into_iter().chain(turn).chain([finished])
+        };
+        let says = |queued| {
+            let events = (1..).zip(kinds(queued)).map(|(seq, kind)| Event {
+                seq,
+                at_ms: seq,
+                kind,
+            });
+            let events: Vec<_> = events.collect();
+            let mut summary = Summary::start(&events[0]).unwrap();
+            for event in &events[1..] {
+                summary.apply(event).unwrap();
+            }
+            alert(&events[events.len() - 1].kind, &summary).map(|(_, text)| text)
+        };
+        assert_eq!(says(false).as_deref(), Some("Fix race is done"));
+        assert_eq!(says(true), None, "your next message starts it again");
+    }
 }

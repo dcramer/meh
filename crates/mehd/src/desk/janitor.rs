@@ -12,7 +12,7 @@ use meh_link::{
 use meh_proto::{
     event::{Archived, PrState},
     id::ThreadId,
-    thread::{Mark, Summary},
+    thread::{Doing, Later, Summary},
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -34,12 +34,8 @@ fn due(
     now_ms: u64,
     empty: impl FnOnce() -> bool,
 ) -> Option<Archived> {
-    let busy = matches!(
-        summary.mark(),
-        Mark::Running | Mark::NeedsYou | Mark::Paused | Mark::Waiting
-    );
     let wanted = summary.pinned || summary.restored || summary.unread.is_some();
-    if summary.archived.is_some() || wanted || busy {
+    if wanted || summary.now().doing != Doing::Over {
         return None;
     }
     let idle = now_ms.saturating_sub(summary.last_active_ms);
@@ -60,10 +56,8 @@ fn goes_by_itself(all: &Threads, thread: ThreadId) -> bool {
 }
 
 fn stale(summary: &Summary, kept_ms: u64, now_ms: u64) -> bool {
-    let quiet = matches!(summary.mark(), Mark::Idle | Mark::Failed);
     let since = summary.last_active_ms.max(kept_ms);
-    quiet
-        && summary.archived.is_none()
+    summary.now().doing == Doing::Over
         && !summary.pinned
         && summary.parent.is_none()
         && summary.pr.is_none()
@@ -184,7 +178,8 @@ impl Desk {
                     continue;
                 };
                 let busy = |id: ThreadId| {
-                    self.is_open(id) || self.worker().summary(id).is_ok_and(|s| s.is_busy())
+                    let summary = self.worker().summary(id);
+                    self.is_open(id) || summary.is_ok_and(|it| keeps_its_family(&it))
                 };
                 let quiet = !busy(thread) && !self.family(thread)?.into_iter().any(busy);
                 if quiet && !self.has_busy_family(thread).await {
@@ -274,6 +269,12 @@ fn sizes(folder: &Path, owners: &HashMap<PathBuf, ThreadId>) -> (u64, BTreeMap<T
         }
     }
     (all, each)
+}
+
+fn keeps_its_family(summary: &Summary) -> bool {
+    let now = summary.now();
+    let wakes_up = matches!(now.doing, Doing::Later(Later::WakeUp { .. }));
+    now.is_running() || wakes_up || summary.goes_on_by_itself()
 }
 
 #[cfg(test)]
@@ -374,6 +375,64 @@ mod tests {
             due(&thread(Some(PrState::Merged)), &off, 1000 * HOUR, || true),
             None
         );
+    }
+
+    #[test]
+    fn a_finished_pull_request_isnt_the_end_of_a_thread_that_goes_on() {
+        let goes_on: [fn(&mut Summary); 5] = [
+            |s| s.waits = vec![a_wait()],
+            |s| s.due = true,
+            |s| (s.failed, s.waits) = (true, vec![a_wait()]),
+            |s| (s.failed, s.due) = (true, true),
+            |s| {
+                s.wake_ups = vec![meh_proto::event::WakeUp {
+                    id: "c".into(),
+                    text: "Look at the release".into(),
+                    at_ms: None,
+                }];
+            },
+        ];
+        let long = 1000 * HOUR;
+        let goes = |summary: &Summary| due(summary, &Archiving::default(), long, || true);
+        for pr in [Some(PrState::Merged), Some(PrState::Closed), None] {
+            for (at, change) in goes_on.iter().enumerate() {
+                let mut summary = thread(pr);
+                change(&mut summary);
+                assert_eq!(goes(&summary), None, "{pr:?}, {at}");
+                assert!(!stale(&summary, 0, long), "{pr:?}, {at}");
+            }
+            let mut over = thread(pr);
+            over.failed = true;
+            assert!(goes(&over).is_some(), "{pr:?}: it failed, and that's all");
+        }
+    }
+
+    #[test]
+    fn a_family_stays_while_one_of_it_runs_or_goes_on() {
+        let wakes_up = |s: &mut Summary| {
+            s.failed = true;
+            s.wake_ups = vec![meh_proto::event::WakeUp {
+                id: "c".into(),
+                text: "Look at the release".into(),
+                at_ms: None,
+            }];
+        };
+        let stays: [fn(&mut Summary); 6] = [
+            wakes_up,
+            |s| s.running = true,
+            |s| (s.running, s.blocked) = (true, true),
+            |s| s.due = true,
+            |s| s.waits = vec![a_wait()],
+            |s| (s.paused_until_ms, s.auto_resume) = (Some(1), true),
+        ];
+        for (at, change) in stays.iter().enumerate() {
+            let mut summary = thread(None);
+            change(&mut summary);
+            assert!(keeps_its_family(&summary), "{at}");
+            summary.archived = Some(Archived::ByHand);
+            assert!(!keeps_its_family(&summary), "{at}, archived");
+        }
+        assert!(!keeps_its_family(&thread(None)));
     }
 
     #[test]

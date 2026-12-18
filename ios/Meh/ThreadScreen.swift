@@ -86,7 +86,7 @@ struct ThreadScreen: View {
     private var placeholder: String {
         guard let info else { return "Reply" }
         let agent = info.agent ?? "the agent"
-        if let until = info.pausedUntilMs {
+        if let until = info.goesOutAtMs {
             let at = Date(timeIntervalSince1970: Double(until) / 1000).formatted(date: .omitted, time: .shortened)
             return "Reply. It'll go out at \(at)"
         }

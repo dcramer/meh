@@ -57,5 +57,5 @@ export function many(turns: number, now: number, stepsEach = 6): Scene {
     add({ kind: "agent_message", id: `a${i}`, content: text(`Module ${i} is done.\n\n- The guard is in \`module_${i}.rs\`\n- **${i + 1} tests** cover it\n\n\`\`\`rust\nlet guard = inflight.entry(${i}).or_default();\nguard.wait().await?;\n\`\`\`\n\nOne thing to know: the old path stays until every caller has moved, so both exist for now.`) });
     add({ kind: "turn_finished", outcome: "finished", usage });
   }
-  return { thread: `01JTHREADMANY${String(turns).padStart(13, "0")}`, summary: { ...summary(events.length), last_active_ms: now }, events };
+  return { thread: `01JTHREADMANY${String(turns).padStart(13, "0")}`, summary: summary(events.length), events };
 }

@@ -18,7 +18,7 @@ use definitions::definitions;
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        Listed, StartThread, ThreadCommand,
+        Listed, StartThread, ThreadCommand, Threads,
         ask::{self, KnownComputer},
         family, order,
     },
@@ -32,7 +32,7 @@ use meh_proto::{
     extension::Notes,
     gist,
     id::{MessageId, ThreadId},
-    thread::{Mark, Summary},
+    thread::{Doing, Later, Mark, Need, PausedBy, Summary},
 };
 use search::search;
 use serde::Deserialize;
@@ -105,21 +105,28 @@ struct Open {
 }
 
 pub fn state(summary: &Summary) -> &'static str {
-    match summary.mark() {
-        _ if summary.is_about_to_start() => "about to start",
-        Mark::NeedsYou if summary.sign_in.is_some() => "held until the person signs in again",
-        Mark::NeedsYou => "waiting for the person",
-        Mark::Running if !summary.running => "running something in the background",
-        Mark::Running => "running",
-        Mark::Failed => "failed",
-        Mark::Paused if summary.cut_off.is_some() && summary.auto_resume => {
-            "cut off, and it carries on by itself"
-        }
-        Mark::Paused if summary.cut_off.is_some() => "cut off, until someone sends a message",
-        Mark::Paused => "paused until its usage limit resets",
-        Mark::Waiting => "waiting for something, and then it carries on",
-        Mark::Done => "merged",
-        Mark::Idle => "finished",
+    let now = summary.now();
+    match now.needs {
+        Some(Need::SignIn) => return "held until the person signs in again",
+        Some(Need::Answer) => return "waiting for the person",
+        None => {}
+    }
+    match (now.doing, summary.mark()) {
+        (Doing::Archived, Mark::Done) => "merged and archived",
+        (Doing::Archived, _) => "archived",
+        (Doing::Starting, _) => "about to start",
+        (Doing::Working(_), _) if now.is_in_a_turn() => "running",
+        (Doing::Working(_), _) => "running something in the background",
+        (Doing::Later(Later::Paused(pause)), _) => match pause.why {
+            PausedBy::CutOff if pause.goes_on => "cut off, and it carries on by itself",
+            PausedBy::CutOff => "cut off, until someone sends a message",
+            _ if pause.goes_on => "paused until its usage limit resets",
+            _ => "out of usage, until someone sends a message",
+        },
+        (_, Mark::Failed) => "failed",
+        (Doing::Later(_), _) => "waiting for something, and then it carries on",
+        (Doing::Over, Mark::Done) => "merged",
+        (Doing::Over, _) => "finished",
     }
 }
 
@@ -608,6 +615,13 @@ async fn nowhere(desk: &Desk, thread: ThreadId, on: &Where, wanted: &str, why: F
 const MOST_AT_ONCE: usize = 6;
 const DEEPEST: usize = 2;
 
+fn going_below(all: &Threads, parent: ThreadId) -> usize {
+    all.values()
+        .filter(|child| child.summary.parent == Some(parent))
+        .filter(|child| child.summary.now().is_working_or_about_to())
+        .count()
+}
+
 async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
     let worker = desk.worker();
     let own = worker.summary(parent).map_err(say)?;
@@ -617,11 +631,7 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
         return Err("this project was removed".into());
     }
     let all = desk.project_threads(id).await?;
-    let going = all
-        .values()
-        .filter(|child| child.summary.parent == Some(parent))
-        .filter(|child| child.summary.is_busy() || child.summary.due);
-    if going.count() >= MOST_AT_ONCE {
+    if going_below(&all, parent) >= MOST_AT_ONCE {
         let why = format!("you already have {MOST_AT_ONCE} threads running, the most there can be");
         return Err(Problem::refused(why).hint("wait, for one of them"));
     }
@@ -844,6 +854,40 @@ fn preview_address(text: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_proto::id::{DeviceId, ProfileId, ProjectId};
+
+    #[test]
+    fn only_subthreads_that_run_or_are_about_to_count_against_the_most() {
+        let [parent, another] = [1, 2].map(ThreadId::made_at);
+        let below =
+            |changes: &[Value]| {
+                let listed = changes.iter().enumerate().map(|(at, change)| {
+                let mut summary = json!({
+                    "seq": 1, "title": "t", "profile": ProfileId::made_at(1),
+                    "choice": {"model": "m", "effort": null}, "parent": parent, "running": false,
+                    "question": null, "waiting_since_ms": null, "paused_until_ms": null,
+                    "auto_resume": false, "failed": false, "pr": null, "last_active_ms": 1,
+                    "usage": meh_proto::event::Usage::default(),
+                });
+                let change = change.as_object().unwrap().clone();
+                summary.as_object_mut().unwrap().extend(change);
+                let summary = serde_json::from_value(summary).unwrap();
+                let (worker, project) = (DeviceId::made_at(1), ProjectId::made_at(1));
+                let listed = Listed { worker, project, summary };
+                (ThreadId::made_at(10 + at as u64), listed)
+            });
+                going_below(&listed.collect(), parent)
+            };
+        let going = [json!({"running": true}), json!({"due": true})];
+        assert_eq!(below(&going), 2);
+        assert_eq!(below(&[json!({"running": true, "parent": another})]), 0);
+        let held = [
+            json!({"due": true, "sign_in": "Sign in"}),
+            json!({"due": true, "paused_until_ms": 9, "auto_resume": true}),
+            json!({"due": true, "archived": "by_hand"}),
+        ];
+        assert_eq!(below(&held), 0);
+    }
 
     #[test]
     fn a_preview_is_a_port_or_a_web_address() {

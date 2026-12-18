@@ -5876,6 +5876,7 @@ dependencies = [
  "clap_complete",
  "futures-core",
  "landlock",
+ "meh-client",
  "meh-link",
  "meh-proto",
  "meh-telemetry",

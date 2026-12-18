@@ -57,9 +57,7 @@ struct ThreadInfo: Codable, Sendable {
     let pinned: Bool
     let archived: Bool
     let question: Bool
-    let running: Bool
-    let pausedUntilMs: UInt64?
-    let signIn: String?
+    let goesOutAtMs: UInt64?
     let pr: Int?
     let parent: String?
     let lastActiveMs: UInt64

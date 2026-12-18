@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { OVER, WORKING } from "../../dev/scenes.ts";
 import { many, script } from "../../dev/script.ts";
 import { start } from "./host.ts";
 import { atRest } from "./rest.ts";
@@ -23,7 +24,7 @@ test("two hundred steps move nothing you're reading, and swap nothing that's run
 
     for (const [i, one] of told.entries()) {
       if (one.live) meh.live(one.live);
-      else meh.append({ seq: ++seq, at_ms: Date.now(), ...one.event }, { ...summary, seq, running: one.event.kind !== "turn_finished" });
+      else meh.append({ seq: ++seq, at_ms: Date.now(), ...one.event }, { ...summary, seq, now: one.event.kind === "turn_finished" ? ${JSON.stringify(OVER.now)} : ${JSON.stringify(WORKING.now)} });
       await new Promise(requestAnimationFrame);
       const turn = document.querySelector(".turn:last-child");
       const what = i + " " + (one.live?.live ?? one.event.kind);

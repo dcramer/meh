@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import type { Scene } from "../../dev/scenes.ts";
+import { ANSWERED, OVER, type Scene, WORKING } from "../../dev/scenes.ts";
 import type { Event } from "../../src/proto.ts";
 import { type Tab } from "./chrome.ts";
 import { TOKEN, calls, frame, start } from "./host.ts";
@@ -37,7 +37,7 @@ test("a number shows what Enter sends, and the answer is your message when the l
   assert.deepEqual(answers, [{ token: TOKEN, thread: scene.thread, call: "answer", question: "q1", text: "Keep the macros on 0.8 for now" }]);
   assert.match(await tab.run(text(".question")), /Sending your answer\./);
   const seq = scene.events.length + 1;
-  await append(tab, { seq, at_ms: Date.now(), kind: "answered", id: "q1", answer: "Keep the macros on 0.8 for now", device: "01JDEVICE00000000000000001" }, { ...scene.summary, seq, question: null });
+  await append(tab, { seq, at_ms: Date.now(), kind: "answered", id: "q1", answer: "Keep the macros on 0.8 for now", device: "01JDEVICE00000000000000001" }, { ...scene.summary, seq, ...ANSWERED });
   await tab.until("return !document.querySelector('.question')");
   assert.equal(await tab.run(text(".you:has(.asked) .words")), "Keep the macros on 0.8 for now");
   assert.equal(await tab.run(text(".you > .what > .asked")), "How should I handle it? Show all");
@@ -321,8 +321,8 @@ test("it says why the agent is waiting, until something arrives", async () => {
   const { tab, scene } = await host.open("finished");
   const words = "return document.querySelector('.turn:last-child .now-line')?.innerText ?? ''";
   const seq = scene.summary.seq;
-  await append(tab, { seq: seq + 1, at_ms: Date.now(), kind: "turn_finished", outcome: "finished", usage: {} }, { ...scene.summary, seq: seq + 1, running: false });
-  await append(tab, { seq: seq + 2, at_ms: Date.now(), kind: "turn_started" }, { ...scene.summary, seq: seq + 2, running: true, question: null });
+  await append(tab, { seq: seq + 1, at_ms: Date.now(), kind: "turn_finished", outcome: "finished", usage: {} }, { ...scene.summary, seq: seq + 1, ...OVER });
+  await append(tab, { seq: seq + 2, at_ms: Date.now(), kind: "turn_started" }, { ...scene.summary, seq: seq + 2, ...WORKING });
   await tab.run(`meh.live({ live: "trouble", text: "Can't reach Anthropic. Trying again." })`);
   await tab.until(`${words}.includes("Can't reach Anthropic. Trying again.")`);
   await tab.run(`meh.live({ live: "text", message: "after", append: "Here" })`);
@@ -421,8 +421,8 @@ test("the thread's state is told once each time it changes", async () => {
   assert.equal((await states()).length, 1);
   assert.match((await states())[0]!, /^Waiting for you since \d\d:\d\d\.$/);
   const seq = scene.events.length + 1;
-  await append(tab, { seq, at_ms: Date.now(), kind: "answered", id: "q1", answer: "Keep", device: "phone" }, { ...scene.summary, seq, question: null, waiting_since_ms: null });
-  await append(tab, { seq: seq + 1, at_ms: Date.now(), kind: "step", id: "z", action: "read", subject: "a.rs", status: "done" }, { ...scene.summary, seq: seq + 1, question: null, waiting_since_ms: null });
+  await append(tab, { seq, at_ms: Date.now(), kind: "answered", id: "q1", answer: "Keep", device: "phone" }, { ...scene.summary, seq, ...ANSWERED });
+  await append(tab, { seq: seq + 1, at_ms: Date.now(), kind: "step", id: "z", action: "read", subject: "a.rs", status: "done" }, { ...scene.summary, seq: seq + 1, ...ANSWERED });
   await tab.until("return posted.filter((m) => m.call === 'state').length > 1");
   await tab.run(atRest);
   assert.deepEqual((await states()).slice(1).map((state) => state.split(" ")[0]), ["Running"]);

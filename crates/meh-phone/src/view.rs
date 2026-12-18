@@ -106,9 +106,7 @@ pub fn build(index: &Index, own: DeviceId, open: Option<ThreadId>) -> Value {
                     "pinned": summary.pinned,
                     "archived": summary.archived.is_some(),
                     "question": summary.question.is_some(),
-                    "running": summary.running,
-                    "paused_until_ms": summary.paused_until_ms,
-                    "sign_in": summary.sign_in,
+                    "goes_out_at_ms": summary.your_message_goes_out_at_ms(),
                     "pr": summary.pr.as_ref().map(|pr| pr.number),
                     "parent": summary.parent,
                     "last_active_ms": summary.last_active_ms,
@@ -240,6 +238,27 @@ mod tests {
         assert_eq!(rows[1]["branches_go_on"], json!([false]));
         assert_eq!(rows[1]["working"], true);
         assert_eq!(rows[1]["state"], "working");
+    }
+
+    #[test]
+    fn a_message_goes_out_at_a_time_only_when_its_limit_says_when() {
+        let goes_out = |change: fn(&mut meh_proto::thread::Summary)| {
+            let (mut index, id) = (Index::default(), ThreadId::made_at(1));
+            let mut listed = thread(ProjectId::made_at(1), "Fix it", None, false);
+            listed.summary.paused_until_ms = Some(9);
+            listed.summary.auto_resume = true;
+            change(&mut listed.summary);
+            index.threads.insert(id, listed);
+            let view = build(&index, DeviceId::made_at(9), None);
+            view["threads"][id.to_string()]["goes_out_at_ms"].clone()
+        };
+        assert_eq!(goes_out(|_| {}), json!(9));
+        assert_eq!(goes_out(|s| s.auto_resume = false), json!(null));
+        assert_eq!(goes_out(|s| s.tries_again = true), json!(null));
+        let cut_off = |s: &mut meh_proto::thread::Summary| {
+            s.cut_off = Some(meh_proto::event::CutOff::Meh);
+        };
+        assert_eq!(goes_out(cut_off), json!(null));
     }
 
     #[test]

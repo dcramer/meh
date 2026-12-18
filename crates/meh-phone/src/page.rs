@@ -3,6 +3,7 @@ use meh_client::{
     copies::{Copies, Copy},
     holds::Held,
     link::{Following, Link, Since},
+    on_page::OnPage,
     sending::Sending,
 };
 use meh_link::api::{ThreadNews, TurnPage};
@@ -183,6 +184,10 @@ impl Page {
         self.copy.as_ref().map(|copy| &copy.summary)
     }
 
+    fn on_page(&self) -> Option<OnPage> {
+        self.summary().map(OnPage::from)
+    }
+
     pub fn events(&self) -> &[Event] {
         self.copy.as_ref().map_or(&[], |copy| &copy.events)
     }
@@ -206,7 +211,7 @@ impl Page {
             "load",
             &[
                 Self::json(&thread),
-                Self::json(summary),
+                Self::json(&OnPage::from(summary)),
                 Self::json(&self.events()),
                 "null".into(),
                 Self::json(&sending),
@@ -262,7 +267,7 @@ impl Page {
                 "append",
                 &[
                     Self::json(&event),
-                    Self::json(&self.summary()),
+                    Self::json(&self.on_page()),
                     Self::json(&landed),
                 ],
             );
@@ -387,7 +392,7 @@ impl Page {
                 .map(Self::json)
                 .collect();
             for event in missed {
-                self.call("append", &[event, Self::json(&self.summary())]);
+                self.call("append", &[event, Self::json(&self.on_page())]);
             }
             return Heard::Nothing;
         }

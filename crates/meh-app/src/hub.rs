@@ -29,10 +29,7 @@ use meh_link::{
     release::VERSION,
     shared::Op,
 };
-use meh_proto::{
-    id::{DeviceId, ThreadId},
-    thread::Mark,
-};
+use meh_proto::id::{DeviceId, ThreadId};
 use std::{
     collections::BTreeSet,
     time::{Duration, Instant},
@@ -615,7 +612,7 @@ impl Hub {
             self.index
                 .threads
                 .get(thread)
-                .is_some_and(|t| t.summary.mark() == Mark::NeedsYou)
+                .is_some_and(|t| t.summary.now().needs.is_some())
         };
         let (still, answered) = self.notified.iter().copied().partition(waits);
         self.notified = still;

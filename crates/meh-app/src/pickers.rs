@@ -240,7 +240,7 @@ impl Shell {
         let profile = hub.index.state.profiles.get(&self.profile(cx)?)?;
         let on_plan = matches!(profile.account, Account::ChatGpt { .. });
         let running = matches!(self.at, At::Thread(thread)
-            if hub.index.threads.get(&thread).is_some_and(|l| l.summary.running));
+            if hub.index.threads.get(&thread).is_some_and(|l| l.summary.now().is_in_a_turn()));
         if !on_plan && !running {
             return None;
         }

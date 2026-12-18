@@ -8,7 +8,7 @@ use crate::{
 use meh_link::api::{Index, Listed, family};
 use meh_proto::{
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
-    thread::{Mark, Summary},
+    thread::{Doing, Mark, PausedBy, Summary, Work},
 };
 use serde::Serialize;
 use std::{
@@ -49,7 +49,6 @@ impl State {
             Mark::NeedsYou => Self::NeedsYou,
             Mark::Running => Self::Working,
             Mark::Paused | Mark::Waiting => Self::Later,
-            _ if summary.is_about_to_start() => Self::Working,
             Mark::Failed if summary.is_unread() => Self::Failed,
             _ if summary.is_unread() => Self::Unread,
             Mark::Failed | Mark::Done | Mark::Idle => Self::Quiet,
@@ -57,7 +56,8 @@ impl State {
     }
 
     pub fn is_working(summary: &Summary) -> bool {
-        summary.is_working() || Self::of(summary) == Self::Working
+        let now = summary.now();
+        now.is_working() || now.doing == Doing::Starting
     }
 
     pub fn is_for_you(self) -> bool {
@@ -214,7 +214,8 @@ fn urgency(summary: &Summary) -> Option<Urgency> {
 fn in_background(index: &Index, listed: &Listed) -> Option<InBackground> {
     let summary = &listed.summary;
     let first = summary.background.first()?;
-    let only_that = summary.mark() == Mark::Running && !summary.running;
+    let now = summary.now();
+    let only_that = now.needs.is_none() && now.doing == Doing::Working(Work::Background);
     only_that.then(|| InBackground {
         since_ms: first.since_ms.filter(|_| is_online(index, listed)),
     })
@@ -310,13 +311,16 @@ fn row(index: &Index, thread: ThreadId) -> Row {
 }
 
 fn says(summary: &Summary) -> &'static str {
+    let now = summary.now();
     match summary.mark() {
-        Mark::NeedsYou if summary.is_working() => "needs you, still running",
+        Mark::NeedsYou if now.is_working() => "needs you, still running",
         Mark::NeedsYou => "needs you",
-        Mark::Running if summary.running => "running",
-        Mark::Running => "running in the background",
+        Mark::Running => match now.doing {
+            Doing::Starting => "about to start",
+            Doing::Working(Work::Background) => "running in the background",
+            _ => "running",
+        },
         Mark::Paused => "paused",
-        _ if summary.is_about_to_start() => "about to start",
         Mark::Failed if summary.is_unread() => "failed, unread",
         Mark::Failed => "failed",
         Mark::Waiting => "waiting",
@@ -334,15 +338,13 @@ fn detail(index: &Index, listed: &Listed) -> String {
     if State::of(summary) == State::Working && !is_online(index, listed) {
         return "offline".into();
     }
-    if let Some(until) = summary.paused_until_ms {
-        return if summary.auto_resume && summary.cut_off.is_some() {
-            "resuming".into()
-        } else if summary.auto_resume && summary.tries_again {
-            format!("tries again at {}", words::clock(until))
-        } else if summary.auto_resume {
-            format!("until {}", words::clock(until))
-        } else {
-            "paused".into()
+    if let Some(pause) = summary.pause() {
+        let at = words::clock(pause.until_ms);
+        return match pause.why {
+            _ if !pause.goes_on => "paused".into(),
+            PausedBy::CutOff => "resuming".into(),
+            PausedBy::LimitWithoutATime => format!("tries again at {at}"),
+            PausedBy::Limit => format!("until {at}"),
         };
     }
     if summary.mark() == Mark::Waiting {
@@ -370,7 +372,7 @@ pub fn waiting(index: &Index) -> Vec<ThreadId> {
     let since = |summary: &Summary| {
         summary
             .waiting_since_ms
-            .filter(|_| summary.question.is_some() || summary.sign_in.is_some())
+            .filter(|_| summary.now().needs.is_some())
     };
     let mut waiting: Vec<_> = index
         .threads
@@ -469,7 +471,7 @@ pub fn project_left(index: &Index, open: ThreadId, away: ThreadId) -> Option<Pro
 pub fn archiving_stops(index: &Index, thread: ThreadId) -> Option<String> {
     let stops = |id: &ThreadId| {
         let listed = index.threads.get(id);
-        listed.is_some_and(|listed| listed.summary.archiving_stops_it())
+        listed.is_some_and(|listed| listed.summary.now().is_working_or_about_to())
     };
     let below = family(&index.threads, thread);
     let below = below.iter().filter(|id| stops(id)).count() as u64;

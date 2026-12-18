@@ -4,7 +4,7 @@ use meh_proto::{
     event::{Event, EventKind},
     gist,
     id::{DeviceId, MessageId, ThreadId},
-    thread::Summary,
+    thread::{Need, Summary},
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -42,9 +42,9 @@ impl Sending {
         self.messages.push(Message {
             number: self.last,
             at_ms,
-            queued: summary.running
-                || (summary.paused_until_ms.is_some() && !summary.goes_on_when_told())
-                || summary.sign_in.is_some(),
+            queued: summary.now().is_in_a_turn()
+                || summary.your_message_goes_out_at_ms().is_some()
+                || summary.now().needs == Some(Need::SignIn),
             content,
             id,
             thread,

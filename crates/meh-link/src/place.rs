@@ -208,7 +208,9 @@ pub fn pick(
         index
             .threads
             .values()
-            .filter(|listed| listed.worker == worker && listed.summary.is_busy())
+            .filter(|listed| {
+                listed.worker == worker && listed.summary.now().is_working_or_about_to()
+            })
             .count()
     };
     let best = left.into_iter().min_by_key(|id| {
@@ -245,7 +247,7 @@ pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
             let info = &index.workers[&id];
             let ready = info.profiles.iter();
             let ready = ready.filter(|its| allows(&index.state, project, **its));
-            let running = |l: &&crate::api::Listed| l.worker == id && l.summary.is_busy();
+            let running = |l: &&crate::api::Listed| l.worker == id && l.summary.now().is_running();
             Computer {
                 id,
                 name: index.state.devices[&id].name.clone(),
@@ -434,6 +436,10 @@ mod tests {
         }
 
         fn running(&mut self, worker: DeviceId, profile: ProfileId) {
+            self.thread(worker, profile, |summary| summary.running = true);
+        }
+
+        fn thread(&mut self, worker: DeviceId, profile: ProfileId, change: fn(&mut Summary)) {
             self.next += 1;
             let choice = ModelChoice {
                 model: "m".into(),
@@ -451,7 +457,7 @@ mod tests {
                 kind: created,
             })
             .unwrap();
-            summary.running = true;
+            change(&mut summary);
             let listed = Listed {
                 worker,
                 project: self.project,
@@ -535,6 +541,22 @@ mod tests {
         assert_eq!(bench.pick(codex, "anywhere"), Ok(b));
         assert_eq!(bench.pick(codex, "C"), Ok(c), "a device by its name");
         assert_eq!(bench.pick(codex, "a"), refused("a is offline"));
+    }
+
+    #[test]
+    fn a_thread_about_to_start_makes_its_device_busier_but_doesnt_run_there_yet() {
+        let mut bench = Bench::new();
+        let (a, b) = (bench.computer("a", &[]), bench.computer("b", &[]));
+        let codex = bench.profile("Codex", None, &[a, b]);
+        bench.thread(a, codex, |summary| summary.due = true);
+        assert_eq!(bench.pick(codex, "anywhere"), Ok(b));
+        bench.running(b, codex);
+        bench.running(b, codex);
+        assert_eq!(bench.pick(codex, "anywhere"), Ok(a));
+        let running = |computer: Computer| (computer.name, computer.running);
+        let all = computers(&bench.index, bench.project).into_iter();
+        let shown: BTreeMap<_, _> = all.map(running).collect();
+        assert_eq!(shown, BTreeMap::from([("a".into(), 0), ("b".into(), 2)]));
     }
 
     #[test]

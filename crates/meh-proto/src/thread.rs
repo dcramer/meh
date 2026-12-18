@@ -1,7 +1,11 @@
+mod now;
+
+pub use now::{Doing, Later, Need, Now, Pause, PausedBy, Work};
+
 use crate::{
     event::{
-        Archived, BackgroundTask, Checks, CutOff, Event, EventKind, ModelChoice, PrState,
-        PullRequest, StepStatus, TurnEnd, Usage, Wait, WakeUp,
+        Archived, BackgroundTask, CutOff, Event, EventKind, ModelChoice, PullRequest, StepStatus,
+        TurnEnd, Usage, Wait, WakeUp,
     },
     extension::Notes,
     gist,
@@ -22,7 +26,6 @@ pub enum Mark {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct Summary {
     pub seq: u64,
     pub title: String,
@@ -71,12 +74,10 @@ pub struct Summary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trying: Option<Trying>,
     #[serde(default, skip_serializing_if = "Notes::is_empty")]
-    #[cfg_attr(feature = "typescript", ts(skip))]
     pub notes: Notes,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct Trying {
     pub folder: String,
     pub since: u64,
@@ -315,20 +316,7 @@ impl Summary {
     }
 
     pub fn is_busy(&self) -> bool {
-        self.running || !self.background.is_empty()
-    }
-
-    pub fn is_about_to_start(&self) -> bool {
-        self.due && matches!(self.mark(), Mark::Idle | Mark::Done | Mark::Failed)
-    }
-
-    pub fn archiving_stops_it(&self) -> bool {
-        self.archived.is_none() && (self.is_busy() || self.is_about_to_start())
-    }
-
-    pub fn is_working(&self) -> bool {
-        let in_a_turn = self.running && !self.blocked;
-        in_a_turn || !self.background.is_empty()
+        self.now().is_running()
     }
 
     pub fn goes_on_later(&self) -> bool {
@@ -341,38 +329,14 @@ impl Summary {
         waits.chain(wake_ups).min()
     }
 
-    pub fn is_unread(&self) -> bool {
-        let is_over = matches!(self.mark(), Mark::Idle | Mark::Done | Mark::Failed);
-        self.unread.is_some() && is_over && !self.due
+    pub fn your_message_goes_out_at_ms(&self) -> Option<u64> {
+        let pause = self.pause().filter(|pause| pause.holds_your_message());
+        pause.map(|pause| pause.until_ms)
     }
 
     pub fn goes_on_when_told(&self) -> bool {
-        self.paused_until_ms.is_some()
-            && (self.tries_again || self.cut_off.is_some() || !self.auto_resume)
-    }
-
-    pub fn mark(&self) -> Mark {
-        if self.question.is_some() || self.sign_in.is_some() {
-            return Mark::NeedsYou;
-        }
-        if self.is_busy() {
-            return Mark::Running;
-        }
-        if self.paused_until_ms.is_some() {
-            return Mark::Paused;
-        }
-        match &self.pr {
-            Some(pr) if pr.state == PrState::Merged => Mark::Done,
-            _ if self.failed => Mark::Failed,
-            _ if self.goes_on_later() => Mark::Waiting,
-            Some(pr)
-                if pr.state != PrState::Closed
-                    && (pr.checks == Checks::Failing || pr.changes_requested) =>
-            {
-                Mark::Failed
-            }
-            _ => Mark::Idle,
-        }
+        self.pause()
+            .is_some_and(|pause| !pause.holds_your_message())
     }
 
     fn go_on(&mut self) {
@@ -411,7 +375,7 @@ mod tests {
     use super::*;
     use crate::{
         content::Block,
-        event::{Awaited, Step, StepKind, WaitEnd},
+        event::{Awaited, Checks, PrState, Step, StepKind, WaitEnd},
         id::{DeviceId, MessageId, WaitId},
     };
 
@@ -520,24 +484,24 @@ mod tests {
             log
         };
         let mut log = asked(false);
-        assert!(log.0.is_working());
+        assert!(log.0.now().is_working());
         assert_eq!(log.push(finished(TurnEnd::Finished)), Mark::NeedsYou);
-        assert!(!log.0.is_working(), "its turn is over");
+        assert!(!log.0.now().is_working(), "its turn is over");
 
         let mut log = asked(true);
-        assert!(!log.0.is_working() && log.0.running);
+        assert!(!log.0.now().is_working() && log.0.running);
         log.push(EventKind::Answered {
             id,
             answer: "A".into(),
             device: DeviceId::made_at(1),
             queued: false,
         });
-        assert!(log.0.is_working());
+        assert!(log.0.now().is_working());
 
         let mut log = asked(true);
         log.push(finished(TurnEnd::Finished));
         assert_eq!(log.push(EventKind::TurnStarted), Mark::NeedsYou);
-        assert!(log.0.is_working(), "a new turn isn't held up by it");
+        assert!(log.0.now().is_working(), "a new turn isn't held up by it");
     }
 
     #[test]
@@ -619,7 +583,8 @@ mod tests {
         let mut log = asked();
         assert_eq!(log.push(message.clone()), Mark::NeedsYou, "it's queued");
         assert_eq!(log.push(finished(TurnEnd::Finished)), Mark::NeedsYou);
-        assert_eq!(log.push(message), Mark::Idle);
+        assert_eq!(log.push(message), Mark::Running, "it starts on that");
+        assert_eq!(log.0.now().needs, None);
         let mut log = asked();
         log.push(finished(TurnEnd::Finished));
         let why = Archived::ByHand;
@@ -887,22 +852,26 @@ mod tests {
 
     #[test]
     fn archiving_stops_what_runs_or_is_about_to() {
+        let is_about_to_start = |log: &Log| log.0.now().doing == Doing::Starting;
         let mut log = Log::new();
-        assert!(!log.0.archiving_stops_it());
+        assert!(!log.0.now().is_working_or_about_to());
         log.0.due = true;
-        assert!(log.0.is_about_to_start() && log.0.archiving_stops_it());
+        assert!(is_about_to_start(&log) && log.0.now().is_working_or_about_to());
         log.0.failed = true;
-        assert!(log.0.archiving_stops_it(), "it tries again");
+        assert!(log.0.now().is_working_or_about_to(), "it tries again");
         log.0.paused_until_ms = Some(1);
-        assert!(!log.0.is_about_to_start(), "it waits for its limit");
+        assert!(!is_about_to_start(&log), "it waits for its limit");
         log.0.paused_until_ms = None;
         log.push(EventKind::TurnStarted);
-        assert!(!log.0.is_about_to_start() && log.0.archiving_stops_it());
+        assert!(!is_about_to_start(&log) && log.0.now().is_working_or_about_to());
         log.push(finished(TurnEnd::Interrupted));
         log.0.due = true;
         let why = Archived::ByHand;
         log.push(EventKind::Archived { why });
-        assert!(!log.0.archiving_stops_it(), "it was archived already");
+        assert!(
+            !log.0.now().is_working_or_about_to(),
+            "it was archived already"
+        );
     }
 
     #[test]

@@ -1,6 +1,9 @@
 use crate::sidebar::State;
 use meh_link::api::{Index, Listed};
-use meh_proto::{id::ThreadId, thread::Summary};
+use meh_proto::{
+    id::ThreadId,
+    thread::{Need, Summary},
+};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -42,9 +45,9 @@ pub fn of(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Now> {
 }
 
 fn asks(summary: &Summary) -> Option<String> {
-    match summary.question {
-        Some(_) => summary.said.clone(),
-        None => summary.sign_in.clone(),
+    match summary.now().needs? {
+        Need::Answer => summary.said.clone(),
+        Need::SignIn => summary.sign_in.clone(),
     }
 }
 
@@ -90,11 +93,17 @@ mod tests {
             summary.parent = Some(parent);
             summary.sign_in = Some("Sign in to Claude again".into());
         });
+        let both = bench.thread("iOS", |summary| {
+            summary.parent = Some(parent);
+            summary.question = Some(QuestionId::made_at(2));
+            summary.said = Some("Which phone?".into());
+            summary.sign_in = Some("Sign in to Codex again".into());
+        });
         let other = bench.thread("Another", |_| {});
         bench.index.threads.get_mut(&there).unwrap().worker = mac;
 
         let now = of(&bench.index, parent);
-        assert_eq!(now.len(), 3);
+        assert_eq!(now.len(), 4);
         let told = |id| serde_json::to_value(&now[&id]).unwrap();
         assert_eq!(
             told(here),
@@ -105,6 +114,7 @@ mod tests {
             json!({"state": "needs_you", "is_working": false, "asks": "Which certificate?", "device": "mac-mini", "pr": null})
         );
         assert_eq!(told(signed_out)["asks"], "Sign in to Claude again");
+        assert_eq!(told(both)["asks"], "Sign in to Codex again");
         assert!(of(&bench.index, other).is_empty());
     }
 }

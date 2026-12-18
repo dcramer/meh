@@ -2889,7 +2889,7 @@ async fn it_carries_on_only_once_its_account_is_there() {
     assert_eq!(bench.fake.heard(), ["send one"]);
     let mark = |bench: &Bench, thread| bench.worker.summary(thread).unwrap().mark();
     assert_eq!(mark(&bench, working), Mark::Paused);
-    assert_eq!(mark(&bench, told), Mark::Idle, "it didn't fail");
+    assert_eq!(mark(&bench, told), Mark::Running, "it's about to start");
 
     bench.fake.0.lock().unwrap().has_no_accounts = false;
     bench.worker.signed_in(BTreeSet::from([bench.profile]));

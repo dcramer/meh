@@ -1,6 +1,6 @@
 import type { Held, Names } from "./bridge.ts";
 import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Subthread, type Turn, canFold, elapsed, isRunning, stateOf } from "./items.ts";
-import type { ModelChoice, PullRequest, Sender, Step, StepKind, Summary, Wait, WakeUp } from "./proto.ts";
+import type { ModelChoice, Pause, PullRequest, Sender, Step, StepKind, Summary, Wait, WakeUp } from "./proto.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
 
 export type Part =
@@ -405,20 +405,35 @@ export function pullRequest(pr: PullRequest): string {
 }
 
 export function stateLine(summary: Summary, times: { created: number | null; started: number | null; background: number | null }, now: number): string {
-  if (summary.question && summary.waiting_since_ms !== null) return `Waiting for you since ${clockOn(summary.waiting_since_ms, now)}.`;
-  if (summary.sign_in) return "Waiting for you to sign in.";
-  if (summary.running) return times.started === null ? "Running." : `Running for ${duration(now - times.started)}.`;
-  const background = summary.background?.length ?? 0;
-  if (background) return `Running ${background === 1 ? "something" : `${background} things`} in the background${times.background === null ? "" : ` for ${duration(now - times.background)}`}.`;
-  if (summary.paused_until_ms !== null) {
-    if (summary.cut_off && summary.auto_resume) return "Cut off. It'll pick up on its own.";
-    if (summary.auto_resume && summary.tries_again) return `Paused. It tries again at ${clockOn(summary.paused_until_ms, now)}.`;
-    return summary.auto_resume ? `Paused until ${clockOn(summary.paused_until_ms, now)}.` : "Paused.";
-  }
+  const { needs, doing, failed } = summary.now;
+  if (needs === "sign_in") return "Waiting for you to sign in.";
+  if (needs === "answer") return summary.waiting_since_ms === null ? "Waiting for you." : `Waiting for you since ${clockOn(summary.waiting_since_ms, now)}.`;
   const said = summary.pr ? [pullRequest(summary.pr)] : [];
-  if (summary.failed && summary.pr?.state !== "merged") said.unshift("The last turn failed.");
+  const isMerged = doing.is !== "later" && summary.pr?.state === "merged";
+  switch (doing.is) {
+    case "working":
+      if (doing.how !== "background") return times.started === null ? "Running." : `Running for ${duration(now - times.started)}.`;
+      return `Running ${summary.background === 1 ? "something" : `${summary.background} things`} in the background${times.background === null ? "" : ` for ${duration(now - times.background)}`}.`;
+    case "starting":
+      return "About to start.";
+    case "later":
+      if (doing.how === "after_you") return "Waiting for you.";
+      if ("paused" in doing.how) return pauseLine(doing.how.paused, now);
+      said.unshift(later("waiting" in doing.how ? doing.how.waiting.first_ms : doing.how.wake_up.first_ms, now));
+  }
+  if (failed && !isMerged) said.unshift("The last turn failed.");
   if (times.created !== null) said.push(`Started at ${clockOn(times.created, now)}.`);
   return said.join(" ");
+}
+
+function later(at: number | null, now: number): string {
+  return at === null ? "It goes on later." : `Waiting until ${clockOn(at, now)}.`;
+}
+
+function pauseLine({ until_ms, why, goes_on }: Pause, now: number): string {
+  if (!goes_on) return "Paused.";
+  if (why === "cut_off") return "Cut off. It'll pick up on its own.";
+  return why === "limit" ? `Paused until ${clockOn(until_ms, now)}.` : `Paused. It tries again at ${clockOn(until_ms, now)}.`;
 }
 
 function capitalised(parts: Part[]): Part[] {

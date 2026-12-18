@@ -12,7 +12,7 @@ use crate::{
 use meh_link::api::ThreadNews;
 use meh_proto::{
     event::{CutOff, EventKind, StepKind, StepStatus, SubthreadEnd, TurnEnd, WaitEnd},
-    thread::Summary,
+    thread::{Doing, Later, Need, PausedBy, Summary},
 };
 use std::time::Duration;
 
@@ -101,15 +101,12 @@ async fn follow(
 }
 
 fn is_over(summary: &Summary) -> bool {
-    let goes_on = summary.is_busy()
-        || summary.due
-        || summary.goes_on_later()
-        || (summary.paused_until_ms.is_some() && summary.auto_resume);
-    summary.question.is_some() || summary.sign_in.is_some() || !goes_on
+    summary.now().needs.is_some() || !summary.goes_on_by_itself()
 }
 
 fn ended(summary: &Summary, name: &str) -> Result<()> {
-    if summary.failed && summary.question.is_none() {
+    let now = summary.now();
+    if now.failed && now.needs != Some(Need::Answer) {
         let why = Problem::from(format!("{name} failed"));
         return Err(why.hint(format!("meh thread read {name}")));
     }
@@ -117,19 +114,15 @@ fn ended(summary: &Summary, name: &str) -> Result<()> {
         let why = Problem::new(Exit::Unfinished, format!("{name} {why}"));
         Err(why.hint(format!("meh thread {next} {name}")))
     };
-    if summary.question.is_some() {
-        return unfinished("asked you something", "answer");
+    match (now.needs, now.doing) {
+        (Some(Need::Answer), _) => unfinished("asked you something", "answer"),
+        (Some(Need::SignIn), _) => unfinished("needs you to sign in", "read"),
+        (None, Doing::Later(Later::Paused(pause))) => match pause.why {
+            PausedBy::CutOff => unfinished("was cut off", "send"),
+            _ => unfinished("ran out of usage", "read"),
+        },
+        _ => Ok(()),
     }
-    if summary.sign_in.is_some() {
-        return unfinished("needs you to sign in", "read");
-    }
-    if summary.paused_until_ms.is_some() && summary.cut_off.is_some() {
-        return unfinished("was cut off", "send");
-    }
-    if summary.paused_until_ms.is_some() {
-        return unfinished("ran out of usage", "read");
-    }
-    Ok(())
 }
 
 fn say(kind: &EventKind, name: &str) -> Option<String> {
@@ -219,4 +212,60 @@ fn say(kind: &EventKind, name: &str) -> Option<String> {
         EventKind::Archived { .. } => "Archived.".to_owned(),
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn over(change: Value) -> Option<String> {
+        let mut json = json!({
+            "seq": 1, "title": "t", "profile": meh_proto::id::ProfileId::made_at(1),
+            "choice": {"model": "m", "effort": null}, "parent": null, "running": false,
+            "question": null, "waiting_since_ms": null, "paused_until_ms": null,
+            "auto_resume": false, "failed": false, "pr": null, "last_active_ms": 1,
+            "usage": meh_proto::event::Usage::default(),
+        });
+        for (name, value) in change.as_object().unwrap() {
+            json[name] = value.clone();
+        }
+        let summary: Summary = serde_json::from_value(json).unwrap();
+        let ended = || ended(&summary, "race").map_or_else(|why| why.text, |()| "done".into());
+        is_over(&summary).then(ended)
+    }
+
+    #[test]
+    fn it_follows_until_nothing_more_comes_by_itself() {
+        let waits = json!([{"id": meh_proto::id::WaitId::made_at(1), "for": {"what": "checks"}, "text": "checks", "until_ms": 9}]);
+        let plans = json!([{"id": "c", "at_ms": 9}]);
+        let task = json!([{"id": "b", "subject": "Serve the docs"}]);
+        for goes_on in [
+            json!({"running": true}),
+            json!({"due": true}),
+            json!({"waits": waits}),
+            json!({"wake_ups": plans}),
+            json!({"background": task}),
+            json!({"paused_until_ms": 9, "auto_resume": true}),
+        ] {
+            assert_eq!(over(goes_on.clone()), None, "{goes_on}");
+        }
+        for (ends, why) in [
+            (json!({}), "done"),
+            (json!({"archived": "by_hand", "due": true}), "done"),
+            (json!({"failed": true, "background": task}), "race failed"),
+            (json!({"failed": true, "wake_ups": plans}), "race failed"),
+            (json!({"sign_in": "Sign in"}), "race needs you to sign in"),
+            (
+                json!({"paused_until_ms": 9, "waits": waits}),
+                "race ran out of usage",
+            ),
+            (
+                json!({"paused_until_ms": 9, "cut_off": "meh", "due": true}),
+                "race was cut off",
+            ),
+        ] {
+            assert_eq!(over(ends.clone()).as_deref(), Some(why), "{ends}");
+        }
+    }
 }

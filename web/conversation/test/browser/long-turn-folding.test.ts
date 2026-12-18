@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { OVER, WORKING } from "../../dev/scenes.ts";
 import { many, script } from "../../dev/script.ts";
 import { start } from "./host.ts";
 
@@ -17,7 +18,7 @@ test("a step changes one line, and a turn's end folds its work above the answer"
     let seq = ${many(3, 0).events.length}, before = 0;
     for (const [i, one] of told.entries()) {
       if (one.live) meh.live(one.live);
-      else meh.append({ seq: ++seq, at_ms: Date.now(), ...one.event }, { ...summary, seq, running: one.event.kind !== "turn_finished" });
+      else meh.append({ seq: ++seq, at_ms: Date.now(), ...one.event }, { ...summary, seq, now: one.event.kind === "turn_finished" ? ${JSON.stringify(OVER.now)} : ${JSON.stringify(WORKING.now)} });
       await new Promise(requestAnimationFrame);
       const { height } = document.querySelector(".turn:last-child").getBoundingClientRect();
       if (i > 5 && one.event?.kind === "step" && (height < before || height > before + 60)) wrong.push(i + " took " + (height - before) + " px");

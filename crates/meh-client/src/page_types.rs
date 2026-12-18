@@ -1,13 +1,13 @@
 use crate::{
+    on_page::OnPage,
     sidebar::{self, State},
     subthreads,
 };
 use meh_proto::{
     content::{Block, Data},
     event::{
-        Archived, Awaited, BackgroundTask, Checks, CutOff, Event, EventKind, FileChange, Live,
-        ModelChoice, PrState, PullRequest, Step, StepKind, StepStatus, TurnEnd, Usage, Wait,
-        WakeUp,
+        Awaited, Checks, Event, EventKind, FileChange, Live, ModelChoice, PrState, PullRequest,
+        Step, StepKind, StepStatus, TurnEnd, Usage, Wait,
         samples::{every_kind, every_live, id},
     },
     outline::outline,
@@ -187,15 +187,26 @@ fn events() -> Vec<Event> {
     (1..).zip(kinds).map(event).collect()
 }
 
-fn summary() -> Summary {
-    let text = || Some(String::from("text"));
-    Summary {
-        parent: Some(id(1)),
-        question: Some(id(1)),
-        blocked: true,
-        waiting_since_ms: Some(1),
+fn on_page() -> Vec<OnPage> {
+    let paused = Summary {
         paused_until_ms: Some(1),
-        cut_off: Some(CutOff::Agent),
+        profile: id(1),
+        ..sidebar::tests::summary("Paused")
+    };
+    let waits = Summary {
+        waits: vec![Wait {
+            id: id(1),
+            what: Awaited::Checks,
+            text: "text".into(),
+            until_ms: 1,
+        }],
+        profile: id(1),
+        ..sidebar::tests::summary("Waits")
+    };
+    let asks = Summary {
+        running: true,
+        question: Some(id(1)),
+        waiting_since_ms: Some(1),
         pr: Some(PullRequest {
             number: 1,
             url: "https://example.com/1".into(),
@@ -203,32 +214,10 @@ fn summary() -> Summary {
             checks: Checks::Passing,
             changes_requested: true,
         }),
-        archived: Some(Archived::ByHand),
-        archived_at_ms: Some(1),
-        due: true,
-        waits: vec![Wait {
-            id: id(1),
-            what: Awaited::Checks,
-            text: "text".into(),
-            until_ms: 1,
-        }],
-        sign_in: text(),
-        said: text(),
-        step: text(),
         profile: id(1),
-        background: vec![BackgroundTask {
-            id: "1".into(),
-            subject: "text".into(),
-            since_ms: Some(1),
-        }],
-        wake_ups: vec![WakeUp {
-            id: "1".into(),
-            text: "text".into(),
-            at_ms: Some(1),
-        }],
-        unread: Some(1),
-        ..sidebar::tests::summary("Title")
-    }
+        ..sidebar::tests::summary("Asks")
+    };
+    [asks, paused, waits].iter().map(OnPage::from).collect()
 }
 
 fn cards() -> Vec<PrCard> {
@@ -415,7 +404,7 @@ fn samples() -> String {
         listed("told", &told),
         listed("outlined", &outlined()),
         listed("live", &full_and_not(every_live())),
-        listed("summaries", &full_and_not(vec![summary()])),
+        listed("summaries", &on_page()),
         listed("cards", &cards()),
         listed("subthreads", &subthreads_now()),
     ]
@@ -427,7 +416,7 @@ fn types() -> String {
         .with::<EventKind>()
         .with::<Event>()
         .with::<Live>()
-        .with::<Summary>()
+        .with::<OnPage>()
         .with::<PrCard>()
         .with::<subthreads::Now>()
         .written()

@@ -16,7 +16,7 @@ use meh_proto::{
     id::ThreadId,
     known::Known,
     pr::{NewPr, PrChange, PrDetail, PrId, github_repository},
-    thread::Summary,
+    thread::{Doing, Summary},
 };
 use std::{path::Path, time::Duration};
 
@@ -205,8 +205,7 @@ impl Desk {
 
     fn untold_failure(&self, thread: ThreadId) -> Result<Option<PrDetail>, WorkerError> {
         let summary = self.worker().summary(thread)?;
-        let goes_on = summary.running || summary.due || summary.goes_on_later();
-        if goes_on || summary.question.is_some() || summary.archived.is_some() {
+        if !has_given_up(&summary) {
             return Ok(None);
         }
         let told: Option<String> = self.worker().setting(&told(thread))?;
@@ -234,5 +233,49 @@ impl Desk {
         let text = format!("Checks still fail on #{}: {failed}.", pr.number);
         self.tell_you(thread, text);
         Ok(())
+    }
+}
+
+fn has_given_up(summary: &Summary) -> bool {
+    summary.now().doing == Doing::Over
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn given_up(change: serde_json::Value) -> bool {
+        let mut summary = json!({
+            "seq": 1, "title": "t", "profile": meh_proto::id::ProfileId::made_at(1),
+            "choice": {"model": "m", "effort": null}, "parent": null, "running": false,
+            "question": null, "waiting_since_ms": null, "paused_until_ms": null,
+            "auto_resume": false, "failed": false, "pr": null, "last_active_ms": 1,
+            "usage": meh_proto::event::Usage::default(),
+        });
+        let changes = change.as_object().unwrap().clone();
+        summary.as_object_mut().unwrap().extend(changes);
+        has_given_up(&serde_json::from_value(summary).unwrap())
+    }
+
+    #[test]
+    fn an_agent_has_given_up_on_checks_only_when_nothing_more_can_come() {
+        assert!(given_up(json!({})));
+        assert!(given_up(json!({"failed": true})));
+        let task = json!([{"id": "b", "subject": "Run the tests"}]);
+        let waits = json!([{"id": meh_proto::id::WaitId::made_at(1), "for": {"what": "checks"}, "text": "checks", "until_ms": 9}]);
+        for may_go_on in [
+            json!({"running": true}),
+            json!({"due": true}),
+            json!({"background": task}),
+            json!({"waits": waits}),
+            json!({"wake_ups": [{"id": "c", "at_ms": 9}]}),
+            json!({"sign_in": "Sign in"}),
+            json!({"paused_until_ms": 9}),
+            json!({"question": meh_proto::id::QuestionId::made_at(1)}),
+            json!({"archived": "by_hand"}),
+        ] {
+            assert!(!given_up(may_go_on.clone()), "{may_go_on}");
+        }
     }
 }

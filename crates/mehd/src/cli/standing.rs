@@ -18,7 +18,7 @@ use meh_link::{
 };
 use meh_proto::{
     event::EventKind,
-    thread::{Mark, Summary},
+    thread::{Mark, Need, Summary},
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
@@ -51,10 +51,10 @@ pub async fn show(out: Out) -> Result<()> {
         its.sort_by_key(|it| it.summary().waiting_since_ms.unwrap_or_default());
         its
     };
-    let needs_you = with(&|it| mark(it) == Mark::NeedsYou);
+    let needs_you = with(&|it| it.mark() == Mark::NeedsYou);
     let unread = with(&Summary::is_unread);
-    let running = with(&|it| mark(it) == Mark::Running);
-    let waiting = with(&|it| matches!(mark(it), Mark::Waiting | Mark::Paused));
+    let running = with(&|it| it.mark() == Mark::Running);
+    let waiting = with(&|it| matches!(it.mark(), Mark::Waiting | Mark::Paused));
 
     let choices = all_at_once(&reach, &needs_you, has_choices).await;
     let turns = all_at_once(&reach, &running, turn).await;
@@ -79,7 +79,7 @@ pub async fn show(out: Out) -> Result<()> {
         let rows = unread.iter().map(|it| {
             let summary = it.summary();
             let age = words::span(now.saturating_sub(summary.last_active_ms));
-            let how = match mark(summary) {
+            let how = match summary.mark() {
                 Mark::Failed => "failed",
                 _ => "finished",
             };
@@ -107,12 +107,7 @@ pub async fn show(out: Out) -> Result<()> {
         out.say("\nWaiting");
         let rows = waiting.iter().map(|it| {
             let summary = it.summary();
-            let on = if !summary.goes_on_later() {
-                threads::state(summary, now)
-            } else {
-                waits(summary, now)
-            };
-            vec![name(it), it.project.clone(), on]
+            vec![name(it), it.project.clone(), waits_for(summary, now)]
         });
         out.list(&rows.collect::<Vec<_>>());
     }
@@ -135,14 +130,6 @@ pub async fn show(out: Out) -> Result<()> {
         "problems": wrong,
     }));
     Ok(())
-}
-
-fn mark(summary: &Summary) -> Mark {
-    if summary.is_about_to_start() {
-        Mark::Running
-    } else {
-        summary.mark()
-    }
 }
 
 fn headline(reach: &Reach) -> String {
@@ -176,7 +163,7 @@ fn need(thread: &Named, name: String, now: u64) -> Vec<String> {
 }
 
 fn next_step(summary: &Summary, name: &str, has_choices: bool) -> String {
-    if summary.question.is_none() {
+    if summary.now().needs != Some(Need::Answer) {
         return format!("meh thread read {name}");
     }
     let answer = if has_choices { "1" } else { "\"...\"" };
@@ -322,9 +309,34 @@ async fn is_automatic(way: Option<Way>) -> Option<bool> {
     Some(!reach.index.state.no_updates)
 }
 
+fn waits_for(summary: &Summary, now: u64) -> String {
+    match summary.mark() {
+        Mark::Paused => threads::state(summary, now),
+        _ => waits(summary, now),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_paused_thread_that_also_waits_says_its_paused() {
+        let mut summary = json!({
+            "seq": 1, "title": "t", "profile": meh_proto::id::ProfileId::made_at(1),
+            "choice": {"model": "m", "effort": null}, "parent": null, "running": false,
+            "question": null, "waiting_since_ms": null, "paused_until_ms": null,
+            "auto_resume": false, "failed": false, "pr": null, "last_active_ms": 1,
+            "usage": meh_proto::event::Usage::default(),
+            "waits": [{"id": meh_proto::id::WaitId::made_at(1), "for": {"what": "checks"}, "text": "checks", "until_ms": 9}],
+        });
+        let said = |summary: &serde_json::Value| {
+            waits_for(&serde_json::from_value(summary.clone()).unwrap(), 0)
+        };
+        assert!(said(&summary).starts_with("checks, until "));
+        summary["paused_until_ms"] = json!(9);
+        assert_eq!(said(&summary), "out of usage");
+    }
 
     #[test]
     fn an_update_is_only_mentioned_when_somebody_has_to_do_something() {

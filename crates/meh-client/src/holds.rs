@@ -30,7 +30,7 @@ fn by_an_update(index: &Index, thread: ThreadId, now: u64) -> Option<Held> {
         return None;
     }
     let there = index.threads.values().filter(|it| it.worker == worker);
-    let left = there.filter(|it| it.summary.is_busy()).count();
+    let left = there.filter(|it| it.summary.now().is_running()).count();
     Some(Held::Update {
         device: index.state.devices.get(&worker)?.name.clone(),
         left,

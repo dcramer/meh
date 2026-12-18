@@ -1,7 +1,7 @@
 import type { Capabilities, Posted, Theme } from "../src/bridge.ts";
 import type { Block, Event } from "../src/proto.ts";
 import { inBrief } from "./brief.ts";
-import { type Scene, names, scenes } from "./scenes.ts";
+import { ANSWERED, OVER, type Scene, WORKING, names, scenes, usage } from "./scenes.ts";
 import { many, script } from "./script.ts";
 
 const find = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -42,8 +42,8 @@ function show(name: string) {
     if (append) return page.meh.live({ live: "text", message: live.message, append });
     clearInterval(timer);
     push({ kind: "agent_message", id: live.message, content: [{ type: "text", text: live.text }] });
-    scene.summary.running = false;
-    push({ kind: "turn_finished", outcome: "finished", usage: scene.summary.usage });
+    Object.assign(scene.summary, OVER);
+    push({ kind: "turn_finished", outcome: "finished", usage });
   }, 30);
 }
 
@@ -53,7 +53,7 @@ function play() {
     const next = told.shift();
     if (!next) return clearInterval(timer);
     if ("live" in next) return page.meh.live(next.live);
-    scene.summary.running = next.event.kind !== "turn_finished";
+    Object.assign(scene.summary, next.event.kind === "turn_finished" ? OVER : WORKING);
     push(next.event);
   }, slow ? 400 : 60);
 }
@@ -79,19 +79,18 @@ function received(message: Posted) {
       break;
     }
     case "answer":
-      Object.assign(scene.summary, { question: null, waiting_since_ms: null });
+      Object.assign(scene.summary, ANSWERED);
       push({ kind: "answered", id: message.question, answer: message.text, device: Object.keys(names.devices)[1] });
       break;
     case "dontResume":
-      scene.summary.auto_resume = false;
-      push({ kind: "paused", window: "", until_ms: scene.summary.paused_until_ms, auto_resume: false, tries_again: scene.summary.tries_again });
+      push({ kind: "paused", window: "", until_ms: Date.now(), auto_resume: false, tries_again: false });
       break;
     case "resume":
       push({ kind: "user_message", id: `resume ${scene.events.length}`, content: [{ type: "text", text: "Carry on where you left off." }], device: Object.keys(names.devices)[1], queued: false });
       push({ kind: "turn_started" });
       break;
     case "signIn":
-      delete scene.summary.sign_in;
+      Object.assign(scene.summary, OVER, { waiting_since_ms: null });
       push({ kind: "resumed" });
       break;
     case "editMessage": {
@@ -107,7 +106,7 @@ function received(message: Posted) {
       push({ kind: "message_moved", id: message.message, before: message.before });
       break;
     case "stopAndSend":
-      push({ kind: "turn_finished", outcome: "interrupted", usage: scene.summary.usage });
+      push({ kind: "turn_finished", outcome: "interrupted", usage });
       push({ kind: "delivered", messages: waiting() });
       push({ kind: "turn_started" });
       break;
