@@ -2,10 +2,10 @@ import { el, icon, iconButton, name, patch, setIcon } from "./dom.ts";
 import { drawSender } from "./item-view.ts";
 import { type Send, drawSaid } from "./markdown-view.ts";
 import { slide } from "./motion.ts";
-import type { Block, Id, Sender } from "./proto.ts";
+import type { Id, Sender } from "./proto.ts";
 import { count } from "./time.ts";
 import { Drag } from "./tray/drag.ts";
-import { type Move, type Queued, type Unsent, moved } from "./turns.ts";
+import { type Move, type Queued, type Unsent, moved, textOf } from "./turns.ts";
 import { asks, introduction } from "./words.ts";
 
 const TRY_AGAIN_MS = 10_000;
@@ -349,5 +349,3 @@ class TrayRow {
     this.#waitForLog();
   }
 }
-
-const textOf = (content: Block[]) => content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n\n");
