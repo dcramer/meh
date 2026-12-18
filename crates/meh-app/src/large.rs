@@ -10,7 +10,7 @@ use std::rc::Rc;
 pub struct Large {
     pub page: Entity<Page>,
     pub bounds: Region,
-    _said: Subscription,
+    _watching: [Subscription; 2],
 }
 
 impl Large {
@@ -19,30 +19,38 @@ impl Large {
         shell: &Shell,
         window: &mut Window,
         cx: &mut Context<Shell>,
-    ) -> anyhow::Result<Option<Self>> {
+    ) -> Option<Self> {
         let (Some(link), Some(page)) = (shell.link(cx), &shell.page) else {
-            return Ok(None);
+            return None;
         };
         let page = page.read(cx);
         let (Some(thread), Some(event), Some(block)) =
             (page.thread(), page.event_at(at.seq), page.block(at))
         else {
-            return Ok(None);
+            return None;
         };
-        let page = Page::new(window, cx)?;
+        let page = Page::new(window, cx);
         page.update(cx, |page, _| {
             page.open_only(&link, thread, event, at, block)
         });
-        let said = cx.subscribe_in(&page, window, |shell, page, event, window, cx| {
-            if let PageEvent::Said(thread, said) = event {
-                shell.page_said(page, *thread, said, window, cx);
-            }
-        });
-        Ok(Some(Self {
+        let said = cx.subscribe_in(
+            &page,
+            window,
+            |shell, page, event, window, cx| match event {
+                PageEvent::Said(thread, said) => shell.page_said(page, *thread, said, window, cx),
+                PageEvent::Failed(why) => {
+                    let web = Rc::downgrade(page.read(cx).web());
+                    shell.web_failed(&web, why, cx);
+                }
+                PageEvent::Arrived(..) => {}
+            },
+        );
+        let changed = cx.observe(&page, |_, _, cx| cx.notify());
+        Some(Self {
             page,
             bounds: Rc::default(),
-            _said: said,
-        }))
+            _watching: [said, changed],
+        })
     }
 
     pub fn web(&self, cx: &App) -> Rc<Web> {

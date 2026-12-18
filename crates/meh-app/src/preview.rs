@@ -27,16 +27,26 @@ impl Preview {
         url: &str,
         window: &mut Window,
         cx: &mut Context<Shell>,
-    ) -> anyhow::Result<Self> {
-        let mut context = None;
-        let builder = fence::outside(&mut context)
-            .with_incognito(true)
-            .with_background_color((0xff, 0xff, 0xff, 0xff))
-            .with_devtools(true)
-            .with_asynchronous_custom_protocol(SCHEME.into(), serve(link, thread))
-            .with_navigation_handler(|url| is_page(&url))
-            .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
-            .with_url(inside(url));
+    ) -> Self {
+        let web = Rc::<Web>::default();
+        let (making, first) = (Rc::downgrade(&web), inside(url));
+        cx.spawn_in(window, async move |shell, cx| {
+            let mut context = None;
+            let builder = fence::outside(&mut context)
+                .with_incognito(true)
+                .with_background_color((0xff, 0xff, 0xff, 0xff))
+                .with_devtools(true)
+                .with_asynchronous_custom_protocol(SCHEME.into(), serve(link, thread))
+                .with_navigation_handler(|url| is_page(&url))
+                .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
+                .with_url(first);
+            let made = Web::make(&making, cx, builder);
+            let _ = shell.update(cx, |shell, cx| match made {
+                Ok(()) => cx.notify(),
+                Err(error) => shell.web_failed(&making, &error.to_string(), cx),
+            });
+        })
+        .detach();
         let text = address(url).to_owned();
         let field = cx.new(|cx| {
             InputState::new(window, cx)
@@ -50,11 +60,11 @@ impl Preview {
             }
         })
         .detach();
-        Ok(Self {
-            web: Web::new(window, builder)?,
+        Self {
+            web,
             bounds: Rc::default(),
             field,
-        })
+        }
     }
 
     pub fn web(&self) -> &Rc<Web> {

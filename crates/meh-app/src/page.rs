@@ -206,6 +206,7 @@ pub struct Page {
 pub enum PageEvent {
     Said(ThreadId, Said),
     Arrived(ThreadId, MessageId),
+    Failed(String),
 }
 impl EventEmitter<PageEvent> for Page {}
 
@@ -221,7 +222,7 @@ fn said_by_a_person(event: &Event) -> Option<MessageId> {
 }
 
 impl Page {
-    pub fn new(window: &mut Window, cx: &mut App) -> anyhow::Result<Entity<Self>> {
+    pub fn new(window: &Window, cx: &mut App) -> Entity<Self> {
         let served = Arc::<Mutex<Served>>::default();
         let (post, mut posts) = unbounded_channel();
         let token = format!("{:032x}", rand::rng().random::<u128>());
@@ -230,25 +231,8 @@ impl Page {
         } else {
             (0xff, 0xff, 0xff, 0xff)
         };
-        let mut context = None;
-        let builder = fence::inside(&mut context)
-            .with_background_color(background)
-            .with_incognito(true)
-            .with_clipboard(true)
-            .with_devtools(cfg!(debug_assertions))
-            .with_asynchronous_custom_protocol("meh".into(), serve_page(served.clone()))
-            .with_asynchronous_custom_protocol("meh-app".into(), serve_frame(served.clone()))
-            .with_ipc_handler(listen(token.clone(), served.clone(), post))
-            .with_navigation_handler(|url| is_own(&url))
-            .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
-            .with_download_started_handler(|_, _| false)
-            .with_url(format!("{}/", origin("meh", "page")));
-        let builder = if crate::names::wanted() {
-            builder.with_initialization_script(crate::names::PAGE)
-        } else {
-            builder
-        };
-        let web = Web::new(window, builder)?;
+        let web = Rc::<Web>::default();
+        let (serves, tells) = (served.clone(), token.clone());
         let page = cx.new(|_| Self {
             web,
             token,
@@ -275,10 +259,43 @@ impl Page {
             held: None,
             only: None,
         });
-        let hears = page.downgrade();
-        cx.spawn(async move |cx| hear(&mut posts, &hears, cx).await)
+        let (hears, web) = (page.downgrade(), Rc::downgrade(&page.read(cx).web));
+        window
+            .spawn(cx, async move |cx| {
+                let mut context = None;
+                let builder = fence::inside(&mut context)
+                    .with_background_color(background)
+                    .with_incognito(true)
+                    .with_clipboard(true)
+                    .with_devtools(cfg!(debug_assertions))
+                    .with_asynchronous_custom_protocol("meh".into(), serve_page(serves.clone()))
+                    .with_asynchronous_custom_protocol(
+                        "meh-app".into(),
+                        serve_frame(serves.clone()),
+                    )
+                    .with_ipc_handler(listen(tells, serves.clone(), post))
+                    .with_navigation_handler(|url| is_own(&url))
+                    .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
+                    .with_download_started_handler(|_, _| false)
+                    .with_url(format!("{}/", origin("meh", "page")));
+                let builder = if crate::names::wanted() {
+                    builder.with_initialization_script(crate::names::PAGE)
+                } else {
+                    builder
+                };
+                match Web::make(&web, cx, builder) {
+                    Ok(()) => {
+                        let _ = hears.update(cx, |_, cx| cx.notify());
+                        hear(&mut posts, &hears, cx).await;
+                    }
+                    Err(error) => {
+                        let why = error.to_string();
+                        let _ = hears.update(cx, |_, cx| cx.emit(PageEvent::Failed(why)));
+                    }
+                }
+            })
             .detach();
-        Ok(page)
+        page
     }
 
     pub fn web(&self) -> &Rc<Web> {

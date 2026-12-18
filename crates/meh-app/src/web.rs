@@ -1,5 +1,10 @@
 use gpui_kit::*;
-use std::{cell::RefCell, mem::ManuallyDrop, rc::Rc};
+use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, WindowHandle};
+use std::{
+    cell::{Cell, OnceCell, RefCell},
+    mem::ManuallyDrop,
+    rc::Weak,
+};
 use wry::{
     Rect, WebView, WebViewBuilder,
     dpi::{PhysicalPosition, PhysicalSize},
@@ -17,49 +22,97 @@ struct Shape {
     holes: Vec<(i32, i32, u32, u32)>,
 }
 
-pub struct Web {
+struct Parent(RawWindowHandle);
+
+impl HasWindowHandle for Parent {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        Ok(unsafe { WindowHandle::borrow_raw(self.0) })
+    }
+}
+
+struct Made {
     view: ManuallyDrop<WebView>,
-    shape: RefCell<Shape>,
-    scale: std::cell::Cell<f32>,
     cutter: cutter::Cutter,
 }
 
+impl Made {
+    fn go(&self, url: &str) {
+        if let Err(error) = self.view.load_url(url) {
+            meh_telemetry::report!(error, "the conversation page couldn't open something");
+        }
+    }
+}
+
+impl Drop for Made {
+    fn drop(&mut self) {
+        cutter::take_down(|| unsafe { ManuallyDrop::drop(&mut self.view) });
+    }
+}
+
+#[derive(Default)]
+pub struct Web {
+    made: OnceCell<Made>,
+    goes_to: RefCell<Option<String>>,
+    shape: RefCell<Shape>,
+    scale: Cell<f32>,
+}
+
 impl Web {
-    pub fn new(window: &Window, builder: WebViewBuilder<'_>) -> anyhow::Result<Rc<Self>> {
+    pub fn make(
+        web: &Weak<Self>,
+        cx: &mut AsyncWindowContext,
+        builder: WebViewBuilder<'_>,
+    ) -> anyhow::Result<()> {
+        if web.strong_count() == 0 {
+            return Ok(());
+        }
+        let parent = cx.update(|window, _| {
+            HasWindowHandle::window_handle(window).map(|handle| Parent(handle.as_raw()))
+        })??;
         let nowhere = Rect {
             position: PhysicalPosition::new(0, 0).into(),
             size: PhysicalSize::new(1, 1).into(),
         };
         let builder = builder.with_bounds(nowhere).with_focused(false);
-        let (view, cutter) = cutter::build(window, builder)?;
+        let (view, cutter) = cutter::build(&parent, builder)?;
         cutter.show(&view, false, &[]);
-        let view = ManuallyDrop::new(view);
-        Ok(Rc::new(Self {
-            view,
-            shape: RefCell::default(),
-            scale: std::cell::Cell::new(0.),
+        let made = Made {
+            view: ManuallyDrop::new(view),
             cutter,
-        }))
+        };
+        if let Some(web) = web.upgrade() {
+            if let Some(url) = web.goes_to.take() {
+                made.go(&url);
+            }
+            let _ = web.made.set(made);
+        }
+        Ok(())
     }
 
     pub fn run(&self, script: &str) {
-        if let Err(error) = self.view.evaluate_script(script) {
+        let Some(made) = self.made.get() else { return };
+        if let Err(error) = made.view.evaluate_script(script) {
             meh_telemetry::report!(error, "the conversation page didn't take a message");
         }
     }
 
     pub fn go(&self, url: &str) {
-        if let Err(error) = self.view.load_url(url) {
-            meh_telemetry::report!(error, "the conversation page couldn't open something");
+        match self.made.get() {
+            Some(made) => made.go(url),
+            None => drop(self.goes_to.replace(Some(url.to_owned()))),
         }
     }
 
     pub fn reload(&self) {
-        let _ = self.view.reload();
+        if let Some(made) = self.made.get() {
+            let _ = made.view.reload();
+        }
     }
 
     pub fn let_go(&self) {
-        self.cutter.let_go(&self.view);
+        if let Some(made) = self.made.get() {
+            made.cutter.let_go(&made.view);
+        }
     }
 
     pub fn place(
@@ -69,6 +122,9 @@ impl Web {
         scale: f32,
         zoom: f32,
     ) {
+        let Some(Made { view, cutter }) = self.made.get() else {
+            return;
+        };
         let physical = |value: Pixels| (f32::from(value) * scale).round() as i32;
         let shape = match bounds {
             Some(bounds) if bounds.size.width > px(1.) && bounds.size.height > px(1.) => {
@@ -101,7 +157,7 @@ impl Web {
         };
         if self.scale.get() != scale {
             self.scale.set(scale);
-            let _ = self.view.zoom(cutter::zoom(scale, zoom));
+            let _ = view.zoom(cutter::zoom(scale, zoom));
         }
         let was = self.shape.replace(shape.clone());
         if was == shape {
@@ -110,18 +166,12 @@ impl Web {
         if shape.visible && (was.origin, was.size) != (shape.origin, shape.size) {
             let position = PhysicalPosition::new(shape.origin.0, shape.origin.1).into();
             let size = PhysicalSize::new(shape.size.0, shape.size.1).into();
-            let _ = self.view.set_bounds(Rect { position, size });
+            let _ = view.set_bounds(Rect { position, size });
         }
         let resized = shape.visible && was.size != shape.size;
         if resized || (was.visible, &was.holes) != (shape.visible, &shape.holes) {
-            self.cutter.show(&self.view, shape.visible, &shape.holes);
+            cutter.show(view, shape.visible, &shape.holes);
         }
-    }
-}
-
-impl Drop for Web {
-    fn drop(&mut self) {
-        cutter::take_down(|| unsafe { ManuallyDrop::drop(&mut self.view) });
     }
 }
 
@@ -129,9 +179,7 @@ impl Drop for Web {
 mod cutter {
     use super::*;
     use gtk::{glib::object::IsA, prelude::WidgetExt as _};
-    use raw_window_handle::{
-        HandleError, HasWindowHandle, RawWindowHandle, WindowHandle, XlibWindowHandle,
-    };
+    use raw_window_handle::XlibWindowHandle;
     use wry::WebViewExtUnix as _;
     use x11rb::{
         connection::Connection,
@@ -148,19 +196,11 @@ mod cutter {
         child: u32,
     }
 
-    struct Xlib(XlibWindowHandle);
-
-    impl HasWindowHandle for Xlib {
-        fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-            Ok(unsafe { WindowHandle::borrow_raw(self.0.into()) })
-        }
-    }
-
     pub fn build(
-        window: &Window,
+        parent: &Parent,
         builder: WebViewBuilder<'_>,
     ) -> anyhow::Result<(WebView, Cutter)> {
-        let parent = match HasWindowHandle::window_handle(window)?.as_raw() {
+        let parent = match parent.0 {
             RawWindowHandle::Xcb(handle) => handle.window.get(),
             RawWindowHandle::Xlib(handle) => u32::try_from(handle.window)?,
             _ => anyhow::bail!("meh needs X11, or XWayland, to show conversations"),
@@ -168,7 +208,7 @@ mod cutter {
         let (x, _) = x11rb::connect(None)?;
         let children = |x: &RustConnection| anyhow::Ok(x.query_tree(parent)?.reply()?.children);
         let before = children(&x)?;
-        let view = builder.build_as_child(&Xlib(XlibWindowHandle::new(parent.into())))?;
+        let view = builder.build_as_child(&Parent(XlibWindowHandle::new(parent.into()).into()))?;
         gtk::gdk::Display::default().inspect(gtk::gdk::Display::sync);
         let child = children(&x)?.into_iter().find(|id| !before.contains(id));
         let child = child.ok_or_else(|| anyhow::anyhow!("the web view has no window"))?;
@@ -276,8 +316,9 @@ mod cutter {
 #[cfg(windows)]
 mod cutter {
     use super::*;
-    use windows::Win32::Graphics::Gdi::{
-        CombineRgn, CreateRectRgn, DeleteObject, HRGN, RGN_DIFF, SetWindowRgn,
+    use windows::Win32::{
+        Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, HRGN, RGN_DIFF, SetWindowRgn},
+        UI::WindowsAndMessaging::PostQuitMessage,
     };
     use wry::WebViewExtWindows as _;
 
@@ -288,10 +329,14 @@ mod cutter {
     }
 
     pub fn build(
-        window: &Window,
+        parent: &Parent,
         builder: WebViewBuilder<'_>,
     ) -> anyhow::Result<(WebView, Cutter)> {
-        Ok((builder.build_as_child(window)?, Cutter))
+        let built = builder.build_as_child(parent);
+        if let Err(wry::Error::WebView2Error(webview2_com::Error::TaskCanceled)) = &built {
+            unsafe { PostQuitMessage(0) };
+        }
+        Ok((built?, Cutter))
     }
 
     pub fn zoom(_: f32, zoom: f32) -> f64 {
@@ -403,10 +448,10 @@ mod cutter {
     }
 
     pub fn build(
-        window: &Window,
+        parent: &Parent,
         builder: WebViewBuilder<'_>,
     ) -> anyhow::Result<(WebView, Cutter)> {
-        let view = builder.build_as_child(window)?;
+        let view = builder.build_as_child(parent)?;
         let page = view.webview();
         let main =
             MainThreadMarker::new().context("the conversation page needs the main thread")?;
@@ -497,10 +542,10 @@ mod cutter {
     }
 
     pub fn build(
-        window: &Window,
+        parent: &Parent,
         builder: WebViewBuilder<'_>,
     ) -> anyhow::Result<(WebView, Cutter)> {
-        Ok((builder.build_as_child(window)?, Cutter))
+        Ok((builder.build_as_child(parent)?, Cutter))
     }
 
     pub fn zoom(_: f32, zoom: f32) -> f64 {

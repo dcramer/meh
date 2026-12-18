@@ -290,29 +290,27 @@ impl Shell {
             }));
         }
         window.on_window_should_close(cx, |_, cx| leaving::may_close(cx));
-        let (page, page_failed) =
-            match page::Page::new(window, cx) {
-                Ok(page) => {
-                    watching.push(cx.observe_in(&page, window, |shell, _, window, cx| {
-                        shell.things_changed(window, cx);
-                        cx.notify();
-                    }));
-                    watching.push(cx.subscribe_in(
-                        &page,
-                        window,
-                        |shell, page, event, window, cx| match event {
-                            PageEvent::Said(thread, said) => {
-                                shell.page_said(page, *thread, said, window, cx);
-                            }
-                            PageEvent::Arrived(thread, id) => {
-                                shell.message_arrived(*thread, *id, window, cx);
-                            }
-                        },
-                    ));
-                    (Some(page), None)
+        let page = page::Page::new(window, cx);
+        watching.push(cx.observe_in(&page, window, |shell, _, window, cx| {
+            shell.things_changed(window, cx);
+            cx.notify();
+        }));
+        watching.push(cx.subscribe_in(
+            &page,
+            window,
+            |shell, page, event, window, cx| match event {
+                PageEvent::Said(thread, said) => {
+                    shell.page_said(page, *thread, said, window, cx);
                 }
-                Err(error) => (None, Some(error.to_string())),
-            };
+                PageEvent::Arrived(thread, id) => {
+                    shell.message_arrived(*thread, *id, window, cx);
+                }
+                PageEvent::Failed(why) => {
+                    (shell.page, shell.page_failed) = (None, Some(why.clone()));
+                    cx.notify();
+                }
+            },
+        ));
         let paired = hub.read(cx).link.is_some();
         let last = hub.read(cx).prefs.thread.map(At::Thread);
         let ticking = cx.spawn(async |shell, cx| {
@@ -329,8 +327,8 @@ impl Shell {
         let models = hub.read(cx).prefs.models.clone();
         let mut shell = Self {
             hub,
-            page,
-            page_failed,
+            page: Some(page),
+            page_failed: None,
             holes: Holes::default(),
             spots: Spots::default(),
             room: Rc::default(),

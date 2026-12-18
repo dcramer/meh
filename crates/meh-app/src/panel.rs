@@ -32,7 +32,12 @@ use meh_proto::{
     ui::{Button, Does, Icon, Row, Tab as Plugin, View},
 };
 use serde_json::{Value, json};
-use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
+use std::{
+    cell::Cell,
+    collections::BTreeMap,
+    rc::{Rc, Weak},
+    time::Duration,
+};
 
 pub type Region = Rc<Cell<Option<Bounds<Pixels>>>>;
 
@@ -406,28 +411,40 @@ impl Shell {
         else {
             return;
         };
-        let made = match &at {
+        match &at {
             Key::Tool(_) => return,
             Key::Page(_) if self.side.pages.contains_key(&at) => return,
             Key::Block { .. } if self.side.larges.contains_key(&at) => return,
-            Key::Page(url) => Preview::new(link, thread, url, window, cx)
-                .map(|page| drop(self.side.pages.insert(at.clone(), page))),
+            Key::Page(url) => {
+                let page = Preview::new(link, thread, url, window, cx);
+                self.side.pages.insert(at, page);
+            }
             Key::Block { seq, index } => {
                 let block = BlockRef {
                     seq: *seq,
                     index: *index,
                 };
-                Large::new(block, self, window, cx).map(|large| {
-                    self.side
-                        .larges
-                        .extend(large.map(|large| (at.clone(), large)));
-                })
+                let large = Large::new(block, self, window, cx);
+                self.side.larges.extend(large.map(|large| (at, large)));
             }
-        };
-        match made {
-            Ok(()) => self.tell_page_names(cx),
-            Err(error) => self.side.trouble = Some(sentence(&error.to_string())),
         }
+        self.tell_page_names(cx);
+    }
+
+    pub fn web_failed(&mut self, failed: &Weak<Web>, why: &str, cx: &mut Context<Self>) {
+        let is_it = |web: &Rc<Web>| std::ptr::eq(Rc::as_ptr(web), failed.as_ptr());
+        let mut pages = self.side.pages.iter();
+        let mut larges = self.side.larges.iter();
+        let key = pages
+            .find_map(|(key, page)| is_it(page.web()).then(|| key.clone()))
+            .or_else(|| larges.find_map(|(key, large)| is_it(&large.web(cx)).then(|| key.clone())));
+        let Some(key) = key else { return };
+        self.side.pages.remove(&key);
+        self.side.larges.remove(&key);
+        if self.side.tabs.at == Some(key) {
+            self.side.trouble = Some(sentence(why));
+        }
+        cx.notify();
     }
 
     pub fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
