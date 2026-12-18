@@ -81,6 +81,13 @@ Settings > Accounts, add your Apple ID, then Manage Certificates > + > Apple Dev
   [ -n "$team" ] || fail "couldn't read the team of certificate $identity"
 }
 
+apple_key() {
+  key_id=$(git config meh.appleKey) || return 0
+  issuer=$(git config meh.appleIssuer) || fail 'meh.appleKey is set, so set its issuer too: git config meh.appleIssuer <issuer ID>'
+  key=$HOME/.appstoreconnect/private_keys/AuthKey_$key_id.p8
+  [ -f "$key" ] || fail "there's no $key"
+}
+
 take_slot() {
   pool=$1 count=$2
   shift 2
@@ -376,6 +383,8 @@ project, choose this phone and build once, so Xcode makes one"
 git config meh.sentryDsn \"\$(gh variable get MEH_SENTRY_DSN)\"
 Or go without, with MEH_SENTRY_DSN=none"
     signer
+    apple_key
+    [ -z "${key_id:-}" ] || set -- -authenticationKeyPath "$key" -authenticationKeyID "$key_id" -authenticationKeyIssuerID "$issuer"
     rustup target list --installed | grep -qx aarch64-apple-ios || fail "this needs Rust for the iPhone: rustup target add aarch64-apple-ios"
     release=$repo/target/ios-release.noindex
     rm -rf "$release"
@@ -387,7 +396,7 @@ Or go without, with MEH_SENTRY_DSN=none"
     build=$(git rev-list --count HEAD)
     take_slot builds 3 xcodebuild archive -quiet -project ios/Meh.xcodeproj -scheme Meh -configuration Release \
       -destination 'generic/platform=iOS' -archivePath "$release/Meh.xcarchive" -derivedDataPath "$release/derived" \
-      -allowProvisioningUpdates ARCHS=arm64 \
+      -allowProvisioningUpdates "$@" ARCHS=arm64 \
       CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" DEVELOPMENT_TEAM="$team" \
       MEH_BUNDLE=tools.meh.phone CURRENT_PROJECT_VERSION="$build" MEH_PHONE_LIBRARY="$library" \
       > "$release/archive.log" 2>&1 || { grep -E 'error:' "$release/archive.log" >&2; fail "it doesn't archive. All of it is in $release/archive.log"; }
@@ -405,7 +414,7 @@ Or go without, with MEH_SENTRY_DSN=none"
 </plist>
 PLIST
     xcodebuild -exportArchive -archivePath "$release/Meh.xcarchive" -exportOptionsPlist "$release/upload.plist" \
-      -exportPath "$release/export" -allowProvisioningUpdates > "$release/upload.log" 2>&1 \
+      -exportPath "$release/export" -allowProvisioningUpdates "$@" > "$release/upload.log" 2>&1 \
       || { grep -iE 'error' "$release/upload.log" >&2; fail "the upload failed. All of it is in $release/upload.log"; }
     echo "uploaded build $build. TestFlight has it once Apple has processed it, in about 15 minutes"
     if [ "$MEH_SENTRY_DSN" != none ]; then
