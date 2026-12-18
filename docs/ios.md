@@ -64,6 +64,9 @@ The first design was made as screenshots in December 2026. These are its decisio
   QR code of a `meh://pair/` link. The Camera app offers to open it in meh, which pairs at once, and meh's
   own pair screen is a viewfinder that does the same. Pasting the link is the fallback, and the only way
   where there's no camera: the simulator and the Mac. Nobody types a code.
+- **It pairs as its model,** such as iPhone 18 Pro. iOS tells apps only "iPhone" or "iPad", unless Apple grants them the
+  `user-assigned-device-name` entitlement, and then the phone's own name is used. The models are in
+  `meh-phone/src/naming.rs`. One that's missing there pairs as iPhone or iPad, so add Apple's new ones each autumn.
 - **Notifications** have at most four actions, which is Apple's limit: the first three choices, plus a
   text action for your own words. One per question, never repeated. With previews hidden they say only
   "A thread needs you". The badge counts threads that need you.

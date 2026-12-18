@@ -129,7 +129,7 @@ struct PairScreen: View {
             do {
                 try await gateway.ask([
                     "ask": "pair", "link": asked.trimmingCharacters(in: .whitespacesAndNewlines),
-                    "code": "", "name": Platform.deviceName,
+                    "code": "", "name": Platform.deviceName, "model": Platform.model,
                 ])
             } catch {
                 trouble = error.localizedDescription

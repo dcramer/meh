@@ -35,6 +35,16 @@ enum Platform {
         #endif
     }
 
+    static var model: String {
+        #if targetEnvironment(simulator)
+            return ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? ""
+        #else
+            var system = utsname()
+            uname(&system)
+            return withUnsafeBytes(of: &system.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        #endif
+    }
+
     static func seam(in space: GeometryProxy) -> Seam? {
         if #available(iOS 27.1, *),
             let fold = space.reservedRegions(kind: .division).first(where: { $0.frame.height > $0.frame.width })

@@ -1,5 +1,6 @@
 use crate::{
     drafts::{self, Drafts},
+    naming::name_to_pair_with,
     speech::Speech,
     starting::Starting,
     view,
@@ -86,6 +87,7 @@ enum Ask {
         #[serde(default)]
         code: String,
         name: String,
+        model: String,
     },
     Forget,
     InFront,
@@ -804,8 +806,14 @@ impl Actor {
     }
 
     fn ask(&mut self, Asked { id, ask }: Asked) {
-        if let Ask::Pair { link, code, name } = ask {
-            return self.pair(id, &link, &code, name);
+        if let Ask::Pair {
+            link,
+            code,
+            name,
+            model,
+        } = ask
+        {
+            return self.pair(id, &link, &code, name_to_pair_with(name, &model));
         }
         if let Ask::Theme { theme } = ask {
             self.theme = theme;
@@ -1323,14 +1331,15 @@ mod tests {
     #[test]
     fn pairing_says_what_to_paste() {
         let trial = trial();
-        let said =
-            trial.answer_to(json!({"id": 4, "ask": "pair", "link": "K7Q4M2", "name": "phone"}));
+        let said = trial.answer_to(
+            json!({"id": 4, "ask": "pair", "link": "K7Q4M2", "name": "phone", "model": ""}),
+        );
         assert_eq!(
             said["error"],
             "Paste the link from Add device on your computer"
         );
         let said = trial.answer_to(json!({
-            "id": 5, "ask": "pair", "link": "https://127.0.0.1:7480/", "code": "abc", "name": "phone"
+            "id": 5, "ask": "pair", "link": "https://127.0.0.1:7480/", "code": "abc", "name": "phone", "model": ""
         }));
         assert_eq!(
             said["error"],
@@ -1342,7 +1351,7 @@ mod tests {
     fn pairing_with_nothing_there_says_where_it_looked() {
         let trial = trial();
         let said = trial.answer_to(json!({
-            "id": 6, "ask": "pair", "link": "https://127.0.0.1:9/#K7Q4M2", "name": "phone"
+            "id": 6, "ask": "pair", "link": "https://127.0.0.1:9/#K7Q4M2", "name": "phone", "model": ""
         }));
         let error = said["error"].as_str().expect("an error");
         assert!(error.starts_with("Nothing answered at"), "{error}");
