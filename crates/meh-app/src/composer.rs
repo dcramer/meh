@@ -35,12 +35,14 @@ use meh_proto::{
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
+    time::Duration,
 };
 
 const MOST_BYTES: u64 = 20 * 1024 * 1024;
 const LONG_PASTE: usize = 2_000;
 const MOST_ROWS: usize = 14;
 const WIDEST: f32 = 700.;
+const MODELS_AGAIN_AFTER: Duration = Duration::from_secs(10);
 
 #[derive(Clone)]
 pub struct Attached {
@@ -322,8 +324,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let Some(link) = self.link(cx) else { return };
-        let index = &self.hub.read(cx).index;
-        let ready = index.workers.get(&worker).is_some_and(|info| info.online)
+        let hub = self.hub.read(cx);
+        let index = &hub.index;
+        let ready = hub.cut_off().is_none()
+            && index.workers.get(&worker).is_some_and(|info| info.online)
             && compose::is_signed_in(index, worker, profile);
         if !ready || !self.composer.asked.insert((worker, profile)) {
             return;
@@ -337,9 +341,25 @@ impl Shell {
                 Ok(models) => {
                     shell.know_models(profile, models, cx);
                 }
-                Err(_) => drop(shell.composer.asked.remove(&(worker, profile))),
+                Err(_) => shell.ask_for_models_later(profile, worker, cx),
             },
         );
+    }
+
+    fn ask_for_models_later(
+        &mut self,
+        profile: ProfileId,
+        worker: DeviceId,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |shell, cx| {
+            cx.background_executor().timer(MODELS_AGAIN_AFTER).await;
+            let _ = shell.update(cx, |shell, cx| {
+                shell.composer.asked.remove(&(worker, profile));
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
