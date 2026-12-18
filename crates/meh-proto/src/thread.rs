@@ -305,6 +305,14 @@ impl Summary {
         self.running || !self.background.is_empty()
     }
 
+    pub fn is_about_to_start(&self) -> bool {
+        self.due && matches!(self.mark(), Mark::Idle | Mark::Done | Mark::Failed)
+    }
+
+    pub fn archiving_stops_it(&self) -> bool {
+        self.archived.is_none() && (self.is_busy() || self.is_about_to_start())
+    }
+
     pub fn is_working(&self) -> bool {
         let in_a_turn = self.running && !self.blocked;
         in_a_turn || !self.background.is_empty()
@@ -824,6 +832,26 @@ mod tests {
         log.push(EventKind::Waiting(checks));
         let why = Archived::ByHand;
         assert_eq!(log.push(EventKind::Archived { why }), Mark::Idle);
+    }
+
+    #[test]
+    fn archiving_stops_what_runs_or_is_about_to() {
+        let mut log = Log::new();
+        assert!(!log.0.archiving_stops_it());
+        log.0.due = true;
+        assert!(log.0.is_about_to_start() && log.0.archiving_stops_it());
+        log.0.failed = true;
+        assert!(log.0.archiving_stops_it(), "it tries again");
+        log.0.paused_until_ms = Some(1);
+        assert!(!log.0.is_about_to_start(), "it waits for its limit");
+        log.0.paused_until_ms = None;
+        log.push(EventKind::TurnStarted);
+        assert!(!log.0.is_about_to_start() && log.0.archiving_stops_it());
+        log.push(finished(TurnEnd::Interrupted));
+        log.0.due = true;
+        let why = Archived::ByHand;
+        log.push(EventKind::Archived { why });
+        assert!(!log.0.archiving_stops_it(), "it was archived already");
     }
 
     #[test]

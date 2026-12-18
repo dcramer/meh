@@ -138,8 +138,7 @@ pub async fn show(out: Out) -> Result<()> {
 }
 
 fn mark(summary: &Summary) -> Mark {
-    let is_starting = summary.due && matches!(summary.mark(), Mark::Idle | Mark::Done);
-    if is_starting {
+    if summary.is_about_to_start() {
         Mark::Running
     } else {
         summary.mark()

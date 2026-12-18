@@ -49,7 +49,7 @@ impl State {
             Mark::NeedsYou => Self::NeedsYou,
             Mark::Running => Self::Working,
             Mark::Paused | Mark::Waiting => Self::Later,
-            Mark::Failed | Mark::Done | Mark::Idle if summary.due => Self::Working,
+            _ if summary.is_about_to_start() => Self::Working,
             Mark::Failed if summary.is_unread() => Self::Failed,
             _ if summary.is_unread() => Self::Unread,
             Mark::Failed | Mark::Done | Mark::Idle => Self::Quiet,
@@ -316,7 +316,7 @@ fn says(summary: &Summary) -> &'static str {
         Mark::Running if summary.running => "running",
         Mark::Running => "running in the background",
         Mark::Paused => "paused",
-        Mark::Failed | Mark::Done | Mark::Idle if summary.due => "about to start",
+        _ if summary.is_about_to_start() => "about to start",
         Mark::Failed if summary.is_unread() => "failed, unread",
         Mark::Failed => "failed",
         Mark::Waiting => "waiting",
@@ -464,15 +464,15 @@ pub fn project_left(index: &Index, open: ThreadId, away: ThreadId) -> Option<Pro
 }
 
 pub fn archiving_stops(index: &Index, thread: ThreadId) -> Option<String> {
-    let is_busy = |id: &ThreadId| {
+    let stops = |id: &ThreadId| {
         let listed = index.threads.get(id);
-        listed.is_some_and(|listed| listed.summary.archived.is_none() && listed.summary.is_busy())
+        listed.is_some_and(|listed| listed.summary.archiving_stops_it())
     };
     let below = family(&index.threads, thread);
-    let below = below.iter().filter(|id| is_busy(id)).count() as u64;
+    let below = below.iter().filter(|id| stops(id)).count() as u64;
     let subthreads = words::count(below, "subthread");
     let are = if below == 1 { "is" } else { "are" };
-    match (is_busy(&thread), below) {
+    match (stops(&thread), below) {
         (false, 0) => None,
         (true, 0) => Some("It's running.".into()),
         (true, _) => Some(format!("It's running, and so {are} {subthreads}.")),
@@ -844,6 +844,9 @@ pub(crate) mod tests {
         let mut bench = Bench::new();
         let top = bench.thread("Top", |_| {});
         assert_eq!(archiving_stops(&bench.index, top), None);
+        let starting = bench.thread("About to start", |s| s.due = true);
+        let asks = archiving_stops(&bench.index, starting);
+        assert_eq!(asks.unwrap(), "It's running.");
 
         let child = bench.thread("Child", |s| s.parent = Some(top));
         bench.thread("Grandchild", |s| {

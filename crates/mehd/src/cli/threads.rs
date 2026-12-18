@@ -71,7 +71,7 @@ pub async fn run(what: Option<Thread>, out: Out) -> Result<()> {
         Some(Thread::Archive { thread, yes }) => {
             let (thread, name) = find(&reach, &thread)?;
             let question = format!("{name} is running. Archiving it stops that");
-            if thread.summary().is_busy() && !confirm(&question, yes)? {
+            if thread.summary().archiving_stops_it() && !confirm(&question, yes)? {
                 return Ok(());
             }
             let archive = ThreadCommand::Archive {
@@ -110,7 +110,7 @@ pub fn state(summary: &Summary, now: u64) -> String {
     let until = |ms| words::when(ms, now);
     match summary.mark() {
         _ if summary.archived.is_some() => "archived".to_owned(),
-        Mark::Idle | Mark::Failed | Mark::Done if summary.due => "about to start".to_owned(),
+        _ if summary.is_about_to_start() => "about to start".to_owned(),
         Mark::NeedsYou if summary.sign_in.is_some() => "needs you to sign in".to_owned(),
         Mark::NeedsYou => "needs you".to_owned(),
         Mark::Running if !summary.running => "running in the background".to_owned(),
