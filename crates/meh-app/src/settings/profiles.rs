@@ -1,6 +1,5 @@
 use crate::{
     groups::Grouped,
-    logos,
     look::look,
     names::Named as _,
     over::{Line, then},
@@ -183,9 +182,6 @@ impl Shell {
         content.extend(self.render_limits_of(id, &profile, cx));
         content.push(self.render_used(id, cx));
         content.push(group([self.group_row(Grouped::Profile(id), cx)]));
-        if !profile.account.is_shared() {
-            content.extend(self.render_signed_in_on(id, cx));
-        }
         content
     }
 
@@ -218,43 +214,6 @@ impl Shell {
             }
         };
         Some(section("Limits", [row]))
-    }
-
-    fn render_signed_in_on(&self, id: ProfileId, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let hub = self.hub.read(cx);
-        let workers = hub.index.workers.iter();
-        let workers: Vec<_> = workers
-            .filter(|(worker, info)| {
-                info.profiles.contains(&id) || place::could_use(&hub.index.state, **worker, id)
-            })
-            .map(|(worker, info)| (*worker, info.online, info.profiles.contains(&id)))
-            .collect();
-        let rows = workers.into_iter().enumerate();
-        let rows: Vec<_> = rows
-            .map(|(at, (worker, is_online, is_in))| {
-                let hub = self.hub.read(cx);
-                let (name, icon) = (hub.device_name(worker), logos::device(hub, worker));
-                let sign_in = (is_online && !is_in).then(|| {
-                    ui::button(("sign-in-on", at), "Sign in", Weight::Plain, cx)
-                        .aria_label(format!("Sign in on {name}"))
-                        .on_click(cx.listener(move |shell, _, window, cx| {
-                            shell.sign_in_on(worker, id, window, cx)
-                        }))
-                });
-                let standing = match (is_online, is_in) {
-                    (false, _) => "Offline",
-                    (true, true) => "Signed in",
-                    (true, false) => "",
-                };
-                Row::new(name)
-                    .icon(icon, cx)
-                    .faint(!is_online)
-                    .state(standing, cx)
-                    .show_some(sign_in)
-                    .render(cx)
-            })
-            .collect();
-        (!rows.is_empty()).then(|| section("Devices", rows))
     }
 
     pub fn new_thread_with(&mut self, id: ProfileId, window: &mut Window, cx: &mut Context<Self>) {

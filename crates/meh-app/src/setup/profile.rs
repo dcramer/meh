@@ -211,7 +211,7 @@ impl Shell {
         }
     }
 
-    pub fn sign_in_on(
+    fn sign_in_on(
         &mut self,
         worker: DeviceId,
         profile: ProfileId,

@@ -22,7 +22,6 @@ pub struct Row {
     ends: Vec<AnyElement>,
     opens: Option<(ElementId, Open)>,
     is_nested: bool,
-    is_faint: bool,
     is_a_thing: bool,
     is_refused: bool,
     is_code: bool,
@@ -114,11 +113,6 @@ impl Row {
         self
     }
 
-    pub fn faint(mut self, is_faint: bool) -> Self {
-        self.is_faint = is_faint;
-        self
-    }
-
     pub fn render(self, cx: &App) -> Stateful<Div> {
         let look = look(cx);
         let weight = if self.is_a_thing {
@@ -136,7 +130,6 @@ impl Row {
                 div()
                     .text_size(px(13.))
                     .font_weight(weight)
-                    .when(self.is_faint, |name| name.text_color(look.quiet))
                     .child(self.name.clone()),
             )
             .when(!self.detail.is_empty(), |words| {
