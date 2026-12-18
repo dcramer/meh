@@ -3,26 +3,25 @@ use crate::{
     gateway::{Gateway, GatewayError},
     home::Home,
     log_error,
-    moving::{self, again_in},
+    moving::{self, again_in, hold_still, let_go, reach, refuse},
 };
 use meh_link::{
-    api::{Expected, Moved, Settle, TakeIn, WorkerCommand},
-    client::{self, Client, ClientError, Paired, can_reach},
+    api::{Expected, Moved, Settle, TakeIn},
+    client::{self, Client, ClientError, Paired},
     keys::{DeviceKey, replace_private},
     pairing::Bytes,
     release::Version,
     shared::Op,
 };
 use meh_proto::id::DeviceId;
-use std::{collections::BTreeMap, future::Future};
 use std::{
+    collections::BTreeMap,
     io,
     path::{Path, PathBuf},
     time::Duration,
 };
 use tokio::time::timeout;
 
-const ASK: Duration = Duration::from_secs(5);
 const SETTLE: Duration = Duration::from_secs(10);
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
 const DATABASE: &str = "gateway.db";
@@ -38,52 +37,6 @@ fn incoming(home: &Home) -> PathBuf {
 
 fn before(home: &Home) -> PathBuf {
     folder(home).join("before")
-}
-
-async fn all<T: Send + 'static>(
-    asked: impl IntoIterator<Item = impl Future<Output = T> + Send + 'static>,
-) -> Vec<T> {
-    let asked: Vec<_> = asked.into_iter().map(tokio::spawn).collect();
-    let mut answers = vec![];
-    for answer in asked {
-        answers.extend(answer.await);
-    }
-    answers
-}
-
-pub(crate) fn refuse(why: String) -> GatewayError {
-    GatewayError::Worker(why)
-}
-
-async fn cut_off(gateway: &Gateway, app: DeviceId, addresses: &[String]) -> Vec<String> {
-    let asked = gateway.other_workers().into_iter().map(|(worker, name)| {
-        let addresses = addresses.to_vec();
-        let gateway = gateway.clone();
-        async move {
-            let command = WorkerCommand::CanReach { addresses };
-            let answer = timeout(ASK, gateway.ask_worker(app, worker, command)).await;
-            let cant = matches!(answer, Ok(Ok(answer)) if answer == false);
-            cant.then_some(name)
-        }
-    });
-    all(asked).await.into_iter().flatten().collect()
-}
-
-pub(crate) async fn those_that_answer(addresses: &[String]) -> Vec<String> {
-    let tried = addresses.iter().cloned().map(|address| async move {
-        let answers = can_reach(std::slice::from_ref(&address)).await;
-        answers.then_some(address)
-    });
-    all(tried).await.into_iter().flatten().collect()
-}
-
-async fn nearest_first(addresses: Vec<String>) -> Vec<String> {
-    let tried = addresses.into_iter().map(|address| async move {
-        let answers = can_reach(std::slice::from_ref(&address)).await;
-        (address, answers)
-    });
-    let (near, far): (Vec<_>, Vec<_>) = all(tried).await.into_iter().partition(|it| it.1);
-    near.into_iter().chain(far).map(|(it, _)| it).collect()
 }
 
 pub async fn move_out(
@@ -109,33 +62,12 @@ pub async fn move_out(
             new.name
         )));
     }
-    if !can_reach(&new.addresses).await {
-        let at = new.addresses.join(" or ");
-        return Err(refuse(format!("{own} can't reach {} at {at}", new.name)));
-    }
-    let cut_off = cut_off(&gateway, app, &new.addresses).await;
-    if !cut_off.is_empty() {
-        return Err(refuse(format!(
-            "{} can't reach {}. Put them on the same network, or remove what you don't use anymore",
-            cut_off.join(" and "),
-            new.name
-        )));
-    }
-    new.addresses = nearest_first(new.addresses).await;
-    gateway.hold(&new.name)?;
-    let worker = gateway.worker();
-    if worker.is_some_and(|worker| !worker.hold_turns()) {
-        gateway.carry_on();
-        return Err(refuse(format!(
-            "{own} is running a thread. Wait for it to finish, or stop it"
-        )));
-    }
+    reach::everybody_reaches(&gateway, app, &own, &new).await?;
+    new.addresses = reach::nearest_first(new.addresses).await;
+    hold_still(&gateway, &own, &new.name)?;
     let home = Home(gateway.folder().to_owned());
     if let Err(error) = hand_everything(&gateway, &home, app, &own, &mut new, ticket).await {
-        gateway.carry_on();
-        if let Some(worker) = worker {
-            worker.let_turns();
-        }
+        let_go(&gateway);
         call_off(&home, gateway.key());
         return Err(error);
     }
@@ -249,10 +181,7 @@ pub fn take_in(gateway: &Gateway, take: &TakeIn) -> Result<(), GatewayError> {
     }
     if let Err(error) = keep(gateway, &home, take) {
         let _ = std::fs::remove_dir_all(folder(&home));
-        gateway.carry_on();
-        if let Some(worker) = worker {
-            worker.let_turns();
-        }
+        let_go(gateway);
         return Err(refuse(format!("couldn't keep the gateway's data: {error}")));
     }
     again_in(Duration::from_millis(500));

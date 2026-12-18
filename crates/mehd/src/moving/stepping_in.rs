@@ -3,10 +3,7 @@ use crate::{
     gateway::{Gateway, GatewayError},
     home::Home,
     machine,
-    moving::{
-        self,
-        moving_out::{refuse, those_that_answer},
-    },
+    moving::{self, hold_still, let_go, reach::those_that_answer, refuse},
     now_ms,
 };
 use meh_link::{
@@ -44,14 +41,7 @@ pub async fn become_worker(
         let at = addresses.join(" or ");
         return Err(refuse(format!("{own} can't reach that gateway at {at}")));
     }
-    gateway.hold("another gateway")?;
-    let worker = gateway.worker();
-    if worker.is_some_and(|worker| !worker.hold_turns()) {
-        gateway.carry_on();
-        return Err(refuse(format!(
-            "{own} is running a thread. Wait for it to finish, or stop it"
-        )));
-    }
+    hold_still(&gateway, &own, "another gateway")?;
     let mut joined = Err(refuse(format!("{own} can't reach that gateway")));
     for address in &answers {
         joined = join(&home, address, &ask.code, ask.of).await;
@@ -61,10 +51,7 @@ pub async fn become_worker(
     }
     if joined.is_err() {
         moving::remove(&next_key(&home));
-        gateway.carry_on();
-        if let Some(worker) = worker {
-            worker.let_turns();
-        }
+        let_go(&gateway);
     } else {
         moving::again_in(Duration::from_millis(500));
     }

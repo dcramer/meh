@@ -273,6 +273,8 @@ Only a client of kind `app` may do this.
    for 20 seconds, so you can see if you can connect.
 2. Send `POST /v1/gateway` `{"to"}`. When it's done you get
    `{"gateway", "key", "name", "addresses", "certificate"}`. If you missed it, `moved` has the same.
+   If a worker says it can't reach the new gateway, nothing moves and the error names it. One that's off or
+   doesn't answer within 5 seconds doesn't stop the move.
 3. Go on there with the device ID and key you have. Accept only that certificate.
 
 ### To a gateway of its own
@@ -283,7 +285,7 @@ all the connections, so this works even if the new one can't reach it.
 1. Ask the new gateway: `POST /v1/gateway/expect` `{"from"}`, with the old gateway's ID. You get
    `{"to", "release", "ticket"}`. The ticket works once, for 10 minutes.
 2. Send all of step 1's answer to the old gateway: `POST /v1/gateway/out`. When it's done you get the same
-   as above.
+   as above, and workers are asked the same way first.
 
 This replaces what the new gateway keeps. Other clients that were paired only with it have to pair again. If
 anything fails before the new gateway runs with everything, both go back to what they had.

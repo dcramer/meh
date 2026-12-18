@@ -1,5 +1,5 @@
 use meh_link::{
-    api::{Expected, Index, Moved, WorkerCommand},
+    api::{Expected, Index, Linked, Moved, Order, Report, Reports, What, WorkerCommand},
     client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
     pairing::{Bytes, DeviceKind, Introduction},
@@ -25,7 +25,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio::time::timeout;
+use tokio::{task::JoinHandle, time::timeout};
 
 struct Computer {
     home: PathBuf,
@@ -91,6 +91,52 @@ impl Computer {
 
     fn device(&self) -> DeviceId {
         self.config().device
+    }
+
+    fn signal(&self, signal: &str) {
+        let running = self.running.as_ref().unwrap().id().to_string();
+        let sent = Command::new("kill").args([signal, &running]).status();
+        assert!(sent.unwrap().success());
+    }
+
+    fn client(&self) -> Client {
+        let Role::Worker { paired, .. } = self.config().role else {
+            panic!("it isn't a worker")
+        };
+        let key = DeviceKey::load_or_create(&self.home.join("device.key")).unwrap();
+        Client::new(*paired, key).unwrap()
+    }
+
+    async fn reaches_nothing_new(&mut self, tries_an_address_for: Duration) -> JoinHandle<()> {
+        self.stop();
+        let client = self.client();
+        let mut orders = client.stream::<Value>("/link/orders").await.unwrap();
+        let first = orders.next().await.unwrap();
+        let Linked { link } = serde_json::from_value(first).unwrap();
+        tokio::spawn(async move {
+            while let Ok(order) = orders.next().await {
+                let Ok(order) = serde_json::from_value::<Order>(order) else {
+                    continue;
+                };
+                let What::Worker {
+                    command: WorkerCommand::CanReach { addresses },
+                } = order.what
+                else {
+                    continue;
+                };
+                let client = client.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(tries_an_address_for * addresses.len() as u32).await;
+                    let answer = Report::Answer {
+                        order: order.id,
+                        result: Ok(json!(false)),
+                    };
+                    let reports = vec![answer];
+                    let reports = Reports { link, reports };
+                    let _ = client.post::<bool>("/link/reports", &reports).await;
+                });
+            }
+        })
     }
 
     fn keeps(&self, secret: &str) -> bool {
@@ -447,6 +493,45 @@ async fn when_it_goes_wrong_the_old_gateway_carries_on() {
     assert_eq!(offline.to_string(), "laptop is offline");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_that_would_cut_a_device_off_changes_nothing() {
+    let mut net = Net::new().await;
+    let id = net.with_secret().await;
+    let app = net.app.clone();
+    let laptop = net.laptop.reaches_nothing_new(Duration::ZERO).await;
+    let (atlas, gpu) = (net.atlas.config(), net.gpu.config());
+
+    let refused = net.move_to(gpu.device).await.unwrap_err().to_string();
+    assert!(refused.starts_with("laptop can't reach gpu"), "{refused}");
+
+    laptop.abort();
+    net.laptop.run(&[]);
+    linked(&app, &[&net.atlas, &net.gpu, &net.laptop]).await;
+    assert_eq!((net.atlas.config(), net.gpu.config()), (atlas, gpu));
+    assert!(net.atlas.keeps("hush") && !net.gpu.keeps("hush"));
+    assert!(!net.gpu.home.join("gateway.db").exists());
+    let name = "notes-cli".to_owned();
+    net.change(&app, Op::Project { id, name }).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_sleeps_or_is_off_doesnt_stop_a_move_and_comes_along() {
+    let mut net = Net::new().await;
+    let (atlas, gpu) = (net.atlas.device(), net.gpu.device());
+
+    net.laptop.signal("-STOP");
+    let moved = net.move_to(gpu).await.unwrap();
+    net.laptop.signal("-CONT");
+    net.app = Client::new(net.app.paired().with(&moved), net.key.clone()).unwrap();
+    linked(&net.app, &[&net.atlas, &net.gpu, &net.laptop]).await;
+
+    net.laptop.stop();
+    let moved = net.move_to(atlas).await.unwrap();
+    net.laptop.run(&[]);
+    net.app = Client::new(net.app.paired().with(&moved), net.key.clone()).unwrap();
+    linked(&net.app, &[&net.atlas, &net.gpu, &net.laptop]).await;
+}
+
 fn handed_over(net: &mut Net, port: u16) -> Moved {
     net.atlas.stop();
     net.gpu.stop();
@@ -733,11 +818,7 @@ async fn nothing_moves_without_being_asked_for_at_both_ends() {
     let why = refused.unwrap_err().to_string();
     assert!(why.contains("atlas can't reach maximus"), "{why}");
 
-    let Role::Worker { paired, .. } = net.gpu.config().role else {
-        panic!("gpu isn't a worker")
-    };
-    let key = DeviceKey::load_or_create(&net.gpu.home.join("device.key")).unwrap();
-    let worker = Client::new(*paired, key).unwrap();
+    let worker = net.gpu.client();
     let asks = worker.post::<Moved>("/v1/gateway/out", &expected).await;
     let why = asks.unwrap_err().to_string();
     assert!(why.contains("only an app"), "{why}");
@@ -752,6 +833,32 @@ async fn nothing_moves_without_being_asked_for_at_both_ends() {
         .post::<Moved>("/v1/gateway/out", &expected)
         .await
         .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_out_that_would_cut_a_device_off_changes_nothing() {
+    let mut net = Net::new().await;
+    net.with_secret().await;
+    let other = Another::new().await;
+    let a_lost_connection = Duration::from_secs(3);
+    let laptop = net.laptop.reaches_nothing_new(a_lost_connection).await;
+    let atlas = net.atlas.config();
+
+    let mut expected = other.expects(&net.atlas).await;
+    expected.to.addresses.push("127.0.0.1:1".into());
+    let refused = net.app.post::<Moved>("/v1/gateway/out", &expected).await;
+    let refused = refused.unwrap_err().to_string();
+    assert!(
+        refused.starts_with("laptop can't reach maximus"),
+        "{refused}"
+    );
+
+    laptop.abort();
+    net.laptop.run(&[]);
+    linked(&net.app, &[&net.atlas, &net.gpu, &net.laptop]).await;
+    assert_eq!(net.atlas.config(), atlas);
+    assert!(net.atlas.keeps("hush"));
+    other.is_as_before().await;
 }
 
 async fn sent_out(net: &mut Net, other: &mut Another) {

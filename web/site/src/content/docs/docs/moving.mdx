@@ -17,12 +17,15 @@ import Steps from "../../../drawings/Steps.astro";
 ## Moving it
 
 In **Settings > Devices**, open the device that should take over and choose **Make it the gateway…**. Both
-have to be on, with no thread running. Every other device has to be able to reach the new one, and meh doesn't check
-that for you.
+have to be on, with no thread running. Every other device has to be able to reach the new one. If one says it can't,
+nothing moves and meh names it.
+
+meh can't ask a device that's off or doesn't answer, so that doesn't stop the move. It doesn't ask your other apps and
+phones either, only the app you move it with. Check those yourself.
 
 <Steps
   steps={[
-    ["Asks", "Can the old one reach the new one?"],
+    ["Asks", "Can your devices reach the new one?"],
     ["Stops", "It takes no more changes"],
     ["Hands over", "Everything it keeps"],
     ["Steps down", "The new one answers, and the old one becomes a worker"],

@@ -1,4 +1,5 @@
 pub mod moving_out;
+mod reach;
 pub(crate) mod stepping_in;
 
 use crate::{
@@ -12,7 +13,7 @@ use crate::{
 };
 use meh_link::{
     api::{Index, Lent, Moved, WorkerCommand},
-    client::{Client, ClientError, Paired, can_reach},
+    client::{Client, ClientError, Paired},
     keys::{DeviceKey, replace_private},
     listen,
     pairing::Bytes,
@@ -255,12 +256,33 @@ fn go_back(home: &Home, before: &Before) -> bool {
     saved
 }
 
+fn refuse(why: String) -> GatewayError {
+    GatewayError::Worker(why)
+}
+
+fn hold_still(gateway: &Gateway, own: &str, goes_to: &str) -> Result<(), GatewayError> {
+    gateway.hold(goes_to)?;
+    if gateway.worker().is_none_or(|worker| worker.hold_turns()) {
+        return Ok(());
+    }
+    gateway.carry_on();
+    Err(refuse(format!(
+        "{own} is running a thread. Wait for it to finish, or stop it"
+    )))
+}
+
+fn let_go(gateway: &Gateway) {
+    gateway.carry_on();
+    if let Some(worker) = gateway.worker() {
+        worker.let_turns();
+    }
+}
+
 pub async fn hand_over(
     gateway: Gateway,
     device: DeviceId,
     to: DeviceId,
 ) -> Result<Moved, GatewayError> {
-    let refuse = |why: String| GatewayError::Worker(why);
     let (own, name) = gateway.may_move(device, to)?;
     let command = WorkerCommand::CouldHost;
     let found = timeout(ASK, gateway.ask_worker(device, to, command)).await;
@@ -270,20 +292,8 @@ pub async fn hand_over(
     if new.gateway != to {
         return Err(refuse(format!("{name} didn't say who it is")));
     }
-    if !can_reach(&new.addresses).await {
-        let at = new.addresses.join(" or ");
-        return Err(refuse(format!(
-            "{own} can't reach {name} at {at}. Your devices have to be able to, too"
-        )));
-    }
-    gateway.hold(&name)?;
-    let worker = gateway.worker();
-    if worker.is_some_and(|worker| !worker.hold_turns()) {
-        gateway.carry_on();
-        return Err(refuse(format!(
-            "{own} is running a thread. Wait for it to finish, or stop it"
-        )));
-    }
+    reach::everybody_reaches(&gateway, device, &own, &new).await?;
+    hold_still(&gateway, &own, &name)?;
     let result = async {
         let _renewing = gateway.renewing().await;
         gateway.note_move(device, &name);
@@ -315,10 +325,7 @@ pub async fn hand_over(
     }
     .await;
     if let Err(error) = result {
-        gateway.carry_on();
-        if let Some(worker) = worker {
-            worker.let_turns();
-        }
+        let_go(&gateway);
         return Err(error);
     }
     pass_it_on(&gateway, &new).await;
