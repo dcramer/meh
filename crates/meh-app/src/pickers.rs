@@ -358,7 +358,6 @@ mod tests {
             efforts: vec!["low".into(), "xhigh".into()],
             default_effort: usual.map(str::to_owned),
             is_default: true,
-            needs: None,
         }
     }
 

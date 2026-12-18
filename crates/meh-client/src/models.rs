@@ -47,7 +47,6 @@ mod tests {
                 efforts: vec![],
                 default_effort: None,
                 is_default: false,
-                needs: None,
             })
             .collect();
         let (newest, older) = newest_and_older(&models);

@@ -64,9 +64,8 @@ function mehTools({ thread, tools, instructions }) {
   return { type: 'sdk', name: 'meh', instance: server };
 }
 
-function servers({ claude, program, servers, env }) {
-  const inherited = claude.takes_servers_on_stdin ? { env } : {};
-  const one = (name) => [name, { type: 'stdio', command: program, args: ['mcp', name], ...inherited }];
+function servers({ program, servers, env }) {
+  const one = (name) => [name, { type: 'stdio', command: program, args: ['mcp', name], env }];
   return Object.fromEntries((servers ?? []).map(one));
 }
 
@@ -83,7 +82,7 @@ function saysWhenAToolIsDone(thread) {
 
 const SIGNS_IN = /^CLAUDE_CODE_(USE_|SKIP_\w+_AUTH$|OAUTH_|API_KEY_|CLIENT_)/;
 
-function environment({ claude, config_dir, as_it_is, on_plan, api_key, env }) {
+function environment({ config_dir, as_it_is, on_plan, api_key, env }) {
   const result = { ...process.env, ...env };
   const inClaudeCode = 'CLAUDECODE' in result;
   for (const name of Object.keys(result)) {
@@ -126,17 +125,12 @@ const ANTHROPICS_OWN_ADDRESS = 'https://api.anthropic.com';
 const keepsToOneAccount = ({ as_it_is, on_plan }) => !as_it_is || on_plan;
 
 function paying(params) {
-  const { claude, as_it_is, api_key } = params;
-  const settingsDelivery = claude.takes_settings_on_stdin ? 'initialize' : 'argv';
-  if (!keepsToOneAccount(params)) return { settingsDelivery };
-  if (api_key && !claude.takes_settings_on_stdin) {
-    return { env: { CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: '1' }, settingsDelivery };
-  }
+  const { as_it_is, api_key } = params;
   const env = Object.fromEntries(OTHER_WAYS_TO_PAY.map((name) => [name, '']));
   env.ANTHROPIC_BASE_URL = ANTHROPICS_OWN_ADDRESS;
   if (!as_it_is) env.CLAUDE_CODE_OAUTH_TOKEN = '';
   if (api_key) env.ANTHROPIC_API_KEY = api_key;
-  return { settings: { apiKeyHelper: '', env }, settingsDelivery };
+  return env;
 }
 
 const PROXIES = ['HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY'];
@@ -179,22 +173,15 @@ function networkOfThePerson({ config_dir }) {
   const wouldCatchLocalhostInCurl = !hasExceptions && !own.http_proxy;
   if (wouldCatchLocalhostInCurl) proxies.http_proxy = '';
   return {
-    proxies,
-    others: {
-      ...(hasExceptions && Object.fromEntries(sameInBothSpellings('NO_PROXY'))),
-      [CERTIFICATE_CHECKS]: own[CERTIFICATE_CHECKS] ?? '',
-    },
+    ...proxies,
+    ...(hasExceptions && Object.fromEntries(sameInBothSpellings('NO_PROXY'))),
+    [CERTIFICATE_CHECKS]: own[CERTIFICATE_CHECKS] ?? '',
   };
 }
 
-function payingInARepository(params) {
-  const account = paying(params);
-  const { proxies, others } = networkOfThePerson(params);
-  const mayHoldAPassword = Object.values(proxies).some(Boolean);
-  if (account.settings && (params.claude.takes_settings_on_stdin || !mayHoldAPassword)) {
-    Object.assign(account.settings.env, proxies, others);
-  }
-  return account;
+function settingsOver(params) {
+  if (!keepsToOneAccount(params)) return undefined;
+  return { apiKeyHelper: '', env: { ...paying(params), ...networkOfThePerson(params) } };
 }
 
 const MAY_SET = new Set([
@@ -228,16 +215,16 @@ function claudeCode({ prompt, options }) {
 }
 
 function open(params) {
-  const { env, ...account } = payingInARepository(params);
   const inbox = new Inbox();
   const claude = claudeCode({
     prompt: inbox,
     options: {
-      pathToClaudeCodeExecutable: params.claude.path,
-      mcpServersDelivery: params.claude.takes_servers_on_stdin ? 'initialize' : 'argv',
+      pathToClaudeCodeExecutable: params.claude_code,
+      mcpServersDelivery: 'initialize',
       cwd: params.folder,
-      env: { ...environment(params), ...env },
-      ...account,
+      env: environment(params),
+      settings: settingsOver(params),
+      settingsDelivery: 'initialize',
       model: params.model ?? undefined,
       effort: params.effort ?? undefined,
       resume: params.resume ?? undefined,

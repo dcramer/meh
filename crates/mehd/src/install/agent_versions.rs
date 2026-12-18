@@ -11,64 +11,15 @@ use tokio::process::Command;
 const PATIENCE: Duration = Duration::from_secs(20);
 const A_MOMENT: Duration = Duration::from_millis(20);
 
-pub const TAKES_SERVERS_ON_STDIN: Version = Version::new(2, 1, 326);
-pub const TAKES_SETTINGS_ON_STDIN: Version = Version::new(2, 1, 327);
+const KEEPS_TO_ONE_ACCOUNT_AND_SAYS_A_SESSION_IS_GONE: Version = Version::new(2, 1, 334);
 const ONE_PROCESS_LEAVES_ANOTHERS_THREADS_ALONE: Version = Version::new(1, 5, 28);
-
-struct Needs {
-    alias: &'static str,
-    model: &'static str,
-    version: Version,
-}
-
-const CLAUDE_MODELS: [Needs; 5] = [
-    Needs {
-        alias: "opus",
-        model: "claude-opus-5-5",
-        version: Version::new(2, 1, 280),
-    },
-    Needs {
-        alias: "sonnet",
-        model: "claude-sonnet-5-5",
-        version: Version::new(2, 1, 284),
-    },
-    Needs {
-        alias: "haiku",
-        model: "claude-haiku-5-5",
-        version: Version::new(2, 1, 293),
-    },
-    Needs {
-        alias: "fable",
-        model: "claude-fable-5-2",
-        version: Version::new(2, 1, 321),
-    },
-    Needs {
-        alias: "claude-fable-5-1",
-        model: "claude-fable-5-1",
-        version: Version::new(2, 1, 257),
-    },
-];
 
 pub fn oldest(of: Harness) -> Version {
     match of {
-        Harness::ClaudeCode => Version::new(2, 1, 219),
+        Harness::ClaudeCode => KEEPS_TO_ONE_ACCOUNT_AND_SAYS_A_SESSION_IS_GONE,
         Harness::Codex => Version::new(0, 150, 0),
         Harness::Antigravity => ONE_PROCESS_LEAVES_ANOTHERS_THREADS_ALONE,
     }
-}
-
-fn needs(of: Harness, model: &str) -> Option<&'static Needs> {
-    let model = model.trim_end_matches("[1m]");
-    let is_it = |needs: &&Needs| model == needs.alias || model.starts_with(needs.model);
-    CLAUDE_MODELS
-        .iter()
-        .find(is_it)
-        .filter(|_| of == Harness::ClaudeCode)
-}
-
-pub fn needed(of: Harness, model: Option<&str>) -> Version {
-    let model = model.and_then(|model| needs(of, model));
-    model.map_or(oldest(of), |needs| needs.version)
 }
 
 pub fn read(said: &str) -> Option<Version> {
@@ -126,27 +77,6 @@ pub mod tests {
         );
         assert_eq!(read("1.5.32\n").as_deref(), Some("1.5.32"));
         assert_eq!(read("Volta error: Node is not available"), None);
-    }
-
-    #[test]
-    fn a_new_model_needs_a_new_agent_however_its_asked_for() {
-        let claude = |model| needed(Harness::ClaudeCode, Some(model)).to_string();
-        for model in ["opus", "opus[1m]", "claude-opus-5-5", "claude-opus-5-5[1m]"] {
-            assert_eq!(claude(model), "2.1.280", "{model}");
-        }
-        assert_eq!(claude("claude-haiku-5-5-20261101"), "2.1.293");
-        for model in ["default", "claude-opus-5", "something-new"] {
-            assert_eq!(claude(model), "2.1.219", "{model}");
-        }
-        let codex = needed(Harness::Codex, Some("opus"));
-        assert_eq!(codex, oldest(Harness::Codex));
-    }
-
-    #[test]
-    fn no_model_needs_less_than_meh_does() {
-        for needs in &CLAUDE_MODELS {
-            assert!(needs.version >= oldest(Harness::ClaudeCode));
-        }
     }
 
     #[cfg(target_os = "linux")]

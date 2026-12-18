@@ -141,7 +141,6 @@ impl Launcher for Echoes {
             efforts: vec!["low".into(), "high".into()],
             default_effort: Some("high".into()),
             is_default: true,
-            needs: None,
         };
         if sign_in.as_it_is {
             let way = *self.way.lock().unwrap();
@@ -265,6 +264,10 @@ async fn a_computer_has_only_the_agents_you_use() {
     launcher.0.lock().unwrap().installed.remove(&Harness::Codex);
     desk.use_agent(Harness::Codex, true);
     let said = "Codex isn't installed yet: couldn't reach nodejs.org. It keeps trying";
+    assert_eq!(desk.info().problems, [said]);
+    launcher.0.lock().unwrap().outdated.insert(Harness::Codex);
+    desk.show_agents();
+    let said = "Codex is too old: couldn't reach nodejs.org. It keeps trying";
     assert_eq!(desk.info().problems, [said]);
 
     desk.use_agent(Harness::Codex, false);

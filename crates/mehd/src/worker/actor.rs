@@ -916,8 +916,6 @@ impl Actor {
     }
 
     async fn launch_and_send(&mut self, content: &[Block], queued: Option<Queued>) {
-        let model = &self.summary.choice.model;
-        self.agent.take_if(|(agent, _)| !agent.can_run(model));
         let (mut is_new, mut so_far) = (false, None);
         if self.agent.is_none() {
             match self.start_agent(content, queued.is_none()).await {

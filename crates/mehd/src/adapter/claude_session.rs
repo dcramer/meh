@@ -5,13 +5,7 @@ use super::{
     title,
 };
 use crate::rpc::{self, Incoming, NOT_FOUND, Peer, RpcError};
-use crate::{
-    install::{
-        Program,
-        agent_versions::{TAKES_SERVERS_ON_STDIN, TAKES_SETTINGS_ON_STDIN},
-    },
-    now_ms,
-};
+use crate::{install::Program, now_ms};
 use meh_proto::{
     content::{Block, Data},
     event::ModelChoice,
@@ -67,14 +61,6 @@ fn new_session_id() -> String {
     .join("-")
 }
 
-fn about(claude: &Program) -> Value {
-    json!({
-        "path": claude.path,
-        "takes_servers_on_stdin": claude.is_at_least(TAKES_SERVERS_ON_STDIN),
-        "takes_settings_on_stdin": claude.is_at_least(TAKES_SETTINGS_ON_STDIN),
-    })
-}
-
 impl Sidecar {
     pub fn launch(node: &Path, script: &Path, host: Arc<dyn Host>) -> std::io::Result<Self> {
         let mut process = Command::new(node)
@@ -122,7 +108,7 @@ impl Sidecar {
         claude: &Program,
         sign_in: &SignIn,
     ) -> Result<(Option<Account>, Vec<Model>), RpcError> {
-        let params = json!({"claude": about(claude), "config_dir": sign_in.home,
+        let params = json!({"claude_code": claude.path, "config_dir": sign_in.home,
             "as_it_is": sign_in.as_it_is, "api_key": sign_in.api_key});
         let reply = self.peer.request("inspect", params).await?;
         let models = reply["models"]
@@ -153,7 +139,7 @@ impl Sidecar {
         let session = launch.resume.clone().unwrap_or_else(new_session_id);
         let fresh = launch.resume.is_none().then_some(&session);
         let params = json!({
-            "claude": about(claude),
+            "claude_code": claude.path,
             "thread": launch.thread,
             "title": launch.title,
             "folder": launch.folder,
@@ -406,7 +392,6 @@ fn read_model(model: &Value) -> Option<Model> {
             .filter_map(|e| e.as_str().map(str::to_owned))
             .collect(),
         default_effort: None,
-        needs: None,
     })
 }
 

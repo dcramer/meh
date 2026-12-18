@@ -6,7 +6,7 @@ use crate::{
     door::{Door, Owner},
     gateway::{Gateway, http},
     home::Home,
-    install::{self, Installer, agent_versions::oldest},
+    install::{self, Installer},
     link, load, log_error,
     moving::{self, moving_out, stepping_in},
     now_ms,
@@ -352,7 +352,7 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
         let mut installing = JoinSet::new();
         for of in used.iter().copied() {
             let installer = installer.clone();
-            installing.spawn(async move { (of, installer.need(of, oldest(of)).await) });
+            installing.spawn(async move { (of, installer.need(of).await) });
         }
         let mut ready = true;
         for (of, done) in installing.join_all().await {

@@ -290,26 +290,6 @@ impl Shell {
         }
     }
 
-    fn updates_first(&self, cx: &App) -> Option<String> {
-        let index = &self.hub.read(cx).index;
-        let (worker, profile) = match self.at {
-            At::Thread(thread) => {
-                let listed = index.threads.get(&thread)?;
-                (listed.worker, listed.summary.profile)
-            }
-            At::New(Some(project)) => {
-                let start = &self.composer.start;
-                (start.worker(index, project)?, start.profile?)
-            }
-            _ => return None,
-        };
-        let choice = self.choice(cx)?;
-        let mut models = self.models_of(profile).iter();
-        let model = models.find(|model| model.id == choice.model)?;
-        let harness = index.state.profiles.get(&profile)?.harness;
-        compose::updates_first(index, worker, harness, model)
-    }
-
     pub fn models_of(&self, profile: ProfileId) -> &[Model] {
         self.models.get(&profile).map_or(&[], Vec::as_slice)
     }
@@ -910,7 +890,6 @@ impl Shell {
                 .or_else(|| self.why_no_agent_is_ready(cx)),
             _ => None,
         });
-        let notice = notice.or_else(|| self.updates_first(cx));
         self.can_join = notice.is_none();
         let joined = self.can_join && (self.has_a_queue(cx) || self.question(cx).is_some());
         let number = self.number_typed(cx);

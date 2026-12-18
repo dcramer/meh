@@ -38,7 +38,6 @@ struct Script {
     broken: bool,
     wont_listen: bool,
     gone: Vec<String>,
-    too_old_for: Option<String>,
     panics: usize,
     wont_stop: bool,
     has_no_accounts: bool,
@@ -131,9 +130,6 @@ impl Agent for Fake {
     fn answer(&self, _: QuestionId, answer: &str) -> std::result::Result<(), String> {
         self.hear("answer", &[Block::text(answer)]);
         Ok(())
-    }
-    fn can_run(&self, model: &str) -> bool {
-        self.0.lock().unwrap().too_old_for.as_deref() != Some(model)
     }
 }
 
@@ -1369,37 +1365,6 @@ async fn an_agent_that_steers_at_once_gets_a_message_in_the_middle_of_a_step() {
     let summary = bench.until(is_delivered).await;
     assert!(summary.running, "it's still the same turn");
     assert_eq!(bench.fake.heard(), ["send one", "steer two"]);
-}
-
-#[tokio::test]
-async fn a_model_the_running_agent_is_too_old_for_starts_a_newer_one() {
-    let mut bench = Bench::new();
-    let thread = bench.thread("one").await;
-    let choice = |model: &str| ModelChoice {
-        model: model.into(),
-        effort: None,
-    };
-    for (model, launches) in [("same-agent", 1), ("newer", 2)] {
-        bench.started().await;
-        bench.fake.say(finished(TurnEnd::Finished));
-        bench
-            .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
-            .await;
-        bench.fake.0.lock().unwrap().too_old_for = Some("newer".into());
-        bench.worker.choose(thread, choice(model)).await.unwrap();
-        let again = vec![Block::text(model)];
-        bench.worker.send(thread, again, None).await.unwrap();
-        bench.started().await;
-        let made = bench.fake.0.lock().unwrap().launches.clone();
-        assert_eq!(made.len(), launches, "{model}");
-        bench.fake.say(EventKind::TurnStarted);
-    }
-    let made = bench.fake.0.lock().unwrap().launches.clone();
-    assert_eq!(
-        made[1].as_deref(),
-        Some("session-1"),
-        "it goes on from there"
-    );
 }
 
 #[tokio::test]

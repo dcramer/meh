@@ -74,9 +74,6 @@ pub trait Agent: Send + Sync {
     fn close(&self) -> Reply<'_, ()>;
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()>;
     fn answer(&self, question: QuestionId, answer: &str) -> Result<(), String>;
-    fn can_run(&self, _model: &str) -> bool {
-        true
-    }
     fn is_signed_in(&self) -> bool {
         true
     }

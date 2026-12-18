@@ -2,7 +2,6 @@ use crate::words::Room;
 use meh_link::{
     api::{Index, WorkerInfo},
     place, recent,
-    release::Version,
     shared::Where,
 };
 use meh_proto::{
@@ -416,24 +415,6 @@ pub fn notice(index: &Index, project: ProjectId, start: &Start) -> Option<String
     })
 }
 
-pub fn updates_first(
-    index: &Index,
-    worker: DeviceId,
-    harness: Harness,
-    model: &Model,
-) -> Option<String> {
-    let needed: Version = model.needs.as_ref()?.parse().ok()?;
-    let has = index.workers.get(&worker)?.versions.get(harness.name())?;
-    if has.version.parse::<Version>().ok()? >= needed {
-        return None;
-    }
-    Some(format!(
-        "Updates {} on {} first.",
-        harness.name(),
-        name(index, worker)
-    ))
-}
-
 pub fn sign_outs(index: &Index, profile: ProfileId) -> Vec<(String, String)> {
     let mut by_command: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for (id, info) in &index.workers {
@@ -538,7 +519,7 @@ mod tests {
     use super::*;
     use crate::sidebar::tests::Bench;
     use meh_link::{
-        api::{AgentVersion, WorkerInfo},
+        api::WorkerInfo,
         keys::DeviceKey,
         pairing::DeviceKind,
         shared::{Device, Profile},
@@ -987,7 +968,6 @@ mod tests {
             efforts: vec!["high".into()],
             default_effort: Some("high".into()),
             is_default,
-            needs: None,
         };
         let both = [model("a", false), model("b", true)];
         let of = |bench: &Bench, models| choice(&bench.index, project, id, models);
@@ -1042,34 +1022,6 @@ mod tests {
             there,
             [where_("Home", "claude auth logout"), where_("Work", "x")]
         );
-    }
-
-    #[test]
-    fn a_new_model_on_an_old_agent_is_said_before_sending() {
-        let (mut bench, id) = (Bench::new(), DeviceId::made_at(1));
-        let mut has = |version: &str| {
-            let about = AgentVersion {
-                version: version.into(),
-            };
-            let info = WorkerInfo {
-                versions: [("Claude Code".to_owned(), about)].into(),
-                ..WorkerInfo::default()
-            };
-            bench.index.workers.insert(id, info);
-            let model = Model {
-                id: "opus".into(),
-                name: "Opus".into(),
-                description: String::new(),
-                efforts: vec![],
-                default_effort: None,
-                is_default: false,
-                needs: Some("2.1.280".into()),
-            };
-            updates_first(&bench.index, id, Harness::ClaudeCode, &model)
-        };
-        let old = has("2.1.257");
-        assert_eq!(old.unwrap(), "Updates Claude Code on A device first.");
-        assert_eq!(has("2.1.280"), None);
     }
 
     #[test]

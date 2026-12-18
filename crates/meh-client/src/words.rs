@@ -371,7 +371,6 @@ mod tests {
             efforts: vec![],
             default_effort: None,
             is_default: false,
-            needs: None,
         };
         let readings = [
             reading("all", "week", 10.0, NOW + DAY),

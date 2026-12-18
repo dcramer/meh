@@ -306,7 +306,6 @@ fn read_model(model: &Value) -> Option<Model> {
             .collect(),
         default_effort: text("defaultReasoningEffort"),
         is_default: model["isDefault"] == true,
-        needs: None,
     })
 }
 

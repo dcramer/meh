@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     door::Door,
-    install::{self, Installer, Program, agent_versions},
+    install::{self, Installer, Program},
     processes::Environment,
     rpc::{Incoming, Peer, RpcError},
     tools::definitions::INSTRUCTIONS,
@@ -39,10 +39,12 @@ pub struct Programs {
 }
 
 impl Programs {
-    async fn need(&self, of: Harness, model: Option<&str>) -> Result<Program, String> {
-        let needed = agent_versions::needed(of, model);
-        let done = self.installer.need(of, needed).await;
-        done.map_err(|error| format!("couldn't install {}: {error}", of.name()))
+    async fn need(&self, of: Harness) -> Result<Program, String> {
+        self.installer.need(of).await.map_err(|error| {
+            let is_outdated = self.installer.now().outdated.contains(&of);
+            let what = if is_outdated { "update" } else { "install" };
+            format!("couldn't {what} {}: {error}", of.name())
+        })
     }
 
     fn ready(&self, of: Harness) -> Result<Program, String> {
@@ -53,8 +55,7 @@ impl Programs {
 
 struct Started {
     agent: Box<dyn Agent>,
-    of: Harness,
-    program: Program,
+    _keeps_its_files: Program,
 }
 
 impl Agent for Started {
@@ -64,11 +65,6 @@ impl Agent for Started {
 
     fn capabilities(&self) -> Capabilities {
         self.agent.capabilities()
-    }
-
-    fn can_run(&self, model: &str) -> bool {
-        let needed = agent_versions::needed(self.of, Some(model));
-        self.program.is_at_least(needed)
     }
 
     fn send<'a>(&'a mut self, content: &'a [Block], choice: &'a ModelChoice) -> Reply<'a, ()> {
@@ -193,8 +189,8 @@ impl Agents {
     }
 
     async fn ask(&self, harness: Harness, sign_in: &SignIn) -> Result<Inspected, String> {
-        self.programs.need(harness, None).await?;
-        let (account, mut models) = match harness {
+        self.programs.need(harness).await?;
+        let inspected = match harness {
             Harness::ClaudeCode => {
                 let sidecar = self.sidecar().await?;
                 let claude = self.programs.ready(harness)?;
@@ -227,12 +223,7 @@ impl Agents {
                 (account, models)
             }
         };
-        for model in &mut models {
-            let needed = agent_versions::needed(harness, Some(&model.id));
-            let is_more = needed > agent_versions::oldest(harness);
-            model.needs = is_more.then(|| needed.to_string());
-        }
-        Ok((account, models))
+        Ok(inspected)
     }
 
     async fn sidecar(&self) -> Result<Arc<Sidecar>, String> {
@@ -248,8 +239,7 @@ impl Agents {
 
     async fn start(&self, launch: Launch) -> Result<Running, NotStarted> {
         let (harness, sign_in) = self.profile(launch.profile)?;
-        let model = Some(launch.choice.model.as_str());
-        let program = self.programs.need(harness, model).await?;
+        let program = self.programs.need(harness).await?;
         let environment = self.door.environment(launch.thread, launch.port);
         let (agent, outputs): Running = match harness {
             Harness::ClaudeCode => {
@@ -321,8 +311,11 @@ impl Agents {
                 }
             }
         };
-        let of = harness;
-        Ok((Box::new(Started { agent, of, program }), outputs))
+        let started = Started {
+            agent,
+            _keeps_its_files: program,
+        };
+        Ok((Box::new(started), outputs))
     }
 
     async fn is_really_gone(
@@ -517,7 +510,7 @@ impl Launcher for Agents {
     }
 
     fn install(&self, harness: Harness) -> Reply<'_, ()> {
-        Box::pin(async move { self.programs.need(harness, None).await.map(drop) })
+        Box::pin(async move { self.programs.need(harness).await.map(drop) })
     }
 
     fn inspect<'a>(&'a self, harness: Harness, sign_in: &'a SignIn) -> Reply<'a, Inspected> {
@@ -564,6 +557,31 @@ fn for_a_shell(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::install::{Sources, agent_versions::tests::pretend};
+
+    #[tokio::test]
+    async fn a_thread_that_cant_start_says_whether_its_agent_is_missing_or_too_old() {
+        let folder = std::env::temp_dir().join(format!("meh-behind-{:x}", rand::random::<u64>()));
+        let mut sources = Sources::default();
+        sources.npm.at = "http://127.0.0.1:1".to_owned();
+        let node = folder.join("node");
+        let programs = Programs {
+            openai: String::new(),
+            installer: Arc::new(Installer::new(folder.clone(), node, sources)),
+        };
+        let why = async || programs.need(Harness::Codex).await.unwrap_err();
+        assert_eq!(
+            why().await,
+            "couldn't install Codex: couldn't reach 127.0.0.1"
+        );
+        let old = folder.join("codex-0.149.0/vendor/here/bin");
+        pretend(&old, "codex", "exit 1");
+        assert_eq!(
+            why().await,
+            "couldn't update Codex: couldn't reach 127.0.0.1"
+        );
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn signing_out_is_one_command_for_the_folder_it_was_made_in() {

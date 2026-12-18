@@ -244,7 +244,6 @@ async fn models(peer: &Peer, session: &str, options: Value) -> Result<Vec<Model>
             efforts: efforts.map(str::to_owned).collect(),
             default_effort: current(&with_it, EFFORT),
             is_default,
-            needs: None,
             id,
         });
     }

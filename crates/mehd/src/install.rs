@@ -69,6 +69,8 @@ pub enum InstallError {
     Broken(String),
     #[error("it isn't in the folder MEH_AGENTS points at")]
     NotGiven,
+    #[error("MEH_AGENTS points at {has}, and meh needs {needs}")]
+    GivenTooOld { has: Version, needs: Version },
     #[error("{0}")]
     Failed(String),
     #[error(transparent)]
@@ -200,6 +202,7 @@ pub fn programs(home: &Home) -> Programs {
 pub struct Agents {
     pub installed: BTreeSet<Harness>,
     pub installing: BTreeSet<Harness>,
+    pub outdated: BTreeSet<Harness>,
     pub failed: BTreeMap<Harness, String>,
     pub versions: BTreeMap<Harness, AgentVersion>,
 }
@@ -212,8 +215,8 @@ pub struct Program {
 }
 
 impl Program {
-    pub fn is_at_least(&self, version: Version) -> bool {
-        self.version.is_none_or(|own| own >= version)
+    fn too_old_for_meh(&self, of: Harness) -> Option<Version> {
+        self.version.filter(|own| *own < oldest(of))
     }
 }
 
@@ -324,19 +327,22 @@ impl Installer {
         })
     }
 
-    fn find(&self, of: Harness, needed: Version) -> Option<Program> {
-        let program = if self.given {
+    fn own(&self, of: Harness) -> Option<Program> {
+        if self.given {
             given(&self.all, of)
         } else {
             self.copy(of)
-        };
-        program
-            .filter(|program| program.is_at_least(needed))
-            .filter(|_| of != Harness::ClaudeCode || self.sidecar().is_file())
+        }
     }
 
     pub fn ready(&self, of: Harness) -> Option<Program> {
-        self.find(of, oldest(of))
+        self.own(of)
+            .filter(|program| program.too_old_for_meh(of).is_none())
+            .filter(|_| of != Harness::ClaudeCode || self.sidecar().is_file())
+    }
+
+    fn too_old(&self, of: Harness) -> Option<Version> {
+        self.own(of)?.too_old_for_meh(of)
     }
 
     fn settle(&self) {
@@ -350,10 +356,15 @@ impl Installer {
             Some((*of, about))
         });
         let versions: BTreeMap<_, _> = versions.collect();
+        let outdated = Harness::ALL
+            .into_iter()
+            .filter(|of| self.too_old(*of).is_some());
+        let outdated: BTreeSet<_> = outdated.collect();
         self.now.send_if_modified(|now| {
             let before = now.clone();
             now.installed = ready.keys().copied().collect();
             now.versions = versions;
+            now.outdated = outdated;
             *now != before
         });
     }
@@ -385,65 +396,69 @@ impl Installer {
         });
     }
 
-    pub async fn need(&self, of: Harness, needed: Version) -> Result<Program> {
-        if let Some(program) = self.find(of, needed) {
-            self.settle();
-            return Ok(program);
-        }
-        if self.given {
-            return Err(InstallError::NotGiven);
-        }
-        self.expect(&[of].into());
-        let mut looked = self.turn(of).lock().await;
-        let done = self.bring(of, needed, &mut looked).await;
-        self.settle();
-        self.now.send_modify(|now| {
-            now.installing.remove(&of);
-            match &done {
-                Err(error) if !now.installed.contains(&of) => {
-                    drop(now.failed.insert(of, error.to_string()));
-                }
-                _ => drop(now.failed.remove(&of)),
+    pub async fn need(&self, of: Harness) -> Result<Program> {
+        let done = match self.ready(of) {
+            Some(program) => Ok(program),
+            None if self.given => Err(self.what_the_folder_lacks(of)),
+            None => {
+                self.expect(&[of].into());
+                let mut looked = self.turn(of).lock().await;
+                self.bring(of, &mut looked).await
             }
+        };
+        self.settle();
+        self.now.send_if_modified(|now| {
+            let was_installing = now.installing.remove(&of);
+            let failed = done.as_ref().err().map(ToString::to_string);
+            let before = match failed.clone() {
+                Some(why) => now.failed.insert(of, why),
+                None => now.failed.remove(&of),
+            };
+            was_installing || before != failed
         });
         done
     }
 
-    async fn bring(
-        &self,
-        of: Harness,
-        needed: Version,
-        looked: &mut Option<Instant>,
-    ) -> Result<Program> {
+    fn what_the_folder_lacks(&self, of: Harness) -> InstallError {
+        let needs = oldest(of);
+        self.too_old(of)
+            .map_or(InstallError::NotGiven, |has| InstallError::GivenTooOld {
+                has,
+                needs,
+            })
+    }
+
+    async fn bring(&self, of: Harness, looked: &mut Option<Instant>) -> Result<Program> {
         if of == Harness::ClaudeCode {
             self.install_sidecar().await?;
         }
-        if let Some(program) = self.find(of, needed) {
+        if let Some(program) = self.ready(of) {
             return Ok(program);
         }
-        self.get_newest(of, needed, looked).await?;
-        let program = self.find(of, needed);
+        self.get_newest(of, looked).await?;
+        let program = self.ready(of);
         program.ok_or_else(|| InstallError::Broken(of.name().to_owned()))
     }
 
-    async fn get_newest(
-        &self,
-        of: Harness,
-        needed: Version,
-        looked: &mut Option<Instant>,
-    ) -> Result<()> {
+    fn waiting_and_new_enough(&self, of: Harness) -> Option<(Version, String)> {
+        let most = self.most(of);
+        let may_run =
+            |version: Version| version >= oldest(of) && most.is_none_or(|most| version <= most);
+        let mut waiting = self.waiting(of).into_iter();
+        waiting.rfind(|(version, _)| may_run(*version))
+    }
+
+    async fn get_newest(&self, of: Harness, looked: &mut Option<Instant>) -> Result<()> {
+        if let Some((version, next)) = self.waiting_and_new_enough(of) {
+            let copy = self.all.join(copy_name(of, version));
+            return Ok(tokio::fs::rename(self.all.join(next), copy).await?);
+        }
         let newest = self.newest(of).await?;
         *looked = Some(Instant::now());
-        if newest < needed {
+        if newest < oldest(of) {
             return Err(InstallError::NothingNewer(newest));
         }
-        let waiting = self.all.join(next_name(of, newest));
-        if waiting.is_dir() {
-            tokio::fs::rename(waiting, self.all.join(copy_name(of, newest))).await?;
-        } else {
-            self.fetch(of, newest, &copy_name(of, newest)).await?;
-        }
-        Ok(())
+        self.fetch(of, newest, &copy_name(of, newest)).await
     }
 
     async fn fetch(&self, of: Harness, version: Version, name: &str) -> Result<()> {
@@ -987,8 +1002,8 @@ mod tests {
             names
         }
 
-        async fn need(&self, version: Version) -> Program {
-            self.installer.need(CODEX, version).await.unwrap()
+        async fn need(&self) -> Program {
+            self.installer.need(CODEX).await.unwrap()
         }
     }
 
@@ -1001,40 +1016,22 @@ mod tests {
     #[tokio::test]
     async fn a_missing_one_is_installed_and_stays() {
         let bench = Bench::new().await;
-        assert_eq!(bench.need(oldest(CODEX)).await.version, Some(NEW));
+        assert_eq!(bench.need().await.version, Some(NEW));
         assert_eq!(bench.folders(), ["codex-0.200.0"]);
         assert_eq!(bench.installer.now().installed, [CODEX].into());
 
         let asked = bench.npm.asked.lock().unwrap().len();
-        drop(bench.need(oldest(CODEX)).await);
+        drop(bench.need().await);
         assert_eq!(bench.npm.asked.lock().unwrap().len(), asked);
         bench.installer.keep_only(&[CODEX].into()).await;
         assert_eq!(bench.folders(), ["codex-0.200.0"]);
     }
 
     #[tokio::test]
-    async fn a_model_that_needs_a_newer_one_doesnt_wait_for_the_daily_look() {
-        let bench = Bench::new().await;
-        drop(bench.need(oldest(CODEX)).await);
-        let more = bench.installer.need(CODEX, NEWER).await.unwrap_err();
-        assert_eq!(
-            more.to_string(),
-            "the newest one there is, 0.200.0, is too old"
-        );
-        let now = bench.installer.now();
-        assert!(now.failed.is_empty(), "the others still work: {now:?}");
-
-        *bench.npm.newest.lock().unwrap() = NEWER;
-        assert_eq!(bench.need(NEWER).await.version, Some(NEWER));
-        bench.installer.keep_only(&[CODEX].into()).await;
-        assert_eq!(bench.folders(), ["codex-0.201.0"]);
-    }
-
-    #[tokio::test]
     async fn it_is_updated_once_nothing_runs_on_it() {
         let bench = Bench::new().await;
         let installer = &bench.installer;
-        let running = bench.need(NEW).await;
+        let running = bench.need().await;
         *bench.npm.newest.lock().unwrap() = NEWER;
         installer.update(CODEX, true, true).await.unwrap();
         assert_eq!(bench.folders(), ["codex-0.200.0"], "it looks once a day");
@@ -1045,13 +1042,13 @@ mod tests {
 
         installer.update(CODEX, true, false).await.unwrap();
         assert_eq!(bench.folders(), ["codex-0.200.0", "next-codex-0.201.0"]);
-        assert_eq!(bench.need(oldest(CODEX)).await.version, Some(NEW));
+        assert_eq!(bench.need().await.version, Some(NEW));
         installer.keep_only(&[CODEX].into()).await;
         assert_eq!(bench.folders().len(), 2, "both stay");
 
         installer.update(CODEX, true, true).await.unwrap();
         assert_eq!(bench.folders(), ["codex-0.200.0", "codex-0.201.0"]);
-        assert_eq!(bench.need(oldest(CODEX)).await.version, Some(NEWER));
+        assert_eq!(bench.need().await.version, Some(NEWER));
         installer.keep_only(&[CODEX].into()).await;
         assert_eq!(bench.folders().len(), 2, "a running thread keeps its own");
         drop(running);
@@ -1067,7 +1064,7 @@ mod tests {
         *bench.npm.newest.lock().unwrap() = NEWER;
 
         hold(NEW);
-        assert_eq!(bench.need(oldest(CODEX)).await.version, Some(NEW));
+        assert_eq!(bench.need().await.version, Some(NEW));
         *installer.codex_turn.lock().await = None;
         installer.update(CODEX, true, true).await.unwrap();
         assert_eq!(bench.folders(), ["codex-0.200.0"]);
@@ -1081,7 +1078,7 @@ mod tests {
 
         hold(Version::new(0, 1, 0));
         installer.update(CODEX, true, true).await.unwrap();
-        assert_eq!(bench.need(oldest(CODEX)).await.version, Some(NEWER));
+        assert_eq!(bench.need().await.version, Some(NEWER));
     }
 
     #[tokio::test]
@@ -1090,11 +1087,11 @@ mod tests {
         let of = Harness::Antigravity;
         let most = BTreeMap::from([(of, oldest(of))]);
         bench.installer.take_at_most(most.clone());
-        let held = bench.installer.need(of, oldest(of)).await.unwrap_err();
+        let held = bench.installer.need(of).await.unwrap_err();
         assert_eq!(held.to_string(), "the newest one doesn't work with meh yet");
 
         bench.installer.take_at_most(BTreeMap::new());
-        drop(bench.installer.need(of, oldest(of)).await.unwrap());
+        drop(bench.installer.need(of).await.unwrap());
         bench.installer.take_at_most(most);
         *bench.installer.antigravity_turn.lock().await = None;
         bench.installer.update(of, true, true).await.unwrap();
@@ -1105,7 +1102,7 @@ mod tests {
     async fn only_what_npm_signed_is_used() {
         let bench = Bench::new().await;
         *bench.npm.forged.lock().unwrap() = true;
-        let refused = bench.installer.need(CODEX, NEW).await.unwrap_err();
+        let refused = bench.installer.need(CODEX).await.unwrap_err();
         assert_eq!(
             refused.to_string(),
             "@openai/codex isn't signed with npm's key, so it wasn't used"
@@ -1121,12 +1118,12 @@ mod tests {
         let bench = Bench::new().await;
         let of = Harness::Antigravity;
         *bench.npm.forged.lock().unwrap() = true;
-        let refused = bench.installer.need(of, oldest(of)).await.unwrap_err();
+        let refused = bench.installer.need(of).await.unwrap_err();
         assert!(refused.to_string().contains("doesn't match its checksum"));
         assert!(bench.folders().is_empty());
 
         *bench.npm.forged.lock().unwrap() = false;
-        let program = bench.installer.need(of, oldest(of)).await.unwrap();
+        let program = bench.installer.need(of).await.unwrap();
         assert_eq!(bench.folders(), ["antigravity-1.5.99"]);
         assert_eq!(program.version, GOOGLES.parse().ok());
         assert!(program.path.ends_with("antigravity-1.5.99/antigravity"));
@@ -1140,7 +1137,7 @@ mod tests {
     #[tokio::test]
     async fn one_that_doesnt_start_never_replaces_one_that_does() {
         let bench = Bench::new().await;
-        drop(bench.need(NEW).await);
+        drop(bench.need().await);
         *bench.npm.newest.lock().unwrap() = NEWER;
         *bench.npm.says.lock().unwrap() = Some(NEW);
         *bench.installer.codex_turn.lock().await = None;
@@ -1150,7 +1147,98 @@ mod tests {
             "Codex 0.201.0 doesn't start on this device"
         );
         assert_eq!(bench.folders(), ["codex-0.200.0"]);
-        assert_eq!(bench.need(NEW).await.version, Some(NEW));
+        assert_eq!(bench.need().await.version, Some(NEW));
+    }
+
+    fn with_claude(folder: &Path, version: &str) {
+        pretend(
+            &folder.join(format!("claude-{version}")),
+            "claude",
+            "exit 1",
+        );
+        pretend(&folder.join(sidecar_name()), "claude.mjs", "exit 1");
+    }
+
+    #[tokio::test]
+    async fn claude_code_only_runs_from_the_version_that_does_all_meh_needs() {
+        let bench = Bench::new().await;
+        let (all, claude) = (bench.installer.all.clone(), Harness::ClaudeCode);
+        with_claude(&all, "2.1.333");
+        assert!(bench.installer.ready(claude).is_none());
+        with_claude(&all, "2.1.334");
+        assert!(bench.installer.ready(claude).is_some());
+    }
+
+    #[tokio::test]
+    async fn one_thats_too_old_is_replaced_before_it_runs() {
+        let bench = Bench::new().await;
+        let old = bench.installer.all.join("codex-0.149.0/vendor/here/bin");
+        pretend(&old, "codex", "echo codex-cli 0.149.0");
+        assert!(bench.installer.ready(CODEX).is_none());
+        assert_eq!(bench.need().await.version, Some(NEW));
+        bench.installer.keep_only(&[CODEX].into()).await;
+        assert_eq!(bench.folders(), ["codex-0.200.0"]);
+    }
+
+    #[tokio::test]
+    async fn one_thats_too_old_says_so_until_it_can_be_replaced() {
+        let bench = Bench::new().await;
+        let old = bench.installer.all.join("codex-0.149.0/vendor/here/bin");
+        pretend(&old, "codex", "echo codex-cli 0.149.0");
+        *bench.npm.newest.lock().unwrap() = Version::new(0, 149, 5);
+        let refused = bench.installer.need(CODEX).await.unwrap_err();
+        let why = "the newest one there is, 0.149.5, is too old";
+        assert_eq!(refused.to_string(), why);
+        let now = bench.installer.now();
+        assert_eq!(now.failed, [(CODEX, why.to_owned())].into());
+        assert_eq!(now.outdated, [CODEX].into());
+        bench.installer.keep_only(&[CODEX].into()).await;
+        assert_eq!(bench.folders(), ["codex-0.149.0"], "nothing took its place");
+
+        *bench.npm.newest.lock().unwrap() = NEW;
+        drop(bench.need().await);
+        let now = bench.installer.now();
+        assert!(now.failed.is_empty() && now.outdated.is_empty(), "{now:?}");
+    }
+
+    #[tokio::test]
+    async fn one_thats_waiting_replaces_one_thats_too_old_without_the_internet() {
+        let mut bench = Bench::new().await;
+        let all = bench.installer.all.clone();
+        for name in ["codex-0.149.0", "next-codex-0.149.5", "next-codex-0.200.0"] {
+            pretend(&all.join(name).join("vendor/here/bin"), "codex", "exit 1");
+        }
+        bench.installer.sources.npm.at = "http://127.0.0.1:1".to_owned();
+        bench
+            .installer
+            .take_at_most([(CODEX, Version::new(0, 199, 0))].into());
+        let held = bench.installer.need(CODEX).await.unwrap_err();
+        assert_eq!(held.to_string(), "couldn't reach 127.0.0.1");
+        bench.installer.take_at_most(BTreeMap::new());
+        assert_eq!(bench.need().await.version, Some(NEW));
+    }
+
+    #[tokio::test]
+    async fn a_folder_of_your_own_says_what_it_lacks() {
+        let folder = scratch("given");
+        let codex = folder.join("node_modules/@openai/codex");
+        let has = |version: &str| {
+            pretend(&codex.join("vendor/here/bin"), "codex", "exit 1");
+            let about = json!({ "version": version }).to_string();
+            std::fs::write(codex.join("package.json"), about).unwrap();
+        };
+        let installer = Installer::given(folder.clone(), folder.join("node"));
+        let needs = async || installer.need(CODEX).await.map(drop);
+        let said = needs().await.unwrap_err().to_string();
+        assert_eq!(said, "it isn't in the folder MEH_AGENTS points at");
+        has("0.149.0");
+        let said = needs().await.unwrap_err().to_string();
+        assert_eq!(said, "MEH_AGENTS points at 0.149.0, and meh needs 0.150.0");
+        assert_eq!(installer.now().failed, [(CODEX, said)].into());
+        has("0.150.0");
+        needs().await.unwrap();
+        assert!(installer.now().failed.is_empty());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[tokio::test]

@@ -325,10 +325,13 @@ impl Desk {
             let failed = agents.failed.iter().filter(|(of, _)| used.contains(of));
             info.problems = failed
                 .map(|(of, error)| {
-                    format!(
-                        "{} isn't installed yet: {error}. It keeps trying",
-                        of.name()
-                    )
+                    let is_outdated = agents.outdated.contains(of);
+                    let what = if is_outdated {
+                        "is too old"
+                    } else {
+                        "isn't installed yet"
+                    };
+                    format!("{} {what}: {error}. It keeps trying", of.name())
                 })
                 .chain(held.trouble.iter().cloned())
                 .collect();
