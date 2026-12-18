@@ -1,6 +1,7 @@
 use crate::{
     groups::{Grouped, waits_for_a_project},
     look::look,
+    motion,
     names::{self, Named as _},
     shell::Shell,
     ui::{self, Ring as _, done, heading},
@@ -11,6 +12,7 @@ use gpui_kit::*;
 
 const FIELD: Pixels = px(300.);
 const CORNER: Pixels = px(10.);
+const SHORT: Pixels = px(36.);
 
 type Open = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -25,6 +27,9 @@ pub struct Row {
     is_a_thing: bool,
     is_refused: bool,
     is_code: bool,
+    is_short: bool,
+    arrives: Option<ElementId>,
+    focus: Option<FocusHandle>,
 }
 
 impl Row {
@@ -108,6 +113,39 @@ impl Row {
         self
     }
 
+    pub fn short(mut self) -> Self {
+        self.is_short = true;
+        self
+    }
+
+    pub fn arrives(mut self, id: impl Into<ElementId>) -> Self {
+        self.arrives = Some(id.into());
+        self
+    }
+
+    pub fn focus(mut self, focus: Option<FocusHandle>) -> Self {
+        self.focus = focus;
+        self
+    }
+
+    fn short_words(&self, weight: FontWeight, cx: &App) -> Div {
+        let name = div()
+            .min_w_0()
+            .truncate()
+            .font_weight(weight)
+            .child(self.name.clone());
+        let detail = ui::quiet(self.detail.clone(), cx).flex_1().min_w(px(40.));
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .text_size(px(13.))
+            .child(name)
+            .child(detail.truncate())
+    }
+
     pub fn refused(mut self, is_refused: bool) -> Self {
         self.is_refused = is_refused;
         self
@@ -120,6 +158,8 @@ impl Row {
         } else {
             FontWeight::MEDIUM
         };
+        let is_short = self.is_short;
+        let short_words = is_short.then(|| self.short_words(weight, cx));
         let words = div()
             .flex_1()
             .min_w(px(200.))
@@ -150,6 +190,7 @@ impl Row {
                         .child(detail.min_w_0()),
                 )
             });
+        let words = short_words.unwrap_or(words);
         let lead = self.lead.map(|lead| {
             div()
                 .flex()
@@ -161,12 +202,12 @@ impl Row {
         let ends = if self.is_a_thing && !self.ends.is_empty() {
             let together = div()
                 .ml_auto()
-                .max_w_full()
                 .flex()
-                .flex_wrap()
+                .when(is_short, Styled::flex_none)
+                .when(!is_short, |ends| ends.max_w_full().flex_wrap())
                 .items_center()
                 .justify_end()
-                .gap_x(px(16.))
+                .gap_x(px(if is_short { 8. } else { 16. }))
                 .gap_y(px(8.))
                 .children(self.ends);
             vec![together.into_any_element()]
@@ -178,16 +219,24 @@ impl Row {
             .flex_1()
             .min_w_0()
             .flex()
-            .flex_wrap()
+            .when(!is_short, Styled::flex_wrap)
             .items_center()
-            .gap_x(px(16.))
+            .gap_x(px(if is_short { 12. } else { 16. }))
             .gap_y(px(8.))
             .children(lead)
             .child(words)
             .children(ends);
+        let parts = match self.arrives {
+            Some(id) => motion::arrive(parts.relative(), id, motion::USUAL, cx),
+            None => parts.into_any_element(),
+        };
         let row = panel(cx)
             .flex_nowrap()
-            .min_h(px(if self.is_a_thing { 60. } else { 52. }))
+            .map(|row| match (is_short, self.is_a_thing) {
+                (true, _) => row.h(SHORT).py(px(0.)),
+                (false, true) => row.min_h(px(60.)),
+                (false, false) => row.min_h(px(52.)),
+            })
             .when(self.is_nested, |row| row.pl(px(32.)))
             .child(parts)
             .when(opens, |row| row.child(chevron(cx)));
@@ -202,6 +251,7 @@ impl Row {
                 .cursor_pointer()
                 .hover(|style| style.bg(look.raise_2))
                 .ring(look.focus)
+                .when_some(self.focus, |row, focus| row.track_focus(&focus))
                 .on_click(open),
         }
     }
@@ -241,24 +291,27 @@ pub fn group(rows: impl IntoIterator<Item = Stateful<Div>>) -> AnyElement {
         .into_any_element()
 }
 
-pub fn grid(cells: Vec<Div>, columns: usize, cx: &App) -> AnyElement {
-    let blanks = cells.len().next_multiple_of(columns) - cells.len();
-    let blanks = std::iter::repeat_with(|| panel(cx).p(px(0.))).take(blanks);
+pub fn grid(cells: Vec<Div>, columns: usize) -> AnyElement {
+    let all = cells.len();
+    let blanks = all.next_multiple_of(columns) - all;
+    let blanks = std::iter::repeat_with(div).take(blanks);
     let mut cells = cells.into_iter().chain(blanks).peekable();
     let mut rows = vec![];
     while cells.peek().is_some() {
         rows.push(cells.by_ref().take(columns).collect::<Vec<_>>());
     }
-    let last = rows.len().saturating_sub(1);
     let rows = rows.into_iter().enumerate().map(|(at, row)| {
         let row = row.into_iter().enumerate().map(|(side, cell)| {
-            let (is_left, is_right) = (side == 0, side + 1 == columns);
+            let here = at * columns + side;
+            let is_left = side == 0;
+            let is_right = side + 1 == columns || here + 1 == all;
+            let is_lowest = here + columns >= all;
             cell.flex_1()
                 .min_w_0()
                 .when(at == 0 && is_left, |cell| cell.rounded_tl(CORNER))
                 .when(at == 0 && is_right, |cell| cell.rounded_tr(CORNER))
-                .when(at == last && is_left, |cell| cell.rounded_bl(CORNER))
-                .when(at == last && is_right, |cell| cell.rounded_br(CORNER))
+                .when(is_lowest && is_left, |cell| cell.rounded_bl(CORNER))
+                .when(is_lowest && is_right, |cell| cell.rounded_br(CORNER))
         });
         div().flex().gap(px(2.)).children(row)
     });

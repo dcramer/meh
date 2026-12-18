@@ -1,4 +1,4 @@
-use super::Key;
+use super::{Key, lines::Mine};
 use crate::{
     look::look,
     names::Named as _,
@@ -29,7 +29,9 @@ impl Shell {
             let problem = self.fields.connectors.problems_of(its).into_iter().next();
             its.wants_sign_in.map(str::to_owned).or(problem)
         });
-        let row = Row::new(GITHUB.name);
+        let row = Row::new(GITHUB.name)
+            .short()
+            .focus(self.focus_of(Mine::GitHub));
         let row = match trouble {
             _ if it.needs_you => row.lead(needs_you(cx)).detail(it.about),
             Some(why) => {
@@ -57,13 +59,19 @@ impl Shell {
             .named("Sign in to GitHub")
     }
 
-    pub fn render_github_page(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub fn render_github_page(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let shown = self.shown_connectors(cx);
+        let cover = self.cover(&shown, window, cx);
         let GitHub {
             needs_you: is_needed,
             tools,
             offers,
             ..
-        } = self.shown_connectors(cx).github;
+        } = shown.github;
         let github = self.hub.read(cx).index.github.clone();
         let row = Row::new("Pull requests").detail(match (github.cannot_sign_in, github.is_over) {
             (true, _) => "This build of meh can't sign in",
@@ -87,33 +95,23 @@ impl Shell {
             false => row,
         };
 
-        let is_there = |id: ConnectorId| tools.iter().any(|it| it.id == id);
-        let offers = offers
-            .into_iter()
-            .filter(|it| !it.added.is_some_and(is_there));
-        let offers: Vec<_> = offers.collect();
         let has_none = tools.is_empty();
         let where_it_goes = self
             .where_it_goes(cx)
             .filter(|_| has_none || !offers.is_empty());
         let refused = tools.iter().find(|it| self.wants_another_token(it, cx));
         let refused = refused.map(|it| it.id);
-        let tools = tools.into_iter().enumerate();
         let mut rows: Vec<_> = tools
-            .map(|(at, it)| self.render_connector_line(at, it, cx))
+            .into_iter()
+            .map(|it| self.render_connector_line(it, cx))
             .collect();
         for (at, offer) in offers.into_iter().enumerate() {
             let row = Row::new("Found on your devices").detail(offer.about.clone());
             let row = row.show_some(offer.group.clone().map(|group| ui::tag(group, true, cx)));
-            let row = match offer.added {
-                Some(_) => row.show(ui::busy("Checking", cx)),
-                None => row.control(
-                    ui::button(("found", at), "Add", Weight::Plain, cx).on_click(cx.listener(
-                        move |shell, _, window, cx| shell.add_offered(offer.clone(), window, cx),
-                    )),
-                ),
-            };
-            rows.push(row.render(cx));
+            let add = ui::button(("found", at), "Add", Weight::Plain, cx).on_click(
+                cx.listener(move |shell, _, window, cx| shell.add_offered(&offer, window, cx)),
+            );
+            rows.push(row.control(add).render(cx));
         }
         if has_none || refused.is_some() {
             let make = ui::button("make-token", "Make one", Weight::Plain, cx)
@@ -131,13 +129,15 @@ impl Shell {
             let row = Row::new(words).detail("Agents can do whatever it allows");
             rows.push(row.control(together([make, paste])).render(cx));
         }
-        vec![
+        let mut content = vec![
             Head::new(GITHUB.name)
                 .below(self.at, &cx.weak_entity(), cx)
                 .render(),
             group([row.render(cx)]),
             section_with("Tools for agents", div().children(where_it_goes), rows),
-        ]
+        ];
+        content.extend(cover);
+        content
     }
 
     fn wants_another_token(&self, it: &Connector, cx: &App) -> bool {

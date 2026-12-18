@@ -51,6 +51,7 @@ pub struct Fields {
     pub check: Option<devices::Check>,
     pub turned: BTreeSet<String>,
     searches: search::Searches,
+    scroll: ScrollHandle,
 }
 
 struct Held {
@@ -206,7 +207,7 @@ impl Shell {
             At::Settings(Page::Projects) => self.render_projects(window, cx),
             At::Settings(Page::Connectors) => self.render_connectors(window, cx),
             At::Connector(id) => self.render_connector(id, cx),
-            At::GitHub => self.render_github_page(cx),
+            At::GitHub => self.render_github_page(window, cx),
             At::Settings(Page::Extensions) => self.render_extensions(cx),
             At::Settings(Page::Devices) => self.render_devices(window, cx),
             At::Device(id) => self.render_device(id, cx),
@@ -214,6 +215,6 @@ impl Shell {
             _ => vec![],
         });
         let gap = if at == At::Credits { px(14.) } else { px(32.) };
-        page(format!("{at:?}"), gap, content)
+        page(format!("{at:?}"), gap, content, &self.fields.scroll)
     }
 }

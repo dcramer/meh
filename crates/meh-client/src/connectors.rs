@@ -19,6 +19,7 @@ pub struct Row {
     pub id: ConnectorId,
     pub name: String,
     pub address: String,
+    pub group: Option<String>,
     pub signed_in: Option<String>,
     pub wants_sign_in: Option<&'static str>,
     pub was_never_signed_in: bool,
@@ -72,6 +73,7 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
         id,
         name: connector.name.clone(),
         address: servers::runs(&connector.server),
+        group: connector.group.clone(),
         signed_in: index
             .sign_ins
             .get(&id)
@@ -174,7 +176,6 @@ pub struct Offer {
     pub known: Option<&'static Popular>,
     pub found: Option<Found>,
     pub group: Option<String>,
-    pub added: Option<ConnectorId>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -200,7 +201,6 @@ impl Offer {
             known: Some(it),
             found: None,
             group: None,
-            added: None,
         }
     }
 
@@ -232,7 +232,6 @@ impl Offer {
                 id: is.id.clone(),
             }),
             group: project.and_then(|project| project.group.clone()),
-            added: None,
         }
     }
 
@@ -259,11 +258,10 @@ pub struct Shown {
 pub fn shown(
     index: &Index,
     found: &BTreeMap<DeviceId, Vec<FoundServer>>,
-    just_added: &BTreeMap<ConnectorId, McpServer>,
+    just_added: &[(ConnectorId, Connector)],
 ) -> Shown {
-    let connectors = index.state.connectors.iter();
-    let added = connectors.filter(|(id, _)| !just_added.contains_key(id));
-    let added: Vec<&Connector> = added.map(|(_, it)| it).collect();
+    let all = with_just_added(index, just_added);
+    let added: Vec<&Connector> = all.iter().map(|(_, it)| it).collect();
     let (of_github, found): (Vec<_>, Vec<_>) = found_now(index, found, &added)
         .into_iter()
         .partition(Offer::is_github);
@@ -272,11 +270,16 @@ pub fn shown(
         let is_added = |its: &&Connector| is_it(&its.server) || is_called(it, &its.name);
         added.iter().any(is_added) || found.iter().any(|offer| is_it(&offer.server))
     };
-    let (tools, mut yours): (Vec<_>, Vec<_>) = rows(index).into_iter().partition(|row| {
-        let its = &index.state.connectors[&row.id];
-        is_github(&its.name, &its.server)
-    });
-    let mut github = github(index, tools, of_github);
+    let (tools, yours): (Vec<_>, Vec<_>) = all
+        .iter()
+        .partition(|(_, its)| is_github(&its.name, &its.server));
+    let as_rows = |its: Vec<&(ConnectorId, Connector)>| -> Vec<Row> {
+        its.into_iter()
+            .map(|(id, its)| row(index, *id, its))
+            .collect()
+    };
+    let (tools, yours) = (as_rows(tools), as_rows(yours));
+    let github = github(index, tools, of_github);
     let popular = popular::ALL.iter().filter(|it| match **it == GITHUB {
         true => !github.is_yours,
         false => !is_here(it),
@@ -291,18 +294,28 @@ pub fn shown(
             _ => offer,
         });
     let popular: Vec<_> = popular.collect();
-    let mut offers: Vec<_> = found.into_iter().chain(popular).collect();
-    for offer in offers.iter_mut().chain(&mut github.offers) {
-        let mut placed = just_added.iter();
-        let its = placed.find(|(_, server)| is_same(server, &offer.server));
-        offer.added = its.map(|(id, _)| *id);
-    }
-    yours.retain(|row| offers.iter().all(|offer| offer.added != Some(row.id)));
+    let offers = found.into_iter().chain(popular).collect();
     Shown {
         yours,
         github,
         offers,
     }
+}
+
+fn with_just_added(
+    index: &Index,
+    just_added: &[(ConnectorId, Connector)],
+) -> Vec<(ConnectorId, Connector)> {
+    let connectors = &index.state.connectors;
+    let is_new = |id: &ConnectorId| just_added.iter().any(|(its, _)| its == id);
+    let before = rows(index).into_iter().map(|row| row.id);
+    let before = before.filter(|id| !is_new(id));
+    let before = before.map(|id| (id, connectors[&id].clone()));
+    let new = just_added.iter().map(|(id, it)| {
+        let it = connectors.get(id).unwrap_or(it);
+        (*id, it.clone())
+    });
+    before.chain(new).collect()
 }
 
 fn found_now(
@@ -374,8 +387,9 @@ fn github(index: &Index, tools: Vec<Row>, offers: Vec<Offer>) -> GitHub {
     }
 }
 
-pub fn free_name(index: &Index, name: &str) -> String {
+pub fn free_name(index: &Index, just_added: &[(ConnectorId, Connector)], name: &str) -> String {
     let connectors = index.state.connectors.values();
+    let connectors = connectors.chain(just_added.iter().map(|(_, it)| it));
     let taken: BTreeSet<_> = connectors.map(|it| it.name.to_lowercase()).collect();
     servers::free_name(name, |name| taken.contains(&name.to_lowercase()))
 }
@@ -620,7 +634,7 @@ mod tests {
 
     fn see(index: &Index, found: &[FoundServer]) -> Shown {
         let found = [(DeviceId::made_at(1), found.to_vec())].into();
-        shown(index, &found, &BTreeMap::new())
+        shown(index, &found, &[])
     }
 
     fn named<'a>(shown: &'a Shown, name: &str) -> Vec<&'a Offer> {
@@ -642,13 +656,13 @@ mod tests {
             ),
             (DeviceId::made_at(2), vec![found("board", bare)]),
         ];
-        let shown = shown(&index, &all.into(), &BTreeMap::new());
+        let shown = shown(&index, &all.into(), &[]);
         let offered = named(&shown, "board");
         assert_eq!(offered.len(), 1);
         assert_eq!(offered[0].about, "From Claude Code's settings");
         assert!(!servers::secrets(&offered[0].server).is_empty());
         assert!(named(&shown, "linear").is_empty());
-        assert_eq!(free_name(&index, "linear"), "linear-2");
+        assert_eq!(free_name(&index, &[], "linear"), "linear-2");
     }
 
     #[test]
@@ -723,23 +737,72 @@ mod tests {
         assert_eq!(popular.found, None);
     }
 
-    #[test]
-    fn what_was_just_added_stays_where_it_was_offered() {
-        let (mut index, id) = with(remote(true));
-        let just_added = [(id, remote(true))].into();
-        let see = |found: &[FoundServer]| {
-            let found = [(DeviceId::made_at(1), found.to_vec())].into();
-            let shown = shown(&index, &found, &just_added);
-            assert!(shown.yours.is_empty());
-            assert_eq!(shown.offers.len(), popular::ALL.len());
-            named(&shown, "Linear")[0].added
+    fn new(at: u64, name: &str, server: McpServer) -> (ConnectorId, Connector) {
+        let (name, group) = (name.to_owned(), None);
+        let connector = Connector {
+            name,
+            server,
+            group,
         };
-        assert_eq!(see(&[]), Some(id));
-        assert_eq!(see(&[found("linear", remote(false))]), Some(id));
-        index.state.connectors.clear();
-        let shown = shown(&index, &BTreeMap::new(), &just_added);
-        let added = named(&shown, "Linear")[0].added;
-        assert_eq!(added, Some(id), "the gateway hasn't answered yet");
+        (ConnectorId::made_at(at), connector)
+    }
+
+    fn names<'a>(names: impl IntoIterator<Item = &'a String>) -> Vec<&'a str> {
+        names.into_iter().map(String::as_str).collect()
+    }
+
+    #[test]
+    fn what_was_just_added_is_yours_at_once_and_last_in_your_list() {
+        let (mut index, _) = with(typed("https://zebra.dev/mcp"));
+        let just_added = [
+            new(9, "Sentry", typed("https://mcp.sentry.dev/mcp")),
+            new(8, "Context7", typed("https://mcp.context7.com/mcp")),
+            new(7, "board", typed("board-mcp")),
+        ];
+        let found = [found("board", typed("board-mcp"))];
+        let found = [(DeviceId::made_at(1), found.to_vec())].into();
+        let check = |index: &Index| {
+            let shown = shown(index, &found, &just_added);
+            let yours = names(shown.yours.iter().map(|row| &row.name));
+            assert_eq!(yours, ["Linear", "Sentry", "Context7", "board"]);
+            let offered = names(shown.offers.iter().map(|offer| &offer.name));
+            assert_eq!(offered.first(), Some(&"GitHub"));
+            assert_eq!(offered.len(), popular::ALL.len() - 3);
+        };
+        check(&index);
+        for (id, it) in just_added.clone() {
+            index.state.connectors.insert(id, it);
+            check(&index);
+        }
+    }
+
+    #[test]
+    fn what_you_take_away_is_offered_again_in_its_old_place() {
+        let offered = |just_added: &[(ConnectorId, Connector)]| {
+            let shown = shown(&Index::default(), &BTreeMap::new(), just_added);
+            let offers = shown.offers.into_iter();
+            offers.map(|offer| offer.name).collect::<Vec<_>>()
+        };
+        let before = offered(&[]);
+        let notion = offered(&[new(1, "Notion", typed("https://mcp.notion.com/mcp"))]);
+        assert!(!notion.contains(&"Notion".to_owned()));
+        assert_eq!(notion.len() + 1, before.len());
+        assert_eq!(offered(&[]), before);
+    }
+
+    #[test]
+    fn two_added_in_a_row_do_not_share_a_name() {
+        let just_added = [new(1, "linear", typed("board-mcp"))];
+        let name = free_name(&Index::default(), &just_added, "Linear");
+        assert_eq!(name, "Linear-2");
+    }
+
+    #[test]
+    fn github_is_yours_as_soon_as_its_tools_are_added() {
+        let just_added = [new(1, "GitHub", GITHUB.server())];
+        let shown = shown(&Index::default(), &BTreeMap::new(), &just_added);
+        assert!(shown.github.is_yours && shown.yours.is_empty());
+        assert!(named(&shown, "GitHub").is_empty());
     }
 
     #[test]

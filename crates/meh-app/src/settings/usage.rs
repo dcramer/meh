@@ -241,18 +241,24 @@ impl Shell {
     }
 }
 
-pub fn page(name: impl Into<SharedString>, gap: Pixels, content: Vec<AnyElement>) -> AnyElement {
-    let name = name.into();
+pub fn page(
+    name: impl Into<SharedString>,
+    gap: Pixels,
+    content: Vec<AnyElement>,
+    scroll: &ScrollHandle,
+) -> AnyElement {
     div()
-        .id(name.clone())
+        .id(name.into())
         .size_full()
-        .overflow_y_scrollbar()
-        .id(name)
+        .overflow_y_scroll()
+        .track_scroll(scroll)
+        .vertical_scrollbar(scroll)
         .flex()
         .flex_col()
         .items_center()
         .child(
             div()
+                .flex_none()
                 .w_full()
                 .max_w(px(WIDEST))
                 .px(px(SIDES))

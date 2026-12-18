@@ -1,5 +1,7 @@
 mod github;
+mod lines;
 mod offers;
+mod still;
 
 use crate::{
     groups::Grouped,
@@ -8,10 +10,11 @@ use crate::{
     rows::{Head, Row, failed, group, needs_you, panel},
     settings::search::Search,
     setup::Setup,
-    shell::{At, Shell},
+    shell::Shell,
     ui::{self, Weight, field, mono, sentence},
 };
 use gpui_kit::*;
+use lines::{Mine, Pointed};
 use meh_client::{
     connectors::{self, Found, Row as Connector, Shown},
     link::Link,
@@ -23,13 +26,14 @@ use meh_desktop::browser::Door;
 use meh_link::{
     api::{FoundServer, for_worker},
     client::ClientError,
-    shared::{self, McpServer, Op},
+    shared::{Connector as Added, McpServer, Op},
 };
 use meh_proto::{
     extension::Known,
     id::{ConnectorId, DeviceId},
 };
 use std::collections::BTreeMap;
+use still::Still;
 
 enum Key {
     None,
@@ -43,7 +47,9 @@ pub struct State {
     trying: BTreeMap<ConnectorId, Task<()>>,
     signing_in: BTreeMap<ConnectorId, Task<()>>,
     refused: BTreeMap<ConnectorId, String>,
-    just_added: BTreeMap<ConnectorId, McpServer>,
+    just_added: Vec<(ConnectorId, Added)>,
+    pointed: Option<Pointed>,
+    still: Still,
     adds_to: Option<String>,
     open: bool,
 }
@@ -53,7 +59,9 @@ impl State {
         Self {
             open: false,
             refused: BTreeMap::new(),
-            just_added: BTreeMap::new(),
+            just_added: vec![],
+            pointed: None,
+            still: Still::default(),
             ..self
         }
     }
@@ -105,13 +113,9 @@ impl Shell {
         let index = &self.hub.read(cx).index;
         let its = &self.fields.connectors;
         let mut just_added = its.just_added.clone();
-        just_added.retain(|id, _| index.state.connectors.contains_key(id) || its.is_busy_with(*id));
+        just_added
+            .retain(|(id, _)| index.state.connectors.contains_key(id) || its.is_busy_with(*id));
         connectors::shown(index, &its.found, &just_added)
-    }
-
-    fn group_of(&self, id: ConnectorId, cx: &App) -> Option<String> {
-        let connectors = &self.hub.read(cx).index.state.connectors;
-        connectors.get(&id)?.group.clone()
     }
 
     pub fn render_connectors(
@@ -123,9 +127,10 @@ impl Shell {
         let has_none = shown.yours.is_empty() && shown.github.tools.is_empty();
         let count = shown.yours.len() + shown.offers.len() + usize::from(shown.github.is_yours);
         let search = self.search_page(Page::Connectors, count, window, cx);
+        let cover = self.cover(&shown, window, cx);
         shown.yours.retain(|it| {
-            let group = self.group_of(it.id, cx);
-            search.finds(&it.name, &[Some(&it.address), group.as_deref()])
+            let is_pointed_at = self.focus_of(Mine::Connector(it.id)).is_some();
+            is_pointed_at || search.finds(&it.name, &[Some(&it.address), it.group.as_deref()])
         });
         shown.offers.retain(|it| {
             let known = it.known.map(|known| known.about);
@@ -135,8 +140,8 @@ impl Shell {
         let has_github =
             github.is_yours && search.finds(popular::GITHUB.name, &[Some(github.about)]);
         let github = has_github.then(|| self.github_row(github, cx));
-        let rows = shown.yours.into_iter().enumerate();
-        let rows = rows.map(|(at, it)| self.render_connector_line(at, it, cx));
+        let rows = shown.yours.into_iter();
+        let rows = rows.map(|it| self.render_connector_line(it, cx));
         let rows: Vec<_> = github.into_iter().chain(rows).collect();
 
         let add = ui::button("add-connector", "Add your own", Weight::Plain, cx)
@@ -163,67 +168,8 @@ impl Shell {
         if is_empty {
             content.push(Search::nothing(cx));
         }
+        content.extend(cover);
         content
-    }
-
-    fn render_connector_line(
-        &self,
-        at: usize,
-        it: Connector,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let id = it.id;
-        let group = self.group_of(id, cx);
-        let is_trying = self.fields.connectors.trying.contains_key(&id);
-        let problem = self.fields.connectors.problems_of(&it).into_iter().next();
-        let is_waiting = self.fields.connectors.is_signing_in(id);
-        let row = Row::new(it.name.clone());
-        let row = match (it.wants_sign_in, problem) {
-            (Some(_), _) if is_waiting => row.lead(needs_you(cx)).detail(WAITING),
-            (Some(why), _) => row.lead(needs_you(cx)).detail(why),
-            (None, Some(problem)) => {
-                let mark = ui::icon("x").text_color(look(cx).failed);
-                row.lead(mark).detail(problem)
-            }
-            (None, None) => row.icon("plug", cx),
-        };
-        let row = row
-            .show_some(is_trying.then(|| ui::busy("Checking", cx)))
-            .show_some(group.map(|group| ui::tag(group, true, cx)));
-        let row = match it.wants_sign_in {
-            Some(_) => {
-                let row = row.control(self.connector_sign_in(id, cx));
-                let can_go = it.was_never_signed_in && !self.fields.connectors.is_signing_in(id);
-                row.show_some(can_go.then(|| self.take_connector_away(id, &it.name, cx)))
-            }
-            None => row,
-        };
-        row.opens(
-            ("connector", at),
-            cx.listener(move |shell, _, window, cx| shell.go(At::Connector(id), window, cx)),
-        )
-        .render(cx)
-    }
-
-    pub fn connector_sign_in(&self, id: ConnectorId, cx: &mut Context<Self>) -> Stateful<Div> {
-        let key = |what: &str| SharedString::from(format!("{what}-{id}"));
-        let on_a_lit_row = look(cx).raise_3;
-        let stands_out = |button: Stateful<Div>| button.bg(on_a_lit_row);
-        if self.fields.connectors.is_signing_in(id) {
-            return stands_out(ui::button(key("stop"), "Cancel", Weight::Plain, cx)).on_click(
-                cx.listener(move |shell, _, _, cx| {
-                    cx.stop_propagation();
-                    shell.fields.connectors.signing_in.remove(&id);
-                    cx.notify();
-                }),
-            );
-        }
-        stands_out(ui::button(key("sign-in"), "Sign in", Weight::Plain, cx)).on_click(cx.listener(
-            move |shell, _, window, cx| {
-                cx.stop_propagation();
-                shell.sign_in_to_connector(id, window, cx)
-            },
-        ))
     }
 
     pub fn render_connector(&self, id: ConnectorId, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -342,9 +288,7 @@ impl Shell {
         };
         let group = setup.group.take();
         self.close_setup(window, cx);
-        if let Some(id) = self.set_up_connector(name, server, group, Key::None, window, cx) {
-            self.go(At::Connector(id), window, cx);
-        }
+        self.set_up_connector(name, server, group, Key::None, window, cx);
     }
 
     fn set_up_connector(
@@ -355,10 +299,10 @@ impl Shell {
         key: Key,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<ConnectorId> {
-        let link = self.link(cx)?;
+    ) {
+        let Some(link) = self.link(cx) else { return };
         let index = &self.hub.read(cx).index;
-        let name = connectors::free_name(index, &name);
+        let name = connectors::free_name(index, &self.fields.connectors.just_added, &name);
         let id = ConnectorId::made_at(meh_client::now_ms());
         let signs_in = matches!(server, McpServer::Http { sign_in: true, .. });
         let mut ops = vec![Op::Connector {
@@ -367,8 +311,15 @@ impl Shell {
             server: server.clone(),
         }];
         if group.is_some() {
+            let group = group.clone();
             ops.push(Op::ConnectorGroup { id, group });
         }
+        let added = Added {
+            name: name.clone(),
+            server: server.clone(),
+            group,
+        };
+        self.fields.connectors.just_added.push((id, added));
         #[expect(
             clippy::disallowed_methods,
             reason = "a new thing waits for the gateway"
@@ -389,7 +340,7 @@ impl Shell {
         } else {
             self.try_connector_after(id, work, window, cx);
         }
-        Some(id)
+        self.stand_at(Mine::Connector(id), window, cx);
     }
 
     fn try_connector_after(
@@ -432,7 +383,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let connectors = &self.hub.read(cx).index.state.connectors;
-        let Some(it) = connectors.get(&id).cloned() else {
+        let is_busy = self.fields.connectors.is_busy_with(id);
+        let Some(it) = connectors.get(&id).cloned().filter(|_| !is_busy) else {
             return;
         };
         let ready = std::future::ready(Ok(()));
@@ -448,8 +400,12 @@ impl Shell {
     ) {
         let Some(link) = self.link(cx) else { return };
         let id = ConnectorId::made_at(meh_client::now_ms());
-        let connector = shared::Connector {
-            name: connectors::free_name(&self.hub.read(cx).index, known.name),
+        let connector = Added {
+            name: connectors::free_name(
+                &self.hub.read(cx).index,
+                &self.fields.connectors.just_added,
+                known.name,
+            ),
             server: McpServer::Http {
                 url: known.url.to_owned(),
                 secrets: BTreeMap::new(),
