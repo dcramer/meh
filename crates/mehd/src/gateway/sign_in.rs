@@ -91,6 +91,7 @@ impl Session {
 pub struct Attempt {
     server: String,
     issuer: String,
+    answers_name_it: bool,
     state: String,
     verifier: String,
     redirect: String,
@@ -115,6 +116,7 @@ struct Issuer {
     revocation_endpoint: Option<String>,
     #[serde(default)]
     code_challenge_methods_supported: Vec<String>,
+    authorization_response_iss_parameter_supported: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -172,6 +174,9 @@ impl SignIns {
         let attempt = Attempt {
             server: server.to_owned(),
             issuer: found.issuer,
+            answers_name_it: found
+                .authorization_response_iss_parameter_supported
+                .unwrap_or_default(),
             state: random(),
             verifier: random(),
             redirect,
@@ -201,7 +206,11 @@ impl SignIns {
                 "that answer belongs to another sign-in. Start again",
             ));
         }
-        if get("iss").is_some_and(|iss| !is_same(iss, &attempt.issuer)) {
+        let is_from_its_issuer = match get("iss") {
+            Some(iss) => iss == attempt.issuer,
+            None => !attempt.answers_name_it,
+        };
+        if !is_from_its_issuer {
             return Err(refused("that answer came from somewhere else. Start again"));
         }
         match get("error") {
@@ -561,6 +570,7 @@ mod tests {
         resource: String,
         pkce: Vec<String>,
         registers: bool,
+        also_says: Value,
     }
 
     async fn mcp(State(server): State<Server>, headers: HeaderMap) -> impl IntoResponse {
@@ -588,6 +598,8 @@ mod tests {
         if server.registers {
             said["registration_endpoint"] = format!("{at}/register").into();
         }
+        let also = server.also_says.as_object().unwrap().clone();
+        said.as_object_mut().unwrap().extend(also);
         Json(said)
     }
 
@@ -632,6 +644,7 @@ mod tests {
             asked: Asked::default(),
             pkce: vec!["S256".into()],
             registers: true,
+            also_says: json!({}),
         };
         change(&mut server);
         let router = Router::new()
@@ -713,6 +726,36 @@ mod tests {
         let back = format!("{REDIRECT}?code=c&state={state}&iss=https://evil.example");
         assert!(sign_ins.finish(attempt, &back).await.is_err());
         assert!(server.asked.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_answer_has_to_name_its_issuer_exactly() {
+        let sign_ins = SignIns::default();
+        let quiet = serve(|_| {}).await;
+        let named = json!({"authorization_response_iss_parameter_supported": true});
+        let named = serve(|server| server.also_says = named).await;
+        let finish = async |server: &Server, rest: &str| {
+            let address = format!("{}/mcp", server.at);
+            let (_, attempt) = sign_ins.begin(&address, REDIRECT.into()).await.unwrap();
+            let back = format!("{REDIRECT}?state={}{rest}", attempt.state);
+            let finished = sign_ins.finish(attempt, &back).await;
+            finished.map(drop).map_err(|error| error.to_string())
+        };
+        let elsewhere = Err("that answer came from somewhere else. Start again".to_owned());
+        for server in [&quiet, &named] {
+            let right = format!("&iss={}/login", server.at);
+            assert_eq!(finish(server, &format!("&code=c{right}")).await, Ok(()));
+            assert_eq!(
+                finish(server, &format!("&code=c{right}/")).await,
+                elsewhere,
+                "a slash makes it another issuer"
+            );
+        }
+        assert_eq!(finish(&quiet, "&code=c").await, Ok(()));
+        assert_eq!(finish(&named, "&code=c").await, elsewhere);
+        assert_eq!(finish(&named, "&error=access_denied").await, elsewhere);
+        assert_eq!(quiet.asked.lock().unwrap().len(), 2);
+        assert_eq!(named.asked.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]
