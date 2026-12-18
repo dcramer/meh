@@ -22,8 +22,8 @@ struct ThreadScreen: View {
                 cover
             }
             VStack(spacing: 0) {
-                if let trouble = gateway.trouble {
-                    TroubleBar(words: trouble) { gateway.trouble = nil }
+                if let trouble = gateway.trouble ?? gateway.speech.trouble {
+                    TroubleBar(words: trouble) { (gateway.trouble, gateway.speech.trouble) = (nil, nil) }
                 }
                 if let next {
                     NextBar(title: next.title) {
@@ -56,7 +56,7 @@ struct ThreadScreen: View {
     private var isJoined: Bool {
         let isAsking = info?.question == true || gateway.hasQueue
         return isAsking && gateway.pageWaiting[thread] == "no" && gateway.trouble == nil && next == nil
-            && gateway.unreachable == nil
+            && gateway.speech.trouble == nil && gateway.unreachable == nil
     }
 
     private var ground: UnevenRoundedRectangle {
@@ -135,7 +135,13 @@ struct ThreadScreen: View {
                 .padding(.vertical, 11)
                 .padding(.leading, bleed)
                 .named("Message")
-            SendButton(isOff: draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending, action: send)
+            HStack(spacing: 0) {
+                TalkButton(draft: thread)
+                SendButton(
+                    isOff: draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending
+                        || gateway.speech.talks(in: thread),
+                    action: send)
+            }
         }
         .background(look.raise, in: ground)
         .overlay(alignment: .top) {

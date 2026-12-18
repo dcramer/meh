@@ -20,11 +20,15 @@ struct MehApp: App {
                 .onChange(of: phase) {
                     if phase == .active {
                         gateway.tell(["ask": "in_front"])
+                        gateway.speech.front()
                     } else {
                         gateway.tell(["ask": "in_back"])
                         gateway.keepDrafts()
                     }
-                    if phase == .background { sendReports() }
+                    if phase == .background {
+                        gateway.speech.back()
+                        sendReports()
+                    }
                 }
         }
     }

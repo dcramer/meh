@@ -421,7 +421,7 @@ impl Actor {
             Model::Waits => ("waits", None, None),
             Model::Getting(percent) => ("getting", Some(percent), None),
             Model::Here => ("here", None, None),
-            Model::Failed(why) => ("failed", None, Some(why)),
+            Model::Failed(why) => ("failed", None, Some(words::sentence(why))),
         };
         let said: Value = json!({
             "heard": "speech_model",

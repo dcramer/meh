@@ -14,11 +14,12 @@ there was any code, kept as a record.
 | [`crates/mehd`](crates/mehd) | The daemon, and the `meh` command: gateway, worker, agents, worktrees |
 | [`crates/meh-app`](crates/meh-app) | The desktop app |
 | [`crates/meh-client`](crates/meh-client) | What both apps know and do, without the drawing: the connection, copies, and what they show |
-| [`crates/meh-desktop`](crates/meh-desktop) | What only the desktop app knows and does, without the drawing: setup, updates, speech |
+| [`crates/meh-desktop`](crates/meh-desktop) | What only the desktop app knows and does, without the drawing: setup, updates |
 | [`crates/meh-link`](crates/meh-link) | Pairing, TLS, the shared settings, and the API's types |
 | [`crates/meh-telemetry`](crates/meh-telemetry) | Errors, traces and logs, for both programs |
 | [`crates/meh-pages`](crates/meh-pages) | Builds `web/conversation` for the app |
 | [`crates/meh-proto`](crates/meh-proto) | Threads: events, content, IDs |
+| [`crates/meh-speech`](crates/meh-speech) | Turns what you say into text: a program beside the desktop app, a library in the iPhone app |
 | [`web/conversation`](web/conversation) | The conversation, as a web page the app shows |
 | [`web/site`](web/site) | [meh.tools](https://meh.tools) and its docs, as static pages for Vercel |
 | [`agents`](agents) | The way to Claude Code, pinned by checksum, and the agents the tests run with |

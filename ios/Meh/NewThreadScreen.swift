@@ -38,7 +38,7 @@ struct NewThreadScreen: View {
                                 .fixedSize(horizontal: false, vertical: true)
                                 .named("Notice")
                         }
-                        if let trouble = trouble ?? gateway.trouble { FailedLine(words: trouble) }
+                        if let trouble = trouble ?? gateway.trouble ?? gateway.speech.trouble { FailedLine(words: trouble) }
                     }
                 }
                 .padding(Layout.margin)
@@ -70,25 +70,24 @@ struct NewThreadScreen: View {
             .padding(.horizontal, bleed)
             .padding(.top, 12)
             .named("Message")
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 0) {
-                    projects
-                    device
-                    profile
-                    Spacer(minLength: 8)
-                    send
-                }
-                VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .bottom, spacing: 0) {
+                ViewThatFits(in: .horizontal) {
                     HStack(spacing: 0) {
                         projects
                         device
-                    }
-                    HStack(spacing: 0) {
                         profile
-                        Spacer(minLength: 8)
-                        send
+                    }
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(spacing: 0) {
+                            projects
+                            device
+                        }
+                        profile
                     }
                 }
+                Spacer(minLength: 8)
+                TalkButton(draft: Gateway.newThread)
+                send
             }
             .padding(.leading, 2)
         }
@@ -98,7 +97,8 @@ struct NewThreadScreen: View {
 
     private var send: some View {
         SendButton(
-            isOff: chosen == nil || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || starting,
+            isOff: chosen == nil || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || starting
+                || gateway.speech.talks(in: Gateway.newThread),
             action: start)
     }
 

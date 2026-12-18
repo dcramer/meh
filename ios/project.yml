@@ -17,13 +17,14 @@ settings:
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     INFOPLIST_KEY_NSCameraUsageDescription: meh scans the code that Add device shows on your computer, to pair.
     INFOPLIST_KEY_NSLocalNetworkUsageDescription: meh looks for your gateway on your network.
+    INFOPLIST_KEY_NSMicrophoneUsageDescription: meh turns what you say into text, on this device.
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     SWIFT_STRICT_CONCURRENCY: complete
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: Apple Development
     SWIFT_INCLUDE_PATHS: $(SRCROOT)/Bridge
     LIBRARY_SEARCH_PATHS: $(MEH_PHONE_LIBRARY)
-    OTHER_LDFLAGS: -lmeh_phone
+    OTHER_LDFLAGS: -lmeh_phone -lc++ -framework Accelerate -framework Metal -framework MetalKit
     MEH_BUNDLE: tools.meh.phone
 targetTemplates:
   App:

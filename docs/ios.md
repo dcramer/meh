@@ -18,12 +18,12 @@ It's a SwiftUI app in `ios/`, with one target for iPhone and one for Mac Catalys
 | **Pairing, the link, the sidebar's order, drafts, what a reply means** | | [`meh-phone`](../crates/meh-phone), over `meh-client` |
 
 SwiftUI only draws. Everything else is the desktop's own Rust, in `crates/meh-phone`, built as a static
-library. Swift talks to it in JSON through two C functions: `meh_phone_start` hands it a folder and a
-callback, and `meh_phone_ask` sends it an `Ask`. A third, `meh_phone_raise_fence`, starts the proxy described below. It answers with what it heard: `standing`, `view` for the
+library. Swift talks to it in JSON through C functions: `meh_phone_start` hands it a folder and a
+callback, and `meh_phone_ask` sends it an `Ask`. `meh_phone_raise_fence` starts the proxy described below, and three more are for [speech](#speech-to-text). It answers with what it heard: `standing`, `view` for the
 sidebar, `page` for JavaScript to run in the conversation, `reply`, `alert` and `trouble`. So the phone sorts
 the sidebar, matches an answer to a choice and drives the conversation page exactly as the desktop does.
-It keeps only `paired.json`, its key, `drafts.json`, `diagnostics.json` and the folder `outbox`, in a folder in Application
-Support that stays out of backups: the key is this phone's alone, and an old outbox mustn't come back with a restored phone.
+It keeps only `paired.json`, its key, `drafts.json`, `diagnostics.json`, the speech model and the folder `outbox`, in a
+folder in Application Support that stays out of backups: the key is this phone's alone, and an old outbox mustn't come back with a restored phone.
 
 ## How it looks
 
@@ -109,6 +109,22 @@ What it reports to Sentry, and why that has no traces, is in [telemetry.md](tele
 
 Not decided: the push relay that [phone.mdx](../web/site/src/content/docs/docs/phone.mdx) describes.
 Without it an iPhone doesn't ring.
+
+## Speech to text
+
+What it does for people is on [its page](../web/site/src/content/docs/docs/speech.mdx#on-a-phone). The model runs in the app,
+on a thread of `meh-phone`, because iOS doesn't let an app start a program. `meh_phone_speech` takes what to do,
+`meh_phone_hear` takes samples as the microphone gives them, and `meh_phone_write` puts words in a draft. Rust makes 16 kHz of
+whatever rate they come in, so a headset that takes over halfway changes nothing.
+
+- **iOS refuses the GPU to an app in the background,** and the model has to be opened again after an error. So when the app
+  leaves the screen, `Gate` shuts: the model goes, the samples stay, and the text is made when the app is back.
+- **An empty `.part` file says the model is wanted.** There's no setting. `Remove` deletes it.
+- **The simulator has no Metal for this engine,** so it's built without and runs on the processor. That's fast enough there. The
+  Mac build has Metal.
+- **To try it without a microphone,** start a debug build with `-MehHears <recording.wav>`. It hears that each time you talk.
+  With `MEH_SPEECH_MODELS=http://127.0.0.1:<port>` in its environment, the model comes from there instead of Hugging Face.
+  `simctl` passes on what's called `SIMCTL_CHILD_MEH_SPEECH_MODELS`.
 
 ## Pages in the conversation aren't trusted
 

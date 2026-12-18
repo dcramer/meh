@@ -1,0 +1,153 @@
+import SwiftUI
+
+struct TalkButton: View {
+    let draft: String
+    @GestureState private var isTouched = false
+    @State private var isPressed = false
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
+
+    private var speech: Speech { gateway.speech }
+    private var talk: Speech.Talk? { speech.talk.flatMap { $0.draft == draft ? $0 : nil } }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if let talk, !talk.isOver {
+                IconButton(icon: "x", name: "Throw away", action: speech.throwAway)
+            }
+            if speech.model == .here || talk != nil { button }
+        }
+        .onChange(of: draft) { left, _ in speech.leave(left) }
+        .onDisappear { speech.leave(draft) }
+    }
+
+    private var button: some View {
+        ZStack {
+            if let talk {
+                if talk.isOver { Spinner() } else { Meter(levels: speech.levels) }
+            } else {
+                Icon(name: "mic").foregroundStyle(look.quiet)
+            }
+        }
+        .frame(width: 32, height: 32)
+        .background(talk == nil ? .clear : look.raise3, in: RoundedRectangle(cornerRadius: Rounded.control))
+        .frame(width: Size.row, height: Size.row)
+        .contentShape(Rectangle())
+        .opacity(isPressed && talk == nil ? 0.7 : 1)
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .updating($isTouched) { _, isTouched, _ in isTouched = true }
+                .onChanged { _ in press() }
+                .onEnded { _ in letGo() }
+        )
+        .onChange(of: isTouched) {
+            if !isTouched { letGo() }
+        }
+        .accessibilityElement()
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction {
+            speech.press(in: draft)
+            speech.letGo()
+        }
+        .named(name)
+    }
+
+    private func press() {
+        guard !isPressed else { return }
+        isPressed = true
+        speech.press(in: draft)
+    }
+
+    private func letGo() {
+        guard isPressed else { return }
+        isPressed = false
+        speech.letGo()
+    }
+
+    private var name: String {
+        guard let talk else { return "Hold to talk" }
+        return talk.isOver ? "Writing it down" : "Stop listening"
+    }
+}
+
+private struct Meter: View {
+    let levels: [Double]
+    @Environment(\.look) private var look
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(levels.indices, id: \.self) { nth in
+                Capsule().fill(look.text).frame(width: 2, height: 3 + 11 * levels[nth])
+            }
+        }
+        .animation(Motion.quick, value: levels)
+    }
+}
+
+private struct Spinner: View {
+    @State private var isTurned = false
+    @Environment(\.look) private var look
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Icon(name: "loader-circle", size: 13)
+            .foregroundStyle(look.quiet)
+            .rotationEffect(.degrees(isTurned ? 360 : 0))
+            .animation(.linear(duration: 1.6).repeatForever(autoreverses: false), value: isTurned)
+            .onAppear { isTurned = !reduceMotion && !Motion.still }
+    }
+}
+
+struct SpeechRow: View {
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
+
+    private var speech: Speech { gateway.speech }
+
+    var body: some View {
+        Panel {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Speech to text").font(.sans(Size.control, .medium)).foregroundStyle(look.text)
+                    if case .failed(let why) = speech.model {
+                        FailedLine(words: why)
+                    } else {
+                        Text(detail)
+                            .font(.control)
+                            .foregroundStyle(look.quiet)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .named("Speech to text")
+                Spacer(minLength: 0)
+                controls
+            }
+        }
+    }
+
+    private var detail: String {
+        switch speech.model {
+        case .off, .failed: "Runs on this \(Platform.device). \(speech.size)."
+        case .waits: "Waits for Wi-Fi."
+        case .getting(let percent): "Downloading, \(percent)%"
+        case .here: "Hold the microphone to talk. \(speech.size)."
+        }
+    }
+
+    @ViewBuilder
+    private var controls: some View {
+        switch speech.model {
+        case .off: PlainButton(words: "Download", name: "Download speech to text") { speech.download() }
+        case .waits:
+            PlainButton(words: "Cancel", name: "Cancel speech to text", action: speech.remove)
+            PlainButton(words: "Download now") { speech.download(anyway: true) }
+        case .getting: PlainButton(words: "Cancel", name: "Cancel speech to text", action: speech.remove)
+        case .here: PlainButton(words: "Remove", name: "Remove speech to text", action: speech.remove)
+        case .failed:
+            PlainButton(words: "Cancel", name: "Cancel speech to text", action: speech.remove)
+            PlainButton(words: "Try again") { speech.download() }
+        }
+    }
+}

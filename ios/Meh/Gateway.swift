@@ -217,6 +217,7 @@ final class Gateway {
     var open: String?
     var goTo: String?
     var startOver: String?
+    let speech: Speech
 
     @ObservationIgnored var runPage: ((String) -> Void)?
     @ObservationIgnored var pageAsked: ((PageAsk) -> Void)?
@@ -232,11 +233,14 @@ final class Gateway {
     static let newThread = "new"
 
     init(home: URL) {
+        let speech = Speech()
+        self.speech = speech
         listener.gateway = self
         let context = Unmanaged.passRetained(listener).toOpaque()
         try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         Self.keepOutOfBackups(home)
         phone = meh_phone_start(home.path, hear, context)
+        speech.start(phone: phone, gateway: self)
         if phone == nil {
             standing = .offline("This \(Platform.device) couldn't start its connection")
         }
@@ -371,6 +375,8 @@ final class Gateway {
             }
         case "trouble":
             trouble = said["text"] as? String
+        case "speech_model": speech.hear(model: said)
+        case "speech": speech.hear(said)
         case "answered":
             if let thread = said["thread"] as? String { answered.insert(thread) }
         default: break
