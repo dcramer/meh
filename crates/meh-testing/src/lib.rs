@@ -1,5 +1,7 @@
+mod disk;
 mod pretend;
 
+pub use disk::{Disk, on_a_disk_that_stalls};
 pub use pretend::Pretend;
 use std::{fmt::Debug, panic::Location, time::Duration};
 use tokio::time::{Instant, advance, pause, resume, sleep, timeout};
@@ -141,6 +143,19 @@ mod tests {
         drop(say);
         let said = why(hears(&mut heard, next, |heard| heard.len() == 2));
         assert!(said.contains("ended before it came. So far: ["), "{said}");
+    }
+
+    #[test]
+    fn what_goes_to_disk_in_the_background_waits_while_it_stalls() {
+        on_a_disk_that_stalls(async |disk| {
+            let here = std::env::current_dir().unwrap();
+            disk.stalls();
+            let looks = tokio::spawn(tokio::fs::metadata(here));
+            pretend_it_takes(LEAST_BETWEEN_LOOKS).await;
+            assert!(!looks.is_finished());
+            disk.goes_on();
+            assert!(looks.await.unwrap().unwrap().is_dir());
+        });
     }
 
     #[test]

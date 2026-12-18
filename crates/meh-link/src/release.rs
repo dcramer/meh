@@ -3,8 +3,12 @@ use aws_lc_rs::{
     signature::{ECDSA_P256_SHA256_ASN1, UnparsedPublicKey},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use std::{collections::BTreeMap, io, path::Path, time::Duration};
-use tokio::io::AsyncWriteExt;
+use std::{
+    collections::BTreeMap,
+    io::{self, Write as _},
+    path::Path,
+    time::Duration,
+};
 
 pub use meh_version::{VERSION, Version, name, name_and_commit, title};
 
@@ -159,7 +163,7 @@ pub async fn fetch(url: &str) -> Result<Vec<u8>, FetchError> {
 
 pub async fn download(url: &str, sum: &str, to: &Path) -> Result<(), FetchError> {
     let mut response = get(url).await.map_err(failed(url))?;
-    let mut file = tokio::fs::File::create(to).await?;
+    let mut file = std::fs::File::create(to)?;
     let is_npms = sum.starts_with("sha512-");
     let kind = if is_npms {
         &digest::SHA512
@@ -169,9 +173,9 @@ pub async fn download(url: &str, sum: &str, to: &Path) -> Result<(), FetchError>
     let mut hash = digest::Context::new(kind);
     while let Some(chunk) = response.chunk().await.map_err(failed(url))? {
         hash.update(&chunk);
-        file.write_all(&chunk).await?;
+        file.write_all(&chunk)?;
     }
-    file.flush().await?;
+    drop(file);
     let hash = hash.finish();
     let found = if is_npms {
         format!("sha512-{}", STANDARD.encode(hash))
@@ -179,7 +183,7 @@ pub async fn download(url: &str, sum: &str, to: &Path) -> Result<(), FetchError>
         hash.as_ref().iter().map(|b| format!("{b:02x}")).collect()
     };
     if found != sum {
-        tokio::fs::remove_file(to).await?;
+        std::fs::remove_file(to)?;
         return Err(FetchError::Checksum(url.to_owned()));
     }
     Ok(())
@@ -192,7 +196,8 @@ pub(crate) mod tests {
         rand::SystemRandom,
         signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair},
     };
-    use tokio::io::AsyncReadExt;
+    use meh_testing::{on_a_disk_that_stalls, until};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     pub(crate) struct Signer(EcdsaKeyPair);
 
@@ -278,5 +283,30 @@ pub(crate) mod tests {
         let refused = download(&url, &right.replace('2', "3"), &to).await;
         assert!(matches!(refused, Err(FetchError::Checksum(_))));
         assert!(!to.exists());
+    }
+
+    #[test]
+    fn a_download_that_broke_off_has_nothing_left_to_write() {
+        on_a_disk_that_stalls(async |disk| {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/file", listener.local_addr().unwrap());
+            let to = std::env::temp_dir().join(format!("meh-download-{:x}", rand::random::<u64>()));
+            let breaks_off = async {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let _ = socket.read(&mut [0; 1024]).await;
+                let head = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n";
+                socket.write_all(head).await.unwrap();
+                until(async || to.exists(), |is_there| *is_there).await;
+                disk.stalls();
+                socket.write_all(b"hel").await.unwrap();
+            };
+            let (broke, ()) = tokio::join!(download(&url, "", &to), breaks_off);
+            assert!(
+                matches!(broke, Err(FetchError::Download { .. })),
+                "{broke:?}"
+            );
+            assert_eq!(std::fs::read(&to).unwrap(), b"hel");
+            std::fs::remove_file(to).unwrap();
+        });
     }
 }

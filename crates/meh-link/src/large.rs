@@ -2,11 +2,10 @@ use crate::release::{FetchError, failed};
 use aws_lc_rs::digest;
 use reqwest::{StatusCode, header::RANGE};
 use std::{
-    io::{self, Read as _},
+    io::{self, Read as _, Seek as _, Write as _},
     path::{Path, PathBuf},
     time::Duration,
 };
-use tokio::io::{AsyncSeekExt as _, AsyncWriteExt as _};
 
 pub struct Large<'a> {
     pub url: &'a str,
@@ -25,30 +24,25 @@ impl Large<'_> {
             if response.status() != StatusCode::PARTIAL_CONTENT {
                 (hash, had) = (digest::Context::new(&digest::SHA256), 0);
             }
-            let mut file = tokio::fs::OpenOptions::new()
+            let mut file = std::fs::OpenOptions::new()
                 .create(true)
                 .write(true)
                 .truncate(false)
-                .open(&part)
-                .await?;
-            file.set_len(had).await?;
-            file.seek(io::SeekFrom::End(0)).await?;
+                .open(&part)?;
+            file.set_len(had)?;
+            file.seek(io::SeekFrom::End(0))?;
             has(had);
-            let ended = loop {
-                let chunk = match response.chunk().await {
-                    Ok(Some(chunk)) => chunk,
-                    ended => break ended,
-                };
+            while let Some(chunk) = response.chunk().await.map_err(failed(self.url))? {
                 had += chunk.len() as u64;
                 if had > self.bytes {
-                    break Ok(None);
+                    break;
                 }
                 hash.update(&chunk);
-                file.write_all(&chunk).await?;
+                file.write_all(&chunk)?;
                 has(had);
-            };
-            file.sync_all().await?;
-            ended.map_err(failed(self.url))?;
+            }
+            let synced = meh_telemetry::blocking(move || file.sync_all());
+            synced.await.map_err(io::Error::other)??;
         }
         let found = hash.finish();
         let found: String = found.as_ref().iter().map(|b| format!("{b:02x}")).collect();
@@ -59,10 +53,10 @@ impl Large<'_> {
             });
         }
         if found != self.sum {
-            tokio::fs::remove_file(&part).await?;
+            std::fs::remove_file(&part)?;
             return Err(FetchError::Checksum(self.url.to_owned()));
         }
-        Ok(tokio::fs::rename(&part, to).await?)
+        Ok(std::fs::rename(&part, to)?)
     }
 
     async fn ask(&self, from: u64) -> reqwest::Result<reqwest::Response> {
@@ -110,8 +104,12 @@ async fn read_part(part: PathBuf, most: u64) -> io::Result<(digest::Context, u64
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_testing::on_a_disk_that_stalls;
     use std::sync::{Arc, Mutex};
-    use tokio::io::AsyncReadExt as _;
+    use tokio::{
+        io::{AsyncReadExt as _, AsyncWriteExt as _},
+        sync::Notify,
+    };
 
     const HELLO: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
 
@@ -120,12 +118,19 @@ mod tests {
         asked: Arc<Mutex<Vec<String>>>,
     }
 
-    async fn site(resumes: bool, gives: usize) -> Site {
+    #[derive(PartialEq)]
+    enum Then {
+        Closes,
+        Stalls,
+    }
+
+    async fn site(resumes: bool, gives: usize, then: Then) -> Site {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/file", listener.local_addr().unwrap());
         let asked = Arc::new(Mutex::new(vec![]));
         let heard = asked.clone();
         tokio::spawn(async move {
+            let mut open = vec![];
             loop {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let mut said = [0; 1024];
@@ -148,6 +153,9 @@ mod tests {
                     .write_all(&rest[..rest.len().min(gives)])
                     .await
                     .unwrap();
+                if then == Then::Stalls {
+                    open.push(socket);
+                }
             }
         });
         Site { url, asked }
@@ -167,36 +175,78 @@ mod tests {
         std::env::temp_dir().join(format!("meh-large-{:x}", rand::random::<u64>()))
     }
 
-    #[tokio::test]
-    async fn a_download_that_broke_off_goes_on_where_it_was() {
-        let (site, to) = (site(true, 3).await, place());
-        let broke = site.hello().fetch(&to, |_| {}).await;
-        assert!(
-            matches!(broke, Err(FetchError::Download { .. })),
-            "{broke:?}"
-        );
+    async fn goes_on_after_hel(site: &Site, to: &Path) {
         assert!(!to.exists());
-        assert_eq!(std::fs::read(part_of(&to)).unwrap(), b"hel");
-
         let mut seen = vec![];
-        site.hello().fetch(&to, |has| seen.push(has)).await.unwrap();
-        assert_eq!(std::fs::read(&to).unwrap(), b"hello");
-        assert!(!part_of(&to).exists());
+        site.hello().fetch(to, |has| seen.push(has)).await.unwrap();
+        assert_eq!(std::fs::read(to).unwrap(), b"hello");
+        assert!(!part_of(to).exists());
         assert_eq!(seen, [3, 5]);
         assert_eq!(*site.asked.lock().unwrap(), ["all", "bytes=3-"]);
     }
 
+    #[test]
+    fn a_download_that_broke_off_goes_on_where_it_was() {
+        on_a_disk_that_stalls(async |disk| {
+            let (site, to) = (site(true, 3, Then::Closes).await, place());
+            let stalls_first = |has| {
+                if has == 0 {
+                    disk.stalls();
+                }
+            };
+            let broke = site.hello().fetch(&to, stalls_first).await;
+            assert!(
+                matches!(broke, Err(FetchError::Download { .. })),
+                "{broke:?}"
+            );
+            assert_eq!(std::fs::read(part_of(&to)).unwrap(), b"hel");
+            disk.goes_on();
+            goes_on_after_hel(&site, &to).await;
+        });
+    }
+
+    #[test]
+    fn a_download_thats_given_up_goes_on_where_it_was() {
+        on_a_disk_that_stalls(async |disk| {
+            let (site, to) = (site(true, 3, Then::Stalls).await, place());
+            let (hello, has_some) = (site.hello(), Notify::new());
+            let fetches = hello.fetch(&to, |has| match has {
+                0 => disk.stalls(),
+                _ => has_some.notify_one(),
+            });
+            tokio::select! {
+                ended = fetches => panic!("it ended: {ended:?}"),
+                () = has_some.notified() => {}
+            }
+            assert_eq!(std::fs::read(part_of(&to)).unwrap(), b"hel");
+            disk.goes_on();
+            goes_on_after_hel(&site, &to).await;
+        });
+    }
+
     #[tokio::test]
     async fn it_starts_over_where_a_site_cant_go_on() {
-        let (site, to) = (site(false, 5).await, place());
+        let (site, to) = (site(false, 5, Then::Closes).await, place());
         std::fs::write(part_of(&to), "hel").unwrap();
         site.hello().fetch(&to, |_| {}).await.unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), b"hello");
     }
 
     #[tokio::test]
+    async fn more_than_there_should_be_is_thrown_away() {
+        let (site, to) = (site(true, 5, Then::Closes).await, place());
+        let shorter = Large {
+            bytes: 3,
+            ..site.hello()
+        };
+        let refused = shorter.fetch(&to, |_| {}).await;
+        assert!(matches!(refused, Err(FetchError::Checksum(_))));
+        assert!(!to.exists() && !part_of(&to).exists());
+    }
+
+    #[tokio::test]
     async fn a_part_that_isnt_right_is_thrown_away() {
-        let (site, to) = (site(true, 5).await, place());
+        let (site, to) = (site(true, 5, Then::Closes).await, place());
         for wrong in ["jel", "jello"] {
             std::fs::write(part_of(&to), wrong).unwrap();
             let refused = site.hello().fetch(&to, |_| {}).await;
