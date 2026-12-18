@@ -119,7 +119,8 @@ The app has a few more greys, in [`look.rs`](crates/meh-app/src/look.rs).
 
 - **Besley** is for the name, a greeting and the site's headings.
 - **Geist** is for people, **Geist Mono** for machines: code, paths and commands.
-- 22 for a page's title, 15 for what you read, 13 for controls, 12 for what's beside them.
+- 22 for a page's title, 18 for a heading in a conversation and for what an agent asks you, 15 for what you read, 13 for
+  controls, 12 for what's beside them.
 
 ## Layout
 

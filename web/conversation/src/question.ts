@@ -3,6 +3,7 @@ import type { ItemOf } from "./items.ts";
 import { MarkdownView, type Send, drawSaid } from "./markdown-view.ts";
 import type { Id } from "./proto.ts";
 import { looksSecret } from "./secret.ts";
+import { isHeadline } from "./words.ts";
 
 const ANSWER_MS = 10_000;
 
@@ -28,14 +29,16 @@ export class QuestionCard {
 
     const question = new MarkdownView(send);
     question.update(asked.question);
+    const paragraphs = [...question.el.children].filter((block) => block.tagName === "P");
+    const headline = paragraphs.findLast((paragraph) => isHeadline(paragraph.textContent ?? ""));
+    headline?.classList.add("headline");
     this.#options = asked.choices.map((choice, i) => {
       const about = el("span", { class: "pick" });
       const button = el(
         "button",
         { class: "option", onclick: () => this.answer(choice) },
         i < 9 ? el("kbd", {}, String(i + 1)) : el("span"),
-        el("span", {}, ...drawSaid(choice, () => {})),
-        about,
+        el("span", {}, ...drawSaid(choice, () => {}), el("span", { class: "apart" }, " "), about),
       );
       return { button, about };
     });
@@ -45,7 +48,7 @@ export class QuestionCard {
       el(
         "div",
         { class: "asking" },
-        el("div", { class: "asks" }, el("span", { class: "needs-you" }), question.el),
+        el("div", { class: "context" }, el("div", { class: "asks" }, el("span", { class: "needs-you" }), question.el)),
         this.#options.length > 0 && el("div", { class: "options" }, ...this.#options.map(({ button }) => button)),
       ),
       this.#sent,

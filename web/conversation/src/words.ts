@@ -303,9 +303,17 @@ export function status(turn: Turn, mood: Mood, now: number): string {
   return `${what}${plan}.${more ? ` ${more}` : ""}`;
 }
 
+const ENDS_IN_A_QUESTION = /\?[)"”*_`]*$/;
+const LONGEST_HEADLINE = 160;
+
+export function isHeadline(paragraph: string): boolean {
+  const said = paragraph.trim();
+  return said.length <= LONGEST_HEADLINE && ENDS_IN_A_QUESTION.test(said);
+}
+
 export function asks(question: string): string {
   const all = question.split(/\n+|(?<=[.?!][)"”*_`]*)\s+/).map((one) => one.replace(/^\s*(?:[#>*-]+|\d+\.)\s+/, "").trim()).filter(Boolean);
-  return all.findLast((one) => /\?[)"”*_`]*$/.test(one)) ?? all[0] ?? "";
+  return all.findLast((one) => ENDS_IN_A_QUESTION.test(one)) ?? all[0] ?? "";
 }
 
 export function introduction({ title }: Sender): string {

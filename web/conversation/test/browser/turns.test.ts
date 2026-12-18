@@ -824,6 +824,22 @@ test("a question longer than the window scrolls, and leaves some of the thread i
   assert.ok((await tab.run<number>("return document.querySelector('.option:last-child').getBoundingClientRect().bottom")) <= bottom);
 });
 
+test("choices stay in sight under a long explanation, and what's asked stands out", async () => {
+  const { tab } = await host.open("asksInLong", {
+    height: 600,
+    edit: (scene) => {
+      const asked = scene.events.findLast((event) => event.kind === "asked")!;
+      Object.assign(asked, { question: `Which first?\n\n${"It takes a while to explain. ".repeat(80)}` });
+    },
+  });
+  await tab.run(`meh.inset(120, true); ${settled}`);
+  assert.equal(await tab.run("return document.querySelector('.headline').innerText"), "Which first?");
+  const seen = await tab.run<boolean>(`const dock = document.querySelector(".dock").getBoundingClientRect();
+    return [...document.querySelectorAll(".option")].every((option) => { const { top, bottom } = option.getBoundingClientRect(); return top >= dock.top && bottom <= dock.bottom; })`);
+  assert.equal(seen, true);
+  assert.equal(await tab.run("const it = document.querySelector('.context'); return it.scrollHeight > it.clientHeight"), true);
+});
+
 test("a link to this computer says which computer it means", async () => {
   const { tab, scene } = await host.open("finished");
   await teller(tab, scene)(said("url", "It runs at http://localhost:3000 and [here](http://127.0.0.1:8080/a). Not https://example.com."));

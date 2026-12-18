@@ -5,7 +5,7 @@ import { type ItemOf, type Turn, needsFix, stretches } from "../src/items.ts";
 import type { Block, EventKind, PullRequest, Step, Summary } from "../src/proto.ts";
 import { spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
-import { asks, gallery, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, repository, stateLine, status, stepLine, stepsSentence, testResult, took, unanswered, waiting, worked } from "../src/words.ts";
+import { asks, gallery, isHeadline, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, repository, stateLine, status, stepLine, stepsSentence, testResult, took, unanswered, waiting, worked } from "../src/words.ts";
 import { MINUTE, finished, log, said, started, step, turnsOf, words, you } from "./log-of.ts";
 
 const names: Names = {
@@ -199,6 +199,13 @@ test("a folded question is the sentence that asks", () => {
   assert.equal(asks("sqlx 0.9 has no offline mode (see `ci.yml`). How should I handle it?"), "How should I handle it?");
   assert.equal(asks("# Tabs\n\n- One is broken.\n\n**Which first?**\n\nTake your time."), "**Which first?**");
   assert.equal(asks("Tell me the branch. I'll wait."), "Tell me the branch.");
+});
+
+test("only a short paragraph that asks something is a headline", () => {
+  assert.equal(isHeadline("sqlx 0.9 has no offline mode. How should I handle it?"), true);
+  assert.equal(isHeadline("Which first? (The tabs, or the links?)"), true);
+  assert.equal(isHeadline("Before I go on, here's what I found."), false);
+  assert.equal(isHeadline(`${"The old tabs are linked from many pages. ".repeat(5)}Which first?`), false);
 });
 
 test("a question it stopped asking says so", () => {
