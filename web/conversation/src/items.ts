@@ -113,6 +113,7 @@ export interface Stretch {
   settled: boolean;
   items: Item[];
   work: Set<Item>;
+  plan: ItemOf<"plan"> | null;
   workedMs: number;
   steps: number;
 }
@@ -132,7 +133,7 @@ export function stretches(turn: Turn): Stretch[] {
   const end = (settled: boolean, { workedMs, steps }: { workedMs: number; steps: number }) => {
     const key = found.length ? `${turn.key} ${found.length + 1}` : turn.key;
     const spent = { workedMs: workedMs - before.workedMs, steps: steps - before.steps };
-    found.push({ key, settled, ...(settled ? settle(turn, items) : { items, work: new Set() }), ...spent });
+    found.push({ key, settled, ...(settled ? settle(turn, items) : { items, work: new Set() }), plan: null, ...spent });
     before = { workedMs, steps };
     items = [];
   };
@@ -144,7 +145,18 @@ export function stretches(turn: Turn): Stretch[] {
   const last = turn.items.at(-1);
   const goesOn = answersOf(last) !== null || (last?.is === "question" && last.state === "answered");
   if (items.length || !found.length || goesOn) end(turn.state === "done", turn);
+  bringDownPlan(turn, found);
   return found;
+}
+
+function bringDownPlan({ plan }: Turn, all: Stretch[]) {
+  const going = all.at(-1);
+  if (!plan || !going || going.settled || plan.items.every(({ status }) => status === "done")) return;
+  for (const stretch of all) {
+    stretch.items = stretch.items.filter((item) => item !== plan);
+    stretch.work.delete(plan);
+  }
+  going.plan = plan;
 }
 
 function settle(turn: Turn, items: Item[]): Pick<Stretch, "items" | "work"> {

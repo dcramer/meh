@@ -111,11 +111,9 @@ test("test results are read from what the runner printed", () => {
 const edit = (id: string, path: string) => step(id, "edit", path, { files: [{ path, added: 5, removed: 2 }] });
 const work = [you("a"), started, step("1", "read", "a"), step("2", "read", "b"), edit("3", "a"), edit("4", "b"), step("5", "run", "x"), step("6", "run", "y")];
 
-test("a turn that's going says for how long, and how far its plan is", () => {
-  const plan: EventKind = { kind: "plan", items: [{ text: "a", status: "done" }, { text: "b", status: "doing" }] };
+test("a turn that's going says for how long", () => {
   const turn = turnsOf(...work).last!;
   assert.equal(status(turn, calm, MINUTE + 48_000), "Working for 48s.");
-  assert.equal(status(turnsOf(you("a"), started, plan).last!, calm, 2 * MINUTE), "Working for 1m 00s, 1 of 2 done.");
   assert.equal(status(turn, { ...calm, thinking: true }, 2 * MINUTE), "Working for 1m 00s. Thinking.");
   assert.equal(status(turn, { ...calm, trouble: "Claude is overloaded. Trying again." }, 2 * MINUTE), "Working for 1m 00s. Claude is overloaded. Trying again.");
 });

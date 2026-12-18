@@ -1,6 +1,6 @@
 import type { Held, Names } from "./bridge.ts";
 import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Subthread, type Turn, canFold, elapsed, isRunning, stateOf } from "./items.ts";
-import type { ModelChoice, PlanItem, PullRequest, Sender, Step, StepKind, Summary, Wait } from "./proto.ts";
+import type { ModelChoice, PullRequest, Sender, Step, StepKind, Summary, Wait } from "./proto.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
 
 export type Part =
@@ -298,9 +298,8 @@ export interface Mood {
 export function status(turn: Turn, mood: Mood, now: number): string {
   if (turn.state === "paused") return "Starting again.";
   const what = turn.workingSince === null ? "Waiting for your answer" : `Working for ${spent(elapsed(turn, now))}`;
-  const plan = turn.plan ? `, ${progress(turn.plan.items)}` : "";
   const more = mood.trouble || (mood.thinking ? "Thinking." : "");
-  return `${what}${plan}.${more ? ` ${more}` : ""}`;
+  return `${what}.${more ? ` ${more}` : ""}`;
 }
 
 const BETWEEN_SENTENCES = /(?<!\b(?:vs|cf|e\.g|i\.e)\.)(?<=[.?!][)"”*_`]*)\s+/;
@@ -351,10 +350,6 @@ export function quoted(message: string): string {
   const line = message.split("\n").map((one) => one.trim()).find(Boolean) ?? "";
   if (line.length <= MOST_QUOTED) return `“${line}”`;
   return `“${line.slice(0, MOST_QUOTED).replace(/\s+\S*$/, "")}…”`;
-}
-
-export function progress(items: PlanItem[]): string {
-  return `${items.filter((item) => item.status === "done").length} of ${items.length} done`;
 }
 
 export function waiting(wait: Wait, now: number): string {

@@ -21,6 +21,17 @@ const taken = ({ events, summary }: Scene) => {
   return `${JSON.stringify({ seq, at_ms: Date.now(), kind: "delivered", messages: ["q1", "q2", "q3"] })}, ${JSON.stringify({ ...summary, seq })}`;
 };
 
+const TWELVE = Array.from({ length: 12 }, (_, i) => ({ text: `Move \`settings/part-${i + 1}.tsx\` to the new list`, status: i < 4 ? "done" : i === 4 ? "doing" : "pending" }));
+const HAPPENS: Record<string, object> = {
+  PLANNED: { kind: "plan", items: TWELVE },
+  PAUSED: { kind: "paused", window: "5-hour", until_ms: Date.now() + 90 * 60_000, auto_resume: true, tries_again: false },
+  BACKGROUND: { kind: "background", tasks: [{ id: "b1", subject: "Run the whole test suite" }] },
+};
+const happens = ({ events, summary }: Scene, what: string) => {
+  const seq = events.length + 1;
+  return `meh.append(${JSON.stringify({ seq, at_ms: Date.now(), ...HAPPENS[what] })}, ${JSON.stringify({ ...summary, seq })})`;
+};
+
 const SHOTS: { name: string; scene: string; height: number; do?: string; inset?: number; joined?: boolean }[] = [
   { name: "running", scene: "running", height: 760, do: `meh.live({ live: "thinking" })` },
   { name: "watching", scene: "running", height: 860, do: `meh.live(${JSON.stringify({ live: "text", message: "live1", append: half })})` },
@@ -60,6 +71,9 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "editing-picture", scene: "queue", height: 900, inset: 96, joined: true, do: `[...document.querySelectorAll(".tray button")].findLast((b) => b.title === "Edit").click()` },
   { name: "queue-apart", scene: "queue", height: 900, inset: 130 },
   { name: "taken", scene: "queue", height: 900, inset: 96, joined: true, do: `document.querySelector(".tray [title=Edit]").click(); meh.append(TAKEN, SUMMARY)` },
+  { name: "plan-long", scene: "queue", height: 760, inset: 96, joined: true, do: "PLANNED" },
+  { name: "plan-paused", scene: "queue", height: 900, inset: 96, joined: true, do: "PAUSED" },
+  { name: "plan-background", scene: "queue", height: 900, inset: 96, joined: true, do: "BACKGROUND" },
   { name: "waiting", scene: "waiting", height: 760 },
   { name: "held", scene: "held", height: 560 },
   { name: "held-updating", scene: "held", height: 560, do: `meh.held(THREAD, { device: "linux-02", left: 0, of: 5, until_ms: 0, can_start_anyway: true })` },
@@ -90,7 +104,7 @@ try {
       const { tab, scene: open } = await host.open(scene, { theme, height: width === 360 ? Math.round(height * 1.15) : height, width });
       if (inset) await tab.run(`meh.inset(${inset}, ${joined})`);
       await sleep(400);
-      if (act) await tab.run(act.replace("THREAD", JSON.stringify(open.thread)).replace("TAKEN, SUMMARY", taken(open)));
+      if (act) await tab.run(act in HAPPENS ? happens(open, act) : act.replace("THREAD", JSON.stringify(open.thread)).replace("TAKEN, SUMMARY", taken(open)));
       await sleep(900);
       await shoot(tab, `${name}-${theme}-${width}`);
       await tab.close();

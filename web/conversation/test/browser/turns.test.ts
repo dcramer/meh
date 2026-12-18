@@ -42,6 +42,40 @@ test("while it works you see what it says and does, and then the work is a click
   assert.ok(Math.abs((await tab.run<number>("return line.getBoundingClientRect().top")) - top) < 1);
 });
 
+test("the plan stays at the end while the agent works through it, and goes once it's done", async () => {
+  const { tab, scene } = await host.open("queue");
+  const tell = teller(tab, scene);
+  const plan = (last: "doing" | "done"): EventKind => ({ kind: "plan", items: [{ text: "Make a list", status: "done" }, { text: "Search it", status: last }] });
+  const order = () => tab.run<string[]>("return [...document.querySelectorAll('.turn:last-child > *')].slice(-3).map((node) => node.querySelector('.plan') ? 'plan' : node.matches('.now-line') ? 'now' : node.querySelector('.md')?.innerText.trim() ?? '')");
+  await tab.run("window.plan = document.querySelector('.plan')");
+  assert.deepEqual((await order()).slice(1), ["plan", "now"]);
+  await tell(said("m8", "Next is the search."));
+  assert.deepEqual(await order(), ["Next is the search.", "plan", "now"]);
+  await tell(plan("doing"));
+  assert.equal(await tab.run("return plan.isConnected && plan.children.length"), 2);
+  await tell(plan("done"));
+  assert.ok(!(await order()).includes("plan"));
+  assert.equal(await tab.run("return document.querySelectorAll('.plan').length"), 1);
+  await tell(finished, { running: false });
+  assert.equal(await tab.run("return document.querySelectorAll('.plan').length"), 0);
+});
+
+test("a plan that moves doesn't move what you're reading", async () => {
+  const { tab, scene } = await host.open("queue", { height: 420 });
+  const tell = teller(tab, scene);
+  const plan = (status: "doing" | "done"): EventKind => ({ kind: "plan", items: Array.from({ length: 8 }, (_, i) => ({ text: `Part ${i + 1}`, status })) });
+  for (let i = 0; i < 30; i++) await tell(said(`n${i}`, `Thing ${i} to know about it.`));
+  await tab.run(`window.line = [...document.querySelectorAll(".agent")].find((node) => node.innerText.includes("Thing 2 "));
+    document.querySelector(".scroll").scrollTop += line.getBoundingClientRect().top - 20; await new Promise((r) => setTimeout(r, 100));`);
+  const top = () => tab.run<number>("return line.getBoundingClientRect().top");
+  const before = await top();
+  assert.equal(await tab.run("return document.querySelector('.latest').hidden"), false);
+  for (const status of ["doing", "done", "doing"] as const) {
+    await tell(plan(status));
+    assert.ok(Math.abs((await top()) - before) < 1, status);
+  }
+});
+
 test("what's running opens to its command, and closes like any other step", async () => {
   const { tab } = await host.open("running");
   await tab.run(`document.querySelector(".now-line .act").click(); ${frame}`);

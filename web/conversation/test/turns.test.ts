@@ -312,11 +312,34 @@ test("another thread's message says so", () => {
   assert.equal(only(items(you("a", "Hi", { device: null })), "message").from, "thread");
 });
 
-test("a plan is one card, where it was made", () => {
-  const going: EventKind[] = [you("a"), started, plan("doing", "pending"), step("1", "read", "a"), plan("done", "doing"), said("m")];
-  const turn = turnsOf(...going).last!;
-  assert.deepEqual(only(turn.items, "plan").items.map((item) => item.status), ["done", "doing"]);
-  assert.deepEqual(is(shown(turn)), ["message", "plan", "steps", "said"]);
+const planned: EventKind[] = [you("a"), started, plan("doing", "pending"), step("1", "read", "a"), plan("done", "doing"), said("m")];
+const goingPlan = (turn: Turn) => stretches(turn).at(-1)!.plan?.items.map((item) => item.status);
+
+test("a plan is one card, at the end until all of it is done", () => {
+  const going = turnsOf(...planned).last!;
+  assert.deepEqual(goingPlan(going), ["done", "doing"]);
+  assert.deepEqual(is(shown(going)), ["message", "steps", "said"]);
+  const done = turnsOf(...planned, plan("done", "done")).last!;
+  assert.equal(goingPlan(done), undefined);
+  assert.deepEqual(is(shown(done)), ["message", "plan", "steps", "said"]);
+  assert.deepEqual(goingPlan(turnsOf(...planned, plan("done", "done"), plan("done", "done", "doing")).last!), ["done", "done", "doing"]);
+});
+
+test("a plan goes with the rest of the work once the turn is over, finished or not", () => {
+  for (const end of [finished, interrupted]) {
+    const over = turnsOf(...planned, end).last!;
+    assert.equal(goingPlan(over), undefined);
+    assert.ok(is(work(over)).includes("plan"));
+  }
+});
+
+test("a plan waits in the work while you're asked something, and is back once you answer", () => {
+  const waits = turnsOf(...planned, asked).last!;
+  assert.equal(goingPlan(waits), undefined);
+  assert.ok(is(work(waits)).includes("plan"));
+  const goesOn = turnsOf(...planned, asked, answer).last!;
+  assert.deepEqual(goingPlan(goesOn), ["done", "doing"]);
+  assert.ok(!is(work(goesOn)).includes("plan"));
 });
 
 test("steps in a row are one line, and anything the agent says splits it", () => {

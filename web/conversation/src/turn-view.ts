@@ -111,13 +111,19 @@ export class TurnView {
       }
     }
     if (isOver && !lastWord(turn, all)) nodes.push(...this.#drawMade(news));
+    const plan = all.at(-1)?.plan;
+    const planNode = plan && this.#item(plan, news);
+    if (planNode) {
+      planNode.classList.remove("past");
+      nodes.push(planNode);
+    }
     const isHeld = turn.state === "paused" && turn.items.some((item) => item.is === "pause" && !item.over);
     if (turn.begun && !isOver && !isHeld) {
       this.#now ??= new NowLine(this.#context, () => this.#openRunning());
       this.#now.show(turn);
       nodes.push(this.#now.el);
     }
-    this.nodes = nodes.filter((node) => node !== this.#now?.el);
+    this.nodes = nodes.filter((node) => node !== this.#now?.el && node !== planNode);
 
     const keep = new Set(nodes);
     for (const [key, { view }] of this.#items) {
@@ -317,7 +323,7 @@ export function guess(turn: Turn, width: number): number {
       return sum + 24 * Math.ceil(block.text.length / across) + 14 * (block.text.split("\n").length - 1);
     }, 20 + quoted(item)) : item.is === "gallery" ? 240 : item.is === "card" ? 300 : item.is === "suggestions" ? 32 + 64 * item.all.length : isElsewhere(item) ? 0 : 40;
   const all = stretches(turn);
-  const shown = [...lead(turn), ...all.flatMap(({ items, work }) => items.filter((item) => !work.has(item)))];
+  const shown = [...lead(turn), ...all.flatMap(({ items, work }) => items.filter((item) => !work.has(item))), ...all.flatMap(({ plan }) => plan ?? [])];
   const folds = all.filter(({ work }) => work.size).length;
   return shown.reduce((sum, item) => sum + text(item), 40 * folds + (turn.files.size || (turn.pr && !turn.card) ? 48 : 0) + (turn.card ? 64 : 0) + 40);
 }
