@@ -69,6 +69,7 @@ main { max-width: 700px; margin: 0 auto; padding-top: 4px; padding-bottom: calc(
 :is(.you .what, .theirs .what, .card > *) { --hang: 0px; }
 .you .what { --ground: var(--raise-2); --chip: var(--raise-3); }
 .turn { contain: layout style; padding-bottom: 28px; }
+.turn:empty { padding-bottom: 0; }
 .turn:has(> :only-child:is(.line, .fold)) { padding-bottom: 10px; }
 .entry { position: relative; padding-bottom: 14px; }
 :is(.agent, .did, .line) + .you { margin-top: 10px; }

@@ -75,6 +75,8 @@ export function stateOf({ ended, end, now }: Subthread): SubthreadState {
 
 export const stillIn = ({ key, threads }: ItemOf<"subthreads">) => threads.filter(({ shownIn }) => shownIn === key);
 
+const hasMoved = (item: Item) => item.is === "subthreads" && !stillIn(item).length;
+
 export const canFold = (item: ItemOf<"subthreads">) => stillIn(item).every((thread) => ["finished", "stopped"].includes(stateOf(thread)));
 
 export const isRunning = (step: Pick<PlacedStep, "status" | "cutOff">) => step.status === "running" && !step.cutOff;
@@ -124,8 +126,8 @@ export interface Stretch {
 export const isNews = (item: Item) => item.is === "pr" || item.is === "quiet" || item.is === "subthreads";
 
 export function lead({ items, begun, leadCount, quiet }: Turn): Item[] {
-  if (!begun) return items;
-  return items.slice(0, leadCount).filter((item) => !quiet || !isNews(item) || item.is === "subthreads");
+  const here = (begun ? items.slice(0, leadCount) : items).filter((item) => !hasMoved(item));
+  return begun && quiet ? here.filter((item) => !isNews(item) || item.is === "subthreads") : here;
 }
 
 export function stretches(turn: Turn): Stretch[] {
@@ -141,6 +143,7 @@ export function stretches(turn: Turn): Stretch[] {
     items = [];
   };
   for (const item of turn.items.slice(turn.leadCount)) {
+    if (hasMoved(item)) continue;
     items.push(item);
     const ends = item.is === "question" ? item : answersOf(item);
     if (ends) end(true, ends);

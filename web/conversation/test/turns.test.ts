@@ -276,6 +276,16 @@ test("once a thread goes on, nothing says that it waited for you", () => {
   assert.deepEqual(is(turnsOf(...before, { kind: "archived", why: "merged" }).last!.items), ["note"]);
 });
 
+test("a card whose subthreads all moved on isn't there", () => {
+  const before = [you("a"), started, begin("s"), begin("t"), said("m"), finished, end("s"), note("Look."), end("t")];
+  assert.deepEqual(rows(shown(turnsOf(...before).last!)), [["s Done."], ["t Done."]]);
+  assert.deepEqual(is(shown(turnsOf(...before, end("s")).last!)), ["note", "subthreads"]);
+  const { all } = turnsOf(...before, end("s"), started, said("n"), finished);
+  assert.deepEqual(is(shown(all.at(-1)!)), ["note", "subthreads", "said"]);
+  const failedOnce = turnsOf(you("a"), started, begin("s"), end("s", "No.", "failed"), said("m"), finished, end("s", "No.", "failed"));
+  assert.deepEqual(failedOnce.all.map((turn) => is(shown(turn))), [["message", "said"], ["subthreads"]]);
+});
+
 test("a failure always shows, and so does a pull request that needs fixing", () => {
   assert.deepEqual(is(shown(turnsOf(you("a"), started, step("1", "read", "a"), failed).last!)), ["message", "failed"]);
   assert.deepEqual(is(shown(turnsOf(you("a"), started, news("Checks failed."), said("m"), finished).last!)), ["message", "pr", "said"]);
