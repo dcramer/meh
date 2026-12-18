@@ -1,8 +1,8 @@
-# What happens to a device
+# Who the gateway lets in
 
-The situations people get into with their devices, and what meh does in each. Read this before changing who gets in,
-who gets cut off or what a device has to do first. A change that adds a way to lock a device out adds its row here,
-with the way back.
+The gateway alone decides which devices get in, which are cut off and what one has to do first. This has the rules for
+that, what they come to in each situation people get into, and where it is in the code. Read it before changing any of
+it. A new way to lock a device out needs its row here, with the way back.
 
 ## Rules
 
@@ -15,7 +15,7 @@ with the way back.
 5. **Whoever is locked out sees why,** and what to do next.
 6. **An old device can always connect,** because that's how it gets its update.
 
-## Coming back
+## When a device comes back
 
 | | What happens | Held by |
 | --- | --- | --- |
@@ -25,7 +25,7 @@ with the way back.
 | **Its app was off for a month** | It connects and updates like any app. There's no limit for apps, phones or scripts | |
 | **The closed laptop is the gateway** | Threads elsewhere carry on, but no client can see or start any. The gateway belongs on what stays on | |
 
-## Doubt
+## When a device is in doubt
 
 | | With another client | It's your only client |
 | --- | --- | --- |
@@ -39,6 +39,27 @@ With one computer for everything, **Connect again** needs no code: the gateway i
 
 Held by `your_only_app_gets_a_new_key_from_the_gateway`, `a_thief_isnt_trusted_once_your_only_app_is_gone`,
 `a_device_is_new_until_one_you_had_says_its_yours` and `only_a_client_beyond_doubt_suspends_and_resumes`.
+
+## How it asks and acts
+
+When something may be wrong with a device, there's one way to say it and one way to act on it, whatever noticed it.
+
+| | Where | Does |
+| --- | --- | --- |
+| **`Concern`** | `meh-link/src/concern.rs` | Names what there is to ask about a device |
+| **`Gateway::raise`** | `gateway/concerns.rs` | Keeps it in the shared settings until it's answered, and logs it. Only the gateway raises one |
+| **`Suspended`** | `gateway/suspending.rs` | Cuts a device off until it's resumed, and settles its questions. It doesn't know who asked, or care why |
+| **Words and answers** | `meh-client/src/concerns.rs` | The line, the detail, the notification, and what to choose from |
+
+What notices something reports a fact, and neither asks nor suspends by itself. `gateway/receipts.rs` notices a copied
+key, and `gateway/ages.rs` a worker that's too far behind. A new concern is a name in `Concern`, a call to `raise`, and
+its words. It won't compile without the words. The apps draw whatever is there, and an older app says that something
+needs a look.
+
+A device can't answer a question about itself, or resume another while it has one. `Outdated` is no question: it's
+over once the device is updated, and until then `Device::takes_threads` is false.
+
+This is for devices. A connector or profile that needs you says so in its own state.
 
 ## What this doesn't cover
 

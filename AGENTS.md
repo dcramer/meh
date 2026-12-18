@@ -103,7 +103,7 @@
 | Setup, Windows from WSL, releases | `README.md` |
 | Design: why, what's next, how each part works | `web/site/src/content/docs/docs`, from `design.mdx` and `roadmap.mdx` |
 | Who decides what: gateway, worker or client | `docs/architecture.md` |
-| A device that's away, old, copied, lost or your only one, before changing who gets in | `docs/scenarios.md` |
+| Who the gateway lets in and cuts off, and the way back, before changing either | `docs/gateway-access.md` |
 | Colours, type, voice, drawings and logo | `DESIGN.md` |
 | The first design, a record | `docs/design.md` |
 | Installers and updates, before changing either | `docs/installers.md` |
