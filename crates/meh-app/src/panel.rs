@@ -60,7 +60,7 @@ use meh_proto::{
     extension::is_own,
     folder::Watched,
     id::ThreadId,
-    ui::{Button, Does, Icon, Row, Tab as Plugin, View},
+    ui::{Button, Does, Icon, Row, Shown, Tab as Plugin, View},
 };
 use serde_json::{Value, json};
 use std::{
@@ -71,6 +71,7 @@ use std::{
     time::Duration,
 };
 
+const TERMINAL: &str = "terminal";
 const ASKS_AGAIN_AFTER: Duration = Duration::from_secs(60);
 
 pub type Region = Rc<Cell<Option<Bounds<Pixels>>>>;
@@ -195,18 +196,21 @@ impl Shell {
             quiet: true,
             ..Side::default()
         };
-        let threads = &self.hub.read(cx).index.threads;
-        let there = thread.and_then(|thread| threads.get(&thread));
-        let is_started = !there.is_some_and(is_starting);
         self.follow_trial(window, cx);
         if thread.is_some() {
             self.shut_those_turned_off(window, cx);
         }
-        if thread.is_some() && is_started {
+        if self.has_started(cx) {
             self.ask_plugins(window, cx);
             self.ask_glances(window, cx);
             self.show_tab(window, cx);
         }
+    }
+
+    fn has_started(&self, cx: &App) -> bool {
+        let threads = &self.hub.read(cx).index.threads;
+        let thread = self.side.thread;
+        thread.is_some_and(|thread| !threads.get(&thread).is_some_and(is_starting))
     }
 
     pub fn side_started(&mut self, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
@@ -231,6 +235,9 @@ impl Shell {
     }
 
     fn ask_plugins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_side_open() {
+            return;
+        }
         let (Some(thread), Some(link)) = (self.side.thread, self.link(cx)) else {
             return;
         };
@@ -260,12 +267,21 @@ impl Shell {
             return;
         };
         self.side.drawn_for = self.drawn_for(thread, cx);
-        let all = self.extensions(cx);
+        let for_open = self.is_side_open();
+        let shown = if for_open {
+            self.extensions(cx)
+        } else {
+            self.that_opens("change", cx).into_iter().collect()
+        };
         let host = link.clone();
-        let asked = link.run(async move { Ok(glances(host, all, known).await) });
+        let asked = link.run(async move { Ok(glances(host, shown, known).await) });
         self.ask_either(asked, window, cx, move |shell, glanced, window, cx| {
-            if let (Ok((plugins, watched)), true) = (glanced, shell.side.thread == Some(thread)) {
-                shell.arrange(plugins, |id| !is_an_extension(id));
+            let is_wanted = shell.side.thread == Some(thread) && shell.is_side_open() == for_open;
+            if let (Ok((plugins, watched)), true) = (glanced, is_wanted) {
+                let new: Vec<_> = plugins.iter().map(|it| it.id.clone()).collect();
+                shell.arrange(plugins, |id| {
+                    !is_an_extension(id) || !for_open && !new.iter().any(|new| new == id)
+                });
                 shell.side.glanced = watched;
                 shell.watch_folder(window, cx);
             }
@@ -434,7 +450,7 @@ impl Shell {
         else {
             return;
         };
-        if seq == self.side.seen || self.side.asking.is_some() {
+        if !self.is_side_open() || seq == self.side.seen || self.side.asking.is_some() {
             return;
         }
         self.side.seen = seq;
@@ -509,11 +525,8 @@ impl Shell {
         if self.side.thread.is_none() {
             return;
         }
-        let plugin = self.side.plugin(id).cloned().unwrap_or_else(|| Plugin {
-            id: id.to_owned(),
-            name: sentence(id).trim_end_matches('.').to_owned(),
-            ..Plugin::default()
-        });
+        let known = self.side.plugin(id).cloned();
+        let plugin = known.unwrap_or_else(|| self.not_heard_of_yet(id, cx));
         if let Some(url) = &plugin.url {
             return self.open_page(url, window, cx);
         }
@@ -528,6 +541,22 @@ impl Shell {
         self.side.left.remove(&plugin.id);
         self.side.looking = action;
         self.show_side(window, cx);
+    }
+
+    fn not_heard_of_yet(&self, id: &str, cx: &App) -> Plugin {
+        let all = self.extensions(cx);
+        let its = all.iter().find(|it| it.id == id).map(|it| &it.is.panel);
+        let (name, icon) = match its {
+            Some(its) => (its.name.clone(), its.icon.clone()),
+            None if id == TERMINAL => ("Terminal".to_owned(), "terminal".to_owned()),
+            None => (sentence(id).trim_end_matches('.').to_owned(), String::new()),
+        };
+        Plugin {
+            id: id.to_owned(),
+            name,
+            icon,
+            ..Plugin::default()
+        }
     }
 
     pub fn open_page(&mut self, typed: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -614,9 +643,14 @@ impl Shell {
     }
 
     fn show_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let was_open = self.is_side_open();
         self.keep(cx, |kept| kept.panel_open = true);
         self.side.tabs.seen();
         self.keep_tabs(cx);
+        if !was_open && self.has_started(cx) {
+            self.ask_plugins(window, cx);
+            self.ask_glances(window, cx);
+        }
         self.show_tab(window, cx);
     }
 
@@ -683,18 +717,24 @@ impl Shell {
         if self.side.thread.is_none() || self.over.is_some() || self.setup.is_some() {
             return;
         }
-        let terminal = Key::Tool("terminal".to_owned());
+        let terminal = Key::Tool(TERMINAL.to_owned());
         if self.kept.panel_open && self.side.tabs.at == Some(terminal) {
             self.close_side(window, cx);
         } else {
-            self.open_tool("terminal", Value::Null, window, cx);
+            self.open_tool(TERMINAL, Value::Null, window, cx);
         }
     }
 
     pub fn close_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.side.leave();
         self.side.wide = false;
+        self.side.asking = None;
+        self.side.glanced.clear();
         self.keep(cx, |kept| kept.panel_open = false);
+        self.watch_folder(window, cx);
+        if self.has_started(cx) {
+            self.ask_glances(window, cx);
+        }
         self.focus_main(window, cx);
     }
 
@@ -768,11 +808,17 @@ impl Shell {
                 return;
             }
             shell.side.waiting = false;
+            if let Ok(Shown {
+                toast: Some(toast), ..
+            }) = &shown
+            {
+                shell.done_unseen(toast.clone(), cx);
+            }
+            if !shell.is_side_open() {
+                return;
+            }
             match shown {
                 Ok(shown) => {
-                    if let Some(toast) = shown.toast {
-                        shell.done_unseen(toast, cx);
-                    }
                     shell.side.trouble = None;
                     opening.within(|| shell.set_view(shown.view, window, cx));
                     shown_once_drawn(opening, window);
@@ -843,15 +889,17 @@ impl Shell {
             }
             shell.side.waiting = false;
             let view = drawn.and_then(|drawn| {
-                (shell.side.up, shell.side.watched) = (drawn.up, drawn.watched);
-                shell.side.asking_again = drawn.asked.then(|| ask_again(window, cx));
+                if shell.is_side_open() {
+                    (shell.side.up, shell.side.watched) = (drawn.up, drawn.watched);
+                    shell.side.asking_again = drawn.asked.then(|| ask_again(window, cx));
+                }
                 let said = drawn.said.into_iter().filter(|_| drawn.view.is_ok());
                 for say in said {
                     shell.said_by(&id, thread, say, window, cx);
                 }
                 drawn.view
             });
-            if shell.side.thread != Some(thread) {
+            if shell.side.thread != Some(thread) || !shell.is_side_open() {
                 return;
             }
             shell.watch_folder(window, cx);

@@ -191,6 +191,9 @@ mehd looks again at what was read, every second, or less often when looking take
 looked, and longer the more it watches. It compares, and says so when something is different. So an edit from a terminal
 or an editor shows too, and nothing has to watch a whole folder. Only the thread that's open is looked at.
 
+**A closed panel asks for nothing,** and asks again when it's opened. What's left is what you still see: "2 files" beside
+the button that opens it, from the extension that opens changes, and one you're trying, since the agent waits for that.
+
 "Open this" is a line in the manifest, `"opens": "file"`. The panel is then drawn with `{ file: "src/a.ts" }`.
 
 If two extensions open files, you choose which one does. With only ours there's nothing to choose.
