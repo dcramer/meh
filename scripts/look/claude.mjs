@@ -1,4 +1,4 @@
-import { appendFileSync, cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createConnection } from 'node:net';
 import { homedir } from 'node:os';
@@ -246,7 +246,7 @@ async function turn(run, words) {
     }
     if (what === 'panel') {
       const here = folders.get(run);
-      const which = ['leftovers', 'issues'].find((name) => words.toLowerCase().includes(name)) ?? 'coverage';
+      const which = ['leftovers', 'issues', 'errors'].find((name) => words.toLowerCase().includes(name)) ?? 'coverage';
       const told = async () => {
         const { content, isError } = await tool('extension_try', { folder: `panels/${which}` });
         return `${isError ? 'It said this is wrong' : 'It said'}:\n\n\`\`\`\n${content.map(({ text }) => text).join('\n')}\n\`\`\``;
@@ -258,6 +258,12 @@ async function turn(run, words) {
       mkdirSync(join(here, 'coverage'), { recursive: true });
       writeFileSync(join(here, 'coverage/lcov.info'), covered.map(([path, hit]) => `SF:${path}\nLF:100\nLH:${hit}\nend_of_record\n`).join(''));
       cpSync(new URL(which, examples), join(here, 'panels', which), { recursive: true });
+      if (which === 'errors' && !words.includes('real')) {
+        for (const file of ['plugin.json', 'tools.meh/main.ts']) {
+          const path = join(here, 'panels/errors', file);
+          writeFileSync(path, readFileSync(path, 'utf8').replaceAll('mcp.sentry.dev', process.env.MEH_PRETEND_SENTRY));
+        }
+      }
       await say(await told());
       return end();
     }

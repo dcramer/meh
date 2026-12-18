@@ -1,6 +1,7 @@
 mod access;
 mod adding;
 mod ages;
+mod asked;
 mod builds;
 mod challenges;
 mod chatgpt;
@@ -17,6 +18,7 @@ mod prs;
 mod receipts;
 mod repositories;
 mod search;
+mod services;
 mod sign_in;
 mod store;
 mod suspending;
@@ -172,7 +174,8 @@ struct Inner {
     openai: chatgpt::OpenAi,
     github: github::GitHub,
     prs: prs::Prs,
-    asked: outside::Asked,
+    asked: asked::Asked<outside::Outside>,
+    services: services::Services,
     repositories: repositories::Repositories,
     sign_ins: sign_in::SignIns,
     renewing: tokio::sync::Mutex<()>,
@@ -519,7 +522,8 @@ impl Gateway {
                     }
                 }
             }),
-            asked: outside::Asked::new(github.clone()),
+            asked: asked::Asked::of(outside::Outside::new(github.clone())),
+            services: Default::default(),
             repositories: repositories::OfAccount::on(github.clone()),
             github,
             sign_ins: sign_in::SignIns::default(),
@@ -534,6 +538,7 @@ impl Gateway {
             || self.0.prs.is_broken()
             || self.0.github.is_broken()
             || self.0.asked.is_broken()
+            || self.0.services.is_broken()
             || self.0.repositories.is_broken()
     }
 

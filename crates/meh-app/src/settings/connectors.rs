@@ -22,9 +22,12 @@ use meh_desktop::browser::Door;
 use meh_link::{
     api::{FoundServer, for_worker},
     client::ClientError,
-    shared::{McpServer, Op},
+    shared::{self, McpServer, Op},
 };
-use meh_proto::id::{ConnectorId, DeviceId};
+use meh_proto::{
+    extension::Known,
+    id::{ConnectorId, DeviceId},
+};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -159,7 +162,7 @@ impl Shell {
         .render(cx)
     }
 
-    fn connector_sign_in(&self, id: ConnectorId, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub fn connector_sign_in(&self, id: ConnectorId, cx: &mut Context<Self>) -> Stateful<Div> {
         let key = |what: &str| SharedString::from(format!("{what}-{id}"));
         if self.fields.connectors.is_signing_in(id) {
             return ui::button(key("stop"), "Cancel", Weight::Plain, cx).on_click(cx.listener(
@@ -386,13 +389,62 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(link) = self.link(cx) else { return };
         let index = &self.hub.read(cx).index;
         let Some(connector) = index.state.connectors.get(&id).cloned() else {
             return;
         };
+        self.sign_in_after(id, connector, async { Ok(()) }, window, cx);
+    }
+
+    pub fn connect_to(
+        &mut self,
+        known: &'static Known,
+        group: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(link) = self.link(cx) else { return };
+        let id = ConnectorId::made_at(meh_client::now_ms());
+        let connector = shared::Connector {
+            name: connectors::free_name(&self.hub.read(cx).index, known.name),
+            server: McpServer::Http {
+                url: known.url.to_owned(),
+                secrets: BTreeMap::new(),
+                sign_in: true,
+            },
+            group: group.clone(),
+        };
+        let added = Op::Connector {
+            id,
+            name: connector.name.clone(),
+            server: connector.server.clone(),
+        };
+        let grouped = group.map(|group| Op::ConnectorGroup {
+            id,
+            group: Some(group),
+        });
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a new thing waits for the gateway"
+        )]
+        let changed = link.change([added].into_iter().chain(grouped).collect());
+        self.sign_in_after(id, connector, changed, window, cx);
+    }
+
+    fn sign_in_after(
+        &mut self,
+        id: ConnectorId,
+        connector: shared::Connector,
+        before: impl Future<Output = Result<(), ClientError>> + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(link) = self.link(cx) else { return };
         let work = cx.spawn_in(window, async move |shell, cx| {
-            let opened = open_the_browser(&link, id).await;
+            let opened = match before.await {
+                Ok(()) => open_the_browser(&link, id).await,
+                Err(error) => Err(said(error)),
+            };
             let done = match opened {
                 Err(error) => Err(error),
                 Ok((door, page)) => {

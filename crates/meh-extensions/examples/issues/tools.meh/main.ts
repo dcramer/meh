@@ -97,7 +97,6 @@ export default extension<At | { all: true }>({
 
   async panel(thread, at) {
     if (!thread.github) return ui.nothing("Not on GitHub", "This project has no repository there.");
-    if (!thread.github.me) return ui.nothing("Not signed in to GitHub", "Sign in under Settings > Connectors.");
     const kept = thread.kept as Kept | undefined;
     if (at && "all" in at) return list(thread);
     if (at) return ui.under(kept ? { all: true } : null, await one(thread, at.issue, kept));

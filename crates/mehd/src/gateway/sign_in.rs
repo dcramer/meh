@@ -539,6 +539,10 @@ fn is_loopback(url: &Url) -> bool {
     }
 }
 
+pub fn is_private(url: &str) -> bool {
+    safe(url).is_ok()
+}
+
 fn safe(url: &str) -> Result<Url> {
     let url = Url::parse(url).map_err(|_| refused(format!("{url} isn't an address")))?;
     let is_private = url.scheme() == "https" || url.scheme() == "http" && is_loopback(&url);

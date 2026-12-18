@@ -3,9 +3,12 @@ use gpui_kit::App;
 use meh_client::link::Link;
 pub use meh_extensions::Thread as Known;
 use meh_extensions::{Ask, Call, Extension, GitHub, Outside, Say, ours};
-use meh_link::{api::AskOutside, shared::Package};
+use meh_link::{
+    api::{AskOutside, CallService},
+    shared::Package,
+};
 use meh_proto::{
-    extension::{By, GITHUB, May, Reads, is_own, name_of},
+    extension::{By, May, Reads, is_own, name_of, service_name},
     folder::{Found, Watched},
     id::ThreadId,
     pr::github_repository,
@@ -20,10 +23,11 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-const UNSAID: &str = "something with what others wrote on GitHub, which isn't repeated here. Ask \
+const UNSAID: &str = "something with what others wrote elsewhere, which isn't repeated here. Ask \
                       them how it looks.";
 
 const ASKED_WITHIN_S: u64 = 60;
+const CALLED_WITHIN_S: u64 = 300;
 
 #[derive(Default)]
 struct Trail {
@@ -80,14 +84,33 @@ impl Host {
                         }
                     }
                 }
-                Ask::Outside(Outside::Ask { url }) => {
+                Ask::Outside(outside) => {
+                    let by = host.by.clone();
                     host.trail.lock().unwrap().asked = true;
-                    let ask = AskOutside {
-                        url,
-                        at_most_s: ASKED_WITHIN_S,
-                        by: Some(host.by.clone()),
+                    let known = match outside {
+                        Outside::Ask { url } => {
+                            let ask = AskOutside {
+                                url,
+                                at_most_s: ASKED_WITHIN_S,
+                                by: Some(by),
+                            };
+                            host.link.ask_outside(host.thread, ask).await
+                        }
+                        Outside::Call {
+                            service,
+                            tool,
+                            input,
+                        } => {
+                            let call = CallService {
+                                service,
+                                tool,
+                                input,
+                                at_most_s: CALLED_WITHIN_S,
+                                by,
+                            };
+                            host.link.call_service(host.thread, call).await
+                        }
                     };
-                    let known = host.link.ask_outside(host.thread, ask).await;
                     let known = known.map_err(|error| error.to_string())?;
                     if known.trouble.is_some() {
                         host.trail.lock().unwrap().trouble = known.trouble;
@@ -235,11 +258,16 @@ fn in_words(all: &[String]) -> String {
 }
 
 pub fn services(may: &May) -> String {
-    let names = may.ask.iter().map(|to| match to.as_str() {
-        GITHUB => "GitHub".to_owned(),
-        other => other.to_owned(),
-    });
+    let names = may.ask.iter().map(|to| service_name(to).to_owned());
     in_words(&names.collect::<Vec<_>>())
+}
+
+fn in_services(may: &May) -> String {
+    let places = may.ask.iter().map(|to| match service_name(to) {
+        "GitHub" => "on GitHub".to_owned(),
+        name => format!("in {name}"),
+    });
+    in_words(&places.collect::<Vec<_>>())
 }
 
 pub fn what_it_may(may: &May) -> String {
@@ -255,7 +283,7 @@ pub fn what_it_may(may: &May) -> String {
     let all = [
         reads,
         sees.then(|| "see what a thread changed".to_owned()),
-        asks.then(|| format!("read what you can see on {services}")),
+        asks.then(|| format!("read what you can see {}", in_services(may))),
         may.say
             .then(|| "message a thread or start one when you click".to_owned()),
     ];
@@ -351,6 +379,7 @@ impl Shell {
                     .filter(|_| index.github.is_signed_in()),
             }),
             notes: listed.summary.notes.clone(),
+            choices: project.map(|it| it.choices.clone()).unwrap_or_default(),
         })
     }
 }
@@ -358,6 +387,7 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_proto::extension::GITHUB;
 
     #[test]
     fn what_one_may_do_reads_as_a_sentence() {
@@ -387,6 +417,14 @@ mod tests {
         assert_eq!(
             what_it_may(&asks),
             "It can read what you can see on GitHub and message a thread or start one when you click."
+        );
+        let sentry = May {
+            ask: vec!["mcp.sentry.dev".to_owned(), "mcp.acme.dev".to_owned()],
+            ..May::default()
+        };
+        assert_eq!(
+            what_it_may(&sentry),
+            "It can read what you can see in Sentry and in mcp.acme.dev."
         );
         let both = May {
             read: Reads::Under(vec!["coverage/".into(), "lcov.info".into()]),

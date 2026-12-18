@@ -42,6 +42,42 @@ pub fn name_of(id: &str) -> &str {
 
 pub const GITHUB: &str = "api.github.com";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Known {
+    pub host: &'static str,
+    pub name: &'static str,
+    pub url: &'static str,
+}
+
+pub const KNOWN: [Known; 2] = [
+    Known {
+        host: "mcp.sentry.dev",
+        name: "Sentry",
+        url: "https://mcp.sentry.dev/mcp",
+    },
+    Known {
+        host: "mcp.linear.app",
+        name: "Linear",
+        url: "https://mcp.linear.app/mcp",
+    },
+];
+
+pub fn known(host: &str) -> Option<&'static Known> {
+    KNOWN.iter().find(|it| it.host == host)
+}
+
+pub fn service_name(host: &str) -> &str {
+    match host {
+        GITHUB => "GitHub",
+        host => known(host).map_or(host, |it| it.name),
+    }
+}
+
+pub fn is_host(text: &str) -> bool {
+    let is_plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || ".-:".contains(c);
+    !text.is_empty() && text.len() <= 253 && text.chars().all(is_plain)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
 pub enum Reads {

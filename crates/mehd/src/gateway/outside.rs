@@ -1,32 +1,22 @@
 use super::{
     Gateway, GatewayError, Result,
+    asked::{LARGEST, refused, too_big},
     github::GitHub,
-    kept::{self, Kept, Source, Trouble},
+    kept::{self, Source, Trouble},
 };
 use meh_link::{api::AskOutside, shared::State};
 use meh_proto::{
-    extension::{By, GITHUB, mark, may_in},
+    extension::{By, GITHUB, mark, may_in, service_name},
     id::{DeviceId, ThreadId},
     known::Known,
 };
 use reqwest::{Method, Response};
 use serde_json::Value;
-use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use url::Url;
-
-const LARGEST: usize = 2 * 1024 * 1024;
-const MOST_HELD: usize = 8 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Page(String);
-
-fn refused(why: impl Into<String>) -> Trouble {
-    Trouble::Refused(why.into())
-}
 
 impl Page {
     fn of(url: &str) -> kept::Result<Self> {
@@ -43,7 +33,7 @@ impl Page {
     }
 }
 
-fn agreed(state: &State, by: &By, is_trying: bool) -> kept::Result<()> {
+pub fn agreed(state: &State, by: &By, is_trying: bool, to: &str) -> kept::Result<()> {
     if by.tried {
         let why = "nobody is trying that extension any more";
         return if is_trying { Ok(()) } else { Err(refused(why)) };
@@ -55,16 +45,21 @@ fn agreed(state: &State, by: &By, is_trying: bool) -> kept::Result<()> {
         return Err(refused("that extension was replaced"));
     }
     let may = may_in(&kept.manifest).map_err(refused)?;
-    if may.asks(GITHUB) {
+    if may.asks(to) {
         Ok(())
     } else {
-        Err(refused("nobody agreed that it may use GitHub"))
+        let name = service_name(to);
+        Err(refused(format!("nobody agreed that it may use {name}")))
     }
 }
 
 pub struct Outside(GitHub);
 
 impl Outside {
+    pub fn new(github: GitHub) -> Self {
+        Self(github)
+    }
+
     async fn each<T>(
         &self,
         pages: &[Page],
@@ -92,7 +87,7 @@ async fn whole(mut reply: Response) -> kept::Result<Arc<str>> {
     {
         all.extend_from_slice(&more);
         if all.len() > LARGEST {
-            return Err(refused("that answer is too big. Ask for less at once"));
+            return Err(too_big());
         }
     }
     let odd = || refused("GitHub didn't answer with JSON");
@@ -120,71 +115,30 @@ impl Source for Outside {
     }
 }
 
-pub struct Asked {
-    pages: Kept<Outside>,
-    recent: Mutex<VecDeque<(Page, usize)>>,
-}
-
-impl Asked {
-    pub fn new(github: GitHub) -> Self {
-        Self {
-            pages: Kept::new(Outside(github), BTreeMap::new(), |_, _| {}),
-            recent: Mutex::default(),
-        }
-    }
-
-    pub fn is_broken(&self) -> bool {
-        self.pages.is_broken() || self.recent.is_poisoned()
-    }
-
-    pub fn forget(&self) {
-        self.recent.lock().unwrap().clear();
-        self.pages.keep_only(&BTreeSet::new());
-    }
-
-    async fn get(&self, page: &Page, at_most: Duration) -> kept::Result<Known<Arc<str>>> {
-        let known = self.pages.get(page, at_most).await?;
-        let mut recent = self.recent.lock().unwrap();
-        self.pages
-            .keep_only(&used(&mut recent, page, known.is.len()));
-        Ok(known)
-    }
-}
-
-fn used(recent: &mut VecDeque<(Page, usize)>, page: &Page, size: usize) -> BTreeSet<Page> {
-    recent.retain(|(had, _)| had != page);
-    recent.push_front((page.clone(), size));
-    let mut room = MOST_HELD;
-    let fits = recent.iter().take_while(|(_, size)| {
-        let left = room.checked_sub(*size);
-        room = left.unwrap_or_default();
-        left.is_some()
-    });
-    let fits = fits.count();
-    recent.truncate(fits);
-    recent.iter().map(|(page, _)| page.clone()).collect()
-}
-
 impl Gateway {
+    pub(super) fn agreed_to_ask(
+        &self,
+        device: DeviceId,
+        thread: ThreadId,
+        by: Option<&By>,
+        to: &str,
+    ) -> Result<()> {
+        let by = by.ok_or_else(|| refused("this needs a newer meh on this computer"))?;
+        let core = self.core();
+        core.only_an_app(device)?;
+        let listed = core.index.threads.get(&thread);
+        let listed = listed.ok_or(GatewayError::NoThread)?;
+        let is_trying = listed.summary.trying.is_some();
+        Ok(agreed(core.shared.state(), by, is_trying, to)?)
+    }
+
     pub async fn ask_outside(
         &self,
         device: DeviceId,
         thread: ThreadId,
         ask: &AskOutside,
     ) -> Result<Known<Value>> {
-        let by = ask.by.as_ref();
-        let by = by.ok_or_else(|| refused("this needs a newer meh on this computer"))?;
-        {
-            let core = self.core();
-            core.only_an_app(device)?;
-            let listed = core.index.threads.get(&thread);
-            let is_trying = listed
-                .ok_or(GatewayError::NoThread)?
-                .summary
-                .trying
-                .is_some();
-            agreed(core.shared.state(), by, is_trying)?;
-        }
+        self.agreed_to_ask(device, thread, ask.by.as_ref(), GITHUB)?;
         let page = Page::of(&ask.url)?;
         let known = self
             .0
@@ -248,7 +202,7 @@ mod tests {
         let mut state = State::default();
         state.extensions.insert("own:a".into(), asks.clone());
         state.extensions.insert("own:b".into(), says.clone());
-        assert_eq!(agreed(&state, &by("own:a", &asks), false), Ok(()));
+        assert_eq!(agreed(&state, &by("own:a", &asks), false, GITHUB), Ok(()));
         let edited = Package {
             code: "2".into(),
             ..asks.clone()
@@ -260,29 +214,15 @@ mod tests {
             by("own:c", &asks),
             by("changes", &asks),
         ] {
-            assert!(agreed(&state, &wrong, true).is_err(), "{wrong:?}");
+            assert!(agreed(&state, &wrong, true, GITHUB).is_err(), "{wrong:?}");
         }
         let tried = By {
             tried: true,
             ..by("own:a", &edited)
         };
-        assert_eq!(agreed(&state, &tried, true), Ok(()));
-        assert!(agreed(&state, &tried, false).is_err());
+        assert_eq!(agreed(&state, &tried, true, GITHUB), Ok(()));
+        assert!(agreed(&state, &tried, false, GITHUB).is_err());
         state.extensions_off.insert("own:a".into());
-        assert!(agreed(&state, &by("own:a", &asks), false).is_err());
-    }
-
-    #[test]
-    fn what_was_asked_longest_ago_makes_room() {
-        let page = |at: usize| Page(at.to_string());
-        let mut recent = VecDeque::new();
-        let third = MOST_HELD / 3;
-        for at in 0..3 {
-            assert_eq!(used(&mut recent, &page(at), third).len(), at + 1);
-        }
-        used(&mut recent, &page(0), third);
-        let held = used(&mut recent, &page(3), third);
-        assert_eq!(held, BTreeSet::from([page(2), page(0), page(3)]));
-        assert!(used(&mut recent, &page(4), MOST_HELD + 1).is_empty());
+        assert!(agreed(&state, &by("own:a", &asks), false, GITHUB).is_err());
     }
 }

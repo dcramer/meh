@@ -63,6 +63,7 @@ mod guarded;
 mod notifications;
 mod receipts;
 mod search;
+mod services;
 mod settling;
 
 struct Echo(mpsc::UnboundedSender<Output>);
@@ -2454,6 +2455,8 @@ mod tracker {
         pub calls: Vec<String>,
         pub revoked: Vec<String>,
         pub refuses: bool,
+        pub only_reads: bool,
+        pub inputs: Vec<Value>,
         issued: usize,
     }
 
@@ -2502,10 +2505,15 @@ mod tracker {
                     "serverInfo": {"name": "tracker", "version": "1"}})
             }
             "tools/list" => {
-                json!({"tools": [{"name": "find", "inputSchema": {"type": "object"}}]})
+                let mut find = json!({"name": "find", "inputSchema": {"type": "object"}});
+                if seen.only_reads {
+                    find["annotations"] = json!({"readOnlyHint": true});
+                }
+                json!({"tools": [find]})
             }
             "tools/call" => {
                 seen.calls.push(token.to_str().unwrap().to_owned());
+                seen.inputs.push(asked["params"]["arguments"].clone());
                 json!({"content": [{"type": "text", "text": "found"}]})
             }
             _ => return StatusCode::ACCEPTED.into_response(),
@@ -2792,6 +2800,19 @@ async fn agent_platform_is_a_sign_in_of_the_device_it_was_tried_on() {
     assert_eq!(found.len(), 2, "it's still there after a look: {found:?}");
 }
 
+pub async fn sign_in_to(app: &Client, id: ConnectorId) {
+    let path = |what: &str| format!("/v1/connectors/{id}/{what}");
+    let start = json!({"redirect": "http://127.0.0.1:5000/auth/callback"});
+    let begun = app.post::<Value>(&path("sign-in"), &start).await.unwrap();
+    let url = url::Url::parse(begun["url"].as_str().unwrap()).unwrap();
+    let state = url.query_pairs().find(|(name, _)| name == "state");
+    let state = state.unwrap().1;
+    let back = format!("http://127.0.0.1:5000/auth/callback?code=c0de&state={state}");
+    let finish = json!({"back": back});
+    let finished = app.post::<()>(&path("sign-in/finish"), &finish).await;
+    finished.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     let tracker = tracker::Tracker::start().await;
@@ -2808,15 +2829,7 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     change(app, [Op::Connector { id, name, server }]).await;
 
     let path = |what: &str| format!("/v1/connectors/{id}/{what}");
-    let start = json!({"redirect": "http://127.0.0.1:5000/auth/callback"});
-    let begun = app.post::<Value>(&path("sign-in"), &start).await.unwrap();
-    let url = url::Url::parse(begun["url"].as_str().unwrap()).unwrap();
-    let state = url.query_pairs().find(|(name, _)| name == "state");
-    let state = state.unwrap().1;
-    let back = format!("http://127.0.0.1:5000/auth/callback?code=c0de&state={state}");
-    let finish = json!({"back": back});
-    let finished = app.post::<()>(&path("sign-in/finish"), &finish).await;
-    finished.unwrap();
+    sign_in_to(app, id).await;
     until(&mut news, &mut index, |index| {
         index.sign_ins.get(&id).is_some_and(|its| !its.is_over)
     })

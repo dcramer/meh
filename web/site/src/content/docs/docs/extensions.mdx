@@ -20,6 +20,7 @@ Ask an agent for what you'd like to see beside the conversation, such as:
 - "Make me a panel that shows how much of what you changed is tested, from the coverage report."
 - "Make me a panel with the to-dos, debugging and skipped tests you left in your changes, and a button to clean them up."
 - "Make me a panel with this project's open GitHub issues, and a button that starts a thread for one."
+- "Make me a panel with this project's errors in Sentry, and a button that starts a thread for one."
 
 1. It writes the panel in the thread's folder, and it shows up beside that thread.
 2. It's drawn again with each save. When something breaks, the last one that worked stays up, with what's wrong and the
@@ -43,6 +44,9 @@ To change one you kept, ask in any thread. The agent gets a copy, and keeping th
   to.
 - **It can read what you can see on GitHub,** if you allow that and [sign in](/docs/pull-requests/). Your gateway asks, so
   the panel never sees your sign-in. It can't change anything there. While you're trying one, it asks you first.
+- **It can read what you can see in another service,** such as Sentry or Linear, in the same way. If you aren't signed in
+  yet, the panel offers it: one click, and no keys to paste. That adds the service as a [connector](/docs/mcp/), so your
+  agents can use it too.
 - **It can keep a small note about a thread,** such as which issue it's for, and you have it on every computer.
 - **It's TypeScript,** in one file of at most 64 KB.
 - **An agent can write one, but not install it.** Only you can keep it.
@@ -53,7 +57,8 @@ It never changes how an agent runs. For tools that agents can use, add a [connec
 
 ## When a panel shows what strangers wrote
 
-Anybody can open an issue on a public repository, and an agent may do what it says. Read one before you click **Start a
+Anybody can open an issue on a public repository, or cause an error with their own words in it, and an agent may do what it
+says. Read one before you click **Start a
 thread**, since that sends it right away. meh takes out what's hidden in it. Where a link goes is still in there, and a panel
 that somebody else wrote may send more than it shows.
 
@@ -63,6 +68,5 @@ that somebody else wrote may send more than it shows.
 | --- | --- |
 | **Add one from Git** | Yours or somebody else's, by its address. You see what it may do before you say yes |
 | **Commands** | In search and in a thread's menu |
-| **Other services** | Such as Linear or Sentry, [with the sign-in of a connector](/docs/extension-spec/#services-and-sign-ins). No keys to paste |
 
 There won't be a store, and we won't review what other people write.

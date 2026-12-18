@@ -59,7 +59,15 @@ pub enum Ask {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(tag = "look", rename_all = "snake_case")]
 pub enum Outside {
-    Ask { url: String },
+    Ask {
+        url: String,
+    },
+    Call {
+        service: String,
+        tool: String,
+        #[serde(default)]
+        input: serde_json::Map<String, Value>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -78,6 +86,10 @@ pub enum Say {
         #[serde(default)]
         keep: Value,
     },
+    Choose {
+        #[serde(default)]
+        choice: Value,
+    },
 }
 
 fn host(url: &str) -> Option<&str> {
@@ -90,7 +102,8 @@ impl Ask {
             Self::Look(look) => may.looks(look),
             Self::Outside(Outside::Ask { url }) => host(url).is_some_and(|host| may.asks(host)),
             Self::Say(Say::Send { .. } | Say::Start { .. }) => may.say,
-            Self::Say(Say::Keep { .. }) => true,
+            Self::Outside(Outside::Call { service, .. }) => may.asks(service),
+            Self::Say(Say::Keep { .. } | Say::Choose { .. }) => true,
         }
     }
 }
@@ -105,6 +118,8 @@ pub struct Thread {
     pub github: Option<GitHub>,
     #[serde(skip)]
     pub notes: Notes,
+    #[serde(skip)]
+    pub choices: Notes,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -163,6 +178,7 @@ struct Its<'a> {
     thread: &'a Thread,
     github: Option<GitHub>,
     kept: Option<&'a Value>,
+    chosen: Option<&'a Value>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -208,9 +224,9 @@ impl Extension {
         if it.is.panel.name.trim().is_empty() {
             return Err("plugin.json: the panel needs a name".to_owned());
         }
-        if let Some(host) = it.is.may.ask.iter().find(|host| *host != GITHUB) {
+        if let Some(host) = it.is.may.ask.iter().find(|host| !extension::is_host(host)) {
             return Err(format!(
-                "plugin.json: meh can't ask {host} yet, only {GITHUB}"
+                "plugin.json: ask takes hosts, such as {GITHUB}, not {host}"
             ));
         }
         Ok(Self {
@@ -277,6 +293,7 @@ impl Extension {
             thread,
             github,
             kept: thread.notes.get(&self.id),
+            chosen: thread.choices.get(&self.id),
         };
         let asked = Asked { call, asks, thread };
         let mut now = wall.call(&asked)?;

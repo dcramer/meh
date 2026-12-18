@@ -37,15 +37,17 @@ use gpui_kit::{
     *,
 };
 use meh_client::{
+    connectors::{self, Missing},
     outbox::is_starting,
+    sidebar::Page as Settings,
     tabs::{Key, Tab, Tabs, Things, local_port},
     words,
 };
 use meh_extensions::{Call, Extension, Say, ours};
-use meh_link::api::ThreadCommand;
+use meh_link::{api::ThreadCommand, shared::Op};
 use meh_proto::{
     content::Block,
-    extension::is_own,
+    extension::{is_own, service_name},
     folder::Watched,
     id::ThreadId,
     ui::{Button, Does, Icon, Row, Tab as Plugin, View},
@@ -67,6 +69,7 @@ pub type Region = Rc<Cell<Option<Bounds<Pixels>>>>;
 struct DrawnFor {
     thread: extensions::Known,
     on: Vec<String>,
+    missing: Vec<(String, Missing)>,
 }
 
 #[derive(Default)]
@@ -80,6 +83,7 @@ pub struct Side {
     trouble: Option<String>,
     looking: Value,
     up: Value,
+    missing: Option<(String, Missing)>,
     watched: Vec<Watched>,
     glanced: Vec<Watched>,
     watching: Option<(Vec<Watched>, Task<()>)>,
@@ -147,6 +151,7 @@ impl Side {
         let tool = self.tool();
         let looking = std::mem::take(&mut self.looking);
         self.up = Value::Null;
+        self.missing = None;
         self.watched.clear();
         if let (Some(tool), Some(view)) = (tool, self.view.take())
             && !matches!(view, View::Terminal { .. })
@@ -256,10 +261,48 @@ impl Shell {
     }
 
     fn drawn_for(&self, thread: ThreadId, cx: &App) -> Option<DrawnFor> {
+        let all = self.extensions(cx);
         Some(DrawnFor {
             thread: self.known(thread, cx)?,
-            on: self.extensions(cx).iter().map(|it| it.id.clone()).collect(),
+            on: all.iter().map(|it| it.id.clone()).collect(),
+            missing: all
+                .iter()
+                .filter_map(|it| self.missing_for(it, thread, cx))
+                .collect(),
         })
+    }
+
+    fn missing_for(&self, it: &Extension, thread: ThreadId, cx: &App) -> Option<(String, Missing)> {
+        let index = &self.hub.read(cx).index;
+        let project = index.threads.get(&thread)?.project;
+        let mut asks = it.is.may.ask.iter();
+        asks.find_map(|to| Some((to.clone(), connectors::missing(index, project, to)?)))
+    }
+
+    fn render_missing(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let button = match self.side.missing.as_ref()?.1 {
+            Missing::GitHub => ui::button("sign-in-to-github", "Sign in", Weight::Plain, cx)
+                .on_click(cx.listener(|shell, _, window, cx| shell.sign_in_to_github(window, cx))),
+            Missing::SignIn(id) => self.connector_sign_in(id, cx),
+            Missing::New(known) => ui::button("connect", "Sign in", Weight::Plain, cx).on_click(
+                cx.listener(move |shell, _, window, cx| {
+                    let index = &shell.hub.read(cx).index;
+                    let listed = shell.side.thread.and_then(|it| index.threads.get(&it));
+                    let project = listed.and_then(|it| index.state.projects.get(&it.project));
+                    let group = project.and_then(|it| it.group.clone());
+                    shell.connect_to(known, group, window, cx);
+                }),
+            ),
+            Missing::OtherGroup | Missing::Unknown => {
+                ui::button("open-connectors", "Connectors", Weight::Plain, cx).on_click(
+                    cx.listener(|shell, _, window, cx| {
+                        shell.go(At::Settings(Settings::Connectors), window, cx);
+                    }),
+                )
+            }
+        };
+        let row = div().flex().justify_center().pt(px(14.)).child(button);
+        Some(row.into_any_element())
     }
 
     fn watch_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -356,7 +399,14 @@ impl Shell {
         if self.side.there.replace(there) == Some(false) && there {
             return self.side_back(window, cx);
         }
-        if self.side.drawn_for.is_some() && self.side.drawn_for != self.drawn_for(thread, cx) {
+        let now = self.drawn_for(thread, cx);
+        if let Some(was) = &self.side.drawn_for
+            && Some(was) != now.as_ref()
+        {
+            let is_connected = now.is_some_and(|now| now.missing != was.missing);
+            if is_connected && self.side.trial.is_on() {
+                self.load_trial(window, cx);
+            }
             self.draw_extensions_again(window, cx);
         }
         let Some(seq) = self
@@ -740,6 +790,7 @@ impl Shell {
         let (Some(thread), Some(link)) = (self.side.thread, self.link(cx)) else {
             return;
         };
+        self.side.missing = None;
         if it.waits() {
             self.side.waiting = false;
             let view = View::Nothing {
@@ -747,6 +798,13 @@ impl Shell {
                 text: "It can then read all that you can see there. It never gets your sign-in."
                     .into(),
             };
+            self.set_view(view, window, cx);
+            return opening.shown_once_drawn(window);
+        }
+        if let Some((host, missing)) = self.missing_for(&it, thread, cx) {
+            self.side.waiting = false;
+            let view = what_it_misses(&it.is.panel.name, service_name(&host), missing);
+            self.side.missing = Some((host, missing));
             self.set_view(view, window, cx);
             return opening.shown_once_drawn(window);
         }
@@ -813,6 +871,14 @@ impl Shell {
                 self.say_to(thread, vec![Block::text(text)], cx);
             }
             Say::Keep { keep } => self.tell(thread, ThreadCommand::Note { by, note: keep }, cx),
+            Say::Choose { choice } => {
+                let threads = &self.hub.read(cx).index.threads;
+                let Some(id) = threads.get(&thread).map(|it| it.project) else {
+                    return;
+                };
+                let choice = (!choice.is_null()).then_some(choice);
+                self.change(Op::ProjectChoice { id, by, choice }, cx);
+            }
             Say::Start { title, text, keep } => {
                 let notes = (!keep.is_null()).then_some((by, keep));
                 let notes = notes.into_iter().collect();
@@ -967,6 +1033,7 @@ impl Shell {
                 .px(px(16.))
                 .pb(px(20.))
                 .child(self.render_view(&view, key, window, cx))
+                .children(self.render_missing(cx))
                 .when_some(profile, |body, (profile, words)| {
                     body.child(
                         div().flex().pt(px(18.)).ml(px(-4.)).child(
@@ -1401,6 +1468,28 @@ impl Shell {
             None => line.into_any_element(),
         }
     }
+}
+
+fn what_it_misses(extension: &str, service: &str, missing: Missing) -> View {
+    let (title, text) = match missing {
+        Missing::GitHub | Missing::SignIn(_) => (
+            format!("Sign in to {service}"),
+            format!("{extension} never gets your sign-in."),
+        ),
+        Missing::New(_) => (
+            format!("Sign in to {service}"),
+            format!("Your agents can then use it too. {extension} never gets your sign-in."),
+        ),
+        Missing::OtherGroup => (
+            format!("{service} is in another group"),
+            "Only projects in that group can use it.".to_owned(),
+        ),
+        Missing::Unknown => (
+            format!("Add {service} first"),
+            format!("{extension} needs that connector."),
+        ),
+    };
+    View::Nothing { title, text }
 }
 
 fn ask_again(window: &mut Window, cx: &mut Context<Shell>) -> Task<()> {

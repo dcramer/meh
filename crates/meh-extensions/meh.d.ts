@@ -13,15 +13,18 @@ declare module "meh" {
     readonly pull_request?: PullRequest;
     readonly github?: { readonly repository: string; readonly me?: string };
     readonly kept?: Json;
+    readonly chosen?: Json;
     branch(): Promise<string | null>;
     changes(): Promise<Change[]>;
     diff(path: string): Promise<string>;
     list(path?: string): Promise<Entry[] | null>;
     read(path: string): Promise<File>;
     ask<T = Json>(url: string): Promise<T>;
+    call<T = Json>(service: string, tool: string, input?: { [key: string]: Json }): Promise<T>;
     send(text: string): Promise<void>;
     start(it: { title: string; text: string; keep?: Json }): Promise<void>;
     keep(what: Json | undefined): Promise<void>;
+    choose(what: Json | undefined): Promise<void>;
   }
 
   export type View = { readonly view: string };

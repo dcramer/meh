@@ -108,6 +108,7 @@ What a panel knows about the thread beside it. It needs no scope for these, and 
 | `thread.pull_request` | `number`, `url` and `state`, if it has one |
 | `thread.github` | `repository`, such as `acme/api`, if the project is on GitHub. For one that may ask GitHub also `me`, your name there if you're signed in |
 | `thread.kept` | What this extension kept about the thread |
+| `thread.chosen` | What was chosen in this extension for the whole project |
 
 What it can call. Each returns a promise. When one that reads fails, its error says why:
 
@@ -117,14 +118,16 @@ What it can call. Each returns a promise. When one that reads fails, its error s
 | `thread.diff(path)` | `changes` | One file's diff |
 | `thread.list(path)` | `read` | What's in a folder, each with `name` and `folder`. `null` for a file |
 | `thread.read(path)` | `read` | `{ text }`, or `{ too_big: true }` over 512 KB, or `{ not_text: true }`. Fails if it isn't there |
-| `thread.ask(url)` | `ask` | Gets JSON from [a service](#services-and-sign-ins) |
+| `thread.ask(url)` | `ask` | Gets JSON from [GitHub](#services-and-sign-ins) |
+| `thread.call(service, tool, input)` | `ask` | Calls a tool of [another service](#other-services) that only reads |
 | `thread.send(text)` | `say`, and a click | Sends a message to this thread |
 | `thread.start({ title, text, keep })` | `say`, and a click | Starts a thread in the same project. `keep` is what the new one has in `kept` |
 | `thread.keep(what)` | A click | Keeps JSON of up to 1 KB about this thread, on all your devices. `undefined` removes it |
+| `thread.choose(what)` | A click | The same for the project, such as which of a service's projects goes with it |
 
 Paths start at the thread's folder. Anything outside it is refused, also through a link, and so is `.git`.
 
-**"A click" means it only works in `actions`.** An extension never sends or starts anything by itself. These three happen
+**"A click" means it only works in `actions`.** An extension never sends or starts anything by itself. These four happen
 after the action, once the panel is drawn again. If either fails, none of them happens.
 
 ## Scopes
@@ -137,7 +140,8 @@ author can't make it sound milder.
 | `"changes": true` | See what a thread changed | |
 | `"read": ["coverage/", "lcov.info"]` | Read `coverage/` and `lcov.info` in a thread's folder | Those files, and all in those folders |
 | `"read": true` | Read any file in a thread's folder | Also ones with passwords, so name places if you can |
-| `"ask": ["api.github.com"]` | Read what you can see on GitHub | [How that works](#services-and-sign-ins). With `read` or `changes`, meh adds that it could send what it reads there. **Next:** other services |
+| `"ask": ["api.github.com"]` | Read what you can see on GitHub | [How that works](#services-and-sign-ins). With `read` or `changes`, meh adds that it could send what it reads there |
+| `"ask": ["mcp.sentry.dev"]` | Read what you can see in Sentry | The same, for [other services](#other-services). Name the host, without `https://` |
 | `"say": true` | Message a thread or start one when you click | |
 
 There's no scope for sending without a click, changing anything in a service, reading a conversation, starting a program
@@ -148,6 +152,10 @@ or seeing a sign-in. A meh that doesn't know a scope doesn't load the extension,
 **An extension never has a key, and never asks you for one.** You sign in once, and [your gateway](/docs/gateway/) keeps it.
 The extension names an address. The gateway adds your sign-in, makes the request and returns only the answer.
 
+If you aren't signed in to a service in `ask`, the panel offers that itself, and the extension runs once you are.
+
+### GitHub
+
 ```ts
 const issues = await thread.ask(`https://api.github.com/repos/${thread.github?.repository}/issues`);
 ```
@@ -157,22 +165,32 @@ const issues = await thread.ask(`https://api.github.com/repos/${thread.github?.r
 | **Where** | Anything under `https://api.github.com/` that you can see, also private repositories |
 | **What** | `GET`, and only JSON. 2 MB at most for each answer |
 | **How fresh** | An answer can be up to a minute old. Everyone who asks the same shares it |
-| **Not signed in** | `thread.github.me` is empty. Say so, and that it's under **Settings > Connectors** |
+
+### Other services
+
+Each [connector](/docs/mcp/) with an address can be in `ask`, by its host. Its tools are what an extension can use:
+
+```ts
+const found = await thread.call("mcp.sentry.dev", "find_organizations");
+```
+
+| | |
+| --- | --- |
+| **Where** | A connector you added, or one that meh knows: Sentry and Linear. For those, **Sign in** in the panel adds it, and then your agents have it too. An extension can't bring another along |
+| **What** | Only tools that the service marks as only reading. The gateway looks that up itself |
+| **What comes back** | The data the tool returns, or its text if there's none. 2 MB at most, within 45 seconds |
+| **How fresh** | An answer can be up to 5 minutes old |
+| **Groups** | A connector in a [group](/docs/profiles/#keeping-work-and-personal-apart) is only for projects in that group, here too |
+
+**Tools change.** When one is gone, `thread.call` fails and says so. To see what a tool takes and returns, ask an agent that
+has the same connector.
+
+### What's checked
 
 **The gateway checks each request:** is this the code you agreed to, is it still on, and may it use that service? One that
 you turned off, removed or replaced gets nothing from then on.
 
 **One you're trying asks first.** The panel says "Let it use GitHub?", once in each thread.
-
-**Next:** each [connector](/docs/mcp/) you signed in to can be in `ask` too, such as `"mcp.sentry.dev"` or
-`"mcp.linear.app"`. An extension calls its tools by name, and gets what the tool returns:
-
-```ts
-const found = await thread.call("mcp.sentry.dev", "search_issues", { query: "is:unresolved" });
-```
-
-- **Only tools that the service marks as only reading.** Nothing is changed there.
-- **Only services that are under Connectors or that meh knows.** An extension can't bring one along.
 
 ## What it draws
 

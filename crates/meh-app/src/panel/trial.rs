@@ -8,6 +8,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
+    connectors,
     link::Link,
     tabs::{Key, Tab},
 };
@@ -54,6 +55,7 @@ struct Went {
     package: Option<Package>,
     it: Option<Arc<Extension>>,
     drew: Result<String, String>,
+    waits: bool,
     watched: Vec<Watched>,
 }
 
@@ -67,6 +69,7 @@ async fn go(
     thread: Known,
     before: Before,
     may_ask: BTreeSet<String>,
+    ready: BTreeSet<String>,
 ) -> Result<Went, ClientError> {
     let (files, package) = read(link.clone(), thread.id, folder).await?;
     let loaded = package.as_ref().map_err(Clone::clone);
@@ -76,11 +79,12 @@ async fn go(
     });
     let package = package.ok();
     Ok(match loaded {
-        Ok(it) if it.waits() => Went {
+        Ok(it) if it.waits() || !it.is.may.ask.iter().all(|to| ready.contains(to)) => Went {
             files,
             package,
             it: Some(it),
             drew: Ok(String::new()),
+            waits: true,
             watched: vec![],
         },
         Ok(it) => {
@@ -90,6 +94,7 @@ async fn go(
                 package,
                 it: Some(it),
                 drew,
+                waits: false,
                 watched,
             }
         }
@@ -98,6 +103,7 @@ async fn go(
             package,
             it: None,
             drew: Err(why),
+            waits: false,
             watched: vec![],
         },
     })
@@ -177,14 +183,25 @@ impl Shell {
         let before = before.filter(|_| trial.trouble.is_none());
         let may_ask = self.agreed.get(&(thread, of.since)).cloned();
         let may_ask = may_ask.unwrap_or_default();
-        let asked = link.run(go(link.clone(), of.folder.clone(), known, before, may_ask));
+        let index = &self.hub.read(cx).index;
+        let project = index.threads.get(&thread).map(|it| it.project);
+        let ready = project.map(|project| connectors::ready(index, project));
+        let going = go(
+            link.clone(),
+            of.folder.clone(),
+            known,
+            before,
+            may_ask,
+            ready.unwrap_or_default(),
+        );
+        let asked = link.run(going);
         self.ask_either(asked, window, cx, move |shell, went, window, cx| {
             if shell.side.thread != Some(thread) || shell.side.trial.of.as_ref() != Some(&of) {
                 return;
             }
             let Ok(went) = went else { return };
             let read = went.files.iter().chain(&went.watched).cloned().collect();
-            let waits = went.it.as_ref().filter(|it| it.waits());
+            let waits = went.it.as_ref().filter(|_| went.waits);
             let waits_for = waits.map(|it| services(&it.is.may));
             let (drew, problem) = match went.drew {
                 Ok(_) if waits_for.is_some() => (None, None),
@@ -289,7 +306,7 @@ impl Shell {
             ui::button("let-it-ask", "Let it", Weight::Main, cx)
                 .on_click(cx.listener(|shell, _, window, cx| shell.let_it_ask(window, cx)))
         });
-        let can_keep = is_fine && waits.is_none();
+        let can_keep = is_fine && waits.is_none() && self.side.missing.is_none();
         let row = div()
             .flex()
             .items_center()

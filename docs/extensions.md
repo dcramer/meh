@@ -39,9 +39,12 @@ This page says why. What an extension can do changes there first, and a test run
 | **Trying one in a thread:** the `extension_try` tool, `EventKind::Trying`, and what the app says back | `mehd/src/desk/trying.rs`, `meh-app/src/panel/trial.rs`. A new one starts as `crates/meh-extensions/starter` |
 | **Keeping one,** for every app | `Op::ExtensionKept`, with its manifest and code in the shared settings: 64 KB at most, signed, and never from an agent |
 | **Asking GitHub:** `thread.ask`, checked against what was agreed to | `mehd/src/gateway/outside.rs`, over `POST /v1/threads/{thread}/ask`. `May` and the hash are in `meh-proto/src/extension.rs` |
+| **Other services:** `thread.call`, for tools of a connector that only read | `mehd/src/gateway/services.rs`, over `POST /v1/threads/{thread}/call`. `mehd/src/mcp.rs` talks to the service, for this and for the proxy |
+| **Signing in from the panel** | `meh-client/src/connectors.rs` says what's missing. meh knows Sentry and Linear: `KNOWN` in `meh-proto/src/extension.rs` |
+| **A choice for a project,** after a click | `Op::ProjectChoice` |
 | **Starting a thread and keeping a note on one,** after a click | `StartThread.notes`, `ThreadCommand::Note` and `EventKind::Noted` |
 | **Markdown, and rows you can search** | `View::Markdown` and `find` on `View::Rows` |
-| **Three examples:** Coverage, Leftovers and Issues | `crates/meh-extensions/examples`, each a package of its own, tested in the engine. Nobody gets them by themselves. [What they taught us](#the-examples) |
+| **Four examples:** Coverage, Leftovers, Issues and Errors | `crates/meh-extensions/examples`, each a package of its own, tested in the engine. Nobody gets them by themselves. [What they taught us](#the-examples) |
 | **`View` that survives a kind it doesn't know** | It says "Update meh to see this." |
 
 App and mehd both have to be new enough. An older app finds no Changes or Files on a newer mehd, and a newer app says that
@@ -212,10 +215,11 @@ Each uses only what's here, and is something we'd want beside a thread.
 | **Coverage** | How much of what the thread changed is tested, from `lcov.info` or `coverage-summary.json`. It asks the agent to test the rest | `read`, `changes`, `say` |
 | **Leftovers** | To-dos, debugging, skipped tests and conflicts in lines the thread added. It asks the agent to clean them up | `changes`, `say` |
 | **Issues** | The project's open GitHub issues, yours first, and one in full. A click starts a thread with it, or sends it to this one. A thread that came from an issue shows that one | `ask`, `say`, and a note |
+| **Errors** | The project's unresolved errors in Sentry, and one with its own part of the stack. A click starts a thread with it. It finds the project by the repository's name, and asks once if it can't | `ask`, `say`, a note and a choice |
 
-Issues was the test of whether a service can be one small package. For GitHub it can: nothing in meh knows what an issue
-is. **Linear or Sentry aren't there yet.** They need [connectors' tools](#connectors-instead-of-keys), which are to be
-built once, for all of them.
+Issues and Errors were the test of whether a service can be one small package. They are: nothing in meh knows what an
+issue is, and all it knows of Sentry is its name and address. **Errors has only met a pretend Sentry,** made from the
+answers in its open source.
 
 The first two were run on 40 commits of this repository and on a real report, which made-up data hadn't prepared them for:
 
@@ -242,7 +246,7 @@ Agreeing to that is what installs it, and it gets nothing else.
 | --- | --- | --- | --- | --- |
 | `changes` | See what a thread changed | The changed files and their diffs | The app | Here |
 | `read` | Read `coverage/` in a thread's folder. For `true`: read any file there, also ones with passwords | Those files, never through a link that leaves the folder | The app | Here |
-| `ask` | Read what you can see on GitHub. Read what you can see in Sentry | Requests to that service with your sign-in, if they only read | The gateway | GitHub is here. Connectors are next |
+| `ask` | Read what you can see on GitHub. Read what you can see in Sentry | Requests to that service with your sign-in, if they only read | The gateway | Here |
 | `say` | Message a thread or start one when you click | A message, and a new thread, right after the click | The app | Here |
 | `threads` | See your threads | Their names, state, tokens and pull requests | The app | With the first board |
 | `change_pull_request` | Comment on, approve and merge pull requests | The same, done by the gateway. meh asks before each, in its own words | The gateway | If Pull request moves |
@@ -322,12 +326,12 @@ usual API, so an extension uses the server's tools.
   knows. Otherwise an extension could get you to connect its author's server, and send your code there.
 - **It sees what you can see there,** as with GitHub, and the words say so. Keep work and personal apart with groups.
 - **Which project in Sentry goes with this one** it works out from the repository or the project's name. Only when it
-  can't, it asks in the panel, once. That's kept like [a note](#notes), on the project.
+  can't, it asks in the panel, once. That's kept like [a note](#notes), on the project: `thread.choose`.
 - **Tools change.** In the six months before 18 December 2026, Sentry renamed two and split another, and its search for
-  issues went from text to data. When a tool is gone, or the panel fails on its answer, the panel says "Sentry changed"
-  and has **Fix it**: a thread with the extension's code, the error and the tools as they are now. A field that quietly
+  issues went from text to data. When a tool is gone, or the panel fails on its answer, the panel says so.
+  **Next** is **Fix it**: a thread with the extension's code, the error and the tools as they are now. A field that quietly
   disappears can still show as nothing.
-- **It's asked when you open it or ask for it,** not each minute. These tools are made for agents, and some are slow.
+- **An answer holds for 5 minutes.** These tools are made for agents, and some are slow.
 
 #### When it's agreed to
 
@@ -358,7 +362,7 @@ with it. Each is a package of its own, and tests something the others don't:
 | | `may` | What it tests |
 | --- | --- | --- |
 | **GitHub** | `ask: ["api.github.com"]`, `say` | The checks, on what's here: Issues |
-| **Sentry** | `ask: ["mcp.sentry.dev"]`, `say` | A connector's sign-in, and finding the project. The four tools it needs only read, and answer with data |
+| **Sentry** | `ask: ["mcp.sentry.dev"]`, `say` | A connector's sign-in, and finding the project: Errors. The four tools it needs only read, and answer with data |
 | **Linear** | `ask: ["mcp.linear.app"]`, `say` | Whether a second service is only a package, with nothing new in meh. Its tools have to be read after signing in. It also has an address that only reads, `/mcp/readonly` |
 
 #### Notes
@@ -369,7 +373,7 @@ extension should remove its notes, which it doesn't yet.
 
 #### What's here today
 
-`may` with `read`, `changes`, `say` and `ask` for `api.github.com`, and the gateway's checks. A panel that asked GitHub is
+`may` with `read`, `changes`, `say` and `ask`, and the gateway's checks. A panel that asked GitHub is
 drawn again each minute while meh is in front, and asks whether anything changed before it reads again. The warning for a
 link that leaves the services it may use isn't here yet.
 
@@ -514,7 +518,7 @@ Turning one off also turns off what opens it. A change clicked in a conversation
 | **1. The engine** | Done: what's [built](#whats-built) | Turning off Changes on one computer takes it out of the panel on another |
 | **2. Your own** | Done: `extension_try`, hot reload and **Keep it**. Next: commands, text in the composer, and its own settings | An agent writes the one above in a thread, and it redraws on save. Once kept, it's in every app |
 | **3. Scopes** | Done: the gateway checks which extension asks, trying one asks before GitHub, all of GitHub instead of one repository, hidden text is taken out of what's sent, paths for `read`, and the branch and project's name | A test for each [check](#every-request-is-checked-again) tries to get past it, and can't |
-| **4. Other services** | `ask` for connectors, with Sentry first and then Linear | Linear needs only a package. If it needs more of meh, we stop, and build the few services we use into meh |
+| **4. Other services** | Done: `ask` for connectors, signing in from the panel, and Sentry. Next: a real sign-in, **Fix it**, and Linear | Linear needs only a package. If it needs more of meh, we stop, and build the few services we use into meh |
 | **5. From Git** | Adding by address, and updates | Somebody else's extension is in every app, and a push to its repository updates it |
 | **6. A page over all threads** | `threads`, and a place in the sidebar for a board or a list. [People make those](#what-people-build-for-bb), and ours can't. Not decided | A board of every thread, by what each waits for |
 | **7. When something needs it** | Marks, shortcuts, another hook, and HTML pages after #11 | |
@@ -576,7 +580,7 @@ there is to what people would want from ours.
 | They made | How many | With ours |
 | --- | --- | --- |
 | **Something in or on the composer:** next steps, presets, a better prompt | 35 or so | Text in the composer is next. Changing the composer isn't planned |
-| **A window on another service:** Linear, Jira, GitHub, Sentry, Jenkins | 28 | GitHub issues are here. The rest needs `ask` for connectors. Theirs mostly have you paste a key into each plugin, and the plugin reads it |
+| **A window on another service:** Linear, Jira, GitHub, Sentry, Jenkins | 28 | GitHub issues and Sentry are here, and `ask` for any connector. Theirs mostly have you paste a key into each plugin, and the plugin reads it |
 | **Another agent** | 24 | No. That's an adapter, in mehd |
 | **A panel beside a thread:** Git history, reviews, training curves | 21 or so | Here |
 | **Something when a thread finishes:** a sound, a recap, the next message | 14 or so | No. meh notifies already, and the rest acts without a click |

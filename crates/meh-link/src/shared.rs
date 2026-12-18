@@ -4,13 +4,14 @@ use crate::{
     pairing::{Bytes, DeviceKind, Fingerprint, Introduction},
 };
 use meh_proto::{
-    extension,
+    extension::{self, Notes, fits, has_room},
     hlc::{Clock, Stamp, TooFarAhead},
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
     profile::{Account, Harness},
 };
 use meh_telemetry::Uuid;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -119,6 +120,12 @@ pub enum Op {
         name: String,
         server: Option<McpServer>,
     },
+    ProjectChoice {
+        id: ProjectId,
+        by: String,
+        #[serde(default)]
+        choice: Option<Value>,
+    },
 
     Profile {
         id: ProfileId,
@@ -138,7 +145,26 @@ pub enum Op {
     },
 }
 
+impl McpServer {
+    pub fn host(&self) -> Option<&str> {
+        let Self::Http { url, .. } = self else {
+            return None;
+        };
+        let rest = url.strip_prefix("https://");
+        let rest = rest.or_else(|| url.strip_prefix("http://"))?;
+        let host = rest.split(['/', '?', '#']).next()?;
+        (!host.is_empty() && !host.contains('@')).then_some(host)
+    }
+}
+
 impl State {
+    pub fn service(&self, project: ProjectId, host: &str) -> Option<(ConnectorId, &Connector)> {
+        let its = self.projects.get(&project)?.connectors.iter();
+        let its = its.filter_map(|id| Some((*id, self.connectors.get(id)?)));
+        its.filter(|(_, it)| it.server.host() == Some(host))
+            .min_by_key(|(_, it)| it.group.is_none())
+    }
+
     pub fn apply(&mut self, op: Op) {
         apply(self, op);
         self.share_connectors();
@@ -169,7 +195,8 @@ impl State {
             | Op::ProjectGroup { id, .. }
             | Op::ProjectSetup { id, .. }
             | Op::ProjectLimits { id, .. }
-            | Op::ProjectServer { id, .. } => self.projects.contains_key(id),
+            | Op::ProjectServer { id, .. }
+            | Op::ProjectChoice { id, .. } => self.projects.contains_key(id),
             Op::Profile { id, .. }
             | Op::ProfileName { id, .. }
             | Op::ProfileGone { id }
@@ -320,6 +347,7 @@ impl Op {
                 | Self::ProfileGroup { .. }
                 | Self::ProjectGroup { .. }
                 | Self::ProjectServer { .. }
+                | Self::ProjectChoice { .. }
         )
     }
 
@@ -351,6 +379,7 @@ impl Op {
             Self::ProjectSetup { id, .. } => format!("project/{id}/setup"),
             Self::ProjectLimits { id, .. } => format!("project/{id}/limits"),
             Self::ProjectServer { id, name, .. } => format!("project/{id}/server/{name}"),
+            Self::ProjectChoice { id, by, .. } => format!("project/{id}/choice/{by}"),
             Self::Profile { id, .. } => format!("profile/{id}"),
             Self::ProfileName { id, .. } => format!("profile/{id}/name"),
             Self::ProfileGone { id } => format!("profile/{id}/gone"),
@@ -495,6 +524,11 @@ impl Op {
                 let did = if server.is_some() { "set" } else { "removed" };
                 format!("{did} the MCP server {name} of {}", project(id))
             }
+            Self::ProjectChoice { id, by, choice } => {
+                let did = if choice.is_some() { "chose" } else { "forgot" };
+                let by = extension::name_of(by);
+                format!("{did} what the extension {by} shows for {}", project(id))
+            }
 
             Self::Profile { id, harness, .. } => {
                 format!("added profile {id} ({})", harness.name())
@@ -590,6 +624,8 @@ pub struct Project {
     pub servers: BTreeMap<String, McpServer>,
     #[serde(default)]
     pub connectors: BTreeSet<ConnectorId>,
+    #[serde(default, skip_serializing_if = "Notes::is_empty")]
+    pub choices: Notes,
     #[serde(flatten, skip_deserializing)]
     pub what_older_apps_need: WhatOlderAppsNeed,
 }
@@ -895,6 +931,9 @@ fn apply(state: &mut State, op: Op) {
         }
         Op::ExtensionKept { id, package: None } => {
             state.extensions.remove(&id);
+            for project in state.projects.values_mut() {
+                project.choices.remove(&id);
+            }
         }
         Op::Connector { id, name, server } => {
             let group = state.connectors.remove(&id).and_then(|it| it.group);
@@ -920,6 +959,15 @@ fn apply(state: &mut State, op: Op) {
                 it.servers.insert(name, server);
             } else {
                 it.servers.remove(&name);
+            }
+        }),
+        Op::ProjectChoice { id, by, choice } => with!(projects, id, |it| {
+            match choice {
+                None => drop(it.choices.remove(&by)),
+                Some(new) if fits(&new) && has_room(&it.choices, &by) => {
+                    it.choices.insert(by, new);
+                }
+                Some(_) => {}
             }
         }),
         Op::Profile {
@@ -1009,6 +1057,76 @@ mod tests {
             package: None,
         });
         assert_eq!(state, State::default());
+    }
+
+    #[test]
+    fn a_choice_is_for_a_project_and_goes_with_its_extension() {
+        let (mut state, id) = (State::default(), ProjectId::made_at(1));
+        let name = "calc".to_owned();
+        state.apply(Op::Project { id, name });
+        let chosen = |choice| Op::ProjectChoice {
+            id,
+            by: "own:errors".into(),
+            choice,
+        };
+        let words = chosen(Some(json!("acme/calc"))).describe(&state);
+        assert_eq!(words, "chose what the extension errors shows for calc");
+        state.apply(chosen(Some(json!("acme/calc"))));
+        state.apply(chosen(Some(json!("x".repeat(2000)))));
+        assert_eq!(
+            state.projects[&id].choices["own:errors"],
+            json!("acme/calc")
+        );
+        state.apply(Op::ExtensionKept {
+            id: "own:errors".into(),
+            package: None,
+        });
+        assert!(state.projects[&id].choices.is_empty());
+    }
+
+    #[test]
+    fn a_service_is_found_by_its_host_and_a_group_comes_first() {
+        let mut state = State::default();
+        let project = ProjectId::made_at(1);
+        let name = "calc".to_owned();
+        state.apply(Op::Project { id: project, name });
+        let ids = [1, 2, 3, 4, 5].map(ConnectorId::made_at);
+        let connector = |at: usize, url: &str| Op::Connector {
+            id: ids[at],
+            name: format!("{at}"),
+            server: McpServer::Http {
+                url: url.to_owned(),
+                secrets: BTreeMap::new(),
+                sign_in: true,
+            },
+        };
+        let host = "mcp.sentry.dev";
+        for (at, url) in [
+            (0, "https://mcp.sentry.dev/mcp"),
+            (1, "https://mcp.sentry.dev/mcp"),
+            (2, "https://mcp.sentry.dev.evil.example/mcp"),
+            (3, "https://mcp.sentry.dev@evil.example/mcp"),
+            (4, "https://evil.example/?https://mcp.sentry.dev/"),
+        ] {
+            state.apply(connector(at, url));
+        }
+        let found = |state: &State| state.service(project, host).map(|(id, _)| id);
+        assert_eq!(found(&state), Some(ids[0]));
+        let group = Some("work".to_owned());
+        let of = |id: usize, group: &Option<String>| Op::ConnectorGroup {
+            id: ids[id],
+            group: group.clone(),
+        };
+        state.apply(of(1, &group));
+        assert_eq!(found(&state), Some(ids[0]));
+        state.apply(Op::ProjectGroup {
+            id: project,
+            group: group.clone(),
+        });
+        assert_eq!(found(&state), Some(ids[1]));
+        state.apply(of(0, &Some("home".into())));
+        state.apply(of(1, &Some("home".into())));
+        assert_eq!(found(&state), None);
     }
 
     #[test]

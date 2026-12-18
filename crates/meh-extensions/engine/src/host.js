@@ -17,21 +17,27 @@
   const words = (error) =>
     error instanceof Error ? `${error.message}\n${error.stack ?? ""}` : String(error);
 
-  const threadOf = ({ kept, github, ...known }) => ({
+  const threadOf = ({ kept, chosen, github, ...known }) => ({
     ...known,
     github: github ?? undefined,
     kept: kept ?? undefined,
+    chosen: chosen ?? undefined,
     branch: () => wants("branch"),
     changes: () => wants("changes"),
     diff: (path) => wants("diff", { path }),
     list: (path = "") => wants("list", { path }),
     read: (path) => wants("read", { path }),
     ask: (url) => wants("ask", { url }),
+    call: (service, tool, input = {}) => wants("call", { service, tool, input }),
     send: (text) => wants("send", { text: says(text) }),
     start: ({ title, text, keep }) => wants("start", { title: says(title), text: says(text), keep }),
     async keep(what) {
       await wants("keep", { keep: what });
       this.kept = what ?? undefined;
+    },
+    async choose(what) {
+      await wants("choose", { choice: what });
+      this.chosen = what ?? undefined;
     },
   });
 
