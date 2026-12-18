@@ -17,6 +17,8 @@ pictures. Do it before saying a change to a screen is done.
 ./dev look start --ready --many 100   # and 100 more devices, profiles and projects, which only the app knows
 ./dev look start --wsl Ubuntu,Debian   # as on Windows, with these systems in WSL
 ./dev look start --ready --github   # calc is on a pretend GitHub, for signing in and pull requests
+./dev look start --ready --connectors   # the popular connectors answer. Notion says no, and Neon is down
+./dev look start --ready --found linear,github   # what Claude Code already has set up. none for nothing
 ./dev look start --ssh forge     # and a device called forge, which SSH gets into
 ./dev look start --ready --reach anywhere   # its gateway is on Tailscale. Or itself, when nothing else can connect
 ./dev look start --asks          # a build that asks about diagnostics, on the first question

@@ -358,7 +358,7 @@ impl Setup {
     }
 
     pub fn connector(window: &mut Window, cx: &mut Context<Shell>) -> Self {
-        Self::new(Step::Connector, "https://mcp.notion.com/mcp", window, cx)
+        Self::new(Step::Connector, "https://mcp.example.com", window, cx)
     }
 
     pub fn hub_changed(&mut self, hub: &Entity<Hub>, cx: &App) -> Moved {

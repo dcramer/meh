@@ -611,7 +611,7 @@ setting and gone. All of them are `is_for_apps`, so an agent can write an extens
 **Extensions** goes last, below Connectors.
 
 - **The list** has each with an icon, a line about it and a switch. One that waits for you is on top. **Add extension** is
-  where Add connector is on its page. From nine on there's a search, as everywhere.
+  where Add your own is on the connectors' page. From nine on there's a search, as everywhere.
 - **Its page** has what it adds, what it may do, its settings and its group. The version and where it's from are at the
   bottom, small.
 - **Ours are in the same list:** Changes and Files. Turned off, one is gone from every thread's panel, and its tab closes.

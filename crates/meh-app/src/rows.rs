@@ -241,6 +241,36 @@ pub fn group(rows: impl IntoIterator<Item = Stateful<Div>>) -> AnyElement {
         .into_any_element()
 }
 
+pub fn grid(cells: Vec<Div>, columns: usize, cx: &App) -> AnyElement {
+    let blanks = cells.len().next_multiple_of(columns) - cells.len();
+    let blanks = std::iter::repeat_with(|| panel(cx).p(px(0.))).take(blanks);
+    let mut cells = cells.into_iter().chain(blanks).peekable();
+    let mut rows = vec![];
+    while cells.peek().is_some() {
+        rows.push(cells.by_ref().take(columns).collect::<Vec<_>>());
+    }
+    let last = rows.len().saturating_sub(1);
+    let rows = rows.into_iter().enumerate().map(|(at, row)| {
+        let row = row.into_iter().enumerate().map(|(side, cell)| {
+            let (is_left, is_right) = (side == 0, side + 1 == columns);
+            cell.flex_1()
+                .min_w_0()
+                .when(at == 0 && is_left, |cell| cell.rounded_tl(CORNER))
+                .when(at == 0 && is_right, |cell| cell.rounded_tr(CORNER))
+                .when(at == last && is_left, |cell| cell.rounded_bl(CORNER))
+                .when(at == last && is_right, |cell| cell.rounded_br(CORNER))
+        });
+        div().flex().gap(px(2.)).children(row)
+    });
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .children(rows)
+        .into_any_element()
+}
+
 pub fn section(
     title: impl Into<SharedString>,
     rows: impl IntoIterator<Item = Stateful<Div>>,
@@ -252,6 +282,14 @@ pub fn section_with(
     title: impl Into<SharedString>,
     beside: impl IntoElement,
     rows: impl IntoIterator<Item = Stateful<Div>>,
+) -> AnyElement {
+    section_of(title, beside, group(rows))
+}
+
+pub fn section_of(
+    title: impl Into<SharedString>,
+    beside: impl IntoElement,
+    content: impl IntoElement,
 ) -> AnyElement {
     let title = div()
         .text_size(px(15.))
@@ -274,7 +312,7 @@ pub fn section_with(
                 .child(title)
                 .child(beside),
         )
-        .child(group(rows))
+        .child(content)
         .into_any_element()
 }
 

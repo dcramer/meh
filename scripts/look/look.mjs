@@ -5,6 +5,7 @@ import { createConnection, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import * as connectors from './connectors.mjs';
 import * as github from './github.mjs';
 import * as sentry from './sentry.mjs';
 import { png } from './png.mjs';
@@ -21,6 +22,10 @@ const USAGE = `./dev look start            build meh and open it as someone new 
   --ssh forge,office        devices you can reach with SSH. meh gets installed on them for real
   --reach anywhere          who can connect to the gateway: itself, network or anywhere. network without this
   --github                  calc is on a pretend GitHub, which approves a sign-in after 8 seconds
+  --connectors              the popular connectors answer. A sign-in is approved after 8 seconds, but
+                            Notion says no and Neon is down. GitHub takes a token like github_pat_1
+  --found linear,github     what Claude Code already has: any of linear, sentry, github and tickets, or
+                            none. Without this it's tickets, and calc has one of its own
   --asks                    a build that has somewhere to report to, so setup asks about it
 ./dev look do <step>...     use it, then take a picture
 ./dev look see              what can be clicked now
@@ -107,7 +112,7 @@ case "$1 $2" in
 esac
 `;
 
-function furnish({ agents, look, wsl, ssh, projects, github: isOnGitHub, size: [width, height] }) {
+function furnish({ agents, look, wsl, ssh, projects, found, connectors: hasConnectors, github: isOnGitHub, size: [width, height] }) {
   if (wsl) {
     put(join(base, 'wsl/running'), `${wsl[0]}\n`);
     put(join(base, 'bin/wsl.exe'), PRETEND_WSL(wsl), 0o755);
@@ -127,16 +132,20 @@ function furnish({ agents, look, wsl, ssh, projects, github: isOnGitHub, size: [
   if (agents.includes('claude')) put(join(home, '.claude/.credentials.json'), '{}');
   if (agents.includes('codex')) put(join(home, '.codex/auth.json'), '{}');
   if (agents.includes('antigravity')) put(join(home, '.gemini/antigravity-cli/antigravity-oauth-token'), 'pretend');
-  put(join(base, 'bin/xdg-open'), `#!/bin/sh\necho "$1" >> "${opened}"\ncase "$1" in http://127.0.0.1:*/login/oauth/authorize*) (sleep 8; curl -sL --noproxy '*' "$1") >/dev/null 2>&1 & esac\n`, 0o755);
+  put(join(base, 'bin/xdg-open'), `#!/bin/sh\necho "$1" >> "${opened}"\ncase "$1" in http://127.0.0.1:*/login/oauth/authorize*) (sleep 8; curl -sL --noproxy '*' "$1") >/dev/null 2>&1 & ;;\nhttps://*/pretend/authorize*) (sleep 8; curl -sL "$1") >/dev/null 2>&1 & esac\n`, 0o755);
   put(join(base, 'bin/systemctl'), '#!/bin/sh\nexit 1\n', 0o755);
   put(join(base, 'bin/ssh'), PRETEND_SSH(ssh), 0o755);
   put(join(base, 'bin/tickets'), `#!/bin/sh\nexec ${node} "${join(here, 'tickets.mjs')}" "$@"\n`, 0o755);
   const workedIn = Object.fromEntries(['calc', ...projects].map((name) => [join(home, 'code', name), {}]));
-  put(join(home, '.claude.json'), JSON.stringify({ mcpServers: { tickets: { command: 'tickets', env: { TICKETS_KEY: 'pretend' } } }, projects: workedIn }));
+  if (hasConnectors) {
+    connectors.certify(base);
+    put(join(base, 'bin/npx'), `#!/bin/sh\nexec ${node} "${join(here, 'tickets.mjs')}"\n`, 0o755);
+  }
+  put(join(home, '.claude.json'), JSON.stringify({ mcpServers: Object.fromEntries((found ?? ['tickets']).map((name) => [name, connectors.FOUND[name]])), projects: workedIn }));
   put(join(home, '.meh/app/app.json'), JSON.stringify({ look, window: { bounds: [-2, 0, width, height] } }));
   put(join(home, '.gitconfig'), '[user]\n\tname = You\n\temail = you@example.com\n[init]\n\tdefaultBranch = main\n');
   put(join(home, 'code/calc/calc.py'), 'def add(a, b):\n    return a - b\n');
-  put(join(home, 'code/calc/.mcp.json'), JSON.stringify({ mcpServers: { board: { command: 'tickets', args: ['board'] } } }));
+  if (!found) put(join(home, 'code/calc/.mcp.json'), JSON.stringify({ mcpServers: { board: { command: 'tickets', args: ['board'] } } }));
   put(
     join(home, 'code/calc/test_calc.py'),
     'import unittest\n\nfrom calc import add\n\n\nclass Add(unittest.TestCase):\n' +
@@ -187,7 +196,8 @@ const KEYS = {
   ',': 'comma', '.': 'period', '/': 'slash',
 };
 
-async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: isOnGitHub }) {
+async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: isOnGitHub, connectors: hasConnectors }) {
+  const its = hasConnectors ? await connectors.serve(base) : nowhere;
   const itsGitHub = isOnGitHub ? await github.serve() : nowhere;
   const itsSentry = await sentry.serve();
   const [width, height] = size;
@@ -210,6 +220,7 @@ async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: 
     const own = { MEH_CARRIES: base, MEH_CARRIES_VERSION: execFileSync(mehd, ['--version'], { encoding: 'utf8' }).trim().split(' ').pop() };
     const { MEH_CARRIES, MEH_CARRIES_VERSION, MEH_LOG, MEH_PRETEND_LOAD, MEH_SPEECH_HEARS, MEH_SPEECH_MODELS } = process.env;
     const env = { ...environment(display), MEH_PRETEND: wsl ? 'desk' : 'atlas', MEH_GITHUB: itsGitHub, MEH_PRETEND_SENTRY: itsSentry, ...(!wsl && { MEHD: mehd }), ...own, ...(wsl && { MEH_PRETEND_WSL: '1' }), ...(many && { MEH_PRETEND_MANY: many }), ...(whoConnects && { MEH_PRETEND_REACH: whoConnects }), ...(MEH_CARRIES && { MEH_CARRIES, MEH_CARRIES_VERSION }), ...(MEH_LOG && { MEH_LOG }), ...(MEH_PRETEND_LOAD && { MEH_PRETEND_LOAD }), ...(MEH_SPEECH_HEARS && { MEH_SPEECH_HEARS }), ...(MEH_SPEECH_MODELS && { MEH_SPEECH_MODELS }) };
+    if (hasConnectors) Object.assign(env, { https_proxy: its, HTTPS_PROXY: its, SSL_CERT_FILE: join(base, 'ca.pem') });
     running = spawn(app, { cwd: home, env, stdio: ['ignore', log('app'), log('app')] });
   };
   open();
@@ -450,6 +461,8 @@ async function start([app, mehd, ...options]) {
     else if (options[at] === '--reach') wanted.reach = value();
     else if (options[at] === '--asks') wanted.asks = true;
     else if (options[at] === '--github') wanted.github = true;
+    else if (options[at] === '--connectors') wanted.connectors = true;
+    else if (options[at] === '--found') wanted.found = value().split(',').filter((name) => name !== 'none');
     else if (options[at] === '--agents') wanted.agents = value().split(',');
     else if (options[at] === '--look') wanted.look = value();
     else if (options[at] === '--size') wanted.size = value().split('x').map(Number);
@@ -462,13 +475,14 @@ async function start([app, mehd, ...options]) {
   if (!wanted.ssh.every((name) => /^[\w.@-]+$/.test(name))) fail('--ssh is names of devices, with commas between them');
   if (wanted.many && !/^[1-9]\d*$/.test(wanted.many)) fail('--many is a number');
   if (wanted.reach && !['itself', 'network', 'anywhere'].includes(wanted.reach)) fail('--reach is itself, network or anywhere');
+  if (!(wanted.found ?? []).every((name) => Object.hasOwn(connectors.FOUND, name))) fail(`--found is ${Object.keys(connectors.FOUND).join(', ')}, with commas between them, or none`);
   if (ready && wanted.agents.includes('none')) fail('--ready needs an agent');
 
   await stop();
   fs.mkdirSync(base, { recursive: true, mode: 0o700 });
   furnish(wanted);
   const log = fs.openSync(join(base, 'look.log'), 'a');
-  const what = JSON.stringify({ app: resolve(app), mehd: resolve(mehd), size: wanted.size, wsl: wanted.wsl, many: wanted.many, reach: wanted.reach ?? (wanted.wsl ? undefined : 'network'), github: wanted.github });
+  const what = JSON.stringify({ app: resolve(app), mehd: resolve(mehd), size: wanted.size, wsl: wanted.wsl, many: wanted.many, reach: wanted.reach ?? (wanted.wsl ? undefined : 'network'), github: wanted.github, connectors: wanted.connectors });
   const child = spawn(process.execPath, [import.meta.filename, 'inside', what], {
     detached: true,
     env: { ...process.env, MEH_LOOK: names },

@@ -1,0 +1,88 @@
+import { execFileSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import { createServer as createProxy } from 'node:http';
+import { createServer } from 'node:https';
+import { join, resolve } from 'node:path';
+import { answers } from './tickets.mjs';
+
+const LIST = resolve(import.meta.dirname, '../../crates/meh-client/src/popular.rs');
+const LETS_EVERYBODY_IN = ['mcp.context7.com', 'mcp.deepwiki.com'];
+const SAYS_NO = 'mcp.notion.com';
+const IS_DOWN = 'mcp.neon.tech';
+const TAKES_A_TOKEN = 'api.githubcopilot.com';
+
+export const FOUND = {
+  linear: { type: 'http', url: 'https://mcp.linear.app/mcp', headers: { Authorization: 'Bearer pretend' } },
+  sentry: { type: 'http', url: 'https://mcp.sentry.dev/mcp' },
+  github: { command: 'docker', args: ['run', '-i', '--rm', 'ghcr.io/github/github-mcp-server'], env: { GITHUB_PERSONAL_ACCESS_TOKEN: 'pretend' } },
+  tickets: { command: 'tickets', env: { TICKETS_KEY: 'pretend' } },
+};
+
+export const hosts = () => [...new Set([...fs.readFileSync(LIST, 'utf8').matchAll(/Address\("https:\/\/([^/"]+)/g)].map(([, host]) => host))];
+
+export function certify(folder) {
+  const at = (name) => join(folder, name);
+  const openssl = (...args) => execFileSync('openssl', args, { stdio: 'ignore' });
+  const key = ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '2'];
+  openssl('req', '-x509', ...key, '-subj', '/CN=meh look', '-keyout', at('ca.key'), '-out', at('ca.pem'));
+  const names = `subjectAltName=${hosts().map((host) => `DNS:${host}`).join()}`;
+  openssl('req', '-x509', ...key, '-subj', '/CN=pretend', '-addext', names, '-addext', 'basicConstraints=critical,CA:FALSE', '-CA', at('ca.pem'), '-CAkey', at('ca.key'), '-keyout', at('site.key'), '-out', at('site.pem'));
+  return at('ca.pem');
+}
+
+const encoded = (it) => Buffer.from(JSON.stringify(it)).toString('base64url');
+const WHO = `${encoded({ alg: 'none' })}.${encoded({ email: 'dana@acme.example', email_verified: true })}.pretend`;
+
+function sendBack(host, asked) {
+  const back = new URL(asked.get('redirect_uri'));
+  back.search = new URLSearchParams({ ...(host === SAYS_NO ? { error: 'access_denied' } : { code: 'pretend' }), state: asked.get('state') });
+  return back.href;
+}
+
+const isLetIn = (host, key = '') => {
+  if (LETS_EVERYBODY_IN.includes(host)) return true;
+  return host === TAKES_A_TOKEN ? /^Bearer (github_pat|ghp)_/.test(key) : key === 'Bearer pretend';
+};
+
+async function answer(request, response) {
+  const host = request.headers.host;
+  const here = `https://${host}`;
+  const { pathname, searchParams } = new URL(request.url, here);
+  const say = (it, status = 200) => response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(it));
+  let body = '';
+  for await (const part of request.setEncoding('utf8')) body += part;
+  const signsIn = !LETS_EVERYBODY_IN.includes(host) && host !== TAKES_A_TOKEN;
+  if (signsIn && pathname.startsWith('/.well-known/oauth-protected-resource')) return say({ resource: here, authorization_servers: [here] });
+  if (signsIn && pathname === '/.well-known/oauth-authorization-server') {
+    return say({
+      issuer: here,
+      authorization_endpoint: `${here}/pretend/authorize`,
+      token_endpoint: `${here}/token`,
+      registration_endpoint: `${here}/register`,
+      code_challenge_methods_supported: ['S256'],
+    });
+  }
+  if (pathname === '/register') return say({ client_id: 'meh' }, 201);
+  if (pathname === '/token') return say({ access_token: 'pretend', refresh_token: 'pretend', expires_in: 3600, id_token: WHO });
+  if (pathname === '/pretend/authorize') return response.writeHead(302, { location: sendBack(host, searchParams) }).end();
+  if (request.method !== 'POST') return say({}, 404);
+  if (!isLetIn(host, request.headers.authorization)) return say({}, 401);
+  const { id, method, params } = JSON.parse(body);
+  if (id === undefined) return response.writeHead(202).end();
+  return say({ jsonrpc: '2.0', id, result: answers[method]?.(params ?? {}) ?? {} });
+}
+
+export async function serve(folder) {
+  const read = (name) => fs.readFileSync(join(folder, name));
+  const site = createServer({ key: read('site.key'), cert: read('site.pem') }, answer);
+  const known = hosts().filter((host) => host !== IS_DOWN);
+  const proxy = createProxy((_, response) => response.writeHead(502).end());
+  proxy.on('connect', ({ url }, socket) => {
+    socket.on('error', () => {});
+    if (!known.includes(url.replace(/:443$/, ''))) return socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
+    socket.write('HTTP/1.1 200 OK\r\n\r\n');
+    site.emit('connection', socket);
+  });
+  await new Promise((done) => proxy.listen(0, '127.0.0.1', done));
+  return `http://127.0.0.1:${proxy.address().port}`;
+}

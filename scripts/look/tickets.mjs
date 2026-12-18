@@ -43,7 +43,7 @@ document.getElementById("open").onclick = async () => {
 ask("ui/initialize", {}).then(({ hostContext }) => { document.documentElement.style.colorScheme = hostContext.theme; tell({ method: "ui/notifications/initialized" }); size() });
 </script>`;
 
-const answers = {
+export const answers = {
   initialize: ({ protocolVersion }) => ({
     protocolVersion,
     capabilities: { tools: {}, resources: {} },
@@ -54,14 +54,16 @@ const answers = {
   'tools/call': ({ name }) => ({ content: [{ type: 'text', text: `${name} worked, for pretend.` }] }),
 };
 
-if (process.argv.includes('--broken')) {
-  console.error('tickets has no database');
-  process.exit(1);
-}
+if (process.argv[1] === import.meta.filename) {
+  if (process.argv.includes('--broken')) {
+    console.error('tickets has no database');
+    process.exit(1);
+  }
 
-createInterface({ input: process.stdin }).on('line', (line) => {
-  const { id, method, params } = JSON.parse(line);
-  if (id === undefined) return;
-  const result = answers[method]?.(params ?? {}) ?? {};
-  console.log(JSON.stringify({ jsonrpc: '2.0', id, result }));
-});
+  createInterface({ input: process.stdin }).on('line', (line) => {
+    const { id, method, params } = JSON.parse(line);
+    if (id === undefined) return;
+    const result = answers[method]?.(params ?? {}) ?? {};
+    console.log(JSON.stringify({ jsonrpc: '2.0', id, result }));
+  });
+}

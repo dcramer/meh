@@ -91,9 +91,13 @@ type Save = Rc<dyn Fn(&mut Shell, String, &mut Context<Shell>)>;
 impl Shell {
     pub fn arrive_at_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.at {
-            At::Settings(Page::Profiles) | At::Profile(_) => self.ask_usage(window, cx),
+            At::Settings(Page::Profiles) => {
+                self.ask_usage(window, cx);
+                self.look_for_connectors_early(window, cx);
+            }
+            At::Profile(_) => self.ask_usage(window, cx),
             At::Device(id) => self.ask_load(id, window, cx),
-            At::Settings(Page::Connectors) => self.arrive_at_connectors(window, cx),
+            At::Settings(Page::Connectors) | At::GitHub => self.arrive_at_connectors(window, cx),
             At::Archived => self.arrive_at_archive(window, cx),
             At::Notifications => self.arrive_at_notifications(window, cx),
             At::Licenses => {
@@ -101,6 +105,7 @@ impl Shell {
                 let list = cx.new(|cx| licenses::LicenseList::new(shell, window, cx));
                 self.fields.licenses = Some(list);
             }
+            At::Settings(_) => self.look_for_connectors_early(window, cx),
             _ => {}
         }
     }
@@ -201,6 +206,7 @@ impl Shell {
             At::Settings(Page::Projects) => self.render_projects(window, cx),
             At::Settings(Page::Connectors) => self.render_connectors(window, cx),
             At::Connector(id) => self.render_connector(id, cx),
+            At::GitHub => self.render_github_page(cx),
             At::Settings(Page::Extensions) => self.render_extensions(cx),
             At::Settings(Page::Devices) => self.render_devices(window, cx),
             At::Device(id) => self.render_device(id, cx),
