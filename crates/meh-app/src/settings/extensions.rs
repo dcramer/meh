@@ -2,13 +2,21 @@ use crate::{
     look::look,
     over::{Line, then},
     panel::what_it_may,
-    rows::{Head, Row, group},
+    rows::{Head, Row, group, section},
     shell::Shell,
-    ui,
+    ui::{self, Weight},
 };
 use gpui_kit::*;
-use meh_link::shared::Op;
+use meh_extensions::{Offer, offered};
+use meh_link::shared::{Op, Package};
 use meh_proto::extension::is_own;
+
+fn package(offer: &Offer) -> Package {
+    Package {
+        manifest: offer.manifest.into(),
+        code: offer.code.into(),
+    }
+}
 
 impl Shell {
     pub fn render_extensions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -41,14 +49,57 @@ impl Shell {
             row.control(switch.on_click(flip)).render(cx)
         });
         let rows: Vec<_> = rows.collect();
-        let has_own = !self.hub.read(cx).index.state.extensions.is_empty();
+        let kept = &self.hub.read(cx).index.state.extensions;
+        let has_own = !kept.is_empty();
+        let more = offered()
+            .iter()
+            .filter(|offer| !kept.contains_key(&offer.it.id));
+        let more: Vec<_> = more
+            .map(|offer| {
+                let id = SharedString::from(format!("add-{}", offer.it.id));
+                let add = ui::button(id, "Add", Weight::Plain, cx).on_click(cx.listener(
+                    |shell, _, window, cx| {
+                        shell.ask_to_add(offer, "Add", window, cx);
+                    },
+                ));
+                Row::new(offer.it.is.panel.name.clone())
+                    .lead(ui::icon(&offer.it.is.panel.icon).text_color(look(cx).quiet))
+                    .detail(offer.it.about.clone())
+                    .control(add)
+                    .render(cx)
+            })
+            .collect();
+        let more = (!more.is_empty()).then(|| section("More from meh", more));
         let how = (!has_own).then(|| {
             ui::quiet("Ask an agent for a panel, and keep it if you like it.", cx)
                 .text_size(px(13.))
                 .into_any_element()
         });
         let head = Head::new("Extensions").render();
-        [head, group(rows)].into_iter().chain(how).collect()
+        let all = [head, group(rows)].into_iter();
+        all.chain(more).chain(how).collect()
+    }
+
+    fn ask_to_add(
+        &mut self,
+        offer: &'static Offer,
+        verb: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = &offer.it.is.panel.name;
+        let may = what_it_may(&offer.it.is.may);
+        let add = then(move |shell: &mut Self, _, cx| {
+            shell.keep_extension(offer.it.id.clone(), package(offer), cx);
+        });
+        self.confirm(
+            format!("{verb} {name}?"),
+            format!("It'll be in every thread, on all your computers. {may}"),
+            verb,
+            add,
+            window,
+            cx,
+        );
     }
 
     fn show_extension_menu(
@@ -59,6 +110,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let update = id.clone();
         let remove = Line::new("Remove…", move |shell, window, cx| {
             let id = id.clone();
             shell.confirm_removal(
@@ -78,6 +130,15 @@ impl Shell {
             danger: true,
             ..remove
         };
-        self.show_menu(at, vec![remove], window, cx);
+        let kept = &self.hub.read(cx).index.state.extensions;
+        let newer = offered().iter().find(|offer| {
+            offer.it.id == update && kept.get(&update).is_some_and(|it| *it != package(offer))
+        });
+        let newer = newer.map(|offer| {
+            Line::new("Update…", move |shell, window, cx| {
+                shell.ask_to_add(offer, "Update", window, cx);
+            })
+        });
+        self.show_menu(at, newer.into_iter().chain([remove]).collect(), window, cx);
     }
 }

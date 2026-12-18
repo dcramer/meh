@@ -353,19 +353,20 @@ impl Shell {
         let text = format!("It'll be in every thread, on all your computers. {may}");
         let id = it.id.clone();
         let keep = then(move |shell: &mut Self, _, cx| {
-            let kept = Op::ExtensionKept {
-                id: id.clone(),
-                package: Some(package.clone()),
-            };
-            let on = Op::Extension {
-                id: id.clone(),
-                on: true,
-            };
-            shell
-                .hub
-                .update(cx, |hub, cx| hub.change(vec![kept, on], cx));
+            shell.keep_extension(id.clone(), package.clone(), cx);
             shell.stop_trying(cx);
         });
         self.confirm(title, text, button, keep, window, cx);
+    }
+
+    pub fn keep_extension(&self, id: String, package: Package, cx: &mut Context<Self>) {
+        let on = Op::Extension {
+            id: id.clone(),
+            on: true,
+        };
+        let package = Some(package);
+        let kept = Op::ExtensionKept { id, package };
+        self.hub
+            .update(cx, |hub, cx| hub.change(vec![kept, on], cx));
     }
 }

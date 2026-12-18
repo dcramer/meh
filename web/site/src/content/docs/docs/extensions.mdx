@@ -13,14 +13,20 @@ import Status from "../../../drawings/Status.astro";
 Two of the [panels](/docs/desktop/#the-panel) beside a conversation are extensions: **Changes** and **Files**. Turn one off
 in **Settings > Extensions** and it's gone from every thread, on all your computers.
 
+**More from meh** is below them, with two you can add:
+
+- **GitHub:** a project's open issues, yours first.
+- **Sentry:** a project's unresolved errors, with the part of the stack that's yours.
+
+Both start a thread for one when you click. **Add** says what it may do before you agree.
+
 ## Making one
 
 Ask an agent for what you'd like to see beside the conversation, such as:
 
 - "Make me a panel that shows how much of what you changed is tested, from the coverage report."
 - "Make me a panel with the to-dos, debugging and skipped tests you left in your changes, and a button to clean them up."
-- "Make me a panel with this project's open GitHub issues, and a button that starts a thread for one."
-- "Make me a panel with this project's errors in Sentry, and a button that starts a thread for one."
+- "Make me a panel with my open issues in Linear, and a button that starts a thread for one."
 
 1. It writes the panel in the thread's folder, and it shows up beside that thread.
 2. It's drawn again with each save. When something breaks, the last one that worked stays up, with what's wrong and the

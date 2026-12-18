@@ -802,7 +802,7 @@ impl Shell {
         }
         if let Some((host, missing)) = self.missing_for(&it, thread, cx) {
             self.side.waiting = false;
-            let view = what_it_misses(&it.is.panel.name, service_name(&host), missing);
+            let view = what_it_misses(service_name(&host), missing);
             self.side.missing = Some((host, missing));
             self.set_view(view, window, cx);
             return opening.shown_once_drawn(window);
@@ -1468,15 +1468,15 @@ impl Shell {
     }
 }
 
-fn what_it_misses(extension: &str, service: &str, missing: Missing) -> View {
+fn what_it_misses(service: &str, missing: Missing) -> View {
     let (title, text) = match missing {
         Missing::GitHub | Missing::SignIn(_) => (
             format!("Sign in to {service}"),
-            format!("{extension} never gets your sign-in."),
+            "This panel never gets your sign-in.".to_owned(),
         ),
         Missing::New(_) => (
             format!("Sign in to {service}"),
-            format!("Your agents can then use it too. {extension} never gets your sign-in."),
+            "Your agents can then use it too. This panel never gets your sign-in.".to_owned(),
         ),
         Missing::OtherGroup => (
             format!("{service} is in another group"),
@@ -1484,7 +1484,7 @@ fn what_it_misses(extension: &str, service: &str, missing: Missing) -> View {
         ),
         Missing::Unknown => (
             format!("Add {service} first"),
-            format!("{extension} needs that connector."),
+            "This panel needs that connector.".to_owned(),
         ),
     };
     View::Nothing { title, text }

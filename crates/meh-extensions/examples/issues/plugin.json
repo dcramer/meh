@@ -1,11 +1,11 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "issues",
-  "description": "A project's open GitHub issues, and a thread for one with a click",
+  "description": "A project's open issues, and a thread for one with a click",
   "extensions": {
     "tools.meh": {
       "api": 1,
-      "panel": { "name": "Issues", "icon": "circle-dot" },
+      "panel": { "name": "GitHub", "icon": "circle-dot" },
       "may": { "ask": ["api.github.com"], "say": true }
     }
   }

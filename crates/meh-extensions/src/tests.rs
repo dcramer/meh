@@ -1056,3 +1056,15 @@ async fn an_error_reaches_the_agent_as_data_it_cant_break_out_of() {
     );
     assert_eq!(keep, &json!({"id": "API-4", "title": title}));
 }
+
+#[test]
+fn what_meh_offers_can_be_kept_as_it_is() {
+    let ids: Vec<_> = offered().iter().map(|offer| offer.it.id.as_str()).collect();
+    assert_eq!(ids, ["own:issues", "own:errors"]);
+    for offer in offered() {
+        assert_eq!(
+            offer.it.mark,
+            meh_proto::extension::mark(offer.manifest, offer.code)
+        );
+    }
+}

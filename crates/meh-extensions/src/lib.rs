@@ -353,11 +353,11 @@ impl Extension {
     }
 }
 
-macro_rules! ours {
+macro_rules! packages {
     ($($folder:literal),*) => {
         [$((
-            include_str!(concat!("../extensions/", $folder, "/plugin.json")),
-            include_str!(concat!("../extensions/", $folder, "/tools.meh/main.ts")),
+            include_str!(concat!("../", $folder, "/plugin.json")),
+            include_str!(concat!("../", $folder, "/tools.meh/main.ts")),
         )),*]
     };
 }
@@ -365,10 +365,31 @@ macro_rules! ours {
 pub fn ours() -> &'static [Arc<Extension>] {
     static OURS: LazyLock<Vec<Arc<Extension>>> = LazyLock::new(|| {
         let read = |(manifest, code): (&str, &str)| Extension::read(manifest, code).map(Arc::new);
-        let all = ours!["changes", "files"].into_iter().map(read);
+        let all = packages!["extensions/changes", "extensions/files"];
+        let all = all.into_iter().map(read);
         all.collect::<Result<_, _>>().expect("a test reads ours")
     });
     &OURS
+}
+
+pub struct Offer {
+    pub it: Extension,
+    pub manifest: &'static str,
+    pub code: &'static str,
+}
+
+pub fn offered() -> &'static [Offer] {
+    static OFFERED: LazyLock<Vec<Offer>> = LazyLock::new(|| {
+        let read = |(manifest, code)| {
+            let it = Extension::own(manifest, code)?;
+            Ok(Offer { it, manifest, code })
+        };
+        let all = packages!["examples/issues", "examples/errors"];
+        let all = all.into_iter().map(read);
+        all.collect::<Result<_, String>>()
+            .expect("a test reads what's offered")
+    });
+    &OFFERED
 }
 
 #[cfg(test)]

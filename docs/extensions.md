@@ -45,7 +45,7 @@ This page says why. What an extension can do changes there first, and a test run
 | **A choice for a project,** after a click | `Op::ProjectChoice` |
 | **Starting a thread and keeping a note on one,** after a click | `StartThread.notes`, `ThreadCommand::Note` and `EventKind::Noted` |
 | **Markdown, and rows you can search** | `View::Markdown` and `find` on `View::Rows` |
-| **Four examples:** Coverage, Leftovers, Issues and Errors | `crates/meh-extensions/examples`, each a package of its own, tested in the engine. Nobody gets them by themselves. [What they taught us](#the-examples) |
+| **Four examples:** Coverage, Leftovers, Issues and Errors | `crates/meh-extensions/examples`, each a package of its own, tested in the engine. meh offers the last two in Settings > Extensions: `offered` in `src/lib.rs`. [What they taught us](#the-examples) |
 | **`View` that survives a kind it doesn't know** | It says "Update meh to see this." |
 
 App and mehd both have to be new enough. An older app finds no Changes or Files on a newer mehd, and a newer app says that
@@ -608,7 +608,9 @@ setting and gone. All of them are `is_for_apps`, so an agent can write an extens
   The overview, Usage, Terminal and web pages aren't extensions.
 - **Connectors stay a page.** They're for agents, and extensions are for you.
 
-Today it's only that list, with the switches. Under one of yours is what it may do, and its menu has **Remove**.
+Today it's that list, with the switches. Under one of yours is what it may do, and its menu has **Remove**. Below it,
+**More from meh** has Issues and Errors, under the names GitHub and Sentry. **Add** keeps a copy, as if a thread had made it, so the gateway
+checks it like any other. When a newer meh brings a newer one, **Update** is in its menu.
 
 **Terminal stays built in for now.** The shell is mehd's and the screen is the app's, so an extension could only put one
 inside the other. Pull request can move once an extension may change one.

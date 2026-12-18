@@ -1,11 +1,11 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "errors",
-  "description": "A project's unresolved errors in Sentry, and a thread for one with a click",
+  "description": "A project's unresolved errors, and a thread for one with a click",
   "extensions": {
     "tools.meh": {
       "api": 1,
-      "panel": { "name": "Errors", "icon": "bug" },
+      "panel": { "name": "Sentry", "icon": "bug" },
       "may": { "ask": ["mcp.sentry.dev"], "say": true }
     }
   }
