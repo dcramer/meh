@@ -543,6 +543,14 @@ impl Launcher for Agents {
         Box::pin(async move { self.programs.need(harness).await.map(drop) })
     }
 
+    fn node(&self) -> Reply<'_, PathBuf> {
+        Box::pin(async move {
+            let node = self.programs.installer.need_node().await;
+            let node = node.map_err(|error| format!("couldn't install Node: {error}"))?;
+            Ok(node.to_owned())
+        })
+    }
+
     fn inspect<'a>(&'a self, harness: Harness, sign_in: &'a SignIn) -> Reply<'a, Inspected> {
         Box::pin(self.ask(harness, sign_in))
     }

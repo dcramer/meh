@@ -478,12 +478,25 @@ impl Installer {
         Ok(())
     }
 
+    pub async fn need_node(&self) -> Result<&Path> {
+        if !self.given {
+            let _turn = self.sidecar_turn.lock().await;
+            self.install_node().await?;
+        }
+        Ok(&self.node)
+    }
+
+    async fn install_node(&self) -> Result<()> {
+        if self.node.is_file() {
+            return Ok(());
+        }
+        self.put(&node_name(), async |folder| unpack_node(folder).await)
+            .await
+    }
+
     async fn install_sidecar(&self) -> Result<()> {
         let _turn = self.sidecar_turn.lock().await;
-        if !self.node.is_file() {
-            self.put(&node_name(), async |folder| unpack_node(folder).await)
-                .await?;
-        }
+        self.install_node().await?;
         if self.sidecar().is_file() {
             return Ok(());
         }
@@ -546,7 +559,7 @@ impl Installer {
         Some((sidecar, agents))
     }
 
-    pub async fn keep_only(&self, used: &BTreeSet<Harness>) {
+    pub async fn keep_only(&self, used: &BTreeSet<Harness>, needs_node: bool) {
         self.now.send_if_modified(|now| {
             let before = now.failed.len();
             now.failed.retain(|of, _| used.contains(of));
@@ -559,6 +572,7 @@ impl Installer {
             return;
         };
         let mut names = self.all.parent().map(trial::agents).unwrap_or_default();
+        names.extend(needs_node.then(node_name));
         for of in used {
             let copies = self.newest_copy(*of).into_iter().chain(self.waiting(*of));
             names.extend(copies.map(|(_, name)| name));
@@ -1053,7 +1067,7 @@ mod tests {
         let asked = bench.npm.asked.lock().unwrap().len();
         drop(bench.need().await);
         assert_eq!(bench.npm.asked.lock().unwrap().len(), asked);
-        bench.installer.keep_only(&[CODEX].into()).await;
+        bench.installer.keep_only(&[CODEX].into(), false).await;
         assert_eq!(bench.folders(), ["codex-0.200.0"]);
     }
 
@@ -1073,16 +1087,16 @@ mod tests {
         installer.update(CODEX, true, false).await.unwrap();
         assert_eq!(bench.folders(), ["codex-0.200.0", "next-codex-0.201.0"]);
         assert_eq!(bench.need().await.version, Some(NEW));
-        installer.keep_only(&[CODEX].into()).await;
+        installer.keep_only(&[CODEX].into(), false).await;
         assert_eq!(bench.folders().len(), 2, "both stay");
 
         installer.update(CODEX, true, true).await.unwrap();
         assert_eq!(bench.folders(), ["codex-0.200.0", "codex-0.201.0"]);
         assert_eq!(bench.need().await.version, Some(NEWER));
-        installer.keep_only(&[CODEX].into()).await;
+        installer.keep_only(&[CODEX].into(), false).await;
         assert_eq!(bench.folders().len(), 2, "a running thread keeps its own");
         drop(running);
-        installer.keep_only(&[CODEX].into()).await;
+        installer.keep_only(&[CODEX].into(), false).await;
         assert_eq!(bench.folders(), ["codex-0.201.0"]);
     }
 
@@ -1206,7 +1220,7 @@ mod tests {
         pretend(&old, "codex", "echo codex-cli 0.149.0");
         assert!(bench.installer.ready(CODEX).is_none());
         assert_eq!(bench.need().await.version, Some(NEW));
-        bench.installer.keep_only(&[CODEX].into()).await;
+        bench.installer.keep_only(&[CODEX].into(), false).await;
         assert_eq!(bench.folders(), ["codex-0.200.0"]);
     }
 
@@ -1222,7 +1236,7 @@ mod tests {
         let now = bench.installer.now();
         assert_eq!(now.failed, [(CODEX, why.to_owned())].into());
         assert_eq!(now.outdated, [CODEX].into());
-        bench.installer.keep_only(&[CODEX].into()).await;
+        bench.installer.keep_only(&[CODEX].into(), false).await;
         assert_eq!(bench.folders(), ["codex-0.149.0"], "nothing took its place");
 
         *bench.npm.newest.lock().unwrap() = NEW;
@@ -1289,10 +1303,10 @@ mod tests {
         }
         bench
             .installer
-            .keep_only(&[Harness::ClaudeCode].into())
+            .keep_only(&[Harness::ClaudeCode].into(), false)
             .await;
         assert_eq!(bench.folders(), ["claude-2.1.347", &sidecar, &node]);
-        bench.installer.keep_only(&BTreeSet::new()).await;
+        bench.installer.keep_only(&BTreeSet::new(), false).await;
         assert!(bench.folders().is_empty());
     }
 }

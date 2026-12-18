@@ -1,6 +1,7 @@
 mod accounts;
 mod clones;
 mod elsewhere;
+pub mod extensions;
 mod folder;
 mod follow;
 mod found_servers;
@@ -25,6 +26,7 @@ use crate::{
     pc,
     processes::Environment,
     proxy::{self, Proxy},
+    screens::Screens,
     search_path,
     secrets::{connector_secret, connector_sign_in, key_of, secret_name, server_secrets},
     service,
@@ -89,6 +91,7 @@ struct Inner {
     home: Home,
     user: PathBuf,
     proxy: Proxy,
+    screens: Screens,
     connectors: Connectors,
     worker: Worker,
     launcher: Arc<dyn Launcher>,
@@ -153,6 +156,7 @@ fn secrets_for(serving: &Serving, lent: &Lent) -> Result<Secrets, String> {
         let kept = match serving.source {
             Source::Project(id) => secret_name(id, &secret),
             Source::Connector(id) => connector_secret(id, &secret),
+            Source::Extension { .. } => continue,
         };
         let value = lent.0.get(&kept).cloned();
         let missing = || format!("{secret} isn't set. Set it in {settings}");
@@ -232,11 +236,13 @@ impl Desk {
             });
         });
         let updates = Updates::new(&home);
+        let screens = Screens::new(home.0.join("run"));
         let inner = Inner {
             own,
             home,
             user,
             proxy: Proxy::default(),
+            screens,
             connectors: Connectors::new(worker.clone()),
             worker,
             launcher,
@@ -842,7 +848,9 @@ impl Desk {
             "couldn't say where threads went",
             self.show_moved(&moved.unwrap_or_default()),
         );
-        self.0.connectors.keep_only(&self.all_servers());
+        let servers = self.all_servers();
+        self.0.connectors.keep_only(&servers);
+        self.0.proxy.end_those_turned_off(&servers);
         self.tell_connectors();
         if missing.is_empty() {
             return;
@@ -898,6 +906,18 @@ impl Desk {
             }
             ForThread::WatchFolder(watch) => {
                 answer(watch, |its| self.watch_folder(thread, its.watched)).await
+            }
+            ForThread::SeeScreen(see) => {
+                answer(see, async |see| {
+                    fine(self.screens().see(thread, &see.by, see.after).await)
+                })
+                .await
+            }
+            ForThread::UseScreen(used) => {
+                answer(used, async |used| {
+                    self.screens().use_it(thread, &used.by, used.inputs)
+                })
+                .await
             }
             ForThread::UnsavedFolders(unsaved) => {
                 answer(unsaved, async |_| {
@@ -1192,6 +1212,14 @@ impl Desk {
         &self.0.proxy
     }
 
+    pub fn screens(&self) -> &Screens {
+        &self.0.screens
+    }
+
+    pub fn runs_extensions(&self) -> bool {
+        !connectors::extensions(&self.state()).is_empty()
+    }
+
     pub fn connectors(&self) -> &Connectors {
         &self.0.connectors
     }
@@ -1210,7 +1238,8 @@ impl Desk {
         let here = held.info.projects.iter();
         let servers = here.flat_map(|project| connectors::serving(&held.state, *project));
         let own = servers.filter(|serving| matches!(serving.source, Source::Project(_)));
-        connectors.chain(own).collect()
+        let extensions = connectors::extensions(&held.state);
+        connectors.chain(own).chain(extensions).collect()
     }
 
     pub fn tell_connectors(&self) {

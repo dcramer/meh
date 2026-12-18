@@ -11,12 +11,9 @@ use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
-use meh_link::{
-    api::{AskOutside, GitHubRepository, Report, SignInStarted, ask},
-    shared::Package,
-};
+use meh_link::api::{AskOutside, GitHubRepository, Report, SignInStarted, ask};
 use meh_proto::{
-    extension::{By, GITHUB, mark},
+    extension::{By, GITHUB, Package},
     known::Known,
     pr::{NewPr, PrCard, PrChange, PrId},
 };
@@ -886,15 +883,12 @@ async fn an_extension_asks_github_through_the_gateway_once_somebody_agreed() {
     };
     let asks = || github.how.lock().unwrap().page_asks.len();
     let may = json!({"extensions": {"tools.meh": {"may": {"ask": [GITHUB]}}}});
-    let package = Package {
-        manifest: may.to_string().into(),
-        code: "1".into(),
-    };
+    let package = Package::new(may.to_string(), "1");
     let ask = async |client: &Client, path: &str, at_most_s: u64| {
         let url = format!("https://api.github.com{path}");
         let by = Some(By {
             id: "own:issues".into(),
-            mark: mark(&package.manifest, &package.code),
+            mark: package.mark(),
             tried: false,
         });
         let ask = AskOutside { url, at_most_s, by };

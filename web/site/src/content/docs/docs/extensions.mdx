@@ -13,12 +13,33 @@ import Status from "../../../drawings/Status.astro";
 Two of the [panels](/docs/desktop/#the-panel) beside a conversation are extensions: **Changes** and **Files**. Turn one off
 in **Settings > Extensions** and it's gone from every thread, on all your computers.
 
-**More from meh** is below them, with two you can add:
+**More from meh** is below them, with three you can add:
 
+- **Browser:** [a browser for your agents](#the-browser), which you can watch and use.
 - **GitHub:** a project's open issues, yours first.
 - **Sentry:** a project's unresolved errors, with the part of the stack that's yours.
 
-Both start a thread for one when you click. **Add** says what it may do before you agree.
+The last two start a thread for one when you click. **Add** says what each may do before you agree.
+
+## The browser
+
+Agents can open pages with it, click, fill in forms and take screenshots, also on a dev server of their own. The page is in
+the **Browser** tab beside the conversation, and you can click and type there too. Use that to sign in to something for
+the agent.
+
+- **It runs on the thread's device,** without a window, and goes on with the app closed. It uses the Chrome, Edge, Brave or
+  Chromium that's there. Without one, the agent hears that it has to be installed.
+- **Each thread has its own,** signed in to nothing. It has none of your own browser's cookies or passwords, and it's
+  deleted once the thread is archived.
+- **A thread gets it the next time its agent starts.** Turn the extension off and it closes, also in a thread that's
+  running.
+- **It makes room.** After 10 minutes without use it closes, unless you're looking at it. The agent can open it again.
+- **A page can try to trick your agent,** and an agent does what it reads. What you sign in to there, the agent can use.
+- **It's a program that runs as you,** outside [the sandbox](#how-one-works) that panels have. **Add** shows the command.
+- **Anyone else with a login on that device** could control it while it's open.
+
+You can't copy out of the page yet, and the choices of a drop-down don't show. It's only in the desktop app, not on your
+phone.
 
 ## Making one
 
@@ -54,13 +75,14 @@ To change one you kept, ask in any thread. The agent gets a copy, and keeping th
   yet, the panel offers [a popular one](/docs/mcp/#adding-one): one click, and no keys to paste. That adds the service as a [connector](/docs/mcp/), so your
   agents can use it too.
 - **It can keep a small note about a thread,** such as which issue it's for, and you have it on every computer.
-- **It's TypeScript,** in one file of at most 64 KB.
+- **It's TypeScript,** in one file. All of an extension is at most 64 KB.
 - **An agent can write one, but not install it.** Only you can keep it.
 
 [The extension spec](/docs/extension-spec/) has every field, call and limit.
 
-It never changes how an agent runs. For tools that agents can use, add a [connector](/docs/mcp/). Extensions that
-[bring their own](/docs/extension-spec/#tools-for-agents), such as a browser, come next.
+It never changes how an agent runs. It can [bring tools](/docs/extension-spec/#tools-for-agents) that agents use while
+it's on, as the browser does. That's a program outside the sandbox, so you see the command before you agree. For a
+service's tools, add a [connector](/docs/mcp/).
 
 ## When a panel shows what strangers wrote
 
@@ -75,5 +97,6 @@ that somebody else wrote may send more than it shows.
 | --- | --- |
 | **Add one from Git** | Yours or somebody else's, by its address. You see what it may do before you say yes |
 | **Commands** | In search and in a thread's menu |
+| **Phone simulators** | iOS and Android, watched and used like the browser |
 
 There won't be a store, and we won't review what other people write.

@@ -408,7 +408,7 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
         }
         let mut keep = desk.used_agents();
         keep.extend(Harness::ALL.into_iter().filter(|of| desk.is_working(*of)));
-        installer.keep_only(&keep).await;
+        installer.keep_only(&keep, desk.runs_extensions()).await;
         if !keep.contains(&Harness::Antigravity) {
             let settings = install::settings_folder(Harness::Antigravity);
             let removed = acp_session::remove_hooks(&settings);

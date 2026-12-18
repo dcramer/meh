@@ -4,7 +4,7 @@ use std::sync::{LazyLock, RwLock};
 
 const SLOW_S: f64 = 0.5;
 const TIMED_BY_WHATS_INSIDE: f64 = f64::INFINITY;
-const LIMITS: [(&str, f64); 11] = [
+const LIMITS: [(&str, f64); 12] = [
     ("connect", 2.0),
     ("open app", TIMED_BY_WHATS_INSIDE),
     ("open window", 2.0),
@@ -12,6 +12,7 @@ const LIMITS: [(&str, f64); 11] = [
     ("send message", TIMED_BY_WHATS_INSIDE),
     ("speech", TIMED_BY_WHATS_INSIDE),
     ("start thread", TIMED_BY_WHATS_INSIDE),
+    ("thread/see_screen", TIMED_BY_WHATS_INSIDE),
     ("thread/watch_folder", TIMED_BY_WHATS_INSIDE),
     ("wait for the agent", 10.0),
     (PART_OF_A_BUILD, TIMED_BY_WHATS_INSIDE),

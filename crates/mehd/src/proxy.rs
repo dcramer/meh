@@ -2,7 +2,10 @@ use crate::{
     connectors::{Learned, Serving, Source},
     desk::Desk,
     mcp::{self, Answer, Cause, Client, Place, Refusal},
-    processes, rpc, search_path,
+    processes, rpc,
+    screens::Listening,
+    search_path,
+    words::say,
 };
 use meh_link::{api::ConnectorUse, shared::McpServer};
 use meh_proto::{
@@ -40,31 +43,48 @@ pub struct Setup {
 impl Setup {
     fn slot(&self, thread: ThreadId) -> SlotKey {
         let its = (!self.serving.is_remote()).then_some(thread);
-        (its, self.serving.source, self.serving.name.clone())
+        (its, self.serving.source.clone(), self.serving.name.clone())
     }
 
-    async fn place(&self, thread: ThreadId) -> Place {
-        match &self.serving.server {
+    async fn place(
+        &self,
+        desk: &Desk,
+        thread: ThreadId,
+    ) -> Result<(Place, Option<Listening>), String> {
+        Ok(match &self.serving.server {
             McpServer::Command { command, args, .. } => {
                 let path = search_path::to_start(thread).await;
                 let mut environment = processes::environment(thread, self.port);
                 environment.extend(path);
                 environment.extend(self.secrets.clone());
-                Place::Program(mcp::Start {
+                let mut start = mcp::Start {
                     name: self.serving.name.clone(),
                     command: command.clone(),
                     args: args.clone(),
                     folder: self.folder.clone(),
                     environment,
-                })
+                };
+                let screen = match &self.serving.source {
+                    Source::Extension { id, mark } => {
+                        let ready = desk.get_ready(thread, id, mark).await?;
+                        let screen = desk.screens().listen(thread, id).map_err(say)?;
+                        ready.fill(&mut start, &screen);
+                        Some(screen)
+                    }
+                    _ => None,
+                };
+                (Place::Program(start), screen)
             }
-            McpServer::Http { url, .. } => Place::Web(mcp::Address {
-                url: url.clone(),
-                secrets: self.secrets.clone(),
-                token: self.token.clone(),
-                settings: self.serving.settings(),
-            }),
-        }
+            McpServer::Http { url, .. } => {
+                let address = mcp::Address {
+                    url: url.clone(),
+                    secrets: self.secrets.clone(),
+                    token: self.token.clone(),
+                    settings: self.serving.settings(),
+                };
+                (Place::Web(address), None)
+            }
+        })
     }
 
     fn still_fits(&self, new: &Self) -> bool {
@@ -97,6 +117,7 @@ struct Server {
     serving: Serving,
     client: Client,
     pages: tokio::sync::Mutex<HashMap<String, Page>>,
+    _screen: Option<Listening>,
 }
 
 #[derive(Clone)]
@@ -175,7 +196,7 @@ impl Proxy {
         let server = Server::start(desk, thread, &setup)
             .await
             .inspect_err(|error| {
-                desk.connectors().failed(setup.serving.source, error);
+                desk.connectors().failed(&setup.serving.source, error);
                 desk.tell_connectors();
             })?;
         let server = Arc::new(server);
@@ -246,7 +267,7 @@ impl Proxy {
     }
 
     pub async fn look(&self, desk: &Desk, setup: &Setup) -> Result<ConnectorUse, String> {
-        let source = setup.serving.source;
+        let source = &setup.serving.source;
         let looking = async {
             let server = Server::start(desk, crate::new_thread(), setup).await?;
             server.learn(desk).await
@@ -282,6 +303,24 @@ impl Proxy {
             .lock()
             .unwrap()
             .retain(|(its, _)| *its != thread);
+    }
+
+    pub fn end_those_turned_off(&self, on: &[Serving]) {
+        let is_off = |(_, source, _): &SlotKey| {
+            let is_an_extension = matches!(source, Source::Extension { .. });
+            is_an_extension && on.iter().all(|serving| serving.source != *source)
+        };
+        let off: Vec<_> = {
+            let mut slots = self.slots.lock().unwrap();
+            slots.extract_if(|key, _| is_off(key)).collect()
+        };
+        for (_, slot) in off {
+            tokio::spawn(async move {
+                if let Some((_, server)) = slot.lock().await.take() {
+                    server.client.end().await;
+                }
+            });
+        }
     }
 
     pub async fn stop(&self) {
@@ -377,7 +416,7 @@ impl Proxy {
             code: rpc::INTERNAL,
             ..refusal
         })?;
-        desk.connectors().count(server.serving.source);
+        desk.connectors().count(&server.serving.source);
         desk.tell_connectors();
         let result = self
             .request(desk, thread, name, "tools/call", params.clone())
@@ -562,12 +601,14 @@ fn read_page(reply: &Value) -> Result<Page, String> {
 impl Server {
     async fn start(desk: &Desk, thread: ThreadId, setup: &Setup) -> Result<Self, Refusal> {
         let known = desk.connectors().era(&setup.serving);
-        let client = Client::connect(&setup.place(thread).await, known).await?;
+        let (place, screen) = setup.place(desk, thread).await?;
+        let client = Client::connect(&place, known).await?;
         desk.connectors().speaks(&setup.serving, client.era());
         Ok(Self {
             serving: setup.serving.clone(),
             client,
             pages: Default::default(),
+            _screen: screen,
         })
     }
 

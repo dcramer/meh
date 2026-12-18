@@ -15,6 +15,7 @@ declare module "meh" {
     readonly kept?: Json;
     readonly chosen?: Json;
     branch(): Promise<string | null>;
+    screen(): Promise<{ says: string } | null>;
     changes(): Promise<Change[]>;
     diff(path: string): Promise<string>;
     list(path?: string): Promise<Entry[] | null>;
@@ -66,6 +67,7 @@ declare module "meh" {
     diff(path: string, text: string): View;
     code(path: string, text: string): View;
     meter(label: string, percent: number): View;
+    screen(): View;
     nothing(title: string, text: string): View;
     buttons(...buttons: Some<Button>[]): View;
     button(label: string, does: string, more?: { about?: Json; primary?: boolean; confirm?: string }): Button;

@@ -1,0 +1,11 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "browser",
+  "description": "A browser for your agents, which you can watch and use. Pages it opens can try to trick them",
+  "extensions": {
+    "tools.meh": {
+      "api": 1,
+      "panel": { "name": "Browser", "icon": "app-window" }
+    }
+  }
+}

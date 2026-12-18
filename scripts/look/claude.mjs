@@ -41,11 +41,17 @@ const covered = [
   ['totals.py', 92],
   ['report.py', 0],
 ];
+const signIn = `<!doctype html><title>Sign in</title>
+  <body style="font:20px system-ui;height:1800px;margin:0;background:linear-gradient(#eef,#fee)">
+  <form style="position:absolute;top:240px;left:0;right:0;text-align:center" onsubmit="event.preventDefault();said.textContent='Hello '+who.value">
+    <h1>Calculator</h1><input id="who" placeholder="Your name" style="font:inherit;padding:14px;width:420px">
+    <p><button style="font:inherit;padding:10px 30px">Sign in</button></p><p id="said"></p></form>`;
 let served;
 const site = () => {
   served ??= new Promise((resolve) => {
-    const page = createServer((_, response) => {
+    const page = createServer(({ url }, response) => {
       response.setHeader('content-type', 'text/html');
+      if (url === '/sign-in') return response.end(signIn);
       response.end('<!doctype html><title>Calculator</title><body style="font:20px system-ui;padding:40px"><h1>1 + 2 = 3</h1><a href="/more">More</a>');
     });
     page.listen(0, 'localhost', () => resolve(`http://localhost:${page.address().port}/`));
@@ -314,6 +320,11 @@ async function turn(run, words) {
     }
     if (what === 'wide') {
       await tool('show', { kind: 'html', title: 'A wide table', content: wide });
+      return end();
+    }
+    if (what === 'browser') {
+      await connector(run, 'browser', 'browser_navigate', { url: `${await site()}sign-in` });
+      await say('The page is open. Sign in there, and I will carry on.');
       return end();
     }
     if (what === 'connector') {

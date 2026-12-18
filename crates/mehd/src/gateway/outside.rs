@@ -6,7 +6,7 @@ use super::{
 };
 use meh_link::{api::AskOutside, popular::service_name, shared::State};
 use meh_proto::{
-    extension::{By, GITHUB, mark, may_in},
+    extension::{By, GITHUB, may_in},
     id::{DeviceId, ThreadId},
     known::Known,
 };
@@ -41,7 +41,7 @@ pub fn agreed(state: &State, by: &By, is_trying: bool, to: &str) -> kept::Result
     let kept = state.extensions.get(&by.id);
     let kept = kept.filter(|_| !state.extensions_off.contains(&by.id));
     let kept = kept.ok_or_else(|| refused("that extension is off, or was removed"))?;
-    if mark(&kept.manifest, &kept.code) != by.mark {
+    if kept.mark() != by.mark {
         return Err(refused("that extension was replaced"));
     }
     let may = may_in(&kept.manifest).map_err(refused)?;
@@ -158,7 +158,7 @@ impl Gateway {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::shared::Package;
+    use meh_proto::extension::Package;
     use serde_json::json;
 
     #[test]
@@ -184,15 +184,13 @@ mod tests {
 
     #[test]
     fn it_asks_only_as_what_was_agreed_to() {
-        let package = |may: Value| Package {
-            manifest: json!({"extensions": {"tools.meh": {"may": may}}})
-                .to_string()
-                .into(),
-            code: "1".into(),
+        let package = |may: Value| {
+            let manifest = json!({"extensions": {"tools.meh": {"may": may}}});
+            Package::new(manifest.to_string(), "1")
         };
         let by = |id: &str, package: &Package| By {
             id: id.to_owned(),
-            mark: mark(&package.manifest, &package.code),
+            mark: package.mark(),
             tried: false,
         };
         let (asks, says) = (

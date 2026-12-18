@@ -4,7 +4,7 @@ use crate::{
     pairing::{Bytes, DeviceKind, Fingerprint, Introduction},
 };
 use meh_proto::{
-    extension::{self, Notes, fits, has_room},
+    extension::{self, Notes, Package, fits, has_room},
     hlc::{Clock, Stamp, TooFarAhead},
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
     profile::{Account, Harness},
@@ -12,10 +12,7 @@ use meh_proto::{
 use meh_telemetry::Uuid;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "set", rename_all = "snake_case")]
@@ -658,20 +655,6 @@ pub struct Profile {
     pub group: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Package {
-    pub manifest: Arc<str>,
-    pub code: Arc<str>,
-}
-
-impl Package {
-    pub const LARGEST: usize = 64 * 1024;
-
-    pub fn fits(&self) -> bool {
-        self.manifest.len() + self.code.len() <= Self::LARGEST
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct State {
     pub devices: BTreeMap<DeviceId, Device>,
@@ -1045,10 +1028,7 @@ mod tests {
         let mut state = State::default();
         let kept = |code: &str| Op::ExtensionKept {
             id: "own:coverage".into(),
-            package: Some(Package {
-                manifest: "{}".into(),
-                code: code.into(),
-            }),
+            package: Some(Package::new("{}", code)),
         };
         assert_eq!(kept("a").describe(&state), "added the extension coverage");
         state.apply(kept("a"));

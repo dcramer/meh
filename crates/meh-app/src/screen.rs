@@ -1,0 +1,462 @@
+use crate::{look::look, names::Named as _};
+use gpui_kit::*;
+use meh_client::link::Link;
+use meh_link::api::{self, Held, Input, MouseIs, Picture, Sight};
+use meh_proto::id::ThreadId;
+use std::{sync::Arc, time::Duration};
+
+const TRIES_AGAIN_AFTER: Duration = Duration::from_secs(1);
+const LINE: Pixels = px(20.);
+const MOST_WAITING: usize = 200;
+
+struct Shown {
+    image: Arc<RenderImage>,
+    size: Size<Pixels>,
+}
+
+pub struct Screen {
+    link: Link,
+    pub thread: ThreadId,
+    pub by: String,
+    name: SharedString,
+    at: u64,
+    shown: Option<Shown>,
+    bounds: Bounds<Pixels>,
+    waiting: Vec<Input>,
+    is_sending: bool,
+    was_drawn: bool,
+    pressed: Option<MouseButton>,
+    focus: FocusHandle,
+    following: Option<Task<()>>,
+}
+
+impl Focusable for Screen {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+fn fitted(bounds: Bounds<Pixels>, its: Size<Pixels>) -> Bounds<Pixels> {
+    let by = (bounds.size.width / its.width)
+        .min(bounds.size.height / its.height)
+        .clamp(0., 1.);
+    let shown = its.map(|side| side * by);
+    let left = (bounds.size.width - shown.width) / 2.;
+    Bounds::new(bounds.origin + point(left, px(0.)), shown)
+}
+
+fn within(bounds: Bounds<Pixels>, its: Size<Pixels>, at: Point<Pixels>) -> Option<(f32, f32)> {
+    let is_there = bounds.contains(&at) && bounds.size.width > px(0.);
+    let by = its.width / bounds.size.width.max(px(1.));
+    let at = at - bounds.origin;
+    is_there.then(|| (at.x.as_f32() * by, at.y.as_f32() * by))
+}
+
+fn nearest(bounds: Bounds<Pixels>, at: Point<Pixels>) -> Point<Pixels> {
+    let last = bounds.bottom_right() - point(px(1.), px(1.));
+    at.max(&bounds.origin).min(&last)
+}
+
+fn held(modifiers: Modifiers) -> Held {
+    Held {
+        alt: modifiers.alt,
+        ctrl: modifiers.control,
+        meta: modifiers.platform,
+        shift: modifiers.shift,
+    }
+}
+
+fn button(button: MouseButton) -> Option<api::MouseButton> {
+    match button {
+        MouseButton::Left => Some(api::MouseButton::Left),
+        MouseButton::Middle => Some(api::MouseButton::Middle),
+        MouseButton::Right => Some(api::MouseButton::Right),
+        MouseButton::Navigate(_) => None,
+    }
+}
+
+fn pressed(keystroke: &Keystroke) -> Input {
+    let modifiers = keystroke.modifiers;
+    let named = match keystroke.key.as_str() {
+        "enter" => Some("Enter"),
+        "tab" => Some("Tab"),
+        "backspace" => Some("Backspace"),
+        "delete" => Some("Delete"),
+        "insert" => Some("Insert"),
+        "escape" => Some("Escape"),
+        "up" => Some("ArrowUp"),
+        "down" => Some("ArrowDown"),
+        "left" => Some("ArrowLeft"),
+        "right" => Some("ArrowRight"),
+        "home" => Some("Home"),
+        "end" => Some("End"),
+        "pageup" => Some("PageUp"),
+        "pagedown" => Some("PageDown"),
+        "space" => Some(" "),
+        _ => None,
+    };
+    let types = !modifiers.control && !modifiers.platform;
+    let typed = match named {
+        Some(" ") => Some(" ".to_owned()),
+        Some("Enter") => Some("\r".to_owned()),
+        Some(_) => None,
+        None => keystroke.key_char.clone(),
+    };
+    let key = named.map(str::to_owned).or_else(|| typed.clone());
+    Input::Key {
+        key: key.unwrap_or_else(|| keystroke.key.clone()),
+        text: typed.filter(|_| types),
+        held: held(modifiers),
+    }
+}
+
+fn add(waiting: &mut Vec<Input>, input: Input) {
+    let is_a_move = |input: &Input| {
+        matches!(
+            input,
+            Input::Mouse {
+                is: MouseIs::Moved,
+                ..
+            }
+        )
+    };
+    let has_room = waiting.len() < MOST_WAITING;
+    match (waiting.last_mut(), input) {
+        (Some(last), input) if is_a_move(last) && is_a_move(&input) => *last = input,
+        (
+            Some(Input::Wheel {
+                dx, dy, held: was, ..
+            }),
+            Input::Wheel {
+                dx: more_x,
+                dy: more_y,
+                held,
+                ..
+            },
+        ) if *was == held => {
+            *dx += more_x;
+            *dy += more_y;
+        }
+        (_, input) if has_room => waiting.push(input),
+        _ => {}
+    }
+}
+
+impl Screen {
+    pub fn new(
+        link: Link,
+        thread: ThreadId,
+        by: String,
+        name: String,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.on_release(|screen, cx| {
+            if let Some(shown) = screen.shown.take() {
+                cx.drop_image(shown.image, None);
+            }
+        })
+        .detach();
+        Self {
+            link,
+            thread,
+            by,
+            name: name.into(),
+            at: 0,
+            shown: None,
+            bounds: Bounds::default(),
+            waiting: vec![],
+            is_sending: false,
+            was_drawn: true,
+            pressed: None,
+            focus: cx.focus_handle(),
+            following: None,
+        }
+    }
+
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (link, thread, by) = (self.link.clone(), self.thread, self.by.clone());
+        self.following = Some(cx.spawn_in(window, async move |screen, cx| {
+            loop {
+                let next = screen.update(cx, |screen, cx| {
+                    if std::mem::take(&mut screen.was_drawn) {
+                        cx.notify();
+                        Some(screen.at)
+                    } else {
+                        screen.following = None;
+                        None
+                    }
+                });
+                let Ok(Some(after)) = next else { return };
+                match link.see_screen(thread, by.clone(), after).await {
+                    Ok(Sight {
+                        at,
+                        is_open: true,
+                        picture,
+                    }) => {
+                        let Some(picture) = picture else { continue };
+                        let drawn = cx.update(|_, cx| decode(picture, cx));
+                        let Ok(drawn) = drawn else { return };
+                        let shown = drawn.await;
+                        let kept = screen.update_in(cx, |screen, window, cx| {
+                            screen.show(at, shown, window, cx);
+                        });
+                        if kept.is_err() {
+                            return;
+                        }
+                    }
+                    _ => cx.background_executor().timer(TRIES_AGAIN_AFTER).await,
+                }
+            }
+        }));
+    }
+
+    fn show(&mut self, at: u64, shown: Option<Shown>, window: &mut Window, cx: &mut Context<Self>) {
+        self.at = at;
+        let Some(shown) = shown else { return };
+        if let Some(before) = self.shown.replace(shown) {
+            let _ = window.drop_image(before.image);
+        }
+        cx.notify();
+    }
+
+    fn does(&mut self, input: Input, cx: &mut Context<Self>) {
+        add(&mut self.waiting, input);
+        self.send(cx);
+    }
+
+    fn send(&mut self, cx: &mut Context<Self>) {
+        if self.is_sending || self.waiting.is_empty() {
+            return;
+        }
+        self.is_sending = true;
+        let inputs = std::mem::take(&mut self.waiting);
+        let sent = self.link.use_screen(self.thread, self.by.clone(), inputs);
+        cx.spawn(async move |screen, cx| {
+            let sent = sent.await;
+            let _ = screen.update(cx, |screen, cx| {
+                screen.is_sending = false;
+                match sent {
+                    Ok(()) => screen.send(cx),
+                    Err(why) => {
+                        screen.waiting.clear();
+                        tracing::warn!("couldn't use a screen: {why}");
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn mouse(
+        &mut self,
+        is: MouseIs,
+        at: Point<Pixels>,
+        which: Option<MouseButton>,
+        clicks: usize,
+        modifiers: Modifiers,
+        cx: &mut Context<Self>,
+    ) {
+        let is_dragging = self.pressed.is_some();
+        let at = if is_dragging {
+            nearest(self.bounds, at)
+        } else {
+            at
+        };
+        let its = self.shown.as_ref().map(|shown| shown.size);
+        let Some((x, y)) = its.and_then(|its| within(self.bounds, its, at)) else {
+            return;
+        };
+        match is {
+            MouseIs::Down => self.pressed = which,
+            MouseIs::Up if self.pressed != which => return,
+            MouseIs::Up => self.pressed = None,
+            MouseIs::Moved => {}
+        }
+        let input = Input::Mouse {
+            is,
+            x,
+            y,
+            button: which.and_then(button),
+            clicks,
+            held: held(modifiers),
+        };
+        self.does(input, cx);
+    }
+
+    fn scrolled(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        let its = self.shown.as_ref().map(|shown| shown.size);
+        let Some((x, y)) = its.and_then(|its| within(self.bounds, its, event.position)) else {
+            return;
+        };
+        let by = event.delta.pixel_delta(LINE);
+        let input = Input::Wheel {
+            x,
+            y,
+            dx: -by.x.as_f32(),
+            dy: -by.y.as_f32(),
+            held: held(event.modifiers),
+        };
+        cx.stop_propagation();
+        self.does(input, cx);
+    }
+
+    fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        let pastes = keystroke.modifiers.secondary(cx) && keystroke.key == "v";
+        cx.stop_propagation();
+        if !pastes {
+            return self.does(pressed(keystroke), cx);
+        }
+        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            self.does(Input::Text { text }, cx);
+        }
+    }
+}
+
+fn decode(picture: Picture, cx: &App) -> Task<Option<Shown>> {
+    let renderer = cx.svg_renderer();
+    cx.background_spawn(async move {
+        let size = size(px(picture.width as f32), px(picture.height as f32));
+        let image = Image::from_bytes(ImageFormat::Jpeg, picture.jpeg.0);
+        let image = image.to_image_data(renderer);
+        let image = image.inspect_err(|why| tracing::warn!("couldn't draw a screen: {why}"));
+        let is_there = size.width > px(0.) && size.height > px(0.);
+        let image = image.ok().filter(|_| is_there)?;
+        Some(Shown { image, size })
+    })
+}
+
+impl Render for Screen {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.was_drawn = true;
+        if self.following.is_none() {
+            self.follow(window, cx);
+        }
+        let look = look(cx);
+        let shown = self.shown.as_ref();
+        let shown = shown.map(|shown| (shown.image.clone(), shown.size));
+        let is_focused = self.focus.is_focused(window);
+        let screen = cx.entity();
+        let paint = move |bounds: Bounds<Pixels>, _: (), window: &mut Window, cx: &mut App| {
+            let Some((image, its)) = shown else { return };
+            let bounds = fitted(bounds, its);
+            screen.update(cx, |screen, _| screen.bounds = bounds);
+            let round = Corners::all(px(6.));
+            let _ = window.paint_image(bounds, bounds, round, image, 0, false);
+            let edge = if is_focused { look.focus } else { look.line };
+            window.paint_quad(outline(bounds, edge, BorderStyle::Solid).corner_radii(round));
+        };
+        let area = div()
+            .id("screen")
+            .key_context("Terminal")
+            .track_focus(&self.focus)
+            .role(Role::Image)
+            .named(format!("{} screen", self.name))
+            .size_full()
+            .overflow_hidden()
+            .on_key_down(cx.listener(|screen, event, _, cx| screen.key(event, cx)))
+            .on_scroll(cx.listener(|screen, event, _, cx| screen.scrolled(event, cx)))
+            .on_mouse_move(cx.listener(|screen, event: &MouseMoveEvent, _, cx| {
+                let (at, held) = (event.position, event.modifiers);
+                screen.mouse(MouseIs::Moved, at, event.pressed_button, 0, held, cx);
+            }));
+        let all = [MouseButton::Left, MouseButton::Middle, MouseButton::Right];
+        let area = all.into_iter().fold(area, |area, which| {
+            let down = move |screen: &mut Self,
+                             event: &MouseDownEvent,
+                             window: &mut Window,
+                             cx: &mut Context<Self>| {
+                screen.focus.focus(window, cx);
+                let (at, held) = (event.position, event.modifiers);
+                screen.mouse(MouseIs::Down, at, Some(which), event.click_count, held, cx);
+            };
+            let up = move |screen: &mut Self,
+                           event: &MouseUpEvent,
+                           _: &mut Window,
+                           cx: &mut Context<Self>| {
+                let (at, held) = (event.position, event.modifiers);
+                screen.mouse(MouseIs::Up, at, Some(which), event.click_count, held, cx);
+            };
+            area.on_mouse_down(which, cx.listener(down))
+                .on_mouse_up(which, cx.listener(up))
+                .on_mouse_up_out(which, cx.listener(up))
+        });
+        area.child(canvas(|_, _, _| (), paint).size_full())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    fn moved(x: f32) -> Input {
+        Input::Mouse {
+            is: MouseIs::Moved,
+            x,
+            y: 0.,
+            button: None,
+            clicks: 0,
+            held: Held::default(),
+        }
+    }
+
+    #[test]
+    fn a_click_lands_where_it_was_made() {
+        let its = size(px(1280.), px(800.));
+        let panel = Bounds::new(point(px(100.), px(50.)), size(px(640.), px(900.)));
+        let shown = fitted(panel, its);
+        assert_eq!(shown.size, size(px(640.), px(400.)));
+        let at = |x: f32, y: f32| within(shown, its, point(px(x), px(y)));
+        assert_eq!(at(100., 50.), Some((0., 0.)));
+        assert_eq!(at(420., 250.), Some((640., 400.)));
+        assert_eq!(at(420., 500.), None);
+        let let_go = nearest(shown, point(px(420.), px(500.)));
+        assert_eq!(within(shown, its, let_go), Some((640., 798.)));
+        let wide = Bounds::new(point(px(0.), px(0.)), size(px(1480.), px(900.)));
+        let shown = fitted(wide, its);
+        assert_eq!((shown.origin.x, shown.size), (px(100.), its));
+    }
+
+    #[test]
+    fn keys_are_named_as_a_page_names_them() {
+        let press = |key: &'static str| {
+            let keystroke = Keystroke::parse(key).unwrap().with_simulated_ime();
+            let Input::Key { key, text, held } = pressed(&keystroke) else {
+                panic!("{key}")
+            };
+            (key, text, held.ctrl, held.shift)
+        };
+        let typed = |key: &str, text: &str| (key.to_owned(), Some(text.to_owned()), false, false);
+        assert_eq!(press("a"), typed("a", "a"));
+        assert_eq!(press("space"), typed(" ", " "));
+        assert_eq!(press("enter"), typed("Enter", "\r"));
+        assert_eq!(press("left"), ("ArrowLeft".into(), None, false, false));
+        assert_eq!(press("shift-tab"), ("Tab".into(), None, false, true));
+        assert_eq!(press("ctrl-a"), ("a".into(), None, true, false));
+    }
+
+    #[test]
+    fn what_a_slow_line_has_not_sent_is_put_together() {
+        let wheel = |dy: f32| Input::Wheel {
+            x: 1.,
+            y: 1.,
+            dx: 0.,
+            dy,
+            held: Held::default(),
+        };
+        let key = pressed(&Keystroke::parse("a").unwrap());
+        let mut waiting = vec![];
+        for input in [
+            moved(1.),
+            moved(2.),
+            key.clone(),
+            wheel(3.),
+            wheel(4.),
+            moved(5.),
+        ] {
+            add(&mut waiting, input);
+        }
+        assert_eq!(waiting, [moved(2.), key, wheel(7.), moved(5.)]);
+    }
+}

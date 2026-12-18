@@ -4,10 +4,11 @@ use meh_link::{
     api::{
         AddProfiles, AddProject, AskOutside, AskedUpdate, BecomeWorker, BuildPart, BuildTaken,
         CallService, ChatGptStarted, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn,
-        ForThread, FoundAccount, GitHubRepository, Index, MoveGateway, Moved, NewAccount, NewCode,
-        News, OfferBuilds, Offered, ProjectSource, PutAway, SetSecret, SignInStarted, StartChatGpt,
-        StartSignIn, StartThread, TakeSecrets, TerminalChunk, ThreadCommand, ThreadNews, TurnPage,
-        UnsavedFolder, UpdateDevices, WantCode, WorkerCommand, for_thread, for_worker, order,
+        ForThread, FoundAccount, GitHubRepository, Index, Input, MoveGateway, Moved, NewAccount,
+        NewCode, News, OfferBuilds, Offered, ProjectSource, PutAway, SetSecret, Sight,
+        SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeSecrets, TerminalChunk,
+        ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, WantCode, WorkerCommand,
+        for_thread, for_worker, order,
     },
     client::{Client, ClientError, Paired},
     keys::DeviceKey,
@@ -653,6 +654,14 @@ impl Link {
 
     pub fn watch(&self, thread: ThreadId, watched: Vec<Watched>) -> Asked<bool> {
         self.ask_thread(thread, for_thread::WatchFolder { watched })
+    }
+
+    pub fn see_screen(&self, thread: ThreadId, by: String, after: u64) -> Asked<Sight> {
+        self.ask_thread(thread, for_thread::SeeScreen { by, after })
+    }
+
+    pub fn use_screen(&self, thread: ThreadId, by: String, inputs: Vec<Input>) -> Asked<()> {
+        self.ask_thread(thread, for_thread::UseScreen { by, inputs })
     }
 
     pub fn unsaved_folders(&self, thread: ThreadId) -> Asked<Vec<UnsavedFolder>> {

@@ -6,11 +6,10 @@ use meh_extensions::{Ask, Call, Extension, GitHub, Outside, Say, ours};
 use meh_link::{
     api::{AskOutside, CallService},
     popular::service_name,
-    shared::Package,
 };
 use meh_proto::{
-    extension::{By, May, Reads, is_own, name_of},
-    folder::{Found, Watched},
+    extension::{By, May, Package, Program, Reads, is_own, name_of},
+    folder::{Found, Look, Watched},
     id::ThreadId,
     pr::github_repository,
     ui::{Glance, Tab as Plugin, View},
@@ -68,6 +67,12 @@ impl Host {
         Box::pin(async move {
             match ask {
                 Ask::Look(look) => {
+                    let look = match look {
+                        Look::Screen { .. } => Look::Screen {
+                            by: host.by.id.clone(),
+                        },
+                        look => look,
+                    };
                     let seen = host.link.look(host.thread, look.clone()).await;
                     let seen = seen.map_err(|error| error.to_string())?;
                     let mut trail = host.trail.lock().unwrap();
@@ -271,7 +276,19 @@ fn in_services(may: &May) -> String {
     in_words(&places.collect::<Vec<_>>())
 }
 
-pub fn what_it_may(may: &May) -> String {
+const RUNS: &str = "It runs a program on your devices, which can do anything you can.";
+
+pub fn to_agree_to(it: &Extension) -> String {
+    let may = what_it_may(&it.is.may, it.program.is_some());
+    let runs = it.program.as_ref().map(Program::words);
+    [Some(may), runs]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+pub fn what_it_may(may: &May, runs: bool) -> String {
     let reads = match &may.read {
         Reads::All(true) => Some("read any file in a thread's folder".to_owned()),
         Reads::Under(places) if may.read.is_any() => {
@@ -289,10 +306,12 @@ pub fn what_it_may(may: &May) -> String {
             .then(|| "message a thread or start one when you click".to_owned()),
     ];
     let all: Vec<_> = all.into_iter().flatten().collect();
-    if all.is_empty() {
-        return "It can't read or change anything.".to_owned();
-    }
-    let can = format!("It can {}.", in_words(&all));
+    let can = match (runs, all.is_empty()) {
+        (true, true) => return RUNS.to_owned(),
+        (false, true) => return "It can't read or change anything.".to_owned(),
+        (true, false) => format!("{RUNS} It can {}.", in_words(&all)),
+        (false, false) => format!("It can {}.", in_words(&all)),
+    };
     if asks && (sees || may.read.is_any()) {
         format!("{can} It could send what it reads here to {services}.")
     } else {
@@ -311,7 +330,7 @@ impl Loaded {
         loaded.retain(|id, (package, _)| kept.get(id) == Some(package));
         for (id, package) in kept {
             loaded.entry(id.clone()).or_insert_with(|| {
-                let it = Extension::own(&package.manifest, &package.code);
+                let it = Extension::own(package);
                 let it = it.inspect_err(|why| {
                     tracing::warn!(meh.panel = name_of(id), "couldn't load it: {why}");
                 });
@@ -393,12 +412,13 @@ mod tests {
     #[test]
     fn what_one_may_do_reads_as_a_sentence() {
         let may = |read, changes, say| {
-            what_it_may(&May {
+            let may = May {
                 read: Reads::All(read),
                 changes,
                 say,
                 ..May::default()
-            })
+            };
+            what_it_may(&may, false)
         };
         assert_eq!(
             may(false, false, false),
@@ -416,7 +436,7 @@ mod tests {
             ..May::default()
         };
         assert_eq!(
-            what_it_may(&asks),
+            what_it_may(&asks, false),
             "It can read what you can see on GitHub and message a thread or start one when you click."
         );
         let sentry = May {
@@ -424,7 +444,7 @@ mod tests {
             ..May::default()
         };
         assert_eq!(
-            what_it_may(&sentry),
+            what_it_may(&sentry, false),
             "It can read what you can see in Sentry and in mcp.acme.dev."
         );
         let both = May {
@@ -433,21 +453,41 @@ mod tests {
             ..asks
         };
         assert_eq!(
-            what_it_may(&both),
+            what_it_may(&both, false),
             "It can read coverage/ and lcov.info in a thread's folder and read what you can see on \
              GitHub. It could send what it reads here to GitHub."
         );
     }
 
     #[test]
+    fn what_it_runs_comes_first_and_the_command_is_what_you_agree_to() {
+        assert_eq!(what_it_may(&May::default(), true), RUNS);
+        let says = May {
+            say: true,
+            ..May::default()
+        };
+        assert_eq!(
+            what_it_may(&says, true),
+            format!("{RUNS} It can message a thread or start one when you click.")
+        );
+        let offers = meh_extensions::offered().iter();
+        let browser = offers.map(|it| &it.it).find(|it| it.program.is_some());
+        let agree = to_agree_to(browser.unwrap());
+        let (runs, command) = agree.split_once("\n\n").unwrap();
+        assert_eq!(runs, RUNS);
+        assert_eq!(command, "node server.mjs npx -y @playwright/mcp@0.0.88");
+    }
+
+    #[test]
     fn a_kept_one_is_loaded_once_and_again_when_it_is_replaced() {
-        let package = |name: &str| Package {
-            manifest: json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": {
+        let package = |name: &str| {
+            let manifest = json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": {
                 "api": 1, "panel": {"name": name, "icon": "box"},
-            }}})
-            .to_string()
-            .into(),
-            code: "export default { panel: () => null };".into(),
+            }}});
+            Package::new(
+                manifest.to_string(),
+                "export default { panel: () => null };",
+            )
         };
         let loaded = Loaded::default();
         let mut kept = BTreeMap::from([("own:toy".to_owned(), package("One"))]);

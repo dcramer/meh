@@ -25,7 +25,10 @@ const ANSWERS_WITHIN: Duration = Duration::from_secs(25);
 impl Desk {
     pub async fn look_in_folder(&self, thread: ThreadId, look: Look) -> Result<Seen, String> {
         let local = self.worker().local(thread).map_err(say)?;
-        let found = if local.removed {
+        let found = if let Look::Screen { by } = &look {
+            let says = self.screens().says(thread, by);
+            Found::Answer(json!(says.map(|says| json!({"says": says}))))
+        } else if local.removed {
             Found::Gone
         } else {
             let found = meh_telemetry::blocking(move || answer(&local.worktree, &look));
@@ -85,6 +88,7 @@ fn answer(tree: &Worktree, look: &Look) -> Result<Value, String> {
         Look::List { path } => json!(entries(&there(tree, path)?)?),
         Look::Read { path } => json!(file(&there(tree, path)?)?),
         Look::Branch => json!(worktree::checked_out(tree).map_err(say)?),
+        Look::Screen { .. } => Value::Null,
     })
 }
 

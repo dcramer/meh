@@ -33,6 +33,7 @@ mod places;
 mod preview;
 mod relief;
 mod rows;
+mod screen;
 mod settings;
 mod setup;
 mod shell;

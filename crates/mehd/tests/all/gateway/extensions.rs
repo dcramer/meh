@@ -1,0 +1,147 @@
+use super::*;
+use meh_link::api::{Input, Sight};
+use meh_proto::extension::{Package, SERVERS};
+
+const TOY: &str = "own:toy";
+
+fn package(server: &str) -> Package {
+    let its = json!({"command": "node", "args": ["${PLUGIN_ROOT}/toy.mjs"]});
+    let servers = json!({"mcpServers": {"toy": its}}).to_string();
+    let manifest = json!({"name": "toy", "extensions": {"tools.meh": {}}});
+    Package {
+        files: [
+            (SERVERS.to_owned(), servers.into()),
+            ("toy.mjs".to_owned(), server.into()),
+        ]
+        .into(),
+        ..Package::new(manifest.to_string(), "")
+    }
+}
+
+fn kept(package: Option<Package>) -> Op {
+    let id = TOY.to_owned();
+    Op::ExtensionKept { id, package }
+}
+
+fn turned(on: bool) -> Op {
+    let id = TOY.to_owned();
+    Op::Extension { id, on }
+}
+
+impl Remote {
+    async fn calls(&self, thread: ThreadId, tool: &str, about: Value) -> Result<String, String> {
+        let asked = json!({"name": tool, "arguments": about});
+        let proxy = self.desk.proxy();
+        let answer = proxy
+            .agent(&self.desk, thread, "toy", "tools/call", asked)
+            .await;
+        let answer = answer.map_err(|why| why.message)?;
+        Ok(answer["content"][0]["text"].as_str().unwrap().to_owned())
+    }
+
+    async fn sees(&self, thread: ThreadId, after: u64) -> Sight {
+        let see = json!({"do": "see_screen", "by": TOY, "after": after});
+        let path = format!("/v1/threads/{thread}");
+        self.app.post(&path, &see).await.unwrap()
+    }
+
+    async fn serves(&self, thread: ThreadId, is_on: bool) {
+        meh_testing::until(
+            async || self.desk.mcp_servers(thread),
+            |all| (*all == ["toy"]) == is_on,
+        )
+        .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_brings_tools_and_a_screen_for_as_long_as_it_is_on() {
+    let remote = remote().await;
+    remote.ready().await;
+    let code = include_str!("toy.mjs");
+    change(&remote.app, [kept(Some(package(code)))]).await;
+    let thread = remote.start("One").await;
+    remote.serves(thread, true).await;
+    assert_eq!(remote.sees(thread, 0).await, Sight::default());
+
+    let show = |jpeg: &str| json!({"jpeg": jpeg, "says": "localhost:3000"});
+    let data = remote.calls(thread, "show", show("one")).await.unwrap();
+    assert!(data.ends_with(&format!("{thread}/toy")), "{data}");
+    assert!(std::path::Path::new(&data).is_dir());
+    let first = remote.sees(thread, 0).await;
+    let picture = first.picture.unwrap();
+    assert_eq!((&*picture.jpeg.0, picture.width), (&b"one"[..], 1280));
+    let look = json!({"do": "look_in_folder", "look": {"look": "screen", "by": TOY}});
+    let path = format!("/v1/threads/{thread}");
+    let seen: Value = remote.app.post(&path, &look).await.unwrap();
+    assert_eq!(seen["found"]["answer"]["says"], "localhost:3000");
+
+    let heard = remote.calls(thread, "heard", json!({"what": "next"})).await;
+    assert_eq!(heard.unwrap(), r#"[{"do":"watch"},{"do":"next"}]"#);
+    let (next, shown) = tokio::join!(
+        remote.sees(thread, first.at),
+        remote.calls(thread, "show", show("two"))
+    );
+    shown.unwrap();
+    assert_eq!(next.picture.unwrap().jpeg.0, b"two");
+
+    let text = "hi".to_owned();
+    let used = json!({"do": "use_screen", "by": TOY, "inputs": [Input::Text { text }]});
+    remote.app.post::<()>(&path, &used).await.unwrap();
+    let heard = remote.calls(thread, "heard", json!({"what": "text"})).await;
+    let heard: Vec<Value> = serde_json::from_str(&heard.unwrap()).unwrap();
+    assert!(heard.contains(&json!({"do": "text", "text": "hi"})));
+
+    change(&remote.app, [turned(false)]).await;
+    remote.serves(thread, false).await;
+    let why = remote.calls(thread, "show", show("three")).await;
+    assert!(why.unwrap_err().contains("no server called toy"));
+    meh_testing::until(
+        async || remote.sees(thread, 0).await,
+        |sight| !sight.is_open,
+    )
+    .await;
+
+    change(&remote.app, [turned(true)]).await;
+    remote.serves(thread, true).await;
+    remote.calls(thread, "show", show("four")).await.unwrap();
+    assert!(remote.sees(thread, 0).await.is_open);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_version_takes_over_and_a_screen_that_ends_is_closed() {
+    let remote = remote().await;
+    remote.ready().await;
+    let code = include_str!("toy.mjs");
+    change(&remote.app, [kept(Some(package(code)))]).await;
+    let thread = remote.start("One").await;
+    remote.serves(thread, true).await;
+    let show = json!({"jpeg": "one", "says": "a"});
+    remote.calls(thread, "show", show.clone()).await.unwrap();
+    let at = remote.sees(thread, 0).await.at;
+    let (hidden, hid) = tokio::join!(
+        remote.sees(thread, at),
+        remote.calls(thread, "hide", Value::Null)
+    );
+    hid.unwrap();
+    assert!(!hidden.is_open);
+    remote.calls(thread, "show", show.clone()).await.unwrap();
+    let at = remote.sees(thread, 0).await.at;
+    let (after, left) = tokio::join!(
+        remote.sees(thread, at),
+        remote.calls(thread, "leave", Value::Null)
+    );
+    left.unwrap();
+    assert!(!after.is_open);
+
+    let newer = code.replace("return process.env.PLUGIN_DATA", "return \"newer\"");
+    change(&remote.app, [kept(Some(package(&newer)))]).await;
+    meh_testing::until(
+        async || remote.calls(thread, "show", show.clone()).await,
+        |said| said.as_deref() == Ok("newer"),
+    )
+    .await
+    .unwrap();
+    change(&remote.app, [kept(None)]).await;
+    remote.serves(thread, false).await;
+}

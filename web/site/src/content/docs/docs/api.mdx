@@ -267,11 +267,13 @@ A blob never changes. Agents make them, so never trust one as a page of your own
 | `watch_folder` | `watched`: each a `look` and its `stamp` | Waits up to 25 seconds. `true` once one of them is different |
 | `say_tried` | `tried`: what the extension `read`, and what it `drew` or the `problem` | Tell the agent how [the panel it's making](/docs/extensions/#making-one) went. The app does this |
 | `stop_trying` | | Take that panel away. Its files stay |
+| `see_screen` | `by`, the extension, and `after`, the `at` of the last answer or 0 | Waits up to 25 seconds for the next picture of [its live screen](/docs/extension-spec/#a-live-screen). Answers with `at`, `is_open` and `picture`: a `jpeg` as base64, with its `width` and `height`. Only for the desktop app |
+| `use_screen` | `by`, `inputs` | Click and type there. Each input is one that the extension's server gets. Only for the desktop app |
 | `note` | `by`, `note` | What [an extension](/docs/extensions/) keeps about the thread: JSON of at most 1 KB. Without `note`, forget it |
 
 `POST /v1/threads/{thread}/ask` is how the app asks something of GitHub for an extension:
 `{"url", "at_most_s", "by": {"id", "mark", "tried"}}`, where `url` is under `https://api.github.com/`. `mark` is a SHA-256 of
-the extension's manifest and code, and has to be that of the one somebody kept. With `tried`, the thread has to be trying
+the extension's files, and has to be that of the one somebody kept. With `tried`, the thread has to be trying
 one. The answer is like that of [a pull request](#pull-requests). Only the desktop app can ask.
 
 `POST /v1/threads/{thread}/call` does the same with a connector: `{"service", "tool", "input", "at_most_s", "by"}`, where

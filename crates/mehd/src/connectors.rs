@@ -1,4 +1,5 @@
 use crate::{
+    desk::extensions::has_a_fine_name,
     log_error,
     mcp::{Cause, Era, Listed, Refusal},
     now_ms,
@@ -15,17 +16,18 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 const DAYS_COUNTED: u64 = 7;
 const BYTES_IN_A_TOKEN: usize = 4;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Source {
     Project(ProjectId),
     Connector(ConnectorId),
+    Extension { id: Arc<str>, mark: Arc<str> },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,8 +52,30 @@ pub fn serving(state: &State, project: ProjectId) -> Vec<Serving> {
     let mut taken = BTreeSet::new();
     connectors
         .chain(own)
+        .chain(extensions(state))
         .filter(|serving| taken.insert(serving.name.clone()))
         .collect()
+}
+
+pub fn extensions(state: &State) -> Vec<Serving> {
+    let on = state.extensions.iter();
+    let on = on.filter(|(id, _)| has_a_fine_name(id) && !state.extensions_off.contains(*id));
+    on.filter_map(|(id, package)| {
+        let program = package.program().ok()??;
+        Some(Serving {
+            name: plain_name(&program.name),
+            source: Source::Extension {
+                id: id.as_str().into(),
+                mark: package.mark().into(),
+            },
+            server: McpServer::Command {
+                command: program.command,
+                args: program.args,
+                secrets: vec![],
+            },
+        })
+    })
+    .collect()
 }
 
 impl Serving {
@@ -75,13 +99,15 @@ impl Serving {
         match self.source {
             Source::Project(_) => "the project's settings",
             Source::Connector(_) => "Settings, under Connectors",
+            Source::Extension { .. } => "Settings, under Extensions",
         }
     }
 
     fn key(&self) -> String {
-        let source = match self.source {
+        let source = match &self.source {
             Source::Project(id) => format!("project/{id}/{}", self.name),
             Source::Connector(id) => format!("connector/{id}"),
+            Source::Extension { id, mark } => format!("extension/{id}/{mark}"),
         };
         let server = serde_json::to_vec(&self.server).unwrap_or_default();
         let hash = Sha256::digest(server);
@@ -210,15 +236,15 @@ impl Connectors {
         learned
     }
 
-    pub fn failed(&self, source: Source, why: &Refusal) {
+    pub fn failed(&self, source: &Source, why: &Refusal) {
         if let Source::Connector(id) = source {
             let mut kept = self.kept.lock().unwrap();
-            kept.problems.insert(id, why.clone());
+            kept.problems.insert(*id, why.clone());
         }
     }
 
-    pub fn count(&self, source: Source) {
-        let Source::Connector(id) = source else {
+    pub fn count(&self, source: &Source) {
+        let Source::Connector(id) = *source else {
             return;
         };
         let today = now_ms() / DAY_MS;
@@ -232,7 +258,7 @@ impl Connectors {
     pub fn keep_only(&self, there: &[Serving]) {
         let keys: BTreeSet<_> = there.iter().map(Serving::key).collect();
         let mut kept = self.kept.lock().unwrap();
-        let ids: BTreeSet<_> = there.iter().map(|serving| serving.source).collect();
+        let ids: BTreeSet<_> = there.iter().map(|serving| serving.source.clone()).collect();
         let is_there = |id: &ConnectorId| ids.contains(&Source::Connector(*id));
         let sizes = |kept: &Kept| (kept.learned.len(), kept.spoke.len(), kept.calls.len());
         let before = sizes(&kept);

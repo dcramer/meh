@@ -23,6 +23,7 @@
     kept: kept ?? undefined,
     chosen: chosen ?? undefined,
     branch: () => wants("branch"),
+    screen: () => wants("screen"),
     changes: () => wants("changes"),
     diff: (path) => wants("diff", { path }),
     list: (path = "") => wants("list", { path }),

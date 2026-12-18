@@ -2,7 +2,7 @@ import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { createConnection, createServer } from 'node:net';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import * as connectors from './connectors.mjs';
@@ -29,6 +29,7 @@ const USAGE = `./dev look start            build meh and open it as someone new 
                             name. kept is a Linear with a key for calc only, and odd fills the
                             repository with misleading and very long ones instead. Without this
                             it's tickets and board
+  --browser                 what npm has on this computer can be used, for the browser extension
   --asks                    a build that has somewhere to report to, so setup asks about it
 ./dev look do <step>...     use it, then take a picture
 ./dev look see              what can be clicked now
@@ -203,7 +204,7 @@ const KEYS = {
   ',': 'comma', '.': 'period', '/': 'slash',
 };
 
-async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: isOnGitHub, connectors: hasConnectors }) {
+async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: isOnGitHub, connectors: hasConnectors, browser: hasNpm }) {
   const its = hasConnectors ? await connectors.serve(base) : nowhere;
   const itsGitHub = isOnGitHub ? await github.serve() : nowhere;
   const itsSentry = await sentry.serve();
@@ -226,7 +227,7 @@ async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: 
     if (!fs.existsSync(carries)) fs.symlinkSync(mehd, carries);
     const own = { MEH_CARRIES: base, MEH_CARRIES_VERSION: execFileSync(mehd, ['--version'], { encoding: 'utf8' }).trim().split(' ').pop() };
     const { MEH_CARRIES, MEH_CARRIES_VERSION, MEH_LOG, MEH_PRETEND_LOAD, MEH_SPEECH_HEARS, MEH_SPEECH_MODELS } = process.env;
-    const env = { ...environment(display), MEH_PRETEND: wsl ? 'desk' : 'atlas', MEH_GITHUB: itsGitHub, MEH_PRETEND_SENTRY: itsSentry, ...(!wsl && { MEHD: mehd }), ...own, ...(wsl && { MEH_PRETEND_WSL: '1' }), ...(many && { MEH_PRETEND_MANY: many }), ...(whoConnects && { MEH_PRETEND_REACH: whoConnects }), ...(MEH_CARRIES && { MEH_CARRIES, MEH_CARRIES_VERSION }), ...(MEH_LOG && { MEH_LOG }), ...(MEH_PRETEND_LOAD && { MEH_PRETEND_LOAD }), ...(MEH_SPEECH_HEARS && { MEH_SPEECH_HEARS }), ...(MEH_SPEECH_MODELS && { MEH_SPEECH_MODELS }) };
+    const env = { ...environment(display), MEH_PRETEND: wsl ? 'desk' : 'atlas', MEH_GITHUB: itsGitHub, MEH_PRETEND_SENTRY: itsSentry, ...(!wsl && { MEHD: mehd }), ...own, ...(wsl && { MEH_PRETEND_WSL: '1' }), ...(many && { MEH_PRETEND_MANY: many }), ...(whoConnects && { MEH_PRETEND_REACH: whoConnects }), ...(MEH_CARRIES && { MEH_CARRIES, MEH_CARRIES_VERSION }), ...(MEH_LOG && { MEH_LOG }), ...(hasNpm && { npm_config_cache: join(homedir(), '.npm'), npm_config_prefer_offline: 'true' }), ...(MEH_PRETEND_LOAD && { MEH_PRETEND_LOAD }), ...(MEH_SPEECH_HEARS && { MEH_SPEECH_HEARS }), ...(MEH_SPEECH_MODELS && { MEH_SPEECH_MODELS }) };
     if (hasConnectors) Object.assign(env, { https_proxy: its, HTTPS_PROXY: its, SSL_CERT_FILE: join(base, 'ca.pem') });
     running = spawn(app, { cwd: home, env, stdio: ['ignore', log('app'), log('app')] });
   };
@@ -470,6 +471,7 @@ async function start([app, mehd, ...options]) {
     else if (options[at] === '--github') wanted.github = true;
     else if (options[at] === '--connectors') wanted.connectors = true;
     else if (options[at] === '--found') wanted.found = value().split(',').filter((name) => name !== 'none');
+    else if (options[at] === '--browser') wanted.browser = true;
     else if (options[at] === '--agents') wanted.agents = value().split(',');
     else if (options[at] === '--look') wanted.look = value();
     else if (options[at] === '--size') wanted.size = value().split('x').map(Number);
@@ -490,7 +492,7 @@ async function start([app, mehd, ...options]) {
   fs.mkdirSync(base, { recursive: true, mode: 0o700 });
   furnish(wanted);
   const log = fs.openSync(join(base, 'look.log'), 'a');
-  const what = JSON.stringify({ app: resolve(app), mehd: resolve(mehd), size: wanted.size, wsl: wanted.wsl, many: wanted.many, reach: wanted.reach ?? (wanted.wsl ? undefined : 'network'), github: wanted.github, connectors: wanted.connectors });
+  const what = JSON.stringify({ app: resolve(app), mehd: resolve(mehd), size: wanted.size, wsl: wanted.wsl, many: wanted.many, reach: wanted.reach ?? (wanted.wsl ? undefined : 'network'), github: wanted.github, connectors: wanted.connectors, browser: wanted.browser });
   const child = spawn(process.execPath, [import.meta.filename, 'inside', what], {
     detached: true,
     env: { ...process.env, MEH_LOOK: names },

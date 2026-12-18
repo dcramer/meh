@@ -69,6 +69,7 @@ What you type decides what the pretend agents do:
 | `connector` | A connector's app, which calls its tool and asks to open a link. Only with `./dev ios look`. From Claude only |
 | `wide` | A page wider than a phone, with a button that makes it taller. From Claude only |
 | `escape` | A page that tries every way out of its frame and says which worked. `escape 8000 9000` sends to those TCP and UDP ports. From Claude only |
+| `browser` | A page open in the browser extension, with a form. Needs `--browser`, and `@playwright/mcp` in npm's cache. Add the extension first. From Claude only |
 | `offer` | A question if the task gets its own thread. From Claude only |
 | `suggest` | A plan, and a card with two suggested threads. From Claude only |
 | `panel` | The example extension that shows coverage, tried beside the thread, and what trying it said. `panel leftovers` tries another, and so does `panel issues`, which needs `--github`. `panel errors` asks a pretend Sentry: add the address in its `plugin.json` as a connector, with `/mcp` behind it. `panel errors mcp.notion.com` asks there instead, and `panel errors real` asks the real address. With `--connectors` those are pretend too, and without it **Sign in** fails. From Claude only |

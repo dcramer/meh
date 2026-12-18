@@ -5,10 +5,20 @@ use serde_json::Value;
 #[serde(tag = "look", rename_all = "snake_case")]
 pub enum Look {
     Changes,
-    Diff { path: String },
-    List { path: String },
-    Read { path: String },
+    Diff {
+        path: String,
+    },
+    List {
+        path: String,
+    },
+    Read {
+        path: String,
+    },
     Branch,
+    Screen {
+        #[serde(default)]
+        by: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

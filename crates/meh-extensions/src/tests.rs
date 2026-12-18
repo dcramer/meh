@@ -19,7 +19,7 @@ fn made(may: &Value, code: &str) -> Extension {
     let manifest = json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": {
         "api": 1, "panel": {"name": "Toy", "icon": "box"}, "may": may,
     }}});
-    Extension::read(&manifest.to_string(), code).unwrap()
+    Extension::read(&Package::new(manifest.to_string(), code)).unwrap()
 }
 
 fn toy(panel: &str) -> Extension {
@@ -73,7 +73,7 @@ async fn what_a_new_one_starts_from_works() {
         "api": 1, "panel": {"name": "Toy", "icon": "box"}, "may": {"changes": true, "say": true},
     }}});
     let code = include_str!("../starter/main.ts");
-    let it = Extension::own(&manifest.to_string(), code).unwrap();
+    let it = Extension::own(&Package::new(manifest.to_string(), code)).unwrap();
     assert_eq!(it.id, "own:toy");
     let host = async |ask| match ask {
         Ask::Look(Look::Changes) => Ok(json!([{"path": "a.rs", "added": 1, "removed": 0}])),
@@ -97,7 +97,7 @@ fn a_name_that_cannot_be_a_folder_is_refused() {
         let manifest = json!({"name": name, "description": "", "extensions": {"tools.meh": {
             "api": 1, "panel": {"name": "Toy", "icon": "box"},
         }}});
-        Extension::own(&manifest.to_string(), "export default {};").map(|it| it.id)
+        Extension::own(&Package::new(manifest.to_string(), "export default {};")).map(|it| it.id)
     };
     assert_eq!(named("test-2"), Ok("own:test-2".to_owned()));
     for bad in ["", "Test", "../a", "a/b", "own:a"] {
@@ -323,10 +323,10 @@ async fn how_fast() {
 
 macro_rules! example {
     ($name:literal) => {
-        Extension::own(
+        Extension::own(&Package::new(
             include_str!(concat!("../examples/", $name, "/plugin.json")),
             include_str!(concat!("../examples/", $name, "/tools.meh/main.ts")),
-        )
+        ))
         .unwrap()
     };
 }
@@ -605,7 +605,7 @@ fn it_asks_for_hosts_and_nothing_that_only_looks_like_one() {
         let manifest = json!({"name": "toy", "description": "", "extensions": {"tools.meh": {
             "api": 1, "panel": {"name": "Toy", "icon": "box"}, "may": {"ask": [host]},
         }}});
-        Extension::own(&manifest.to_string(), "export default {};").map(drop)
+        Extension::own(&Package::new(manifest.to_string(), "export default {};")).map(drop)
     };
     assert_eq!(own("mcp.acme.dev"), Ok(()));
     for host in ["https://mcp.acme.dev", "Sentry", "GitHub to help you", ""] {
@@ -790,7 +790,7 @@ fn members<'a>(types: &'a str, of: &str) -> Vec<&'a str> {
 
 #[tokio::test]
 async fn the_example_in_the_spec_works() {
-    let it = Extension::own(first_in_spec("json"), first_in_spec("ts")).unwrap();
+    let it = Extension::own(&Package::new(first_in_spec("json"), first_in_spec("ts"))).unwrap();
     let about_changes = |ask: Ask| async move {
         match ask {
             Ask::Look(Look::Changes) => Ok(json!([
@@ -844,6 +844,17 @@ fn the_spec_has_all_that_an_extension_can_use() {
     assert!(missing.is_empty(), "{missing:?}");
 }
 
+#[test]
+fn the_specs_server_is_the_one_our_browser_brings() {
+    let its = SPEC.split("```json\n").skip(1);
+    let its = its.filter_map(|rest| rest.split("```").next());
+    let its: Vec<_> = its.filter(|it| it.contains("mcpServers")).collect();
+    let [shown] = its[..] else { panic!("{its:?}") };
+    let browser = offered().iter().find(|it| it.it.program.is_some());
+    let browser = browser.and_then(|it| it.it.program.clone());
+    assert_eq!(Program::read(shown).ok(), browser);
+}
+
 #[tokio::test]
 async fn one_that_reads_a_service_sends_nothing_that_isnt_shown() {
     let code = "import { extension, ui } from \"meh\";\nexport default extension({ panel: () => ui.text(\"\"), \
@@ -887,16 +898,21 @@ async fn one_that_is_tried_asks_nobody_before_somebody_agrees() {
                 ui.text(await thread.ask(\"https://api.github.com/user\")) });";
     let host = async |_| Ok(json!("dana"));
     let all = [GITHUB.to_owned()].into();
-    let before = Extension::tried(&manifest(json!([GITHUB])), code, BTreeSet::new()).unwrap();
+    let before = Extension::tried(
+        &Package::new(manifest(json!([GITHUB])), code),
+        BTreeSet::new(),
+    )
+    .unwrap();
     assert!(before.waits());
     let call = Call::Panel { at: Value::Null };
     let why = before.panel(&thread(), &call, host).await.unwrap_err();
     assert!(why.contains("nobody has agreed"), "{why}");
-    let after = Extension::tried(&manifest(json!([GITHUB])), code, all).unwrap();
+    let after = Extension::tried(&Package::new(manifest(json!([GITHUB])), code), all).unwrap();
     assert!(!after.waits());
     let drawn = after.panel(&thread(), &call, host).await.unwrap();
     assert_eq!(drawn.view, text("dana"));
-    let modest = Extension::tried(&manifest(json!([])), code, BTreeSet::new()).unwrap();
+    let modest =
+        Extension::tried(&Package::new(manifest(json!([])), code), BTreeSet::new()).unwrap();
     assert!(!modest.waits());
 }
 
@@ -1060,11 +1076,8 @@ async fn an_error_reaches_the_agent_as_data_it_cant_break_out_of() {
 #[test]
 fn what_meh_offers_can_be_kept_as_it_is() {
     let ids: Vec<_> = offered().iter().map(|offer| offer.it.id.as_str()).collect();
-    assert_eq!(ids, ["own:issues", "own:errors"]);
+    assert_eq!(ids, ["own:browser", "own:issues", "own:errors"]);
     for offer in offered() {
-        assert_eq!(
-            offer.it.mark,
-            meh_proto::extension::mark(offer.manifest, offer.code)
-        );
+        assert_eq!(offer.it.mark, offer.package.mark());
     }
 }

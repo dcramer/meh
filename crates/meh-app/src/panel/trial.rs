@@ -1,4 +1,4 @@
-use super::extensions::{Known, Rehearsed, rehearse, services, what_it_may};
+use super::extensions::{Known, Rehearsed, rehearse, services, to_agree_to};
 use crate::{
     logos::Assets,
     look::look,
@@ -13,13 +13,9 @@ use meh_client::{
     tabs::{Key, Tab},
 };
 use meh_extensions::Extension;
-use meh_link::{
-    api::ThreadCommand,
-    client::ClientError,
-    shared::{Op, Package},
-};
+use meh_link::{api::ThreadCommand, client::ClientError, shared::Op};
 use meh_proto::{
-    extension::{CODE, MANIFEST, Tried},
+    extension::{CODE, MANIFEST, Package, Program, SERVERS, Tried},
     folder::{Found, Look, Watched},
     id::ThreadId,
     thread::Trying,
@@ -111,8 +107,7 @@ async fn go(
 
 async fn read(link: Link, thread: ThreadId, folder: String) -> Result<Read, ClientError> {
     let mut files = vec![];
-    let mut texts = vec![];
-    for file in [MANIFEST, CODE] {
+    let mut text = async |file: &str| -> Result<Result<Arc<str>, String>, ClientError> {
         let look = Look::Read {
             path: format!("{folder}/{file}"),
         };
@@ -121,26 +116,38 @@ async fn read(link: Link, thread: ThreadId, folder: String) -> Result<Read, Clie
             look,
             stamp: seen.stamp,
         });
-        texts.push(match seen.found {
+        Ok(match seen.found {
             Found::Answer(found) => found["text"]
                 .as_str()
                 .map(Arc::from)
                 .ok_or_else(|| format!("{file} isn't text, or it's too big")),
             Found::Failed(why) => Err(format!("{file}: {why}")),
             Found::Gone => Err("its folder is gone".to_owned()),
-        });
+        })
+    };
+    let (manifest, code) = (text(MANIFEST).await?, text(CODE).await?);
+    let mut its = BTreeMap::new();
+    if let Ok(servers) = text(SERVERS).await? {
+        if let Ok(program) = Program::read(&servers) {
+            for file in program.files() {
+                if let Ok(found) = text(file).await? {
+                    its.insert(file.to_owned(), found);
+                }
+            }
+        }
+        its.insert(SERVERS.to_owned(), servers);
     }
-    let mut texts = texts.into_iter();
-    let mut next = || texts.next().unwrap_or_else(|| Err(String::new()));
-    let package = next().and_then(|manifest| {
-        let code = next()?;
-        Ok(Package { manifest, code })
+    let package = manifest.and_then(|manifest| {
+        Ok(Package {
+            files: its,
+            ..Package::new(manifest, code?)
+        })
     });
     Ok((files, package))
 }
 
 fn load(package: &Package, may_ask: BTreeSet<String>) -> Result<Extension, String> {
-    let it = Extension::tried(&package.manifest, &package.code, may_ask)?;
+    let it = Extension::tried(package, may_ask)?;
     let icon = &it.is.panel.icon;
     let has_icon = Assets.load(&format!("icons/{icon}.svg"));
     if !matches!(has_icon, Ok(Some(_))) {
@@ -349,7 +356,7 @@ impl Shell {
         } else {
             (format!("Keep {name}?"), "Keep it")
         };
-        let may = what_it_may(&it.is.may);
+        let may = to_agree_to(&it);
         let text = format!("It'll be in every thread, on all your computers. {may}");
         let id = it.id.clone();
         let keep = then(move |shell: &mut Self, _, cx| {

@@ -59,6 +59,7 @@ pub enum View {
     Page {
         url: Option<String>,
     },
+    Screen,
     Nothing {
         title: String,
         text: String,

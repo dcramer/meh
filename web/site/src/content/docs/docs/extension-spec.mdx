@@ -9,9 +9,9 @@ import Plate from "../../../drawings/Plate.astro";
 
 What an [extension](/docs/extensions/) is made of, for writing one yourself or with an agent.
 
-The types are in [`meh.d.ts`](https://github.com/dcramer/meh/blob/main/crates/meh-extensions/meh.d.ts), and three whole
-examples in [`examples`](https://github.com/dcramer/meh/tree/main/crates/meh-extensions/examples). Where this page and the
-types differ, the types are right. **Next** marks what's decided but not built. It can still change.
+The types are in [`meh.d.ts`](https://github.com/dcramer/meh/blob/main/crates/meh-extensions/meh.d.ts), and whole examples
+in [`examples`](https://github.com/dcramer/meh/tree/main/crates/meh-extensions/examples). Where this page and the types
+differ, the types are right. **Next** marks what's decided but not built. It can still change.
 
 ## The folder
 
@@ -23,8 +23,8 @@ long-files/
 ```
 
 It's a plugin in the open [Agent Plugins](https://agent-plugins.org/specification) format, with meh's part in `tools.meh`.
-The code is one TypeScript file that can only import `"meh"`. There's nothing to build. To keep one, both files together
-can be 64 KB at most.
+The code is one TypeScript file that can only import `"meh"`. There's nothing to build. It can also bring
+[a program with tools for agents](#tools-for-agents). To keep one, all its files together can be 64 KB at most.
 
 ## plugin.json
 
@@ -118,6 +118,7 @@ What it can call. Each returns a promise. When one that reads fails, its error s
 | `thread.diff(path)` | `changes` | One file's diff |
 | `thread.list(path)` | `read` | What's in a folder, each with `name` and `folder`. `null` for a file |
 | `thread.read(path)` | `read` | `{ text }`, or `{ too_big: true }` over 512 KB, or `{ not_text: true }`. Fails if it isn't there |
+| `thread.screen()` | | What its own server [shows](#a-live-screen): `{ says }`, or `null` |
 | `thread.ask(url)` | `ask` | Gets JSON from [GitHub](#services-and-sign-ins) |
 | `thread.call(service, tool, input)` | `ask` | Calls a tool of [another service](#other-services) that only reads |
 | `thread.send(text)` | `say`, and a click | Sends a message to this thread |
@@ -195,9 +196,8 @@ you turned off, removed or replaced gets nothing from then on.
 
 ## Tools for agents
 
-**Next.** An extension can bring an MCP server, in an `mcp.json` next to `plugin.json`. Agents have its tools while the
-extension is on, and lose them when it's turned off or removed. It never shows up under
-[Connectors](/docs/mcp/).
+An extension can bring an MCP server, in an `mcp.json` next to `plugin.json`. Agents have its tools while the extension is
+on, and lose them when it's turned off or removed. It never shows up under [Connectors](/docs/mcp/).
 
 ```json
 {
@@ -205,8 +205,8 @@ extension is on, and lose them when it's turned off or removed. It never shows u
   "mcpServers": {
     "browser": {
       "type": "stdio",
-      "command": "npx",
-      "args": ["-y", "@playwright/mcp@0.0.88", "--headless"]
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/server.mjs", "npx", "-y", "@playwright/mcp@0.0.88"]
     }
   }
 }
@@ -214,17 +214,59 @@ extension is on, and lose them when it's turned off or removed. It never shows u
 
 | | |
 | --- | --- |
-| `type` | `"stdio"`, for a command on the thread's device. An address goes under Connectors, where people add it themselves |
-| `command`, `args` | What runs, once for each thread, in its folder, when an agent first uses it. `npx` and `uvx` need an exact version |
+| **How many** | One server. Its name is what agents see before each tool |
+| `type` | `"stdio"`, for a command. An address goes under Connectors, where people add it themselves |
+| `command`, `args` | 200 characters at most, together. `npx`, `bunx`, `pnpx` and `uvx` need an exact version |
+| **Its own files** | Name each in the command, as `${PLUGIN_ROOT}/server.mjs`. Only those come along, and they count for the 64 KB |
+| **Where it runs** | On the thread's device, in the thread's folder, once for each thread. It starts when an agent first needs it |
+| **When it stops** | When the thread is archived, or the extension is turned off, replaced or removed |
 
-A server isn't held back like `main.ts` is: it runs as the person who installs it. So they see the command, and that it
-can do anything they can. Each update asks again.
+It gets these as environment variables:
 
-**A live screen** comes after that: the server sends pictures of what the agent is using, and meh shows them in a tab
-where the person can click and type too. It's for a browser, an iOS simulator or an Android emulator. How the two talk
-isn't decided.
+| | |
+| --- | --- |
+| `PLUGIN_ROOT` | The folder with its files. Don't write there |
+| `PLUGIN_DATA` | A folder for this thread, to keep things in. meh deletes it once the thread is archived |
+| `MEH_SCREEN` | Where it can show [a live screen](#a-live-screen) |
 
-An extension with only a server needs no `panel` and no `main.ts`.
+`node`, `npm` and `npx` are always there. meh brings its own.
+
+**A server isn't held back like `main.ts` is.** It runs as the person who installs it, and can do anything they can. They
+see that and the exact command before they agree, and again for each update.
+
+**Next:** using the tools before you keep it, and an extension without a panel. While you're trying one, only its panel
+runs.
+
+### A live screen
+
+For a server that uses something you'd want to see, such as a browser. It sends pictures, and meh shows them in the
+panel, where you can click and type too. In `main.ts`:
+
+```ts
+async panel(thread) {
+  if (await thread.screen()) return ui.screen();
+  return ui.nothing("No page open", "When an agent opens one, you can watch and use it here.");
+}
+```
+
+The server connects to the Unix socket at `MEH_SCREEN`. Both sides send JSON, one message on each line.
+
+| It sends | |
+| --- | --- |
+| `{"says": "localhost:3000"}` | There's something to see, and what it is in a few words. `null` when there no longer is |
+| `{"picture": "…", "width": 1280, "height": 800}` | A JPEG as base64. The size is the one that clicks are counted in, so the picture itself can be sharper. 8 MB at most |
+
+| It gets | |
+| --- | --- |
+| `{"do": "watch"}`, `{"do": "unwatch"}` | Somebody looks, or nobody does anymore. Send pictures only in between |
+| `{"do": "next"}` | The last picture arrived, so send the next once something is different. That keeps a slow connection from falling behind |
+| `{"do": "mouse"}` | `is`, which is `down`, `up` or `moved`, with `x`, `y`, `button`, `clicks` and `held` |
+| `{"do": "wheel"}` | `x`, `y`, `dx`, `dy` and `held` |
+| `{"do": "key"}` | `key`, named as in [a browser](https://developer.mozilla.org/en-US/docs/Web/API/UI_Events/Keyboard_event_key_values), the `text` it types if any, and `held` |
+| `{"do": "text"}` | `text` that was pasted |
+
+`held` has `alt`, `ctrl`, `meta` and `shift`. [The browser](https://github.com/dcramer/meh/tree/main/crates/meh-extensions/examples/browser)
+is a whole example.
 
 ## What it draws
 
@@ -240,6 +282,7 @@ With meh's own parts, so it looks like the rest and works by keyboard:
 | `ui.diff(path, text)`, `ui.code(path, text)` | A diff or a file, in colour |
 | `ui.meter(label, percent)` | A bar, from 0 to 100 |
 | `ui.buttons(…)` | `ui.button(label, action, { about, primary, confirm })` or `ui.link(label, url)`. `confirm` is a question to ask first |
+| `ui.screen()` | [The live screen](#a-live-screen) of its own server. Return it by itself, not in a column |
 | `ui.nothing(title, text)` | For when there's nothing to show. Say why |
 | `ui.under(at, view)` | The same view, where **Back** goes to `at`. Without it, **Back** goes to the start |
 
@@ -267,7 +310,7 @@ does the same, for text you show without `ui.markdown`.
 | **What it returns or asks at once** | 4 MB, and 256 questions |
 | **Notes** | 1 KB for each extension on a thread, and 16 extensions |
 
-It has no network, files, timers, programs, Node or npm. What it can reach is on this page.
+`main.ts` has no network, files, timers, programs, Node or npm. What it can reach is on this page.
 
 ## When something's wrong
 

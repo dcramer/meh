@@ -3,12 +3,14 @@ pub mod error;
 pub mod for_thread;
 pub mod for_worker;
 pub mod order;
+pub mod screen;
 
 pub use ask::Ask;
 pub use error::{ErrorCode, Problem};
 pub use for_thread::{ForThread, ThreadCommand};
 pub use for_worker::WorkerCommand;
 pub use order::{Order, What};
+pub use screen::{Held, Input, MouseButton, MouseIs, Picture, Sight};
 
 use crate::{
     answer::{Answer, sent},

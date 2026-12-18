@@ -275,6 +275,9 @@ pub trait Launcher: Send + Sync {
     fn install(&self, _: Harness) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })
     }
+    fn node(&self) -> Reply<'_, PathBuf> {
+        Box::pin(async { Ok("node".into()) })
+    }
     fn forget(&self, _: ProfileId, _session: &str) {}
     fn sign_in(&self, harness: Harness, home: Option<&Path>) -> Result<Command, String>;
     fn sign_in_words(&self, _: ProfileId, _device: &str) -> String {

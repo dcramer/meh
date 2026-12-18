@@ -92,6 +92,10 @@ impl Desk {
     async fn tidy_folders(&self) {
         loop {
             log_error("couldn't clean up old folders", self.clean_folders().await);
+            log_error(
+                "couldn't clean up after extensions",
+                self.tidy_extensions().await,
+            );
             tokio::time::sleep(EVERY).await;
         }
     }

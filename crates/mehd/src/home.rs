@@ -22,6 +22,9 @@ impl Home {
     pub fn accounts(&self) -> PathBuf {
         self.0.join("accounts")
     }
+    pub fn extensions(&self) -> PathBuf {
+        self.0.join("extensions")
+    }
     fn failure(&self) -> PathBuf {
         self.0.join("run/failure")
     }

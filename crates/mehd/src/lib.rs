@@ -31,6 +31,7 @@ mod process;
 mod processes;
 mod proxy;
 mod rpc;
+mod screens;
 pub mod search_path;
 mod secrets;
 pub mod service;

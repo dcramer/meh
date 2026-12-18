@@ -72,6 +72,8 @@ impl Access {
                 | ForThread::Fetch(_)
                 | ForThread::LookInFolder(_)
                 | ForThread::WatchFolder(_)
+                | ForThread::SeeScreen(_)
+                | ForThread::UseScreen(_)
                 | ForThread::UnsavedFolders(_)
                 | ForThread::SayTried(_) => false,
             },

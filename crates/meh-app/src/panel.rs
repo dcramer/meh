@@ -4,7 +4,7 @@ mod strip;
 mod trial;
 
 pub use self::{
-    extensions::{Loaded, what_it_may},
+    extensions::{Loaded, to_agree_to, what_it_may},
     trial::Agreed,
 };
 use self::{
@@ -21,6 +21,7 @@ use crate::{
     over::then,
     page::{Page, Waiting},
     preview::{Preview, read_url},
+    screen::Screen,
     shell::{At, Shell},
     terminal::Terminal,
     ui::{self, Ring as _, Weight, mono, sentence},
@@ -103,6 +104,7 @@ pub struct Side {
     fields: BTreeMap<String, Entity<InputState>>,
     address: Option<Entity<InputState>>,
     terminal: Option<Entity<Terminal>>,
+    screen: Option<Entity<Screen>>,
     pub pages: BTreeMap<Key, Preview>,
     larges: BTreeMap<Key, Large>,
     pub wide: bool,
@@ -159,10 +161,11 @@ impl Side {
         self.missing = None;
         self.watched.clear();
         if let (Some(tool), Some(view)) = (tool, self.view.take())
-            && !matches!(view, View::Terminal { .. })
+            && !matches!(view, View::Terminal { .. } | View::Screen)
         {
             self.left.insert(tool, (looking, view));
         }
+        self.screen = None;
         self.trouble = None;
         self.waiting = false;
         self.asking_again = None;
@@ -904,6 +907,16 @@ impl Shell {
             self.open_page(url, window, cx);
             return self.shut_tab(&at, window, cx);
         }
+        if view != View::Screen {
+            self.side.screen = None;
+        } else if self.side.screen.is_none()
+            && let (Some(thread), Some(by)) = (self.side.thread, self.side.tool())
+        {
+            let name = self.side.plugin(&by).map(|it| it.name.clone());
+            let name = name.unwrap_or_default();
+            let open = cx.new(|cx| Screen::new(link.clone(), thread, by, name, cx));
+            self.side.screen = Some(open);
+        }
         if let View::Terminal { terminal } = &view {
             let open = self.side.terminal.as_ref();
             let same = open.is_some_and(|open| open.read(cx).id == *terminal);
@@ -1030,6 +1043,12 @@ impl Shell {
                 large.map_or_else(|| div().into_any_element(), Large::render)
             }
             (Some(View::Terminal { .. }), _) => self.render_terminal(cx),
+            (Some(View::Screen), _) => div()
+                .size_full()
+                .px(px(12.))
+                .pb(px(12.))
+                .children(self.side.screen.clone())
+                .into_any_element(),
             (Some(view), _) => div()
                 .id("tool")
                 .size_full()
@@ -1267,7 +1286,7 @@ impl Shell {
                 .child(ui::quiet(text.clone(), cx).text_center())
                 .into_any_element(),
             View::Page { .. } => ui::quiet("Nothing is running.", cx).into_any_element(),
-            View::Terminal { .. } => div().into_any_element(),
+            View::Terminal { .. } | View::Screen => div().into_any_element(),
             View::Unknown => ui::quiet("Update meh to see this.", cx).into_any_element(),
         }
     }

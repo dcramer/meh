@@ -1,7 +1,7 @@
 use super::*;
-use meh_link::{api::CallService, shared::Package};
+use meh_link::api::CallService;
 use meh_proto::{
-    extension::{By, mark},
+    extension::{By, Package},
     known::Known,
 };
 
@@ -18,10 +18,7 @@ async fn an_extension_calls_only_what_reads_and_only_what_was_agreed_to() {
 
     let host = tracker.at.strip_prefix("http://").unwrap().to_owned();
     let may = json!({"extensions": {"tools.meh": {"may": {"ask": [host]}}}});
-    let package = Package {
-        manifest: may.to_string().into(),
-        code: "1".into(),
-    };
+    let package = Package::new(may.to_string(), "1");
     let call = async |client: &Client, query: &str, at_most_s: u64| {
         let call = CallService {
             service: host.clone(),
@@ -30,7 +27,7 @@ async fn an_extension_calls_only_what_reads_and_only_what_was_agreed_to() {
             at_most_s,
             by: By {
                 id: "own:errors".into(),
-                mark: mark(&package.manifest, &package.code),
+                mark: package.mark(),
                 tried: false,
             },
         };

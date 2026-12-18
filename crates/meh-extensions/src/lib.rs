@@ -4,7 +4,7 @@ mod wall;
 
 use meh_proto::{
     event::PullRequest,
-    extension::{self, GITHUB, May, Notes},
+    extension::{self, GITHUB, May, Notes, Package, Program},
     folder::Look,
     id::ThreadId,
     ui::View,
@@ -191,14 +191,15 @@ pub struct Extension {
     pub about: String,
     pub is: Ours,
     pub mark: String,
+    pub program: Option<Program>,
     pub trial: Option<Trial>,
     code: String,
     wall: Mutex<Option<Wall>>,
 }
 
 impl Extension {
-    pub fn read(manifest: &str, code: &str) -> Result<Self, String> {
-        let it: Manifest = serde_json::from_str(manifest)
+    pub fn read(package: &Package) -> Result<Self, String> {
+        let it: Manifest = serde_json::from_str(&package.manifest)
             .map_err(|error| format!("plugin.json can't be read: {error}"))?;
         if it.extensions.meh.api > API {
             return Err("it's made for a newer meh".to_owned());
@@ -207,15 +208,16 @@ impl Extension {
             id: it.name,
             about: it.description,
             is: it.extensions.meh,
-            mark: extension::mark(manifest, code),
+            mark: package.mark(),
+            program: package.program()?,
             trial: None,
-            code: strip::without_types(code)?,
+            code: strip::without_types(&package.code)?,
             wall: Mutex::default(),
         })
     }
 
-    pub fn own(manifest: &str, code: &str) -> Result<Self, String> {
-        let it = Self::read(manifest, code)?;
+    pub fn own(package: &Package) -> Result<Self, String> {
+        let it = Self::read(package)?;
         if !extension::is_name(&it.id) {
             return Err(
                 "plugin.json: name can only have lowercase letters, digits and hyphens".to_owned(),
@@ -235,10 +237,10 @@ impl Extension {
         })
     }
 
-    pub fn tried(manifest: &str, code: &str, may_ask: BTreeSet<String>) -> Result<Self, String> {
+    pub fn tried(package: &Package, may_ask: BTreeSet<String>) -> Result<Self, String> {
         Ok(Self {
             trial: Some(Trial { may_ask }),
-            ..Self::own(manifest, code)?
+            ..Self::own(package)?
         })
     }
 
@@ -354,17 +356,26 @@ impl Extension {
 }
 
 macro_rules! packages {
-    ($($folder:literal),*) => {
-        [$((
-            include_str!(concat!("../", $folder, "/plugin.json")),
-            include_str!(concat!("../", $folder, "/tools.meh/main.ts")),
-        )),*]
+    ($($folder:literal $([$($file:literal),*])?),*) => {
+        [$({
+            let package = Package::new(
+                include_str!(concat!("../", $folder, "/plugin.json")),
+                include_str!(concat!("../", $folder, "/tools.meh/main.ts")),
+            );
+            Package {
+                files: [$($((
+                    $file.to_owned(),
+                    include_str!(concat!("../", $folder, "/", $file)).into(),
+                )),*)?].into(),
+                ..package
+            }
+        }),*]
     };
 }
 
 pub fn ours() -> &'static [Arc<Extension>] {
     static OURS: LazyLock<Vec<Arc<Extension>>> = LazyLock::new(|| {
-        let read = |(manifest, code): (&str, &str)| Extension::read(manifest, code).map(Arc::new);
+        let read = |package: Package| Extension::read(&package).map(Arc::new);
         let all = packages!["extensions/changes", "extensions/files"];
         let all = all.into_iter().map(read);
         all.collect::<Result<_, _>>().expect("a test reads ours")
@@ -374,17 +385,20 @@ pub fn ours() -> &'static [Arc<Extension>] {
 
 pub struct Offer {
     pub it: Extension,
-    pub manifest: &'static str,
-    pub code: &'static str,
+    pub package: Package,
 }
 
 pub fn offered() -> &'static [Offer] {
     static OFFERED: LazyLock<Vec<Offer>> = LazyLock::new(|| {
-        let read = |(manifest, code)| {
-            let it = Extension::own(manifest, code)?;
-            Ok(Offer { it, manifest, code })
+        let read = |package: Package| {
+            let it = Extension::own(&package)?;
+            Ok(Offer { it, package })
         };
-        let all = packages!["examples/issues", "examples/errors"];
+        let all = packages![
+            "examples/browser" ["mcp.json", "server.mjs"],
+            "examples/issues",
+            "examples/errors"
+        ];
         let all = all.into_iter().map(read);
         all.collect::<Result<_, String>>()
             .expect("a test reads what's offered")

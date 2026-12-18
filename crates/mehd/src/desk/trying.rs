@@ -5,10 +5,9 @@ use crate::{
     worker::WorkerError,
     worktree::Worktree,
 };
-use meh_link::shared::Package;
 use meh_proto::{
     event::EventKind,
-    extension::{CODE, MANIFEST, TYPES, Tried, is_name, own_id},
+    extension::{CODE, MANIFEST, Package, TYPES, Tried, is_name, own_id},
     folder::{Look, Watched},
     id::ThreadId,
 };
@@ -196,6 +195,11 @@ fn make(tree: &Worktree, folder: &str, name: &str, kept: Option<&Package>) -> Re
     write(root.join(TYPES), ALL_TYPES)?;
     if let Some(kept) = kept {
         write(code, &kept.code)?;
+        for (path, text) in &kept.files {
+            let file = within(tree, &format!("{folder}/{path}"))?;
+            fs::create_dir_all(file.parent().unwrap_or(&root)).map_err(say)?;
+            write(file, text)?;
+        }
         write(manifest, &kept.manifest)?;
         return Ok(Made::FromKept);
     }
@@ -255,10 +259,7 @@ mod tests {
     #[test]
     fn one_they_kept_is_what_a_new_try_of_it_starts_from() {
         let tree = tree();
-        let kept = Package {
-            manifest: "{}".into(),
-            code: "kept".into(),
-        };
+        let kept = Package::new("{}", "kept");
         let made = make(&tree, "coverage", "coverage", Some(&kept));
         assert_eq!(made, Ok(Made::FromKept));
         let code = fs::read_to_string(tree.path.join("coverage").join(CODE));

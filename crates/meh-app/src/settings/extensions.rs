@@ -1,22 +1,15 @@
 use crate::{
     look::look,
     over::{Line, then},
-    panel::what_it_may,
+    panel::{to_agree_to, what_it_may},
     rows::{Head, Row, group, section},
     shell::Shell,
     ui::{self, Weight},
 };
 use gpui_kit::*;
 use meh_extensions::{Offer, offered};
-use meh_link::shared::{Op, Package};
+use meh_link::shared::Op;
 use meh_proto::extension::is_own;
-
-fn package(offer: &Offer) -> Package {
-    Package {
-        manifest: offer.manifest.into(),
-        code: offer.code.into(),
-    }
-}
 
 impl Shell {
     pub fn render_extensions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -41,8 +34,11 @@ impl Shell {
                     }),
                 );
                 let about = it.about.trim_end_matches('.');
-                row.detail(format!("{about}. {}", what_it_may(&it.is.may)))
-                    .show(more)
+                row.detail(format!(
+                    "{about}. {}",
+                    what_it_may(&it.is.may, it.program.is_some())
+                ))
+                .show(more)
             } else {
                 row.detail(it.about.clone())
             };
@@ -88,9 +84,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let name = &offer.it.is.panel.name;
-        let may = what_it_may(&offer.it.is.may);
+        let may = to_agree_to(&offer.it);
         let add = then(move |shell: &mut Self, _, cx| {
-            shell.keep_extension(offer.it.id.clone(), package(offer), cx);
+            shell.keep_extension(offer.it.id.clone(), offer.package.clone(), cx);
         });
         self.confirm(
             format!("{verb} {name}?"),
@@ -132,7 +128,7 @@ impl Shell {
         };
         let kept = &self.hub.read(cx).index.state.extensions;
         let newer = offered().iter().find(|offer| {
-            offer.it.id == update && kept.get(&update).is_some_and(|it| *it != package(offer))
+            offer.it.id == update && kept.get(&update).is_some_and(|it| *it != offer.package)
         });
         let newer = newer.map(|offer| {
             Line::new("Update…", move |shell, window, cx| {
