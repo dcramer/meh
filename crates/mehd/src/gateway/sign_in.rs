@@ -4,7 +4,7 @@ use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, WWW_AUTHENTICATE};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, time::Duration};
@@ -109,7 +109,7 @@ struct Resource {
     resource: Option<String>,
     #[serde(default)]
     authorization_servers: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "if_well_typed")]
     scopes_supported: Vec<String>,
 }
 
@@ -118,18 +118,31 @@ struct Issuer {
     issuer: String,
     authorization_endpoint: String,
     token_endpoint: String,
+    #[serde(default, deserialize_with = "if_well_typed")]
     registration_endpoint: Option<String>,
+    #[serde(default, deserialize_with = "if_well_typed")]
     revocation_endpoint: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "if_well_typed")]
     code_challenge_methods_supported: Vec<String>,
-    authorization_response_iss_parameter_supported: Option<bool>,
-    scopes_supported: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "if_well_typed")]
+    authorization_response_iss_parameter_supported: bool,
+    #[serde(default, deserialize_with = "if_well_typed")]
+    scopes_supported: Vec<String>,
+}
+
+fn if_well_typed<'de, D, T>(said: D) -> std::result::Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned + Default,
+{
+    let said = Value::deserialize(said)?;
+    Ok(serde_json::from_value(said).unwrap_or_default())
 }
 
 impl Issuer {
     fn can_stay_signed_in(&self) -> bool {
-        let scopes = self.scopes_supported.iter().flatten();
-        scopes.into_iter().any(|scope| scope == STAYS_SIGNED_IN)
+        let mut scopes = self.scopes_supported.iter();
+        scopes.any(|scope| scope == STAYS_SIGNED_IN)
     }
 }
 
@@ -206,9 +219,7 @@ impl SignIns {
         let attempt = Attempt {
             server: server.to_owned(),
             issuer: found.issuer,
-            answers_name_it: found
-                .authorization_response_iss_parameter_supported
-                .unwrap_or_default(),
+            answers_name_it: found.authorization_response_iss_parameter_supported,
             state: random(),
             verifier: random(),
             redirect,
@@ -835,6 +846,42 @@ mod tests {
                 "{free}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn what_a_server_says_badly_counts_as_not_said() {
+        let sign_ins = SignIns::default();
+        let server = serve(|server| {
+            server.also_says = json!({
+                "authorization_response_iss_parameter_supported": "true",
+                "scopes_supported": "read offline_access",
+                "revocation_endpoint": {"url": "https://login.example/revoke"},
+            });
+        });
+        let server = server.await;
+        let address = format!("{}/mcp", server.at);
+        let (url, attempt) = sign_ins.begin(&address, REDIRECT.into()).await.unwrap();
+        assert!(!url.contains("offline_access"));
+        let back = format!("{REDIRECT}?code=c0de&state={}", attempt.state);
+        let session = sign_ins.finish(attempt, &back).await.unwrap();
+        assert_eq!(session.client.revocation_endpoint, None);
+
+        for (field, wrong, why) in [
+            ("registration_endpoint", json!(7), "apps that it knows"),
+            ("code_challenge_methods_supported", json!("S256"), "too old"),
+        ] {
+            let server = serve(|server| server.also_says = json!({field: wrong})).await;
+            let address = format!("{}/mcp", server.at);
+            let refused = sign_ins.begin(&address, REDIRECT.into()).await;
+            let refused = refused.map(drop).unwrap_err().to_string();
+            assert!(refused.contains(why), "{refused}");
+        }
+
+        let resource = json!({"authorization_servers": ["https://login.example"],
+            "scopes_supported": "read"});
+        let resource: Resource = serde_json::from_value(resource).unwrap();
+        assert_eq!(resource.authorization_servers.len(), 1);
+        assert!(resource.scopes_supported.is_empty());
     }
 
     #[tokio::test]
