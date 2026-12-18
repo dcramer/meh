@@ -46,7 +46,26 @@ impl Errand {
         let query = query.map_or_else(String::new, |query| format!("?{query}"));
         format!("{}{query}", self.rest)
     }
+
+    pub fn is_known(&self) -> bool {
+        let (rest, query) = (&*self.rest, self.query.as_deref());
+        let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-_./".contains(&byte);
+        let is_plain = rest.bytes().all(plain) && !rest.contains("..");
+        match (&self.method, rest) {
+            (&Method::GET, "info/refs") => {
+                matches!(
+                    query,
+                    Some("service=git-upload-pack" | "service=git-receive-pack")
+                )
+            }
+            (&Method::POST, "git-upload-pack" | "git-receive-pack") => query.is_none(),
+            (&Method::GET | &Method::POST, _) => is_plain && rest.starts_with("info/lfs/"),
+            _ => false,
+        }
+    }
 }
+
+pub const UNKNOWN: &str = "meh only passes on what git asks";
 
 fn only(headers: &HeaderMap, names: &[HeaderName]) -> HeaderMap {
     let some = names.iter().filter_map(|name| {
@@ -193,5 +212,92 @@ async fn take(State(porter): State<Porter>, request: Request) -> Response {
         headers: parts.headers,
         body,
     };
+    if !errand.is_known() {
+        return said(StatusCode::FORBIDDEN, UNKNOWN);
+    }
     porter.way.carry(errand).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gateway::http;
+    use meh_link::{
+        client::pair,
+        keys::DeviceKey,
+        pairing::{DeviceKind, Introduction},
+    };
+    use meh_proto::id::DeviceId;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpStream,
+    };
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_hook_gets_to_its_repository_and_nothing_else_of_the_gateway() {
+        let folder = std::env::temp_dir().join(format!("meh-passage-{:x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (own, key) = (DeviceId::made_at(1), DeviceKey::generate());
+        let gateway = Gateway::open(&folder, own, key, "atlas").unwrap();
+        let here = ["127.0.0.1:0".parse().unwrap()];
+        let listening = http::serve(gateway.clone(), &here).await.unwrap();
+        let address = listening[0].to_string();
+        let code = gateway.new_code().code.parse().unwrap();
+        let key = DeviceKey::generate();
+        let introduction = Introduction {
+            id: DeviceId::made_at(2),
+            key: key.public(),
+            name: "gpu-01".into(),
+            kind: DeviceKind::Computer,
+        };
+        let paired = pair(&address, &code, false, introduction).await.unwrap().0;
+        let way = Way::There(Client::new(paired, key).unwrap());
+        let remote = Remote {
+            written: "https://github.com/acme/api.git".into(),
+            repository: "acme/api".into(),
+        };
+        let passage = Passage::open(way, remote).await.unwrap();
+        let at = passage.address.strip_prefix("http://").unwrap();
+        let key = STANDARD.encode(format!("{USER}:{}", passage.key));
+        for up in ["..", "%2e%2e", ".%2E"] {
+            let path = format!("/acme/api.git/{up}/{up}/{up}/{up}/v1/index");
+            let ask = format!(
+                "GET {path} HTTP/1.1\r\nhost: meh\r\nauthorization: Basic {key}\r\nconnection: close\r\n\r\n"
+            );
+            let mut hook = TcpStream::connect(at).await.unwrap();
+            hook.write_all(ask.as_bytes()).await.unwrap();
+            let mut said = String::new();
+            hook.read_to_string(&mut said).await.unwrap();
+            assert!(said.starts_with("HTTP/1.1 403"), "{path}: {said}");
+            assert!(said.contains("only passes on what git asks"), "{said}");
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn only_what_git_asks_is_passed_on() {
+        let is = |method: Method, path: &str| {
+            let (rest, query) = path
+                .split_once('?')
+                .map_or((path, None), |(rest, query)| (rest, Some(query)));
+            let errand = Errand {
+                method,
+                repository: "acme/api".into(),
+                rest: rest.into(),
+                query: query.map(str::to_owned),
+                headers: HeaderMap::new(),
+                body: Body::empty(),
+            };
+            errand.is_known()
+        };
+        assert!(is(Method::GET, "info/refs?service=git-upload-pack"));
+        assert!(is(Method::POST, "git-receive-pack"));
+        assert!(is(Method::POST, "info/lfs/objects/batch"));
+        assert!(!is(Method::GET, "info/refs"));
+        assert!(!is(Method::GET, "settings"));
+        assert!(!is(Method::DELETE, "info/lfs/locks"));
+        for path in ["info/lfs/../../../web", "info/lfs/%2e%2e/web"] {
+            assert!(!is(Method::POST, path), "{path}");
+        }
+    }
 }

@@ -1,5 +1,5 @@
 use super::{Core, Gateway, Result, github::GitHub, kept::Trouble};
-use crate::passage::{Errand, back, said, there};
+use crate::passage::{Errand, UNKNOWN, back, said, there};
 use axum::{
     body::{Body, BodyDataStream, Bytes},
     http::{HeaderMap, Method, StatusCode, header},
@@ -57,23 +57,6 @@ fn asked(sent: &[u8]) -> Asked {
 
 fn is_a_commit(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && text.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-fn is_known(errand: &Errand) -> bool {
-    let (rest, query) = (&*errand.rest, errand.query.as_deref());
-    let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-_./".contains(&byte);
-    let is_plain = rest.bytes().all(plain) && !rest.contains("..");
-    match (&errand.method, rest) {
-        (&Method::GET, "info/refs") => {
-            matches!(
-                query,
-                Some("service=git-upload-pack" | "service=git-receive-pack")
-            )
-        }
-        (&Method::POST, "git-upload-pack" | "git-receive-pack") => query.is_none(),
-        (&Method::GET | &Method::POST, _) => is_plain && rest.starts_with("info/lfs/"),
-        _ => false,
-    }
 }
 
 struct Again {
@@ -134,8 +117,8 @@ impl Gateway {
     pub async fn carry(&self, worker: DeviceId, mut errand: Errand) -> Result<Response> {
         drop(self.changing()?);
         let no = |words: &str| Ok(said(StatusCode::FORBIDDEN, words));
-        if !is_known(&errand) {
-            return no("meh only passes on what git asks");
+        if !errand.is_known() {
+            return no(UNKNOWN);
         }
         if !self.core().works_on(worker, &errand.repository) {
             return no("no project here has that repository");
@@ -251,32 +234,6 @@ mod tests {
         }
         for odd in ["zzzz", "0004", "0001", &line("push-cert\0 agent=git")] {
             assert_eq!(asked(odd.as_bytes()), Asked::Unclear, "{odd}");
-        }
-    }
-
-    #[test]
-    fn only_what_git_asks_is_passed_on() {
-        let is = |method: Method, path: &str| {
-            let (rest, query) = path
-                .split_once('?')
-                .map_or((path, None), |(rest, query)| (rest, Some(query)));
-            is_known(&Errand {
-                method,
-                repository: "acme/api".into(),
-                rest: rest.into(),
-                query: query.map(str::to_owned),
-                headers: HeaderMap::new(),
-                body: Body::empty(),
-            })
-        };
-        assert!(is(Method::GET, "info/refs?service=git-upload-pack"));
-        assert!(is(Method::POST, "git-receive-pack"));
-        assert!(is(Method::POST, "info/lfs/objects/batch"));
-        assert!(!is(Method::GET, "info/refs"));
-        assert!(!is(Method::GET, "settings"));
-        assert!(!is(Method::DELETE, "info/lfs/locks"));
-        for path in ["info/lfs/../../../web", "info/lfs/%2e%2e/web"] {
-            assert!(!is(Method::POST, path), "{path}");
         }
     }
 }
