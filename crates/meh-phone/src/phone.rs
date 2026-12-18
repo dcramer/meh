@@ -1,6 +1,7 @@
 use crate::{
     drafts::{self, Drafts},
     naming::name_to_pair_with,
+    skills,
     speech::Speech,
     starting::Starting,
     view,
@@ -157,6 +158,11 @@ enum Ask {
     Draft {
         key: String,
         text: String,
+    },
+    Skills {
+        project: ProjectId,
+        text: String,
+        cursor: usize,
     },
     NewCode,
     RemoveDevice {
@@ -976,6 +982,14 @@ impl Actor {
                     .collect();
                 self.reply(id, Ok(Value::Array(found)));
             }
+            Ask::Skills {
+                project,
+                text,
+                cursor,
+            } => {
+                let menu = skills::read(&self.board.index, project, &text, cursor);
+                self.reply(id, Ok(menu));
+            }
             Ask::NewCode => {
                 let asked = link.new_code();
                 self.asking(id, async move {
@@ -1692,6 +1706,26 @@ mod tests {
             trouble.starts_with("Couldn't keep your message"),
             "{trouble}"
         );
+    }
+
+    #[test]
+    fn skills_you_picked_are_offered_without_asking_anyone() {
+        let mut bench = bench();
+        let project = bench.can_start();
+        bench.actor.board.index.beneath(|index| {
+            let picked = Some(meh_proto::skills::Picked::All);
+            let repository = "acme/skills".to_owned();
+            index.state.apply(Op::Skills { repository, picked });
+            let known = json!({"skills": [{"name": "ship", "about": "Ships it."}]});
+            let known = serde_json::from_value(known).expect("skills");
+            index.skills.insert("acme/skills".into(), known);
+        });
+        bench.ask(json!({"ask": "skills", "project": project, "text": "$sh", "cursor": 3}));
+        let heard = bench.heard();
+        let menu = &heard.last().expect("a reply")["ok"];
+        assert_eq!(menu["choices"][0]["written"], "$acme-skills:ship ");
+        bench.ask(json!({"ask": "skills", "project": project, "text": "ship", "cursor": 4}));
+        assert_eq!(bench.heard()[0]["ok"], Value::Null);
     }
 
     #[test]

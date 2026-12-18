@@ -1,6 +1,7 @@
 mod drafts;
 mod naming;
 mod phone;
+mod skills;
 mod speech;
 mod starting;
 mod view;

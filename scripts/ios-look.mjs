@@ -5,6 +5,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import * as github from './look/github.mjs';
 
 const repo = resolve(import.meta.dirname, '..');
 const look = join(repo, 'scripts/look');
@@ -13,6 +14,8 @@ const home = join(base, 'home');
 const second = join(base, 'second');
 const pid = join(base, 'mehd.pid');
 const secondPid = join(base, 'second.pid');
+const githubPid = join(base, 'github.pid');
+const itsGitHub = join(base, 'github');
 const invitation = join(base, 'invitation');
 
 const fail = (words) => {
@@ -33,6 +36,7 @@ const environment = (home) => ({
   MEH_APP_HOME: join(home, '.meh/app'),
   MEH_AGENTS: join(base, 'agents'),
   MEH_NODE: process.execPath,
+  MEH_GITHUB: fs.readFileSync(itsGitHub, 'utf8'),
 });
 
 function furnishBoth(mehd) {
@@ -84,18 +88,33 @@ const end = (pid) => {
   if (running(pid)) process.kill(Number(fs.readFileSync(pid, 'utf8')), 'SIGTERM');
 };
 
-function run(mehd, args, home, pid, name) {
+function stay(program, args, options, pid, name) {
   const log = fs.openSync(join(base, `${name}.log`), 'a');
-  const child = spawn(resolve(mehd), args, { cwd: home, env: environment(home), detached: true, stdio: ['ignore', log, log] });
+  const child = spawn(program, args, { ...options, detached: true, stdio: ['ignore', log, log] });
   child.unref();
   put(pid, String(child.pid));
 }
 
+const run = (mehd, args, home, pid, name) => stay(resolve(mehd), args, { cwd: home, env: environment(home) }, pid, name);
+
+async function startGitHub() {
+  fs.mkdirSync(base, { recursive: true });
+  stay(process.execPath, [import.meta.filename, 'github'], { cwd: base }, githubPid, 'github');
+  for (let tries = 0; tries < 100 && !fs.existsSync(itsGitHub); tries++) await sleep(50);
+  if (!fs.existsSync(itsGitHub)) fail(`the pretend GitHub never started. What it said is in ${join(base, 'github.log')}`);
+}
+
+async function serveGitHub() {
+  put(`${itsGitHub}.part`, await github.serve());
+  fs.renameSync(`${itsGitHub}.part`, itsGitHub);
+}
+
 const startSecond = (mehd) => run(mehd, [], second, secondPid, 'second');
 
-function stop() {
-  end(secondPid);
-  end(pid);
+async function stop() {
+  const all = [secondPid, pid, githubPid];
+  all.forEach(end);
+  for (let tries = 0; tries < 100 && all.some(running); tries++) await sleep(50);
   fs.rmSync(base, { recursive: true, force: true });
 }
 
@@ -121,7 +140,8 @@ async function freePort() {
 }
 
 async function start(mehd, director) {
-  stop();
+  await stop();
+  await startGitHub();
   furnishBoth(resolve(mehd));
   const port = await freePort();
   const config = { device: ulid(), name: 'atlas', role: { role: 'gateway', listen: ['127.0.0.1'], port } };
@@ -139,7 +159,7 @@ async function start(mehd, director) {
   }
   if (!link) fail(`mehd never gave a code. What it said is in ${join(base, 'mehd.log')}`);
   if (!link.includes(`:${port}/`)) {
-    stop();
+    await stop();
     fail(`mehd chose another port than ${port}, so it was stopped: ${link}`);
   }
   const phone = execFileSync(resolve(director), [link, join(second, '.meh')], { env: environment(home), encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
@@ -152,9 +172,10 @@ async function start(mehd, director) {
 if (process.argv[1] === import.meta.filename) {
   const [command, ...rest] = process.argv.slice(2);
   if (command === 'start') await start(...rest);
-  else if (command === 'stop') stop();
+  else if (command === 'stop') await stop();
   else if (command === 'second-off') end(secondPid);
   else if (command === 'second-on') startSecond(...rest);
+  else if (command === 'github') await serveGitHub();
   else if (command === 'where') console.log(base);
   else fail('start <mehd> <director>, stop, second-off, second-on <mehd> or where');
 }

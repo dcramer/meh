@@ -57,9 +57,11 @@ final class Phone {
         XCTAssertEqual(XCTWaiter.wait(for: [away], timeout: patience), .completed, "\(what) never went away", file: file, line: line)
     }
 
-    func shown(_ element: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+    @discardableResult
+    func shown(_ element: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let here = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: element)
         XCTAssertEqual(XCTWaiter.wait(for: [here], timeout: patience), .completed, "\(what) never showed", file: file, line: line)
+        return element
     }
 
     func openThread(_ title: String) {

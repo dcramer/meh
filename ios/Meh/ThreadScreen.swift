@@ -7,6 +7,7 @@ struct ThreadScreen: View {
     let go: (String) -> Void
     @State private var sending = false
     @State private var width: CGFloat = 0
+    @State private var skills = SkillPicker()
     @FocusState private var typing: Bool
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
@@ -17,24 +18,27 @@ struct ThreadScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             TopBar(title: info?.title ?? "", note: info?.projectName, device: device, showSidebar: showSidebar) { menu }
-            ZStack {
-                PageView(host: host)
-                cover
-            }
             VStack(spacing: 0) {
-                if let trouble = gateway.trouble ?? gateway.speech.trouble {
-                    TroubleBar(words: trouble) { (gateway.trouble, gateway.speech.trouble) = (nil, nil) }
+                ZStack {
+                    PageView(host: host)
+                    cover
                 }
-                if let next {
-                    NextBar(title: next.title) {
-                        gateway.answered.remove(thread)
-                        go(next.thread)
+                VStack(spacing: 0) {
+                    if let trouble = gateway.trouble ?? gateway.speech.trouble {
+                        TroubleBar(words: trouble) { (gateway.trouble, gateway.speech.trouble) = (nil, nil) }
                     }
+                    if let next {
+                        NextBar(title: next.title) {
+                            gateway.answered.remove(thread)
+                            go(next.thread)
+                        }
+                    }
+                    if let away { AwayLine(words: away) }
+                    composer
                 }
-                if let away { AwayLine(words: away) }
-                composer
+                .frame(maxWidth: Column.reading + column.margin * 2)
             }
-            .frame(maxWidth: Column.reading + column.margin * 2)
+            .offersSkills(skills, in: thread, of: info?.project, while: typing)
         }
         .background(look.ink)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -134,6 +138,7 @@ struct ThreadScreen: View {
         .overlay(alignment: .top) {
             if isJoined { Rectangle().fill(look.line).frame(height: 1) }
         }
+        .belowSkills(skills)
         .padding(.horizontal, column.besideGround)
         .padding(.top, isJoined ? 0 : 6)
         .padding(.bottom, column.besideGround)
@@ -141,11 +146,15 @@ struct ThreadScreen: View {
 
     private var field: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            TextField("Message", text: draft, prompt: Text(placeholder).foregroundStyle(look.quiet), axis: .vertical)
+            TextField(
+                "Message", text: draft, selection: $skills.selection,
+                prompt: Text(placeholder).foregroundStyle(look.quiet), axis: .vertical
+            )
                 .font(.reading)
                 .foregroundStyle(look.text)
                 .lineLimit(1...6)
                 .focused($typing)
+                .picksSkills(skills, of: gateway, typing: $typing)
                 .padding(.vertical, 11)
                 .padding(.leading, column.bleed)
                 .named("Message")

@@ -1,0 +1,181 @@
+import XCTest
+
+@MainActor
+final class SkillsTests: XCTestCase {
+    private static let thread = "Explain what calc does"
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    private func typing(_ words: String, in phone: Phone) -> XCUIElement {
+        let message = phone.see(phone.named("Message"), "the composer")
+        if !phone.app.keyboards.firstMatch.exists { focus(message) }
+        message.typeText(words)
+        return message
+    }
+
+    private func focus(_ message: XCUIElement) {
+        message.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        sleep(1)
+    }
+
+    private func clear(_ message: XCUIElement) {
+        let count = (message.value as? String ?? "").count
+        message.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: count))
+        sleep(1)
+    }
+
+    private func press(_ key: XCUIKeyboardKey, in message: XCUIElement) {
+        message.typeKey(key, modifierFlags: [])
+    }
+
+    private func pressEnter(in message: XCUIElement) {
+        message.typeKey("\n", modifierFlags: [])
+    }
+
+    private func says(_ message: XCUIElement, _ words: String, line: UInt = #line) {
+        let said = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", words), object: message)
+        let result = XCTWaiter.wait(for: [said], timeout: 10)
+        XCTAssertEqual(result, .completed, "the composer says \(message.value ?? "nothing")", line: line)
+    }
+
+    private func showSidebar(_ phone: Phone) {
+        if !phone.hasColumns { phone.tap("Show the sidebar") }
+    }
+
+    private func isAboveTheKeyboard(_ phone: Phone, line: UInt = #line) {
+        let list = phone.named("Skills").frame
+        let composer = phone.named("Message").frame
+        let keyboard = phone.app.keyboards.firstMatch.frame
+        XCTAssertLessThanOrEqual(list.maxY, composer.minY, "the list covers the composer", line: line)
+        XCTAssertLessThanOrEqual(composer.maxY, keyboard.minY, "the keyboard covers the composer", line: line)
+        XCTAssertGreaterThanOrEqual(list.minY, phone.named(phone.hasColumns ? "Hide the sidebar" : "Show the sidebar").frame.maxY, "it covers the top bar", line: line)
+    }
+
+    func testASkillIsPickedInBothComposersAndBothLooks() {
+        for look in ["light", "dark"] {
+            let phone = Phone(paired: true, look: look)
+            for place in ["thread", "new"] {
+                if place == "thread" {
+                    phone.openThread(Self.thread)
+                } else {
+                    showSidebar(phone)
+                    phone.tap("New thread")
+                }
+                let message = typing("Use $", in: phone)
+                let first = phone.shown(phone.named("pr-writer"), "every skill, by name")
+                XCTAssertTrue(first.label.contains("PR titles") && first.label.hasSuffix("from acme-skills"), first.label)
+                XCTAssertGreaterThanOrEqual(first.frame.height, 44)
+                isAboveTheKeyboard(phone)
+                phone.shoot("skills-many-\(place)-\(look)")
+                message.typeText("shi")
+                phone.gone(phone.named("pr-writer"), "what doesn't match")
+                isAboveTheKeyboard(phone)
+                phone.shoot("skills-one-\(place)-\(look)")
+                phone.tap("ship-it")
+                says(message, "Use $acme-skills:ship-it ")
+                phone.gone(phone.named("Skills"), "the list, once one is picked")
+                XCTAssertTrue(phone.app.keyboards.firstMatch.isHittable, "the keyboard went away")
+                message.typeText("then /write")
+                phone.tap("write-tests")
+                says(message, "Use $acme-skills:ship-it then /acme-skills:write-tests ")
+                phone.shoot("skills-picked-\(place)-\(look)")
+                clear(message)
+            }
+            phone.app.terminate()
+        }
+    }
+
+    func testTheListGoesWhenNothingMatchesOrTheCursorLeaves() {
+        let phone = Phone(paired: true)
+        phone.openThread(Self.thread)
+        let message = typing("/shi", in: phone)
+        phone.shown(phone.named("ship-it"), "the skill")
+        message.typeText("x")
+        phone.gone(phone.named("Skills"), "the list, with no match")
+        message.typeText(XCUIKeyboardKey.delete.rawValue)
+        phone.shown(phone.named("ship-it"), "the skill, matching again")
+        press(.leftArrow, in: message)
+        phone.gone(phone.named("Skills"), "the list, with the cursor inside the name")
+        press(.rightArrow, in: message)
+        phone.shown(phone.named("ship-it"), "the skill, with the cursor back")
+        message.typeText(" now")
+        phone.gone(phone.named("Skills"), "the list, after a space")
+        for _ in 0..<4 { press(.leftArrow, in: message) }
+        phone.tap("ship-it")
+        says(message, "/acme-skills:ship-it now")
+        message.typeText("!")
+        says(message, "/acme-skills:ship-it! now")
+        clear(message)
+    }
+
+    func testTheListScrollsAndStaysInSightAboveALongMessage() {
+        let phone = Phone(paired: true)
+        showSidebar(phone)
+        phone.tap("New thread")
+        let message = typing("$", in: phone)
+        let list = phone.shown(phone.named("Skills"), "the list")
+        let from = phone.named("runbook-1").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -60)))
+        phone.gone(phone.named("pr-writer"), "the first row, once you scroll")
+        XCTAssertTrue(phone.app.keyboards.firstMatch.isHittable, "scrolling put the keyboard away")
+        phone.shoot("skills-scrolled")
+        clear(message)
+        message.typeText(String(repeating: "A line.\n", count: 14) + "$shi")
+        phone.shown(phone.named("ship-it"), "the skill, below a long message")
+        XCTAssertGreaterThanOrEqual(list.frame.minY, phone.window.minY + 100, "the list is above the screen")
+        phone.shoot("skills-long-message")
+        phone.tap("ship-it")
+        phone.gone(list, "the list, once one is picked")
+        clear(message)
+    }
+
+    func testAKeyboardPicksASkillToo() {
+        let phone = Phone(paired: true)
+        phone.openThread(Self.thread)
+        let message = typing("$", in: phone)
+        phone.shown(phone.named("pr-writer"), "every skill")
+        press(.downArrow, in: message)
+        XCTAssertTrue(phone.named("runbook-1").isSelected, "down goes to the next")
+        phone.shoot("skills-keys")
+        press(.upArrow, in: message)
+        XCTAssertTrue(phone.named("pr-writer").isSelected, "up goes back")
+        pressEnter(in: message)
+        says(message, "$acme-skills:pr-writer ")
+        message.typeText("$shi")
+        phone.shown(phone.named("ship-it"), "the skill")
+        press(.tab, in: message)
+        says(message, "$acme-skills:pr-writer $acme-skills:ship-it ")
+        clear(message)
+        message.typeText("Add a route for /it")
+        phone.shown(phone.named("ship-it"), "what only has it further on")
+        XCTAssertFalse(phone.named("ship-it").isSelected, "Enter would pick what wasn't meant")
+        phone.shoot("skills-not-likely")
+        pressEnter(in: message)
+        says(message, "Add a route for /it")
+        phone.gone(phone.named("Skills"), "the list, once nobody types")
+        focus(message)
+        clear(message)
+    }
+
+    func testAMessageThatNamesASkillGoesAndTheNextOneListsAgain() {
+        let phone = Phone(paired: true)
+        phone.openThread(Self.thread)
+        let message = typing("quick: /shi", in: phone)
+        phone.tap("ship-it")
+        phone.tap("Send")
+        phone.see(phone.page(saying: "ship-it"), "the message")
+        message.typeText("$runbook-3")
+        phone.shown(phone.named("runbook-3"), "a skill for the next message")
+        showSidebar(phone)
+        phone.openThread("Deploy the docs")
+        XCTAssertFalse(phone.named("Skills").exists, "another thread shows this one's list")
+        phone.shoot("skills-other-thread")
+        showSidebar(phone)
+        phone.openThread(Self.thread)
+        focus(message)
+        clear(message)
+    }
+}

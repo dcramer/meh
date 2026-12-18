@@ -78,6 +78,11 @@ The first design was made as screenshots in December 2026. These are its decisio
 - **The composer lines up with the page.** Its ground goes as far as a card's and its words start where the
   conversation's do. `Column.swift` and the page's `column.css` are both written from `meh-client/src/column.rs`,
   by `./dev types`.
+- **`$` or `/` lists skills above the composer,** in the desktop's popup, with rows of 44 points. `Menu` and `given` in
+  [`skills/menu.rs`](../crates/meh-client/src/skills/menu.rs) find, order and write them. `skills.rs` in `meh-phone` hands
+  that to `Skills.swift`, which draws it. A phone may not ask a worker, so it lists only what you picked in meh. The list
+  goes no higher than the top bar, so on a new thread about two rows show and the rest scroll. With a keyboard attached,
+  the arrows, Enter and Tab work as on the desktop, except that Enter never sends. Esc should close it, but no test can press it.
 - **Dragging the conversation puts the keyboard away,** as soon as the drag starts. The page can't see a touch
   inside a frame, so the app listens for the drag beside WebKit's own gestures. The keyboard can't follow the
   finger, as it does in Messages.
@@ -151,6 +156,7 @@ Only these differ, on purpose:
 | **A typed answer while the gateway or the worker can't be reached** | It stays in the composer, which says why | It's tried, and comes back if it failed. The app has often only just been opened, and connects while you type |
 | **Open changes, a file or a large block** | In the panel | Says that it's on your computer |
 | **Sign in, Update now and Change limit** | Goes there | Says that it's on your computer |
+| **Skills after `$` or `/`** | What the agent has in that project | What you picked in meh |
 | **Keys and where you were in a thread** | Yes | No. A thread opens at its end |
 | **Traces** | Yes | [None](telemetry.md#the-iphone-app) |
 
@@ -191,7 +197,8 @@ and the keys above it, the edge swipe, safe areas, notifications, and iPhone-siz
 gateway for the iPhone app, with the same [pretend agents](../scripts/look): a `mehd` whose home is in the
 temporary folder, on a port from 7480 to 7499, so it never meets your own meh. A pretend script pairs with
 it, starts five threads in a `calc` project, waits until two of them ask something, pairs a
-second device called `studio`, and writes a link for the phone. `node scripts/ios-look.mjs second-off` stops the second
+second device called `studio`, and writes a link for the phone. The skills of `acme/skills` and `acme/runbooks` are on, from the
+desktop's pretend GitHub. `node scripts/ios-look.mjs second-off` stops the second
 device, to see a thread whose device is off. Shots pair with that link, so every screen is the real app talking to a real gateway.
 `./dev ios look stop` stops it and deletes its folder.
 
@@ -215,6 +222,8 @@ Not built yet: the desktop and the phone sharing one `./dev look`.
   `XCUIDevice.shared.hinge`, and Apple's accessibility audit, in light and dark. `./dev ios uitest` runs
   it against a fresh gateway. It needs Xcode 27 on macOS 27: Xcode 26's test helper is refused by the
   kernel there. On the Mac build, XCUITest's taps report success and reach nothing.
+- **XCUITest's keys aren't all real.** `typeText` types an arrow as a letter, so press keys with `typeKey`. Enter is
+  `typeKey("\n")`: `.return` and `.escape` never reach the app. Tap a field by coordinate, or its cursor is at the start.
 - **XCUITest's coordinates turn with the screen,** and the Duo's inner screen is natively portrait. So
   `app.frame` is portrait while elements are landscape, and its screenshots come out on their side.
   Measure from elements and `app.windows.firstMatch`, and swipe from an element's coordinate.

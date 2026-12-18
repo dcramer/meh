@@ -15,6 +15,7 @@ use meh_proto::{
     content::Block,
     extension::Notes,
     id::{ConnectorId, DeviceId, ProjectId, ThreadId},
+    skills::Picked,
 };
 use serde_json::json;
 use std::{error::Error, fs, path::Path, time::Duration};
@@ -23,6 +24,8 @@ use tokio::runtime::Handle;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const SECOND_DEVICE: &str = "studio";
+
+const SKILLS: [&str; 2] = ["acme/skills", "acme/runbooks"];
 
 const THREADS: [(&str, &str); 5] = [
     (
@@ -81,6 +84,7 @@ async fn main() -> Result<()> {
         },
     };
     link.change(vec![tickets]).await?;
+    add_skills(&link).await?;
     for (title, words) in THREADS {
         start(&link, project, title, words).await?;
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -111,6 +115,21 @@ async fn add_calc(link: &Link, gateway: DeviceId) -> Result<ProjectId> {
     };
     wait_until(link, has_it, "the gateway never said it has calc").await?;
     Ok(project)
+}
+
+async fn add_skills(link: &Link) -> Result<()> {
+    let every = SKILLS.map(|repository| Op::Skills {
+        repository: repository.into(),
+        picked: Some(Picked::All),
+    });
+    link.change(every.into()).await?;
+    let are_known = |index: &Index| {
+        let mut known = SKILLS
+            .iter()
+            .map(|repository| index.skills.get(*repository));
+        known.all(|known| known.is_some_and(|known| !known.skills.is_empty()))
+    };
+    wait_until(link, are_known, "the gateway never read the skills").await
 }
 
 async fn add_second_device(link: &Link, home: &Path) -> Result<()> {

@@ -8,6 +8,7 @@ struct NewThreadScreen: View {
     @State private var project: String?
     @State private var starting = false
     @State private var trouble: String?
+    @State private var skills = SkillPicker()
     @Environment(\.column) private var column
     @FocusState private var typing: Bool
     @Environment(Gateway.self) private var gateway
@@ -46,6 +47,7 @@ struct NewThreadScreen: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
+            .offersSkills(skills, in: Gateway.newThread, of: chosen?.id, while: typing)
         }
         .background(look.ink)
         .onChange(of: chosen?.id, initial: true) {
@@ -60,7 +62,7 @@ struct NewThreadScreen: View {
         VStack(alignment: .leading, spacing: 4) {
             AttachedRow(draft: Gateway.newThread)
             TextField(
-                "Message", text: typed,
+                "Message", text: typed, selection: $skills.selection,
                 prompt: Text("What should we work on?").foregroundStyle(look.quiet),
                 axis: .vertical
             )
@@ -68,6 +70,7 @@ struct NewThreadScreen: View {
             .foregroundStyle(look.text)
             .lineLimit(3...12)
             .focused($typing)
+            .picksSkills(skills, of: gateway, typing: $typing)
             .padding(.horizontal, column.bleed)
             .padding(.top, 12)
             .named("Message")
@@ -94,6 +97,7 @@ struct NewThreadScreen: View {
             .padding(.leading, 2)
         }
         .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.frame))
+        .belowSkills(skills)
         .padding(.horizontal, -column.bleed)
     }
 
