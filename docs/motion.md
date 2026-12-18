@@ -35,6 +35,7 @@ For the conversation page, run `npm run dev` in `web/conversation` and choose th
 | Several turn up together | `arrive_in_turn` | `arrive(node, turn)` |
 | You opened it: a menu, a dialog | `ui::float` | `open` |
 | It goes away | `leave` | |
+| A connector's icon takes the plug's place | `emblem` | |
 | A value changes: a switch, a meter | `follow` | a CSS transition |
 | A list's order changes | `Places` | `slide` |
 | A thread needs you | `ui::live_mark` | in the styles already |

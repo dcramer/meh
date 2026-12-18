@@ -16,6 +16,7 @@ mod fence;
 mod gallery;
 mod groups;
 mod hub;
+mod icons;
 mod jump;
 mod keys;
 mod large;

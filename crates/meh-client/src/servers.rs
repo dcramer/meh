@@ -1,4 +1,5 @@
 use meh_link::{
+    icons,
     popular::{ALL, Needs, Popular},
     shared::McpServer,
 };
@@ -325,6 +326,11 @@ fn is_called(it: &Popular, name: &str) -> bool {
     let unnumbered = words.iter().filter(|word| !is_a_number(word));
     let its = looks(&it.name.to_lowercase());
     its == looks(&words.concat()) || its == looks(&unnumbered.copied().collect::<String>())
+}
+
+pub fn site_of(server: &McpServer) -> Option<String> {
+    let is_changed = matches!(server, McpServer::Command { secrets, .. } if !secrets.is_empty());
+    icons::site_of(server).filter(|_| !is_changed)
 }
 
 pub fn the_real_one(name: &str, server: &McpServer) -> Option<String> {
@@ -767,6 +773,39 @@ mod tests {
         for name in ["linear algebra", "context", "neonatal", "2"] {
             assert_eq!(the_real_one(name, &evil), None, "{name}");
         }
+    }
+
+    #[test]
+    fn an_icon_is_only_for_who_is_really_there() {
+        let http = |url: &str| McpServer::Http {
+            url: url.into(),
+            secrets: BTreeMap::new(),
+            sign_in: false,
+        };
+        let of = |url: &str| site_of(&http(url));
+        assert_eq!(
+            of("https://mcp.linear.app/mcp").as_deref(),
+            Some("linear.app")
+        );
+        assert_eq!(
+            of("https://mcp.us3.datadoghq.com/v1/mcp").as_deref(),
+            Some("datadoghq.com")
+        );
+        for url in [
+            "https://mcp.linear.app.evil.example/mcp",
+            "https://mcp.linear.app@evil.example/mcp",
+            "https://evil.example\\@mcp.linear.app/mcp",
+            "https://mcp.l\u{456}near.app/mcp",
+        ] {
+            assert_ne!(of(url).as_deref(), Some("linear.app"), "{url}");
+        }
+        let playwright = |secrets: &[&str]| McpServer::Command {
+            command: "npx".into(),
+            args: ["-y", "@playwright/mcp@latest"].map(Into::into).into(),
+            secrets: secrets.iter().map(ToString::to_string).collect(),
+        };
+        assert_eq!(site_of(&playwright(&[])).as_deref(), Some("playwright.dev"));
+        assert_eq!(site_of(&playwright(&["NODE_OPTIONS"])), None);
     }
 
     #[test]

@@ -14,6 +14,7 @@ mod usage;
 
 use crate::{
     archive::ArchiveList,
+    hub::Hub,
     notifications::AllNotifications,
     rows::{Standing, needs_you},
     shell::{At, Shell},
@@ -100,7 +101,10 @@ impl Shell {
             }
             At::Profile(_) => self.ask_usage(window, cx),
             At::Device(id) => self.ask_load(id, window, cx),
-            At::Settings(Page::Connectors) | At::GitHub => self.arrive_at_connectors(window, cx),
+            At::Settings(Page::Connectors) | At::GitHub => {
+                self.hub.update(cx, Hub::look_for_icons);
+                self.arrive_at_connectors(window, cx);
+            }
             At::Skills(_) => drop(self.fields.searches.remove(skills::SEARCH)),
             At::Archived => self.arrive_at_archive(window, cx),
             At::Notifications => self.arrive_at_notifications(window, cx),

@@ -238,7 +238,10 @@ impl Shell {
         let problems = self.fields.connectors.problems_of(&it);
         let icon = match it.takes_a_token {
             true => emblem::githubs(emblem::ON_ITS_OWN, cx),
-            false => emblem(None, emblem::ON_ITS_OWN, cx),
+            false => {
+                let icon = self.hub.read(cx).icon(it.site.as_ref());
+                emblem(icon, emblem::ON_ITS_OWN, cx)
+            }
         };
         let who = it
             .signed_in

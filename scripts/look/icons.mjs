@@ -1,5 +1,5 @@
 import * as fs from 'node:fs';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { png } from './png.mjs';
 
 const LIST = resolve(import.meta.dirname, '../../crates/meh-link/src/popular.rs');
@@ -33,7 +33,7 @@ const PAGES = {
   'context7.com/favicon.ico': icon(drawn(64, 'bars', WHITE)),
   'notion.com/': page('/named.png'),
   'notion.com/named.png': icon(drawn(64, 'square', INK, WHITE)),
-  'playwright.dev/favicon.ico': icon(drawn(64, 'bars', [46, 173, 51, 255])),
+  'playwright.dev/favicon.ico': icon(drawn(64, 'bars', INK)),
   'datadoghq.com/favicon.ico': icon(drawn(256, 'disc', [99, 44, 166, 255], WHITE)),
   'supabase.com/favicon.ico': { ...icon(drawn(64, 'diamond', [62, 207, 142, 255])), after: 3000 },
   'cloudflare.com/favicon.ico': icon(drawn(64, 'square', [243, 128, 32, 255])),
@@ -45,8 +45,14 @@ const PAGES = {
   'acme.example/favicon.ico': icon(drawn(64, 'ring', [220, 40, 90, 255])),
 };
 
+function own(host, pathname) {
+  if (!process.env.LOOK_ICONS) return undefined;
+  const file = join(process.env.LOOK_ICONS, `${host}.png`);
+  return pathname === '/favicon.ico' && fs.existsSync(file) ? icon(fs.readFileSync(file)) : { status: 404 };
+}
+
 export async function answer(host, pathname, response) {
-  const { status = 200, body = '', after = 0 } = PAGES[host + pathname] ?? { status: 404 };
+  const { status = 200, body = '', after = 0 } = own(host, pathname) ?? PAGES[host + pathname] ?? { status: 404 };
   await new Promise((done) => setTimeout(done, after));
   response.writeHead(status).end(body);
 }

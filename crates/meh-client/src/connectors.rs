@@ -21,6 +21,7 @@ pub struct Row {
     pub address: String,
     pub leads_to: LeadsTo,
     pub host: Option<String>,
+    pub site: Option<String>,
     pub group: Option<String>,
     pub signed_in: Option<String>,
     pub wants_sign_in: Option<&'static str>,
@@ -88,6 +89,7 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
         address: servers::runs(&connector.server),
         leads_to: servers::leads_to(&connector.server),
         host: servers::host_alone(&connector.server),
+        site: servers::site_of(&connector.server),
         group: connector.group.clone(),
         signed_in: index
             .sign_ins
@@ -199,6 +201,10 @@ impl Offer {
 
     pub fn leads_to(&self) -> LeadsTo {
         servers::leads_to(&self.server)
+    }
+
+    pub fn site(&self) -> Option<String> {
+        servers::site_of(&self.server)
     }
 
     pub fn needs_first(&self) -> Option<&'static str> {

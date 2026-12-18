@@ -22,7 +22,9 @@ const USAGE = `./dev look start            build meh and open it as someone new 
   --reach anywhere          who can connect to the gateway: itself, network or anywhere. network without this
   --github                  calc is on a pretend GitHub, which approves a sign-in after 8 seconds
   --connectors              the popular connectors answer. A sign-in is approved after 8 seconds, but
-                            Notion says no and Neon is down. GitHub takes a token like github_pat_1
+                            Notion says no and Neon is down. GitHub takes a token like github_pat_1.
+                            Their websites have made-up icons. Supabase's is slow, and Atlassian, Neon
+                            and DeepWiki have none. LOOK_ICONS=folder has your own, as linear.app.png
   --found linear,github     what Claude Code already has: any of linear, sentry, github and tickets, or
                             none. board and supabase are in calc's repository, and supabase only has that
                             name. kept is a Linear with a key for calc only, and odd fills the

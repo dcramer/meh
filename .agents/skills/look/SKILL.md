@@ -47,6 +47,9 @@ pictures. Do it before saying a change to a screen is done.
 - With `--github`, `LOOK_REPOS=130` gives the pretend account that many more repositories, and `LOOK_GITHUB=down` makes
   its lists fail.
 - Agents are up to date. For one that isn't, start it with `MEH_PRETEND_NEWEST_AGENT=9.0.0`. **Update now** says why it can't.
+- With `--connectors`, the services' websites have made-up icons: Supabase's takes 3 seconds, Atlassian, Neon and DeepWiki
+  have none to show, and Context7's and Playwright's would vanish in light and in dark. `LOOK_ICONS=<folder>` uses your own
+  pictures instead, named by host, such as `linear.app.png`. To see many connectors, add one and start with `--many 20`.
 - The device shows how busy this computer really is. For another load, start it with `MEH_PRETEND_LOAD` set to a
   `Load` from `crates/meh-link/src/load.rs`, as JSON.
 

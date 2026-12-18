@@ -188,6 +188,10 @@ the arrow go, and the button becomes its icon. A failure always keeps its mark. 
 and only up to a dot, since half a name could pass for another. A command loses its end, so it still says that it runs.
 [`fit.rs`](crates/meh-app/src/settings/connectors/fit.rs) decides.
 
+An icon comes from the website of the host in its row, in the colours it has there. Where it would vanish, dark on dark or
+pale on pale, it's a little smaller on a tile of `text`. The plug is there from the start, and an icon that arrives later
+fades in over it, so nothing moves. GitHub has the mark meh already draws.
+
 A list stays as simple as what's in it. Up to eight things are a plain list. With more, it starts with a search, and a
 menu shows at most five: the one that's chosen, then what was used last. What adds another stays in sight below. `is_many`
 in [`find.rs`](crates/meh-client/src/find.rs) says when, for every menu, for the pages in settings and for the sidebar.

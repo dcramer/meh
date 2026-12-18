@@ -1,0 +1,94 @@
+use crate::{hub::Hub, motion};
+use gpui_kit::*;
+use meh_client::link::Link;
+use meh_link::{client::ClientError, icons::Icon};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::Arc,
+    time::Instant,
+};
+
+#[derive(Clone)]
+pub struct Picture {
+    pub image: Arc<RenderImage>,
+    pub is: Icon,
+    came: Instant,
+}
+
+#[derive(Default)]
+pub struct Icons {
+    here: HashMap<String, Picture>,
+    coming: BTreeSet<String>,
+}
+
+impl Picture {
+    pub fn just_came(&self, cx: &App) -> bool {
+        self.came.elapsed() < motion::paced(motion::QUICK, cx)
+    }
+
+    pub fn fades(&self, is_dark: bool) -> bool {
+        match is_dark {
+            true => self.is.fades_on_dark,
+            false => self.is.fades_on_light,
+        }
+    }
+}
+
+impl Hub {
+    pub fn icon(&self, site: Option<&String>) -> Option<Picture> {
+        let icon = self.index.icons.get(site?)?;
+        self.icons.here.get(&icon.sum).cloned()
+    }
+
+    pub fn look_for_icons(&mut self, cx: &mut Context<Self>) {
+        let Some(link) = &self.link else { return };
+        drop(link.look_for_icons());
+        self.bring_icons(cx);
+    }
+
+    pub fn bring_icons(&mut self, cx: &mut Context<Self>) {
+        let Some(link) = self.link.clone() else {
+            return;
+        };
+        let icons = self.index.icons.values();
+        let wanted: HashMap<_, _> = icons.map(|it| (it.sum.clone(), it.clone())).collect();
+        let gone = self
+            .icons
+            .here
+            .extract_if(|sum, _| !wanted.contains_key(sum));
+        for (_, picture) in gone.collect::<Vec<_>>() {
+            cx.drop_image(picture.image, None);
+        }
+        for (sum, icon) in wanted {
+            if !self.icons.here.contains_key(&sum) && self.icons.coming.insert(sum) {
+                self.bring_icon(&link, icon, cx);
+            }
+        }
+    }
+
+    fn bring_icon(&self, link: &Link, is: Icon, cx: &Context<Self>) {
+        let asked = self.copies.icon(link, is.sum.clone());
+        let renderer = cx.svg_renderer();
+        let bringing = cx.background_spawn(async move {
+            let png = asked.await?;
+            let image = Image::from_bytes(ImageFormat::Png, png).to_image_data(renderer);
+            image.map_err(|error| ClientError::Unreadable(error.to_string()))
+        });
+        cx.spawn(async move |hub, cx| {
+            let image = bringing.await;
+            let _ = hub.update(cx, |hub, cx| {
+                hub.icons.coming.remove(&is.sum);
+                let Ok(image) = image else { return };
+                let came = Instant::now();
+                let picture = Picture { image, is, came };
+                hub.icons.here.insert(picture.is.sum.clone(), picture);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn forget_icons(&mut self) {
+        self.icons = Icons::default();
+    }
+}

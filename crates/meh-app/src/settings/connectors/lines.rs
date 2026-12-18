@@ -107,7 +107,10 @@ impl Shell {
         let problem = self.fields.connectors.problems_of(&it).into_iter().next();
         let icon = match it.takes_a_token {
             true => emblem::githubs(emblem::IN_A_ROW, cx),
-            false => emblem(None, emblem::IN_A_ROW, cx),
+            false => {
+                let icon = self.hub.read(cx).icon(it.site.as_ref());
+                emblem(icon, emblem::IN_A_ROW, cx)
+            }
         };
         let act = self.can_sign_in(&it).then(|| self.sign_in_act(id, cx));
         let take_away = self.can_be_taken_away(&it).then(|| {

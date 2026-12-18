@@ -83,7 +83,10 @@ impl Shell {
         let (says, host) = (offer.says(), offer.leads_to());
         let icon = match offer.is_githubs() {
             true => emblem::githubs(emblem::IN_A_ROW, cx),
-            false => emblem(None, emblem::IN_A_ROW, cx),
+            false => {
+                let icon = self.hub.read(cx).icon(offer.site().as_ref());
+                emblem(icon, emblem::IN_A_ROW, cx)
+            }
         };
         let needs = offer.needs_first();
         let tip = [Some(&*says), needs];

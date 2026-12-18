@@ -1,6 +1,6 @@
 use crate::{
-    leaving::Leaving, look, notifications::Tag, setup::Pick, shell::At, speech::Speech,
-    tunnel::Tunnels, updates::AppUpdates,
+    icons::Icons, leaving::Leaving, look, notifications::Tag, setup::Pick, shell::At,
+    speech::Speech, tunnel::Tunnels, updates::AppUpdates,
 };
 use gpui_kit::*;
 use meh_client::{
@@ -82,6 +82,7 @@ pub struct Hub {
     kept_index: Shelf,
     keeping_index: Option<Task<()>>,
     pub copies: Copies,
+    pub(crate) icons: Icons,
     crowd: Option<Crowd>,
     pub status: Status,
     pub tunnels: Tunnels,
@@ -162,6 +163,7 @@ impl Hub {
             board,
             hearing: None,
             copies: Copies::on_disk(COPIES, &cache),
+            icons: Icons::default(),
             kept_index: cache.shelf("index", INDEX_BYTES),
             keeping_index: None,
             cache,
@@ -338,6 +340,7 @@ impl Hub {
             }
         }));
         self.keep_tunnels();
+        self.bring_icons(cx);
         if in_wsl.is_some() {
             self.start_gateway(cx);
         }
@@ -438,6 +441,7 @@ impl Hub {
             Told::News(news) => {
                 let settings = matches!(news, News::All { .. } | News::State { .. });
                 let is_back = matches!(news, News::All { .. });
+                let has_icons = is_back || matches!(news, News::Icons { .. });
                 if self.status != Status::Online {
                     meh_telemetry::happened("reach the gateway").tell();
                 }
@@ -458,6 +462,9 @@ impl Hub {
                 self.clear_answered(cx);
                 self.give_builds(cx);
                 self.keep_copies(is_back);
+                if has_icons {
+                    self.bring_icons(cx);
+                }
                 self.keep_index_soon(cx);
             }
             Told::Offline(_) if self.starting => {}
@@ -506,6 +513,7 @@ impl Hub {
     fn forget_copies(&mut self) {
         self.keeping_index = None;
         self.copies.forget();
+        self.forget_icons();
         self.cache.clear();
     }
 
