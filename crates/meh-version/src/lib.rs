@@ -27,6 +27,10 @@ impl Version {
         own.unwrap_or_else(|()| panic!("{VERSION} isn't a version"))
     }
 
+    pub fn is_release(self) -> bool {
+        self.stage == Stage::Release
+    }
+
     pub fn four_numbers(self) -> [u32; 4] {
         let [major, minor, patch] = self.numbers;
         let build = match self.stage {
@@ -137,6 +141,7 @@ mod tests {
         assert_eq!(one.to_string(), "0.1.0-dev.114");
         assert_eq!(version(&one.to_string()), one);
         assert_eq!(one.four_numbers(), [0, 1, 0, 114]);
+        assert!(!one.is_release() && version("0.1.0").is_release());
     }
 
     #[test]

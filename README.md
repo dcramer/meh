@@ -273,12 +273,16 @@ The two keys, the DSN and the GitHub app are built in, and they're in no file he
 builds, never uses ours by accident: it doesn't take our releases, report to our Sentry or sign people in as our app.
 A release stops if one is missing. The last two can be `none`, for a meh that goes without.
 
-For what `./dev run`, `install`, `package` and `send` build, this clone's git settings can keep the GitHub app.
-Without it, those builds can't sign in to GitHub:
+For what `./dev run`, `build`, `install`, `package` and `send` build, this clone's git settings can keep the DSN and
+the GitHub app. Its worktrees share them. Without them, those builds can't report to our Sentry or sign in to GitHub:
 
 ```bash
-git config meh.githubApp "<client ID> <client secret>"
+git config meh.sentryDsn "$(gh variable get MEH_SENTRY_DSN)"
+git config meh.githubApp "$(gh variable get MEH_GITHUB_APP)"
 ```
+
+A variable in the terminal goes first, so `MEH_SENTRY_DSN= ./dev install` builds one without. Reports still wait for
+a yes, and Sentry has them under `development` unless the build is a release.
 
 If the first key is lost or stolen, the spare takes its place, and a new key becomes the spare:
 

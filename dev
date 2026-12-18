@@ -141,6 +141,8 @@ if [ "$command-$app" = install-windows ] && ! command -v wslpath > /dev/null; th
 fi
 [ "$app" != linux ] || [ -n "$only_mehd" ] || pkg-config --exists webkit2gtk-4.1 || fail 'run ./dev setup first'
 
+. scripts/built-in.sh
+
 number=''
 [ "$command" = build ] || number=${MEH_VERSION:-$(scripts/version.sh)}
 

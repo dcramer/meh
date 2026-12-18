@@ -16,7 +16,7 @@ pub use trace::{blocking, exited, failed, here, process, resume, timed};
 pub use tracing_subscriber::fmt::MakeWriter;
 pub use uuid::Uuid;
 
-use meh_version::VERSION;
+use meh_version::{VERSION, Version};
 use outbox::Outbox;
 use sentry::protocol::{AppContext, Context, Event, Log};
 use sentry::{
@@ -101,11 +101,7 @@ fn options(outbox: Arc<Outbox>) -> ClientOptions {
         .dsn(outbox::NOWHERE)
         .transport(outbox)
         .release(release())
-        .environment(if cfg!(debug_assertions) {
-            "development"
-        } else {
-            "production"
-        })
+        .environment(environment(cfg!(debug_assertions), Version::own()))
         .server_name("")
         .attach_stacktrace(true)
         .auto_session_tracking(true)
@@ -117,6 +113,14 @@ fn options(outbox: Arc<Outbox>) -> ClientOptions {
         })
         .before_send(|event| is_on().then(|| since_when(exception::found(event))))
         .before_breadcrumb(|crumb| content().then_some(crumb))
+}
+
+fn environment(is_debug: bool, version: Version) -> &'static str {
+    if is_debug || !version.is_release() {
+        "development"
+    } else {
+        "production"
+    }
 }
 
 fn said_by(mut log: Log, service: &str, home: Option<&str>) -> Log {
@@ -141,3 +145,16 @@ fn since_when(mut event: Event<'static>) -> Event<'static> {
 }
 
 const ROUTINE: [&str; 1] = ["POST /link/reports"];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_release_counts_as_production() {
+        let of = |is_debug, version: &str| environment(is_debug, version.parse().unwrap());
+        assert_eq!(of(false, "0.1.0"), "production");
+        assert_eq!(of(false, "0.1.1-dev.131+698edcc"), "development");
+        assert_eq!(of(true, "0.1.0"), "development");
+    }
+}
