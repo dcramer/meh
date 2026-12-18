@@ -74,11 +74,10 @@ fn is_worth_keeping(status: &Value) -> bool {
 
 pub async fn wait_for(home: &Home) -> Result<Value> {
     for _ in 0..100 {
-        let status = owner(home, "status", Value::Null).await;
-        if let Ok(status) = status
-            && is_up(&status)
-        {
-            return Ok(status);
+        match owner(home, "status", Value::Null).await {
+            Ok(status) if is_up(&status) => return Ok(status),
+            Err(problem) if problem.exit == Exit::TimedOut => break,
+            _ => {}
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }

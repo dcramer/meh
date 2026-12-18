@@ -4,7 +4,7 @@ use crate::{
 };
 use std::{
     fs, io,
-    os::unix::process::CommandExt,
+    os::unix::{net::UnixStream, process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
@@ -326,27 +326,55 @@ fn is_running(pid: &str) -> bool {
 }
 
 fn stop_loose(home: &Home) {
+    stop_within(Duration::from_secs(SECONDS_TO_STOP), home);
+}
+
+fn stop_within(patience: Duration, home: &Home) {
     let Ok(pid) = fs::read_to_string(home.0.join("run/mehd.pid")) else {
         return;
     };
     let pid = pid.trim();
     let socket = home.0.join("run/mehd.sock");
-    let answers = || std::os::unix::net::UnixStream::connect(&socket).is_ok();
+    let answers = || UnixStream::connect(&socket).is_ok();
     if !answers() || pid.parse::<u32>().is_err() {
         return;
     }
-    let _ = run(Command::new("kill").arg(pid));
-    for _ in 0..200 {
-        if !answers() && !is_running(pid) {
-            return;
+    for signal in ["-TERM", "-KILL"] {
+        let _ = run(Command::new("kill").args([signal, pid]));
+        let asked = Instant::now();
+        while asked.elapsed() < patience {
+            if !answers() && !is_running(pid) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(100));
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::{net::UnixListener, process::ExitStatusExt};
+
+    #[test]
+    fn a_mehd_that_hangs_is_stopped_too() {
+        let home = std::env::temp_dir().join(format!("meh-hangs-{:x}", rand::random::<u64>()));
+        fs::create_dir_all(home.join("run")).unwrap();
+        let mut hung = Command::new("sleep").arg("600").spawn().unwrap();
+        let pid = hung.id().to_string();
+        assert!(ok(Command::new("kill").args(["-STOP", &pid])));
+        fs::write(home.join("run/mehd.pid"), &pid).unwrap();
+        let listens = UnixListener::bind(home.join("run/mehd.sock")).unwrap();
+        let ends = thread::spawn(move || {
+            let end = hung.wait().unwrap();
+            drop(listens);
+            end
+        });
+        stop_within(Duration::from_secs(2), &Home(home.clone()));
+        assert!(!is_running(&pid));
+        assert_eq!(ends.join().unwrap().signal(), Some(9));
+        fs::remove_dir_all(home).unwrap();
+    }
 
     #[test]
     fn odd_paths_survive_service_files() {
