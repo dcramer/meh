@@ -33,11 +33,11 @@ use meh_client::{
     link::{Asked, Link},
     notes,
     pleasantries::{Moment, say},
-    prefs::{self, Look},
     sidebar::{self, Page, Showing, State},
     subthreads,
     tabs::local_port,
 };
+use meh_desktop::prefs::{self, Look};
 use meh_link::api::{Index, ThreadCommand, UsageReport, for_thread};
 use meh_proto::{
     content::{Block, Data},

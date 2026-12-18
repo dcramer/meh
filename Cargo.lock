@@ -5683,6 +5683,7 @@ dependencies = [
  "gtk",
  "ksni",
  "meh-client",
+ "meh-desktop",
  "meh-extensions",
  "meh-link",
  "meh-pages",
@@ -5721,6 +5722,24 @@ dependencies = [
  "meh-link",
  "meh-proto",
  "meh-telemetry",
+ "rand 0.10.5",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "ts-rs",
+]
+
+[[package]]
+name = "meh-desktop"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "meh-client",
+ "meh-link",
+ "meh-proto",
+ "meh-telemetry",
  "mehd",
  "rand 0.10.5",
  "serde",
@@ -5729,7 +5748,6 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tracing",
- "ts-rs",
 ]
 
 [[package]]

@@ -7,7 +7,8 @@ use crate::{
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::*;
-use meh_client::{pleasantries::Moment, prefs, sidebar::State};
+use meh_client::{pleasantries::Moment, sidebar::State};
+use meh_desktop::prefs;
 
 const MARKS: [(State, bool, &str); 7] = [
     (State::Working, true, "Working"),

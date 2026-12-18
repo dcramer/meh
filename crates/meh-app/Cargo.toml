@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 meh-client.workspace = true
+meh-desktop.workspace = true
 meh-extensions.workspace = true
 meh-link.workspace = true
 meh-pages.workspace = true

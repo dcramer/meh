@@ -14,12 +14,15 @@ use gpui_kit::{
 };
 use meh_client::{
     devices,
-    installer::Installer,
     reach::{self, Reach},
+    words,
+};
+use meh_desktop::{
+    installer::Installer,
     setup::{self, Joining, LocalError},
     ssh,
     standing::Standing,
-    words, wsl,
+    wsl,
 };
 use meh_link::{
     api::{NewCode, WorkerInfo},

@@ -9,9 +9,10 @@ use crate::{
     ui::{self, Weight, sentence, text},
 };
 use gpui_kit::*;
-use meh_client::{
+use meh_client::{devices, link, words};
+use meh_desktop::{
     catching_up::{CatchUp, Here},
-    devices, link, setup, words, wsl,
+    moving, setup, wsl,
 };
 use meh_link::{
     api::Index,
@@ -187,7 +188,7 @@ impl Shell {
         if let Some(setup) = &mut self.setup {
             setup.trouble = None;
         }
-        let asked = link.become_worker(there.0.clone(), there.1.clone(), catches_up);
+        let asked = moving::become_worker(&link, there.0.clone(), there.1.clone(), catches_up);
         self.ask_either(asked, window, cx, move |shell, joined, window, cx| {
             let new = there.0.gateway_name.clone();
             match joined {
@@ -228,7 +229,7 @@ impl Shell {
         if let Some(setup) = &mut self.setup {
             setup.trouble = None;
         }
-        let asked = link.let_join(there, key, catches_up);
+        let asked = moving::let_join(&link, there, key, catches_up);
         self.ask_either(asked, window, cx, move |shell, joined, window, cx| {
             let is_open = shell.bring().is_some();
             match joined {
@@ -295,7 +296,7 @@ impl Shell {
         if let Some(setup) = &mut self.setup {
             setup.trouble = None;
         }
-        let asked = link.move_out(there.clone(), key, catches_up);
+        let asked = moving::move_out(&link, there.clone(), key, catches_up);
         let before = link.paired().clone();
         cx.spawn(async move |shell, cx| {
             let moved = asked.await;

@@ -12,11 +12,11 @@ use crate::{
 };
 use gpui_kit::{component::input::InputState, *};
 use meh_client::{
-    browser::Door,
     compose::{self, Presence, presence},
     link::Asked,
-    setup, words,
+    words,
 };
+use meh_desktop::{browser::Door, setup};
 use meh_link::{
     api::{FoundAccount, Hidden, for_worker},
     place,

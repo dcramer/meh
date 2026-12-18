@@ -7,7 +7,8 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::{prefs::Look, words};
+use meh_client::words;
+use meh_desktop::prefs::Look;
 use meh_link::{
     api::for_worker,
     release::{VERSION, name_and_commit},

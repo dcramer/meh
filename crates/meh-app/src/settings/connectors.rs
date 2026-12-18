@@ -12,13 +12,13 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    browser::Door,
     connectors::{self, Found, Row as Connector},
     link::Link,
     servers,
     sidebar::Page,
     words,
 };
+use meh_desktop::browser::Door;
 use meh_link::{
     api::{FoundServer, for_worker},
     client::ClientError,

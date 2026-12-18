@@ -1,12 +1,20 @@
 use crate::{
     carried::Carried,
-    devices::{self, went_back},
+    newer::{self, went_back},
 };
-use meh_link::api::Index;
+use meh_client::{
+    devices::Percent,
+    link::{Asked, Link},
+};
+use meh_link::{
+    api::{BuildPart, BuildTaken, Index, OfferBuilds, Offered, for_worker},
+    build::{Build, MOST_REPEATS, PART},
+    client::ClientError,
+    pairing::Bytes,
+};
 use meh_proto::id::DeviceId;
 use std::time::Duration;
-
-pub type Percent = u8;
+use tracing::{Instrument, Span, field::Empty};
 
 pub const REST: Duration = Duration::from_secs(10 * 60);
 const STEP: Percent = 5;
@@ -77,14 +85,14 @@ impl Giving {
         let give = match index.handouts {
             Some(_) => (is_new || has_rested).then(|| Give::Offer(carried.to_vec())),
             None => {
-                let new = devices::to_send(index, gateway, carried);
+                let new = newer::to_send(index, gateway, carried);
                 let is_wanted = new.is_some_and(|new| {
                     let info = &index.workers[&gateway];
                     let is_newer = new.build.version() > info.release.parse().ok();
                     let is_automatic = !index.state.no_updates && has_rested && is_newer;
                     self.is_asked || (is_automatic && !went_back(info, &new.build))
                 });
-                let packed = devices::unpacks(index, gateway);
+                let packed = newer::unpacks(index, gateway);
                 let new = new.filter(|_| is_wanted).cloned();
                 new.map(|carried| Give::Directly { carried, packed })
             }
@@ -114,10 +122,104 @@ impl Giving {
     }
 }
 
+pub fn give(
+    link: &Link,
+    give: Give,
+    asked_for: Option<DeviceId>,
+    has_taken: impl Fn(Percent) + Send + Sync + 'static,
+) -> Asked<()> {
+    let to = link.clone();
+    let span = tracing::info_span!(
+        "give_builds",
+        sentry.op = "meh.give_builds",
+        sentry.name = "give the gateway a newer mehd",
+        otel.status_code = Empty,
+        "error.type" = Empty,
+        meh.bytes = Empty,
+    );
+    let giving = async move {
+        let given = match give {
+            Give::Offer(carried) => offer(&to, carried, asked_for, has_taken).await,
+            Give::Directly { carried, packed } => {
+                send_directly(&to, &carried, packed, has_taken).await
+            }
+        };
+        if given.is_err() {
+            meh_telemetry::failed(&Span::current(), "not_given");
+        }
+        given
+    };
+    link.run(giving.instrument(span))
+}
+
+async fn offer(
+    link: &Link,
+    carried: Vec<Carried>,
+    asked_for: Option<DeviceId>,
+    has_taken: impl Fn(Percent),
+) -> Result<(), ClientError> {
+    let builds = carried.iter().map(|it| it.build.clone()).collect();
+    let offer = OfferBuilds { builds, asked_for };
+    let Offered { wants } = link.offer_builds(offer).await?;
+    let find = |sum: &String| carried.iter().find(|it| it.build.sum == *sum);
+    let wanted: Vec<_> = wants.iter().filter_map(find).collect();
+    let whole: u64 = wanted.iter().map(|it| it.build.size).sum();
+    Span::current().record("meh.bytes", whole);
+    let mut before = 0;
+    for carried in wanted {
+        let Build { sum, size, .. } = &carried.build;
+        let mut parts = carried.open().await.map_err(ClientError::NoBuild)?;
+        let (mut at, mut repeats) = (0, 0);
+        while at < *size {
+            has_taken(percent(before + at, whole));
+            let bytes = parts.packed(at).await.map_err(ClientError::NoBuild)?;
+            let (bytes, packed) = (Bytes(bytes), true);
+            let part = BuildPart { at, bytes, packed };
+            let taken: BuildTaken = link.send_part(sum, part).await?;
+            repeats += u32::from(taken.at <= at);
+            if repeats > MOST_REPEATS {
+                let why = std::io::Error::other("the gateway didn't take all of it");
+                return Err(ClientError::NoBuild(why));
+            }
+            at = taken.at;
+        }
+        before += size;
+        has_taken(percent(before, whole));
+    }
+    Ok(())
+}
+
+async fn send_directly(
+    link: &Link,
+    carried: &Carried,
+    packed: bool,
+    has_taken: impl Fn(Percent),
+) -> Result<(), ClientError> {
+    let gateway = link.paired().gateway;
+    let build = carried.build.clone();
+    let whole = build.size;
+    let mut parts = carried.open().await.map_err(ClientError::NoBuild)?;
+    let begin = for_worker::TakeBuild { build };
+    link.ask_worker(gateway, begin).await?;
+    let mut at = 0;
+    while at < whole {
+        let bytes = match packed {
+            true => parts.packed(at).await,
+            false => parts.plain(at).await,
+        };
+        let bytes = Bytes(bytes.map_err(ClientError::NoBuild)?);
+        let take = for_worker::TakePart { at, bytes, packed };
+        link.ask_worker(gateway, take).await?;
+        at = whole.min(at + PART as u64);
+        has_taken(percent(at, whole));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::devices::tests::{Bench, carries};
+    use crate::newer::tests::{Bench, carries};
     use meh_link::api::NewVersion;
     use std::collections::BTreeMap;
 

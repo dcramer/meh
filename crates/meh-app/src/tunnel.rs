@@ -1,4 +1,5 @@
-use meh_client::{link::Link, prefs::Prefs};
+use meh_client::link::Link;
+use meh_desktop::prefs::Prefs;
 use meh_link::api::DEFAULT_PORT;
 use std::{collections::BTreeMap, process::Stdio, time::Duration};
 use tokio::{process::Command, runtime::Handle, task::JoinHandle};
@@ -75,7 +76,7 @@ async fn carry(host: String, gateway: String) {
     loop {
         let started = std::time::Instant::now();
         let mut ssh = std::process::Command::new("ssh");
-        meh_client::without_window(&mut ssh);
+        meh_desktop::without_window(&mut ssh);
         let mut ssh = Command::from(ssh);
         ssh.args(arguments(&host, &gateway))
             .stdin(Stdio::piped())
@@ -105,7 +106,7 @@ mod tests {
 
     #[test]
     fn a_host_is_never_an_option() {
-        use meh_client::ssh::is_host;
+        use meh_desktop::ssh::is_host;
         assert!(is_host("dana@cloud-01"));
         for bad in ["", "-oProxyCommand=x", "a b"] {
             assert!(!is_host(bad), "{bad}");

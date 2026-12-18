@@ -13,7 +13,7 @@ use gpui_kit::{
     component::input::{Input, InputState},
     *,
 };
-use meh_client::{
+use meh_desktop::{
     setup::{self, Joining},
     ssh::{self, Doing, Goal, Kind, News, Question, Reached, SshError},
 };

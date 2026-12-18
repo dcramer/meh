@@ -1,11 +1,11 @@
 use crate::{
     carried::Carried,
-    devices,
-    giving::Give,
-    link::Link,
+    giving::{self, Give},
+    newer,
     setup::{self, LocalError},
     wsl,
 };
+use meh_client::link::Link;
 use meh_link::{
     api::{Index, WorkerInfo, for_worker},
     client::ClientError,
@@ -115,8 +115,8 @@ async fn catch_up(
         return Err(refused(why));
     }
     let before = index.workers.get(&own).cloned().unwrap_or_default();
-    let packed = devices::unpacks(&index, own);
-    let newer = devices::that_fits(&index, own, carried).cloned();
+    let packed = newer::unpacks(&index, own);
+    let newer = newer::that_fits(&index, own, carried).cloned();
     let gives = newer.map(|carried| match index.handouts {
         Some(_) => Give::Offer(vec![carried]),
         None => Give::Directly { carried, packed },
@@ -124,7 +124,7 @@ async fn catch_up(
     let mut why =
         "this app has no newer one that fits it. Update it there, then try again".to_owned();
     let given = match gives {
-        Some(give) => match link.give(give, Some(own), |_| {}).await {
+        Some(give) => match giving::give(link, give, Some(own), |_| {}).await {
             Ok(()) => true,
             Err(ClientError::Refused {
                 status: 409,
@@ -252,7 +252,7 @@ fn why_it_wasnt_handed_out(index: &Index, own: DeviceId) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::link::Network;
+    use meh_client::link::Network;
     use meh_link::{
         api::NewVersion, build::Running, client::Paired, keys::DeviceKey, pairing::Bytes,
         tls::GatewayCertificate,

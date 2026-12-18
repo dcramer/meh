@@ -1,4 +1,8 @@
-use meh_client::{carried::Carried, giving::Give, link::Link};
+use meh_client::link::Link;
+use meh_desktop::{
+    carried::Carried,
+    giving::{self, Give},
+};
 use meh_link::{
     api::{Order, Report, What, WorkerCommand, WorkerInfo, for_worker::TakePart, order},
     build::{Build, PART, Running, sum_of, unpack},
@@ -117,7 +121,9 @@ async fn an_app_gives_what_the_gateway_wants_and_can_go() {
     let link = Link::new(paired.unwrap().0, key, Handle::current()).unwrap();
 
     let old = Give::Offer(vec![place.carries(KIND, "0.9.0")]);
-    let refused = link.give(old, Some(own), |_| {}).await.unwrap_err();
+    let refused = giving::give(&link, old, Some(own), |_| {})
+        .await
+        .unwrap_err();
     let is_no = matches!(refused, ClientError::Refused { status: 409, .. });
     assert!(is_no, "{refused}");
 
@@ -125,12 +131,12 @@ async fn an_app_gives_what_the_gateway_wants_and_can_go() {
     let percents = Arc::new(Mutex::new(vec![]));
     let heard = percents.clone();
     let give = Give::Offer(carried.to_vec());
-    let given = link.give(give.clone(), None, move |percent| {
+    let given = giving::give(&link, give.clone(), None, move |percent| {
         heard.lock().unwrap().push(percent);
     });
     given.await.unwrap();
     assert_eq!(*percents.lock().unwrap(), [0, 49, 99, 100], "only its own");
-    link.give(give, None, |_| panic!("it has that one"))
+    giving::give(&link, give, None, |_| panic!("it has that one"))
         .await
         .unwrap();
     drop(link);

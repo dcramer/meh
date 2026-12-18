@@ -10,11 +10,11 @@ use meh_client::{
     frames,
     holds::Held,
     link::{Following, Link, Since},
-    prefs::Place,
     sending::Sending,
     subthreads,
     tabs::Things,
 };
+use meh_desktop::prefs::Place;
 use meh_link::api::{SuggestionAct, ThreadNews, TurnPage};
 use meh_proto::{
     content::{Block, Data},

@@ -18,7 +18,6 @@ use meh_client::{
     compose::{self, Start},
     limits,
     pleasantries::{Moment, say},
-    prefs,
     sending::{self, Unconfirmed, is_starting},
     sidebar,
     words::{self, Room},
@@ -101,7 +100,7 @@ impl Composer {
 pub fn draft_key(at: At) -> Option<String> {
     match at {
         At::Thread(thread) => Some(thread.to_string()),
-        At::New(_) => Some(prefs::NEW.to_owned()),
+        At::New(_) => Some(compose::NEW.to_owned()),
         _ => None,
     }
 }

@@ -442,7 +442,7 @@ pub fn folder_of(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::now_ms;
+    use meh_client::now_ms;
     use meh_link::shared::Profile;
     use meh_proto::{
         id::{ProfileId, ProjectId},

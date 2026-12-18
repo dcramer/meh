@@ -10,9 +10,11 @@ use meh_client::{
     crowd::Crowd,
     devices,
     link::{Asked, Link, Network, Told},
-    prefs::{Folder, Prefs},
     reach::Reach,
     sending::Starting,
+};
+use meh_desktop::{
+    prefs::{Folder, Prefs},
     setup,
     updater::Updater,
     wsl,
@@ -745,7 +747,7 @@ impl Hub {
         }
     }
 
-    pub fn set_look(&mut self, choice: meh_client::prefs::Look, cx: &mut Context<Self>) {
+    pub fn set_look(&mut self, choice: meh_desktop::prefs::Look, cx: &mut Context<Self>) {
         self.remember(cx, |prefs| prefs.look = choice);
         look::apply(choice, cx);
     }

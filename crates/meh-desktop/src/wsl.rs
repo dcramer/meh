@@ -296,7 +296,7 @@ mod tests {
     fn a_system_joins_at_the_first_address_that_answers() {
         let home = new_home();
         let mehd = home.join("mehd");
-        let device = DeviceId::made_at(crate::now_ms());
+        let device = DeviceId::made_at(meh_client::now_ms());
         let gateway = DeviceId::made_at(1);
         let to = Joining {
             gateway,
@@ -369,7 +369,7 @@ echo "Joined atlas""#;
 
     #[cfg(unix)]
     fn new_home() -> std::path::PathBuf {
-        let name = format!("meh-wsl-{}", DeviceId::made_at(crate::now_ms()));
+        let name = format!("meh-wsl-{}", DeviceId::made_at(meh_client::now_ms()));
         std::env::temp_dir().join(name)
     }
 
@@ -563,8 +563,8 @@ echo "Joined atlas""#;
         assert!(is_gateway());
         assert_eq!(run("keep").stdout, b"running\n");
 
-        let device = DeviceId::made_at(crate::now_ms());
-        let paired = DeviceId::made_at(crate::now_ms());
+        let device = DeviceId::made_at(meh_client::now_ms());
+        let paired = DeviceId::made_at(meh_client::now_ms());
         let its = Paired {
             device: paired,
             gateway: DeviceId::made_at(1),

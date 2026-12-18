@@ -6,10 +6,8 @@ use crate::{
 };
 use flate2::read::GzDecoder;
 use gpui_kit::*;
-use meh_client::{
-    licenses::{BUILT_ON, Credit, DOWNLOADED, INSTALLED, Kind, Licenses, TYPE},
-    words,
-};
+use meh_client::words;
+use meh_desktop::licenses::{BUILT_ON, Credit, DOWNLOADED, INSTALLED, Kind, Licenses, TYPE};
 use std::sync::LazyLock;
 
 pub const CHANGELOG: &str = "https://github.com/dcramer/meh/releases";

@@ -11,6 +11,8 @@ use meh_proto::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+pub const NEW: &str = "new";
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Start {
     pub on: Option<Where>,

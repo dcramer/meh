@@ -115,7 +115,7 @@ mod tests {
     use meh_proto::id::DeviceId;
 
     fn folder(name: &str) -> Folder {
-        let name = format!("meh-{name}-{}", DeviceId::made_at(crate::now_ms()));
+        let name = format!("meh-{name}-{}", DeviceId::made_at(meh_client::now_ms()));
         Folder(std::env::temp_dir().join(name))
     }
 

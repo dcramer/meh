@@ -8,7 +8,7 @@ use crate::{
     ui::{self, Weight},
 };
 use gpui_kit::*;
-use meh_client::giving::Percent;
+use meh_client::devices::Percent;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Leaving {

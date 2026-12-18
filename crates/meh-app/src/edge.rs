@@ -5,7 +5,7 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::prefs;
+use meh_desktop::prefs;
 
 const NARROWEST_PANEL: f32 = 300.;
 const NARROWEST_SIDEBAR: f32 = 240.;

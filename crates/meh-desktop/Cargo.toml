@@ -1,0 +1,27 @@
+[package]
+name = "meh-desktop"
+description = "What only the desktop app knows and does, apart from drawing it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+axum.workspace = true
+meh-client.workspace = true
+meh-link.workspace = true
+meh-proto.workspace = true
+meh-telemetry.workspace = true
+tracing.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+
+[dev-dependencies]
+mehd = { path = "../mehd" }

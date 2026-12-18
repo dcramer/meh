@@ -1,9 +1,9 @@
 use crate::{
     carried::Carried,
-    link::Following,
     setup::{Joining, link_in},
     without_window,
 };
+use meh_client::link::Following;
 use meh_link::{client, pairing::Code, release::Version};
 use meh_proto::id::DeviceId;
 use serde::{Deserialize, Serialize};

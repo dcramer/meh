@@ -1,10 +1,4 @@
-use crate::{
-    carried::Carried,
-    catching_up::{CatchUp, Stuck},
-    copies::TURNS_AT_FIRST,
-    giving::{Give, Percent, percent},
-    now_ms,
-};
+use crate::{copies::TURNS_AT_FIRST, now_ms};
 use meh_link::{
     answer::Request,
     api::{
@@ -15,11 +9,9 @@ use meh_link::{
         ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, WantCode, WorkerCommand,
         for_thread, for_worker, order,
     },
-    build::{Build, MOST_REPEATS, PART},
-    client::{Client, ClientError, Paired, can_reach},
+    client::{Client, ClientError, Paired},
     keys::DeviceKey,
     pairing::Bytes,
-    release::Version,
     search::{Results, Search},
     shared::{Change, Op, Signed, State},
 };
@@ -34,9 +26,8 @@ use meh_proto::{
 };
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     sync::{Arc, Mutex},
-    time::Duration,
 };
 use tokio::{
     runtime::{Handle, Runtime},
@@ -52,49 +43,6 @@ mod surroundings;
 use absence::Absence;
 use patience::Patience;
 
-async fn step_in(old: &Client, new: &Client) -> std::result::Result<DeviceId, Stuck> {
-    let code = new.post::<NewCode>("/v1/codes", &WantCode::default()).await;
-    let code = code.map_err(|error| didnt_move(error, new.paired()))?;
-    let mut addresses = new.paired().addresses.clone();
-    addresses.extend(code.addresses);
-    let mut known = BTreeSet::new();
-    addresses.retain(|address| known.insert(address.clone()));
-    let ask = BecomeWorker {
-        of: new.paired().gateway,
-        addresses,
-        code: code.code,
-    };
-    let joined = old.post::<DeviceId>("/v1/gateway/worker", &ask).await;
-    let joined = joined.map_err(|error| didnt_move(error, old.paired()))?;
-    for wait in WAITS {
-        let index = new.get::<Index>("/v1/index").await;
-        let is_there = |index: Index| index.workers.get(&joined).is_some_and(|it| it.online);
-        if index.is_ok_and(is_there) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_secs(wait)).await;
-    }
-    Ok(joined)
-}
-
-const WAITS: [u64; 5] = [0, 1, 2, 5, 10];
-
-fn didnt_move(error: ClientError, at: &Paired) -> Stuck {
-    let name = at.gateway_name.clone();
-    let message = match error {
-        ClientError::Refused { status: 404, .. } => {
-            let gateway = at.gateway;
-            return Stuck::Older { gateway, name };
-        }
-        ClientError::Unreachable { address } => {
-            format!("this app can't reach {name} at {address}")
-        }
-        ClientError::Lost => format!("the connection to {name} was lost"),
-        error => return error.into(),
-    };
-    ClientError::Refused { status: 0, message }.into()
-}
-
 fn didnt_add(error: ClientError, at: &Paired) -> ClientError {
     match error {
         ClientError::Refused { status: 404, .. } => ClientError::Refused {
@@ -103,49 +51,6 @@ fn didnt_add(error: ClientError, at: &Paired) -> ClientError {
         },
         error => error,
     }
-}
-
-async fn release_of(client: &Client) -> std::result::Result<Option<Version>, Stuck> {
-    let index = client.get::<Index>("/v1/index").await;
-    let index = index.map_err(|error| didnt_move(error, client.paired()))?;
-    let own = index.workers.get(&client.paired().gateway);
-    Ok(own.and_then(|own| own.release.parse().ok()))
-}
-
-async fn hand_over(old: &Client, new: &Client) -> std::result::Result<Moved, Stuck> {
-    let (from, there) = (old.paired(), new.paired());
-    if release_of(new).await? < release_of(old).await? {
-        return Err(Stuck::Older {
-            gateway: there.gateway,
-            name: there.gateway_name.clone(),
-        });
-    }
-    let from_here = Expect { from: from.gateway };
-    let expected = new.post::<Expected>("/v1/gateway/expect", &from_here).await;
-    let expected = expected.map_err(|error| didnt_move(error, there))?;
-    let to = expected.to.gateway;
-    match old.post("/v1/gateway/out", &expected).await {
-        Err(ClientError::Moved(moved)) if moved.gateway == to => Ok(*moved),
-        Err(error @ (ClientError::Lost | ClientError::Unreachable { .. })) => {
-            match who_is_it_now(old).await? {
-                Some(moved) if moved.gateway == to => Ok(moved),
-                _ => Err(didnt_move(error, from)),
-            }
-        }
-        moved => moved.map_err(|error| didnt_move(error, from)),
-    }
-}
-
-async fn who_is_it_now(old: &Client) -> Result<Option<Moved>> {
-    for wait in WAITS {
-        tokio::time::sleep(Duration::from_secs(wait)).await;
-        match old.get::<Index>("/v1/index").await {
-            Ok(_) => return Ok(None),
-            Err(ClientError::Moved(moved)) => return Ok(Some(*moved)),
-            Err(_) => {}
-        }
-    }
-    Err(ClientError::Lost)
 }
 
 pub async fn forget_this_app(there: Paired, key: DeviceKey) -> Result<()> {
@@ -258,7 +163,7 @@ impl Drop for Receiving {
 }
 
 impl<T: Send + 'static> Following<T> {
-    pub(crate) fn start<F: Future<Output = ()> + Send + 'static>(
+    pub fn start<F: Future<Output = ()> + Send + 'static>(
         runtime: &Handle,
         run: impl FnOnce(UnboundedSender<T>) -> F,
     ) -> Self {
@@ -626,52 +531,20 @@ impl Link {
         self.get("/v1/index".into())
     }
 
-    pub fn move_gateway(&self, to: DeviceId, name: String) -> Asked<Moved> {
-        let link = self.clone();
-        self.ask(async move {
-            let there = link.ask_worker_now(to, for_worker::CouldHost {}).await?;
-            if !can_reach(&there.addresses).await {
-                let at = there.addresses.join(" or ");
-                let message = format!("this app can't reach {name} at {at}, so nothing changed");
-                return Err(ClientError::Refused { status: 0, message });
-            }
-            link.client.post("/v1/gateway", &MoveGateway { to }).await
-        })
+    pub fn hand_gateway_to(&self, to: DeviceId) -> Asked<Moved> {
+        self.post("/v1/gateway".into(), MoveGateway { to })
     }
 
-    pub fn move_out(&self, there: Paired, key: DeviceKey, catches_up: CatchUp) -> Asked<Moved> {
-        let (old, runtime) = (self.clone(), self.runtime.clone());
-        self.ask(async move {
-            let new = Self::new(there, key, runtime)?;
-            let both = [old.clone(), new.clone()];
-            let hand_over = || hand_over(&old.client, &new.client);
-            catches_up.until_done(both, hand_over).await
-        })
+    pub fn expect_gateway(&self, from: DeviceId) -> Asked<Expected> {
+        self.post("/v1/gateway/expect".into(), Expect { from })
     }
 
-    pub fn become_worker(
-        &self,
-        there: Paired,
-        key: DeviceKey,
-        catches_up: CatchUp,
-    ) -> Asked<DeviceId> {
-        let (old, runtime) = (self.clone(), self.runtime.clone());
-        self.ask(async move {
-            let new = Self::new(there, key, runtime)?;
-            let both = [old.clone(), new.clone()];
-            let step_in = || step_in(&old.client, &new.client);
-            catches_up.until_done(both, step_in).await
-        })
+    pub fn move_out_to(&self, expected: Expected) -> Asked<Moved> {
+        self.post("/v1/gateway/out".into(), expected)
     }
 
-    pub fn let_join(&self, there: Paired, key: DeviceKey, catches_up: CatchUp) -> Asked<DeviceId> {
-        let (new, runtime) = (self.clone(), self.runtime.clone());
-        self.ask(async move {
-            let old = Self::new(there, key, runtime)?;
-            let both = [old.clone(), new.clone()];
-            let step_in = || step_in(&old.client, &new.client);
-            catches_up.until_done(both, step_in).await
-        })
+    pub fn work_for(&self, another: BecomeWorker) -> Asked<DeviceId> {
+        self.post("/v1/gateway/worker".into(), another)
     }
 
     pub fn new_code(&self) -> Asked<NewCode> {
@@ -778,99 +651,12 @@ impl Link {
         self.ask(async move { client.tell_worker(worker, &command).await })
     }
 
-    pub fn give(
-        &self,
-        give: Give,
-        asked_for: Option<DeviceId>,
-        has_taken: impl Fn(Percent) + Send + Sync + 'static,
-    ) -> Asked<()> {
-        let link = self.clone();
-        let span = tracing::info_span!(
-            "give_builds",
-            sentry.op = "meh.give_builds",
-            sentry.name = "give the gateway a newer mehd",
-            otel.status_code = Empty,
-            "error.type" = Empty,
-            meh.bytes = Empty,
-        );
-        let giving = async move {
-            let given = match give {
-                Give::Offer(carried) => link.offer(carried, asked_for, has_taken).await,
-                Give::Directly { carried, packed } => {
-                    link.send_directly(&carried, packed, has_taken).await
-                }
-            };
-            if given.is_err() {
-                meh_telemetry::failed(&Span::current(), "not_given");
-            }
-            given
-        };
-        self.ask(giving.instrument(span))
+    pub fn offer_builds(&self, offer: OfferBuilds) -> Asked<Offered> {
+        self.post("/v1/builds".into(), offer)
     }
 
-    async fn offer(
-        &self,
-        carried: Vec<Carried>,
-        asked_for: Option<DeviceId>,
-        has_taken: impl Fn(Percent),
-    ) -> Result<()> {
-        let builds = carried.iter().map(|it| it.build.clone()).collect();
-        let offer = OfferBuilds { builds, asked_for };
-        let Offered { wants } = self.client.post("/v1/builds", &offer).await?;
-        let find = |sum: &String| carried.iter().find(|it| it.build.sum == *sum);
-        let wanted: Vec<_> = wants.iter().filter_map(find).collect();
-        let whole: u64 = wanted.iter().map(|it| it.build.size).sum();
-        Span::current().record("meh.bytes", whole);
-        let mut before = 0;
-        for carried in wanted {
-            let Build { sum, size, .. } = &carried.build;
-            let path = format!("/v1/builds/{sum}");
-            let mut parts = carried.open().await.map_err(ClientError::NoBuild)?;
-            let (mut at, mut repeats) = (0, 0);
-            while at < *size {
-                has_taken(percent(before + at, whole));
-                let bytes = parts.packed(at).await.map_err(ClientError::NoBuild)?;
-                let (bytes, packed) = (Bytes(bytes), true);
-                let part = BuildPart { at, bytes, packed };
-                let taken: BuildTaken = self.client.post(&path, &part).await?;
-                repeats += u32::from(taken.at <= at);
-                if repeats > MOST_REPEATS {
-                    let why = std::io::Error::other("the gateway didn't take all of it");
-                    return Err(ClientError::NoBuild(why));
-                }
-                at = taken.at;
-            }
-            before += size;
-            has_taken(percent(before, whole));
-        }
-        Ok(())
-    }
-
-    async fn send_directly(
-        &self,
-        carried: &Carried,
-        packed: bool,
-        has_taken: impl Fn(Percent),
-    ) -> Result<()> {
-        let gateway = self.paired().gateway;
-        let build = carried.build.clone();
-        let whole = build.size;
-        let mut parts = carried.open().await.map_err(ClientError::NoBuild)?;
-        let begin = for_worker::TakeBuild { build };
-        self.ask_worker_now(gateway, begin).await?;
-        let mut at = 0;
-        while at < whole {
-            let bytes = match packed {
-                true => parts.packed(at).await,
-                false => parts.plain(at).await,
-            };
-            let bytes = Bytes(bytes.map_err(ClientError::NoBuild)?);
-            let take = for_worker::TakePart { at, bytes, packed };
-            self.ask_worker_now(gateway, take).await?;
-            at = whole.min(at + PART as u64);
-            has_taken(percent(at, whole));
-        }
-        Ok(())
+    pub fn send_part(&self, sum: &str, part: BuildPart) -> Asked<BuildTaken> {
+        self.post(format!("/v1/builds/{sum}"), part)
     }
 
     pub fn update_devices(
@@ -1038,27 +824,6 @@ mod tests {
         };
         assert_eq!(said(404), "maximus needs a newer mehd for this");
         assert_eq!(said(409), "no");
-    }
-
-    #[test]
-    fn a_move_that_didnt_happen_says_which_end_stopped_it() {
-        let at = maximus();
-        let said = |error| ClientError::from(didnt_move(error, &at)).to_string();
-        let old = ClientError::Refused {
-            status: 404,
-            message: "the gateway doesn't know that request".into(),
-        };
-        assert!(said(old).starts_with("maximus has an older mehd"));
-        let address = "10.9.0.2:7433".to_owned();
-        assert_eq!(
-            said(ClientError::Unreachable { address }),
-            "this app can't reach maximus at 10.9.0.2:7433"
-        );
-        let busy = ClientError::Refused {
-            status: 409,
-            message: "atlas is running a thread".into(),
-        };
-        assert_eq!(said(busy), "atlas is running a thread");
     }
 
     #[test]

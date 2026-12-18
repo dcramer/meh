@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const NEW: &str = meh_client::prefs::NEW;
+pub const NEW: &str = meh_client::compose::NEW;
 pub const GIVE_UP_MINUTES: u64 = 10;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

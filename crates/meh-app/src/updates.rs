@@ -5,10 +5,10 @@ use crate::{
     ui::{self, Weight, sentence},
 };
 use gpui_kit::*;
-use meh_client::{
+use meh_client::devices::Asked;
+use meh_desktop::{
     carried::{self, Carried},
-    devices::Asked,
-    giving::{Giving, REST},
+    giving::{self, Giving, REST},
     updater::{Prepared, Then, UpdateError, Updater},
 };
 use meh_link::{
@@ -136,7 +136,7 @@ impl Hub {
             return;
         };
         let (tells, mut told) = unbounded_channel();
-        let given = link.give(give, None, move |percent| {
+        let given = giving::give(&link, give, None, move |percent| {
             let _ = tells.send(percent);
         });
         cx.spawn(async move |hub, cx| {

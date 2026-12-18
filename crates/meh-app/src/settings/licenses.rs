@@ -14,10 +14,8 @@ use gpui_kit::{
     },
     *,
 };
-use meh_client::{
-    licenses::{Package, without_centering},
-    words,
-};
+use meh_client::words;
+use meh_desktop::licenses::{Package, without_centering};
 use std::collections::BTreeSet;
 
 const DRAWN_BEYOND_THE_EDGES: Pixels = px(400.);

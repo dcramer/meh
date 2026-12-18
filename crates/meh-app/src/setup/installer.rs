@@ -3,7 +3,7 @@ use crate::{
     ui::{busy, sentence, trouble_line},
 };
 use gpui_kit::*;
-use meh_client::{carried, installer::Installer};
+use meh_desktop::{carried, installer::Installer};
 
 impl Shell {
     pub fn open_installer(&mut self, cx: &mut Context<Self>) {

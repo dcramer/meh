@@ -19,11 +19,11 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Sizable as _, input::Input};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::{
-    find::is_many,
+use meh_client::{find::is_many, words};
+use meh_desktop::{
     setup::{self, Offer},
     standing::Standing,
-    words, wsl,
+    wsl,
 };
 use meh_link::{api::WorkerInfo, client};
 use meh_proto::id::DeviceId;

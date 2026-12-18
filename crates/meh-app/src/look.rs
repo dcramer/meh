@@ -1,5 +1,5 @@
 use gpui_kit::{component::Theme, *};
-use meh_client::prefs;
+use meh_desktop::prefs;
 
 #[derive(Clone, Copy)]
 pub struct Look {

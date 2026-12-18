@@ -4,7 +4,7 @@ use crate::{
     ui::{busy, sentence, text, trouble_line},
 };
 use gpui_kit::*;
-use meh_client::{
+use meh_desktop::{
     setup,
     standing::{ItsGateway, Standing},
 };

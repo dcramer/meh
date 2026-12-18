@@ -30,11 +30,14 @@ use gpui_kit::{
 };
 use meh_client::{
     compose::{self, Presence},
+    words,
+};
+use meh_desktop::{
     installer::Installer,
     setup::{self, Offer},
     ssh,
     standing::Standing,
-    words, wsl,
+    wsl,
 };
 use meh_link::{
     api::{

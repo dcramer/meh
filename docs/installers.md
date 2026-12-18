@@ -43,7 +43,7 @@ the Linux app and its menu entry.
 - **Every macOS program is signed by the same Apple team,** also the mehd that updates download.
   macOS remembers what people allowed by that signature.
 - **The app carries every kind of mehd,** so nothing it sets up needs meh.tools. It sends mehd through SSH or
-  into WSL, or serves it to the command it shows, from [`installer.rs`](../crates/meh-client/src/installer.rs).
+  into WSL, or serves it to the command it shows, from [`installer.rs`](../crates/meh-desktop/src/installer.rs).
   That command pins the app's key, so nobody else can answer it.
 - **An app you build yourself on Linux carries them all too.** [`mehd.sh`](../scripts/mehd.sh) builds them, with
   [Zig](https://ziglang.org) as the C compiler and linker. Linking for macOS only takes the names of the
@@ -75,7 +75,7 @@ the Linux app and its menu entry.
 | **mehd** | It replaces its own file, and goes back if the new one doesn't work |
 
 The app also offers the mehd it comes with to the gateway, one of each kind, and sends the ones it wants. That's all the
-app does: [`giving.rs`](../crates/meh-client/src/giving.rs). The gateway keeps the newest of each kind in `~/.meh/builds`,
+app does: [`giving.rs`](../crates/meh-desktop/src/giving.rs). The gateway keeps the newest of each kind in `~/.meh/builds`,
 and [`handing.rs`](../crates/mehd/src/gateway/handing.rs) has every rule for who gets one, when, after whom, and who wins
 when meh.tools has one too. [`builds.rs`](../crates/mehd/src/gateway/builds.rs) takes them in and sends them on. The
 gateway gets its own over the same link as any worker, so the same trial decides if it works.
@@ -88,7 +88,7 @@ kind of computer also has to start and say the version it was offered as, or the
 A gateway from before this has no `handouts` in its index. The app sends that one its own kind directly, and nothing to
 workers.
 
-The app's part is in [`updater.rs`](../crates/meh-client/src/updater.rs), and mehd's in
+The app's part is in [`updater.rs`](../crates/meh-desktop/src/updater.rs), and mehd's in
 [`update.rs`](../crates/mehd/src/update.rs) and [`trial.rs`](../crates/mehd/src/update/trial.rs).
 [Updates](https://meh.tools/docs/updates/) in the docs says what people see.
 

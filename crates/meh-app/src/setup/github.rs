@@ -4,7 +4,7 @@ use crate::{
     ui::{self, Weight, busy, field, text},
 };
 use gpui_kit::*;
-use meh_client::browser::Door;
+use meh_desktop::browser::Door;
 use meh_link::client::ClientError;
 
 pub enum SigningIn {

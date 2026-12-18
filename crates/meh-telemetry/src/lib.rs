@@ -33,7 +33,14 @@ use tracing_subscriber::{
     prelude::*,
 };
 
-const OWN: [&str; 5] = ["mehd", "meh_app", "meh_link", "meh_client", "meh_telemetry"];
+const OWN: [&str; 6] = [
+    "mehd",
+    "meh_app",
+    "meh_link",
+    "meh_client",
+    "meh_desktop",
+    "meh_telemetry",
+];
 
 pub const OTHERS: &str = "others";
 

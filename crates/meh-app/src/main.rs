@@ -50,7 +50,7 @@ mod zoom;
 
 use base64::prelude::*;
 use gpui_kit::*;
-use meh_client::{claim::Openings, prefs::Folder};
+use meh_desktop::{claim::Openings, prefs::Folder};
 
 actions!(
     meh,
@@ -223,7 +223,7 @@ fn only_one() -> Option<Option<Openings>> {
 
 #[cfg(not(target_os = "macos"))]
 fn only_one() -> Option<Option<Openings>> {
-    use meh_client::claim::{Claim, claim};
+    use meh_desktop::claim::{Claim, claim};
     #[cfg(debug_assertions)]
     if std::env::args().any(|argument| argument == "--gallery") {
         return Some(None);
@@ -253,7 +253,7 @@ fn in_wsl() -> bool {
 }
 
 fn main() {
-    if let Some(answered) = meh_client::ssh::answer_ssh() {
+    if let Some(answered) = meh_desktop::ssh::answer_ssh() {
         std::process::exit(i32::from(!answered));
     }
     if std::env::args().nth(1).as_deref() == Some("--version") {

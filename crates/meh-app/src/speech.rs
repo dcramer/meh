@@ -7,7 +7,7 @@ pub use talk::Talk;
 
 use crate::{hub::hub, shell::Shell};
 use gpui_kit::*;
-use meh_client::{
+use meh_desktop::{
     prefs::Folder,
     speech::{Helper, Listener, Models, program, used, why_not},
 };

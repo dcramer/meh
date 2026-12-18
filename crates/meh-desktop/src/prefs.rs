@@ -1,8 +1,8 @@
 use crate::{
     speech::Listener,
-    tabs::Tabs,
     wsl::{Awake, InWsl},
 };
+use meh_client::{compose::NEW, tabs::Tabs};
 use meh_link::{
     client::Paired,
     keys::{DeviceKey, replace_private},
@@ -93,8 +93,6 @@ pub struct Prefs {
     pub speech: Option<Listener>,
 }
 
-pub const NEW: &str = "new";
-
 impl Prefs {
     pub fn carry(&mut self, host: &str) {
         self.other_tunnels.retain(|other| other.host != host);
@@ -169,7 +167,7 @@ impl Folder {
         };
         prefs.join_drafts();
         if prefs.device.is_none() {
-            prefs.device = Some(DeviceId::made_at(crate::now_ms()));
+            prefs.device = Some(DeviceId::made_at(meh_client::now_ms()));
             self.save(&prefs)?;
         }
         Ok(prefs)
@@ -196,7 +194,7 @@ mod tests {
     use super::*;
 
     fn folder() -> Folder {
-        let name = format!("meh-prefs-{}", DeviceId::made_at(crate::now_ms()));
+        let name = format!("meh-prefs-{}", DeviceId::made_at(meh_client::now_ms()));
         Folder(std::env::temp_dir().join(name))
     }
 

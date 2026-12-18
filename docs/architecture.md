@@ -25,6 +25,10 @@ Each is made for one job, and leaves out what that job doesn't need.
 | **`meh`** | Scripts and terminals | Names to type, JSON, exit codes |
 | **Conversation page** | Showing one thread, inside the two apps | How events become turns on the screen |
 
+Both apps are built on [`meh-client`](../crates/meh-client): the connection, copies, and what they show.
+[`meh-desktop`](../crates/meh-desktop) has what only the desktop app can do, and the iPhone app doesn't compile it.
+`meh-desktop` uses `meh-client`, never the other way.
+
 Slim is about decisions, not lines. Drawing a window takes a lot of code, and that's fine.
 
 ## Where a rule goes
@@ -36,7 +40,8 @@ Ask in this order:
    own field. Clients show it.
 3. **Does a client need the answer before it can ask,** to show a choice or say why not? The rule goes in `meh-proto` or
    `meh-link`, and both sides call it. The gateway still decides. `place::pick` works like this.
-4. **Is it only how something looks or reads?** It goes in `meh-client` if both apps show it, and in the app if not.
+4. **Is it only how something looks or reads?** It goes in `meh-client` if both apps show it or could, and in the app if
+   not. What only a desktop app can do, such as setting up a device, goes in `meh-desktop`.
 
 Then:
 
@@ -61,7 +66,6 @@ These look like the gateway's job, and aren't:
 ## Where it isn't so yet
 
 - [What `meh setup` and a few commands answer](https://github.com/dcramer/meh/issues/191) is read out of sentences.
-- [What only the desktop app does](https://github.com/dcramer/meh/issues/167) is in the crate that both apps share.
 - [What a thread is doing](https://github.com/dcramer/meh/issues/146) has more than one answer, so `meh` and the app can differ.
 
 The commit that fixes one takes it off this list.

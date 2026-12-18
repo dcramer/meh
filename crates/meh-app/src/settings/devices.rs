@@ -24,6 +24,7 @@ use meh_client::{
     sidebar::Page,
     words,
 };
+use meh_desktop::{moving, newer};
 use meh_link::{
     api::{WorkerInfo, for_worker},
     client::is_on_a_tailnet,
@@ -149,7 +150,7 @@ impl Shell {
     fn update_of(&self, id: DeviceId, cx: &App) -> Update {
         let hub = self.hub.read(cx);
         let (gateway, now) = (self.gateway(cx), meh_client::now_ms());
-        devices::update(&hub.index, gateway, id, &hub.updates.carried, now)
+        newer::update(&hub.index, gateway, id, &hub.updates.carried, now)
     }
 
     fn sign(&self, id: DeviceId, update: &Update, cx: &App) -> Option<Sign> {
@@ -763,7 +764,7 @@ impl Shell {
             hub.moves_to = Some(to);
             cx.notify();
         });
-        let asked = link.move_gateway(to, name);
+        let asked = moving::move_gateway(&link, to, name);
         self.ask_either(asked, window, cx, |shell, moved, _, cx| {
             shell.hub.update(cx, |hub, cx| {
                 hub.moves_to = None;
