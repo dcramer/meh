@@ -4,10 +4,7 @@ use meh_link::{
     api::{ForThread, for_thread},
     shared::McpServer,
 };
-use meh_proto::{
-    event::{Event, EventKind},
-    id::ConnectorId,
-};
+use meh_proto::id::ConnectorId;
 use std::{
     process::{ChildStdin, ChildStdout},
     sync::{Arc, Mutex},
@@ -138,35 +135,28 @@ impl Place {
             name: "Notes".into(),
             server: server(&place),
         };
-        let furnisher = client_in(&place.folder.join("furnisher"));
-        place.change(&furnisher, [connector]).await;
-        let is_there = |said: &Said| said.out.contains("Notes");
-        place.until("meh connector", is_there).await;
-        place.start_a_thread("Race").await;
+        place.change(place.person(), [connector]).await;
+        place.start_and_be_heard("Race").await;
         place
     }
 
-    async fn start_a_thread(&self, title: &str) {
+    async fn start_and_be_heard(&self, title: &str) {
         let prompt = format!("Do {title}");
-        self.done(&format!("meh thread start '{prompt}' --title {title}"));
+        self.start_a_thread(&prompt, title).await;
         until_heard(self, &prompt, 1).await;
     }
 
     async fn a_page_that_was_shown(&self) -> Page {
-        let client = client_in(&self.folder.join("furnisher"));
-        let index: Value = client.get("/v1/index").await.unwrap();
-        let (thread, _) = index["threads"].as_object().unwrap().iter().next().unwrap();
-        let path = format!("/v1/threads/{thread}");
-        let log = format!("{path}/log?after=0&limit=200");
-        let log: Vec<Event> = client.get(&log).await.unwrap();
+        let (&thread, _) = self.index().await.threads.iter().next().unwrap();
+        let log = self.events(thread).await;
         let shown = log.into_iter().find_map(|event| match event.kind {
             EventKind::Shown { content, .. } => Some((event.seq, content)),
             _ => None,
         });
         let (seq, content) = shown.expect("an app is shown");
         Page {
-            client,
-            path,
+            client: self.person().clone(),
+            path: format!("/v1/threads/{thread}"),
             seq,
             shows: serde_json::to_value(&content[0]).unwrap(),
         }
@@ -267,7 +257,7 @@ async fn a_threads_tools_stay_the_same_until_its_agent_starts_again() {
             "it's there all the same: {found}"
         );
 
-        place.start_a_thread("Other").await;
+        place.start_and_be_heard("Other").await;
         let mut other = Agent::start(&place, "Notes");
         let after = other.tools();
         assert_eq!(after.last().unwrap(), "grown", "{speaks}: {after:?}");
@@ -353,7 +343,7 @@ async fn a_command_that_the_question_breaks_is_only_asked_once() {
     until("tools/list").await;
     assert_eq!(Agent::start(&place, "Notes").tools().len(), 4);
 
-    place.start_a_thread("Other").await;
+    place.start_and_be_heard("Other").await;
     let mut other = Agent::start(&place, "Notes");
     other.probe_then_greet();
     let found = other.ask("tools/call", json!({"name": "find", "arguments": {}}));
@@ -377,10 +367,11 @@ async fn what_a_command_started_ends_with_its_thread_and_with_mehd() {
     agent.probe_then_greet();
     assert!(agent.ask("tools/call", call.clone())["result"].is_object());
     assert!(is_there());
-    place.done("meh thread archive race --yes");
+    let (&race, _) = place.index().await.threads.iter().next().unwrap();
+    place.archive(race).await;
     meh_testing::until(async || is_there(), |is_there| !is_there).await;
 
-    place.start_a_thread("Other").await;
+    place.start_and_be_heard("Other").await;
     let mut agent = Agent::start(&place, "Notes");
     agent.probe_then_greet();
     assert!(agent.ask("tools/call", call)["result"].is_object());
@@ -439,7 +430,7 @@ async fn an_address_is_asked_for_its_tools_again_once_they_may_have_changed() {
     site.lock().unwrap().lasts_ms = 600_000;
     let place = Place::with_a_thread_and_server(|_| server).await;
     assert_eq!(Agent::start(&place, "Notes").tools(), ["one"]);
-    place.start_a_thread("Second").await;
+    place.start_and_be_heard("Second").await;
     assert_eq!(Agent::start(&place, "Notes").tools(), ["one"]);
     assert_eq!(site.lock().unwrap().lists, 1, "they last ten minutes");
 
@@ -452,7 +443,7 @@ async fn an_address_is_asked_for_its_tools_again_once_they_may_have_changed() {
     assert_eq!(agent.tools(), ["one"], "this thread's stay the same");
     assert_eq!(site.lock().unwrap().lists, 1);
 
-    place.start_a_thread("Second").await;
+    place.start_and_be_heard("Second").await;
     let mut agent = Agent::start(&place, "Notes");
     assert_eq!(agent.tools(), ["one", "two"]);
     let two = agent.ask("tools/call", json!({"name": "two", "arguments": {}}));
@@ -460,7 +451,7 @@ async fn an_address_is_asked_for_its_tools_again_once_they_may_have_changed() {
     assert_eq!(site.lock().unwrap().lists, 2);
 
     site.lock().unwrap().hangs = true;
-    place.start_a_thread("Third").await;
+    place.start_and_be_heard("Third").await;
     let known = Agent::start(&place, "Notes").tools();
     assert_eq!(known, ["one", "two"], "a server that hangs holds nobody up");
 }

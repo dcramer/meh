@@ -1,5 +1,5 @@
 use meh_link::{
-    api::{Index, StartThread},
+    api::{Index, StartThread, ThreadCommand},
     client::{Client, Paired},
     keys::DeviceKey,
     pairing::DeviceKind,
@@ -8,10 +8,10 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    event::ModelChoice,
+    event::{Event, EventKind, ModelChoice, SubthreadEnd, TurnEnd},
     extension::Notes,
     hlc::Clock,
-    id::{ProfileId, ProjectId, ThreadId},
+    id::{ProfileId, ProjectId, QuestionId, ThreadId},
     profile::{Account, Harness},
     thread::{Mark, Summary},
 };
@@ -59,6 +59,11 @@ fn client_in(folder: &Path) -> Client {
     Client::new(paired, key).unwrap()
 }
 
+fn is_signed_in(index: &Index) -> bool {
+    let mut workers = index.workers.values();
+    workers.any(|info| !info.profiles.is_empty())
+}
+
 #[derive(Debug)]
 struct Said {
     code: i32,
@@ -83,6 +88,7 @@ pub struct Place {
     pub folder: PathBuf,
     port: crate::Port,
     running: Option<Child>,
+    person: Option<Client>,
 }
 
 impl Place {
@@ -92,6 +98,7 @@ impl Place {
             folder,
             port: crate::Port::reserve(),
             running: None,
+            person: None,
         };
         let program = |path: &str, text: &str| {
             let path = place.folder.join(path);
@@ -203,11 +210,104 @@ impl Place {
         meh_testing::until(async || self.run(line), is_there)
     }
 
+    fn person(&self) -> &Client {
+        self.person.as_ref().expect("nobody has joined yet")
+    }
+
+    async fn index(&self) -> Index {
+        self.person().get("/v1/index").await.unwrap()
+    }
+
     #[track_caller]
-    fn until_in_a_turn(&self, thread: &str) -> impl Future<Output = Said> {
-        let its = format!("{thread}\tapi\trunning\t");
-        let is_in_a_turn = move |said: &Said| said.out.lines().any(|line| line.starts_with(&its));
-        self.until("meh thread", is_in_a_turn)
+    fn until_index(&self, is_wanted: impl Fn(&Index) -> bool) -> impl Future<Output = Index> {
+        let looks = async || self.person().get::<Index>("/v1/index").await;
+        let found = meh_testing::until(looks, move |index| index.as_ref().is_ok_and(&is_wanted));
+        async { found.await.unwrap() }
+    }
+
+    async fn start_a_thread(&self, prompt: &str, title: &str) -> ThreadId {
+        let index = self.index().await;
+        let start = StartThread {
+            id: ThreadId::made_at(now_ms()),
+            on: Where::Computer {
+                id: *index.workers.keys().next().unwrap(),
+            },
+            project: *index.state.projects.keys().next().unwrap(),
+            profile: *index.state.profiles.keys().next().unwrap(),
+            choice: ModelChoice {
+                model: "default".into(),
+                effort: None,
+            },
+            content: vec![Block::text(prompt)],
+            parent: None,
+            sender: None,
+            title: Some(title.into()),
+            notes: Notes::new(),
+        };
+        let client = self.person();
+        client.post("/v1/threads", &start).await.unwrap()
+    }
+
+    #[track_caller]
+    fn until_thread(
+        &self,
+        thread: ThreadId,
+        is_wanted: impl Fn(&Summary) -> bool,
+    ) -> impl Future<Output = Summary> {
+        let its = move |index: &Index| Some(index.threads.get(&thread)?.summary.clone());
+        let found = self.until_index(move |index| its(index).is_some_and(|its| is_wanted(&its)));
+        async move { its(&found.await).unwrap() }
+    }
+
+    #[track_caller]
+    fn until_in_a_turn(&self, thread: ThreadId) -> impl Future<Output = Summary> {
+        self.until_thread(thread, |its| its.now().is_in_a_turn())
+    }
+
+    async fn until_it_asks(&self, thread: ThreadId) -> (QuestionId, Vec<String>, Option<usize>) {
+        let asks = self.until_thread(thread, |its| its.question.is_some());
+        let wanted = asks.await.question.unwrap();
+        let events = self.events(thread).await;
+        let asked = events.into_iter().find_map(|event| match event.kind {
+            EventKind::Asked {
+                id, choices, pick, ..
+            } if id == wanted => Some((id, choices, pick)),
+            _ => None,
+        });
+        asked.expect("the question is in the log")
+    }
+
+    async fn answer(&self, thread: ThreadId, question: QuestionId, answer: &str) {
+        let answer = answer.to_owned();
+        let command = ThreadCommand::Answer { question, answer };
+        self.tell(thread, command).await;
+    }
+
+    async fn archive(&self, thread: ThreadId) {
+        let drop_folders = vec![];
+        self.tell(thread, ThreadCommand::Archive { drop_folders })
+            .await;
+    }
+
+    async fn tell(&self, thread: ThreadId, command: ThreadCommand) {
+        let path = format!("/v1/threads/{thread}");
+        let client = self.person();
+        client.post::<Value>(&path, &command).await.unwrap();
+    }
+
+    async fn events(&self, thread: ThreadId) -> Vec<Event> {
+        let path = format!("/v1/threads/{thread}/log?after=0&limit=200");
+        self.person().get(&path).await.unwrap()
+    }
+
+    #[track_caller]
+    fn until_event(
+        &self,
+        thread: ThreadId,
+        is_it: impl Fn(&EventKind) -> bool,
+    ) -> impl Future<Output = Vec<Event>> {
+        let is_there = move |events: &Vec<Event>| events.iter().any(|event| is_it(&event.kind));
+        meh_testing::until(async move || self.events(thread).await, is_there)
     }
 
     fn type_in_a_terminal(&self, line: &str, answer: &str) -> String {
@@ -267,8 +367,9 @@ impl Place {
         self.with_a_project_set_up_by(None).await
     }
 
-    async fn with_a_project_set_up_by(self, script: Option<&str>) -> Self {
+    async fn with_a_project_set_up_by(mut self, script: Option<&str>) -> Self {
         let (client, index) = self.client("furnisher").await;
+        self.person = Some(client.clone());
         let repo = self.folder.join("home/api");
         std::fs::create_dir_all(&repo).unwrap();
         for line in [
@@ -314,8 +415,7 @@ impl Place {
             .post::<Value>(&path, &json!({"do": "find_accounts"}))
             .await
             .unwrap();
-        let is_ready = |said: &Said| said.out.contains("atlas");
-        self.until("meh profile", is_ready).await;
+        self.until_index(is_signed_in).await;
         self
     }
 
@@ -481,8 +581,9 @@ async fn signing_in_or_out_outside_meh_is_noticed() {
     let signed_out = place.folder.join("home/signed-out");
     let about_the_account = place.folder.join("home/.claude.json");
     std::fs::write(&signed_out, "").unwrap();
-    let place = place.start_as_a_gateway().await;
+    let mut place = place.start_as_a_gateway().await;
     let (client, _) = place.client("app").await;
+    place.person = Some(client.clone());
     let profile = Op::Profile {
         id: ProfileId::made_at(now_ms()),
         harness: Harness::ClaudeCode,
@@ -492,77 +593,51 @@ async fn signing_in_or_out_outside_meh_is_noticed() {
         },
     };
     place.change(&client, [profile]).await;
-    let has_asked = |_: &Said| {
+    let heard = async || {
         let heard = std::fs::read_to_string(place.folder.join("home/heard"));
-        heard.is_ok_and(|heard| heard.contains(r#""method":"inspect""#))
+        heard.unwrap_or_default()
     };
-    place.until("meh profile", has_asked).await;
+    let has_asked = |heard: &String| heard.contains(r#""method":"inspect""#);
+    meh_testing::until(heard, has_asked).await;
     let says = |words: &'static str| move |said: &Said| said.out.contains(words);
     place
         .until("meh doctor", says(", with no sign-in of its own"))
         .await;
-    assert!(!place.done("meh profile").out.contains("atlas"));
+    assert!(!is_signed_in(&place.index().await));
 
     std::fs::remove_file(&signed_out).unwrap();
     let account = json!({"oauthAccount": {"accountUuid": "dana"}});
     std::fs::write(&about_the_account, account.to_string()).unwrap();
-    place.until("meh profile", says("atlas")).await;
+    place.until_index(is_signed_in).await;
     place
         .until("meh doctor", says("(Claude Code), signed in\n"))
         .await;
 
     std::fs::write(&signed_out, "").unwrap();
     std::fs::write(&about_the_account, "{}").unwrap();
-    let is_gone = |said: &Said| !said.out.contains("atlas");
-    place.until("meh profile", is_gone).await;
+    place.until_index(|index| !is_signed_in(index)).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_thread_where_nobody_is_signed_in_waits_for_that_and_starts_by_itself() {
     let place = Place::with_a_gateway().await.with_a_project().await;
-    let (client, index) = place.client("app").await;
     let signed_out = place.folder.join("home/signed-out");
     let about_the_account = place.folder.join("home/.claude.json");
     std::fs::write(&signed_out, "").unwrap();
     let account = json!({"oauthAccount": {"accountUuid": "nobody"}});
     std::fs::write(&about_the_account, account.to_string()).unwrap();
-    let is_gone = |said: &Said| !said.out.contains("atlas");
-    place.until("meh profile", is_gone).await;
+    place.until_index(|index| !is_signed_in(index)).await;
 
-    let start = StartThread {
-        id: ThreadId::made_at(now_ms()),
-        on: Where::Computer {
-            id: *index.workers.keys().next().unwrap(),
-        },
-        project: *index.state.projects.keys().next().unwrap(),
-        profile: *index.state.profiles.keys().next().unwrap(),
-        choice: ModelChoice {
-            model: "default".into(),
-            effort: None,
-        },
-        content: vec![Block::text("Look around")],
-        parent: None,
-        sender: None,
-        title: Some("Look around".into()),
-        notes: Notes::new(),
-    };
-    client.post::<Value>("/v1/threads", &start).await.unwrap();
-    let thread = async || {
-        let index: Index = client.get("/v1/index").await.unwrap();
-        index.threads.get(&start.id).map(|its| its.summary.clone())
-    };
-    let asks = |its: &Option<Summary>| its.as_ref().is_some_and(|its| its.sign_in.is_some());
-    let waiting = meh_testing::until(thread, asks).await.unwrap();
+    let thread = place.start_a_thread("Look around", "Look around").await;
+    let asks = |its: &Summary| its.sign_in.is_some();
+    let waiting = place.until_thread(thread, asks).await;
     assert_eq!(waiting.mark(), Mark::NeedsYou);
     assert_eq!(waiting.sign_in.unwrap(), "Sign in to Claude on atlas");
 
     std::fs::remove_file(&signed_out).unwrap();
     std::fs::write(&about_the_account, "{}").unwrap();
-    let runs = |its: &Option<Summary>| {
-        its.as_ref()
-            .is_some_and(|its| its.now().is_running() && its.sign_in.is_none())
-    };
-    meh_testing::until(thread, runs).await;
+    let runs = |its: &Summary| its.now().is_running() && its.sign_in.is_none();
+    place.until_thread(thread, runs).await;
     let heard = std::fs::read_to_string(place.folder.join("home/heard")).unwrap();
     assert!(heard.contains("Look around"), "{heard}");
 }
@@ -924,14 +999,8 @@ async fn each_exit_code_means_one_thing() {
 #[tokio::test(flavor = "multi_thread")]
 async fn agents_reach_meh_through_mcp_and_people_through_the_command() {
     let place = Place::with_a_gateway().await.with_a_project().await;
-    let started = place
-        .done("meh thread start 'Fix the race' --title Race")
-        .out;
-    assert!(
-        started.starts_with("Started \"Race\" on atlas as race."),
-        "{started}"
-    );
-    place.until_in_a_turn("race").await;
+    let race = place.start_a_thread("Fix the race", "Race").await;
+    place.until_in_a_turn(race).await;
     let own = place.key_of_the_last_thread();
 
     let typed_in_its_shell = {
@@ -970,35 +1039,43 @@ async fn agents_reach_meh_through_mcp_and_people_through_the_command() {
         "{}",
         standing.out
     );
-    let question = place.done("meh thread answer race").out;
-    assert!(question.contains("  2  No  (its pick)"), "{question}");
+    let (question, choices, pick) = place.until_it_asks(race).await;
+    assert_eq!((choices, pick), (vec!["Yes".into(), "No".into()], Some(1)));
     assert_eq!(place.run("meh thread answer race 3").code, 2);
-    assert_eq!(
-        place.done("meh thread answer race 2").out,
-        "Answered race: No\n"
-    );
-    let marks = place.done("meh thread --json").json();
-    let of_race = marks.as_array().unwrap().iter();
-    let of_race = of_race.clone().find(|thread| thread["name"] == "race");
-    assert_ne!(of_race.unwrap()["state"], json!(Mark::NeedsYou));
+    place.answer(race, question, "No").await;
+    let answered = place.index().await.threads[&race].summary.mark();
+    assert_ne!(answered, Mark::NeedsYou);
 
-    place.done("meh thread archive test --yes");
-    let heard = |said: &Said| said.out.contains("  a subthread was stopped\n");
-    let follow = "meh thread follow race --deadline 1s";
-    place.until(follow, heard).await;
+    let threads = place.index().await.threads;
+    let mut below = threads
+        .iter()
+        .filter(|(_, its)| its.summary.title == "Test");
+    let (&test, _) = below.next().unwrap();
+    place.archive(test).await;
+    let was_stopped = |kind: &EventKind| {
+        let EventKind::SubthreadFinished { end, .. } = kind else {
+            return false;
+        };
+        *end == SubthreadEnd::Stopped
+    };
+    place.until_event(race, was_stopped).await;
 
     let message = json!({"thread": "test", "message": "Test the refresh too"});
     place.use_tool(&own, "thread_send", message);
-    let told = "  told \"Test\": Test the refresh too\n";
-    let said = place.run(follow).out;
-    assert!(said.contains(told), "{said}");
+    let was_told = |kind: &EventKind| {
+        let EventKind::ThreadTold { title, message, .. } = kind else {
+            return false;
+        };
+        title == "Test" && message == "Test the refresh too"
+    };
+    place.until_event(race, was_told).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_task_gets_its_own_thread_when_the_person_says_so() {
     let place = Place::with_a_gateway().await.with_a_project().await;
-    place.done("meh thread start 'Fix the race' --title Race");
-    place.until_in_a_turn("race").await;
+    let race = place.start_a_thread("Fix the race", "Race").await;
+    place.until_in_a_turn(race).await;
     let own = place.key_of_the_last_thread();
 
     let step = |status: &str| json!([{"content": "Fix the footer", "status": status}]);
@@ -1014,26 +1091,28 @@ async fn a_new_task_gets_its_own_thread_when_the_person_says_so() {
     let task = json!({"title": "Fix the footer", "prompt": "Fix the footer on phones"});
     let asked = place.use_tool(&own, "thread_offer", task);
     assert!(asked.starts_with("Asked."), "{asked}");
-    let question = place.done("meh thread answer race").out;
-    assert!(question.contains("  1  New thread"), "{question}");
-    place.done("meh thread answer race 1");
+    let (question, choices, _) = place.until_it_asks(race).await;
+    assert_eq!(choices[0], "New thread");
+    place.answer(race, question, "New thread").await;
     until_heard(&place, "Fix the footer on phones", 1).await;
-    let threads = place.done("meh thread --json").json();
-    let its = threads.as_array().unwrap().iter();
-    let mut its = its.filter(|thread| thread["title"] == "Fix the footer");
-    let footer = its.next().unwrap();
-    assert!(footer["parent"].is_null(), "{footer}");
-    let follow = "meh thread follow race --deadline 1s";
-    let said = place.run(follow).out;
-    let split_off = "  started \"Fix the footer\" in its own thread\n";
-    assert!(said.contains(split_off), "{said}");
+    let threads = place.index().await.threads;
+    let mut its = threads.values().map(|its| &its.summary);
+    let footer = its.find(|its| its.title == "Fix the footer").unwrap();
+    assert!(footer.parent.is_none(), "{footer:?}");
+    let is_split_off = |kind: &EventKind| {
+        let EventKind::ThreadSplitOff { title, .. } = kind else {
+            return false;
+        };
+        title == "Fix the footer"
+    };
+    place.until_event(race, is_split_off).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_suggests_a_few_things_and_may_take_them_back() {
     let place = Place::with_a_gateway().await.with_a_project().await;
-    place.done("meh thread start 'Fix the race' --title Race");
-    place.until_in_a_turn("race").await;
+    let race = place.start_a_thread("Fix the race", "Race").await;
+    place.until_in_a_turn(race).await;
     let own = place.key_of_the_last_thread();
     let suggest = |title: &str| {
         let what = json!({"title": title, "why": "It's broken.", "prompt": "Fix it"});
@@ -1052,8 +1131,8 @@ async fn an_agent_suggests_a_few_things_and_may_take_them_back() {
 #[tokio::test(flavor = "multi_thread")]
 async fn only_a_person_at_a_terminal_is_asked() {
     let place = Place::with_a_gateway().await.with_a_project().await;
-    place.done("meh thread start 'Fix the race' --title Race");
-    place.until_in_a_turn("race").await;
+    let race = place.start_a_thread("Fix the race", "Race").await;
+    place.until_in_a_turn(race).await;
     let is_open = || {
         !place
             .done("meh thread --json")
@@ -1122,7 +1201,7 @@ async fn a_program_added_to_path_while_mehd_runs_is_found_by_the_next_agent() {
         let is_up = |said: &Said| said.out.contains("Listening");
         place.until("meh status", is_up).await;
 
-        place.done("meh thread start 'Look before' --title Before");
+        place.start_a_thread("Look before", "Before").await;
         until_heard(&place, "Look before", 1).await;
         assert!(!found_by_the_last_agent(&place, "just-installed"));
 
@@ -1131,7 +1210,7 @@ async fn a_program_added_to_path_while_mehd_runs_is_found_by_the_next_agent() {
         std::fs::write(folder.join("just-installed"), "").unwrap();
         let line = format!("export TOKEN=hush PATH=\"{}:$PATH\"\n", folder.display());
         std::fs::write(&file, line).unwrap();
-        place.done("meh thread start 'Look after' --title After");
+        place.start_a_thread("Look after", "After").await;
         until_heard(&place, "Look after", 1).await;
         assert!(found_by_the_last_agent(&place, "just-installed"), "{shell}");
 
@@ -1162,7 +1241,7 @@ async fn a_shell_that_cant_answer_is_a_problem_until_it_can() {
     assert!(said.contains(&only), "{said}");
 
     std::fs::write(&profile, "").unwrap();
-    place.done("meh thread start 'Look again' --title Again");
+    place.start_a_thread("Look again", "Again").await;
     let is_fine = |said: &Said| said.json()[0]["problems"] == json!([]);
     place.until("meh device --json", is_fine).await;
 }
@@ -1193,7 +1272,8 @@ async fn git_finds_what_a_new_worktree_needs() {
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
     let line = format!("PATH=\"{}:$PATH\"\n", folder.display());
     std::fs::write(home.join(".profile"), line).unwrap();
-    place.done("meh thread start 'Look at it' --title Look");
+    let look = place.start_a_thread("Look at it", "Look").await;
+    place.until_in_a_turn(look).await;
     let made = home.join(".meh/worktrees/api/look/a.big");
     assert_eq!(std::fs::read_to_string(made).unwrap(), "big\n");
 }
@@ -1332,7 +1412,7 @@ async fn a_new_thread_asks_the_shell_once() {
     let place = Place::with_a_gateway().await.with_a_project().await;
     let profile = place.folder.join("home/.profile");
     std::fs::write(profile, "echo >> ~/asked\n").unwrap();
-    place.done("meh thread start 'Look once' --title Once");
+    place.start_a_thread("Look once", "Once").await;
     until_heard(&place, "Look once", 1).await;
     let asked = std::fs::read_to_string(place.folder.join("home/asked")).unwrap();
     assert_eq!(asked.lines().count(), 1);
@@ -1345,7 +1425,7 @@ async fn what_a_setup_script_installs_is_found_by_the_agent_after_it() {
     let place = place.with_a_project_set_up_by(Some(installs)).await;
     let profile = place.folder.join("home/.profile");
     std::fs::write(profile, "[ ! -d ~/new ] || PATH=~/new:$PATH\n").unwrap();
-    place.done("meh thread start 'Look at once' --title Look");
+    place.start_a_thread("Look at once", "Look").await;
     until_heard(&place, "Look at once", 1).await;
     assert!(found_by_the_last_agent(&place, "just-installed"));
 }
@@ -1367,23 +1447,18 @@ async fn until_heard(place: &Place, text: &str, times: usize) {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_turn_carries_on_after_mehd_was_killed_and_what_it_left_is_gone() {
     let mut place = Place::with_a_gateway().await.with_a_project().await;
-    place.done("meh thread start 'Fix the login' --title Login");
+    let login = place.start_a_thread("Fix the login", "Login").await;
     until_heard(&place, "Fix the login", 1).await;
-    let threads = place.done("meh thread --json").json();
-    let id = threads[0]["thread"].as_str().unwrap().to_owned();
 
     let second = place.run("mehd");
     assert_eq!(second.code, 1);
     assert!(second.problem.contains("meh is already running here"));
-    let state = place.done("meh thread list").out;
-    assert!(
-        state.contains("running"),
-        "the second one did harm: {state}"
-    );
+    let state = place.index().await.threads[&login].summary.now();
+    assert!(state.is_running(), "the second one did harm: {state:?}");
 
     let mut left = Command::new("sleep")
         .arg("600")
-        .env("MEH_THREAD", &id)
+        .env("MEH_THREAD", login.to_string())
         .spawn()
         .unwrap();
     place.stop();
@@ -1392,9 +1467,15 @@ async fn a_turn_carries_on_after_mehd_was_killed_and_what_it_left_is_gone() {
     let status = left.try_wait().unwrap();
     let _ = left.kill();
     assert!(status.is_some(), "what the last mehd left still runs");
-    let read = place.done("meh thread read login").out;
-    assert!(!read.contains("Failed"), "{read}");
-    place.until_in_a_turn("login").await;
+    place.until_in_a_turn(login).await;
+    let has_failed = |event: &Event| {
+        let EventKind::TurnFinished { end, .. } = &event.kind else {
+            return false;
+        };
+        matches!(end, TurnEnd::Failed { .. })
+    };
+    let events = place.events(login).await;
+    assert!(!events.iter().any(has_failed), "{events:?}");
 }
 
 #[cfg(target_os = "linux")]
