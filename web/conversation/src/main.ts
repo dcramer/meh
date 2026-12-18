@@ -353,6 +353,11 @@ function tellMotion() {
   onSystemMotion((lessMotion) => send({ call: "system", lessMotion }));
 }
 
+function whenStill(change: () => void) {
+  if (capabilities.device === "phone") scroll.whenStill(change);
+  else change();
+}
+
 let returning: Place | null = null;
 
 function openAt(place: Place | null | undefined) {
@@ -430,6 +435,7 @@ const page: Page = {
       wholeSteps.clear();
     }
     wholeTurns.clear();
+    scroll.forgetWaiting();
     tellClosable();
     thread = id;
     log = new Log(events);
@@ -465,10 +471,12 @@ const page: Page = {
     pointAgain();
   },
   turn(seq, events) {
-    wholeTurns.came(seq, events && put(events, conversation.foldOver(seq)) ? true : null);
+    whenStill(() => wholeTurns.came(seq, events && put(events, conversation.foldOver(seq)) ? true : null));
   },
   older(events) {
-    if (put(events) && returning && scroll.following) openAt(returning);
+    whenStill(() => {
+      if (put(events) && returning && scroll.following) openAt(returning);
+    });
   },
   append(event, next, landed = null) {
     if (!thread || !summary) return;

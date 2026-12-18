@@ -1,6 +1,7 @@
 import type { Place } from "./bridge.ts";
 
 const NEAR_BOTTOM_PX = 48;
+const STILL_MS = 150;
 
 export interface Anchor {
   node: Element;
@@ -20,11 +21,17 @@ export class Scroll {
   #anchor: Anchor | null = null;
   #lastTop = 0;
   #settledSize = "";
+  #isTouched = false;
+  #scrolledAt = -STILL_MS;
+  #waiting: (() => void)[] = [];
+  #resting = 0;
+  #checking = 0;
 
   constructor(box: HTMLElement, content: HTMLElement, reader: Reader) {
     this.#box = box;
     this.#reader = reader;
     box.addEventListener("scroll", () => this.#scrolled(), { passive: true });
+    box.addEventListener("touchstart", (touch) => this.#touched(touch.target!), { passive: true });
     const sizes = new ResizeObserver(() => {
       this.settle();
       this.#reader.moved();
@@ -121,7 +128,46 @@ export class Scroll {
     this.settle();
   }
 
+  whenStill(change: () => void) {
+    this.#waiting.push(change);
+    this.#rest();
+  }
+
+  forgetWaiting() {
+    this.#waiting = [];
+  }
+
+  #touched(target: EventTarget) {
+    this.#isTouched = true;
+    const lifted = (touch: Event) => {
+      if ((touch as TouchEvent).touches.length) return;
+      this.#isTouched = false;
+      this.#scrolledAt = performance.now();
+      for (const end of ["touchend", "touchcancel"]) target.removeEventListener(end, lifted);
+      this.#rest();
+    };
+    for (const end of ["touchend", "touchcancel"]) target.addEventListener(end, lifted);
+  }
+
+  #rest() {
+    clearTimeout(this.#resting);
+    cancelAnimationFrame(this.#checking);
+    if (this.#isTouched || !this.#waiting.length) return;
+    const left = this.#scrolledAt + STILL_MS - performance.now();
+    if (left > 0) {
+      this.#resting = window.setTimeout(() => this.#rest(), left);
+      return;
+    }
+    const { scrollTop } = this.#box;
+    this.#checking = requestAnimationFrame(() => {
+      if (this.#box.scrollTop !== scrollTop) this.#scrolledAt = performance.now();
+      if (this.#isTouched || this.#scrolledAt + STILL_MS > performance.now()) return this.#rest();
+      for (const change of this.#waiting.splice(0)) change();
+    });
+  }
+
   #scrolled() {
+    this.#scrolledAt = performance.now();
     if (this.#viewSize() !== this.#settledSize) this.settle();
     else {
       if (this.#atBottom()) this.#follow(true);
