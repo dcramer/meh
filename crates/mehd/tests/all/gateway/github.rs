@@ -11,7 +11,7 @@ use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
-use meh_link::api::{AskOutside, SignInStarted};
+use meh_link::api::{AskOutside, GitHubRepository, SignInStarted};
 use meh_proto::{
     known::Known,
     pr::{PrCard, PrChange, PrId},
@@ -40,6 +40,9 @@ struct How {
     git: Vec<String>,
     pages: BTreeMap<String, String>,
     page_asks: Vec<String>,
+    yours: Vec<Vec<Value>>,
+    listed: u32,
+    slow: Duration,
     slow_git: Duration,
     breaks_git: bool,
 }
@@ -265,6 +268,10 @@ type Said = (StatusCode, HeaderMap, Json<Value>);
 
 async fn graphql(Shared(github): Shared<GitHub>, headers: HeaderMap, body: String) -> Said {
     let is_right = github.is_right(&headers);
+    if body.contains("viewer {") {
+        let slow = github.how.lock().unwrap().slow;
+        tokio::time::sleep(slow).await;
+    }
     let mut how = github.how.lock().unwrap();
     let left = how.left.unwrap_or(5000).to_string();
     let limits = [
@@ -293,6 +300,9 @@ async fn graphql(Shared(github): Shared<GitHub>, headers: HeaderMap, body: Strin
         let said = json!({"data": {"into": into, "from": {"id": "R_1"}}});
         return say(StatusCode::OK, said);
     }
+    if query.contains("viewer {") {
+        return say(StatusCode::OK, how.repositories(&asked["variables"]));
+    }
     match query.contains("headRefName") {
         true => how.reads += 1,
         false => how.peeks += 1,
@@ -315,6 +325,17 @@ async fn graphql(Shared(github): Shared<GitHub>, headers: HeaderMap, body: Strin
 }
 
 impl How {
+    fn repositories(&mut self, asked: &Value) -> Value {
+        self.listed += 1;
+        assert_eq!(asked["first"], 100);
+        let at = asked["after"].as_str().map_or(0, |at| at.parse().unwrap());
+        let nodes = self.yours.get(at).cloned().unwrap_or_default();
+        let info =
+            json!({"hasNextPage": at + 1 < self.yours.len(), "endCursor": (at + 1).to_string()});
+        let page = json!({"totalCount": 1, "nodes": nodes, "pageInfo": info});
+        json!({"data": {"viewer": {"repositories": page}}})
+    }
+
     fn told(&mut self, query: &str, input: &Value) -> Value {
         let what = query.split("{ ").nth(1).unwrap();
         let what = what.split('(').next().unwrap().to_owned();
@@ -873,6 +894,13 @@ async fn an_extension_asks_about_its_own_repository_through_the_gateway() {
     assert!(refusal(left.map(|it| it.is)).contains("GitHub isn't signed in"));
 }
 
+fn there(name: &str, is_archived: bool) -> Value {
+    json!({
+        "nameWithOwner": name, "url": format!("https://github.com/{name}"),
+        "pushedAt": "2026-12-15T10:00:00Z", "isArchived": is_archived,
+    })
+}
+
 fn new_project(at: u64, remote: &str) -> (ProjectId, [Op; 2]) {
     let id = ProjectId::made_at(at);
     let (name, remote) = ("api".to_owned(), Some(remote.to_owned()));
@@ -944,4 +972,85 @@ async fn a_clone_counts_once_its_whole_and_what_you_choose_meanwhile_wins() {
     };
     let (thread, ()) = tokio::join!(post(again), choose);
     assert_eq!(repo(thread.unwrap()), mine);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn everybody_shares_one_list_of_your_repositories() {
+    let github = GitHub::start().await;
+    let remote = remote_in(Net::with_github(&github.at).await).await;
+    let (mut news, mut index) = remote.ready().await;
+    let app = &remote.app;
+    let list = async |at_most: u64| {
+        let path = format!("/v1/repositories?at_most={at_most}");
+        app.get::<Known<Vec<GitHubRepository>>>(&path).await
+    };
+    let names = |known: &Known<Vec<GitHubRepository>>| -> Vec<String> {
+        known.is.iter().map(|it| it.name.clone()).collect()
+    };
+    let refused = list(60).await.unwrap_err().to_string();
+    assert!(refused.contains("isn't signed in"), "{refused}");
+    assert_eq!(github.how.lock().unwrap().listed, 0);
+
+    let mut pages: Vec<_> = (1..=7)
+        .map(|page| vec![there(&format!("acme/p{page}"), false)])
+        .collect();
+    pages[0].push(there("acme/old", true));
+    pages[0].push(Value::Null);
+    github.set(|how| how.yours = pages);
+    sign_in(&github, app, &mut news, &mut index).await;
+    let (one, two) = tokio::join!(list(60), list(60));
+    let first = one.unwrap();
+    assert_eq!(first, two.unwrap());
+    assert_eq!(
+        names(&first),
+        ["acme/p1", "acme/p2", "acme/p3", "acme/p4", "acme/p5"]
+    );
+    let api = &first.is[0];
+    assert_eq!(api.remote, "https://github.com/acme/p1.git");
+    assert_eq!(api.pushed_ms, 1_797_328_800_000);
+    assert_eq!(github.how.lock().unwrap().listed, 6);
+
+    list(0).await.unwrap();
+    assert_eq!(github.how.lock().unwrap().listed, 7, "nothing changed");
+    github.set(|how| how.yours = vec![vec![there("acme/new", false)]]);
+    assert_eq!(names(&list(0).await.unwrap()), ["acme/new"]);
+
+    github.set(|how| how.is_down = true);
+    let old = list(0).await.unwrap();
+    assert_eq!(names(&old), ["acme/new"]);
+    assert_eq!(old.trouble.as_deref(), Some("couldn't reach GitHub"));
+    github.set(|how| how.is_down = false);
+
+    let path = "/v1/repositories";
+    let refused = remote.client.get::<Value>(path).await;
+    assert!(refusal(refused).contains("only a client"));
+
+    app.post::<Value>("/v1/github/leave", &json!({}))
+        .await
+        .unwrap();
+    until(&mut news, &mut index, |index| index.github.who.is_none()).await;
+    list(60).await.unwrap_err();
+    sign_in(&github, app, &mut news, &mut index).await;
+    github.set(|how| how.is_down = true);
+    let why = list(60).await.unwrap_err().to_string();
+    assert_eq!(why, "couldn't reach GitHub", "it forgot them");
+
+    github.set(|how| (how.is_down, how.slow) = (false, Duration::from_millis(400)));
+    let before = github.how.lock().unwrap().listed;
+    let leave = async {
+        while github.how.lock().unwrap().listed == before {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        app.post::<Value>("/v1/github/leave", &json!({})).await
+    };
+    let (late, left) = tokio::join!(list(60), leave);
+    left.unwrap();
+    let why = late.unwrap_err().to_string();
+    assert!(why.contains("isn't signed in"), "{why}");
+    until(&mut news, &mut index, |index| index.github.who.is_none()).await;
+    sign_in(&github, app, &mut news, &mut index).await;
+    github.set(|how| how.is_down = true);
+    let why = list(60).await.unwrap_err().to_string();
+    assert_eq!(why, "couldn't reach GitHub", "nothing came in after");
 }

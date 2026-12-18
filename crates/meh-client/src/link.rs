@@ -4,10 +4,10 @@ use meh_link::{
     api::{
         AddProfiles, AddProject, AskOutside, AskedUpdate, BecomeWorker, BuildPart, BuildTaken,
         ChatGptStarted, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
-        FoundAccount, Index, MoveGateway, Moved, NewAccount, NewCode, News, OfferBuilds, Offered,
-        ProjectSource, PutAway, SetSecret, SignInStarted, StartChatGpt, StartSignIn, StartThread,
-        TakeSecrets, TerminalChunk, ThreadCommand, ThreadNews, TurnPage, UnsavedFolder,
-        UpdateDevices, WantCode, WorkerCommand, for_thread, for_worker, order,
+        FoundAccount, GitHubRepository, Index, MoveGateway, Moved, NewAccount, NewCode, News,
+        OfferBuilds, Offered, ProjectSource, PutAway, SetSecret, SignInStarted, StartChatGpt,
+        StartSignIn, StartThread, TakeSecrets, TerminalChunk, ThreadCommand, ThreadNews, TurnPage,
+        UnsavedFolder, UpdateDevices, WantCode, WorkerCommand, for_thread, for_worker, order,
     },
     client::{Client, ClientError, Paired},
     keys::DeviceKey,
@@ -766,6 +766,14 @@ impl Link {
 
     pub fn leave_github(&self) -> Asked<()> {
         self.post("/v1/github/leave".into(), ())
+    }
+
+    pub fn repositories(&self) -> Asked<Known<Vec<GitHubRepository>>> {
+        let client = self.client.clone();
+        self.ask(async move {
+            let listed = client.get("/v1/repositories").await;
+            listed.map_err(|error| name_an_older_gateway(error, client.paired()))
+        })
     }
 
     pub fn begin_chatgpt(

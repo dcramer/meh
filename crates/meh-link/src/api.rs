@@ -746,6 +746,14 @@ pub struct FoundRepository {
     pub touched_ms: u64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitHubRepository {
+    pub name: String,
+    pub remote: String,
+    #[serde(default)]
+    pub pushed_ms: u64,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CloneFolders {

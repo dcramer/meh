@@ -245,6 +245,8 @@ impl Gateway {
         self.0.github.use_token(session.and_then(Session::access));
         self.0.asked.forget();
         let account = self.0.github.account(session);
+        let who = account.who.iter().cloned().collect();
+        self.0.repositories.keep_only(&who);
         self.show_github(core, account);
     }
 

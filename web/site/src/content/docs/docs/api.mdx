@@ -305,7 +305,7 @@ the ID it has. So use the ID in the answer, and send the same request again if y
 ## Devices
 
 `POST /v1/workers/{worker}` asks a device for something that isn't about a thread: which
-repositories and accounts it has, usage, a debug report, adding or removing an agent. The requests are
+repositories and accounts it knows, usage, a debug report, adding or removing an agent. The requests are
 `WorkerCommand` in [`for_worker.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-link/src/api/for_worker.rs), each with what it
 answers.
 
@@ -348,6 +348,15 @@ gateway [asks GitHub](/docs/gateway/#one-copy-for-everyone) only if what it has 
 has, and `trouble` says why.
 
 You rarely need this. The cards in the index and the news about them keep up by themselves.
+
+## Repositories
+
+`GET /v1/repositories?at_most=60` is what the account that's signed in to GitHub can use, the latest push first and
+without what's archived: `{"is": [{"name", "remote", "pushed_ms"}], "as_of_ms", "trouble"}`. `at_most` and `trouble` are
+as for a pull request. It has the first 500. For clients only.
+
+The worker command `known_repositories` is what a device knows: where agents have worked there, and its folder for
+clones.
 
 ## Keys and secrets
 

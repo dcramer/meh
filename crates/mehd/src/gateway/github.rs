@@ -435,7 +435,7 @@ impl GitHub {
         who.ok_or_else(|| refused("GitHub couldn't sign you in. Try again"))
     }
 
-    async fn ask(&self, query: &str, variables: Value) -> Result<(Value, Vec<Value>)> {
+    pub(super) async fn ask(&self, query: &str, variables: Value) -> Result<(Value, Vec<Value>)> {
         let token = self.token().ok_or(Trouble::SignedOut(NAME))?;
         if self.pace() == Pace::Stopped {
             return Err(Trouble::Limited(NAME));

@@ -21,9 +21,10 @@ use meh_link::{
     api::{
         AddProfiles, AddProject, AskOutside, AskedUpdate, BecomeWorker, BuildPart, BuildTaken,
         ChatGptStarted, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
-        Linked, MoveGateway, Moved, News, OLDEST_API, OfferBuilds, Offered, PairFinish, PairStart,
-        Problem, Report, SetSecret, Settle, SignIn, SignInStarted, StartChatGpt, StartSignIn,
-        StartThread, TakeIn, TakeSecrets, TurnPage, UpdateDevices, WantCode, WorkerCommand,
+        GitHubRepository, Linked, MoveGateway, Moved, News, OLDEST_API, OfferBuilds, Offered,
+        PairFinish, PairStart, Problem, Report, SetSecret, Settle, SignIn, SignInStarted,
+        StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets, TurnPage, UpdateDevices,
+        WantCode, WorkerCommand,
     },
     client::{SYSTEM, USER_AGENT},
     listen::{Guest, Limits, Strangers, encrypt},
@@ -241,6 +242,7 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/github", post(begin_github))
         .route("/v1/github/finish", post(finish_github))
         .route("/v1/github/leave", post(leave_github))
+        .route("/v1/repositories", get(repositories))
         .route("/v1/pulls/{owner}/{repository}/{number}", get(pull_request))
         .route("/v1/terminals/{terminal}", get(terminal))
         .route("/link/orders", get(orders))
@@ -646,6 +648,15 @@ async fn carry(
         body,
     };
     gateway.carry(device, errand).await
+}
+
+async fn repositories(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Query(AtMost { at_most }): Query<AtMost>,
+) -> Result<Json<Known<Vec<GitHubRepository>>>> {
+    let at_most = Duration::from_secs(at_most);
+    gateway.repositories(device, at_most).await.map(Json)
 }
 
 #[derive(Deserialize)]

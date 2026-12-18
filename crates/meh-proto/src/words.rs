@@ -1,5 +1,10 @@
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 
+pub fn read_time(written: &str) -> Option<u64> {
+    let at: Timestamp = written.parse().ok()?;
+    u64::try_from(at.as_millisecond()).ok()
+}
+
 pub fn local(ms: u64) -> ZonedDateTime {
     let ms = i64::try_from(ms).unwrap_or(i64::MAX);
     let at = Timestamp::from_millisecond(ms).unwrap_or(Timestamp::UNIX_EPOCH);
