@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
 const APP = 'meh-app';
+const PAGES = 'meh-pages';
 
 const BUILT_INTO_NOTHING = [
   /^(\.agents|\.claude|\.githooks|\.github|brand|docs|ios|rules|web\/site)\//,
@@ -13,7 +14,8 @@ const BUILT_INTO_NOTHING = [
 ];
 const ALSO_READ_BY = [
   { files: /^agents\//, crates: ['mehd'] },
-  { files: /^web\/conversation\//, crates: [APP], browser: true },
+  { files: /^web\/conversation\//, crates: [APP, PAGES], browser: true },
+  { files: /^scripts\/(pages\.sh|packages\.sh|packages-to-install\.mjs)$/, crates: [PAGES] },
   { files: /^crates\/meh-app\/assets\/licenses\.json$/, crates: ['meh-client'] },
   { files: /^scripts\/version\.sh$/, crates: ['meh-version'] },
 ];

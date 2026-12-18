@@ -12,7 +12,7 @@ It's a SwiftUI app in `ios/`, with one target for iPhone and one for Mac Catalys
 | | Native | Shared |
 | --- | --- | --- |
 | **Sidebar, top bar, composer, pairing, settings** | SwiftUI | |
-| **The conversation** | | [`conversation.html`](../crates/meh-app/assets/conversation.html), in a `WKWebView` |
+| **The conversation** | | [`web/conversation`](../web/conversation), in a `WKWebView` |
 | **Colours, type, words** | | [`DESIGN.md`](../DESIGN.md) and [`look.rs`](../crates/meh-app/src/look.rs) |
 | **What it says to the gateway** | | [`api.rs`](../crates/meh-link/src/api.rs), and its `#[serde(default)]` rule |
 | **Pairing, the link, the sidebar's order, drafts, what a reply means** | | [`meh-phone`](../crates/meh-phone), over `meh-client` |

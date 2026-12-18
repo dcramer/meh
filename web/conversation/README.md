@@ -5,7 +5,7 @@ phone (IA7, IA9). No framework, and nothing is loaded from the network.
 
 ```
 npm install           # esbuild, TypeScript and the fonts
-npm run build         # dist/conversation.html
+npm run build         # dist/conversation.html and dist/shown.html
 npm run dev           # the dev host at http://localhost:4173, with recorded threads
 npm test              # turns, sentences, markdown, gaps, secrets, frame policy
 npm run test:browser  # the built page in headless Chrome, hostile content included

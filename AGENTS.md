@@ -40,6 +40,8 @@
 - `./dev` runs `cargo` through [mbx](https://mr-boxington.jdx.dev), which shares compiled packages between
   worktrees and deletes old builds by itself. `target` is a link into its cache. The `cargo` you type has to
   be mbx's too.
+- Compiling `meh-app` also builds the conversation page from `web/conversation`, with Node, and installs its
+  npm packages if they're missing.
 - `output file … is not writeable` means this shell's `cargo` isn't mbx's. `./dev setup --check` says why.
 
 ## Git
@@ -74,8 +76,6 @@
 - A file that's part of one other goes in its folder, like `desk/waits.rs`. What several share stays
   beside them, never inside one of them: `rows.rs`, not `settings/rows.rs`.
 - More than about 600 lines of tests go in `foo/tests.rs`.
-- After changing `web/conversation/src`, run `npm run build` there and commit
-  `crates/meh-app/assets/conversation.html` with it.
 - App and `mehd` can be different versions. A new field in `crates/meh-link/src/api.rs` or
   `crates/meh-proto` needs `#[serde(default)]`.
 - A change to a database is a new step at the end of its `STEPS`, with a test that takes old data

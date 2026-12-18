@@ -136,7 +136,7 @@ elif has node && [ "$(node -p 'process.versions.node.split(".")[0]')" = "${node%
     get npm install --global sentry@4.8.0
   fi
 else
-  lacks "Node ${node%%.*}, for the web pages. Get it from https://nodejs.org, then run this again"
+  lacks "Node ${node%%.*}, for the app and the web pages. Get it from https://nodejs.org, then run this again"
 fi
 
 if [ -n "$web" ] && git rev-parse --git-dir > /dev/null 2>&1; then

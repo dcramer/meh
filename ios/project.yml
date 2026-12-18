@@ -31,7 +31,7 @@ targetTemplates:
     sources:
       - path: Meh
       - path: Platform
-      - path: ../crates/meh-app/assets/conversation.html
+      - path: ../web/conversation/dist/conversation.html
         buildPhase: resources
         group: Shared
       - path: ../crates/meh-app/fonts/Geist-Regular.ttf

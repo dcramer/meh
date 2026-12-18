@@ -16,6 +16,7 @@ there was any code, kept as a record.
 | [`crates/meh-client`](crates/meh-client) | What an app knows and does, without the drawing |
 | [`crates/meh-link`](crates/meh-link) | Pairing, TLS, the shared settings, and the API's types |
 | [`crates/meh-telemetry`](crates/meh-telemetry) | Errors, traces and logs, for both programs |
+| [`crates/meh-pages`](crates/meh-pages) | Builds `web/conversation` for the app |
 | [`crates/meh-proto`](crates/meh-proto) | Threads: events, content, IDs |
 | [`web/conversation`](web/conversation) | The conversation, as a web page the app shows |
 | [`web/site`](web/site) | [meh.tools](https://meh.tools) and its docs, as static pages for Vercel |
@@ -61,11 +62,10 @@ quicker. For a debugger, build with `cargo build --profile debug -p mehd -p meh-
 `./dev look` opens a throwaway meh that nobody sees, with pretend agents, uses it and takes
 pictures. It's how a coding agent checks a screen, and it works while your own meh runs.
 
-After changing the page, build it. That also puts it where the app takes it from, so build
-the app again after it:
+Building the app also builds the conversation page into it, with Node. To work on the page alone:
 
 ```
-cd web/conversation && npm test && npm run build
+cd web/conversation && npm test && npm run dev
 ```
 
 The site is built with Astro, and its docs with [Starlight](https://starlight.astro.build):

@@ -130,12 +130,17 @@ rust_for() {
   library=${CARGO_TARGET_DIR:-$repo/target}/$target/debug
 }
 
+make_project() {
+  scripts/pages.sh >&2
+  xcodegen generate --quiet --spec ios/project.yml
+}
+
 build() {
   signer
   rust_for aarch64-apple-ios-macabi
   prune
   mkdir -p "$built"
-  xcodegen generate --quiet --spec ios/project.yml
+  make_project
   if ! compile; then
     if grep -qiE 'compilation cache|\bCAS\b|llvm-cas' "$built/build.log"; then
       echo 'the compilation cache looks broken, so this deletes it and builds again'
@@ -189,7 +194,7 @@ phone_ready() {
   signer
   rust_for aarch64-apple-ios-sim
   prune
-  xcodegen generate --quiet --spec ios/project.yml
+  make_project
 }
 
 phone_build() {
@@ -344,7 +349,7 @@ case "$command" in
 project, choose this phone and build once, so Xcode makes one"
     rust_for aarch64-apple-ios
     prune
-    xcodegen generate --quiet --spec ios/project.yml
+    make_project
     on_device=$repo/target/ios-device.noindex
     take_slot builds 3 xcodebuild build -quiet -project ios/Meh.xcodeproj -scheme Meh -configuration Debug \
       -destination 'generic/platform=iOS' -derivedDataPath "$on_device" \
@@ -369,7 +374,7 @@ project, choose this phone and build once, so Xcode makes one"
     IPHONEOS_DEPLOYMENT_TARGET=26.0 cargo build --locked --quiet --release -p meh-phone --lib --target aarch64-apple-ios \
       > "$release/rust.log" 2>&1 || { cat "$release/rust.log" >&2; fail "meh-phone doesn't build for the iPhone"; }
     library=${CARGO_TARGET_DIR:-$repo/target}/aarch64-apple-ios/release
-    xcodegen generate --quiet --spec ios/project.yml
+    make_project
     build=$(git rev-list --count HEAD)
     take_slot builds 3 xcodebuild archive -quiet -project ios/Meh.xcodeproj -scheme Meh -configuration Release \
       -destination 'generic/platform=iOS' -archivePath "$release/Meh.xcarchive" -derivedDataPath "$release/derived" \

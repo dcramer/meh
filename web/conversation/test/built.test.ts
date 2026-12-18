@@ -1,12 +1,20 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
-// @ts-expect-error It's plain JavaScript.
-import { BEFORE_A_SHOWN_PAGE, IN_THE_APP, bundle, bundleShown } from "../build.mjs";
+import { fileURLToPath } from "node:url";
 
-test("the app has this page, and not an older one", async () => {
-  const { html } = await bundle();
-  const older = "Run npm run build, and commit what it changes in crates/meh-app/assets";
-  assert.ok(html === (await readFile(IN_THE_APP, "utf8")), older);
-  assert.ok((await bundleShown()) === (await readFile(BEFORE_A_SHOWN_PAGE, "utf8")), older);
+const BUILD = fileURLToPath(new URL("../build.mjs", import.meta.url));
+
+test("the pages are the same wherever they're built from and to", async (context) => {
+  const folder = await mkdtemp(join(tmpdir(), "meh-pages-"));
+  context.after(() => rm(folder, { recursive: true }));
+  const [one, two] = [join(folder, "one"), join(folder, "two/deeper")];
+  execFileSync(process.execPath, [BUILD, one], { cwd: folder });
+  execFileSync(process.execPath, [BUILD, two], { cwd: import.meta.dirname });
+  for (const page of ["conversation.html", "shown.html"]) {
+    assert.ok((await readFile(join(one, page), "utf8")) === (await readFile(join(two, page), "utf8")), page);
+  }
 });

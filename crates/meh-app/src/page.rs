@@ -29,8 +29,6 @@ use std::{
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use wry::{RequestAsyncResponder, http::Response};
 
-const PAGE: &str = include_str!("../assets/conversation.html");
-const BEFORE_A_SHOWN_PAGE: &str = include_str!("../assets/shown.html");
 const KEPT: usize = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -939,7 +937,7 @@ fn serve_page(served: Arc<Mutex<Served>>) -> Serve {
                 200,
                 "text/html; charset=utf-8",
                 None,
-                Cow::Borrowed(PAGE.as_bytes()),
+                Cow::Borrowed(meh_pages::CONVERSATION.as_bytes()),
             ));
         }
         let blob = path
@@ -971,7 +969,7 @@ fn serve_page(served: Arc<Mutex<Served>>) -> Serve {
 
 fn goes_before(block: &Block) -> &'static str {
     match block {
-        Block::Resource { .. } => BEFORE_A_SHOWN_PAGE,
+        Block::Resource { .. } => meh_pages::BEFORE_A_SHOWN_PAGE,
         _ => "",
     }
 }

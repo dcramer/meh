@@ -42,6 +42,7 @@ debug = true
 
 [workspace.dependencies]
 meh-link = { path = "crates/meh-link" }
+meh-pages = { path = "crates/meh-pages" }
 meh-proto = { path = "crates/meh-proto" }
 meh-client = { path = "crates/meh-client" }
 meh-telemetry = { path = "crates/meh-telemetry" }

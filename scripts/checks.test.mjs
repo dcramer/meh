@@ -32,7 +32,8 @@ test('words build nothing', () => {
 });
 
 test('the page is tested in a browser and in the app', () => {
-  assert.deepEqual(tested('web/conversation/src/turns.ts'), ['meh-app', 'browser']);
+  assert.deepEqual(tested('web/conversation/src/turns.ts'), ['meh-app', 'meh-pages', 'browser']);
+  assert.deepEqual(tested('scripts/packages.sh', 'scripts/packages-to-install.mjs'), ['meh-pages']);
 });
 
 test('everything is tested when it could be anything, or nobody says what changed', () => {

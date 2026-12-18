@@ -129,6 +129,11 @@ jobs:
         env:
           MEHD: ${{ matrix.mehd }}
         run: rustup target add "$([ "$MEHD" = mehd-darwin-x64 ] && echo x86_64 || echo aarch64)-apple-darwin"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: Install the conversation page's packages while there's no certificate yet
+        run: scripts/packages.sh web/conversation
       - name: Get Apple's certificate ready
         if: runner.os == 'macOS' && env.SIGN == 'true'
         env:

@@ -5256,6 +5256,7 @@ dependencies = [
  "ksni",
  "meh-client",
  "meh-link",
+ "meh-pages",
  "meh-proto",
  "meh-telemetry",
  "meh-version",
@@ -5326,6 +5327,10 @@ dependencies = [
  "tracing",
  "url",
 ]
+
+[[package]]
+name = "meh-pages"
+version = "0.1.0"
 
 [[package]]
 name = "meh-phone"

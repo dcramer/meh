@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import { gzipSync } from "node:zlib";
 import esbuild from "esbuild";
 
@@ -21,9 +23,6 @@ async function fonts() {
   return (await Promise.all(faces)).join("");
 }
 
-export const IN_THE_APP = here("../../crates/meh-app/assets/conversation.html");
-export const BEFORE_A_SHOWN_PAGE = here("../../crates/meh-app/assets/shown.html");
-
 const OPTIONS = { bundle: true, minifySyntax: true, minifyWhitespace: true, write: false, legalComments: "none", target: ["chrome123", "safari17.5"] };
 
 const inScript = (js) => js.trim().replaceAll("</script", "<\\/script");
@@ -37,7 +36,7 @@ export async function bundleShown() {
   return `<!doctype html><style>${face}${style.outputFiles[0].text.trim()}</style><script>${inScript(script.outputFiles[0].text)}</script>\n`;
 }
 
-export async function bundle() {
+async function bundle() {
   const [script, style, face, template] = await Promise.all([
     esbuild.build({ ...OPTIONS, entryPoints: [here("src/main.ts")], format: "iife" }),
     esbuild.build({ ...OPTIONS, entryPoints: [here("src/style.css")] }),
@@ -68,20 +67,20 @@ export async function bundle() {
   return { html, js: js.length, css: css.length - face.length, fonts: face.length };
 }
 
-export async function build() {
+async function build(folder) {
   const [page, shown] = await Promise.all([bundle(), bundleShown()]);
-  await mkdir(here("dist"), { recursive: true });
-  await writeFile(here("dist/conversation.html"), page.html);
-  await writeFile(IN_THE_APP, page.html);
-  await writeFile(BEFORE_A_SHOWN_PAGE, shown);
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "conversation.html"), page.html);
+  await writeFile(join(folder, "shown.html"), shown);
   return page;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { html, js, css, fonts } = await build();
+  const { values, positionals } = parseArgs({ options: { serve: { type: "boolean" } }, allowPositionals: true });
+  const { html, js, css, fonts } = await build(positionals[0] ?? here("dist"));
   const kb = (bytes) => `${(bytes / 1024).toFixed(1)} KB`;
-  console.log(`dist/conversation.html ${kb(html.length)}, ${kb(gzipSync(html).length)} gzipped: script ${kb(js)}, style ${kb(css)}, fonts ${kb(fonts)}`);
-  if (process.argv.includes("--serve")) {
+  console.log(`conversation.html ${kb(html.length)}, ${kb(gzipSync(html).length)} gzipped: script ${kb(js)}, style ${kb(css)}, fonts ${kb(fonts)}`);
+  if (values.serve) {
     const { serve } = await import("./dev/server.ts");
     const { url } = await serve({ port: 4173 });
     console.log(`Open ${url}`);

@@ -1,0 +1,10 @@
+[package]
+name = "meh-pages"
+description = "The conversation, and what goes before a page an agent shows, built from web/conversation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
