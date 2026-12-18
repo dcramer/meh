@@ -34,16 +34,21 @@ impl Large<'_> {
             file.set_len(had).await?;
             file.seek(io::SeekFrom::End(0)).await?;
             has(had);
-            while let Some(chunk) = response.chunk().await.map_err(failed(self.url))? {
+            let ended = loop {
+                let chunk = match response.chunk().await {
+                    Ok(Some(chunk)) => chunk,
+                    ended => break ended,
+                };
                 had += chunk.len() as u64;
                 if had > self.bytes {
-                    break;
+                    break Ok(None);
                 }
                 hash.update(&chunk);
                 file.write_all(&chunk).await?;
                 has(had);
-            }
+            };
             file.sync_all().await?;
+            ended.map_err(failed(self.url))?;
         }
         let found = hash.finish();
         let found: String = found.as_ref().iter().map(|b| format!("{b:02x}")).collect();
