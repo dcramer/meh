@@ -38,6 +38,11 @@ done
 const NO_SERVICE_MANAGER: &str = "#!/bin/sh\nexit 1\n";
 const CLAUDE_VERSION: &str = "#!/bin/sh\necho '2.1.0 (Claude Code)'\n";
 
+fn now_ms() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    u64::try_from(now.as_millis()).unwrap()
+}
+
 #[derive(Debug)]
 struct Said {
     code: i32,
@@ -58,14 +63,14 @@ impl Said {
     }
 }
 
-struct Place {
-    folder: PathBuf,
+pub struct Place {
+    pub folder: PathBuf,
     port: crate::Port,
     running: Option<Child>,
 }
 
 impl Place {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let folder = std::env::temp_dir().join(format!("meh-cli-{:x}", rand::random::<u32>()));
         let place = Self {
             folder,
@@ -96,20 +101,22 @@ impl Place {
     }
 
     async fn with_a_gateway() -> Self {
-        let mut place = Self::new();
-        let home = place.folder.join("home/.meh");
+        Self::new().start_as_a_gateway().await
+    }
+
+    pub async fn start_as_a_gateway(mut self) -> Self {
+        let home = self.folder.join("home/.meh");
         std::fs::create_dir_all(&home).unwrap();
         let settings = json!({
             "device": "01K0000000000000000000000A",
             "name": "atlas",
-            "role": {"role": "gateway", "listen": ["127.0.0.1"], "port": place.port.number},
+            "role": {"role": "gateway", "listen": ["127.0.0.1"], "port": self.port.number},
         });
         std::fs::write(home.join("meh.json"), settings.to_string()).unwrap();
-        place.start();
-        place
-            .until("meh status", |said| said.out.contains("Listening"))
+        self.start();
+        self.until("meh status", |said| said.out.contains("Listening"))
             .await;
-        place
+        self
     }
 
     fn environment(&self) -> BTreeMap<&'static str, String> {
@@ -221,21 +228,35 @@ impl Place {
         (folder, said)
     }
 
+    pub async fn client(&self, name: &str) -> (Client, Index) {
+        let (folder, said) = self.join_as_script(name);
+        assert_eq!(said.code, 0, "{}", said.problem);
+        let app = std::fs::read(folder.join("app.json")).unwrap();
+        let app: Value = serde_json::from_slice(&app).unwrap();
+        let paired: Paired = serde_json::from_value(app["paired"].clone()).unwrap();
+        let key = DeviceKey::load_or_create(&folder.join("device.key")).unwrap();
+        let client = Client::new(paired, key).unwrap();
+        let index = client.get("/v1/index").await.unwrap();
+        (client, index)
+    }
+
+    pub async fn change(&self, client: &Client, ops: impl IntoIterator<Item = Op>) {
+        let index: Index = client.get("/v1/index").await.unwrap();
+        let mut clock = Clock::resume(client.paired().device, index.newest);
+        let sign = |op| {
+            let stamp = clock.tick(now_ms());
+            Signed::new(&Change { stamp, op }, client.key())
+        };
+        let signed: Vec<_> = ops.into_iter().map(sign).collect();
+        client.post::<Value>("/v1/changes", &signed).await.unwrap();
+    }
+
     async fn with_a_project(self) -> Self {
         self.with_a_project_set_up_by(None).await
     }
 
     async fn with_a_project_set_up_by(self, script: Option<&str>) -> Self {
-        let (folder, said) = self.join_as_script("furnisher");
-        assert_eq!(said.code, 0, "{}", said.problem);
-        let app = std::fs::read(folder.join("app.json")).unwrap();
-        let app: Value = serde_json::from_slice(&app).unwrap();
-        let paired: Paired = serde_json::from_value(app["paired"].clone()).unwrap();
-        let device = paired.device;
-        let key = DeviceKey::load_or_create(&folder.join("device.key")).unwrap();
-        let client = Client::new(paired, key).unwrap();
-        let index: Index = client.get("/v1/index").await.unwrap();
-
+        let (client, index) = self.client("furnisher").await;
         let repo = self.folder.join("home/api");
         std::fs::create_dir_all(&repo).unwrap();
         for line in [
@@ -249,8 +270,7 @@ impl Place {
                 .status();
             assert!(status.unwrap().success());
         }
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-        let now = u64::try_from(now.as_millis()).unwrap();
+        let now = now_ms();
         let (project, profile) = (ProjectId::made_at(now), ProfileId::made_at(now));
         let ops = [
             Op::Project {
@@ -273,13 +293,7 @@ impl Place {
                 },
             },
         ];
-        let mut clock = Clock::resume(device, index.newest);
-        let sign = |op| {
-            let stamp = clock.tick(now);
-            Signed::new(&Change { stamp, op }, client.key())
-        };
-        let signed: Vec<_> = ops.into_iter().map(sign).collect();
-        client.post::<Value>("/v1/changes", &signed).await.unwrap();
+        self.change(&client, ops).await;
         let worker = index.workers.keys().next().unwrap();
         let checkout = json!({"do": "checkout", "project": project, "path": repo});
         let path = format!("/v1/workers/{worker}");

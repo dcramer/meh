@@ -584,16 +584,11 @@ impl Shell {
             return content;
         }
         if offers.is_empty() {
-            let words = if typed.trim().is_empty() {
-                let here = worker.is_some_and(|worker| hub.is_here(worker));
-                let whose = if here { "your" } else { "its" };
-                if found.as_ref().is_some_and(|found| !found.is_empty()) {
-                    format!("Every git repo in {whose} home folder is already a project.")
-                } else {
-                    format!("No git repos in {whose} home folder.")
-                }
-            } else {
-                "No matches.".to_owned()
+            let has_some = found.as_ref().is_some_and(|found| !found.is_empty());
+            let words = match (typed.trim().is_empty(), has_some) {
+                (true, true) => "Every repo here is a project already.",
+                (true, false) => "No repos here yet.",
+                (false, _) => "No matches.",
             };
             content.push(text(words, cx).into_any_element());
             return content;

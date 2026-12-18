@@ -1,4 +1,5 @@
-use crate::worktree;
+use super::guarded::Guard;
+use crate::{passage::Passage, worktree};
 use meh_link::{
     api::{CloneFolder, FoundRepository},
     shared::{self, same_remote},
@@ -76,7 +77,8 @@ pub fn repository_name(remote: &str, project: &str) -> String {
     }
 }
 
-pub fn spot(folder: &Path, name: &str, remote: &str) -> Option<Spot> {
+pub fn spot(guard: &Guard, folder: &Path, name: &str, remote: &str) -> Option<Spot> {
+    let chosen = guard.chosen(folder);
     (1..=MOST_NAMES).find_map(|n| {
         let path = folder.join(match n {
             1 => name.to_owned(),
@@ -85,10 +87,33 @@ pub fn spot(folder: &Path, name: &str, remote: &str) -> Option<Spot> {
         if path.symlink_metadata().is_err() {
             return Some(Spot::Free(path));
         }
-        let is_it = path.join(".git").exists()
-            && worktree::remote(&path).is_some_and(|its| same_remote(&its, remote));
+        let config = guard.config_of(&path, &chosen);
+        let config = config.or_else(|| guard.config_of_a_link(&path, &chosen));
+        let its = config.and_then(|config| worktree::remote_in(&config));
+        let is_it = its.is_some_and(|its| same_remote(&its, remote));
         is_it.then_some(Spot::Here(path))
     })
+}
+
+const UNFINISHED: &str = ".cloning";
+
+pub fn is_unfinished(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default().as_encoded_bytes();
+    name.starts_with(b".") && name.ends_with(UNFINISHED.as_bytes())
+}
+
+pub fn clone(remote: &str, to: &Path, passage: Option<&Passage>) -> Result<(), String> {
+    let name = to.file_name().unwrap_or_default().to_string_lossy();
+    let unfinished = to.with_file_name(format!(".{name}{UNFINISHED}"));
+    let _ = std::fs::remove_dir_all(&unfinished);
+    let cloned = worktree::clone(remote, &unfinished, passage)
+        .map_err(|error| format!("{error}. Does this device have access to it?"));
+    let moved =
+        cloned.and_then(|()| std::fs::rename(&unfinished, to).map_err(|error| error.to_string()));
+    if moved.is_err() {
+        let _ = std::fs::remove_dir_all(&unfinished);
+    }
+    moved
 }
 
 pub fn folders(found: &[FoundRepository], user: &Path) -> Vec<CloneFolder> {
@@ -175,12 +200,36 @@ mod tests {
     fn a_clone_never_lands_on_something_else() {
         let folder = Folder::new();
         let remote = "https://github.com/acme/api";
-        let spot = || spot(&folder.0, "api", remote).unwrap();
+        let guard = Guard::of(&folder.0);
+        let spot = || spot(&guard, &folder.0, "api", remote).unwrap();
         assert_eq!(spot(), Spot::Free(folder.0.join("api")));
         folder.repository("api", "https://github.com/other/api");
         assert_eq!(spot(), Spot::Free(folder.0.join("api-2")));
         std::fs::write(folder.0.join("api-2"), "notes").unwrap();
         assert_eq!(spot(), Spot::Free(folder.0.join("api-3")));
+        #[cfg(unix)]
+        {
+            folder.repository("Documents/there", remote);
+            let there = folder.0.join("Documents/there");
+            std::os::unix::fs::symlink(&there, folder.0.join("api-3")).unwrap();
+            assert_eq!(spot(), Spot::Free(folder.0.join("api-4")));
+            std::fs::remove_file(folder.0.join("api-3")).unwrap();
+            std::fs::create_dir(folder.0.join("api-3")).unwrap();
+            let elsewhere = format!("gitdir: {}", there.join(".git").display());
+            std::fs::write(folder.0.join("api-3/.git"), elsewhere).unwrap();
+            assert_eq!(spot(), Spot::Free(folder.0.join("api-4")));
+            std::fs::remove_dir_all(folder.0.join("api-3")).unwrap();
+        }
+        let linked = folder.repository("elsewhere/api", remote);
+        let commit = "-c user.name=T -c user.email=t@example.com commit -q --allow-empty -m one";
+        let add = "worktree add -q ../../api-3";
+        for line in [commit, add] {
+            let mut git = Command::new("git");
+            git.args(line.split(' ')).current_dir(&linked);
+            assert!(git.status().unwrap().success());
+        }
+        assert_eq!(spot(), Spot::Here(folder.0.join("api-3")));
+        std::fs::remove_dir_all(folder.0.join("api-3")).unwrap();
         let own = folder.repository("api-3", "git@github.com:acme/api.git");
         assert_eq!(spot(), Spot::Here(own));
     }
@@ -212,6 +261,7 @@ mod tests {
         let at = |path: &str| FoundRepository {
             path: path.into(),
             name: "it".into(),
+            shown: path.into(),
             remote: None,
             touched_ms: 0,
         };

@@ -85,8 +85,8 @@ fn thread_commands() -> Vec<Value> {
 
 fn worker_commands() -> Vec<Value> {
     vec![
-        json!({"do": "find_repositories"}),
-        json!({"do": "find_clone_folders"}),
+        json!({"do": "known_repositories"}),
+        json!({"do": "known_clone_folders"}),
         json!({"do": "checkout", "project": T, "path": "/a"}),
         json!({"do": "clone_to", "folder": null}),
         json!({"do": "find_accounts"}),
@@ -181,6 +181,17 @@ fn every_request_is_sent_as_other_releases_read_it() {
     }
     for ask in asks() {
         same::<Report>(&json!({"report": "ask", "ask": 2, "what": ask}));
+    }
+}
+
+#[test]
+fn what_older_apps_ask_a_device_is_still_read() {
+    for (older, now) in [
+        ("find_repositories", "known_repositories"),
+        ("find_clone_folders", "known_clone_folders"),
+    ] {
+        let read: WorkerCommand = serde_json::from_value(json!({"do": older})).unwrap();
+        assert_eq!(serde_json::to_value(read).unwrap(), json!({"do": now}));
     }
 }
 

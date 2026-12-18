@@ -58,7 +58,7 @@ impl Shell {
             field.select_all(window, cx);
         });
         self.setup = Some(setup);
-        let asked = link.ask_worker(worker, for_worker::FindCloneFolders {});
+        let asked = link.ask_worker(worker, for_worker::KnownCloneFolders {});
         self.ask_either(asked, window, cx, move |shell, found, _, _| {
             if let Some(Setup {
                 step:

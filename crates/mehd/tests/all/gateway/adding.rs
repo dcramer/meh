@@ -442,3 +442,23 @@ async fn a_device_that_doesnt_answer_holds_up_the_next_folder_for_a_minute() {
     worker.answers(&order, Ok(Value::Null));
     assert_eq!(next.await.unwrap().unwrap(), id);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn of_two_checkouts_an_agent_worked_in_the_newest_is_used() {
+    let r = remote().await;
+    drop(r.ready().await);
+    let folders =
+        ["user/older", "user/newest", "user/oldest"].map(|at| r.net.folder(at, Some(API)));
+    for (folder, age) in folders.iter().zip([2, 3, 1]) {
+        let head = std::fs::File::open(format!("{folder}/.git/HEAD")).unwrap();
+        let then = std::time::UNIX_EPOCH + Duration::from_secs(age);
+        head.set_modified(then).unwrap();
+    }
+    let worked_in = folders.each_ref().map(std::path::PathBuf::from);
+    crate::an_agent_worked_in(&r.net.dir.join("user"), worked_in);
+    let id = add(&r.app, &from(API)).await;
+    uses(&r, id).await;
+    let worker = r.desk.worker();
+    let its: std::collections::BTreeMap<ProjectId, String> = worker.setting("checkouts").unwrap();
+    assert_eq!(its[&id], folders[1]);
+}

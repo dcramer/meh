@@ -626,12 +626,26 @@ pub fn remote(repo: &Path) -> Option<String> {
 
 pub fn remote_called(repo: &Path, name: &str) -> Option<String> {
     let remote = git(repo, ["remote", "get-url", name]).ok()?;
+    Some(without_a_name(remote))
+}
+
+pub fn remote_in(config: &Path) -> Option<String> {
+    let top = Path::new("/");
+    let args = ["config", "--no-includes", "--get-all", "--file"].map(OsStr::new);
+    let which = [config.as_os_str(), OsStr::new("remote.origin.url")];
+    let written = git(top, [args.as_slice(), &which].concat()).ok()?;
+    let first = written.lines().next()?;
+    let remote = git(top, ["ls-remote", "--get-url", "--", first]).ok()?;
+    Some(without_a_name(remote))
+}
+
+fn without_a_name(remote: String) -> String {
     let Some((scheme @ ("https" | "http"), rest)) = remote.split_once("://") else {
-        return Some(remote);
+        return remote;
     };
     let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
     let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
-    Some(format!("{scheme}://{host}/{path}"))
+    format!("{scheme}://{host}/{path}")
 }
 
 pub fn start_point(repo: &Path, passage: Option<&Passage>) -> Result<String> {

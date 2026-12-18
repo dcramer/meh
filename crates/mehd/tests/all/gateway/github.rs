@@ -40,6 +40,8 @@ struct How {
     git: Vec<String>,
     pages: BTreeMap<String, String>,
     page_asks: Vec<String>,
+    slow_git: Duration,
+    breaks_git: bool,
 }
 
 impl GitHub {
@@ -177,6 +179,14 @@ async fn serve_git(
     }
     let (path, query) = (uri.path(), uri.query().unwrap_or_default());
     github.set(|how| how.git.push(format!("{method} {path}")));
+    let (slow, breaks) = {
+        let how = github.how.lock().unwrap();
+        (how.slow_git, how.breaks_git)
+    };
+    tokio::time::sleep(slow).await;
+    if breaks {
+        return StatusCode::BAD_GATEWAY.into_response();
+    }
     if let Some(rest) = path.strip_prefix("/acme/before.git/") {
         let to = format!("{}/acme/api.git/{rest}?{query}", github.at);
         return (StatusCode::MOVED_PERMANENTLY, [("location", to)]).into_response();
@@ -861,4 +871,77 @@ async fn an_extension_asks_about_its_own_repository_through_the_gateway() {
     app.post::<()>("/v1/github/leave", &()).await.unwrap();
     let left = ask(app, issues, 60).await;
     assert!(refusal(left.map(|it| it.is)).contains("GitHub isn't signed in"));
+}
+
+fn new_project(at: u64, remote: &str) -> (ProjectId, [Op; 2]) {
+    let id = ProjectId::made_at(at);
+    let (name, remote) = ("api".to_owned(), Some(remote.to_owned()));
+    let named = Op::Project { id, name };
+    (id, [named, Op::ProjectRemote { id, remote }])
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_clone_counts_once_its_whole_and_what_you_choose_meanwhile_wins() {
+    let github = GitHub::start().await;
+    let remote = remote_in(Net::with_github(&github.at).await).await;
+    let (mut news, mut index) = remote.ready().await;
+    sign_in(&github, &remote.app, &mut news, &mut index).await;
+    let is_cloning = async || {
+        let asked = async || github.how.lock().unwrap().git.len();
+        meh_testing::until(asked, |asked| *asked > 0).await;
+    };
+    let slow = Duration::from_millis(700);
+    let (project, new) = new_project(2, "https://github.com/acme/api.git");
+    change(&remote.app, new).await;
+    github.set(|how| (how.slow_git, how.breaks_git) = (slow, true));
+    let start = |project| StartThread {
+        id: ThreadId::made_at(7),
+        on: Where::Computer { id: remote.worker },
+        project,
+        profile: remote.profile,
+        choice: ModelChoice {
+            model: "m".into(),
+            effort: None,
+        },
+        content: vec![Block::text("one")],
+        parent: None,
+        sender: None,
+        title: None,
+        notes: BTreeMap::new(),
+    };
+    let post = async |start: StartThread| remote.app.post::<ThreadId>("/v1/threads", &start).await;
+    let meanwhile = async {
+        is_cloning().await;
+        let (_, other) = new_project(3, "https://github.com/acme/other.git");
+        change(&remote.app, other).await;
+    };
+    let (failed, ()) = tokio::join!(post(start(project)), meanwhile);
+    let why = failed.unwrap_err().to_string();
+    assert!(why.contains("couldn't clone"), "{why}");
+    github.set(|how| (how.slow_git, how.breaks_git) = (Duration::ZERO, false));
+    let thread = post(start(project)).await.unwrap();
+    let repo = |thread| remote.desk.worker().local(thread).unwrap().repo;
+    let clones = remote.net.dir.join("gpu-01/repositories");
+    assert_eq!(repo(thread), clones.join("api"));
+    assert_eq!(std::fs::read_dir(&clones).unwrap().count(), 1);
+
+    let mine = remote.net.dir.join("user/mine");
+    let there = github.repositories.join("acme/api.git");
+    let there = there.display();
+    git(&remote.net.dir, &format!("clone -q {there} user/mine"));
+    let (project, new) = new_project(4, "https://github.com/acme/before.git");
+    change(&remote.app, new).await;
+    github.set(|how| (how.git, how.slow_git) = (vec![], slow));
+    let choose = async {
+        is_cloning().await;
+        let choice = json!({"do": "checkout", "project": project, "path": "~/mine"});
+        let path = format!("/v1/workers/{}", remote.worker);
+        remote.app.post::<Value>(&path, &choice).await.unwrap();
+    };
+    let again = StartThread {
+        id: ThreadId::made_at(8),
+        ..start(project)
+    };
+    let (thread, ()) = tokio::join!(post(again), choose);
+    assert_eq!(repo(thread.unwrap()), mine);
 }

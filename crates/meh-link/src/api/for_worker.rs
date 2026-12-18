@@ -11,8 +11,10 @@ use meh_proto::{
 requests! {
     #[serde(tag = "do", rename_all = "snake_case")]
     pub enum WorkerCommand {
-        FindRepositories {} => Vec<FoundRepository>;
-        FindCloneFolders {} => CloneFolders;
+        #[serde(alias = "find_repositories")]
+        KnownRepositories {} => Vec<FoundRepository>;
+        #[serde(alias = "find_clone_folders")]
+        KnownCloneFolders {} => CloneFolders;
         CloneTo { folder: Option<String> } => String;
         Checkout { project: ProjectId, path: String } => ();
         FindAccounts {} => Vec<FoundAccount>;
@@ -89,8 +91,8 @@ impl WorkerCommand {
                 action: TerminalAction::Read | TerminalAction::Resize { .. },
                 ..
             })
-            | Self::FindRepositories(_)
-            | Self::FindCloneFolders(_)
+            | Self::KnownRepositories(_)
+            | Self::KnownCloneFolders(_)
             | Self::FindAccounts(_)
             | Self::FindServers(_)
             | Self::Models(_)

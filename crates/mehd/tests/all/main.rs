@@ -5,6 +5,8 @@ mod gateway;
 mod gone;
 mod host;
 mod idle;
+#[cfg(target_os = "linux")]
+mod known_folders;
 mod moving;
 mod network;
 mod offline;
@@ -13,8 +15,17 @@ mod real;
 use rustix::io::{FdFlags, fcntl_setfd};
 use std::{
     net::{Ipv4Addr, TcpListener, UdpSocket},
-    path::Path,
+    path::{Path, PathBuf},
 };
+
+fn an_agent_worked_in(user: &Path, folders: impl IntoIterator<Item = PathBuf>) {
+    let folders = folders.into_iter();
+    let projects: serde_json::Map<_, _> = folders
+        .map(|at| (at.display().to_string(), serde_json::json!({})))
+        .collect();
+    let settings = serde_json::json!({"projects": projects}).to_string();
+    std::fs::write(user.join(".claude.json"), settings).unwrap();
+}
 
 struct Port {
     number: u16,

@@ -15,12 +15,20 @@ remote only works on the device it's on.
 
 ## Where it's cloned
 
-meh first looks for a checkout in your home folder. Without one, it clones into `~/.meh/repositories`, or the
-folder you choose per device in **Settings > Devices**, under **Cloned repos**.
+meh never searches your disk. For a project that isn't on a device yet, it looks in the folders where Claude Code
+and Codex have worked there, and in the folder for clones. Without a checkout in either, it clones when the first
+thread starts, into `~/.meh/repositories` or the folder you choose per device in **Settings > Devices**, under
+**Cloned repos**.
+
+To use a checkout from anywhere else, paste its path in **Add a project**. If its repository is a project already,
+that project uses it from then on.
 
 - The clone is named after the repository. If a different one has that name already, it becomes `api-2`.
 - If the folder has the same repository, meh uses that.
 - Changing the folder doesn't move what's there already.
+- **Folders that macOS asks about are only opened if you choose them:** `Desktop`, `Documents`, `Downloads`, iCloud
+  Drive, other disks and the like, on every system. meh may list one an agent worked in, going by its path, but it
+  doesn't look inside, or use the checkout there, until you pick it.
 
 ## What you can set
 

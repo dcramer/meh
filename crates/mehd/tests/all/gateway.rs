@@ -266,6 +266,7 @@ async fn a_computer_has_only_the_agents_you_use() {
         Desk::new(
             DeviceId::made_at(1),
             Home(dir.clone()),
+            dir.join("user"),
             worker,
             launcher.clone(),
         )
@@ -403,12 +404,13 @@ impl Net {
     }
 
     fn desk(&self, own: DeviceId, name: &str) -> Desk {
-        let home = self.dir.join(name);
+        let (home, user) = (self.dir.join(name), self.dir.join("user"));
         std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&user).unwrap();
         let store = Store::open(&home.join("threads.db")).unwrap();
         let launcher = self.echoes.clone();
         let worker = Worker::start(store, launcher.clone()).unwrap();
-        Desk::new(own, Home(home), worker, launcher).unwrap()
+        Desk::new(own, Home(home), user, worker, launcher).unwrap()
     }
 
     fn own_desk(&self) -> Desk {
@@ -856,6 +858,59 @@ async fn a_project_is_cloned_once_into_the_folder_you_chose() {
     let gone = r.app.post::<ThreadId>("/v1/threads", &start).await;
     let why = gone.unwrap_err().to_string();
     assert!(why.contains("isn't there anymore"), "{why}");
+}
+
+async fn clones_with_its_checkout_in(folder: &str, worked_there_since: bool) -> usize {
+    let r = remote().await;
+    let mut news = r.app.stream::<News>("/v1/news").await.unwrap();
+    let mut index = Index::default();
+    let online = |index: &Index| index.workers.get(&r.worker).is_some_and(|w| w.online);
+    until(&mut news, &mut index, online).await;
+    let remote = r.net.repository().display().to_string();
+    let checkout = r.net.dir.join("user").join(folder);
+    std::fs::create_dir_all(&checkout).unwrap();
+    git(&checkout, &format!("clone -q {remote} ."));
+    let settings = r.net.dir.join("user/.codex/config.toml");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let work_there = || {
+        let project = checkout.display();
+        let project = format!("[projects.\"{project}\"]\ntrust_level = \"trusted\"\n");
+        std::fs::write(&settings, project).unwrap();
+    };
+    if !worked_there_since {
+        work_there();
+    }
+    let op = Op::ProjectRemote {
+        id: r.project,
+        remote: Some(remote),
+    };
+    change(&r.app, [op]).await;
+    let path = format!("/v1/workers/{}", r.worker);
+    let look = json!({"do": "find_accounts"});
+    r.app.post::<Value>(&path, &look).await.unwrap();
+    let signed_in = |index: &Index| index.workers[&r.worker].profiles.contains(&r.profile);
+    until(&mut news, &mut index, signed_in).await;
+    if worked_there_since {
+        work_there();
+    }
+    r.start("one").await;
+    let clones = r.net.dir.join("gpu-01/repositories");
+    std::fs::read_dir(clones).unwrap().count()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_checkout_an_agent_worked_in_is_used_and_never_cloned_again() {
+    assert_eq!(clones_with_its_checkout_in("code/api", false).await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_checkout_an_agent_worked_in_since_is_found_before_its_cloned() {
+    assert_eq!(clones_with_its_checkout_in("code/api", true).await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_checkout_in_a_guarded_folder_is_left_alone_and_the_project_cloned() {
+    assert_eq!(clones_with_its_checkout_in("Documents/api", false).await, 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

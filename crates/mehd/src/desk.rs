@@ -4,7 +4,9 @@ mod elsewhere;
 mod folder;
 mod follow;
 mod found_servers;
+mod guarded;
 mod janitor;
+mod known_folders;
 mod load;
 mod offers;
 mod prs;
@@ -16,7 +18,7 @@ use crate::{
     adapter::{Cloud, Launcher},
     connectors::{self, Connectors, Serving, Source},
     doctor,
-    home::{Home, home_folder},
+    home::Home,
     log_error, machine, moving, now_ms,
     panels::{self, preview},
     passage::Way,
@@ -37,6 +39,8 @@ use crate::{
 use accounts::Place;
 use clones::Spot;
 use found_servers::{Found, Places};
+use guarded::Guard;
+use known_folders::KnownFolders;
 use meh_link::{
     answer::{Answer, Failure, FailureKind, answer, answer_now, fine},
     api::{
@@ -83,6 +87,7 @@ pub struct Desk(Arc<Inner>);
 struct Inner {
     own: DeviceId,
     home: Home,
+    user: PathBuf,
     proxy: Proxy,
     connectors: Connectors,
     worker: Worker,
@@ -167,6 +172,7 @@ impl Desk {
     pub fn new(
         own: DeviceId,
         home: Home,
+        user: PathBuf,
         worker: Worker,
         launcher: Arc<dyn Launcher>,
     ) -> Result<Self, WorkerError> {
@@ -187,7 +193,7 @@ impl Desk {
         let clones_to = worker.setting::<Option<PathBuf>>(CLONES_TO)?;
         let clones_to = clones_to.unwrap_or_else(|| home.repositories());
         let info = WorkerInfo {
-            clones_to: Some(clones::shown(&clones_to, &home_folder())),
+            clones_to: Some(clones::shown(&clones_to, &user)),
             release: meh_link::release::VERSION.to_owned(),
             system: std::env::consts::OS.to_owned(),
             tags: tags::automatic(),
@@ -228,6 +234,7 @@ impl Desk {
         let inner = Inner {
             own,
             home,
+            user,
             proxy: Proxy::default(),
             connectors: Connectors::new(worker.clone()),
             worker,
@@ -527,7 +534,7 @@ impl Desk {
     }
 
     async fn clone_to(&self, folder: Option<String>) -> Result<String, String> {
-        let (user, own) = (home_folder(), self.0.home.repositories());
+        let (user, own) = (self.0.user.clone(), self.0.home.repositories());
         let folder = folder
             .map(|typed| clones::read(&typed, &user))
             .transpose()?;
@@ -544,15 +551,46 @@ impl Desk {
         Ok(shown)
     }
 
-    fn repositories_here(&self) -> Vec<FoundRepository> {
-        let user = home_folder();
-        let mut found = find_repositories(&user);
-        if let Ok(Some(folder)) = self.clones_to()
-            && !folder.starts_with(&user)
-        {
-            found.extend(find_repositories(&folder));
+    fn places_of_the_agents(&self) -> Places {
+        let held = self.0.held.lock().unwrap();
+        let folders = held.places.iter().filter_map(|place| place.folder.clone());
+        Places::of_the_agents(&self.0.user, folders.collect(), &held.checkouts)
+    }
+
+    fn known_folders(&self) -> Result<KnownFolders, String> {
+        let own = self.0.home.repositories();
+        Ok(KnownFolders {
+            guard: Guard::of(&self.0.user),
+            user: self.0.user.clone(),
+            clones: self.clones_to()?.unwrap_or_else(|| own.clone()),
+            own,
+            places: self.places_of_the_agents(),
+        })
+    }
+
+    fn known_repositories(&self) -> Result<Vec<FoundRepository>, String> {
+        let mut all = self.known_folders()?.look();
+        let held = self.0.held.lock().unwrap();
+        for known in all.iter_mut().filter(|known| known.is_guarded) {
+            let is_there = |path: &PathBuf| Path::new(&known.repository.path).starts_with(path);
+            let mut its = held.checkouts.iter().filter(|(_, path)| is_there(path));
+            let project = its.find_map(|(id, _)| held.state.projects.get(id));
+            known.repository.remote = project.and_then(|project| project.remote.clone());
         }
-        found
+        Ok(all.into_iter().map(|known| known.repository).collect())
+    }
+
+    fn look_for(&self, missing: &[(ProjectId, String)]) -> Result<(), String> {
+        for found in self.known_folders()?.look() {
+            let FoundRepository { path, remote, .. } = found.repository;
+            let Some(remote) = remote else { continue };
+            for (project, its) in missing {
+                if shared::same_remote(&remote, its) {
+                    self.add_checkout(*project, PathBuf::from(&path))?;
+                }
+            }
+        }
+        Ok(())
     }
 
     async fn clone_here(&self, name: &str, remote: String) -> Result<PathBuf, String> {
@@ -561,22 +599,20 @@ impl Desk {
             return Err(format!(
                 "couldn't clone {name}: {} isn't there anymore. Choose another folder for cloned repos in this \
                  device's settings",
-                clones::shown(folder, &home_folder())
+                clones::shown(folder, &self.0.user)
             ));
         }
         let folder = chosen.unwrap_or_else(|| self.0.home.repositories());
         let own_name = clones::repository_name(&remote, name);
         let passage = self
-            .passage(&home_folder(), Toward::Url(remote.clone()))
+            .passage(&self.0.user, Toward::Url(remote.clone()))
             .await;
+        let user = self.0.user.clone();
         let cloned = meh_telemetry::blocking(move || {
-            let spot = clones::spot(&folder, &own_name, &remote);
+            let spot = clones::spot(&Guard::of(&user), &folder, &own_name, &remote);
             match spot.ok_or("every name for it is taken")? {
                 Spot::Here(path) => Ok(path),
-                Spot::Free(path) => match worktree::clone(&remote, &path, passage.as_ref()) {
-                    Ok(()) => Ok(path),
-                    Err(error) => Err(format!("{error}. Does this device have access to it?")),
-                },
+                Spot::Free(path) => clones::clone(&remote, &path, passage.as_ref()).map(|()| path),
             }
         });
         let cloned: Result<_, String> = cloned.await.map_err(say)?;
@@ -613,19 +649,40 @@ impl Desk {
             (project.name.clone(), project.remote.clone())
         };
         let remote = remote.ok_or_else(|| format!("{name} isn't on this device"))?;
+        let (desk, missing) = (self.clone(), [(project, remote.clone())]);
+        meh_telemetry::blocking(move || desk.look_for(&missing))
+            .await
+            .map_err(say)??;
+        if let Some(path) = self.known_checkout(project)? {
+            return Ok(path);
+        }
         let path = self.clone_here(&name, remote).await?;
-        self.set_checkout(project, path.clone())?;
-        Ok(path)
+        self.add_checkout(project, path)?;
+        let used = self.known_checkout(project)?;
+        used.ok_or_else(|| format!("{name} isn't on this device"))
     }
 
     fn set_checkout(&self, project: ProjectId, path: PathBuf) -> Result<(), String> {
         let mut held = self.0.held.lock().unwrap();
         held.checkouts.insert(project, path);
+        self.save_checkouts(&mut held)
+    }
+
+    fn add_checkout(&self, project: ProjectId, path: PathBuf) -> Result<(), String> {
+        let mut held = self.0.held.lock().unwrap();
+        if held.checkouts.contains_key(&project) {
+            return Ok(());
+        }
+        held.checkouts.insert(project, path);
+        self.save_checkouts(&mut held)
+    }
+
+    fn save_checkouts(&self, held: &mut Held) -> Result<(), String> {
         self.0
             .worker
             .set_setting("checkouts", &held.checkouts)
             .map_err(say)?;
-        self.match_up(&mut held);
+        self.match_up(held);
         Ok(())
     }
 
@@ -783,19 +840,10 @@ impl Desk {
         }
         let desk = self.clone();
         meh_telemetry::blocking(move || {
-            for found in desk.repositories_here() {
-                let its = |remote: &str| {
-                    found
-                        .remote
-                        .as_ref()
-                        .is_some_and(|r| shared::same_remote(r, remote))
-                };
-                for (project, _) in missing.iter().filter(|(_, remote)| its(remote)) {
-                    if let Err(error) = desk.set_checkout(*project, PathBuf::from(&found.path)) {
-                        meh_telemetry::report!(error, "couldn't save where a project is");
-                    }
-                }
-            }
+            log_error(
+                "couldn't look for missing projects",
+                desk.look_for(&missing),
+            )
         });
     }
 
@@ -997,12 +1045,14 @@ impl Desk {
     async fn own_command(&self, command: WorkerCommand) -> Answer {
         let updates = &self.0.updates;
         match command {
-            WorkerCommand::FindRepositories(find) => {
+            WorkerCommand::KnownRepositories(known) => {
                 let desk = self.clone();
-                let looking = meh_telemetry::blocking(move || desk.repositories_here());
-                answer(find, async |_| looking.await.map_err(say)).await
+                let looking = meh_telemetry::blocking(move || desk.known_repositories());
+                answer(known, async |_| looking.await.map_err(say)?).await
             }
-            WorkerCommand::FindCloneFolders(find) => answer(find, |_| self.clone_folders()).await,
+            WorkerCommand::KnownCloneFolders(known) => {
+                answer(known, |_| self.clone_folders()).await
+            }
             WorkerCommand::CloneTo(clone) => answer(clone, |its| self.clone_to(its.folder)).await,
             WorkerCommand::Checkout(checkout) => {
                 answer(checkout, |its| self.use_checkout(its.project, its.path)).await
@@ -1095,22 +1145,23 @@ impl Desk {
     }
 
     async fn clone_folders(&self) -> Result<CloneFolders, String> {
-        let user = home_folder();
-        let own = clones::shown(&self.0.home.repositories(), &user);
-        let found =
-            meh_telemetry::blocking(move || clones::folders(&find_repositories(&user), &user));
+        let own = clones::shown(&self.0.home.repositories(), &self.0.user);
+        let known = self.known_folders()?;
+        let found = meh_telemetry::blocking(move || known.for_clones());
         let found = found.await.map_err(say)?;
         Ok(CloneFolders { own, found })
     }
 
     async fn use_checkout(&self, project: ProjectId, path: String) -> Result<(), String> {
-        let top = meh_telemetry::blocking(move || repository_at(&path));
+        let user = self.0.user.clone();
+        let top = meh_telemetry::blocking(move || repository_at(&path, &user));
         self.set_checkout(project, top.await.map_err(say)??)
     }
 
     async fn look_at_folder(&self, path: String) -> Result<SeenFolder, String> {
+        let user = self.0.user.clone();
         let looking = meh_telemetry::blocking(move || {
-            let top = repository_at(&path)?;
+            let top = repository_at(&path, &user)?;
             let remote = worktree::remote(&top);
             Ok::<_, String>((top, remote))
         });
@@ -1159,11 +1210,7 @@ impl Desk {
     }
 
     async fn found_servers(&self) -> Result<Vec<Found>, String> {
-        let places = {
-            let held = self.0.held.lock().unwrap();
-            let folders = held.places.iter().filter_map(|place| place.folder.clone());
-            Places::of_the_agents(&home_folder(), folders.collect(), &held.checkouts)
-        };
+        let places = self.places_of_the_agents();
         meh_telemetry::blocking(move || places.look())
             .await
             .map_err(say)
@@ -1184,7 +1231,7 @@ impl Desk {
             serving,
             secrets,
             token,
-            folder: home_folder(),
+            folder: self.0.user.clone(),
             port: None,
         };
         let used = self.0.proxy.look(self, &setup).await;
@@ -1290,9 +1337,9 @@ impl Desk {
     }
 }
 
-fn repository_at(path: &str) -> Result<PathBuf, String> {
+fn repository_at(path: &str, user: &Path) -> Result<PathBuf, String> {
     let path = match path.strip_prefix("~/") {
-        Some(rest) => home_folder().join(rest),
+        Some(rest) => user.join(rest),
         None => PathBuf::from(path),
     };
     worktree::top(&path).map_err(|_| format!("{} isn't a git repository", path.display()))
@@ -1300,64 +1347,6 @@ fn repository_at(path: &str) -> Result<PathBuf, String> {
 
 fn readings_name(profile: ProfileId) -> String {
     format!("readings/{profile}")
-}
-
-pub fn find_repositories(under: &Path) -> Vec<FoundRepository> {
-    const DEPTH: usize = 4;
-    const MOST: usize = 500;
-    let mut found = vec![];
-    let mut folders = vec![(under.to_owned(), 0)];
-    while let Some((folder, depth)) = folders.pop() {
-        if depth > 0 && folder.join(".git").is_dir() {
-            let name = folder
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            let (path, remote) = (folder.display().to_string(), worktree::remote(&folder));
-            found.push(FoundRepository {
-                path,
-                name,
-                remote,
-                touched_ms: touched(&folder),
-            });
-            if found.len() == MOST {
-                break;
-            }
-            continue;
-        }
-        if depth == DEPTH {
-            continue;
-        }
-        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
-            let name = entry.file_name();
-            let skip = name.as_encoded_bytes().starts_with(b".") || name == "node_modules";
-            if !skip && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                folders.push((entry.path(), depth + 1));
-            }
-        }
-    }
-    found.sort_by(|a, b| {
-        b.touched_ms
-            .cmp(&a.touched_ms)
-            .then_with(|| a.path.cmp(&b.path))
-    });
-    found
-}
-
-fn touched(repo: &Path) -> u64 {
-    let changed = |name: &str| {
-        std::fs::metadata(repo.join(".git").join(name))
-            .ok()?
-            .modified()
-            .ok()
-    };
-    let last = ["index", "HEAD", "logs/HEAD", "FETCH_HEAD"]
-        .iter()
-        .filter_map(|name| changed(name))
-        .max();
-    let since = last.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok());
-    since.map_or(0, |since| since.as_millis() as u64)
 }
 
 fn alert(kind: &EventKind, summary: &Summary) -> Option<(Why, String)> {

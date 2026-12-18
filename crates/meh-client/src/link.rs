@@ -48,7 +48,7 @@ mod surroundings;
 use absence::Absence;
 use patience::Patience;
 
-fn didnt_add(error: ClientError, at: &Paired) -> ClientError {
+fn name_an_older_gateway(error: ClientError, at: &Paired) -> ClientError {
     match error {
         ClientError::Refused { code, .. } if code.needs_a_newer_gateway() => {
             ClientError::GaveUp(format!("{} needs a newer mehd for this", at.gateway_name))
@@ -544,7 +544,7 @@ impl Link {
         let client = self.client.clone();
         self.ask(async move {
             let added = client.post(path, &what).await;
-            added.map_err(|error| didnt_add(error, client.paired()))
+            added.map_err(|error| name_an_older_gateway(error, client.paired()))
         })
     }
 
@@ -673,7 +673,10 @@ impl Link {
         R: Request<Reply: Send + 'static> + Into<WorkerCommand>,
     {
         let (client, command) = (self.client.clone(), request.into());
-        self.ask(async move { client.tell_worker(worker, &command).await })
+        self.ask(async move {
+            let told = client.tell_worker(worker, &command).await;
+            told.map_err(|error| name_an_older_gateway(error, client.paired()))
+        })
     }
 
     pub fn offer_builds(&self, offer: OfferBuilds) -> Asked<Offered> {
@@ -842,10 +845,10 @@ mod tests {
     }
 
     #[test]
-    fn an_older_gateway_that_cant_add_is_named() {
+    fn an_older_gateway_that_cant_do_it_is_named() {
         let said = |code| {
             let message = "no".into();
-            didnt_add(ClientError::Refused { code, message }, &maximus()).to_string()
+            name_an_older_gateway(ClientError::Refused { code, message }, &maximus()).to_string()
         };
         assert_eq!(
             said(ErrorCode::UnknownRequest),

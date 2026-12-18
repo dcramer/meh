@@ -90,7 +90,7 @@ async fn main() -> Result<()> {
 
 async fn add_calc(link: &Link, gateway: DeviceId) -> Result<ProjectId> {
     let found: Vec<FoundRepository> = link
-        .ask_worker(gateway, for_worker::FindRepositories {})
+        .ask_worker(gateway, for_worker::KnownRepositories {})
         .await?;
     let calc = found
         .iter()

@@ -738,6 +738,8 @@ pub struct FoundServer {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FoundRepository {
     pub path: String,
+    #[serde(default)]
+    pub shown: String,
     pub name: String,
     pub remote: Option<String>,
     #[serde(default)]

@@ -534,6 +534,7 @@ case $* in *far*) echo '{"error":{"exit":"unreachable","text":"it is far"}}' >&2
     fn repository(path: &str, remote: Option<&str>) -> FoundRepository {
         FoundRepository {
             path: path.into(),
+            shown: path.replacen("/home/dana", "~", 1),
             name: path.rsplit('/').next().unwrap().into(),
             remote: remote.map(str::to_owned),
             touched_ms: 0,

@@ -44,7 +44,7 @@ function furnish(mehd) {
   fs.rmSync(join(base, 'bin/meh'), { force: true });
   fs.symlinkSync(mehd, join(base, 'bin/meh'));
   put(join(home, '.claude/.credentials.json'), '{}');
-  put(join(home, '.claude.json'), JSON.stringify({ mcpServers: { tickets: { command: 'tickets', env: { TICKETS_KEY: 'pretend' } } } }));
+  put(join(home, '.claude.json'), JSON.stringify({ mcpServers: { tickets: { command: 'tickets', env: { TICKETS_KEY: 'pretend' } } }, projects: { [join(home, 'code/calc')]: {} } }));
   put(join(home, '.gitconfig'), '[user]\n\tname = You\n\temail = you@example.com\n[init]\n\tdefaultBranch = main\n');
   put(join(home, 'code/calc/calc.py'), 'def add(a, b):\n    return a - b\n');
   put(

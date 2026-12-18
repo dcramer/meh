@@ -1,3 +1,4 @@
+use super::guarded::{Chosen, Guard};
 use meh_link::{
     api::{FoundServer, Lent},
     shared::McpServer,
@@ -44,6 +45,21 @@ impl Places {
         }
     }
 
+    pub fn worked_in(&self, guard: &Guard) -> BTreeSet<PathBuf> {
+        let open = |file: &PathBuf| guard.opens(file, &Chosen::NOTHING);
+        let claude = self.claude.iter().filter_map(open);
+        let codex = self.codex.iter().filter_map(open);
+        let settings = claude
+            .map(|file| read_json(&file))
+            .chain(codex.map(|file| read_toml(&file)));
+        let folders = settings.flat_map(|settings| {
+            let projects = settings["projects"].as_object();
+            let named = projects.into_iter().flat_map(Map::keys);
+            named.map(PathBuf::from).collect::<Vec<_>>()
+        });
+        folders.filter(|folder| folder.is_absolute()).collect()
+    }
+
     pub fn look(&self) -> Vec<Found> {
         let mut all = vec![];
         for file in &self.claude {
@@ -61,8 +77,7 @@ impl Places {
             }
         }
         for file in &self.codex {
-            let settings = std::fs::read_to_string(file).unwrap_or_default();
-            let settings: Value = toml::from_str(&settings).unwrap_or_default();
+            let settings = read_toml(file);
             add(&mut all, &settings["mcp_servers"], CODEX, None, codex);
         }
         for (project, folder) in &self.checkouts {
@@ -84,6 +99,11 @@ impl Places {
 fn read_json(file: &Path) -> Value {
     let text = std::fs::read(file).unwrap_or_default();
     serde_json::from_slice(&text).unwrap_or_default()
+}
+
+fn read_toml(file: &Path) -> Value {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    toml::from_str(&text).unwrap_or_default()
 }
 
 type Read = (McpServer, BTreeMap<String, String>);

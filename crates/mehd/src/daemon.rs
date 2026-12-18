@@ -5,7 +5,7 @@ use crate::{
     doctor,
     door::{Door, Owner},
     gateway::{Gateway, http},
-    home::Home,
+    home::{Home, home_folder},
     install::{self, Installer},
     link, load, log_error,
     moving::{self, moving_out, stepping_in},
@@ -72,7 +72,7 @@ impl Daemon {
         let threads: Vec<_> = store.all()?.into_keys().collect();
         meh_telemetry::blocking(move || processes::stop_all(&threads)).await?;
         let worker = Worker::start(store, agents.clone())?;
-        let desk = Desk::new(config.device, home.clone(), worker, agents)?;
+        let desk = Desk::new(config.device, home.clone(), home_folder(), worker, agents)?;
         tools.connect(desk.clone());
 
         let hosts = matches!(config.role, Role::Gateway { .. });

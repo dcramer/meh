@@ -541,7 +541,7 @@ impl Shell {
 
     fn find_repositories(&mut self, worker: DeviceId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
-        let asked = link.ask_worker(worker, for_worker::FindRepositories {});
+        let asked = link.ask_worker(worker, for_worker::KnownRepositories {});
         self.ask_either(asked, window, cx, move |shell, repositories, _, _| {
             let Some(setup) = &mut shell.setup else {
                 return;
