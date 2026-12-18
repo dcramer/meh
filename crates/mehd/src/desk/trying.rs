@@ -1,22 +1,32 @@
 use super::{Desk, folder::within};
 use crate::{
+    connectors::{self, Serving},
+    log_error,
     problem::{self, Problem},
     words::say,
     worker::WorkerError,
     worktree::Worktree,
 };
+use meh_link::pairing::DeviceKind;
 use meh_proto::{
     event::EventKind,
-    extension::{CODE, MANIFEST, Package, TYPES, Tried, is_name, own_id},
+    extension::{CODE, InFolder, MANIFEST, Package, TYPES, Tried, is_name, own_id},
     folder::{Look, Watched},
-    id::ThreadId,
+    id::{DeviceId, ThreadId},
 };
 use serde_json::{Value, json};
-use std::{collections::HashMap, fs, sync::Mutex, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs,
+    sync::Mutex,
+    time::Duration,
+};
 use tokio::sync::Notify;
 
 const AN_APP_ANSWERS_WITHIN: Duration = Duration::from_secs(10);
 const LONGEST: usize = 6000;
+const LOOKS_AGAIN_AFTER: Duration = Duration::from_secs(1);
+pub const AGREED: &str = "tried";
 const STARTER: &str = include_str!("../../../meh-extensions/starter/main.ts");
 const ALL_TYPES: &str = include_str!("../../../meh-extensions/meh.d.ts");
 
@@ -33,6 +43,10 @@ another. They see all of it before they agree, so ask for no more than it needs.
 and thread.call only read. If they aren't signed in, meh asks them to. If you have that connector's tools \
 too, they're the same ones, so look there at what each takes and returns. There's no other network, and no programs, timers, Node \
 or npm.
+- `mcp.json` beside plugin.json can bring one MCP server, which gives you tools: `{\"mcpServers\": \
+{\"coverage\": {\"command\": \"node\", \"args\": [\"${PLUGIN_ROOT}/server.mjs\"]}}}`. Name each of its files \
+like that, and give npx packages an exact version. It runs as them, so nothing of it starts before they agree \
+beside this thread, and again each time you change it.
 - What others wrote, such as an issue, goes to an agent only after a click, and only as it was shown: \
 draw it with ui.markdown, and send that text from the button's `about`.
 - Once kept it's in every thread, also of other projects. Reading a file that isn't there throws: \
@@ -41,13 +55,74 @@ catch that, and say what's missing with ui.nothing.
 - When they like it, they click Keep it beside this thread. Then it's in every thread, and this \
 folder isn't needed. Don't commit it unless they ask you to.";
 
-#[derive(Default)]
+struct Agreed {
+    mark: String,
+    package: Package,
+    serving: Serving,
+}
+
+impl Agreed {
+    fn to(package: Package) -> Result<Self, String> {
+        if !package.fits() {
+            let most = Package::LARGEST / 1024;
+            return Err(format!("it can be {most} KB at most"));
+        }
+        package.program()?.ok_or("it has no program to run")?;
+        let serving = Serving::extension(&own_id(&package.name()?), &package);
+        let serving = serving.ok_or("it has no program to run")?;
+        Ok(Self {
+            mark: package.mark(),
+            package,
+            serving,
+        })
+    }
+}
+
 pub struct Trials {
     said: Mutex<HashMap<ThreadId, Tried>>,
     news: Notify,
+    agreed: Mutex<BTreeMap<ThreadId, Agreed>>,
+    has_begun: Notify,
+    changing: tokio::sync::Mutex<()>,
 }
 
 impl Trials {
+    pub fn new(agreed: BTreeMap<ThreadId, Package>) -> Self {
+        let agreed = agreed.into_iter().filter_map(|(thread, package)| {
+            let agreed = log_error("couldn't read what's being tried", Agreed::to(package));
+            Some((thread, agreed?))
+        });
+        Self {
+            said: Mutex::default(),
+            news: Notify::new(),
+            agreed: Mutex::new(agreed.collect()),
+            has_begun: Notify::new(),
+            changing: tokio::sync::Mutex::default(),
+        }
+    }
+
+    pub fn package(&self, thread: ThreadId, mark: &str) -> Option<Package> {
+        let agreed = self.agreed.lock().unwrap();
+        let agreed = agreed.get(&thread).filter(|it| it.mark == mark)?;
+        Some(agreed.package.clone())
+    }
+
+    fn threads(&self) -> Vec<ThreadId> {
+        self.agreed.lock().unwrap().keys().copied().collect()
+    }
+
+    pub fn all_serving(&self) -> Vec<Serving> {
+        let agreed = self.agreed.lock().unwrap();
+        agreed.values().map(|it| it.serving.clone()).collect()
+    }
+
+    pub fn serves_as(&self, thread: ThreadId, name: &str) -> bool {
+        let agreed = self.agreed.lock().unwrap();
+        agreed
+            .get(&thread)
+            .is_some_and(|it| it.serving.name == name)
+    }
+
     pub fn hear(&self, thread: ThreadId, tried: Tried) {
         let short = |words: Option<String>| words.map(|it| shortened(&it));
         let tried = Tried {
@@ -90,13 +165,20 @@ impl Desk {
             let make = move || make(&tree, &folder, &name, kept.as_ref());
             meh_telemetry::blocking(make).await.map_err(say)??
         };
+        let changing = self.0.trials.changing.lock().await;
         let trying = self.worker().summary(thread).map_err(say)?.trying;
         if trying.is_none_or(|it| it.folder != folder) {
-            let folder = Some(folder.to_owned());
-            let begun = self.worker().record(thread, EventKind::Trying { folder });
-            begun.await.map_err(say)?;
+            let begun = EventKind::Trying {
+                folder: Some(folder.to_owned()),
+                agreed: None,
+            };
+            self.worker().record(thread, begun).await.map_err(say)?;
+            self.0.proxy.end_replaced_extensions(self);
         }
+        drop(changing);
         let ran = self.how_it_went(thread, folder).await?;
+        let tools = self.what_becomes_of_its_tools(thread, folder).await?;
+        let ran = format!("{ran}{tools}");
         Ok(match made {
             Made::Already => ran,
             Made::New => {
@@ -160,12 +242,146 @@ impl Desk {
     }
 
     pub async fn stop_trying(&self, thread: ThreadId) -> Result<(), WorkerError> {
+        let _changing = self.0.trials.changing.lock().await;
         self.0.trials.forget(thread);
         if self.worker().summary(thread)?.trying.is_some() {
-            let over = EventKind::Trying { folder: None };
+            let over = EventKind::Trying {
+                folder: None,
+                agreed: None,
+            };
             self.worker().record(thread, over).await?;
         }
+        self.forget_trials_that_are_over()?;
+        self.0.proxy.end_replaced_extensions(self);
         Ok(())
+    }
+
+    async fn is_in_folder(&self, thread: ThreadId, folder: &str) -> Result<InFolder, String> {
+        InFolder::look(folder, |look| self.look_in_folder(thread, look)).await
+    }
+
+    pub async fn let_run(
+        &self,
+        thread: ThreadId,
+        mark: &str,
+        device: Option<DeviceId>,
+    ) -> Result<(), String> {
+        let state = self.state();
+        let device = device.and_then(|device| state.devices.get(&device));
+        if device.is_none_or(|device| device.kind != DeviceKind::App) {
+            return Err("only you can agree to that, in the desktop app".to_owned());
+        }
+        let _changing = self.0.trials.changing.lock().await;
+        let trying = self.worker().summary(thread).map_err(say)?.trying;
+        let trying = trying.ok_or("nobody is trying it any more")?;
+        let package = self.is_in_folder(thread, &trying.folder).await?.package()?;
+        if package.mark() != mark {
+            return Err("it changed while you looked. Look again".to_owned());
+        }
+        let agreed = Agreed::to(package)?;
+        let project = self.worker().project(thread).map_err(say)?;
+        let serving = agreed.serving.clone();
+        if !connectors::serving(&state, project, Some(serving.clone())).contains(&serving) {
+            let name = serving.name;
+            return Err(format!("this project has another server called {name}"));
+        }
+        self.change_agreed(|all| drop(all.insert(thread, agreed)))
+            .map_err(say)?;
+        let runs = EventKind::Trying {
+            folder: Some(trying.folder),
+            agreed: Some(mark.to_owned()),
+        };
+        self.worker().record(thread, runs).await.map_err(say)?;
+        self.0.proxy.end_replaced_extensions(self);
+        self.worker().renew_agent(thread).await.map_err(say)?;
+        self.0.trials.has_begun.notify_one();
+        Ok(())
+    }
+
+    fn change_agreed(
+        &self,
+        change: impl FnOnce(&mut BTreeMap<ThreadId, Agreed>),
+    ) -> Result<(), WorkerError> {
+        let mut agreed = self.0.trials.agreed.lock().unwrap();
+        change(&mut agreed);
+        let packages = agreed.iter().map(|(thread, it)| (*thread, &it.package));
+        let packages: BTreeMap<_, _> = packages.collect();
+        self.worker().set_setting(AGREED, &packages)
+    }
+
+    pub fn tried(&self, thread: ThreadId) -> Option<Serving> {
+        let mark = self.worker().summary(thread).ok()?.trying?.agreed?;
+        let agreed = self.0.trials.agreed.lock().unwrap();
+        let agreed = agreed.get(&thread).filter(|it| it.mark == mark)?;
+        Some(agreed.serving.clone())
+    }
+
+    pub async fn look_at_what_is_tried(&self, thread: ThreadId) -> Result<(), WorkerError> {
+        if self.tried(thread).is_none() {
+            return Ok(());
+        }
+        let _changing = self.0.trials.changing.lock().await;
+        let Some(trying) = self.worker().summary(thread)?.trying else {
+            return Ok(());
+        };
+        let now = self.is_in_folder(thread, &trying.folder).await;
+        let is_as_agreed = {
+            let agreed = self.0.trials.agreed.lock().unwrap();
+            let files = agreed.get(&thread).map(|it| &it.package.files);
+            now.is_ok_and(|now| Some(&now.files) == files)
+        };
+        if is_as_agreed {
+            return Ok(());
+        }
+        let asks_again = EventKind::Trying {
+            folder: Some(trying.folder),
+            agreed: None,
+        };
+        self.worker().record(thread, asks_again).await?;
+        self.0.proxy.end_replaced_extensions(self);
+        Ok(())
+    }
+
+    pub async fn follow_trials(self) {
+        loop {
+            let threads = self.0.trials.threads();
+            if threads.is_empty() {
+                self.0.trials.has_begun.notified().await;
+            }
+            for thread in threads {
+                let looked = self.look_at_what_is_tried(thread).await;
+                log_error("couldn't look at what's being tried", looked);
+            }
+            tokio::time::sleep(LOOKS_AGAIN_AFTER).await;
+        }
+    }
+
+    pub(super) fn forget_trials_that_are_over(&self) -> Result<(), WorkerError> {
+        if self.0.trials.threads().is_empty() {
+            return Ok(());
+        }
+        let mut threads = self.worker().all()?;
+        threads.retain(|_, (_, summary)| summary.trying.is_some());
+        self.change_agreed(|all| all.retain(|thread, _| threads.contains_key(thread)))
+    }
+
+    async fn what_becomes_of_its_tools(
+        &self,
+        thread: ThreadId,
+        folder: &str,
+    ) -> problem::Result<&'static str> {
+        let package = self.is_in_folder(thread, folder).await?.package()?;
+        Ok(match package.program()? {
+            None => "",
+            Some(_) if self.tried(thread).is_some() => {
+                "\n\nThey agreed to its tools. If you don't have them yet, you do from their next \
+                 message on."
+            }
+            Some(_) => {
+                "\n\nIts tools aren't on: they have to agree beside this thread first. You have them \
+                 from their next message after that."
+            }
+        })
     }
 }
 

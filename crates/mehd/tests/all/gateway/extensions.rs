@@ -1,6 +1,9 @@
 use super::*;
 use meh_link::api::{Input, Sight};
-use meh_proto::extension::{Package, SERVERS};
+use meh_proto::{
+    extension::{CODE, InFolder, MANIFEST, Package, SERVERS},
+    folder::Seen,
+};
 
 const TOY: &str = "own:toy";
 
@@ -141,10 +144,10 @@ async fn a_server_only_runs_for_a_thread_that_uses_it() {
         let listed = proxy.agent(&remote.desk, thread, "toy", "tools/list", json!({}));
         listed.await.unwrap()["tools"].as_array().unwrap().len()
     };
-    assert_eq!(tools(asks).await, 4);
+    assert_eq!(tools(asks).await, 5);
     let show = json!({"jpeg": "one", "says": "a"});
     let data = remote.calls(uses, "show", show).await.unwrap();
-    assert_eq!(tools(uses).await, 4);
+    assert_eq!(tools(uses).await, 5);
     let started = |thread: ThreadId| {
         let its = data.replace(&uses.to_string(), &thread.to_string());
         let all = std::fs::read_to_string(std::path::Path::new(&its).join("started"));
@@ -156,7 +159,7 @@ async fn a_server_only_runs_for_a_thread_that_uses_it() {
     assert!(!is_running(&asked[0]) && is_running(&started(uses)[0]));
 
     let later = remote.start("Three").await;
-    assert_eq!(tools(later).await, 4);
+    assert_eq!(tools(later).await, 5);
     assert!(started(later).is_empty());
 }
 
@@ -304,4 +307,258 @@ async fn what_an_extension_kept_goes_when_its_removed_and_only_then() {
         "it's forgotten only once"
     );
     assert_eq!(remote.chosen(), Some(json!("acme/web")));
+}
+
+struct Trial {
+    remote: Remote,
+    thread: ThreadId,
+    folder: PathBuf,
+}
+
+impl Trial {
+    async fn new() -> Self {
+        let remote = remote().await;
+        remote.ready().await;
+        tokio::spawn(remote.desk.clone().follow_trials());
+        let thread = remote.start("One").await;
+        let folder = remote.desk.worker().local(thread).unwrap().worktree.path;
+        let trial = Self {
+            folder: folder.join("panels/toy"),
+            remote,
+            thread,
+        };
+        trial.writes(&package(include_str!("toy.mjs")));
+        trial.says_it_works().await;
+        trial
+    }
+
+    fn writes(&self, package: &Package) {
+        let main = [(MANIFEST, &package.manifest), (CODE, &package.code)];
+        let files = package.files.iter().map(|(path, text)| (&**path, text));
+        for (path, text) in main.into_iter().chain(files) {
+            let path = self.folder.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, &**text).unwrap();
+        }
+    }
+
+    async fn in_the_app(&self) -> InFolder {
+        let path = format!("/v1/threads/{}", self.thread);
+        let look = |look| {
+            let app = self.remote.app.clone();
+            let look = json!({"do": "look_in_folder", "look": look});
+            let path = path.clone();
+            async move { app.post::<Seen>(&path, &look).await }
+        };
+        InFolder::look("panels/toy", look).await.unwrap()
+    }
+
+    async fn says_it_works(&self) -> String {
+        let read = self.in_the_app().await.read;
+        let path = format!("/v1/threads/{}", self.thread);
+        let said = json!({"do": "say_tried", "tried": {"read": read, "drew": "a toy"}});
+        self.remote.app.post::<()>(&path, &said).await.unwrap();
+        let tried = self.remote.desk.try_extension(self.thread, "panels/toy");
+        tried.await.unwrap()
+    }
+
+    async fn agrees_as(&self, client: &Client, mark: String) -> Result<Value, String> {
+        let path = format!("/v1/threads/{}", self.thread);
+        let agreed = client.post(&path, &ThreadCommand::LetRun { mark }).await;
+        agreed.map_err(|error| error.to_string())
+    }
+
+    async fn agrees(&self) {
+        let mark = self.in_the_app().await.package().unwrap().mark();
+        self.agrees_as(&self.remote.app, mark).await.unwrap();
+    }
+
+    fn has_agreed(&self) -> bool {
+        let summary = self.remote.desk.worker().summary(self.thread).unwrap();
+        summary.trying.is_some_and(|it| it.agreed.is_some())
+    }
+
+    async fn who(&self) -> Result<String, String> {
+        self.remote.calls(self.thread, "who", Value::Null).await
+    }
+
+    async fn lists_its_tools(&self) {
+        let desk = &self.remote.desk;
+        let listing = desk
+            .proxy()
+            .agent(desk, self.thread, "toy", "tools/list", json!({}));
+        assert_eq!(listing.await.unwrap()["tools"].as_array().unwrap().len(), 5);
+    }
+
+    async fn stops(&self, pid: &str) {
+        meh_testing::until(async || is_running(pid), |is_running| !is_running).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tried_server_starts_only_once_somebody_at_the_app_agreed_to_exactly_that() {
+    let trial = Trial::new().await;
+    let (remote, thread) = (&trial.remote, trial.thread);
+    let said = trial.says_it_works().await;
+    assert!(said.contains("Its tools aren't on"), "{said}");
+    let ran = trial.folder.join("ran");
+    let code = format!("require('fs').writeFileSync({ran:?}, '');");
+    std::fs::write(trial.folder.join("toy.mjs"), code).unwrap();
+    assert!(trial.who().await.is_err());
+    assert_eq!(remote.desk.mcp_servers(thread), [""; 0]);
+    trial.writes(&package(include_str!("toy.mjs")));
+
+    let mark = trial.in_the_app().await.package().unwrap().mark();
+    let script = remote.net.join("script", DeviceKind::Script).await;
+    let phone = remote.net.join("phone", DeviceKind::Phone).await;
+    for other in [&script, &phone, &remote.client] {
+        assert!(trial.agrees_as(other, mark.clone()).await.is_err());
+    }
+    let by_nobody = remote.desk.let_run(thread, &mark, None).await;
+    assert!(by_nobody.unwrap_err().contains("only you"));
+    let why = trial.agrees_as(&remote.app, "0f".into()).await;
+    assert!(why.unwrap_err().contains("it changed while you looked"));
+    assert!(!trial.has_agreed() && trial.who().await.is_err());
+    assert!(!ran.exists());
+
+    trial.agrees().await;
+    assert_eq!(remote.desk.mcp_servers(thread), ["toy"]);
+    trial.who().await.unwrap();
+    let said = trial.says_it_works().await;
+    assert!(said.contains("They agreed to its tools"), "{said}");
+    let other = remote.start("Two").await;
+    assert_eq!(remote.desk.mcp_servers(other), [""; 0]);
+    assert!(remote.calls(other, "who", Value::Null).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_panel_keeps_a_tried_server_and_a_new_server_asks_again() {
+    let trial = Trial::new().await;
+    trial.agrees().await;
+    let first = trial.who().await.unwrap();
+    std::fs::write(trial.folder.join(CODE), "export default {}").unwrap();
+    std::fs::write(trial.folder.join(MANIFEST), "{").unwrap();
+    assert_eq!(trial.who().await.unwrap(), first);
+    trial.writes(&package(include_str!("toy.mjs")));
+
+    let newer = include_str!("toy.mjs").replace("String(process.pid)", "`new ${process.pid}`");
+    std::fs::write(trial.folder.join("toy.mjs"), &newer).unwrap();
+    trial.stops(&first).await;
+    assert!(!trial.has_agreed());
+    let why = trial.who().await.unwrap_err();
+    assert!(why.contains("its program changed"), "{why}");
+
+    trial.agrees().await;
+    let second = trial.who().await.unwrap();
+    let second = second.strip_prefix("new ").unwrap();
+    let edited = json!({"mcpServers": {"toy": {"command": "node", "args": ["${PLUGIN_ROOT}/toy.mjs", "more"]}}});
+    std::fs::write(trial.folder.join(SERVERS), edited.to_string()).unwrap();
+    let why = trial.who().await.unwrap_err();
+    assert!(why.contains("its program changed"), "{why}");
+    trial.stops(second).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tried_server_ends_with_the_trial_or_the_thread() {
+    let trial = Trial::new().await;
+    let (remote, thread) = (&trial.remote, trial.thread);
+    let path = format!("/v1/threads/{thread}");
+    trial.agrees().await;
+    let first = trial.who().await.unwrap();
+    let stop = ThreadCommand::StopTrying;
+    remote.app.post::<Value>(&path, &stop).await.unwrap();
+    trial.stops(&first).await;
+    assert_eq!(remote.desk.mcp_servers(thread), [""; 0]);
+    let mark = package(include_str!("toy.mjs")).mark();
+    let why = trial.agrees_as(&remote.app, mark).await.unwrap_err();
+    assert!(why.contains("nobody is trying it"), "{why}");
+
+    trial.says_it_works().await;
+    assert!(!trial.has_agreed(), "a yes is for one try");
+    trial.agrees().await;
+    let second = trial.who().await.unwrap();
+    let archive = ThreadCommand::Archive {
+        drop_folders: vec![],
+    };
+    remote.app.post::<Value>(&path, &archive).await.unwrap();
+    trial.stops(&second).await;
+    remote
+        .app
+        .post::<Value>(&path, &ThreadCommand::Restore)
+        .await
+        .unwrap();
+    assert_eq!(remote.desk.mcp_servers(thread), [""; 0]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kept_one_takes_over_from_the_tried_one_and_two_never_run() {
+    let trial = Trial::new().await;
+    let (remote, thread) = (&trial.remote, trial.thread);
+    let app = &remote.app;
+    let path = format!("/v1/threads/{thread}");
+    let code = include_str!("toy.mjs");
+    let older = code.replace("String(process.pid)", "`old ${process.pid}`");
+    change(app, [kept(Some(package(&older)))]).await;
+    remote.serves(thread, true).await;
+    let old = trial.who().await.unwrap();
+    let old = old.strip_prefix("old ").unwrap();
+
+    trial.agrees().await;
+    let tried = trial.who().await.unwrap();
+    assert!(!is_running(old), "two ran at once");
+    let other = remote.start("Two").await;
+    let elsewhere = remote.calls(other, "who", Value::Null).await.unwrap();
+    assert!(elsewhere.starts_with("old "), "{elsewhere}");
+
+    change(app, [kept(Some(package(code)))]).await;
+    let is_new = |who: &Result<String, String>| who.as_ref().is_ok_and(|who| !who.contains("old"));
+    let elsewhere = async || remote.calls(other, "who", Value::Null).await;
+    meh_testing::until(elsewhere, is_new).await.unwrap();
+    app.post::<Value>(&path, &ThreadCommand::StopTrying)
+        .await
+        .unwrap();
+    assert_eq!(trial.who().await.unwrap(), tried, "the same one goes on");
+    change(app, [turned(false)]).await;
+    trial.stops(&tried).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_yes_outlives_a_restart_of_mehd() {
+    let trial = Trial::new().await;
+    trial.agrees().await;
+    let again = trial.remote.net.desk(trial.remote.worker, "gpu-01");
+    let serving = again.tried(trial.thread).unwrap();
+    assert_eq!(Some(serving), trial.remote.desk.tried(trial.thread));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tried_server_only_runs_once_one_of_its_tools_is_used() {
+    let trial = Trial::new().await;
+    trial.agrees().await;
+    trial.lists_its_tools().await;
+    let show = json!({"jpeg": "one", "says": "a"});
+    let data = trial
+        .remote
+        .calls(trial.thread, "show", show)
+        .await
+        .unwrap();
+    let started = || {
+        let all = std::fs::read_to_string(PathBuf::from(&data).join("started")).unwrap();
+        all.lines().map(str::to_owned).collect::<Vec<_>>()
+    };
+    let [asked, used] = started().try_into().unwrap();
+    assert!(!is_running(&asked) && is_running(&used));
+
+    trial.remote.desk.proxy().agent_starts(trial.thread);
+    trial.lists_its_tools().await;
+    assert_eq!(started(), [asked, used.clone()], "it knows them by now");
+
+    let newer = include_str!("toy.mjs").replace("String(process.pid)", "`new ${process.pid}`");
+    std::fs::write(trial.folder.join("toy.mjs"), newer).unwrap();
+    trial.stops(&used).await;
+    trial.agrees().await;
+    trial.remote.desk.proxy().agent_starts(trial.thread);
+    trial.lists_its_tools().await;
+    assert_eq!(started().len(), 3, "other files have to be asked again");
+    assert!(!is_running(&started()[2]));
 }

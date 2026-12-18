@@ -292,18 +292,28 @@ pub fn services(may: &May) -> String {
     in_words(&names.collect::<Vec<_>>())
 }
 
-const TRUST: &str =
-    "Its program can do anything you can, so only keep it if you trust who made it.";
+fn trust(so_only: &str) -> String {
+    format!("Its program can do anything you can, so only {so_only} if you trust who made it.")
+}
+
+fn its_command(it: &Extension) -> Vec<(String, String)> {
+    let program = it.program.iter();
+    let commands = program.map(|it| ("The program".to_owned(), it.words()));
+    commands.collect()
+}
+
+pub fn to_let_run(it: &Extension) -> (String, Vec<(String, String)>) {
+    let text = format!("Only in this thread. {}", trust("let it"));
+    (text, its_command(it))
+}
 
 pub fn to_agree_to(it: &Extension) -> (String, Vec<(String, String)>) {
     let everywhere = "You'll have it in every thread.";
-    match &it.program {
-        Some(program) => (
-            format!("{everywhere} {TRUST}"),
-            vec![("The program".to_owned(), program.words())],
-        ),
-        None => (everywhere.to_owned(), vec![]),
-    }
+    let text = match it.program {
+        Some(_) => format!("{everywhere} {}", trust("keep it")),
+        None => everywhere.to_owned(),
+    };
+    (text, its_command(it))
 }
 
 type Kept = (Package, Option<Arc<Extension>>);
@@ -404,11 +414,14 @@ mod tests {
         let offers = meh_extensions::offered().iter().map(|it| &it.it);
         let (browser, rest): (Vec<_>, Vec<_>) = offers.partition(|it| it.program.is_some());
         let (text, commands) = to_agree_to(browser[0]);
-        assert!(text.contains(TRUST), "{text}");
+        assert!(text.contains("only keep it if you trust"), "{text}");
         let [(_, command)] = &commands[..] else {
             panic!("{commands:?}")
         };
         assert_eq!(command, "node server.mjs npx -y @playwright/mcp@0.0.88");
+        let (text, same_commands) = to_let_run(browser[0]);
+        assert!(text.contains("only let it if you trust"), "{text}");
+        assert_eq!(same_commands, commands);
         let (text, commands) = to_agree_to(rest[0]);
         assert!(!text.contains("trust") && commands.is_empty(), "{text}");
     }

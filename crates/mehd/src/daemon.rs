@@ -267,6 +267,10 @@ impl Daemon {
         let its = desk.clone();
         keep("tidying up", move || its.clone().tidy());
         let its = desk.clone();
+        keep("watching extensions being tried", move || {
+            its.clone().follow_trials()
+        });
+        let its = desk.clone();
         keep("measuring how busy this device is", move || {
             load::measure(its.clone())
         });

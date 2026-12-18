@@ -192,6 +192,7 @@ enum Command {
     StopTask(String),
     DontResume,
     StartAnyway,
+    Renew,
     SignedIn,
     Ready,
     Ask {
@@ -809,6 +810,10 @@ impl Worker {
 
     pub async fn start_anyway(&self, thread: ThreadId) -> Result<()> {
         self.ask(thread, Command::StartAnyway).await
+    }
+
+    pub async fn renew_agent(&self, thread: ThreadId) -> Result<()> {
+        self.ask(thread, Command::Renew).await
     }
 
     pub async fn dont_resume(&self, thread: ThreadId) -> Result<()> {

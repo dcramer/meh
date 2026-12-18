@@ -1,6 +1,7 @@
 use crate::{
     connectors::{Learned, Serving, Source},
     desk::Desk,
+    log_error,
     mcp::{self, Answer, Cause, Client, Place, Refusal},
     processes, rpc,
     screens::Listening,
@@ -44,11 +45,6 @@ pub struct Setup {
 }
 
 impl Setup {
-    fn slot(&self, thread: ThreadId) -> SlotKey {
-        let its = (!self.serving.is_remote()).then_some(thread);
-        (its, self.serving.source.clone(), self.serving.name.clone())
-    }
-
     async fn place(
         &self,
         desk: &Desk,
@@ -97,7 +93,30 @@ impl Setup {
     }
 }
 
-type SlotKey = (Option<ThreadId>, Source, String);
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum SlotKey {
+    ForAll(Source, String),
+    ForOne(ThreadId, Source, String),
+    Extension(ThreadId, Arc<str>),
+}
+
+impl SlotKey {
+    fn of(serving: &Serving, thread: ThreadId) -> Self {
+        let (source, name) = (serving.source.clone(), serving.name.clone());
+        match source {
+            Source::Extension { id, .. } => Self::Extension(thread, id),
+            source if serving.is_remote() => Self::ForAll(source, name),
+            source => Self::ForOne(thread, source, name),
+        }
+    }
+
+    fn thread(&self) -> Option<ThreadId> {
+        match self {
+            Self::ForAll(..) => None,
+            Self::ForOne(thread, ..) | Self::Extension(thread, _) => Some(*thread),
+        }
+    }
+}
 
 type Shared = Arc<tokio::sync::Mutex<Option<(Setup, Arc<Server>)>>>;
 
@@ -153,6 +172,8 @@ impl Proxy {
         thread: ThreadId,
         name: &str,
     ) -> Result<Arc<Server>, String> {
+        let looked = desk.look_at_what_is_tried(thread).await;
+        log_error("couldn't look at what's being tried", looked);
         let started = match desk.mcp_server(thread, name) {
             Ok(setup) => self.start(desk, thread, setup).await.map_err(String::from),
             Err(error) => Err(error),
@@ -181,9 +202,13 @@ impl Proxy {
         thread: ThreadId,
         setup: Setup,
     ) -> Result<Arc<Server>, Refusal> {
-        let key = setup.slot(thread);
+        let key = SlotKey::of(&setup.serving, thread);
         let slot = self.slots.lock().unwrap().entry(key).or_default().clone();
         let mut slot = slot.lock().await;
+        let is_an_extension = matches!(setup.serving.source, Source::Extension { .. });
+        if is_an_extension && !desk.serves(thread, &setup.serving) {
+            return Err("it was turned off or replaced".into());
+        }
         if let Some((was, server)) = slot.as_ref()
             && was.still_fits(&setup)
             && !server.client.is_closed()
@@ -193,7 +218,7 @@ impl Proxy {
         }
         if let Some((_, before)) = slot.take() {
             let is_unused = Arc::strong_count(&before) == 1;
-            if is_unused || before.client.is_closed() {
+            if is_unused || is_an_extension || before.client.is_closed() {
                 before.client.end().await;
             }
         }
@@ -209,7 +234,8 @@ impl Proxy {
     }
 
     fn running(&self, setup: &Setup, thread: ThreadId) -> Option<Arc<Server>> {
-        let slot = self.slots.lock().unwrap().get(&setup.slot(thread))?.clone();
+        let key = SlotKey::of(&setup.serving, thread);
+        let slot = self.slots.lock().unwrap().get(&key)?.clone();
         let slot = slot.try_lock().ok()?;
         let (was, server) = slot.as_ref()?;
         (was.still_fits(setup) && !server.client.is_closed()).then(|| server.clone())
@@ -234,11 +260,8 @@ impl Proxy {
     }
 
     async fn end_if_unused(&self, thread: ThreadId, server: Arc<Server>) {
-        let serving = &server.serving;
-        let Source::Extension { .. } = serving.source else {
-            return;
-        };
-        let key = (Some(thread), serving.source.clone(), serving.name.clone());
+        let key = SlotKey::of(&server.serving, thread);
+        let SlotKey::Extension(..) = key else { return };
         let slot = self.slots.lock().unwrap().get(&key).cloned();
         let Some(slot) = slot else { return };
         let mut slot = slot.lock().await;
@@ -319,7 +342,7 @@ impl Proxy {
         self.slots
             .lock()
             .unwrap()
-            .retain(|(its, ..), _| *its != Some(thread));
+            .retain(|key, _| key.thread() != Some(thread));
         self.said
             .lock()
             .unwrap()
@@ -330,18 +353,19 @@ impl Proxy {
             .retain(|(its, _)| *its != thread);
     }
 
-    pub fn end_those_turned_off(&self, on: &[Serving]) {
-        let is_off = |(_, source, _): &SlotKey| {
-            let is_an_extension = matches!(source, Source::Extension { .. });
-            is_an_extension && on.iter().all(|serving| serving.source != *source)
-        };
-        let off: Vec<_> = {
-            let mut slots = self.slots.lock().unwrap();
-            slots.extract_if(|key, _| is_off(key)).collect()
-        };
-        for (_, slot) in off {
+    pub fn end_replaced_extensions(&self, desk: &Desk) {
+        let slots = self.slots.lock().unwrap();
+        let its_own = slots.iter().filter_map(|(key, slot)| match key {
+            SlotKey::Extension(thread, _) => Some((*thread, slot.clone())),
+            _ => None,
+        });
+        for (thread, slot) in its_own {
+            let desk = desk.clone();
             tokio::spawn(async move {
-                if let Some((_, server)) = slot.lock().await.take() {
+                let mut slot = slot.lock().await;
+                let still_serves =
+                    |(setup, _): &mut (Setup, _)| desk.serves(thread, &setup.serving);
+                if let Some((_, server)) = slot.take_if(|held| !still_serves(held)) {
                     server.client.end().await;
                 }
             });

@@ -130,6 +130,7 @@ fn loses_no_work(command: &ThreadCommand) -> bool {
         | ThreadCommand::Keep => true,
         ThreadCommand::Archive { drop_folders } => drop_folders.is_empty(),
         ThreadCommand::DropFolder
+        | ThreadCommand::LetRun { .. }
         | ThreadCommand::StopTrying
         | ThreadCommand::Note { .. }
         | ThreadCommand::Delete => false,

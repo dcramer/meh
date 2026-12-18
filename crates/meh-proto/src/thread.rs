@@ -87,6 +87,14 @@ pub struct Summary {
 pub struct Trying {
     pub folder: String,
     pub since: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agreed: Option<String>,
+}
+
+impl Trying {
+    pub fn is_the_same_try(&self, other: &Self) -> bool {
+        (&self.folder, self.since) == (&other.folder, other.since)
+    }
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -255,10 +263,15 @@ impl Summary {
                 self.unread = unread.then_some(event.seq);
                 self.unread_because.clone_from(because);
             }
-            EventKind::Trying { folder } => {
-                self.trying = folder.clone().map(|folder| Trying {
+            EventKind::Trying { folder, agreed } => {
+                let before = self.trying.take();
+                let folder = folder.clone().filter(|_| self.archived.is_none());
+                self.trying = folder.map(|folder| Trying {
+                    since: before
+                        .filter(|before| before.folder == folder)
+                        .map_or(event.seq, |before| before.since),
+                    agreed: agreed.clone(),
                     folder,
-                    since: event.seq,
                 });
             }
             EventKind::Noted { by, note } if note.is_null() => drop(self.notes.remove(by)),
@@ -443,6 +456,27 @@ mod tests {
             pr,
             note: String::new(),
         }
+    }
+
+    #[test]
+    fn a_yes_belongs_to_one_try_and_leaves_with_it() {
+        let trying = |folder: Option<&str>, agreed: Option<&str>| EventKind::Trying {
+            folder: folder.map(str::to_owned),
+            agreed: agreed.map(str::to_owned),
+        };
+        let mut log = Log::new();
+        log.push(trying(Some("a"), None));
+        let first = log.0.trying.clone().unwrap();
+        log.push(trying(Some("a"), Some("0f")));
+        let agreed = log.0.trying.clone().unwrap();
+        assert!(agreed.is_the_same_try(&first) && agreed.agreed.is_some());
+        log.push(trying(Some("b"), None));
+        let other = log.0.trying.clone().unwrap();
+        assert!(!other.is_the_same_try(&first) && other.agreed.is_none());
+        let why = Archived::ByHand;
+        log.push(EventKind::Archived { why });
+        log.push(trying(Some("b"), Some("0f")));
+        assert_eq!(log.0.trying, None);
     }
 
     #[test]

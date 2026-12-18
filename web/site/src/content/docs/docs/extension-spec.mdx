@@ -223,6 +223,7 @@ on, and lose them when it's turned off or removed. It never shows up under [Conn
 | **Where it runs** | On the thread's device, in the thread's folder, once for each thread. It starts when an agent first uses one of its tools |
 | **What its tools are** | meh starts it once to ask, stops it, and remembers them until the extension's files change |
 | **When it stops** | When it ends by itself, and then it starts again with the next tool. Also when the thread is archived, or the extension is turned off, replaced or removed |
+| **When agents get them** | When they start. One that's running has them once it's started again |
 
 It gets these as environment variables:
 
@@ -237,8 +238,22 @@ It gets these as environment variables:
 **A server isn't held back like `main.ts` is.** It runs as the person who installs it, and can do anything they can. They
 see that and the exact command before they agree.
 
-**Next:** using the tools before you keep it, and an extension without a panel. While you're trying one, only its panel
-runs.
+**Next:** an extension without a panel.
+
+### While you're trying it
+
+Its panel runs right away, and its server doesn't. Above the panel it says "Let it run its program?". **Let it** shows the
+permissions and the exact command, and once you agree, that thread's agent has the tools from your next message on. Other
+threads don't.
+
+| | |
+| --- | --- |
+| You change `mcp.json`, or a file it names | The server stops, and you're asked again |
+| You change `main.ts` or `plugin.json` | The server carries on |
+| **Stop**, or archiving the thread | The server stops. Trying it again asks again |
+| **Keep it** | Every thread has the tools, and the kept one takes over from the one you tried |
+
+Only you can agree, in the desktop app. The agent hears from `extension_try` whether you did.
 
 ### A live screen
 

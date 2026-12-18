@@ -1,7 +1,7 @@
 use crate::{
     answers::{self, Answer, Answers, Found, Why, Writing},
     changes::{Change, Shown},
-    link::{Asked, Link},
+    link::{Asked, Link, needs_a_newer_mehd},
     now_ms,
     outbox::{self, Errand, Gone, Outbox, Outcome, Row, To, Unsent},
     said::Said,
@@ -118,6 +118,9 @@ impl Board {
         match error {
             ClientError::Unreachable { .. } | ClientError::Lost => {
                 format!("can't reach {}", self.gateway_name())
+            }
+            ClientError::Refused { code, .. } if code.needs_a_newer_gateway() => {
+                needs_a_newer_mehd(&self.gateway_name())
             }
             error => error.to_string(),
         }
@@ -574,7 +577,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::sidebar::tests::Bench;
     use base64::{Engine as _, prelude::BASE64_STANDARD};
-    use meh_link::{client::Paired, keys::DeviceKey, tls::GatewayCertificate};
+    use meh_link::{api::ErrorCode, client::Paired, keys::DeviceKey, tls::GatewayCertificate};
     use meh_proto::id::DeviceId;
     use serde_json::json;
 
@@ -599,6 +602,18 @@ pub(crate) mod tests {
         board.index.beneath(|index| *index = bench.index);
         board.link = Some(link());
         (board, happened)
+    }
+
+    #[tokio::test]
+    async fn a_gateway_that_doesnt_know_a_request_is_named_as_too_old() {
+        let (board, _) = board(Bench::new());
+        let why = |code| {
+            let message = "no".into();
+            board.why(&ClientError::Refused { code, message })
+        };
+        let too_old = "atlas needs a newer mehd for this";
+        assert_eq!(why(ErrorCode::UnknownRequest), too_old);
+        assert_eq!(why(ErrorCode::Refused), "no");
     }
 
     #[tokio::test]

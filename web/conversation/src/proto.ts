@@ -119,7 +119,7 @@ export type EventKind =
   | { "kind": "pinned", pinned: boolean }
   | { "kind": "unread", unread: boolean, because?: string }
   | { "kind": "archived", why: Archived }
-  | { "kind": "trying", folder?: string }
+  | { "kind": "trying", folder?: string, agreed?: string }
   | { "kind": "noted", by: string, note?: unknown }
   | { "kind": "restored" }
   | { "kind": "skipped" } & Skipped

@@ -10,7 +10,10 @@ use meh_link::{
     api::ConnectorUse,
     shared::{Connector, McpServer, State},
 };
-use meh_proto::id::{ConnectorId, ProjectId};
+use meh_proto::{
+    extension::Package,
+    id::{ConnectorId, ProjectId},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -37,7 +40,7 @@ pub struct Serving {
     pub server: McpServer,
 }
 
-pub fn serving(state: &State, project: ProjectId) -> Vec<Serving> {
+pub fn serving(state: &State, project: ProjectId, tried: Option<Serving>) -> Vec<Serving> {
     let Some(its) = state.projects.get(&project) else {
         return vec![];
     };
@@ -49,10 +52,17 @@ pub fn serving(state: &State, project: ProjectId) -> Vec<Serving> {
         source: Source::Project(project),
         server: server.clone(),
     });
+    let is_tried = |kept: &Serving| {
+        let tried = tried.as_ref();
+        tried.is_some_and(|tried| tried.source.is_a_version_of(&kept.source))
+    };
+    let mut kept = extensions(state);
+    kept.retain(|kept| !is_tried(kept));
     let mut taken = BTreeSet::new();
     connectors
         .chain(own)
-        .chain(extensions(state))
+        .chain(tried)
+        .chain(kept)
         .filter(|serving| taken.insert(serving.name.clone()))
         .collect()
 }
@@ -60,12 +70,26 @@ pub fn serving(state: &State, project: ProjectId) -> Vec<Serving> {
 pub fn extensions(state: &State) -> Vec<Serving> {
     let on = state.extensions.iter();
     let on = on.filter(|(id, _)| has_a_fine_name(id) && !state.extensions_off.contains(*id));
-    on.filter_map(|(id, package)| {
+    on.filter_map(|(id, package)| Serving::extension(id, package))
+        .collect()
+}
+
+impl Source {
+    pub fn is_a_version_of(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Extension { id, .. }, Self::Extension { id: other, .. }) => id == other,
+            _ => false,
+        }
+    }
+}
+
+impl Serving {
+    pub fn extension(id: &str, package: &Package) -> Option<Self> {
         let program = package.program().ok()??;
-        Some(Serving {
+        Some(Self {
             name: plain_name(&program.name),
             source: Source::Extension {
-                id: id.as_str().into(),
+                id: id.into(),
                 mark: package.mark().into(),
             },
             server: McpServer::Command {
@@ -74,11 +98,8 @@ pub fn extensions(state: &State) -> Vec<Serving> {
                 secrets: vec![],
             },
         })
-    })
-    .collect()
-}
+    }
 
-impl Serving {
     pub fn connector(id: ConnectorId, connector: &Connector) -> Self {
         Self {
             name: plain_name(&connector.name),

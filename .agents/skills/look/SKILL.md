@@ -78,7 +78,8 @@ What you type decides what the pretend agents do:
 | `browser` | A page open in the browser extension, with a form. Needs `--browser`, and `@playwright/mcp` in npm's cache. Add the extension first. From Claude only |
 | `offer` | A question if the task gets its own thread. From Claude only |
 | `suggest` | A plan, and a card with two suggested threads. From Claude only |
-| `panel` | The example extension that shows coverage, tried beside the thread, and what trying it said. `panel leftovers` tries another, and so does `panel issues`, which needs `--github`. `panel errors` asks a pretend Sentry: add the address in its `plugin.json` as a connector, with `/mcp` behind it. `panel errors mcp.notion.com` asks there instead, and `panel errors real` asks the real address. With `--connectors` those are pretend too, and without it **Sign in** fails. From Claude only |
+| `panel` | The example extension that shows coverage, tried beside the thread, and what trying it said. `panel leftovers` tries another, and so does `panel issues`, which needs `--github`. `panel errors` asks a pretend Sentry: add the address in its `plugin.json` as a connector, with `/mcp` behind it. `panel errors mcp.notion.com` asks there instead, and `panel errors real` asks the real address. With `--connectors` those are pretend too, and without it **Sign in** fails. `panel tools` brings a program with a tool for the agent, which asks first. From Claude only |
+| `tools` | Which MCP servers the agent was started with. `tools call` also calls the one of `panel tools`. From Claude only |
 | `fail` | A turn that fails |
 | `low` | An account with 9% of a limit left. From Claude only |
 | `out` | One with nothing left, and a thread that waits for more. From Claude and Antigravity |

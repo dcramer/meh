@@ -1,4 +1,4 @@
-use crate::folder::{Look, Watched};
+use crate::folder::{Found, Look, Seen, Watched};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
@@ -151,6 +151,20 @@ impl Package {
         }
     }
 
+    pub fn name(&self) -> Result<String, String> {
+        #[derive(Deserialize)]
+        struct Manifest {
+            name: String,
+        }
+        let it: Manifest = serde_json::from_str(&self.manifest)
+            .map_err(|error| format!("{MANIFEST} can't be read: {error}"))?;
+        if !is_name(&it.name) {
+            let why = "name can only have lowercase letters, digits and hyphens";
+            return Err(format!("{MANIFEST}: {why}"));
+        }
+        Ok(it.name)
+    }
+
     pub fn is_same(&self, other: &Self) -> bool {
         (&self.manifest, &self.code, &self.files) == (&other.manifest, &other.code, &other.files)
     }
@@ -194,6 +208,77 @@ impl Package {
         all.finalize().iter().fold(String::new(), |mut mark, byte| {
             let _ = write!(mark, "{byte:02x}");
             mark
+        })
+    }
+}
+
+pub struct InFolder {
+    pub read: Vec<Watched>,
+    pub files: BTreeMap<String, Arc<str>>,
+    main: Result<(Arc<str>, Arc<str>), String>,
+}
+
+struct Looking<'a, F> {
+    folder: &'a str,
+    look: F,
+    read: Vec<Watched>,
+}
+
+impl<F> Looking<'_, F> {
+    async fn text<E, S>(&mut self, file: &str) -> Result<Result<Arc<str>, String>, E>
+    where
+        F: Fn(Look) -> S,
+        S: Future<Output = Result<Seen, E>>,
+    {
+        let path = format!("{}/{file}", self.folder);
+        let look = Look::Read { path };
+        let Seen { stamp, found } = (self.look)(look.clone()).await?;
+        self.read.push(Watched { look, stamp });
+        Ok(match found {
+            Found::Answer(found) => found["text"]
+                .as_str()
+                .map(Arc::from)
+                .ok_or_else(|| format!("{file} isn't text, or it's too big")),
+            Found::Failed(why) => Err(format!("{file}: {why}")),
+            Found::Gone => Err("its folder is gone".to_owned()),
+        })
+    }
+}
+
+impl InFolder {
+    pub async fn look<E, S>(folder: &str, look: impl Fn(Look) -> S) -> Result<Self, E>
+    where
+        S: Future<Output = Result<Seen, E>>,
+    {
+        let mut looking = Looking {
+            folder,
+            look,
+            read: vec![],
+        };
+        let (manifest, code) = (looking.text(MANIFEST).await?, looking.text(CODE).await?);
+        let mut files = BTreeMap::new();
+        if let Ok(servers) = looking.text(SERVERS).await? {
+            if let Ok(program) = Program::read(&servers) {
+                for file in program.files() {
+                    if let Ok(found) = looking.text(file).await? {
+                        files.insert(file.to_owned(), found);
+                    }
+                }
+            }
+            files.insert(SERVERS.to_owned(), servers);
+        }
+        Ok(Self {
+            read: looking.read,
+            files,
+            main: manifest.and_then(|manifest| Ok((manifest, code?))),
+        })
+    }
+
+    pub fn package(self) -> Result<Package, String> {
+        let (manifest, code) = self.main?;
+        Ok(Package {
+            files: self.files,
+            ..Package::new(manifest, code)
         })
     }
 }

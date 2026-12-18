@@ -119,6 +119,7 @@ impl Shared {
             is_quitting: false,
             settling: vec![],
             rests_at: None,
+            has_new_tools: false,
             writes_at: None,
             counted_at_its_start: None,
         })
@@ -201,6 +202,7 @@ pub(super) struct Actor {
     is_quitting: bool,
     settling: Vec<oneshot::Sender<Result<()>>>,
     rests_at: Option<Instant>,
+    has_new_tools: bool,
     writes_at: Option<Instant>,
     counted_at_its_start: Option<Usage>,
 }
@@ -706,6 +708,7 @@ impl Actor {
                     self.starts_anyway = true;
                 }
             }
+            Command::Renew => self.has_new_tools = self.agent.is_some(),
             Command::SignedIn => {
                 if self.summary.sign_in.is_some() {
                     self.tries_again = true;
@@ -1131,6 +1134,7 @@ impl Actor {
                         self.local.has_no_plans |= is_new;
                         self.counted_at_its_start = Some(self.local.counted);
                         self.agent = Some(running);
+                        self.has_new_tools = false;
                         self.save();
                     }
                     Err(error) => {

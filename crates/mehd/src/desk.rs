@@ -243,6 +243,7 @@ impl Desk {
         let updates = Updates::new(&home);
         let screens = Screens::new(home.0.join("run"));
         let skills = skills::Skills::new(&home, worker.setting(skills::KNOWN)?);
+        let trials = Trials::new(worker.setting(trying::AGREED)?);
         let inner = Inner {
             own,
             home,
@@ -267,7 +268,7 @@ impl Desk {
             forgetting: tokio::sync::Mutex::default(),
             way: Mutex::default(),
             skills,
-            trials: Trials::default(),
+            trials,
         };
         let desk = Self(Arc::new(inner));
         desk.show_branches();
@@ -868,7 +869,7 @@ impl Desk {
         );
         let servers = self.all_servers();
         self.0.connectors.keep_only(&servers);
-        self.0.proxy.end_those_turned_off(&servers);
+        self.0.proxy.end_replaced_extensions(self);
         self.tell_connectors();
         if missing.is_empty() {
             return;
@@ -1003,6 +1004,10 @@ impl Desk {
             }),
             ThreadCommand::Restore => worker.restore(thread).await,
             ThreadCommand::Keep => self.keep(thread),
+            ThreadCommand::LetRun { mark } => {
+                self.let_run(thread, &mark, device).await?;
+                Ok(())
+            }
             ThreadCommand::StopTrying => self.stop_trying(thread).await,
             ThreadCommand::Note { by, note } => {
                 may_note(&worker.summary(thread)?.notes, &by, &note)?;
@@ -1244,7 +1249,8 @@ impl Desk {
     }
 
     pub fn runs_extensions(&self) -> bool {
-        !connectors::extensions(&self.state()).is_empty()
+        let tried = self.0.trials.all_serving();
+        !tried.is_empty() || !connectors::extensions(&self.state()).is_empty()
     }
 
     pub fn connectors(&self) -> &Connectors {
@@ -1255,7 +1261,11 @@ impl Desk {
         let Ok(project) = self.0.worker.project(thread) else {
             return vec![];
         };
-        connectors::serving(&self.state(), project)
+        connectors::serving(&self.state(), project, self.tried(thread))
+    }
+
+    pub fn serves(&self, thread: ThreadId, serving: &Serving) -> bool {
+        self.servers(thread).contains(serving)
     }
 
     fn all_servers(&self) -> Vec<Serving> {
@@ -1263,10 +1273,15 @@ impl Desk {
         let connectors = held.state.connectors.iter();
         let connectors = connectors.map(|(id, connector)| Serving::connector(*id, connector));
         let here = held.info.projects.iter();
-        let servers = here.flat_map(|project| connectors::serving(&held.state, *project));
+        let servers = here.flat_map(|project| connectors::serving(&held.state, *project, None));
         let own = servers.filter(|serving| matches!(serving.source, Source::Project(_)));
         let extensions = connectors::extensions(&held.state);
-        connectors.chain(own).chain(extensions).collect()
+        let tried = self.0.trials.all_serving();
+        connectors
+            .chain(own)
+            .chain(extensions)
+            .chain(tried)
+            .collect()
     }
 
     pub fn tell_connectors(&self) {
@@ -1314,7 +1329,12 @@ impl Desk {
     pub fn mcp_server(&self, thread: ThreadId, name: &str) -> Result<proxy::Setup, String> {
         let mut servers = self.servers(thread).into_iter();
         let found = servers.find(|serving| serving.name == name);
-        let serving = found.ok_or_else(|| format!("this project has no server called {name}"))?;
+        let serving = found.ok_or_else(|| match self.0.trials.serves_as(thread, name) {
+            true => "its program changed, so somebody has to agree to it again beside this \
+                     thread"
+                .to_owned(),
+            false => format!("this project has no server called {name}"),
+        })?;
         let (secrets, token) = secrets_for(&serving, &self.0.lent.lock().unwrap())?;
         let local = self.0.worker.local(thread).map_err(say)?;
         Ok(proxy::Setup {

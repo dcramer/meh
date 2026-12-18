@@ -43,7 +43,8 @@ impl Actor {
         let has_more = !self.summary.background.is_empty() || !self.summary.wake_ups.is_empty();
         let agent = self.agent.as_ref().filter(|_| !has_more);
         agent.is_some_and(|(agent, outputs)| {
-            outputs.is_empty() && agent.can_rest() && agent.is_outdated()
+            let is_old = self.has_new_tools || agent.is_outdated();
+            is_old && outputs.is_empty() && agent.can_rest()
         })
     }
 

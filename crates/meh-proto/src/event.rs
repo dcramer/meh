@@ -471,6 +471,8 @@ pub enum EventKind {
     Trying {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         folder: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agreed: Option<String>,
     },
     Noted {
         by: String,

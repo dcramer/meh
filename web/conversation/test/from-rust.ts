@@ -63,7 +63,7 @@ export const events: Event[] = [
   {"seq":60,"at_ms":1,"kind":"unread","unread":true},
   {"seq":61,"at_ms":1,"kind":"archived","why":"merged"},
   {"seq":62,"at_ms":1,"kind":"restored"},
-  {"seq":63,"at_ms":1,"kind":"trying","folder":"text"},
+  {"seq":63,"at_ms":1,"kind":"trying","folder":"text","agreed":"text"},
   {"seq":64,"at_ms":1,"kind":"trying"},
   {"seq":65,"at_ms":1,"kind":"noted","by":"text","note":{"number":12}},
   {"seq":66,"at_ms":1,"kind":"noted","by":"text"},

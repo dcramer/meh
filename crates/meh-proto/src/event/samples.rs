@@ -320,6 +320,7 @@ pub fn every_kind() -> Vec<EventKind> {
         EventKind::Restored,
         EventKind::Trying {
             folder: Some(text()),
+            agreed: Some(text()),
         },
         EventKind::Noted {
             by: text(),

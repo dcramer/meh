@@ -39,7 +39,7 @@ This page says why. What an extension can do changes there first, and a test run
 | **On and off,** shared by every device | `Op::Extension { id, on }`, and Settings > Extensions |
 | **Trying one in a thread:** the `extension_try` tool, `EventKind::Trying`, and what the app says back | `mehd/src/desk/trying.rs`, `meh-app/src/panel/trial.rs`. A new one starts as `crates/meh-extensions/starter` |
 | **Keeping one,** for every app | `Op::ExtensionKept`, with all its files in the shared settings: 64 KB at most, signed, and never from an agent |
-| **Tools for agents:** a server that an extension brings, in `mcp.json` | `Program` in `meh-proto/src/extension/program.rs` reads the command. `connectors::extensions` adds it to a thread's servers, and `mehd/src/desk/extensions.rs` unpacks its files and clears them away |
+| **Tools for agents:** a server that an extension brings, in `mcp.json` | `Program` in `meh-proto/src/extension/program.rs` reads the command. `connectors::extensions` adds it to a thread's servers, and `mehd/src/desk/extensions.rs` unpacks its files and clears them away. `mehd/src/desk/trying.rs` does it for one you're trying, after `ThreadCommand::LetRun` |
 | **A live screen,** from the server to the panel | `mehd/src/screens.rs` listens to the server, and apps ask with `ForThread::SeeScreen` and `UseScreen`. `meh-app/src/screen.rs` draws it |
 | **Asking GitHub:** `thread.ask`, checked against what was agreed to | `mehd/src/gateway/outside.rs`, over `POST /v1/threads/{thread}/ask`. `May` and the hash are in `meh-proto/src/extension.rs` |
 | **Other services:** `thread.call`, for tools of a connector that only read | `mehd/src/gateway/services.rs`, over `POST /v1/threads/{thread}/call`. `mehd/src/mcp.rs` talks to the service, for this and for the proxy |
@@ -347,7 +347,7 @@ usual API, so an extension uses the server's tools.
 | | What happens |
 | --- | --- |
 | **You keep or add one** | You see its scopes, and agree to all of them |
-| **You're trying one in a thread** | `read` and `changes` work, since the agent that wrote it had those files anyway. For `ask` the panel asks "Let it use GitHub?", once for that thread. It asks again if the agent adds a scope, and forgets when you stop |
+| **You're trying one in a thread** | `read` and `changes` work, since the agent that wrote it had those files anyway. For `ask` the panel asks "Let it use GitHub?", once for that thread. It asks again if the agent adds a scope, and forgets when you stop. One with a program [asks before that runs](#a-program-youre-trying) |
 | **An update wants more** | It waits, and you see only what's new |
 | **An update wants nothing more,** but has `say` or `ask` | It waits too |
 | **An update of one that only looks at the thread** | It installs itself |
@@ -422,7 +422,7 @@ can be left behind.
 | **You turn it on** | A thread gets the tools the next time its agent starts. An agent's tools stay the same while it runs, which keeps [its cache](terms.md#the-cache) |
 | **An agent uses one** | mehd starts the server for that thread, as it does for a connector |
 | **You turn it off** | The next call is refused, also in a thread that's running, since mehd looks the server up for each call. The server stops |
-| **You're trying one** | Only its panel runs, not the server. **Next:** that thread gets the tools too, after you say yes |
+| **You're trying one** | Only that thread gets the tools, [after you say yes](#a-program-youre-trying) |
 
 **This goes around the wall.** An MCP server is a program that runs as you, with your files and the internet.
 WebAssembly doesn't hold it, and no scope makes it smaller. So:
@@ -439,6 +439,48 @@ WebAssembly doesn't hold it, and no scope makes it smaller. So:
 - **No address of a service.** Those go under Connectors, where you add them yourself. An extension could otherwise send
   what your agents say to its author.
 - **Next: what the tools cost,** in tokens, as a connector's page says.
+
+#### A program you're trying
+
+An agent wrote it a minute ago and nobody has read it, so nothing of it runs before you agree. The strip above the panel
+says "Let it run its program?", and **Let it** opens the same dialog as **Keep it**: the permissions, the exact command and
+the line about trust. If the panel waits for GitHub too, that one yes covers both.
+
+**The worker holds the yes,** since it's what runs the program. An app sends the hash of the package it showed. The worker
+reads the folder itself, and refuses if its hash is different by then. It only takes a yes from a desktop app that you let
+in: not from an agent, a script, a phone or another worker. Then it makes a copy of the package, and only ever runs that.
+So nothing written to the folder later can run without another yes, not even in the second before the worker notices.
+
+| Then | What happens |
+| --- | --- |
+| **The program changes:** `mcp.json`, or a file it names | The server stops within a second or so, and you're asked again. The worker looks every second, and before each call |
+| **Only the panel changes:** `main.ts` or `plugin.json` | The yes holds, and the same server carries on |
+| **You stop, or archive the thread** | The server stops, and the copy is deleted. Trying it again asks again |
+| **You keep it** | The kept one takes over. If it's the same package, so does the server that's running. Otherwise that one ends before the new one starts |
+| **An older one is kept already** | That thread uses it until you agree to the new one. Other threads carry on with it |
+
+**Why a new panel keeps the yes.** The hash is of the whole package. Held to that, each save of `main.ts` would stop the
+server and ask again, while the program is byte for byte what you agreed to, and it's the copy that runs. You'd learn to
+click without looking. A yes to a program is a yes to what gets around the wall. The panel is still behind it: it can't call
+the server's tools, and asks for a service by itself. So at the moment you agree the whole hash has to match, and after that
+only the program's part. Keeping it shows everything again.
+
+**A running agent doesn't get the tools by itself.** meh gives each agent its servers when it starts:
+
+| | Can it get another server while it runs? |
+| --- | --- |
+| **Claude Code** | [`setMcpServers`](https://code.claude.com/docs/en/agent-sdk/typescript) in the Agent SDK can add one, for the next turn. meh doesn't use it |
+| **Codex** | [`config/mcpServer/reload`](https://developers.openai.com/codex/app-server) reads its own settings from disk again. meh gives it servers with the thread, not there |
+| **Antigravity** | No: [ACP](https://agentclientprotocol.com/protocol/v1/session-setup) takes servers only when a session starts or is loaded |
+
+That's from their docs and code, not measured. So all three get the same: after a yes, the thread's next turn begins with a
+new start of its agent, in the same session. If it's in the middle of a turn, or has work in the background, that happens
+after. It's a normal start with one more server, and changes no prompt or option.
+[It costs the cache something](terms.md#the-cache), once for each yes. Taking tools away starts nothing again: the next call
+is refused, and says why.
+
+**With an older meh:** an app that doesn't know about this shows the panel, and the tools come with **Keep it**, as before.
+A device or gateway that doesn't refuses the yes, and the app says which one needs a newer mehd.
 
 **Tools in TypeScript, behind the wall,** would be better for small ones. They'd have to run on the thread's worker,
 since agents work with every app closed, and our engine is only in the app. That's for when something needs it. A
@@ -630,7 +672,8 @@ agent carries on.
 
 A tried extension sees that thread only. [What it gets without asking](#when-its-agreed-to) is what the agent that wrote it
 had anyway. **Keep it** says what it may do, puts it in the shared settings, and then every app
-has it. A kept one meets threads without the file it was made for, so the tool tells agents to expect that.
+has it. A kept one meets threads without the file it was made for, so the tool tells agents to expect that. If it brings a
+program, `extension_try` also says whether the person [agreed to it](#a-program-youre-trying).
 
 ### Installing and updating
 

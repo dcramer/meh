@@ -1,5 +1,5 @@
 use super::{
-    extensions::{Known, Rehearsed, rehearse, services, to_agree_to},
+    extensions::{Known, Rehearsed, rehearse, services, to_agree_to, to_let_run},
     permissions::Permissions,
 };
 use crate::{
@@ -18,8 +18,8 @@ use meh_client::{
 use meh_extensions::Extension;
 use meh_link::{api::ThreadCommand, client::ClientError, shared::Op};
 use meh_proto::{
-    extension::{CODE, MANIFEST, Package, Program, SERVERS, Tried},
-    folder::{Found, Look, Watched},
+    extension::{InFolder, Package, Tried},
+    folder::Watched,
     id::ThreadId,
     thread::Trying,
 };
@@ -47,8 +47,6 @@ impl Trial {
     }
 }
 
-type Read = (Vec<Watched>, Result<Package, String>);
-
 struct Went {
     files: Vec<Watched>,
     package: Option<Package>,
@@ -70,7 +68,8 @@ async fn go(
     may_ask: BTreeSet<String>,
     ready: BTreeSet<String>,
 ) -> Result<Went, ClientError> {
-    let (files, package) = read(link.clone(), thread.id, folder).await?;
+    let mut found = InFolder::look(&folder, |look| link.look(thread.id, look)).await?;
+    let (files, package) = (std::mem::take(&mut found.read), found.package());
     let loaded = package.as_ref().map_err(Clone::clone);
     let loaded = loaded.and_then(|package| match before {
         Some((was, it)) if was == *package && !it.waits() => Ok(it),
@@ -108,47 +107,6 @@ async fn go(
     })
 }
 
-async fn read(link: Link, thread: ThreadId, folder: String) -> Result<Read, ClientError> {
-    let mut files = vec![];
-    let mut text = async |file: &str| -> Result<Result<Arc<str>, String>, ClientError> {
-        let look = Look::Read {
-            path: format!("{folder}/{file}"),
-        };
-        let seen = link.look(thread, look.clone()).await?;
-        files.push(Watched {
-            look,
-            stamp: seen.stamp,
-        });
-        Ok(match seen.found {
-            Found::Answer(found) => found["text"]
-                .as_str()
-                .map(Arc::from)
-                .ok_or_else(|| format!("{file} isn't text, or it's too big")),
-            Found::Failed(why) => Err(format!("{file}: {why}")),
-            Found::Gone => Err("its folder is gone".to_owned()),
-        })
-    };
-    let (manifest, code) = (text(MANIFEST).await?, text(CODE).await?);
-    let mut its = BTreeMap::new();
-    if let Ok(servers) = text(SERVERS).await? {
-        if let Ok(program) = Program::read(&servers) {
-            for file in program.files() {
-                if let Ok(found) = text(file).await? {
-                    its.insert(file.to_owned(), found);
-                }
-            }
-        }
-        its.insert(SERVERS.to_owned(), servers);
-    }
-    let package = manifest.and_then(|manifest| {
-        Ok(Package {
-            files: its,
-            ..Package::new(manifest, code?)
-        })
-    });
-    Ok((files, package))
-}
-
 fn load(package: &Package, may_ask: BTreeSet<String>) -> Result<Extension, String> {
     let it = Extension::tried(package, may_ask)?;
     let icon = &it.is.panel.icon;
@@ -164,7 +122,12 @@ impl Shell {
         let threads = &self.hub.read(cx).index.threads;
         let listed = self.side.thread.and_then(|thread| threads.get(&thread));
         let now = listed.and_then(|listed| listed.summary.trying.clone());
-        if self.side.trial.of == now {
+        let is_the_same = match (&self.side.trial.of, &now) {
+            (Some(was), Some(now)) => was.is_the_same_try(now),
+            (was, now) => was.is_none() && now.is_none(),
+        };
+        if is_the_same {
+            self.side.trial.of = now;
             return;
         }
         let was_on = self.side.trial.is_on();
@@ -206,7 +169,9 @@ impl Shell {
         );
         let asked = link.run(going);
         self.ask_either(asked, window, cx, move |shell, went, window, cx| {
-            if shell.side.thread != Some(thread) || shell.side.trial.of.as_ref() != Some(&of) {
+            let now = shell.side.trial.of.as_ref();
+            let is_still_on = now.is_some_and(|now| now.is_the_same_try(&of));
+            if shell.side.thread != Some(thread) || !is_still_on {
                 return;
             }
             let Ok(went) = went else { return };
@@ -259,6 +224,39 @@ impl Shell {
         (self.is_trial_shown() && it.waits()).then(|| services(&it.is.may))
     }
 
+    fn asks_to_run(&self) -> bool {
+        let trial = &self.side.trial;
+        let has_agreed = trial.of.as_ref().is_some_and(|of| of.agreed.is_some());
+        let brings_one = trial.it.as_ref().is_some_and(|it| it.program.is_some());
+        brings_one && !has_agreed && trial.trouble.is_none()
+    }
+
+    fn let_it(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.asks_to_run() {
+            return self.let_it_ask(window, cx);
+        }
+        let Some(it) = self.side.trial.it.clone() else {
+            return;
+        };
+        let agree = {
+            let it = it.clone();
+            then(move |shell: &mut Self, window, cx| {
+                let mark = it.mark.clone();
+                if let Some(thread) = shell.side.thread {
+                    shell.tell(thread, ThreadCommand::LetRun { mark }, cx);
+                }
+                let is_as_shown = shell.side.trial.it.as_ref();
+                if is_as_shown.is_some_and(|now| now.mark == it.mark && now.waits()) {
+                    shell.let_it_ask(window, cx);
+                }
+            })
+        };
+        let title = format!("Let {} run its program?", it.is.panel.name);
+        let (text, commands) = to_let_run(&it);
+        self.confirm_with(title, text, commands, "Let it", agree, window, cx);
+        self.shows_permissions(vec![Permissions::of(&it)]);
+    }
+
     fn let_it_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let trial = &self.side.trial;
         let (Some(thread), Some(of), Some(it)) = (self.side.thread, &trial.of, &trial.it) else {
@@ -309,19 +307,28 @@ impl Shell {
         let is_fine = trouble.is_none();
         let stop = ui::button("stop-trying", "Stop", Weight::Quiet, cx)
             .on_click(cx.listener(|shell, _, _, cx| shell.stop_trying(cx)));
-        let keep = ui::button("keep-extension", "Keep it", Weight::Main, cx)
+        let weight = match self.asks_to_run() {
+            true => Weight::Plain,
+            false => Weight::Main,
+        };
+        let keep = ui::button("keep-extension", "Keep it", weight, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.ask_to_keep(window, cx)));
         let waits = self.trial_waits();
-        let agree = waits.is_some().then(|| {
-            ui::button("let-it-ask", "Let it", Weight::Main, cx)
-                .on_click(cx.listener(|shell, _, window, cx| shell.let_it_ask(window, cx)))
+        let asks_to_run = self.asks_to_run();
+        let agree = (asks_to_run || waits.is_some()).then(|| {
+            ui::button("let-it", "Let it", Weight::Main, cx)
+                .on_click(cx.listener(|shell, _, window, cx| shell.let_it(window, cx)))
         });
         let can_keep = is_fine && waits.is_none() && self.side.missing.is_none();
+        let words = match asks_to_run && waits.is_none() {
+            true => "Let it run its program?",
+            false => "Only in this thread",
+        };
         let row = div()
             .flex()
             .items_center()
             .gap(px(6.))
-            .child(ui::quiet("Only in this thread", cx).flex_1().min_w_0())
+            .child(ui::quiet(words, cx).flex_1().min_w_0())
             .child(stop)
             .children(agree)
             .children(can_keep.then_some(keep));

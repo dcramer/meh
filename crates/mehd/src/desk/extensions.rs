@@ -53,8 +53,9 @@ impl Ready {
 
 impl Desk {
     pub async fn get_ready(&self, thread: ThreadId, id: &str, mark: &str) -> Result<Ready, String> {
-        let package = self.state().extensions.remove(id);
-        let package = package.filter(|package| package.mark() == mark);
+        let kept = self.state().extensions.remove(id);
+        let kept = kept.filter(|package| package.mark() == mark);
+        let package = kept.or_else(|| self.0.trials.package(thread, mark));
         let package = package.ok_or("that extension was replaced")?;
         let node = self.0.launcher.node().await?;
         let (all, name) = (self.home().extensions(), name_of(id));
@@ -83,10 +84,16 @@ impl Desk {
     }
 
     pub(super) async fn tidy_extensions(&self) -> Result<(), WorkerError> {
+        self.forget_trials_that_are_over()?;
         let state = self.state();
-        let kept = state.extensions.keys();
-        let kept: BTreeSet<_> = kept.map(|id| name_of(id).to_owned()).collect();
-        let code = connectors::extensions(&state).into_iter();
+        let tried = self.0.trials.all_serving();
+        let ids = tried.iter().filter_map(|serving| match &serving.source {
+            connectors::Source::Extension { id, .. } => Some(&**id),
+            _ => None,
+        });
+        let kept = state.extensions.keys().map(String::as_str);
+        let kept: BTreeSet<_> = kept.chain(ids).map(|id| name_of(id).to_owned()).collect();
+        let code = connectors::extensions(&state).into_iter().chain(tried);
         let code = code.filter_map(|serving| match serving.source {
             connectors::Source::Extension { id, mark } => {
                 Some((name_of(&id).to_owned(), mark.to_string()))

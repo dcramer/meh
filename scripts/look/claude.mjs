@@ -62,6 +62,7 @@ const site = () => {
 const folders = new Map();
 const doors = new Map();
 const packs = new Map();
+const given = new Map();
 const heard = new Map();
 const stopped = new Set();
 const unnamed = new Set();
@@ -76,7 +77,7 @@ const connector = (run, name, tool, args) =>
     const { MEH_SOCKET, MEH_KEY } = doors.get(run);
     const params = { name, method: 'tools/call', params: { name: tool, arguments: args } };
     const door = createConnection(MEH_SOCKET, () => door.write(JSON.stringify({ key: MEH_KEY, method: 'server', params }) + '\n'));
-    door.once('data', resolve).once('error', reject);
+    door.once('data', (data) => resolve(String(data))).once('error', reject);
   });
 
 async function turn(run, words) {
@@ -287,6 +288,11 @@ async function turn(run, words) {
       mkdirSync(join(here, 'coverage'), { recursive: true });
       writeFileSync(join(here, 'coverage/lcov.info'), covered.map(([path, hit]) => `SF:${path}\nLF:100\nLH:${hit}\nend_of_record\n`).join(''));
       cpSync(new URL(which, examples), join(here, 'panels', which), { recursive: true });
+      if (words.includes('tools')) {
+        cpSync(new URL('covered.mjs', import.meta.url), join(here, 'panels', which, 'covered.mjs'));
+        const covered = { command: 'node', args: ['${PLUGIN_ROOT}/covered.mjs'] };
+        writeFileSync(join(here, 'panels', which, 'mcp.json'), JSON.stringify({ mcpServers: { covered } }));
+      }
       const asks = words.match(/\bmcp\.[\w.-]+\b|\bapi\.[\w.-]+\b/)?.[0] ?? process.env.MEH_PRETEND_SENTRY;
       if (which === 'errors' && !words.includes('real')) {
         for (const file of ['plugin.json', 'tools.meh/main.ts']) {
@@ -332,6 +338,13 @@ async function turn(run, words) {
     if (what === 'browser') {
       await connector(run, 'browser', 'browser_navigate', { url: `${await site()}sign-in` });
       await say('The page is open. Sign in there, and I will carry on.');
+      return end();
+    }
+    if (what === 'tools') {
+      const names = given.get(run);
+      const started = `I started with ${names.length ? names.join(', ') : 'no servers but meh'}.`;
+      const called = /\bcall\b/.test(words) && (await connector(run, 'covered', 'covered', {}));
+      await say(called ? `${started}\n\n\`\`\`\n${called}\n\`\`\`` : started);
       return end();
     }
     if (what === 'connector') {
@@ -394,9 +407,10 @@ const models = [
 ];
 
 const methods = {
-  start({ run, folder, title, env, skills }) {
+  start({ run, folder, title, env, skills, servers }) {
     folders.set(run, folder);
     packs.set(run, skills);
+    given.set(run, servers);
     doors.set(run, env);
     if (!title) unnamed.add(run);
     return {};

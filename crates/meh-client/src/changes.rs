@@ -343,9 +343,17 @@ fn means(command: &ThreadCommand, summary: &Summary) -> Option<EventKind> {
                 choice: choice.clone(),
             })
         }
-        ThreadCommand::StopTrying => {
-            (summary.trying.is_some()).then_some(EventKind::Trying { folder: None })
+        ThreadCommand::LetRun { mark } => {
+            let trying = summary.trying.as_ref()?;
+            (trying.agreed.as_ref() != Some(mark)).then(|| EventKind::Trying {
+                folder: Some(trying.folder.clone()),
+                agreed: Some(mark.clone()),
+            })
         }
+        ThreadCommand::StopTrying => (summary.trying.is_some()).then_some(EventKind::Trying {
+            folder: None,
+            agreed: None,
+        }),
         ThreadCommand::Note { by, note } => {
             let kept = summary.notes.get(by).unwrap_or(&serde_json::Value::Null);
             (kept != note).then(|| EventKind::Noted {
@@ -405,6 +413,7 @@ impl Change {
             ThreadCommand::Choose { .. } => format!("change the model of {it}"),
             ThreadCommand::Keep => format!("keep {it}"),
             ThreadCommand::Note { .. } => format!("keep that in {it}"),
+            ThreadCommand::LetRun { .. } => "let it run its program".into(),
             ThreadCommand::StopTrying => format!("stop trying the extension in {it}"),
             ThreadCommand::Interrupt => format!("stop {it}"),
             ThreadCommand::Send { .. } => "send that".into(),

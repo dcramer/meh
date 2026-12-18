@@ -69,6 +69,7 @@ fn thread_commands() -> Vec<Value> {
         json!({"do": "drop_folder"}),
         json!({"do": "restore"}),
         json!({"do": "keep"}),
+        json!({"do": "let_run", "mark": "0f"}),
         json!({"do": "stop_trying"}),
         json!({"do": "delete"}),
         json!({"do": "panels"}),

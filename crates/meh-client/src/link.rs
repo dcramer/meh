@@ -51,10 +51,14 @@ mod surroundings;
 use absence::Absence;
 use patience::Patience;
 
+pub fn needs_a_newer_mehd(gateway: &str) -> String {
+    format!("{gateway} needs a newer mehd for this")
+}
+
 fn name_an_older_gateway(error: ClientError, at: &Paired) -> ClientError {
     match error {
         ClientError::Refused { code, .. } if code.needs_a_newer_gateway() => {
-            ClientError::GaveUp(format!("{} needs a newer mehd for this", at.gateway_name))
+            ClientError::GaveUp(needs_a_newer_mehd(&at.gateway_name))
         }
         error => error,
     }

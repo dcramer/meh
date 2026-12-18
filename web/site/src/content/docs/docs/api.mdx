@@ -271,7 +271,8 @@ A blob never changes. Agents make them, so never trust one as a page of your own
 | `look_in_folder` | `look`, such as `{"look": "read", "path": "a.ts"}` | See what changed, a diff, a folder or a file. Answers with a stamp too |
 | `watch_folder` | `watched`: each a `look` and its `stamp` | Waits up to 25 seconds. `true` once one of them is different |
 | `say_tried` | `tried`: what the extension `read`, and what it `drew` or the `problem` | Tell the agent how [the panel it's making](/docs/extensions/#making-one) went. The app does this |
-| `stop_trying` | | Take that panel away. Its files stay |
+| `let_run` | `mark`: the SHA-256 of the extension's files, as you saw them | Let [the one being tried](/docs/extension-spec/#while-youre-trying-it) run its program, in this thread only. Refused if its files are different by now. Only for the desktop app |
+| `stop_trying` | | Take that panel away, and stop its program. Its files stay |
 | `see_screen` | `by`, the extension, and `after`, the `at` of the last answer or 0 | Waits up to 25 seconds for the next picture of [its live screen](/docs/extension-spec/#a-live-screen). Answers with `at`, `is_open` and `picture`: a `jpeg` as base64, with its `width` and `height`. Only for the desktop app |
 | `use_screen` | `by`, `inputs` | Click and type there. Each input is one that the extension's server gets. Only for the desktop app |
 | `note` | `by`, `note` | What [an extension](/docs/extensions/) keeps about the thread: JSON of at most 1 KB. Without `note`, forget it |

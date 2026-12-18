@@ -309,3 +309,34 @@ async fn the_next_turn_runs_on_a_newer_agent_unless_the_old_one_has_more_to_do()
     bench.finish().await;
     assert_eq!(bench.launches().len(), 2);
 }
+
+#[tokio::test]
+async fn an_agent_whose_tools_changed_is_replaced_once_it_is_done() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.worker.renew_agent(thread).await.unwrap();
+    bench.say_as_a_person(thread, "two").await;
+    assert_eq!(bench.closed(), 0, "not in the middle of a turn");
+    bench.finish().await;
+    bench.started().await;
+    bench.finish().await;
+    bench.say_as_a_person(thread, "three").await;
+    bench.started().await;
+    let heard = ["send one", "close ", "send two", "send three"];
+    assert_eq!(bench.fake.heard(), heard);
+    let session = Some("session-1".to_owned());
+    assert_eq!(bench.launches(), [None, session]);
+    bench.finish().await;
+
+    bench.fake.0.lock().unwrap().is_busy = true;
+    bench.worker.renew_agent(thread).await.unwrap();
+    bench.say_as_a_person(thread, "four").await;
+    bench.started().await;
+    bench.finish().await;
+    assert_eq!(bench.closed(), 1, "it still has something to do");
+    bench.fake.0.lock().unwrap().is_busy = false;
+    bench.say_as_a_person(thread, "five").await;
+    bench.started().await;
+    assert_eq!(bench.closed(), 2);
+}

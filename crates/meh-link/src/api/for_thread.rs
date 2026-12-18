@@ -71,6 +71,9 @@ pub enum ThreadCommand {
     DropFolder,
     Restore,
     Keep,
+    LetRun {
+        mark: String,
+    },
     StopTrying,
     Note {
         by: String,
@@ -106,6 +109,7 @@ impl ThreadCommand {
             Self::DropFolder => "let go of the worktree of",
             Self::Restore => "restored",
             Self::Keep => "kept",
+            Self::LetRun { .. } => "agreed to run what's being tried in",
             Self::StopTrying => "stopped trying an extension in",
             Self::Note { .. } => "let an extension keep something in",
             Self::Delete => "deleted",

@@ -28,6 +28,7 @@ const tools = {
     return process.env.PLUGIN_DATA;
   },
   heard: async ({ what }) => JSON.stringify(await has(what)),
+  who: () => String(process.pid),
   hide: () => {
     send({ says: null });
     return "";
