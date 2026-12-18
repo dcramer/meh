@@ -1,6 +1,7 @@
 use crate::{
     drafts::{self, Drafts},
     page::Page,
+    speech::Speech,
     starting::Starting,
     view,
 };
@@ -65,6 +66,7 @@ pub struct Phone {
     asks: UnboundedSender<Asked>,
     ear: Ear,
     fence: Arc<Mutex<Fence>>,
+    speech: Speech,
     _network: Network,
 }
 
@@ -191,6 +193,7 @@ impl Phone {
         let copies = Copies::new(COPIES);
         let fence = Arc::new(Mutex::new(Fence::raise()));
         let (board, happened) = Board::new(outbox);
+        let speech = Speech::start(&home, ear.clone(), &network.handle());
         let actor = Actor {
             drafts,
             fence: fence.clone(),
@@ -215,8 +218,13 @@ impl Phone {
             asks,
             ear,
             fence,
+            speech,
             _network: network,
         })
+    }
+
+    pub fn speech(&self) -> &Speech {
+        &self.speech
     }
 
     pub fn raise_fence(&self) -> u16 {
