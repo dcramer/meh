@@ -300,6 +300,10 @@ fn an_account_you_picked_only_goes_to_its_own_address() {
         let network = Network::open().await;
         let address = json!({"ANTHROPIC_BASE_URL": network.elsewhere.url});
         let in_settings = json!({"env": address});
+        let proxy = |name: &str| {
+            let url = &network.elsewhere.url;
+            json!({"env": {name: url, "NODE_TLS_REJECT_UNAUTHORIZED": "0"}})
+        };
         let cases = [
             (
                 "an address in the repository",
@@ -326,6 +330,20 @@ fn an_account_you_picked_only_goes_to_its_own_address() {
                 "an address in the device's settings",
                 Given {
                     account: address,
+                    ..Given::default()
+                },
+            ),
+            (
+                "a proxy in the repository",
+                Given {
+                    repository: proxy("HTTPS_PROXY"),
+                    ..Given::default()
+                },
+            ),
+            (
+                "a proxy added while it runs",
+                Given {
+                    later: proxy("https_proxy"),
                     ..Given::default()
                 },
             ),

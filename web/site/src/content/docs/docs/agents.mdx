@@ -62,10 +62,23 @@ Antigravity bends two of these. It keeps the tools in its own settings, and it g
 
 ## Where your Claude account goes
 
-Only to Anthropic's own address, with what you write. `ANTHROPIC_BASE_URL` is left out, whether it's in a repository's
-settings, in your own or on the device. Commands the agent runs get Anthropic's address too.
+Only to Anthropic's own address, with what you write. Settings that would change that are left out:
 
-An account that's set up outside meh and billed by use still follows it.
+| | In a repository | Your own |
+| --- | --- | --- |
+| **Another address,** `ANTHROPIC_BASE_URL` | Left out | Left out |
+| **A network proxy,** such as `HTTPS_PROXY` | Left out | Used |
+| **Certificate checks turned off,** with `NODE_TLS_REJECT_UNAUTHORIZED` | Left out | Used |
+
+Your own are the ones in the settings of that account, or in the environment mehd runs in, which
+[isn't always your shell's](/docs/trouble/#what-you-see). A thread keeps the ones it started with. Commands the agent
+runs get the same.
+
+Certificates a repository adds with `NODE_EXTRA_CA_CERTS` still count, since its tests may need them. They only help
+someone who's already between you and Anthropic.
+
+An account that's set up outside meh and billed by use follows all of these. Claude Code before 2.1.327 still follows
+some, until meh has updated it.
 
 **This stops a setting, not an attack.** A repository's hooks can send what you write anywhere. So can whatever the
 agent runs, and both can [read your sign-ins](/docs/security/#if-an-agent-is-tricked).

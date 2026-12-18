@@ -1,6 +1,9 @@
 import { getSessionInfo, query } from '@anthropic-ai/claude-agent-sdk';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
 const threads = new Map();
@@ -134,6 +137,64 @@ function paying(params) {
   return { settings: { apiKeyHelper: '', env }, settingsDelivery };
 }
 
+const PROXIES = ['HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY'];
+const CERTIFICATE_CHECKS = 'NODE_TLS_REJECT_UNAUTHORIZED';
+
+function variablesIn(file) {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''))?.env;
+  } catch {
+    return null;
+  }
+}
+
+const inBothSpellings = (name) => [name, name.toLowerCase()];
+
+function proxiesInTheEnvironment() {
+  const names = PROXIES.flatMap(inBothSpellings).filter((name) => process.env[name]);
+  const withItsScheme = (proxy) => (proxy.includes('://') ? proxy : `http://${proxy}`);
+  return Object.fromEntries(names.map((name) => [name, withItsScheme(process.env[name])]));
+}
+
+function variablesOfThePerson(config_dir) {
+  const folder = config_dir || process.env.CLAUDE_CONFIG_DIR;
+  return {
+    ...process.env,
+    ...proxiesInTheEnvironment(),
+    ...variablesIn(join(folder || homedir(), '.claude.json')),
+    ...variablesIn(join(folder || join(homedir(), '.claude'), 'settings.json')),
+  };
+}
+
+function networkOfThePerson({ config_dir }) {
+  const own = variablesOfThePerson(config_dir);
+  const sameInBothSpellings = (name) => {
+    const [upper, lower] = inBothSpellings(name);
+    return [[upper, own[upper] ?? own[lower] ?? ''], [lower, own[lower] ?? own[upper] ?? '']];
+  };
+  const proxies = Object.fromEntries(PROXIES.flatMap(sameInBothSpellings));
+  const hasExceptions = inBothSpellings('NO_PROXY').some((name) => own[name]);
+  const wouldCatchLocalhostInCurl = !hasExceptions && !own.http_proxy;
+  if (wouldCatchLocalhostInCurl) proxies.http_proxy = '';
+  return {
+    proxies,
+    others: {
+      ...(hasExceptions && Object.fromEntries(sameInBothSpellings('NO_PROXY'))),
+      [CERTIFICATE_CHECKS]: own[CERTIFICATE_CHECKS] ?? '',
+    },
+  };
+}
+
+function payingInARepository(params) {
+  const account = paying(params);
+  const { proxies, others } = networkOfThePerson(params);
+  const mayHoldAPassword = Object.values(proxies).some(Boolean);
+  if (account.settings && (params.claude.takes_settings_on_stdin || !mayHoldAPassword)) {
+    Object.assign(account.settings.env, proxies, others);
+  }
+  return account;
+}
+
 const MAY_SET = new Set([
   'allowDangerouslySkipPermissions',
   'cwd',
@@ -165,7 +226,7 @@ function claudeCode({ prompt, options }) {
 }
 
 function open(params) {
-  const { env, ...account } = paying(params);
+  const { env, ...account } = payingInARepository(params);
   const inbox = new Inbox();
   const claude = claudeCode({
     prompt: inbox,

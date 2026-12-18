@@ -125,10 +125,74 @@ test('settings on the device or in the repository cannot send an account to anot
   }
 });
 
+const proxiesOf = ({ settings }) =>
+  Object.fromEntries(Object.entries(settings.env).filter(([name]) => /_PROXY$/i.test(name) && !/^NO_/i.test(name)));
+const everyProxy = (https, http = '', all = '') => ({
+  HTTPS_PROXY: https, https_proxy: https, HTTP_PROXY: http, http_proxy: http, ALL_PROXY: all, all_proxy: all,
+});
+
+test("a repository cannot put a proxy of its own in between, but the person's keeps working", async () => {
+  const key = { claude, api_key: 'picked', config_dir: join(folder, 'account') };
+  assert.deepEqual(proxiesOf(await given({}, key)), everyProxy(''));
+  const shell = { https_proxy: 'http://shell', ALL_PROXY: 'http://all' };
+  assert.deepEqual(proxiesOf(await given(shell, key)), everyProxy('http://shell', '', 'http://all'));
+
+  put('account/.claude.json', JSON.stringify({ env: { HTTPS_PROXY: 'http://global' } }));
+  assert.deepEqual(proxiesOf(await given(shell, key)), {
+    ...everyProxy('http://shell', '', 'http://all'), HTTPS_PROXY: 'http://global',
+  });
+  put('account/settings.json', '\uFEFF' + JSON.stringify({ env: { HTTPS_PROXY: 'http://settings' } }));
+  assert.deepEqual(proxiesOf(await given({}, key)), everyProxy('http://settings'));
+  const both = proxiesOf(await given({ HTTPS_PROXY: 'http://shell', HTTP_PROXY: 'http://plain' }, key));
+  assert.deepEqual(both, { ...everyProxy('http://settings', 'http://plain'), http_proxy: '' });
+
+  const plan = { claude, as_it_is: true, on_plan: true };
+  const usual = await given({ CLAUDE_CONFIG_DIR: key.config_dir }, plan);
+  assert.deepEqual(proxiesOf(usual), everyProxy('http://settings'));
+  put('home/.claude/settings.json', JSON.stringify({ env: { HTTPS_PROXY: 'http://home' } }));
+  assert.deepEqual(proxiesOf(await given({ HOME: join(folder, 'home') }, plan)), everyProxy('http://home'));
+
+  put('home/.claude/settings.json', 'not finished {');
+  put('home/.claude.json', JSON.stringify({ env: { HTTPS_PROXY: 'http://global' } }));
+  assert.deepEqual(proxiesOf(await given({ HOME: join(folder, 'home') }, plan)), everyProxy('http://global'));
+});
+
+test("a proxy in the shell works without http://, as in Claude Code itself", async () => {
+  const key = { claude, api_key: 'picked', config_dir: join(folder, 'bare') };
+  assert.deepEqual(proxiesOf(await given({ HTTPS_PROXY: 'me:secret@proxy:8080' }, key)),
+    everyProxy('http://me:secret@proxy:8080'));
+  assert.deepEqual(proxiesOf(await given({ HTTPS_PROXY: 'socks5://proxy' }, key)), everyProxy('socks5://proxy'));
+});
+
+test("curl and wget still reach localhost when only HTTP_PROXY in capitals is set", async () => {
+  const key = { claude, api_key: 'picked', config_dir: join(folder, 'capitals') };
+  const { settings } = await given({ HTTP_PROXY: 'http://plain' }, key);
+  assert.deepEqual([settings.env.HTTP_PROXY, settings.env.http_proxy], ['http://plain', '']);
+  assert.equal('no_proxy' in settings.env, false);
+  const { settings: { env } } = await given({ HTTP_PROXY: 'http://plain', NO_PROXY: 'localhost' }, key);
+  assert.deepEqual([env.http_proxy, env.no_proxy, env.NO_PROXY], ['http://plain', 'localhost', 'localhost']);
+});
+
+test('a repository cannot turn certificate checks off, but the person can', async () => {
+  const checks = 'NODE_TLS_REJECT_UNAUTHORIZED';
+  const key = { claude, api_key: 'picked', config_dir: join(folder, 'checks') };
+  assert.equal((await given({}, key)).settings.env[checks], '');
+  assert.equal((await given({ [checks]: '0' }, key)).settings.env[checks], '0');
+});
+
 test("looking up an account reads no repository's settings, wherever mehd was started", async () => {
   put('repository/.claude/settings.json', '{}');
   const { cwd } = await given({}, { as_it_is: true }, join(folder, 'repository'));
   assert.equal(cwd, realpathSync(folder));
+});
+
+test("a proxy's password is never put on the command line of an older Claude Code", async () => {
+  assert.deepEqual(proxiesOf(await given({}, { on_plan: true })), everyProxy(''));
+  const unchecked = await given({ NODE_TLS_REJECT_UNAUTHORIZED: '0', NO_PROXY: 'localhost' }, { on_plan: true });
+  assert.deepEqual(proxiesOf(unchecked), everyProxy(''));
+  const older = await given({ HTTPS_PROXY: 'http://me:secret@proxy' }, { on_plan: true });
+  assert.equal(older.settingsDelivery, 'argv');
+  assert.deepEqual(proxiesOf(older), {});
 });
 
 test('a plan token on the device keeps paying, whatever else is set up', async () => {

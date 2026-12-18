@@ -98,12 +98,12 @@ impl PretendAnthropic {
 
 pub fn without_the_internet(test: impl Future<Output = ()>) {
     #[cfg(target_os = "linux")]
-    allow_only_ports_above(1024);
+    allow_only_ports_from(1024);
     tokio::runtime::Runtime::new().unwrap().block_on(test);
 }
 
 #[cfg(target_os = "linux")]
-fn allow_only_ports_above(first: u16) {
+fn allow_only_ports_from(first: u16) {
     use landlock::{
         AccessNet, CompatLevel, Compatible, NetPort, Ruleset, RulesetAttr, RulesetCreatedAttr,
         RulesetError,
