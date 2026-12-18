@@ -91,6 +91,7 @@ enum Ask {
     Forget,
     InFront,
     InBack,
+    FallsAsleep,
     Covered {
         on: bool,
     },
@@ -851,6 +852,12 @@ impl Actor {
             self.in_front = false;
             return self.reply(id, Ok(Value::Null));
         }
+        if let Ask::FallsAsleep = ask {
+            if !self.in_front {
+                self.news = None;
+            }
+            return self.reply(id, Ok(Value::Null));
+        }
         if let Ask::Covered { on } = ask {
             (self.covered, self.dirty) = (on, true);
             return self.reply(id, Ok(Value::Null));
@@ -858,6 +865,7 @@ impl Actor {
         if matches!(ask, Ask::InFront) {
             if let Some(link) = &self.board.link {
                 link.look_again();
+                self.news.get_or_insert_with(|| link.follow());
             }
             (self.in_front, self.dirty) = (true, true);
             self.say_its_used();
@@ -878,6 +886,7 @@ impl Actor {
             Ask::Pair { .. }
             | Ask::InFront
             | Ask::InBack
+            | Ask::FallsAsleep
             | Ask::Covered { .. }
             | Ask::Leaving
             | Ask::Theme { .. }
@@ -1789,6 +1798,21 @@ mod tests {
         let over = json!({"heard": "start_over", "project": project});
         assert!(bench.heard().contains(&over));
         assert!(!bench.actor.board.index.threads.contains_key(&thread));
+    }
+
+    #[test]
+    fn the_gateway_knows_when_the_phone_sleeps() {
+        let mut bench = bench();
+        bench.ask(json!({"ask": "in_front"}));
+        assert!(bench.actor.news.is_some());
+        bench.ask(json!({"ask": "falls_asleep"}));
+        assert!(bench.actor.news.is_some(), "it came back in time");
+        bench.ask(json!({"ask": "in_back"}));
+        assert!(bench.actor.news.is_some(), "it still rings for a while");
+        bench.ask(json!({"ask": "falls_asleep"}));
+        assert!(bench.actor.news.is_none());
+        bench.ask(json!({"ask": "in_front"}));
+        assert!(bench.actor.news.is_some());
     }
 
     #[test]

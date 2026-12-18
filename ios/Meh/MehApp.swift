@@ -5,7 +5,10 @@ import UserNotifications
 struct MehApp: App {
     @UIApplicationDelegateAdaptor(Delegate.self) private var delegate
     @State private var gateway = Gateway(home: Gateway.home)
+    @State private var leaving: Task<Void, Never>?
     @Environment(\.scenePhase) private var phase
+
+    private static let staysAwake: TimeInterval = 20
 
     var body: some Scene {
         WindowGroup {
@@ -19,6 +22,7 @@ struct MehApp: App {
                 .onOpenURL { url in gateway.heard(link: url) }
                 .onChange(of: phase) {
                     if phase == .active {
+                        leaving?.cancel()
                         gateway.tell(["ask": "in_front"])
                         gateway.speech.front()
                     } else {
@@ -27,7 +31,7 @@ struct MehApp: App {
                     }
                     if phase == .background {
                         gateway.speech.back()
-                        sendReports()
+                        leave()
                     }
                 }
         }
@@ -35,12 +39,20 @@ struct MehApp: App {
 }
 
 extension MehApp {
-    private func sendReports() {
+    private func leave() {
         let app = UIApplication.shared
-        let sending = app.beginBackgroundTask(withName: "reports")
-        Task {
+        let awake = app.beginBackgroundTask(withName: "leaving")
+        let gateway = gateway
+        leaving?.cancel()
+        leaving = Task {
             _ = try? await gateway.ask(["ask": "leaving"])
-            app.endBackgroundTask(sending)
+            let left = min(Self.staysAwake, max(0, app.backgroundTimeRemaining - 5))
+            try? await Task.sleep(for: .seconds(left))
+            if !Task.isCancelled {
+                _ = try? await gateway.ask(["ask": "falls_asleep"])
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+            app.endBackgroundTask(awake)
         }
     }
 }
