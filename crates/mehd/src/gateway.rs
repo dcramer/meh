@@ -2651,6 +2651,27 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn an_app_with_two_connections_is_online_until_both_are_gone() {
+        let bench = Bench::new();
+        let gateway = &bench.gateway;
+        let app = DeviceId::made_at(3);
+        let device = Introduction {
+            id: app,
+            key: DeviceKey::generate().public(),
+            name: "laptop".into(),
+            kind: DeviceKind::App,
+        };
+        gateway.set(Op::Device { device }).unwrap();
+        let opens = || gateway.app_opened(app, None, "linux".into()).unwrap();
+        let is_online = || gateway.index().apps[&app].online;
+        let (first, again) = (opens(), opens());
+        drop(first);
+        assert!(is_online());
+        drop(again);
+        assert!(!is_online());
+    }
+
     fn with_a_thread(bench: &Bench) -> (DeviceId, u64, ThreadId) {
         let gateway = &bench.gateway;
         let (worker, thread) = (DeviceId::made_at(2), ThreadId::made_at(1));

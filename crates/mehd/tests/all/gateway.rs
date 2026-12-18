@@ -22,7 +22,7 @@ use meh_proto::{
     outline::Turn,
     pr::{Check, CheckState, MergeMethod, Mergeable, PrDetail, Review, Verdict},
     profile::{Account, Harness, Model},
-    thread::Mark,
+    thread::{Mark, Summary},
 };
 use meh_testing::soon;
 use mehd::{
@@ -46,12 +46,13 @@ use mehd::{
 };
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     path::PathBuf,
     process::Command,
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::{sync::mpsc, task::JoinHandle, time::timeout};
+use tokio::{sync::mpsc, task::JoinHandle};
 
 mod adding;
 mod builds;
@@ -649,12 +650,7 @@ async fn an_app_is_known_by_its_version_and_when_it_was_last_open() {
     let again = laptop.stream::<News>("/v1/news").await.unwrap();
     let is_again = |index: &Index| index.apps[&id].seen_ms > opened;
     until(&mut news, &mut index, is_again).await;
-    drop(first);
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    let now: Index = desktop.get("/v1/index").await.unwrap();
-    assert!(now.apps[&id].online, "one of its two connections is left");
-
-    drop(again);
+    drop((first, again));
     until(&mut news, &mut index, |index| !is_open(index)).await;
     assert!(index.apps[&id].seen_ms > opened);
 
@@ -772,17 +768,13 @@ async fn threads_can_go_on_when_their_computer_joins_another_gateway() {
 
         if has_it_already {
             change(&app, [Op::ProfileGone { id: r.profile }]).await;
-            let knows = || {
-                let known: std::collections::BTreeMap<ProfileId, Value> =
+            let known = async || {
+                let known: BTreeMap<ProfileId, Value> =
                     r.desk.worker().setting("profiles").unwrap();
-                known.contains_key(&r.profile)
+                known
             };
-            let forgets = async {
-                while knows() {
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                }
-            };
-            timeout(Duration::from_secs(10), forgets).await.unwrap();
+            let forgets = |known: &BTreeMap<ProfileId, Value>| !known.contains_key(&r.profile);
+            meh_testing::until(known, forgets).await;
         }
         link.abort();
     }
@@ -1177,11 +1169,10 @@ async fn a_thread_is_only_open_while_an_app_shows_it() {
     })
     .await;
     let open = async |wanted: bool| {
-        soon(async {
-            while remote.desk.is_open(thread) != wanted {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
+        meh_testing::until(
+            async || remote.desk.is_open(thread),
+            |is_open| *is_open == wanted,
+        )
         .await;
     };
     let path = format!("/v1/threads/{thread}/events");
@@ -1250,13 +1241,18 @@ async fn a_gateway_offers_its_version_once_that_is_proven() {
     let net = Net::new().await;
     let early = net.join("gpu-01", DeviceKind::Computer).await;
     let mut orders = early.stream::<Value>("/link/orders").await.unwrap();
-    let on_trial = timeout(Duration::from_millis(300), async {
+    net.gateway
+        .pass_on("Sent after anything it was offered".into());
+    soon(async {
         loop {
             let order = orders.next().await.unwrap();
             assert_ne!(order["what"], "release", "it isn't proven yet");
+            if order["what"] == "notice" {
+                return;
+            }
         }
-    });
-    assert!(on_trial.await.is_err());
+    })
+    .await;
 
     net.gateway.offer_release();
     let late = net.join("gpu-02", DeviceKind::Computer).await;
@@ -1366,12 +1362,12 @@ async fn a_thread_deleted_while_its_computer_is_off_goes_when_it_is_back() {
         Default::default(),
         |_| {},
     ));
-    soon(async {
-        while remote.desk.worker().summary(thread).is_ok() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await;
+    meh_testing::until(
+        async || remote.desk.worker().summary(thread),
+        Result::is_err,
+    )
+    .await
+    .unwrap_err();
 }
 
 fn nearly_out_of_memory() -> Load {
@@ -1580,32 +1576,9 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         &remote.net.dir.join("repo"),
         &format!("remote add origin {}", origin.display()),
     );
-    let ready = async {
-        loop {
-            let index = gateway.index();
-            let info = index.workers.get(&here.own());
-            if info.is_some_and(|w| {
-                w.online
-                    && w.projects.contains(&remote.project)
-                    && w.profiles.contains(&remote.profile)
-            }) {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    };
     let own = format!("/v1/workers/{}", here.own());
-    soon(async {
-        while !gateway
-            .index()
-            .workers
-            .get(&here.own())
-            .is_some_and(|w| w.online)
-        {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await;
+    let its = async || gateway.index().workers.get(&here.own()).cloned();
+    meh_testing::until(its, |its| its.as_ref().is_some_and(|its| its.online)).await;
     remote
         .app
         .post::<Value>(&own, &json!({"do": "find_accounts"}))
@@ -1614,13 +1587,21 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     let path = remote.net.dir.join("own-repo").display().to_string();
     let checkout = json!({"do": "checkout", "project": remote.project, "path": path});
     remote.app.post::<Value>(&own, &checkout).await.unwrap();
-    soon(ready).await;
-    let origin = Some(origin.display().to_string());
-    soon(async {
-        while gateway.index().state.projects[&remote.project].remote != origin {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+    meh_testing::until(its, |its| {
+        its.as_ref().is_some_and(|its| {
+            its.projects.contains(&remote.project) && its.profiles.contains(&remote.profile)
+        })
     })
+    .await;
+    let origin = Some(origin.display().to_string());
+    meh_testing::until(
+        async || {
+            gateway.index().state.projects[&remote.project]
+                .remote
+                .clone()
+        },
+        |its| *its == origin,
+    )
     .await;
     gateway
         .set(Op::DeviceTag {
@@ -1667,11 +1648,10 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         "{listed}"
     );
     remote.desk.set_load(nearly_out_of_memory());
-    soon(async {
-        while !gateway.index().loads.contains_key(&remote.worker) {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
+    meh_testing::until(
+        async || gateway.index().loads,
+        |loads| loads.contains_key(&remote.worker),
+    )
     .await;
     let listed = use_tool("device_list", json!({"tag": "Big"}))
         .await
@@ -1713,11 +1693,10 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         .unwrap();
     let waited = if waited.contains("End your turn now") {
         let said = || here.worker().last_message(parent).unwrap().unwrap();
-        soon(async {
-            while !said().contains("You were waiting for \"Train it\".") {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
+        meh_testing::until(
+            async || said(),
+            |said| said.contains("You were waiting for \"Train it\"."),
+        )
         .await;
         said()
     } else {
@@ -1734,14 +1713,10 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         &its,
         "add model && git -c user.name=T -c user.email=t@example.com -c commit.gpgsign=false commit -qm model",
     );
-    soon(async {
-        while !gateway.index().workers[&remote.worker]
-            .branches
-            .contains_key(&child)
-        {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
+    meh_testing::until(
+        async || gateway.index().workers[&remote.worker].branches.clone(),
+        |branches| branches.contains_key(&child),
+    )
     .await;
     use_tool(
         "thread_send",
@@ -1749,11 +1724,10 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     )
     .await
     .unwrap();
-    soon(async {
-        while told(&here, parent).matches("SubthreadFinished").count() < 2 {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
+    meh_testing::until(
+        async || told(&here, parent),
+        |told| told.matches("SubthreadFinished").count() == 2,
+    )
     .await;
     let wakes = there.worker().local(child).unwrap().wakes;
     assert_eq!(wakes, 1, "nobody asked for that turn, on any device");
@@ -1812,14 +1786,10 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         name: "Work, Claude".into(),
     };
     change(&remote.app, [add, name]).await;
-    soon(async {
-        while !gateway.index().workers[&remote.worker]
-            .profiles
-            .contains(&only_there)
-        {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
+    meh_testing::until(
+        async || gateway.index().workers[&remote.worker].profiles.clone(),
+        |profiles| profiles.contains(&only_there),
+    )
     .await;
     let profiles = use_tool("profile_list", json!({})).await.unwrap();
     let models = "Models:\n  big-1 \"Big\" (default). Efforts: low, high (default)";
@@ -1848,11 +1818,10 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     );
 
     remote.link.abort();
-    soon(async {
-        while gateway.index().workers[&remote.worker].online {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
+    meh_testing::until(
+        async || gateway.index().workers[&remote.worker].online,
+        |online| !online,
+    )
     .await;
     remote
         .app
@@ -1878,15 +1847,10 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         Default::default(),
         |_| {},
     ));
-    soon(async {
-        while there.worker().summary(child).unwrap().archived.is_none() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        while gateway.index().threads[&child].summary.archived.is_none() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await;
+    let is_archived = |summary: &Summary| summary.archived.is_some();
+    meh_testing::until(async || there.worker().summary(child).unwrap(), is_archived).await;
+    let listed = async || gateway.index().threads[&child].summary.clone();
+    meh_testing::until(listed, is_archived).await;
 
     let path = format!("/v1/threads/{parent}");
     remote
@@ -1901,12 +1865,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         .await
         .unwrap();
     assert!(here.worker().summary(parent).is_err() && there.worker().summary(child).is_err());
-    soon(async {
-        while !gateway.index().threads.is_empty() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await;
+    meh_testing::until(async || gateway.index().threads, BTreeMap::is_empty).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1939,12 +1898,7 @@ async fn a_computer_refuses_what_is_for_another_groups_projects() {
     };
     let told = async |op: Op, is_there: fn(&State) -> bool| {
         change(&remote.app, [op]).await;
-        soon(async {
-            while !is_there(&remote.desk.state()) {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await;
+        meh_testing::until(async || remote.desk.state(), is_there).await;
     };
     let own = Where::Computer { id: remote.worker };
     let direct = async || {
@@ -2064,12 +2018,12 @@ async fn a_key_typed_once_works_on_every_computer() {
     change(&remote.app, [docs(Some(server))]).await;
     assert!(kept("hush"));
     let thread = remote.start("Hello").await;
-    soon(async {
-        while remote.desk.mcp_server(thread, "docs").is_err() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await;
+    meh_testing::until(
+        async || remote.desk.mcp_server(thread, "docs").map(drop),
+        Result::is_ok,
+    )
+    .await
+    .unwrap();
     let setup = remote.desk.mcp_server(thread, "docs").unwrap();
     assert_eq!(setup.secrets["TOKEN"], "hush");
 
@@ -2108,11 +2062,10 @@ async fn a_removed_device_forgets_the_keys_it_was_lent() {
     .await;
 
     gateway.set(Op::DeviceGone { id: remote.worker }).unwrap();
-    soon(async {
-        while remote.desk.info().profiles.contains(&id) {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
+    meh_testing::until(
+        async || remote.desk.info().profiles,
+        |profiles| !profiles.contains(&id),
+    )
     .await;
 }
 
@@ -2362,14 +2315,10 @@ async fn chatgpt_is_signed_in_to_once_for_every_computer() {
     };
     until(&mut news, &mut index, both(true)).await;
     let lent = async |token: Option<&str>| {
-        soon(async {
-            for desk in [&remote.desk, &own] {
-                while desk.chatgpt_token("codex-chatgpt-oaiapp_one").as_deref() != token {
-                    tokio::time::sleep(Duration::from_millis(20)).await;
-                }
-            }
-        })
-        .await;
+        for desk in [&remote.desk, &own] {
+            let its = async || desk.chatgpt_token("codex-chatgpt-oaiapp_one");
+            meh_testing::until(its, |its| its.as_deref() == token).await;
+        }
     };
     lent(Some("access-1")).await;
     gateway.renew_chatgpts().await;
@@ -2414,11 +2363,10 @@ async fn chatgpt_is_signed_in_to_once_for_every_computer() {
     let refresh = openai.how.lock().unwrap().refresh.clone().unwrap();
     gateway.set(Op::ProfileGone { id }).unwrap();
     lent(None).await;
-    soon(async {
-        while !openai.how.lock().unwrap().revoked.contains(&refresh) {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
+    meh_testing::until(
+        async || openai.how.lock().unwrap().revoked.clone(),
+        |revoked| revoked.contains(&refresh),
+    )
     .await;
     assert!(!std::fs::read_to_string(file).unwrap().contains("refresh-"));
 }
@@ -2630,11 +2578,10 @@ async fn a_device_that_runs_no_threads_takes_no_messages() {
         index.state.devices[&id].no_threads
     })
     .await;
-    soon(async {
-        while !remote.desk.state().devices[&id].no_threads {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
+    meh_testing::until(
+        async || remote.desk.state().devices[&id].clone(),
+        |device| device.no_threads,
+    )
     .await;
     assert!(remote.desk.used_agents().is_empty());
     let content = vec![Block::text("more")];
@@ -2697,11 +2644,10 @@ async fn a_dead_sign_in_leaves_the_device_until_you_sign_in_again() {
     });
     let path = format!("/v1/workers/{}", remote.worker);
     let terminal = remote.app.post::<String>(&path, &again).await.unwrap();
-    soon(async {
-        while desk.terminals().is_open(&terminal) {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
+    meh_testing::until(
+        async || desk.terminals().is_open(&terminal),
+        |is_open| !is_open,
+    )
     .await;
     assert_eq!(desk.look_for_accounts().await.len(), 1);
     until(&mut news, &mut index, is_here).await;
@@ -2818,12 +2764,12 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     assert!(looked["tokens"].as_u64().unwrap() > 0);
 
     let threads = [remote.start("One").await, remote.start("Two").await];
-    soon(async {
-        while desk.mcp_server(threads[0], "Tracker").is_err() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await;
+    meh_testing::until(
+        async || desk.mcp_server(threads[0], "Tracker").map(drop),
+        Result::is_ok,
+    )
+    .await
+    .unwrap();
     let ask = async |thread, method: &str| {
         let params = json!({"name": "find", "arguments": {}});
         let asked = desk.proxy().agent(desk, thread, "Tracker", method, params);
@@ -2844,18 +2790,8 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     assert_eq!(greeted(), 2, "both threads use one connection");
 
     gateway.renew_sign_ins().await;
-    soon(async {
-        while desk
-            .mcp_server(threads[0], "Tracker")
-            .unwrap()
-            .token
-            .as_deref()
-            != Some("access-2")
-        {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await;
+    let token = async || desk.mcp_server(threads[0], "Tracker").unwrap().token;
+    meh_testing::until(token, |token| token.as_deref() == Some("access-2")).await;
     ask(threads[0], "tools/call").await;
     let calls = tracker.seen.lock().unwrap().calls.clone();
     assert_eq!(
@@ -2929,18 +2865,17 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
 
     let group = Some("Work".to_owned());
     change(app, [Op::ConnectorGroup { id, group }]).await;
-    soon(async {
-        while desk.mcp_server(threads[0], "Tracker").is_ok() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await;
+    meh_testing::until(
+        async || desk.mcp_server(threads[0], "Tracker").map(drop),
+        Result::is_err,
+    )
+    .await
+    .unwrap_err();
     change(app, [Op::ConnectorGone { id }]).await;
-    soon(async {
-        while tracker.seen.lock().unwrap().revoked.is_empty() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
+    meh_testing::until(
+        async || tracker.seen.lock().unwrap().revoked.clone(),
+        |revoked| !revoked.is_empty(),
+    )
     .await;
     assert_eq!(tracker.seen.lock().unwrap().revoked, ["refresh-2"]);
     let kept = std::fs::read_to_string(remote.net.dir.join("atlas/secrets.json")).unwrap();
@@ -2989,12 +2924,12 @@ async fn a_server_set_up_for_the_agents_is_imported_with_its_secrets() {
     .await;
     assert!(kept());
     let thread = remote.start("Hello").await;
-    soon(async {
-        while remote.desk.mcp_server(thread, "notes-in-a-test").is_err() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await;
+    meh_testing::until(
+        async || remote.desk.mcp_server(thread, "notes-in-a-test").map(drop),
+        Result::is_ok,
+    )
+    .await
+    .unwrap();
     let setup = remote.desk.mcp_server(thread, "notes-in-a-test").unwrap();
     assert_eq!(setup.secrets["TOKEN"], "imported-hush");
 
@@ -3066,10 +3001,12 @@ async fn threads_come_to_a_new_gateway_with_their_project() {
 
     change(&app, [Op::ProjectGone { id: remote.project }]).await;
     link.abort();
-    let _link = link_to(&client, &remote.desk);
+    let online = |index: &Index| index.workers[&client.paired().device].online;
+    until(&mut news, &mut index, |index| !online(index)).await;
     let gone = |index: &Index| !index.state.projects.contains_key(&remote.project);
-    until(&mut news, &mut index, gone).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(gone(&index));
+    let _link = link_to(&client, &remote.desk);
+    until(&mut news, &mut index, online).await;
     let index: Index = app.get("/v1/index").await.unwrap();
     assert!(gone(&index), "a removed project stays removed");
 }

@@ -11,10 +11,12 @@ use std::{
 };
 use tokio::{io::AsyncReadExt, net::TcpStream, task::JoinSet};
 
-struct Slowly(mpsc::UnboundedReceiver<&'static str>);
+const MORE_THAN_A_CONNECTION_HOLDS: usize = 16 * 1024 * 1024;
+
+struct Slowly(mpsc::Receiver<String>);
 
 impl futures_core::Stream for Slowly {
-    type Item = Result<&'static str, Infallible>;
+    type Item = Result<String, Infallible>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         self.0.poll_recv(cx).map(|part| part.map(Ok))
@@ -32,17 +34,23 @@ async fn a_request_begun_before_its_device_was_removed_does_nothing() {
     let net = Net::new().await;
     let app = net.join("laptop", DeviceKind::App).await;
     app.get::<Index>("/v1/index").await.unwrap();
-    let (say, body) = mpsc::unbounded_channel();
-    say.send("{").unwrap();
+    let (say, body) = mpsc::channel(1);
     let device = app.paired().device;
     let asking = tokio::spawn(async move {
         let body = reqwest::Body::wrap_stream(Slowly(body));
         app.carry(Method::POST, "/v1/codes", json_type(), body)
             .await
     });
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let is_let_in = async {
+        say.send("{".to_owned()).await.unwrap();
+        let blank = " ".repeat(64 * 1024);
+        for _ in 0..MORE_THAN_A_CONNECTION_HOLDS / blank.len() {
+            say.send(blank.clone()).await.unwrap();
+        }
+    };
+    soon(is_let_in).await;
     net.gateway.set(Op::DeviceGone { id: device }).unwrap();
-    let _ = say.send("}");
+    let _ = soon(say.send("}".to_owned())).await;
     drop(say);
     let answer = soon(asking).await.unwrap();
     let status = answer.map(|answer| answer.status());
@@ -63,23 +71,19 @@ async fn strangers_cant_take_up_every_connection() {
         let mut stranger = TcpStream::connect(&net.address).await.unwrap();
         waiting.spawn(async move { stranger.read(&mut [0; 8]).await });
     }
-    let turned_away = timeout(Duration::from_secs(5), async {
+    let turned_away = async {
         for _ in 0..136 {
             waiting.join_next().await;
         }
-    });
-    assert!(turned_away.await.is_ok(), "they all stay");
+    };
+    soon(turned_away).await;
     let id = ProjectId::made_at(1);
     let name = "api".to_owned();
     net.gateway.set(Op::Project { id, name }).unwrap();
     assert!(news.next().await.is_ok(), "who was in stays in");
     waiting.shutdown().await;
-    let comes_back = async {
-        while app.get::<Index>("/v1/index").await.is_err() {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    };
-    soon(comes_back).await;
+    let asks = async || app.get::<Index>("/v1/index").await.map(drop);
+    meh_testing::until(asks, Result::is_ok).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

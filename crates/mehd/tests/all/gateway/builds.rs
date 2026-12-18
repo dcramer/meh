@@ -141,6 +141,7 @@ impl Fake {
                     continue;
                 };
                 let mut after = None;
+                let mut whole = None;
                 let answer: Answer = match command {
                     WorkerCommand::TakeBuild(_) if how == How::Refuses => {
                         Err("the disk is full".to_owned().into())
@@ -163,7 +164,7 @@ impl Fake {
                         if is_whole {
                             let (build, bytes) = coming.take().unwrap();
                             assert_eq!(hex(Sha256::new_with_prefix(&bytes)), build.sum);
-                            got.lock().unwrap().push((build.version.clone(), bytes));
+                            whole = Some((build.version.clone(), bytes));
                             after = Some(build);
                         } else if how == How::GoesQuietAfterOnePart {
                             std::future::pending::<()>().await;
@@ -192,6 +193,7 @@ impl Fake {
                     };
                     let _ = gateway.report(id, link, vec![Report::Info { info }]);
                 }
+                got.lock().unwrap().extend(whole);
             }
         });
         let before = self.link.lock().unwrap().replace((link, task));
@@ -218,6 +220,19 @@ impl Fake {
         self.is_on(How::Works);
     }
 
+    #[track_caller]
+    fn gets(&self, versions: &[&str]) -> impl Future<Output = Vec<String>> {
+        meh_testing::until(async || self.versions(), move |got| got == versions)
+    }
+
+    #[track_caller]
+    fn shows(&self, is_wanted: impl Fn(&Handout) -> bool) -> impl Future<Output = Option<Handout>> {
+        meh_testing::until(
+            async || self.handout(),
+            move |shown| shown.as_ref().is_some_and(&is_wanted),
+        )
+    }
+
     fn versions(&self) -> Vec<String> {
         let got = self.got.lock().unwrap();
         got.iter().map(|(version, _)| version.clone()).collect()
@@ -233,19 +248,6 @@ impl Drop for Fake {
     fn drop(&mut self) {
         self.is_off();
     }
-}
-
-#[track_caller]
-fn comes(what: impl Fn() -> bool) -> impl Future<Output = ()> {
-    soon(async move {
-        while !what() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-}
-
-async fn a_moment() {
-    tokio::time::sleep(Duration::from_millis(200)).await;
 }
 
 struct Handed {
@@ -277,6 +279,11 @@ impl Handed {
         }
     }
 
+    #[track_caller]
+    fn is_done(&self) -> impl Future<Output = ()> {
+        soon(self.net.gateway.handed_out())
+    }
+
     async fn updates_are_off(&self) {
         change(&self.app, [Op::AutomaticUpdates { on: false }]).await;
     }
@@ -306,20 +313,22 @@ async fn an_app_gives_a_build_once_and_can_close() {
     let Handed { app, .. } = &group;
     assert!(give(app, &[&linux, &unneeded, &darwin]).await.is_empty());
 
-    comes(|| !group.own.versions().is_empty()).await;
-    a_moment().await;
+    group.own.gets(&["1.1.0"]).await;
+    group.is_done().await;
     assert!(same.versions().is_empty() && mac.versions().is_empty());
     let waits = mac.handout().unwrap();
     assert_eq!(waits.step, Handing::Waiting);
     assert_eq!(waits.after, Some(group.own.id));
 
     group.own.restarts_as_new();
-    comes(|| !same.versions().is_empty() && !mac.versions().is_empty()).await;
+    same.gets(&["1.1.0"]).await;
+    mac.gets(&["1.1.0"]).await;
     assert_eq!(mac.got.lock().unwrap()[0].1, darwin.bytes);
     for fake in [&same, &mac] {
         fake.restarts_as_new();
     }
-    comes(|| group.net.gateway.index().handouts.unwrap().is_empty()).await;
+    group.is_done().await;
+    assert_eq!(group.net.gateway.index().handouts, Some(BTreeMap::new()));
     for fake in [&group.own, &same, &mac] {
         assert_eq!(fake.versions(), ["1.1.0"]);
     }
@@ -380,7 +389,7 @@ async fn a_damaged_build_isnt_kept() {
     let files = std::fs::read_dir(group.net.dir.join("atlas/builds")).unwrap();
     assert_eq!(files.count(), 0);
     send(&group.app, &good).await;
-    comes(|| group.own.versions() == ["1.1.0"]).await;
+    group.own.gets(&["1.1.0"]).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -390,12 +399,12 @@ async fn a_device_that_was_off_gets_it_when_its_back() {
     away.is_on(How::Works);
     away.is_off();
     give(&group.app, &[&new(LINUX, "1.1.0", 1000)]).await;
-    comes(|| group.own.versions() == ["1.1.0"]).await;
+    group.own.gets(&["1.1.0"]).await;
     group.own.restarts_as_new();
-    a_moment().await;
+    group.is_done().await;
     assert!(away.versions().is_empty());
     away.is_on(How::Works);
-    comes(|| away.versions() == ["1.1.0"]).await;
+    away.gets(&["1.1.0"]).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -404,18 +413,18 @@ async fn one_that_rolled_back_isnt_sent_there_again() {
     let worker = Fake::joins(&group.net, "gpu-01", LINUX, "1.0.0").await;
     worker.is_on(How::RollsBack);
     give(&group.app, &[&new(LINUX, "1.1.0", 1000)]).await;
-    comes(|| group.own.versions() == ["1.1.0"]).await;
+    group.own.gets(&["1.1.0"]).await;
     group.own.restarts_as_new();
-    comes(|| worker.versions() == ["1.1.0"]).await;
+    worker.gets(&["1.1.0"]).await;
     worker.info.lock().unwrap().update = None;
     worker.is_off();
     worker.is_on(How::Works);
-    a_moment().await;
+    group.is_done().await;
     assert_eq!(worker.versions(), ["1.1.0"]);
     let answer = &ask(&group.app, &[worker.id]).await[&worker.id];
     let problem = answer.problem.as_deref();
     assert_eq!(problem, Some("There's nothing newer to install"));
-    a_moment().await;
+    group.is_done().await;
     assert_eq!(worker.versions(), ["1.1.0"]);
 
     let next = Handed::new().await;
@@ -423,8 +432,8 @@ async fn one_that_rolled_back_isnt_sent_there_again() {
     below.is_on(How::Works);
     next.own.is_on(How::RollsBack);
     give(&next.app, &[&new(LINUX, "1.1.0", 1000)]).await;
-    comes(|| next.own.versions() == ["1.1.0"]).await;
-    a_moment().await;
+    next.own.gets(&["1.1.0"]).await;
+    next.is_done().await;
     assert_eq!(next.own.versions(), ["1.1.0"]);
     assert!(below.versions().is_empty(), "its gateway couldn't run it");
 }
@@ -437,23 +446,23 @@ async fn with_updates_off_it_waits_until_someone_asks() {
     worker.is_on(How::Works);
     let one = new(LINUX, "1.1.0", 1000);
     give(&group.app, &[&one]).await;
-    a_moment().await;
+    group.is_done().await;
     assert!(group.own.versions().is_empty() && worker.versions().is_empty());
     assert_eq!(group.own.handout().unwrap().step, Handing::Ready);
 
     let answers = ask(&group.app, &[worker.id]).await;
     assert_eq!(answers[&worker.id].after, Some(group.own.id));
     assert_eq!(answers[&worker.id].version, "1.1.0");
-    comes(|| group.own.versions() == ["1.1.0"]).await;
+    group.own.gets(&["1.1.0"]).await;
     group.own.restarts_as_new();
-    comes(|| worker.versions() == ["1.1.0"]).await;
+    worker.gets(&["1.1.0"]).await;
 
     let two = new(LINUX, "1.2.0", 1000);
     let wants = offer(&group.app, &[&two], Some(group.own.id)).await;
     assert_eq!(wants, std::slice::from_ref(&two.build.sum));
     send(&group.app, &two).await;
-    comes(|| group.own.versions() == ["1.1.0", "1.2.0"]).await;
-    a_moment().await;
+    group.own.gets(&["1.1.0", "1.2.0"]).await;
+    group.is_done().await;
     assert_eq!(worker.versions(), ["1.1.0"]);
 }
 
@@ -462,19 +471,14 @@ async fn a_failed_one_says_why_and_goes_again_when_asked() {
     let group = Handed::new().await;
     group.own.is_on(How::Refuses);
     give(&group.app, &[&new(LINUX, "1.1.0", 1000)]).await;
-    comes(|| {
-        let shown = group.own.handout();
-        shown.is_some_and(|it| it.problem.is_some())
-    })
-    .await;
-    let shown = group.own.handout().unwrap();
+    let shown = group.own.shows(|it| it.problem.is_some()).await.unwrap();
     assert_eq!(shown.problem.as_deref(), Some("the disk is full"));
     assert!(shown.again_ms.is_some());
     group.own.is_on(How::Works);
-    a_moment().await;
+    group.is_done().await;
     assert!(group.own.versions().is_empty(), "it rests first");
     ask(&group.app, &[group.own.id]).await;
-    comes(|| group.own.versions() == ["1.1.0"]).await;
+    group.own.gets(&["1.1.0"]).await;
 }
 
 struct Restarts {
@@ -569,7 +573,7 @@ async fn a_gateway_that_restarts_while_it_hands_one_out_goes_on_by_itself() {
     let at = takes(&gateway, &new, 0).await;
     takes(&gateway, &new, at).await;
     let handing = tokio::spawn(gateway.clone().hand_out());
-    comes(|| own.handout().is_some_and(|it| it.step == Handing::Sending)).await;
+    own.shows(|it| it.step == Handing::Sending).await;
     handing.abort();
     let _ = handing.await;
     drop((own, gateway));
@@ -578,13 +582,12 @@ async fn a_gateway_that_restarts_while_it_hands_one_out_goes_on_by_itself() {
     let own = Fake::new(&gateway, restarts.own, LINUX, "1.0.0");
     own.is_on(How::Works);
     let handing = tokio::spawn(gateway.clone().hand_out());
-    comes(|| own.handout().is_some()).await;
-    let shown = own.handout().unwrap();
+    let shown = own.shows(|_| true).await.unwrap();
     assert_eq!(shown.step, Handing::Waiting);
     assert!(shown.again_ms.is_some(), "it rests, so it can't loop");
     let asked = gateway.update_devices(own.id, vec![own.id]).await.unwrap();
     assert_eq!(asked[&own.id].problem, None);
-    comes(|| own.versions() == ["1.1.0"]).await;
+    own.gets(&["1.1.0"]).await;
     handing.abort();
 }
 
@@ -601,10 +604,10 @@ async fn a_build_thats_damaged_on_disk_is_brought_again() {
     let file = file.unwrap().next().unwrap().unwrap().path();
     std::fs::write(file, vec![0; 1000]).unwrap();
     let handing = tokio::spawn(gateway.clone().hand_out());
-    comes(|| offers(&gateway, &new) == 1).await;
+    meh_testing::until(async || offers(&gateway, &new), |wanted| *wanted == 1).await;
     assert!(own.versions().is_empty());
     takes(&gateway, &new, 0).await;
-    comes(|| own.versions() == ["1.1.0"]).await;
+    own.gets(&["1.1.0"]).await;
     handing.abort();
 }
 
@@ -618,10 +621,10 @@ async fn an_older_worker_gets_parts_it_can_read() {
     silent.info.lock().unwrap().build = None;
     silent.is_on(How::Works);
     give(&group.app, &[&new(LINUX, "1.0.0", PART + 1)]).await;
-    comes(|| group.own.versions() == ["1.0.0"]).await;
+    group.own.gets(&["1.0.0"]).await;
     group.own.restarts_as_new();
-    comes(|| worker.versions() == ["1.0.0"]).await;
-    a_moment().await;
+    worker.gets(&["1.0.0"]).await;
+    group.is_done().await;
     assert!(silent.versions().is_empty(), "it can't take one");
 }
 
@@ -700,14 +703,14 @@ async fn a_gateway_with_release_keys_keeps_only_what_is_signed_and_on_offer() {
     updates.take_notice(&us.notice(5, "1.0.0")).unwrap();
     net.gateway.is_proven();
     let handing = tokio::spawn(net.gateway.clone().hand_out());
-    a_moment().await;
+    soon(net.gateway.handed_out()).await;
     assert!(own.versions().is_empty(), "it was withdrawn");
     assert_eq!(own.handout(), None);
 
     let notice = us.notice(6, "1.1.0");
     updates.take_notice(&notice).unwrap();
     net.gateway.pass_on(notice);
-    comes(|| own.versions() == ["1.1.0"]).await;
+    own.gets(&["1.1.0"]).await;
     handing.abort();
 }
 
@@ -736,8 +739,8 @@ async fn an_older_app_can_still_send_one_to_a_worker_itself() {
         .await
         .unwrap();
     assert!(whole);
-    comes(|| worker.info.lock().unwrap().update.is_some()).await;
-    a_moment().await;
+    worker.gets(&["1.0.0"]).await;
+    group.is_done().await;
     assert_eq!(worker.versions(), ["1.0.0"], "the gateway leaves it alone");
 }
 
@@ -771,22 +774,18 @@ fn is_out(worker: &Fake, problem: Option<&str>) {
 async fn update_still_works_after_a_worker_restarted_before_installing() {
     let (group, worker) = release_group().await;
     ask(&group.app, &[group.own.id]).await;
-    comes(|| group.own.versions() == ["1.1.0"]).await;
+    group.own.gets(&["1.1.0"]).await;
     group.own.restarts_as_new();
     is_out(&worker, Some("Update failed: couldn't reach meh.tools"));
-    comes(|| {
-        let shown = worker.handout();
-        shown.is_some_and(|it| it.step == Handing::Ready)
-    })
-    .await;
+    worker.shows(|it| it.step == Handing::Ready).await;
     ask(&group.app, &[worker.id]).await;
-    comes(|| worker.versions() == ["1.1.0"]).await;
+    worker.gets(&["1.1.0"]).await;
 
     worker.is_off();
     is_out(&worker, None);
-    a_moment().await;
+    group.is_done().await;
     ask(&group.app, &[worker.id]).await;
-    comes(|| worker.versions() == ["1.1.0", "1.1.0"]).await;
+    worker.gets(&["1.1.0", "1.1.0"]).await;
 }
 
 fn program(kind: &str, says: &str, version: &str) -> New {
@@ -813,7 +812,7 @@ async fn one_that_isnt_what_it_says_isnt_kept_and_blocks_nothing() {
     let real = program(&kind, "1.1.0", "1.1.0");
     assert_eq!(offer(&group.app, &[&real], None).await.len(), 1);
     send(&group.app, &real).await;
-    comes(|| group.own.versions() == ["1.1.0"]).await;
+    group.own.gets(&["1.1.0"]).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -831,7 +830,7 @@ async fn a_wrong_size_doesnt_block_the_real_one() {
     part(&group.app, &wrong, 0).await.unwrap();
     offer(&group.app, &[&real], None).await;
     send(&group.app, &real).await;
-    comes(|| group.own.versions() == ["1.1.0"]).await;
+    group.own.gets(&["1.1.0"]).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -847,7 +846,8 @@ async fn two_that_ask_for_the_same_build_both_get_it() {
     let at = part(&group.app, &new, 0).await.unwrap();
     offer(&group.app, &[&new], Some(two.id)).await;
     part(&group.app, &new, at).await.unwrap();
-    comes(|| one.versions() == ["1.0.0"] && two.versions() == ["1.0.0"]).await;
+    one.gets(&["1.0.0"]).await;
+    two.gets(&["1.0.0"]).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

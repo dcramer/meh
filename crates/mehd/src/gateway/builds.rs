@@ -27,7 +27,7 @@ use std::{
     str::FromStr,
     time::{Duration, Instant},
 };
-use tokio::io::AsyncReadExt;
+use tokio::{io::AsyncReadExt, sync::oneshot};
 use tracing::{Instrument, Span, field::Empty};
 
 const BUILD: &str = "build";
@@ -46,6 +46,7 @@ pub(super) struct Builds {
     wanted: BTreeMap<String, Wanted>,
     broken: BTreeSet<String>,
     sending: Option<(DeviceId, Percent)>,
+    asks: Vec<oneshot::Sender<()>>,
 }
 
 struct Wanted {
@@ -111,6 +112,7 @@ impl Builds {
             wanted: BTreeMap::new(),
             broken: BTreeSet::new(),
             sending: None,
+            asks: Vec::new(),
         })
     }
 
@@ -465,7 +467,9 @@ impl Gateway {
 
     pub async fn hand_out(self) {
         self.core().builds.sending = None;
+        let mut asks = Vec::new();
         loop {
+            asks.append(&mut self.core().builds.asks);
             let wait = match self.next_to_hand() {
                 Ok((id, build, file)) => {
                     let handing = self.hand_to(id, &build, &file);
@@ -483,8 +487,18 @@ impl Gateway {
                 }
                 Err(wait) => wait,
             };
+            for ask in asks.drain(..) {
+                let _: std::result::Result<(), ()> = ask.send(());
+            }
             let _ = tokio::time::timeout(wait, self.0.builds_changed.notified()).await;
         }
+    }
+
+    pub async fn handed_out(&self) {
+        let (ask, has_none_left) = oneshot::channel();
+        self.core().builds.asks.push(ask);
+        self.0.builds_changed.notify_one();
+        let _ = has_none_left.await;
     }
 
     fn next_to_hand(&self) -> std::result::Result<(DeviceId, Build, PathBuf), Duration> {

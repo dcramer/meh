@@ -49,14 +49,10 @@ async fn has_in_work(app: &Client, remote: &str) {
 
 async fn uses(remote: &Remote, project: ProjectId) {
     let gateway = &remote.net.gateway;
-    soon(async {
-        while !gateway.index().workers[&remote.worker]
-            .projects
-            .contains(&project)
-        {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
+    meh_testing::until(
+        async || gateway.index().workers[&remote.worker].projects.clone(),
+        |projects| projects.contains(&project),
+    )
     .await;
 }
 
@@ -274,21 +270,17 @@ async fn a_folder_is_added_whole_or_not_at_all() {
     asked.abort();
     let _ = asked.await;
     worker.answers(&order, Ok(Value::Null));
-    soon(async {
-        while !net.projects().contains_key(&id) {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await;
+    meh_testing::until(async || net.projects(), |all| all.contains_key(&id)).await;
 
-    let asked = adding(&at(worker.worker, "/srv/api"));
+    let device = app.paired().device;
+    let gateway = net.gateway.clone();
+    let add = serde_json::from_value(at(worker.worker, "/srv/api")).unwrap();
+    let asked = tokio::spawn(async move { gateway.add_project(device, add).await });
     worker.sees("https://github.com/acme/web").await;
     let (order, id) = worker.told_to_use().await;
-    let device = app.paired().device;
     net.gateway.set(Op::DeviceGone { id: device }).unwrap();
     worker.answers(&order, Ok(Value::Null));
     assert!(soon(asked).await.unwrap().is_err());
-    tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!net.projects().contains_key(&id), "it was removed by then");
 }
 
