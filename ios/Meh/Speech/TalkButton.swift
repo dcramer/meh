@@ -15,7 +15,7 @@ struct TalkButton: View {
             if let talk, !talk.isOver {
                 IconButton(icon: "x", name: "Throw away", action: speech.throwAway)
             }
-            if speech.model == .here || talk != nil { button }
+            if speech.model == .here || talk != nil { button } else { GetSpeechButton() }
         }
         .onChange(of: draft) { left, _ in speech.leave(left) }
         .onDisappear { speech.leave(draft) }
@@ -68,6 +68,91 @@ struct TalkButton: View {
     private var name: String {
         guard let talk else { return "Hold to talk" }
         return talk.isOver ? "Writing it down" : "Stop listening"
+    }
+}
+
+private struct GetSpeechButton: View {
+    @State private var isAsking = false
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
+
+    private var speech: Speech { gateway.speech }
+
+    var body: some View {
+        Button {
+            isAsking = true
+        } label: {
+            mark.frame(width: Size.row, height: Size.row).contentShape(Rectangle())
+        }
+        .buttonStyle(Press())
+        .accessibilityLabel("Speech to text")
+        .accessibilityValue(progress.map { "Downloading, \($0)%" } ?? "")
+        .named("Set up speech to text")
+        .confirmationDialog(title, isPresented: $isAsking, titleVisibility: .visible) {
+            choices
+        } message: {
+            Text(about)
+        }
+        .onChange(of: speech.model) {
+            if speech.model == .here { isAsking = false }
+        }
+    }
+
+    private var mark: some View {
+        ZStack {
+            if let progress {
+                Circle().stroke(look.line, lineWidth: 2)
+                Circle()
+                    .trim(from: 0, to: Double(progress) / 100)
+                    .stroke(look.text, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(Motion.usual, value: progress)
+            }
+            Icon(name: "mic", size: progress == nil ? 16 : 11)
+                .foregroundStyle(speech.model == .waits ? look.faint : look.quiet)
+        }
+        .frame(width: 24, height: 24)
+    }
+
+    private var progress: Int? {
+        if case .getting(let percent) = speech.model { percent } else { nil }
+    }
+
+    private var title: String {
+        switch speech.model {
+        case .off, .here: "Talk instead of typing"
+        case .waits: "Speech to text waits for Wi-Fi"
+        case .getting(let percent): "Downloading speech to text, \(percent)%"
+        case .failed: "Couldn't download speech to text"
+        }
+    }
+
+    private var about: String {
+        switch speech.model {
+        case .off, .here:
+            "meh downloads a model, \(speech.size), and runs it on this \(Platform.device). Your voice never leaves it."
+        case .waits: "It's \(speech.size)."
+        case .getting: "It goes on while meh is open."
+        case .failed(let why): why
+        }
+    }
+
+    @ViewBuilder
+    private var choices: some View {
+        switch speech.model {
+        case .off, .here:
+            if speech.networkCosts {
+                Button("Download now") { speech.download(anyway: true) }
+                Button("Wait for Wi-Fi") { speech.download() }
+            } else {
+                Button("Download") { speech.download() }
+            }
+        case .waits:
+            Button("Download now") { speech.download(anyway: true) }
+            Button("Don't download", role: .destructive, action: speech.remove)
+        case .getting: Button("Stop downloading", role: .destructive, action: speech.remove)
+        case .failed: Button("Try again") { speech.download() }
+        }
     }
 }
 
