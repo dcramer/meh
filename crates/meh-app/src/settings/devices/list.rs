@@ -201,7 +201,7 @@ impl Shell {
         }
         if device.suspended.is_some() {
             about.push("Suspended".to_owned());
-        } else if !info.online {
+        } else if info.is_away() {
             about.push(offline(&info, meh_client::now_ms()));
         }
         if device.no_threads {
@@ -241,7 +241,7 @@ impl Shell {
             },
             load,
             is_nested: pc.is_some(),
-            is_faint: !info.online,
+            is_faint: info.is_away(),
             chevron: "chevron-right",
         };
         let open = cx.listener(move |shell, _, window, cx| shell.go(At::Device(id), window, cx));
@@ -252,7 +252,7 @@ impl Shell {
         let index = &self.hub.read(cx).index;
         let update = self.update_of(id, cx);
         let mut warnings = Warnings::default();
-        let info = index.workers.get(&id).filter(|info| info.online);
+        let info = index.workers.get(&id).filter(|info| !info.is_away());
         for problem in info.iter().flat_map(|info| info.all_problems()) {
             warnings.add(Tone::Failed, capital(&problem));
         }
@@ -280,7 +280,7 @@ impl Shell {
         let is_kept = |id: &DeviceId| hub.prefs.awake.iter().any(|it| it.device == *id);
         let is_here = systems.iter().any(is_kept);
         let what = if is_here { "This PC" } else { "Windows PC" };
-        let online = |id: &&DeviceId| hub.index.workers.get(id).is_some_and(|it| it.online);
+        let online = |id: &&DeviceId| hub.index.workers.get(id).is_some_and(|it| !it.is_away());
         let online = systems.iter().filter(online).count();
         let is_ready = |id: &&DeviceId| {
             let sign = self.sign(**id, &self.update_of(**id, cx), cx);

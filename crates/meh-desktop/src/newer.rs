@@ -152,7 +152,7 @@ pub(crate) mod tests {
         );
         assert_eq!((ready.shows, ready.act), (Shows::Ready, Some(Act::Send)));
         let sending = shown(Some(Sending::Now(20)));
-        assert_eq!((sending.shows, sending.act), (Shows::Updating, None));
+        assert_eq!((sending.shows, sending.act), (Shows::Sending(20), None));
         assert_eq!(sending.words, "Updating, 20%");
     }
 

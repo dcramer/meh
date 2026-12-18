@@ -4,11 +4,13 @@ use crate::{
     places::Places,
     toasts,
     ui::{self, Holes, Weight},
+    update_ring::{self, Along},
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::*;
-use meh_client::{pleasantries::Moment, sidebar::State};
+use meh_client::{devices::Shows, pleasantries::Moment, sidebar::State};
 use meh_desktop::prefs;
+use std::time::Instant;
 
 const MARKS: [(State, bool, &str); 7] = [
     (State::Working, true, "Working"),
@@ -28,6 +30,16 @@ const ROWS: [&str; 5] = [
     "Look into the crash",
 ];
 
+const UPDATES: [(Shows, &str); 7] = [
+    (Shows::Ready, "Ready"),
+    (Shows::Waiting, "Waiting"),
+    (Shows::Sending(20), "Sending, 20%"),
+    (Shows::Sending(75), "Sending, 75%"),
+    (Shows::Restarting, "Restarting"),
+    (Shows::Proving, "Checking"),
+    (Shows::Updated, "Updated"),
+];
+
 struct Gallery {
     round: usize,
     slow: bool,
@@ -35,6 +47,8 @@ struct Gallery {
     on: bool,
     level: f32,
     mark: usize,
+    update: usize,
+    updated: Instant,
     leaving: bool,
     pinned: Vec<usize>,
     news: News,
@@ -60,6 +74,8 @@ pub fn open(cx: &mut App) {
             on: false,
             level: 0.3,
             mark: 0,
+            update: 0,
+            updated: Instant::now(),
             leaving: false,
             pinned: vec![],
             news: News::default(),
@@ -97,6 +113,7 @@ impl Gallery {
                 "Play again",
                 |gallery, _| {
                     gallery.round += 1;
+                    gallery.updated = Instant::now();
                     gallery.leaving = false;
                 },
                 cx,
@@ -201,6 +218,38 @@ impl Gallery {
                         cx,
                     ))
                     .child(div().w(px(16.)).flex().justify_center().child(live))
+                    .child(name),
+            )
+    }
+
+    fn updating(&self, cx: &mut Context<Self>) -> Div {
+        let along = Along {
+            proven: 0.5,
+            passed_at: Some(self.updated),
+        };
+        let all = UPDATES.map(|(shows, name)| {
+            let id = format!("{name}-{}", self.round);
+            let ring = update_ring::draw(shows, along, id, cx);
+            row().gap(px(7.)).child(ring).child(ui::quiet(name, cx))
+        });
+        let (shows, name) = UPDATES[self.update];
+        let live = update_ring::draw(shows, along, "one", cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(row().gap(px(18.)).children(all))
+            .child(
+                row()
+                    .child(self.button(
+                        "Next step",
+                        |gallery, _| {
+                            gallery.update = (gallery.update + 1) % UPDATES.len();
+                            gallery.updated = Instant::now();
+                        },
+                        cx,
+                    ))
+                    .child(live)
                     .child(name),
             )
     }
@@ -333,6 +382,11 @@ impl Render for Gallery {
                 "Marks",
                 "live_mark: what needs you moves once, and a mark flashes while its agent works",
                 self.marks(cx),
+            ),
+            part(
+                "Updating a device",
+                "update_ring: fills as far as it's known, and turns when it isn't",
+                self.updating(cx),
             ),
             part(
                 "Changing places",

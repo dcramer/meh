@@ -391,6 +391,10 @@ impl WorkerInfo {
         self.online || self.is_restarting
     }
 
+    pub fn is_away(&self) -> bool {
+        !self.online && !self.is_restarting
+    }
+
     pub fn holds(&self, thread: ThreadId) -> Option<HeldBy> {
         let by_an_update = self.hold.as_ref();
         if by_an_update.is_some_and(|hold| hold.threads.contains(&thread)) {

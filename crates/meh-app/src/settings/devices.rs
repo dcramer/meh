@@ -13,6 +13,7 @@ use crate::{
     rows::{Head, Row, failed, group, panel, section},
     shell::Shell,
     ui::{self, Ring as _, Weight, sentence},
+    update_ring::{self, Along},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -37,7 +38,7 @@ use meh_link::{
     shared::{Device, Op},
 };
 use meh_proto::{id::DeviceId, profile::Harness};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, time::Instant};
 
 pub use day::Measure;
 
@@ -201,6 +202,9 @@ impl Shell {
 
     fn sign(&self, id: DeviceId, update: &Update, cx: &App) -> Option<Sign> {
         let hub = self.hub.read(cx);
+        if hub.updates.trials.passed_at(id, Instant::now()).is_some() {
+            return Some(Sign::updated());
+        }
         let asked = hub.updates.is_asked(id).then_some(Sending::Asked);
         let is_sent_here = hub.index.handouts.is_none() && self.gateway(cx) == Some(id);
         let sent = hub.updates.giving.sent().filter(|_| is_sent_here);
@@ -214,28 +218,19 @@ impl Shell {
     }
 
     fn sign_icon(&self, id: DeviceId, sign: Sign, cx: &Context<Self>) -> Stateful<Div> {
-        let look = look(cx);
-        let key = SharedString::from(format!("update-{id}-{:?}", sign.shows));
-        let (icon, colour) = match sign.shows {
-            Shows::Ready => ("circle-arrow-up", look.text),
-            Shows::Waiting => ("clock", look.faint),
-            Shows::Updating => ("refresh-cw", look.quiet),
+        let (trials, now) = (&self.hub.read(cx).updates.trials, Instant::now());
+        let along = Along {
+            proven: trials.share(id, now),
+            passed_at: trials.passed_at(id, now),
         };
+        let ring = update_ring::draw(sign.shows, along, format!("ring-{id}"), cx);
         if let Some(act) = sign.act {
-            return ui::icon_button_in(colour, key, icon, sign.words, &self.holes, cx)
+            let key = SharedString::from(format!("start-{id}"));
+            return ui::icon_button_with(ring, key, sign.words, &self.holes, cx)
                 .on_click(self.starts_update(id, act, cx));
         }
-        let icon = ui::icon(icon);
-        let icon = match sign.shows {
-            Shows::Updating => ui::turning(
-                icon,
-                SharedString::from(format!("turning-{id}")),
-                look.quiet,
-            ),
-            _ => icon.text_color(colour).into_any_element(),
-        };
         div()
-            .id(key)
+            .id(SharedString::from(format!("updating-{id}")))
             .role(Role::Image)
             .named(sign.words.clone())
             .flex()
@@ -244,7 +239,7 @@ impl Shell {
             .justify_center()
             .size(px(28.))
             .tooltip(ui::tip(sign.words, &self.holes))
-            .child(icon)
+            .child(ring)
     }
 
     fn starts_update(
@@ -285,7 +280,7 @@ impl Shell {
         let update = self.update_of(id, cx);
         let info = hub.index.workers.get(&id);
         let has_problem =
-            info.is_some_and(|info| info.online && info.all_problems().next().is_some());
+            info.is_some_and(|info| !info.is_away() && info.all_problems().next().is_some());
         let load = hub.index.loads.get(&id);
         let has_low_disk = load.is_some_and(|load| load.is_short_of(Short::Disk));
         has_problem || has_low_disk || update.went_wrong
@@ -428,7 +423,7 @@ impl Shell {
         if info.tags.contains("windows") {
             about.push("In WSL on a Windows PC".into());
         }
-        if self.suspended(id, cx).is_none() && !info.online {
+        if self.suspended(id, cx).is_none() && info.is_away() {
             about.push(offline(&info, now));
         }
         if let Some(load) = hub.index.loads.get(&id) {
@@ -482,7 +477,7 @@ impl Shell {
         let mut rows: Vec<_> = open.map(|it| self.ask_row(it, cx)).collect();
         if let Some(suspended) = self.suspended(id, cx) {
             rows.push(self.suspended_row(id, suspended, cx));
-        } else if !info.online {
+        } else if info.is_away() {
             let row = match self.hub.read(cx).place_here(id) {
                 Some(_) => Row::new("It's on this computer").detail("Puts mehd back if it's gone."),
                 None => Row::new("Is it turned on?")
@@ -490,7 +485,7 @@ impl Shell {
             };
             rows.push(row.control(self.way_back(id, cx)).render(cx));
         }
-        for problem in info.all_problems().filter(|_| info.online) {
+        for problem in info.all_problems().filter(|_| !info.is_away()) {
             rows.push(failed(capital(&problem), cx).render(cx));
         }
         if self.has_failed_to_update(id, update, cx) {
@@ -502,7 +497,7 @@ impl Shell {
                 None => row.render(cx),
             });
         }
-        if let Some(words) = info.to_stay_on.clone().filter(|_| info.online) {
+        if let Some(words) = info.to_stay_on.clone().filter(|_| !info.is_away()) {
             rows.push(Row::new("Keep it on").detail(words).render(cx));
         }
         rows

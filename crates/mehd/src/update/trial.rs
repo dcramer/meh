@@ -1,4 +1,5 @@
 use crate::{home::Home, moving, now_ms};
+pub use meh_link::release::STAYS_UP;
 use meh_link::release::Version;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -10,7 +11,6 @@ use std::{
 };
 
 pub const REACHES_WITHIN: Duration = Duration::from_secs(5 * 60);
-pub const STAYS_UP: Duration = Duration::from_secs(10);
 const STARTS: u32 = 3;
 const REST: Duration = Duration::from_secs(24 * 60 * 60);
 const BACKUP: Duration = Duration::from_secs(7 * 24 * 60 * 60);

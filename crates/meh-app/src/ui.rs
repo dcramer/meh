@@ -374,13 +374,12 @@ pub fn icon_button(
     holes: &Holes,
     cx: &App,
 ) -> Stateful<Div> {
-    icon_button_in(look(cx).quiet, id, name, label, holes, cx)
+    icon_button_with(icon(name).text_color(look(cx).quiet), id, label, holes, cx)
 }
 
-pub fn icon_button_in(
-    colour: Rgba,
+pub fn icon_button_with(
+    icon: impl IntoElement,
     id: impl Into<ElementId>,
-    name: &'static str,
     label: impl Into<SharedString>,
     holes: &Holes,
     cx: &App,
@@ -404,7 +403,7 @@ pub fn icon_button_in(
         .active(|style| style.opacity(PRESSED))
         .ring(look.focus)
         .tooltip(tip(label, holes))
-        .child(icon(name).text_color(colour))
+        .child(icon)
 }
 
 pub fn more(id: impl Into<ElementId>, spots: &Spots, holes: &Holes, cx: &App) -> Stateful<Div> {

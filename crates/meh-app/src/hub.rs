@@ -450,7 +450,7 @@ impl Hub {
                     self.follow_settings(cx);
                     self.follow_asks(cx);
                 }
-                self.updates.follow(&self.board.index);
+                self.follow_updates(cx);
                 self.learn_addresses(cx);
                 self.clear_answered(cx);
                 self.give_builds(cx);

@@ -46,6 +46,7 @@ mod tray;
 mod tunnel;
 mod ui;
 mod unsent;
+mod update_ring;
 mod updates;
 mod web;
 mod zoom;

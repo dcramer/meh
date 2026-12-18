@@ -8,6 +8,7 @@ this is when to use which.
 | `crates/meh-app/src/motion.rs` | The app's pieces |
 | `crates/meh-app/src/peek.rs` | The moon or sun on a new thread |
 | `crates/meh-app/src/places.rs` | Rows that change places in a list |
+| `crates/meh-app/src/update_ring.rs` | How far a device's update is |
 | `crates/meh-app/src/toasts.rs` | What it says over the screen |
 | `web/conversation/src/motion.ts`, `style.css` | The conversation page's |
 | `crates/meh-client/src/pleasantries.rs` | Every greeting and quiet-moment line |
@@ -39,6 +40,7 @@ For the conversation page, run `npm run dev` in `web/conversation` and choose th
 | A thread needs you | `ui::live_mark` | in the styles already |
 | An agent is working | `flash`, which `ui::mark` does when you say it works | in the styles already |
 | You wait for meh itself | `ui::spinner` | `ring`, which fills as it gets there, or turns when nobody can say how far it is |
+| A device updates | `update_ring`, which fills as far as anyone knows, turns when nobody does, and ends with a tick | |
 | Something finished | `pop` | |
 | Something needs you | `ripple` | in the styles already |
 
@@ -94,8 +96,8 @@ counts while the window is in front and the pointer is somewhere else. There are
 - **What never ends stays cheap, and has no steps you can see.** Work can last for hours, so the app draws the mark
   30 times a second at most, and nothing is laid out again for it. That's smooth only because each step is a few
   shades: something that moves or changes faster needs more, so slow it down instead.
-- **Only waiting for meh turns.** `ui::spinner` is for what you're watching and what's soon over, such as setting up
-  a device. An agent's work is neither.
+- **Only waiting for meh turns.** `ui::spinner` and `update_ring` are for what you're watching and what's soon over,
+  such as setting up a device or its restart. An agent's work is neither.
 - **A tip takes its turn.** Under the same box, another one arrives every 15 seconds. It stays put while
   you type, and with less motion until you come back.
 - **IDs last.** An ID made from what's shown is a new thing at each change, and starts over

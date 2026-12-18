@@ -11,6 +11,7 @@ pub use meh_version::{VERSION, Version, name, name_and_commit, title};
 pub const KEYS: Option<&str> = option_env!("MEH_RELEASE_KEYS");
 const RELEASES: &str = "https://meh.tools/releases";
 pub const LOOK: Duration = Duration::from_secs(6 * 60 * 60);
+pub const STAYS_UP: Duration = Duration::from_secs(10);
 
 #[derive(Debug, thiserror::Error)]
 pub enum FetchError {

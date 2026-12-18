@@ -8,6 +8,9 @@ use meh_link::{
 use meh_proto::id::DeviceId;
 use std::time::Duration;
 
+mod trials;
+pub use trials::Trials;
+
 pub type Percent = u8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -178,7 +181,10 @@ impl Asked {
 pub enum Shows {
     Ready,
     Waiting,
-    Updating,
+    Sending(Percent),
+    Restarting,
+    Proving,
+    Updated,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -186,6 +192,16 @@ pub struct Sign {
     pub shows: Shows,
     pub words: String,
     pub act: Option<Act>,
+}
+
+impl Sign {
+    pub fn updated() -> Self {
+        Self {
+            shows: Shows::Updated,
+            words: "Updated".to_owned(),
+            act: None,
+        }
+    }
 }
 
 pub fn sign(update: &Update, sending: Option<Sending>, name: &str) -> Option<Sign> {
@@ -196,16 +212,16 @@ pub fn sign(update: &Update, sending: Option<Sending>, name: &str) -> Option<Sig
             act: None,
         })
     };
-    let updating = |percent| still(Shows::Updating, &format!("Updating, {percent}%"));
+    let updating = |percent| still(Shows::Sending(percent), &format!("Updating, {percent}%"));
     match sending {
         Some(Sending::Now(percent)) => return updating(percent),
         _ if update.is_proving => {
-            return still(Shows::Updating, "Updating. Making sure it works.");
+            return still(Shows::Proving, "Updating. Making sure it works.");
         }
         _ if update.is_restarting => {
-            return still(Shows::Updating, "Updating. It'll restart itself.");
+            return still(Shows::Restarting, "Updating. It'll restart itself.");
         }
-        Some(Sending::Asked) => return still(Shows::Updating, "Updating. It'll restart itself."),
+        Some(Sending::Asked) => return still(Shows::Restarting, "Updating. It'll restart itself."),
         None => {}
     }
     if let Some(percent) = update.sending {
@@ -486,7 +502,7 @@ mod tests {
         );
         assert_eq!(
             shown(of(Step::Sending)),
-            still(Shows::Updating, "Updating, 40%")
+            still(Shows::Sending(40), "Updating, 40%")
         );
         let after = Handout {
             after: Some(first),
@@ -561,7 +577,7 @@ mod tests {
         assert_eq!(words, "Try again on linux-01");
 
         bench.at(first).is_restarting = true;
-        let updating = Some((Shows::Updating, None));
+        let updating = Some((Shows::Restarting, None));
         let sign = |bench: &Bench| shown(bench, first).map(|(shows, act, _)| (shows, act));
         assert_eq!(sign(&bench), updating, "whoever asked for it");
         bench.at(first).online = false;
@@ -570,7 +586,7 @@ mod tests {
 
         bench.at(first).is_proving = true;
         let (shows, act, _) = shown(&bench, first).unwrap();
-        assert_eq!((shows, act), (Shows::Updating, None));
+        assert_eq!((shows, act), (Shows::Proving, None));
     }
 
     #[test]
@@ -581,7 +597,7 @@ mod tests {
         bench.offer_failed(first, 1);
         let asked = Asked::to_start(&bench.index, first).unwrap();
         let sign = sign(&bench.says(first), Some(Sending::Asked), "linux-01").unwrap();
-        assert_eq!((sign.shows, sign.act), (Shows::Updating, None));
+        assert_eq!((sign.shows, sign.act), (Shows::Restarting, None));
 
         let after = |bench: &mut Bench, steps: &[(Option<u64>, Option<u64>)]| {
             let mut asked = asked.clone();

@@ -5,7 +5,10 @@ use crate::{
     ui::{self, Weight, sentence},
 };
 use gpui_kit::*;
-use meh_client::{board::Problem, devices::Asked};
+use meh_client::{
+    board::Problem,
+    devices::{Asked, Trials},
+};
 use meh_desktop::{
     carried::{self, Carried},
     giving::{self, Giving, REST},
@@ -17,7 +20,11 @@ use meh_link::{
     release::{LOOK, Version},
 };
 use meh_proto::id::DeviceId;
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::sync::mpsc::unbounded_channel;
 
 const DOWNLOAD: &str = "https://meh.tools";
@@ -40,6 +47,7 @@ pub struct AppUpdates {
     pub standing: Standing,
     pub carried: Vec<Carried>,
     pub giving: Giving,
+    pub trials: Trials,
     asked: BTreeMap<DeviceId, (Asked, Task<()>)>,
     prepared: Option<Prepared>,
     work: Option<Task<()>>,
@@ -57,6 +65,7 @@ impl AppUpdates {
             standing,
             carried: vec![],
             giving: Giving::default(),
+            trials: Trials::default(),
             asked: BTreeMap::new(),
             prepared: None,
             work: None,
@@ -69,13 +78,25 @@ impl AppUpdates {
         self.asked.contains_key(&id)
     }
 
-    pub fn follow(&mut self, index: &Index) {
+    fn follow(&mut self, index: &Index) -> bool {
         self.asked
             .retain(|id, (asked, _)| asked.goes_on(index, *id));
+        self.trials.follow(index, Instant::now())
     }
 }
 
 impl Hub {
+    pub fn follow_updates(&mut self, cx: &mut Context<Self>) {
+        if !self.updates.follow(&self.board.index) {
+            return;
+        }
+        cx.spawn(async move |hub, cx| {
+            cx.background_executor().timer(Trials::SHOWN_FOR).await;
+            let _ = hub.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+    }
+
     pub fn asked_to_start(&mut self, id: DeviceId, cx: &mut Context<Self>) {
         let Some(asked) = Asked::to_start(&self.index, id) else {
             return;
