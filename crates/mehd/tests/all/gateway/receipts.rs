@@ -55,6 +55,31 @@ async fn whatever_shares_a_key_file_is_one_device() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_showed_a_receipt_always_has_to() {
+    let net = Net::new().await;
+    let folder = net.dir.join("laptop");
+    let app = net.join("laptop", DeviceKind::App).await;
+    let paired = app.paired().clone();
+    let without = || async {
+        let client = Client::new(paired.clone(), app.key().clone()).unwrap();
+        client.get::<Index>("/v1/index").await
+    };
+    assert!(app.key().file().is_none());
+    for _ in 0..3 {
+        without().await.expect("it hasn't updated yet");
+    }
+
+    std::fs::create_dir_all(&folder).unwrap();
+    let _kept = app.key().replace(&folder.join("device.key")).unwrap();
+    signs_in(&paired, &folder).await;
+    signs_in(&paired, &folder).await;
+    let refused = without().await;
+    assert!(matches!(refused, Err(ClientError::TooOld)), "{refused:?}");
+    signs_in(&paired, &folder).await;
+    assert_eq!(net.gateway.odd_sign_ins(paired.device), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_copied_key_is_noticed_and_still_let_in() {
     let net = Net::new().await;
     let (own, copy) = (net.dir.join("laptop"), net.dir.join("copy"));

@@ -65,7 +65,7 @@ use meh_proto::{
     profile::{Account, Model},
     quota::Reading,
 };
-use receipts::Receipts;
+use receipts::{Odd, Receipts};
 use serde_json::Value;
 pub(crate) use sign_in::random;
 use std::{
@@ -907,6 +907,7 @@ impl Gateway {
         if !core.used_challenges.is_new(&sign_in.challenge.0) {
             return Err(GatewayError::SignedOut);
         }
+        let receipt = self.receipt_for(&mut core, sign_in)?;
         core.tokens.retain(|_, (_, until)| *until > Instant::now());
         let token = secret();
         core.tokens
@@ -914,7 +915,7 @@ impl Gateway {
         Ok(Token {
             token,
             expires_in_ms: TOKEN_LIFE.as_millis() as u64,
-            receipt: self.receipt_for(&mut core, sign_in),
+            receipt,
         })
     }
 
@@ -922,26 +923,31 @@ impl Gateway {
         self.core().receipts.odd_in_a_row(device)
     }
 
-    fn receipt_for(&self, core: &mut Core, sign_in: &SignIn) -> Option<String> {
+    fn receipt_for(&self, core: &mut Core, sign_in: &SignIn) -> Result<Option<String>> {
         let device = sign_in.device;
         if device == self.0.own {
-            return None;
+            return Ok(None);
         }
         let shown = sign_in.receipt.as_deref();
         let checked = core.receipts.check(&core.store, device, shown);
         let checked = checked.inspect_err(|error| {
             meh_telemetry::report!(error, "couldn't save a device's receipt");
         });
-        let checked = checked.ok()?;
+        let Ok(checked) = checked else {
+            return Ok(None);
+        };
         if let Some((odd, in_a_row)) = checked.odd {
             tracing::warn!(%device, in_a_row, "{}", odd.words());
+            if odd == Odd::TooOldToSay {
+                return Err(GatewayError::TooOld);
+            }
         }
         if checked.is_copied
             && let Err(error) = self.raise(core, device, Concern::CopiedKey)
         {
             meh_telemetry::report!(error, "couldn't say that a key is in two places");
         }
-        checked.receipt
+        Ok(checked.receipt)
     }
 
     fn forget_receipt(&self, core: &mut Core, device: DeviceId) {
