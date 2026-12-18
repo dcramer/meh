@@ -302,3 +302,31 @@ async fn an_address_is_asked_for_its_tools_again_once_they_may_have_changed() {
     let known = Agent::start(&place, "Notes").tools();
     assert_eq!(known, ["one", "two"], "a server that hangs holds nobody up");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_an_agent_gives_up_on_is_stopped() {
+    for speaks in ["old", "new"] {
+        let place = Place::with_a_thread_and(speaks).await;
+        let mut agent = Agent::start(&place, "Notes");
+        agent.probe_then_greet();
+        agent.send("7", "tools/call", json!({"name": "slow", "arguments": {}}));
+        let heard = async |is_it: &dyn Fn(&Value) -> bool| {
+            for _ in 0..500 {
+                if let Some(it) = place.heard_by_the_server().into_iter().find(is_it) {
+                    return it;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            panic!("never heard: {:#?}", place.heard_by_the_server());
+        };
+        let call = heard(&|it| it["params"]["name"] == "slow").await;
+        let gives_up = json!({"requestId": "7", "reason": "The person stopped it"});
+        let gives_up = json!({"method": "notifications/cancelled", "params": gives_up});
+        agent.say(&gives_up);
+        agent.say(&gives_up);
+        let stopped = heard(&|it| it["method"] == "notifications/cancelled").await;
+        assert_eq!(stopped["params"]["requestId"], call["id"], "{speaks}");
+        let found = agent.ask("tools/call", json!({"name": "find", "arguments": {}}));
+        assert_eq!(found["id"], "tools/call", "nothing answers the one it left");
+    }
+}

@@ -69,6 +69,8 @@ struct Web {
     region: &'static str,
     slow: Duration,
     sends_streams: bool,
+    began: usize,
+    hung_up_on: usize,
 }
 
 #[derive(Clone)]
@@ -88,6 +90,8 @@ impl Site {
                 region: "Region",
                 slow: Duration::ZERO,
                 sends_streams: false,
+                began: 0,
+                hung_up_on: 0,
             })),
         };
         let router = Router::new()
@@ -118,13 +122,28 @@ impl Site {
     }
 }
 
+struct Answering(Site, bool);
+
+impl Drop for Answering {
+    fn drop(&mut self) {
+        if !self.1 {
+            self.0.set(|web| web.hung_up_on += 1);
+        }
+    }
+}
+
 async fn answer(
     State(site): State<Site>,
     headers: HeaderMap,
     Json(asked): Json<Value>,
 ) -> Response {
     let slow = site.web.lock().unwrap().slow;
-    tokio::time::sleep(slow).await;
+    if asked["method"] != "notifications/cancelled" {
+        site.set(|web| web.began += 1);
+        let mut answering = Answering(site.clone(), false);
+        tokio::time::sleep(slow).await;
+        answering.1 = true;
+    }
     let mut web = site.web.lock().unwrap();
     web.heard.push((headers.clone(), asked.clone()));
     let header = |name: &str| headers.get(name).map(|value| value.to_str().unwrap());
@@ -431,10 +450,83 @@ async fn only_newer_servers_say_how_long_their_tools_stay_the_same() {
         assert_eq!(listed.fresh_for_ms, expected, "{speaks:?}");
     }
 }
+
 async fn poll_once<T>(asked: impl Future<Output = T>) -> Option<T> {
     tokio::select! {
         biased;
         answer = asked => Some(answer),
         () = std::future::ready(()) => None,
+    }
+}
+
+async fn soon(is_so: impl Fn() -> bool) {
+    for _ in 0..500 {
+        if is_so() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("it never was so");
+}
+
+#[tokio::test]
+async fn a_program_is_told_when_nobody_waits_any_more() {
+    for speaks in ["old", "new"] {
+        let program = Program::that(speaks);
+        let client = program.connect(None).await;
+        let slow = || {
+            let heard = program.heard().into_iter();
+            heard.last().filter(|it| it["params"]["name"] == "slow")
+        };
+        tokio::select! {
+            answer = client.request("tools/call", json!({"name": "slow"})) => panic!("{answer:?}"),
+            () = soon(|| slow().is_some()) => {}
+        }
+        let id = program.heard().last().unwrap()["id"].clone();
+        let told = || program.heard().last().unwrap()["method"] == "notifications/cancelled";
+        soon(told).await;
+        let expected = json!({"requestId": id});
+        assert_eq!(program.heard().last().unwrap()["params"], expected);
+        client.request("tools/call", find()).await.unwrap();
+        let heard = program.heard().into_iter();
+        let cancels = heard.filter(|it| it["method"] == "notifications/cancelled");
+        assert_eq!(
+            cancels.count(),
+            1,
+            "{speaks}: what was answered isn't cancelled"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_address_is_hung_up_on_and_an_older_one_is_told_too() {
+    for speaks in [Speaking::Old, Speaking::New] {
+        let site = Site::that_speaks(speaks).await;
+        let client = site.connect(None).await.unwrap();
+        client.list_tools().await.unwrap();
+        let began = site.web.lock().unwrap().began;
+        site.set(|web| web.slow = Duration::from_secs(60));
+        tokio::select! {
+            answer = client.request("tools/call", find()) => panic!("{answer:?}"),
+            () = soon(|| site.web.lock().unwrap().began > began) => {}
+        }
+        soon(|| site.web.lock().unwrap().hung_up_on == 1).await;
+        if speaks == Speaking::Old {
+            let is_told = || site.methods().last().unwrap() == "notifications/cancelled";
+            soon(is_told).await;
+            let web = site.web.lock().unwrap();
+            let (headers, asked) = web.heard.last().unwrap();
+            assert_eq!(headers["mcp-session-id"], "s1");
+            assert!(asked["params"]["requestId"].is_u64(), "{asked}");
+        }
+        site.set(|web| web.slow = Duration::ZERO);
+        client.request("tools/call", find()).await.unwrap();
+        if speaks == Speaking::New {
+            assert!(
+                !site
+                    .methods()
+                    .contains(&"notifications/cancelled".to_owned())
+            );
+        }
     }
 }

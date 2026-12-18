@@ -6,8 +6,11 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     ffi::OsString,
     io::{self, BufRead, Write},
+    net::Shutdown,
+    os::unix::net::UnixStream,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -74,61 +77,95 @@ fn mcp(server: Option<String>) -> Result<()> {
         let mut out = one_line_at_a_time.lock().unwrap();
         let _ = writeln!(out, "{message}").and_then(|()| out.flush());
     };
+    let in_progress = Arc::new(InProgress::default());
     for line in io::stdin().lock().lines() {
         let line = line?;
         let Ok(mut message) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
         let id = message["id"].take();
-        let is_notification = id.is_null();
-        if is_notification {
-            continue;
-        }
         let method = message["method"].as_str().unwrap_or_default().to_owned();
         let params = message["params"].take();
-        let (thread, send, server) = (thread.clone(), send.clone(), server.clone());
-        let answer_beside_the_others = move || {
-            if let Some(name) = server {
-                let asked = thread.ask(
-                    "server",
-                    json!({"name": name, "method": method, "params": params}),
-                );
-                let mut reply = asked.unwrap_or_else(
+        let is_notification = id.is_null();
+        if is_notification {
+            if method == "notifications/cancelled" {
+                in_progress.stop(&params["requestId"]);
+            }
+            continue;
+        }
+        let (thread, send) = (thread.clone(), send.clone());
+        if let Some(name) = &server {
+            let asked = json!({"name": name, "method": method, "params": params});
+            let in_progress = in_progress.clone();
+            let stream = door::connect(&thread.socket).and_then(|stream| {
+                in_progress.begin(&id, stream.try_clone()?);
+                Ok(stream)
+            });
+            std::thread::spawn(move || {
+                let reply = stream
+                    .and_then(|stream| door::ask_over(stream, Some(&thread.key), "server", asked));
+                let was_stopped = !in_progress.end(&id);
+                if was_stopped && reply.is_err() {
+                    return;
+                }
+                let mut reply = reply.unwrap_or_else(
                     |problem| json!({"error": {"code": -32603, "message": problem.to_string()}}),
                 );
                 reply["jsonrpc"] = json!("2.0");
                 reply["id"] = id;
-                return send(reply);
-            }
-            let result = match method.as_str() {
-                "initialize" => Ok(json!({
-                    "protocolVersion": params["protocolVersion"],
-                    "capabilities": {"tools": {}},
-                    "instructions": INSTRUCTIONS,
-                    "serverInfo": {"name": "meh", "version": meh_link::release::VERSION},
-                })),
-                "ping" => Ok(json!({})),
-                "tools/list" => thread
-                    .ask("tools", Value::Null)
-                    .map(|tools| json!({"tools": tools})),
-                "tools/call" => thread.ask("call", params),
-                _ => {
-                    let error =
-                        json!({"code": -32601, "message": format!("no such method: {method}")});
-                    return send(json!({"jsonrpc": "2.0", "id": id, "error": error}));
-                }
-            };
-            send(match result {
-                Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
-                Err(problem) => {
-                    let error = json!({"code": -32603, "message": problem.to_string()});
-                    json!({"jsonrpc": "2.0", "id": id, "error": error})
-                }
+                send(reply);
             });
-        };
-        std::thread::spawn(answer_beside_the_others);
+        } else {
+            std::thread::spawn(move || send(answer(&thread, &id, &method, params)));
+        }
     }
     Ok(())
+}
+
+#[derive(Default)]
+struct InProgress(Mutex<HashMap<String, UnixStream>>);
+
+impl InProgress {
+    fn begin(&self, id: &Value, stream: UnixStream) {
+        self.0.lock().unwrap().insert(id.to_string(), stream);
+    }
+
+    fn end(&self, id: &Value) -> bool {
+        self.0.lock().unwrap().remove(&id.to_string()).is_some()
+    }
+
+    fn stop(&self, id: &Value) {
+        if let Some(stream) = self.0.lock().unwrap().remove(&id.to_string()) {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+    }
+}
+
+fn answer(thread: &Thread, id: &Value, method: &str, params: Value) -> Value {
+    let result = match method {
+        "initialize" => Ok(json!({
+            "protocolVersion": params["protocolVersion"],
+            "capabilities": {"tools": {}},
+            "instructions": INSTRUCTIONS,
+            "serverInfo": {"name": "meh", "version": meh_link::release::VERSION},
+        })),
+        "ping" => Ok(json!({})),
+        "tools/list" => thread
+            .ask("tools", Value::Null)
+            .map(|tools| json!({"tools": tools})),
+        "tools/call" => thread.ask("call", params),
+        _ => {
+            let error = json!({"code": -32601, "message": format!("no such method: {method}")});
+            return json!({"jsonrpc": "2.0", "id": id, "error": error});
+        }
+    };
+    match result {
+        Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+        Err(problem) => {
+            let error = json!({"code": -32603, "message": problem.to_string()});
+            json!({"jsonrpc": "2.0", "id": id, "error": error})
+        }
+    }
 }
 
 fn token(socket: &Path, name: &str) -> Result<()> {

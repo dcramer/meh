@@ -1,7 +1,7 @@
 use super::{Cause, LARGEST_ANSWER, Refusal, TOO_LARGE, Trouble};
 use crate::rpc;
 use reqwest::{
-    Response,
+    RequestBuilder, Response,
     header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue},
 };
 use serde_json::{Value, json};
@@ -11,10 +11,12 @@ use std::{
         Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
+    time::Duration,
 };
 
 const NOT_LET_IN: &str = "it says you aren't allowed in";
 const SESSION: &str = "Mcp-Session-Id";
+const STOPPING: Duration = Duration::from_secs(10);
 
 pub struct Address {
     pub url: String,
@@ -31,6 +33,20 @@ pub struct Web {
     session: Mutex<Option<HeaderValue>>,
     next: AtomicU64,
     lost: AtomicBool,
+}
+
+struct Waiting {
+    stop: Option<RequestBuilder>,
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            runtime.spawn(stop.send());
+        }
+    }
 }
 
 pub fn same_place_only() -> reqwest::redirect::Policy {
@@ -87,7 +103,7 @@ impl Web {
             .map(drop)
     }
 
-    async fn post(&self, headers: HeaderMap, message: Value) -> Result<Response, Trouble> {
+    fn message(&self, headers: HeaderMap, message: &Value) -> RequestBuilder {
         let mut request = self
             .http
             .post(&self.url)
@@ -101,20 +117,28 @@ impl Web {
         if let Some(session) = self.session.lock().unwrap().clone() {
             request = request.header(SESSION, session);
         }
-        let response = request.send().await.map_err(|error| {
-            let host = error
-                .url()
-                .and_then(|url| url.host_str())
-                .unwrap_or(&self.url);
-            if error.is_connect() {
-                return format!("couldn't reach {host}");
-            }
-            let mut why: &dyn std::error::Error = &error;
-            while let Some(deeper) = why.source() {
-                why = deeper;
-            }
-            why.to_string()
-        })?;
+        request
+    }
+
+    async fn post(&self, headers: HeaderMap, message: Value) -> Result<Response, Trouble> {
+        let response = self
+            .message(headers, &message)
+            .send()
+            .await
+            .map_err(|error| {
+                let host = error
+                    .url()
+                    .and_then(|url| url.host_str())
+                    .unwrap_or(&self.url);
+                if error.is_connect() {
+                    return format!("couldn't reach {host}");
+                }
+                let mut why: &dyn std::error::Error = &error;
+                while let Some(deeper) = why.source() {
+                    why = deeper;
+                }
+                why.to_string()
+            })?;
         match response.status().as_u16() {
             200..300 => Ok(response),
             401 | 403 => {
@@ -138,8 +162,28 @@ impl Web {
         headers: HeaderMap,
         method: &str,
         params: Value,
+        has_to_be_told_to_stop: bool,
     ) -> Result<Value, Trouble> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let mut waiting = Waiting { stop: None };
+        if has_to_be_told_to_stop {
+            let stop = json!({
+                "jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": id},
+            });
+            waiting.stop = Some(self.message(headers.clone(), &stop).timeout(STOPPING));
+        }
+        let answer = self.ask(headers, method, params, id).await;
+        waiting.stop = None;
+        answer
+    }
+
+    async fn ask(
+        &self,
+        headers: HeaderMap,
+        method: &str,
+        params: Value,
+        id: u64,
+    ) -> Result<Value, Trouble> {
         let call = json!({"jsonrpc": "2.0", "id": id, "method": method});
         let mut response = self.post(headers, rpc::call(call, params)).await?;
         if method == "initialize" {
@@ -321,7 +365,7 @@ mod tests {
         });
         let asked = web
             .unwrap()
-            .request(HeaderMap::new(), "tools/call", json!({}))
+            .request(HeaderMap::new(), "tools/call", json!({}), false)
             .await;
         asked.unwrap_err().refusal.message
     }

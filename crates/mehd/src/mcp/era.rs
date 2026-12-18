@@ -150,7 +150,9 @@ impl Speaks {
             Link::Program(program) => program.request(method, params).await?,
             Link::Web(web) => {
                 let headers = self.headers(method, &params, tool)?;
-                web.request(headers, method, params).await?
+                let has_to_be_told_to_stop = self.era == Era::Handshake && method != "initialize";
+                web.request(headers, method, params, has_to_be_told_to_stop)
+                    .await?
             }
         };
         self.read(result)

@@ -32,6 +32,21 @@ pub struct Program {
     _child: Child,
 }
 
+struct Waiting<'a> {
+    peer: &'a Peer,
+    id: u64,
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        let is_unanswered = self.peer.stop_waiting_for(self.id);
+        if is_unanswered {
+            let which = json!({"requestId": self.id});
+            let _ = self.peer.notify("notifications/cancelled", which);
+        }
+    }
+}
+
 impl Program {
     pub fn start(start: &Start) -> Result<Self, Refusal> {
         let mut child = Command::new(&start.command)
@@ -91,7 +106,7 @@ impl Program {
     }
 
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, Trouble> {
-        let asked = self.peer.request(method, params).await;
+        let asked = self.ask(method, params).await;
         asked.map_err(|error| match error {
             RpcError::Closed | RpcError::Unanswered => {
                 "it stopped. Its last words are in mehd's log".into()
@@ -108,6 +123,15 @@ impl Program {
             },
             error @ RpcError::Unlisted(_) => error.to_string().into(),
         })
+    }
+
+    async fn ask(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+        let asked = self.peer.ask(method, params)?;
+        let _tells_it_to_stop_if_dropped = (method != "initialize").then(|| Waiting {
+            peer: &self.peer,
+            id: asked.id,
+        });
+        asked.answer.await
     }
 
     pub fn notify(&self, method: &str, params: Value) -> Result<(), String> {

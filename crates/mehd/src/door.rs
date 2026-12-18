@@ -181,7 +181,19 @@ pub fn ask(
     method: &str,
     params: Value,
 ) -> problem::Result<Value> {
-    let mut stream = BlockingStream::connect(socket).map_err(|_| not_running())?;
+    ask_over(connect(socket)?, key, method, params)
+}
+
+pub fn connect(socket: &Path) -> problem::Result<BlockingStream> {
+    BlockingStream::connect(socket).map_err(|_| not_running())
+}
+
+pub fn ask_over(
+    mut stream: BlockingStream,
+    key: Option<&str>,
+    method: &str,
+    params: Value,
+) -> problem::Result<Value> {
     let ask = Ask {
         key: key.map(str::to_owned),
         method: method.to_owned(),
