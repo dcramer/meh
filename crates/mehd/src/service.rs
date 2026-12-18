@@ -27,7 +27,10 @@ enum Manager {
 
 fn manager() -> Manager {
     if cfg!(target_os = "macos") {
-        return Manager::Launchd;
+        if ok(Command::new("launchctl").arg("managername")) {
+            return Manager::Launchd;
+        }
+        return Manager::None;
     }
     let running = ok(Command::new("systemctl").args(["--user", "show-environment"]));
     if running {

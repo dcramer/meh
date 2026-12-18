@@ -71,6 +71,7 @@ impl Place {
         };
         program("bin/systemctl", NO_SERVICE_MANAGER);
         program("bin/loginctl", NO_SERVICE_MANAGER);
+        program("bin/launchctl", NO_SERVICE_MANAGER);
         program("bin/node", AGENT_THAT_NEVER_FINISHES);
         program("agents/claude.mjs", "");
         program(
