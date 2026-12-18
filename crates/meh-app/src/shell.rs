@@ -1129,7 +1129,7 @@ impl Shell {
             Data::Text(text) => then(self, block, text.into_bytes(), window, cx),
             Data::Base64(text) => then(self, block, decode(&text).unwrap_or_default(), window, cx),
             Data::Blob { id, .. } => self.ask(
-                link.blob(thread, id),
+                self.hub.read(cx).copies.blob(&link, thread, id),
                 "Couldn't get that",
                 window,
                 cx,
@@ -1476,6 +1476,12 @@ impl Shell {
                 )
             }
             (_, Some(Waiting::Gone)) => "This thread was deleted.".into(),
+            (_, Some(Waiting::Loading)) if matches!(hub.status, Status::Offline(_)) => {
+                let gateway = hub.gateway_name();
+                format!(
+                    "This conversation isn't on this device yet. It'll open once {gateway} is back."
+                )
+            }
             _ => String::new(),
         };
         let is_away = matches!(page.map(|page| page.waiting), Some(Waiting::Offline));

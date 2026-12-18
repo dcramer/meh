@@ -184,6 +184,7 @@ fn start(openings: Option<Openings>, zoom: zoom::Zoom, cx: &mut App) -> anyhow::
     cx.on_app_quit(move |cx| {
         last.update(cx, |hub, cx| {
             hub.save(cx);
+            hub.finish_keeping();
             hub.update_while_quitting();
         });
         async {}

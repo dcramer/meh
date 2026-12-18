@@ -488,7 +488,7 @@ impl Link {
         Following::start(&self.runtime, run)
     }
 
-    fn ask<T: Send + 'static>(
+    pub(crate) fn ask<T: Send + 'static>(
         &self,
         work: impl Future<Output = Result<T>> + Send + 'static,
     ) -> Asked<T> {

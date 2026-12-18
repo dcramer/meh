@@ -159,6 +159,7 @@ type Unsent = BTreeMap<BlobId, (String, Vec<u8>)>;
 
 #[derive(Default)]
 struct Served {
+    copies: Copies,
     link: Option<Link>,
     thread: Option<ThreadId>,
     copy: Option<Copy>,
@@ -212,6 +213,7 @@ pub struct Page {
     place: Option<Place>,
     finds: Option<(u64, Vec<String>)>,
     copies: Copies,
+    kept: Option<(ThreadId, u64)>,
     sending: Sending,
     starting: BTreeMap<ThreadId, Summary>,
     following: Option<Task<()>>,
@@ -251,7 +253,10 @@ fn said_by_a_person(event: &Event) -> Option<MessageId> {
 
 impl Page {
     pub fn new(copies: Copies, window: &Window, cx: &mut App) -> Entity<Self> {
-        let served = Arc::<Mutex<Served>>::default();
+        let served = Arc::new(Mutex::new(Served {
+            copies: copies.clone(),
+            ..Served::default()
+        }));
         let (post, mut posts) = unbounded_channel();
         let token = format!("{:032x}", rand::rng().random::<u128>());
         let background = if crate::look::look(cx).dark {
@@ -271,6 +276,7 @@ impl Page {
             place: None,
             finds: None,
             copies,
+            kept: None,
             sending: Sending::default(),
             starting: BTreeMap::new(),
             following: None,
@@ -734,7 +740,19 @@ impl Page {
                 }
             }
         }
+        self.keep_at_rest();
         cx.notify();
+    }
+
+    fn keep_at_rest(&mut self) {
+        let Some(thread) = self.thread().filter(|_| self.waiting == Waiting::No) else {
+            return;
+        };
+        let (seq, is_working) = self.read(|copy| (copy.summary.seq, copy.summary.is_working()));
+        if !is_working && self.kept != Some((thread, seq)) {
+            self.kept = Some((thread, seq));
+            self.read(|copy| self.copies.keep(thread, copy));
+        }
     }
 
     fn event(&mut self, event: Event) {
@@ -1149,11 +1167,11 @@ fn serve_page(served: Arc<Mutex<Served>>) -> Serve {
         let open = served
             .lock()
             .ok()
-            .and_then(|served| served.link.clone().zip(served.thread));
-        let (Some(blob), Some((link, thread))) = (blob, open) else {
+            .and_then(|served| Some((served.link.clone()?, served.thread?, served.copies.clone())));
+        let (Some(blob), Some((link, thread, copies))) = (blob, open) else {
             return responder.respond(missing());
         };
-        let asked = link.blob(thread, blob);
+        let asked = copies.blob(&link, thread, blob);
         link.spawn(async move {
             responder.respond(match asked.await {
                 Ok((mime, bytes)) => blob_answer(&mime, bytes),
@@ -1185,9 +1203,11 @@ fn serve_frame(served: Arc<Mutex<Served>>) -> Serve {
             let (html, domains) = frames::html(block)?;
             fence::open_to(domains);
             let before = goes_before(block);
-            Some((link, thread, html.clone(), before, frames::policy(domains)))
+            let policy = frames::policy(domains);
+            let from = (link, served.copies.clone(), thread);
+            Some((from, html.clone(), before, policy))
         })();
-        let Some((link, thread, html, before, policy)) = found else {
+        let Some(((link, copies, thread), html, before, policy)) = found else {
             return responder.respond(missing());
         };
         let page = move |bytes: Vec<u8>| {
@@ -1201,7 +1221,7 @@ fn serve_frame(served: Arc<Mutex<Served>>) -> Serve {
                 None => missing(),
             }),
             Data::Blob { id, .. } => {
-                let asked = link.blob(thread, id);
+                let asked = copies.blob(&link, thread, id);
                 link.spawn(async move {
                     responder.respond(match asked.await {
                         Ok((_, bytes)) => page(bytes),

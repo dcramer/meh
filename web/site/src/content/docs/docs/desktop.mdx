@@ -65,18 +65,30 @@ happens, and the events of the thread you have open. After a break it asks for w
 A thread opens with its last 30 turns, and the ones before them follow. What an agent did in a turn is loaded when you
 open that turn, and what a step printed when you open that step.
 
-So that you rarely wait, the app loads the newest turns of your active threads before you open them, and keeps what you
-opened when you go to another. Going back to one is immediate, and only what's new is loaded.
+So that you rarely wait, the app loads the newest turns of your active threads before you open them, and keeps a copy
+on its disk of those and of what you've opened. Going back to a thread is immediate, also after a restart, and only
+what's new is loaded.
 
-| | |
+| It keeps | At most |
 | --- | --- |
-| **Loaded early** | Up to 200 threads that aren't archived. First those that are pinned or need you, then the latest |
-| **Memory** | At most 16 MB, compressed. A thread's newest turns usually take under 10 KB |
-| **When it's full** | The thread you've gone longest without opening makes room |
-| **When you delete a thread** | It's gone from here right away |
+| **Threads:** up to 200 active ones before you open them, and every one you've opened | 16 MB, compressed. The newest turns of a thread usually take under 10 KB |
+| **Pictures and pages** you've seen in them | 128 MB |
+| **The sidebar and settings** | One copy, up to 20 seconds old |
 
-None of that is written to disk. What the app keeps there is only drafts, its own settings, where your gateway is, and
-its key to it. So a lost laptop loses no work, but [remove it](/docs/pairing/#removing-a-device) right away: its key can do all you can.
+When it's full, what you've gone longest without opening makes room. A thread you delete goes from here too. An update
+of the app starts it afresh.
+
+### Without your gateway
+
+The app opens with what it has. You can read your threads, but not send, answer or change anything. A turn you haven't
+opened before, or a picture you haven't seen, shows once the gateway is back.
+
+### If you lose the laptop
+
+You lose no work, because threads live on your [workers](/docs/worker/). But
+[remove it](/docs/pairing/#removing-a-device) right away: its key can do all you can. The app then erases its copies
+the next time it reaches the gateway. Someone who keeps it offline can still read them, so turn on your disk's
+encryption. They're in `~/.meh/app/cache`, which only your user can open.
 
 ## Keys
 

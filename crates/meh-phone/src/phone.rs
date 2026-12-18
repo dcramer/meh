@@ -49,6 +49,7 @@ use tokio::{
 const COPIES: Limits = Limits {
     early: 50,
     bytes: 8 << 20,
+    pictures: 0,
 };
 
 const TRY_AGAIN: Duration = Duration::from_secs(5);
@@ -697,11 +698,12 @@ impl Actor {
                     _ => {}
                 }
                 let learns = matches!(news, News::All { .. } | News::State { .. });
-                if matches!(news, News::All { .. }) {
-                    self.copies.try_again();
-                }
+                let is_back = matches!(news, News::All { .. });
                 apply(&mut self.index, news);
                 self.started();
+                if is_back {
+                    self.copies.is_back(&self.index);
+                }
                 if let Some(link) = &self.link {
                     self.copies.keep_up(link, &self.index);
                 }

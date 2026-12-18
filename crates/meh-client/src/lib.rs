@@ -1,5 +1,6 @@
 pub mod browser;
 pub mod builds;
+pub mod cache;
 pub mod carried;
 pub mod catching_up;
 pub mod changes;

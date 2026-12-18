@@ -1,17 +1,21 @@
-use crate::link::Link;
-use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
+use crate::{
+    cache::{Cache, Shelf, pack, unpack},
+    link::{Asked, Link},
+};
 use meh_link::api::{Index, Listed, TurnPage};
 use meh_proto::{
     event::Event,
-    id::ThreadId,
+    id::{BlobId, ThreadId},
     outline::Turn,
     thread::{ApplyError, Mark, Summary},
 };
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
-    io::Write as _,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        mpsc::{Receiver, channel},
+    },
 };
 
 const AT_ONCE: usize = 2;
@@ -128,9 +132,10 @@ impl Copy {
 pub struct Limits {
     pub early: usize,
     pub bytes: usize,
+    pub pictures: u64,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Packed {
     seq: u64,
     bytes: Box<[u8]>,
@@ -138,18 +143,63 @@ struct Packed {
 
 impl Packed {
     fn pack(copy: &Copy) -> Option<Self> {
-        let mut packing = DeflateEncoder::new(vec![], Compression::new(3));
-        let json = serde_json::to_vec(copy).ok()?;
-        packing.write_all(&json).ok()?;
         Some(Self {
             seq: copy.seq(),
-            bytes: packing.finish().ok()?.into(),
+            bytes: pack(copy)?.into(),
         })
     }
 
     fn unpack(&self) -> Option<Copy> {
-        let json = std::io::read_to_string(DeflateDecoder::new(&*self.bytes)).ok()?;
-        serde_json::from_str(&json).ok()
+        unpack(&self.bytes)
+    }
+
+    fn to_file(&self) -> Vec<u8> {
+        [&self.seq.to_le_bytes(), &*self.bytes].concat()
+    }
+
+    fn from_file(file: &[u8]) -> Option<Self> {
+        let (seq, bytes) = file.split_first_chunk()?;
+        Some(Self {
+            seq: u64::from_le_bytes(*seq),
+            bytes: bytes.into(),
+        })
+    }
+}
+
+#[derive(Clone)]
+struct Disk {
+    threads: Shelf,
+    pictures: Shelf,
+}
+
+impl Disk {
+    fn threads(&self) -> Vec<(ThreadId, Packed)> {
+        let files = self.threads.oldest_first().into_iter();
+        files
+            .filter_map(|(name, file)| Some((name.parse().ok()?, Packed::from_file(&file)?)))
+            .collect()
+    }
+
+    fn picture(&self, thread: ThreadId, blob: BlobId) -> Option<(String, Vec<u8>)> {
+        let file = self.pictures.get((thread, blob))?;
+        let end = file.iter().position(|byte| *byte == b'\n')?;
+        let mime = String::from_utf8(file[..end].to_vec()).ok()?;
+        Some((mime, file[end + 1..].to_vec()))
+    }
+
+    fn keep_picture(&self, thread: ThreadId, blob: BlobId, mime: &str, bytes: &[u8]) {
+        let file = [mime.as_bytes(), b"\n", bytes].concat();
+        self.pictures.put((thread, blob), file);
+    }
+
+    fn remove(&self, thread: ThreadId) {
+        self.threads.remove(thread);
+        self.pictures.remove(thread);
+    }
+
+    fn only(&self, index: &Index) {
+        self.threads.only(index.threads.keys().copied());
+        self.pictures.only(index.threads.keys().copied());
     }
 }
 
@@ -162,6 +212,9 @@ struct Kept {
     asked: HashMap<ThreadId, u64>,
     next: VecDeque<ThreadId>,
     asking: usize,
+    disk: Option<Disk>,
+    is_forgotten: bool,
+    from_disk: Option<Receiver<Vec<(ThreadId, Packed)>>>,
 }
 
 #[derive(Clone, Default)]
@@ -175,27 +228,73 @@ impl Copies {
         })))
     }
 
+    pub fn on_disk(limits: Limits, cache: &Cache) -> Self {
+        let disk = Disk {
+            threads: cache.shelf("threads", limits.bytes as u64),
+            pictures: cache.shelf("pictures", limits.pictures),
+        };
+        let (found, from_disk) = channel();
+        let reading = disk.clone();
+        std::thread::spawn(move || found.send(reading.threads()));
+        Self(Arc::new(Mutex::new(Kept {
+            limits,
+            disk: Some(disk),
+            from_disk: Some(from_disk),
+            ..Kept::default()
+        })))
+    }
+
     fn lock(&self) -> MutexGuard<'_, Kept> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let found = kept.from_disk.take().and_then(|found| found.recv().ok());
+        for (thread, packed) in found.into_iter().flatten() {
+            kept.hold(thread, packed);
+        }
+        kept
+    }
+
+    fn disk(&self) -> Option<Disk> {
+        let kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.disk.clone().filter(|_| !kept.is_forgotten)
     }
 
     pub fn open(&self, thread: ThreadId) -> Option<Copy> {
         let packed = {
             let mut kept = self.lock();
             kept.open = Some(thread);
-            kept.copies.remove(&thread)
+            kept.used(thread)
         };
-        packed.and_then(|(packed, _)| packed.unpack())
+        packed.and_then(|packed| packed.unpack())
     }
 
     pub fn close(&self, thread: ThreadId, copy: Option<Copy>) {
-        let copy = copy.filter(|copy| !copy.events.is_empty());
-        let packed = copy.and_then(|copy| Packed::pack(&copy));
+        if let Some(copy) = copy {
+            self.keep(thread, &copy);
+        }
         let mut kept = self.lock();
         kept.open = kept.open.filter(|open| *open != thread);
+    }
+
+    pub fn keep(&self, thread: ThreadId, copy: &Copy) {
+        let packed = Packed::pack(copy).filter(|_| !copy.events.is_empty());
         if let Some(packed) = packed {
-            kept.keep(thread, packed);
+            self.lock().keep(thread, packed);
         }
+    }
+
+    pub fn blob(&self, link: &Link, thread: ThreadId, blob: BlobId) -> Asked<(String, Vec<u8>)> {
+        let Some(disk) = self.disk() else {
+            return link.blob(thread, blob);
+        };
+        let asks = link.clone();
+        link.ask(async move {
+            if let Some(kept) = disk.picture(thread, blob) {
+                return Ok(kept);
+            }
+            let (mime, bytes) = asks.blob(thread, blob).await?;
+            disk.keep_picture(thread, blob, &mime, &bytes);
+            Ok((mime, bytes))
+        })
     }
 
     pub fn with<T>(&self, thread: ThreadId, read: impl FnOnce(&Copy) -> T) -> Option<T> {
@@ -213,10 +312,16 @@ impl Copies {
         kept.copies.clear();
         kept.asked.clear();
         kept.next.clear();
+        kept.is_forgotten = true;
     }
 
-    pub fn try_again(&self) {
-        self.lock().asked.clear();
+    pub fn is_back(&self, index: &Index) {
+        let mut kept = self.lock();
+        kept.asked.clear();
+        kept.is_forgotten = false;
+        if let Some(disk) = &kept.disk {
+            disk.only(index);
+        }
     }
 
     pub fn keep_up(&self, link: &Link, index: &Index) {
@@ -275,6 +380,27 @@ impl Copies {
 
 impl Kept {
     fn keep(&mut self, thread: ThreadId, packed: Packed) {
+        if self.is_forgotten {
+            return;
+        }
+        if let Some(disk) = &self.disk {
+            let before = self.copies.get(&thread).map(|(before, _)| before);
+            match before == Some(&packed) {
+                true => disk.threads.used(thread),
+                false => disk.threads.put(thread, packed.to_file()),
+            }
+        }
+        self.hold(thread, packed);
+    }
+
+    fn used(&mut self, thread: ThreadId) -> Option<Packed> {
+        self.uses += 1;
+        let (packed, used) = self.copies.get_mut(&thread)?;
+        *used = self.uses;
+        Some(packed.clone())
+    }
+
+    fn hold(&mut self, thread: ThreadId, packed: Packed) {
         self.uses += 1;
         self.copies.insert(thread, (packed, self.uses));
         while self.bytes() > self.limits.bytes {
@@ -282,7 +408,14 @@ impl Kept {
             let Some(oldest) = oldest.map(|(thread, _)| *thread) else {
                 return;
             };
-            self.copies.remove(&oldest);
+            self.drop_copy(oldest);
+        }
+    }
+
+    fn drop_copy(&mut self, thread: ThreadId) {
+        self.copies.remove(&thread);
+        if let Some(disk) = &self.disk {
+            disk.remove(thread);
         }
     }
 
@@ -293,7 +426,9 @@ impl Kept {
 
     fn drop_deleted(&mut self, index: &Index) {
         let is_there = |thread: &ThreadId| index.threads.contains_key(thread);
-        self.copies.retain(|thread, _| is_there(thread));
+        let kept = self.copies.keys().copied();
+        let gone: Vec<_> = kept.filter(|thread| !is_there(thread)).collect();
+        gone.into_iter().for_each(|thread| self.drop_copy(thread));
         self.asked.retain(|thread, _| is_there(thread));
     }
 
@@ -336,7 +471,7 @@ impl Kept {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sidebar::tests::summary;
+    use crate::{cache::tests::Folder, sidebar::tests::summary};
     use meh_link::api::WorkerInfo;
     use meh_proto::{
         event::EventKind,
@@ -347,6 +482,7 @@ mod tests {
     const LIMITS: Limits = Limits {
         early: 5,
         bytes: 1000,
+        pictures: 1000,
     };
 
     fn note(seq: u64) -> Event {
@@ -488,7 +624,7 @@ mod tests {
         assert_eq!(copies.with(thread(1), Copy::seq), Some(9));
         let open = copies.open(thread(1));
         copies.came(thread(1), &copy(12));
-        assert_eq!(copies.with(thread(1), Copy::seq), None);
+        assert_eq!(copies.with(thread(1), Copy::seq), Some(9));
         copies.close(thread(1), open);
         assert_eq!(copies.with(thread(1), Copy::seq), Some(9));
     }
@@ -501,7 +637,54 @@ mod tests {
         copies.close(thread(1), Some(copy.clone()));
         assert_eq!(copies.with(thread(1), Copy::seq), Some(11));
         assert_eq!(copies.open(thread(1)), Some(copy));
-        assert_eq!(copies.open(thread(1)), None);
+        assert_eq!(copies.open(thread(2)), None);
+    }
+
+    #[test]
+    fn an_app_that_starts_again_still_has_its_threads() {
+        let folder = Folder::new();
+        let index = threads(&[(1, 10, false)]);
+        let copy = Copy::from(page(10, None, vec![vec![note(1), skipped(2, 10)]]));
+        let cache = folder.cache();
+        Copies::on_disk(LIMITS, &cache).keep(thread(1), &copy);
+        cache.flush();
+
+        let reopened = folder.cache();
+        let again = Copies::on_disk(LIMITS, &reopened);
+        assert_eq!(again.open(thread(1)), Some(copy));
+        again.close(thread(1), None);
+        assert_eq!(again.lock().wanted(&index), [], "nothing to fetch again");
+
+        again.lock().drop_deleted(&threads(&[]));
+        reopened.flush();
+        let after = Copies::on_disk(LIMITS, &folder.cache());
+        assert_eq!(after.open(thread(1)), None);
+    }
+
+    #[test]
+    fn a_thread_thats_still_open_when_all_is_forgotten_isnt_kept_again() {
+        let copies = Copies::new(LIMITS);
+        let copy = Copy::from(page(10, None, vec![vec![skipped(1, 10)]]));
+        copies.open(thread(1));
+        copies.forget();
+        copies.close(thread(1), Some(copy.clone()));
+        assert_eq!(copies.with(thread(1), Copy::seq), None);
+        copies.is_back(&threads(&[(1, 10, false)]));
+        copies.keep(thread(1), &copy);
+        assert_eq!(copies.with(thread(1), Copy::seq), Some(10));
+    }
+
+    #[test]
+    fn a_picture_comes_back_as_it_was() {
+        let folder = Folder::new();
+        let cache = folder.cache();
+        let copies = Copies::on_disk(LIMITS, &cache);
+        let disk = copies.disk().unwrap();
+        let blob = BlobId::made_at(1);
+        disk.keep_picture(thread(1), blob, "image/png", b"a\nb");
+        cache.flush();
+        let kept = disk.picture(thread(1), blob);
+        assert_eq!(kept, Some(("image/png".into(), b"a\nb".to_vec())));
     }
 
     #[test]

@@ -4,6 +4,7 @@ use crate::{
 use gpui_kit::*;
 use meh_client::sidebar::State;
 use meh_client::{
+    cache::{Cache, Shelf, pack, unpack},
     changes::{Change, Shown},
     copies::{Copies, Limits},
     crowd::Crowd,
@@ -20,6 +21,7 @@ use meh_link::{
     client::{ClientError, Paired, is_on_a_tailnet},
     keys::DeviceKey,
     pairing::DeviceKind,
+    release::VERSION,
     shared::Op,
 };
 use meh_proto::{
@@ -58,7 +60,10 @@ pub struct Problem {
 const COPIES: Limits = Limits {
     early: 200,
     bytes: 16 << 20,
+    pictures: 128 << 20,
 };
+const INDEX_BYTES: u64 = 8 << 20;
+const INDEX_KEPT_EVERY: Duration = Duration::from_secs(20);
 
 pub struct Hub {
     folder: Folder,
@@ -68,6 +73,9 @@ pub struct Hub {
     network: Network,
     pub link: Option<Link>,
     pub index: Shown,
+    cache: Cache,
+    kept_index: Shelf,
+    keeping_index: Option<Task<()>>,
     pub copies: Copies,
     crowd: Option<Crowd>,
     new_threads: Starting,
@@ -111,6 +119,7 @@ impl Hub {
         folder.save(&prefs)?;
         prefs.diagnostics.apply(prefs.install);
         let network = Network::start()?;
+        let cache = Cache::open(&folder.0.join("cache"), VERSION)?;
         let tunnels = Tunnels::new(network.handle());
         let updates = AppUpdates::new(Updater::new(&folder));
         let speech = cx.new(|cx| Speech::new(&folder, network.handle(), cx));
@@ -122,7 +131,10 @@ impl Hub {
             network,
             link: None,
             index: Shown::default(),
-            copies: Copies::new(COPIES),
+            copies: Copies::on_disk(COPIES, &cache),
+            kept_index: cache.shelf("index", INDEX_BYTES),
+            keeping_index: None,
+            cache,
             crowd: Crowd::pretended(),
             new_threads: Starting::default(),
             status: Status::Connecting,
@@ -147,6 +159,7 @@ impl Hub {
         cx.set_global(Shared(hub.clone()));
         hub.update(cx, |hub, cx| {
             if let Some(paired) = hub.prefs.paired.clone() {
+                hub.show_kept_index();
                 hub.connect(paired, cx);
             }
             hub.keep_app_updated(cx);
@@ -218,7 +231,7 @@ impl Hub {
         self.prefs.device = Some(self.device);
         (self.prefs.wsl, self.prefs.thread) = (wsl, None);
         self.index = Shown::default();
-        self.copies.forget();
+        self.forget_copies();
         self.new_threads.clear();
         self.pair(paired, cx);
         Ok(())
@@ -376,14 +389,19 @@ impl Hub {
                 self.clear_answered(cx);
                 self.send_builds(cx);
                 self.keep_copies(is_back);
+                self.keep_index_soon(cx);
             }
             Told::Offline(_) if self.starting => {}
             Told::Offline(why) => {
                 self.gone_since.get_or_insert_with(Instant::now);
                 self.status = Status::Offline(why);
+                self.keep_index();
                 self.start_here(cx);
             }
-            Told::Refused(why) => self.status = Status::Refused(why),
+            Told::Refused(why) => {
+                self.status = Status::Refused(why);
+                self.forget_copies();
+            }
             Told::TooOld => {
                 self.status = Status::TooOld;
                 self.update_app(cx);
@@ -400,11 +418,50 @@ impl Hub {
 
     fn keep_copies(&self, is_back: bool) {
         if is_back {
-            self.copies.try_again();
+            self.copies.is_back(&self.index);
         }
         if let Some(link) = &self.link {
             self.copies.keep_up(link, &self.index);
         }
+    }
+
+    fn forget_copies(&mut self) {
+        self.keeping_index = None;
+        self.copies.forget();
+        self.cache.clear();
+    }
+
+    fn show_kept_index(&mut self) {
+        let kept = self.kept_index.get("index");
+        if let Some(kept) = kept.and_then(|kept| unpack(&kept)) {
+            self.index.beneath(|index| *index = kept);
+        }
+    }
+
+    fn keep_index_soon(&mut self, cx: &mut Context<Self>) {
+        if self.keeping_index.is_some() || self.crowd.is_some() {
+            return;
+        }
+        self.keeping_index = Some(cx.spawn(async move |hub, cx| {
+            cx.background_executor().timer(INDEX_KEPT_EVERY).await;
+            let _ = hub.update(cx, |hub, _| hub.keep_index());
+        }));
+    }
+
+    fn keep_index(&mut self) {
+        if self.keeping_index.take().is_none() {
+            return;
+        }
+        let mut index = self.index.beneath(|index| index.clone());
+        index.threads.retain(|_, listed| listed.summary.seq > 0);
+        if let Some(packed) = pack(&index) {
+            self.kept_index.put("index", packed);
+        }
+    }
+
+    pub fn finish_keeping(&mut self) {
+        self.keep_index();
+        self.cache.flush();
     }
 
     fn follow_settings(&mut self, cx: &mut Context<Self>) {

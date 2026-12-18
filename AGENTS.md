@@ -88,6 +88,9 @@
   `gateway/github.rs` and `gateway/prs.rs` do. Workers ask with an `Ask`, clients hear `News`.
 - The desktop and iPhone apps look the same, and only their layout differs. A change to a mark, icon, size, colour or
   word in one goes in the other too. `DESIGN.md` says what's shared.
+- What the app should still have after a restart or without its gateway goes on a `Shelf` of `meh-client/src/cache.rs`,
+  with a name and a limit in bytes. It writes in the background, makes room, and is erased when access is removed.
+  Anything on it may be gone, so always be able to ask again. Never put a key or a secret there.
 - Anything clickable in the app gets a name: `.named("Remove")`.
 - What someone changes shows right away: send it with `Hub::tell` or `Hub::change`. A toast is only for what
   the screen can't show. `docs/motion.md` says where the rest goes.
