@@ -176,10 +176,18 @@ final class Gateway {
         listener.gateway = self
         let context = Unmanaged.passRetained(listener).toOpaque()
         try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        Self.keepOutOfBackups(home)
         phone = meh_phone_start(home.path, hear, context)
         if phone == nil {
             standing = .offline("This \(Platform.device) couldn't start its connection")
         }
+    }
+
+    private static func keepOutOfBackups(_ folder: URL) {
+        var folder = folder
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? folder.setResourceValues(values)
     }
 
     static var home: URL {

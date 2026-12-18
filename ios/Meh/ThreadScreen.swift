@@ -134,14 +134,11 @@ struct ThreadScreen: View {
         let text = draft.wrappedValue
         let here = thread
         gateway.keepDrafts()
-        gateway.drafts[here] = ""
         sending = true
         Task {
             do {
                 _ = try await gateway.askObject(["ask": "say", "thread": here, "text": text])
             } catch {
-                let typed = gateway.drafts[here, default: ""]
-                gateway.type(typed.isEmpty ? text : "\(text)\n\n\(typed)", in: here)
                 gateway.trouble = error.localizedDescription
             }
             sending = false

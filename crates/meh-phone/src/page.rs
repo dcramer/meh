@@ -9,11 +9,19 @@ use meh_link::api::{ThreadNews, TurnPage};
 use meh_proto::{
     content::Block,
     event::{Event, EventKind, Step},
-    id::{DeviceId, MessageId, ThreadId},
+    id::{DeviceId, MessageId, QuestionId, ThreadId},
     outline::Turn,
     thread::Summary,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+pub fn has_message(events: &[Event], message: MessageId) -> bool {
+    events
+        .iter()
+        .rev()
+        .any(|event| matches!(&event.kind, EventKind::UserMessage { id, .. } if *id == message))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Waiting {
@@ -47,7 +55,8 @@ pub struct Page {
     held: Option<(ThreadId, Option<Held>)>,
     joined: bool,
     waiting: Waiting,
-    pub sending: Sending,
+    sending: Sending,
+    numbers: BTreeMap<MessageId, u64>,
     pub following: Option<Following<ThreadNews>>,
 }
 
@@ -72,6 +81,7 @@ impl Page {
             joined: false,
             waiting: Waiting::No,
             sending: Sending::default(),
+            numbers: BTreeMap::new(),
             following: None,
         }
     }
@@ -284,13 +294,10 @@ impl Page {
         self.call("turn", &[Self::json(&seq), Self::json(&whole)]);
     }
 
-    pub fn sends(
-        &mut self,
-        thread: ThreadId,
-        summary: &Summary,
-        id: MessageId,
-        text: String,
-    ) -> u64 {
+    pub fn sends(&mut self, thread: ThreadId, summary: &Summary, id: MessageId, text: String) {
+        if self.numbers.contains_key(&id) {
+            return;
+        }
         let content = vec![Block::Text { text }];
         let message = self
             .sending
@@ -299,12 +306,29 @@ impl Page {
         if self.thread == Some(thread) {
             self.call("sending", &[Self::json(&message)]);
         }
-        message.number
+        self.numbers.insert(id, message.number);
     }
 
-    pub fn wasnt_sent(&mut self, number: u64) {
-        self.sending.forget(number);
-        self.call("unsent", &[number.to_string()]);
+    pub fn wasnt_sent(&mut self, message: MessageId) {
+        if let Some(number) = self.numbers.remove(&message) {
+            self.sending.forget(number);
+            self.call("unsent", &[number.to_string()]);
+        }
+    }
+
+    pub fn is_shown(&self) -> bool {
+        self.shown
+    }
+
+    pub fn has_message(&self, message: MessageId) -> bool {
+        has_message(self.events(), message)
+    }
+
+    pub fn has_answer(&self, to: QuestionId) -> bool {
+        self.events()
+            .iter()
+            .rev()
+            .any(|event| matches!(&event.kind, EventKind::Answered { id, .. } if *id == to))
     }
 
     pub fn step(&self, thread: ThreadId, seq: u64, step: Option<&Step>) {
