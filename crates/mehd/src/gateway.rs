@@ -2,6 +2,7 @@ mod access;
 mod adding;
 mod agents;
 mod ages;
+mod apps;
 mod asked;
 #[cfg(test)]
 mod bench;
@@ -58,9 +59,9 @@ use links::Link;
 use meh_link::{
     answer::{Answer, Failure, FailureKind, Request, answer, answer_now, fine, read, written},
     api::{
-        AppInfo, Ask, Challenge, Commits, ForThread, Index, Listed, Moved, NewCode, News,
-        PairFinish, PairFinished, PairStart, PairStarted, SignIn, StartThread, TerminalChunk,
-        ThreadCommand, Token, UsableProfile, What, WorkerCommand, WorkerInfo,
+        Ask, Challenge, Commits, ForThread, Index, Listed, Moved, NewCode, News, PairFinish,
+        PairFinished, PairStart, PairStarted, SignIn, StartThread, TerminalChunk, ThreadCommand,
+        Token, UsableProfile, What, WorkerCommand, WorkerInfo,
         ask::{self, KnownComputer, KnownThread},
         family, for_worker, order, proof_of_key,
     },
@@ -232,17 +233,6 @@ struct Core {
     notice: Option<String>,
     most_agents: BTreeMap<Harness, Version>,
     next: u64,
-}
-
-struct OpenApp {
-    gateway: Gateway,
-    app: DeviceId,
-}
-
-impl Drop for OpenApp {
-    fn drop(&mut self) {
-        self.gateway.app_closed(self.app);
-    }
 }
 
 fn secret() -> String {
@@ -703,59 +693,6 @@ impl Gateway {
         let session = core.sessions.entry(device);
         let session = session.or_insert_with(|| watch::channel(()).0);
         Ok((device, session.subscribe()))
-    }
-
-    fn app_opened(
-        &self,
-        app: DeviceId,
-        release: Option<Version>,
-        system: String,
-    ) -> Option<OpenApp> {
-        let mut core = self.core();
-        let device = core.index.state.devices.get(&app)?;
-        if device.kind == DeviceKind::Computer {
-            return None;
-        }
-        *core.open_apps.entry(app).or_default() += 1;
-        let info = AppInfo {
-            online: true,
-            seen_ms: now_ms(),
-            release: release.map_or_else(String::new, |release| release.to_string()),
-            system,
-        };
-        self.set_app(&mut core, app, info);
-        Some(OpenApp {
-            gateway: self.clone(),
-            app,
-        })
-    }
-
-    fn app_closed(&self, app: DeviceId) {
-        let mut core = self.core();
-        let Some(open) = core.open_apps.get_mut(&app) else {
-            return;
-        };
-        *open -= 1;
-        if *open > 0 {
-            return;
-        }
-        core.open_apps.remove(&app);
-        if let Some(info) = core.index.apps.get(&app) {
-            let info = AppInfo {
-                online: false,
-                seen_ms: now_ms(),
-                ..info.clone()
-            };
-            self.set_app(&mut core, app, info);
-        }
-    }
-
-    fn set_app(&self, core: &mut Core, app: DeviceId, info: AppInfo) {
-        if let Err(error) = core.store.put_app(app, &info) {
-            meh_telemetry::report!(error, "couldn't save when an app was seen");
-        }
-        core.index.apps.insert(app, info.clone());
-        self.tell(News::App { app, info });
     }
 
     pub fn is_known_to_nobody(&self) -> bool {
@@ -1479,27 +1416,6 @@ mod tests {
             pair().unwrap_err(),
             GatewayError::Pairing(PairError::Expired)
         ));
-    }
-
-    #[test]
-    fn an_app_with_two_connections_is_online_until_both_are_gone() {
-        let bench = Bench::new();
-        let gateway = &bench.gateway;
-        let app = DeviceId::made_at(3);
-        let device = Introduction {
-            id: app,
-            key: DeviceKey::generate().public(),
-            name: "laptop".into(),
-            kind: DeviceKind::App,
-        };
-        gateway.set(Op::Device { device }).unwrap();
-        let opens = || gateway.app_opened(app, None, "linux".into()).unwrap();
-        let is_online = || gateway.index().apps[&app].online;
-        let (first, again) = (opens(), opens());
-        drop(first);
-        assert!(is_online());
-        drop(again);
-        assert!(!is_online());
     }
 
     #[test]
