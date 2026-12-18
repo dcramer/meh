@@ -3,14 +3,14 @@ use crate::{
     network::{Asked, Certificate, PretendAnthropic, is_for_a_name, without_the_internet},
 };
 use meh_proto::{
-    content::Block,
+    content::{Block, Data},
     event::{EventKind, ModelChoice, TurnEnd},
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     profile::Harness,
 };
 use mehd::{
     adapter::{
-        Launcher, SignIn, Work,
+        Launcher, Looks, SignIn, Work,
         agents::{Agents, Programs},
     },
     door::Door,
@@ -28,6 +28,8 @@ use std::{
     time::Duration,
 };
 use tokio::sync::broadcast::Receiver;
+
+const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 async fn finished(updates: &mut Receiver<Update>) {
     loop {
@@ -132,6 +134,13 @@ async fn run(way: Way, given: Given, network: &Network) -> Vec<Asked> {
         write(&account.join(".credentials.json"), &plan);
     }
     write(&repo.join(".claude/settings.json"), &given.repository);
+    let look = repo.join(".claude/skills/look");
+    std::fs::create_dir_all(&look).unwrap();
+    std::fs::write(
+        look.join("SKILL.md"),
+        "---\nname: look\ndescription: Looks\n---\nLook.",
+    )
+    .unwrap();
     let git = "git init -q -b main && git add -f . && git -c user.name=T -c user.email=t@example.com \
                -c commit.gpgsign=false commit -q -m first";
     let made = Command::new("sh")
@@ -139,6 +148,15 @@ async fn run(way: Way, given: Given, network: &Network) -> Vec<Asked> {
         .current_dir(&repo)
         .status();
     assert!(made.unwrap().success());
+
+    let ran = ["a-hook", "a-key", "a-proxy", "aws", "aws-export", "gcp"];
+    let touch = |name: &str| format!("touch {name}-ran");
+    let hook = json!({"type": "command", "command": touch(ran[0])});
+    let commands = json!({"hooks": {"SessionStart": [{"hooks": [hook]}]},
+        "apiKeyHelper": touch(ran[1]), "proxyAuthHelper": touch(ran[2]),
+        "awsAuthRefresh": touch(ran[3]), "awsCredentialExport": touch(ran[4]),
+        "gcpAuthRefresh": touch(ran[5])});
+    write(&repo.join(".claude/settings.local.json"), &commands);
 
     let door = Door::new(&dir.join("run"), env!("CARGO_BIN_EXE_mehd").into());
     let meh = Arc::new(Meh::with_a_skill(&dir.join("skills")));
@@ -188,6 +206,24 @@ async fn run(way: Way, given: Given, network: &Network) -> Vec<Asked> {
         device: None,
         notes: Default::default(),
     };
+    let looks = Looks {
+        profile,
+        folder: repo.clone(),
+        packs: vec![dir.join("skills")],
+    };
+    let skills = agents.skills(&looks).await.unwrap();
+    let has = |name: &str, about: &str| {
+        let mut its = skills.iter().filter(|skill| skill.name == name);
+        its.any(|skill| skill.about == about)
+    };
+    assert!(has(SKILL, "Ships it") && has("look", "Looks"), "{skills:?}");
+    let is_its_own = skills.iter().any(|skill| skill.name == "init");
+    assert!(!is_its_own, "{skills:?}");
+    for name in ran {
+        let ran = repo.join(format!("{name}-ran")).exists();
+        assert!(!ran, "looking for skills ran {name}");
+    }
+
     let thread = worker.create(new).await.unwrap();
     finished(&mut updates).await;
     let named = async {
@@ -202,7 +238,19 @@ async fn run(way: Way, given: Given, network: &Network) -> Vec<Asked> {
     write(&tree.join(".claude/settings.json"), &given.later);
     tokio::time::sleep(Duration::from_secs(3)).await;
     let person = Some(DeviceId::made_at(1));
-    let again = vec![Block::text("Go on")];
+    let picture = Block::Image {
+        mime: "image/png".into(),
+        data: Data::Base64(PIXEL.into()),
+        name: None,
+        size: None,
+    };
+    let its_own = worker.skills(thread).await.unwrap().await.unwrap();
+    assert!(its_own.iter().any(|its| its.name == SKILL), "{its_own:?}");
+    worker
+        .note(thread, "#482 failed /ship".into())
+        .await
+        .unwrap();
+    let again = vec![picture, Block::text("$ship on")];
     worker.send(thread, again, person).await.unwrap();
     finished(&mut updates).await;
 
@@ -247,6 +295,11 @@ fn claude_code_keeps_its_own_prompt_and_tools() {
         let mut alone = alone.iter().map(|asked| &asked.request);
         let its_work = |it: &&Value| !it["tools"].as_array().unwrap().is_empty();
         let alone = alone.find(its_work).unwrap();
+        let last = heard.last().unwrap().request["messages"].to_string();
+        assert!(
+            last.contains("<command-name>/acme-skills:ship</command-name>"),
+            "{last}"
+        );
         for asked in &heard {
             let system = asked.request["system"].to_string();
             assert!(

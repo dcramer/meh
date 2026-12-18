@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { escape, wide } from './escape.mjs';
-import { fix, kind, long, picture, sleep, title } from './pretend.mjs';
+import { fix, kind, long, picture, skills, sleep, title } from './pretend.mjs';
 
 if (process.argv.includes('--version')) {
   console.log('2.1.0 (Claude Code)');
@@ -61,6 +61,7 @@ const site = () => {
 
 const folders = new Map();
 const doors = new Map();
+const packs = new Map();
 const heard = new Map();
 const stopped = new Set();
 const unnamed = new Set();
@@ -121,6 +122,8 @@ async function turn(run, words) {
 
   const what = kind(words);
   try {
+    const [, skill] = /"text":"\/([\w:-]+)/.exec(words) ?? [];
+    if (skills(packs.get(run)).some(({ name }) => name === skill)) await step('Skill', { skill }, `Launching skill: ${skill}`, 300);
     if (/answered your question/.test(words)) {
       await say('On it.');
       await todo('completed', 'in_progress', 'pending');
@@ -387,8 +390,9 @@ const models = [
 ];
 
 const methods = {
-  start({ run, folder, title, env }) {
+  start({ run, folder, title, env, skills }) {
     folders.set(run, folder);
+    packs.set(run, skills);
     doors.set(run, env);
     if (!title) unnamed.add(run);
     return {};
@@ -417,6 +421,11 @@ const methods = {
   stop_task({ run }) {
     left.get(run)?.stopped?.();
     return {};
+  },
+  skills: ({ run }) => ({ skills: skills(packs.get(run)) }),
+  async skills_in(params) {
+    await sleep(1000);
+    return { skills: skills(params.skills) };
   },
   inspect: () => ({
     account: existsSync(join(homedir(), '.claude/.credentials.json')) ? { email: 'you@example.com', subscriptionType: 'max' } : {},

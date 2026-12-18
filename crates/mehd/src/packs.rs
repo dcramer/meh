@@ -1,3 +1,5 @@
+pub mod about;
+
 use meh_link::{
     build::{hex, pack, unpack_at_most},
     pairing::Bytes,

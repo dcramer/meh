@@ -201,6 +201,7 @@ pub enum Kind {
     Models,
     Choices,
     Listeners,
+    Skills,
 }
 
 pub struct List {
@@ -229,8 +230,11 @@ enum Level {
     Inside,
 }
 
+pub const NOTHING: usize = usize::MAX;
 const LIKELY: usize = 5;
 const FEW_ROWS: Pixels = px(165.);
+const AROUND_ROWS: Pixels = px(20.);
+const FEWEST_ROWS: Pixels = px(45.);
 const FEW_TALL_ROWS: Pixels = px(286.);
 const TOO_SOON_TO_HAVE_READ: Duration = Duration::from_millis(600);
 const OPENS_AFTER: Duration = Duration::from_millis(80);
@@ -294,6 +298,14 @@ impl Shell {
             Some(field) => field.update(cx, |field, cx| field.focus(window, cx)),
             None => self.list_focus.focus(window, cx),
         }
+        self.put_over(kind, field);
+        let lines = self.lines(cx);
+        let start = first_on(&lines);
+        self.choose(start.or_else(|| next(&lines, None, 1)).unwrap_or(0));
+        cx.notify();
+    }
+
+    pub fn put_over(&mut self, kind: Kind, field: Option<Entity<InputState>>) {
         self.over = Some(Over::List(List {
             opened: self.next_opened(),
             kind,
@@ -306,10 +318,6 @@ impl Shell {
             pointed: None,
             thread: None,
         }));
-        let lines = self.lines(cx);
-        let start = first_on(&lines);
-        self.choose(start.or_else(|| next(&lines, None, 1)).unwrap_or(0));
-        cx.notify();
     }
 
     pub fn show_menu(
@@ -393,12 +401,13 @@ impl Shell {
         cx.notify();
     }
 
-    fn choose(&mut self, at: usize) {
+    pub fn choose(&mut self, at: usize) {
         if let Some(Over::List(list)) = &mut self.over {
             list.chosen = at;
             list.inside = None;
             list.pointed = None;
-            list.scroll.scroll_to_item(at);
+            list.scroll
+                .scroll_to_item(if at == NOTHING { 0 } else { at });
         }
     }
 
@@ -734,6 +743,7 @@ impl Shell {
     }
 
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_skills(cx);
         if let Some(over) = self.over.take() {
             if matches!(over, Over::Leaving { .. }) {
                 self.hub.update(cx, Hub::stay);
@@ -780,6 +790,7 @@ impl Shell {
             Kind::Models => self.model_lines(cx),
             Kind::Choices => self.choice_lines(cx),
             Kind::Listeners => self.listener_lines(cx),
+            Kind::Skills => self.skill_lines(cx),
         }
     }
 
@@ -800,13 +811,28 @@ impl Shell {
                 inside.scroll.scroll_to_item(to);
                 cx.notify();
             }
-        } else if let Some(to) = next(&lines, Some(list.chosen), by) {
+        } else if let Some(to) = next(&lines, Some(list.chosen).filter(|at| *at != NOTHING), by) {
             self.choose(to);
             cx.notify();
         }
     }
 
     pub fn take_choice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_enter_for_sending(cx) {
+            self.over = None;
+            return self.send(window, cx);
+        }
+        self.take_chosen(window, cx);
+    }
+
+    pub fn complete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(&self.over, Some(Over::List(list)) if list.chosen == NOTHING) {
+            self.choose(0);
+        }
+        self.take_chosen(window, cx);
+    }
+
+    fn take_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &self.over {
             Some(Over::List(list)) => {
                 let lines = self.lines(cx);
@@ -974,6 +1000,11 @@ impl Shell {
             Kind::Projects | Kind::Computers => (px(340.), px(420.)),
             Kind::Choices => (px(300.), px(420.)),
             Kind::Listeners => (px(380.), px(420.)),
+            Kind::Skills => {
+                let room = self.spots.over_first(&["composer"]).y - AROUND_ROWS;
+                let widest = self.spots.width_of("composer");
+                (px(520.).min(widest), px(292.).min(room).max(FEWEST_ROWS))
+            }
             Kind::Models => {
                 let says_whats_left = |line: &Line| line.then.is_some() && !line.right.is_empty();
                 let roomy = lines.iter().any(says_whats_left);
@@ -1082,6 +1113,7 @@ impl Shell {
                     Kind::Computers => "where",
                     Kind::Profiles => "profile",
                     Kind::Models => "model",
+                    Kind::Skills => "composer",
                     _ => "choices",
                 };
                 let at = self.spots.over_first(&[chip, "choices"]);
@@ -1535,7 +1567,7 @@ impl Kind {
             Self::Profiles => "profiles",
             Self::Models => "models",
             Self::Menu { of, .. } => (*of)?,
-            Self::Keys | Self::Choices | Self::Listeners => return None,
+            Self::Keys | Self::Choices | Self::Listeners | Self::Skills => return None,
         };
         is_long(lines).then(|| format!("Search {what}"))
     }

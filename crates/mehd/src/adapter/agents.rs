@@ -1,11 +1,13 @@
 use super::{
-    Agent, Capabilities, Command, Host, Inspected, Launch, Launcher, NotSent, NotSignedIn,
-    NotStarted, Plan, Reply, Running, SignIn,
+    Agent, Capabilities, Command, Host, Inspected, ItsSkills, Launch, Launcher, Looks, NotSent,
+    NotSignedIn, NotStarted, Plan, Reply, Running, SignIn,
     acp::SIGN_IN_NEEDED,
     acp_session::{self, Antigravity},
     claude_session::Sidecar,
     codex_session::{self, Codex, Options},
-    plan, sessions, terms, title,
+    plan, sessions,
+    skills::in_packs,
+    terms, title,
 };
 use crate::{
     door::Door,
@@ -22,6 +24,7 @@ use meh_proto::{
     event::ModelChoice,
     id::{ProfileId, QuestionId, ThreadId},
     profile::Harness,
+    skills::Skill,
 };
 use reqwest::StatusCode;
 use std::{
@@ -93,6 +96,10 @@ impl Agent for Started {
 
     fn answer(&self, question: QuestionId, answer: &str) -> Result<(), String> {
         self.agent.answer(question, answer)
+    }
+
+    fn skills(&self) -> Option<ItsSkills> {
+        self.agent.skills()
     }
 
     fn is_signed_in(&self) -> bool {
@@ -238,6 +245,27 @@ impl Agents {
             }
         };
         Ok(inspected)
+    }
+
+    async fn list_skills(&self, looks: &Looks) -> Result<Vec<Skill>, String> {
+        let (harness, sign_in) = self.profile(looks.profile)?;
+        self.programs.need(harness).await?;
+        match harness {
+            Harness::ClaudeCode => {
+                let (sidecar, claude) = (self.sidecar().await?, self.programs.ready(harness)?);
+                let asked = sidecar.skills(&claude, &sign_in, &looks.folder, &looks.packs);
+                asked.await.map_err(|error| error.to_string())
+            }
+            Harness::Codex => {
+                let (_process, peer, _incoming) = self.spare_codex(&sign_in, true).await?;
+                let read = async {
+                    codex_session::initialize(&peer, sign_in.api_key.as_deref()).await?;
+                    codex_session::skills_in(&peer, &looks.folder, &looks.packs).await
+                };
+                read.await.map_err(|error| error.to_string())
+            }
+            Harness::Antigravity => Ok(in_packs(&looks.packs)),
+        }
     }
 
     async fn sidecar(&self) -> Result<Arc<Sidecar>, String> {
@@ -451,6 +479,10 @@ impl Launcher for Agents {
                 (started, _) => started,
             }
         })
+    }
+
+    fn skills<'a>(&'a self, looks: &'a Looks) -> Reply<'a, Vec<Skill>> {
+        Box::pin(self.list_skills(looks))
     }
 
     fn set_profile(&self, id: ProfileId, harness: Harness, sign_in: SignIn) {

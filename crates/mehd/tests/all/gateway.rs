@@ -22,13 +22,14 @@ use meh_proto::{
     outline::Turn,
     pr::{Check, CheckState, MergeMethod, Mergeable, PrDetail, Review, Verdict},
     profile::{Account, Harness, Model},
+    skills::Skill,
     thread::{Mark, Summary},
 };
 use meh_testing::soon;
 use mehd::{
     adapter::{
-        Agent, Capabilities, Cloud, Inspected, Launch, Launcher, NotSent, NotStarted, Output,
-        Reply, Running, SignIn,
+        Agent, Capabilities, Cloud, Inspected, Launch, Launcher, Looks, NotSent, NotStarted,
+        Output, Reply, Running, SignIn,
     },
     config::{Config, Role},
     desk::Desk,
@@ -212,6 +213,18 @@ impl Launcher for Echoes {
             plan: None,
         });
         Box::pin(async { Ok((account, vec![model])) })
+    }
+    fn skills<'a>(&'a self, looks: &'a Looks) -> Reply<'a, Vec<Skill>> {
+        let packs = looks.packs.iter().map(|pack| pack.join("skills"));
+        let folders = packs.flat_map(|its| std::fs::read_dir(its).unwrap().flatten());
+        let given = folders.map(|its| its.path());
+        let all = [looks.folder.clone(), looks.folder.clone()];
+        let named = all.into_iter().chain(given).map(|path| Skill {
+            name: path.file_name().unwrap().to_str().unwrap().to_owned(),
+            about: "Looks for what could go wrong. ".repeat(100),
+        });
+        let named = named.collect();
+        Box::pin(async { Ok(named) })
     }
     fn check_key<'a>(&'a self, _: Harness, key: &'a str) -> Reply<'a, ()> {
         let works = key.starts_with("sk-good");

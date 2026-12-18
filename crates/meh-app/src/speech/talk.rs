@@ -28,6 +28,7 @@ impl Shell {
         if self.talk.is_some() {
             return self.stop_talking(cx);
         }
+        self.close_skills(cx);
         let is_covered = self.setup.is_some() || self.over.is_some() || self.shows_trouble;
         let Some(draft) = draft_key(self.at).filter(|_| !is_covered) else {
             return;

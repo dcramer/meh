@@ -1,6 +1,7 @@
 use super::{
-    Agent, Capabilities, NotSent, NotStarted, Output, Reply, SignIn,
+    Agent, Capabilities, ItsSkills, NotSent, NotStarted, Output, Reply, SignIn,
     codex::{CAPABILITIES, Translator},
+    skills::as_it_reads_them,
     terms,
 };
 use crate::{
@@ -15,6 +16,7 @@ use meh_proto::{
     event::{EventKind, ModelChoice},
     id::QuestionId,
     profile::{Account, Model},
+    skills::Skill,
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -148,6 +150,7 @@ impl State {
 pub struct Session {
     peer: Peer,
     thread: String,
+    folder: PathBuf,
     choice: ModelChoice,
     state: Arc<Mutex<State>>,
     outputs: mpsc::WeakUnboundedSender<Output>,
@@ -349,6 +352,38 @@ pub async fn models(peer: &Peer) -> Result<Vec<Model>> {
     }
 }
 
+async fn use_packs(peer: &Peer, packs: &[PathBuf]) {
+    if packs.is_empty() {
+        return;
+    }
+    let roots = packs.iter().map(|pack| pack.join("skills"));
+    let roots = json!({"extraRoots": roots.collect::<Vec<_>>()});
+    if let Err(error) = peer.request("skills/extraRoots/set", roots).await {
+        tracing::warn!("exception.message" = %error, "Codex can't take the shared skills");
+    }
+}
+
+async fn skills(peer: &Peer, folder: &Path) -> Result<Vec<Skill>> {
+    let reply = peer
+        .request("skills/list", json!({"cwds": [folder]}))
+        .await?;
+    let listed = reply["data"].as_array().into_iter().flatten();
+    let skills = listed.flat_map(|of| of["skills"].as_array().into_iter().flatten());
+    let is_of_use = |skill: &&Value| skill["enabled"] != false && skill["scope"] != "system";
+    let read = |skill: &Value| {
+        let text = |key: &str| skill[key].as_str().map(str::to_owned);
+        let name = text("name")?;
+        let about = text("description").unwrap_or_default();
+        Some(Skill { name, about })
+    };
+    Ok(skills.filter(is_of_use).filter_map(read).collect())
+}
+
+pub async fn skills_in(peer: &Peer, folder: &Path, packs: &[PathBuf]) -> Result<Vec<Skill>> {
+    use_packs(peer, packs).await;
+    skills(peer, folder).await
+}
+
 fn read_model(model: &Value) -> Option<Model> {
     let text = |key: &str| model[key].as_str().map(str::to_owned);
     let efforts = model["supportedReasoningEfforts"]
@@ -421,13 +456,7 @@ impl Session {
         initialize(&peer, options.api_key.as_deref()).await?;
         let theirs = own_servers(&peer, &options.folder).await?;
 
-        if !options.skills.is_empty() {
-            let roots = options.skills.iter().map(|folder| folder.join("skills"));
-            let roots = json!({"extraRoots": roots.collect::<Vec<_>>()});
-            if let Err(error) = peer.request("skills/extraRoots/set", roots).await {
-                tracing::warn!("exception.message" = %error, "Codex can't take the shared skills");
-            }
-        }
+        use_packs(&peer, &options.skills).await;
 
         let mut params = json!({
             "cwd": options.folder,
@@ -463,7 +492,7 @@ impl Session {
             .as_str()
             .ok_or(SessionError::Unexpected(method))?;
 
-        let mut translator = Translator::new(thread, options.folder);
+        let mut translator = Translator::new(thread, options.folder.clone());
         translator.on_plan = options.on_plan;
         let (outputs, receiver) = mpsc::unbounded_channel();
         let state = Arc::new(Mutex::new(State::default()));
@@ -477,6 +506,7 @@ impl Session {
         let session = Self {
             peer,
             thread: thread.to_owned(),
+            folder: options.folder,
             choice: options.choice,
             state,
             outputs: pump.outputs.downgrade(),
@@ -493,10 +523,24 @@ impl Session {
         self.choice = choice;
     }
 
+    pub fn its_skills(&self) -> ItsSkills {
+        let (peer, folder) = (self.peer.clone(), self.folder.clone());
+        Box::pin(async move {
+            let all = skills(&peer, &folder).await;
+            all.map_err(|error| error.to_string())
+        })
+    }
+
+    async fn input(&self, content: &[Block]) -> Vec<Value> {
+        let all = self.its_skills();
+        let content = as_it_reads_them(content, all, |name| format!("${name}"));
+        input(&content.await)
+    }
+
     pub async fn send(&self, content: &[Block]) -> Result<()> {
         let params = json!({
             "threadId": self.thread,
-            "input": input(content),
+            "input": self.input(content).await,
             "model": self.choice.model,
             "effort": self.choice.effort,
         });
@@ -513,9 +557,9 @@ impl Session {
     }
 
     pub async fn steer(&self, content: &[Block]) -> Result<()> {
+        let input = self.input(content).await;
         let turn = self.running()?;
-        let params =
-            json!({"threadId": self.thread, "expectedTurnId": turn, "input": input(content)});
+        let params = json!({"threadId": self.thread, "expectedTurnId": turn, "input": input});
         self.peer.request("turn/steer", params).await?;
         Ok(())
     }
@@ -568,6 +612,10 @@ pub struct Codex {
 }
 
 impl Agent for Codex {
+    fn skills(&self) -> Option<ItsSkills> {
+        Some(self.session.its_skills())
+    }
+
     fn session(&self) -> String {
         self.session.id().to_owned()
     }

@@ -1,6 +1,7 @@
 use super::{
-    Agent, Capabilities, Cloud, NotSent, NotStarted, Output, Reply, SignIn,
+    Agent, Capabilities, Cloud, ItsSkills, NotSent, NotStarted, Output, Reply, SignIn,
     acp::{CAPABILITIES, SIGN_IN_NEEDED, Translator},
+    skills::{in_packs, spelled_in},
     terms,
 };
 use crate::{
@@ -16,6 +17,7 @@ use meh_proto::{
     event::{EventKind, ModelChoice},
     id::QuestionId,
     profile::{Account, Model},
+    skills::{Skill, short},
 };
 use serde_json::{Value, json};
 use std::{
@@ -355,6 +357,7 @@ pub struct Session {
     id: String,
     options: tokio::sync::Mutex<Value>,
     state: Arc<Mutex<State>>,
+    skills: Vec<Skill>,
     outputs: mpsc::WeakUnboundedSender<Output>,
 }
 
@@ -371,9 +374,13 @@ impl Session {
             "mcpServers": options.servers,
         });
         let can_do = &about["agentCapabilities"]["sessionCapabilities"];
-        if !options.skills.is_empty() && !can_do["additionalDirectories"].is_null() {
-            asked["additionalDirectories"] = json!(options.skills);
+        let takes_skills = !can_do["additionalDirectories"].is_null();
+        let given = options.skills.as_slice();
+        let given = if takes_skills { given } else { &[] };
+        if !given.is_empty() {
+            asked["additionalDirectories"] = json!(given);
         }
+        let skills = in_packs(given);
         let (mut opened, id) = match options.resume {
             Some(id) => {
                 asked["sessionId"] = json!(id);
@@ -401,10 +408,16 @@ impl Session {
             id,
             options: config.into(),
             state,
+            skills,
             outputs: pump.outputs.downgrade(),
         };
         tokio::spawn(pump.run(incoming));
         Ok((session, receiver))
+    }
+
+    fn input(&self, content: &[Block]) -> Value {
+        let spell = |name: &str| format!("/{}", short(name));
+        input(&spelled_in(content, &self.skills, spell)).into()
     }
 
     async fn send(&self, content: &[Block], choice: &ModelChoice) -> Result<()> {
@@ -413,7 +426,7 @@ impl Session {
         chosen.map_err(before_it_got_this)?;
         let mut state = self.state.lock().unwrap();
         state.was_stopped = false;
-        self.ask(&mut state, input(content).into(), true)?;
+        self.ask(&mut state, self.input(content), true)?;
         if let Some(outputs) = self.outputs.upgrade() {
             let _ = outputs.send(Output::Event(EventKind::TurnStarted));
         }
@@ -425,7 +438,7 @@ impl Session {
         if state.asked.is_empty() || state.was_stopped {
             return Err(SessionError::NotRunning);
         }
-        self.ask(&mut state, input(content).into(), false)
+        self.ask(&mut state, self.input(content), false)
     }
 
     fn ask(&self, state: &mut State, prompt: Value, is_first: bool) -> Result<()> {
@@ -560,6 +573,11 @@ pub struct Antigravity {
 }
 
 impl Agent for Antigravity {
+    fn skills(&self) -> Option<ItsSkills> {
+        let all = self.session.skills.clone();
+        Some(Box::pin(async { Ok(all) }))
+    }
+
     fn session(&self) -> String {
         self.session.id.clone()
     }

@@ -1,3 +1,7 @@
+mod menu;
+
+pub use menu::{Choice, Menu, given};
+
 use crate::words::count;
 use meh_link::{
     api::Index,

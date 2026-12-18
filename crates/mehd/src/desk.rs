@@ -1124,6 +1124,7 @@ impl Desk {
                 fine(())
             }),
             WorkerCommand::Models(models) => answer(models, |its| self.models(its.profile)).await,
+            WorkerCommand::Skills(skills) => answer(skills, |its| self.list_skills(its)).await,
             WorkerCommand::SetKey(set) => {
                 answer(set, async |its| {
                     self.try_key(its.harness, its.key.0.trim()).await

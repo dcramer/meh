@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -30,7 +31,14 @@ put('node_modules/@anthropic-ai/claude-agent-sdk/sdk.js', `
       return options;
     },
     supportedModels: async () => [],
-    close: () => options.closes?.(),
+    supportedCommands: async () => options.model === 'hangs' ? new Promise(() => {}) : [
+      { name: 'init', description: '', builtin: true },
+      { name: 'acme-skills:ship', description: JSON.stringify(options) },
+    ],
+    close: () => {
+      if (options.model === 'hangs') process.stderr.write('closed');
+      options.closes?.();
+    },
     async setModel(model) {
       if (model === 'refused') throw new Error('no such model');
       if (model === 'dies') throw options.dies();
@@ -55,17 +63,21 @@ copyFileSync(new URL('claude.mjs', import.meta.url), join(folder, 'claude.mjs'))
 const claude_code = '/usr/bin/claude';
 
 async function given(env, params, cwd = undefined) {
+  return (await asked(env, 'inspect', params, cwd)).account;
+}
+
+async function asked(env, method, params, cwd = undefined) {
   const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], {
     cwd,
     env: { PATH: process.env.PATH, ...env },
     stdio: ['pipe', 'pipe', 'inherit'],
   });
-  sidecar.stdin.write(JSON.stringify({ id: 1, method: 'inspect', params: { claude_code, ...params } }) + '\n');
+  sidecar.stdin.write(JSON.stringify({ id: 1, method, params: { claude_code, ...params } }) + '\n');
   for await (const line of createInterface({ input: sidecar.stdout })) {
     sidecar.stdin.end();
     const { result, error } = JSON.parse(line);
     assert.equal(error, undefined);
-    return result.account;
+    return result;
   }
 }
 
@@ -142,6 +154,36 @@ test('settings on the device or in the repository cannot send an account to anot
     assert.equal(thread.env.ANTHROPIC_UNIX_SOCKET, undefined);
     assert.equal(thread.settings.env.ANTHROPIC_BASE_URL, its_own);
   }
+});
+
+test('looking for skills in a repository runs none of its hooks and is as careful with the account', async () => {
+  const { skills } = await asked(everyWay, 'skills_in', { as_it_is: true, on_plan: true, folder: '/work/api', skills: ['/skills/acme'], within_ms: 5000 });
+  assert.deepEqual(skills.map(({ name }) => name), ['acme-skills:ship'], "not Claude Code's own");
+  const { cwd, settings, plugins, strictMcpConfig } = JSON.parse(skills[0].about);
+  assert.equal(cwd, '/work/api');
+  assert.equal(settings.disableAllHooks, true);
+  assert.equal(settings.env.ANTHROPIC_BASE_URL, 'https://api.anthropic.com');
+  assert.deepEqual(plugins, [{ type: 'local', path: '/skills/acme', skipMcpDiscovery: true }]);
+  assert.equal(strictMcpConfig, true);
+});
+
+test('looking for skills runs no command a repository set up for signing in', async () => {
+  const { skills } = await asked({}, 'skills_in', { as_it_is: true, folder: '/work/api', within_ms: 5000 });
+  const { settings } = JSON.parse(skills[0].about);
+  for (const name of ['apiKeyHelper', 'proxyAuthHelper', 'awsAuthRefresh', 'awsCredentialExport', 'gcpAuthRefresh']) {
+    assert.equal(settings[name], '', name);
+  }
+});
+
+test('a Claude Code that never lists its skills is closed', async () => {
+  const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], { stdio: 'pipe' });
+  const params = { claude_code, as_it_is: true, model: 'hangs', within_ms: 50 };
+  sidecar.stdin.write(JSON.stringify({ id: 1, method: 'skills_in', params }) + '\n');
+  const closed = once(sidecar.stderr, 'data');
+  const [line] = await once(createInterface({ input: sidecar.stdout }), 'line');
+  assert.match(JSON.parse(line).error.message, /took too long/);
+  assert.equal(String(await closed), 'closed');
+  sidecar.stdin.end();
 });
 
 const proxiesOf = ({ settings }) =>

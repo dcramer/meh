@@ -1,5 +1,8 @@
-use super::about::{About, about};
-use crate::packs::{MOST_BYTES, Pack, Packed, is_a_name};
+use crate::packs::{
+    MOST_BYTES, Pack, Packed,
+    about::{About, about},
+    is_a_name,
+};
 use flate2::read::GzDecoder;
 use meh_link::pairing::Bytes;
 use std::{

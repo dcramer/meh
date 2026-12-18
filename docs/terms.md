@@ -100,6 +100,15 @@ own setup, as with their MCP servers. With skills on, only the program's own lis
 | **Codex** | As a folder, with [`skills/extraRoots/set`](https://learn.chatgpt.com/docs/app-server) | In the conversation. It gives names, not descriptions |
 | **Antigravity** | As a folder in ACP's [`additionalDirectories`](https://agentclientprotocol.com/protocol/v1/session-setup), only if it says it takes them | In its system prompt, which Antigravity writes itself |
 
+When a message names a skill, as in `/ship` or `$ship`, meh writes that name the way the agent's maker says to call it:
+`/acme-skills:ship` for Claude Code, `$acme-skills:ship` for Codex and `/ship` for Antigravity. The rest of the message
+stays as it was typed.
+
+The app's list of skills to pick from comes from the agent too, with the Agent SDK's `supportedCommands()` and Codex's
+`skills/list`. If the thread's agent isn't running, meh starts the program for it, in the thread's worktree or the
+project's folder, and sends no message. Claude Code gets `disableAllHooks` then, and no commands for signing in, so typing
+`/` never runs what a repository put in its settings.
+
 ### What names a thread
 
 The agent does, if it names its threads itself. Otherwise meh asks it once, when the thread starts, from what you asked.

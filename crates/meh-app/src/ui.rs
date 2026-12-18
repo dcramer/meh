@@ -81,6 +81,10 @@ impl Spots {
         point(bounds.left(), bounds.top() - px(8.))
     }
 
+    pub fn width_of(&self, id: &'static str) -> Pixels {
+        self.of(id).size.width
+    }
+
     pub fn beside(
         &self,
         row: impl Into<ElementId>,

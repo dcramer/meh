@@ -4,8 +4,9 @@ use super::{
 };
 use crate::{answer::requests, build::Build, load::LoadReport, pairing::Bytes, release::name};
 use meh_proto::{
-    id::{ProfileId, ProjectId},
+    id::{ProfileId, ProjectId, ThreadId},
     profile::{Harness, Model},
+    skills::Skill,
 };
 
 requests! {
@@ -22,6 +23,12 @@ requests! {
         FindServers {} => Vec<FoundServer>;
         UseAgent { harness: Harness, on: bool } => ();
         Models { profile: ProfileId } => Vec<Model>;
+        Skills {
+            profile: ProfileId,
+            project: ProjectId,
+            #[serde(default)]
+            thread: Option<ThreadId>,
+        } => Vec<Skill>;
         SetKey { harness: Harness, key: Hidden } => FoundAccount;
         SignIn {
             harness: Harness,
@@ -98,6 +105,7 @@ impl WorkerCommand {
             | Self::FindAccounts(_)
             | Self::FindServers(_)
             | Self::Models(_)
+            | Self::Skills(_)
             | Self::DebugReport(_)
             | Self::Diagnose(_)
             | Self::LookForUpdate(_)

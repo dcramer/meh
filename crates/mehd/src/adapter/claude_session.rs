@@ -1,9 +1,11 @@
 use super::{
-    Agent, Capabilities, Host, NotSent, NotStarted, Output, Reply, SignIn,
+    Agent, Capabilities, Host, ItsSkills, NotSent, NotStarted, Output, Reply, SignIn,
     background::{LOOKS_EVERY, Watching},
     claude::{CAPABILITIES, Translator},
+    skills::as_it_reads_them,
     title,
 };
+use crate::notes::noted;
 use crate::rpc::{self, Incoming, NOT_FOUND, Peer, RpcError};
 use crate::{install::Program, now_ms, search_path};
 use meh_proto::{
@@ -11,11 +13,12 @@ use meh_proto::{
     event::ModelChoice,
     id::{QuestionId, ThreadId},
     profile::{Account, Model},
+    skills::Skill,
 };
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
-    path::Path,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::{
         Arc, Mutex, PoisonError,
@@ -32,6 +35,7 @@ use tokio::{
 };
 
 const NOT_RUNNING: i64 = -32001;
+const LISTS_SKILLS_WITHIN: Duration = Duration::from_secs(25);
 const GOES_ON_WITHIN: Duration = Duration::from_secs(3);
 
 type Routes = Arc<Mutex<HashMap<u64, Route>>>;
@@ -123,9 +127,7 @@ impl Sidecar {
         claude: &Program,
         sign_in: &SignIn,
     ) -> Result<(Option<Account>, Vec<Model>), RpcError> {
-        let params = json!({"claude_code": claude.path, "config_dir": sign_in.home,
-            "as_it_is": sign_in.as_it_is, "api_key": sign_in.api_key,
-            "env": search_path::latest().into_iter().collect::<BTreeMap<_, _>>()});
+        let params = who_asks(claude, sign_in);
         let reply = self.peer.request("inspect", params).await?;
         let models = reply["models"]
             .as_array()
@@ -139,6 +141,22 @@ impl Sidecar {
             read_account(account)
         };
         Ok((account, models.collect()))
+    }
+
+    pub async fn skills(
+        &self,
+        claude: &Program,
+        sign_in: &SignIn,
+        folder: &Path,
+        packs: &[PathBuf],
+    ) -> Result<Vec<Skill>, RpcError> {
+        let mut params = who_asks(claude, sign_in);
+        params["folder"] = json!(folder);
+        params["skills"] = json!(packs);
+        params["on_plan"] = json!(sign_in.on_plan);
+        params["within_ms"] = json!(LISTS_SKILLS_WITHIN.as_millis() as u64);
+        let reply = self.peer.request("skills_in", params).await?;
+        Ok(read_skills(&reply))
     }
 
     pub async fn start(
@@ -451,6 +469,65 @@ impl Drop for Claude {
     }
 }
 
+fn who_asks(claude: &Program, sign_in: &SignIn) -> Value {
+    json!({"claude_code": claude.path, "config_dir": sign_in.home,
+        "as_it_is": sign_in.as_it_is, "api_key": sign_in.api_key,
+        "env": search_path::latest().into_iter().collect::<BTreeMap<_, _>>()})
+}
+
+fn without_where_its_from<'a>(name: &str, about: &'a str) -> &'a str {
+    let plugin = name
+        .split_once(':')
+        .map(|(plugin, _)| format!("({plugin}) "));
+    let about = plugin
+        .and_then(|plugin| about.strip_prefix(&plugin))
+        .unwrap_or(about);
+    let scopes = [" (user)", " (project)", " (local)"];
+    let mut without = scopes.iter().filter_map(|scope| about.strip_suffix(scope));
+    without.next().unwrap_or(about)
+}
+
+fn read_skills(reply: &Value) -> Vec<Skill> {
+    let listed = reply["skills"].as_array().into_iter().flatten();
+    let read = |skill: &Value| {
+        let name = skill["name"].as_str()?;
+        let about = skill["about"].as_str().unwrap_or_default();
+        Some(Skill {
+            name: name.to_owned(),
+            about: without_where_its_from(name, about).to_owned(),
+        })
+    };
+    listed.filter_map(read).collect()
+}
+
+impl Claude {
+    fn its_skills(&self) -> ItsSkills {
+        let (peer, run) = (self.peer.clone(), self.run);
+        Box::pin(async move {
+            let reply = peer.request("skills", json!({"run": run})).await;
+            let reply = reply.map_err(|error| error.to_string())?;
+            Ok(read_skills(&reply))
+        })
+    }
+
+    async fn input(&self, content: &[Block]) -> Vec<Value> {
+        let spell = |name: &str| format!("/{name}");
+        let content = as_it_reads_them(content, self.its_skills(), spell).await;
+        input(&with_a_skill_last(content.into_owned()))
+    }
+}
+
+fn with_a_skill_last(mut content: Vec<Block>) -> Vec<Block> {
+    let said = content.iter().rposition(|block| noted(block).is_none());
+    if let Some(at) = said
+        && matches!(&content[at], Block::Text { text } if text.starts_with('/'))
+    {
+        let said = content.remove(at);
+        content.push(said);
+    }
+    content
+}
+
 fn input(content: &[Block]) -> Vec<Value> {
     let text = |text: &str| json!({"type": "text", "text": text});
     content
@@ -498,10 +575,11 @@ impl Agent for Claude {
         choice: &'a ModelChoice,
     ) -> Reply<'a, (), NotSent> {
         Box::pin(async move {
+            let content = self.input(content).await;
             let before = self.translator.lock().unwrap().turns();
             let params = json!({
                 "run": self.run,
-                "content": input(content),
+                "content": content,
                 "model": choice.model,
                 "effort": choice.effort,
             });
@@ -517,10 +595,14 @@ impl Agent for Claude {
 
     fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, (), NotSent> {
         Box::pin(async move {
-            let params = json!({"run": self.run, "content": input(content)});
+            let params = json!({"run": self.run, "content": self.input(content).await});
             let steered = self.peer.request("steer", params).await;
             steered.map(drop).map_err(not_sent)
         })
+    }
+
+    fn skills(&self) -> Option<ItsSkills> {
+        Some(self.its_skills())
     }
 
     fn interrupt(&self) -> Reply<'_, ()> {

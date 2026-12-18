@@ -1,3 +1,5 @@
+mod skills;
+
 use crate::{
     chips::CHIP_PADDING,
     look::{SLAB, look},
@@ -61,6 +63,7 @@ pub struct Composer {
     pub choice: Option<ModelChoice>,
     asked: BTreeSet<(DeviceId, ProfileId)>,
     put_away: BTreeMap<String, Vec<Attached>>,
+    skills: skills::Skills,
 }
 
 impl Composer {
@@ -74,7 +77,10 @@ impl Composer {
             &field,
             window,
             |shell, field, event, window, cx| match event {
-                InputEvent::Change => shell.composer_changed(cx),
+                InputEvent::Change => {
+                    shell.composer_changed(cx);
+                    shell.offer_skills(window, cx);
+                }
                 InputEvent::PressEnter {
                     secondary: true, ..
                 } => field.update(cx, |field, cx| field.insert("\n", window, cx)),
@@ -83,6 +89,8 @@ impl Composer {
             },
         )
         .detach();
+        cx.observe(&field, |shell, _, cx| shell.follow_what_you_type(cx))
+            .detach();
         Self {
             field,
             placeholder: String::new(),
@@ -91,6 +99,7 @@ impl Composer {
             choice: None,
             asked: BTreeSet::new(),
             put_away: BTreeMap::new(),
+            skills: skills::Skills::default(),
         }
     }
 
@@ -931,6 +940,9 @@ impl Shell {
             .child(main);
         let box_ = div()
             .id("composer")
+            .when(self.is_offering_skills(), |box_| {
+                box_.key_context("List Naming")
+            })
             .flex()
             .flex_col()
             .gap(px(10.))
@@ -954,6 +966,7 @@ impl Shell {
             )
             .child(chips)
             .child(self.holes.record())
+            .child(self.spots.record("composer".into()))
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(look.raise_3))
             .on_drop(cx.listener(|shell, paths: &ExternalPaths, window, cx| {
                 shell.attach_files(paths.paths().to_vec(), window, cx);

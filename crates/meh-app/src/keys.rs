@@ -1,6 +1,6 @@
 use crate::{
-    ActualSize, Back, CloseWindow, Confirm, Dismiss, Down, Forward, GoIn, GoOut, Jump, NewThread,
-    NextThread, NextWaiting, OpenSettings, Pick, PreviousThread, Quit, ShowKeys, Talk,
+    ActualSize, Back, CloseWindow, Complete, Confirm, Dismiss, Down, Forward, GoIn, GoOut, Jump,
+    NewThread, NextThread, NextWaiting, OpenSettings, Pick, PreviousThread, Quit, ShowKeys, Talk,
     ToggleSidebar, ToggleTerminal, Up, ZoomIn, ZoomOut,
 };
 use gpui_kit::*;
@@ -80,6 +80,7 @@ macro_rules! shortcuts {
                 all.push(KeyBinding::new("down", Down, Some(context)));
                 all.push(KeyBinding::new("enter", Confirm, Some(context)));
             }
+            all.push(KeyBinding::new("tab", Complete, Some("Naming > Input")));
             for context in ["Menu", "Searched > Input"] {
                 all.push(KeyBinding::new("right", GoIn, Some(context)));
                 all.push(KeyBinding::new("left", GoOut, Some(context)));
@@ -199,6 +200,22 @@ mod tests {
         let searched = ["Root", "Shell", "List Searched", "Input"];
         assert_eq!(runs("right", &searched), ["meh::GoIn"]);
         assert_eq!(runs("3", &searched), [""; 0]);
+    }
+
+    #[test]
+    fn a_list_takes_only_the_keys_it_needs_from_whoever_types() {
+        let typing = ["Root", "Shell", "List Naming", "Input"];
+        for (key, does) in [
+            ("up", "meh::Up"),
+            ("down", "meh::Down"),
+            ("enter", "meh::Confirm"),
+            ("tab", "meh::Complete"),
+        ] {
+            assert_eq!(runs(key, &typing)[0], does);
+        }
+        for key in ["left", "right", "3", "a"] {
+            assert_eq!(runs(key, &typing), [""; 0], "{key}");
+        }
     }
 
     #[test]

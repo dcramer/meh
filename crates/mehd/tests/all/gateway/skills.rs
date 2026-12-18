@@ -8,7 +8,7 @@ use axum::{
     routing::get,
 };
 use flate2::{Compression, write::GzEncoder};
-use meh_link::api::{KnownSkills, UpdateSkills};
+use meh_link::api::{KnownSkills, UpdateSkills, for_worker};
 use meh_proto::skills::Picked;
 use std::{
     path::Path,
@@ -213,6 +213,36 @@ async fn a_thread_anywhere_has_the_skills_you_picked_and_others_changes_wait() {
     change(app, [skills("acme/skills", None)]).await;
     until(&mut news, &mut index, |index| known(index).is_none()).await;
     has_in_time(&remote.desk, thread, "ship", |ship| ship.is_none()).await;
+    watching.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_asks_which_skills_an_agent_has_in_a_thread_or_a_project() {
+    let (_repository, at) = Repository::start().await;
+    let remote = remote_in(Net::with_github(&at).await).await;
+    remote.ready().await;
+    let watching = tokio::spawn(remote.net.gateway.clone().watch_skills());
+    let thread = remote.start("one").await;
+    change(&remote.app, [skills("acme/skills", Some(only("ship")))]).await;
+    has_in_time(&remote.desk, thread, "ship", |ship| ship.is_some()).await;
+
+    let path = format!("/v1/workers/{}", remote.worker);
+    let ask = async |thread| {
+        let asks = WorkerCommand::from(for_worker::Skills {
+            profile: remote.profile,
+            project: remote.project,
+            thread,
+        });
+        let all: Vec<Skill> = remote.app.post(&path, &asks).await.unwrap();
+        assert!(all.iter().all(|its| its.about.len() < 1000), "{all:?}");
+        all.into_iter().map(|its| its.name).collect::<Vec<_>>()
+    };
+    let checkout = remote.net.repository();
+    let checkout = checkout.file_name().unwrap().to_str().unwrap();
+    assert_eq!(ask(None).await, [checkout, "ship"]);
+    let in_its_worktree = ask(Some(thread)).await;
+    assert_ne!(in_its_worktree[0], checkout);
+    assert_eq!(in_its_worktree[1..], ["ship"]);
     watching.abort();
 }
 

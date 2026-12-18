@@ -55,7 +55,7 @@ fn said(words: &[&str]) -> String {
         .to_owned()
 }
 
-fn shortened(text: &str) -> String {
+pub fn shortened(text: &str) -> String {
     if text.chars().count() <= LONGEST {
         return text.to_owned();
     }

@@ -17,7 +17,7 @@ use meh_proto::{
 };
 use mehd::{
     adapter::{
-        Launcher, SignIn, Work,
+        Launcher, Looks, SignIn, Work,
         agents::{Agents, Programs},
     },
     door::Door,
@@ -34,6 +34,8 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+
+const GO: &str = "Go $acme-skills:ship, then $look";
 
 #[derive(Clone, Default)]
 struct Model {
@@ -147,8 +149,15 @@ async fn try_with(plan: bool) {
     if !plan {
         std::fs::write(account.join("config.toml"), config).unwrap();
     }
-    let git = "git init -q -b main && git -c user.name=T -c user.email=t@example.com \
-               -c commit.gpgsign=false commit -q --allow-empty -m first";
+    let look = repo.join(".agents/skills/look");
+    std::fs::create_dir_all(&look).unwrap();
+    std::fs::write(
+        look.join("SKILL.md"),
+        "---\nname: look\ndescription: Looks\n---\nLook.",
+    )
+    .unwrap();
+    let git = "git init -q -b main && git add . && git -c user.name=T -c user.email=t@example.com \
+               -c commit.gpgsign=false commit -q -m first";
     assert!(
         Command::new("sh")
             .args(["-c", git])
@@ -215,10 +224,19 @@ async fn try_with(plan: bool) {
         from: "main".into(),
         parent: None,
         sender: None,
-        content: vec![Block::text("Go")],
+        content: vec![Block::text("Go /ship, then $look")],
         device: None,
         notes: Default::default(),
     };
+    let looks = Looks {
+        profile,
+        folder: repo.clone(),
+        packs: vec![dir.join("skills")],
+    };
+    let skills = agents.skills(&looks).await.unwrap();
+    for name in [SKILL, "look"] {
+        assert!(skills.iter().any(|skill| skill.name == name), "{skills:?}");
+    }
     let first = if plan { "gpt-5.5" } else { "fake-model" };
     let thread = worker.create(new(first)).await.unwrap();
     let mut renewed = false;
@@ -236,6 +254,10 @@ async fn try_with(plan: bool) {
         }
     };
     let asked = model.asked.lock().unwrap().clone();
+    let sent = asked[0]["input"].to_string();
+    for opened in [GO, "<name>acme-skills:ship</name>", "<name>look</name>"] {
+        assert!(sent.contains(opened), "{opened}: {sent}");
+    }
     let calls = meh.0.lock().unwrap().clone();
     if std::env::var_os("SHOW").is_some() {
         let tools = asked[0]["tools"].as_array().unwrap();
@@ -384,7 +406,7 @@ async fn try_with(plan: bool) {
             }
         }
         let asked = model.asked.lock().unwrap()[0]["input"].to_string();
-        for said in ["Go", "There's room again."] {
+        for said in [GO, "There's room again."] {
             let said = format!("\"text\":{}", json!(said));
             assert!(
                 asked.contains(&said),

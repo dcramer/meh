@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     adapter::{Agent, Launch, NotSent, Output, Running},
+    notes::{note, noted},
     now_ms,
     panics::{Panics, panicked},
     processes,
@@ -743,6 +744,10 @@ impl Actor {
             Command::Ready => {}
             Command::Record(kind) => {
                 self.log(kind)?;
+            }
+            Command::Skills(reply) => {
+                let agent = self.agent.as_ref();
+                let _ = reply.send(agent.and_then(|(agent, _)| agent.skills()));
             }
             Command::Note(text) => {
                 self.local.notes.push(text);
@@ -1643,12 +1648,9 @@ fn cut(text: &str, room: usize) -> String {
     }
 }
 
-const NOTE: &str = "<meh-note>\n";
-const NOTE_ENDS: &str = "\n</meh-note>";
-
 fn take_longest(content: &mut Vec<Block>) -> Option<Block> {
     let length = |block: &Block| match block {
-        Block::Text { text } if text.starts_with(NOTE) => 0,
+        _ if noted(block).is_some() => 0,
         Block::Text { text }
         | Block::Resource {
             data: Data::Text(text),
@@ -1659,17 +1661,6 @@ fn take_longest(content: &mut Vec<Block>) -> Option<Block> {
     let said = content.iter().filter(|block| length(block) > 0).count();
     let longest = (0..content.len()).max_by_key(|at| length(&content[*at]))?;
     (said > 1).then(|| content.remove(longest))
-}
-
-fn note(text: &str) -> Block {
-    Block::text(format!("{NOTE}{text}{NOTE_ENDS}"))
-}
-
-fn noted(block: &Block) -> Option<&str> {
-    match block {
-        Block::Text { text } => text.strip_prefix(NOTE)?.strip_suffix(NOTE_ENDS),
-        _ => None,
-    }
 }
 
 async fn next_output(

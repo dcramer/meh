@@ -24,6 +24,7 @@ const TIPS: &[&str] = &[
     "Don't mind where it runs? Choose Anywhere instead of a device, and meh picks a free one.",
     "Add an MCP server in Settings > Connectors, and every agent on every device can use it.",
     "Add a repository in Settings > Skills, and every agent on every device has the skills you pick.",
+    "Type `$` or `/` to pick a skill by name. It works the same with every agent.",
     "{terminal} opens a terminal in the thread's folder, even on another device.",
     "Ask an agent to check again in an hour. It sleeps until then, so the wait costs nothing.",
     "Ask for the tests on `linux` and `mac`. An agent can start a thread on each, side by side.",

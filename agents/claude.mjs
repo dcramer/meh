@@ -208,9 +208,20 @@ function connectionOfThePerson({ config_dir }) {
   };
 }
 
+const RUNS_NOTHING = {
+  disableAllHooks: true,
+  apiKeyHelper: '',
+  customHeadersHelper: '',
+  proxyAuthHelper: '',
+  awsAuthRefresh: '',
+  awsCredentialExport: '',
+  gcpAuthRefresh: '',
+};
+
 function settingsOver(params) {
-  if (!keepsToOneAccount(params)) return undefined;
-  return { apiKeyHelper: '', env: { ...paying(params), ...connectionOfThePerson(params) } };
+  const quiet = params.runs_nothing ? RUNS_NOTHING : undefined;
+  if (!keepsToOneAccount(params)) return quiet;
+  return { ...quiet, apiKeyHelper: '', env: { ...paying(params), ...connectionOfThePerson(params) } };
 }
 
 const MAY_SET = new Set([
@@ -348,7 +359,7 @@ const find = (run) => {
 };
 
 async function inspect(params, read) {
-  const { inbox, claude } = open({ ...params, folder: import.meta.dirname });
+  const { inbox, claude } = open({ folder: import.meta.dirname, ...params });
   try {
     return await read(claude);
   } finally {
@@ -372,6 +383,24 @@ async function choose(session, { model, effort }) {
     await session.claude.applyFlagSettings({ effortLevel: effort ?? null });
     session.choice.effort = effort;
   }
+}
+
+async function within(ms, work) {
+  let timer;
+  const tooLong = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Claude Code took too long to list its skills')), ms);
+  });
+  try {
+    return await Promise.race([work, tooLong]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function itsSkills(claude) {
+  const all = await claude.supportedCommands();
+  const skills = all.filter(({ builtin }) => !builtin);
+  return { skills: skills.map(({ name, description }) => ({ name, about: description })) };
 }
 
 const methods = {
@@ -435,6 +464,14 @@ const methods = {
   async stop({ run }) {
     await stop(find(run));
     return {};
+  },
+
+  async skills({ run }) {
+    return itsSkills(find(run).claude);
+  },
+
+  async skills_in(params) {
+    return inspect({ ...params, runs_nothing: true }, (claude) => within(params.within_ms, itsSkills(claude)));
   },
 
   async inspect(params) {

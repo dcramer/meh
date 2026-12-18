@@ -81,6 +81,7 @@ actions!(
         GoIn,
         GoOut,
         Confirm,
+        Complete,
         Talk
     ]
 );

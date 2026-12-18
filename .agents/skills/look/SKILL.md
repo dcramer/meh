@@ -42,6 +42,8 @@ pictures. Do it before saying a change to a screen is done.
 - A web page never opens. `do` says which one would have.
 - With `--github`, `acme/skills`, `acme/runbooks` and `dana/dotfiles` can be added under Settings > Skills. The last has no
   skills. One skill of the first changes once you sign in to GitHub.
+- `$` and `/` list the skills that are on, and two of the project's own, `changelog` and `pr-writer`. Claude opens the one
+  a message starts with, and Codex says which it uses. Both are in the work behind the answer.
 - With `--github`, `LOOK_REPOS=130` gives the pretend account that many more repositories, and `LOOK_GITHUB=down` makes
   its lists fail.
 - The device shows how busy this computer really is. For another load, start it with `MEH_PRETEND_LOAD` set to a

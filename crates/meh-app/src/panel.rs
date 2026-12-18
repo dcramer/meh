@@ -679,6 +679,7 @@ impl Shell {
     }
 
     pub fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_skills(cx);
         if self.side.thread.is_none() || self.over.is_some() || self.setup.is_some() {
             return;
         }

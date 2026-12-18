@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { fix, kind, long, sleep, title } from './pretend.mjs';
+import { fix, kind, long, skills, sleep, title } from './pretend.mjs';
 
 if (process.argv.includes('--version')) {
   console.log('codex-cli 0.177.0');
@@ -12,6 +12,7 @@ if (process.argv.includes('--version')) {
 const send = (message) => process.stdout.write(JSON.stringify(message) + '\n');
 const folders = new Map();
 let made = 0;
+let packs = [];
 
 async function turn(threadId, id, input) {
   const notify = (method, params) => send({ method, params: { threadId, ...params } });
@@ -41,6 +42,8 @@ async function turn(threadId, id, input) {
     return end();
   }
   const what = kind(words);
+  const opened = skills(packs).filter(({ name }) => words.match(/\$[\w:-]+/g)?.includes(`$${name}`));
+  if (opened.length) await say(`Using ${opened.map(({ name }) => `\`${name}\``).join(' and ')}.`);
   await say("I'll run the tests first.");
   if (what === 'quick') return end();
   if (what === 'fail') return end({ status: 'failed', error: { message: 'The model is at capacity' } });
@@ -68,6 +71,13 @@ const methods = {
       { model: 'gpt-pretend', displayName: 'GPT', description: 'Most capable', isDefault: true, defaultReasoningEffort: 'medium', supportedReasoningEfforts: ['low', 'medium', 'high'].map((reasoningEffort) => ({ reasoningEffort })) },
     ],
     nextCursor: null,
+  }),
+  'skills/extraRoots/set'({ extraRoots }) {
+    packs = extraRoots.map(dirname);
+    return {};
+  },
+  'skills/list': () => ({
+    data: [{ skills: skills(packs).map(({ name, about }) => ({ name, description: about, scope: 'user', enabled: true })) }],
   }),
   'thread/start': open,
   'thread/resume': open,

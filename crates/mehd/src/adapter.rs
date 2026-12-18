@@ -8,6 +8,7 @@ pub mod codex;
 pub mod codex_session;
 mod plan;
 mod sessions;
+mod skills;
 pub mod terms;
 mod title;
 
@@ -23,6 +24,7 @@ use meh_proto::{
     id::{ProfileId, QuestionId, ThreadId},
     profile::{Account, Harness, Model},
     quota::Reading,
+    skills::Skill,
 };
 use serde_json::Value;
 use std::{
@@ -67,6 +69,8 @@ pub struct Capabilities {
 
 pub type Reply<'a, T, E = String> = Pin<Box<dyn Future<Output = Result<T, E>> + Send + 'a>>;
 
+pub type ItsSkills = Work<Result<Vec<Skill>, String>>;
+
 pub trait Agent: Send + Sync {
     fn session(&self) -> String;
     fn capabilities(&self) -> Capabilities;
@@ -80,6 +84,9 @@ pub trait Agent: Send + Sync {
     fn close(&self) -> Reply<'_, ()>;
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()>;
     fn answer(&self, question: QuestionId, answer: &str) -> Result<(), String>;
+    fn skills(&self) -> Option<ItsSkills> {
+        None
+    }
     fn is_signed_in(&self) -> bool {
         true
     }
@@ -249,6 +256,12 @@ pub trait Host: Send + Sync {
 
 pub type Work<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
+pub struct Looks {
+    pub profile: ProfileId,
+    pub folder: PathBuf,
+    pub packs: Vec<PathBuf>,
+}
+
 pub trait Launcher: Send + Sync {
     fn launch(&self, launch: Launch) -> Reply<'_, Running, NotStarted>;
     fn harness(&self, _: ProfileId) -> Option<Harness> {
@@ -260,6 +273,9 @@ pub trait Launcher: Send + Sync {
     fn set_profile(&self, id: ProfileId, harness: Harness, sign_in: SignIn);
     fn expect_sign_in(&self, _: ProfileId, _: Harness) {}
     fn inspect<'a>(&'a self, harness: Harness, sign_in: &'a SignIn) -> Reply<'a, Inspected>;
+    fn skills<'a>(&'a self, _: &'a Looks) -> Reply<'a, Vec<Skill>> {
+        Box::pin(async { Ok(vec![]) })
+    }
     fn check_key<'a>(&'a self, _: Harness, _: &'a str) -> Reply<'a, ()> {
         Box::pin(async { Ok(()) })
     }

@@ -4,7 +4,7 @@ pub mod plans;
 mod slots;
 
 use crate::{
-    adapter::Launcher,
+    adapter::{ItsSkills, Launcher},
     aside::Aside,
     log_error, now_ms,
     store::{
@@ -206,6 +206,7 @@ enum Command {
     },
     Record(EventKind),
     Note(String),
+    Skills(oneshot::Sender<Option<ItsSkills>>),
     Context {
         from: String,
         text: String,
@@ -861,6 +862,12 @@ impl Worker {
 
     pub async fn record(&self, thread: ThreadId, kind: EventKind) -> Result<()> {
         self.ask(thread, Command::Record(kind)).await
+    }
+
+    pub async fn skills(&self, thread: ThreadId) -> Option<ItsSkills> {
+        let (reply, answer) = oneshot::channel();
+        self.ask(thread, Command::Skills(reply)).await.ok()?;
+        answer.await.ok()?
     }
 
     pub async fn note(&self, thread: ThreadId, text: String) -> Result<()> {

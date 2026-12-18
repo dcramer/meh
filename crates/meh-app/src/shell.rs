@@ -1,7 +1,7 @@
 use crate::{
-    Back, CloseWindow, Confirm, Dismiss, Down, Forward, GoIn, GoOut, Jump, NewThread, NextThread,
-    NextWaiting, OpenSettings, Pick, PreviousThread, ShowKeys, Talk as TalkAction, ToggleSidebar,
-    ToggleTerminal, Up,
+    Back, CloseWindow, Complete, Confirm, Dismiss, Down, Forward, GoIn, GoOut, Jump, NewThread,
+    NextThread, NextWaiting, OpenSettings, Pick, PreviousThread, ShowKeys, Talk as TalkAction,
+    ToggleSidebar, ToggleTerminal, Up,
     archiving::Archiving,
     composer::Composer,
     edge::Held,
@@ -815,6 +815,9 @@ impl Shell {
     pub fn point_top(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let field = match &self.over {
             None => return self.point_main(window, cx),
+            Some(Over::List(list)) if matches!(list.kind, Kind::Skills) => {
+                return self.point_main(window, cx);
+            }
             Some(Over::List(list)) => list.field.clone(),
             Some(Over::Dialog(dialog)) => dialog.field.clone(),
             Some(Over::Leaving { .. } | Over::Notifications(_)) => None,
@@ -1793,6 +1796,7 @@ impl Render for Shell {
                 shell.pick_by_key(*key, window, cx)
             }))
             .on_action(cx.listener(|shell, _: &Confirm, window, cx| shell.take_choice(window, cx)))
+            .on_action(cx.listener(|shell, _: &Complete, window, cx| shell.complete(window, cx)))
             .capture_any_mouse_down(cx.listener(|shell, _, _, cx| {
                 shell.is_used(cx);
                 shell.let_go_of_page(cx);

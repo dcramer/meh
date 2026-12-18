@@ -18,6 +18,22 @@ export function fix(folder) {
   fs.writeFileSync(file, text.replace('a - b', 'a + b'));
 }
 
+const own = [
+  { name: 'changelog', about: 'Writes what changed since the last release, for the people who use it.' },
+  { name: 'pr-writer', about: 'How this project describes its pull requests.' },
+];
+
+export function skills(packs = []) {
+  const named = packs.flatMap((pack) => {
+    const { name: from } = JSON.parse(fs.readFileSync(join(pack, 'plugin.json'), 'utf8'));
+    return fs.readdirSync(join(pack, 'skills')).map((name) => {
+      const text = fs.readFileSync(join(pack, 'skills', name, 'SKILL.md'), 'utf8');
+      return { name: `${from}:${name}`, about: /^description: (.+)$/m.exec(text)[1] };
+    });
+  });
+  return [...own, ...named];
+}
+
 export const long = [
   '## What it does\n\n`add` takes **two numbers** and gives back their difference, which is [not what adding is](https://example.com).',
   '- The function is in `calc.py`\n- Its test is in `test_calc.py`\n  - which fails\n\n1. Fix it\n2. Run the test again',

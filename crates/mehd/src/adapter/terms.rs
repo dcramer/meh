@@ -11,6 +11,7 @@ pub const CODEX: Rules = &[
     ("hooks/list", &["cwds"]),
     ("model/list", &["cursor"]),
     ("skills/extraRoots/set", &["extraRoots"]),
+    ("skills/list", &["cwds"]),
     (
         "thread/start",
         &[

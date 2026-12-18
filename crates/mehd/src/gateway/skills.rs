@@ -1,4 +1,3 @@
-mod about;
 mod archive;
 
 use super::{

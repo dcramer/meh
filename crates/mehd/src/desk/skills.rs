@@ -1,19 +1,20 @@
 use super::Desk;
 use crate::{
+    adapter::Looks,
     home::Home,
     log_error, now_ms,
-    packs::{Pack, is_a_sum, sum_of},
+    packs::{Pack, about::shortened, is_a_sum, sum_of},
     passage::Way,
 };
-use meh_link::shared::State;
+use meh_link::{api::for_worker, shared::State};
 use meh_proto::{
     id::{ProjectId, ThreadId},
-    skills::{Picked, pack_name},
+    skills::{Picked, Skill, pack_name},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io,
     path::{Path, PathBuf},
     sync::Mutex,
@@ -21,6 +22,7 @@ use std::{
 };
 
 const FETCH: Duration = Duration::from_secs(30);
+const LIST: Duration = Duration::from_secs(30);
 const KEEP_UNUSED: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 pub const KNOWN: &str = "skills";
 const USED: &str = ".used";
@@ -186,22 +188,18 @@ impl Desk {
     }
 
     pub async fn skills(&self, thread: ThreadId) -> Vec<PathBuf> {
-        let Ok(project) = self.0.worker.project(thread) else {
-            return vec![];
-        };
-        let wanted = self
-            .0
-            .skills
-            .known
-            .lock()
-            .unwrap()
-            .wanted
-            .get(&project)
-            .cloned();
+        match self.0.worker.project(thread) {
+            Ok(project) => self.packs(project).await,
+            Err(_) => vec![],
+        }
+    }
+
+    async fn packs(&self, project: ProjectId) -> Vec<PathBuf> {
+        let known = self.0.skills.known.lock().unwrap().clone();
         let way = self.0.way.lock().unwrap().clone();
         let mut ready = vec![];
-        for wanted in wanted.into_iter().flatten() {
-            match self.0.skills.ready(&wanted, way.as_ref()).await {
+        for wanted in known.wanted.get(&project).into_iter().flatten() {
+            match self.0.skills.ready(wanted, way.as_ref()).await {
                 Ok(folder) => ready.push(folder),
                 Err(error) => tracing::warn!(
                     "exception.message" = %error, "a thread starts without some of its skills"
@@ -209,6 +207,48 @@ impl Desk {
             }
         }
         ready
+    }
+
+    async fn ask_a_new_agent(&self, of: for_worker::Skills) -> Result<Vec<Skill>, String> {
+        let worktree = of
+            .thread
+            .and_then(|thread| self.0.worker.local(thread).ok());
+        let worktree = worktree.map(|local| local.worktree.path);
+        let checkout = || {
+            let held = self.0.held.lock().unwrap();
+            held.checkouts.get(&of.project).cloned()
+        };
+        let folder = worktree.filter(|path| path.is_dir()).or_else(checkout);
+        let looks = Looks {
+            profile: of.profile,
+            folder: folder.unwrap_or_else(|| self.0.home.0.clone()),
+            packs: self.packs(of.project).await,
+        };
+        self.0.launcher.skills(&looks).await
+    }
+
+    pub(super) async fn list_skills(&self, of: for_worker::Skills) -> Result<Vec<Skill>, String> {
+        let list = async {
+            let its_agents = match of.thread {
+                Some(thread) => self.0.worker.skills(thread).await,
+                None => None,
+            };
+            match its_agents {
+                Some(skills) => skills.await,
+                None => self.ask_a_new_agent(of).await,
+            }
+        };
+        let listed = tokio::time::timeout(LIST, list).await;
+        let listed = listed.map_err(|_| "the agent took too long to list its skills")??;
+        let mut names = BTreeSet::new();
+        let first = listed
+            .into_iter()
+            .filter(|its| names.insert(its.name.clone()));
+        let short = first.map(|its| Skill {
+            about: shortened(&its.about),
+            ..its
+        });
+        Ok(short.collect())
     }
 }
 
