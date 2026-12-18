@@ -11,4 +11,5 @@ exports:
       - _IORegistryEntryGetName
       - _IOServiceGetMatchingServices
       - _IOServiceMatching
+      - _kIOMasterPortDefault
 ...
