@@ -11,9 +11,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const CLAUDE_CODE: &str = "Claude Code's settings";
-pub const CODEX: &str = "Codex's settings";
-pub const IN_REPOSITORY: &str = ".mcp.json";
+const CLAUDE_CODE: &str = FoundServer::CLAUDE_CODE;
+const CODEX: &str = FoundServer::CODEX;
+const IN_REPOSITORY: &str = FoundServer::IN_REPOSITORY;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
@@ -120,15 +120,26 @@ fn add(
         let Some((server, secrets)) = read(entry).filter(|(server, _)| !is_meh(server)) else {
             continue;
         };
+        let has_a_value = |name: &String| secrets.get(name).is_some_and(|its| !its.is_empty());
+        let mut unset = names(&server);
+        unset.retain(|name| !has_a_value(name));
         let is = FoundServer {
             id: id(name, &server, project),
             name: name.clone(),
             server,
             from: from.to_owned(),
             project,
+            unset,
         };
         let secrets = Lent(secrets);
         all.push(Found { is, secrets });
+    }
+}
+
+fn names(server: &McpServer) -> BTreeSet<String> {
+    match server {
+        McpServer::Command { secrets, .. } => secrets.iter().cloned().collect(),
+        McpServer::Http { secrets, .. } => secrets.values().cloned().collect(),
     }
 }
 
@@ -273,6 +284,14 @@ mod tests {
         assert_eq!(found[0].secrets.0["X-Key"], "hush");
         assert_eq!(found[1].secrets.0["TOKEN"], "hush");
         assert!(found[4].secrets.0.is_empty(), "it only names a variable");
+        let unset = found
+            .iter()
+            .map(|it| it.is.unset.iter().collect::<Vec<_>>());
+        let unset: Vec<_> = unset.collect();
+        assert_eq!(
+            unset,
+            [vec![], vec![], vec![], vec!["SEARCH_KEY"], vec!["URL"]]
+        );
         let McpServer::Http { secrets, .. } = &found[3].is.server else {
             panic!("an address");
         };

@@ -10,13 +10,13 @@ use crate::{
     rows::{Head, Row, failed, group, needs_you, panel},
     settings::search::Search,
     setup::Setup,
-    shell::Shell,
+    shell::{At, Shell},
     ui::{self, Weight, field, mono, sentence},
 };
 use gpui_kit::*;
 use lines::{Mine, Pointed};
 use meh_client::{
-    connectors::{self, Found, Row as Connector, Shown},
+    connectors::{self, Found, GitHub, Row as Connector, Shown},
     link::Link,
     popular, servers,
     sidebar::Page,
@@ -138,7 +138,7 @@ impl Shell {
         });
         let github = &shown.github;
         let has_github =
-            github.is_yours && search.finds(popular::GITHUB.name, &[Some(github.about)]);
+            github.is_yours && search.finds(popular::GITHUB.name, &[Some(&inside_github(github))]);
         let github = has_github.then(|| self.github_row(github, cx));
         let rows = shown.yours.into_iter();
         let rows = rows.map(|it| self.render_connector_line(it, cx));
@@ -199,8 +199,8 @@ impl Shell {
         if let Some(why) = it.wants_sign_in {
             let is_waiting = self.fields.connectors.is_signing_in(id);
             let words = if is_waiting { WAITING } else { why };
-            let sign_in = self.connector_sign_in(id, cx);
-            let row = Row::new(words).lead(needs_you(cx)).control(sign_in);
+            let sign_in = (!it.takes_a_token).then(|| self.connector_sign_in(id, cx));
+            let row = Row::new(words).lead(needs_you(cx)).show_some(sign_in);
             rows.push(row.render(cx));
         }
         for problem in problems {
@@ -286,6 +286,10 @@ impl Shell {
             setup.trouble = Some("That isn't a command or an address.".into());
             return cx.notify();
         };
+        let (name, server) = match popular::known(&server) {
+            Some(it) => (it.name.to_owned(), it.server()),
+            None => (name, server),
+        };
         let group = setup.group.take();
         self.close_setup(window, cx);
         self.set_up_connector(name, server, group, Key::None, window, cx);
@@ -305,6 +309,7 @@ impl Shell {
         let name = connectors::free_name(index, &self.fields.connectors.just_added, &name);
         let id = ConnectorId::made_at(meh_client::now_ms());
         let signs_in = matches!(server, McpServer::Http { sign_in: true, .. });
+        let is_githubs = popular::takes_a_token(&server);
         let mut ops = vec![Op::Connector {
             id,
             name: name.clone(),
@@ -340,7 +345,12 @@ impl Shell {
         } else {
             self.try_connector_after(id, work, window, cx);
         }
-        self.stand_at(Mine::Connector(id), window, cx);
+        let is_inside_github = is_githubs && self.at == At::Settings(Page::Connectors);
+        let there = match is_inside_github {
+            true => Mine::GitHub,
+            false => Mine::Connector(id),
+        };
+        self.stand_at(there, window, cx);
     }
 
     fn try_connector_after(
@@ -587,7 +597,7 @@ impl Shell {
                 };
                 let connectors = &shell.hub.read(cx).index.state.connectors;
                 let value = match connectors.get(&id) {
-                    Some(it) => popular::as_sent(&it.server, value),
+                    Some(it) => popular::as_sent(&it.server, &name, value),
                     None => value,
                 };
                 Answer::Waits(Wait {
@@ -602,6 +612,13 @@ impl Shell {
             cx,
         );
     }
+}
+
+fn inside_github(github: &GitHub) -> String {
+    let tools = github.tools.iter();
+    let tools = tools.flat_map(|it| [&*it.name, &*it.address]);
+    let all = std::iter::once(github.about).chain(tools);
+    all.collect::<Vec<_>>().join(" ")
 }
 
 fn signing_in(server: &McpServer) -> Option<McpServer> {
@@ -675,7 +692,22 @@ fn lost(error: std::io::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_link::api::Index;
     use std::prelude::v1::test;
+
+    #[test]
+    fn a_search_finds_what_is_inside_github() {
+        let added = Added {
+            name: "acme-code".into(),
+            server: popular::GITHUB.server(),
+            group: None,
+        };
+        let added = [(ConnectorId::made_at(1), added)];
+        let shown = connectors::shown(&Index::default(), &BTreeMap::new(), &added);
+        let words = inside_github(&shown.github);
+        assert!(words.contains("acme-code") && words.contains("api.githubcopilot.com"));
+        assert!(words.contains(shown.github.about));
+    }
 
     #[test]
     fn a_key_takes_the_place_of_a_sign_in() {

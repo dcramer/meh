@@ -56,7 +56,7 @@ impl Shell {
         let its = &self.fields.connectors;
         let github = &shown.github;
         let yours = github.tools.iter().chain(&shown.yours).map(|it| {
-            let buttons = (its.is_signing_in(it.id), it.wants_sign_in.is_some());
+            let buttons = (its.is_signing_in(it.id), self.can_sign_in(it));
             (it.id, buttons, self.can_be_taken_away(it))
         });
         let offers = shown.offers.iter().chain(&github.offers);
@@ -97,28 +97,14 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let id = it.id;
-        let its = &self.fields.connectors;
         let key = |what: &str| SharedString::from(format!("{what}-{id}"));
-        let is_new = its.just_added.iter().any(|(new, _)| *new == id);
-        let problem = its.problems_of(&it).into_iter().next();
-        let spinner = || ui::spinner(key("busy"), &look(cx));
+        let problem = self.fields.connectors.problems_of(&it).into_iter().next();
         let row = Row::new(it.name.clone()).short();
-        let row = match (it.wants_sign_in, &problem) {
-            _ if its.is_signing_in(id) => row.lead(spinner()).detail(WAITING),
-            _ if its.is_busy_with(id) => row.lead(spinner()).detail("Checking"),
-            (Some(why), _) => row.lead(needs_you(cx)).detail(why),
-            (None, Some(problem)) => {
-                let mark = ui::icon("x").text_color(look(cx).failed);
-                row.lead(mark).detail(problem)
-            }
-            (None, None) if is_new => {
-                let tick = ui::icon("check").text_color(look(cx).quiet);
-                row.lead(motion::pop(tick, key("added"), cx))
-                    .detail("Added")
-            }
-            (None, None) => row.icon("plug", cx),
+        let row = match self.standing(&it, cx) {
+            Some((mark, words)) => row.lead(mark).detail(words),
+            None => row.icon("plug", cx),
         };
-        let signs_in = its.is_signing_in(id) || it.wants_sign_in.is_some();
+        let signs_in = self.can_sign_in(&it);
         let sign_in = signs_in.then(|| self.connector_sign_in(id, cx));
         let take_away = self
             .can_be_taken_away(&it)
@@ -137,7 +123,10 @@ impl Shell {
                     }
                 }),
             );
-        let row = if is_new { row.arrives(key("new")) } else { row };
+        let row = match self.is_new(id) {
+            true => row.arrives(key("new")),
+            false => row,
+        };
         let row = row.render(cx).children(self.brings_into_view(mine));
         match problem {
             Some(problem) => row.tooltip(ui::tip(problem, &self.holes)),
@@ -145,14 +134,45 @@ impl Shell {
         }
     }
 
-    fn can_be_taken_away(&self, it: &Connector) -> bool {
+    pub(super) fn standing(&self, it: &Connector, cx: &App) -> Option<(AnyElement, SharedString)> {
         let its = &self.fields.connectors;
-        let is_new = its.just_added.iter().any(|(new, _)| *new == it.id);
-        let has_failed = !its.problems_of(it).is_empty();
-        !its.is_busy_with(it.id) && (it.was_never_signed_in || (is_new && has_failed))
+        let key = |what: &str| SharedString::from(format!("{what}-{}", it.id));
+        let spinner = || ui::spinner(key("busy"), &look(cx));
+        let problem = its.problems_of(it).into_iter().next();
+        Some(match (it.wants_sign_in, problem) {
+            _ if its.is_signing_in(it.id) => (spinner(), WAITING.into()),
+            _ if its.is_busy_with(it.id) => (spinner(), "Checking".into()),
+            (Some(why), _) => (needs_you(cx).into_any_element(), why.into()),
+            (None, Some(problem)) => {
+                let mark = ui::icon("x").text_color(look(cx).failed);
+                (mark.into_any_element(), problem.into())
+            }
+            (None, None) if self.is_new(it.id) => {
+                let tick = ui::icon("check").text_color(look(cx).quiet);
+                (motion::pop(tick, key("added"), cx), "Added".into())
+            }
+            (None, None) => return None,
+        })
     }
 
-    fn brings_into_view(&self, it: Mine) -> Option<impl IntoElement> {
+    fn is_new(&self, id: ConnectorId) -> bool {
+        let mut new = self.fields.connectors.just_added.iter();
+        new.any(|(new, _)| *new == id)
+    }
+
+    fn can_sign_in(&self, it: &Connector) -> bool {
+        let is_signing_in = self.fields.connectors.is_signing_in(it.id);
+        is_signing_in || (it.wants_sign_in.is_some() && !it.takes_a_token)
+    }
+
+    fn can_be_taken_away(&self, it: &Connector) -> bool {
+        let its = &self.fields.connectors;
+        let waits_or_failed = it.wants_sign_in.is_some() || !its.problems_of(it).is_empty();
+        !its.is_busy_with(it.id)
+            && (it.was_never_signed_in || (self.is_new(it.id) && waits_or_failed))
+    }
+
+    pub(super) fn brings_into_view(&self, it: Mine) -> Option<impl IntoElement> {
         let pointed = self.fields.connectors.pointed.as_ref();
         let pointed = pointed.filter(|pointed| pointed.at == it && !pointed.is_in_view.get())?;
         let is_in_view = pointed.is_in_view.clone();

@@ -21,7 +21,13 @@ use meh_client::link::Asked;
 use meh_client::pleasantries::{Moment, say};
 use meh_client::sidebar::State;
 use meh_proto::{id::ThreadId, profile::Harness};
-use std::{cell::Cell, cmp::Reverse, ops::Range, rc::Rc, time::Duration};
+use std::{
+    cell::Cell,
+    cmp::Reverse,
+    ops::Range,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 pub type Then = Rc<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
 pub type Submit = Rc<dyn Fn(&mut Shell, String, &mut Window, &mut Context<Shell>) -> Answer>;
@@ -224,6 +230,7 @@ enum Level {
 const LIKELY: usize = 5;
 const FEW_ROWS: Pixels = px(165.);
 const FEW_TALL_ROWS: Pixels = px(286.);
+const TOO_SOON_TO_HAVE_READ: Duration = Duration::from_millis(600);
 const OPENS_AFTER: Duration = Duration::from_millis(80);
 const WAITS_ON_THE_WAY_IN: Duration = Duration::from_millis(250);
 
@@ -236,10 +243,18 @@ pub struct Dialog {
     other: Other,
     removes: bool,
     also: Option<Also>,
+    read_first: Option<Instant>,
     pub button: String,
     pub then: Submit,
     trouble: Option<String>,
     waits: bool,
+}
+
+impl Dialog {
+    fn just_opened(&self) -> bool {
+        let opened = self.read_first;
+        opened.is_some_and(|opened| opened.elapsed() < TOO_SOON_TO_HAVE_READ)
+    }
 }
 
 pub struct Also {
@@ -558,6 +573,7 @@ impl Shell {
             other: Other::Cancel,
             removes: false,
             also: None,
+            read_first: None,
             button: button.into(),
             then: Rc::new(move |shell, _, window, cx| {
                 run(shell, window, cx);
@@ -583,6 +599,12 @@ impl Shell {
         self.confirm_with(title, text, commands, button, run, window, cx);
         if let Some(Over::Dialog(dialog)) = &mut self.over {
             dialog.removes = true;
+        }
+    }
+
+    pub fn has_to_be_read_first(&mut self) {
+        if let Some(Over::Dialog(dialog)) = &mut self.over {
+            dialog.read_first = Some(Instant::now());
         }
     }
 
@@ -660,6 +682,7 @@ impl Shell {
             other: Other::Cancel,
             removes: false,
             also: None,
+            read_first: None,
             button: button.into(),
             then: Rc::new(move |shell, typed, window, cx| run(shell, typed, window, cx).into()),
             trouble: None,
@@ -780,7 +803,7 @@ impl Shell {
             .field
             .as_ref()
             .map(|field| field.read(cx).value().trim().to_owned());
-        if dialog.waits || typed.as_ref().is_some_and(String::is_empty) {
+        if dialog.waits || dialog.just_opened() || typed.as_ref().is_some_and(String::is_empty) {
             return;
         }
         let Some(Over::Dialog(mut dialog)) = self.over.take() else {
@@ -1381,7 +1404,13 @@ impl Shell {
                             .on_click(cx.listener(|shell, _, window, cx| shell.agree(window, cx))),
                     ),
             )
-            .on_mouse_down_out(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)));
+            .on_mouse_down_out(cx.listener(|shell, _, window, cx| {
+                let just_opened =
+                    matches!(&shell.over, Some(Over::Dialog(dialog)) if dialog.just_opened());
+                if !just_opened {
+                    shell.dismiss(window, cx);
+                }
+            }));
         let box_ = ui::float(box_, ("dialog", dialog.opened), &self.holes, cx);
         centred(px(160.), box_).into_any_element()
     }

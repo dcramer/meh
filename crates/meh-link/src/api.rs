@@ -808,6 +808,18 @@ pub struct FoundServer {
     pub from: String,
     #[serde(default)]
     pub project: Option<ProjectId>,
+    #[serde(default)]
+    pub unset: BTreeSet<String>,
+}
+
+impl FoundServer {
+    pub const CLAUDE_CODE: &str = "Claude Code's settings";
+    pub const CODEX: &str = "Codex's settings";
+    pub const IN_REPOSITORY: &str = ".mcp.json";
+
+    pub fn is_from_own_settings(&self) -> bool {
+        [Self::CLAUDE_CODE, Self::CODEX].contains(&&*self.from)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

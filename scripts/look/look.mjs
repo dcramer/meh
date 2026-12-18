@@ -25,7 +25,8 @@ const USAGE = `./dev look start            build meh and open it as someone new 
   --connectors              the popular connectors answer. A sign-in is approved after 8 seconds, but
                             Notion says no and Neon is down. GitHub takes a token like github_pat_1
   --found linear,github     what Claude Code already has: any of linear, sentry, github and tickets, or
-                            none. Without this it's tickets, and calc has one of its own
+                            none. board and posthog are in calc's repository, and posthog only has that
+                            name. Without this it's tickets and board
   --asks                    a build that has somewhere to report to, so setup asks about it
 ./dev look do <step>...     use it, then take a picture
 ./dev look see              what can be clicked now
@@ -141,11 +142,13 @@ function furnish({ agents, look, wsl, ssh, projects, found, connectors: hasConne
     connectors.certify(base);
     put(join(base, 'bin/npx'), `#!/bin/sh\nexec ${node} "${join(here, 'tickets.mjs')}"\n`, 0o755);
   }
-  put(join(home, '.claude.json'), JSON.stringify({ mcpServers: Object.fromEntries((found ?? ['tickets']).map((name) => [name, connectors.FOUND[name]])), projects: workedIn }));
+  const isFound = found ?? ['tickets', 'board'];
+  const servers = (all, more) => JSON.stringify({ mcpServers: Object.fromEntries(Object.entries(all).filter(([name]) => isFound.includes(name))), ...more });
+  put(join(home, '.claude.json'), servers(connectors.FOUND, { projects: workedIn }));
   put(join(home, '.meh/app/app.json'), JSON.stringify({ look, window: { bounds: [-2, 0, width, height] } }));
   put(join(home, '.gitconfig'), '[user]\n\tname = You\n\temail = you@example.com\n[init]\n\tdefaultBranch = main\n');
   put(join(home, 'code/calc/calc.py'), 'def add(a, b):\n    return a - b\n');
-  if (!found) put(join(home, 'code/calc/.mcp.json'), JSON.stringify({ mcpServers: { board: { command: 'tickets', args: ['board'] } } }));
+  if (isFound.some((name) => connectors.IN_REPOSITORY[name])) put(join(home, 'code/calc/.mcp.json'), servers(connectors.IN_REPOSITORY));
   put(
     join(home, 'code/calc/test_calc.py'),
     'import unittest\n\nfrom calc import add\n\n\nclass Add(unittest.TestCase):\n' +
@@ -475,7 +478,8 @@ async function start([app, mehd, ...options]) {
   if (!wanted.ssh.every((name) => /^[\w.@-]+$/.test(name))) fail('--ssh is names of devices, with commas between them');
   if (wanted.many && !/^[1-9]\d*$/.test(wanted.many)) fail('--many is a number');
   if (wanted.reach && !['itself', 'network', 'anywhere'].includes(wanted.reach)) fail('--reach is itself, network or anywhere');
-  if (!(wanted.found ?? []).every((name) => Object.hasOwn(connectors.FOUND, name))) fail(`--found is ${Object.keys(connectors.FOUND).join(', ')}, with commas between them, or none`);
+  const canBeFound = Object.keys({ ...connectors.FOUND, ...connectors.IN_REPOSITORY });
+  if (!(wanted.found ?? []).every((name) => canBeFound.includes(name))) fail(`--found is ${canBeFound.join(', ')}, with commas between them, or none`);
   if (ready && wanted.agents.includes('none')) fail('--ready needs an agent');
 
   await stop();

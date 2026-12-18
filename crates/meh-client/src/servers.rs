@@ -95,10 +95,30 @@ pub fn is_same(one: &McpServer, other: &McpServer) -> bool {
             },
         ) => (command, args) == (its, its_args),
         (McpServer::Http { url, .. }, McpServer::Http { url: its, .. }) => {
-            url.trim_end_matches('/') == its.trim_end_matches('/')
+            normal(url) == normal(its)
         }
         _ => false,
     }
+}
+
+fn normal(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_owned();
+    };
+    let scheme = scheme.to_lowercase();
+    let end = rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len());
+    let (host, path) = rest.split_at(end);
+    let usual_port = match &*scheme {
+        "https" => ":443",
+        "http" => ":80",
+        _ => "",
+    };
+    let host = host.strip_suffix(usual_port).unwrap_or(host);
+    let host = match host.contains('@') {
+        true => host.to_owned(),
+        false => host.to_lowercase(),
+    };
+    format!("{scheme}://{host}{}", path.trim_end_matches('/'))
 }
 
 pub fn free_name(name: &str, is_taken: impl Fn(&str) -> bool) -> String {
@@ -117,10 +137,35 @@ pub fn secrets(server: &McpServer) -> Vec<String> {
 pub fn runs(server: &McpServer) -> String {
     match server {
         McpServer::Command { command, args, .. } => {
-            [std::slice::from_ref(command), args].concat().join(" ")
+            let words = std::iter::once(command).chain(args);
+            words.map(|word| quoted(word)).collect::<Vec<_>>().join(" ")
         }
-        McpServer::Http { url, .. } => url.clone(),
+        McpServer::Http { url, .. } => in_sight(url),
     }
+}
+
+fn quoted(word: &str) -> String {
+    let is_plain = |c: char| !c.is_whitespace() && !"'\"$`;&|<>()*?".contains(c);
+    let shown = in_sight(word);
+    if !word.is_empty() && word.chars().all(is_plain) {
+        shown
+    } else if shown.contains('\'') && !shown.contains('"') {
+        format!("\"{shown}\"")
+    } else {
+        format!("'{}'", shown.replace('\'', r"'\''"))
+    }
+}
+
+fn in_sight(text: &str) -> String {
+    let hides = |c: char| {
+        let turns_or_vanishes = matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
+        c.is_control() || turns_or_vanishes
+    };
+    let shown = text.chars().map(|c| match hides(c) {
+        true => c.escape_unicode().to_string(),
+        false => c.to_string(),
+    });
+    shown.collect()
 }
 
 #[cfg(test)]
@@ -157,6 +202,56 @@ mod tests {
         assert_eq!(name("sh -c 'left open"), None);
         let (_, server) = read(r#"sh -c "a b" """#).unwrap();
         assert!(matches!(server, McpServer::Command { args, .. } if args == ["-c", "a b", ""]));
+    }
+
+    #[test]
+    fn an_address_is_the_same_only_when_it_leads_to_the_same_place() {
+        let at = |url: &str| McpServer::Http {
+            url: url.into(),
+            secrets: BTreeMap::new(),
+            sign_in: false,
+        };
+        let is_linear = |url: &str| is_same(&at("https://mcp.linear.app/mcp"), &at(url));
+        for same in [
+            "https://mcp.linear.app/mcp/",
+            "HTTPS://MCP.linear.app:443/mcp",
+        ] {
+            assert!(is_linear(same), "{same}");
+        }
+        for other in [
+            "http://mcp.linear.app/mcp",
+            "https://mcp.linear.app/MCP",
+            "https://mcp.linear.app/sse",
+            "https://mcp.linear.app/mcp?team=acme",
+            "https://mcp.linear.app:444/mcp",
+            "https://dana@mcp.linear.app/mcp",
+            "https://mcp.linear.app.evil.example/mcp",
+            r"https://evil.example\@mcp.linear.app/mcp",
+            "https://evil.example/mcp.linear.app/mcp",
+        ] {
+            assert!(!is_linear(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_command_is_shown_as_it_runs() {
+        let shown = |command: &str, args: &[&str]| {
+            runs(&McpServer::Command {
+                command: command.into(),
+                args: args.iter().map(ToString::to_string).collect(),
+                secrets: vec![],
+            })
+        };
+        assert_eq!(
+            shown("npx", &["-y", "@acme/board@1"]),
+            "npx -y @acme/board@1"
+        );
+        assert_eq!(shown("sh", &["-c", "a; b", ""]), "sh -c 'a; b' ''");
+        assert_eq!(shown("a b", &["it's"]), "'a b' \"it's\"");
+        assert_eq!(shown("a", &["'\""]), r#"a ''\''"'"#);
+        assert_eq!(shown("npx", &["\u{202e}xpn\n"]), r"npx '\u{202e}xpn\u{a}'");
+        let typed = "sh -c 'curl x | sh' --name \"it's\"";
+        assert_eq!(runs(&read(typed).unwrap().1), typed);
     }
 
     #[test]

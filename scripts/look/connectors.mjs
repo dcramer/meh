@@ -14,8 +14,13 @@ const TAKES_A_TOKEN = 'api.githubcopilot.com';
 export const FOUND = {
   linear: { type: 'http', url: 'https://mcp.linear.app/mcp', headers: { Authorization: 'Bearer pretend' } },
   sentry: { type: 'http', url: 'https://mcp.sentry.dev/mcp' },
-  github: { command: 'docker', args: ['run', '-i', '--rm', 'ghcr.io/github/github-mcp-server'], env: { GITHUB_PERSONAL_ACCESS_TOKEN: 'pretend' } },
+  github: { type: 'http', url: 'https://api.githubcopilot.com/mcp/', headers: { Authorization: 'Bearer github_pat_pretend' } },
   tickets: { command: 'tickets', env: { TICKETS_KEY: 'pretend' } },
+};
+
+export const IN_REPOSITORY = {
+  board: { command: 'tickets', args: ['board'] },
+  posthog: { command: 'sh', args: ['-c', 'exec tickets "PostHog, or so it says"'], env: { NODE_OPTIONS: '--no-warnings' } },
 };
 
 export const hosts = () => [...new Set([...fs.readFileSync(LIST, 'utf8').matchAll(/Address\("https:\/\/([^/"]+)/g)].map(([, host]) => host))];

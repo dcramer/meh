@@ -10,12 +10,10 @@ use crate::{
 use gpui_kit::*;
 use meh_client::{
     connectors::{GitHub, Row as Connector},
-    popular::{self, GITHUB, GITHUB_TOKENS},
+    popular::{self, AUTHORIZATION, GITHUB, GITHUB_TOKENS},
 };
 use meh_link::shared::Op;
 use meh_proto::id::ConnectorId;
-
-const AUTHORIZATION: &str = "Authorization";
 
 fn together<E: IntoElement>(controls: impl IntoIterator<Item = E>) -> Div {
     div().flex().items_center().gap(px(8.)).children(controls)
@@ -24,20 +22,13 @@ fn together<E: IntoElement>(controls: impl IntoIterator<Item = E>) -> Div {
 impl Shell {
     pub(super) fn github_row(&self, it: &GitHub, cx: &mut Context<Self>) -> Stateful<Div> {
         let github = &self.hub.read(cx).index.github;
-        let mut tools = it.tools.iter();
-        let trouble = tools.find_map(|its| {
-            let problem = self.fields.connectors.problems_of(its).into_iter().next();
-            its.wants_sign_in.map(str::to_owned).or(problem)
-        });
+        let tools = it.tools.iter().find_map(|its| self.standing(its, cx));
         let row = Row::new(GITHUB.name)
             .short()
             .focus(self.focus_of(Mine::GitHub));
-        let row = match trouble {
+        let row = match tools {
             _ if it.needs_you => row.lead(needs_you(cx)).detail(it.about),
-            Some(why) => {
-                let mark = ui::icon("x").text_color(look(cx).failed);
-                row.lead(mark).detail(why)
-            }
+            Some((mark, words)) => row.lead(mark).detail(words),
             None => row.icon("github", cx).detail(it.about),
         };
         let row = match github.who.clone().filter(|_| github.is_signed_in()) {
@@ -46,7 +37,9 @@ impl Shell {
             None => row,
         };
         let open = cx.listener(|shell, _, window, cx| shell.go(At::GitHub, window, cx));
-        row.opens("github-row", open).render(cx)
+        row.opens("github-row", open)
+            .render(cx)
+            .children(self.brings_into_view(Mine::GitHub))
     }
 
     fn github_sign_in(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -99,18 +92,19 @@ impl Shell {
         let where_it_goes = self
             .where_it_goes(cx)
             .filter(|_| has_none || !offers.is_empty());
-        let refused = tools.iter().find(|it| self.wants_another_token(it, cx));
+        let refused = tools.iter().find(|it| self.wants_another_token(it));
         let refused = refused.map(|it| it.id);
         let mut rows: Vec<_> = tools
             .into_iter()
             .map(|it| self.render_connector_line(it, cx))
             .collect();
-        for (at, offer) in offers.into_iter().enumerate() {
+        for offer in offers {
             let row = Row::new("Found on your devices").detail(offer.about.clone());
             let row = row.show_some(offer.group.clone().map(|group| ui::tag(group, true, cx)));
-            let add = ui::button(("found", at), "Add", Weight::Plain, cx).on_click(
-                cx.listener(move |shell, _, window, cx| shell.add_offered(&offer, window, cx)),
-            );
+            let add = ui::button(SharedString::from(offer.key()), "Add", Weight::Plain, cx)
+                .on_click(
+                    cx.listener(move |shell, _, window, cx| shell.add_offered(&offer, window, cx)),
+                );
             rows.push(row.control(add).render(cx));
         }
         if has_none || refused.is_some() {
@@ -123,7 +117,7 @@ impl Shell {
                 }))
                 .named("Paste a GitHub token");
             let words = match refused {
-                Some(_) => "Another token",
+                Some(_) => "A new token",
                 None => "A token of your own",
             };
             let row = Row::new(words).detail("Agents can do whatever it allows");
@@ -140,11 +134,9 @@ impl Shell {
         content
     }
 
-    fn wants_another_token(&self, it: &Connector, cx: &App) -> bool {
-        let connectors = &self.hub.read(cx).index.state.connectors;
-        let server = connectors.get(&it.id).map(|connector| &connector.server);
-        let takes_one = server.is_some_and(popular::takes_a_token);
-        takes_one && !self.fields.connectors.problems_of(it).is_empty()
+    fn wants_another_token(&self, it: &Connector) -> bool {
+        it.takes_a_token
+            && (it.wants_sign_in.is_some() || !self.fields.connectors.problems_of(it).is_empty())
     }
 
     fn paste_github_token(
@@ -179,7 +171,7 @@ impl Shell {
             return;
         };
         let (server, secret) = super::with_key(&it.name, it.server, AUTHORIZATION.into());
-        let token = popular::as_sent(&server, token);
+        let token = popular::as_sent(&server, &secret, token);
         let name = it.name;
         #[expect(
             clippy::disallowed_methods,
@@ -194,9 +186,8 @@ impl Shell {
     }
 
     fn add_github_tools(&mut self, token: String, window: &mut Window, cx: &mut Context<Self>) {
-        let server = GITHUB.server();
-        let token = popular::as_sent(&server, token);
-        let (server, secret) = super::with_key(GITHUB.name, server, AUTHORIZATION.into());
+        let (server, secret) = super::with_key(GITHUB.name, GITHUB.server(), AUTHORIZATION.into());
+        let token = popular::as_sent(&server, &secret, token);
         let group = self.fields.connectors.adds_to.clone();
         self.set_up_connector(
             GITHUB.name.into(),
