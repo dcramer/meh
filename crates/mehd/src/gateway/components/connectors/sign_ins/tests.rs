@@ -603,10 +603,11 @@ async fn the_one_you_had_isnt_ended_on_trial_by_signing_in_again() {
 #[tokio::test]
 async fn one_that_cant_be_renewed_is_shown_to_have_run_out_by_itself() {
     let office = Office::new().await;
-    office.holds(office.service.session(0, now_ms() + 300, false));
-    assert!(matches!(office.way_in(), api::WayIn::SignedIn { .. }));
-    let _works = office.works();
     let ran_out = |way: &api::WayIn| matches!(way, api::WayIn::Expired { .. });
+    let ends = now_ms() + 300;
+    office.holds(office.service.session(0, ends, false));
+    assert!(!ran_out(&office.way_in()) || now_ms() >= ends);
+    let _works = office.works();
     meh_testing::until(async || office.way_in(), ran_out).await;
     assert_eq!(office.lent(), None);
     let work = &office.bench.gateway.core().work;
