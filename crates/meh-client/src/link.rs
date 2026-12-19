@@ -2,13 +2,13 @@ use crate::{copies::TURNS_AT_FIRST, notifications::PAGE, now_ms, usage::days_kep
 use meh_link::{
     answer::Request,
     api::{
-        AddProfiles, AddProject, AskOutside, AskedUpdate, BecomeWorker, BuildPart, BuildTaken,
-        ChatGptStarted, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
-        FoundAccount, GitHubRepository, Index, Input, MoveGateway, Moved, NewAccount, NewCode,
-        NewestAgent, News, OfferBuilds, Offered, Open, ProjectSource, PutAway, SetSecret, Sight,
-        SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeSecrets, TerminalChunk,
-        ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, UpdateSkills, WantCode,
-        WhichAgent, WorkerCommand, for_thread, for_worker, order, usage,
+        AddProfiles, AddProject, AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ChatGptStarted,
+        ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread, FoundAccount,
+        GitHubRepository, Index, Input, MoveGateway, Moved, NewAccount, NewCode, NewestAgent, News,
+        OfferBuilds, Offered, Open, ProjectSource, PutAway, SetSecret, Sight, SignInStarted,
+        StartChatGpt, StartSignIn, StartThread, TakeSecrets, TerminalChunk, ThreadCommand,
+        ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, UpdateSkills, WantCode, WhichAgent,
+        WorkerCommand, for_thread, for_worker, order, usage,
     },
     client::{Client, ClientError, Paired},
     icons::sum_of,
@@ -31,7 +31,6 @@ use meh_proto::{
     ui::{Shown, Tab},
 };
 use serde::{Serialize, de::DeserializeOwned};
-use serde_json::Value;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -680,10 +679,6 @@ impl Link {
             let seen = client.tell_thread(thread, &look).await;
             seen.map_err(|error| name_an_older_gateway(error, client.paired()))
         })
-    }
-
-    pub fn ask_outside(&self, thread: ThreadId, ask: AskOutside) -> Asked<Known<Value>> {
-        self.post_or_name_it(format!("/v1/threads/{thread}/ask"), ask)
     }
 
     pub fn watch(&self, thread: ThreadId, watched: Vec<Watched>) -> Asked<bool> {

@@ -27,7 +27,7 @@ use crate::{
 use meh_proto::{
     content::Block,
     event::{Event, Live, ModelChoice, Sender, SubthreadEnd},
-    extension::{By, Notes},
+    extension::Notes,
     hlc::Stamp,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     outline::Turn,
@@ -803,15 +803,6 @@ pub struct StartThread {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Notes::is_empty")]
     pub notes: Notes,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AskOutside {
-    pub url: String,
-    #[serde(default)]
-    pub at_most_s: u64,
-    #[serde(default)]
-    pub by: Option<By>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

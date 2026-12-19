@@ -40,7 +40,6 @@ async fn a_phone_cant_manage_the_gateway() {
         ProjectId::made_at(1),
         ConnectorId::made_at(1),
     );
-    let thread = ThreadId::made_at(1);
     for path in [
         "/v1/codes".to_owned(),
         "/v1/builds".to_owned(),
@@ -66,7 +65,6 @@ async fn a_phone_cant_manage_the_gateway() {
         "/v1/github/finish".to_owned(),
         "/v1/github/leave".to_owned(),
         "/v1/icons".to_owned(),
-        format!("/v1/threads/{thread}/ask"),
     ] {
         is_refused(&path, phone.post(&path, &json!({})).await);
     }

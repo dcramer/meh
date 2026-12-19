@@ -4,7 +4,7 @@ mod wall;
 
 use meh_proto::{
     event::PullRequest,
-    extension::{self, CODE, GITHUB, May, Notes, Package, Program},
+    extension::{self, CODE, May, Notes, Package, Program},
     folder::Look,
     id::ThreadId,
     ui::View,
@@ -12,7 +12,6 @@ use meh_proto::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
-    collections::BTreeSet,
     future::Future,
     sync::{Arc, LazyLock, Mutex},
 };
@@ -63,14 +62,7 @@ struct Manifest {
 #[serde(untagged)]
 pub enum Ask {
     Look(Look),
-    Outside(Outside),
     Say(Say),
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(tag = "look", rename_all = "snake_case")]
-pub enum Outside {
-    Ask { url: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -95,15 +87,10 @@ pub enum Say {
     },
 }
 
-fn host(url: &str) -> Option<&str> {
-    url.strip_prefix("https://")?.split(['/', '?', '#']).next()
-}
-
 impl Ask {
     fn is_allowed(&self, may: &May) -> bool {
         match self {
             Self::Look(look) => may.looks(look),
-            Self::Outside(Outside::Ask { url }) => host(url).is_some_and(|host| may.asks(host)),
             Self::Say(Say::Send { .. } | Say::Start { .. }) => may.say,
             Self::Say(Say::Keep { .. } | Say::Choose { .. }) => true,
         }
@@ -117,7 +104,6 @@ pub struct Thread {
     pub project: String,
     pub is_chat: bool,
     pub pull_request: Option<PullRequest>,
-    #[serde(skip)]
     pub github: Option<GitHub>,
     #[serde(skip)]
     pub notes: Notes,
@@ -128,7 +114,6 @@ pub struct Thread {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct GitHub {
     pub repository: String,
-    pub me: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -171,7 +156,6 @@ pub struct Drawn {
 struct Asked<'a> {
     #[serde(flatten)]
     call: &'a Call,
-    asks: bool,
     thread: Its<'a>,
 }
 
@@ -179,14 +163,8 @@ struct Asked<'a> {
 struct Its<'a> {
     #[serde(flatten)]
     thread: &'a Thread,
-    github: Option<GitHub>,
     kept: Option<&'a Value>,
     chosen: Option<&'a Value>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Trial {
-    pub may_ask: BTreeSet<String>,
 }
 
 pub struct Extension {
@@ -195,7 +173,7 @@ pub struct Extension {
     pub is: Ours,
     pub mark: String,
     pub program: Option<Program>,
-    pub trial: Option<Trial>,
+    pub is_tried: bool,
     code: String,
     wall: Mutex<Option<Wall>>,
 }
@@ -213,7 +191,7 @@ impl Extension {
             is: it.extensions.meh,
             mark: package.mark(),
             program: package.program()?,
-            trial: None,
+            is_tried: false,
             code: strip::without_types(&package.code)?,
             wall: Mutex::default(),
         })
@@ -239,27 +217,17 @@ impl Extension {
         if it.is.screens.is_some() && it.program.is_none() {
             return Err("plugin.json: screens needs a server in mcp.json".to_owned());
         }
-        if let Some(host) = it.is.may.ask.iter().find(|host| *host != GITHUB) {
-            return Err(format!(
-                "plugin.json: ask only takes {GITHUB} so far, not {host}"
-            ));
-        }
         Ok(Self {
             id: extension::own_id(&it.id),
             ..it
         })
     }
 
-    pub fn tried(package: &Package, may_ask: BTreeSet<String>) -> Result<Self, String> {
+    pub fn tried(package: &Package) -> Result<Self, String> {
         Ok(Self {
-            trial: Some(Trial { may_ask }),
+            is_tried: true,
             ..Self::own(package)?
         })
-    }
-
-    pub fn waits(&self) -> bool {
-        let trial = self.trial.as_ref();
-        trial.is_some_and(|trial| !self.is.may.ask.iter().all(|to| trial.may_ask.contains(to)))
     }
 
     pub async fn glance<F>(
@@ -311,18 +279,12 @@ impl Extension {
             Some(wall) => wall,
             None => Wall::around(&self.code)?,
         };
-        let asks = !self.is.may.ask.is_empty();
-        let github = thread.github.clone().map(|github| GitHub {
-            me: github.me.filter(|_| self.is.may.asks(GITHUB)),
-            ..github
-        });
         let thread = Its {
             thread,
-            github,
             kept: thread.notes.get(&self.id),
             chosen: thread.choices.get(&self.id),
         };
-        let asked = Asked { call, asks, thread };
+        let asked = Asked { call, thread };
         let mut now = wall.call(&asked)?;
         loop {
             let asks = match now {
@@ -368,9 +330,6 @@ impl Extension {
                 "{} didn't say in plugin.json that it does that",
                 self.id
             ));
-        }
-        if matches!(ask, Ask::Outside(_)) && self.waits() {
-            return Err("nobody has agreed to that yet".to_owned());
         }
         let is_clicked = matches!(call, Call::Act { .. });
         if matches!(ask, Ask::Say(_)) && !is_clicked {
@@ -422,8 +381,7 @@ pub fn offered() -> &'static [Offer] {
             Ok(Offer { it, package })
         };
         let all = packages![
-            "examples/browser" ["mcp.json", "server.mjs"],
-            "examples/issues" ["tools.meh/main.ts"]
+            "examples/browser" ["mcp.json", "server.mjs"]
         ];
         let all = all.into_iter().map(read);
         all.collect::<Result<_, String>>()

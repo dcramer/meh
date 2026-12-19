@@ -13,14 +13,10 @@ import Status from "../../../drawings/Status.astro";
 Two of the [panels](/docs/desktop/#the-panel) beside a conversation are extensions: **Changes** and **Files**. Turn one off
 in **Settings > Extensions** and it's gone from every thread, on all your computers.
 
-**More from meh** is below them, with two you can add:
+**More from meh** is below them. So far that's one: **Browser**, [a browser for your agents](#the-browser). You can watch it,
+use it, and sign in for them. **Add** lists its permissions first.
 
-- **Browser:** [a browser for your agents](#the-browser). You can watch it, use it, and sign in for them.
-- **GitHub:** a project's open issues, yours first. A click starts a thread for one.
-
-**Add** lists its permissions first.
-
-They come with the app and [update by themselves](/docs/updates/). One that wants to do more than you agreed to waits, with an
+It comes with the app and [updates by itself](/docs/updates/). One that wants to do more than you agreed to waits, with an
 arrow beside it. If you had an agent change one, it's yours, and stays as it is.
 
 ## The browser
@@ -53,7 +49,6 @@ Ask an agent for what you'd like to see beside the conversation, such as:
 
 - "Make me a panel that shows how much of what you changed is tested, from the coverage report."
 - "Make me a panel with the to-dos, debugging and skipped tests you left in your changes, and a button to clean them up."
-- "Make me a panel with the pull requests that wait for my review, and a button that starts a thread for one."
 
 1. It writes the panel in the thread's folder, and it shows up beside that thread.
 2. It's drawn again with each save. When something breaks, the last one that worked stays up, with what's wrong and the
@@ -81,9 +76,7 @@ still remove it.
 - **It's drawn again when what it read changes.** Edit a file in your own editor, and Changes shows it a second or so later.
 - **It only does something when you click.** Then it can send a message to that thread or start another, if it's allowed
   to.
-- **It can read what you can see on GitHub,** if you allow that and [sign in](/docs/pull-requests/). Your gateway asks, so
-  the panel never sees your sign-in. It can't change anything there. While you're trying one, it asks you first.
-- **It can keep a small note about a thread,** such as which issue it's for, and you have it on every computer.
+- **It can keep a small note about a thread,** and you have it on every computer.
 - **It's TypeScript,** in one file. All of an extension is at most 64 KB.
 - **An agent can write one, but not install it.** Only you can keep it.
 
@@ -92,12 +85,6 @@ still remove it.
 It never changes how an agent runs. It can [bring tools](/docs/extension-spec/#tools-for-agents) that agents use while
 it's on, as the browser does. That's a program outside the sandbox, so for one that isn't from meh, you see the command
 before you agree. For a service's tools, add a [connector](/docs/mcp/).
-
-## When a panel shows what strangers wrote
-
-Anybody can open an issue on a public repository, and an agent may do what it says. Read one before you click **Start a
-thread**, since that sends it right away. meh takes out what's hidden in it. Where a link goes is still in there, and a panel
-that somebody else wrote may send more than it shows.
 
 ## What's next
 

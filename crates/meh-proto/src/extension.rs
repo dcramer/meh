@@ -45,15 +45,6 @@ pub fn name_of(id: &str) -> &str {
     id.strip_prefix(OWN).unwrap_or(id)
 }
 
-pub const GITHUB: &str = "api.github.com";
-
-pub fn service_name(host: &str) -> &str {
-    match host {
-        GITHUB => "GitHub",
-        host => host,
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
 pub enum Reads {
@@ -93,14 +84,9 @@ pub struct May {
     pub read: Reads,
     pub changes: bool,
     pub say: bool,
-    pub ask: Vec<String>,
 }
 
 impl May {
-    pub fn asks(&self, host: &str) -> bool {
-        self.ask.iter().any(|may| may == host)
-    }
-
     pub fn looks(&self, look: &Look) -> bool {
         match look {
             Look::Changes | Look::Diff { .. } => self.changes,
@@ -301,22 +287,12 @@ impl InFolder {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct By {
-    pub id: String,
-    pub mark: String,
-    #[serde(default)]
-    pub tried: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tried {
     pub read: Vec<Watched>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drew: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub waits_for: Option<String>,
 }
 
 #[cfg(test)]
@@ -358,11 +334,7 @@ mod tests {
     fn what_it_may_is_read_whole_or_not_at_all() {
         let manifest = |may: Value| json!({"extensions": {"tools.meh": {"may": may}}}).to_string();
         assert_eq!(may_in(&manifest(json!({}))), Ok(May::default()));
-        assert!(
-            may_in(&manifest(json!({"ask": [GITHUB]})))
-                .unwrap()
-                .asks(GITHUB)
-        );
+        assert!(may_in(&manifest(json!({"say": true}))).unwrap().say);
         let newer = may_in(&manifest(json!({"say": true, "microphone": true})));
         assert!(newer.unwrap_err().contains("microphone"));
     }

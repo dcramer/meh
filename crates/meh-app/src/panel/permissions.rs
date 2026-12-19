@@ -1,8 +1,8 @@
-use super::extensions::{in_words, services};
+use super::extensions::in_words;
 use crate::{look::look, ui};
 use gpui_kit::*;
 use meh_extensions::Extension;
-use meh_proto::extension::{May, Program, Reads, service_name};
+use meh_proto::extension::{May, Program, Reads};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Permission {
@@ -10,8 +10,6 @@ enum Permission {
     ReadAll,
     ReadSome(Vec<String>),
     Changes,
-    Service(String),
-    PassOn(String),
     Say,
 }
 
@@ -21,24 +19,16 @@ impl Permission {
     }
 
     fn all(may: &May, runs: Option<String>) -> Vec<Self> {
-        let May {
-            read,
-            changes,
-            say,
-            ask,
-        } = may;
+        let May { read, changes, say } = may;
         let reads = match read {
             Reads::All(true) => Some(Self::ReadAll),
             Reads::Under(places) if read.is_any() => Some(Self::ReadSome(places.clone())),
             Reads::All(false) | Reads::Under(_) => None,
         };
-        let passes_on = !ask.is_empty() && (*changes || read.is_any());
         let mut all = Vec::new();
         all.extend(runs.map(Self::Program));
         all.extend(reads);
         all.extend(changes.then_some(Self::Changes));
-        all.extend(ask.iter().cloned().map(Self::Service));
-        all.extend(passes_on.then(|| Self::PassOn(services(may))));
         all.extend(say.then_some(Self::Say));
         all
     }
@@ -48,8 +38,6 @@ impl Permission {
             Self::Program(_) => "square-terminal",
             Self::ReadAll | Self::ReadSome(_) => "file-text",
             Self::Changes => "diff",
-            Self::Service(_) => "globe",
-            Self::PassOn(_) => "upload",
             Self::Say => "message-square",
         }
     }
@@ -64,11 +52,6 @@ impl Permission {
                 Some(places.join(", ")),
             ),
             Self::Changes => only("See what a thread changed"),
-            Self::Service(host) => {
-                let service = service_name(host);
-                (format!("Read what you can see on {service}"), None)
-            }
-            Self::PassOn(to) => (format!("Send what it reads here to {to}"), None),
             Self::Say => only("Send messages and start threads"),
         }
     }
@@ -152,7 +135,6 @@ pub fn names(all: &[&Extension]) -> String {
 mod tests {
     use super::*;
     use crate::logos::Assets;
-    use meh_proto::extension::GITHUB;
     use std::prelude::v1::test;
 
     fn said(may: &May, runs: bool) -> Vec<String> {
@@ -171,7 +153,6 @@ mod tests {
             read: Reads::All(true),
             changes: true,
             say: true,
-            ask: vec![GITHUB.to_owned()],
         };
         assert_eq!(
             said(&all, true),
@@ -179,8 +160,6 @@ mod tests {
                 "Run a program that gives your agents tools",
                 "Read any file in a thread's worktree",
                 "See what a thread changed",
-                "Read what you can see on GitHub",
-                "Send what it reads here to GitHub",
                 "Send messages and start threads",
             ]
         );
@@ -192,30 +171,24 @@ mod tests {
 
     #[test]
     fn what_an_update_adds_or_changes_is_marked() {
-        let all = |ask: &[&str], runs: &str| {
+        let all = |say: bool, runs: &str| {
             let may = May {
                 changes: true,
-                ask: ask.iter().map(|to| (*to).to_owned()).collect(),
+                say,
                 ..May::default()
             };
             Permission::all(&may, Some(runs.to_owned()))
         };
-        let had = all(&[], "node server.mjs");
+        let had = all(false, "node server.mjs");
         let new = |now| {
             let marked = marked(now, &had).into_iter().filter(|(_, is_new)| *is_new);
             marked.map(|(it, _)| it).collect::<Vec<_>>()
         };
         assert_eq!(new(had.clone()), []);
-        assert_eq!(
-            new(all(&[GITHUB], "node server.mjs")),
-            [
-                Permission::Service(GITHUB.to_owned()),
-                Permission::PassOn("GitHub".to_owned())
-            ]
-        );
+        assert_eq!(new(all(true, "node server.mjs")), [Permission::Say]);
         let other = "node other.mjs";
         assert_eq!(
-            new(all(&[], other)),
+            new(all(false, other)),
             [Permission::Program(other.to_owned())]
         );
     }

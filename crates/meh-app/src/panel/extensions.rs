@@ -1,11 +1,10 @@
-use crate::{shell::Shell, ui::sentence};
+use crate::shell::Shell;
 use gpui_kit::App;
 use meh_client::link::Link;
 pub use meh_extensions::Thread as Known;
-use meh_extensions::{Ask, Call, Extension, GitHub, Outside, Say, ours};
-use meh_link::api::AskOutside;
+use meh_extensions::{Ask, Call, Extension, GitHub, Say, ours};
 use meh_proto::{
-    extension::{By, May, Package, is_own, name_of, service_name},
+    extension::{Package, is_own, name_of},
     folder::{Found, Look, Place, Watched},
     id::ThreadId,
     pr::github_repository,
@@ -20,40 +19,27 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-const UNSAID: &str = "something with what others wrote elsewhere, which isn't repeated here. Ask \
-                      them how it looks.";
-
-const ASKED_WITHIN_S: u64 = 60;
-
 #[derive(Default)]
 struct Trail {
     watched: Vec<Watched>,
     said: Vec<Say>,
     gone: bool,
-    asked: bool,
-    trouble: Option<String>,
 }
 
 #[derive(Clone)]
 struct Host {
     link: Link,
     thread: ThreadId,
-    by: By,
     trail: Arc<Mutex<Trail>>,
 }
 
 type Answering = Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;
 
 impl Host {
-    fn new(link: Link, thread: ThreadId, it: &Extension) -> Self {
+    fn new(link: Link, thread: ThreadId) -> Self {
         Self {
             link,
             thread,
-            by: By {
-                id: it.id.clone(),
-                mark: it.mark.clone(),
-                tried: it.trial.is_some(),
-            },
             trail: Arc::default(),
         }
     }
@@ -80,22 +66,6 @@ impl Host {
                         }
                     }
                 }
-                Ask::Outside(outside) => {
-                    let by = host.by.clone();
-                    host.trail.lock().unwrap().asked = true;
-                    let Outside::Ask { url } = outside;
-                    let ask = AskOutside {
-                        url,
-                        at_most_s: ASKED_WITHIN_S,
-                        by: Some(by),
-                    };
-                    let known = host.link.ask_outside(host.thread, ask).await;
-                    let known = known.map_err(|error| error.to_string())?;
-                    if known.trouble.is_some() {
-                        host.trail.lock().unwrap().trouble = known.trouble;
-                    }
-                    Ok(known.is)
-                }
                 Ask::Say(say) => {
                     host.trail.lock().unwrap().said.push(say);
                     Ok(Value::Null)
@@ -114,7 +84,6 @@ pub struct Drawn {
     pub up: Value,
     pub watched: Vec<Watched>,
     pub said: Vec<Say>,
-    pub asked: bool,
 }
 
 pub async fn place_of(link: &Link, thread: ThreadId, written: String) -> Result<Value, String> {
@@ -142,7 +111,7 @@ fn opening(written: String, found: Option<Found>) -> Result<Value, String> {
 }
 
 pub async fn draw(link: Link, it: &Extension, thread: Known, call: Call) -> Drawn {
-    let host = Host::new(link, thread.id, it);
+    let host = Host::new(link, thread.id);
     let drawn = it.panel(&thread, &call, |ask| host.answer(ask)).await;
     settle(drawn, host.left())
 }
@@ -152,12 +121,10 @@ fn settle(drawn: Result<meh_extensions::Drawn, String>, trail: Trail) -> Drawn {
         watched,
         said,
         gone,
-        asked,
-        trouble,
     } = trail;
     let (view, up) = match drawn {
         _ if gone => (Ok(no_folder()), Value::Null),
-        Ok(drawn) => (Ok(with_trouble(drawn.view, trouble)), drawn.up),
+        Ok(drawn) => (Ok(drawn.view), drawn.up),
         Err(why) => (Err(why), Value::Null),
     };
     Drawn {
@@ -165,21 +132,6 @@ fn settle(drawn: Result<meh_extensions::Drawn, String>, trail: Trail) -> Drawn {
         up,
         watched,
         said,
-        asked,
-    }
-}
-
-fn with_trouble(view: View, trouble: Option<String>) -> View {
-    match trouble {
-        None => view,
-        Some(trouble) => View::Column {
-            children: vec![
-                View::Quiet {
-                    text: sentence(&trouble),
-                },
-                view,
-            ],
-        },
     }
 }
 
@@ -197,9 +149,9 @@ pub async fn glances(
 ) -> (Vec<Plugin>, Vec<Watched>) {
     let mut plugins = vec![];
     let mut watched = vec![];
-    let has_tab = |it: &Arc<Extension>| it.is.panel.is_some() || it.trial.is_some();
+    let has_tab = |it: &Arc<Extension>| it.is.panel.is_some() || it.is_tried;
     for it in all.into_iter().filter(has_tab) {
-        let host = Host::new(link.clone(), thread.id, &it);
+        let host = Host::new(link.clone(), thread.id);
         let glance = it.glance(&thread, |ask| host.answer(ask)).await;
         let glance = glance.unwrap_or_else(|why| {
             tracing::warn!(meh.panel = it.id, "couldn't glance: {why}");
@@ -232,15 +184,13 @@ pub struct Rehearsed {
 }
 
 pub async fn rehearse(link: Link, it: &Extension, thread: Known) -> Rehearsed {
-    let host = Host::new(link.clone(), thread.id, it);
+    let host = Host::new(link.clone(), thread.id);
     let glance = it.glance(&thread, |ask| host.answer(ask)).await;
     let call = Call::Panel { at: Value::Null };
     let drawn = draw(link, it, thread, call).await;
-    let has_asked = drawn.asked || host.trail.lock().unwrap().asked;
     let drew = glance
         .map_err(|why| format!("glance: {why}"))
         .and_then(|glance| Ok(json!({"overview": glance, "panel": drawn.view?}).to_string()));
-    let drew = drew.map(|drew| if has_asked { UNSAID.to_owned() } else { drew });
     let mut watched = host.left().watched;
     let more = drawn.watched.into_iter();
     watched.extend(
@@ -259,11 +209,6 @@ pub fn in_words(all: &[String]) -> String {
         [some @ .., last] if !some.is_empty() => format!("{} and {last}", some.join(", ")),
         _ => all.concat(),
     }
-}
-
-pub fn services(may: &May) -> String {
-    let names = may.ask.iter().map(|to| service_name(to).to_owned());
-    in_words(&names.collect::<Vec<_>>())
 }
 
 fn trust(so_only: &str) -> String {
@@ -396,14 +341,7 @@ impl Shell {
             project: project.map(|it| it.name.clone()).unwrap_or_default(),
             is_chat: project.is_some_and(|it| it.is_for_chats),
             pull_request: listed.summary.pr.clone(),
-            github: repository.map(|repository| GitHub {
-                repository,
-                me: index
-                    .github
-                    .who
-                    .clone()
-                    .filter(|_| index.github.is_signed_in()),
-            }),
+            github: repository.map(|repository| GitHub { repository }),
             notes: listed.summary.notes.clone(),
             choices: project.map(|it| it.choices.clone()).unwrap_or_default(),
         })
@@ -417,7 +355,9 @@ mod tests {
     #[test]
     fn a_program_is_shown_and_you_are_asked_to_trust_it() {
         let offers = meh_extensions::offered().iter().map(|it| &it.it);
-        let (browser, rest): (Vec<_>, Vec<_>) = offers.partition(|it| it.program.is_some());
+        let ours = meh_extensions::ours().iter().map(|it| &**it);
+        let all = offers.chain(ours);
+        let (browser, rest): (Vec<_>, Vec<_>) = all.partition(|it| it.program.is_some());
         let (text, commands) = to_agree_to(browser[0]);
         assert!(text.contains("only keep it if you trust"), "{text}");
         let [(_, command)] = &commands[..] else {

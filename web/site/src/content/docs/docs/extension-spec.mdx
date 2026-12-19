@@ -93,7 +93,7 @@ export default extension<At>({
 | `actions` | When a button with that name is clicked, with the button's `about`. The panel is drawn again after it | Nothing |
 
 - **It's drawn again when something it read is different,** or what it knows about the thread. There's nothing to subscribe
-  to. One that asked GitHub is also drawn again each minute.
+  to.
 - **It may be started anew at any time,** so a variable can be gone by the next call. Use `thread.keep` for what should
   last.
 
@@ -108,7 +108,7 @@ What a panel knows about the thread beside it. It needs no scope for these, and 
 | `thread.is_chat` | Whether it's a [chat](/docs/new-thread/#without-a-project), which has no project |
 | `thread.branch()` | A promise of the branch that's checked out, or of `null` |
 | `thread.pull_request` | `number`, `url` and `state`, if it has one |
-| `thread.github` | `repository`, such as `acme/api`, if the project is on GitHub. For one that may ask GitHub also `me`, your name there if you're signed in |
+| `thread.github` | `repository`, such as `acme/api`, if the project is on GitHub. |
 | `thread.kept` | What this extension kept about the thread |
 | `thread.chosen` | What was chosen in this extension for the whole project |
 
@@ -120,7 +120,6 @@ What it can call. Each returns a promise. When one that reads fails, its error s
 | `thread.diff(path)` | `changes` | One file's diff |
 | `thread.list(path)` | `read` | What's in a folder, each with `name` and `folder`. `null` for a file |
 | `thread.read(path)` | `read` | `{ text }`, or `{ too_big: true }` over 512 KB, or `{ not_text: true }`. Fails if it isn't there |
-| `thread.ask(url)` | `ask` | Gets JSON from [GitHub](#github-and-your-sign-in) |
 | `thread.send(text)` | `say`, and a click | Sends a message to this thread |
 | `thread.start({ title, text, keep })` | `say`, and a click | Starts a thread in the same project. `keep` is what the new one has in `kept` |
 | `thread.keep(what)` | A click | Keeps JSON of up to 1 KB about this thread, on all your devices. `undefined` removes it |
@@ -143,36 +142,11 @@ to a row. The list is meh's and so are its words, so an author can't add to it o
 | `"changes": true` | See what a thread changed | |
 | `"read": ["coverage/", "lcov.info"]` | Read some files in a thread's worktree. Below it: `coverage/, lcov.info` | Those files, and all in those folders |
 | `"read": true` | Read any file in a thread's worktree | Also ones with passwords, so name places if you can |
-| `"ask": ["api.github.com"]` | Read what you can see on GitHub | The only address so far. [How that works](#github-and-your-sign-in). With `read` or `changes`, there's a row more: Send what it reads here to GitHub |
 | `"say": true` | Send messages and start threads | |
 
-There's no scope for sending without a click, changing anything on GitHub, reading a conversation, starting a program
+There's no scope for sending without a click, using the network, reading a conversation, starting a program
 or seeing a sign-in. [A server it brings](#tools-for-agents) isn't in `may`, and gets a row by itself: Run a program that gives your agents tools. A meh that doesn't know a
 scope doesn't load the extension, and says which one it is.
-
-## GitHub and your sign-in
-
-**An extension never has a key, and never asks you for one.** You sign in once, and [your gateway](/docs/gateway/) keeps it.
-The extension names an address. The gateway adds your sign-in, makes the request and returns only the answer.
-
-If you aren't signed in, the panel offers that itself, and the extension runs once you are.
-
-```ts
-const issues = await thread.ask(`https://api.github.com/repos/${thread.github?.repository}/issues`);
-```
-
-| | |
-| --- | --- |
-| **Where** | Anything under `https://api.github.com/` that you can see, also private repositories |
-| **What** | `GET`, and only JSON. 2 MB at most for each answer |
-| **How fresh** | An answer can be up to a minute old. Everyone who asks the same shares it |
-
-### What's checked
-
-**The gateway checks each request:** is this the code you agreed to, is it still on, and may it ask GitHub? One that
-you turned off, removed or replaced gets nothing from then on.
-
-**One you're trying asks first.** The panel says "Let it use GitHub?", once in each thread.
 
 ## Tools for agents
 
@@ -290,15 +264,14 @@ A row has a `title`, and can have an `icon`, `mono`, `detail`, `counts`, `body`,
 
 There's no HTML, and no colours of your own.
 
-## What strangers wrote
+## What an agent is sent
 
-Anybody can write an issue, and an agent may do what it says. So show it before it's sent, and send what was shown:
+An agent does what it reads, and a file can hold what a stranger wrote. So show a text before it's sent, and send what
+was shown:
 
-- Draw it with `ui.markdown`.
+- Draw it with `ui.markdown`, which leaves out hidden comments and characters. `visible(text)` does the same, for text you
+  show another way.
 - Put that text in the button's `about`, and send that. Getting it again after the click could send something else.
-
-From an extension that may ask GitHub, meh takes hidden comments and characters out of all it sends. `visible(text)`
-does the same, for text you show without `ui.markdown`.
 
 ## Limits
 

@@ -437,13 +437,6 @@ impl GitHub {
         }
     }
 
-    pub(super) async fn page(&self, method: Method, path: &str) -> Result<Response> {
-        self.token().ok_or(Trouble::SignedOut(NAME))?;
-        let ask = self.rest(method, path);
-        self.answered(ask.header("accept", "application/vnd.github+json"))
-            .await
-    }
-
     pub(super) fn rest(&self, method: Method, path: &str) -> RequestBuilder {
         let ask = self
             .0

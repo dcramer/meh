@@ -3,7 +3,6 @@ mod adding;
 mod agents;
 mod ages;
 mod apps;
-mod asked;
 #[cfg(test)]
 mod bench;
 mod builds;
@@ -31,7 +30,6 @@ mod load;
 mod moving;
 mod new_projects;
 mod notifications;
-mod outside;
 mod pairing;
 mod prs;
 mod receipts;
@@ -173,7 +171,6 @@ struct Inner {
     openai: chatgpt::OpenAi,
     github: github::GitHub,
     prs: prs::Prs,
-    asked: asked::Asked<outside::Outside>,
     repositories: repositories::Repositories,
     skills: skills::Skills,
     newest_agents: agents::Newest,
@@ -420,7 +417,6 @@ impl Gateway {
                     }
                 }
             }),
-            asked: asked::Asked::of(outside::Outside::new(github.clone())),
             repositories: repositories::OfAccount::on(github.clone()),
             skills: Kept::new(packs.clone(), newest_skills, {
                 let gateway = gateway.clone();
@@ -453,7 +449,6 @@ impl Gateway {
         self.0.core.is_poisoned()
             || self.0.prs.is_broken()
             || self.0.github.is_broken()
-            || self.0.asked.is_broken()
             || self.0.repositories.is_broken()
             || self.0.skills.is_broken()
             || self.0.newest_agents.is_broken()

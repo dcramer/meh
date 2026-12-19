@@ -8,10 +8,9 @@ mod trial;
 pub use self::{
     extensions::Loaded,
     permissions::{Permissions, names},
-    trial::Agreed,
 };
 use self::{
-    extensions::{draw, glances, in_order, is_an_extension, place_of, services},
+    extensions::{draw, glances, in_order, is_an_extension, place_of},
     line::Line,
     trial::Trial,
 };
@@ -43,7 +42,6 @@ use gpui_kit::{
     *,
 };
 use meh_client::{
-    connectors::{self, NoGitHub},
     conversation::Waiting,
     link::Link,
     opening::Opening,
@@ -59,7 +57,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    extension::{GITHUB, is_own},
+    extension::is_own,
     folder::Watched,
     id::ThreadId,
     thread::Work,
@@ -84,7 +82,6 @@ pub type Region = Rc<Cell<Option<Bounds<Pixels>>>>;
 struct DrawnFor {
     thread: extensions::Known,
     on: Vec<String>,
-    no_github: Option<NoGitHub>,
 }
 
 #[derive(Default)]
@@ -114,7 +111,6 @@ pub struct Side {
     shown_at: Value,
     line: Line,
     up: Value,
-    no_github: Option<NoGitHub>,
     watched: Vec<Watched>,
     glanced: Vec<Watched>,
     watching: Option<(Vec<Watched>, Task<()>)>,
@@ -126,7 +122,6 @@ pub struct Side {
     quiet: bool,
     asking: Option<Task<()>>,
     waiting: bool,
-    asking_again: Option<Task<()>>,
     fields: BTreeMap<String, Entity<InputState>>,
     address: Option<Entity<InputState>>,
     asks_for_a_page: bool,
@@ -205,7 +200,6 @@ impl Side {
         self.clicked = None;
         self.line = Line::default();
         self.up = Value::Null;
-        self.no_github = None;
         self.watched.clear();
         if let (Some(tool), Some(view)) = (tool, self.view.take())
             && !matches!(view, View::Terminal { .. })
@@ -215,7 +209,6 @@ impl Side {
         self.screen = None;
         self.trouble = None;
         self.waiting = false;
-        self.asking_again = None;
         self.quiet = false;
         self.is_brief = false;
         self.scroll = ScrollHandle::new();
@@ -445,23 +438,7 @@ impl Shell {
         Some(DrawnFor {
             thread: self.known(thread, cx)?,
             on: all.iter().map(|it| it.id.clone()).collect(),
-            no_github: all.iter().find_map(|it| self.no_github_for(it, cx)),
         })
-    }
-
-    fn no_github_for(&self, it: &Extension, cx: &App) -> Option<NoGitHub> {
-        let asks = it.is.may.asks(GITHUB);
-        asks.then(|| connectors::no_github(&self.hub.read(cx).index))?
-    }
-
-    fn render_sign_in(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let button = match self.side.no_github? {
-            NoGitHub::SignedOut => ui::button("sign-in-to-github", "Sign in", Weight::Plain, cx)
-                .on_click(cx.listener(|shell, _, window, cx| shell.sign_in_to_github(window, cx))),
-            NoGitHub::NotInThisBuild => return None,
-        };
-        let row = div().flex().justify_center().pt(px(14.)).child(button);
-        Some(row.into_any_element())
     }
 
     fn watch_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -502,7 +479,7 @@ impl Shell {
     fn shut_those_turned_off(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.follow_screens(window, cx);
         let on = self.extensions(cx);
-        let has_tab = |it: &Extension| it.is.panel.is_some() || it.trial.is_some();
+        let has_tab = |it: &Extension| it.is.panel.is_some() || it.is_tried;
         let may_still_load = |id: &str| is_own(id) && self.side.trial.is_loading();
         let tabs = self.side.tabs.open.iter().map(|tab| tab.key.clone());
         let off = tabs.filter(|key| match key {
@@ -567,10 +544,6 @@ impl Shell {
         if let Some(was) = &self.side.drawn_for
             && Some(was) != now.as_ref()
         {
-            let is_connected = now.is_some_and(|now| now.no_github != was.no_github);
-            if is_connected && self.side.trial.is_on() {
-                self.load_trial(window, cx);
-            }
             self.draw_extensions_again(window, cx);
         }
         let Some(listed) = self.hub.read(cx).index.threads.get(&thread) else {
@@ -1048,26 +1021,6 @@ impl Shell {
         let (Some(thread), Some(link)) = (self.side.thread, self.link(cx)) else {
             return;
         };
-        if self.side.no_github.take().is_some() {
-            self.side.view = None;
-        }
-        if it.waits() {
-            self.side.waiting = false;
-            let view = View::Nothing {
-                title: format!("Let it use {}?", services(&it.is.may)),
-                text: "It can then read all that you can see there. It never gets your sign-in."
-                    .into(),
-            };
-            self.set_view(view, window, cx);
-            return shown_once_drawn(opening, window);
-        }
-        if let Some(why) = self.no_github_for(&it, cx) {
-            self.side.waiting = false;
-            let view = without_github(why);
-            self.side.no_github = Some(why);
-            self.set_view(view, window, cx);
-            return shown_once_drawn(opening, window);
-        }
         let Some(known) = self.known(thread, cx) else {
             return;
         };
@@ -1111,7 +1064,6 @@ impl Shell {
                 }
                 if shell.is_side_open() {
                     (shell.side.up, shell.side.watched) = (drawn.up, drawn.watched);
-                    shell.side.asking_again = drawn.asked.then(|| ask_again(window, cx));
                 }
                 let said = drawn.said.into_iter().filter(|_| drawn.view.is_ok());
                 for say in said {
@@ -1315,7 +1267,6 @@ impl Shell {
                 .px(px(16.))
                 .pb(px(20.))
                 .child(self.render_view(&view, key, window, cx))
-                .children(self.render_sign_in(cx))
                 .into_any_element(),
             (None, _) => div().into_any_element(),
         };
@@ -1732,33 +1683,6 @@ impl Shell {
             None => line.into_any_element(),
         }
     }
-}
-
-fn without_github(why: NoGitHub) -> View {
-    let (title, text) = match why {
-        NoGitHub::SignedOut => ("Sign in to GitHub", "This panel never gets your sign-in."),
-        NoGitHub::NotInThisBuild => (
-            "This build of meh can't sign in to GitHub",
-            "This panel needs that.",
-        ),
-    };
-    View::Nothing {
-        title: title.to_owned(),
-        text: text.to_owned(),
-    }
-}
-
-fn ask_again(window: &mut Window, cx: &mut Context<Shell>) -> Task<()> {
-    cx.spawn_in(window, async move |shell, cx| {
-        cx.background_executor().timer(ASKS_AGAIN_AFTER).await;
-        let _ = shell.update_in(cx, |shell, window, cx| {
-            if !window.is_window_active() {
-                shell.side.asking_again = Some(ask_again(window, cx));
-                return;
-            }
-            shell.show_tool(shell.side.looking.clone(), window, cx);
-        });
-    })
 }
 
 fn has_words(row: &Row, words: &str) -> bool {

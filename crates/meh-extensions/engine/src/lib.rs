@@ -7,7 +7,6 @@ use std::cell::RefCell;
 
 const MEH: &str = include_str!("meh.js");
 const HOST: &str = include_str!("host.js");
-const LENDS: &str = "import { visible } from \"meh\"; globalThis.__visible = visible;";
 const STACK: usize = 512 * 1024;
 
 #[link(wasm_import_module = "meh")]
@@ -56,8 +55,6 @@ fn start(code: String) -> rquickjs::Result<Context> {
         globals.set("__done", Function::new(ctx.clone(), is_done)?)?;
         let has_failed = |words: String| say(failed, &words);
         globals.set("__failed", Function::new(ctx.clone(), has_failed)?)?;
-        let lends = Module::evaluate(ctx.clone(), "host.ts", LENDS)?;
-        lends.finish::<()>()?;
         let mut options = EvalOptions::default();
         options.global = true;
         ctx.eval_with_options::<(), _>(HOST, options)?;

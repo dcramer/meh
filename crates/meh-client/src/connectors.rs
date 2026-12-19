@@ -103,20 +103,6 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NoGitHub {
-    SignedOut,
-    NotInThisBuild,
-}
-
-pub fn no_github(index: &Index) -> Option<NoGitHub> {
-    let why = match index.github.cannot_sign_in {
-        true => NoGitHub::NotInThisBuild,
-        false => NoGitHub::SignedOut,
-    };
-    (!index.github.is_signed_in()).then_some(why)
-}
-
 fn is_signed_in_to(server: &McpServer) -> bool {
     matches!(server, McpServer::Http { sign_in: true, .. })
 }
@@ -533,17 +519,6 @@ mod tests {
         assert!(needs_github(&index));
         index.github.cannot_sign_in = true;
         assert!(!needs_github(&index), "there's nothing to do about it");
-    }
-
-    #[test]
-    fn a_panel_can_ask_github_once_you_are_signed_in() {
-        let mut index = Index::default();
-        assert_eq!(no_github(&index), Some(NoGitHub::SignedOut));
-        index.github.cannot_sign_in = true;
-        assert_eq!(no_github(&index), Some(NoGitHub::NotInThisBuild));
-        index.github.cannot_sign_in = false;
-        index.github.who = Some("dana".into());
-        assert_eq!(no_github(&index), None);
     }
 
     #[test]

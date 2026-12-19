@@ -1,5 +1,5 @@
 use super::{
-    extensions::{Known, Rehearsed, rehearse, services, to_agree_to, to_let_run},
+    extensions::{Known, Rehearsed, rehearse, to_agree_to, to_let_run},
     permissions::Permissions,
 };
 use crate::{
@@ -10,22 +10,18 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    connectors,
     link::Link,
     tabs::{Key, Tab},
 };
 use meh_extensions::Extension;
 use meh_link::{api::ThreadCommand, client::ClientError, shared::Op};
 use meh_proto::{
-    extension::{GITHUB, InFolder, Package, Tried},
+    extension::{InFolder, Package, Tried},
     folder::Watched,
     id::ThreadId,
     thread::Trying,
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::sync::Arc;
 
 #[derive(Default)]
 pub struct Trial {
@@ -51,39 +47,26 @@ struct Went {
     package: Option<Package>,
     it: Option<Arc<Extension>>,
     drew: Result<String, String>,
-    waits: bool,
     watched: Vec<Watched>,
 }
 
 type Before = Option<(Package, Arc<Extension>)>;
-
-pub type Agreed = BTreeMap<(ThreadId, u64), BTreeSet<String>>;
 
 async fn go(
     link: Link,
     folder: String,
     thread: Known,
     before: Before,
-    may_ask: BTreeSet<String>,
-    has_github: bool,
 ) -> Result<Went, ClientError> {
     let mut found = InFolder::look(&folder, |look| link.look(thread.id, look)).await?;
     let (files, package) = (std::mem::take(&mut found.read), found.package());
     let loaded = package.as_ref().map_err(Clone::clone);
     let loaded = loaded.and_then(|package| match before {
-        Some((was, it)) if was == *package && !it.waits() => Ok(it),
-        _ => load(package, may_ask).map(Arc::new),
+        Some((was, it)) if was == *package => Ok(it),
+        _ => load(package).map(Arc::new),
     });
     let package = package.ok();
     Ok(match loaded {
-        Ok(it) if it.waits() || !has_github && it.is.may.asks(GITHUB) => Went {
-            files,
-            package,
-            it: Some(it),
-            drew: Ok(String::new()),
-            waits: true,
-            watched: vec![],
-        },
         Ok(it) => {
             let Rehearsed { drew, watched } = rehearse(link, &it, thread).await;
             Went {
@@ -91,7 +74,6 @@ async fn go(
                 package,
                 it: Some(it),
                 drew,
-                waits: false,
                 watched,
             }
         }
@@ -100,14 +82,13 @@ async fn go(
             package,
             it: None,
             drew: Err(why),
-            waits: false,
             watched: vec![],
         },
     })
 }
 
-fn load(package: &Package, may_ask: BTreeSet<String>) -> Result<Extension, String> {
-    let it = Extension::tried(package, may_ask)?;
+fn load(package: &Package) -> Result<Extension, String> {
+    let it = Extension::tried(package)?;
     let icon = &it.is.shown_as().icon;
     if !ui::has_icon(icon) {
         return Err(format!("plugin.json: Lucide has no icon called {icon}"));
@@ -152,17 +133,7 @@ impl Shell {
         let trial = &self.side.trial;
         let before = trial.package.clone().zip(trial.it.clone());
         let before = before.filter(|_| trial.trouble.is_none());
-        let may_ask = self.agreed.get(&(thread, of.since)).cloned();
-        let may_ask = may_ask.unwrap_or_default();
-        let has_github = connectors::no_github(&self.hub.read(cx).index).is_none();
-        let going = go(
-            link.clone(),
-            of.folder.clone(),
-            known,
-            before,
-            may_ask,
-            has_github,
-        );
+        let going = go(link.clone(), of.folder.clone(), known, before);
         let asked = link.run(going);
         self.ask_either(asked, window, cx, move |shell, went, window, cx| {
             let now = shell.side.trial.of.as_ref();
@@ -172,10 +143,7 @@ impl Shell {
             }
             let Ok(went) = went else { return };
             let read = went.files.iter().chain(&went.watched).cloned().collect();
-            let waits = went.it.as_ref().filter(|_| went.waits);
-            let waits_for = waits.map(|it| services(&it.is.may));
             let (drew, problem) = match went.drew {
-                Ok(_) if waits_for.is_some() => (None, None),
                 Ok(drew) => (Some(drew), None),
                 Err(why) => (None, Some(why)),
             };
@@ -204,7 +172,6 @@ impl Shell {
                 read,
                 problem,
                 drew,
-                waits_for,
             };
             shell.say_how_it_went(thread, tried, window, cx);
         });
@@ -215,11 +182,6 @@ impl Shell {
         tried.is_some_and(|it| self.side.tool().as_ref() == Some(&it.id))
     }
 
-    pub fn trial_waits(&self) -> Option<String> {
-        let it = self.side.trial.it.as_ref()?;
-        (self.is_trial_shown() && it.waits()).then(|| services(&it.is.may))
-    }
-
     fn asks_to_run(&self) -> bool {
         let trial = &self.side.trial;
         let has_agreed = trial.of.as_ref().is_some_and(|of| of.agreed.is_some());
@@ -228,22 +190,15 @@ impl Shell {
     }
 
     fn let_it(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.asks_to_run() {
-            return self.let_it_ask(window, cx);
-        }
         let Some(it) = self.side.trial.it.clone() else {
             return;
         };
         let agree = {
             let it = it.clone();
-            then(move |shell: &mut Self, window, cx| {
+            then(move |shell: &mut Self, _, cx| {
                 let mark = it.mark.clone();
                 if let Some(thread) = shell.side.thread {
                     shell.tell(thread, ThreadCommand::LetRun { mark }, cx);
-                }
-                let is_as_shown = shell.side.trial.it.as_ref();
-                if is_as_shown.is_some_and(|now| now.mark == it.mark && now.waits()) {
-                    shell.let_it_ask(window, cx);
                 }
             })
         };
@@ -251,16 +206,6 @@ impl Shell {
         let (text, commands) = to_let_run(&it);
         self.confirm_with(title, text, commands, "Let it", agree, window, cx);
         self.shows_permissions(vec![Permissions::of(&it)]);
-    }
-
-    fn let_it_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let trial = &self.side.trial;
-        let (Some(thread), Some(of), Some(it)) = (self.side.thread, &trial.of, &trial.it) else {
-            return;
-        };
-        let to = it.is.may.ask.iter().cloned().collect();
-        self.agreed.insert((thread, of.since), to);
-        self.load_trial(window, cx);
     }
 
     pub fn has_trial_trouble(&self) -> bool {
@@ -309,14 +254,12 @@ impl Shell {
         };
         let keep = ui::button("keep-extension", "Keep it", weight, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.ask_to_keep(window, cx)));
-        let waits = self.trial_waits();
         let asks_to_run = self.asks_to_run();
-        let agree = (asks_to_run || waits.is_some()).then(|| {
+        let agree = asks_to_run.then(|| {
             ui::button("let-it", "Let it", Weight::Main, cx)
                 .on_click(cx.listener(|shell, _, window, cx| shell.let_it(window, cx)))
         });
-        let can_keep = is_fine && waits.is_none() && self.side.no_github.is_none();
-        let words = match asks_to_run && waits.is_none() {
+        let words = match asks_to_run {
             true => "Let it run its program?",
             false => "Only in this thread",
         };
@@ -327,7 +270,7 @@ impl Shell {
             .child(ui::quiet(words, cx).flex_1().min_w_0())
             .child(stop)
             .children(agree)
-            .children(can_keep.then_some(keep));
+            .children(is_fine.then_some(keep));
         let strip = div()
             .flex()
             .flex_col()

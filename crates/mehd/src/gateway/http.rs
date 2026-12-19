@@ -19,12 +19,12 @@ use axum::{
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        AddProfiles, AddProject, AskOutside, AskedUpdate, BecomeWorker, BuildPart, BuildTaken,
-        ChatGptStarted, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
-        GitHubRepository, Index, Linked, MoveGateway, Moved, NewestAgent, News, OLDEST_API,
-        OfferBuilds, Offered, PairFinish, PairStart, Problem, Report, SetSecret, Settle, SignIn,
-        SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets, TurnPage,
-        UpdateDevices, UpdateSkills, WantCode, WhichAgent, WorkerCommand,
+        AddProfiles, AddProject, AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ChatGptStarted,
+        ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread, GitHubRepository,
+        Index, Linked, MoveGateway, Moved, NewestAgent, News, OLDEST_API, OfferBuilds, Offered,
+        PairFinish, PairStart, Problem, Report, SetSecret, Settle, SignIn, SignInStarted,
+        StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets, TurnPage, UpdateDevices,
+        UpdateSkills, WantCode, WhichAgent, WorkerCommand,
         usage::{ThreadUsed, UsageKept},
     },
     client::{SYSTEM, USER_AGENT},
@@ -219,7 +219,6 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/here", post(here))
         .route("/v1/threads", post(start))
         .route("/v1/threads/{thread}", post(command))
-        .route("/v1/threads/{thread}/ask", post(ask_outside))
         .route("/v1/threads/{thread}/log", get(log))
         .route("/v1/threads/{thread}/events", get(events))
         .route("/v1/threads/{thread}/turns", get(turns))
@@ -800,15 +799,6 @@ struct AtMost {
 
 fn a_minute() -> u64 {
     60
-}
-
-async fn ask_outside(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Path(thread): Path<ThreadId>,
-    Json(ask): Json<AskOutside>,
-) -> Result<Json<Known<Value>>> {
-    gateway.ask_outside(device, thread, &ask).await.map(Json)
 }
 
 async fn pull_request(

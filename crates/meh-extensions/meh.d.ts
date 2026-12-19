@@ -12,7 +12,7 @@ declare module "meh" {
     readonly project: string;
     readonly is_chat: boolean;
     readonly pull_request?: PullRequest;
-    readonly github?: { readonly repository: string; readonly me?: string };
+    readonly github?: { readonly repository: string };
     readonly kept?: Json;
     readonly chosen?: Json;
     branch(): Promise<string | null>;
@@ -20,7 +20,6 @@ declare module "meh" {
     diff(path: string): Promise<string>;
     list(path?: string): Promise<Entry[] | null>;
     read(path: string): Promise<File>;
-    ask<T = Json>(url: string): Promise<T>;
     send(text: string): Promise<void>;
     start(it: { title: string; text: string; keep?: Json }): Promise<void>;
     keep(what: Json | undefined): Promise<void>;
