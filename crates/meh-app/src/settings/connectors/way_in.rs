@@ -8,7 +8,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::connectors::{Act, Row as Connector};
-use meh_link::api::SignedOut;
+use meh_link::client::ClientError;
 use meh_proto::id::ConnectorId;
 
 const SCOPES_IN_SIGHT: usize = 8;
@@ -23,12 +23,7 @@ impl Shell {
             return vec![row.control(cancel).render(cx)];
         }
         let is_leaving = its.signing_out.contains(&id) && way.acts.contains(&Act::SignOut);
-        let is_signed_out = it.wants_sign_in.is_some();
-        let about = match its.may_still_be_let_in.contains(&id) && is_signed_out {
-            true => still_open(it),
-            false => way.about.clone(),
-        };
-        let row = Row::new(way.words.clone()).detail(about);
+        let row = Row::new(way.words.clone()).detail(way.about.clone());
         let row = match way.needs_you {
             true => row.lead(needs_you(cx)),
             false => row,
@@ -120,26 +115,20 @@ impl Shell {
         its.refused.remove(&id);
         its.trying.remove(&id);
         let asked = link.sign_out_of_connector(id);
+        let asked = async move {
+            match asked.await {
+                Ok(_) | Err(ClientError::Lost) => Ok(()),
+                Err(error) => Err(error),
+            }
+        };
         self.ask_either(asked, window, cx, move |shell, answer, _, cx| {
-            let its = &mut shell.fields.connectors;
-            its.signing_out.remove(&id);
-            match answer {
-                Ok(SignedOut {
-                    may_still_be_let_in: true,
-                }) if !its.is_signing_in(id) => {
-                    its.may_still_be_let_in.insert(id);
-                }
-                Ok(_) => {}
-                Err(why) => shell.failed(&failed, &why, cx),
+            shell.fields.connectors.signing_out.remove(&id);
+            if let Err(why) = answer {
+                shell.failed(&failed, &why, cx);
             }
         });
         cx.notify();
     }
-}
-
-fn still_open(it: &Connector) -> String {
-    let place = it.host.as_ref().unwrap_or(&it.name);
-    format!("Couldn't end its access at {place}")
 }
 
 fn in_sight(scopes: &[String], shows_all: bool) -> String {

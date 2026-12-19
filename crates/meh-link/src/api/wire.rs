@@ -287,12 +287,14 @@ fn sign_ins_and_an_import_are_read_from_and_by_an_older_meh() {
         sign_ins,
         keys,
         signed_out,
+        may_still_be_let_in,
     } = serde_json::from_value(old).unwrap()
     else {
         panic!("it's about sign-ins")
     };
     let its = sign_ins.values().next().unwrap();
     assert!(keys.is_empty() && signed_out.is_empty() && !its.can_sign_out);
+    assert!(may_still_be_let_in.is_empty());
     assert_eq!((its.since_ms, its.scopes.len()), (None, 0));
 
     let take: TakeSecrets = serde_json::from_value(json!({"worker": T, "found": "f"})).unwrap();

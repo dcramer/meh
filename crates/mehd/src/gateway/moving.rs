@@ -241,7 +241,7 @@ impl Gateway {
         }
     }
 
-    fn stays(&self, moving: &Moving) -> Result<()> {
+    pub(super) fn stays(&self, moving: &Moving) -> Result<()> {
         match moving {
             Moving::No => Ok(()),
             Moving::Taking | Moving::From(_) => Err(GatewayError::Moving(self.0.name.clone())),

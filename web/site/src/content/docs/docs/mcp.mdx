@@ -79,11 +79,13 @@ one that only lets in apps it knows.
 A connector's page says how it gets in: who's signed in and since when, or which key it uses and where that came from. If the
 service said what the sign-in allows, that's under **Access**. Not every service says who you are, and then it's only **Signed in**.
 
-**Sign out** keeps the connector. The gateway forgets the sign-in and takes the token back from your devices, then asks the
-service to end its access. If that fails, or the service has no way to do it, the page says so: meh is signed out, but you may want
-to remove its access there. A device that's offline keeps its token until it's back or the token runs out. A thread that's running
-keeps its list of tools, and is told to sign in once it uses one. The connector then says **Signed out**, without the dot of one
-that waits for you.
+**Sign out** keeps the connector, also when its sign-in expired. The gateway forgets the sign-in and takes the token back from your
+devices, then asks the service to end its access. Until the service confirms that, the page says on all your devices that its access
+may still be live. If that stays, the service couldn't be reached or has no way to end it, so remove meh's access there. Signing in
+again doesn't end the old access: the next time you sign out, the page says it again.
+
+A device that's offline keeps its token until it's back or the token runs out. A thread that's running keeps its list of tools, and
+is told to sign in once it uses one. The connector then says **Signed out**, without the dot of one that waits for you.
 
 ## GitHub
 

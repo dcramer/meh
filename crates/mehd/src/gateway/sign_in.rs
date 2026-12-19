@@ -99,6 +99,18 @@ impl Session {
     pub fn end(&mut self) {
         self.tokens = None;
     }
+
+    pub fn still_open(&self, now: u64) -> Option<Open> {
+        let tokens = self.tokens.as_ref()?;
+        let until_ms = tokens.ends_ms.filter(|_| tokens.refresh.is_none());
+        let is_over = until_ms.is_some_and(|until| until <= now);
+        (!is_over).then_some(Open { until_ms })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Open {
+    pub until_ms: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -38,6 +38,7 @@ pub struct Row {
 }
 
 const SIGNED_OUT: &str = "Signed out";
+const EXPIRED: &str = "Expired";
 
 impl Row {
     pub fn waits_for_you(&self) -> bool {
@@ -131,12 +132,12 @@ fn wants_sign_in(
         McpServer::Http { sign_in: true, .. } => match index.sign_ins.get(&id) {
             None if index.signed_out.contains(&id) => Some(SIGNED_OUT),
             None => Some("Not signed in"),
-            Some(its) => its.is_over.then_some("Its sign-in expired"),
+            Some(its) => its.is_over.then_some(EXPIRED),
         },
         McpServer::Http { secrets, .. } if secrets.is_empty() && is_refused => {
             Some(match servers::takes_a_token(&connector.server) {
-                true => "It needs a token",
-                false => "It wants you to sign in",
+                true => "Needs a token",
+                false => "Needs sign-in",
             })
         }
         _ => None,
@@ -447,7 +448,7 @@ fn github(index: &Index, tools: Vec<Row>, offers: Vec<Offer>) -> GitHub {
     };
     let state = match (github.is_over, github.cannot_sign_in) {
         (true, true) => Some("This build of meh can't sign in"),
-        (true, false) => Some("Its sign-in expired"),
+        (true, false) => Some(EXPIRED),
         (false, _) => needs_you.then_some("Not signed in"),
     };
     GitHub {
@@ -553,7 +554,7 @@ mod tests {
         on_a_computer(&mut index, id, uses(&["find"], 21, None));
         let row = &rows(&index)[0];
         assert_eq!(row.address, "https://mcp.linear.app/mcp");
-        assert_eq!(row.way_in.words, "dana@acme.dev");
+        assert_eq!(row.way_in.words, "Signed in as dana@acme.dev");
         assert_eq!(row.tools, ["find", "make"]);
         assert_eq!(row.used, "Called 41 times this week");
         assert_eq!(row.wants_sign_in, None);
@@ -571,7 +572,7 @@ mod tests {
         index.sign_ins.insert(id, signed_in);
         index.sign_ins.get_mut(&id).unwrap().is_over = true;
         let row = &rows(&index)[0];
-        assert_eq!(row.wants_sign_in, Some("Its sign-in expired"));
+        assert_eq!(row.wants_sign_in, Some(EXPIRED));
         assert_eq!(row.way_in.words, "Its sign-in expired");
     }
 
@@ -588,7 +589,7 @@ mod tests {
         };
         on_a_computer(&mut index, id, refused.clone());
         let row = &rows(&index)[0];
-        assert_eq!(row.wants_sign_in, Some("It wants you to sign in"));
+        assert_eq!(row.wants_sign_in, Some("Needs sign-in"));
         assert!(row.problems.is_empty() && row.used.is_empty());
 
         let (mut index, id) = with(McpServer::Http {
@@ -610,7 +611,7 @@ mod tests {
         };
         on_a_computer(&mut index, id, refused);
         let row = &rows(&index)[0];
-        assert_eq!(row.wants_sign_in, Some("It needs a token"));
+        assert_eq!(row.wants_sign_in, Some("Needs a token"));
         assert!(row.takes_a_token);
     }
 
@@ -838,7 +839,7 @@ mod tests {
         index.github.who = Some("dana".into());
         assert_eq!(state(&index), None);
         index.github.is_over = true;
-        assert_eq!(state(&index), Some("Its sign-in expired"));
+        assert_eq!(state(&index), Some(EXPIRED));
         index.github.cannot_sign_in = true;
         assert_eq!(state(&index), Some("This build of meh can't sign in"));
     }

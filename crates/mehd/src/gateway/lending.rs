@@ -88,6 +88,7 @@ impl Gateway {
         }
         core.forget_unused_keys();
         core.forget_unused_sign_outs();
+        core.forget_removed_that_were_open();
         core.lend();
         for (name, kept) in before {
             if core.secrets.get(&name).is_none()
@@ -100,7 +101,9 @@ impl Gateway {
             if core.secrets.get(&name).is_none()
                 && let Some(session) = sign_in::Session::read(&kept)
             {
-                self.end_sign_in(session);
+                let connector = core.connector_signed_in_as(&name);
+                let left = core.leave_open(connector, &session);
+                self.end_sign_in(session, left);
             }
         }
         self.show_sign_ins(core);

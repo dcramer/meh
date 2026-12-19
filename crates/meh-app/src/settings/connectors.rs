@@ -55,7 +55,6 @@ pub struct State {
     signing_in: BTreeMap<ConnectorId, SigningIn>,
     refused: BTreeMap<ConnectorId, String>,
     signing_out: BTreeSet<ConnectorId>,
-    may_still_be_let_in: BTreeSet<ConnectorId>,
     just_added: Vec<(ConnectorId, Added)>,
     arrived: BTreeSet<ConnectorId>,
     pointed: Option<Pointed>,
@@ -512,7 +511,6 @@ impl Shell {
             is_in_browser: false,
         };
         self.fields.connectors.signing_in.insert(id, started);
-        self.fields.connectors.may_still_be_let_in.remove(&id);
         cx.notify();
     }
 

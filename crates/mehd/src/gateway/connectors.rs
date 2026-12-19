@@ -1,5 +1,6 @@
 pub(super) mod keys;
 pub(super) mod signed_out;
+pub(super) mod still_open;
 
 use super::{
     Core, Gateway, GatewayError, Result,
@@ -20,7 +21,9 @@ use meh_link::{
 use meh_proto::id::{ConnectorId, DeviceId};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use still_open::Left;
 use tokio::task::JoinHandle;
+use tracing::Instrument;
 
 const SET_UP: &str = "set up a connector";
 
@@ -28,6 +31,13 @@ const SET_UP: &str = "set up a connector";
 pub(super) struct SigningIn {
     open: HashMap<(DeviceId, ConnectorId), Attempt>,
     sign_outs: HashMap<ConnectorId, u64>,
+    exchanges: HashMap<u64, Exchange>,
+    last_exchange: u64,
+}
+
+struct Exchange {
+    connector: ConnectorId,
+    left: Option<Left>,
 }
 
 impl SigningIn {
@@ -38,6 +48,18 @@ impl SigningIn {
     fn sign_out(&mut self, connector: ConnectorId) {
         self.open.retain(|(_, its), _| *its != connector);
         *self.sign_outs.entry(connector).or_default() += 1;
+    }
+
+    fn exchanges(&mut self, connector: ConnectorId) -> u64 {
+        self.last_exchange += 1;
+        let left = None;
+        let exchange = Exchange { connector, left };
+        self.exchanges.insert(self.last_exchange, exchange);
+        self.last_exchange
+    }
+
+    fn has_exchanged(&mut self, exchange: u64) -> Option<Left> {
+        self.exchanges.remove(&exchange)?.left
     }
 }
 
@@ -93,6 +115,37 @@ impl Core {
             .collect()
     }
 
+    fn leave_open_what_is_under_way(&mut self, connector: ConnectorId) {
+        let all = self.signing_in.exchanges.iter();
+        let its = all.filter(|(_, it)| it.connector == connector && it.left.is_none());
+        for exchange in its.map(|(id, _)| *id).collect::<Vec<_>>() {
+            let left = self.leave_open_until(connector, None);
+            if let Some(it) = self.signing_in.exchanges.get_mut(&exchange) {
+                it.left = left;
+            }
+        }
+    }
+
+    fn got_nothing(&mut self, left: Option<Left>, why: &sign_in::Error) {
+        let nobody_knows = matches!(why, sign_in::Error::Unreachable(_));
+        if let Some(left) = left.filter(|_| !nobody_knows) {
+            self.is_ended(left);
+        }
+    }
+
+    fn got_too_late(
+        &mut self,
+        connector: Option<ConnectorId>,
+        left: Option<Left>,
+        session: &Session,
+    ) -> Option<Left> {
+        let now_known = self.leave_open(connector, session);
+        if let Some(left) = left {
+            self.is_ended(left);
+        }
+        now_known
+    }
+
     fn connector_name(&self, id: ConnectorId) -> String {
         let connector = self.index.state.connectors.get(&id);
         connector.map_or_else(|| "a connector".into(), |connector| connector.name.clone())
@@ -103,27 +156,44 @@ impl Gateway {
     pub(super) fn show_sign_ins(&self, core: &mut Core) {
         let (sign_ins, keys) = (core.signed_in(), core.connector_keys());
         let signed_out: BTreeSet<_> = core.signed_out.keys().copied().collect();
+        let may_still_be_let_in = core.may_still_be_let_in();
         let index = &mut core.index;
-        if (&sign_ins, &keys, &signed_out) != (&index.sign_ins, &index.keys, &index.signed_out) {
-            index.sign_ins.clone_from(&sign_ins);
-            index.keys.clone_from(&keys);
-            index.signed_out.clone_from(&signed_out);
-            self.tell(News::SignIns {
+        let new = (&sign_ins, &keys, &signed_out, &may_still_be_let_in);
+        let old = (
+            &index.sign_ins,
+            &index.keys,
+            &index.signed_out,
+            &index.may_still_be_let_in,
+        );
+        if new != old {
+            let news = News::SignIns {
                 sign_ins,
                 keys,
                 signed_out,
-            });
+                may_still_be_let_in,
+            };
+            index.apply(news.clone());
+            self.tell(news);
         }
     }
 
-    pub(super) fn end_sign_in(&self, session: Session) -> JoinHandle<Option<Ended>> {
+    pub(super) fn end_sign_in(&self, session: Session, left: Option<Left>) -> JoinHandle<()> {
         let gateway = self.clone();
         tokio::spawn(async move {
-            let ended = gateway.0.sign_ins.revoke(&session).await;
-            let ended = ended.inspect_err(|error| {
-                tracing::warn!("exception.message" = %error, "couldn't end a connector's sign-in");
-            });
-            ended.ok()
+            if session.still_open(now_ms()).is_none() {
+                return;
+            }
+            match gateway.0.sign_ins.revoke(&session).await {
+                Ok(Ended::There) => {
+                    let mut core = gateway.core();
+                    left.into_iter().for_each(|left| core.is_ended(left));
+                    gateway.show_sign_ins(&mut core);
+                }
+                Ok(Ended::OnlyHere) => {}
+                Err(error) => {
+                    tracing::warn!("exception.message" = %error, "couldn't end a connector's sign-in");
+                }
+            }
         })
     }
 
@@ -226,21 +296,28 @@ impl Gateway {
             let mut core = self.changing()?;
             core.only_clients(device, SET_UP)?;
             let kept = core.secrets.get(&connector_sign_in(connector));
-            core.secrets.set(&connector_sign_in(connector), "")?;
+            let session = kept.and_then(|kept| Session::read(&kept));
+            let left = session
+                .as_ref()
+                .and_then(|session| core.leave_open(Some(connector), session));
+            if let Err(error) = core.secrets.set(&connector_sign_in(connector), "") {
+                left.into_iter().for_each(|left| core.is_ended(left));
+                return Err(error.into());
+            }
+            core.leave_open_what_is_under_way(connector);
             core.signing_in.sign_out(connector);
             core.remember_signing_out(connector);
             let what = format!("signed out of {}", core.connector_name(connector));
             self.audit(&mut core, device, &what, false);
             self.tidy(&mut core);
-            let session = kept.and_then(|kept| Session::read(&kept));
-            session.map(|session| self.end_sign_in(session))
+            session.map(|session| self.end_sign_in(session, left))
         };
-        let ended = match ending {
-            Some(ending) => ending.await.ok().flatten(),
-            None => Some(Ended::There),
-        };
+        if let Some(ending) = ending {
+            let _ = ending.await;
+        }
+        let open = self.core().may_still_be_let_in();
         Ok(SignedOut {
-            may_still_be_let_in: ended != Some(Ended::There),
+            may_still_be_let_in: open.contains(&connector),
         })
     }
 
@@ -250,33 +327,71 @@ impl Gateway {
         connector: ConnectorId,
         finish: FinishSignIn,
     ) -> Result<()> {
-        let (attempt, sign_outs) = {
+        let gateway = self.clone();
+        let finishing = async move { gateway.finish_or_end_it(device, connector, finish).await };
+        let outlasts_who_asked = tokio::spawn(finishing.in_current_span());
+        let is_stopping = |_| GatewayError::Worker("your gateway is stopping".into());
+        outlasts_who_asked.await.map_err(is_stopping)?
+    }
+
+    async fn finish_or_end_it(
+        &self,
+        device: DeviceId,
+        connector: ConnectorId,
+        finish: FinishSignIn,
+    ) -> Result<()> {
+        let (attempt, sign_outs, exchange) = {
             let mut core = self.core();
             let attempt = core.signing_in.open.remove(&(device, connector));
-            (attempt, core.signing_in.sign_outs(connector))
+            let attempt = attempt.ok_or_else(|| sign_in::Error::Refused(NOT_OPEN.into()))?;
+            let sign_outs = core.signing_in.sign_outs(connector);
+            (attempt, sign_outs, core.signing_in.exchanges(connector))
         };
-        let attempt = attempt.ok_or_else(|| sign_in::Error::Refused(NOT_OPEN.into()))?;
-        let session = self.0.sign_ins.finish(attempt, &finish.back).await?;
+        let finished = self.0.sign_ins.finish(attempt, &finish.back).await;
         let _one = self.0.renewing.lock().await;
-        let mut core = self.changing()?;
-        if !core.index.state.connectors.contains_key(&connector) {
-            self.end_sign_in(session);
-            return Err(sign_in::Error::Refused("that connector was removed".into()).into());
-        }
-        if core.signing_in.sign_outs(connector) != sign_outs {
-            self.end_sign_in(session);
-            return Err(signed_out_meanwhile());
-        }
+        let mut core = self.core();
+        let left = core.signing_in.has_exchanged(exchange);
+        let session = match finished {
+            Ok(session) => session,
+            Err(why) => {
+                core.got_nothing(left, &why);
+                self.show_sign_ins(&mut core);
+                return Err(why.into());
+            }
+        };
         let before = core.secrets.get(&connector_sign_in(connector));
-        core.secrets
-            .set(&connector_sign_in(connector), &session.kept())?;
+        if let Err(why) = self.keep_sign_in(&mut core, connector, sign_outs, &session) {
+            let left = core.got_too_late(Some(connector), left, &session);
+            self.show_sign_ins(&mut core);
+            self.end_sign_in(session, left);
+            return Err(why);
+        }
         core.forget_signing_out(connector);
         if let Some(before) = before.and_then(|kept| Session::read(&kept)) {
-            self.end_sign_in(before);
+            let left = core.leave_open(Some(connector), &before);
+            self.end_sign_in(before, left);
         }
         let what = format!("signed in to {}", core.connector_name(connector));
         self.audit(&mut core, device, &what, false);
         self.settle(&mut core)
+    }
+
+    fn keep_sign_in(
+        &self,
+        core: &mut Core,
+        connector: ConnectorId,
+        sign_outs: u64,
+        session: &Session,
+    ) -> Result<()> {
+        self.stays(&core.moving)?;
+        if !core.index.state.connectors.contains_key(&connector) {
+            return Err(sign_in::Error::Refused("that connector was removed".into()).into());
+        }
+        if core.signing_in.sign_outs(connector) != sign_outs {
+            return Err(signed_out_meanwhile());
+        }
+        let name = connector_sign_in(connector);
+        Ok(core.secrets.set(&name, &session.kept())?)
     }
 
     pub async fn look_at_connector(
@@ -321,17 +436,29 @@ impl Gateway {
             let Some(mut session) = Session::read(&kept).filter(Session::needs_renewing) else {
                 continue;
             };
-            match self.0.sign_ins.renew(&mut session).await {
+            let (connector, exchange) = {
+                let mut core = self.core();
+                let connector = core.connector_signed_in_as(&name);
+                let exchange = connector.map(|id| core.signing_in.exchanges(id));
+                (connector, exchange)
+            };
+            let renewed = self.0.sign_ins.renew(&mut session).await;
+            let mut core = self.core();
+            let left = exchange.and_then(|it| core.signing_in.has_exchanged(it));
+            match renewed {
                 Ok(()) => {}
                 Err(sign_in::Error::Over) => session.end(),
                 Err(error) => {
                     tracing::warn!("exception.message" = %error, "couldn't renew a connector's sign-in");
+                    core.got_nothing(left, &error);
+                    self.show_sign_ins(&mut core);
                     continue;
                 }
             }
-            let mut core = self.core();
             if core.secrets.get(&name).is_none() {
-                self.end_sign_in(session);
+                let left = core.got_too_late(connector, left, &session);
+                self.show_sign_ins(&mut core);
+                self.end_sign_in(session, left);
                 continue;
             }
             if let Err(error) = core.secrets.set(&name, &session.kept()) {
@@ -340,5 +467,6 @@ impl Gateway {
             self.show_sign_ins(&mut core);
             core.lend();
         }
+        self.show_sign_ins(&mut self.core());
     }
 }

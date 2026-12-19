@@ -171,6 +171,8 @@ pub struct Index {
     #[serde(default)]
     pub signed_out: BTreeSet<ConnectorId>,
     #[serde(default)]
+    pub may_still_be_let_in: BTreeSet<ConnectorId>,
+    #[serde(default)]
     pub apps: BTreeMap<DeviceId, AppInfo>,
     #[serde(default)]
     pub loads: BTreeMap<DeviceId, Load>,
@@ -714,7 +716,11 @@ impl Index {
                 sign_ins,
                 keys,
                 signed_out,
-            } => (self.sign_ins, self.keys, self.signed_out) = (sign_ins, keys, signed_out),
+                may_still_be_let_in,
+            } => {
+                (self.sign_ins, self.keys) = (sign_ins, keys);
+                (self.signed_out, self.may_still_be_let_in) = (signed_out, may_still_be_let_in);
+            }
             News::Icons { icons } => self.icons = icons,
             News::Pr { pr, card } => match card {
                 Some(card) => drop(self.prs.insert(pr, *card)),
@@ -782,6 +788,8 @@ pub enum News {
         keys: ConnectorKeys,
         #[serde(default)]
         signed_out: BTreeSet<ConnectorId>,
+        #[serde(default)]
+        may_still_be_let_in: BTreeSet<ConnectorId>,
     },
     Icons {
         icons: BTreeMap<String, Icon>,

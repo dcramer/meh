@@ -172,7 +172,7 @@ nothing for 40. After it:
 | `load` | `worker`, `load`: how busy a device is. `load` has `cores`, `cpu_percent` over the last minute, `average` (the load average over five), `most_turns`, and `memory` and `disk`, each with `left_bytes` and `all_bytes`. Forget it once the device goes offline |
 | `app` | `app`, `info`: a client connected or left. `info` has `online`, `seen_ms`, `release` and `system`, which is what it sent as `meh-system` when it asked for the news: `macos`, `linux` or `windows` |
 | `quota` | `profile`, `readings` |
-| `sign_ins` | `sign_ins`: how each connector's sign-in is doing: `who`, `is_over`, `since_ms`, the `scopes` it has, and `can_sign_out` if the gateway can end it. `keys`: for each connector that takes keys, the ones the gateway has, with `since_ms`, and what one was brought `from` and `on` which device. `signed_out`: the ones somebody signed out of, until they sign in again |
+| `sign_ins` | `sign_ins`: how each connector's sign-in is doing: `who`, `is_over`, `since_ms`, the `scopes` it has, and `can_sign_out` if the gateway can end it. `keys`: for each connector that takes keys, the ones the gateway has, with `since_ms`, and what one was brought `from` and `on` which device. `signed_out`: the ones somebody signed out of, until they sign in again. `may_still_be_let_in`: the ones with access that the service hasn't confirmed it ended |
 | `skills` | `skills`: for each repository, the skills it has, the `commit` in use, which that are on have `changed` since, the `newest` commit, when it was last checked in `checked_ms`, even if that failed, and when the ones that are on last changed in `updated_ms` |
 | `skills_checked` | `checked_ms`: for each repository that was checked again, when |
 | `icons` | `icons`: every [icon](#icons) there is now. It replaces the ones you had |
@@ -558,7 +558,7 @@ that may use it. Setting a secret, signing in to a connector or out of it, impor
 | `POST /v1/connectors/{connector}/secrets` `{"name", "value"}` | The same for one of your [connectors](/docs/mcp/) |
 | `POST /v1/connectors/{connector}/sign-in` `{"redirect"}` | Starts signing in to one, and answers with the page to open. `redirect` is an address on this device |
 | `POST /v1/connectors/{connector}/sign-in/finish` `{"back"}` | Ends it, with the address the browser came back to |
-| `POST /v1/connectors/{connector}/sign-out` | Forgets the sign-in and keeps the connector. `may_still_be_let_in` in the answer means that the service couldn't be asked to end it, or didn't |
+| `POST /v1/connectors/{connector}/sign-out` | Forgets the sign-in and keeps the connector. `may_still_be_let_in` in the answer means that the service hasn't confirmed that it ended all of its access |
 | `POST /v1/connectors/{connector}/look` | Connects to it once, on one of your devices, and lists its tools |
 | `POST /v1/connectors/{connector}/import` `{"worker", "found"}` | Takes the secrets of a server that's set up for the agents on a device. Only the gateway gets them |
 | `POST /v1/skills/check` `{"repository"}` | Looks for changes now, in all of them without a `repository`. What it finds comes as news |

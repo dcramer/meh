@@ -82,7 +82,7 @@ pub(super) fn way_in(
     if !servers::secrets(server).is_empty() && known.wants_sign_in.is_none() {
         return with_a_key(index, id, server, now);
     }
-    match (known.wants_sign_in, server) {
+    let way = match (known.wants_sign_in, server) {
         (Some(SIGNED_OUT), _) => WayIn {
             in_a_list: Some(SIGNED_OUT),
             ..WayIn::says(SIGNED_OUT, [Act::SignIn])
@@ -97,36 +97,50 @@ pub(super) fn way_in(
             },
             [],
         ),
+    };
+    match index.may_still_be_let_in.contains(&id) {
+        true => WayIn {
+            about: may_still_be_live(connector),
+            ..way
+        },
+        false => way,
     }
+}
+
+fn may_still_be_live(connector: &Connector) -> String {
+    let host = servers::host_alone(&connector.server);
+    let place = host.unwrap_or_else(|| connector.name.clone());
+    format!("Its access at {place} may still be live")
 }
 
 fn signed_in(its: &ConnectorSignIn, known: &Known, now: u64) -> WayIn {
     let who = its.who.as_deref().map(servers::readable);
-    if let Some(why) = known.wants_sign_in {
-        return WayIn {
-            about: who.unwrap_or_default(),
-            ..WayIn::asks(why, Act::SignInAgain)
-        };
-    }
-    let since = its.since_ms.map(|since| words::day(since, now));
-    let (words, about) = match (who, since) {
-        (Some(who), Some(since)) => (who, format!("Signed in {since}")),
-        (Some(who), None) => (who, "Signed in".to_owned()),
-        (None, Some(since)) => ("Signed in".to_owned(), format!("Since {since}")),
-        (None, None) => ("Signed in".to_owned(), String::new()),
-    };
-    let again = known.is_refused || !its.can_sign_out;
+    let is_over = known.wants_sign_in.is_some();
+    let again = is_over || known.is_refused || !its.can_sign_out;
     let acts = [
         again.then_some(Act::SignInAgain),
         its.can_sign_out.then_some(Act::SignOut),
     ];
+    let acts: Vec<_> = acts.into_iter().flatten().collect();
+    if is_over {
+        return WayIn {
+            about: who.unwrap_or_default(),
+            needs_you: true,
+            ..WayIn::says("Its sign-in expired", acts)
+        };
+    }
+    let since = its.since_ms.map(|since| words::day(since, now));
     WayIn {
-        words,
-        about,
+        about: since.map_or_else(String::new, |since| format!("Since {since}")),
         scopes: its.scopes.iter().map(|it| servers::quoted(it)).collect(),
-        acts: acts.into_iter().flatten().collect(),
         in_a_list: Some("Signed in"),
-        ..WayIn::default()
+        ..WayIn::says(
+            match who {
+                Some(who) => format!("Signed in as {who}"),
+                None => "Signed in".to_owned(),
+            },
+            acts,
+        )
     }
 }
 
@@ -189,7 +203,7 @@ fn origin(index: &Index, key: &ConnectorKey, now: u64) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::EXPIRED, *};
     use meh_link::{
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
@@ -279,16 +293,37 @@ mod tests {
         };
         let day = words::day(since, NOW);
         let dana = session(Some("dana@acme.dev"), Some(since));
-        assert_eq!(said(&dana), ("dana@acme.dev", &*format!("Signed in {day}")));
+        let words = "Signed in as dana@acme.dev";
+        assert_eq!(said(&dana), (words, &*format!("Since {day}")));
         assert_eq!(
             said(&session(Some("dana@acme.dev"), None)),
-            ("dana@acme.dev", "Signed in")
+            ("Signed in as dana@acme.dev", "")
         );
         let nobody = session(None, Some(since));
         assert_eq!(said(&nobody), ("Signed in", &*format!("Since {day}")));
         assert_eq!(said(&session(None, None)), ("Signed in", ""));
         assert_eq!(nobody.acts, [Act::SignOut]);
         assert_eq!(nobody.in_a_list, Some("Signed in"));
+    }
+
+    #[test]
+    fn access_that_may_still_be_live_is_said_until_theres_a_new_sign_in() {
+        let open = |index: Index| Index {
+            may_still_be_let_in: [*LINEAR].into(),
+            ..index
+        };
+        for why in [SIGNED_OUT, "Not signed in"] {
+            let known = Known {
+                wants_sign_in: Some(why),
+                ..FINE
+            };
+            let way = asked(&open(Index::default()), remote(&[], true), &known);
+            let about = "Its access at mcp.linear.app may still be live";
+            assert_eq!(said(&way), (why, about));
+        }
+        let again = open(with_a_session(ConnectorSignIn::default()));
+        let way = asked(&again, remote(&[], true), &FINE);
+        assert_eq!(said(&way), ("Signed in", ""));
     }
 
     #[test]
@@ -328,12 +363,14 @@ mod tests {
         let way = asked(&index, remote(&[], true), &refused);
         assert_eq!(way.acts, [Act::SignInAgain, Act::SignOut]);
         let over = Known {
-            wants_sign_in: Some("Its sign-in expired"),
+            wants_sign_in: Some(EXPIRED),
             ..FINE
         };
         let way = asked(&index, remote(&[], true), &over);
         assert_eq!(said(&way), ("Its sign-in expired", "dana@acme.dev"));
-        assert_eq!((way.acts, way.in_a_list), (vec![Act::SignInAgain], None));
+        let both = vec![Act::SignInAgain, Act::SignOut];
+        assert_eq!((way.acts, way.in_a_list), (both, None));
+        assert!(way.needs_you);
     }
 
     #[test]

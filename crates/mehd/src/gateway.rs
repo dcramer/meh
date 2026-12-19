@@ -213,6 +213,7 @@ struct Core {
     keys: BTreeMap<String, ConnectorKey>,
     new_keys: BTreeMap<String, ConnectorKey>,
     signed_out: BTreeMap<ConnectorId, u64>,
+    still_open: connectors::still_open::StillOpen,
     chatgpts: HashMap<DeviceId, chatgpt::Attempt>,
     githubs: HashMap<DeviceId, github::Attempt>,
     signing_in: connectors::SigningIn,
@@ -344,6 +345,7 @@ impl Gateway {
             sign_ins: BTreeMap::new(),
             keys: BTreeMap::new(),
             signed_out: BTreeSet::new(),
+            may_still_be_let_in: BTreeSet::new(),
             apps,
             loads: BTreeMap::new(),
             prs,
@@ -358,6 +360,7 @@ impl Gateway {
         let made_on = store.kept(new_projects::MADE_ON)?;
         let keys = store.kept_or_dropped(connectors::keys::KIND)?;
         let signed_out = store.kept_or_dropped(connectors::signed_out::KIND)?;
+        let still_open = store.kept_or_dropped(connectors::still_open::KIND)?;
         let skills = skills::InUse::open(&store)?;
         let packs =
             skills::Repositories::on(github.clone(), dir.join("skills/packs"), &newest_skills);
@@ -391,6 +394,7 @@ impl Gateway {
             keys,
             new_keys: BTreeMap::new(),
             signed_out,
+            still_open,
             chatgpts: HashMap::new(),
             githubs: HashMap::new(),
             signing_in: connectors::SigningIn::default(),
