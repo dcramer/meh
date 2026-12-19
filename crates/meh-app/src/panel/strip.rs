@@ -26,6 +26,7 @@ impl Shell {
         let width = width_of_each(panel, self.side.tabs.open.len());
         let at_home = self.side.tabs.at.is_none();
         let home = ui::icon_button("overview", "layout-grid", "Overview", &self.holes, cx)
+            .occlude()
             .when(at_home, |home| home.bg(look.raise_3).aria_selected(true))
             .on_click(cx.listener(|shell, _, window, cx| shell.open_overview(window, cx)));
         let tabs = self.side.tabs.open.iter();
@@ -35,14 +36,15 @@ impl Shell {
         } else {
             ("maximize-2", "Fill the window")
         };
-        let wide = ui::icon_button("side-wide", icon, name, &self.holes, cx).on_click(cx.listener(
-            |shell, _, _, cx| {
+        let wide = ui::icon_button("side-wide", icon, name, &self.holes, cx)
+            .occlude()
+            .on_click(cx.listener(|shell, _, _, cx| {
                 shell.side.wide = !shell.side.wide;
                 cx.notify();
-            },
-        ));
+            }));
         let hide = "Hide the side panel";
         let hide = ui::icon_button("side", "panel-right", hide, &self.holes, cx)
+            .occlude()
             .on_click(cx.listener(|shell, _, window, cx| shell.close_side(window, cx)));
         div()
             .flex()
@@ -54,14 +56,15 @@ impl Shell {
             .child(
                 div()
                     .id("tabs")
+                    .occlude()
                     .flex()
-                    .flex_1()
                     .min_w_0()
                     .items_center()
                     .gap(px(BETWEEN))
                     .overflow_x_scroll()
                     .children(tabs),
             )
+            .child(div().flex_1())
             .child(wide)
             .child(hide)
             .into_any_element()

@@ -165,6 +165,10 @@ such as a step or an item in a list, starts 22 further in.
 What shows when you point at something has room kept for it, and never covers what's around it. A message's time and
 copy icon go under it, on its own edge, or on the line that says which thread it's from.
 
+There's no title bar. The top row of the sidebar and the page is what you drag the window by, and it holds the system's
+buttons on a Mac and ours on Windows. [`titlebar.rs`](crates/meh-app/src/titlebar.rs) keeps room for them. On Linux
+the desktop still draws its own bar.
+
 A page in settings goes from what's urgent to what you rarely read: what needs you, how it's doing, what you can change,
 then the details. Versions, commands and addresses stay in those, never in a list. The pages are in the order you set
 things up: devices, profiles, projects, connectors.

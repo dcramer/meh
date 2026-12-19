@@ -21,6 +21,7 @@ use crate::{
     setup::{Settling, Setup, add_device::Added, first_run::own_name},
     speech::{Talk, TalkKey},
     tips::Tips,
+    titlebar,
     toasts::Toasts,
     ui::{self, Holes, Spots, Weight, heading, sentence},
     zoom,
@@ -216,7 +217,7 @@ impl Shell {
         };
         let titlebar = TitlebarOptions {
             title: Some("meh".into()),
-            appears_transparent: cfg!(target_os = "macos"),
+            appears_transparent: cfg!(any(target_os = "macos", windows)),
             traffic_light_position: Some(zoom::lights(cx)),
         };
         let options = WindowOptions {
@@ -1136,6 +1137,7 @@ impl Shell {
             "Hide the sidebar"
         };
         ui::icon_button("sidebar", "panel-left", name, &self.holes, cx)
+            .occlude()
             .on_click(cx.listener(|shell, _, _, cx| {
                 shell.keep(cx, |kept| kept.sidebar_hidden = !kept.sidebar_hidden);
             }))
@@ -1153,9 +1155,11 @@ impl Shell {
             .flex_none()
             .items_center()
             .gap(px(12.))
-            .h(px(48.))
+            .h(px(titlebar::HEADER))
+            .mt(px(GAP))
+            .mr(px(GAP))
             .pl(zoom::room_for_lights(window, px(16.), cx))
-            .pr(px(16.))
+            .pr(titlebar::room_for_buttons(window, px(8.)))
             .child(wordmark())
             .child(div().flex_1())
             .children(worker.map(|name| {
@@ -1178,7 +1182,7 @@ impl Shell {
             At::Thread(thread) if !self.shows_trouble => Some(thread),
             _ => None,
         };
-        if thread.is_none() && !hidden {
+        if thread.is_none() && !hidden && !titlebar::is_ours(window) {
             return None;
         }
         let index = &self.hub.read(cx).index;
@@ -1222,11 +1226,17 @@ impl Shell {
         let waits = waits.or_else(unread).filter(|_| hidden);
         let waits = waits.map(|(state, words)| {
             ui::button("waiting", words, Weight::Quiet, cx)
+                .occlude()
                 .flex_row_reverse()
                 .child(ui::mark(state, false, &look, cx))
                 .on_click(cx.listener(|shell, _, window, cx| shell.next_waiting(window, cx)))
         });
         let left = if hidden { px(10.) } else { px(20.) };
+        let right = if self.is_side_open() {
+            px(10.)
+        } else {
+            titlebar::room_for_buttons(window, px(10.))
+        };
         Some(
             div()
                 .id("thread-header")
@@ -1234,16 +1244,17 @@ impl Shell {
                 .flex_none()
                 .items_center()
                 .gap(px(10.))
-                .h(px(48.))
+                .h(px(titlebar::HEADER))
                 .pl(if hidden {
                     zoom::room_for_lights(window, left, cx)
                 } else {
                     left
                 })
-                .pr(px(10.))
+                .pr(right)
                 .children(hidden.then(|| self.render_sidebar_toggle(cx)))
                 .children(self.at.page().map(|_| {
                     ui::button("threads-again", "Back to threads", Weight::Quiet, cx)
+                        .occlude()
                         .text_color(look.quiet)
                         .on_click(
                             cx.listener(|shell, _, window, cx| shell.leave_settings(window, cx)),
@@ -1276,6 +1287,7 @@ impl Shell {
                 )
                 .children(self.trouble(cx).filter(|_| hidden).map(|words| {
                     ui::button("trouble", words, Weight::Quiet, cx)
+                        .occlude()
                         .text_color(look.quiet)
                         .on_click(
                             cx.listener(|shell, _, window, cx| shell.show_trouble(window, cx)),
@@ -1661,6 +1673,7 @@ impl Render for Shell {
         }
         let alone = self.is_side_alone(window);
         let is_first_run = self.page_of_setup().is_some_and(Setup::is_first_run);
+        let sky = self.sky_in_the_corner(window, cx);
         let body = if self.is_covered() {
             self.render_setup(window, cx)
         } else {
@@ -1817,6 +1830,7 @@ impl Render for Shell {
             }))
             .on_mouse_move(cx.listener(|shell, _, _, cx| shell.is_used(cx)))
             .on_scroll(cx.listener(|shell, _, _, cx| shell.is_used(cx)))
+            .children(titlebar::drag_strip(window))
             .when(self.is_covered() && !is_first_run, |shell| {
                 shell.child(self.render_setup_top(window, cx))
             })
@@ -1824,6 +1838,7 @@ impl Render for Shell {
             .children(self.render_setup_dialog(window, cx))
             .children(self.render_over(window, cx))
             .children(self.render_toasts(cx))
+            .children(titlebar::render_buttons(sky, window, cx))
             .child(deferred(canvas(place, watch).absolute().size_0()).with_priority(100))
     }
 }

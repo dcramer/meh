@@ -21,6 +21,7 @@ use crate::{
     rows::{self, Row},
     shell::{At, Shell},
     terminal::Terminal,
+    titlebar,
     ui::{self, Weight, busy, failed, mono, sentence, trouble_line, working},
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -1257,6 +1258,7 @@ impl Shell {
             .justify_center()
             .items_start()
             .pt(top)
+            .children(titlebar::drag_strip(window))
             .when(leaves, |shade| {
                 let leave = cx.listener(|shell, _: &MouseDownEvent, window, cx| {
                     shell.close_setup(window, cx)

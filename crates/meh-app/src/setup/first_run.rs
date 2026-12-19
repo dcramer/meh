@@ -1,4 +1,5 @@
 use crate::{
+    engraving::Sky,
     face::Face,
     hub::Status,
     logos,
@@ -12,7 +13,8 @@ use crate::{
         reach::NAME_OR_LINK,
         stage::Stage,
     },
-    shell::Shell,
+    shell::{GAP, Shell},
+    titlebar,
     ui::{self, Ring as _, Weight, busy, field, heading, sentence, text, trouble_line},
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -145,12 +147,13 @@ impl Shell {
         let is_roomy = size.height >= ROOM_TO_SPARE;
         let (look, sky) = (look(cx), face.read(cx).sky());
         let is_day = face.read(cx).is_day();
+        let is_ours = titlebar::is_ours(window);
         let edge = || div().flex_grow(1.).flex_shrink_0().min_h(px(28.));
         let questions = div()
             .id("setup")
             .flex_1()
             .min_w_0()
-            .h_full()
+            .min_h_0()
             .overflow_y_scrollbar()
             .id("setup")
             .flex()
@@ -163,6 +166,8 @@ impl Shell {
                     .w_full()
                     .pt(if cfg!(target_os = "macos") {
                         px(44.)
+                    } else if is_ours {
+                        px(0.)
                     } else {
                         px(28.)
                     })
@@ -185,6 +190,16 @@ impl Shell {
                     .children(content),
             )
             .child(edge());
+        let questions = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .when(is_ours, |side| {
+                side.child(div().flex_none().h(px(GAP + titlebar::HEADER)))
+            })
+            .child(questions);
         div()
             .flex_1()
             .min_h_0()
@@ -205,6 +220,12 @@ impl Shell {
                 )
             })
             .into_any_element()
+    }
+
+    pub fn sky_in_the_corner(&self, window: &Window, cx: &App) -> Option<Sky> {
+        let face = self.page_of_setup()?.face.as_ref()?;
+        let is_there = self.is_welcoming() || window.viewport_size().width >= ROOM_FOR_A_FACE;
+        is_there.then(|| face.read(cx).sky())
     }
 
     fn render_cut_off(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {

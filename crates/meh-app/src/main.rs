@@ -42,6 +42,7 @@ mod sidebar;
 mod speech;
 mod terminal;
 mod tips;
+mod titlebar;
 mod toasts;
 #[cfg(not(target_os = "macos"))]
 mod tray;

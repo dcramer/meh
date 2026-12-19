@@ -7,6 +7,7 @@ use crate::{
     over::{Line, then},
     rows::needs_you,
     shell::{At, Shell, wordmark},
+    titlebar,
     ui::{self, Lit as _, Ring as _, shortcut},
     updates::Standing,
     zoom,
@@ -258,7 +259,7 @@ impl Shell {
             .flex_none()
             .items_center()
             .gap(px(2.))
-            .h(px(48.))
+            .h(px(titlebar::HEADER))
             .pl(zoom::room_for_lights(window, px(17.), cx))
             .pr(px(10.))
             .child(
@@ -272,6 +273,7 @@ impl Shell {
             )
             .child(
                 ui::icon_button("jump", "search", jump, &self.holes, cx)
+                    .occlude()
                     .on_click(cx.listener(|shell, _, window, cx| shell.show_jump(window, cx))),
             )
             .child(self.render_sidebar_toggle(cx))

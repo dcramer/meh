@@ -28,6 +28,7 @@ use crate::{
     screen::Screen,
     shell::{At, Shell},
     terminal::Terminal,
+    titlebar,
     ui::{self, Ring as _, Weight, mono, sentence},
     web::Web,
     zoom,
@@ -839,6 +840,7 @@ impl Shell {
         let news = self.side.tabs.news().map(|tab| {
             let key = tab.key.clone();
             ui::button("shown", tab.name.clone(), Weight::Quiet, cx)
+                .occlude()
                 .flex_row_reverse()
                 .max_w(px(180.))
                 .text_color(look.quiet)
@@ -852,6 +854,7 @@ impl Shell {
         let files = changed.filter(|count| *count > 0).map(|count| {
             let files = words::count(u64::from(count), "file");
             ui::button("changed", files, Weight::Quiet, cx)
+                .occlude()
                 .text_color(look.quiet)
                 .on_click(cx.listener(|shell, _, window, cx| {
                     shell.open_with("change", "", window, cx);
@@ -860,6 +863,7 @@ impl Shell {
         });
         let name = "Show the side panel";
         let open = ui::icon_button("side", "panel-right", name, &self.holes, cx)
+            .occlude()
             .on_click(cx.listener(|shell, _, window, cx| shell.show_side(window, cx)))
             .into_any_element();
         news.into_iter().chain(files).chain([open]).collect()
@@ -1135,21 +1139,22 @@ impl Shell {
         } else {
             px(10.)
         };
+        let end = titlebar::room_for_buttons(window, px(10.));
         let head = div()
             .flex()
             .flex_none()
             .items_center()
             .gap(px(4.))
-            .h(px(48.))
+            .h(px(titlebar::HEADER))
             .pl(start)
-            .pr(px(10.))
+            .pr(end)
             .children(lone.then(|| self.render_sidebar_toggle(cx)))
             .child(self.render_strip(
                 if wide {
                     self.room_beside(window)
                 } else {
                     width
-                },
+                } - f32::from(end - px(10.)),
                 cx,
             ));
         let up = deep.then(|| {
