@@ -9,7 +9,10 @@ use meh_proto::{
     profile::Harness,
 };
 use meh_testing::{pretend_it_takes, soon_or_say, until};
-use mehd::worker::{Update, Worker};
+use mehd::{
+    adapter::{Launcher, agents::Agents},
+    worker::{Update, Worker},
+};
 use rusqlite::Connection;
 use serde_json::json;
 use std::{process::Command, time::Duration};
@@ -186,11 +189,19 @@ async fn says_it(case: &str, bench: &Bench, worker: &Worker, place: Place, when:
     thread
 }
 
+async fn looks_at_the_account(agents: &Agents, bench: &Bench) {
+    if bench.harness == Harness::Codex {
+        let looked = agents.inspect(bench.harness, &bench.sign_in).await;
+        looked.unwrap();
+    }
+}
+
 fn is_heard_once(here: &Handle, harness: Harness, place: Place, when: When, ends: Ends) {
     let case = format!("{harness:?}, {place:?}, {when:?}, {ends:?}");
     let bench = here.block_on(Bench::pretend(harness, false));
     let mut mehd = Runtime::new().unwrap();
     let (mut agents, mut worker) = mehd.block_on(async { bench.start() });
+    mehd.block_on(looks_at_the_account(&agents, &bench));
     let thread = mehd.block_on(says_it(&case, &bench, &worker, place, when));
     if ends == Ends::MehdToo {
         let nothing_more_is_saved = Connection::open(bench.site.path("threads.db")).unwrap();
