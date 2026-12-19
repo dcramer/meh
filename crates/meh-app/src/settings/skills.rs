@@ -153,7 +153,7 @@ impl Shell {
         repository: Option<String>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let is_checking = self.fields.is_checking_skills;
+        let is_checking = self.fields.checking_skills.contains(&repository);
         ui::button("check-skills", "Check now", Weight::Plain, cx)
             .when(is_checking, |button| button.opacity(0.5))
             .children(names::off(is_checking))
@@ -169,14 +169,14 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(link) = self.link(cx).filter(|_| !self.fields.is_checking_skills) else {
+        let Some(link) = self.link(cx) else { return };
+        if !self.fields.checking_skills.insert(repository.clone()) {
             return;
-        };
-        self.fields.is_checking_skills = true;
+        }
         cx.notify();
-        let asked = link.check_skills(repository);
-        self.ask_either(asked, window, cx, |shell, checked, _, cx| {
-            shell.fields.is_checking_skills = false;
+        let asked = link.check_skills(repository.clone());
+        self.ask_either(asked, window, cx, move |shell, checked, _, cx| {
+            shell.fields.checking_skills.remove(&repository);
             if let Err(why) = checked {
                 shell.failed("Couldn't check for updates", &why, cx);
             }

@@ -30,6 +30,8 @@ use std::{
     time::Duration,
 };
 pub use there::Lists;
+use tokio::task::JoinSet;
+use tracing::Instrument;
 
 pub type Skills = Kept<Repositories>;
 
@@ -40,6 +42,7 @@ const DOWNLOAD: Duration = Duration::from_secs(15 * 60);
 const LOOK: Duration = Duration::from_secs(60);
 const EVERY: Duration = Duration::from_secs(5 * 60);
 const SIGNED_OUT_EVERY: Duration = Duration::from_secs(60 * 60);
+const MOST_AT_ONCE: usize = 4;
 const LONGEST_WAIT: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -444,9 +447,30 @@ impl Gateway {
     }
 
     pub async fn watch_skills(self) {
+        let mut looking = JoinSet::new();
+        let mut being_looked_at = BTreeSet::new();
         loop {
-            self.look_at_skills().await;
-            let _ = tokio::time::timeout(LOOK, self.0.skills_wanted.notified()).await;
+            let due = self.skills_due(&being_looked_at);
+            let may_forget = due.is_some();
+            for repository in due.unwrap_or_default() {
+                being_looked_at.insert(repository.clone());
+                let gateway = self.clone();
+                let look = async move {
+                    gateway.look_at_repository(&repository, Asker::Clock).await;
+                    repository
+                };
+                looking.spawn(look.in_current_span());
+            }
+            if may_forget {
+                self.forget_packs();
+            }
+            let wanted = tokio::time::timeout(LOOK, self.0.skills_wanted.notified());
+            tokio::select! {
+                Some(looked) = looking.join_next() => {
+                    being_looked_at.remove(&looked.expect("a look at skills failed"));
+                }
+                _ = wanted => {}
+            }
         }
     }
 
@@ -463,18 +487,18 @@ impl Gateway {
         }
     }
 
-    async fn look_at_skills(&self) {
+    fn skills_due(&self, being_looked_at: &BTreeSet<String>) -> Option<Vec<String>> {
         let every = self.looks_every();
         let (wanted, due) = {
-            let Ok(mut core) = self.changing() else {
-                return;
-            };
+            let mut core = self.changing().ok()?;
             let wanted: BTreeSet<_> = core.index.state.skills.keys().cloned().collect();
             let now = now_ms();
             let looks = &mut core.skills.looks;
             looks.retain(|its, _| wanted.contains(its));
             let is_due = |its: &&String| looks.get(*its).is_none_or(|look| look.next_ms <= now);
-            let due: Vec<_> = wanted.iter().filter(is_due).cloned().collect();
+            let due = wanted.difference(being_looked_at).filter(is_due);
+            let room = MOST_AT_ONCE.saturating_sub(being_looked_at.len());
+            let due: Vec<_> = due.take(room).cloned().collect();
             for its in &due {
                 let look = looks.entry(its.clone()).or_default();
                 look.next_ms = now + every.as_millis() as u64;
@@ -482,20 +506,17 @@ impl Gateway {
             (wanted, due)
         };
         self.0.skills.keep_only(&wanted);
-        self.look_at_repositories(due, Asker::Clock).await;
-        self.forget_packs();
+        Some(due)
     }
 
-    async fn look_at_repositories(&self, due: Vec<String>, asker: Asker) {
-        for repository in due {
-            let asked_ms = now_ms();
-            let its = std::slice::from_ref(&repository);
-            let mut troubles = {
-                let _keeps_what_comes = self.0.fetching_skills.read().await;
-                self.0.skills.refresh(its).await
-            };
-            self.looked(&repository, asked_ms, troubles.remove(&repository), asker);
-        }
+    async fn look_at_repository(&self, repository: &String, asker: Asker) {
+        let asked_ms = now_ms();
+        let its = std::slice::from_ref(repository);
+        let mut troubles = {
+            let _keeps_what_comes = self.0.fetching_skills.read().await;
+            self.0.skills.refresh(its).await
+        };
+        self.looked(repository, asked_ms, troubles.remove(repository), asker);
     }
 
     fn looked(&self, repository: &str, asked_ms: u64, trouble: Option<Trouble>, asker: Asker) {
@@ -532,8 +553,22 @@ impl Gateway {
             let asked = all.filter(|its| only.as_ref().is_none_or(|only| only == *its));
             asked.cloned().collect()
         };
-        self.look_at_repositories(due, Asker::Person).await;
-        Ok(())
+        let mut due = due.into_iter();
+        let mut looking = JoinSet::new();
+        loop {
+            while looking.len() < MOST_AT_ONCE
+                && let Some(repository) = due.next()
+            {
+                let gateway = self.clone();
+                let look =
+                    async move { gateway.look_at_repository(&repository, Asker::Person).await };
+                looking.spawn(look.in_current_span());
+            }
+            match looking.join_next().await {
+                Some(looked) => looked.map_err(std::io::Error::other)?,
+                None => return Ok(()),
+            }
+        }
     }
 
     fn couldnt_read(&self, core: &mut Core, repository: &str, trouble: &Trouble) {
@@ -666,6 +701,7 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gateway::bench::Bench;
     use meh_link::{keys::DeviceKey, shared};
 
     fn version(commit: &str, is_yours: bool, skills: &[(&str, &str)]) -> Version {
@@ -686,6 +722,26 @@ mod tests {
 
     fn only(name: &str) -> Picked {
         Picked::Only([name.to_owned()].into())
+    }
+
+    #[test]
+    fn a_few_are_looked_at_at_once_and_none_twice() {
+        let bench = Bench::new();
+        let gateway = &bench.gateway;
+        for at in 0..MOST_AT_ONCE + 2 {
+            let (repository, its) = (format!("acme/{at}"), shared::Skills::default());
+            gateway.core().index.state.skills.insert(repository, its);
+        }
+        let due = |being_looked_at: &BTreeSet<String>| -> BTreeSet<String> {
+            let due = gateway.skills_due(being_looked_at).unwrap();
+            due.into_iter().collect()
+        };
+        let mut ongoing = due(&BTreeSet::new());
+        assert_eq!(ongoing.len(), MOST_AT_ONCE);
+        gateway.look_at_skills_again();
+        assert!(due(&ongoing).is_empty(), "there's no room");
+        let done = ongoing.pop_first().unwrap();
+        assert_eq!(due(&ongoing), [done].into(), "it was asked for again");
     }
 
     #[test]

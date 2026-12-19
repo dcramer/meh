@@ -48,7 +48,7 @@ pub struct Fields {
     pub measure: Measure,
     pub check: Option<devices::Check>,
     pub asked_agent: Option<Harness>,
-    pub is_checking_skills: bool,
+    pub checking_skills: BTreeSet<Option<String>>,
     pub turned: BTreeSet<String>,
     searches: search::Searches,
     scroll: ScrollHandle,
@@ -67,6 +67,7 @@ impl Fields {
             connectors: self.connectors.start_over(),
             measure: self.measure,
             searches: self.searches,
+            checking_skills: self.checking_skills,
             ..Self::default()
         }
     }
@@ -217,5 +218,21 @@ impl Shell {
         });
         let gap = if at == At::Credits { px(14.) } else { px(32.) };
         page(format!("{at:?}"), gap, content, &self.fields.scroll)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn a_check_for_skills_goes_on_when_you_leave_the_page() {
+        let mut fields = Fields::default();
+        let its = Some("acme/skills".to_owned());
+        fields.checking_skills.insert(its.clone());
+        let fields = fields.start_over();
+        assert!(fields.checking_skills.contains(&its));
+        assert!(!fields.checking_skills.contains(&None));
     }
 }

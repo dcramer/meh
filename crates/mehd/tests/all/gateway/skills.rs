@@ -13,8 +13,9 @@ use meh_proto::skills::Picked;
 use std::{
     path::Path,
     pin::Pin,
-    task::{Context, Poll},
+    task::{Context, Poll, ready},
 };
+use tokio::sync::watch;
 
 type Files = &'static [(&'static str, &'static str)];
 
@@ -30,6 +31,8 @@ const SHIP_CHANGED: Files = &[
     ("skills/test/SKILL.md", "Test."),
 ];
 
+const SMALL: Files = &[("skills/small/SKILL.md", "Small.")];
+
 #[derive(Default)]
 struct How {
     files: Files,
@@ -38,10 +41,11 @@ struct How {
     is_gone: bool,
     is_cut: bool,
     archives: u32,
+    looks_at_small: u32,
 }
 
 #[derive(Clone, Default)]
-struct Repository(Arc<Mutex<How>>);
+struct Repository(Arc<Mutex<How>>, Arc<watch::Sender<bool>>);
 
 impl Repository {
     async fn start() -> (Self, String) {
@@ -63,6 +67,22 @@ impl Repository {
 
     fn archives(&self) -> u32 {
         self.0.lock().unwrap().archives
+    }
+}
+
+struct Slow {
+    goes_on: Pin<Box<dyn Future<Output = ()> + Send>>,
+    archive: Option<Vec<u8>>,
+}
+
+impl futures_core::Stream for Slow {
+    type Item = std::io::Result<Vec<u8>>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        if self.archive.is_some() {
+            ready!(self.goes_on.as_mut().poll(cx));
+        }
+        Poll::Ready(self.archive.take().map(Ok))
     }
 }
 
@@ -108,7 +128,23 @@ async fn answer(Shared(repository): Shared<Repository>, headers: HeaderMap, uri:
             if how.is_cut {
                 return Body::from_stream(Cut).into_response();
             }
-            archive(how.files).into_response()
+            let mut is_slow = repository.1.subscribe();
+            let goes_on = async move { drop(is_slow.wait_for(|slow| !slow).await) };
+            let slow = Slow {
+                goes_on: Box::pin(goes_on),
+                archive: Some(archive(how.files)),
+            };
+            Body::from_stream(slow).into_response()
+        }
+        "/repos/acme/small" => {
+            how.looks_at_small += 1;
+            json!({"full_name": "acme/small"})
+                .to_string()
+                .into_response()
+        }
+        "/repos/acme/small/commits/HEAD" => commit.into_response(),
+        path if path == format!("/repos/acme/small/tarball/{commit}") => {
+            archive(SMALL).into_response()
         }
         _ => StatusCode::NOT_FOUND.into_response(),
     }
@@ -522,4 +558,106 @@ async fn a_worker_that_started_again_has_its_skills_before_its_gateway() {
     assert!(!again.is_linked());
     assert!(has(&again, thread, "ship").await.is_some());
     watching.abort();
+}
+
+fn packs(remote: &Remote) -> Vec<String> {
+    let folder = std::fs::read_dir(remote.net.dir.join("atlas/skills/packs"));
+    let files = folder.into_iter().flatten().flatten();
+    let names = files.map(|file| file.file_name().into_string().unwrap());
+    names.collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_repository_holds_up_only_itself() {
+    let (repository, at) = Repository::start().await;
+    repository.1.send_replace(true);
+    let remote = remote_in(Net::with_github(&at).await).await;
+    let (mut news, mut index) = remote.ready().await;
+    let gateway = &remote.net.gateway;
+    let watching = tokio::spawn(gateway.clone().watch_skills());
+    let app = &remote.app;
+    let is_coming = |packs: &Vec<String>| packs.iter().any(|name| name.starts_with("coming-"));
+    let is_known = |index: &Index, name: &str| {
+        let its = index.skills.get(name);
+        its.is_some_and(|its| !its.skills.is_empty())
+    };
+    change(app, [skills("acme/skills", Some(Picked::All))]).await;
+    meh_testing::until(async || packs(&remote), is_coming).await;
+
+    change(app, [skills("acme/small", Some(Picked::All))]).await;
+    until(&mut news, &mut index, |index| is_known(index, "acme/small")).await;
+    assert!(!is_known(&index, "acme/skills"));
+    for _ in 0..3 {
+        let looks = || repository.0.lock().unwrap().looks_at_small;
+        let before = looks();
+        gateway.look_at_skills_again();
+        meh_testing::until(async || looks(), |looks| *looks > before).await;
+    }
+    assert!(is_coming(&packs(&remote)));
+
+    repository.1.send_replace(false);
+    until(&mut news, &mut index, |index| {
+        is_known(index, "acme/skills")
+    })
+    .await;
+    assert_eq!(repository.archives(), 1);
+    let both = |packs: &Vec<String>| packs.len() == 2 && !is_coming(packs);
+    meh_testing::until(async || packs(&remote), both).await;
+    watching.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repository_removed_while_its_checked_stays_away() {
+    let (repository, at) = Repository::start().await;
+    repository.1.send_replace(true);
+    let remote = remote_in(Net::with_github(&at).await).await;
+    let (mut news, mut index) = remote.ready().await;
+    let gateway = &remote.net.gateway;
+    let watching = tokio::spawn(gateway.clone().watch_skills());
+    let app = &remote.app;
+    change(app, [skills("acme/skills", Some(Picked::All))]).await;
+    meh_testing::until(async || packs(&remote), |packs| packs.len() == 1).await;
+    change(app, [skills("acme/skills", None)]).await;
+    until(&mut news, &mut index, |index| known(index).is_none()).await;
+    repository.1.send_replace(false);
+    meh_testing::until(async || packs(&remote), Vec::is_empty).await;
+    let kept = || {
+        let database = rusqlite::Connection::open(remote.net.dir.join("atlas/gateway.db")).unwrap();
+        let rows = "SELECT count(*) FROM kept WHERE kind LIKE 'skills%'";
+        database
+            .query_row(rows, [], |row| row.get::<_, u32>(0))
+            .unwrap()
+    };
+    meh_testing::until(async || kept(), |kept| *kept == 0).await;
+    assert!(known(&gateway.index()).is_none());
+    watching.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_repository_doesnt_hold_up_a_check_of_all() {
+    let (repository, at) = Repository::start().await;
+    repository.1.send_replace(true);
+    let remote = remote_in(Net::with_github(&at).await).await;
+    let (mut news, mut index) = remote.ready().await;
+    let app = &remote.app;
+    let both = ["acme/skills", "acme/small"];
+    change(app, both.map(|its| skills(its, Some(Picked::All)))).await;
+    let is_checked =
+        |index: &Index, name: &str| index.skills.get(name).is_some_and(|its| its.checked_ms > 0);
+    let all = CheckSkills { repository: None };
+    let checking = app.post::<Value>("/v1/skills/check", &all);
+    let small_is_checked = async {
+        until(&mut news, &mut index, |index| {
+            is_checked(index, "acme/small")
+        })
+        .await;
+        assert!(!is_checked(&index, "acme/skills"));
+        repository.1.send_replace(false);
+    };
+    let (checked, ()) = tokio::join!(checking, small_is_checked);
+    checked.unwrap();
+    until(&mut news, &mut index, |index| {
+        is_checked(index, "acme/skills")
+    })
+    .await;
 }

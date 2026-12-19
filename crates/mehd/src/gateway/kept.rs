@@ -3,9 +3,10 @@ use meh_proto::known::Known;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::Duration,
 };
+use tokio::sync::OwnedMutexGuard;
 
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum Trouble {
@@ -41,12 +42,17 @@ pub struct Held<T> {
     mark: String,
 }
 
+type Looked<S> = (
+    BTreeMap<<S as Source>::Key, Known<<S as Source>::Value>>,
+    BTreeMap<<S as Source>::Key, Trouble>,
+);
+type Turn = Arc<tokio::sync::Mutex<()>>;
 type Tell<S> = Box<dyn Fn(&<S as Source>::Key, Option<&Held<<S as Source>::Value>>) + Send + Sync>;
 
 pub struct Kept<S: Source> {
     source: S,
     held: Mutex<BTreeMap<S::Key, Held<S::Value>>>,
-    asking: tokio::sync::Mutex<()>,
+    asking: Mutex<BTreeMap<S::Key, Turn>>,
     tell: Tell<S>,
 }
 
@@ -59,7 +65,7 @@ impl<S: Source> Kept<S> {
         Self {
             source,
             held: Mutex::new(held),
-            asking: tokio::sync::Mutex::default(),
+            asking: Mutex::default(),
             tell: Box::new(tell),
         }
     }
@@ -83,7 +89,7 @@ impl<S: Source> Kept<S> {
         if let Some(known) = fresh() {
             return Ok(known);
         }
-        let _one_at_a_time = self.asking.lock().await;
+        let _its_turn = self.turns(std::slice::from_ref(key)).await;
         if let Some(known) = fresh() {
             return Ok(known);
         }
@@ -94,14 +100,29 @@ impl<S: Source> Kept<S> {
         &self,
         work: impl Future<Output = Result<S::Key>>,
     ) -> Result<Known<S::Value>> {
-        let _one_at_a_time = self.asking.lock().await;
         let key = work.await?;
+        let _its_turn = self.turns(std::slice::from_ref(&key)).await;
         self.look(&key).await
     }
 
     pub async fn refresh(&self, keys: &[S::Key]) -> BTreeMap<S::Key, Trouble> {
-        let _one_at_a_time = self.asking.lock().await;
-        self.look_at(keys).await
+        let _their_turns = self.turns(keys).await;
+        self.look_at(keys).await.1
+    }
+
+    async fn turns(&self, keys: &[S::Key]) -> Vec<OwnedMutexGuard<()>> {
+        let in_one_order: BTreeSet<_> = keys.iter().cloned().collect();
+        let turns: Vec<_> = {
+            let mut asking = self.asking.lock().unwrap();
+            asking.retain(|_, turn| Arc::strong_count(turn) > 1);
+            let its = |key| asking.entry(key).or_default().clone();
+            in_one_order.into_iter().map(its).collect()
+        };
+        let mut held = vec![];
+        for turn in turns {
+            held.push(turn.lock_owned().await);
+        }
+        held
     }
 
     pub fn keep_only(&self, wanted: &BTreeSet<S::Key>) {
@@ -114,23 +135,25 @@ impl<S: Source> Kept<S> {
     }
 
     async fn look(&self, key: &S::Key) -> Result<Known<S::Value>> {
-        let trouble = self.look_at(std::slice::from_ref(key)).await.remove(key);
-        match (self.known(key), trouble) {
+        let (mut found, mut troubles) = self.look_at(std::slice::from_ref(key)).await;
+        match (found.remove(key), troubles.remove(key)) {
             (Some(known), _) => Ok(known),
             (None, Some(trouble)) => Err(trouble),
             (None, None) => Err(Trouble::Refused("there's no answer about that".into())),
         }
     }
 
-    async fn look_at(&self, keys: &[S::Key]) -> BTreeMap<S::Key, Trouble> {
+    async fn look_at(&self, keys: &[S::Key]) -> Looked<S> {
         let asked_ms = now_ms();
-        let mut troubles = BTreeMap::new();
+        let (mut found, mut troubles) = (BTreeMap::new(), BTreeMap::new());
         let peeked = self.source.peek(keys).await;
         let mut marks = BTreeMap::new();
         for (key, mark) in peeked.unwrap_or_else(|trouble| none(keys, &trouble)) {
             match mark {
-                Ok(mark) if self.is_same(&key, &mark, asked_ms) => {}
-                Ok(mark) => drop(marks.insert(key, mark)),
+                Ok(mark) => match self.still(&key, &mark, asked_ms) {
+                    Some(known) => drop(found.insert(key, known)),
+                    None => drop(marks.insert(key, mark)),
+                },
                 Err(trouble) => drop(troubles.insert(key, trouble)),
             }
         }
@@ -149,6 +172,7 @@ impl<S: Source> Kept<S> {
                             as_of_ms,
                             trouble,
                         };
+                        found.insert(key.clone(), known.clone());
                         self.put(&key, Held { known, mark });
                     }
                     Err(trouble) => drop(troubles.insert(key, trouble)),
@@ -159,20 +183,20 @@ impl<S: Source> Kept<S> {
             let held = self.held.lock().unwrap().get(key).cloned();
             if let Some(mut held) = held {
                 held.known.trouble = Some(trouble.to_string());
+                found.insert(key.clone(), held.known.clone());
                 self.put(key, held);
             }
         }
-        troubles
+        (found, troubles)
     }
 
-    fn is_same(&self, key: &S::Key, mark: &str, asked_ms: u64) -> bool {
+    fn still(&self, key: &S::Key, mark: &str, asked_ms: u64) -> Option<Known<S::Value>> {
         let held = self.held.lock().unwrap().get(key).cloned();
-        let Some(mut held) = held.filter(|held| held.mark == mark) else {
-            return false;
-        };
+        let mut held = held.filter(|held| held.mark == mark)?;
         (held.known.as_of_ms, held.known.trouble) = (asked_ms, None);
+        let known = held.known.clone();
         self.put(key, held);
-        true
+        Some(known)
     }
 
     fn put(&self, key: &S::Key, new: Held<S::Value>) {
@@ -194,13 +218,15 @@ fn none<K: Clone + Ord, T>(keys: &[K], trouble: &Trouble) -> BTreeMap<K, Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Arc, atomic::AtomicBool, atomic::Ordering::Relaxed};
+    use meh_testing::soon;
+    use std::sync::{OnceLock, atomic::AtomicBool, atomic::Ordering::Relaxed};
 
     #[derive(Default)]
     struct Shelf {
         books: Mutex<BTreeMap<u8, (u32, &'static str)>>,
         asked: Mutex<Vec<String>>,
         is_shut: AtomicBool,
+        slow: Mutex<BTreeSet<u8>>,
     }
 
     impl Shelf {
@@ -212,6 +238,9 @@ mod tests {
         ) -> Result<BTreeMap<u8, Result<T>>> {
             self.asked.lock().unwrap().push(format!("{what} {keys:?}"));
             tokio::task::yield_now().await;
+            while keys.iter().any(|key| self.is_slow(*key)) {
+                tokio::task::yield_now().await;
+            }
             if self.is_shut.load(Relaxed) {
                 return Err(Trouble::Unreachable("The shelf"));
             }
@@ -221,6 +250,10 @@ mod tests {
                 .iter()
                 .map(|key| (*key, books.get(key).map(&get).ok_or_else(none)));
             Ok(each.collect())
+        }
+
+        fn is_slow(&self, key: u8) -> bool {
+            self.slow.lock().unwrap().contains(&key)
         }
 
         fn asked(&self) -> Vec<String> {
@@ -265,6 +298,78 @@ mod tests {
         assert_eq!((a.unwrap().is, b.unwrap().is), ("one", "one"));
         kept.get(&1, EVER).await.unwrap();
         assert_eq!(shelf.asked(), ["peek [1]", "read [1]"]);
+    }
+
+    #[tokio::test]
+    async fn a_slow_one_holds_up_only_itself() {
+        let (shelf, kept, _) = kept();
+        shelf.slow.lock().unwrap().insert(1);
+        let others = async {
+            assert_eq!(kept.get(&2, NOW).await.unwrap().is, "two");
+            assert_eq!(kept.change(async { Ok(2) }).await.unwrap().is, "two");
+            assert!(kept.refresh(&[2]).await.is_empty());
+            assert_eq!(kept.known(&1), None);
+            shelf.slow.lock().unwrap().clear();
+        };
+        let all = async { tokio::join!(kept.get(&1, EVER), kept.get(&1, EVER), others) };
+        let (slow, same, ()) = soon(all).await;
+        assert_eq!((slow.unwrap().is, same.unwrap().is), ("one", "one"));
+        let asked = shelf.asked();
+        assert_eq!(asked.iter().filter(|asked| *asked == "read [1]").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn several_at_once_wait_for_each_other_in_any_order() {
+        let (shelf, kept, _) = kept();
+        let all = async {
+            tokio::join!(
+                kept.refresh(&[1, 2]),
+                kept.refresh(&[2, 1, 2]),
+                kept.get(&2, NOW),
+                kept.refresh(&[2]),
+            )
+        };
+        let (a, b, two, c) = soon(all).await;
+        assert!(a.is_empty() && b.is_empty() && c.is_empty() && two.is_ok());
+        let asked = shelf.asked();
+        assert_eq!(
+            asked
+                .iter()
+                .filter(|asked| asked.starts_with("read"))
+                .count(),
+            1
+        );
+        kept.get(&2, NOW).await.unwrap();
+        assert_eq!(kept.asking.lock().unwrap().len(), 1, "done ones are let go");
+    }
+
+    #[tokio::test]
+    async fn a_change_is_read_after_a_look_that_began_before_it() {
+        let (shelf, kept, _) = kept();
+        shelf.slow.lock().unwrap().insert(1);
+        let writes = async {
+            shelf.books.lock().unwrap().insert(1, (2, "won"));
+            shelf.slow.lock().unwrap().clear();
+            Ok(1)
+        };
+        let all = async { tokio::join!(kept.refresh(&[1]), kept.change(writes)) };
+        let (_, changed) = soon(all).await;
+        assert_eq!(changed.unwrap().is, "won");
+        assert_eq!(kept.known(&1).unwrap().is, "won");
+    }
+
+    #[tokio::test]
+    async fn an_answer_thats_forgotten_right_away_is_still_given() {
+        static KEPT: OnceLock<Kept<Arc<Shelf>>> = OnceLock::new();
+        let (shelf, ..) = kept();
+        let forgets = |_: &u8, held: Option<&Held<_>>| {
+            if held.is_some() {
+                KEPT.get().unwrap().keep_only(&BTreeSet::new());
+            }
+        };
+        let kept = KEPT.get_or_init(|| Kept::new(shelf, BTreeMap::new(), forgets));
+        assert_eq!(kept.get(&1, NOW).await.unwrap().is, "one");
+        assert_eq!(kept.known(&1), None);
     }
 
     #[tokio::test]
