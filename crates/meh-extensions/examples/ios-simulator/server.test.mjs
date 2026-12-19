@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttp } from "node:http2";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -13,10 +13,15 @@ const FOLDER = process.env.PRETEND_FOLDER;
 const TYPES = ["iPhone 16 Pro", "iPhone 17", "iPhone 17 Pro", "iPad Pro"].map((name) => ({ name, identifier: name.replaceAll(" ", "-") }));
 
 const devicesIn = (folder) => JSON.parse(readFileSync(join(folder, "devices"), "utf8"));
+const keepsDevices = (folder, all) => {
+  const next = join(folder, `devices-${process.pid}`);
+  writeFileSync(next, JSON.stringify(all));
+  renameSync(next, join(folder, "devices"));
+};
 const changes = (folder, id, state) => {
   const all = devicesIn(folder).filter(({ udid }) => udid !== id);
   const its = devicesIn(folder).find(({ udid }) => udid === id);
-  writeFileSync(join(folder, "devices"), JSON.stringify(state ? [...all, { ...its, state }] : all));
+  keepsDevices(folder, state ? [...all, { ...its, state }] : all);
 };
 const notes = (what) => appendFileSync(join(FOLDER, "log"), `${JSON.stringify(what)}\n`);
 
@@ -30,7 +35,7 @@ const pretendXcrun = async (_, what, ...args) => {
   }
   if (what === "list") return { devices: { new: args.includes("booted") ? all.filter(({ state }) => state === "Booted") : all } };
   if (what === "create") {
-    writeFileSync(join(FOLDER, "devices"), JSON.stringify([...all, { name: args[0], udid: `ID-${all.length}`, state: "Shutdown" }]));
+    keepsDevices(FOLDER, [...all, { name: args[0], udid: `ID-${all.length}`, state: "Shutdown" }]);
     return `ID-${all.length}`;
   }
   if (what === "delete") changes(FOLDER, args[0]);
@@ -236,7 +241,7 @@ const tests = () => {
       writeFileSync(at, `#!/bin/sh\nexec "${process.execPath}" "${import.meta.filename}" ${name} "$@"\n`);
       chmodSync(at, 0o755);
     }
-    writeFileSync(join(folder, "devices"), "[]");
+    keepsDevices(folder, []);
     const listening = createServer();
     await new Promise((done) => listening.listen(env.MEH_SCREEN, done));
     const connected = new Promise((done) => listening.once("connection", done));
@@ -491,11 +496,11 @@ const tests = () => {
     assert.deepEqual(said.at(-1), { open: [] });
     const others = Array.from({ length: 200 }, (_, at) => ({ name: `Yours ${at}`, udid: `Y-${at}`, state: "Booted" }));
     const own = devicesIn(folder);
-    writeFileSync(join(folder, "devices"), JSON.stringify([...own, ...others]));
+    keepsDevices(folder, [...own, ...others]);
     const { text, isError } = await call("open");
     assert.ok(isError);
     assert.match(text, /200 simulators are on.*Yours 0/s);
-    writeFileSync(join(folder, "devices"), JSON.stringify(own));
+    keepsDevices(folder, own);
     assert.match((await call("open", { model: "iPhone 3" })).text, /no iPhone 3. There is: iPhone 16 Pro/);
   });
 
