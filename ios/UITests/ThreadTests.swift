@@ -22,6 +22,31 @@ final class ThreadTests: XCTestCase {
         phone.shoot("started-on-studio")
     }
 
+    func testAModelIsPickedForANewThreadAndForOneThatRuns() {
+        let phone = Phone(paired: true)
+        phone.tap("New thread")
+        phone.tap("Profile")
+        phone.tap("Claude")
+        phone.tap("Model")
+        phone.see(phone.named("More models"), "that there are more")
+        phone.shoot("models")
+        phone.tap("Sonnet 5.5")
+        phone.tap("Model")
+        phone.tap("Effort")
+        phone.shoot("efforts")
+        phone.tap("Extra high")
+        phone.shoot("model-picked")
+        phone.send("quick: say which model you are")
+        phone.see(phone.page(saying: "say which model"), "the thread it started")
+        phone.tap("More")
+        phone.see(phone.named("Model"), "the thread's model")
+        phone.shoot("thread-model")
+        phone.tap("Model")
+        phone.tap("Opus 5.5")
+        phone.see(phone.page(saying: "Switched to Opus 5.5, extra high effort."), "that it switched")
+        phone.shoot("model-switched")
+    }
+
     func testAThreadIsRenamedPinnedAndArchived() {
         let phone = Phone(paired: true)
         phone.openThread("Deploy the docs")

@@ -76,13 +76,17 @@ struct NewThreadScreen: View {
                         projects
                         device
                         profile
+                        model
                     }
                     VStack(alignment: .leading, spacing: 0) {
                         HStack(spacing: 0) {
                             projects
                             device
                         }
-                        profile
+                        HStack(spacing: 0) {
+                            profile
+                            model
+                        }
                     }
                 }
                 Spacer(minLength: 8)
@@ -164,6 +168,22 @@ struct NewThreadScreen: View {
         }
     }
 
+    @ViewBuilder
+    private var model: some View {
+        if let models = choices?.model {
+            Menu {
+                ModelPicks(models: models) { gateway.tell(["ask": "use_model", "choice": $0.said]) }
+            } label: {
+                Choice(icon: nil, words: models.name, aside: models.effort)
+            }
+            .menuIndicator(.hidden)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Model \(models.said)")
+            .named("Model")
+        }
+    }
+
     private var choices: StartChoices? {
         gateway.start.flatMap { $0.project == chosen?.id ? $0 : nil }
     }
@@ -205,6 +225,7 @@ private struct Choice: View {
 
     let icon: String?
     let words: String
+    var aside: String?
     @Environment(\.look) private var look
 
     var body: some View {
@@ -214,25 +235,17 @@ private struct Choice: View {
                 .font(.control)
                 .foregroundStyle(look.text)
                 .lineLimit(1)
+            if let aside {
+                Text(aside)
+                    .font(.control)
+                    .foregroundStyle(look.quiet)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+            }
             Icon(name: "chevron-down", size: 12).foregroundStyle(look.quiet)
         }
         .padding(.horizontal, Self.around)
         .frame(height: Size.row)
         .contentShape(Rectangle())
-    }
-}
-
-private struct Pick: View {
-    let name: String
-    let about: String
-    let isOn: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Toggle(isOn: Binding(get: { isOn }, set: { _ in action() })) {
-            Text(name)
-            if !about.isEmpty { Text(about) }
-        }
-        .named(name)
     }
 }

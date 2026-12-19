@@ -257,3 +257,18 @@ struct Segments<Value: Hashable>: View {
         .background(look.isDark ? look.deep : look.raise2, in: RoundedRectangle(cornerRadius: Rounded.card))
     }
 }
+
+struct Pick: View {
+    let name: String
+    let about: String
+    let isOn: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { isOn }, set: { _ in action() })) {
+            Text(name)
+            if !about.isEmpty { Text(about) }
+        }
+        .named(name)
+    }
+}

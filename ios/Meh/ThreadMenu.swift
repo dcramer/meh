@@ -11,6 +11,15 @@ struct ThreadMenu: View {
                 .named(info.pinned ? "Unpin" : "Pin")
             Button("Rename") { acts.askToRename(thread) }
                 .named("Rename")
+            if let models = gateway.models[thread] {
+                Menu {
+                    ModelPicks(models: models) { acts.choose($0, in: thread) }
+                } label: {
+                    Text("Model")
+                    Text(models.said)
+                }
+                .named("Model")
+            }
             Divider()
             if info.archived {
                 Button("Restore") { acts.restore(thread) }
@@ -46,6 +55,10 @@ final class Acts {
 
     func pin(_ thread: String, _ pinned: Bool) {
         tell(thread, ["do": "pin", "pinned": pinned])
+    }
+
+    func choose(_ choice: ModelChoice, in thread: String) {
+        tell(thread, ["do": "choose", "choice": choice.said])
     }
 
     func restore(_ thread: String) {

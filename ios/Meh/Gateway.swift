@@ -120,6 +120,7 @@ struct StartChoices: Codable, Equatable, Sendable {
     let project: String
     let places: [StartPlace]
     let profiles: [StartProfile]
+    let model: Models?
     let notice: String?
 }
 
@@ -219,6 +220,7 @@ final class Gateway {
     var devices: [DeviceInfo] = []
     var profiles: [ProfileInfo] = []
     private(set) var start: StartChoices?
+    private(set) var models: [String: Models] = [:]
     private(set) var news: RowState?
     private(set) var unread: [NotificationLine] = []
     private(set) var history: NotificationHistory?
@@ -381,6 +383,7 @@ final class Gateway {
         case "standing": hearStanding(said)
         case "view": hearView(data)
         case "usage": usage = Self.read(Usage.self, from: data)
+        case "models": models = Self.read(ThreadModels.self, from: data)?.each ?? [:]
         case "start": start = Self.read(StartChoices.self, from: data)
         case "page":
             if let js = said["js"] as? String { runPage?(js) }
@@ -452,6 +455,7 @@ final class Gateway {
             threads = [:]
             attached = [:]
             start = nil
+            models = [:]
             news = nil
             unread = []
             history = nil
