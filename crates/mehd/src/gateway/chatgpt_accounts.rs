@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     harness::{AlsoTakes, one_that_takes},
-    secrets::{chatgpt_name, is_chatgpt, key_of},
+    secrets::{account_name, chatgpt_name, is_chatgpt},
 };
 use meh_link::api::{ChatGptStarted, FinishChatGpt, Lent, StartChatGpt, order};
 use meh_proto::{id::DeviceId, profile::Account};
@@ -26,7 +26,9 @@ impl Gateway {
             let profile = start
                 .again
                 .and_then(|id| core.index.state.profiles.get(&id));
-            let kept = profile.and_then(key_of).filter(|name| is_chatgpt(name));
+            let kept = profile
+                .and_then(account_name)
+                .filter(|name| is_chatgpt(name));
             kept.and_then(|name| Session::read(core.secrets.called(&name)?.reveal()))
         };
         let host = self.0.key.public().thumbprint();

@@ -3,7 +3,9 @@ use crate::{
     adapter::{Cloud, SignIn},
     harness::{AlsoTakes, SignOfASignIn, on_device, one_that_takes},
     log_error, now_ms, search_path,
-    secrets::{chatgpt_name, cloud_name, is_chatgpt, key_name, key_of},
+    secrets::{
+        account_name, chatgpt_name, cloud_name, is_chatgpt, is_profile_key, key_name, key_of,
+    },
     terminal::Start,
     words::say,
     worktree,
@@ -209,13 +211,13 @@ impl Desk {
         }
         let signed_in = |of: Harness| {
             let place = |place: &Place| place.harness == of && place.account.is_some();
-            let lent = |profile: &Profile| {
+            let lent = |(id, profile): (&ProfileId, &Profile)| {
                 profile.harness == of
-                    && key_of(profile).is_some()
-                    && self.sign_in(&held.places, profile).is_some()
+                    && profile.account.is_shared()
+                    && self.sign_in(&held.places, *id, profile).is_some()
             };
             held.places.iter().any(place)
-                || held.state.profiles.values().any(lent)
+                || held.state.profiles.iter().any(lent)
                 || on_device(of).seems_signed_in()
         };
         let used = |of: &Harness| {
@@ -279,9 +281,27 @@ impl Desk {
         self.match_up(&mut held);
     }
 
-    pub(super) fn sign_in(&self, places: &[Place], profile: &Profile) -> Option<SignIn> {
-        if let Some(name) = key_of(profile) {
-            let lent = self.0.lent.lock().unwrap().0.get(&name)?.clone();
+    fn lent_to(&self, id: ProfileId, profile: &Profile) -> Option<String> {
+        let lent = &self.0.lent.lock().unwrap().0;
+        let by_an_older_gateway = || {
+            let mut names = lent.keys();
+            let is_one = !names.any(|name| is_profile_key(name));
+            is_one.then(|| account_name(profile)).flatten()
+        };
+        let mut names = key_of(id, profile).into_iter();
+        let name = names.find(|name| lent.contains_key(name));
+        let name = name.or_else(by_an_older_gateway)?;
+        lent.get(&name).cloned()
+    }
+
+    pub(super) fn sign_in(
+        &self,
+        places: &[Place],
+        id: ProfileId,
+        profile: &Profile,
+    ) -> Option<SignIn> {
+        if let Some(name) = account_name(profile) {
+            let lent = self.lent_to(id, profile)?;
             let (api_key, plan) = if is_chatgpt(&name) {
                 (None, Some(self.0.launcher.plan(&name)))
             } else {
@@ -298,14 +318,13 @@ impl Desk {
         Some(place.sign_in())
     }
 
-    pub(super) fn is_refused(&self, held: &Held, profile: &Profile) -> bool {
-        match key_of(profile) {
-            Some(name) => held.refused_keys.contains_key(&name),
-            None => {
-                let place = held.places.iter().find(|place| place.is_for(profile));
-                place.is_some_and(|place| place.refused)
-            }
+    pub(super) fn is_refused(&self, held: &Held, id: ProfileId, profile: &Profile) -> bool {
+        if profile.account.is_shared() {
+            let lent = self.lent_to(id, profile);
+            return lent.is_some_and(|key| held.refused_keys.contains(&key));
         }
+        let place = held.places.iter().find(|place| place.is_for(profile));
+        place.is_some_and(|place| place.refused)
     }
 
     pub fn sign_in_changed(&self, id: ProfileId, works: bool) {
@@ -313,12 +332,13 @@ impl Desk {
         let Some(profile) = held.state.profiles.get(&id).cloned() else {
             return;
         };
-        if let Some(name) = key_of(&profile) {
-            let lent = self.0.lent.lock().unwrap().0.get(&name).cloned();
-            match lent.filter(|_| !works) {
-                Some(key) => held.refused_keys.insert(name, key),
-                None => held.refused_keys.remove(&name),
-            };
+        if profile.account.is_shared() {
+            if let Some(key) = self.lent_to(id, &profile) {
+                match works {
+                    true => held.refused_keys.remove(&key),
+                    false => held.refused_keys.insert(key),
+                };
+            }
         } else if let Some(place) = held.places.iter_mut().find(|place| place.is_for(&profile)) {
             place.refused = !works;
             let saved = self.0.worker.set_setting("places", &held.places);
@@ -351,9 +371,9 @@ impl Desk {
     pub(super) fn match_up(&self, held: &mut Held) {
         let (mut profiles, mut sign_outs) = (BTreeSet::new(), BTreeMap::new());
         for (id, profile) in &held.state.profiles {
-            if let Some(sign_in) = self.sign_in(&held.places, profile) {
+            if let Some(sign_in) = self.sign_in(&held.places, *id, profile) {
                 let is_its_own =
-                    key_of(profile).is_none() && sign_in.cloud.is_none() && !sign_in.as_it_is;
+                    !profile.account.is_shared() && sign_in.cloud.is_none() && !sign_in.as_it_is;
                 if is_its_own {
                     let folder = sign_in.home.as_deref();
                     let command = self.0.launcher.sign_out(profile.harness, folder);
@@ -366,7 +386,7 @@ impl Desk {
                     continue;
                 }
                 self.0.launcher.set_profile(*id, profile.harness, sign_in);
-                if !self.is_refused(held, profile) {
+                if !self.is_refused(held, *id, profile) {
                     profiles.insert(*id);
                 }
             } else if profile.account.is_signed_in_on_each_device() {
@@ -442,8 +462,8 @@ impl Desk {
 
     pub(super) fn set_lent(&self, lent: Lent) {
         let mut held = self.0.held.lock().unwrap();
-        held.refused_keys
-            .retain(|name, key| lent.0.get(name) == Some(key));
+        let is_lent = |key: &String| lent.0.values().any(|lent| lent == key);
+        held.refused_keys.retain(is_lent);
         *self.0.lent.lock().unwrap() = lent;
         self.match_up(&mut held);
         drop(held);
@@ -479,6 +499,9 @@ impl Desk {
                 .await?
         };
         let (_, models) = self.0.launcher.inspect(harness, &sign_in).await?;
+        let mut held = self.0.held.lock().unwrap();
+        held.refused_keys.remove(key);
+        self.match_up(&mut held);
         Ok(FoundAccount {
             harness,
             account: Account::key(key),
@@ -628,7 +651,7 @@ impl Desk {
                 .get(&id)
                 .ok_or("no such profile")?
                 .clone();
-            let sign_in = self.sign_in(&held.places, &profile);
+            let sign_in = self.sign_in(&held.places, id, &profile);
             (
                 profile,
                 sign_in.ok_or("this profile isn't signed in on this device")?,
@@ -636,5 +659,45 @@ impl Desk {
         };
         let (_, models) = self.0.launcher.inspect(profile.harness, &sign_in).await?;
         Ok(models)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::no_agents;
+
+    #[test]
+    fn each_profile_gets_its_own_key_also_from_an_older_gateway() {
+        let folder = meh_testing::Folder::new();
+        let desk = no_agents::desk(&folder);
+        let harness = Harness::Codex;
+        let with = |key: &str| Profile {
+            name: "Codex".into(),
+            harness,
+            account: Account::key(key),
+            group: None,
+        };
+        let [one, two] = [1, 2].map(ProfileId::made_at);
+        let (first, second) = (with("sk-one-4f2a"), with("sk-two-4f2a"));
+        let lends = |keys: &[(String, &str)]| {
+            let keys = keys
+                .iter()
+                .map(|(name, key)| (name.clone(), (*key).to_owned()));
+            desk.set_lent(Lent(keys.collect()));
+        };
+        let has = |id, profile: &Profile| desk.sign_in(&[], id, profile)?.api_key;
+        let older = || key_name(harness, "4f2a");
+        let own = |id: ProfileId| format!("key/{id}");
+
+        lends(&[(older(), "sk-one-4f2a")]);
+        assert_eq!(has(one, &first).as_deref(), Some("sk-one-4f2a"));
+
+        lends(&[(own(one), "sk-one-4f2a"), (own(two), "sk-two-4f2a")]);
+        assert_eq!(has(one, &first).as_deref(), Some("sk-one-4f2a"));
+        assert_eq!(has(two, &second).as_deref(), Some("sk-two-4f2a"));
+
+        lends(&[(own(one), "sk-one-4f2a"), (older(), "sk-one-4f2a")]);
+        assert_eq!(has(two, &second), None, "it's another one's");
     }
 }

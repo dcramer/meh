@@ -26,6 +26,7 @@ use meh_proto::{
     event::{Event, EventKind, ModelChoice},
     hlc::Stamp,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
+    profile::Harness,
     thread::Summary,
 };
 use rusqlite::{Connection, types::Value};
@@ -225,6 +226,13 @@ impl Bench {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             let secrets = step.secrets();
             Ok(secrets.set_once_its_named(id, value.to_owned(), None)?)
+        })
+    }
+
+    pub(super) fn tries(&self, by: DeviceId, harness: Harness, key: &str) -> super::Result<()> {
+        let mut core = self.gateway.core();
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            agents::key_works(step, by, harness, key.to_owned())
         })
     }
 

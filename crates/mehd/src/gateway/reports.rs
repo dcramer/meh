@@ -279,7 +279,7 @@ impl Gateway {
                 })?;
             }
         }
-        adding::take_in_profiles(step, worker, brought.profiles, &brought.used)?;
+        reports::brings_profiles(step, worker, brought.profiles, &brought.used)?;
         reports::worker_is(step, worker, info)
     }
 

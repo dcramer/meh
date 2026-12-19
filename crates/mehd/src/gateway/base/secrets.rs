@@ -3,13 +3,10 @@ use super::{
     db::{Stored, Tx},
 };
 use crate::secrets::{
-    GITHUB, chatgpt_name, connector_secret, connector_sign_in, is_chatgpt, is_sign_in, key_name,
+    GITHUB, chatgpt_name, connector_secret, connector_sign_in, is_chatgpt, is_sign_in, profile_key,
     secret_name,
 };
-use meh_proto::{
-    id::{ConnectorId, DeviceId, ProjectId},
-    profile::Harness,
-};
+use meh_proto::id::{ConnectorId, DeviceId, ProfileId, ProjectId};
 use rusqlite::{Connection, params};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -59,8 +56,7 @@ impl fmt::Debug for Secret {
 pub enum SecretId {
     GitHub,
     Key {
-        harness: Harness,
-        ends: String,
+        profile: ProfileId,
     },
     ChatGpt {
         account: String,
@@ -82,7 +78,7 @@ impl fmt::Display for SecretId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&match self {
             Self::GitHub => GITHUB.to_owned(),
-            Self::Key { harness, ends } => key_name(*harness, ends),
+            Self::Key { profile } => profile_key(*profile),
             Self::ChatGpt { account } => chatgpt_name(account),
             Self::Project { project, name } => secret_name(*project, name),
             Self::Connector { connector, name } => connector_secret(*connector, name),

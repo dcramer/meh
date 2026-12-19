@@ -287,7 +287,7 @@ impl Settings {
 
     fn may_name_unread(&self, secret: &str) -> bool {
         self.unread.keys().any(|(kind, id)| match &**kind {
-            PROFILE => may_be_a_profiles(secret),
+            PROFILE if may_be_a_profiles(secret) => true,
             _ => secret.split('/').nth(1) == Some(id),
         })
     }
@@ -476,7 +476,8 @@ pub fn went<K: Copy + Ord, V>(before: &BTreeMap<K, V>, now: &BTreeMap<K, V>) -> 
 }
 
 pub fn secrets_used(state: &State) -> BTreeSet<String> {
-    let keys = state.profiles.values().filter_map(key_of);
+    let keys = state.profiles.iter();
+    let keys = keys.filter_map(|(id, profile)| key_of(*id, profile));
     let servers = state.projects.iter();
     let servers = servers.flat_map(|(id, project)| project_secrets(*id, project));
     let connectors = state.connectors.iter();

@@ -1,11 +1,9 @@
 use super::{
     Gateway, GatewayError, Keep, Result,
-    base::secrets::SecretId,
     components::{
-        agents::{is_set_up_again, sets_up},
+        agents::{is_set_up_again, key_works, sets_up},
         github::note_click,
     },
-    lending::BY_YOU,
     save::While,
     shared::{
         access::Caller,
@@ -26,7 +24,6 @@ use meh_link::{
 use meh_proto::{
     event::Archived,
     id::{DeviceId, MessageId, ThreadId},
-    profile::Account,
 };
 use serde_json::Value;
 
@@ -244,26 +241,17 @@ impl Gateway {
         }
         let key = match &command {
             WorkerCommand::SetKey(for_worker::SetKey { harness, key }) => {
-                match Account::key(key.0.trim()) {
-                    Account::ApiKey { ends, .. } => {
-                        let harness = *harness;
-                        Some((SecretId::Key { harness, ends }, key.0.trim().to_owned()))
-                    }
-                    Account::Subscription { .. }
-                    | Account::ChatGpt { .. }
-                    | Account::AgentPlatform { .. }
-                    | Account::OnDevice { .. } => None,
-                }
+                Some((*harness, key.0.trim().to_owned()))
             }
             _ => None,
         };
         let reply = self
             .relay(worker, device, order::Worker { command })
             .await?;
-        if let Some((id, key)) = key {
+        if let Some((harness, key)) = key {
             let mut core = self.changing()?;
             core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-                Ok(step.secrets().set_once_its_named(&id, key, BY_YOU)?)
+                key_works(step, device, harness, key)
             })?;
         }
         Ok(reply)

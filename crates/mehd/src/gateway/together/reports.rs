@@ -3,9 +3,12 @@ use crate::gateway::{
     components::{agents, connectors, devices::measured},
     shared::devices,
 };
-use meh_link::api::{WorkerInfo, agents::ModelsSaid, ask, tools::ConnectorTools};
+use meh_link::{
+    api::{WorkerInfo, agents::ModelsSaid, ask, tools::ConnectorTools},
+    shared::Profile,
+};
 use meh_proto::id::{ConnectorId, DeviceId, ProfileId};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub fn cleaned(step: &Step, info: &mut WorkerInfo) {
     (info.online, info.gone_ms) = (true, None);
@@ -15,6 +18,15 @@ pub fn cleaned(step: &Step, info: &mut WorkerInfo) {
 pub fn worker_is(step: &mut Step, worker: DeviceId, info: WorkerInfo) -> Result<()> {
     agents::heard(step, worker, &info)?;
     devices::worker_is(step, worker, info)
+}
+
+pub fn brings_profiles(
+    step: &mut Step,
+    worker: DeviceId,
+    known: BTreeMap<ProfileId, Profile>,
+    used: &BTreeSet<ProfileId>,
+) -> Result<()> {
+    agents::brings_profiles(step, worker, known, used)
 }
 
 pub fn is_followed(view: &mut View, worker: DeviceId) {

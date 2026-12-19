@@ -3,8 +3,9 @@ use super::{
     extract::{Json, Path, Query},
 };
 use crate::gateway::{
-    Gateway, GatewayError, Result,
+    Gateway, GatewayError, Keep, Result,
     components::{
+        agents,
         connectors::icons,
         devices::get_load,
         extensions, github,
@@ -25,7 +26,7 @@ use axum::{
 use meh_link::{
     answer::Failure,
     api::{
-        GitHubRepository, Hidden, Index, News, SkillsThere, WantSkills,
+        AddProfiles, GitHubRepository, Hidden, Index, News, SkillsThere, WantSkills,
         devices::{FollowNews, GetIndex, GetLoad},
         endpoint::File,
         github::{
@@ -43,7 +44,7 @@ use meh_link::{
     pairing::DeviceKind,
 };
 use meh_proto::{
-    id::{DeviceId, ThreadId},
+    id::{DeviceId, ProfileId, ThreadId},
     known::Known,
     pr::{PrDetail, PrId},
 };
@@ -80,6 +81,7 @@ pub fn for_members() -> Router<Gateway> {
         .route("/v1/github/finish", post(finish_github))
         .route("/v1/github/leave", post(leave_github))
         .route("/v1/repositories", get(repositories))
+        .route("/v1/profiles", post(add_profiles))
         .route("/v1/pulls/{owner}/{repository}/{number}", get(pull_request))
 }
 
@@ -287,6 +289,19 @@ async fn repositories(
 ) -> Result<Json<Known<Vec<GitHubRepository>>>> {
     let listed = github::get_repositories(gateway, caller, asked).await;
     listed.map(Json)
+}
+
+async fn add_profiles(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    Json(add): Json<AddProfiles>,
+) -> Result<Json<Vec<ProfileId>>> {
+    let added = gateway.with(|core| {
+        core.act(&caller, Keep::ForSure, |step| {
+            agents::add_profiles(step, caller.device(), add)
+        })
+    });
+    added.map(Json)
 }
 
 #[derive(Deserialize)]

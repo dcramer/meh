@@ -47,7 +47,7 @@ async fn a_device_says_which_models_it_has_also_for_a_key_its_lent() {
         harness: Harness::Codex,
         account: Account::key("sk-good-4f2a"),
     };
-    remote.net.gateway.set(profile).unwrap();
+    change(&remote.app, [profile]).await;
     let lacking = async || remote.desk.without_current_models();
     meh_testing::until(lacking, |lacking| *lacking == [key].into()).await;
     remote.desk.look_for_models_of(&[key].into()).await;

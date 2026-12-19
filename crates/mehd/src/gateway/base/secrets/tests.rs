@@ -57,15 +57,15 @@ fn token() -> SecretId {
 }
 
 #[test]
-fn each_has_the_name_it_had_in_the_file() {
+fn each_has_the_name_its_kept_under() {
     let project: ProjectId = "0000000001KXSXT57Z82XJAVFB".parse().unwrap();
     let connector = ConnectorId::made_at(2);
-    let harness = Harness::Codex;
-    let (name, ends) = ("TOKEN".to_owned(), "4f2a".to_owned());
+    let profile = ProfileId::made_at(3);
+    let name = "TOKEN".to_owned();
     let account = "acme".to_owned();
     let all = [
         (SecretId::GitHub, "github".to_owned()),
-        (SecretId::Key { harness, ends }, key_name(harness, "4f2a")),
+        (SecretId::Key { profile }, format!("key/{profile}")),
         (SecretId::ChatGpt { account }, chatgpt_name("acme")),
         (token(), format!("project/{project}/TOKEN")),
         (

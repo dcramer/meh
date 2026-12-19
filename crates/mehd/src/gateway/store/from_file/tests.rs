@@ -20,9 +20,10 @@ use std::{
     process::{Command, Stdio},
 };
 
+const A_KEY: &str = "codex-key-4f2a";
 const IN_USE: [&str; 7] = [
     "github",
-    "codex-key-4f2a",
+    A_KEY,
     "codex-chatgpt-oaiapp_1",
     "project/01HF7YAT01QN14DTRC7VZ7R8MM/TOKEN",
     "project/01HF7YAT01QN14DTRC7VZ7R8MM/OTHER",
@@ -37,6 +38,13 @@ const GOES_BACK: &str = "goes back";
 fn secrets() -> BTreeMap<String, String> {
     let of = |name: &str| (name.to_owned(), format!("hush-{name}"));
     IN_USE.into_iter().map(of).collect()
+}
+
+fn name_today(name: &str) -> &str {
+    match name {
+        A_KEY => "key/01HF7YAT06AS3D965X3ZRK5ZNG",
+        _ => name,
+    }
 }
 
 struct House {
@@ -107,6 +115,7 @@ impl House {
         assert_eq!(store.settings().unwrap().state(), &before(), "{at}");
         let kept = store.secrets().unwrap();
         for (name, value) in secrets {
+            let name = name_today(name);
             assert_eq!(kept.called(name).unwrap().reveal(), value, "{at}");
         }
         assert_eq!(count(&store.durable.0, "secrets"), secrets.len(), "{at}");

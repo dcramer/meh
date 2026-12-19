@@ -2126,13 +2126,12 @@ async fn a_key_typed_once_works_on_every_computer() {
 
     let id = ProfileId::made_at(1);
     let (harness, account) = (Harness::Codex, Account::key("sk-good-4f2a"));
-    gateway
-        .set(Op::Profile {
-            id,
-            harness,
-            account,
-        })
-        .unwrap();
+    let profile = Op::Profile {
+        id,
+        harness,
+        account,
+    };
+    change(&remote.app, [profile]).await;
     let has = |worker: DeviceId| {
         move |index: &Index| {
             let info = index.workers.get(&worker);
@@ -2212,7 +2211,7 @@ async fn a_removed_device_forgets_the_keys_it_was_lent() {
         harness,
         account,
     };
-    gateway.set(profile).unwrap();
+    change(&remote.app, [profile]).await;
     until(&mut news, &mut index, |index| {
         index.workers[&remote.worker].agents.profiles.contains(&id)
     })

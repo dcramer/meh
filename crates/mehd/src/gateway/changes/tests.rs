@@ -128,7 +128,7 @@ fn what_was_added_after_an_extension_was_removed_stays_if_thats_heard_late() {
 }
 
 #[test]
-fn a_key_that_an_unread_profile_shares_is_kept() {
+fn the_key_of_an_unread_profile_is_kept() {
     let bench = Bench::new();
     let gateway = bench.gateway.clone();
     let (unread, twin) = (ProfileId::made_at(1), ProfileId::made_at(2));
@@ -139,14 +139,8 @@ fn a_key_that_an_unread_profile_shares_is_kept() {
         account: Account::key("sk-made-up-4f2a"),
     };
     gateway.set(with_the_key(unread)).unwrap();
-    let ends = "4f2a".to_owned();
-    let name = SecretId::Key { harness, ends };
-    gateway
-        .core()
-        .save(While::ItsTheGateway, Keep::ForSure, |step| {
-            Ok(step.secrets().set(&name, "sk-made-up-4f2a".into(), None)?)
-        })
-        .unwrap();
+    let name = SecretId::Key { profile: unread };
+    bench.is_given(&name, "sk-made-up-4f2a").unwrap();
     let db = rusqlite::Connection::open(bench.database()).unwrap();
     let newer = "UPDATE settings SET json = json_set(json, '$.harness', 'a newer one')
                      WHERE id = ?1";
@@ -206,15 +200,13 @@ fn a_removed_profile_takes_its_key_along_beside_one_that_cant_be_read() {
     let bench = Bench::new();
     let db = rusqlite::Connection::open(bench.database()).unwrap();
     let add = "INSERT INTO settings VALUES ('profile', ?1, '{\"from\": \"a newer one\"}')";
-    db.execute(add, [ProfileId::made_at(2).to_string()])
-        .unwrap();
+    let unread = ProfileId::made_at(2);
+    db.execute(add, [unread.to_string()]).unwrap();
     let gateway = bench.opened_again();
     let id = ProfileId::made_at(1);
     let harness = Harness::Codex;
-    let ends = "4f2a".to_owned();
-    let name = SecretId::Key { harness, ends };
-    let ends = "9c1d".to_owned();
-    let may_be_the_unreads = SecretId::Key { harness, ends };
+    let name = SecretId::Key { profile: id };
+    let the_unreads = SecretId::Key { profile: unread };
     let account = Account::key("sk-made-up-4f2a");
     gateway
         .set(Op::Profile {
@@ -228,13 +220,13 @@ fn a_removed_profile_takes_its_key_along_beside_one_that_cant_be_read() {
         .save(While::ItsTheGateway, Keep::ForSure, |step| {
             let secrets = step.secrets();
             secrets.set(&name, "sk-made-up-4f2a".into(), None)?;
-            Ok(secrets.set(&may_be_the_unreads, "sk-made-up-9c1d".into(), None)?)
+            Ok(secrets.set(&the_unreads, "sk-made-up-9c1d".into(), None)?)
         })
         .unwrap();
     gateway.set(Op::ProfileGone { id }).unwrap();
     let core = gateway.core();
     assert!(core.secrets.get(&name).is_none());
-    assert!(core.secrets.get(&may_be_the_unreads).is_some());
+    assert!(core.secrets.get(&the_unreads).is_some());
 }
 
 #[test]
@@ -378,9 +370,8 @@ fn a_profile_isnt_saved_without_its_key_nor_loses_it() {
     let (before, own) = (bench.shown(), gateway.id());
     let (harness, account) = (Harness::Codex, Account::key("sk-good-4f2a"));
     let id = ProfileId::made_at(1);
-    let ends = "4f2a".to_owned();
-    let name = SecretId::Key { harness, ends };
-    bench.is_given(&name, "sk-good-4f2a").unwrap();
+    let name = SecretId::Key { profile: id };
+    bench.tries(own, harness, "sk-good-4f2a").unwrap();
     assert_eq!(bench.holds(&name), None, "nothing names it yet");
     let profile = Op::Profile {
         id,

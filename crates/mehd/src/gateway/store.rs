@@ -32,7 +32,7 @@ use std::{cell::Cell, collections::BTreeMap, fs, path::Path, str::FromStr};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 19] = [
+const STEPS: [Step; 20] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -105,6 +105,7 @@ const STEPS: [Step; 19] = [
     Step::Sql(secrets::ENDING),
     Step::Code(extensions::packages_of_their_own),
     Step::Sql("DELETE FROM notifications WHERE json_extract(row, '$.is.what.why') = 'empty';"),
+    Step::Code(agents::a_key_of_its_own_for_each_profile),
 ];
 const HOLD_SECRETS: [&str; 2] = ["secrets", "ending"];
 
@@ -513,10 +514,60 @@ mod tests {
             [
                 "819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d", "8afb712b", "6ec1e2f3", "6ec1e2f3",
                 "5d7af68a", "dd5f20e6", "004d88f1", "2f509fd0", "44a1bc95", "6a96d9ef", "981e08df",
-                "981e08df", "36ae1914", "e94281ae", "bcfebf7e", "bcfebf7e"
+                "981e08df", "36ae1914", "e94281ae", "bcfebf7e", "bcfebf7e", "bcfebf7e"
             ],
             "add a step instead of changing one, and its shape here"
         );
+    }
+
+    #[test]
+    fn each_profile_of_a_gateway_from_before_gets_the_key_it_shared() {
+        let rows = |unread: &str| {
+            let key = |harness: &str| {
+                format!(r#"{{"harness":"{harness}","account":{{"type":"api_key","ends":"4f2a"}}}}"#)
+            };
+            let person = r#"{"harness":"codex","account":{"type":"subscription"}}"#;
+            [
+                ("1", key("codex")),
+                ("2", key("codex")),
+                ("3", key("claude_code")),
+                ("4", person.to_owned()),
+                ("5", unread.to_owned()),
+            ]
+        };
+        let own = ["key/1", "key/2", "key/3"];
+        let older = ["codex-key-4f2a", "claude-key-4f2a"];
+        let person = r#"{"harness":"codex","account":{"type":"on_device","way":"bedrock"}}"#;
+        let later = r#"{"harness":"later","account":{"type":"api_key","ends":"4f2a"}}"#;
+        for (fifth, is_known) in [(person, true), (later, false), ("{}", false)] {
+            let mut db = Connection::open_in_memory().unwrap();
+            migrate(&mut db, None, &STEPS[..19]).unwrap();
+            let add = "INSERT INTO settings VALUES ('profile', ?1, ?2)";
+            for (id, json) in rows(fifth) {
+                db.execute(add, [id, &json]).unwrap();
+            }
+            let add = "INSERT INTO secrets VALUES (?1, 'hush-' || ?1, 5, 'you')";
+            for name in older
+                .iter()
+                .chain(&["github", "codex-chatgpt-one", "later-key-4f2a"])
+            {
+                db.execute(add, [name]).unwrap();
+            }
+            migrate(&mut db, None, &STEPS).unwrap();
+            let held = |name: &str| -> Option<(String, i64, String)> {
+                let its = "SELECT value, since_ms, given FROM secrets WHERE name = ?1";
+                db.query_row(its, [name], |row| row.try_into()).ok()
+            };
+            let was = |name: &str| Some((format!("hush-{name}"), 5, "you".to_owned()));
+            assert_eq!(own.map(held), [older[0], older[0], older[1]].map(was));
+            let newer = (fifth == later).then_some("later-key-4f2a");
+            assert_eq!(held("key/5"), newer.and_then(was));
+            assert_eq!(held("github"), was("github"));
+            assert_eq!(held("codex-chatgpt-one"), was("codex-chatgpt-one"));
+            for name in older {
+                assert_eq!(held(name).is_none(), is_known, "{name}, beside {fifth}");
+            }
+        }
     }
 
     #[test]

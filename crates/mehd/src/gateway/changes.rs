@@ -5,7 +5,7 @@ mod tests;
 
 use super::{
     Gateway, GatewayError, Keep, Result,
-    components::{extensions, members},
+    components::{agents, extensions, members},
     save::{Step, While},
     shared::access::not_suspended,
 };
@@ -88,6 +88,10 @@ fn put(step: &mut Step, dates: &mut Dates, Change { stamp, op }: Change) -> Resu
     let before = step.settings().clone();
     let what = op.describe(&before);
     let stays = added_again_since(step, dates, &op, stamp)?;
+    let profile = match &op {
+        Op::Profile { id, .. } => Some(*id),
+        _ => None,
+    };
     let ops: Vec<_> = std::iter::once(op).chain(stays).collect();
     for package in ops.iter().filter_map(Op::package) {
         extensions::put_files(step, package)?;
@@ -104,6 +108,9 @@ fn put(step: &mut Step, dates: &mut Dates, Change { stamp, op }: Change) -> Resu
         }
         Ok(())
     })?;
+    if let Some(profile) = profile {
+        agents::takes_the_key_that_works(step, stamp.device, profile)?;
+    }
     if *step.settings() != before {
         step.log(what);
     }

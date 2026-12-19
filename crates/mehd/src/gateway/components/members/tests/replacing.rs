@@ -309,10 +309,8 @@ async fn the_new_one_never_has_the_keys_of_another_group() {
     let harness = Harness::Codex;
     for (ends, group) in [("0ff1", "Office"), ("4f2a", "Home")] {
         let key = format!("sk-good-{ends}");
-        let name = SecretId::Key {
-            harness,
-            ends: ends.into(),
-        };
+        let id = ProfileId::made_at(1);
+        let name = SecretId::Key { profile: id };
         home.bench.is_given(&name, &key).unwrap();
         let account = Account::key(&key);
         let profile = Profile {
@@ -327,7 +325,7 @@ async fn the_new_one_never_has_the_keys_of_another_group() {
             ..Project::default()
         };
         let added = home.bench.edits(|state| {
-            state.profiles.insert(ProfileId::made_at(1), profile);
+            state.profiles.insert(id, profile);
             state.projects.insert(ProjectId::made_at(1), project);
             let its = state.devices.get_mut(&home.new.id).unwrap();
             its.group = Some("Lab".into());
@@ -341,9 +339,9 @@ async fn the_new_one_never_has_the_keys_of_another_group() {
     let lent = || {
         let core = gateway.core();
         let lent = core.links.get(&new)?.lent.clone()?;
-        Some(lent.0.into_values().collect::<Vec<_>>())
+        Some(lent.0.into_values().collect::<BTreeSet<_>>())
     };
-    assert_eq!(lent(), Some(vec![]));
+    assert_eq!(lent(), Some(BTreeSet::new()));
     let sees = |state: &State| {
         let all = state.projects.iter();
         let its = all.filter(|(id, it)| !it.is_for_chats && is_for(state, new, **id));
@@ -362,7 +360,7 @@ async fn the_new_one_never_has_the_keys_of_another_group() {
     assert!(!gateway.is_linked(new), "it has to connect again first");
     assert!(home.new.wasnt_asked(lends));
     home.new_comes_back_with(&OURS);
-    assert_eq!(lent(), Some(vec!["sk-good-0ff1".to_owned()]));
+    assert_eq!(lent(), Some(["sk-good-0ff1".to_owned()].into()));
 }
 
 #[tokio::test]

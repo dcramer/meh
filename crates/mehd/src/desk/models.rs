@@ -1,5 +1,5 @@
 use super::{Desk, Held, accounts::Place};
-use crate::{adapter::SignIn, log_error, secrets::key_of};
+use crate::{adapter::SignIn, log_error};
 use meh_link::{
     api::{Report, agents::ModelsSaid},
     place,
@@ -58,8 +58,9 @@ impl Desk {
         held: &'a Held,
     ) -> impl Iterator<Item = (ProfileId, &'a Profile, SignIn)> {
         self.its_profiles(held).filter_map(|(id, profile)| {
-            let sign_in = self.sign_in(&held.places, profile)?;
-            let may_ask = self.may_ask(held, profile.harness) && !self.is_refused(held, profile);
+            let sign_in = self.sign_in(&held.places, id, profile)?;
+            let may_ask =
+                self.may_ask(held, profile.harness) && !self.is_refused(held, id, profile);
             may_ask.then_some((id, profile, sign_in))
         })
     }
@@ -79,7 +80,7 @@ impl Desk {
         let places = {
             let held = self.0.held.lock().unwrap();
             let profiles = only.iter().filter_map(|id| held.state.profiles.get(id));
-            let profiles: Vec<_> = profiles.filter(|its| key_of(its).is_none()).collect();
+            let profiles: Vec<_> = profiles.filter(|its| !its.account.is_shared()).collect();
             let is_asked = |place: &&Place| profiles.iter().any(|its| place.is_for(its));
             held.places.iter().filter(is_asked).cloned().collect()
         };
@@ -91,7 +92,7 @@ impl Desk {
         let asked: Vec<_> = {
             let held = self.0.held.lock().unwrap();
             let lent = self.askable(&held);
-            lent.filter(|(id, profile, _)| key_of(profile).is_some() && among(id))
+            lent.filter(|(id, profile, _)| profile.account.is_shared() && among(id))
                 .map(|(id, profile, sign_in)| (id, profile.harness, sign_in))
                 .collect()
         };
@@ -120,9 +121,9 @@ impl Desk {
 }
 
 fn models_of(held: &Held, id: ProfileId, profile: &Profile) -> Option<ModelsSaid> {
-    let said = match key_of(profile) {
-        Some(_) => held.lent_models.get(&id).cloned(),
-        None => {
+    let said = match profile.account.is_shared() {
+        true => held.lent_models.get(&id).cloned(),
+        false => {
             let place = held.places.iter().find(|place| place.is_for(profile));
             place.map(|place| ModelsSaid {
                 agent: place.agent.clone(),

@@ -4,12 +4,17 @@ use super::{
     chatgpt::Session,
     save::While,
 };
-use crate::secrets::{is_chatgpt, key_of, project_secrets};
+use crate::secrets::{account_name, is_chatgpt, key_of, profile_key, project_secrets};
 use meh_link::{
     api::{Lent, Scope, order},
     place,
+    shared::Profile,
 };
-use meh_proto::id::{DeviceId, ProjectId};
+use meh_proto::{
+    id::{DeviceId, ProfileId, ProjectId},
+    profile::Account,
+};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const BY_YOU: Option<Given> = Some(Given::ByYou);
 
@@ -40,9 +45,11 @@ impl Core {
     fn has_a_use_for(&self, worker: DeviceId) -> Lent {
         let index = &self.index;
         let profiles = index.state.profiles.iter();
-        let keys = profiles
+        let profiles: Vec<_> = profiles
             .filter(|(id, _)| place::could_use(&index.state, worker, **id))
-            .filter_map(|(_, profile)| key_of(profile));
+            .collect();
+        let keys = profiles.iter();
+        let keys = keys.filter_map(|(id, profile)| key_of(**id, profile));
         let projects = index.state.projects.iter();
         let servers = projects
             .filter(|(id, _)| place::runs(index, worker, **id).is_ok())
@@ -57,7 +64,30 @@ impl Core {
         };
         let connectors = self.connectors_for(worker);
         let all = keys.chain(servers).chain(connectors);
-        Lent(all.filter_map(held).collect())
+        let mut lent: BTreeMap<_, _> = all.filter_map(held).collect();
+        lent.extend(self.as_older_ones_look_for_them(&profiles));
+        Lent(lent)
+    }
+
+    fn as_older_ones_look_for_them(
+        &self,
+        its: &[(&ProfileId, &Profile)],
+    ) -> BTreeMap<String, String> {
+        let name = |profile: &Profile| {
+            let has_a_key = matches!(profile.account, Account::ApiKey { .. });
+            account_name(profile).filter(|_| has_a_key)
+        };
+        let names: BTreeSet<_> = its.iter().filter_map(|(_, its)| name(its)).collect();
+        let the_key = |of: String| {
+            let all = self.index.state.profiles.iter();
+            let mut all = all.filter(|(_, its)| name(its).as_ref() == Some(&of));
+            let (first, _) = all.next()?;
+            let first = self.secrets.called(&profile_key(*first))?;
+            let is_the_only_one =
+                all.all(|(id, _)| self.secrets.called(&profile_key(*id)) == Some(first));
+            is_the_only_one.then(|| (of, first.reveal().to_owned()))
+        };
+        names.into_iter().filter_map(the_key).collect()
     }
 }
 
@@ -100,13 +130,12 @@ mod tests {
         api::{Report, WorkerInfo},
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
-        shared::{Connector, McpServer, Profile},
+        shared::{Connector, McpServer},
     };
     use meh_proto::{
-        id::{ConnectorId, ProfileId, ThreadId},
-        profile::{Account, Harness},
+        id::{ConnectorId, ThreadId},
+        profile::Harness,
     };
-    use std::collections::BTreeMap;
 
     type Connectors = BTreeMap<ConnectorId, Connector>;
 
@@ -238,10 +267,9 @@ mod tests {
             group: work(),
         };
         let signed = Signed::all(ops.chain([its_group]), None, app, &key);
-        let ends = "4f2a".to_owned();
-        let name = SecretId::Key { harness, ends };
-        bench.is_given(&name, "sk-good-4f2a").unwrap();
         gateway.change(app, &signed).unwrap();
+        let name = SecretId::Key { profile: theirs[0] };
+        bench.is_given(&name, "sk-good-4f2a").unwrap();
         assert!(bench.holds(&name).is_some());
 
         let (link, _orders) = gateway.link(worker);
@@ -273,5 +301,63 @@ mod tests {
         let person = person.expect("it's signed in there itself");
         assert_eq!(person.group, work());
         assert_eq!(gateway.core().has_a_use_for(worker), Lent::default());
+    }
+
+    #[test]
+    fn an_older_device_is_only_lent_a_key_it_cant_take_for_another() {
+        let bench = Bench::new();
+        let gateway = &bench.gateway;
+        let harness = Harness::Codex;
+        let adds = |at, key: &str| {
+            let profile = ProfileId::made_at(at);
+            let account = Account::key(key);
+            let add = Op::Profile {
+                id: profile,
+                harness,
+                account,
+            };
+            gateway.set(add).unwrap();
+            bench.is_given(&SecretId::Key { profile }, key).unwrap();
+            profile_key(profile)
+        };
+        let lent = || gateway.core().has_a_use_for(gateway.id()).0;
+        let older = "codex-key-4f2a";
+        let first = adds(1, "sk-one-4f2a");
+        let shared = adds(2, "sk-one-4f2a");
+        for name in [&*first, &shared, older] {
+            assert_eq!(lent()[name], "sk-one-4f2a", "{name}");
+        }
+        let second = adds(3, "sk-two-4f2a");
+        assert_eq!(lent()[&second], "sk-two-4f2a");
+        assert_eq!(lent()[&first], "sk-one-4f2a");
+        assert!(!lent().contains_key(older));
+    }
+
+    #[test]
+    fn an_older_device_isnt_lent_one_it_would_take_for_a_profile_of_another_group() {
+        let bench = Bench::new();
+        let gateway = &bench.gateway;
+        let harness = Harness::Codex;
+        for (at, group, key) in [(1, "work", "sk-one-4f2a"), (2, "home", "sk-two-4f2a")] {
+            let id = ProfileId::made_at(at);
+            let account = Account::key(key);
+            let add = Op::Profile {
+                id,
+                harness,
+                account,
+            };
+            gateway.set(add).unwrap();
+            let into = |state: &mut meh_link::shared::State| {
+                let its = state.profiles.get_mut(&id).unwrap();
+                its.group = Some(group.to_owned());
+                let own = state.devices.get_mut(&gateway.id()).unwrap();
+                own.group = Some("work".to_owned());
+            };
+            bench.edits(into).unwrap();
+            let its = SecretId::Key { profile: id };
+            bench.is_given(&its, key).unwrap();
+        }
+        let lent = gateway.core().has_a_use_for(gateway.id()).0;
+        assert_eq!(lent.into_values().collect::<Vec<_>>(), ["sk-one-4f2a"]);
     }
 }

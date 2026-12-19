@@ -31,12 +31,11 @@ use axum::{
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        AddProfiles, AddProject, AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ChatGptStarted,
-        ConnectorUse, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread, Linked,
-        MoveGateway, Moved, NewestAgent, OLDEST_API, OfferBuilds, Offered, Problem, Report,
-        SetSecret, Settle, SignInStarted, SignedOut, StartChatGpt, StartSignIn, StartThread,
-        TakeIn, TakeSecrets, TurnPage, UpdateDevices, WhichAgent, WorkerCommand,
-        tools::ConnectorTools,
+        AddProject, AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ChatGptStarted, ConnectorUse,
+        ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread, Linked, MoveGateway,
+        Moved, NewestAgent, OLDEST_API, OfferBuilds, Offered, Problem, Report, SetSecret, Settle,
+        SignInStarted, SignedOut, StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets,
+        TurnPage, UpdateDevices, WhichAgent, WorkerCommand, tools::ConnectorTools,
     },
     listen::{Guest, Limits, Strangers, encrypt},
     notification::ForNotifications,
@@ -46,7 +45,7 @@ use meh_link::{
 };
 use meh_proto::{
     event::Event,
-    id::{BlobId, ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
+    id::{BlobId, ConnectorId, DeviceId, ProjectId, ThreadId},
     outline::Turn,
 };
 use serde::Deserialize;
@@ -217,7 +216,6 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/agents/check", post(check_agent))
         .route("/v1/agents/update", post(update_agent))
         .route("/v1/projects", post(add_project))
-        .route("/v1/profiles", post(add_profiles))
         .route("/v1/projects/{project}/secrets", post(set_secret))
         .route(
             "/v1/connectors/{connector}/secrets",
@@ -468,14 +466,6 @@ async fn add_project(
     let adding = async move { gateway.add_project(device, add).await };
     let added = tokio::spawn(adding.in_current_span()).await;
     added.map_err(io::Error::other)?.map(Json)
-}
-
-async fn add_profiles(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Json(add): Json<AddProfiles>,
-) -> Result<Json<Vec<ProfileId>>> {
-    gateway.add_profiles(device, add).map(Json)
 }
 
 async fn move_gateway(

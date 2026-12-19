@@ -35,7 +35,7 @@ use crate::{
     proxy::{self, Proxy},
     screens::Screens,
     search_path,
-    secrets::{connector_secret, connector_sign_in, key_of, secret_name, server_secrets},
+    secrets::{connector_secret, connector_sign_in, secret_name, server_secrets},
     service,
     store::StoreError,
     terminal::Terminals,
@@ -161,7 +161,7 @@ struct Held {
     models: Option<models::Models>,
     chosen: BTreeMap<Harness, bool>,
     trouble: Vec<String>,
-    refused_keys: BTreeMap<String, String>,
+    refused_keys: BTreeSet<String>,
     signing_in: Vec<(String, Harness, Option<PathBuf>)>,
 }
 
@@ -265,7 +265,7 @@ impl Desk {
             models: None,
             chosen: worker.setting("agents")?,
             trouble: vec![],
-            refused_keys: BTreeMap::new(),
+            refused_keys: BTreeSet::new(),
             signing_in: vec![],
         });
         let (reports, _) = broadcast::channel(1024);
@@ -416,7 +416,7 @@ impl Desk {
             .filter_map(|id| Some((id, held.knows(id)?)))
             .collect();
         let is_signed_in_here = |profile: &Profile| {
-            key_of(profile).is_none() && held.places.iter().any(|place| place.is_for(profile))
+            !profile.account.is_shared() && held.places.iter().any(|place| place.is_for(profile))
         };
         let profiles = held.known_profiles.iter();
         let profiles = profiles

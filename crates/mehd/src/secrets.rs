@@ -4,7 +4,7 @@ use crate::{
 };
 use meh_link::shared::{Connector, McpServer, Profile, Project};
 use meh_proto::{
-    id::{ConnectorId, ProjectId},
+    id::{ConnectorId, ProfileId, ProjectId},
     profile::{Account, Harness},
 };
 use std::collections::BTreeMap;
@@ -13,6 +13,14 @@ pub const GITHUB: &str = "github";
 
 fn chatgpt() -> String {
     format!("{}-chatgpt-", one_that_takes(AlsoTakes::ChatGptPlan).slug())
+}
+
+pub fn profile_key(id: ProfileId) -> String {
+    format!("key/{id}")
+}
+
+pub fn is_profile_key(name: &str) -> bool {
+    name.starts_with("key/")
 }
 
 pub fn key_name(harness: Harness, ends: &str) -> String {
@@ -56,7 +64,14 @@ pub fn secret_name(project: ProjectId, name: &str) -> String {
     format!("project/{project}/{name}")
 }
 
-pub fn key_of(profile: &Profile) -> Option<String> {
+pub fn key_of(id: ProfileId, profile: &Profile) -> Option<String> {
+    match &profile.account {
+        Account::ApiKey { .. } => Some(profile_key(id)),
+        _ => account_name(profile),
+    }
+}
+
+pub fn account_name(profile: &Profile) -> Option<String> {
     match &profile.account {
         Account::ApiKey { ends, .. } => Some(key_name(profile.harness, ends)),
         Account::ChatGpt { id, .. } => Some(chatgpt_name(id)),

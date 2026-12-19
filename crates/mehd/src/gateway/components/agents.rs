@@ -1,12 +1,15 @@
 mod leftover;
+mod profiles;
 mod requests;
 mod store;
 #[cfg(test)]
 mod tests;
+mod tried;
 
 pub use leftover::sets_up;
 #[cfg(test)]
 pub use leftover::{have_some_leftover, is_leftover};
+pub use profiles::{add_profiles, brings_profiles, fit};
 pub use requests::routes;
 
 use crate::gateway::{Result, Step, View, base::Tx};
@@ -28,7 +31,9 @@ use std::{
 };
 
 use leftover::Leftover;
-pub use store::MODELS;
+pub use store::{MODELS, a_key_of_its_own_for_each_profile};
+use tried::Tried;
+pub use tried::{key_works, takes_the_key_that_works};
 
 const MOST_MODELS: usize = 100;
 const MOST_EFFORTS: usize = 20;
@@ -40,6 +45,7 @@ const LONGEST_DESCRIPTION: usize = 300;
 pub struct State {
     leftover: Leftover,
     said: BTreeMap<ProfileId, SaidBy>,
+    tried: Vec<Tried>,
 }
 
 type SaidBy = BTreeMap<DeviceId, Said>;
@@ -60,6 +66,7 @@ pub fn load(tx: &Tx) -> Result<State> {
     Ok(State {
         leftover: Leftover::load(tx)?,
         said: store::models(tx)?,
+        tried: vec![],
     })
 }
 
@@ -93,11 +100,13 @@ pub fn is_set_up_again(step: &mut Step, worker: DeviceId, of: Harness) -> Result
 
 pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<()> {
     leftover::replace_device(step, old, new)?;
+    tried::forget(step, &[old]);
     models_forgotten(step, &[old], &[])
 }
 
 pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> Result<()> {
     leftover::forget(step, devices, profiles)?;
+    tried::forget(step, devices);
     models_forgotten(step, devices, profiles)
 }
 

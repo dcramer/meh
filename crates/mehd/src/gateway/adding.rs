@@ -1,19 +1,12 @@
 use super::{
     Core, Gateway, GatewayError, Keep, Result, base::db::keep, save::Step, shared::access::Caller,
 };
-use crate::secrets::key_of;
 use meh_link::{
     answer::Failure,
-    api::{
-        AddProfiles, AddProject, KnownProject, NewAccount, ProjectSource, Scope, SeenFolder,
-        for_worker, order,
-    },
-    shared::{Profile, Project, State, repository_name, same_owner, same_remote},
+    api::{AddProject, KnownProject, ProjectSource, Scope, SeenFolder, for_worker, order},
+    shared::{Project, State, repository_name, same_owner, same_remote},
 };
-use meh_proto::{
-    id::{DeviceId, ProfileId, ProjectId},
-    profile::{Account, Harness},
-};
+use meh_proto::id::{DeviceId, ProjectId};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -93,78 +86,6 @@ fn group_beside(state: &State, remote: &str) -> Option<String> {
     first.clone().filter(|_| groups.next().is_none())
 }
 
-fn put_profiles(state: &mut State, add: AddProfiles) -> (Vec<ProfileId>, Vec<String>) {
-    let (mut ids, mut lines) = (vec![], vec![]);
-    for new in add.accounts {
-        let id = new.id;
-        let sent_before = state.profiles.contains_key(&id).then_some(id);
-        let there = sent_before.or_else(|| state.profile_of(new.harness, &new.account));
-        ids.push(there.unwrap_or(id));
-        if there.is_some() {
-            continue;
-        }
-        let name = name_for(state, new.harness, &new.account);
-        lines.push(format!("added profile {name}"));
-        if let Some(group) = &add.group {
-            lines.push(format!("put the profile {name} in the group {group}"));
-        }
-        let profile = Profile {
-            name,
-            harness: new.harness,
-            account: new.account,
-            group: add.group.clone(),
-        };
-        state.profiles.insert(id, profile);
-    }
-    (ids, lines)
-}
-
-fn free_name(state: &State, profile: &Profile) -> String {
-    if is_taken(state, &profile.name) {
-        name_for(state, profile.harness, &profile.account)
-    } else {
-        profile.name.clone()
-    }
-}
-
-fn is_taken(state: &State, name: &str) -> bool {
-    state.profiles.values().any(|profile| profile.name == name)
-}
-
-fn name_for(state: &State, harness: Harness, account: &Account) -> String {
-    let agent = harness.short_name();
-    if !is_taken(state, agent) {
-        return agent.to_owned();
-    }
-    let about = match account {
-        Account::Subscription {
-            email: Some(email), ..
-        }
-        | Account::ChatGpt {
-            email: Some(email), ..
-        } => {
-            let domain = email
-                .rsplit_once('@')
-                .map_or(email.as_str(), |(_, domain)| domain);
-            if is_taken(state, &format!("{agent} ({domain})")) {
-                email.clone()
-            } else {
-                domain.to_owned()
-            }
-        }
-        Account::Subscription { plan, .. } => plan.clone().unwrap_or_else(|| "2".into()),
-        Account::ApiKey {
-            organization: Some(name),
-            ..
-        } => format!("{name} API"),
-        Account::ApiKey { ends, .. } => format!("key {ends}"),
-        Account::AgentPlatform { project, .. } => project.clone(),
-        Account::ChatGpt { .. } => "ChatGPT plan".into(),
-        Account::OnDevice { way } => Account::way_name(way),
-    };
-    format!("{agent} ({about})")
-}
-
 const FOLDER_LIMIT: Duration = Duration::from_secs(60);
 
 fn group_of(state: &State, device: DeviceId) -> Option<String> {
@@ -198,41 +119,6 @@ pub(super) fn take_in(
         put_project(step, id, project)?;
     }
     Ok(brought_later)
-}
-
-pub(super) fn take_in_profiles(
-    step: &mut Step,
-    worker: DeviceId,
-    known: BTreeMap<ProfileId, Profile>,
-    used: &BTreeSet<ProfileId>,
-) -> Result<()> {
-    let group = group_of(step.settings(), worker);
-    let signs_in_itself = |(_, profile): &(ProfileId, Profile)| key_of(profile).is_none();
-    for (id, profile) in known.into_iter().filter(signs_in_itself) {
-        let state = step.settings();
-        if state.profiles.contains_key(&id) || step.is_gone(id) {
-            continue;
-        }
-        let there = state.profile_of(profile.harness, &profile.account);
-        if there.is_some() && !used.contains(&id) {
-            continue;
-        }
-        let on = state.devices.get(&worker);
-        let name = match on.filter(|_| there.is_some()) {
-            Some(device) => format!("{}, on {}", profile.name, device.name),
-            None => free_name(state, &profile),
-        };
-        let profile = Profile {
-            name,
-            group: group.clone(),
-            ..profile
-        };
-        step.edit(|state| {
-            state.profiles.insert(id, profile);
-            Ok(())
-        })?;
-    }
-    Ok(())
 }
 
 impl Gateway {
@@ -338,98 +224,13 @@ impl Gateway {
         core.act(by, Keep::ForSure, |step| put_project(step, id, project))?;
         Ok(id)
     }
-
-    pub fn add_profiles(&self, device: DeviceId, add: AddProfiles) -> Result<Vec<ProfileId>> {
-        let mut core = self.changing()?;
-        let caller = core.may(device, Scope::Admin)?;
-        let is_gone = |new: &NewAccount| core.settings.is_gone(new.id);
-        if add.accounts.iter().any(is_gone) {
-            return Err(Failure::from("that profile was removed. Add it again").into());
-        }
-        core.act(&caller, Keep::ForSure, |step| {
-            let (ids, lines) = step.edit(|state| Ok(put_profiles(state, add)))?;
-            lines.into_iter().for_each(|line| step.log(line));
-            Ok(ids)
-        })
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gateway::bench::{Bench, allow, with_a_thread};
+    use crate::gateway::bench::{Bench, with_a_thread};
     use meh_link::api::{ProjectsThere, Report, WorkerInfo};
-
-    fn person(email: &str) -> NewAccount {
-        let account = Account::Subscription {
-            email: Some(email.into()),
-            plan: Some("max".into()),
-        };
-        NewAccount {
-            id: ProfileId::made_at(1),
-            harness: Harness::ClaudeCode,
-            account,
-        }
-    }
-
-    fn add(state: &mut State, accounts: &[NewAccount], group: Option<&str>) -> Vec<ProfileId> {
-        let add = AddProfiles {
-            accounts: accounts.to_vec(),
-            group: group.map(str::to_owned),
-        };
-        put_profiles(state, add).0
-    }
-
-    #[test]
-    fn each_account_becomes_one_profile_with_a_name_of_its_own() {
-        let mut state = State::default();
-        let accounts = [
-            person("dana@acme.dev"),
-            person("dana@client.co"),
-            person("sam@client.co"),
-            person("Dana@acme.dev"),
-        ];
-        let ids = add(&mut state, &accounts, Some("Work"));
-        assert_eq!(
-            ids[..3],
-            accounts[..3].iter().map(|it| it.id).collect::<Vec<_>>()
-        );
-        assert_eq!(ids[3], ids[0], "one account, twice in the list");
-        let of = |id: &ProfileId| {
-            (
-                state.profiles[id].name.clone(),
-                state.profiles[id].group.clone(),
-            )
-        };
-        let work = |name: &str| (name.to_owned(), Some("Work".to_owned()));
-        assert_eq!(of(&ids[0]), work("Claude"));
-        assert_eq!(of(&ids[1]), work("Claude (client.co)"));
-        assert_eq!(of(&ids[2]), work("Claude (sam@client.co)"));
-
-        let before = state.clone();
-        assert_eq!(add(&mut state, &accounts, None), ids);
-        let others = accounts.map(|it| NewAccount {
-            id: ProfileId::made_at(2),
-            ..it
-        });
-        assert_eq!(add(&mut state, &others, None), ids, "they're there already");
-        assert_eq!(state, before);
-    }
-
-    #[test]
-    fn a_brought_profile_keeps_its_name_unless_another_has_it() {
-        let mut state = State::default();
-        let brought = |name: &str| Profile {
-            name: name.into(),
-            harness: Harness::ClaudeCode,
-            account: person("sam@client.co").account,
-            group: None,
-        };
-        assert_eq!(free_name(&state, &brought("Claude")), "Claude");
-        add(&mut state, &[person("dana@acme.dev")], None);
-        assert_eq!(free_name(&state, &brought("Sam's")), "Sam's");
-        assert_eq!(free_name(&state, &brought("Claude")), "Claude (client.co)");
-    }
 
     fn repository(name: &str, remote: &str) -> KnownProject {
         KnownProject {
@@ -490,38 +291,6 @@ mod tests {
         };
         let there = project_there(&state, new, Some(ids[2]), &without);
         assert_eq!(there, Some(ids[2]));
-    }
-
-    #[test]
-    fn what_a_device_brings_is_taken_in_whole_or_asked_for_again() {
-        let bench = Bench::new();
-        let (gateway, before) = (&bench.gateway, bench.shown());
-        let (own, id) = (gateway.id(), ProfileId::made_at(1));
-        let account = Account::Subscription {
-            email: None,
-            plan: None,
-        };
-        let profile = Profile {
-            name: "Work".into(),
-            harness: Harness::Codex,
-            account,
-            group: None,
-        };
-        let (link, _orders) = gateway.link(own);
-        let hello = || Report::Hello {
-            info: WorkerInfo::default(),
-            threads: BTreeMap::new(),
-            projects: BTreeMap::new(),
-            profiles: [(id, profile.clone())].into(),
-        };
-        let database = bench.refuse("INSERT ON settings WHEN NEW.kind = 'profile'");
-        gateway.report(own, link, vec![hello()]).unwrap_err();
-        allow(&database);
-        assert_eq!(bench.shown(), before);
-        assert_eq!(bench.after_a_restart(), before);
-        gateway.report(own, link, vec![hello()]).unwrap();
-        assert_eq!(gateway.index().state.profiles[&id].name, "Work");
-        assert_eq!(bench.after_a_restart(), bench.shown());
     }
 
     #[test]
