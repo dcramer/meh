@@ -5084,6 +5084,7 @@ checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
 dependencies = [
  "jiff-core 1.1.1",
  "jiff-static 1.1.1",
+ "jiff-tzdb 1.0.0",
  "jiff-tzdb-platform 1.0.0",
  "js-sys",
  "log",
@@ -5800,6 +5801,7 @@ name = "meh-phone"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "jiff 1.1.1",
  "meh-client",
  "meh-link",
  "meh-pages",

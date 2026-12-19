@@ -127,6 +127,8 @@ The first design was made as screenshots in December 2026. These are its decisio
   An answer given in a notification goes only to the question it showed.
 - **No tab bar, no sideways swipe between threads, no pull to refresh.** The sidebar is the only top
   level. Since iOS 26, Back works from anywhere on the screen, and the conversation scrolls code sideways.
+- **The app says which time zone it's in,** when it starts and each time it comes to the front. On an iPhone, Rust
+  can't find it by itself and takes UTC, so it said good night in the afternoon. The simulator reads the Mac's, and hides that.
 - **Sentence case everywhere,** notification actions too, though Apple asks for title case there.
 
 What it reports to Sentry, and why that has no traces, is in [telemetry.md](telemetry.md#the-iphone-app).

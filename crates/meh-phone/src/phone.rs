@@ -7,6 +7,7 @@ use crate::{
     usage, view,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use jiff::tz::TimeZone;
 use meh_client::{
     answers::{self, Answer, Answers},
     attached::{self, File},
@@ -41,6 +42,7 @@ use meh_proto::{
     event::{Event, EventKind},
     extension::Notes,
     id::{BlobId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
+    words,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -108,6 +110,9 @@ enum Ask {
         on: bool,
     },
     OlderHistory,
+    Zone {
+        name: String,
+    },
     Covered {
         on: bool,
     },
@@ -938,6 +943,15 @@ impl Actor {
             }
             return self.reply(id, Ok(Value::Null));
         }
+        if let Ask::Zone { name } = ask {
+            let zone = TimeZone::get(&name).map_err(|error| error.to_string());
+            let told = zone.map(|zone| {
+                words::use_zone(zone);
+                self.dirty = true;
+                Value::Null
+            });
+            return self.reply(id, told);
+        }
         if let Ask::Covered { on } = ask {
             (self.covered, self.dirty) = (on, true);
             return self.reply(id, Ok(Value::Null));
@@ -968,6 +982,7 @@ impl Actor {
             | Ask::InFront
             | Ask::InBack
             | Ask::FallsAsleep
+            | Ask::Zone { .. }
             | Ask::Covered { .. }
             | Ask::Leaving
             | Ask::Theme { .. }
@@ -1379,6 +1394,7 @@ impl Actor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_client::pleasantries::{Moment, say};
     use meh_link::{api::Why, tls::GatewayCertificate};
     use meh_proto::id::QuestionId;
     use meh_telemetry::Uuid;
@@ -1771,6 +1787,21 @@ mod tests {
         let over = json!({"heard": "start_over", "project": project});
         assert!(bench.heard().contains(&over));
         assert!(!bench.actor.board.index.threads.contains_key(&thread));
+    }
+
+    #[test]
+    fn times_are_in_the_zone_the_phone_is_in() {
+        let mut bench = bench();
+        let afternoon_in_california = 1_797_635_760_000;
+        let clock = || words::clock(afternoon_in_california);
+        bench.ask(json!({"ask": "zone", "name": "America/Los_Angeles"}));
+        assert_eq!(clock(), "15:16");
+        let greeting = say(Moment::NewThread, afternoon_in_california);
+        assert!(Moment::NewThread.lines(15).contains(&greeting));
+        bench.ask(json!({"ask": "zone", "name": "Asia/Kathmandu"}));
+        assert_eq!(clock(), "05:01");
+        bench.ask(json!({"ask": "zone", "name": "Nowhere/Land"}));
+        assert_eq!(clock(), "05:01", "a zone it doesn't know changes nothing");
     }
 
     #[test]

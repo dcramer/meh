@@ -248,10 +248,15 @@ final class Gateway {
         try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         Self.keepOutOfBackups(home)
         phone = meh_phone_start(home.path, hear, context)
+        sayZone()
         speech.start(phone: phone, gateway: self)
         if phone == nil {
             standing = .offline("This \(Platform.device) couldn't start its connection")
         }
+    }
+
+    func sayZone() {
+        tell(["ask": "zone", "name": TimeZone.autoupdatingCurrent.identifier])
     }
 
     private static func keepOutOfBackups(_ folder: URL) {

@@ -1,4 +1,17 @@
+use std::sync::{PoisonError, RwLock};
+
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
+
+static TOLD: RwLock<Option<TimeZone>> = RwLock::new(None);
+
+pub fn use_zone(zone: TimeZone) {
+    *TOLD.write().unwrap_or_else(PoisonError::into_inner) = Some(zone);
+}
+
+fn zone() -> TimeZone {
+    let told = TOLD.read().unwrap_or_else(PoisonError::into_inner);
+    told.clone().unwrap_or_else(TimeZone::system)
+}
 
 pub fn read_time(written: &str) -> Option<u64> {
     let at: Timestamp = written.parse().ok()?;
@@ -8,7 +21,7 @@ pub fn read_time(written: &str) -> Option<u64> {
 pub fn local(ms: u64) -> ZonedDateTime {
     let ms = i64::try_from(ms).unwrap_or(i64::MAX);
     let at = Timestamp::from_millisecond(ms).unwrap_or(Timestamp::UNIX_EPOCH);
-    at.to_zoned_datetime(TimeZone::system())
+    at.to_zoned_datetime(zone())
 }
 
 pub fn clock(ms: u64) -> String {

@@ -23,6 +23,7 @@ struct MehApp: App {
                 .onChange(of: phase) {
                     if phase == .active {
                         leaving?.cancel()
+                        gateway.sayZone()
                         gateway.tell(["ask": "in_front"])
                         gateway.speech.front()
                     } else {
