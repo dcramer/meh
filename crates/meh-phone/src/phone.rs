@@ -381,13 +381,20 @@ fn key_file(home: &Path) -> PathBuf {
     home.join("key")
 }
 
+fn nothing_answered(tried: &[String]) -> String {
+    let at = tried.join(" or ");
+    if tried.iter().any(|address| client::is_on_a_tailnet(address)) {
+        format!(
+            "Nothing answered at {at}. Open Tailscale on this device, and check that it's signed in and connected."
+        )
+    } else {
+        format!("Nothing answered at {at}. Is this device on the same network?")
+    }
+}
+
 fn words(error: &ClientError) -> String {
     match error {
-        ClientError::Unreachable { address } => {
-            format!(
-                "Nothing answered at {address}. Is this phone on the same network, or on Tailscale?"
-            )
-        }
+        ClientError::Unreachable { address } => nothing_answered(std::slice::from_ref(address)),
         other => {
             let said = other.to_string();
             let mut letters = said.chars();
@@ -1227,27 +1234,26 @@ impl Actor {
         self.runtime.spawn(async move {
             let key = DeviceKey::generate();
             let device = DeviceId::made_at(now_ms());
-            let mut last = "Nothing answered at that address".to_owned();
-            for address in addresses {
+            for address in &addresses {
                 let introduction = Introduction {
                     id: device,
                     key: key.public(),
                     name: name.clone(),
                     kind: DeviceKind::Phone,
                 };
-                match client::pair(&address, &code, false, introduction).await {
+                match client::pair(address, &code, false, introduction).await {
                     Ok((paired, _)) => {
                         let _ = done.send(Done::Paired(Ok(Box::new((paired, key))), id));
                         return;
                     }
-                    Err(error @ ClientError::Unreachable { .. }) => last = words(&error),
+                    Err(ClientError::Unreachable { .. }) => {}
                     Err(error) => {
                         let _ = done.send(Done::Paired(Err(words(&error)), id));
                         return;
                     }
                 }
             }
-            let _ = done.send(Done::Paired(Err(last), id));
+            let _ = done.send(Done::Paired(Err(nothing_answered(&addresses)), id));
         });
     }
 }
@@ -1370,6 +1376,19 @@ mod tests {
         let error = said["error"].as_str().expect("an error");
         assert!(error.starts_with("Nothing answered at"), "{error}");
         assert!(!trial.home.join("paired.json").exists());
+    }
+
+    #[test]
+    fn a_gateway_on_tailscale_that_doesnt_answer_sends_you_to_tailscale() {
+        let tried = ["100.91.0.2:7433".to_owned(), "192.168.1.40:7433".to_owned()];
+        let both = nothing_answered(&tried);
+        assert!(
+            both.contains("100.91.0.2:7433 or 192.168.1.40:7433"),
+            "{both}"
+        );
+        assert!(both.contains("Open Tailscale"), "{both}");
+        let network = nothing_answered(&tried[1..]);
+        assert!(!network.contains("Tailscale"), "{network}");
     }
 
     struct Bench {
