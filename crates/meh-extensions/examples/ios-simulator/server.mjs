@@ -262,7 +262,6 @@ const lift = async () => {
   await hid.answer;
 };
 const put = (at) => {
-  phone.isLocked = false;
   finger = { hid: asks(phone.link, "hid"), at };
   finger.hid.send(touch(at, DOWN));
 };
@@ -274,19 +273,18 @@ const move = (at) => {
 
 const does = async (...events) => {
   await lift();
-  phone.isLocked = false;
   const hid = asks(phone.link, "hid");
   events.forEach(hid.send);
   hid.end();
   await hid.answer;
+  if (events.includes(HOME[0])) phone.isLocked = false;
 };
 const pressed = (which) => [button(BUTTONS[which], DOWN), button(BUTTONS[which], UP)];
 const HOME = pressed("home");
 const press = async (which) => {
-  const locks = which === "lock" && !phone.isLocked;
   if (which !== "rotate") {
-    await does(...pressed(which));
-    phone.isLocked = locks;
+    await does(...(which === "home" ? HOME : pressed(which)));
+    if (which === "lock") phone.isLocked = !phone.isLocked;
     return;
   }
   phone.isTurned = !phone.isTurned;
@@ -398,7 +396,7 @@ const uses = {
       phone.touched = at;
       if (held.alt) gesture = { from: at, ends: pinch };
       else if (y > phone.height - EDGE) gesture = { from: at, ends: goesHome };
-      else put(at);
+      else if (!phone.isLocked) put(at);
     } else if (is === "moved") {
       move(at);
     } else if (gesture) {
@@ -412,6 +410,7 @@ const uses = {
   },
   wheel: async ({ x, y, dx, dy }) => {
     clearTimeout(resting);
+    if (phone.isLocked) return;
     if (!finger?.isWheel) {
       await lift();
       put(inside({ x, y }));
@@ -568,7 +567,7 @@ const readsOnceItCan = async (...how) => {
 };
 const reads = async (...how) => {
   const { 1: json } = fieldsOf(await readsOnceItCan(...how));
-  return JSON.parse(json?.toString() || "[]").map((it) => ({ ...it, traits: it.traits ?? [] }));
+  return [JSON.parse(json?.toString() || "[]")].flat().map((it) => ({ ...it, traits: it.traits ?? [] }));
 };
 const KINDS = { Toggle: "CheckBox", Header: "Heading", TextEntry: "TextField" };
 const isNamed = ({ AXLabel, AXValue }) => AXLabel || AXValue;
@@ -587,17 +586,14 @@ const inPages = (all) =>
     });
 
 const CONTROLS = new Set(["Button", "CheckBox", "Link", "SearchField", "TextField"]);
-const areaOf = ({ left, right, top, low }) => (right - left) * (low - top);
-const covers = (one, other) =>
-  one.isControl &&
-  other.isControl &&
-  one.label &&
-  one.label !== other.label &&
-  areaOf(one) < areaOf(other) &&
-  other.x > one.left &&
-  other.x < one.right &&
-  other.y > one.top &&
-  other.y < one.low;
+const mayCover = (one, { label, x, y }) =>
+  one.isControl && one.label && one.label !== label && x > one.left && x < one.right && y > one.top && y < one.low;
+const coverOf = async (it, all) => {
+  const others = it.isControl ? all.filter((other) => mayCover(other, it)) : [];
+  if (!others.length) return undefined;
+  const [hit] = await reads(point(2, it)).catch(() => []);
+  return others.find(({ label }) => label === hit?.AXLabel)?.label;
+};
 
 const elements = async () => {
   const [all, more] = await Promise.all([reads(), reads(WITH_WEB_PAGES).catch(() => [])]);
@@ -605,8 +601,9 @@ const elements = async () => {
   const bottom = Math.min(phone.height, ...all.filter(isKey).map(({ frame }) => frame.y));
   const isTypedIn = ({ traits }) => traits.includes("IsEditing");
   const isInApp = all.some(isTypedIn);
-  const isThere = (it) => isNamed(it) && it.type !== "Application" && !isKey(it);
-  return [...all, ...inPages(more)]
+  const isInStatusBar = ({ traits }) => traits.includes("StatusBarElement");
+  const isThere = (it) => isNamed(it) && it.type !== "Application" && !isKey(it) && !isInStatusBar(it);
+  const its = [...all, ...inPages(more)]
     .filter(isThere)
     .map(({ AXLabel, AXValue, type, enabled, traits, frame }) => {
       const left = Math.max(0, frame.x);
@@ -616,7 +613,7 @@ const elements = async () => {
       const isWideSwitch = traits.includes("Toggle") && !traits.includes("WebContent") && right - left > WIDEST_SWITCH;
       return {
         label: AXLabel ?? "",
-        value: AXValue ?? "",
+        value: String(AXValue ?? ""),
         kind: type ?? "",
         isOff: enabled === false,
         isTyping: isTypedIn({ traits }) && !(isInApp && traits.includes("WebContent")),
@@ -630,8 +627,8 @@ const elements = async () => {
         low,
       };
     })
-    .filter(({ left, right, top, low }) => left < right && top < low)
-    .map((it, _, all) => ({ ...it, under: all.find((other) => covers(other, it))?.label }));
+    .filter(({ left, right, top, low }) => left < right && top < low);
+  return Promise.all(its.map(async (it) => ({ ...it, under: await coverOf(it, its) })));
 };
 
 const short = (its) => JSON.stringify(its.length > MOST_LETTERS ? `${its.slice(0, MOST_LETTERS)}…` : its);
@@ -661,15 +658,23 @@ const opens = async (does) => {
   return describes();
 };
 
-const frontOf = (all) => all.find(({ type }) => type === "Application")?.AXLabel;
+const OPENS_NOTHING = /LSApplicationWorkspaceErrorDomain error 115/;
+const opensUrl = async (url) => {
+  try {
+    await simctl("openurl", phone.id, url);
+  } catch (error) {
+    throw OPENS_NOTHING.test(error.message) ? new Error(`The phone didn't open ${url}. Either no app on it takes that address, or it's at its lock screen, where pressing home unlocks it.`) : error;
+  }
+};
+const frontOf = (all) => all.find(({ type }) => type === "Application")?.AXLabel?.trim();
 const opensAddress = async (url) => {
   const before = frontOf(await reads().catch(() => []));
   const isThere = async () => {
     const front = frontOf(await reads());
     const isAnApp = front && front !== before && front !== "Safari";
-    return isAnApp || (await reads(WITH_WEB_PAGES).catch(() => [])).some(({ traits }) => traits.includes("WebContent"));
+    return isAnApp || inPages(await reads(WITH_WEB_PAGES).catch(() => [])).length > 0;
   };
-  await opens(() => simctl("openurl", phone.id, url));
+  await opens(() => opensUrl(url));
   if (!/^https?:/i.test(url)) return describes();
   for (const by = Date.now() + DRAWS_WITHIN_MS; Date.now() < by && !(await isThere()); await pause(STILL_FOR_MS));
   await settles();
@@ -956,6 +961,7 @@ const tools = {
 };
 
 const needsOne = (name) => name !== "open" && name !== "close";
+const needsLight = (name) => needsOne(name) && name !== "look" && name !== "press";
 const methods = {
   initialize: ({ protocolVersion }) => ({
     protocolVersion,
@@ -974,6 +980,7 @@ const methods = {
       if (needsOne(name)) {
         await isReady();
         used = phone;
+        if (needsLight(name) && phone.isLocked) throw new Error(LOCKED);
       }
       const answer = await tools[name].does(about);
       return { content: [typeof answer === "string" ? { type: "text", text: answer } : answer] };

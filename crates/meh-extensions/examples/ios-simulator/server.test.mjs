@@ -42,6 +42,7 @@ const pretendXcrun = async (_, what, ...args) => {
   }
   if (what === "delete") changes(FOLDER, args[0]);
   if (what === "shutdown") changes(FOLDER, args[0], "Shutdown");
+  if (what === "openurl" && existsSync(join(FOLDER, "opens-nothing"))) throw new Error("(LSApplicationWorkspaceErrorDomain error 115.)");
   if (what === "openurl" && args[1].startsWith("https:")) writeFileSync(join(FOLDER, "page-at"), `${Date.now() + 5000}`);
   if (what === "launch") writeFileSync(join(FOLDER, "draws-at"), `${Date.now() + 600}`);
   if (what === "pbcopy") {
@@ -121,6 +122,13 @@ const PAGE = [
   { type: "WebAccessibilityObjectWrapper", AXLabel: "Find", traits: ["TextEntry", "IsEditing", "WebContent"], frame: { x: 0, y: 650, width: 402, height: 20 } },
   { type: "Link", AXLabel: "Below", traits: ["Link", "WebContent"], frame: { x: 0, y: 1600, width: 100, height: 20 } },
 ];
+const STATUS_BAR = [
+  { type: "Application", AXLabel: " ", frame: { x: 0, y: 0, width: 402, height: 874 } },
+  { type: "StaticText", AXLabel: "9:41", enabled: true, traits: ["StaticText", "StatusBarElement"], frame: { x: 64, y: 22, width: 36, height: 22 } },
+];
+const EMPTY_PAGE = [{ type: "WebAccessibilityObjectWrapper", AXLabel: "", AXValue: "", traits: ["WebContent"], frame: { x: 0, y: 62, width: 402, height: 874 } }];
+const BENEATH = { type: "Link", AXLabel: "Beneath", traits: ["Link", "WebContent"], frame: { x: 190, y: 210, width: 30, height: 20 } };
+const UNNAMED_TAB = { type: "RadioButton", AXLabel: null, AXValue: 1, enabled: true, frame: { x: 0, y: 60, width: 40, height: 30 } };
 const COVERED = { type: "Button", AXLabel: "Screen Time", enabled: true, frame: { x: 0, y: 200, width: 402, height: 40 } };
 const ELEMENTS = [
   { type: "Application", AXLabel: "Toy", frame: { x: 0, y: 0, width: 402, height: 874 } },
@@ -156,12 +164,18 @@ const pretendIdb = (...args) => {
   };
   const isHome = () => Date.now() > homeAt && !existsSync(join(FOLDER, "page-at"));
   const isBefore = (name) => existsSync(join(FOLDER, name)) && Date.now() < Number(readFileSync(join(FOLDER, name), "utf8"));
+  const isIn = ({ frame }, x, y) => x >= frame.x && x < frame.x + frame.width && y >= frame.y && y < frame.y + frame.height;
   const seen = (asked) => {
-    if (isBefore("draws-at")) return [];
-    if (asked[8] === 3) return isHome() || isBefore("page-at") ? [] : PAGE;
+    if (asked[2]) {
+      const [x, y] = Object.values(decode(asked[2]));
+      return [...seen({ 8: 3 }), ...seen({})].findLast((it) => isIn(it, x, y)) ?? [];
+    }
+    if (isBefore("draws-at")) return STATUS_BAR;
+    if (asked[8] === 3 && isBefore("page-at")) return EMPTY_PAGE;
+    if (asked[8] === 3) return isHome() ? [] : existsSync(join(FOLDER, "covered")) ? [...PAGE, BENEATH] : PAGE;
     if (isHome()) return HOME_SCREEN;
     if (existsSync(join(FOLDER, "page-at"))) return [{ ...ELEMENTS[0], AXLabel: "Safari" }, ...ELEMENTS.slice(1)];
-    if (existsSync(join(FOLDER, "covered"))) return [...ELEMENTS, COVERED, { ...COVERED, AXLabel: "Search", type: "TextField", frame: { x: 16, y: 200, width: 370, height: 40 } }];
+    if (existsSync(join(FOLDER, "covered"))) return [...ELEMENTS, UNNAMED_TAB, COVERED, { ...COVERED, AXLabel: "Search", type: "TextField", frame: { x: 16, y: 200, width: 370, height: 40 } }];
     return held && held % 2 === 0 && !existsSync(join(FOLDER, "no-menu")) ? [...ELEMENTS, PASTE] : ELEMENTS;
   };
   const answers = {
@@ -393,7 +407,10 @@ const tests = () => {
 
   test("what's under something else can't be tapped by name", async () => {
     writeFileSync(join(folder, "covered"), "");
-    assert.match(await works("look"), /Button "Screen Time" at 201,220, under "Search"\n/);
+    const seen = await works("look");
+    assert.match(seen, /Button "Screen Time" at 201,220, under "Search"\n/);
+    assert.match(seen, /TextField "Search" at 201,220\n/);
+    assert.match(seen, /Link "Beneath" at 205,220, under "Search"/);
     const { text, isError } = await call("tap", { name: "Screen Time" });
     assert.ok(isError);
     assert.match(text, /"screen time" is under "Search"/i);
@@ -409,8 +426,23 @@ const tests = () => {
   test("a locked phone says so, and how to get back in", async () => {
     assert.match(await works("press", { button: "lock" }), /^The phone is locked/);
     assert.match(await works("look"), /^The phone is locked/);
+    const refused = await sees(async () => {
+      for (const [name, about] of [["tap", { x: 200, y: 600 }], ["type", { key: "Enter" }], ["swipe", { from_x: 200, from_y: 870, to_x: 200, to_y: 300 }], ["run", { url: "toy://1" }]]) {
+        const { text, isError } = await call(name, about);
+        assert.deepEqual([isError, /^The phone is locked/.test(text)], [true, true], name);
+      }
+      assert.match(await works("press", { button: "volume_up" }), /^The phone is locked/);
+    });
+    await refused("down button 6", "up button 6");
     assert.match(await works("press", { button: "home" }), /^That only woke the phone/);
     assert.doesNotMatch(await works("look"), /locked/);
+    await works("press", { button: "lock" });
+    assert.match(await works("press", { button: "lock" }), /^That only woke the phone/);
+    writeFileSync(join(folder, "opens-nothing"), "");
+    const { text, isError } = await call("run", { url: "toy://1" });
+    assert.ok(isError);
+    assert.match(text, /^The phone didn't open toy:\/\/1. Either no app on it takes that address, or it's at its lock screen/);
+    rmSync(join(folder, "opens-nothing"));
     await works("tap", { x: 200, y: 600 });
   });
 
@@ -438,9 +470,10 @@ const tests = () => {
   });
 
   test("it runs an app and opens a link", async () => {
-    assert.match(await works("run", { app: "build/Toy.app" }), /"/);
+    const already = log().length;
+    assert.match(await works("run", { app: "build/Toy.app" }), /^Button "Safari" at 130,810$/);
     await works("run", { url: "toy://1" });
-    const ran = log().flatMap(({ install, launch, openurl }) => [install, launch, openurl]).filter(Boolean);
+    const ran = log().slice(already).flatMap(({ install, launch, openurl }) => [install, launch, openurl]).filter(Boolean);
     assert.deepEqual(ran, [
       ["ID-0", join(thread, "build/Toy.app")],
       ["--terminate-running-process", "ID-0", "com.example.toy"],
