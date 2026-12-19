@@ -43,7 +43,7 @@ final class SkillPicker {
     private(set) var menu: SkillMenu?
     private(set) var chosen: Int?
     @ObservationIgnored weak var field: UITextView?
-    @ObservationIgnored private var typing: Typing?
+    @ObservationIgnored private(set) var typing: Typing?
     @ObservationIgnored private var left: Name?
 
     private struct Name: Equatable {
@@ -56,6 +56,7 @@ final class SkillPicker {
         let text: String
         let cursor: Int
         let project: String?
+        let start: StartChoices?
         let isOnline: Bool
         let heard: Int
     }
@@ -135,6 +136,7 @@ private struct SkillList: View {
     static let oneRow = Size.row + around * 2
 
     let menu: SkillMenu
+    let typed: String?
     let chosen: Int?
     let room: CGFloat
     let pick: (SkillChoice) -> Void
@@ -159,7 +161,7 @@ private struct SkillList: View {
             .scrollIndicatorsFlash(onAppear: true)
             .scrollDismissesKeyboard(.never)
             .onChange(of: chosen) { if let chosen { list.scrollTo(chosen) } }
-            .onChange(of: menu.choices.map(\.written)) { list.scrollTo(0, anchor: .bottom) }
+            .onChange(of: typed) { list.scrollTo(0, anchor: .bottom) }
         }
         .frame(height: height)
         .background(look.pop)
@@ -219,6 +221,7 @@ private struct OffersSkills: ViewModifier {
         guard picker.isTyping, let cursor = picker.cursor, cursor <= text.utf8.count else { return nil }
         return .init(
             draft: draft, text: text, cursor: cursor, project: project,
+            start: draft == Gateway.newThread ? gateway.start : nil,
             isOnline: gateway.standing == .online, heard: gateway.skillsHeard
         )
     }
@@ -228,7 +231,10 @@ private struct OffersSkills: ViewModifier {
             .overlay(alignment: .topLeading) {
                 if picker.isTyping, let menu = picker.menu {
                     let room = max(picker.composer.minY - SkillList.gap, SkillList.oneRow)
-                    SkillList(menu: menu, chosen: GCKeyboard.coalesced == nil ? nil : picker.chosen, room: room) {
+                    SkillList(
+                        menu: menu, typed: picker.typing?.text,
+                        chosen: GCKeyboard.coalesced == nil ? nil : picker.chosen, room: room
+                    ) {
                         picker.pick($0)
                     }
                     .frame(width: min(SkillList.widest, picker.composer.width))

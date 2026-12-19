@@ -151,6 +151,23 @@ final class SkillsTests: XCTestCase {
         clear(message)
     }
 
+    func testTheListFollowsWhereANewThreadRuns() {
+        let phone = Phone(paired: true)
+        showSidebar(phone)
+        phone.tap("New thread")
+        let message = typing("", in: phone)
+        waitForTheAgent(message, in: phone)
+        message.typeText("$shi")
+        phone.shown(phone.named("ship-it"), "the skill")
+        phone.tap("Runs on")
+        phone.see(phone.app.buttons["Anywhere"].firstMatch, "the places").tap()
+        phone.see(phone.app.buttons["Runs on Anywhere"], "the place you picked")
+        phone.shown(phone.named("ship-it"), "the skill, wherever it runs")
+        phone.tap("ship-it")
+        says(message, "$acme-skills:ship-it ")
+        clear(message)
+    }
+
     func testAKeyboardPicksASkillToo() throws {
         try needsKeys()
         let phone = Phone(paired: true)

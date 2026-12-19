@@ -88,7 +88,7 @@ struct ProfileInfo: Codable, Identifiable, Sendable {
     let agent: String
 }
 
-struct StartPlace: Codable, Identifiable, Sendable {
+struct StartPlace: Codable, Identifiable, Equatable, Sendable {
     let device: String?
     let name: String
     let icon: String
@@ -98,7 +98,7 @@ struct StartPlace: Codable, Identifiable, Sendable {
     var id: String { device ?? "anywhere" }
 }
 
-struct StartProfile: Codable, Identifiable, Sendable {
+struct StartProfile: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let name: String
     let about: String
@@ -106,7 +106,7 @@ struct StartProfile: Codable, Identifiable, Sendable {
     let chosen: Bool
 }
 
-struct StartChoices: Codable, Sendable {
+struct StartChoices: Codable, Equatable, Sendable {
     let project: String
     let places: [StartPlace]
     let profiles: [StartProfile]
