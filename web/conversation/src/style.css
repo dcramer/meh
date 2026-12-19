@@ -40,6 +40,7 @@ button, .link { transition: background-color var(--quick), color var(--quick), o
 @keyframes ripple { from { opacity: 0.8; } to { inset: -7px; opacity: 0; } }
 @keyframes turn { to { rotate: 270deg; } }
 @keyframes flash { 50% { opacity: var(--dimmest); } }
+@keyframes light { from { background-position-x: 135%; } to { background-position-x: -35%; } }
 
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation: none !important; transition: none !important; }
@@ -479,6 +480,13 @@ kbd { font: 600 12px/20px var(--mono); color: var(--body); background: var(--key
   .actions > .icon-button:last-child { place-items: center end; padding-right: var(--bleed); margin-right: calc(-1 * var(--bleed)); }
   .movable:not(.open) > .grip { width: calc(var(--mark) + 12px); margin-inline: -4px calc(var(--indent) - var(--mark) - 8px); }
   .tray textarea { font-size: 16px; }
+}
+@media (pointer: coarse) and (prefers-reduced-motion: no-preference) {
+  .line:has(> .mark > .is-running) { grid-template-columns: minmax(0, 1fr); margin-left: 0; }
+  .line:has(> .mark > .is-running) > .mark { display: none; }
+  .line > .mark:has(> .is-running) + :is(.act, div) { width: fit-content; color: transparent; background: linear-gradient(100deg, var(--faint) 40%, var(--text) 50%, var(--faint) 60%) 0 0 / 250% 100%; background-clip: text; -webkit-background-clip: text; animation: light var(--flash) linear infinite; }
+  .line > .mark:has(> .is-running) + .act :is(code, .took) { color: inherit; }
+  .line > .mark:has(> .is-running) + .act > .is-opens { stroke: var(--quiet); }
 }
 @media (max-width: 640px) {
   .unsent > .tray-words { flex-direction: column; align-items: stretch; gap: 0; }

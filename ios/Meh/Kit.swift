@@ -2,6 +2,7 @@ import SwiftUI
 
 extension EnvironmentValues {
     @Entry var look: Look = .dark
+    @Entry var isOutOfSight = false
 }
 
 enum Motion {
@@ -64,6 +65,31 @@ struct IconButton: View {
         .buttonStyle(Press())
         .accessibilityLabel(name)
         .named(name)
+    }
+}
+
+struct WorkingWords: View {
+    let words: String
+    let isWorking: Bool
+    let colour: Color
+    @Environment(\.look) private var look
+    @Environment(\.isOutOfSight) private var isOutOfSight
+
+    private static let lasts = 2.4
+    private static let wide = 0.35
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: !isWorking || isOutOfSight || Motion.still)) { now in
+            Text(words).foregroundStyle(isWorking ? AnyShapeStyle(light(at: now.date)) : AnyShapeStyle(colour))
+        }
+    }
+
+    private func light(at now: Date) -> LinearGradient {
+        let part = now.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Self.lasts) / Self.lasts
+        let centre = Motion.still ? 0.5 : -Self.wide + part * (1 + 2 * Self.wide)
+        return LinearGradient(
+            colors: [look.faint, look.text, look.faint],
+            startPoint: UnitPoint(x: centre - Self.wide, y: 0.5), endPoint: UnitPoint(x: centre + Self.wide, y: 0.5))
     }
 }
 

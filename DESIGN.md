@@ -139,6 +139,9 @@ doesn't change.** Someone who knows one app should read the other without learni
   sidebar, on what runs in a conversation and on a plan's steps. Its line is 1.5px and its grey is dimmer than the words', so a dot always wins.
 - **A mark flashes while its agent works, and only then.** An agent that asked and works on is a flashing amber dot.
   Once it can't go on without you, the dot is solid. What waits stays still.
+- **On a phone, light runs through the words of what's working,** instead of the flashing outline: a thread's title in the
+  list, and the last line of the conversation. Under a thumb, a small empty circle looks like something to tick. Dots stay
+  as they are. With less motion, the outline is back, and still.
 - **In the sidebar, marks are on the right,** in one column. Point at a row and its menu takes the mark's place.
 - **The colour goes on the mark, not the words.** The mark says it, so the row doesn't say it again. What needs you is
   first in its project, then what failed, then what's unread, and a screen reader hears which it is. One word is

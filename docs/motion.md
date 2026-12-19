@@ -39,7 +39,7 @@ For the conversation page, run `npm run dev` in `web/conversation` and choose th
 | A value changes: a switch, a meter | `follow` | a CSS transition |
 | A list's order changes | `Places` | `slide` |
 | A thread needs you | `ui::live_mark` | in the styles already |
-| An agent is working | `flash`, which `ui::mark` does when you say it works | in the styles already |
+| An agent is working | `flash`, which `ui::mark` does when you say it works. On a phone, `WorkingWords` | in the styles already |
 | You wait for meh itself | `ui::spinner` | `ring`, which fills as it gets there, or turns when nobody can say how far it is |
 | A device updates | `update_ring`, which fills as far as anyone knows, turns when nobody does, and ends with a tick | |
 | Something finished | `pop` | |
@@ -93,7 +93,8 @@ counts while the window is in front and the pointer is somewhere else. There are
 - **Work going on flashes, and nothing else does.** The mark fades to about a third and comes back, once every 2.4
   seconds, and all of them in the app together. It says that the agent is working: a grey outline when it doesn't need
   you, and an amber dot when it asked you something and works on. Nothing in it turns, grows or jumps. The sidebar and
-  the conversation show the same mark, as it's the same work. What goes on later stays still.
+  the conversation show the same mark, as it's the same work. What goes on later stays still. On a phone, light runs
+  through the words instead of a grey outline, also every 2.4 seconds, and stops while the sidebar is out of sight.
 - **What never ends stays cheap, and has no steps you can see.** Work can last for hours, so the app draws the mark
   30 times a second at most, and nothing is laid out again for it. That's smooth only because each step is a few
   shades: something that moves or changes faster needs more, so slow it down instead.

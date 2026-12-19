@@ -249,15 +249,17 @@ private struct RowView: View {
     let isOpen: Bool
     let action: () -> Void
     @Environment(\.look) private var look
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var isLit: Bool { row.state == .working && row.working && !reduceMotion }
 
     var body: some View {
         let isForYou = row.state.isForYou
         let rest = row.depth == 0 ? look.thread : look.quiet
         Button(action: action) {
             HStack(spacing: 6) {
-                Text(row.title)
+                WorkingWords(words: row.title, isWorking: isLit, colour: isOpen || isForYou ? look.text : rest)
                     .font(.sans(Size.control, isForYou ? .semibold : .regular))
-                    .foregroundStyle(isOpen || isForYou ? look.text : rest)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let project = row.beside {
@@ -269,7 +271,7 @@ private struct RowView: View {
                     Icon(name: "pin", size: 12)
                         .foregroundStyle(look.faint)
                         .frame(width: 16)
-                } else if row.state != .quiet {
+                } else if row.state != .quiet, !isLit {
                     StateMark(state: row.state, working: row.working)
                 }
             }
