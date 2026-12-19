@@ -6,12 +6,11 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    usage::{self, Day, Used},
+    usage::{self, DAYS_SHOWN, Day, Used},
     words,
 };
 use meh_proto::id::ProfileId;
 
-pub const DAYS: u64 = 14;
 const TALLEST: f32 = 56.;
 
 impl Shell {
@@ -19,11 +18,11 @@ impl Shell {
         let hub = self.hub.read(cx);
         let kept = &hub.usage.known()?.used;
         let now = meh_client::now_ms();
-        Some(usage::used(&hub.index, kept, id, DAYS, now))
+        Some(usage::used(&hub.index, kept, id, DAYS_SHOWN, now))
     }
 
     pub fn render_used(&self, id: ProfileId, cx: &mut Context<Self>) -> AnyElement {
-        let title = format!("Last {DAYS} days");
+        let title = format!("Last {DAYS_SHOWN} days");
         let Some(used) = self.used(id, cx) else {
             let row = panel(cx).min_h(px(52.)).id("used");
             let usage = &self.hub.read(cx).usage;
@@ -48,12 +47,9 @@ impl Shell {
             None => tokens,
         };
         let hub = self.hub.read(cx);
-        let counted = hub.usage.known().map(|kept| &kept.devices);
-        let is_counted = |worker| counted.is_some_and(|devices| devices.contains(worker));
-        let workers = hub.index.workers.iter();
-        let uncounted =
-            workers.filter(|(worker, info)| info.profiles.contains(&id) && !is_counted(*worker));
-        let uncounted: Vec<_> = uncounted.map(|(it, _)| hub.device_name(*it)).collect();
+        let kept = hub.usage.known();
+        let uncounted = kept.map_or_else(Vec::new, |kept| usage::uncounted(&hub.index, kept, id));
+        let uncounted: Vec<_> = uncounted.iter().map(|it| hub.device_name(*it)).collect();
         if !uncounted.is_empty() {
             all = format!("{all}, without {}", words::all(&uncounted));
         }

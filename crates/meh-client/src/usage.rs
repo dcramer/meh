@@ -6,15 +6,17 @@ use meh_link::api::{
     Index,
     usage::{self, UsageKept},
 };
-use meh_proto::id::{ProfileId, ThreadId};
+use meh_proto::id::{DeviceId, ProfileId, ThreadId};
 use std::{cmp::Reverse, collections::BTreeMap};
 
+pub const DAYS_SHOWN: u64 = 14;
 const DAYS_KEPT: u64 = 31;
 const KEPT_BYTES: u64 = 4 << 20;
 const KEPT: &str = "usage";
 
+#[derive(Default)]
 pub struct Statistics {
-    shelf: Shelf,
+    shelf: Option<Shelf>,
     known: Option<UsageKept>,
     problem: Option<String>,
     asked: Option<Asked>,
@@ -30,11 +32,9 @@ impl Statistics {
         let shelf = cache.shelf(KEPT, KEPT_BYTES);
         let known = shelf.get(KEPT).and_then(|kept| unpack(&kept));
         Self {
-            shelf,
+            shelf: Some(shelf),
             known,
-            problem: None,
-            asked: None,
-            asks: 0,
+            ..Self::default()
         }
     }
 
@@ -54,8 +54,10 @@ impl Statistics {
         self.asked = None;
         match answer {
             Ok(known) => {
-                if let Some(packed) = pack(&known) {
-                    self.shelf.put(KEPT, packed);
+                if let Some(shelf) = &self.shelf
+                    && let Some(packed) = pack(&known)
+                {
+                    shelf.put(KEPT, packed);
                 }
                 (self.known, self.problem) = (Some(known), None);
             }
@@ -173,6 +175,13 @@ pub fn used(index: &Index, kept: &[usage::Used], id: ProfileId, most: u64, now: 
         days: by_day.into_iter().map(named).collect(),
         heaviest,
     }
+}
+
+pub fn uncounted(index: &Index, kept: &UsageKept, id: ProfileId) -> Vec<DeviceId> {
+    let workers = index.workers.iter();
+    let its = workers.filter(|(_, info)| info.profiles.contains(&id));
+    let uncounted = its.filter(|(worker, _)| !kept.devices.contains(worker));
+    uncounted.map(|(worker, _)| *worker).collect()
 }
 
 #[cfg(test)]

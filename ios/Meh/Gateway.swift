@@ -219,6 +219,7 @@ final class Gateway {
     var open: String?
     var goTo: String?
     var startOver: String?
+    var usage: Usage?
     let speech: Speech
 
     @ObservationIgnored var runPage: ((String) -> Void)?
@@ -358,6 +359,7 @@ final class Gateway {
         switch kind {
         case "standing": hearStanding(said)
         case "view": hearView(data)
+        case "usage": usage = Self.read(Usage.self, from: data)
         case "start": start = Self.read(StartChoices.self, from: data)
         case "page":
             if let js = said["js"] as? String { runPage?(js) }

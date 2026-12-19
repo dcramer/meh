@@ -6,7 +6,7 @@ use crate::{
     names::Named as _,
     over::{Line, then},
     rows::{Head, Row, chevron, group, needs_you, panel, section},
-    settings::{meters::meters, search::Search, usage::DAYS},
+    settings::{meters::meters, search::Search},
     shell::{At, Shell},
     ui::{self, Ring as _, Weight},
 };
@@ -17,6 +17,7 @@ use meh_client::{
     harness::{self, Limits},
     limits,
     sidebar::Page,
+    usage::DAYS_SHOWN,
     words,
 };
 use meh_link::{
@@ -83,7 +84,7 @@ impl Shell {
         let used = used.filter(|used| used.tokens > 0).map(|used| {
             let much = used.billed;
             let much = much.unwrap_or_else(|| format!("{} tokens", words::tokens(used.tokens)));
-            ui::quiet(format!("{much} in {DAYS} days"), cx).flex_none()
+            ui::quiet(format!("{much} in {DAYS_SHOWN} days"), cx).flex_none()
         });
         let who = words::account(profile.harness, &profile.account);
         let sign_in = waits.then(|| {

@@ -7,6 +7,7 @@ enum Screen: String, CaseIterable, Sendable {
     case jump
     case thread
     case new
+    case usage
     case settings
     case devices
 

@@ -1,0 +1,207 @@
+import SwiftUI
+
+struct Usage: Codable, Sendable {
+    struct Profile: Codable, Identifiable, Sendable {
+        let id: String
+        let name: String
+        let account: String
+        let icon: String
+        let windows: [Window]
+        let note: String?
+        let used: String?
+    }
+
+    struct Window: Codable, Sendable {
+        let name: String
+        let left: Double?
+        let low: Bool
+        let resets: String
+    }
+
+    struct Day: Codable, Sendable {
+        let name: String
+        let tokens: Double
+        let said: String
+    }
+
+    let period: String
+    let profiles: [Profile]
+    let total: String?
+    let days: [Day]
+    let without: String?
+    let asking: Bool
+    let problem: String?
+}
+
+struct UsageScreen: View {
+    let showSidebar: () -> Void
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TopBar(title: "Usage", showSidebar: showSidebar) { EmptyView() }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    if let usage = gateway.usage {
+                        if usage.profiles.isEmpty {
+                            Text("There are no profiles yet. Add one on your computer, under Settings, then Profiles.")
+                                .font(.reading)
+                                .foregroundStyle(look.quiet)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            RowGroup(title: "Profiles") {
+                                ForEach(usage.profiles) { ProfileCard(profile: $0) }
+                            }
+                            RowGroup(title: usage.period) {
+                                Panel { Total(usage: usage) }
+                            }
+                        }
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: Layout.form, alignment: .leading)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .background(look.ink)
+        .onAppear { gateway.tell(["ask": "usage", "on": true]) }
+        .onDisappear { gateway.tell(["ask": "usage", "on": false]) }
+    }
+}
+
+private struct ProfileCard: View {
+    let profile: Usage.Profile
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Panel {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 12) {
+                    Icon(name: profile.icon, size: 24).foregroundStyle(look.code)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(profile.name).font(.sans(Size.body, .semibold)).foregroundStyle(look.text)
+                        Text(profile.account).font(.control).foregroundStyle(look.quiet).lineLimit(1)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                if !profile.windows.isEmpty {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 130), spacing: 20, alignment: .top)],
+                        alignment: .leading, spacing: 14
+                    ) {
+                        ForEach(profile.windows, id: \.name) { Meter(window: $0) }
+                    }
+                }
+                if let note = profile.note { quiet(note) }
+                if let used = profile.used { quiet(used) }
+            }
+            .padding(.vertical, 6)
+        }
+        .accessibilityElement(children: .contain)
+        .named(profile.name)
+    }
+
+    private func quiet(_ words: String) -> some View {
+        Text(words)
+            .font(.control)
+            .foregroundStyle(look.quiet)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct Meter: View {
+    let window: Usage.Window
+    @Environment(\.look) private var look
+
+    private var left: String? { window.left.map { "\(Int($0.rounded()))% left" } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(window.name).font(.control).foregroundStyle(look.quiet).lineLimit(1)
+                Spacer(minLength: 0)
+                if let left {
+                    Text(left).font(.sans(Size.control, .semibold)).foregroundStyle(look.text).fixedSize()
+                }
+            }
+            if let share = window.left {
+                GeometryReader { space in
+                    Capsule().fill(look.raise3)
+                        .overlay(alignment: .leading) {
+                            Capsule()
+                                .fill(window.low ? look.text : look.quiet)
+                                .frame(width: space.size.width * min(max(share / 100, 0), 1))
+                        }
+                }
+                .frame(height: 6)
+                .animation(Motion.usual, value: share)
+            }
+            if !window.resets.isEmpty {
+                Text(window.resets)
+                    .font(.note)
+                    .foregroundStyle(look.quiet)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([window.name, left, window.resets].compactMap(\.self).joined(separator: ", "))
+    }
+}
+
+private struct Total: View {
+    let usage: Usage
+    @Environment(\.look) private var look
+
+    private static let tallest: CGFloat = 56
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(words)
+                .font(.control)
+                .foregroundStyle(look.text)
+                .fixedSize(horizontal: false, vertical: true)
+            if most > 0 { chart }
+        }
+        .padding(.vertical, 6)
+        .named("Total")
+    }
+
+    private var words: String {
+        guard let total = usage.total else {
+            return usage.asking ? "Asking your gateway" : usage.problem ?? "Your gateway keeps these numbers."
+        }
+        return usage.without.map { "\(total), without \($0)" } ?? total
+    }
+
+    private var most: Double { usage.days.map(\.tokens).max() ?? 0 }
+
+    private var chart: some View {
+        let peak = usage.days.firstIndex { $0.tokens == most }
+        return VStack(spacing: 6) {
+            HStack(alignment: .bottom, spacing: 4) {
+                ForEach(Array(usage.days.enumerated()), id: \.offset) { at, day in
+                    VStack(spacing: 2) {
+                        if at == peak {
+                            Text(day.said).font(.note).foregroundStyle(look.quiet).fixedSize()
+                        }
+                        UnevenRoundedRectangle(topLeadingRadius: 3, topTrailingRadius: 3)
+                            .fill(look.bar)
+                            .frame(height: max(Self.tallest * day.tokens / most, 2))
+                    }
+                    .frame(minWidth: 0, maxWidth: .infinity)
+                }
+            }
+            HStack {
+                Text(usage.days.first?.name ?? "")
+                Spacer()
+                Text(usage.days.last?.name ?? "")
+            }
+            .font(.note)
+            .foregroundStyle(look.quiet)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            "Tokens per day: " + usage.days.map { "\($0.said) on \($0.name)" }.joined(separator: ", "))
+    }
+}
