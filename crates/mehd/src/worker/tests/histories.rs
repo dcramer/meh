@@ -119,7 +119,7 @@ impl History {
                 let mut script = script();
                 (script.wont_listen, script.wont_steer) = (None, None);
                 (script.reads_late, script.begins_by_itself) = (false, false);
-                script.cant_say = false;
+                (script.cant_say, script.is_deaf) = (false, false);
                 script
                     .starts_after
                     .take()
@@ -131,6 +131,7 @@ impl History {
                 self.fake.never_saved_what_it_just_read();
                 self.agent_is_gone();
             }
+            "deaf" => script().is_deaf = true,
             "late" => script().reads_late = true,
             "eager" => {
                 let mut script = script();

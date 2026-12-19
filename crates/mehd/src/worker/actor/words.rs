@@ -5,7 +5,7 @@ use crate::{
 };
 use meh_link::api::Finished;
 use meh_proto::{
-    event::{CutOff, SubthreadEnd},
+    event::{CutOff, Sender, SubthreadEnd},
     profile::Harness,
     words,
 };
@@ -61,22 +61,31 @@ impl Item {
             Body::Note { text, .. } => text.clone(),
         }
     }
+}
 
+impl Body {
     pub(super) fn for_the_person(&self) -> Option<&str> {
-        match &self.body {
-            Body::WaitOver { note, .. } => Some(note),
-            Body::PullRequest { news, .. } => Some(news),
-            Body::Over { .. }
-            | Body::WaitCancelled { .. }
-            | Body::Message { .. }
-            | Body::Answer { .. }
-            | Body::GoOn { .. }
-            | Body::Lost { .. }
-            | Body::Setup { .. }
-            | Body::Emptied
-            | Body::App { .. }
-            | Body::Note { .. }
-            | Body::Past { .. } => None,
+        match self {
+            Self::WaitOver { note, .. } => Some(note),
+            Self::PullRequest { news, .. } => Some(news),
+            Self::Over { .. }
+            | Self::WaitCancelled { .. }
+            | Self::Message { .. }
+            | Self::Answer { .. }
+            | Self::GoOn { .. }
+            | Self::Lost { .. }
+            | Self::Setup { .. }
+            | Self::Emptied
+            | Self::App { .. }
+            | Self::Note { .. }
+            | Self::Past { .. } => None,
+        }
+    }
+
+    pub(super) fn sender(&self) -> Option<&Sender> {
+        match self {
+            Self::Message { from, .. } => from.as_ref(),
+            _ => None,
         }
     }
 }

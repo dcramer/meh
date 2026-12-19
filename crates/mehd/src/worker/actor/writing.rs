@@ -18,15 +18,19 @@ pub(super) struct Unsaved {
 
 impl Unsaved {
     pub(super) fn ends_the_turn(&self) -> bool {
-        let pauses = |kind: &EventKind| {
-            matches!(
-                kind,
-                EventKind::Paused { .. } | EventKind::SignInNeeded { .. }
-            )
-        };
-        let mut events = self.change.events.iter();
-        events.any(|kind| ends_a_turn(kind) || pauses(kind))
+        ends_the_turn(&self.change)
     }
+}
+
+pub(super) fn ends_the_turn(change: &Change) -> bool {
+    let pauses = |kind: &EventKind| {
+        matches!(
+            kind,
+            EventKind::Paused { .. } | EventKind::SignInNeeded { .. }
+        )
+    };
+    let mut events = change.events.iter();
+    events.any(|kind| ends_a_turn(kind) || pauses(kind))
 }
 
 impl Actor {
@@ -37,13 +41,13 @@ impl Actor {
     }
 
     fn ready(&self, mut change: Change) -> Change {
-        if change.events.iter().any(ends_a_turn) {
-            let local = change.local.get_or_insert_with(|| self.next_local());
-            local.is_stopping = false;
+        let mut local = change.local.take().unwrap_or_else(|| self.next_local());
+        if local.hold.is_stopping() {
+            self.goes_on_stopping(&change, &mut local);
         }
-        if self.unsaved.is_none() && change.local.as_ref() == Some(&self.local) {
-            change.local = None;
-        }
+        let says_it_waits = self.says_it_waits(&change, &local.hold);
+        change.events.extend(says_it_waits.into_iter().flatten());
+        change.local = Some(local).filter(|local| self.unsaved.is_some() || *local != self.local);
         change
     }
 
@@ -167,7 +171,7 @@ impl Actor {
             "The disk on {name} is full. Make some room there, then send a message to carry on."
         );
         let mut local = self.next_local();
-        local.hold(WaitsForYou::NoRoom);
+        local.hold.set(WaitsForYou::NoRoom);
         let mut change = self.what_it_leaves(None);
         change.events.push(failed(&error));
         change.local = Some(local);

@@ -5,7 +5,7 @@ use super::{
     State::{self, Archived, InLine, Paused, Prepared, Preparing, Resting, SignedOut, Stopping},
     Thread,
     Told::{Asked, Heard, InDoubt, Unread},
-    What, next, now_held_by,
+    What, next,
 };
 use WaitsForYou::{CutOff, Failed, NoRoom, OutOfTurns, YouStoppedIt};
 use meh_proto::thread::WaitsForYou;
@@ -262,14 +262,4 @@ fn nothing_happens_before_whats_known_is_written() {
         let in_doubt = Thread { told: InDoubt { can_be_asked: true }, ..thread.clone() };
         check([("your message", thread, Wait), ("a doubt", in_doubt, Wait)]);
     }
-}
-
-#[test]
-fn only_a_reason_that_needs_you_outlasts_the_next() {
-    for before in REASONS {
-        let stays = matches!(before, YouStoppedIt | OutOfTurns);
-        let expected = if stays { before } else { NoRoom };
-        assert_eq!(now_held_by(Some(before), NoRoom), expected);
-    }
-    assert_eq!(now_held_by(None, NoRoom), NoRoom);
 }

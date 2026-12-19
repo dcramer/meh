@@ -1,6 +1,6 @@
 use super::{
     Actor,
-    writing::{cut_off_by, failed, stopped},
+    writing::{cut_off_by, failed},
 };
 use crate::{
     now_ms,
@@ -43,7 +43,8 @@ impl Actor {
     }
 
     fn was_working(&self) -> bool {
-        let is_held = self.local.waits_for_you.is_some();
+        let hold = &self.local.hold;
+        let is_held = hold.why().is_some() || hold.is_stopping();
         let is_on_its_way = !self.handed.is_empty() && !self.is_put_off() && !is_held;
         let is_open = self.summary.archived.is_none() && !self.has_ended();
         is_open && (self.summary.as_stored().running || is_on_its_way)
@@ -51,6 +52,7 @@ impl Actor {
 
     pub(super) async fn stop_for_now(&mut self) {
         self.is_quitting = true;
+        self.finish_unpacking().await;
         if let Err(error) = self.write_unsaved() {
             self.report(&error);
         }
@@ -111,10 +113,10 @@ impl Actor {
             });
             return self.give_up(local, by, &error);
         };
-        let goes_on = !local.is_stopping && self.summary.archived.is_none();
+        let goes_on = !local.hold.is_stopping() && self.summary.archived.is_none();
         let mut change = self.lose(by, goes_on);
-        let is_held = local.waits_for_you.is_some();
-        local.next_turn_is_free |= goes_on && !is_held && !change.items.is_empty();
+        let is_held = local.hold.why().is_some();
+        local.hold.next_turn_is_free |= goes_on && !is_held && !change.items.is_empty();
         if was_working {
             change.and(self.pause_or_stop(&mut local, by, wait));
         }
@@ -123,15 +125,10 @@ impl Actor {
     }
 
     fn pause_or_stop(&mut self, local: &mut Local, by: CutOff, wait: Duration) -> Change {
-        if local.is_stopping {
-            self.has_stopped(local);
-            self.stops_what_is_in_doubt();
-            return Change {
-                events: vec![stopped()],
-                ..Change::default()
-            };
+        if local.hold.is_stopping() {
+            return self.ends_with(&local.hold);
         }
-        local.next_turn_is_free |= self.summary.as_stored().running;
+        local.hold.next_turn_is_free |= self.summary.as_stored().running;
         let wait = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
         Change {
             events: vec![cut_off_by(by, now_ms() + wait)],
@@ -173,14 +170,14 @@ impl Actor {
     pub(super) fn give_up(&mut self, mut local: Local, by: CutOff, error: &str) {
         let was_working = self.was_working();
         let mut change = self.lose(by, false);
-        if was_working && local.is_stopping {
+        if was_working && local.hold.is_stopping() {
             change.and(self.pause_or_stop(&mut local, by, Duration::ZERO));
         } else if was_working {
             let error = error.trim_end_matches('.');
             let error = format!("{error}. It keeps being cut off, so now it waits for you.");
             change.items.extend(self.what_to_say_again(&local, by));
             change.events.push(failed(&error));
-            local.hold(WaitsForYou::CutOff);
+            local.hold.set(WaitsForYou::CutOff);
         }
         change.local = Some(local);
         self.happened(change);

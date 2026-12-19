@@ -72,31 +72,24 @@ impl Actor {
         next(&self.known(&self.waiting(), &self.local, false)) == Next::Rest
     }
 
-    pub(super) fn is_out_of_turns_with_a_threads_message(&self, local: &Local) -> bool {
-        let mut thread = self.known(&self.waiting(), local, false);
-        thread.waiting.push(meh_thread::Item {
-            id: String::new(),
-            what: What::Message {
-                from_a_person: false,
-            },
-            starts: true,
-        });
-        if thread.state == State::Archived {
-            thread.state = State::Resting;
-        }
-        matches!(next(&thread), Next::Hold { .. })
-    }
-
-    fn waiting(&self) -> Waiting {
+    pub(super) fn waiting(&self) -> Waiting {
         self.shared.store.with(|store| store.waiting(self.thread))
     }
 
-    fn known(&self, waiting: &Waiting, local: &Local, between: bool) -> Thread {
-        let items = waiting.iter().flatten().map(|item| meh_thread::Item {
+    pub(super) fn known_items(&self) -> Vec<meh_thread::Item> {
+        self.known_as(&self.waiting_items())
+    }
+
+    pub(super) fn known_as(&self, items: &[Item]) -> Vec<meh_thread::Item> {
+        let items = items.iter().map(|item| meh_thread::Item {
             id: item.id.clone(),
             what: what(item, &self.summary),
             starts: item.starts,
         });
+        items.collect()
+    }
+
+    pub(super) fn known(&self, waiting: &Waiting, local: &Local, between: bool) -> Thread {
         Thread {
             state: self.state(between),
             is_behind: self.is_quitting
@@ -105,9 +98,9 @@ impl Actor {
                 || self.process.has_exited()
                 || waiting.is_err(),
             told: self.told(),
-            waiting: items.collect(),
-            waits_for_you: local.waits_for_you,
-            next_turn_is_free: local.next_turn_is_free,
+            waiting: self.known_as(waiting.as_deref().unwrap_or_default()),
+            waits_for_you: local.hold.why(),
+            next_turn_is_free: local.hold.next_turn_is_free,
             wakes: local.wakes,
             has_session: local.session.is_some(),
             has_place: self.slot.is_some(),
@@ -125,6 +118,9 @@ impl Actor {
         }
         if summary.sign_in.is_some() {
             return State::SignedOut;
+        }
+        if self.unpacking.is_some() {
+            return State::Preparing;
         }
         let in_a_turn = summary.as_stored().running;
         if self.process.is_starting() {
@@ -144,7 +140,7 @@ impl Actor {
         let Some(can) = self.process.can().filter(|_| self.process.is_in_use()) else {
             return State::Prepared;
         };
-        if self.local.is_stopping {
+        if self.local.hold.is_stopping() {
             return State::Stopping;
         }
         let takes_more = can.steer && (between || can.steers_at_once);

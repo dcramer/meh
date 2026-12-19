@@ -1,6 +1,5 @@
 use super::{
     Actor,
-    inbox::{now_waits_for_you, wrote},
     words::MAY_BE_KNOWN,
     writing::{didnt_get, failed},
 };
@@ -135,12 +134,8 @@ impl Actor {
     }
 
     pub(super) async fn start(&mut self, items: Vec<Item>, counts: bool) {
-        let was_packed = self.local.removed;
-        if let Err(error) = self.unpack().await {
-            return self.couldnt_start(&error.to_string());
-        }
-        if was_packed {
-            return self.look_soon(false);
+        if self.local.removed {
+            return self.unpack();
         }
         if self.unsaved.is_some() || self.begin_setup() {
             return;
@@ -158,36 +153,6 @@ impl Actor {
             return self.start_agent(&going);
         }
         self.start_turn(going, counts).await;
-    }
-
-    pub(super) fn hold(&mut self, why: WaitsForYou, items: &[Item]) {
-        let mut senders = vec![];
-        for item in items {
-            if let Body::Message {
-                from: Some(from), ..
-            } = &item.body
-            {
-                let sender = format!("\"{}\"", from.title);
-                if !senders.contains(&sender) {
-                    senders.push(sender);
-                }
-            }
-        }
-        let wrote = wrote(&senders);
-        let news = items.iter().filter(|item| item.starts);
-        let news = news.filter_map(Item::for_the_person);
-        let news = news.chain([wrote.as_str()]).filter(|news| !news.is_empty());
-        let news = news.collect::<Vec<_>>().join(" ");
-        let mut local = self.next_local();
-        local.hold(why);
-        self.happened(Change {
-            events: now_waits_for_you(why, &news).into(),
-            local: Some(local),
-            ..Change::default()
-        });
-        if self.local.waits_for_you.is_some() {
-            self.look_soon(false);
-        }
     }
 
     fn hand(&mut self, mut change: Change, ids: Vec<String>, handover: &str) -> bool {
@@ -222,7 +187,7 @@ impl Actor {
             Ok(()) => {
                 self.traced.told(&content.unwrap_or_default());
                 let mut local = self.next_local();
-                local.next_turn_is_free = false;
+                local.hold.next_turn_is_free = false;
                 Change {
                     local: Some(local),
                     ..Change::default()
@@ -341,7 +306,7 @@ impl Actor {
             change.items.push(ItemChange::Refuse(refused.id.clone()));
             self.look_soon(false);
         } else if let Some(local) = &mut change.local {
-            local.hold(WaitsForYou::Failed);
+            local.hold.set(WaitsForYou::Failed);
         }
         change.and(wasnt_taken(&handover));
         change.events.push(failed(&error.to_string()));
@@ -373,10 +338,9 @@ impl Actor {
             });
         }
         local.session = local.session.take().or(session);
-        local.next_turn_is_free = false;
+        local.hold.next_turn_is_free = false;
         local.began_with = Some(handover.to_owned());
         change.local = Some(local.clone());
-        self.began_for = vec![];
         self.hand(change, ids, handover)
     }
 
@@ -410,7 +374,7 @@ impl Actor {
 
     pub(super) fn couldnt_start(&mut self, error: &str) {
         let mut local = self.next_local();
-        local.hold(WaitsForYou::Failed);
+        local.hold.set(WaitsForYou::Failed);
         self.happened(Change {
             events: vec![failed(error)],
             local: Some(local),

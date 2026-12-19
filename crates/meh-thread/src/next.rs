@@ -84,6 +84,13 @@ pub enum Next {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrival {
+    Starts,
+    Queues,
+    Waits(WaitsForYou),
+}
+
 impl Item {
     fn may_go(&self) -> bool {
         match self.what {
@@ -96,7 +103,7 @@ impl Item {
         }
     }
 
-    fn is_from_a_person(&self) -> bool {
+    pub(crate) fn is_from_a_person(&self) -> bool {
         matches!(
             self.what,
             What::Answer
@@ -139,18 +146,27 @@ pub fn next(thread: &Thread) -> Next {
     }
 }
 
+pub fn arrives(mut thread: Thread, what: What) -> Arrival {
+    if thread.state == State::Archived {
+        thread.state = State::Resting;
+    }
+    let is_message = |item: &Item| matches!(item.what, What::Message { .. });
+    let is_first = thread.state == State::Resting && !thread.waiting.iter().any(is_message);
+    let (id, starts) = (String::new(), true);
+    thread.waiting.push(Item { id, what, starts });
+    match next(&thread) {
+        Next::Hold { why, .. } => Arrival::Waits(why),
+        Next::Start { .. } | Next::LineUp if is_first => Arrival::Starts,
+        _ => Arrival::Queues,
+    }
+}
+
 pub fn held_by(
     waits_for_you: Option<WaitsForYou>,
     has_go_on: bool,
     next_turn_is_free: bool,
 ) -> Option<WaitsForYou> {
     waits_for_you.filter(|_| !(has_go_on && next_turn_is_free))
-}
-
-pub fn now_held_by(before: Option<WaitsForYou>, why: WaitsForYou) -> WaitsForYou {
-    before
-        .filter(|before| before.needs_a_person())
-        .unwrap_or(why)
 }
 
 fn settle_the_doubt(thread: &Thread, can_be_asked: bool, is_put_off: bool) -> Next {

@@ -107,6 +107,9 @@ pub trait Agent: Send + Sync {
     fn steer<'a>(&'a self, handover: &'a str, content: &'a [Block]) -> Reply<'a, (), NotSent>;
     fn interrupt(&self) -> Reply<'_, ()>;
     fn close(&self) -> Reply<'_, ()>;
+    fn end(&self) -> Reply<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()>;
     fn answer(&self, question: QuestionId, answer: &str) -> Result<(), String>;
     fn skills(&self) -> Option<ItsSkills> {

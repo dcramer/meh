@@ -59,12 +59,7 @@ impl Doubt {
 
 impl Actor {
     pub(super) fn is_in_doubt(&self) -> bool {
-        self.process.is_gone()
-            && (!self.handed.is_empty() || self.next_local().just_heard.is_some())
-    }
-
-    pub(super) fn stops_what_is_in_doubt(&mut self) {
-        self.is_stopped = !self.handed.is_empty() || self.next_local().just_heard.is_some();
+        self.process.is_gone() && self.was_told()
     }
 
     pub(super) fn unread(&self) -> Option<&String> {
@@ -169,9 +164,10 @@ impl Actor {
         }
         local.just_heard = None;
         let begins_again = self.leaves_or_begins_again(&mut local, &doubts, &mut change);
-        self.keep_one_go_on(&doubts, begins_again, &mut change);
-        if std::mem::take(&mut self.is_stopped) {
-            self.whats_new_goes_next(&mut local, &doubts);
+        if local.hold.is_stopping() {
+            change.items.push(ItemChange::WithdrawAll(GO_ON));
+        } else {
+            self.keep_one_go_on(&doubts, begins_again, &mut change);
         }
         change.local = Some(local);
         self.happened(change);
@@ -198,10 +194,6 @@ impl Actor {
     }
 
     fn keep_one_go_on(&self, doubts: &[Doubt], begins_again: bool, change: &mut Change) {
-        if self.is_stopped {
-            change.items.push(ItemChange::WithdrawAll(GO_ON));
-            return;
-        }
         let go_ons = |items: Vec<Item>| {
             let its = items.into_iter().filter(Item::goes_on);
             its.map(|item| item.id).collect::<Vec<_>>()
@@ -213,19 +205,6 @@ impl Actor {
             change.items.push(ItemChange::Withdraw(newer));
         } else if !newer.is_empty() {
             change.items.push(ItemChange::Withdraw(back));
-        }
-    }
-
-    fn whats_new_goes_next(&self, local: &mut Local, doubts: &[Doubt]) {
-        self.has_stopped(local);
-        let is_later = |doubt: &&Doubt| {
-            let did_begin_it = local.began_with.as_ref() == Some(&doubt.handover);
-            doubt.is_back() && !did_begin_it && self.unread() == Some(&doubt.handover)
-        };
-        let mut later = doubts.iter().filter(is_later);
-        let is_archived = local.waits_for_you == Some(WaitsForYou::Archived);
-        if !is_archived && later.any(|doubt| doubt.items.iter().any(Item::is_from_a_person)) {
-            local.waits_for_you = None;
         }
     }
 
@@ -255,12 +234,8 @@ impl Actor {
             return;
         }
         let mut local = self.next_local();
-        if local.began_with.as_ref() == Some(&handover) {
-            let store = &self.shared.store;
-            let told = store.with(|store| store.told_in(self.thread, &handover));
-            let told = told.unwrap_or_default().into_iter();
-            self.began_for = told.map(|item| item.id).collect();
-            local.hold(WaitsForYou::Failed);
+        if local.began_with.as_ref() == Some(&handover) && !local.hold.is_stopping() {
+            local.hold.set(WaitsForYou::Failed);
         }
         self.happened(Change {
             items: vec![ItemChange::ComeBack {

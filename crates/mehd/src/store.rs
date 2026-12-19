@@ -22,9 +22,9 @@ use meh_proto::{
     event::{self, Event, EventKind, StepStatus, Suggestion, Usage},
     id::{BlobId, ProjectId, ThreadId},
     tally::Tally,
-    thread::{ApplyError, Summary, WaitsForYou},
+    thread::{ApplyError, Summary},
 };
-use meh_thread::now_held_by;
+use meh_thread::Hold;
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
 };
@@ -145,8 +145,8 @@ pub struct Local {
     pub setup: Option<Setup>,
     #[serde(default)]
     pub made_with: Option<Setup>,
-    #[serde(default)]
-    pub waits_for_you: Option<WaitsForYou>,
+    #[serde(flatten)]
+    pub hold: Hold,
     #[serde(default)]
     pub port: Option<u16>,
     #[serde(default)]
@@ -162,11 +162,7 @@ pub struct Local {
     #[serde(default)]
     pub wakes: u32,
     #[serde(default)]
-    pub next_turn_is_free: bool,
-    #[serde(default)]
     pub new_task_is_settled: bool,
-    #[serde(default)]
-    pub is_stopping: bool,
     #[serde(default)]
     pub cut_offs: Vec<u64>,
     #[serde(default)]
@@ -178,11 +174,6 @@ pub struct Local {
 }
 
 impl Local {
-    pub fn hold(&mut self, why: WaitsForYou) {
-        self.next_turn_is_free = false;
-        self.waits_for_you = Some(now_held_by(self.waits_for_you, why));
-    }
-
     pub fn leave_session(&mut self) {
         (self.session, self.is_new_session) = (None, false);
         self.just_heard = None;

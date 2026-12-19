@@ -1,5 +1,7 @@
+mod hold;
 mod next;
 
+pub use hold::{Hold, now_waits_for_you, waits_for_you};
 pub use next::{
-    Account, Item, MOST_WAKES, Next, State, Thread, Told, What, held_by, next, now_held_by,
+    Account, Arrival, Item, MOST_WAKES, Next, State, Thread, Told, What, arrives, held_by, next,
 };

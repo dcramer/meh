@@ -1,0 +1,12 @@
+id: holds-are-told-in-one-place
+language: rust
+severity: error
+message: >-
+  Don't say yourself that a thread waits for you. Commit what's new, and the actor says it if the thread is held. Only
+  Hold in meh-thread sets or clears a hold: "A rule about a thread" in docs/architecture.md.
+ignores:
+  - 'crates/meh-thread/src/**'
+  - 'crates/mehd/src/worker/actor/stopping.rs'
+rule:
+  kind: identifier
+  regex: '^now_waits_for_you$'

@@ -207,15 +207,19 @@ impl Process {
         has_closed
     }
 
-    pub(super) async fn end(&mut self, thread: ThreadId, interrupts: bool) {
+    pub(super) async fn end(&mut self, thread: ThreadId, interrupts: bool, all: bool) {
         if !self.is_gone() {
             processes::remember_whose_is_what().await;
         }
         let interrupts = interrupts && self.is_in_use();
-        if let State::Runs(runs) = std::mem::take(&mut self.state)
-            && interrupts
-        {
-            let _ = tokio::time::timeout(INTERRUPTS_WITHIN, runs.agent.interrupt()).await;
+        if let State::Runs(runs) = std::mem::take(&mut self.state) {
+            if interrupts {
+                let _ = tokio::time::timeout(INTERRUPTS_WITHIN, runs.agent.interrupt()).await;
+            }
+            if !all {
+                let _ = runs.agent.end().await;
+                return;
+            }
         }
         processes::stop_soon(thread).await;
     }

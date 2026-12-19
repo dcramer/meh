@@ -1,0 +1,223 @@
+use super::*;
+use WaitsForYou::YouStoppedIt;
+use std::os::unix::{fs::PermissionsExt, process::CommandExt};
+
+struct Checkout {
+    goes_on: PathBuf,
+    began: PathBuf,
+}
+
+impl Checkout {
+    fn waits_in(bench: &Bench) -> Self {
+        let [goes_on, began] = ["goes-on", "began"].map(|name| bench.dir.join(name));
+        let hook = bench.dir.join("repo/.git/hooks/post-checkout");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        let script = format!(
+            "#!/bin/sh\ntouch {}\nwhile [ ! -e {} ]; do sleep 0.02; done\n",
+            began.display(),
+            goes_on.display()
+        );
+        std::fs::write(&hook, script).unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Self { goes_on, began }
+    }
+
+    fn goes_on(&self) {
+        std::fs::write(&self.goes_on, "").unwrap();
+    }
+}
+
+impl Drop for Checkout {
+    fn drop(&mut self) {
+        let _ = std::fs::write(&self.goes_on, "");
+    }
+}
+
+struct DevServer(std::process::Child);
+
+impl DevServer {
+    fn is_running(&mut self) -> bool {
+        self.0.try_wait().unwrap().is_none()
+    }
+}
+
+impl Drop for DevServer {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Bench {
+    async fn thread_without_its_worktree(&mut self) -> (ThreadId, PathBuf) {
+        let (thread, folder) = archived(self).await;
+        let clean = self.worker.clean(thread, None, None, OnUnsaved::Keep);
+        assert_eq!(clean.await.unwrap(), Cleanup::Removed);
+        (thread, folder)
+    }
+
+    fn dev_server(&self, thread: ThreadId) -> DevServer {
+        let environment = crate::processes::environment(thread, None);
+        let mut server = Process::new("sleep");
+        server.arg("600").envs(&environment).process_group(0);
+        let server = server.spawn().unwrap();
+        crate::processes::started(Some(server.id()), &environment);
+        DevServer(server)
+    }
+
+    async fn has_an_unread_message(&mut self) -> ThreadId {
+        {
+            let mut script = self.fake.0.lock().unwrap();
+            (script.steerable, script.steers_at_once) = (true, true);
+            (script.reads_late, script.begins_by_itself) = (true, true);
+        }
+        let thread = self.thread("one").await;
+        self.started().await;
+        self.say_as_a_person(thread, "two").await;
+        self.is_settled().await;
+        thread
+    }
+}
+
+#[tokio::test]
+async fn stop_gets_an_answer_while_a_worktree_comes_back() {
+    let mut bench = Bench::new();
+    let (thread, folder) = bench.thread_without_its_worktree().await;
+    let checkout = Checkout::waits_in(&bench);
+    bench.say_as_a_person(thread, "two").await;
+    appears(&checkout.began).await;
+
+    meh_testing::soon(bench.worker.interrupt(thread))
+        .await
+        .unwrap();
+    let summary = bench.worker.summary(thread).unwrap();
+    assert_eq!(summary.waits_for_you, Some(YouStoppedIt));
+    checkout.goes_on();
+    bench.is_settled().await;
+    assert!(folder.exists() && !bench.worker.local(thread).unwrap().removed);
+    assert_eq!(bench.fake.heard(), ["send one"]);
+
+    bench.say_as_a_person(thread, "three").await;
+    bench.started().await;
+    assert_eq!(bench.fake.heard().pop().unwrap(), "send two+three");
+}
+
+#[tokio::test]
+async fn a_restored_thread_answers_while_its_worktree_comes_back() {
+    let mut bench = Bench::new();
+    let (thread, folder) = bench.thread_without_its_worktree().await;
+    let checkout = Checkout::waits_in(&bench);
+    let restoring = [(); 2].map(|()| {
+        let worker = bench.worker.clone();
+        tokio::spawn(async move { worker.restore(thread).await })
+    });
+    appears(&checkout.began).await;
+    meh_testing::soon(bench.worker.pin(thread, true))
+        .await
+        .unwrap();
+    let clean = bench.worker.clean(thread, None, None, OnUnsaved::Keep);
+    assert_eq!(meh_testing::soon(clean).await.unwrap(), Cleanup::Kept);
+    meh_testing::soon(bench.say_as_a_person(thread, "two")).await;
+    checkout.goes_on();
+    for restored in restoring {
+        restored.await.unwrap().unwrap();
+    }
+    bench.started().await;
+    assert!(folder.exists());
+    assert_eq!(bench.fake.heard(), ["send one", "send two"]);
+}
+
+#[tokio::test]
+async fn a_worktree_that_cant_come_back_leaves_its_thread_archived() {
+    let mut bench = Bench::new();
+    let (thread, folder) = bench.thread_without_its_worktree().await;
+    std::fs::write(&folder, "in its way").unwrap();
+    assert!(bench.worker.restore(thread).await.is_err());
+    let summary = bench.worker.summary(thread).unwrap();
+    assert_eq!(summary.archived, Some(Archived::ByHand));
+
+    bench.say_as_a_person(thread, "two").await;
+    bench.is_settled().await;
+    let summary = bench.worker.summary(thread).unwrap();
+    assert!(summary.now().failed && !summary.goes_on_by_itself());
+    std::fs::remove_file(&folder).unwrap();
+    bench.say_as_a_person(thread, "three").await;
+    bench.started().await;
+    assert_eq!(bench.fake.heard().pop().unwrap(), "send two+three");
+}
+
+#[tokio::test]
+async fn stop_with_an_unread_message_leaves_a_dev_server_running() {
+    let mut bench = Bench::new();
+    let thread = bench.has_an_unread_message().await;
+    let mut server = bench.dev_server(thread);
+    bench.worker.interrupt(thread).await.unwrap();
+    bench.is_settled().await;
+    assert!(server.is_running());
+    assert_eq!(bench.how_often_it_heard("two"), 1);
+}
+
+#[tokio::test]
+async fn what_you_wrote_goes_next_though_mehd_is_killed_before_the_session_answers() {
+    let mut bench = Bench::new();
+    let thread = bench.has_an_unread_message().await;
+    bench.fake.0.lock().unwrap().answers_after = Some(Arc::default());
+    bench.worker.interrupt(thread).await.unwrap();
+    bench.restart();
+    bench.fake.0.lock().unwrap().answers_after = None;
+    bench.restart();
+    bench.is_settled().await;
+    assert_eq!(bench.how_often_it_heard("two"), 1);
+}
+
+#[tokio::test]
+async fn stop_before_a_turn_begins_leaves_a_dev_server_running() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.finish().await;
+    bench.is_settled().await;
+    let mut server = bench.dev_server(thread);
+    {
+        let mut script = bench.fake.0.lock().unwrap();
+        (script.is_deaf, script.is_slow) = (true, true);
+    }
+    bench.say_as_a_person(thread, "two").await;
+    bench.is_settled().await;
+    bench.worker.interrupt(thread).await.unwrap();
+    bench.is_settled().await;
+    assert!(server.is_running());
+    let summary = bench.worker.summary(thread).unwrap();
+    assert_eq!(summary.waits_for_you, Some(YouStoppedIt));
+}
+
+#[tokio::test]
+async fn a_thread_archived_again_while_its_worktree_comes_back_stays_archived() {
+    let mut bench = Bench::new();
+    let (thread, _) = bench.thread_without_its_worktree().await;
+    let checkout = Checkout::waits_in(&bench);
+    let worker = bench.worker.clone();
+    let restoring = tokio::spawn(async move { worker.restore(thread).await });
+    appears(&checkout.began).await;
+    bench.say_as_a_person(thread, "two").await;
+    let archive = bench.worker.archive(thread, Archived::ByHand);
+    meh_testing::soon(archive).await.unwrap();
+    checkout.goes_on();
+    restoring.await.unwrap().unwrap();
+    bench.is_settled().await;
+    let summary = bench.worker.summary(thread).unwrap();
+    assert_eq!(summary.archived, Some(Archived::ByHand));
+    assert_eq!(bench.fake.heard(), ["send one"]);
+}
+
+#[tokio::test]
+async fn an_archive_that_wasnt_saved_says_so() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.finish().await;
+    bench.is_settled().await;
+    bench.write_finds(is_locked(), || true);
+    let archive = bench.worker.archive(thread, Archived::ByHand).await;
+    assert!(archive.is_err());
+}

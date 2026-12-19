@@ -5874,6 +5874,8 @@ name = "meh-thread"
 version = "0.1.0"
 dependencies = [
  "meh-proto",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

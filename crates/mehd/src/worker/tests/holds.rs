@@ -75,7 +75,7 @@ impl Bench {
         self.is_settled().await;
     }
 
-    fn how_often_it_heard(&self, words: &str) -> usize {
+    pub(super) fn how_often_it_heard(&self, words: &str) -> usize {
         let heard = self.fake.heard();
         heard.iter().map(|text| text.matches(words).count()).sum()
     }

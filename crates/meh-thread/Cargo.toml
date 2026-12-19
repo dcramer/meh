@@ -8,6 +8,10 @@ publish = false
 
 [dependencies]
 meh-proto = { workspace = true }
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

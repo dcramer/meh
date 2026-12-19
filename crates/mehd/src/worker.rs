@@ -203,7 +203,6 @@ enum Command {
     Tell {
         events: Vec<EventKind>,
         item: NewItem,
-        news: String,
     },
     PullRequest(Box<PrNews>),
     Wait(Wait),
@@ -230,7 +229,7 @@ enum Command {
     Read(u64),
     Unread(Option<String>),
     Archive(Archived),
-    Restore,
+    Restore(oneshot::Sender<Result<()>>),
     Clean {
         cleanup: Option<String>,
         merged_at: Option<String>,
@@ -998,8 +997,8 @@ impl Worker {
             body: Body::App { name, text },
             starts: false,
         };
-        let (events, news) = (vec![], String::new());
-        self.ask(thread, Command::Tell { events, item, news }).await
+        let events = vec![];
+        self.ask(thread, Command::Tell { events, item }).await
     }
 
     pub async fn pin(&self, thread: ThreadId, pinned: bool) -> Result<()> {
@@ -1023,7 +1022,9 @@ impl Worker {
     }
 
     pub async fn restore(&self, thread: ThreadId) -> Result<()> {
-        self.ask(thread, Command::Restore).await
+        let (done, result) = oneshot::channel();
+        self.ask(thread, Command::Restore(done)).await?;
+        result.await.map_err(|_| WorkerError::Gone)?
     }
 
     pub async fn clean(

@@ -3,6 +3,7 @@ mod mac;
 
 use meh_proto::id::ThreadId;
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     process::Command,
     thread::sleep,
@@ -47,13 +48,19 @@ pub fn stop_all(threads: &[ThreadId]) {
 }
 
 pub fn stop_program(thread: ThreadId, is_it: impl Fn(&str) -> bool) {
+    let what_it_runs = RefCell::new(BTreeSet::new());
     stop_within(GRACE, || {
-        let its = all(|variable| marked(variable).filter(|marked| *marked == thread));
-        let its = its.into_iter().filter(|(pid, _)| {
-            let begins_with = first_words(pid);
-            begins_with.iter().any(|word| is_it(word))
-        });
-        its.map(|(pid, _)| pid.to_string()).collect()
+        let of_the_thread = all(|variable| of(&[thread])(variable).then_some(()));
+        let mut its = what_it_runs.borrow_mut();
+        for (pid, ()) in &of_the_thread {
+            let pid_of_it = pid.to_string();
+            if first_words(pid).iter().any(|word| is_it(word)) {
+                its.extend(pid_of_it.parse().map(under).unwrap_or_default());
+                its.insert(pid_of_it);
+            }
+        }
+        let pids = of_the_thread.iter().map(|(pid, ())| pid.to_string());
+        pids.filter(|pid| its.contains(pid)).collect()
     });
 }
 
@@ -296,7 +303,29 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stops_a_threads_agent_and_not_what_that_started() {
+    async fn stops_an_agent_with_what_it_runs_and_not_what_it_left_running() {
+        let folder = meh_testing::Folder::new();
+        let [agent, left, ready] = ["agent", "left", "ready"].map(|name| folder.join(name));
+        std::fs::copy("/bin/sh", &agent).unwrap();
+        let script = "(sleep 60 & echo $! > left); sleep 60 & touch ready; wait";
+        let thread = ThreadId::made_at(1);
+        let environment = environment(thread, None);
+        let mut command = Command::new(&agent);
+        command.args(["-c", script]).envs(&environment);
+        command.current_dir(&*folder);
+        let mut runs = command.process_group(0).spawn().unwrap();
+        started(Some(runs.id()), &environment);
+        until(async || ready.exists(), |is_ready| *is_ready).await;
+        let reaper = std::thread::spawn(move || runs.wait());
+        stop_program(thread, |program| Path::new(program) == agent);
+        reaper.join().unwrap().unwrap();
+        let left = std::fs::read_to_string(left).unwrap();
+        assert_eq!(find(of(&[thread])), [left.trim()]);
+        stop(thread);
+    }
+
+    #[tokio::test]
+    async fn stops_a_threads_agent_and_not_what_started_it() {
         let folder = meh_testing::Folder::new();
         let agent = folder.join("agent");
         std::fs::copy("/bin/sleep", &agent).unwrap();

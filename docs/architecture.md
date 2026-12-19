@@ -113,7 +113,7 @@ It also needs a logo in `meh-app/logos` and `ios/Meh/Assets.xcassets/Icons`, a l
 
 | | Goes in |
 | --- | --- |
-| **What's decided** | Plain functions in `meh-thread`. `next` says what to do with what's waiting, and others go beside it. Older ones are still in the worker and the desk: move one when you change it |
+| **What's decided** | Plain functions in `meh-thread`. `next` says what to do with what's waiting, `Hold` has a stop, what it lets go next and who ends a hold, and others go beside them. `ready` in the actor's `writing.rs` applies `Hold` to every change, so no caller does. Older ones are still in the worker and the desk: move one when you change it |
 | **What needs the inbox** | The thread's loop in `mehd/src/worker/actor`. Only there is it known what's waiting. The desk brings facts, such as a pull request, and decides nothing about a thread |
 | **What's saved** | `mehd/src/store`. What belongs together is one `Change`, so a crash can't leave half of it |
 | **An item's words** | `worker/actor/words.rs`. What's true of one agent is [in its folder](#whats-true-of-one-agent), also the name of a tool |

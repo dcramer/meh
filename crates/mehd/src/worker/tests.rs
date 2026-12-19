@@ -45,11 +45,12 @@ mod older;
 mod places;
 mod resting;
 mod starting;
+mod stopping;
 mod stories;
 mod unread;
 
 fn waits_for_you() -> String {
-    super::actor::inbox::waits_for_you(WaitsForYou::OutOfTurns)
+    meh_thread::waits_for_you(WaitsForYou::OutOfTurns)
 }
 
 const TURNS_ALONE: usize = MOST_WAKES as usize;
@@ -93,6 +94,7 @@ struct Script {
     cant_say: bool,
     reads_late: bool,
     begins_by_itself: bool,
+    is_deaf: bool,
     saves_nothing: bool,
     couldnt_say: bool,
 }
@@ -323,6 +325,17 @@ impl Agent for FakeAgent {
         if longest.is_some_and(|longest| length > longest) {
             return Box::pin(async { Err(NotSent::Never("too long".into())) });
         }
+        if self.0.lock().unwrap().is_deaf {
+            self.0.lock().unwrap().unread.push(Read {
+                session: self.session.clone(),
+                handover: handover.to_owned(),
+                text: text_of("send", content),
+            });
+            if !self.0.lock().unwrap().is_slow {
+                self.say(EventKind::TurnStarted);
+            }
+            return Box::pin(async { Ok(()) });
+        }
         let wont_listen = self.0.lock().unwrap().wont_listen.clone();
         if !matches!(wont_listen, Some(NotSent::Refused(_) | NotSent::Stopped)) {
             self.reads(Read {
@@ -547,14 +560,12 @@ impl Worker {
         news: String,
         starts: bool,
     ) -> Result<()> {
-        let body = Body::PullRequest {
-            news: news.clone(),
-            fails: false,
-        };
+        let fails = false;
+        let body = Body::PullRequest { news, fails };
         let id = Id::Is(format!("pr:{}", MessageId::made_at(now_ms())));
         let item = NewItem { id, body, starts };
         let events = vec![];
-        self.ask(thread, Command::Tell { events, item, news }).await
+        self.ask(thread, Command::Tell { events, item }).await
     }
 }
 

@@ -226,8 +226,8 @@ pub fn note_whats_coming(db: &Connection, thread: ThreadId, summary: &mut Summar
     let coming = query.query_row([thread.to_string()], |row| Ok((row.get(0)?, row.get(1)?)));
     let (would_start, goes_on): (bool, bool) = coming?;
     if would_start {
-        let local = read_local(db, thread)?;
-        summary.waits_for_you = held_by(local.waits_for_you, goes_on, local.next_turn_is_free);
+        let hold = read_local(db, thread)?.hold;
+        summary.waits_for_you = held_by(hold.why(), goes_on, hold.next_turn_is_free);
     }
     summary.store_due(would_start && summary.waits_for_you.is_none());
     Ok(())

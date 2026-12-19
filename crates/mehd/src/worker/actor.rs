@@ -9,6 +9,7 @@ mod pull_requests;
 mod resting;
 mod signing_in;
 pub(super) mod starting_over;
+mod stopping;
 mod words;
 mod writing;
 
@@ -20,21 +21,20 @@ use crate::{
     processes,
     store::{
         Change, Local, Store, StoreError,
-        inbox::{self as items, Body, GO_ON, GoesOn, Id, Item, ItemChange, NewItem},
+        inbox::{self as items, Body, GoesOn, Id, ItemChange, NewItem},
     },
     traced::Traced,
     worktree,
 };
 use asking::{Asking, its_answer};
-use folder::{Cleaning, SettingUp, finished};
-use inbox::{lets_in, wrote};
+use folder::{Cleaning, SettingUp, Unpacking, finished};
 use meh_proto::{
     content::Block,
-    event::{Archived, CutOff, EventKind, Offer, Sender, StepStatus, TurnEnd},
+    event::{CutOff, EventKind, Offer, Sender, StepStatus, TurnEnd},
     id::{DeviceId, MessageId, QuestionId, ThreadId},
-    thread::{Summary, WaitsForYou},
+    thread::Summary,
 };
-use meh_thread::MOST_WAKES;
+use meh_thread::{Arrival, State, What, arrives};
 use process::{Next, Process};
 use std::{
     future::Future,
@@ -76,6 +76,8 @@ impl Shared {
             process: Process::default(),
             native: None,
             setup: None,
+            unpacking: None,
+            restores: vec![],
             cleaning: None,
             slot: None,
             waiting: None,
@@ -88,8 +90,6 @@ impl Shared {
             handed,
             asking: None,
             should_have_read_it_at: None,
-            is_stopped: false,
-            began_for: vec![],
             has_missed_news: false,
             out_of_room: false,
             is_quitting: false,
@@ -159,6 +159,8 @@ pub(super) struct Actor {
     native: Option<QuestionId>,
     outlived: bool,
     setup: Option<SettingUp>,
+    unpacking: Option<Unpacking>,
+    restores: Vec<oneshot::Sender<Result<()>>>,
     cleaning: Option<Cleaning>,
     slot: Option<Slot>,
     waiting: Option<WaitingForSlot>,
@@ -171,8 +173,6 @@ pub(super) struct Actor {
     handed: Vec<String>,
     asking: Option<Asking>,
     should_have_read_it_at: Option<Instant>,
-    is_stopped: bool,
-    began_for: Vec<String>,
     has_missed_news: bool,
     out_of_room: bool,
     is_quitting: bool,
@@ -204,7 +204,7 @@ impl Actor {
                         self.settling.push(reply);
                         continue;
                     }
-                    if matches!(command, Command::Send { .. } | Command::Restore | Command::Delete | Command::Quit) {
+                    if matches!(command, Command::Send { .. } | Command::Restore(_) | Command::Delete | Command::Quit) {
                         self.stop_cleaning().await;
                     }
                     if matches!(command, Command::Delete) {
@@ -242,6 +242,10 @@ impl Actor {
                 }
                 result = finished(self.setup.as_mut()) => {
                     self.set_up(result);
+                    self.look_soon(false);
+                }
+                result = finished(self.unpacking.as_mut()) => {
+                    self.unpacked(result);
                     self.look_soon(false);
                 }
                 result = finished(self.cleaning.as_mut().map(|it| &mut it.running)) => self.cleaned_up(result).await,
@@ -286,6 +290,7 @@ impl Actor {
         let has_time_come = resumes_now || times.into_iter().any(is_due);
         let may_read = has_output && self.unsaved.is_none();
         let runs_beside = self.setup.is_some()
+            || self.unpacking.is_some()
             || self.cleaning.is_some()
             || self.asking.is_some()
             || self.process.is_starting();
@@ -346,7 +351,7 @@ impl Actor {
                 let named = self.named(title);
                 self.commit(named)?;
             }
-            Command::Tell { events, item, news } => self.tell(events, item, &news)?,
+            Command::Tell { events, item } => self.tell(events, item)?,
             Command::PullRequest(news) => self.hears_of_its_pull_request(*news)?,
             Command::Wait(wait) => self.wait_for(wait)?,
             Command::WaitsOver(over) => self.waits_are_over(over)?,
@@ -432,22 +437,8 @@ impl Actor {
                     because,
                 })?;
             }
-            Command::Archive(why) if self.summary.archived.is_none() => self.archive(why).await?,
-            Command::Archive(_) => {}
-            Command::Restore if self.summary.archived.is_some() => {
-                self.unpack().await?;
-                let mut local = self.next_local();
-                let has_any = self.waiting_items().iter().any(|item| item.starts);
-                if local.waits_for_you == Some(WaitsForYou::Archived) && !has_any {
-                    local.waits_for_you = None;
-                }
-                self.commit(Change {
-                    events: vec![EventKind::Restored],
-                    local: Some(local),
-                    ..Change::default()
-                })?;
-            }
-            Command::Restore => {}
+            Command::Archive(why) => self.archive(why).await?,
+            Command::Restore(done) => self.restore(done),
             Command::Clean {
                 cleanup,
                 merged_at,
@@ -481,47 +472,28 @@ impl Actor {
         {
             return Ok(());
         }
-        let is_from_a_person = device.is_some();
+        let from_a_person = device.is_some();
         let needs_sign_in = self.summary.sign_in.is_some();
-        let resumes = is_from_a_person && (needs_sign_in || self.summary.goes_on_when_told());
+        let resumes = from_a_person && (needs_sign_in || self.summary.goes_on_when_told());
         let mut local = self.next_local();
-        if is_from_a_person {
+        if from_a_person {
             local.wakes = 0;
             local.new_task_is_settled = false;
         }
-        let goes_on_once_stopped = is_from_a_person && local.is_stopping;
-        let holds = |why: &WaitsForYou| !lets_in(*why, is_from_a_person, !is_from_a_person);
-        if !goes_on_once_stopped {
-            local.waits_for_you = local.waits_for_you.filter(holds);
-        }
-        let has_no_turns_left = !is_from_a_person && local.wakes >= MOST_WAKES;
-        if has_no_turns_left && self.is_out_of_turns_with_a_threads_message(&local) {
-            local.hold(WaitsForYou::OutOfTurns);
-        }
-        let is_busy = self.summary.as_stored().running
-            || self.waiting.is_some()
-            || self.process.is_starting()
-            || !self.handed.is_empty();
-        let is_behind_others = || self.waiting_items().iter().any(Item::is_message);
-        let waits =
-            is_busy || has_no_turns_left || local.waits_for_you.is_some() || is_behind_others();
-        let news = wrote(&from.iter().map(quoted).collect::<Vec<_>>());
+        local.hold.hears(from_a_person);
         let said = EventKind::UserMessage {
             id: id.unwrap_or_else(|| MessageId::made_at(now_ms())),
             content,
             device,
-            queued: waits || (!resumes && self.is_put_off()),
+            queued: self.is_queued(What::Message { from_a_person }, resumes, &mut local),
             from,
         };
-        let mut change = Change {
-            events: resumes.then_some(EventKind::Resumed).into_iter().collect(),
+        let events = resumes.then_some(EventKind::Resumed).into_iter();
+        let change = Change {
+            events: events.chain([said]).collect(),
+            local: Some(local),
             ..Change::default()
         };
-        change.events.push(said);
-        if !goes_on_once_stopped {
-            self.wait_behind(&local, &mut change, &news);
-        }
-        change.local = Some(local);
         self.commit(change)?;
         self.traced.asked_by(traceparent);
         self.tries_again |= resumes && needs_sign_in;
@@ -541,19 +513,16 @@ impl Actor {
             self.native == Some(question) && !self.outlived && self.process.is_running();
         let (asked, offer) = self.shared.asked(self.thread)?;
         let runs_elsewhere = offer.is_some() && answer == Offer::NEW_THREAD;
-        let is_busy = self.summary.as_stored().running
-            || self.is_put_off()
-            || self.waiting.is_some()
-            || self.process.is_starting();
-        let queued = !is_native && !runs_elsewhere && is_busy;
         let mut local = self.next_local();
-        if !runs_elsewhere && !local.is_stopping {
-            local.waits_for_you = None;
+        if !runs_elsewhere {
+            local.hold.hears(true);
         }
         if !runs_elsewhere && !is_native {
             local.wakes = 0;
             local.new_task_is_settled |= offer.is_some();
         }
+        let waits_its_turn = !is_native && !runs_elsewhere;
+        let queued = waits_its_turn && self.is_queued(What::Answer, false, &mut local);
         let id = items::answer(question);
         let mut change = Change {
             events: vec![EventKind::Answered {
@@ -608,12 +577,16 @@ impl Actor {
         Ok(())
     }
 
-    pub(super) fn has_stopped(&self, local: &mut Local) {
-        let is_stopped = local.waits_for_you != Some(WaitsForYou::Archived);
-        let is_new = |item: &Item| item.is_from_a_person() && !self.began_for.contains(&item.id);
-        if is_stopped && self.waiting_items().iter().any(is_new) {
-            local.waits_for_you = None;
+    fn is_queued(&self, what: What, resumes: bool, local: &mut Local) -> bool {
+        let mut thread = self.known(&self.waiting(), local, false);
+        if resumes {
+            thread.state = State::Resting;
         }
+        let arrival = arrives(thread, what);
+        if let Arrival::Waits(why) = arrival {
+            local.hold.set(why);
+        }
+        arrival != Arrival::Starts
     }
 
     pub(super) fn has_ended(&self) -> bool {
@@ -624,108 +597,8 @@ impl Actor {
         self.summary.as_stored().running && !self.has_ended()
     }
 
-    async fn interrupt(&mut self, why: WaitsForYou) -> Result<()> {
-        let is_running = self.is_running();
-        let mut local = self.next_local();
-        if is_running && self.would_begin_what_it_hasnt_read() {
-            self.catch_up().await;
-            if self.is_running() && self.would_begin_what_it_hasnt_read() {
-                self.stop_before_it_reads_it(why).await;
-                return Ok(());
-            }
-            return Box::pin(self.interrupt(why)).await;
-        }
-        if is_running && self.process.is_in_use() {
-            let before = local.clone();
-            local.is_stopping = true;
-            local.hold(why);
-            self.keep(local);
-            let Some(agent) = self.process.agent() else {
-                return Err(WorkerError::NotRunning);
-            };
-            if let Err(error) = agent.interrupt().await {
-                self.keep(before);
-                return Err(WorkerError::Agent(error));
-            }
-            return Ok(());
-        }
-        let is_starting = self.process.is_starting();
-        let is_about_to = is_running || is_starting || self.summary.as_stored().due;
-        if !is_about_to && self.summary.background.is_empty() {
-            return Err(WorkerError::NotRunning);
-        }
-        if !is_running {
-            self.close_agent().await;
-            self.catch_up().await;
-            local = self.next_local();
-        }
-        let is_about_to = is_starting || self.summary.as_stored().due || self.is_running();
-        self.halt().await;
-        let mut change = self.what_it_leaves(Some("Stopped this in the background"));
-        if is_about_to {
-            change.events.push(stopped());
-            change.items.push(ItemChange::WithdrawAll(GO_ON));
-            self.stops_what_is_in_doubt();
-        }
-        local.hold(why);
-        change.local = Some(local);
-        self.happened(change);
-        Ok(())
-    }
-
-    fn would_begin_what_it_hasnt_read(&self) -> bool {
-        let agent = self.process.agent();
-        self.unread().is_some() && agent.is_some_and(|agent| agent.may_begin_what_it_hasnt_read())
-    }
-
-    async fn stop_before_it_reads_it(&mut self, why: WaitsForYou) {
-        self.halt().await;
-        let mut change = self.what_it_leaves(Some("Stopped this in the background"));
-        change.events.push(stopped());
-        change.items.push(ItemChange::WithdrawAll(GO_ON));
-        let mut local = self.next_local();
-        local.hold(why);
-        self.has_stopped(&mut local);
-        change.local = Some(local);
-        self.stops_what_is_in_doubt();
-        self.happened(change);
-        self.look_soon(false);
-    }
-
-    async fn archive(&mut self, why: Archived) -> Result<()> {
-        let is_running = self.summary.as_stored().running;
-        if is_running {
-            let mut local = self.next_local();
-            local.is_stopping = true;
-            local.hold(WaitsForYou::Archived);
-            self.commit(Change {
-                local: Some(local),
-                ..Change::default()
-            })?;
-        }
-        self.halt().await;
-        let mut change = self.what_it_leaves(None);
-        change.events.extend(is_running.then(stopped));
-        let ends = change.clone();
-        let mut local = self.next_local();
-        local.hold(WaitsForYou::Archived);
-        change.items.push(ItemChange::WithdrawAll(GO_ON));
-        change.events.push(EventKind::Archived { why });
-        change.local = Some(local);
-        self.commit(change).inspect_err(|_| self.happened(ends))
-    }
-
-    async fn halt(&mut self) {
-        let would_begin = self.would_begin_what_it_hasnt_read();
-        let interrupts = self.summary.as_stored().running && !would_begin;
-        self.setup = None;
-        self.native = None;
-        (self.waiting, self.starts_anyway) = (None, false);
-        self.process.end(self.thread, interrupts).await;
-        self.slot = None;
-    }
-
     async fn delete(&mut self) -> Result<()> {
+        self.finish_unpacking().await;
         self.halt().await;
         let mut ends = self.what_it_leaves(None);
         ends.events
@@ -846,10 +719,7 @@ impl Actor {
             kind,
             EventKind::Paused { .. } | EventKind::SignInNeeded { .. }
         ) {
-            local.next_turn_is_free = self.is_running() && !local.is_stopping;
-            if std::mem::take(&mut local.is_stopping) {
-                self.has_stopped(&mut local);
-            }
+            local.hold.next_turn_is_free = self.is_running() && !local.hold.is_stopping();
         }
         match &kind {
             EventKind::TurnStarted if local.starts_over => {
@@ -861,9 +731,6 @@ impl Actor {
                 change.events.push(kind);
             }
             EventKind::TurnFinished { end, usage } => {
-                if local.is_stopping {
-                    self.has_stopped(&mut local);
-                }
                 change.and(self.is_sure(&mut local));
                 change.and(self.leaves_a_session_that_heard_nothing(&mut local));
                 local.counted.add(usage);
@@ -944,11 +811,11 @@ impl Actor {
 
     fn resume(&mut self, why: GoesOn) {
         let mut local = self.next_local();
-        let is_held = local.waits_for_you.is_some();
-        local.next_turn_is_free |= !is_held;
+        let is_held = local.hold.why().is_some();
+        local.hold.next_turn_is_free |= !is_held;
         let has_news = !is_held && self.waiting_items().iter().any(|item| item.starts);
         let was_cut_off = self.summary.as_stored().cut_off.is_some();
-        let says_so = local.next_turn_is_free && !was_cut_off && !has_news;
+        let says_so = local.hold.next_turn_is_free && !was_cut_off && !has_news;
         let goes_on = says_so.then(|| self.go_on(why));
         self.happened(Change {
             events: vec![EventKind::Resumed],
@@ -957,10 +824,6 @@ impl Actor {
         });
         self.look_soon(false);
     }
-}
-
-fn quoted(from: &Sender) -> String {
-    format!("\"{}\"", from.title)
 }
 
 #[cfg(test)]

@@ -47,6 +47,7 @@ impl Programs {
 
 struct Started {
     agent: Box<dyn Agent>,
+    thread: ThreadId,
     harness: Harness,
     program: Program,
     installer: Arc<Installer>,
@@ -86,6 +87,10 @@ impl Agent for Started {
         self.agent.close()
     }
 
+    fn end(&self) -> Reply<'_, ()> {
+        Box::pin(end(&self.installer, self.thread, self.harness))
+    }
+
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()> {
         self.agent.stop_task(task)
     }
@@ -114,6 +119,15 @@ impl Agent for Started {
         let now = self.installer.ready(self.harness);
         now.is_some_and(|now| now.version > self.program.version)
     }
+}
+
+async fn end(installer: &Arc<Installer>, thread: ThreadId, harness: Harness) -> Result<(), String> {
+    let installer = installer.clone();
+    let end = move || {
+        processes::stop_program(thread, |program| installer.is_copy_of(harness, program));
+    };
+    let ended = meh_telemetry::blocking(end).await;
+    ended.map_err(|error| error.to_string())
 }
 
 const ANSWERS_WITHIN: Duration = Duration::from_secs(120);
@@ -168,18 +182,9 @@ impl Agents {
         Ok((account, models))
     }
 
-    async fn end_its_agent(&self, thread: ThreadId, harness: Harness) -> Result<(), String> {
-        let installer = self.shop.programs.installer.clone();
-        let end = move || {
-            processes::stop_program(thread, |program| installer.is_copy_of(harness, program));
-        };
-        let ended = meh_telemetry::blocking(end).await;
-        ended.map_err(|error| error.to_string())
-    }
-
     async fn ask_its_session(&self, asks: &Asks) -> Result<Known, String> {
         let (harness, sign_in) = self.profile(asks.profile)?;
-        self.end_its_agent(asks.thread, harness).await?;
+        end(&self.shop.programs.installer, asks.thread, harness).await?;
         self.shop.programs.need(harness).await?;
         let runner = self.runners.of(harness);
         let known = runner.what_it_heard(&self.shop, &sign_in, asks).await?;
@@ -220,7 +225,8 @@ impl Agents {
             search_path::to_start(launch.thread)
         );
         let program = program?;
-        self.end_its_agent(launch.thread, harness).await?;
+        let thread = launch.thread;
+        end(&self.shop.programs.installer, thread, harness).await?;
         let mut environment = self.shop.door.environment(launch.thread, launch.port);
         environment.extend(path);
         let starting = Starting {
@@ -233,6 +239,7 @@ impl Agents {
         let (agent, outputs) = runner.start(&self.shop, starting).await?;
         let started = Started {
             agent,
+            thread,
             harness,
             program,
             installer: self.shop.programs.installer.clone(),

@@ -36,9 +36,7 @@ impl Actor {
             }],
             ..Change::default()
         };
-        let mut starts_with = vec![];
         if let Some(Told { news, fails }) = heard.told {
-            starts_with.extend(fails.then(|| news.clone()));
             change.items.push(ItemChange::Put {
                 item: NewItem {
                     id: Id::OfItsLine("pr"),
@@ -49,7 +47,6 @@ impl Actor {
             });
         }
         for over in heard.over {
-            starts_with.push(over.note.clone());
             change.items.push(ItemChange::Put {
                 item: NewItem {
                     id: Id::Is(format!("wait:{}", over.id)),
@@ -68,12 +65,8 @@ impl Actor {
                 note: over.note,
             });
         }
-        let before = change.events.len();
-        if !starts_with.is_empty() {
-            self.wait_behind(&self.local, &mut change, &starts_with.join(" "));
-        }
-        let says_it_waits = change.events.len() > before;
-        let asks_you = heard.asks_you.filter(|_| !says_it_waits);
+        let says_it_waits = self.says_it_waits(&change, &self.local.hold);
+        let asks_you = heard.asks_you.filter(|_| says_it_waits.is_none());
         self.tells_you(change, asks_you)
     }
 

@@ -8,7 +8,8 @@ use crate::{
         Change,
         inbox::{Body, Id, ItemChange, NewItem},
     },
-    worktree::{self, Unsaved},
+    worker::WorkerError,
+    worktree::{self, Unsaved, Worktree},
 };
 use meh_proto::{
     content::Block,
@@ -33,7 +34,14 @@ const CLEAN_AGAIN_MS: u64 = 24 * 60 * 60 * 1000;
 const LAST_WORDS: Duration = Duration::from_secs(1);
 const MOST_SAID: usize = 64 * 1024;
 
-pub(super) type SettingUp = Pin<Box<dyn Future<Output = std::result::Result<(), String>> + Send>>;
+type Beside<T> = Pin<Box<dyn Future<Output = T> + Send>>;
+pub(super) type SettingUp = Beside<std::result::Result<(), String>>;
+pub(super) type Unpacking = Beside<Result<Unpacked>>;
+
+pub(super) enum Unpacked {
+    AsItWas,
+    StartedOver(Worktree),
+}
 
 pub(super) struct Cleaning {
     script: String,
@@ -45,7 +53,7 @@ pub(super) struct Cleaning {
 
 impl Actor {
     pub(super) async fn forget_folder(&mut self) -> Result<()> {
-        if self.local.removed && !self.local.forgotten {
+        if self.local.removed && !self.local.forgotten && self.unpacking.is_none() {
             let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
             meh_telemetry::blocking(move || worktree::forget(&repo, &tree)).await??;
             let mut local = self.next_local();
@@ -97,7 +105,8 @@ impl Actor {
         cleanup: Option<&str>,
         on_unsaved: OnUnsaved,
     ) -> Result<Option<Cleanup>> {
-        if self.local.removed {
+        let is_coming_back = self.unpacking.is_some();
+        if self.local.removed && !is_coming_back {
             return Ok(Some(Cleanup::Removed));
         }
         let failed = self.local.cleanup_failed.as_ref();
@@ -105,7 +114,7 @@ impl Actor {
             cleanup == Some(script) && now_ms().saturating_sub(*at_ms) < CLEAN_AGAIN_MS
         });
         let is_used = self.summary.archived.is_none() || self.summary.as_stored().running;
-        if just_failed || is_used || self.cleaning.is_some() {
+        if just_failed || is_used || is_coming_back || self.cleaning.is_some() {
             return Ok(Some(Cleanup::Kept));
         }
         if self.is_dropped() {
@@ -210,34 +219,87 @@ impl Actor {
         .map_err(Into::into)
     }
 
-    pub(super) async fn unpack(&mut self) -> Result<()> {
-        if self.local.removed {
-            let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
-            search_path::to_start(self.thread).await;
-            let mut local = self.next_local();
-            let mut items = vec![];
-            if local.is_chat && !repo.exists() {
-                let over = move || worktree::start_chat_over(&repo, &tree);
-                local.worktree = meh_telemetry::blocking(over).await??;
-                let item = NewItem {
-                    id: Id::NextOf("emptied".to_owned()),
-                    body: Body::Emptied,
-                    starts: false,
-                };
-                let shown_by = None;
-                items.push(ItemChange::Put { item, shown_by });
-            } else {
-                meh_telemetry::blocking(move || worktree::restore(&repo, &tree)).await??;
+    pub(super) fn unpack(&mut self) {
+        let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
+        let (thread, is_chat) = (self.thread, self.local.is_chat);
+        self.unpacking = Some(Box::pin(async move {
+            search_path::to_start(thread).await;
+            let unpack = move || {
+                if is_chat && !repo.exists() {
+                    return worktree::start_chat_over(&repo, &tree).map(Unpacked::StartedOver);
+                }
+                worktree::restore(&repo, &tree).map(|()| Unpacked::AsItWas)
+            };
+            Ok(meh_telemetry::blocking(unpack).await??)
+        }));
+    }
+
+    pub(super) async fn finish_unpacking(&mut self) {
+        if let Some(unpacking) = self.unpacking.take() {
+            let result = unpacking.await;
+            self.unpacked(result);
+        }
+    }
+
+    pub(super) fn unpacked(&mut self, result: Result<Unpacked>) {
+        self.unpacking = None;
+        let restores = std::mem::take(&mut self.restores);
+        let unpacked = match result {
+            Ok(unpacked) => unpacked,
+            Err(error) => {
+                let error = error.to_string();
+                if !self.would_rest() {
+                    self.couldnt_start(&error);
+                }
+                for done in restores {
+                    let _ = done.send(Err(WorkerError::Agent(error.clone())));
+                }
+                return;
             }
-            (local.removed, local.forgotten) = (false, false);
-            local.setup.clone_from(&local.made_with);
-            self.happened(Change {
-                items,
+        };
+        let mut local = self.next_local();
+        let mut items = vec![];
+        if let Unpacked::StartedOver(worktree) = unpacked {
+            local.worktree = worktree;
+            let item = NewItem {
+                id: Id::NextOf("emptied".to_owned()),
+                body: Body::Emptied,
+                starts: false,
+            };
+            let shown_by = None;
+            items.push(ItemChange::Put { item, shown_by });
+        }
+        (local.removed, local.forgotten) = (false, false);
+        local.setup.clone_from(&local.made_with);
+        self.happened(Change {
+            items,
+            local: Some(local),
+            ..Change::default()
+        });
+        for done in restores {
+            self.restore(done);
+        }
+    }
+
+    pub(super) fn restore(&mut self, done: oneshot::Sender<Result<()>>) {
+        let is_archived = self.summary.archived.is_some();
+        if is_archived && self.next_local().removed {
+            self.restores.push(done);
+            if self.unpacking.is_none() {
+                self.unpack();
+            }
+            return;
+        }
+        let restored = is_archived.then(|| {
+            let mut local = self.next_local();
+            local.hold.is_restored(&self.known_items());
+            self.commit(Change {
+                events: vec![EventKind::Restored],
                 local: Some(local),
                 ..Change::default()
-            });
-        }
-        Ok(())
+            })
+        });
+        let _ = done.send(restored.unwrap_or(Ok(())));
     }
 
     pub(super) fn begin_setup(&mut self) -> bool {
@@ -312,9 +374,9 @@ pub(in crate::worker) fn nothing_lost(unsaved: &Unsaved, merged: bool) -> bool {
     !unsaved.uncommitted && (unsaved.unpushed == 0 || merged)
 }
 
-pub(super) async fn finished(script: Option<&mut SettingUp>) -> std::result::Result<(), String> {
-    match script {
-        Some(script) => script.await,
+pub(super) async fn finished<T>(beside: Option<&mut Beside<T>>) -> T {
+    match beside {
+        Some(beside) => beside.await,
         None => std::future::pending().await,
     }
 }

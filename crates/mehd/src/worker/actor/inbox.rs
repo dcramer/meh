@@ -1,7 +1,7 @@
 use super::{Actor, words::news_of};
 use crate::{
     store::{
-        Change, Local,
+        Change,
         inbox::{Body, Id, Item, ItemChange, NewItem, Seen},
     },
     worker::{MOST_WAITS, Over, Result, WorkerError},
@@ -9,48 +9,7 @@ use crate::{
 use meh_proto::{
     event::{Awaited, EventKind, SubthreadEnd, Wait, WaitEnd},
     id::WaitId,
-    thread::WaitsForYou,
-    words,
 };
-use meh_thread::MOST_WAKES;
-
-pub(in crate::worker) fn waits_for_you(why: WaitsForYou) -> String {
-    let what = match why {
-        WaitsForYou::OutOfTurns => format!("It had {MOST_WAKES} turns without you"),
-        WaitsForYou::YouStoppedIt => "You stopped it".to_owned(),
-        WaitsForYou::AThreadStoppedIt => "Another thread stopped it".to_owned(),
-        WaitsForYou::Failed => "It couldn't go on before".to_owned(),
-        WaitsForYou::CutOff => "It kept being cut off".to_owned(),
-        WaitsForYou::NoRoom => "The disk was full".to_owned(),
-        WaitsForYou::Archived => "It was archived".to_owned(),
-        WaitsForYou::Unknown => "It was held".to_owned(),
-    };
-    format!("{what}, so now it waits for you.")
-}
-
-pub(super) fn now_waits_for_you(why: WaitsForYou, news: &str) -> [EventKind; 2] {
-    let waits = waits_for_you(why);
-    let unread = EventKind::Unread {
-        unread: true,
-        because: Some(format!("{news} {waits}").trim().to_owned()),
-    };
-    let note = EventKind::Note {
-        text: waits,
-        waits_for_you: true,
-    };
-    [unread, note]
-}
-
-pub(super) fn wrote(senders: &[String]) -> String {
-    if senders.is_empty() {
-        return String::new();
-    }
-    format!("{} wrote to it.", words::all(senders))
-}
-
-pub(super) fn lets_in(why: WaitsForYou, is_from_a_person: bool, is_from_a_thread: bool) -> bool {
-    is_from_a_person || (is_from_a_thread && !why.needs_a_person())
-}
 
 impl Actor {
     pub(super) fn waiting_items(&self) -> Vec<Item> {
@@ -116,26 +75,13 @@ impl Actor {
         Ok((change, still_waiting))
     }
 
-    pub(super) fn wait_behind(&self, local: &Local, change: &mut Change, news: &str) {
-        let brings_back = |kind: &EventKind| matches!(kind, EventKind::UserMessage { .. });
-        let is_open = self.summary.archived.is_none() || change.events.iter().any(brings_back);
-        if let Some(why) = local.waits_for_you.filter(|_| is_open) {
-            change.events.extend(now_waits_for_you(why, news));
-        }
-    }
-
-    pub(super) fn tell(&mut self, events: Vec<EventKind>, item: NewItem, news: &str) -> Result<()> {
-        let starts = item.starts;
+    pub(super) fn tell(&mut self, events: Vec<EventKind>, item: NewItem) -> Result<()> {
         let shown_by = (!events.is_empty()).then_some(0);
-        let mut change = Change {
+        self.commit(Change {
             events,
             items: vec![ItemChange::Put { item, shown_by }],
             ..Change::default()
-        };
-        if starts {
-            self.wait_behind(&self.local, &mut change, news);
-        }
-        self.commit(change)
+        })
     }
 
     pub(super) fn wait_for(&mut self, wait: Wait) -> Result<()> {
@@ -165,11 +111,11 @@ impl Actor {
             starts: false,
         };
         let over = EventKind::WaitOver { id, end, note };
-        self.tell(vec![over], item, "")
+        self.tell(vec![over], item)
     }
 
     pub(super) fn waits_are_over(&mut self, over: Vec<Over>) -> Result<()> {
-        let ((mut change, mut known), mut notes) = (self.whats_new()?, vec![]);
+        let (mut change, mut known) = self.whats_new()?;
         for mut over in over {
             let wait = self.summary.waits.iter().find(|wait| wait.id == over.id);
             let Some(wait) = wait else { continue };
@@ -177,7 +123,6 @@ impl Actor {
                 let taken = take_in_news(&mut over, &mut known);
                 change.items.push(ItemChange::Withdraw(taken));
             }
-            notes.push(over.note.clone());
             change.items.push(ItemChange::Put {
                 item: NewItem {
                     id: Id::Is(format!("wait:{}", over.id)),
@@ -198,9 +143,6 @@ impl Actor {
         }
         if change.is_empty() {
             return Ok(());
-        }
-        if !notes.is_empty() {
-            self.wait_behind(&self.local, &mut change, &notes.join(" "));
         }
         self.commit(change)
     }

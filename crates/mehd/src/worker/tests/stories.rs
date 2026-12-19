@@ -14,7 +14,7 @@ const STEPS: &str = "send, send, send, hear, hear, edit, edit, remove, move, mov
                      compact, compact, gasp, swallow";
 const ENDING: [&str; 6] = ["recover", "answer", "end", "send", "finish", "finish"];
 const AGAIN: &str = "cargo nextest run --locked -p mehd -E 'test(no_story_)'";
-const ONCE_WENT_WRONG: [&str; 15] = [
+const ONCE_WENT_WRONG: [&str; 20] = [
     "send, hear, hear, crash, die, hear, finish, lose with locked 14 0",
     "send, ask natively, quit, refuse, answer, ask",
     "send, stop, quit with locked 2 5",
@@ -30,6 +30,11 @@ const ONCE_WENT_WRONG: [&str; 15] = [
     "send, edit, send, edit, app, limit, stop with locked 11 5",
     "send, send, linger, stop, check, ask natively, quit with full 9 5",
     "hear, app, wait, edit, lose, edit with full 10 1",
+    "deaf, send, stop",
+    "deaf, send, send, recover, stop",
+    "send, eager, send, stop",
+    "send, archive",
+    "send, eager, send, archive",
 ];
 const MOST_TURNS_IT_TAKES: usize = 10;
 
@@ -363,6 +368,13 @@ impl Story {
         heard.iter().any(|told| words(told).any(|it| it == word))
     }
 
+    fn began_unheard_with(&self, word: &str) -> bool {
+        let script = self.history.fake.0.lock().unwrap();
+        let mut unread = script.unread.iter();
+        let begins = |read: &Read| read.text.starts_with("send ");
+        unread.any(|read| begins(read) && words(&read.text).any(|it| it == word))
+    }
+
     fn may_be_in_a_lost_session(&mut self, word: &str) {
         let is_lost = {
             let script = self.history.fake.0.lock().unwrap();
@@ -510,7 +522,7 @@ impl Story {
                     let messages = self.told.messages.iter();
                     let from_a_person = messages.filter(|it| it.is_from_a_person);
                     let mut said = from_a_person.map(|it| &it.word).chain(&self.told.answers);
-                    said.any(|word| !self.has_heard(word))
+                    said.any(|word| !self.has_heard(word) && !self.began_unheard_with(word))
                 };
                 let refused = self.faults.lock().unwrap().refused;
                 let stopped = worker.interrupt(thread).await;
@@ -687,8 +699,18 @@ async fn after_a_stop(
 ) -> Checked {
     let before_it = fake.heard().len();
     let store = Store::open(&folder.join("threads.db")).unwrap();
+    let was_held_by = store.local(thread).unwrap().hold.why();
     let worker = Worker::start(store, Arc::new(fake.clone())).unwrap();
     worker.settled().await;
+    if let Some((after, what)) = during.filter(|_| before.holds.is_none()) {
+        finishes_what_began(
+            &worker,
+            &fake.heard()[before_it..],
+            was_held_by,
+            after,
+            what,
+        )?;
+    }
     let holds = during.is_none() && before.holds.is_some_and(Holds::outlasts_mehd);
     let heard = fake.heard();
     if holds && !before.lets_start(heard.iter().skip(before_it)) {
@@ -712,6 +734,28 @@ async fn after_a_stop(
         Some((after, _)) if first.is_err() => check(after),
         _ => first,
     }
+}
+
+fn finishes_what_began(
+    worker: &Worker,
+    new: &[String],
+    was_held_by: Option<WaitsForYou>,
+    after: &Told,
+    what: &str,
+) -> Checked {
+    let (_, summary) = worker.all().unwrap().into_values().next().unwrap();
+    let was_archived = what == "archive" && was_held_by == Some(WaitsForYou::Archived);
+    let was_stopped = what == "stop" && was_held_by == Some(WaitsForYou::YouStoppedIt);
+    if was_archived && summary.archived.is_none() {
+        return Err(format!("it isn't archived: {summary:?}"));
+    }
+    if was_stopped && after.holds.is_some() && !new.is_empty() {
+        return Err(format!("it was stopped, and started by itself: {new:#?}"));
+    }
+    if was_stopped && after.holds.is_none() && summary.waits_for_you.is_some() {
+        return Err(format!("it holds what should go next: {summary:?}"));
+    }
+    Ok(())
 }
 
 async fn plays(steps: &[&str], seed: u64, fault: Option<(Fault, usize, usize)>) -> Checked {
