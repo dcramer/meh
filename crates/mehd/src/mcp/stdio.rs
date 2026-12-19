@@ -1,6 +1,7 @@
 use super::{
     Cause, LARGEST_ANSWER, Refusal, STOPPED, TOO_LARGE, Trouble,
     last_words::{LastWords, Words},
+    values,
 };
 use crate::{
     process::{Process, Programs},
@@ -84,7 +85,9 @@ impl Program {
         let (stdout, stdin) = pipes.ok_or("it has no pipes")?;
         let errors = child.stderr.take().ok_or("it has no pipes")?;
         let last_words = LastWords::of(&start.name, &start.run.words, errors);
-        let (peer, mut incoming) = rpc::connect_within(LARGEST_ANSWER as u64, stdout, stdin, None);
+        let check = |message: &[u8]| values::count(message).map(drop);
+        let (peer, mut incoming) =
+            rpc::connect_within(LARGEST_ANSWER as u64, check, stdout, stdin, None);
         let answering = peer.clone();
         let changed = peer.news();
         let listening = Arc::new(AtomicU64::new(NOT_LISTENING));

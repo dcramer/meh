@@ -379,6 +379,18 @@ async fn a_command_that_the_question_breaks_is_only_asked_once() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_command_that_sends_too_many_values_starts_again_when_its_needed() {
+    let place = Place::with_a_thread_and("crowds").await;
+    let mut agent = Agent::start(&place, "Notes");
+    agent.probe_then_greet();
+    let many = agent.ask("tools/call", json!({"name": "find", "arguments": {}}));
+    let why = many["error"]["message"].as_str().unwrap();
+    assert!(why.contains("more than 250,000 values"), "{why}");
+    let grown = agent.ask("tools/call", json!({"name": "grow", "arguments": {}}));
+    assert!(grown["result"].is_object(), "{grown}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn what_a_command_started_ends_with_its_thread_and_with_mehd() {
     let place = Place::with_a_thread_and("stubborn-holding-old").await;
     let port = place.folder.join("heard-by-notes.port");

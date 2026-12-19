@@ -1,4 +1,4 @@
-use super::{Cause, LARGEST_ANSWER, Refusal, TOO_LARGE, Trouble};
+use super::{Cause, LARGEST_ANSWER, Refusal, TOO_LARGE, Trouble, values};
 use crate::rpc;
 use reqwest::{
     RequestBuilder, Response,
@@ -201,6 +201,7 @@ impl Web {
         let mut events = Events::default();
         while let Some(chunk) = response.chunk().await.map_err(lost)? {
             for data in events.read(&chunk)? {
+                values::count(data.as_bytes())?;
                 if let Some(answer) = serde_json::from_str(&data)
                     .ok()
                     .and_then(|reply| answer(reply, id))
@@ -229,11 +230,15 @@ async fn whole(mut response: Response) -> Result<Vec<u8>, Refusal> {
         }
         all.extend_from_slice(&chunk);
     }
+    values::count(&all)?;
     Ok(all)
 }
 
 async fn turned_away(status: u16, response: Response) -> Trouble {
-    let said = whole(response).await.unwrap_or_default();
+    let said = match whole(response).await {
+        Err(why) if why.cause != Cause::Down => return why.into(),
+        said => said.unwrap_or_default(),
+    };
     let said: Value = serde_json::from_slice(&said).unwrap_or_default();
     let without_its_words = format!("it answered with an error, {status}");
     let mut why = Trouble::from(down(without_its_words));
@@ -316,6 +321,7 @@ impl Events {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::{Router, body::Body, routing::post};
 
     #[test]
     fn a_refusal_keeps_its_code() {
@@ -356,13 +362,14 @@ mod tests {
         }
     }
 
-    async fn asked_of_one_that_never_stops(kind: &'static str, says: &'static str) -> String {
-        use axum::{Router, body::Body, routing::post};
-        let endless =
-            move || async move { ([(CONTENT_TYPE, kind)], Body::from_stream(Endless(says))) };
+    async fn asked_of_one_that_says(
+        kind: &'static str,
+        body: impl Fn() -> Body + Clone + Send + Sync + 'static,
+    ) -> Result<Value, Trouble> {
+        let says = move || async move { ([(CONTENT_TYPE, kind)], body()) };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
-        let router = Router::new().route("/", post(endless));
+        let router = Router::new().route("/", post(says));
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let web = Web::new(&Address {
             url,
@@ -370,11 +377,54 @@ mod tests {
             token: None,
             settings: "",
         });
-        let asked = web
-            .unwrap()
+        web.unwrap()
             .request(HeaderMap::new(), "tools/call", json!({}), false)
-            .await;
+            .await
+    }
+
+    async fn asked_of_one_that_never_stops(kind: &'static str, says: &'static str) -> String {
+        let endless = move || Body::from_stream(Endless(says));
+        let asked = asked_of_one_that_says(kind, endless).await;
         asked.unwrap_err().refusal.message
+    }
+
+    async fn asked_both_ways(result: &Value) -> [Result<Value, Trouble>; 2] {
+        let reply = json!({"jsonrpc": "2.0", "id": 1, "result": result}).to_string();
+        let event = format!("data: {reply}\n\n");
+        [
+            asked_of_one_that_says("application/json", move || reply.clone().into()).await,
+            asked_of_one_that_says("text/event-stream", move || event.clone().into()).await,
+        ]
+    }
+
+    #[tokio::test]
+    async fn an_answer_of_too_many_small_objects_is_refused() {
+        let many = json!({"all": vec![json!({"a": 1}); values::MOST / 2]});
+        for asked in asked_both_ways(&many).await {
+            assert_eq!(asked.unwrap_err().refusal.message, values::TOO_MANY);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_large_text_and_a_large_list_of_tools_are_taken() {
+        let text = json!({"content": [{"type": "text", "text": "[{\"a\":1}],".repeat(1_000_000)}]});
+        let properties: Value = (0..20)
+            .map(|name| {
+                (
+                    name.to_string(),
+                    json!({"type": "string", "description": "A, b"}),
+                )
+            })
+            .collect::<serde_json::Map<_, _>>()
+            .into();
+        let tool =
+            json!({"name": "find", "inputSchema": {"type": "object", "properties": properties}});
+        let tools = json!({"tools": vec![tool; 1000]});
+        for result in [text, tools] {
+            for asked in asked_both_ways(&result).await {
+                assert!(asked.is_ok_and(|answer| answer == result));
+            }
+        }
     }
 
     #[tokio::test]

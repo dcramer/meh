@@ -95,6 +95,8 @@ pub enum RpcError {
     Unanswered,
     #[error("it sent too much at once")]
     TooLarge,
+    #[error("{0}")]
+    NotTaken(&'static str),
     #[error("{1}")]
     Refused(i64, String, Value),
     #[error("meh may not send an agent {0}. docs/terms.md says why")]
@@ -144,11 +146,12 @@ pub fn connect(
     writer: impl AsyncWrite + Unpin + Send + 'static,
     rules: Option<Rules>,
 ) -> (Peer, mpsc::UnboundedReceiver<Incoming>) {
-    connect_within(u64::MAX, reader, writer, rules)
+    connect_within(u64::MAX, |_| Ok(()), reader, writer, rules)
 }
 
 pub fn connect_within(
     largest: u64,
+    check: fn(&[u8]) -> Result<(), &'static str>,
     reader: impl AsyncRead + Unpin + Send + 'static,
     mut writer: impl AsyncWrite + Unpin + Send + 'static,
     rules: Option<Rules>,
@@ -177,6 +180,9 @@ pub fn connect_within(
                     break RpcError::TooLarge;
                 }
                 Ok(_) => {}
+            }
+            if let Err(why) = check(&line) {
+                break RpcError::NotTaken(why);
             }
             if let Ok(message) = serde_json::from_slice(&line) {
                 receive(message, &shared, &inbox);
@@ -451,7 +457,7 @@ mod tests {
     async fn a_line_that_never_ends_fails_the_call_instead_of_filling_memory() {
         let (ours, theirs) = duplex(4096);
         let (reader, writer) = split(ours);
-        let (peer, _incoming) = connect_within(100, reader, writer, None);
+        let (peer, _incoming) = connect_within(100, |_| Ok(()), reader, writer, None);
         let (_reader, mut theirs) = split(theirs);
         let just_fits = format!("{{\"id\":1,\"result\":\"{}\"}}\n", "a".repeat(79));
         assert_eq!(just_fits.len(), 100);

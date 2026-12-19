@@ -15,6 +15,7 @@ mod mirrored;
 mod stdio;
 #[cfg(test)]
 mod tests;
+mod values;
 
 pub use era::Era;
 pub use hidden::Hidden;
@@ -262,7 +263,7 @@ impl Client {
     }
 
     async fn list_every_page(&self) -> Result<Listed, Refusal> {
-        let (mut tools, mut size, mut cursor) = (vec![], 0, Value::Null);
+        let (mut tools, mut size, mut values, mut cursor) = (vec![], 0, 0, Value::Null);
         let mut fresh_for_ms: Option<u64> = None;
         for _ in 0..100 {
             let params = if cursor.is_null() {
@@ -275,14 +276,18 @@ impl Client {
             let its = self.speaks.fresh_for_ms(&reply);
             fresh_for_ms = fresh_for_ms.into_iter().chain(its).min();
             if let Value::Array(more) = reply["tools"].take() {
-                size += more
-                    .iter()
-                    .map(|tool| tool.to_string().len())
-                    .sum::<usize>();
+                for tool in &more {
+                    let tool = tool.to_string();
+                    size += tool.len();
+                    values += values::count(tool.as_bytes())?;
+                }
                 tools.extend(more);
             }
             if size > LARGEST_ANSWER {
                 return Err(TOO_LARGE.into());
+            }
+            if values > values::MOST {
+                return Err(values::TOO_MANY.into());
             }
             cursor = reply["nextCursor"].take();
             if !cursor.is_string() {

@@ -92,7 +92,8 @@ struct Web {
     region: &'static str,
     slow: Duration,
     sends_streams: bool,
-    page: Option<usize>,
+    page: Option<Value>,
+    refuses_calls_with: Option<Value>,
     began: usize,
     hung_up_on: usize,
 }
@@ -115,6 +116,7 @@ impl Site {
                 slow: Duration::ZERO,
                 sends_streams: false,
                 page: None,
+                refuses_calls_with: None,
                 began: 0,
                 hung_up_on: 0,
             })),
@@ -211,6 +213,11 @@ async fn answer(
     } else if method != "initialize" && header("Mcp-Session-Id") != Some("s1") {
         return refuse(400, -32000, Value::Null);
     }
+    if method == "tools/call"
+        && let Some(data) = web.refuses_calls_with.clone()
+    {
+        return refuse(400, -32602, data);
+    }
     let mut result = match method {
         "server/discover" => json!({
             "supportedVersions": [NEWEST], "capabilities": {"tools": {}}, "ttlMs": 0,
@@ -220,7 +227,7 @@ async fn answer(
             "serverInfo": {"name": "site", "version": "1"},
         }),
         "tools/list" if web.page.is_some() => json!({"nextCursor": "more", "tools": [
-            {"name": "large", "description": "a".repeat(web.page.unwrap())},
+            {"name": "large", "description": web.page},
         ]}),
         "tools/list" => json!({"ttlMs": 700, "tools": [
             {"name": "find", "inputSchema": {"type": "object", "properties": {
@@ -575,17 +582,34 @@ async fn a_program_says_when_its_tools_changed_in_every_version() {
 #[tokio::test]
 async fn pages_of_tools_have_a_limit_together() {
     let site = Site::that_speaks(Speaking::New).await;
+    let large = json!("a".repeat(LARGEST_ANSWER / 3));
+    let many = json!(vec![json!({"a": 1}); values::MOST / 2 / 3]);
+    for (page, why) in [(large, TOO_LARGE), (many, values::TOO_MANY)] {
+        let client = site.connect(None).await.unwrap();
+        site.set(|web| {
+            web.page = Some(page);
+            web.heard.clear();
+        });
+        let refused = client.list_tools().await.err().unwrap();
+        assert_eq!(refused.message, why);
+        assert_eq!(site.methods(), ["tools/list"; 3]);
+        assert!(client.known_tools().is_none());
+        site.set(|web| web.page = None);
+        assert!(client.list_tools().await.is_ok(), "and it carries on");
+    }
+}
+
+#[tokio::test]
+async fn a_call_refused_with_too_many_values_isnt_made_again() {
+    let site = Site::that_speaks(Speaking::New).await;
     let client = site.connect(None).await.unwrap();
-    site.set(|web| web.page = Some(LARGEST_ANSWER / 3));
-    let refused = client.list_tools().await.err().unwrap();
-    assert_eq!(refused.message, TOO_LARGE);
-    assert_eq!(
-        site.methods(),
-        [&["server/discover"][..], &["tools/list"; 3]].concat()
-    );
-    assert!(client.known_tools().is_none());
-    site.set(|web| web.page = None);
-    assert!(client.list_tools().await.is_ok(), "and it carries on");
+    client.list_tools().await.unwrap();
+    site.set(|web| web.refuses_calls_with = Some(json!(vec![0; values::MOST])));
+    let refused = client.request("tools/call", find()).await.unwrap_err();
+    assert_eq!(refused.message, values::TOO_MANY);
+    assert!(!client.should_greet_again());
+    site.set(|web| web.refuses_calls_with = None);
+    client.request("tools/call", find()).await.unwrap();
 }
 
 #[tokio::test]

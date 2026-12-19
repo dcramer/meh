@@ -71,6 +71,7 @@ while IFS= read -r line; do
     blabs-*'"name":"find"'* | blabs-*'"ui://chart"'*)
       refuse '{"code":-32000,"message":"Invalid arguments:\n  expected a string\n  bad key '"$NOTES_KEY"'"}'
       ;;
+    crowds-*'"name":"find"'*) answer '"content":[],"structuredContent":{"all":['"$(yes '{"a":1},' | head -n 130000 | tr -d '\n')"'0]}' ;;
     exits-new-*) exit 1 ;;
     leaves-new-*)
       sleep 25 &
