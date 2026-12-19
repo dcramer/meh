@@ -169,6 +169,11 @@ A page in settings goes from what's urgent to what you rarely read: what needs y
 then the details. Versions, commands and addresses stay in those, never in a list. The pages are in the order you set
 things up: devices, profiles, projects, connectors.
 
+What opens over a conversation, such as a picture, starts and ends where the header above it does. Its bar is on top,
+with the name on the left and the close icon last on the right. It never covers the composer.
+
+A name that's too long ends in “…”, and its mark stays. The whole name is in the tooltip.
+
 A list stays as simple as what's in it. Up to eight things are a plain list. With more, it starts with a search, and a
 menu shows at most five: the one that's chosen, then what was used last. What adds another stays in sight below. `is_many`
 in [`find.rs`](crates/meh-client/src/find.rs) says when, for every menu, for the pages in settings and for the sidebar.
@@ -186,7 +191,10 @@ moves what's next to it.
 
 ## Shapes
 
-The bigger the thing, the rounder: a button 6, a popup 10, a page in a conversation 12.
+The bigger the thing, the rounder: a button 6, a card or a picture 8, a popup 10, a page in a conversation 12.
+
+A small action everyone knows is an icon, with its name in a tooltip: copy, save, zoom, close. Once it's copied, the
+icon is a tick for a moment. Anything else says what it does in words.
 
 ## Motion
 

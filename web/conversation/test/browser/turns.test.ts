@@ -665,6 +665,13 @@ test("pictures take their place before they arrive, and a click looks at them", 
   assert.equal(await tab.run("return document.querySelector('.viewer-stage').classList.contains('zoomed')"), true);
   await tab.key("-");
   assert.deepEqual(await tab.run("return [document.querySelector('.viewer-stage').classList.contains('zoomed'), document.querySelector('.viewer [aria-label=\"Zoom out\"]').disabled]"), [false, true]);
+  const wide = () => tab.run<number>("return document.querySelector('.viewer-stage img').clientWidth");
+  const whole = await wide();
+  assert.equal(whole, await tab.run("return document.querySelector('.viewer-stage img').naturalWidth"));
+  await tab.run("document.querySelector('.viewer-stage img').click()");
+  assert.ok((await wide()) > whole);
+  await tab.run("document.querySelector('.viewer-stage img').click()");
+  assert.equal(await wide(), whole);
   await tab.run("for (const label of ['Copy', 'Save']) document.querySelector(`.viewer [aria-label=${label}]`).click()");
   const asked = (await calls(tab)).filter((call) => call.call === "copyBlock" || call.call === "saveBlock");
   assert.deepEqual(asked.map((call) => [call.call, "block" in call && call.block]), [["copyBlock", { seq: 19, index: 0 }], ["saveBlock", { seq: 19, index: 0 }]]);

@@ -302,13 +302,14 @@ code > .end { font-family: var(--sans); }
 .viewer-bar { display: flex; align-items: center; gap: 4px; padding: 8px 10px 8px 20px; font-size: 13px; }
 .viewer-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .viewer-turn { display: flex; align-items: center; margin-right: 12px; }
+.viewer-zoom { display: flex; gap: inherit; }
 .viewer-count { min-width: 44px; text-align: center; white-space: nowrap; color: var(--quiet); font-variant-numeric: tabular-nums; }
 @media (hover: none) {
   .viewer-bar { padding: 4px 4px 4px 16px; gap: 0; }
   .viewer-turn { margin-right: 4px; }
   .viewer-stage { padding: 8px 16px; }
   .viewer-bar .icon-button { width: 44px; height: 44px; }
-  .viewer-bar :is([aria-label="Zoom out"], [aria-label="Zoom in"]) { display: none; }
+  .viewer-zoom { display: none; }
 }
 
 .card { background: var(--raise); border-radius: 8px; overflow: hidden; }
