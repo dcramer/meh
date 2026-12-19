@@ -1,5 +1,4 @@
 use crate::{
-    find::is_many,
     project_name, skills,
     system::{System, device_icon},
     words,
@@ -124,10 +123,8 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
     let families = families(index);
     let (mut pinned, mut pinned_in) = (vec![], BTreeSet::new());
     let mut by_project: BTreeMap<ProjectId, Vec<ThreadId>> = BTreeMap::new();
-    let mut with_threads = BTreeSet::new();
     for &top in families.keys().rev() {
         let listed = &index.threads[&top];
-        with_threads.insert(listed.project);
         if listed.summary.archived.is_some() && !showing.unsent.contains(&top) {
             continue;
         }
@@ -169,12 +166,10 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
             shows || showing.open == Some(*id)
         })
     };
-    let only_with_threads = is_many(index.state.real_projects().count());
     for (&project, shared) in index.state.real_projects() {
-        let mut threads = by_project.remove(&project).unwrap_or_default();
-        if threads.is_empty() && (only_with_threads || with_threads.contains(&project)) {
+        let Some(mut threads) = by_project.remove(&project) else {
             continue;
-        }
+        };
         let is_folded = showing.folded.contains(&project);
         if is_folded {
             threads.retain(shows_when_folded);
@@ -945,15 +940,15 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_project_shows_until_all_it_has_is_archived() {
+    fn a_project_shows_only_while_it_lists_a_thread() {
         let mut bench = Bench::new();
         let quiet = bench.another_project("quiet");
-        bench.another_project("new");
+        let new = bench.another_project("new");
         bench.thread("Fix race", |_| {});
         let old = bench.thread("Old", |s| s.archived = Some(Archived::Merged));
         bench.index.threads.get_mut(&old).unwrap().project = quiet;
         let mut showing = Showing::default();
-        let expected = ["api-server", "  Fix race", "new"];
+        let expected = ["api-server", "  Fix race"];
         assert_eq!(lines(&sections(&bench.index, &showing)), expected);
         showing.open = Some(old);
         assert_eq!(
@@ -961,20 +956,12 @@ pub(crate) mod tests {
             expected,
             "reading one doesn't bring it back"
         );
-    }
-
-    #[test]
-    fn with_many_projects_only_those_with_threads_show() {
-        let mut bench = Bench::new();
-        bench.thread("Fix race", |_| {});
-        for at in 2..=8 {
-            bench.another_project(&format!("new-{at}"));
-        }
-        let shown = |bench: &Bench| sections(&bench.index, &Showing::default()).len();
-        assert_eq!(shown(&bench), 8);
-        bench.another_project("one more");
-        let sections = sections(&bench.index, &Showing::default());
-        assert_eq!(lines(&sections), ["api-server", "  Fix race"]);
+        showing.folded = [bench.project, new].into();
+        assert_eq!(
+            lines(&sections(&bench.index, &showing)),
+            ["api-server (folded)"],
+            "a folded one stays, to unfold it"
+        );
     }
 
     #[test]
@@ -1023,8 +1010,7 @@ pub(crate) mod tests {
                 "  Hunt",
                 "    in api-server",
                 "api-server",
-                "  Other",
-                "web-app"
+                "  Other"
             ]
         );
     }
