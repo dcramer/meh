@@ -1,34 +1,42 @@
 mod adding;
+mod keys;
 mod known;
 mod offers;
 mod requests;
 mod servers;
+mod sign_ins;
 mod state;
 mod store;
 #[cfg(test)]
 mod tests;
+mod trying;
 
 use crate::gateway::{GatewayError, Result, Step, View, base::Tx};
-use meh_link::api::{ConnectorKey, News, tools::ConnectorTools};
+use meh_link::api::{News, tools::ConnectorTools};
 use meh_proto::id::{ConnectorId, DeviceId};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-pub(in crate::gateway) use adding::KEY;
+pub(in crate::gateway) use keys::KEY;
 pub use known::{popular_sites, site_of, whose};
 pub use requests::routes;
 pub use servers::as_sent;
-pub use state::{cleaned, couldnt_try, follow, is_tried, was_tried};
+pub use sign_ins::{
+    Error as SignInError, finish, keep_unsaved, renew_now, sign_out, start, to_lend,
+};
+pub use state::{cleaned, show_each};
 pub use store::TOOLS;
+pub use trying::try_now;
 
 const MOST_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     tools: BTreeMap<ConnectorId, Described>,
-    trying: BTreeMap<(ConnectorId, DeviceId), u32>,
+    trying: BTreeMap<(ConnectorId, DeviceId), BTreeSet<DeviceId>>,
     couldnt_try: BTreeMap<ConnectorId, String>,
     found: offers::FoundThere,
-    pub(in crate::gateway) keys: BTreeMap<String, ConnectorKey>,
+    pub(in crate::gateway) keys: keys::Keys,
+    sign_ins: sign_ins::SignIns,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -37,10 +45,16 @@ struct Described {
     sum: String,
 }
 
+fn was_removed() -> GatewayError {
+    GatewayError::Worker("that connector was removed".into())
+}
+
 pub fn load(tx: &Tx) -> Result<State> {
     let tools = store::described(tx)?;
     Ok(State {
         tools,
+        keys: keys::load(tx)?,
+        sign_ins: sign_ins::SignIns::load(tx)?,
         ..State::default()
     })
 }
@@ -52,6 +66,32 @@ pub fn show(view: &mut View) {
         let sum = Some(sum);
         view.show(News::ConnectorTools { connector, sum });
     }
+    follow(view);
+}
+
+pub fn follow(view: &mut View) {
+    let index = view.index();
+    let sign_ins = sign_ins::shown(index, view.secrets());
+    let (keys, signed_out) = (keys::all(view), view.mine::<State>().sign_ins.signed_out());
+    let may_still_be_let_in = sign_ins::may_still_be_live(view);
+    let new = (&sign_ins, &keys, &signed_out, &may_still_be_let_in);
+    let old = (
+        &index.sign_ins,
+        &index.keys,
+        &index.signed_out,
+        &index.may_still_be_let_in,
+    );
+    if new != old {
+        view.show(News::SignIns {
+            sign_ins,
+            keys,
+            signed_out,
+            may_still_be_let_in,
+        });
+    }
+    state::show_each(view);
+    sign_ins::renew(view);
+    sign_ins::end(view);
 }
 
 pub fn tools_described(
@@ -86,7 +126,24 @@ pub fn forget(step: &mut Step) -> Result<()> {
         step.show(News::ConnectorTools { connector, sum });
         step.change(move |state: &mut State| drop(state.tools.remove(&connector)));
     }
-    Ok(())
+    keys::forget(step)?;
+    sign_ins::forget(step)
+}
+
+pub fn forget_device(step: &mut Step, gone: DeviceId) {
+    step.change(move |state: &mut State| {
+        state.found.remove(&gone);
+        state.trying.retain(|(_, worker), by| {
+            by.remove(&gone);
+            *worker != gone && !by.is_empty()
+        });
+        state.sign_ins.went(gone);
+    });
+}
+
+pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<()> {
+    forget_device(step, old);
+    keys::replace_device(step, old, new)
 }
 
 pub fn tools_of(tx: &Tx, connector: ConnectorId) -> Result<ConnectorTools> {

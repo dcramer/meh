@@ -2,6 +2,7 @@ use super::{Net, Remote, change, remote_in, sign_in_to, tracker::Tracker, until}
 use meh_link::{
     api::{
         ConnectorUse, Index, News,
+        connectors::{ConnectorState, TryConnector},
         tools::{self, ConnectorTools},
     },
     client::{ClientError, Stream},
@@ -33,6 +34,7 @@ struct Bench {
 impl Bench {
     async fn with(server: McpServer) -> Self {
         let remote = remote_in(Net::new().await).await;
+        remote.net.works();
         let (news, index) = remote.ready().await;
         let id = ConnectorId::made_at(1);
         let name = "Notes".to_owned();
@@ -48,6 +50,12 @@ impl Bench {
     async fn check(&self) -> Result<Value, ClientError> {
         let look = format!("/v1/connectors/{}/look", self.id);
         self.remote.app.post(&look, &json!(null)).await
+    }
+
+    async fn is_tried(&self) -> ConnectorState {
+        let connector = self.id;
+        let tried = self.remote.app.ask(TryConnector { connector });
+        tried.await.unwrap()
     }
 
     async fn until_it(&mut self, on: DeviceId, is_so: impl Fn(&ConnectorUse) -> bool) {
@@ -95,7 +103,8 @@ async fn every_device_that_gets_a_connector_is_asked_and_says_what_happened_ther
         group: group.map(str::to_owned),
     };
     change(&bench.remote.app, [only_for(Some("Work"))]).await;
-    bench.check().await.unwrap();
+    let tried = bench.is_tried().await;
+    assert!(tried.trouble.is_empty() && !tried.is_being_tried);
     bench.until_it(there, works).await;
     let described = bench.on(there).described.clone();
     let is_told = |index: &Index| index.connector_tools.get(&bench.id) == Some(&described);

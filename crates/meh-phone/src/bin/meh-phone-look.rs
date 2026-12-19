@@ -88,7 +88,7 @@ async fn main() -> Result<()> {
         key: None,
         agreed: false,
     };
-    link.add_connector(tickets).await?;
+    link.ask_again(tickets).await?;
     add_skills(&link).await?;
     for (title, words) in THREADS {
         start(&link, project, title, words).await?;

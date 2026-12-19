@@ -8,7 +8,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::connectors::{self, Act, Row as Connector};
-use meh_link::client::ClientError;
+use meh_link::{api::connectors::SignOut, client::ClientError};
 use meh_proto::id::ConnectorId;
 
 const SCOPES_IN_SIGHT: usize = 8;
@@ -114,9 +114,8 @@ impl Shell {
         let failed = format!("Couldn't sign out of {}", it.name);
         let its = &mut self.fields.connectors;
         its.signing_out.insert(id);
-        its.refused.remove(&id);
         its.trying.remove(&id);
-        let asked = link.sign_out_of_connector(id);
+        let asked = link.ask(SignOut { connector: id });
         let asked = async move {
             match asked.await {
                 Ok(_) | Err(ClientError::Lost) => Ok(()),

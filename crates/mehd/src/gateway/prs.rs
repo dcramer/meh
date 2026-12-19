@@ -4,7 +4,7 @@ use super::{
     github::{GitHub, Pace, Session},
     kept::{Held, Kept, Trouble},
     lending::BY_YOU,
-    sign_in::NOT_OPEN,
+    shared::signing_in::NOT_OPEN,
     together::devices,
 };
 use crate::now_ms;

@@ -293,6 +293,75 @@ pub enum Next {
     Unknown,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SetConnectorKey {
+    pub connector: ConnectorId,
+    pub name: String,
+    pub value: Hidden,
+}
+
+endpoint!(
+    SetConnectorKey: PUT "/v2/connectors/{connector}/secrets/{name}" (connector, name), Admin => ()
+);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoveConnectorKey {
+    pub connector: ConnectorId,
+    pub name: String,
+}
+
+endpoint!(
+    RemoveConnectorKey:
+        DELETE "/v2/connectors/{connector}/secrets/{name}" (connector, name), Admin => ()
+);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartSignIn {
+    pub connector: ConnectorId,
+    pub redirect: String,
+}
+
+endpoint!(
+    StartSignIn: POST "/v2/connectors/{connector}/sign-in" (connector), Admin => SignInStarted
+);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignInStarted {
+    pub url: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FinishSignIn {
+    pub connector: ConnectorId,
+    pub back: Hidden,
+}
+
+endpoint!(
+    FinishSignIn: POST "/v2/connectors/{connector}/sign-in/finish" (connector), Admin => ()
+);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignOut {
+    pub connector: ConnectorId,
+}
+
+endpoint!(SignOut: POST "/v2/connectors/{connector}/sign-out" (connector), Admin => SignedOut);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SignedOut {
+    pub may_still_be_live: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TryConnector {
+    pub connector: ConnectorId,
+}
+
+endpoint!(
+    TryConnector: POST "/v2/connectors/{connector}/try" (connector), Admin => ConnectorState
+);
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewConnector {
     pub connector: ConnectorId,

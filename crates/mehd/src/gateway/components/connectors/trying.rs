@@ -1,0 +1,158 @@
+use super::{
+    sign_ins,
+    state::{couldnt_try, is_tried, isnt_tried, was_tried},
+    was_removed,
+};
+use crate::{
+    gateway::{
+        Gateway, GatewayError, Result, View,
+        base::work::{Asking, Did, Every, Failed, Job, Next},
+        shared::access::Caller,
+    },
+    now_ms,
+    secrets::connector_secrets,
+};
+use meh_link::{
+    api::{
+        Lent, Scope,
+        connectors::{ConnectorState, TryConnector},
+        order::LookAtConnector,
+        work::{Key, Kind},
+    },
+    place,
+};
+use meh_proto::id::{ConnectorId, DeviceId};
+use std::time::Duration;
+use tokio::task::JoinSet;
+use tracing::Instrument;
+
+const ANSWERS_WITHIN: Duration = Duration::from_secs(15 * 60);
+const LONGEST: Duration = Duration::from_secs(16 * 60);
+
+fn key(connector: ConnectorId, by: DeviceId) -> Key {
+    Key::new(Kind::TriedConnectors, format!("{connector}/{by}"))
+}
+
+fn whose(which: &str) -> Option<(ConnectorId, DeviceId)> {
+    let (connector, by) = which.split_once('/')?;
+    Some((connector.parse().ok()?, by.parse().ok()?))
+}
+
+fn wanted(view: &mut View, caller: &Caller, connector: ConnectorId) -> Key {
+    let key = key(connector, caller.device());
+    let job = Job {
+        key: key.clone(),
+        every: Every::ONLY_WHEN_ASKED,
+        last_ms: None,
+        limit: LONGEST,
+        is_shown: false,
+    };
+    view.work(|work| work.want(job, tries));
+    key
+}
+
+pub(super) fn again(view: &mut View, caller: &Caller, connector: ConnectorId) {
+    let key = wanted(view, caller, connector);
+    view.work(|work| work.again(&key));
+    let _ = begins(view, connector, caller.device());
+}
+
+pub(super) fn now(view: &mut View, caller: &Caller, connector: ConnectorId) -> Asking {
+    let key = wanted(view, caller, connector);
+    view.work(|work| work.now(&key, now_ms()))
+}
+
+fn who_can(view: &View, connector: ConnectorId, needs_a_secret: bool) -> Vec<DeviceId> {
+    let online = view.linked();
+    let gets_it = |id: &DeviceId| place::gets_connector(view.index(), *id, connector);
+    let all: Vec<_> = online.iter().copied().filter(gets_it).collect();
+    if !all.is_empty() {
+        return all;
+    }
+    let own = online.iter().find(|id| **id == view.own());
+    let other = || online.first().filter(|_| !needs_a_secret);
+    own.or_else(other).copied().into_iter().collect()
+}
+
+fn lent(view: &View, connector: ConnectorId) -> Result<Lent> {
+    let its = view.index().state.connectors.get(&connector);
+    let its = its.ok_or_else(was_removed)?;
+    let lent = connector_secrets(connector, its).filter_map(|name| {
+        let value = sign_ins::to_lend(view.index(), view.secrets(), &name)?;
+        Some((name, value))
+    });
+    Ok(Lent(lent.collect()))
+}
+
+fn begins(view: &mut View, connector: ConnectorId, by: DeviceId) -> Result<(Vec<DeviceId>, Lent)> {
+    let lent = lent(view, connector)?;
+    let workers = who_can(view, connector, !lent.0.is_empty());
+    is_tried(view, connector, by, &workers);
+    Ok((workers, lent))
+}
+
+async fn tries(gateway: Gateway, which: String) -> Did {
+    let Some((connector, by)) = whose(&which) else {
+        return Ok(Next::Never);
+    };
+    let looked = look(&gateway, connector, by).await;
+    gateway.with(|core| isnt_tried(&mut core.view(), connector, by));
+    match looked {
+        Ok(()) => Ok(Next::Never),
+        Err(error) => Err(Failed {
+            why: error.into(),
+            next: Some(Next::Never),
+        }),
+    }
+}
+
+async fn look(gateway: &Gateway, connector: ConnectorId, by: DeviceId) -> Result<()> {
+    let caller = gateway.lets_in(by, &[Scope::Admin])?;
+    let (workers, lent) = gateway.with(|core| begins(&mut core.view(), connector, by))?;
+    let mut looking = JoinSet::new();
+    for worker in workers {
+        let (gateway, caller, lent) = (gateway.clone(), caller.clone(), lent.clone());
+        let what = LookAtConnector { connector, lent };
+        let looks = async move {
+            let looked = gateway.ask_device(&caller, worker, None, what.into(), ANSWERS_WITHIN);
+            let looked = looked.await;
+            gateway.with(|core| was_tried(&mut core.view(), connector, by, worker));
+            looked.map(drop)
+        };
+        looking.spawn(looks.in_current_span());
+    }
+    let looked = looking.join_all().await;
+    let nobody = GatewayError::Worker("none of your devices are online to try it".into());
+    let looked = looked.into_iter().reduce(|first, other| first.or(other));
+    let looked = looked.unwrap_or(Err(nobody));
+    if let Err(why) = &looked {
+        gateway.with(|core| couldnt_try(&mut core.view(), connector, &why.to_string()));
+    }
+    looked
+}
+
+pub async fn try_connector(
+    gateway: Gateway,
+    caller: Caller,
+    asked: TryConnector,
+) -> Result<ConnectorState> {
+    let TryConnector { connector } = asked;
+    let tried = gateway.with(|core| {
+        let mut view = core.view();
+        let connectors = &view.index().state.connectors;
+        match connectors.contains_key(&connector) {
+            true => Ok(now(&mut view, &caller, connector)),
+            false => Err(was_removed()),
+        }
+    })?;
+    let _ = tried.ends().await;
+    gateway.with(|core| {
+        let shown = core.view().index().connectors.get(&connector).cloned();
+        shown.ok_or_else(was_removed)
+    })
+}
+
+pub async fn try_now(gateway: &Gateway, caller: &Caller, connector: ConnectorId) -> Result<()> {
+    let tried = gateway.with(|core| now(&mut core.view(), caller, connector));
+    Ok(tried.ends().await?)
+}

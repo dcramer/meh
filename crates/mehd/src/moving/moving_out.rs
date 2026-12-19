@@ -64,6 +64,7 @@ pub async fn move_out(
     }
     reach::everybody_reaches(&gateway, app, &own, &new).await?;
     new.addresses = reach::nearest_first(new.addresses).await;
+    let _still = gateway.stands_still().await?;
     hold_still(&gateway, &own, &new.name)?;
     let home = Home(gateway.folder().to_owned());
     if let Err(error) = hand_everything(&gateway, &home, app, &own, &mut new, ticket).await {
@@ -90,7 +91,6 @@ async fn hand_everything(
     new: &mut Moved,
     ticket: String,
 ) -> Result<(), GatewayError> {
-    let _still = gateway.stands_still().await;
     gateway.note_move(app, &new.name);
     let (name, database) = gateway.all_it_keeps_for(new)?;
     new.name = name;

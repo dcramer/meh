@@ -1,6 +1,6 @@
 use crate::gateway::{
     Components, Result, Step,
-    components::{agents, skills},
+    components::{agents, connectors, skills},
 };
 use meh_proto::id::{DeviceId, ProfileId};
 
@@ -13,10 +13,13 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
     } = step.parts();
     agents::forget(step, devices, profiles)?;
     skills::forget_devices(step, devices);
+    for device in devices {
+        connectors::forget_device(step, *device);
+    }
     Ok(())
 }
 
-pub fn replace_device(step: &mut Step, old: DeviceId) -> Result<()> {
+pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<()> {
     let Components {
         agents: _,
         connectors: _,
@@ -25,5 +28,5 @@ pub fn replace_device(step: &mut Step, old: DeviceId) -> Result<()> {
     } = step.parts();
     agents::forget(step, &[old], &[])?;
     skills::forget_devices(step, &[old]);
-    Ok(())
+    connectors::replace_device(step, old, new)
 }

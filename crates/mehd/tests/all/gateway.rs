@@ -2,9 +2,9 @@ use crate::kept::{files_with, keeps};
 use meh_link::{
     answer::FailureKind,
     api::{
-        AgentVersion, ErrorCode, FoundAccount, FoundServer, Index, Moved, NewCode, News, PutAway,
-        StartThread, ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, Why, WorkerCommand,
-        WorkerInfo, for_worker, members::ReplaceDevice,
+        AgentVersion, ErrorCode, FoundAccount, FoundServer, Hidden, Index, Moved, NewCode, News,
+        PutAway, StartThread, ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, Why,
+        WorkerCommand, WorkerInfo, connectors, for_worker, members::ReplaceDevice,
     },
     client::{self, Client, ClientError, Paired, Stream},
     keys::DeviceKey,
@@ -451,6 +451,10 @@ impl Net {
             address: listening[0].to_string(),
             echoes: Arc::default(),
         }
+    }
+
+    fn works(&self) {
+        tokio::spawn(self.gateway.clone().works());
     }
 
     fn after_a_restart(&self) -> Index {
@@ -2523,7 +2527,8 @@ async fn chatgpt_is_signed_in_to_once_for_every_computer() {
         |revoked| revoked.contains(&refresh),
     )
     .await;
-    assert!(files_with(&atlas, "refresh-").is_empty());
+    let left = async || files_with(&atlas, "refresh-");
+    meh_testing::until(left, Vec::is_empty).await;
 }
 
 mod tracker {
@@ -3011,10 +3016,11 @@ pub async fn sign_in_to(app: &Client, id: ConnectorId) {
 }
 
 async fn start_signing_in_to(app: &Client, id: ConnectorId) -> Result<String, ClientError> {
-    let path = format!("/v1/connectors/{id}/sign-in");
-    let start = json!({"redirect": "http://127.0.0.1:5000/auth/callback"});
-    let begun = app.post::<Value>(&path, &start).await?;
-    let url = url::Url::parse(begun["url"].as_str().unwrap()).unwrap();
+    let begun = app.ask(connectors::StartSignIn {
+        connector: id,
+        redirect: "http://127.0.0.1:5000/auth/callback".into(),
+    });
+    let url = url::Url::parse(&begun.await?.url).unwrap();
     let state = url.query_pairs().find(|(name, _)| name == "state");
     let state = state.unwrap().1;
     Ok(format!(
@@ -3027,14 +3033,46 @@ async fn finish_signing_in_to(
     id: ConnectorId,
     back: &str,
 ) -> Result<(), ClientError> {
-    let path = format!("/v1/connectors/{id}/sign-in/finish");
-    app.post(&path, &json!({"back": back})).await
+    let (connector, back) = (id, Hidden(back.to_owned()));
+    app.ask(connectors::FinishSignIn { connector, back }).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_app_signs_in_and_out_as_before() {
+    let tracker = tracker::Tracker::start().await;
+    let remote = remote_in(Net::new().await).await;
+    remote.net.works();
+    let (gateway, app) = (&remote.net.gateway, &remote.app);
+    let id = ConnectorId::made_at(1);
+    let server = McpServer::Http {
+        url: format!("{}/mcp", tracker.at),
+        secrets: Default::default(),
+        sign_in: true,
+    };
+    let name = "Tracker".to_owned();
+    change(app, [Op::Connector { id, name, server }]).await;
+    let path = |what: &str| format!("/v1/connectors/{id}/{what}");
+    let start = json!({"redirect": "http://127.0.0.1:5000/auth/callback"});
+    let begun = app.post::<Value>(&path("sign-in"), &start).await.unwrap();
+    let url = url::Url::parse(begun["url"].as_str().unwrap()).unwrap();
+    let state = url.query_pairs().find(|(name, _)| name == "state");
+    let state = state.unwrap().1;
+    let back = format!("http://127.0.0.1:5000/auth/callback?code=c0de&state={state}");
+    let back = json!({"back": back});
+    app.post::<Value>(&path("sign-in/finish"), &back)
+        .await
+        .unwrap();
+    assert!(gateway.index().sign_ins.contains_key(&id));
+    let out: Value = app.post(&path("sign-out"), &json!(null)).await.unwrap();
+    assert_eq!(out, json!({"may_still_be_let_in": false}));
+    assert!(gateway.index().signed_out.contains(&id));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_connector_is_still_signed_in_to_after_the_gateway_restarts() {
     let tracker = tracker::Tracker::start().await;
     let remote = remote_in(Net::new().await).await;
+    remote.net.works();
     let (gateway, app) = (&remote.net.gateway, &remote.app);
     let id = ConnectorId::made_at(1);
     let server = McpServer::Http {
@@ -3057,6 +3095,7 @@ async fn a_connector_is_still_signed_in_to_after_the_gateway_restarts() {
 async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     let tracker = tracker::Tracker::start().await;
     let remote = remote_in(Net::new().await).await;
+    remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     let (gateway, app, desk) = (&remote.net.gateway, &remote.app, &remote.desk);
     let id = ConnectorId::made_at(1);
@@ -3195,7 +3234,8 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     .await;
     assert_eq!(tracker.seen.lock().unwrap().revoked, ["refresh-2"]);
     let atlas = remote.net.dir.join("atlas");
-    assert!(files_with(&atlas, "refresh-").is_empty());
+    let left = async || files_with(&atlas, "refresh-");
+    meh_testing::until(left, Vec::is_empty).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

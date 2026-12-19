@@ -280,11 +280,12 @@ fn is_an_address(who: &str) -> bool {
         && domain.split('.').all(is_a_label)
 }
 
-pub fn follow(view: &mut View) {
+pub fn show_each(view: &mut View) {
     let settings = view.index().state.connectors.clone();
     let is_there = |id: &ConnectorId| settings.contains_key(id);
     let mine = view.mine_mut::<State>();
     mine.couldnt_try.retain(|id, _| is_there(id));
+    mine.trying.retain(|(id, _), _| is_there(id));
     let index = view.index();
     let known = Known::of(index, view.mine());
     let gone = index.connectors.keys().filter(|id| !is_there(id));
@@ -298,29 +299,50 @@ pub fn follow(view: &mut View) {
     }
 }
 
-pub fn is_tried(view: &mut View, connector: ConnectorId, on: &[DeviceId]) {
+pub(super) fn is_tried(view: &mut View, connector: ConnectorId, by: DeviceId, on: &[DeviceId]) {
     let state = view.mine_mut::<State>();
     state.couldnt_try.remove(&connector);
+    state.is_no_longer_tried(connector, by, |_| true);
     for worker in on {
-        *state.trying.entry((connector, *worker)).or_default() += 1;
+        let its = state.trying.entry((connector, *worker)).or_default();
+        its.insert(by);
     }
-    follow(view);
+    show_each(view);
 }
 
-pub fn was_tried(view: &mut View, connector: ConnectorId, on: DeviceId) {
-    let trying = &mut view.mine_mut::<State>().trying;
-    if let Some(times) = trying.get_mut(&(connector, on)) {
-        *times -= 1;
-    }
-    trying.retain(|_, times| *times > 0);
-    follow(view);
+pub(super) fn was_tried(view: &mut View, connector: ConnectorId, by: DeviceId, on: DeviceId) {
+    let state = view.mine_mut::<State>();
+    state.is_no_longer_tried(connector, by, |worker| worker == on);
+    show_each(view);
 }
 
-pub fn couldnt_try(view: &mut View, connector: ConnectorId, why: &str) {
+pub(super) fn isnt_tried(view: &mut View, connector: ConnectorId, by: DeviceId) {
+    let state = view.mine_mut::<State>();
+    state.is_no_longer_tried(connector, by, |_| true);
+    show_each(view);
+}
+
+impl State {
+    fn is_no_longer_tried(
+        &mut self,
+        connector: ConnectorId,
+        by: DeviceId,
+        there: impl Fn(DeviceId) -> bool,
+    ) {
+        for ((its, worker), all) in &mut self.trying {
+            if *its == connector && there(*worker) {
+                all.remove(&by);
+            }
+        }
+        self.trying.retain(|_, all| !all.is_empty());
+    }
+}
+
+pub(super) fn couldnt_try(view: &mut View, connector: ConnectorId, why: &str) {
     let why = shortened(&seen::on_one_line(why), LONGEST_PROBLEM);
     let state = view.mine_mut::<State>();
     state.couldnt_try.insert(connector, why);
-    follow(view);
+    show_each(view);
 }
 
 #[cfg(test)]

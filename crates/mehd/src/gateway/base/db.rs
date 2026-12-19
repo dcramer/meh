@@ -87,6 +87,28 @@ pub fn kept<K: FromStr + Ord, V: DeserializeOwned>(
     .collect()
 }
 
+pub fn kept_or_dropped<K: FromStr + Ord, V: DeserializeOwned>(
+    db: &Connection,
+    kind: &str,
+) -> Stored<BTreeMap<K, V>> {
+    let mut query = db.prepare("SELECT id, held FROM kept WHERE kind = ?1")?;
+    let rows = query.query_map([kind], |row| <(String, String)>::try_from(row))?;
+    let mut found = BTreeMap::new();
+    for row in rows {
+        let (key, held) = row?;
+        match (id(&key), parse(&held)) {
+            (Ok(key), Ok(held)) => drop(found.insert(key, held)),
+            _ => {
+                tracing::warn!(kind, "dropped something kept that can't be read");
+                if let Err(error) = keep(db, kind, &key, None::<&()>) {
+                    meh_telemetry::report!(error, "couldn't drop something that can't be read");
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
 pub fn keep(
     db: &Connection,
     kind: &str,

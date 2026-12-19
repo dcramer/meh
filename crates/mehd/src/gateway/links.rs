@@ -164,7 +164,7 @@ impl Gateway {
                 worker,
                 info: Box::new(info),
             });
-            connectors::follow(&mut core.view());
+            connectors::show_each(&mut core.view());
             self.0.builds_changed.notify_one();
         }
         self.wake(core, worker, &Wake::News(ThreadNews::Offline));

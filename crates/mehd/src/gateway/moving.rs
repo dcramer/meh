@@ -1,6 +1,7 @@
 use super::{
     Core, Gateway, GatewayError, Keep, Result,
     base::work::Still,
+    components::connectors,
     pairing::another_name,
     save::While,
     secret,
@@ -9,7 +10,7 @@ use super::{
 };
 use crate::{home::Home, update::trial};
 use meh_link::{
-    api::{Expected, Lent, Moved, News, Scope, order},
+    api::{Expected, Lent, Moved, News, Scope, order, work::Kind},
     pairing::{Bytes, DeviceKind, Introduction},
     release::Version,
 };
@@ -211,9 +212,18 @@ impl Gateway {
         core.view().work(|work| work.wakes().notify_one());
     }
 
-    pub async fn stands_still(&self) -> (tokio::sync::MutexGuard<'_, ()>, Still) {
-        let still = self.core().view().work(|work| work.hold_still(&[]));
-        (self.0.renewing.lock().await, still.stands().await)
+    pub async fn stands_still(&self) -> Result<(tokio::sync::MutexGuard<'_, ()>, Still)> {
+        let still = self
+            .core()
+            .view()
+            .work(|work| work.hold_still(&[Kind::SignIns, Kind::FinishedSignIns]));
+        let stands = (self.0.renewing.lock().await, still.stands().await);
+        connectors::keep_unsaved(self)?;
+        Ok(stands)
+    }
+
+    pub fn holds_sign_ins(&self) -> Still {
+        self.core().view().work(|work| work.hold(&[Kind::SignIns]))
     }
 
     pub fn note_move(&self, device: DeviceId, name: &str) {

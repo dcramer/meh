@@ -13,6 +13,7 @@ impl Kept {
         let folder = meh_testing::Folder::new();
         let db = open(&folder.join("gateway.db"), "FULL").unwrap();
         db.execute_batch(TABLES).unwrap();
+        db.execute_batch(ENDING).unwrap();
         Self {
             _folder: folder,
             db,
@@ -28,11 +29,16 @@ impl Kept {
         let again = Changed {
             held: changed.held.clone(),
             nobodys: changed.nobodys.clone(),
+            ending: changed.ending.clone(),
             forgotten: vec![],
             takes_away: changed.takes_away,
         };
         held.take(changed);
-        assert_eq!(Secrets::load(&self.db).unwrap().held, held.held);
+        let kept = Secrets::load(&self.db).unwrap();
+        assert_eq!(
+            (kept.held, kept.ending),
+            (held.held.clone(), held.ending.clone())
+        );
         again
     }
 
@@ -193,4 +199,56 @@ fn printing_them_never_says_one() {
         shown.contains("a secret") && !shown.contains("sk-hush"),
         "{shown}"
     );
+}
+
+#[test]
+fn a_sign_in_thats_gone_waits_to_be_ended_but_not_one_thats_renewed() {
+    let kept = Kept::new();
+    let mut held = Secrets::default();
+    let connector = ConnectorId::made_at(2);
+    let id = SecretId::SignIn { connector };
+    let to_end = |held: &Secrets| {
+        let all = held.to_end().values();
+        let all = all.map(|its| (its.name.clone(), its.value.reveal().to_owned()));
+        all.collect::<Vec<_>>()
+    };
+    let its = |values: &[&str]| {
+        let named = values.iter().map(|value| (id.to_string(), (*value).into()));
+        named.collect::<Vec<(String, String)>>()
+    };
+    kept.save(&mut held, |staged| {
+        staged.set(&id, "one".into(), None).unwrap();
+        staged.set(&token(), "key".into(), None).unwrap();
+    });
+    kept.save(&mut held, |staged| {
+        staged.renew(&id.to_string(), "two".into());
+        staged.set(&token(), "another".into(), None).unwrap();
+        staged.remove(&token());
+    });
+    assert_eq!(to_end(&held), its(&[]));
+    let changed = kept.save(&mut held, |staged| {
+        staged.set(&id, "three".into(), None).unwrap();
+        assert!(staged.remove(&id).is_some());
+        assert_eq!(staged.remove(&id), None);
+        staged.must_end(&id, "four".into());
+    });
+    assert!(changed.took_any_away() && changed.forgotten.is_empty());
+    assert_eq!(to_end(&held), its(&["two", "three", "four"]));
+
+    kept.save(&mut held, |staged| {
+        staged.set(&id, "five".into(), None).unwrap()
+    });
+    kept.save(&mut held, |staged| staged.keep_only(|_| false));
+    assert_eq!(to_end(&held), its(&["two", "three", "four", "five"]));
+    assert_eq!(held.get(&id), None);
+
+    let first = *held.to_end().keys().next().unwrap();
+    let changed = kept.save(&mut held, |staged| {
+        staged.has_ended(first);
+        assert!(staged.differs());
+    });
+    assert!(changed.took_any_away());
+    assert_eq!(to_end(&held), its(&["three", "four", "five"]));
+    let printed = format!("{held:?}");
+    assert!(!printed.contains("three"), "{printed}");
 }

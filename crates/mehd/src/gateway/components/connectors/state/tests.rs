@@ -1,4 +1,4 @@
-use super::*;
+use super::{super::trying::again, *};
 use crate::gateway::{
     bench::{Bench, Laptop, Worker, connector},
     changes::Op,
@@ -344,6 +344,7 @@ async fn the_page_says_how_it_goes_on_each_device_and_the_index_when_it_changes(
 async fn a_try_shows_where_its_under_way_and_ends_even_if_nobody_waits() {
     let mut office = office();
     let gateway = office.bench.gateway.clone();
+    let working = tokio::spawn(gateway.clone().works());
     let looks = {
         let gateway = gateway.clone();
         let own = gateway.id();
@@ -383,4 +384,36 @@ async fn a_try_shows_where_its_under_way_and_ends_even_if_nobody_waits() {
         ..Trouble::default()
     };
     assert_eq!(office.shown().trouble, [trouble]);
+    working.abort();
+}
+
+#[tokio::test]
+async fn one_that_changes_while_its_tried_is_tried_again() {
+    let mut office = office();
+    let gateway = office.bench.gateway.clone();
+    let _working = tokio::spawn(gateway.clone().works());
+    let asks = |what: &meh_link::api::What| matches!(what, meh_link::api::What::LookAtConnector(_));
+    let caller = || {
+        let laptop = office.laptop.id;
+        gateway.lets_in(laptop, &[meh_link::api::Scope::Admin])
+    };
+    let caller = caller().unwrap();
+    let tries = || gateway.with(|core| again(&mut core.view(), &caller, connector()));
+    tries();
+    let mut orders = vec![];
+    for worker in &mut office.workers {
+        orders.push(worker.is_asked(asks).await);
+    }
+    tries();
+    for (worker, order) in office.workers.iter().zip(orders) {
+        worker.answers(&gateway, order, &serde_json::json!({}));
+    }
+    for worker in &mut office.workers {
+        let order = worker.is_asked(asks).await;
+        worker.answers(&gateway, order, &serde_json::json!({}));
+    }
+    meh_testing::until(async || office.shown(), |it| !it.is_being_tried).await;
+    for worker in &mut office.workers {
+        assert!(worker.wasnt_asked(asks));
+    }
 }

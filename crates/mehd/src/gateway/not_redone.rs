@@ -12,13 +12,10 @@ use super::{
         devices::{REPLACED, others_on_its_computer},
         settings::{self, went},
     },
-    sign_in, store,
+    store,
     suspending::suspended,
 };
-use crate::{
-    log_error,
-    secrets::{is_chatgpt, is_sign_in},
-};
+use crate::{log_error, secrets::is_chatgpt};
 use meh_link::{
     api::{Index, Listed, News},
     shared::State,
@@ -194,7 +191,6 @@ fn is_out_for_good(step: &mut Step, device: DeviceId) -> Result<()> {
         core.ages.went(device);
         core.chatgpts.remove(&device);
         core.githubs.remove(&device);
-        core.signing_in.went(device);
         core.asking_for_tools.went(device);
         for worker in beside {
             gateway.end_link(core, worker);
@@ -261,10 +257,6 @@ impl Gateway {
         if went.has_new_connectors {
             self.look_for_added_icons(core);
         }
-        core.keep_new_keys();
-        core.forget_unused_keys();
-        core.forget_unused_sign_outs();
-        core.forget_removed_that_were_open();
         core.lend();
         for (name, kept) in went.forgotten {
             if is_chatgpt(&name)
@@ -272,15 +264,7 @@ impl Gateway {
             {
                 self.revoke(session);
             }
-            if is_sign_in(&name)
-                && let Some(session) = sign_in::Session::read(kept.reveal())
-            {
-                let connector = core.connector_signed_in_as(&name);
-                let left = core.leave_open(connector, &session);
-                self.end_sign_in(session, left);
-            }
         }
-        self.show_sign_ins(core);
         self.show_icons(core);
     }
 }

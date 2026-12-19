@@ -92,6 +92,12 @@ These are there so far:
 | `GET /v2/connectors/offers?look=…` | | [Which connectors you could add](#adding-a-connector) |
 | `POST /v2/connectors` | `connector`, `from`, `group`, `key`, `agreed` | 201. [Adds one](#adding-a-connector), and says what it needs next |
 | `GET /v2/connectors/{connector}` | | [What only a connector's own page shows](#how-a-connector-is) |
+| `POST /v2/connectors/{connector}/sign-in` | `redirect` | `{"url"}`. [Starts signing in](#a-connectors-sign-in-and-keys) |
+| `POST /v2/connectors/{connector}/sign-in/finish` | `back` | 204. [Ends it](#a-connectors-sign-in-and-keys) |
+| `POST /v2/connectors/{connector}/sign-out` | | `{"may_still_be_live"}`. [Forgets the sign-in](#a-connectors-sign-in-and-keys) |
+| `PUT /v2/connectors/{connector}/secrets/{name}` | `value` | 204. [Sets a key](#a-connectors-sign-in-and-keys) |
+| `DELETE /v2/connectors/{connector}/secrets/{name}` | | 204. Forgets it |
+| `POST /v2/connectors/{connector}/try` | | [Tries it](#a-connectors-sign-in-and-keys), and says how it is then |
 | `GET /v2/connectors/{connector}/calls?most=…` | | [What agents did with a connector](#a-connectors-calls) |
 | `GET /v2/threads/{thread}/skills?wait=…` | | [The skills a thread has](#which-skills-there-are) |
 | `GET /v2/projects/{project}/skills?profile=…&on=…&wait=…` | | [Those a new thread would have](#which-skills-there-are) |
@@ -712,7 +718,30 @@ last 10 minutes. `{"offers", "silent"}`, where `silent` are the devices it knows
 - `key` is one you give it: `{"name", "value"}`. `name` is the variable or the header it goes in. Leave it out for
   `Authorization`.
 
-The answer is `{"next"}` with a `type`: `nothing`, `sign_in` or `set_key` (`name`). For clients only.
+The answer is `{"next"}` with a `type`: `nothing`, `sign_in` or `set_key` (`name`). The gateway tries it right away, unless
+you have to sign in first. For clients only.
+
+## A connector's sign-in and keys
+
+Nothing gives a key or a sign-in back. The gateway keeps them, and lends each to the devices that may use it. It renews
+sign-ins by itself, and `connectors` says when one ran out. All of these are for clients only.
+
+To sign in to one:
+
+1. Listen on an address of your own, such as `http://127.0.0.1:5000/auth/callback`, and send it as `redirect` in
+   `POST …/sign-in`. Open the `url` you get. It's good for 10 minutes.
+2. Send the whole address the browser came back to as `back` in `POST …/sign-in/finish`. The same one again within 10
+   minutes gets the same answer. A sign-in takes the place of a key in `Authorization`.
+
+`POST …/sign-out` forgets the sign-in, keeps the connector, and asks the service to end its access. `may_still_be_live`
+means that the service hasn't confirmed that. If it couldn't be reached, the gateway keeps asking for a day.
+
+`PUT …/secrets/{name}` sets a key. `name` is one from `can`, or the variable or header a new one goes in. A key in a header
+takes the place of a sign-in.
+
+The gateway tries a connector once you've signed in or set a key. `POST …/try` has it done again: every online device that
+gets the connector connects once and lists its tools, or another device if none of those is online. The answer is
+[how the connector is](#how-a-connector-is) then.
 
 ## A connector's tools
 
@@ -757,18 +786,13 @@ A host that isn't there has no icon, or none yet. Both are for clients only.
 ## Keys and secrets
 
 You can set these, but nothing gives them back. The gateway keeps them, and lends each to the workers
-that may use it. Setting a secret, signing in to a connector or out of it, importing one, and checking and updating skills are for clients only.
+that may use it. Setting a secret, importing one, and checking and updating skills are for clients only.
 
 | Request | |
 | --- | --- |
 | `POST /v1/workers/{worker}` with `set_key` | Tries an API key on that device, and keeps it if it works |
 | `POST /v1/workers/{worker}` with `use_agent_platform` | Tries a Google Cloud project with that device's own login. Nothing secret is sent |
 | `POST /v1/projects/{project}/secrets` `{"name", "value"}` | Sets a secret for one of the project's MCP servers. An empty value forgets it |
-| `POST /v1/connectors/{connector}/secrets` `{"name", "value"}` | The same for one of your [connectors](/docs/mcp/) |
-| `POST /v1/connectors/{connector}/sign-in` `{"redirect"}` | Starts signing in to one, and answers with the page to open. `redirect` is an address on this device |
-| `POST /v1/connectors/{connector}/sign-in/finish` `{"back"}` | Ends it, with the address the browser came back to |
-| `POST /v1/connectors/{connector}/sign-out` | Forgets the sign-in and keeps the connector. `may_still_be_let_in` in the answer means that the service hasn't confirmed that it ended all of its access |
-| `POST /v1/connectors/{connector}/look` | Has every online device that gets it connect once and list its tools, or another device if none of those is online. How it went is in each one's `worker` news, under `connectors`: `worked_ms`, or `failed_ms` with the `problem` and what a command `printed`. It's only refused if it worked on none |
 | `POST /v1/connectors/{connector}/import` `{"worker", "found", "from"}` | Takes the secrets of a server that's set up for the agents on a device. Only the gateway gets them. `from` is what `find_servers` said, and is kept to show where the key came from |
 | `POST /v1/skills/check` `{"repository"}` | Looks for changes now, in all of them without a `repository`. What it finds comes as news |
 | `POST /v1/skills/update` `{"repository", "to"}` | Uses the newest [skills](/docs/skills/) of a repository that isn't yours. `to` is the commit in `newest`, so you never take one you haven't seen |

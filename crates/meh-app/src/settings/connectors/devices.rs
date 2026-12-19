@@ -33,11 +33,11 @@ impl Shell {
         let index = &self.hub.read(cx).index;
         let all = connectors::devices(index, &page, now_ms());
         let is_said_below = all.iter().any(|one| one.how == How::Failed);
-        let refused = its.refused.get(&it.id).or(it.why_nobody_tried.as_ref());
-        let refused = refused.filter(|_| !is_said_below && !is_tried);
-        let refused = refused.map(|why| failed(why.clone(), cx).render(cx));
+        let nobody = it.why_nobody_tried.as_ref();
+        let nobody = nobody.filter(|_| !is_said_below && !is_tried);
+        let nobody = nobody.map(|why| failed(why.clone(), cx).render(cx));
         let rows = all.into_iter().map(|one| self.on_a_device(one, cx));
-        let rows: Vec<_> = refused.into_iter().chain(rows).collect();
+        let rows: Vec<_> = nobody.into_iter().chain(rows).collect();
         if rows.is_empty() {
             return None;
         }
@@ -55,7 +55,7 @@ impl Shell {
             return ui::busy("Checking", cx);
         }
         ui::icon_button("check-again", "refresh-cw", "Check again", &self.holes, cx)
-            .on_click(cx.listener(move |shell, _, window, cx| shell.check_again(id, window, cx)))
+            .on_click(cx.listener(move |shell, _, _, cx| shell.check_again(id, cx)))
             .into_any_element()
     }
 

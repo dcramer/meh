@@ -107,6 +107,10 @@ impl Access {
         self.sessions.retain(|device, _| is_in(settings, *device));
     }
 
+    pub fn own(&self) -> DeviceId {
+        self.own
+    }
+
     pub fn moving(&self) -> &Moving {
         &self.moving
     }

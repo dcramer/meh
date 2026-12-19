@@ -80,7 +80,7 @@ impl Gateway {
         let what = format!("set {name} for {place}");
         core.act(&caller, Keep::ForSure, |step| {
             match value {
-                "" => step.secrets().remove(&id),
+                "" => drop(step.secrets().remove(&id)),
                 new => step
                     .secrets()
                     .set_once_its_named(&id, new.to_owned(), BY_YOU)?,

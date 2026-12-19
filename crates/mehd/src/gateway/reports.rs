@@ -224,7 +224,7 @@ impl Gateway {
             worker,
             info: Box::new(info),
         });
-        connectors::follow(&mut core.view());
+        connectors::show_each(&mut core.view());
         self.ask_for_new_tools(core);
         for (id, remote) in remotes {
             core.save(While::ItMoves, Keep::ForSure, |step| {

@@ -293,9 +293,9 @@ pub async fn hand_over(
         return Err(refuse(format!("{name} didn't say who it is")));
     }
     reach::everybody_reaches(&gateway, device, &own, &new).await?;
+    let _still = gateway.stands_still().await?;
     hold_still(&gateway, &own, &name)?;
     let result = async {
-        let _still = gateway.stands_still().await;
         gateway.note_move(device, &name);
         let database = gateway.all_it_keeps()?;
         let home = Home(gateway.folder().to_owned());

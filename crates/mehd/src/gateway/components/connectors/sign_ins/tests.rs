@@ -1,0 +1,526 @@
+use super::*;
+use crate::gateway::{
+    bench::{Bench, Laptop, allow, connector},
+    changes::Op,
+};
+use axum::{
+    Json, Router,
+    http::{HeaderMap, StatusCode},
+    routing::{get, post},
+};
+use meh_link::api::{Hidden, connectors as api};
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+use tokio::{net::TcpListener, sync::Semaphore};
+
+const REDIRECT: &str = "http://127.0.0.1:5000/auth/callback";
+
+struct Seen {
+    codes: usize,
+    renewals: Vec<String>,
+    revoked: Vec<String>,
+    lasts: u64,
+    is_down: bool,
+}
+
+#[derive(Clone)]
+struct Service {
+    at: String,
+    seen: Arc<Mutex<Seen>>,
+    may_answer: Arc<Semaphore>,
+}
+
+fn fields(body: &str) -> BTreeMap<String, String> {
+    let all = url::form_urlencoded::parse(body.as_bytes());
+    all.into_owned().collect()
+}
+
+impl Service {
+    async fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let service = Self {
+            at: format!("http://{}", listener.local_addr().unwrap()),
+            seen: Arc::new(Mutex::new(Seen {
+                codes: 0,
+                renewals: vec![],
+                revoked: vec![],
+                lasts: 60,
+                is_down: false,
+            })),
+            may_answer: Arc::new(Semaphore::new(1000)),
+        };
+        let at = service.at.clone();
+        let resource = json!({"resource": format!("{at}/mcp"), "authorization_servers": [at]});
+        let issuer = json!({
+            "issuer": at,
+            "authorization_endpoint": format!("{at}/authorize"),
+            "token_endpoint": format!("{at}/token"),
+            "registration_endpoint": format!("{at}/register"),
+            "revocation_endpoint": format!("{at}/revoke"),
+            "code_challenge_methods_supported": ["S256"],
+        });
+        let (grants, ends) = (service.clone(), service.clone());
+        let is_the_same = |it: Value| get(async move || Json(it.clone()));
+        let router = Router::new()
+            .route("/mcp", post(async |_: HeaderMap| StatusCode::UNAUTHORIZED))
+            .route(
+                "/.well-known/oauth-protected-resource/mcp",
+                is_the_same(resource),
+            )
+            .route(
+                "/.well-known/oauth-authorization-server",
+                is_the_same(issuer),
+            )
+            .route(
+                "/register",
+                post(async || (StatusCode::CREATED, Json(json!({"client_id": "meh"})))),
+            )
+            .route(
+                "/token",
+                post(async move |body: String| grants.grants(&fields(&body)).await),
+            )
+            .route(
+                "/revoke",
+                post(async move |body: String| ends.revokes(&fields(&body))),
+            );
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        service
+    }
+
+    async fn grants(&self, asked: &BTreeMap<String, String>) -> (StatusCode, Json<Value>) {
+        let number = {
+            let mut seen = self.seen.lock().unwrap();
+            match asked.get("refresh_token") {
+                Some(token) => seen.renewals.push(token.clone()),
+                None => seen.codes += 1,
+            }
+            seen.codes + seen.renewals.len()
+        };
+        self.may_answer.acquire().await.unwrap().forget();
+        let seen = self.seen.lock().unwrap();
+        if seen.is_down {
+            return (StatusCode::SERVICE_UNAVAILABLE, Json(Value::Null));
+        }
+        let granted = json!({"access_token": format!("access-{number}"),
+            "refresh_token": format!("refresh-{number}"), "expires_in": seen.lasts});
+        (StatusCode::OK, Json(granted))
+    }
+
+    fn revokes(&self, asked: &BTreeMap<String, String>) -> StatusCode {
+        let mut seen = self.seen.lock().unwrap();
+        if seen.is_down {
+            return StatusCode::SERVICE_UNAVAILABLE;
+        }
+        seen.revoked.push(asked["token"].clone());
+        StatusCode::OK
+    }
+
+    fn server(&self, header: Option<&str>) -> McpServer {
+        let secrets = header.map(|header| (header.to_owned(), "its key".to_owned()));
+        McpServer::Http {
+            url: format!("{}/mcp", self.at),
+            secrets: secrets.into_iter().collect(),
+            sign_in: header.is_none(),
+        }
+    }
+
+    fn session(&self, number: usize, ends_ms: u64, refreshes: bool) -> String {
+        let at = &self.at;
+        let refresh = refreshes.then(|| format!("refresh-{number}"));
+        let session = json!({
+            "server": format!("{at}/mcp"),
+            "who": null,
+            "client": {"id": "meh", "secret": null, "sends_secret_in_body": true,
+                "token_endpoint": format!("{at}/token"),
+                "revocation_endpoint": format!("{at}/revoke")},
+            "tokens": {"access": format!("access-{number}"), "refresh": refresh,
+                "ends_ms": ends_ms},
+        });
+        session.to_string()
+    }
+
+    async fn until_revoked(&self, tokens: &[&str]) {
+        let revoked = async || self.seen.lock().unwrap().revoked.clone();
+        meh_testing::until(revoked, |all| all == tokens).await;
+    }
+}
+
+struct Office {
+    bench: Bench,
+    laptop: Laptop,
+    service: Service,
+}
+
+fn its() -> SecretId {
+    let connector = connector();
+    SecretId::SignIn { connector }
+}
+
+impl Office {
+    async fn with(header: Option<&str>) -> Self {
+        let bench = Bench::new();
+        let mut laptop = Laptop::joins(&bench.gateway);
+        let service = Service::start().await;
+        let (id, name) = (connector(), "Tracker".to_owned());
+        let server = service.server(header);
+        laptop.changes(&bench.gateway, Op::Connector { id, name, server });
+        Self {
+            bench,
+            laptop,
+            service,
+        }
+    }
+
+    async fn new() -> Self {
+        Self::with(None).await
+    }
+
+    fn works(&self) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(self.bench.gateway.clone().works())
+    }
+
+    fn caller(&self) -> Caller {
+        let gateway = &self.bench.gateway;
+        gateway.lets_in(self.laptop.id, &[Scope::Admin]).unwrap()
+    }
+
+    async fn starts(&self) -> String {
+        let asked = StartSignIn {
+            connector: connector(),
+            redirect: REDIRECT.into(),
+        };
+        let started = start(self.bench.gateway.clone(), self.caller(), asked).await;
+        let url = url::Url::parse(&started.unwrap().url).unwrap();
+        let state = url.query_pairs().find(|(name, _)| name == "state");
+        format!("{REDIRECT}?code=c0de&state={}", state.unwrap().1)
+    }
+
+    fn finishes(&self, back: &str) -> tokio::task::JoinHandle<Result<()>> {
+        let asked = FinishSignIn {
+            connector: connector(),
+            back: Hidden(back.to_owned()),
+        };
+        tokio::spawn(finish(self.bench.gateway.clone(), self.caller(), asked))
+    }
+
+    async fn signs_in(&self) {
+        let back = self.starts().await;
+        meh_testing::soon(self.finishes(&back))
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    async fn signs_out(&self) -> bool {
+        let asked = SignOut {
+            connector: connector(),
+        };
+        let out = sign_out(self.bench.gateway.clone(), self.caller(), asked);
+        meh_testing::soon(out).await.unwrap().may_still_be_live
+    }
+
+    fn holds(&self, session: String) {
+        let mut core = self.bench.gateway.core();
+        let given = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            Ok(step.secrets().set(&its(), session, None)?)
+        });
+        given.unwrap();
+    }
+
+    fn lent(&self) -> Option<String> {
+        let core = self.bench.gateway.core();
+        core.secret_to_lend(&its().to_string())
+    }
+
+    fn way_in(&self) -> api::WayIn {
+        self.bench.gateway.index().connectors[&connector()]
+            .way_in
+            .clone()
+    }
+
+    fn may_still_be_live(&self) -> bool {
+        self.bench.gateway.index().connectors[&connector()].may_still_be_live
+    }
+
+    fn to_end(&self) -> usize {
+        self.bench.gateway.core().secrets.to_end().len()
+    }
+
+    fn renewals(&self) -> Vec<String> {
+        self.service.seen.lock().unwrap().renewals.clone()
+    }
+}
+
+fn in_an_hour() -> u64 {
+    now_ms() + 60 * 60 * 1000
+}
+
+#[tokio::test]
+async fn finishing_twice_says_that_it_worked_and_uses_the_code_once() {
+    let office = Office::new().await;
+    let _works = office.works();
+    let back = office.starts().await;
+    let both = [office.finishes(&back), office.finishes(&back)];
+    for finished in both {
+        meh_testing::soon(finished).await.unwrap().unwrap();
+    }
+    office.finishes(&back).await.unwrap().unwrap();
+    assert_eq!(office.service.seen.lock().unwrap().codes, 1);
+    let other = format!("{back}&other=1");
+    let refused = office.finishes(&other).await.unwrap().unwrap_err();
+    assert!(refused.to_string().contains("isn't open any more"));
+    assert_eq!(office.lent().as_deref(), Some("access-1"));
+
+    office.signs_out().await;
+    let refused = office.finishes(&back).await.unwrap().unwrap_err();
+    assert!(refused.to_string().contains("isn't open any more"));
+}
+
+#[tokio::test]
+async fn signing_in_takes_the_place_of_the_key_it_had_or_changes_nothing() {
+    let office = Office::with(Some("authorization")).await;
+    let _works = office.works();
+    let key = SecretId::Connector {
+        connector: connector(),
+        name: "its key".into(),
+    };
+    office.bench.is_given(&key, "hush").unwrap();
+    let back = office.starts().await;
+    let before = (
+        office.bench.gateway.index().state,
+        office.bench.holds(&key),
+        office.bench.audited(),
+    );
+    let database = office.bench.refuse("INSERT ON audit");
+    office.finishes(&back).await.unwrap().unwrap_err();
+    allow(&database);
+    let after = (
+        office.bench.gateway.index().state,
+        office.bench.holds(&key),
+        office.bench.audited(),
+    );
+    assert_eq!(after, before);
+    office.service.until_revoked(&["refresh-1"]).await;
+
+    office.signs_in().await;
+    let server = &office.bench.gateway.index().state.connectors[&connector()].server;
+    assert_eq!(*server, office.service.server(None));
+    assert_eq!(office.bench.holds(&key), None);
+    assert_eq!(office.lent().as_deref(), Some("access-2"));
+    assert_eq!(
+        office.bench.audited().last().unwrap(),
+        "signed in to Tracker"
+    );
+}
+
+#[tokio::test]
+async fn a_sign_in_isnt_for_an_address_it_got_meanwhile() {
+    let mut office = Office::new().await;
+    let _works = office.works();
+    let back = office.starts().await;
+    let server = McpServer::Http {
+        url: "https://elsewhere.example/mcp".into(),
+        secrets: BTreeMap::new(),
+        sign_in: true,
+    };
+    let (id, name) = (connector(), "Tracker".to_owned());
+    let moved = Op::Connector { id, name, server };
+    office.laptop.changes(&office.bench.gateway, moved);
+    let refused = office.finishes(&back).await.unwrap().unwrap_err();
+    assert!(refused.to_string().contains("address"), "{refused}");
+    office.service.until_revoked(&["refresh-1"]).await;
+    assert_eq!(office.bench.holds(&its()), None);
+}
+
+#[tokio::test]
+async fn a_renewed_one_that_cant_be_saved_is_saved_later_and_never_asked_for_again() {
+    let office = Office::new().await;
+    office.holds(office.service.session(0, now_ms() + 60_000, true));
+    let database = office.bench.refuse("INSERT ON secrets");
+    let works = office.works();
+    let gateway = &office.bench.gateway;
+    renew_now(gateway).await;
+    assert_eq!(office.lent().as_deref(), Some("access-0"));
+    renew_now(gateway).await;
+    keep_unsaved(gateway).unwrap_err();
+    assert_eq!(office.renewals(), ["refresh-0"]);
+    works.abort();
+
+    allow(&database);
+    keep_unsaved(gateway).unwrap();
+    assert_eq!(office.lent().as_deref(), Some("access-1"));
+    let _works = office.works();
+    renew_now(gateway).await;
+    assert_eq!(office.renewals(), ["refresh-0", "refresh-1"]);
+    assert_eq!(office.lent().as_deref(), Some("access-2"));
+    assert_eq!(office.to_end(), 0);
+}
+
+#[tokio::test]
+async fn one_that_was_renewed_after_another_took_its_place_is_ended() {
+    let office = Office::new().await;
+    office.holds(office.service.session(0, now_ms() + 60_000, true));
+    let held = office.service.may_answer.clone();
+    let permits = held.available_permits();
+    held.forget_permits(permits);
+    let _works = office.works();
+    let gateway = office.bench.gateway.clone();
+    let renews = tokio::spawn(async move { renew_now(&gateway).await });
+    meh_testing::until(async || office.renewals(), |all| !all.is_empty()).await;
+    office.holds(office.service.session(7, in_an_hour(), true));
+    held.add_permits(permits);
+    meh_testing::soon(renews).await.unwrap();
+    assert_eq!(office.lent().as_deref(), Some("access-7"));
+    office
+        .service
+        .until_revoked(&["refresh-0", "refresh-1"])
+        .await;
+    meh_testing::until(async || office.to_end(), |left| *left == 0).await;
+}
+
+#[tokio::test]
+async fn moving_waits_for_one_thats_being_renewed_and_keeps_it() {
+    let office = Office::new().await;
+    office.holds(office.service.session(0, now_ms() + 60_000, true));
+    let held = office.service.may_answer.clone();
+    let permits = held.available_permits();
+    held.forget_permits(permits);
+    let _works = office.works();
+    meh_testing::until(async || office.renewals(), |all| !all.is_empty()).await;
+    let gateway = office.bench.gateway.clone();
+    let stands = tokio::spawn(async move {
+        let _still = gateway.stands_still().await?;
+        gateway.hold("desk")
+    });
+    tokio::task::yield_now().await;
+    assert!(!stands.is_finished());
+    held.add_permits(permits);
+    meh_testing::soon(stands).await.unwrap().unwrap();
+    assert_eq!(office.lent().as_deref(), Some("access-1"));
+    let copied = office.bench.opened_again();
+    let core = copied.core();
+    assert!(
+        core.secrets
+            .get(&its())
+            .unwrap()
+            .reveal()
+            .contains("refresh-1")
+    );
+}
+
+#[tokio::test]
+async fn none_is_renewed_on_trial_but_you_can_sign_out() {
+    let office = Office::new().await;
+    office.holds(office.service.session(0, now_ms() + 60_000, true));
+    let on_trial = office.bench.gateway.holds_sign_ins();
+    let _works = office.works();
+    assert!(!office.signs_out().await);
+    office.service.until_revoked(&["refresh-0"]).await;
+    office.holds(office.service.session(1, now_ms() + 60_000, true));
+    tokio::task::yield_now().await;
+    assert_eq!(office.renewals(), Vec::<String>::new());
+    drop(on_trial);
+    meh_testing::until(async || office.renewals(), |all| all == &["refresh-1"]).await;
+}
+
+#[tokio::test]
+async fn one_that_cant_be_renewed_is_shown_to_have_run_out_by_itself() {
+    let office = Office::new().await;
+    office.holds(office.service.session(0, now_ms() + 300, false));
+    assert!(matches!(office.way_in(), api::WayIn::SignedIn { .. }));
+    let _works = office.works();
+    let ran_out = |way: &api::WayIn| matches!(way, api::WayIn::Expired { .. });
+    meh_testing::until(async || office.way_in(), ran_out).await;
+    assert_eq!(office.lent(), None);
+    let work = &office.bench.gateway.core().work;
+    let next = work.rests(now_ms());
+    assert_eq!(next, None, "nothing's left to look at");
+}
+
+#[tokio::test]
+async fn one_to_end_is_ended_after_a_restart_too() {
+    let office = Office::new().await;
+    office.service.seen.lock().unwrap().is_down = true;
+    office.holds(office.service.session(0, in_an_hour(), true));
+    let works = office.works();
+    assert!(office.signs_out().await, "it can't be told");
+    works.abort();
+    assert!(office.may_still_be_live() && office.to_end() == 1);
+    assert!(!format!("{:?}", office.bench.gateway.index()).contains("refresh-0"));
+
+    office.service.seen.lock().unwrap().is_down = false;
+    let again = office.bench.opened_again();
+    let live = |gateway: &Gateway| gateway.index().connectors[&connector()].may_still_be_live;
+    assert!(live(&again));
+    let _works = tokio::spawn(again.clone().works());
+    office.service.until_revoked(&["refresh-0"]).await;
+    meh_testing::until(async || live(&again), |live| !live).await;
+    assert_eq!(again.core().secrets.to_end().len(), 0);
+}
+
+#[tokio::test]
+async fn after_a_day_it_gives_up_and_says_it_may_still_be_live() {
+    let office = Office::new().await;
+    office.service.seen.lock().unwrap().is_down = true;
+    office.holds(office.service.session(0, in_an_hour(), true));
+    let database = rusqlite::Connection::open(office.bench.database()).unwrap();
+    let two_days_ago = now_ms() - 2 * GIVES_UP_AFTER_MS;
+    let add = "INSERT INTO ending (id, name, value, since_ms) VALUES (1, ?1, ?2, ?3)";
+    let session = office.service.session(3, 0, true);
+    let row = rusqlite::params![its().to_string(), session, two_days_ago as i64];
+    database.execute(add, row).unwrap();
+    let again = office.bench.opened_again();
+    let _works = tokio::spawn(again.clone().works());
+    let left = async || again.core().secrets.to_end().len();
+    meh_testing::until(left, |left| *left == 0).await;
+    assert!(again.index().connectors[&connector()].may_still_be_live);
+    assert_eq!(office.service.seen.lock().unwrap().revoked.len(), 0);
+    let left = "SELECT count(*) FROM ending";
+    let left: i64 = database.query_row(left, [], |row| row.get(0)).unwrap();
+    assert_eq!(left, 0);
+}
+
+const GIVES_UP_AFTER_MS: u64 = 24 * 60 * 60 * 1000;
+
+#[test]
+fn how_long_until_one_is_looked_at_again() {
+    let now = 1_000_000_000;
+    let minute = 60_000;
+    let next = |refreshes: bool, ends_ms: Option<u64>| {
+        let refresh = refreshes.then_some("refresh");
+        let session = json!({
+            "server": "", "who": null,
+            "client": {"id": "", "secret": null, "sends_secret_in_body": false,
+                "token_endpoint": "", "revocation_endpoint": null},
+            "tokens": {"access": "", "refresh": refresh, "ends_ms": ends_ms},
+        });
+        let session = Session::read(&session.to_string()).unwrap();
+        let next = session.next_ms(now)?;
+        Some((next - now) / minute)
+    };
+    assert_eq!(next(true, Some(now + 60 * minute)), Some(40));
+    assert_eq!(next(true, Some(now + 10 * minute)), Some(5));
+    assert_eq!(next(true, Some(now + minute)), Some(1), "not all the time");
+    assert_eq!(next(true, Some(now - minute)), Some(1));
+    assert_eq!(next(true, None), None);
+    assert_eq!(next(false, Some(now + 9 * minute)), Some(9));
+    assert_eq!(next(false, Some(now - minute)), None);
+}
+
+#[tokio::test]
+async fn a_sign_in_goes_with_the_device_that_began_it() {
+    let office = Office::new().await;
+    let _works = office.works();
+    office.starts().await;
+    let other = Laptop::joins(&office.bench.gateway);
+    let begun = || {
+        let core = office.bench.gateway.core();
+        core.parts.connectors.sign_ins.begun.len()
+    };
+    assert_eq!(begun(), 1);
+    let gone = |id| Op::DeviceGone { id };
+    office.bench.gateway.set(gone(other.id)).unwrap();
+    assert_eq!(begun(), 1);
+    office.bench.gateway.set(gone(office.laptop.id)).unwrap();
+    assert_eq!(begun(), 0);
+}

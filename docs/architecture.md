@@ -171,6 +171,7 @@ component says what both mean to it. `not_redone.rs` has the same two functions 
 | **Which projects were made on it** | Forgotten | They were made on the new one |
 | **Which projects it brought without a repository** | Stays, or any device could say the repository | The new one brought them |
 | **What it said and was asked:** its info, load, models, skills, receipt, how its updates went, sign-ins it began | Forgotten | Forgotten. The new one has its own |
+| **Where a connector's key came from** | Stays, without a name for it | It came from the new one |
 | **That it was replaced, and by which** | | Kept, so asking twice is answered the same, and asking for one that was only removed isn't |
 | **What was used** | Stays | Stays, and a turn that the new one reports again counts once |
 
@@ -214,7 +215,9 @@ async fn look(gateway: Gateway, repository: String) -> Did {
 | **`now`** | The same for a person who waits. It goes first, and joins a run that's under way. Wait for `ends()` outside of `with` |
 | **`keep_only`, `stop`** | Ends those that nothing needs any more, also in the middle. So a job removes what it began when it's dropped, such as half a download |
 | **`once`** | Asks something that isn't a job. Whoever asks the same meanwhile gets the same answer. The component keeps it |
-| **`hold_still`** | None begins until it's dropped. For a move |
+| **`at`** | Runs it then. For what a component learned outside of the job, such as when a new sign-in runs out |
+| **`hold`** | None of these kinds begins until it's dropped. Sign-ins wait like that until an update is known to work |
+| **`hold_still`** | None at all begins until it's dropped. For a move. What's under way is stopped, but what must finish is waited for |
 
 A job has one run at a time. One that fails waits a minute, then twice as long each time, up to an hour. `Next` or
 `Failed.next` says so when the job knows better. `every` is for while an app is open and while none is, and either may be
@@ -244,6 +247,9 @@ the rule that the newest wins. It turns an `Op` into today's `Setting`, and goes
 `reveal()` says it. Settings say which are used, so one that's set before its profile or connector waits in memory. Files
 with secrets are for your user only, in `private.rs`, and what's deleted is overwritten, also in the log beside the
 database.
+
+A sign-in that's removed or replaced goes to `ending`, in the same save, until its service has ended it. So does one that
+a component `must_end` because it came too late. A renewed one isn't replaced: it's the same sign-in.
 
 ### A request
 
@@ -323,6 +329,21 @@ asks for when someone looks and keeps in memory for 10 minutes. **You're asked f
 exactly a known one with nothing of its own. What a device says of where it's from is only used for words and the order. An
 offer's ID has a sum of what it runs. `adding.rs` asks the device again before it adds one, so nothing is added that
 wasn't shown, and saves the connector, its key and where that's from at once. A client sends which offer, never a server.
+
+### Signing in to a connector
+
+Only a client can open a browser, so signing in is two requests, in `components/connectors/sign_ins.rs`. Finishing is a
+`once` job: it saves the sign-in, that the connector uses it, and that it takes the place of a key in `Authorization`
+together, or none of it. A code works only once, so the gateway remembers for 10 minutes that it was used.
+
+- **`renewing.rs` has a job for each sign-in,** which runs when it's due. A renewed one that can't be saved is kept in memory
+  and saved before anything else is asked, since the old one is worth nothing by then.
+- **`ending.rs` has one for each in `ending`,** for at most a day. `still_open.rs` remembers what the service didn't confirm.
+- **`to_lend` compares addresses.** A sign-in is only lent to the address it was made for.
+- **For a move they hold still first,** then the gate closes, then the database is copied. The other way around, one that was
+  just renewed couldn't be saved.
+
+`trying.rs` tries a connector once it's added, signed in to or given a key, and when someone asks.
 
 ### What agents did with a connector
 

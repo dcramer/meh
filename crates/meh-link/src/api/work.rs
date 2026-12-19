@@ -7,6 +7,10 @@ pub enum Kind {
     Skills,
     SkillPacks,
     AgentSkills,
+    SignIns,
+    FinishedSignIns,
+    EndingSignIns,
+    TriedConnectors,
     Unknown,
 }
 
@@ -16,6 +20,10 @@ impl Kind {
             Self::Skills => "skills",
             Self::SkillPacks => "skill_packs",
             Self::AgentSkills => "agent_skills",
+            Self::SignIns => "sign_ins",
+            Self::FinishedSignIns => "finished_sign_ins",
+            Self::EndingSignIns => "ending_sign_ins",
+            Self::TriedConnectors => "tried_connectors",
             Self::Unknown => "",
         }
     }

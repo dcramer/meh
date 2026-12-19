@@ -26,6 +26,13 @@ pub const TABLES: &str = "CREATE TABLE secrets (
     given TEXT
 ) STRICT, WITHOUT ROWID;";
 
+pub const ENDING: &str = "CREATE TABLE ending (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    value TEXT NOT NULL,
+    since_ms INTEGER NOT NULL
+) STRICT;";
+
 const LONGEST: usize = 16 * 1024;
 const YOU: &str = "you";
 
@@ -33,6 +40,10 @@ const YOU: &str = "you";
 pub struct Secret(String);
 
 impl Secret {
+    pub fn new(value: String) -> Self {
+        Self(value)
+    }
+
     pub fn reveal(&self) -> &str {
         &self.0
     }
@@ -111,13 +122,36 @@ struct Kept {
     given: Option<Given>,
 }
 
+pub type EndingId = u64;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ending {
+    pub name: String,
+    pub value: Secret,
+    pub since_ms: u64,
+}
+
 type All = BTreeMap<String, Kept>;
-type Changes = BTreeMap<String, Option<Kept>>;
+type Changes<K = String, V = Kept> = BTreeMap<K, Option<V>>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Secrets {
     held: All,
     nobodys: All,
+    ending: BTreeMap<EndingId, Ending>,
+}
+
+fn ending(db: &Connection) -> Stored<BTreeMap<EndingId, Ending>> {
+    let mut all = db.prepare("SELECT id, name, value, since_ms FROM ending")?;
+    let rows = all.query_map([], |row| {
+        let its = Ending {
+            name: row.get(1)?,
+            value: Secret(row.get(2)?),
+            since_ms: row.get::<_, i64>(3)? as u64,
+        };
+        Ok((row.get::<_, i64>(0)? as u64, its))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 impl Secrets {
@@ -135,7 +169,12 @@ impl Secrets {
         Ok(Self {
             held: rows.collect::<rusqlite::Result<_>>()?,
             nobodys: All::new(),
+            ending: ending(db)?,
         })
+    }
+
+    pub fn to_end(&self) -> &BTreeMap<EndingId, Ending> {
+        &self.ending
     }
 
     pub fn get(&self, id: &SecretId) -> Option<&Secret> {
@@ -151,15 +190,7 @@ impl Secrets {
     }
 
     pub fn chatgpts(&self) -> Vec<(String, Secret)> {
-        self.those(is_chatgpt)
-    }
-
-    pub fn sign_ins(&self) -> Vec<(String, Secret)> {
-        self.those(is_sign_in)
-    }
-
-    fn those(&self, are: fn(&str) -> bool) -> Vec<(String, Secret)> {
-        let its = self.held.iter().filter(|(name, _)| are(name));
+        let its = self.held.iter().filter(|(name, _)| is_chatgpt(name));
         its.map(|(name, kept)| (name.clone(), kept.value.clone()))
             .collect()
     }
@@ -167,10 +198,11 @@ impl Secrets {
     pub fn take(&mut self, changed: Changed) {
         put(&mut self.held, changed.held);
         put(&mut self.nobodys, changed.nobodys);
+        put(&mut self.ending, changed.ending);
     }
 }
 
-fn put(all: &mut All, changes: Changes) {
+fn put<K: Ord, V>(all: &mut BTreeMap<K, V>, changes: Changes<K, V>) {
     for (name, change) in changes {
         match change {
             Some(kept) => drop(all.insert(name, kept)),
@@ -182,6 +214,7 @@ fn put(all: &mut All, changes: Changes) {
 pub struct Changed {
     held: Changes,
     nobodys: Changes,
+    ending: Changes<EndingId, Ending>,
     pub forgotten: Vec<(String, Secret)>,
     takes_away: bool,
 }
@@ -197,6 +230,7 @@ pub struct StagedSecrets<'a> {
     now_ms: u64,
     held: Changes,
     nobodys: Changes,
+    ending: Changes<EndingId, Ending>,
     forgotten: Vec<(String, Secret)>,
 }
 
@@ -207,12 +241,17 @@ impl<'a> StagedSecrets<'a> {
             now_ms,
             held: Changes::new(),
             nobodys: Changes::new(),
+            ending: Changes::new(),
             forgotten: vec![],
         }
     }
 
     pub fn get(&self, id: &SecretId) -> Option<&Secret> {
-        self.held(&id.to_string()).map(|kept| &kept.value)
+        self.called(&id.to_string())
+    }
+
+    pub fn called(&self, name: &str) -> Option<&Secret> {
+        self.held(name).map(|kept| &kept.value)
     }
 
     fn held(&self, name: &str) -> Option<&Kept> {
@@ -224,9 +263,39 @@ impl<'a> StagedSecrets<'a> {
 
     pub fn set(&mut self, id: &SecretId, value: String, given: Option<Given>) -> Stored<()> {
         let kept = self.kept(value, given)?;
-        self.nobodys.insert(id.to_string(), None);
-        self.held.insert(id.to_string(), Some(kept));
+        let name = id.to_string();
+        self.is_no_longer(&name, Some(&kept.value));
+        self.nobodys.insert(name.clone(), None);
+        self.held.insert(name, Some(kept));
         Ok(())
+    }
+
+    fn is_no_longer(&mut self, name: &str, instead: Option<&Secret>) -> Option<EndingId> {
+        let before = self.called(name).filter(|_| is_sign_in(name));
+        let before = before.filter(|before| Some(*before) != instead)?.clone();
+        Some(self.ends(name.to_owned(), before))
+    }
+
+    fn ends(&mut self, name: String, value: Secret) -> EndingId {
+        let last = |id: Option<&EndingId>| id.map_or(0, |id| id + 1);
+        let id = self.now_ms.max(last(self.before.ending.keys().last()));
+        let id = id.max(last(self.ending.keys().last()));
+        let since_ms = self.now_ms;
+        let ending = Ending {
+            name,
+            value,
+            since_ms,
+        };
+        self.ending.insert(id, Some(ending));
+        id
+    }
+
+    pub fn must_end(&mut self, id: &SecretId, value: String) -> EndingId {
+        self.ends(id.to_string(), Secret(value))
+    }
+
+    pub fn has_ended(&mut self, id: EndingId) {
+        self.ending.insert(id, None);
     }
 
     pub fn renew(&mut self, name: &str, value: String) {
@@ -249,9 +318,12 @@ impl<'a> StagedSecrets<'a> {
         Ok(())
     }
 
-    pub fn remove(&mut self, id: &SecretId) {
-        self.nobodys.insert(id.to_string(), None);
-        self.held.insert(id.to_string(), None);
+    pub fn remove(&mut self, id: &SecretId) -> Option<EndingId> {
+        let name = id.to_string();
+        let ending = self.is_no_longer(&name, None);
+        self.nobodys.insert(name.clone(), None);
+        self.held.insert(name, None);
+        ending
     }
 
     fn kept(&self, value: String, given: Option<Given>) -> Stored<Kept> {
@@ -272,6 +344,10 @@ impl<'a> StagedSecrets<'a> {
         let mut nobodys = self.nobodys.iter();
         held.any(|it| is_new(&self.before.held, it))
             || nobodys.any(|it| is_new(&self.before.nobodys, it))
+            || self
+                .ending
+                .iter()
+                .any(|(id, its)| self.before.ending.get(id) != its.as_ref())
     }
 
     pub fn keep_only(&mut self, is_named: impl Fn(&str) -> bool) {
@@ -286,7 +362,8 @@ impl<'a> StagedSecrets<'a> {
         let names = self.before.held.keys().chain(self.held.keys());
         let unused = names.filter(|name| !is_named(name)).cloned();
         for name in unused.collect::<BTreeSet<_>>() {
-            if let Some(kept) = self.held(&name).cloned() {
+            self.is_no_longer(&name, None);
+            if let Some(kept) = self.held(&name).filter(|_| !is_sign_in(&name)).cloned() {
                 self.forgotten.push((name.clone(), kept.value));
             }
             self.held.insert(name, None);
@@ -313,9 +390,24 @@ impl<'a> StagedSecrets<'a> {
                 None => tx.execute("DELETE FROM secrets WHERE name = ?1", [name])?,
             };
         }
+        for (id, change) in &self.ending {
+            let was_there = self.before.ending.contains_key(id);
+            takes_away |= was_there;
+            match change {
+                Some(its) => tx.execute(
+                    "INSERT INTO ending (id, name, value, since_ms) VALUES (?1, ?2, ?3, ?4)",
+                    params![*id as i64, its.name, its.value.0, its.since_ms as i64],
+                )?,
+                None if was_there => {
+                    tx.execute("DELETE FROM ending WHERE id = ?1", [*id as i64])?
+                }
+                None => continue,
+            };
+        }
         Ok(Changed {
             held: self.held,
             nobodys: self.nobodys,
+            ending: self.ending,
             forgotten: self.forgotten,
             takes_away,
         })

@@ -35,11 +35,11 @@ use meh_link::{
     answer::{Failure, FailureKind},
     api::{
         AddProfiles, AddProject, AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ChatGptStarted,
-        ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread, GitHubRepository,
-        Index, Linked, MoveGateway, Moved, NewestAgent, News, OLDEST_API, OfferBuilds, Offered,
-        PairFinish, PairStart, Problem, Report, SetSecret, Settle, SignIn, SignInStarted,
-        SignedOut, SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets,
-        TurnPage, UpdateDevices, WantCode, WantSkills, WhichAgent, WorkerCommand,
+        ConnectorUse, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
+        GitHubRepository, Index, Linked, MoveGateway, Moved, NewestAgent, News, OLDEST_API,
+        OfferBuilds, Offered, PairFinish, PairStart, Problem, Report, SetSecret, Settle, SignIn,
+        SignInStarted, SignedOut, SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeIn,
+        TakeSecrets, TurnPage, UpdateDevices, WantCode, WantSkills, WhichAgent, WorkerCommand,
         skills::{CheckSkills, UpdateSkills},
         tools::ConnectorTools,
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
@@ -644,7 +644,7 @@ async fn take_in(
     Json(take): Json<TakeIn>,
 ) -> Result<Json<()>> {
     let renews = gateway.clone();
-    let _still = renews.stands_still().await;
+    let _still = renews.stands_still().await?;
     let taking = meh_telemetry::blocking(move || moving_out::take_in(&gateway, &take));
     taking.await.map_err(io::Error::other)?.map(Json)
 }
@@ -722,7 +722,7 @@ async fn look_at_connector(
     State(gateway): State<Gateway>,
     Caller(device): Caller,
     Path(connector): Path<ConnectorId>,
-) -> Result<Json<Value>> {
+) -> Result<Json<ConnectorUse>> {
     let looked = gateway.look_at_connector(device, connector).await;
     looked.map(Json)
 }
@@ -1212,7 +1212,6 @@ pub async fn drop_silent(gateway: Gateway) {
 pub async fn renew_sign_ins(gateway: Gateway) {
     loop {
         gateway.renew_chatgpts().await;
-        gateway.renew_sign_ins().await;
         gateway.renew_github().await;
         tokio::time::sleep(Duration::from_secs(60)).await;
     }

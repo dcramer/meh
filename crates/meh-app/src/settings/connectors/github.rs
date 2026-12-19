@@ -16,10 +16,7 @@ use meh_client::{
     connectors::{GITHUB, GITHUBS_SITE, GitHub, Row as Connector},
     servers::{AUTHORIZATION, LeadsTo},
 };
-use meh_link::api::{
-    Hidden,
-    connectors::{ChangeConnector, NewKey},
-};
+use meh_link::api::{Hidden, connectors::NewKey};
 use meh_proto::id::ConnectorId;
 
 pub(super) fn together<E: IntoElement>(controls: impl IntoIterator<Item = E>) -> Div {
@@ -202,43 +199,16 @@ impl Shell {
     ) {
         self.ask_for_secret(
             "What's the token? Your gateway keeps it for every device that needs it.",
-            move |shell, token, window, cx| {
-                match instead_of {
-                    None => shell.add_github_tools(token, window, cx),
-                    Some(id) => shell.replace_github_token(id, token, window, cx),
+            move |shell, token, window, cx| match instead_of {
+                Some(id) => shell.saves_key(id, AUTHORIZATION.into(), token, cx),
+                None => {
+                    shell.add_github_tools(token, window, cx);
+                    Answer::Done
                 }
-                Answer::Done
             },
             window,
             cx,
         );
-    }
-
-    fn replace_github_token(
-        &mut self,
-        id: ConnectorId,
-        token: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let connectors = &self.hub.read(cx).index.state.connectors;
-        let (Some(link), Some(it)) = (self.link(cx), connectors.get(&id).cloned()) else {
-            return;
-        };
-        let (server, secret) = super::with_key(&it.name, it.server, AUTHORIZATION.into());
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the token after it needs it done"
-        )]
-        let changed = link.set_now(ChangeConnector {
-            connector: id,
-            server,
-        });
-        let work = async move {
-            changed.await?;
-            link.set_connector_secret(id, secret, token).await
-        };
-        self.try_connector_after(id, work, window, cx);
     }
 
     fn add_github_tools(&mut self, token: String, window: &mut Window, cx: &mut Context<Self>) {

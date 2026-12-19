@@ -1,7 +1,15 @@
-use super::{adding::add_connector, offers::get_offers, state::Known};
+use super::{
+    adding::add_connector,
+    keys::{remove_connector_key, set_connector_key},
+    offers::get_offers,
+    sign_ins::{finish, sign_out, start},
+    state::Known,
+    trying::try_connector,
+    was_removed,
+};
 use crate::{
     gateway::{
-        Gateway, GatewayError, Result, View,
+        Gateway, Result, View,
         shared::{access::Caller, api::Routes, settings::set},
     },
     mcp::shortened,
@@ -32,6 +40,12 @@ pub fn routes() -> Routes {
         .on(get_connector_calls)
         .on(add_connector)
         .on(get_offers)
+        .on(set_connector_key)
+        .on(remove_connector_key)
+        .on(start)
+        .on(finish)
+        .on(sign_out)
+        .on(try_connector)
         .on(set::<ChangeConnector>)
         .on(set::<RemoveConnector>)
 }
@@ -52,7 +66,7 @@ pub async fn get_connector(
 fn is_there(view: &View, connector: ConnectorId) -> Result<()> {
     match view.index().state.connectors.contains_key(&connector) {
         true => Ok(()),
-        false => Err(GatewayError::Worker("that connector was removed".into())),
+        false => Err(was_removed()),
     }
 }
 

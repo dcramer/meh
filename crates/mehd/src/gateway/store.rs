@@ -6,8 +6,8 @@ pub use super::base::{StoreError, db::id};
 use super::{
     base::{
         Keep, Tx,
-        db::{begin, copy, empty_log, json, keep, kept, open, parse},
-        secrets::Secrets,
+        db::{begin, copy, empty_log, json, keep, kept, kept_or_dropped, open, parse},
+        secrets::{self, Secrets},
     },
     components::{agents, connectors, skills, usage},
     notifications::Row,
@@ -32,7 +32,7 @@ use std::{cell::Cell, collections::BTreeMap, fs, path::Path, str::FromStr};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 16] = [
+const STEPS: [Step; 17] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -102,8 +102,10 @@ const STEPS: [Step; 16] = [
          DROP TABLE deletions;
          ALTER TABLE deletions_of_each RENAME TO deletions;",
     ),
+    Step::Sql(secrets::ENDING),
 ];
 const STRETCH_MS: i64 = 5 * 60 * 1000;
+const HOLD_SECRETS: [&str; 2] = ["secrets", "ending"];
 const AUDIT_ROWS: i64 = 50_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -229,13 +231,19 @@ pub fn has_secrets(path: &Path) -> bool {
 
 fn count_secrets(path: &Path) -> Option<i64> {
     let db = Connection::open(path).ok()?;
-    let is_there = "SELECT count(*) FROM sqlite_schema WHERE name = 'secrets'";
-    match db.query_row(is_there, [], |row| row.get(0)).ok()? {
-        0 => Some(0),
-        _ => db
-            .query_row("SELECT count(*) FROM secrets", [], |row| row.get(0))
-            .ok(),
-    }
+    let count = |table: &&str| match has_table(&db, table).ok()? {
+        false => Some(0),
+        true => {
+            let all = format!("SELECT count(*) FROM {table}");
+            db.query_row(&all, [], |row| row.get(0)).ok()
+        }
+    };
+    HOLD_SECRETS.iter().map(count).sum()
+}
+
+fn has_table(db: &Connection, table: &str) -> Result<bool> {
+    let is_there = "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = ?1)";
+    Ok(db.query_row(is_there, [table], |row| row.get(0))?)
 }
 
 pub fn empty_secrets(path: &Path) -> Result<bool> {
@@ -247,7 +255,11 @@ pub fn empty_secrets(path: &Path) -> Result<bool> {
     }
     let db = open(path, "FULL")?;
     if has_secrets(path) {
-        db.execute("DELETE FROM secrets", [])?;
+        for table in HOLD_SECRETS {
+            if has_table(&db, table)? {
+                db.execute(&format!("DELETE FROM {table}"), [])?;
+            }
+        }
     }
     empty_log(&db)
 }
@@ -467,26 +479,7 @@ impl Store {
         &self,
         kind: &str,
     ) -> Result<BTreeMap<K, V>> {
-        let mut query = self
-            .fast
-            .prepare("SELECT id, held FROM kept WHERE kind = ?1")?;
-        let rows = query.query_map([kind], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        let mut found = BTreeMap::new();
-        for row in rows {
-            let (key, value) = row?;
-            match (id(&key), parse(&value)) {
-                (Ok(key), Ok(value)) => drop(found.insert(key, value)),
-                _ => {
-                    tracing::warn!(kind, "dropped something kept that can't be read");
-                    if let Err(error) = self.keep(kind, &key, None::<&()>) {
-                        meh_telemetry::report!(error, "couldn't drop something that can't be read");
-                    }
-                }
-            }
-        }
-        Ok(found)
+        kept_or_dropped(&self.fast.0, kind)
     }
 
     pub fn keep(
@@ -583,7 +576,7 @@ mod tests {
             [
                 "819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d", "8afb712b", "6ec1e2f3", "6ec1e2f3",
                 "5d7af68a", "dd5f20e6", "004d88f1", "2f509fd0", "44a1bc95", "6a96d9ef", "981e08df",
-                "981e08df", "36ae1914"
+                "981e08df", "36ae1914", "e94281ae"
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -782,6 +775,8 @@ mod tests {
         let store = Store::open(&path).unwrap();
         let add = "INSERT INTO secrets (name, value) VALUES ('github', 'hush-4f2a')";
         store.durable.execute(add, []).unwrap();
+        let ends = "INSERT INTO ending VALUES (1, 'sign-in/1', 'hush-9b1c', 1)";
+        store.durable.execute(ends, []).unwrap();
         (path, store)
     }
 
@@ -856,7 +851,7 @@ mod tests {
         assert!(has_secrets(&path));
         drop(store);
         assert!(empty_secrets(&path).unwrap());
-        assert!(!has_secrets(&path) && !has(&path, "hush-4f2a"));
+        assert!(!has_secrets(&path) && !has(&path, "hush-"));
         assert!(empty_secrets(&path).unwrap());
         assert!(empty_secrets(&path.with_file_name("never.there")).unwrap());
         fs::write(&*path, "not a database").unwrap();

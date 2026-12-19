@@ -25,9 +25,11 @@ const STOPPED: &str = "the gateway stopped looking at that";
 
 fn most(of: Kind) -> Option<usize> {
     match of {
-        Kind::Skills => Some(4),
+        Kind::Skills | Kind::SignIns => Some(4),
         Kind::SkillPacks | Kind::Unknown => Some(2),
-        Kind::AgentSkills => None,
+        Kind::AgentSkills | Kind::FinishedSignIns | Kind::EndingSignIns | Kind::TriedConnectors => {
+            None
+        }
     }
 }
 
@@ -217,7 +219,7 @@ impl Asking {
 }
 
 pub struct Still {
-    holds: Option<Arc<()>>,
+    holds: Vec<Arc<()>>,
     waits_for: Vec<Asking>,
     wakes: Arc<Notify>,
 }
@@ -233,7 +235,7 @@ impl Still {
 
 impl Drop for Still {
     fn drop(&mut self) {
-        drop(self.holds.take());
+        self.holds.clear();
         self.wakes.notify_one();
     }
 }
@@ -242,6 +244,7 @@ pub struct Work<G> {
     slots: BTreeMap<Key, Slot<G>>,
     is_open: bool,
     held: Arc<()>,
+    held_kinds: BTreeMap<Kind, Arc<()>>,
     wakes: Arc<Notify>,
     changed: BTreeSet<Key>,
 }
@@ -252,6 +255,7 @@ impl<G> Default for Work<G> {
             slots: BTreeMap::new(),
             is_open: false,
             held: Arc::default(),
+            held_kinds: BTreeMap::new(),
             wakes: Arc::default(),
             changed: BTreeSet::new(),
         }
@@ -296,6 +300,14 @@ impl<G: Clone + 'static> Work<G> {
         if let Some(slot) = self.slots.get_mut(key).filter(|it| it.wanted.is_some()) {
             slot.is_due = true;
             (slot.at_ms, slot.failures) = (None, 0);
+            self.news_of(key.clone());
+        }
+    }
+
+    pub fn at(&mut self, key: &Key, at_ms: u64, now_ms: u64) {
+        if let Some(slot) = self.slots.get_mut(key).filter(|it| it.wanted.is_some()) {
+            (slot.at_ms, slot.last_ms) = (Some(at_ms), slot.last_ms.or(Some(now_ms)));
+            (slot.is_due, slot.failures) = (false, 0);
             self.news_of(key.clone());
         }
     }
@@ -381,10 +393,26 @@ impl<G: Clone + 'static> Work<G> {
             }
         }
         Still {
-            holds: Some(self.held.clone()),
+            holds: vec![self.held.clone()],
             waits_for,
             wakes: self.wakes.clone(),
         }
+    }
+
+    pub fn hold(&mut self, kinds: &[Kind]) -> Still {
+        let holds = kinds
+            .iter()
+            .map(|of| self.held_kinds.entry(*of).or_default().clone());
+        Still {
+            holds: holds.collect(),
+            waits_for: vec![],
+            wakes: self.wakes.clone(),
+        }
+    }
+
+    fn is_held(&self, of: Kind) -> bool {
+        let held = self.held_kinds.get(&of);
+        held.is_some_and(|held| Arc::strong_count(held) > 1)
     }
 
     pub fn wakes(&self) -> Arc<Notify> {
@@ -404,7 +432,7 @@ impl<G: Clone + 'static> Work<G> {
             }
             let at = slot.due_ms(self.is_open, now_ms);
             let at = at.filter(|at| *at <= now_ms);
-            if slot.asked.is_some() || at.is_some() {
+            if !self.is_held(key.of) && (slot.asked.is_some() || at.is_some()) {
                 due.push((slot.asked.is_none(), at, key.clone()));
             }
         }
@@ -462,7 +490,11 @@ impl<G: Clone + 'static> Work<G> {
             _ if slot.wanted.is_none() || !run.is_a_job => {}
             End::Stopped => slot.is_due = true,
             End::Did(did) => {
-                let is_over = did == Ok(Next::Never) && !slot.is_due && slot.asked.is_none();
+                let isnt_again = match &did {
+                    Ok(next) => *next == Next::Never,
+                    Err(failed) => failed.next == Some(Next::Never),
+                };
+                let is_over = isnt_again && !slot.is_due && slot.asked.is_none();
                 slot.rest_after(did, run.is_by_hand, now_ms);
                 if is_over {
                     slot.wanted = None;

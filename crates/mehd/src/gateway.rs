@@ -43,7 +43,6 @@ mod restarting;
 mod save;
 mod search;
 mod shared;
-mod sign_in;
 mod store;
 mod suspending;
 mod together;
@@ -76,7 +75,7 @@ use meh_link::{
     tls::GatewayCertificate,
 };
 use meh_proto::{
-    id::{ConnectorId, DeviceId, ProjectId, ThreadId},
+    id::{DeviceId, ProjectId, ThreadId},
     pr::{PrDetail, PrId},
     profile::Harness,
 };
@@ -136,7 +135,7 @@ pub enum GatewayError {
     #[error(transparent)]
     ChatGpt(#[from] chatgpt::Error),
     #[error(transparent)]
-    SignIn(#[from] sign_in::Error),
+    SignIn(#[from] components::connectors::SignInError),
     #[error("the gateway couldn't save that: {0}")]
     Store(#[from] StoreError),
     #[error("the gateway's key, certificate or secrets: {0}")]
@@ -181,7 +180,6 @@ struct Inner {
     newest_agents: agents::Newest,
     agents_wanted: Notify,
     icons: icons::Icons,
-    sign_ins: sign_in::SignIns,
     renewing: tokio::sync::Mutex<()>,
 }
 
@@ -213,12 +211,9 @@ struct Core {
     copies: copies::Copies,
     secrets: Secrets,
     new_keys: BTreeMap<String, ConnectorKey>,
-    signed_out: BTreeMap<ConnectorId, u64>,
-    still_open: connectors::still_open::StillOpen,
     asking_for_tools: connectors::tools::Asking,
     chatgpts: HashMap<DeviceId, chatgpt::Attempt>,
     githubs: HashMap<DeviceId, github::Attempt>,
-    signing_in: connectors::SigningIn,
     access: Access,
     expecting: Option<Expecting>,
     is_proven: bool,
@@ -307,8 +302,12 @@ impl Gateway {
         let prs = cards.collect();
         let held_icons = store.kept_or_dropped(icons::KIND)?;
         let rows = notifications::Rows::open(&store)?;
-        let mut parts = together::start::load(&store.begin(Keep::Soon)?, book, dir)?;
-        parts.connectors.keys = store.kept_or_dropped(components::connectors::KEY)?;
+        let parts = {
+            let tx = store.begin(Keep::Soon)?;
+            let parts = together::start::load(&tx, book, dir)?;
+            tx.commit().map_err(StoreError::from)?;
+            parts
+        };
         let newest = changes::newest(None, settings.state());
         let index = Index {
             state: settings.state().clone(),
@@ -336,8 +335,6 @@ impl Gateway {
         };
         let made_on = store.kept(new_projects::MADE_ON)?;
         let brought_by = store.kept(adding::BROUGHT_BY)?;
-        let signed_out = store.kept_or_dropped(connectors::signed_out::KIND)?;
-        let still_open = store.kept_or_dropped(connectors::still_open::KIND)?;
         let leftover = store.kept_or_dropped(agents::leftover::KIND)?;
         let builds = Builds::open(dir, &store)?;
         let receipts = Receipts::open(&store)?;
@@ -370,12 +367,9 @@ impl Gateway {
             copies: copies::Copies::default(),
             secrets,
             new_keys: BTreeMap::new(),
-            signed_out,
-            still_open,
             asking_for_tools: connectors::tools::Asking::default(),
             chatgpts: HashMap::new(),
             githubs: HashMap::new(),
-            signing_in: connectors::SigningIn::default(),
             access: Access::new(own, name.to_owned()),
             expecting: None,
             is_proven: false,
@@ -417,7 +411,6 @@ impl Gateway {
             agents_wanted: Notify::new(),
             icons: icons::Icons::new(icons, held_icons, gateway),
             github,
-            sign_ins: sign_in::SignIns::default(),
             renewing: Default::default(),
         });
         let gateway = Self(inner);
@@ -432,7 +425,6 @@ impl Gateway {
                 })?;
         }
         together::start::show(&mut gateway.core().view());
-        gateway.show_sign_ins(&mut gateway.core());
         gateway.show_icons(&mut gateway.core());
         Ok(gateway)
     }

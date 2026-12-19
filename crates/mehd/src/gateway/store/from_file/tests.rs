@@ -11,6 +11,7 @@ use super::{
 };
 use crate::{
     home::Home,
+    migrate,
     update::trial::{self, Trial},
 };
 use meh_link::{release::Version, shared::State};
@@ -28,6 +29,7 @@ const IN_USE: [&str; 7] = [
     "connector/01HF7YAT02EQHHP8JDZZR03DFK/KEY",
     "sign-in/01HF7YAT02EQHHP8JDZZR03DFK",
 ];
+const WITH_IT: usize = 14;
 const FULL: &str = "MEH_TEST_WITH_A_FULL_DISK";
 const OPENS: &str = "opens";
 const GOES_BACK: &str = "goes back";
@@ -200,6 +202,12 @@ fn each_stop() -> Vec<(&'static str, House)> {
     from_changes::step(&tx).unwrap();
     stop("between the steps");
     step(&tx).unwrap();
+    for later in &STEPS[WITH_IT..] {
+        match later {
+            migrate::Step::Sql(sql) => tx.execute_batch(sql).unwrap(),
+            migrate::Step::Code(step) => step(&tx).unwrap(),
+        }
+    }
     tx.pragma_update(None, "user_version", STEPS.len() as i64)
         .unwrap();
     stop("before the steps are kept");

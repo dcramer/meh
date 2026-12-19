@@ -3,7 +3,13 @@ GET    /v2/connectors/offers            admin    GetOffers
 DELETE /v2/connectors/{connector}       admin    RemoveConnector
 GET    /v2/connectors/{connector}       admin    GetConnector
 GET    /v2/connectors/{connector}/calls admin    GetConnectorCalls
+DELETE /v2/connectors/{connector}/secrets/{name} admin    RemoveConnectorKey
+PUT    /v2/connectors/{connector}/secrets/{name} admin    SetConnectorKey
 PUT    /v2/connectors/{connector}/server admin    ChangeConnector
+POST   /v2/connectors/{connector}/sign-in admin    StartSignIn
+POST   /v2/connectors/{connector}/sign-in/finish admin    FinishSignIn
+POST   /v2/connectors/{connector}/sign-out admin    SignOut
+POST   /v2/connectors/{connector}/try   admin    TryConnector
 DELETE /v2/devices/{device}             admin    RemoveDevice
 POST   /v2/devices/{device}/questions/{question}/settle admin    SettleQuestion
 POST   /v2/devices/{device}/replace     admin    ReplaceDevice

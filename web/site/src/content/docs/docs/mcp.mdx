@@ -85,8 +85,9 @@ it didn't say, what meh asked for.
 
 **Sign out** keeps the connector, also when its sign-in expired. The gateway forgets the sign-in and takes the token back from your
 devices, then asks the service to end its access. Until the service confirms that, the page says on all your devices that its access
-may still be live. If that stays, the service couldn't be reached or has no way to end it, so remove meh's access there. Signing in
-again doesn't end the old access: the next time you sign out, the page says it again.
+may still be live. If the service can't be reached, the gateway keeps asking for a day. If it stays after that, or the service has
+no way to end it, remove meh's access there. Signing in again doesn't end the old access: the next time you sign out, the page says
+it again.
 
 A device that's offline keeps its token until it's back or the token runs out. A thread that's running keeps its list of tools, and
 is told to sign in once it uses one. The connector then says **Signed out**, without the dot of one that waits for you.
@@ -97,7 +98,7 @@ is told to sign in once it uses one. The connector then says **Signed out**, wit
 failed, the line says why, such as an address that can't be reached, a program that isn't installed or a key that's refused. If a
 command stopped, the last 20 lines it printed are below it.
 
-A device learns this when you add the connector or a thread uses it. meh doesn't check in between. **Check again** asks every device
+A device learns this when you add the connector, sign in or change its key, or when a thread uses it. meh doesn't check in between. **Check again** asks every device
 that's online to connect and list the tools, and uses none of them. It gives up after 2 minutes. A device that's offline keeps what
 it said last.
 

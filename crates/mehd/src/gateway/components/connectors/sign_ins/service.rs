@@ -1,5 +1,8 @@
-use super::shared::signing_in::{comes_back_to_this_device, random};
-use crate::{now_ms, proxy::same_place_only};
+use crate::{
+    gateway::shared::signing_in::{comes_back_to_this_device, random},
+    now_ms,
+    proxy::same_place_only,
+};
 use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -8,11 +11,11 @@ use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, WWW_AUTHENTICATE};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, fmt, time::Duration};
 use url::{Host, Url};
 
-pub const NOT_OPEN: &str = "that sign-in isn't open any more. Start again";
 const MARGIN_MS: u64 = 20 * 60 * 1000;
+const SOONEST_MS: u64 = 60 * 1000;
 const LARGEST: usize = 256 * 1024;
 const STAYS_SIGNED_IN: &str = "offline_access";
 const LONGEST_SCOPE: usize = 4 * 1024;
@@ -46,7 +49,7 @@ pub struct Session {
     tokens: Option<Tokens>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct ClientAt {
     id: String,
     secret: Option<String>,
@@ -97,6 +100,16 @@ impl Session {
         })
     }
 
+    pub fn next_ms(&self, now: u64) -> Option<u64> {
+        let tokens = self.tokens.as_ref()?;
+        let ends = tokens.ends_ms?;
+        match &tokens.refresh {
+            None => Some(ends).filter(|ends| *ends > now),
+            Some(_) if ends > now + MARGIN_MS => Some(ends - MARGIN_MS),
+            Some(_) => Some(now + SOONEST_MS.max(ends.saturating_sub(now) / 2)),
+        }
+    }
+
     pub fn end(&mut self) {
         self.tokens = None;
     }
@@ -120,6 +133,7 @@ pub enum Ended {
     OnlyHere,
 }
 
+#[derive(Clone, PartialEq)]
 pub struct Attempt {
     server: String,
     issuer: String,
@@ -129,6 +143,12 @@ pub struct Attempt {
     redirect: String,
     scope: Option<String>,
     client: ClientAt,
+}
+
+impl fmt::Debug for Attempt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "a sign-in to {}", self.server)
+    }
 }
 
 struct Greeting {
@@ -208,17 +228,24 @@ impl Granted {
     }
 }
 
-pub struct SignIns {
+#[derive(Clone, Debug)]
+pub struct Services {
     http: reqwest::Client,
 }
 
-impl Default for SignIns {
+impl PartialEq for Services {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Default for Services {
     fn default() -> Self {
         Self::through(meh_link::tls::internet())
     }
 }
 
-impl SignIns {
+impl Services {
     fn through(http: reqwest::ClientBuilder) -> Self {
         let http = http
             .timeout(Duration::from_secs(30))
@@ -776,11 +803,11 @@ mod tests {
 
     const ELSEWHERE: &str = "mcp.example";
 
-    fn sign_ins_that_reach_elsewhere() -> SignIns {
+    fn sign_ins_that_reach_elsewhere() -> Services {
         let http = meh_link::tls::internet()
             .tls_danger_accept_invalid_certs(true)
             .resolve(ELSEWHERE, ([127, 0, 0, 1], 0).into());
-        SignIns::through(http)
+        Services::through(http)
     }
 
     fn server_at(at: String, change: impl FnOnce(&mut Server)) -> (Server, Router) {
@@ -826,7 +853,7 @@ mod tests {
     #[tokio::test]
     async fn signing_in_and_staying_signed_in() {
         let server = serve(|_| {}).await;
-        let sign_ins = SignIns::default();
+        let sign_ins = Services::default();
         let address = format!("{}/mcp", server.at);
         let (url, attempt) = sign_ins.begin(&address, REDIRECT.into()).await.unwrap();
         let url = Url::parse(&url).unwrap();
@@ -859,7 +886,7 @@ mod tests {
     }
 
     async fn signed_in_to(server: &Server) -> Session {
-        let sign_ins = SignIns::default();
+        let sign_ins = Services::default();
         let address = format!("{}/mcp", server.at);
         let (_, attempt) = sign_ins.begin(&address, REDIRECT.into()).await.unwrap();
         let back = format!("{REDIRECT}?code=c0de&state={}", attempt.state);
@@ -897,7 +924,7 @@ mod tests {
             let server = serve(|server| server.grants = grants.clone()).await;
             let mut session = first.clone();
             session.client.token_endpoint = format!("{}/token", server.at);
-            SignIns::default().renew(&mut session).await.unwrap();
+            Services::default().renew(&mut session).await.unwrap();
             assert_eq!(session.scopes(), kept);
             assert_eq!(session.since_ms, Some(since), "renewing isn't signing in");
         }
@@ -913,7 +940,7 @@ mod tests {
         }
         let mut old = Session::read(&kept.to_string()).unwrap();
         assert_eq!(old.access(), Some("access-1"));
-        SignIns::default().renew(&mut old).await.unwrap();
+        Services::default().renew(&mut old).await.unwrap();
         assert_eq!((old.since_ms, old.scopes()), (None, vec![]));
     }
 
@@ -922,7 +949,7 @@ mod tests {
         let ends = async |also: Value| {
             let server = serve(|server| server.also_says = also).await;
             let session = signed_in_to(&server).await;
-            SignIns::default().revoke(&session).await.ok()
+            Services::default().revoke(&session).await.ok()
         };
         let here = serve(|_| {}).await;
         let offers = json!({"revocation_endpoint": format!("{}/revoke", here.at)});
@@ -933,7 +960,7 @@ mod tests {
         assert_eq!(ends(offers).await, None);
         let mut over = signed_in_to(&here).await;
         over.end();
-        let ended = SignIns::default().revoke(&over).await.unwrap();
+        let ended = Services::default().revoke(&over).await.unwrap();
         assert_eq!(ended, Ended::There, "there was nothing left to end");
     }
 
@@ -1012,7 +1039,7 @@ mod tests {
     #[tokio::test]
     async fn an_answer_from_elsewhere_is_refused() {
         let server = serve(|_| {}).await;
-        let sign_ins = SignIns::default();
+        let sign_ins = Services::default();
         let address = format!("{}/mcp", server.at);
         for wrong in ["code=c&state=other", "code=c"] {
             let (_, attempt) = sign_ins.begin(&address, REDIRECT.into()).await.unwrap();
@@ -1028,7 +1055,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_sign_in_asks_to_stay_where_it_can() {
-        let sign_ins = SignIns::default();
+        let sign_ins = Services::default();
         for (challenge, listed, asked) in [
             (
                 "read",
@@ -1064,7 +1091,7 @@ mod tests {
     #[tokio::test]
     async fn a_server_that_says_hello_to_anybody_can_still_have_a_sign_in() {
         let server = serve(|_| {}).await;
-        let sign_ins = SignIns::default();
+        let sign_ins = Services::default();
         let begin = async |path: &str| {
             let address = format!("{}{path}", server.at);
             let begun = sign_ins.begin(&address, REDIRECT.into()).await;
@@ -1083,7 +1110,7 @@ mod tests {
 
     #[tokio::test]
     async fn what_a_server_says_badly_counts_as_not_said() {
-        let sign_ins = SignIns::default();
+        let sign_ins = Services::default();
         let server = serve(|server| {
             server.also_says = json!({
                 "authorization_response_iss_parameter_supported": "true",
@@ -1119,7 +1146,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_answer_has_to_name_its_issuer_exactly() {
-        let sign_ins = SignIns::default();
+        let sign_ins = Services::default();
         let quiet = serve(|_| {}).await;
         let named = json!({"authorization_response_iss_parameter_supported": true});
         let named = serve(|server| server.also_says = named).await;
@@ -1149,7 +1176,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_server_that_isnt_safe_to_sign_in_to_is_refused() {
-        let sign_ins = SignIns::default();
+        let sign_ins = Services::default();
         let begin = async |address: String, redirect: &str| {
             let begun = sign_ins.begin(&address, redirect.into()).await;
             begun.map(drop).map_err(|error| error.to_string())

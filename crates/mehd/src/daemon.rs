@@ -171,6 +171,7 @@ impl Daemon {
                 keep("looking for newer agents", move || {
                     checking.clone().watch_agents()
                 });
+                let still = Arc::new(Mutex::new(Some(gateway.holds_sign_ins())));
                 let working = gateway.clone();
                 keep("working in the background", move || working.clone().works());
                 keep("sending notifications", move || {
@@ -185,7 +186,7 @@ impl Daemon {
                 keep("finishing a move", move || {
                     let (hosting, its_home) = (hosting.clone(), its_home.clone());
                     let (taken, before) = (taken.clone(), before.clone());
-                    let is_kept = is_kept.clone();
+                    let (is_kept, still) = (is_kept.clone(), still.clone());
                     async move {
                         if let Some(taken) = taken {
                             moving_out::settle_in(&hosting, &taken).await;
@@ -196,6 +197,7 @@ impl Daemon {
                             return;
                         }
                         is_kept.proven().await;
+                        drop(still.lock().unwrap().take());
                         keep("renewing sign-ins", move || {
                             http::renew_sign_ins(hosting.clone())
                         });

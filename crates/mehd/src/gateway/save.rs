@@ -2,7 +2,7 @@ use super::{
     Core, Gateway, Result, StoreError,
     base::{
         Board, Keep, Tx, Work,
-        secrets::{self, StagedSecrets},
+        secrets::{self, Secrets, StagedSecrets},
     },
     changes,
     components::{agents, connectors, skills, usage},
@@ -124,6 +124,10 @@ impl<'a> Step<'a> {
 
     pub fn edit<T>(&mut self, edit: impl FnOnce(&mut shared::State) -> Result<T>) -> Result<T> {
         self.settings.edit(edit)
+    }
+
+    pub fn has_secret(&self, name: &str) -> bool {
+        self.secrets.called(name).is_some()
     }
 
     pub fn secrets(&mut self) -> &mut StagedSecrets<'a> {
@@ -248,6 +252,7 @@ pub struct View<'a> {
     work: &'a mut Work<Gateway>,
     github: &'a GitHub,
     access: &'a mut Access,
+    secrets: &'a Secrets,
 }
 
 impl View<'_> {
@@ -269,6 +274,14 @@ impl View<'_> {
 
     pub fn github(&self) -> &GitHub {
         self.github
+    }
+
+    pub fn secrets(&self) -> &Secrets {
+        self.secrets
+    }
+
+    pub fn own(&self) -> DeviceId {
+        self.access.own()
     }
 
     pub fn is_the_gateway(&self) -> bool {
@@ -447,8 +460,11 @@ impl Core {
         }
         if went.are_new_settings() {
             self.show_settings();
-            follow::follow(&mut self.view());
+            follow::settings(&mut self.view());
         }
+        self.keep_new_keys();
+        self.forget_unused_new_keys();
+        follow::follow(&mut self.view());
         if let Some(gateway) = &gateway {
             gateway.follow_whats_not_redone(self, went);
         }
@@ -462,6 +478,7 @@ impl Core {
             work: &mut self.work,
             github: &self.github,
             access: &mut self.access,
+            secrets: &self.secrets,
         }
     }
 }

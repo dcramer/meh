@@ -2,17 +2,15 @@
 mod tests;
 
 use super::{
-    State,
+    keys::{self, NewSecret},
     offers::{self, Taken},
     servers::{as_listed, as_sent, free_name, read},
+    trying,
 };
 use crate::{
     gateway::{
         Gateway, GatewayError, Keep, Result, Step, View,
-        base::{
-            db,
-            secrets::{Given, SecretId},
-        },
+        base::secrets::{Given, SecretId},
         shared::access::Caller,
     },
     now_ms,
@@ -28,7 +26,6 @@ use meh_link::{
 use meh_proto::id::ConnectorId;
 use std::collections::BTreeSet;
 
-pub(in crate::gateway) const KEY: &str = "connector_key";
 const LONGEST_NAME_OF_A_KEY: usize = 200;
 
 struct New {
@@ -39,13 +36,6 @@ struct New {
     keys: Vec<NewSecret>,
 }
 
-struct NewSecret {
-    name: String,
-    value: String,
-    is: ConnectorKey,
-    given: Given,
-}
-
 pub async fn add_connector(gateway: Gateway, caller: Caller, asked: AddConnector) -> Result<Added> {
     let id = asked.connector;
     if let Some(next) = gateway.with(|core| next_of(&core.view(), id)) {
@@ -54,10 +44,11 @@ pub async fn add_connector(gateway: Gateway, caller: Caller, asked: AddConnector
     let new = what_is_new(&gateway, &caller, &asked).await?;
     let caller = gateway.lets_in(caller.device(), &[Scope::Admin])?;
     gateway.with(|core| {
-        core.act(&caller, Keep::ForSure, |step| {
-            let next = add(step, &asked, new)?;
-            Ok(Added { next })
-        })
+        let next = core.act(&caller, Keep::ForSure, |step| add(step, &asked, new))?;
+        if next != Next::SignIn {
+            trying::again(&mut core.view(), &caller, id);
+        }
+        Ok(Added { next })
     })
 }
 
@@ -193,15 +184,7 @@ fn with_what_was_given(new: New, key: Option<&NewKey>) -> Result<New> {
     let value = as_sent(&server, &secret, value.to_owned());
     let mut keys = new.keys;
     keys.retain(|its| its.name != secret);
-    keys.push(NewSecret {
-        name: secret,
-        value,
-        is: ConnectorKey {
-            since_ms: Some(now_ms()),
-            ..ConnectorKey::default()
-        },
-        given: Given::ByYou,
-    });
+    keys.push(NewSecret::by_you(secret, value, now_ms()));
     Ok(New {
         server,
         keys,
@@ -267,21 +250,7 @@ fn add(step: &mut Step, asked: &AddConnector, new: New) -> Result<Next> {
         group: group.or_else(|| asked.group.clone()),
     })?;
     for key in keys {
-        keep_key(step, connector, key)?;
+        keys::keep(step, connector, key)?;
     }
     Ok(next)
-}
-
-fn keep_key(step: &mut Step, connector: ConnectorId, key: NewSecret) -> Result<()> {
-    let NewSecret {
-        name,
-        value,
-        is,
-        given,
-    } = key;
-    let id = SecretId::Connector { connector, name };
-    step.secrets().set(&id, value, Some(given))?;
-    db::keep(step.tx(), KEY, &id, Some(&is))?;
-    step.change(move |state: &mut State| drop(state.keys.insert(id.to_string(), is)));
-    Ok(())
 }

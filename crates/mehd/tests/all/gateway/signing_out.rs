@@ -3,7 +3,10 @@ use super::{
     tracker::Tracker, until,
 };
 use meh_link::{
-    api::{Index, News, SignedOut},
+    api::{
+        Index, News,
+        connectors::{SignOut, SignedOut},
+    },
     client::{Client, ClientError, Stream},
     shared::McpServer,
 };
@@ -23,6 +26,7 @@ impl Bench {
     async fn new() -> Self {
         let tracker = Tracker::start().await;
         let remote = remote_in(Net::new().await).await;
+        remote.net.works();
         let (news, index) = remote.ready().await;
         let id = ConnectorId::made_at(1);
         let server = McpServer::Http {
@@ -98,9 +102,8 @@ impl Bench {
     }
 }
 
-async fn sign_out(app: &Client, id: ConnectorId) -> Result<SignedOut, ClientError> {
-    let path = format!("/v1/connectors/{id}/sign-out");
-    app.post(&path, &json!(null)).await
+async fn sign_out(app: &Client, connector: ConnectorId) -> Result<SignedOut, ClientError> {
+    app.ask(SignOut { connector }).await
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -116,17 +119,14 @@ async fn signing_out_keeps_the_connector_and_takes_its_token_from_every_thread()
     assert!(refused.contains("only a client can"), "{refused}");
     assert!(bench.is_signed_in());
 
-    assert!(!bench.sign_out().await.may_still_be_let_in);
+    assert!(!bench.sign_out().await.may_still_be_live);
     bench.until_signed_in(false).await;
     assert!(bench.index.signed_out.contains(&bench.id));
     bench.until_a_thread_has_it(thread, false).await;
     assert!(bench.index.state.connectors.contains_key(&bench.id));
     assert!(!bench.keeps_tokens());
     assert_eq!(bench.tracker.seen.lock().unwrap().revoked, ["refresh-1"]);
-    assert!(
-        !bench.sign_out().await.may_still_be_let_in,
-        "nothing's left"
-    );
+    assert!(!bench.sign_out().await.may_still_be_live, "nothing's left");
 
     sign_in_to(&bench.remote.app, bench.id).await;
     bench.until_a_thread_has_it(thread, true).await;
@@ -159,14 +159,14 @@ async fn signing_out_works_and_says_so_when_the_service_cant_be_told() {
     assert!(bench.index.may_still_be_let_in.contains(&bench.id));
     assert!(bench.is_remembered_to_be_let_in(), "before it's asked");
     held.goes_on();
-    assert!(leaving.await.unwrap().may_still_be_let_in);
+    assert!(leaving.await.unwrap().may_still_be_live);
     assert!(bench.may_still_be_let_in() && bench.is_remembered_to_be_let_in());
 
     bench.revokes(true);
     sign_in_to(&bench.remote.app, bench.id).await;
     bench.until_signed_in(true).await;
     assert!(bench.may_still_be_let_in(), "a new one doesn't end the old");
-    assert!(bench.sign_out().await.may_still_be_let_in);
+    assert!(bench.sign_out().await.may_still_be_live);
     assert_eq!(bench.tracker.seen.lock().unwrap().revoked, ["refresh-2"]);
 
     change(&bench.remote.app, [Op::ConnectorGone { id: bench.id }]).await;
@@ -216,7 +216,7 @@ async fn a_sign_in_that_was_under_way_doesnt_outlast_signing_out() {
         async move { finish_signing_in_to(&app, id, &back).await }
     });
     held.arrives().await;
-    assert!(bench.sign_out().await.may_still_be_let_in);
+    assert!(bench.sign_out().await.may_still_be_live);
     held.goes_on();
     let refused = finishes.await.unwrap().unwrap_err().to_string();
     assert!(refused.contains("signed out"), "{refused}");
@@ -250,7 +250,7 @@ async fn a_renewal_that_was_under_way_doesnt_outlast_signing_out() {
     let gateway = bench.remote.net.gateway.clone();
     let renews = tokio::spawn(async move { gateway.renew_sign_ins().await });
     held.arrives().await;
-    assert!(bench.sign_out().await.may_still_be_let_in);
+    assert!(bench.sign_out().await.may_still_be_live);
     held.goes_on();
     renews.await.unwrap();
     bench.until_revoked("refresh-2").await;
@@ -277,7 +277,7 @@ async fn one_of_several_that_cant_be_ended_is_enough() {
 
     bench.revokes(true);
     sign_in_to(&bench.remote.app, bench.id).await;
-    assert!(bench.sign_out().await.may_still_be_let_in);
+    assert!(bench.sign_out().await.may_still_be_live);
 }
 
 #[tokio::test(flavor = "multi_thread")]

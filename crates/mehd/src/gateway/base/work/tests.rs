@@ -367,3 +367,51 @@ fn downloads_wait_for_room_and_devices_that_may_never_answer_take_none() {
     office.wants("a", None);
     assert_eq!(office.begins(), ["a"]);
 }
+
+#[test]
+fn a_kind_thats_held_waits_while_others_go_on() {
+    let mut office = Office::new();
+    office.wants("a", None);
+    let other = Job {
+        key: Key::new(Kind::SkillPacks, "x"),
+        ..job("", None)
+    };
+    office.work.want(other, counts);
+    let still = office.work.hold(&[Kind::Skills]);
+    let another = office.work.hold(&[Kind::Skills]);
+    assert_eq!(office.begins(), ["x"]);
+    drop(still);
+    assert!(office.begins().is_empty(), "both have to let go");
+    drop(another);
+    assert_eq!(office.begins(), ["a"]);
+}
+
+#[test]
+fn one_can_be_put_off_to_a_time_before_it_ever_ran() {
+    let mut office = Office::new();
+    office.wants("a", None);
+    let later = START + 7 * MINUTE;
+    office.work.at(&key("a"), later, START);
+    office.work.at(&key("nobody wants it"), later, START);
+    assert!(office.begins().is_empty());
+    office.now_ms = later;
+    assert_eq!(office.begins(), ["a"]);
+    let at = START + 20 * MINUTE;
+    office.ends("a", Ok(Next::At(at)));
+    office.work.at(&key("a"), later + MINUTE, later);
+    office.now_ms = later + MINUTE;
+    assert_eq!(office.begins(), ["a"]);
+}
+
+#[test]
+fn one_that_failed_for_good_goes() {
+    let mut office = Office::new();
+    office.wants("a", None);
+    assert_eq!(office.begins(), ["a"]);
+    let failed = Failed {
+        why: "no".into(),
+        next: Some(Next::Never),
+    };
+    office.ends("a", Err(failed));
+    assert!(office.work.slots.is_empty());
+}

@@ -6,11 +6,9 @@ use meh_link::{
         Endpoint, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
         FoundAccount, GitHubRepository, Index, Input, MoveGateway, Moved, NewAccount, NewCode,
         NewestAgent, News, OfferBuilds, Offered, Open, ProjectSource, PutAway, SetSecret, Sight,
-        SignInStarted, SignedOut, SkillsThere, StartChatGpt, StartSignIn, StartThread,
-        TerminalChunk, ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, WantCode,
-        WantSkills, WhichAgent, Whose, WorkerCommand,
-        connectors::{AddConnector, Added},
-        for_thread, for_worker,
+        SignInStarted, SkillsThere, StartChatGpt, StartSignIn, StartThread, TerminalChunk,
+        ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, WantCode, WantSkills,
+        WhichAgent, Whose, WorkerCommand, for_thread, for_worker,
         members::Leave,
         order,
         skills::{CheckSkills, GetProjectSkills, GetThreadSkills, On, UpdateSkills},
@@ -543,11 +541,7 @@ impl Link {
     }
 
     pub fn set_now(&self, asked: impl Endpoint<Answer = ()> + Clone) -> Asked<()> {
-        let client = self.client.clone();
-        self.run(async move {
-            let set = client.ask_again(&asked).await;
-            set.map_err(|error| name_an_older_gateway(error, client.paired()))
-        })
+        self.ask_again(asked)
     }
 
     pub fn add_project(&self, from: ProjectSource) -> Asked<ProjectId> {
@@ -801,48 +795,17 @@ impl Link {
         self.post(path, SetSecret { name, value })
     }
 
-    pub fn set_connector_secret(
-        &self,
-        connector: ConnectorId,
-        name: String,
-        value: String,
-    ) -> Asked<()> {
-        let path = format!("/v1/connectors/{connector}/secrets");
-        self.post(path, SetSecret { name, value })
-    }
-
-    pub fn add_connector(&self, asked: AddConnector) -> Asked<Added> {
+    pub fn ask_again<E: Endpoint + Clone>(&self, asked: E) -> Asked<E::Answer> {
         let client = self.client.clone();
         self.run(async move {
-            let added = client.ask_again(&asked).await;
-            added.map_err(|error| name_an_older_gateway(error, client.paired()))
+            let answer = client.ask_again(&asked).await;
+            answer.map_err(|error| name_an_older_gateway(error, client.paired()))
         })
-    }
-
-    pub fn try_connector(
-        &self,
-        connector: ConnectorId,
-    ) -> Asked<<order::LookAtConnector as Request>::Reply> {
-        self.post(format!("/v1/connectors/{connector}/look"), ())
     }
 
     pub fn tools_of(&self, connector: ConnectorId) -> Asked<ConnectorTools> {
         let client = self.client.clone();
         self.run(async move { client.get(&tools::path(connector)).await })
-    }
-
-    pub fn begin_sign_in(&self, connector: ConnectorId, redirect: String) -> Asked<SignInStarted> {
-        let path = format!("/v1/connectors/{connector}/sign-in");
-        self.post(path, StartSignIn { redirect })
-    }
-
-    pub fn finish_sign_in(&self, connector: ConnectorId, back: String) -> Asked<()> {
-        let path = format!("/v1/connectors/{connector}/sign-in/finish");
-        self.post(path, FinishSignIn { back })
-    }
-
-    pub fn sign_out_of_connector(&self, connector: ConnectorId) -> Asked<SignedOut> {
-        self.post(format!("/v1/connectors/{connector}/sign-out"), ())
     }
 
     pub fn begin_github(&self, redirect: String) -> Asked<SignInStarted> {

@@ -31,8 +31,10 @@ use meh_client::{
 use meh_desktop::browser::Door;
 use meh_link::{
     api::{
+        Hidden,
         connectors::{
-            AddConnector, AddFrom, Added, ChangeConnector, NewKey, Next, RemoveConnector,
+            AddConnector, AddFrom, Added, FinishSignIn, NewKey, Next, RemoveConnector,
+            SetConnectorKey, StartSignIn, TryConnector,
         },
         settings::{Change, Named},
     },
@@ -60,7 +62,6 @@ pub struct State {
     unsure: Option<(AddFrom, ConnectorId)>,
     trying: BTreeMap<ConnectorId, Task<()>>,
     signing_in: BTreeMap<ConnectorId, SigningIn>,
-    refused: BTreeMap<ConnectorId, String>,
     signing_out: BTreeSet<ConnectorId>,
     just_added: Vec<JustAdded>,
     pointed: Option<Pointed>,
@@ -80,7 +81,6 @@ impl State {
             tools: self.tools.start_over(),
             calls: self.calls.start_over(),
             shows_scopes: false,
-            refused: BTreeMap::new(),
             just_added: vec![],
             pointed: None,
             still: Still::default(),
@@ -89,11 +89,10 @@ impl State {
     }
 
     fn problems_of(&self, it: &Connector) -> Vec<String> {
-        if self.is_tried(it) || it.wants_sign_in.is_some() {
-            return vec![];
+        match self.is_tried(it) || it.wants_sign_in.is_some() {
+            true => vec![],
+            false => it.problems.clone(),
         }
-        let refused = self.refused.get(&it.id).filter(|_| it.problems.is_empty());
-        it.problems.iter().chain(refused).cloned().collect()
     }
 
     fn is_tried(&self, it: &Connector) -> bool {
@@ -244,7 +243,7 @@ impl Shell {
         content
     }
 
-    fn check_again(&mut self, id: ConnectorId, window: &mut Window, cx: &mut Context<Self>) {
+    fn check_again(&mut self, id: ConnectorId, cx: &mut Context<Self>) {
         self.fields.connectors.page.may_ask_again();
         self.fields.connectors.tools.may_ask_again();
         self.fields.connectors.calls.may_ask_again();
@@ -252,7 +251,7 @@ impl Shell {
         self.learn_tools(cx);
         self.learn_calls(cx);
         if !self.fields.connectors.is_busy_with(id) {
-            self.try_connector_after(id, std::future::ready(Ok(())), window, cx);
+            self.try_connector(id, cx);
         }
     }
 
@@ -289,7 +288,7 @@ impl Shell {
             words: typed.to_owned(),
         };
         let id = self.fields.connectors.id_for(&from);
-        let asked = link.add_connector(AddConnector {
+        let asked = link.ask_again(AddConnector {
             connector: id,
             from: from.clone(),
             group,
@@ -361,7 +360,7 @@ impl Shell {
         };
         let id = self.fields.connectors.id_for(&from);
         let signs_in = offer.signs_in() && key.is_none();
-        let asked = link.add_connector(AddConnector {
+        let asked = link.ask_again(AddConnector {
             connector: id,
             from: from.clone(),
             group: group.clone(),
@@ -413,41 +412,20 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ready = std::future::ready(Ok(()));
-        match next {
-            Next::SignIn => self.sign_in_after(id, ready, window, cx),
-            _ => self.try_connector_after(id, ready, window, cx),
+        if *next == Next::SignIn {
+            self.sign_in(id, window, cx);
         }
     }
 
-    fn try_connector_after(
-        &mut self,
-        id: ConnectorId,
-        before: impl Future<Output = Result<(), ClientError>> + 'static,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn try_connector(&mut self, id: ConnectorId, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
-        let work = cx.spawn_in(window, async move |shell, cx| {
-            let prepared = before.await;
-            let tried = match prepared {
-                Ok(()) => Ok(link.try_connector(id).await),
-                Err(error) => Err(error),
-            };
+        let work = cx.spawn(async move |shell, cx| {
+            let _ = link.ask(TryConnector { connector: id }).await;
             let _ = shell.update(cx, |shell, cx| {
                 shell.fields.connectors.trying.remove(&id);
-                match tried {
-                    Ok(_) => {}
-                    Err(error) => {
-                        let its = &mut shell.fields.connectors;
-                        its.refused.insert(id, NOT_SET_UP.to_owned());
-                        shell.failed(NOT_SET_UP, &error.to_string(), cx);
-                    }
-                }
                 cx.notify();
             });
         });
-        self.fields.connectors.refused.remove(&id);
         self.fields.connectors.trying.insert(id, work);
         cx.notify();
     }
@@ -463,58 +441,38 @@ impl Shell {
         if is_busy || !connectors.contains_key(&id) {
             return;
         }
-        self.sign_in_after(id, std::future::ready(Ok(())), window, cx);
+        self.sign_in(id, window, cx);
     }
 
-    fn sign_in_after(
-        &mut self,
-        id: ConnectorId,
-        before: impl Future<Output = Result<(), ClientError>> + 'static,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn sign_in(&mut self, id: ConnectorId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
-        let it = self.hub.read(cx).index.state.connectors.get(&id).cloned();
+        let it = self.hub.read(cx).index.state.connectors.get(&id);
         let mut added = self.fields.connectors.just_added.iter();
         let offer = added
             .find(|it| it.id == id)
             .and_then(|it| it.offer.as_ref());
-        let name = match (&it, offer) {
+        let name = match (it, offer) {
             (Some(it), _) => it.name.clone(),
             (None, Some(offer)) => offer.name.clone(),
             (None, None) => "that connector".to_owned(),
         };
-        let signs_in = it.and_then(|it| signing_in(&it.server));
-        let signs_in = signs_in.map(|server| ChangeConnector {
-            connector: id,
-            server,
-        });
         let work = cx.spawn_in(window, async move |shell, cx| {
-            let done = match before.await {
-                Err(error) => Err((NOT_SET_UP.to_owned(), said(error))),
-                Ok(()) => {
-                    let failed = format!("Couldn't sign in to {name}");
-                    let work = async {
-                        let (door, page) = open_the_browser(&link, id).await?;
-                        let _ = shell.update(cx, |shell, cx| {
-                            cx.open_url(&page);
-                            if let Some(it) = shell.fields.connectors.signing_in.get_mut(&id) {
-                                it.is_in_browser = true;
-                            }
-                            cx.notify();
-                        });
-                        come_back(&link, id, door, signs_in).await
-                    };
-                    work.await.map_err(|error| (failed, error))
-                }
-            };
-            let _ = shell.update_in(cx, |shell, window, cx| {
-                shell.fields.connectors.signing_in.remove(&id);
-                match done {
-                    Ok(()) => {
-                        shell.try_connector_after(id, std::future::ready(Ok(())), window, cx);
+            let work = async {
+                let (door, page) = open_the_browser(&link, id).await?;
+                let _ = shell.update(cx, |shell, cx| {
+                    cx.open_url(&page);
+                    if let Some(it) = shell.fields.connectors.signing_in.get_mut(&id) {
+                        it.is_in_browser = true;
                     }
-                    Err((what, error)) => shell.failed(&what, &error, cx),
+                    cx.notify();
+                });
+                come_back(&link, id, door).await
+            };
+            let done = work.await;
+            let _ = shell.update(cx, |shell, cx| {
+                shell.fields.connectors.signing_in.remove(&id);
+                if let Err(error) = done {
+                    shell.failed(format!("Couldn't sign in to {name}"), &error, cx);
                 }
                 cx.notify();
             });
@@ -541,8 +499,8 @@ impl Shell {
         let mut lines = vec![];
         let it = connectors::row(index, id, &connector);
         if !devices::are_shown(&it) {
-            lines.push(Line::new("Check again", move |shell, window, cx| {
-                shell.check_again(id, window, cx)
+            lines.push(Line::new("Check again", move |shell, _, cx| {
+                shell.check_again(id, cx)
             }));
         }
         for act in it.in_the_menu {
@@ -599,10 +557,10 @@ impl Shell {
 
     fn add_connector_key(&mut self, id: ConnectorId, window: &mut Window, cx: &mut Context<Self>) {
         let connectors = &self.hub.read(cx).index.state.connectors;
-        let Some(Known { name, server, .. }) = connectors.get(&id).cloned() else {
+        let Some(Known { server, .. }) = connectors.get(&id) else {
             return;
         };
-        let (title, usual) = match &server {
+        let (title, usual) = match server {
             McpServer::Command { .. } => (
                 "Which environment variable? Something like LINEAR_API_KEY.",
                 "",
@@ -613,12 +571,7 @@ impl Shell {
             title,
             usual,
             "Continue",
-            move |shell, typed, window, cx| {
-                let (server, secret) = with_key(&name, server.clone(), typed);
-                let connector = id;
-                shell.change(ChangeConnector { connector, server }, cx);
-                shell.set_connector_secret(id, secret, window, cx);
-            },
+            move |shell, name, window, cx| shell.set_connector_secret(id, name, window, cx),
             window,
             cx,
         );
@@ -636,21 +589,27 @@ impl Shell {
                 "What's {}? Your gateway keeps it for every device that needs it.",
                 servers::quoted(&name)
             ),
-            move |shell, value, _, cx| {
-                let Some(link) = shell.link(cx) else {
-                    return Answer::Done;
-                };
-                Answer::Waits(Wait {
-                    on: link.set_connector_secret(id, name.clone(), value),
-                    to: format!("save {name}"),
-                    then: then(move |shell, window, cx| {
-                        shell.try_connector_after(id, std::future::ready(Ok(())), window, cx)
-                    }),
-                })
-            },
+            move |shell, value, _, cx| shell.saves_key(id, name.clone(), value, cx),
             window,
             cx,
         );
+    }
+
+    fn saves_key(&self, id: ConnectorId, name: String, value: String, cx: &App) -> Answer {
+        let Some(link) = self.link(cx) else {
+            return Answer::Done;
+        };
+        let to = format!("save {name}");
+        let key = SetConnectorKey {
+            connector: id,
+            name,
+            value: Hidden(value),
+        };
+        Answer::Waits(Wait {
+            on: link.ask_again(key),
+            to,
+            then: then(|_, _, _| {}),
+        })
     }
 }
 
@@ -663,64 +622,24 @@ fn inside_github(github: &GitHub) -> String {
     all.collect::<Vec<_>>().join(" ")
 }
 
-fn signing_in(server: &McpServer) -> Option<McpServer> {
-    match server {
-        McpServer::Http {
-            url,
-            secrets,
-            sign_in: false,
-        } => Some(McpServer::Http {
-            url: url.clone(),
-            secrets: secrets.clone(),
-            sign_in: true,
-        }),
-        _ => None,
-    }
-}
-
-fn with_key(name: &str, mut server: McpServer, typed: String) -> (McpServer, String) {
-    let secret = match &mut server {
-        McpServer::Command { secrets, .. } => {
-            if !secrets.contains(&typed) {
-                secrets.push(typed.clone());
-            }
-            typed
-        }
-        McpServer::Http {
-            secrets, sign_in, ..
-        } => {
-            *sign_in = false;
-            let held = format!("{name} {typed}");
-            secrets.insert(typed, held.clone());
-            held
-        }
-    };
-    (server, secret)
-}
-
 async fn open_the_browser(link: &Link, id: ConnectorId) -> Result<(Door, String), String> {
     let door = link.run(async { Ok(Door::open().await) }).await;
     let door = door.map_err(said)?.map_err(lost)?;
-    let begun = link.begin_sign_in(id, door.redirect()).await;
-    Ok((door, begun.map_err(said)?.url))
+    let begun = link.ask(StartSignIn {
+        connector: id,
+        redirect: door.redirect(),
+    });
+    Ok((door, begun.await.map_err(said)?.url))
 }
 
-async fn come_back(
-    link: &Link,
-    id: ConnectorId,
-    door: Door,
-    signs_in: Option<ChangeConnector>,
-) -> Result<(), String> {
+async fn come_back(link: &Link, id: ConnectorId, door: Door) -> Result<(), String> {
     let back = link.run(async { Ok(door.wait().await) }).await;
     let back = back.map_err(said)?.map_err(lost)?;
-    if let Some(change) = signs_in {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the sign-in after it needs it done"
-        )]
-        link.set_now(change).await.map_err(said)?;
-    }
-    link.finish_sign_in(id, back).await.map_err(said)
+    let finish = FinishSignIn {
+        connector: id,
+        back: Hidden(back),
+    };
+    link.ask_again(finish).await.map_err(said)
 }
 
 fn said(error: ClientError) -> String {
@@ -799,27 +718,5 @@ mod tests {
             state.adding.insert(other, Adding { _work, signs_in });
             assert_eq!(state.how_far_it_is(other), signs_in.then_some(OPENING));
         }
-    }
-
-    #[test]
-    fn a_key_takes_the_place_of_a_sign_in() {
-        let server = McpServer::Http {
-            url: "https://mcp.linear.app/mcp".into(),
-            secrets: BTreeMap::new(),
-            sign_in: true,
-        };
-        let (server, secret) = with_key("linear", server, "Authorization".into());
-        assert_eq!(secret, "linear Authorization");
-        assert_eq!(signing_in(&server).map(|_| ()), Some(()));
-        let McpServer::Http {
-            secrets, sign_in, ..
-        } = server
-        else {
-            unreachable!()
-        };
-        assert_eq!(
-            (secrets["Authorization"].as_str(), sign_in),
-            (secret.as_str(), false)
-        );
     }
 }
