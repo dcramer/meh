@@ -3,15 +3,18 @@ use meh_link::{
     answer::Request,
     api::{
         AddProfiles, AddProject, AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ChatGptStarted,
-        Endpoint, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
-        FoundAccount, GitHubRepository, Index, Input, MoveGateway, Moved, NewAccount, NewCode,
+        Endpoint, ErrorCode, Expect, Expected, FinishChatGpt, ForThread, FoundAccount,
+        GitHubRepository, Hidden, Index, Input, MoveGateway, Moved, NewAccount, NewCode,
         NewestAgent, News, OfferBuilds, Offered, Open, ProjectSource, PutAway, SetSecret, Sight,
-        SignInStarted, SkillsThere, StartChatGpt, StartSignIn, StartThread, TerminalChunk,
-        ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, WantCode, WantSkills,
-        WhichAgent, Whose, WorkerCommand,
+        SkillsThere, StartChatGpt, StartThread, TerminalChunk, ThreadCommand, ThreadNews, TurnPage,
+        UnsavedFolder, UpdateDevices, WantCode, WantSkills, WhichAgent, Whose, WorkerCommand,
         devices::{FollowNews, GetIndex},
         extensions::GetExtensionPackage,
         for_thread, for_worker,
+        github::{
+            FinishGitHubSignIn, GetRepositories, GitHubSignInStarted, SignOutOfGitHub,
+            SignedOutOfGitHub, StartGitHubSignIn,
+        },
         icons::GetIcon,
         members::Leave,
         order,
@@ -55,6 +58,19 @@ mod surroundings;
 
 use absence::Absence;
 use patience::Patience;
+
+const STILL_ALLOWED: &str = "you're signed out here, but GitHub couldn't be told. To end meh's access, \
+                             revoke it on GitHub, under Settings, Applications";
+
+fn has_ended(out: SignedOutOfGitHub) -> Result<()> {
+    match out.may_still_be_live {
+        true => Err(ClientError::Refused {
+            code: ErrorCode::Refused,
+            message: STILL_ALLOWED.into(),
+        }),
+        false => Ok(()),
+    }
+}
 
 pub fn needs_a_newer_mehd(gateway: &str) -> String {
     format!("{gateway} needs a newer mehd for this")
@@ -812,12 +828,13 @@ impl Link {
         self.run(async move { client.get(&tools::path(connector)).await })
     }
 
-    pub fn begin_github(&self, redirect: String) -> Asked<SignInStarted> {
-        self.post("/v1/github".into(), StartSignIn { redirect })
+    pub fn begin_github(&self, redirect: String) -> Asked<GitHubSignInStarted> {
+        self.ask(StartGitHubSignIn { redirect })
     }
 
     pub fn finish_github(&self, back: String) -> Asked<()> {
-        self.post("/v1/github/finish".into(), FinishSignIn { back })
+        let back = Hidden(back);
+        self.ask(FinishGitHubSignIn { back })
     }
 
     pub fn skills_there(&self, want: WantSkills) -> Asked<SkillsThere> {
@@ -846,7 +863,8 @@ impl Link {
     }
 
     pub fn leave_github(&self) -> Asked<()> {
-        self.post("/v1/github/leave".into(), ())
+        let asked = self.ask(SignOutOfGitHub {});
+        self.run(async move { has_ended(asked.await?) })
     }
 
     pub fn load_of(&self, worker: DeviceId) -> Asked<LoadReport> {
@@ -855,11 +873,7 @@ impl Link {
     }
 
     pub fn repositories(&self) -> Asked<Known<Vec<GitHubRepository>>> {
-        let client = self.client.clone();
-        self.run(async move {
-            let listed = client.get("/v1/repositories").await;
-            listed.map_err(|error| name_an_older_gateway(error, client.paired()))
-        })
+        self.ask(GetRepositories::default())
     }
 
     pub fn icon(&self, sum: String) -> Asked<Vec<u8>> {
@@ -941,6 +955,14 @@ mod tests {
         assert_eq!(nobody, "It may be off, asleep or on another network");
         let stranger = why_away(&ClientError::WrongGateway { address: address() });
         assert_eq!(stranger, "A different gateway answers at 192.168.1.24:7433");
+    }
+
+    #[test]
+    fn a_github_sign_in_that_may_still_be_live_is_said() {
+        let out = |may_still_be_live| has_ended(SignedOutOfGitHub { may_still_be_live });
+        assert!(out(false).is_ok());
+        let said = out(true).unwrap_err().to_string();
+        assert!(said.contains("you're signed out here") && said.contains("revoke it"));
     }
 
     fn maximus() -> Paired {
