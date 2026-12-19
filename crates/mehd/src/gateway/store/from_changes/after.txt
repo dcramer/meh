@@ -7,7 +7,7 @@ device 01HF7YAT04ZZXM2NWRDR7M3XTS {"name":"phone","kind":"phone","key":"cuPccTu-
 device 01HF7YAT05TM1H7954A9H10B8E {"name":"ci","kind":"script","key":"jXzDhBCUKdWYFT55TPmTGbx2TVFKdBPbNHdZvjwpVoo","gateway":null,"tags":[],"group":null,"no_threads":false,"most_turns":null,"concerns":{"outdated":1700000000300,"unknown":1700000000400},"suspended":{"since_ms":1700000000500,"why":null}}
 diagnostics  {"share":true,"dsn":"https://public@sentry.acme.dev/1","full":false}
 extension own:gone {"gone":{"ms":1700000001023,"count":0,"device":"01HF7YAT03GA8WSQR8NP9NJ0PG"}}
-extension own:notes {"package":{"manifest":"{\"name\":\"notes\"}","code":"again","files":{"a.html":"<p>"},"release":"1.2.0"},"gone":{"ms":1700000001021,"count":0,"device":"01HF7YAT01R5BN36M2PBNPCSDT"}}
+extension own:notes {"package":{"manifest":"{\"name\":\"notes\"}","mark":"4bb0d7074f12d57fc8fc8ae4550eb6686278ff71d8c2078d7045fa57b8fa70e5","release":"1.2.0"},"gone":{"ms":1700000001021,"count":0,"device":"01HF7YAT01R5BN36M2PBNPCSDT"}}
 extension own:quiet {"off":true}
 profile 01HF7YAT01M7Z060HZKV9DCKYF {"name":"Work","harness":"claude_code","account":{"type":"subscription","email":"dana@acme.dev","plan":"max"},"group":"Office"}
 profile 01HF7YAT02VMHP9650VMEB1NZ1 {"name":"Claude","harness":"claude_code","account":{"type":"api_key","organization":null,"ends":""},"group":null}

@@ -1,8 +1,37 @@
-use super::extensions::in_words;
 use crate::{look::look, ui};
 use gpui_kit::*;
-use meh_extensions::Extension;
+use meh_extensions::{API, Extension};
+use meh_link::api::extensions::OfferedExtension;
 use meh_proto::extension::{May, Program, Reads};
+use serde::Deserialize as _;
+use serde_json::Value;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wants {
+    may: May,
+    runs: Option<String>,
+}
+
+impl From<&Extension> for Wants {
+    fn from(it: &Extension) -> Self {
+        Self {
+            may: it.is.may.clone(),
+            runs: it.program.as_ref().map(Program::words),
+        }
+    }
+}
+
+impl Wants {
+    pub fn of_an_offer(offer: &OfferedExtension) -> Option<Self> {
+        let may = match &offer.may {
+            Value::Null => Some(May::default()),
+            may => May::deserialize(may).ok(),
+        };
+        let runs = offer.runs.clone();
+        may.filter(|_| offer.api <= API)
+            .map(|may| Self { may, runs })
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Permission {
@@ -14,12 +43,8 @@ enum Permission {
 }
 
 impl Permission {
-    fn of(it: &Extension) -> Vec<Self> {
-        Self::all(&it.is.may, it.program.as_ref().map(Program::words))
-    }
-
-    fn all(may: &May, runs: Option<String>) -> Vec<Self> {
-        let May { read, changes, say } = may;
+    fn all(Wants { may, runs }: Wants) -> Vec<Self> {
+        let May { read, changes, say } = &may;
         let reads = match read {
             Reads::All(true) => Some(Self::ReadAll),
             Reads::Under(places) if read.is_any() => Some(Self::ReadSome(places.clone())),
@@ -72,17 +97,18 @@ pub struct Permissions {
 }
 
 impl Permissions {
-    pub fn of(it: &Extension) -> Self {
-        let all = Permission::of(it).into_iter();
+    pub fn of(it: impl Into<Wants>) -> Self {
+        let all = Permission::all(it.into()).into_iter();
         Self {
             title: "Permissions".to_owned(),
             all: all.map(|it| (it, false)).collect(),
         }
     }
 
-    pub fn since(it: &Extension, had: &Extension) -> Self {
+    pub fn since(it: impl Into<Wants>, had: impl Into<Wants>) -> Self {
+        let it = it.into();
         Self {
-            all: marked(Permission::of(it), &Permission::of(had)),
+            all: marked(Permission::all(it.clone()), &Permission::all(had.into())),
             ..Self::of(it)
         }
     }
@@ -126,19 +152,19 @@ impl Permissions {
     }
 }
 
-pub fn names(all: &[&Extension]) -> String {
-    let names = all.iter().map(|it| it.is.shown_as().name.clone());
-    in_words(&names.collect::<Vec<_>>())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::logos::Assets;
     use std::prelude::v1::test;
 
+    fn all(may: &May, runs: Option<String>) -> Vec<Permission> {
+        let may = may.clone();
+        Permission::all(Wants { may, runs })
+    }
+
     fn said(may: &May, runs: bool) -> Vec<String> {
-        let all = Permission::all(may, runs.then(|| "node server.mjs".to_owned())).into_iter();
+        let all = all(may, runs.then(|| "node server.mjs".to_owned())).into_iter();
         all.map(|it| match it.words() {
             (words, Some(which)) => format!("{words}: {which}"),
             (words, None) => words,
@@ -163,7 +189,10 @@ mod tests {
                 "Send messages and start threads",
             ]
         );
-        for it in Permission::all(&all, Some("node server.mjs".to_owned())) {
+        for it in super::Permission::all(Wants {
+            may: all,
+            runs: Some("node server.mjs".to_owned()),
+        }) {
             let path = format!("icons/{}.svg", it.icon());
             assert!(matches!(Assets.load(&path), Ok(Some(_))), "{path}");
         }
@@ -177,7 +206,8 @@ mod tests {
                 say,
                 ..May::default()
             };
-            Permission::all(&may, Some(runs.to_owned()))
+            let runs = Some(runs.to_owned());
+            Permission::all(Wants { may, runs })
         };
         let had = all(false, "node server.mjs");
         let new = |now| {

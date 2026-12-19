@@ -15,7 +15,10 @@ use meh_client::{
 };
 use meh_extensions::Extension;
 use meh_link::{
-    api::{ThreadCommand, extensions::KeepExtension, settings::Change},
+    api::{
+        ThreadCommand,
+        extensions::{AddExtension, ExtensionFrom},
+    },
     client::ClientError,
 };
 use meh_proto::{
@@ -33,6 +36,7 @@ pub struct Trial {
     package: Option<Package>,
     pub it: Option<Arc<Extension>>,
     trouble: Option<String>,
+    is_being_kept: bool,
 }
 
 impl Trial {
@@ -208,7 +212,7 @@ impl Shell {
         let title = format!("Let {} run its program?", it.is.shown_as().name);
         let (text, commands) = to_let_run(&it);
         self.confirm_with(title, text, commands, "Let it", agree, window, cx);
-        self.shows_permissions(vec![Permissions::of(&it)]);
+        self.shows_permissions(vec![Permissions::of(&*it)]);
     }
 
     pub fn has_trial_trouble(&self) -> bool {
@@ -266,6 +270,13 @@ impl Shell {
             true => "Let it run its program?",
             false => "Only in this thread",
         };
+        if trial.is_being_kept {
+            let row = div()
+                .px(px(16.))
+                .pb(px(12.))
+                .child(ui::busy("Keeping it", cx));
+            return Some(row.into_any_element());
+        }
         let row = div()
             .flex()
             .items_center()
@@ -309,29 +320,41 @@ impl Shell {
             (format!("Keep {name}?"), "Keep it")
         };
         let (text, commands) = to_agree_to(&it);
-        let id = it.id.clone();
-        let keep = then(move |shell: &mut Self, _, cx| {
-            shell.keep_extension(id.clone(), package.clone(), cx);
-            shell.stop_trying(cx);
+        let keep = then(move |shell: &mut Self, window, cx| {
+            shell.keep_extension(&name, package.clone(), window, cx);
         });
         let asks = match self.extension(&it.id, cx) {
-            Some(had) => Permissions::since(&it, &had),
-            None => Permissions::of(&it),
+            Some(had) => Permissions::since(&*it, &*had),
+            None => Permissions::of(&*it),
         };
         self.confirm_with(title, text, commands, button, keep, window, cx);
         self.shows_permissions(vec![asks]);
     }
 
-    pub fn keep_extension(&self, extension: String, package: Package, cx: &mut Context<Self>) {
-        let state = &self.hub.read(cx).index.state;
-        let on = state.extensions_off.contains(&extension);
-        let on = on.then(|| Change::TurnExtension {
-            extension: extension.clone(),
-            on,
+    fn keep_extension(
+        &mut self,
+        name: &str,
+        package: Package,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(thread), Some(link)) = (self.side.thread, self.link(cx)) else {
+            return;
+        };
+        self.side.trial.is_being_kept = true;
+        cx.notify();
+        let from = ExtensionFrom::Tried {
+            package: package.clone(),
+        };
+        let what = format!("Couldn't keep {name}");
+        let asked = link.ask(AddExtension { from });
+        self.ask_either(asked, window, cx, move |shell, kept, _, cx| {
+            shell.side.trial.is_being_kept = false;
+            if let Err(why) = kept {
+                return shell.failed(what, &why, cx);
+            }
+            shell.hub.update(cx, |hub, _| hub.packages.put(package));
+            shell.tell(thread, ThreadCommand::StopTrying, cx);
         });
-        self.change(KeepExtension { extension, package }, cx);
-        if let Some(on) = on {
-            self.change(on, cx);
-        }
     }
 }

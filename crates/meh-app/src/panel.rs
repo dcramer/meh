@@ -6,8 +6,8 @@ mod strip;
 mod trial;
 
 pub use self::{
-    extensions::Loaded,
-    permissions::{Permissions, names},
+    extensions::{Listed, Loaded, Stands, in_words},
+    permissions::{Permissions, Wants},
 };
 use self::{
     extensions::{draw, glances, in_order, is_an_extension, place_of},
@@ -82,7 +82,7 @@ pub type Region = Rc<Cell<Option<Bounds<Pixels>>>>;
 #[derive(PartialEq)]
 struct DrawnFor {
     thread: extensions::Known,
-    on: Vec<String>,
+    on: Vec<(String, String)>,
 }
 
 #[derive(Default)]
@@ -438,7 +438,10 @@ impl Shell {
         let all = self.extensions(cx);
         Some(DrawnFor {
             thread: self.known(thread, cx)?,
-            on: all.iter().map(|it| it.id.clone()).collect(),
+            on: all
+                .iter()
+                .map(|it| (it.id.clone(), it.mark.clone()))
+                .collect(),
         })
     }
 
@@ -481,7 +484,9 @@ impl Shell {
         self.follow_screens(window, cx);
         let on = self.extensions(cx);
         let has_tab = |it: &Extension| it.is.panel.is_some() || it.is_tried;
-        let may_still_load = |id: &str| is_own(id) && self.side.trial.is_loading();
+        let may_still_load = |id: &str| {
+            is_own(id) && self.side.trial.is_loading() || self.is_extension_coming(id, cx)
+        };
         let tabs = self.side.tabs.open.iter().map(|tab| tab.key.clone());
         let off = tabs.filter(|key| match key {
             Key::Tool(id) => {

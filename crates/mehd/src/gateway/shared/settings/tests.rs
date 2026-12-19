@@ -6,6 +6,7 @@ use meh_link::{
     shared::{Connector, Device, McpServer, Profile, Skills},
 };
 use meh_proto::{
+    extension,
     profile::{Account, Harness},
     skills::Picked,
 };
@@ -118,7 +119,7 @@ fn some_of_each(state: &mut State) {
     state.profiles.insert(ProfileId::made_at(1), profile);
     state.skills.insert("acme/skills".into(), skills);
     state.extensions_off.insert("own:off".into());
-    let package = Package::new("{}", "code");
+    let package = extension::Kept::without_files(&extension::Package::new("{}", "code"));
     state.extensions.insert("own:off".into(), package);
     state.extensions_gone.insert("own:gone".into(), stamp);
     state.diagnostics.share = Some(true);

@@ -1,6 +1,6 @@
 use crate::gateway::{
     Components, View,
-    components::{connectors, skills},
+    components::{connectors, extensions, skills},
     shared::access::is_in,
 };
 use meh_link::api::order;
@@ -13,11 +13,15 @@ pub fn who_is_out(view: &mut View) -> Vec<DeviceId> {
     linked
 }
 
+pub fn for_workers(view: &View) -> order::State {
+    let state = Box::new(extensions::with_files(view, view.index().state.clone()));
+    order::State { state }
+}
+
 pub fn settings(view: &mut View) {
-    let state = Box::new(view.index().state.clone());
+    let state = for_workers(view);
     for worker in view.linked() {
-        let state = state.clone();
-        view.send(worker, order::State { state });
+        view.send(worker, state.clone());
     }
     view.devices().have_changed();
     skills::follow(view);
@@ -27,8 +31,10 @@ pub fn follow(view: &mut View) {
     let Components {
         agents: _,
         connectors: _,
+        extensions: _,
         skills: _,
         usage: _,
     } = view.parts();
     connectors::follow(view);
+    extensions::follow(view);
 }

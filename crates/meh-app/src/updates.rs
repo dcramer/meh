@@ -6,22 +6,20 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    board::{Board, Problem},
+    board::Problem,
     devices::{Asked, Trials},
-    extensions::{self, Newer},
 };
 use meh_desktop::{
     carried::{self, Carried},
     giving::{self, Giving, REST},
     updater::{Prepared, Then, UpdateError, Updater},
 };
-use meh_extensions::{Offer, offered};
 use meh_link::{
-    api::{Index, extensions::KeepExtension},
+    api::Index,
     client::ClientError,
     release::{LOOK, Version},
 };
-use meh_proto::id::DeviceId;
+use meh_proto::{extension::Kept, id::DeviceId};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -51,7 +49,6 @@ pub struct AppUpdates {
     pub giving: Giving,
     pub trials: Trials,
     updated: BTreeMap<String, Instant>,
-    tried_by_itself: BTreeSet<(String, String)>,
     asked: BTreeMap<DeviceId, (Asked, Task<()>)>,
     prepared: Option<Prepared>,
     work: Option<Task<()>>,
@@ -71,7 +68,6 @@ impl AppUpdates {
             giving: Giving::default(),
             trials: Trials::default(),
             updated: BTreeMap::new(),
-            tried_by_itself: BTreeSet::new(),
             asked: BTreeMap::new(),
             prepared: None,
             work: None,
@@ -93,10 +89,6 @@ impl AppUpdates {
         self.asked.keys().copied().collect()
     }
 
-    pub fn tries_again(&mut self) {
-        self.tried_by_itself.clear();
-    }
-
     fn follow(&mut self, index: &Index) -> bool {
         self.asked
             .retain(|id, (asked, _)| asked.goes_on(index, *id));
@@ -105,61 +97,22 @@ impl AppUpdates {
 }
 
 impl Hub {
-    pub fn newer_extension(&self, offer: &Offer) -> Option<Newer> {
-        let kept = self.index.state.extensions.get(&offer.it.id)?;
-        extensions::newer(kept, &offer.package, Version::own())
-    }
-
-    fn is_whole(&self, offer: &Offer) -> bool {
-        let kept = self.index.state.extensions.get(&offer.it.id);
-        kept.is_some_and(|kept| kept.is_same(&offer.package))
-    }
-
-    pub fn show_only_real_updates(&mut self) {
-        let whole = offered().iter().filter(|offer| self.is_whole(offer));
-        let whole: BTreeSet<_> = whole.map(|offer| offer.it.id.clone()).collect();
-        self.updates.updated.retain(|id, _| whole.contains(id));
-    }
-
-    pub fn update_extension(&mut self, offer: &Offer, cx: &mut Context<Self>) {
-        self.updates_extension(offer, Board::change, cx);
-    }
-
-    fn updates_extension(
+    pub fn show_updated_extensions(
         &mut self,
-        offer: &Offer,
-        change: impl FnOnce(&mut Board, KeepExtension),
+        had: &BTreeMap<String, Kept>,
         cx: &mut Context<Self>,
     ) {
-        let is_seen = !self.is_whole(offer);
-        let package = extensions::from_this_app(&offer.package);
-        let extension = offer.it.id.clone();
-        change(&mut self.board, KeepExtension { extension, package });
-        cx.notify();
-        if is_seen {
-            let at = Instant::now();
-            self.updates.updated.insert(offer.it.id.clone(), at);
-            self.draw_again_once_shown(cx);
-        }
-    }
-
-    fn update_extensions(&mut self, cx: &mut Context<Self>) {
-        if self.status != Status::Online || self.index.state.no_updates {
+        let updated: Vec<_> = updated(had, &self.board.index.state.extensions).collect();
+        if updated.is_empty() {
             return;
         }
-        for offer in offered() {
-            if self.newer_extension(offer) != Some(Newer::WantsNothingMore) {
-                continue;
-            }
-            let this = (offer.it.id.clone(), offer.it.mark.clone());
-            if self.updates.tried_by_itself.insert(this) {
-                self.updates_extension(offer, Board::change_by_itself, cx);
-            }
-        }
+        let now = Instant::now();
+        let updated = updated.into_iter().map(|id| (id, now));
+        self.updates.updated.extend(updated);
+        self.draw_again_once_shown(cx);
     }
 
     pub fn follow_updates(&mut self, cx: &mut Context<Self>) {
-        self.update_extensions(cx);
         if self.updates.follow(&self.board.index) {
             self.draw_again_once_shown(cx);
         }
@@ -430,6 +383,16 @@ impl Hub {
     }
 }
 
+fn updated(
+    had: &BTreeMap<String, Kept>,
+    now: &BTreeMap<String, Kept>,
+) -> impl Iterator<Item = String> {
+    let is_updated = |(id, now): &(&String, &Kept)| {
+        now.release.is_some() && had.get(*id).is_some_and(|had| had.mark != now.mark)
+    };
+    now.iter().filter(is_updated).map(|(id, _)| id.clone())
+}
+
 fn is_still_right(ready: Version, found: &Result<Option<Version>, UpdateError>) -> bool {
     let offered = found.as_ref().ok();
     offered.is_none_or(|offered| *offered == Some(ready))
@@ -506,7 +469,31 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
-    use super::{UpdateError, Version, is_still_right};
+    use super::{BTreeMap, Kept, UpdateError, Version, is_still_right, updated};
+    use meh_proto::extension::Package;
+
+    #[test]
+    fn an_extension_was_updated_if_you_had_another_and_this_ones_from_meh() {
+        let kept = |code: &str, release: Option<&str>| {
+            let release = release.map(str::to_owned);
+            let package = Package {
+                release,
+                ..Package::new("{}", code)
+            };
+            BTreeMap::from([("own:toy".to_owned(), Kept::without_files(&package))])
+        };
+        let (old, new) = (kept("1", Some("0.1.0")), kept("2", Some("0.2.0")));
+        let is_updated =
+            |had: &BTreeMap<_, _>, now: &BTreeMap<_, _>| updated(had, now).next().is_some();
+        assert!(is_updated(&old, &new));
+        assert!(!is_updated(&new, &new));
+        assert!(!is_updated(&BTreeMap::new(), &new), "it was added");
+        assert!(!is_updated(&old, &kept("mine", None)), "it was replaced");
+        assert!(
+            !is_updated(&kept("1", None), &old),
+            "only its release is known now"
+        );
+    }
 
     #[test]
     fn a_version_thats_withdrawn_isnt_started() {

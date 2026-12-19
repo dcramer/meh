@@ -19,7 +19,7 @@ use crate::{
 };
 use meh_link::shared::{Device, Diagnostics, Project, Refused, State};
 use meh_proto::{
-    extension::Package,
+    extension::Kept,
     hlc::Stamp,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
     profile::Account,
@@ -135,7 +135,7 @@ struct Extension {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     off: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    package: Option<Package>,
+    package: Option<Kept>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     gone: Option<Stamp>,
 }
@@ -238,6 +238,9 @@ impl Settings {
             SKILLS => put(&mut state.skills, id, json),
             EXTENSION => {
                 let Extension { off, package, gone } = parse(json).ok()?;
+                if package.as_ref().is_some_and(|kept| kept.mark.is_empty()) {
+                    return None;
+                }
                 if off {
                     state.extensions_off.insert(id.to_owned());
                 }
@@ -322,6 +325,11 @@ impl<'a> StagedSettings<'a> {
     pub fn is_gone(&self, id: impl Into<Id>) -> bool {
         let id = id.into();
         self.went.contains(&id) || self.before.is_gone(id)
+    }
+
+    pub fn has_unread_extensions(&self) -> bool {
+        let mut unread = self.before.unread.keys();
+        unread.any(|(kind, _)| kind == EXTENSION)
     }
 
     pub fn edit<T>(&mut self, edit: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {

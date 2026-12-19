@@ -17,7 +17,6 @@ use meh_link::{
 use serde::Serialize;
 use std::{
     convert::Infallible,
-    marker::PhantomData,
     pin::Pin,
     task::{Context, Poll},
     time::Duration,
@@ -50,13 +49,21 @@ impl Software {
 
 pub struct Listener<T> {
     out: mpsc::Sender<Event>,
-    says: PhantomData<fn(&T)>,
+    says: Box<dyn Fn(&T) -> Event + Send + Sync>,
     pub software: Software,
 }
 
-impl<T: Serialize> Listener<T> {
+impl<T: 'static> Listener<T> {
+    pub fn after(self, change: impl Fn(&T) -> T + Send + Sync + 'static) -> Self {
+        let says = self.says;
+        Self {
+            says: Box::new(move |message| says(&change(message))),
+            ..self
+        }
+    }
+
     pub async fn hears(&self, message: &T) -> bool {
-        self.out.send(event(message)).await.is_ok()
+        self.out.send((self.says)(message)).await.is_ok()
     }
 
     pub async fn leaves(&self) {
@@ -91,12 +98,13 @@ pub async fn listens<E, T, A>(
     begins: impl FnOnce(Gateway, Caller, E, Listener<T>) -> A,
 ) -> Result<Response>
 where
+    T: Serialize + 'static,
     A: Future<Output = Result<Goes>>,
 {
     let (out, events) = mpsc::channel(WAITING);
     let listener = Listener {
         out,
-        says: PhantomData,
+        says: Box::new(event),
         software: Software::of(headers),
     };
     let goes = begins(gateway, caller, asked, listener).await?;

@@ -6,7 +6,7 @@ use super::{
         secrets::{SecretId, Secrets},
     },
     changes::{Change, Op, Signed, after},
-    components::{agents, connectors, skills},
+    components::{agents, connectors, extensions, skills},
     handing::Handed,
     icons::Web,
     save::While,
@@ -138,6 +138,7 @@ impl Bench {
         let Components {
             agents,
             connectors,
+            extensions,
             skills,
             usage: _,
         } = &core.parts;
@@ -157,6 +158,7 @@ impl Bench {
             secrets: core.secrets.clone(),
             agents: agents.clone(),
             connectors: connectors.clone(),
+            extensions: extensions.clone(),
             skills: skills.clone(),
             leftover: core.leftover.clone(),
             made_on: core.made_on.clone(),
@@ -246,6 +248,7 @@ pub(super) struct Everything {
     secrets: Secrets,
     agents: agents::State,
     connectors: connectors::State,
+    extensions: extensions::State,
     skills: skills::State,
     leftover: Leftover,
     made_on: BTreeMap<ProjectId, DeviceId>,

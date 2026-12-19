@@ -43,6 +43,7 @@ pub struct Fields {
     pub licenses: Option<Entity<licenses::LicenseList>>,
     pub notifications: Option<AllNotifications>,
     pub connectors: connectors::State,
+    pub extensions: extensions::Seen,
     pub report: Option<(Vec<String>, usize)>,
     pub asks_load: Option<Task<()>>,
     pub measure: Measure,
@@ -65,6 +66,7 @@ impl Fields {
     pub fn start_over(self) -> Self {
         Self {
             connectors: self.connectors.start_over(),
+            extensions: self.extensions.start_over(),
             measure: self.measure,
             searches: self.searches,
             checking_skills: self.checking_skills,
@@ -117,7 +119,14 @@ impl Shell {
                 let list = cx.new(|cx| licenses::LicenseList::new(shell, window, cx));
                 self.fields.licenses = Some(list);
             }
-            At::Settings(_) => self.look_for_offers_early(cx),
+            At::Settings(Page::Extensions) => {
+                self.look_for_offers_early(cx);
+                self.look_at_offered_extensions(cx);
+            }
+            At::Settings(_) => {
+                self.look_for_offers_early(cx);
+                self.look_at_offered_extensions_early(cx);
+            }
             _ => {}
         }
     }

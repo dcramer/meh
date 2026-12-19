@@ -15,7 +15,9 @@ POST   /v2/devices/{device}/questions/{question}/settle admin    SettleQuestion
 POST   /v2/devices/{device}/replace     admin    ReplaceDevice
 POST   /v2/devices/{device}/resume      admin    ResumeDevice
 POST   /v2/devices/{device}/suspend     admin    SuspendDevice
-POST   /v2/extensions                   admin    KeepExtension
+POST   /v2/extensions                   admin    AddExtension
+GET    /v2/extensions/offers            admin    GetOfferedExtensions
+GET    /v2/extensions/packages/{mark}   admin    GetExtensionPackage
 POST   /v2/icons/look                   admin    LookForIcons
 GET    /v2/icons/{sum}                  read     GetIcon
 GET    /v2/index                        member   GetIndex

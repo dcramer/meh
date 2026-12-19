@@ -1,7 +1,12 @@
 use super::*;
 use meh_proto::ui::{Button, Row};
 use serde_json::json;
-use std::{cell::RefCell, time::Instant};
+use std::{
+    cell::RefCell,
+    fs,
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 fn thread() -> Thread {
     Thread {
@@ -767,16 +772,25 @@ fn the_specs_server_is_the_one_our_browser_brings() {
     let its = its.filter_map(|rest| rest.split("```").next());
     let its: Vec<_> = its.filter(|it| it.contains("mcpServers")).collect();
     let [shown] = its[..] else { panic!("{its:?}") };
-    let browser = offered().iter().find(|it| it.it.program.is_some());
-    let browser = browser.and_then(|it| it.it.program.clone());
-    assert_eq!(Program::read(shown).ok(), browser);
+    let browser = Program::read(include_str!("../examples/browser/mcp.json"));
+    assert_eq!(Program::read(shown), browser);
 }
 
 #[test]
-fn what_meh_offers_can_be_kept_as_it_is() {
-    let ids: Vec<_> = offered().iter().map(|offer| offer.it.id.as_str()).collect();
-    assert_eq!(ids, ["own:browser"]);
-    for offer in offered() {
-        assert_eq!(offer.it.mark, offer.package.mark());
-    }
+fn every_example_and_so_all_that_the_gateway_offers_can_be_kept() {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let read = |file: PathBuf| fs::read_to_string(file).ok();
+    let folders = fs::read_dir(examples).unwrap().map(|it| it.unwrap().path());
+    let kept = folders.map(|folder| {
+        let manifest = read(folder.join(extension::MANIFEST)).unwrap();
+        let mut package = Package::new(manifest, read(folder.join(CODE)).unwrap_or_default());
+        for file in [extension::SERVERS, "server.mjs"] {
+            let its = read(folder.join(file)).map(|its| (file.to_owned(), its.into()));
+            package.files.extend(its);
+        }
+        Extension::own(&package).unwrap().id
+    });
+    let mut kept: Vec<_> = kept.collect();
+    kept.sort();
+    assert_eq!(kept, ["own:browser", "own:coverage", "own:leftovers"]);
 }

@@ -5,13 +5,16 @@ use super::{
     changes::Signed,
     components::{
         connectors::icons,
-        skills,
+        extensions, skills,
         usage::{get_thread_usage, get_usage},
     },
     following::Asked,
     shared::{
         access,
-        api::{Admitted, bearer, event as sent, kept_forever, let_in, listens, problem, stream},
+        api::{
+            Admitted, Listener, bearer, event as sent, kept_forever, let_in, listens, problem,
+            stream,
+        },
     },
     together::{
         self,
@@ -37,10 +40,11 @@ use meh_link::{
     api::{
         AddProfiles, AddProject, AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ChatGptStarted,
         ConnectorUse, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
-        GitHubRepository, Index, Linked, MoveGateway, Moved, NewestAgent, OLDEST_API, OfferBuilds,
-        Offered, PairFinish, PairStart, Problem, Report, Scope, SetSecret, Settle, SignIn,
-        SignInStarted, SignedOut, SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeIn,
-        TakeSecrets, TurnPage, UpdateDevices, WantCode, WantSkills, WhichAgent, WorkerCommand,
+        GitHubRepository, Index, Linked, MoveGateway, Moved, NewestAgent, News, OLDEST_API,
+        OfferBuilds, Offered, PairFinish, PairStart, Problem, Report, Scope, SetSecret, Settle,
+        SignIn, SignInStarted, SignedOut, SkillsThere, StartChatGpt, StartSignIn, StartThread,
+        TakeIn, TakeSecrets, TurnPage, UpdateDevices, WantCode, WantSkills, WhichAgent,
+        WorkerCommand,
         devices::{FollowNews, GetIndex},
         endpoint::File,
         icons::{GetIcon, LookForIcons},
@@ -387,7 +391,8 @@ async fn new_code(
 }
 
 async fn index(State(gateway): State<Gateway>, Admits(caller): Admits) -> Result<Json<Index>> {
-    get_index(gateway, caller, GetIndex {}).await.map(Json)
+    let index = get_index(gateway.clone(), caller, GetIndex {}).await?;
+    Ok(Json(gateway.index_with_files(index)))
 }
 
 async fn change(
@@ -870,6 +875,26 @@ struct After {
     after: u64,
 }
 
+impl Gateway {
+    fn index_with_files(&self, index: Index) -> Index {
+        let state = self.with(|core| extensions::with_files(&core.view(), index.state));
+        Index { state, ..index }
+    }
+
+    fn news_with_files(&self, news: News) -> News {
+        match news {
+            News::All { index } => News::All {
+                index: Box::new(self.index_with_files(*index)),
+            },
+            News::State { state, newest } => News::State {
+                state: Box::new(self.with(|core| extensions::with_files(&core.view(), *state))),
+                newest,
+            },
+            news => news,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct InBrief {
     #[serde(default)]
@@ -957,7 +982,12 @@ async fn news(
     headers: HeaderMap,
 ) -> Result<Response> {
     let asked = (gateway, caller, FollowNews {});
-    listens(asked, session, &headers, follow_news).await
+    let follows = |gateway: Gateway, caller, asked, listener: Listener<News>| {
+        let its = gateway.clone();
+        let listener = listener.after(move |news| its.news_with_files(news.clone()));
+        follow_news(gateway, caller, asked, listener)
+    };
+    listens(asked, session, &headers, follows).await
 }
 
 async fn events(

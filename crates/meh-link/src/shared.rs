@@ -8,7 +8,7 @@ use crate::{
     pairing::{Bytes, DeviceKind, Fingerprint, Introduction},
 };
 use meh_proto::{
-    extension::{Notes, Package},
+    extension::{Kept, Notes},
     hlc::Stamp,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
     profile::{Account, Harness},
@@ -377,7 +377,7 @@ pub struct State {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub extensions_off: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub extensions: BTreeMap<String, Package>,
+    pub extensions: BTreeMap<String, Kept>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extensions_gone: BTreeMap<String, Stamp>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

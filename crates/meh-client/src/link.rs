@@ -10,6 +10,7 @@ use meh_link::{
         ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, WantCode, WantSkills,
         WhichAgent, Whose, WorkerCommand,
         devices::{FollowNews, GetIndex},
+        extensions::GetExtensionPackage,
         for_thread, for_worker,
         icons::GetIcon,
         members::Leave,
@@ -29,7 +30,7 @@ use meh_link::{
 };
 use meh_proto::{
     event::{Event, EventKind, Step},
-    extension::Tried,
+    extension::{Package, Tried},
     folder::{Look, Seen, Watched},
     id::{BlobId, ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     known::Known,
@@ -870,6 +871,17 @@ impl Link {
                 true => Ok(picture),
                 false => Err(ClientError::Unreadable("another icon".into())),
             }
+        })
+    }
+
+    pub fn package(&self, mark: String) -> Asked<Package> {
+        let client = self.client.clone();
+        self.run(async move {
+            let asked = GetExtensionPackage { mark: mark.clone() };
+            let file = client.file(asked).await?.bytes.0;
+            let package = serde_json::from_slice(&file).ok();
+            let package = package.filter(|package: &Package| package.mark() == mark);
+            package.ok_or_else(|| ClientError::Unreadable("another extension".into()))
         })
     }
 

@@ -9,7 +9,7 @@ use super::{
         db::{begin, copy, empty_log, json, keep, kept, kept_or_dropped, open, parse},
         secrets::{self, Secrets},
     },
-    components::{agents, connectors, skills, usage},
+    components::{agents, connectors, extensions, skills, usage},
     notifications::Row,
     shared::settings::{Settings, StagedSettings},
 };
@@ -32,7 +32,7 @@ use std::{cell::Cell, collections::BTreeMap, fs, path::Path, str::FromStr};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 17] = [
+const STEPS: [Step; 18] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -103,6 +103,7 @@ const STEPS: [Step; 17] = [
          ALTER TABLE deletions_of_each RENAME TO deletions;",
     ),
     Step::Sql(secrets::ENDING),
+    Step::Code(extensions::packages_of_their_own),
 ];
 const STRETCH_MS: i64 = 5 * 60 * 1000;
 const HOLD_SECRETS: [&str; 2] = ["secrets", "ending"];
@@ -539,8 +540,12 @@ impl Store {
 mod tests {
     use super::*;
     use crate::migrate::MigrateError;
-    use meh_link::notification::{Happened, Notification};
-    use meh_proto::id::ConnectorId;
+    use meh_link::{
+        notification::{Happened, Notification},
+        release::Version,
+    };
+    use meh_proto::{extension::Package, id::ConnectorId};
+    use serde_json::{Value, json};
 
     #[test]
     fn steps_that_shipped_stay_as_they_were() {
@@ -549,7 +554,7 @@ mod tests {
             [
                 "819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d", "8afb712b", "6ec1e2f3", "6ec1e2f3",
                 "5d7af68a", "dd5f20e6", "004d88f1", "2f509fd0", "44a1bc95", "6a96d9ef", "981e08df",
-                "981e08df", "36ae1914", "e94281ae"
+                "981e08df", "36ae1914", "e94281ae", "bcfebf7e"
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -596,6 +601,81 @@ mod tests {
         store.deleted(thread, one).unwrap();
         assert!(store.deletions(one).unwrap().is_empty());
         assert_eq!(store.deletions(other).unwrap(), [thread]);
+    }
+
+    #[test]
+    fn extensions_from_before_their_files_were_kept_apart_are_all_still_there() {
+        let folder = meh_testing::Folder::new();
+        let path = folder.join("gateway.db");
+        let mut old = open(&path, "FULL").unwrap();
+        migrate(&mut old, None, &STEPS[..17]).unwrap();
+        let of = |code: &str, release: Option<&str>| Package {
+            files: [("a.html".to_owned(), "<p>".into())].into(),
+            release: release.map(str::to_owned),
+            ..Package::new("{}", code)
+        };
+        let gone = json!({"ms": 1, "count": 0, "device": DeviceId::made_at(1)});
+        let rows = [
+            ("own:on", json!({"package": of("1", Some("0.1.0"))})),
+            ("own:off", json!({"off": true, "package": of("2", None)})),
+            ("own:again", json!({"package": of("1", None), "gone": gone})),
+            ("own:gone", json!({"off": true, "gone": gone})),
+            ("own:unread", json!({"package": {"manifest": 7}})),
+        ];
+        for (id, row) in &rows {
+            let add = "INSERT INTO settings (kind, id, json) VALUES ('extension', ?1, ?2)";
+            old.execute(add, [*id, &row.to_string()]).unwrap();
+        }
+        drop(old);
+
+        let store = Store::open(&path).unwrap();
+        let state = store.settings().unwrap().state().clone();
+        let its: Vec<_> = state.extensions.iter().collect();
+        let [(again, twin), (off, second), (on, first)] = &its[..] else {
+            panic!("{its:?}");
+        };
+        assert_eq!(
+            [&***again, &***off, &***on],
+            ["own:again", "own:off", "own:on"]
+        );
+        assert_eq!(first.release.as_deref(), Some("0.1.0"));
+        assert_eq!((&second.release, &twin.release), (&None, &None));
+        assert_eq!(
+            state.extensions_off,
+            ["own:off", "own:gone"].map(str::to_owned).into()
+        );
+        let removed: Vec<_> = state.extensions_gone.keys().collect();
+        assert_eq!(removed, ["own:again", "own:gone"]);
+
+        let files = |mark: &str| {
+            let one = "SELECT package FROM packages WHERE mark = ?1";
+            let found = store
+                .durable
+                .0
+                .query_row(one, [mark], |row| row.get::<_, String>(0));
+            serde_json::from_str::<Package>(&found.unwrap()).unwrap()
+        };
+        assert_eq!(files(&first.mark), of("1", None));
+        assert_eq!(files(&second.mark), of("2", None));
+        assert_eq!(twin.mark, first.mark);
+        let row = |id: &str| {
+            let one = "SELECT json FROM settings WHERE id = ?1";
+            let row = store
+                .durable
+                .0
+                .query_row(one, [id], |row| row.get::<_, String>(0));
+            serde_json::from_str::<Value>(&row.unwrap()).unwrap()
+        };
+        assert_eq!(row("own:unread"), rows[4].1, "what can't be read stays");
+        assert_eq!(row("own:gone"), rows[3].1);
+
+        let before = format!("updates/before-{}/gateway.db", Version::own());
+        let before = Connection::open(folder.join(before)).unwrap();
+        for (id, was) in &rows {
+            let one = "SELECT json FROM settings WHERE id = ?1";
+            let row = before.query_row(one, [id], |row| row.get::<_, String>(0));
+            assert_eq!(row.unwrap(), was.to_string(), "to go back to");
+        }
     }
 
     #[test]

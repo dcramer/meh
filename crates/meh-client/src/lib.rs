@@ -14,7 +14,6 @@ pub mod conversation;
 pub mod copies;
 pub mod crowd;
 pub mod devices;
-pub mod extensions;
 pub mod fence;
 pub mod find;
 pub mod folders;

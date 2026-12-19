@@ -580,6 +580,7 @@ impl Shell {
         self.learn_notifications(cx);
         self.learn_page(cx);
         self.learn_offers(cx);
+        self.learn_offered_extensions(cx);
         self.learn_tools(cx);
         self.learn_calls(cx);
         self.settle(window, cx);

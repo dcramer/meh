@@ -9,6 +9,7 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
     let Components {
         agents: _,
         connectors: _,
+        extensions: _,
         skills: _,
         usage: _,
     } = step.parts();
@@ -25,6 +26,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
     let Components {
         agents: _,
         connectors: _,
+        extensions: _,
         skills: _,
         usage: _,
     } = step.parts();

@@ -574,7 +574,7 @@ async fn moving_waits_for_one_thats_being_renewed_and_keeps_it() {
 async fn none_is_renewed_on_trial_but_you_can_sign_out() {
     let office = Office::new().await;
     office.holds(office.service.session(0, now_ms() + 60_000, true));
-    let on_trial = office.bench.gateway.holds_sign_ins();
+    let on_trial = office.bench.gateway.holds_what_cant_go_back();
     let _works = office.works();
     assert!(!office.signs_out().await);
     office.service.until_revoked(&["refresh-0"]).await;
@@ -589,7 +589,7 @@ async fn none_is_renewed_on_trial_but_you_can_sign_out() {
 async fn the_one_you_had_isnt_ended_on_trial_by_signing_in_again() {
     let office = Office::new().await;
     office.holds(office.service.session(0, in_an_hour(), true));
-    let on_trial = office.bench.gateway.holds_sign_ins();
+    let on_trial = office.bench.gateway.holds_what_cant_go_back();
     let _works = office.works();
     office.signs_in().await;
     tokio::task::yield_now().await;

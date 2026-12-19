@@ -1,5 +1,8 @@
 use super::{
-    Core, Gateway, GatewayError, Result, following::Wake, shared::access::is_in, together::devices,
+    Core, Gateway, GatewayError, Result,
+    following::Wake,
+    shared::access::is_in,
+    together::{devices, follow},
 };
 use crate::now_ms;
 use meh_link::{
@@ -124,8 +127,8 @@ impl Gateway {
             removes: None,
         };
         core.links.all.insert(worker, link);
-        let state = Box::new(core.index.state.clone());
-        let _ = core.send(worker, None, order::State { state });
+        let state = follow::for_workers(&core.view());
+        let _ = core.send(worker, None, state);
         devices::connected(&mut core.view(), worker);
         core.pass_on(worker);
         core.tell_newest_agents(worker);

@@ -172,7 +172,7 @@ impl Daemon {
                 keep("looking for newer agents", move || {
                     checking.clone().watch_agents()
                 });
-                let still = Arc::new(Mutex::new(Some(gateway.holds_sign_ins())));
+                let still = Arc::new(Mutex::new(Some(gateway.holds_what_cant_go_back())));
                 let working = gateway.clone();
                 keep("working in the background", move || working.clone().works());
                 keep("sending notifications", move || {

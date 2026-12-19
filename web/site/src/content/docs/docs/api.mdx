@@ -213,7 +213,7 @@ nothing for 40. After it:
 
 | `news` | Has |
 | --- | --- |
-| `state` | `state`: all of the shared settings |
+| `state` | `state`: all of the shared settings, without the files of [extensions](#extensions) |
 | `thread` | `thread`, `listed`: a thread is new or changed. |
 | `thread_gone` | `thread` |
 | `worker` | `worker`, `info`: a device came, went, or changed |
@@ -525,7 +525,7 @@ Everything else that changes settings is a request of its own:
 | `DELETE /v2/profiles/{profile}` | | Removes a profile |
 | `PUT /v2/connectors/{connector}/server` | `server` | Changes where it is, or which keys it takes |
 | `DELETE /v2/connectors/{connector}` | | Removes it |
-| `POST /v2/extensions` | `extension`, `package` | Adds an extension, or replaces it |
+| `POST /v2/extensions` | `from` | [Adds or updates an extension](#extensions) |
 
 All of them answer 204, and are for clients that manage things. A phone can only leave. The fields are in
 [`meh-link/src/api`](https://github.com/dcramer/meh/tree/main/crates/meh-link/src/api).
@@ -788,6 +788,36 @@ that `fades_on_dark` can't be seen on a dark background, so put something light 
   long as that's in the index.
 
 A host that isn't there has no icon, or none yet. Both are for clients only, and looking is for those that manage things.
+
+## Extensions
+
+In the settings, `extensions` has each [extension](/docs/extensions/) you added, by an ID such as `own:browser`: its
+`manifest`, which is its `plugin.json` as text, the `mark` of all its files, and the `release` of meh it came with, unless
+it's your own. These are for clients that manage things:
+
+| Request | |
+| --- | --- |
+| `GET /v2/extensions/offers` | `{"offers"}`: those that come with meh |
+| `POST /v2/extensions` `{"from": {"type": "offer", "extension", "mark"}}` | Adds one of those, or updates the one you have. `mark` is the one you saw. If it's another by now, that's `refused`, so nobody agrees to what they weren't shown |
+| `POST /v2/extensions` `{"from": {"type": "update", "extension", "mark"}}` | Updates the one you have, also to one that wants more. If it was removed meanwhile, it stays removed |
+| `POST /v2/extensions` `{"from": {"type": "tried", "package"}}` | Keeps one of your own, in the place of one with the same name, and turns it on. `package` has its `manifest`, its `code` and its other `files` by name |
+| `GET /v2/extensions/packages/{mark}` | The files of one you have, as JSON like `package`. They never change, so keep them |
+
+All three answer 204, and do nothing more when you send them again. Updating one leaves it off if it was. An
+offer has:
+
+| Field | |
+| --- | --- |
+| `extension` | Its ID |
+| `name`, `icon`, `about`, `site` | What to show. `icon` is the name of one from [Lucide](https://lucide.dev) |
+| `api` | The version of [the spec](/docs/extension-spec/) it's made for |
+| `may` | [What it may do](/docs/extension-spec/#scopes), as in its `plugin.json`. Refuse to add one if you can't read all of it |
+| `runs` | The command of the program it runs on each device, if it has one |
+| `mark` | What it's added with |
+| `yours` | `nothing` if you don't have it, `current`, or `older`. `wants_more` then says if it wants more than yours. `own` if you have one of your own with that name, which it never replaces |
+
+The gateway updates an `older` one by itself, unless it `wants_more` or
+[automatic updates](/docs/updates/) are off.
 
 ## Keys and secrets
 

@@ -1,0 +1,111 @@
+use super::{
+    State,
+    offers::{Offer, yours},
+    store,
+};
+use crate::gateway::{GatewayError, Result, Step, StoreError};
+use meh_link::{
+    api::extensions::{ExtensionFrom, KeepExtension, Yours},
+    release::Version,
+    shared::setting::CantSet,
+};
+use meh_proto::extension::{Kept, Package, own_id};
+use std::collections::BTreeSet;
+
+fn refused(why: &str) -> GatewayError {
+    GatewayError::Worker(why.into())
+}
+
+pub fn package(step: &Step, kept: &Kept) -> Result<Option<Package>> {
+    let package = store::package(step.tx(), &kept.mark)?;
+    Ok(package.map(|package| Package {
+        release: kept.release.clone(),
+        ..package
+    }))
+}
+
+pub fn put_files(step: &mut Step, package: &Package) -> Result<()> {
+    let mark = package.mark();
+    store::put(step.tx(), &mark, package).map_err(StoreError::from)?;
+    let files = Package {
+        release: None,
+        ..package.clone()
+    };
+    step.change(move |state: &mut State| drop(state.packages.insert(mark, files)));
+    Ok(())
+}
+
+pub fn fit(step: &mut Step) -> Result<()> {
+    if step.has_unread_extensions() {
+        return Ok(());
+    }
+    let kept = step.settings().extensions.values();
+    let used: BTreeSet<_> = kept.map(|kept| kept.mark.clone()).collect();
+    store::keep_only(step.tx(), |mark| used.contains(mark))?;
+    step.change(move |state: &mut State| state.packages.retain(|mark, _| used.contains(mark)));
+    Ok(())
+}
+
+fn keep(step: &mut Step, extension: String, package: Package) -> Result<()> {
+    let keeps = KeepExtension { extension, package };
+    step.set(&keeps)?;
+    put_files(step, &keeps.package)
+}
+
+fn turn_on(step: &mut Step, extension: &str) -> Result<()> {
+    step.edit(|state| {
+        state.extensions_off.remove(extension);
+        Ok(())
+    })
+}
+
+pub(super) fn keep_offered(step: &mut Step, offer: &Offer) -> Result<()> {
+    let release = Some(Version::own().to_string());
+    let package = Package {
+        release,
+        ..offer.package.clone()
+    };
+    keep(step, offer.id.clone(), package)
+}
+
+pub(super) fn add(step: &mut Step, from: ExtensionFrom) -> Result<()> {
+    match from {
+        ExtensionFrom::Offer { extension, mark } => add_offered(step, &extension, &mark),
+        ExtensionFrom::Update { extension, mark } => {
+            if !step.settings().extensions.contains_key(&extension) {
+                return Err(CantSet::Gone("extension").into());
+            }
+            add_offered(step, &extension, &mark)
+        }
+        ExtensionFrom::Tried { package } => keep_tried(step, package),
+    }
+}
+
+fn add_offered(step: &mut Step, extension: &str, mark: &str) -> Result<()> {
+    let state = step.mine::<State>();
+    let mut offered = state.offered.iter();
+    let offer = offered.find(|offer| offer.id == extension);
+    let offer = offer.ok_or_else(|| refused("that isn't offered any more. Look again"))?;
+    if offer.mark != mark {
+        return Err(refused("that changed since it was shown. Look again"));
+    }
+    match yours(state, step.settings(), offer, Version::own()) {
+        Yours::Nothing => {
+            turn_on(step, extension)?;
+            keep_offered(step, offer)
+        }
+        Yours::Older { .. } => keep_offered(step, offer),
+        Yours::Current => Ok(()),
+        Yours::Own | Yours::Unknown => Err(refused(
+            "you have one of your own with that name. Remove it first",
+        )),
+    }
+}
+
+fn keep_tried(step: &mut Step, package: Package) -> Result<()> {
+    let name = package.name().map_err(|why| refused(&why))?;
+    let extension = own_id(&name);
+    turn_on(step, &extension)?;
+    let release = None;
+    keep(step, extension, Package { release, ..package })
+}

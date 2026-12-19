@@ -231,7 +231,7 @@ async fn look(gateway: Gateway, repository: String) -> Did {
 | **`keep_only`, `stop`** | Ends those that nothing needs any more, also in the middle. So a job removes what it began when it's dropped, such as half a download |
 | **`once`** | Asks something that isn't a job. Whoever asks the same meanwhile gets the same answer. The component keeps it |
 | **`at`** | Runs it then. For what a component learned outside of the job, such as when a new sign-in runs out |
-| **`hold`** | None of these kinds begins by itself until it's dropped. Renewing sign-ins and ending replaced ones wait like that until an update is known to work, so going back finds one that still works |
+| **`hold`** | None of these kinds begins by itself until it's dropped. Renewing sign-ins, ending replaced ones and updating extensions wait like that until an update of `mehd` is known to work, so going back loses none of them |
 | **`hold_still`** | None at all begins until it's dropped. For a move. What's under way is stopped, but what must finish is waited for |
 
 A job has one run at a time. One that fails waits a minute, then twice as long each time, up to an hour. `Next` or
@@ -256,7 +256,9 @@ always agree on what comes of it. A setting with one value, such as a name or a 
 component. Saying it twice has to change nothing more, because a client sends it again when it got no answer.
 
 `gateway/changes.rs` has all that older apps need for `/v1/changes`: the signed `Op`, when each setting was last changed, and
-the rule that the newest wins. It turns an `Op` into today's `Setting`, and goes with `/v1`.
+the rule that the newest of them wins. It knows only what came by `/v1` since the gateway started. It turns an `Op` into
+today's `Setting`, and goes with `/v1`. So does what `http.rs` does for `/v1/index` and `/v1/news`: it puts each extension's
+files back in the settings.
 
 `base/secrets.rs` keeps every key, token and sign-in, under a `SecretId`. A `Secret` prints as "a secret", and only
 `reveal()` says it. Settings say which are used, so one that's set before its profile or connector waits in memory. Files
@@ -356,6 +358,18 @@ asks for when someone looks and keeps in memory for 10 minutes. **You're asked f
 exactly a known one with nothing of its own. What a device says of where it's from is only used for words and the order. An
 offer's ID has a sum of what it runs, what you were shown and the group it goes to. `adding.rs` asks the device again before it adds one, so nothing is added that
 wasn't shown, and saves the connector, its key and where that's from at once. A client sends which offer, never a server.
+
+### Which extensions you have and could add
+
+A setting has what an extension's `plugin.json` says, the mark of its files and the release it came with. The files are in
+`packages`, one row for each mark, and `fit` deletes those that no setting names, unless there's a setting it can't read.
+They're in memory too, since `with_files` puts them in the settings a worker gets. A client asks for one by its mark, once, and keeps it.
+
+`components/extensions/offers.rs` has what meh offers, as files in the gateway's code, and says how each stands to the one
+you have. **Nothing is added that wasn't shown:** an offer's mark is that of all its files, and `keeping.rs` refuses another.
+`updating.rs` is a job that `follow` asks for while there's something to update. It saves what wants nothing more than you
+agreed to, and leaves the rest to you. The gateway doesn't run extensions, so it reads what one may do and runs with
+`meh-proto`, and tests in `meh-extensions` load each offer with the engine.
 
 ### Signing in to a connector
 
@@ -490,6 +504,6 @@ These look like the gateway's job, and aren't:
   say why it didn't. Both apps have the outbox of `meh-client/src/outbox.rs`, and `Board` sends what's in it.
 - **Sending settings in order.** The queue in `meh-client/src/settings.rs` sends one, waits for the answer, then sends the
   next. When no answer comes, it goes again. It's in memory, and starts over with another gateway. What the app changes by
-  itself, such as an update for an extension, isn't sent to a gateway that's too old for it, and nobody hears of it.
+  itself, such as that a device it set up is yours, isn't sent to a gateway that's too old for it, and nobody hears of it.
 - **Keeping an answer until it's known to have arrived.** It's sent once. When the app can't tell what came of it,
   `meh-client/src/answers.rs` looks for it in its thread. If it isn't there, what you typed goes back in the message box.

@@ -5,7 +5,6 @@ use crate::link::{Asked, Link};
 use meh_link::{
     api::{
         connectors::{ChangeConnector, RemoveConnector},
-        extensions::KeepExtension,
         members::{RemoveDevice, ReplaceDevice, ResumeDevice, SettleQuestion, SuspendDevice},
         profiles::RemoveProfile,
         projects::{RemoveProject, RemoveProjectServer, SetProjectServer},
@@ -64,7 +63,6 @@ wanted!(
     RemoveProfile,
     ChangeConnector,
     RemoveConnector,
-    KeepExtension,
 );
 
 impl Wanted {

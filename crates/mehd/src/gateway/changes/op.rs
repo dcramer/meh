@@ -317,6 +317,13 @@ impl Op {
         })
     }
 
+    pub(super) fn package(&self) -> Option<&Package> {
+        match self {
+            Self::ExtensionKept { package, .. } => package.as_ref(),
+            _ => None,
+        }
+    }
+
     fn only_here(&self, state: &mut State) {
         match self.clone() {
             Self::Device { device } => state.add_device(device),

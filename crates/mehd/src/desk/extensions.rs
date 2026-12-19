@@ -56,6 +56,7 @@ impl Ready {
 impl Desk {
     pub async fn get_ready(&self, thread: ThreadId, id: &str, mark: &str) -> Result<Ready, String> {
         let kept = self.state().extensions.remove(id);
+        let kept = kept.and_then(|kept| kept.package());
         let kept = kept.filter(|package| package.mark() == mark);
         let package = kept.or_else(|| self.0.trials.package(thread, mark));
         let package = package.ok_or("that extension was replaced")?;

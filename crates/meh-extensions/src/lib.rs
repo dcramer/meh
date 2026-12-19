@@ -394,26 +394,5 @@ pub fn ours() -> &'static [Arc<Extension>] {
     &OURS
 }
 
-pub struct Offer {
-    pub it: Extension,
-    pub package: Package,
-}
-
-pub fn offered() -> &'static [Offer] {
-    static OFFERED: LazyLock<Vec<Offer>> = LazyLock::new(|| {
-        let read = |package: Package| {
-            let it = Extension::own(&package)?;
-            Ok(Offer { it, package })
-        };
-        let all = packages![
-            "examples/browser" ["mcp.json", "server.mjs"]
-        ];
-        let all = all.into_iter().map(read);
-        all.collect::<Result<_, String>>()
-            .expect("a test reads what's offered")
-    });
-    &OFFERED
-}
-
 #[cfg(test)]
 mod tests;

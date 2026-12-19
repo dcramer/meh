@@ -8,6 +8,7 @@ use meh_link::{
 };
 use meh_proto::{
     event::Event,
+    extension::Package,
     id::{BlobId, ThreadId},
     outline::Turn,
     thread::{ApplyError, Summary},
@@ -26,6 +27,7 @@ const NEWEST_TURNS: usize = 5;
 pub const TURNS_AT_FIRST: usize = 30;
 pub const OLDER_TURNS: usize = 100;
 const ICON_BYTES: u64 = 1024 * 1024;
+const PACKAGE_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Copy {
@@ -175,6 +177,7 @@ struct Disk {
     threads: Shelf,
     pictures: Shelf,
     icons: Shelf,
+    packages: Shelf,
 }
 
 impl Disk {
@@ -208,6 +211,19 @@ impl Disk {
         }
     }
 
+    fn package(&self, mark: &str) -> Option<Package> {
+        let file = self.packages.get(Key::of_sum(mark)?)?;
+        let package: Package = serde_json::from_slice(&file).ok()?;
+        (package.mark() == mark).then_some(package)
+    }
+
+    fn keep_package(&self, mark: &str, package: &Package) {
+        let file = serde_json::to_vec(package).ok();
+        if let Some((key, file)) = Key::of_sum(mark).zip(file) {
+            self.packages.put(key, file);
+        }
+    }
+
     fn remove(&self, thread: ThreadId) {
         self.threads.remove(thread);
         self.pictures.remove(thread);
@@ -219,6 +235,9 @@ impl Disk {
         let icons = index.icons.values();
         self.icons
             .only(icons.filter_map(|icon| Key::of_sum(&icon.sum)));
+        let kept = index.state.extensions.values();
+        self.packages
+            .only(kept.filter_map(|kept| Key::of_sum(&kept.mark)));
     }
 }
 
@@ -252,6 +271,7 @@ impl Copies {
             threads: cache.shelf("threads", limits.bytes as u64),
             pictures: cache.shelf("pictures", limits.pictures),
             icons: cache.shelf("icons", ICON_BYTES),
+            packages: cache.shelf("packages", PACKAGE_BYTES),
         };
         let (found, from_disk) = channel();
         let reading = disk.clone();
@@ -329,6 +349,21 @@ impl Copies {
             let icon = asks.icon(sum.clone()).await?;
             disk.keep_icon(&sum, &icon);
             Ok(icon)
+        })
+    }
+
+    pub fn package(&self, link: &Link, mark: String) -> Asked<Package> {
+        let Some(disk) = self.disk() else {
+            return link.package(mark);
+        };
+        let asks = link.clone();
+        link.run(async move {
+            if let Some(kept) = disk.package(&mark) {
+                return Ok(kept);
+            }
+            let package = asks.package(mark.clone()).await?;
+            disk.keep_package(&mark, &package);
+            Ok(package)
         })
     }
 

@@ -154,6 +154,7 @@ impl Desk {
         }
         let tree = self.worker().local(thread).map_err(say)?.worktree;
         let kept = self.state().extensions.remove(&own_id(name));
+        let kept = kept.and_then(|kept| kept.package());
         let made = {
             let (folder, name) = (folder.to_owned(), name.to_owned());
             let make = move || make(&tree, &folder, &name, kept.as_ref());

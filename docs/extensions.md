@@ -37,13 +37,13 @@ This page says why. What an extension can do changes there first, and a test run
 | **Drawing them,** beside mehd's own panels | `meh-app/src/panel/extensions.rs` |
 | **On and off,** shared by every device | `Change::TurnExtension`, and Settings > Extensions |
 | **Trying one in a thread:** the `extension_try` tool, `EventKind::Trying`, and what the app says back | `mehd/src/desk/trying.rs`, `meh-app/src/panel/trial.rs`. A new one starts as `crates/meh-extensions/starter` |
-| **Keeping one,** for every app | `KeepExtension`, with all its files in the shared settings: 64 KB at most, and never from an agent |
+| **Keeping one,** for every app | `AddExtension`, answered by `mehd/src/gateway/components/extensions/`: 64 KB at most, and never from an agent. [Where its files are](architecture.md#which-extensions-you-have-and-could-add). An app gets them once, with `Copies::package` |
 | **Tools for agents:** a server that an extension brings, in `mcp.json` | `Program` in `meh-proto/src/extension/program.rs` reads the command. `connectors::extensions` adds it to a thread's servers, and `mehd/src/desk/extensions.rs` unpacks its files and clears them away. `mehd/src/desk/trying.rs` does it for one you're trying, after `ThreadCommand::LetRun` |
 | **A live screen,** from the server to the panel | `mehd/src/screens.rs` listens to the server, and apps ask with `ForThread::SeeScreens`, `SeeScreen` and `UseScreen`. `meh-app/src/screen.rs` draws it |
 | **A choice for a project,** after a click | `Change::ProjectChoice` |
 | **Starting a thread and keeping a note on one,** after a click | `StartThread.notes`, `ThreadCommand::Note` and `EventKind::Noted` |
 | **Markdown, and rows you can search** | `View::Markdown` and `find` on `View::Rows` |
-| **Three examples:** Coverage, Leftovers and Browser | `crates/meh-extensions/examples`, each a package of its own, tested in the engine. meh offers the last one in Settings > Extensions: `offered` in `src/lib.rs`. [What they taught us](#the-examples) |
+| **Three examples:** Coverage, Leftovers and Browser | `crates/meh-extensions/examples`, each a package of its own, tested in the engine. The gateway offers the last one: `components/extensions/offers.rs`. [What they taught us](#the-examples) |
 | **`View` that survives a kind it doesn't know** | It says "Update meh to see this." |
 
 App and mehd both have to be new enough. An older app finds no Changes or Files on a newer mehd, and a newer app says that
@@ -760,9 +760,12 @@ path, is in small letters below meh's words. An update marks what's new.
 
 **One from meh shows no command** and doesn't ask for trust. It's from whoever made the app, which runs as you already.
 
-**One from meh comes with the app,** and updates the way a device does: by itself, or with the same arrow if it wants
-more or automatic updates are off. Each copy says which release it's from, so an app that's older never puts its own
-back. One that you kept from a thread doesn't say, and is left alone. `newer` in `meh-client/src/extensions.rs` decides.
+**One from meh comes with the gateway,** and updates the way a device does: by itself, or with the same arrow if it wants
+more or automatic updates are off. Each says which release it's from, so an older gateway never puts its own back. One that
+you kept from a thread doesn't say, and is left alone. `yours` in `mehd/src/gateway/components/extensions/offers.rs`
+decides, and what can't be read counts as wanting more.
+
+**One made for a newer app** says "Update meh to use this", and can't be added there. The gateway may be newer than an app.
 
 Nobody can stop a bad one for everybody. Turning it off does that for you, on every device at once.
 
@@ -782,8 +785,8 @@ setting and gone. All of them are `is_for_apps`, so an agent can write an extens
 - **Connectors stay a page.** They're for agents, and extensions are for you.
 
 Today it's that list, with the switches. The menu of one you added has **Permissions…** and **Remove…**. Below it,
-**More from meh** has the browser. **Add** keeps a copy, as if a thread had made it, so the gateway
-checks it like any other. When a newer meh brings a newer one, **Update** is in its menu.
+**More from meh** has what the gateway offers, so far the browser. **Add** sends which one and the mark of what you saw. An
+update that waits for you has an arrow in its row.
 
 **Terminal stays built in for now.** The shell is mehd's and the screen is the app's, so an extension could only put one
 inside the other.

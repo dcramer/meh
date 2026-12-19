@@ -1,22 +1,87 @@
-use super::endpoint::endpoint;
+use super::endpoint::{File, endpoint};
 use crate::shared::{
     State,
     setting::{CantSet, Setting, has_room},
 };
-use meh_proto::extension::{self, Package};
+use meh_proto::extension::{self, Kept, Package};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 const AS_JSON_AT_MOST: usize = 6;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetOfferedExtensions {}
+
+endpoint!(
+    GetOfferedExtensions: GET "/v2/extensions/offers" (), Admin => OfferedExtensions
+);
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OfferedExtensions {
+    pub offers: Vec<OfferedExtension>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OfferedExtension {
+    pub extension: String,
+    pub name: String,
+    pub icon: String,
+    pub about: String,
+    pub site: Option<String>,
+    pub api: u32,
+    pub may: Value,
+    pub runs: Option<String>,
+    pub mark: String,
+    pub yours: Yours,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Yours {
+    Nothing,
+    Current,
+    Older {
+        wants_more: bool,
+    },
+    Own,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddExtension {
+    pub from: ExtensionFrom,
+}
+
+endpoint!(AddExtension: POST "/v2/extensions" (), Admin => () {
+    const MOST: usize = AS_JSON_AT_MOST * Package::LARGEST + 16 * 1024;
+});
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ExtensionFrom {
+    Offer { extension: String, mark: String },
+    Update { extension: String, mark: String },
+    Tried { package: Package },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetExtensionPackage {
+    pub mark: String,
+}
+
+endpoint!(
+    GetExtensionPackage: GET "/v2/extensions/packages/{mark}" (mark), Admin => File
+);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeepExtension {
     pub extension: String,
     pub package: Package,
 }
-
-endpoint!(KeepExtension: POST "/v2/extensions" (), Admin => () {
-    const MOST: usize = AS_JSON_AT_MOST * Package::LARGEST + 16 * 1024;
-});
 
 impl Setting for KeepExtension {
     fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
@@ -28,8 +93,8 @@ impl Setting for KeepExtension {
         if !state.extensions.contains_key(&self.extension) {
             has_room(state.extensions.len(), "extensions")?;
         }
-        let (id, package) = (self.extension.clone(), self.package.clone());
-        state.extensions.insert(id, package);
+        let (id, kept) = (self.extension.clone(), Kept::without_files(&self.package));
+        state.extensions.insert(id, kept);
         Ok(())
     }
 

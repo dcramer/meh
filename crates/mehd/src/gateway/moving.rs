@@ -239,8 +239,8 @@ impl Gateway {
         Ok(stands)
     }
 
-    pub fn holds_sign_ins(&self) -> Still {
-        let kinds = [Kind::SignIns, Kind::EndingSignIns];
+    pub fn holds_what_cant_go_back(&self) -> Still {
+        let kinds = [Kind::SignIns, Kind::EndingSignIns, Kind::ExtensionUpdates];
         self.core().view().work(|work| work.hold(&kinds))
     }
 

@@ -75,7 +75,7 @@ pub fn serving(state: &State, project: ProjectId, tried: Option<Serving>) -> Vec
 pub fn extensions(state: &State) -> Vec<Serving> {
     let on = state.extensions.iter();
     let on = on.filter(|(id, _)| has_a_fine_name(id) && !state.extensions_off.contains(*id));
-    on.filter_map(|(id, package)| Serving::extension(id, package))
+    on.filter_map(|(id, kept)| Serving::extension(id, &kept.package()?))
         .collect()
 }
 

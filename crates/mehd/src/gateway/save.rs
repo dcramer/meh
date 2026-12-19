@@ -6,7 +6,7 @@ use super::{
         secrets::{self, Secrets, StagedSecrets},
     },
     changes,
-    components::{agents, connectors, skills, usage},
+    components::{agents, connectors, extensions, skills, usage},
     links::Links,
     not_redone::{self, After, NotRedone, Went},
     shared::{
@@ -29,6 +29,7 @@ use tokio::sync::broadcast::Receiver;
 pub struct Components {
     pub(super) agents: agents::State,
     pub(super) connectors: connectors::State,
+    pub(super) extensions: extensions::State,
     pub(super) skills: skills::State,
     pub(super) usage: usage::Book,
 }
@@ -55,6 +56,16 @@ impl Part for connectors::State {
 
     fn of_mut(all: &mut Components) -> &mut Self {
         &mut all.connectors
+    }
+}
+
+impl Part for extensions::State {
+    fn of(all: &Components) -> &Self {
+        &all.extensions
+    }
+
+    fn of_mut(all: &mut Components) -> &mut Self {
+        &mut all.extensions
     }
 }
 
@@ -123,6 +134,10 @@ impl<'a> Step<'a> {
 
     pub fn is_gone(&self, id: impl Into<Id>) -> bool {
         self.settings.is_gone(id)
+    }
+
+    pub fn has_unread_extensions(&self) -> bool {
+        self.settings.has_unread_extensions()
     }
 
     pub fn edit<T>(&mut self, edit: impl FnOnce(&mut shared::State) -> Result<T>) -> Result<T> {

@@ -1,5 +1,8 @@
 use super::*;
-use meh_link::api::{Input, Open, Sight};
+use meh_link::api::{
+    Input, Open, Sight,
+    devices::{FollowNews, GetIndex},
+};
 use meh_proto::{
     extension::{CODE, InFolder, MANIFEST, Package, SERVERS},
     folder::Seen,
@@ -263,7 +266,8 @@ impl Remote {
     }
 
     async fn has_heard_all(&self) {
-        let is_heard = async || self.desk.state() == self.net.gateway.index().state;
+        let told = async || self.app.get::<Index>("/v1/index").await.unwrap().state;
+        let is_heard = async || self.desk.state() == told().await;
         meh_testing::until(is_heard, |is_heard| *is_heard).await;
     }
 
@@ -640,4 +644,29 @@ async fn a_restart_deletes_nothing_before_it_knows_which_extensions_there_are() 
     remote.serves(thread, false).await;
     cleans_up_once(&remote.desk).await;
     assert!(!signed_in.exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_an_older_app_gets_an_extensions_files_with_the_settings() {
+    let remote = remote().await;
+    let its = package("1");
+    let mut older = remote.app.stream::<News>("/v1/news").await.unwrap();
+    let mut newer = remote.app.follow(FollowNews {}).await.unwrap();
+    let (mut before, mut now) = (Index::default(), Index::default());
+    change(&remote.app, [kept(Some(its.clone()))]).await;
+    let has_it = |index: &Index| index.state.extensions.contains_key(TOY);
+    until(&mut older, &mut before, has_it).await;
+    until(&mut newer, &mut now, has_it).await;
+    let mut again = remote.app.stream::<News>("/v1/news").await.unwrap();
+    let News::All { index: again } = again.next().await.unwrap() else {
+        panic!("all comes first");
+    };
+    let index: Index = remote.app.get("/v1/index").await.unwrap();
+    for index in [before, *again, index] {
+        assert_eq!(index.state.extensions[TOY].package(), Some(its.clone()));
+    }
+    for index in [now, remote.app.ask(GetIndex {}).await.unwrap()] {
+        let kept = &index.state.extensions[TOY];
+        assert_eq!((kept.package(), &kept.mark), (None, &its.mark()));
+    }
 }

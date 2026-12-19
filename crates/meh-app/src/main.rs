@@ -27,6 +27,7 @@ mod motion;
 mod names;
 mod notifications;
 mod over;
+mod packages;
 mod page;
 mod panel;
 mod peek;

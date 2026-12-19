@@ -20,6 +20,7 @@ pub fn connected(view: &mut View, worker: DeviceId) {
     let Components {
         agents: _,
         connectors: _,
+        extensions: _,
         skills: _,
         usage: _,
     } = view.parts();
@@ -63,6 +64,7 @@ pub fn disconnected(core: &mut Core, worker: DeviceId) {
     let Components {
         agents: _,
         connectors: _,
+        extensions: _,
         skills: _,
         usage: _,
     } = view.parts();

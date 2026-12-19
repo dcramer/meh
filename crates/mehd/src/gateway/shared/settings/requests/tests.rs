@@ -7,13 +7,13 @@ use crate::gateway::{
 use meh_link::{
     api::{
         Scope,
-        extensions::KeepExtension,
-        projects::RemoveProject,
+        projects::{RemoveProject, SetProjectServer},
         settings::{Change, Named},
     },
-    shared::setting::CantSet,
+    shared::{McpServer, setting::CantSet},
 };
-use meh_proto::{extension::Package, id::ProjectId};
+use meh_proto::id::ProjectId;
+use std::collections::BTreeMap;
 
 struct Office {
     bench: Bench,
@@ -99,13 +99,18 @@ async fn changes_happen_all_or_none_with_a_line_for_each() {
 async fn what_is_sent_again_changes_nothing_and_isnt_in_the_log_twice() {
     let its = Office::new();
     let before = its.bench.audited().len();
-    let keep = KeepExtension {
-        extension: "acme.notes".into(),
-        package: Package::new("{}", "code"),
+    let serves = SetProjectServer {
+        project: its.project,
+        name: "docs".into(),
+        server: McpServer::Http {
+            url: "https://docs.dev".into(),
+            secrets: BTreeMap::new(),
+            sign_in: false,
+        },
     };
     for _ in 0..2 {
         its.changes([its.renamed("web")]).await.unwrap();
-        its.asks(keep.clone()).await.unwrap();
+        its.asks(serves.clone()).await.unwrap();
     }
     assert_eq!(its.told_since(before).len(), 2);
     let shown = its.bench.shown();

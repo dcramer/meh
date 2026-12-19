@@ -5,7 +5,7 @@ mod tests;
 
 use super::{
     Gateway, GatewayError, Keep, Result,
-    components::members,
+    components::{extensions, members},
     save::{Step, While},
     shared::access::not_suspended,
 };
@@ -87,9 +87,13 @@ fn put(step: &mut Step, dates: &mut Dates, Change { stamp, op }: Change) -> Resu
     }
     let before = step.settings().clone();
     let what = op.describe(&before);
-    let stays = added_again_since(step, dates, &op, stamp);
+    let stays = added_again_since(step, dates, &op, stamp)?;
+    let ops: Vec<_> = std::iter::once(op).chain(stays).collect();
+    for package in ops.iter().filter_map(Op::package) {
+        extensions::put_files(step, package)?;
+    }
     step.edit(|state| {
-        for op in std::iter::once(op).chain(stays) {
+        for op in ops {
             match op.apply(state, stamp.ms) {
                 Ok(()) | Err(CantSet::Gone(_)) => {}
                 Err(refused) => return Err(refused.into()),
@@ -116,18 +120,18 @@ fn went_with_its_extension(state: &State, op: &Op, stamp: Stamp) -> bool {
     gone.is_some_and(|gone| *gone >= stamp)
 }
 
-fn added_again_since(step: &Step, dates: &Dates, op: &Op, removed: Stamp) -> Vec<Op> {
+fn added_again_since(step: &Step, dates: &Dates, op: &Op, removed: Stamp) -> Result<Vec<Op>> {
     let Op::ExtensionKept { id, package: None } = op else {
-        return vec![];
+        return Ok(vec![]);
     };
     let settings = step.settings();
-    let package = settings
-        .extensions
-        .get(id)
-        .map(|package| Op::ExtensionKept {
-            id: id.clone(),
-            package: Some(package.clone()),
-        });
+    let kept = settings.extensions.get(id);
+    let package = kept.map(|kept| extensions::package(step, kept));
+    let package = package.transpose()?.flatten();
+    let package = package.map(|package| Op::ExtensionKept {
+        id: id.clone(),
+        package: Some(package),
+    });
     let choices = settings.projects.iter().filter_map(|(project, its)| {
         Some(Op::ProjectChoice {
             id: *project,
@@ -136,7 +140,7 @@ fn added_again_since(step: &Step, dates: &Dates, op: &Op, removed: Stamp) -> Vec
         })
     });
     let all = package.into_iter().chain(choices);
-    all.filter(|op| dates.is_after(op, removed)).collect()
+    Ok(all.filter(|op| dates.is_after(op, removed)).collect())
 }
 
 fn may_send(step: &Step, author: DeviceId, op: &Op) -> Result<()> {

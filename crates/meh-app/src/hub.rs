@@ -1,6 +1,6 @@
 use crate::{
-    icons::Icons, leaving::Leaving, look, notifications::Tag, setup::Pick, shell::At,
-    speech::Speech, tunnel::Tunnels, updates::AppUpdates,
+    icons::Icons, leaving::Leaving, look, notifications::Tag, packages::Packages, setup::Pick,
+    shell::At, speech::Speech, tunnel::Tunnels, updates::AppUpdates,
 };
 use gpui_kit::*;
 use meh_client::{
@@ -93,6 +93,7 @@ pub struct Hub {
     pub usage: Statistics,
     pub loads: Reports,
     pub(crate) icons: Icons,
+    pub(crate) packages: Packages,
     crowd: Option<Crowd>,
     pub status: Status,
     pub tunnels: Tunnels,
@@ -176,6 +177,7 @@ impl Hub {
             usage: Statistics::on_disk(&cache),
             loads: Reports::on_disk(&cache),
             icons: Icons::default(),
+            packages: Packages::default(),
             kept_index: cache.shelf("index", INDEX_BYTES),
             keeping_index: None,
             cache,
@@ -353,6 +355,7 @@ impl Hub {
         }));
         self.keep_tunnels();
         self.bring_icons(cx);
+        self.bring_packages(cx);
         if in_wsl.is_some() {
             self.start_gateway(cx);
         }
@@ -462,16 +465,24 @@ impl Hub {
                 self.tried = true;
                 if is_back && self.board.has_an_older_gateway() {
                     self.answered = false;
-                    self.updates.tries_again();
                     for said in self.added_here.values_mut() {
                         *said = Said::NotYet;
                     }
                 }
+                let had = (settings && !is_back).then(|| self.board.index.state.extensions.clone());
                 let crowd = &self.crowd;
                 self.board.hears(news);
                 self.board
                     .index
                     .beneath(|index| crowd.iter().for_each(|crowd| crowd.join(index)));
+                if let Some(had) = had {
+                    self.show_updated_extensions(&had, cx);
+                }
+                if is_back {
+                    self.bring_packages_again(cx);
+                } else if settings {
+                    self.bring_packages(cx);
+                }
                 if settings {
                     self.follow_settings(cx);
                     self.follow_asks(cx);
@@ -535,6 +546,7 @@ impl Hub {
         self.usage.forget();
         self.loads.forget();
         self.forget_icons();
+        self.forget_packages();
         self.cache.clear();
     }
 
@@ -844,7 +856,6 @@ impl Hub {
                     cx.emit(HubEvent::Answered(answer));
                 }
                 Notice::SettingsAreBack => {
-                    self.show_only_real_updates();
                     self.follow_settings(cx);
                     self.follow_asks(cx);
                 }
