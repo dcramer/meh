@@ -50,7 +50,7 @@ async fn only_the_server_is_left(thread: ThreadId) {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    panic!("the agent never stopped: {:?}", names_of(thread));
+    panic!("not only the server is left: {:?}", names_of(thread));
 }
 
 async fn stops_while_idle_and_comes_back(harness: Harness) {
@@ -61,7 +61,8 @@ async fn stops_while_idle_and_comes_back(harness: Harness) {
     };
     let (_agents, worker) = bench.start_with(limits);
     let mut updates = worker.updates();
-    let serve = "setsid nohup sleep 60 < /dev/null > /dev/null 2>&1 &";
+    let serve = "up=$(mktemp -u); setsid nohup sh -c \"touch $up; exec sleep 60\" \
+                 < /dev/null > /dev/null 2>&1 & until [ -e $up ]; do sleep 0.01; done";
     let (serve, runs_on) = match harness {
         Harness::ClaudeCode => (
             format!("Use Bash {}", json!({"command": serve})),
