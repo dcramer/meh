@@ -86,6 +86,7 @@ mod tests {
         pairing::DeviceKind,
         shared::Device,
     };
+    use meh_proto::event::BackgroundTask;
     use meh_testing::Pretend as _;
 
     fn device() -> Device {
@@ -139,6 +140,18 @@ mod tests {
             .summary
             .pretend("running", false);
         assert_eq!(of(index, held, nobody), updating, "nothing's left");
+        let its = &mut index.threads.get_mut(&held).unwrap().summary;
+        its.pretend("held", HeldBy::Update);
+        its.background = vec![BackgroundTask {
+            id: "b".into(),
+            subject: "./dev test".into(),
+            since_ms: None,
+        }];
+        let left = of(index, held, nobody);
+        assert!(
+            matches!(left, Some(Held::Update { left: 1, .. })),
+            "what it left running goes first: {left:?}"
+        );
     }
 
     #[test]

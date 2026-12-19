@@ -1401,11 +1401,16 @@ pub(crate) mod tests {
             let thread = bench.thread("t", |s| {
                 s.pretend("due", true);
                 s.pretend("held", held);
+                s.background = vec![BackgroundTask {
+                    id: "b".into(),
+                    subject: "./dev test".into(),
+                    since_ms: Some(1),
+                }];
             });
-            let listed = &bench.index.threads[&thread];
-            let state = State::of(&listed.summary);
-            assert!(!State::is_working(&listed.summary), "nothing flashes");
-            (state, detail(&bench.index, listed))
+            let row = row(&bench.index, &Showing::default(), thread);
+            assert!(!row.is_working, "nothing flashes");
+            assert_eq!(row.background, None, "it says what it waits for");
+            (row.state, row.detail)
         };
         let later = |detail: &str| (State::Later, detail.to_owned());
         let (update, limit) = (HeldBy::Update, HeldBy::Limit);

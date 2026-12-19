@@ -8,6 +8,8 @@ pub struct Now {
     pub needs: Option<Need>,
     pub doing: Doing,
     pub failed: bool,
+    #[serde(skip)]
+    has_background: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -93,7 +95,7 @@ impl Now {
     }
 
     pub fn is_running(self) -> bool {
-        self.work().is_some()
+        self.work().is_some() || self.has_background
     }
 
     pub fn is_working(self) -> bool {
@@ -120,6 +122,7 @@ impl Summary {
             needs,
             doing: self.doing(needs),
             failed: self.failed,
+            has_background: self.archived.is_none() && !self.background.is_empty(),
         }
     }
 
@@ -132,10 +135,11 @@ impl Summary {
             let is_held_up = self.blocked && !has_background;
             return Doing::Working(if is_held_up { Work::HeldUp } else { Work::Turn });
         }
-        if has_background {
-            return Doing::Working(Work::Background);
+        match self.between_turns(needs) {
+            held @ Doing::Later(Later::Held(_)) => held,
+            _ if has_background => Doing::Working(Work::Background),
+            doing => doing,
         }
-        self.between_turns(needs)
     }
 
     fn between_turns(&self, needs: Option<Need>) -> Doing {

@@ -1129,6 +1129,7 @@ mod tests {
         let held = "Later \"waiting for an update\" / waiting for its device to update";
         assert_eq!(says(&[due, updates]), held);
         assert_eq!(says(&[failed, due, updates]), held);
+        assert_eq!(says(&[runs_behind, waits, due, updates]), held);
         let held = "Later \"in line\" / waiting for another thread to finish";
         assert_eq!(says(&[due, in_line]), held);
         let later = "Later \"waiting\" / waiting for something, and then it carries on";

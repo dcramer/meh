@@ -171,6 +171,11 @@ fn every_state_and_what_comes_before_what() {
         (&[DUE, HELD, FAILED], None, held, true, Mark::Waiting),
         (&[DUE, HELD, WAITS], None, held, true, Mark::Waiting),
         (&[DUE, HELD, ASKS], Some(Answer), held, true, NeedsYou),
+        (&[TASK, HELD], None, held, true, Mark::Waiting),
+        (&[TASK, DUE, HELD], None, held, true, Mark::Waiting),
+        (&[TASK, DUE, HELD, WAITS], None, held, true, Mark::Waiting),
+        (&[TASK, HELD, ASKS], Some(Answer), held, true, NeedsYou),
+        (&[TASK, HELD, RUNS], None, Working(Turn), true, Running),
         (&[HELD, RUNS], None, Working(Turn), true, Running),
         (&[HELD, LIMIT], None, pause(true), true, Mark::Paused),
         (&[DUE, LIMIT], None, pause(true), true, Mark::Paused),
@@ -280,6 +285,8 @@ fn no_fields_together_say_what_cant_be() {
             assert!(!now.is_working_or_about_to(), "{names:?}");
         } else {
             assert_eq!(now.is_in_a_turn(), summary.running, "{names:?}");
+            let has_work = summary.running || !summary.background.is_empty();
+            assert_eq!(now.is_running(), has_work, "{names:?}: updates wait");
         }
         summary.unread = Some(1);
         let is_quiet = !needs_you && !now.is_working_or_about_to();
