@@ -42,7 +42,7 @@ The first design was made as screenshots in December 2026. These are its decisio
 - **A thread's menu** is the … at the top right, or a long press on its row: Pin, Rename and Archive, or Restore. It
   has the desktop's words, and asks before it archives what's running. A change shows at once, through
   `meh_client::changes`, and is taken back with a word of why if the gateway refuses it. The phone never asks about
-  unsaved work, because it can't ask a worker: those worktrees stay, and the desktop shows them.
+  unsaved work, because it can't ask a worker: those worktrees stay, and the thread's menu on the desktop can delete them.
 - **A new thread says where it runs.** Beside the project are the device and the profile, each only when there are two
   or more to choose from. What's picked at first, what's refused and the note below the composer come from
   `meh_client::compose`, as on the desktop. There are no tags yet, and no model or effort: a device has to be asked for

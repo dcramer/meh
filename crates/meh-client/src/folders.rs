@@ -89,17 +89,6 @@ pub fn kept(index: &Index, thread: ThreadId) -> Vec<UnsavedFolder> {
         .collect()
 }
 
-pub fn why_kept(index: &Index, kept: &[UnsavedFolder]) -> Option<String> {
-    if are_chats(index, kept) {
-        return Some("Has files".to_owned());
-    }
-    let unpushed: u64 = kept.iter().map(|it| u64::from(it.unpushed)).sum();
-    if kept.iter().any(|it| it.uncommitted) {
-        return Some("Uncommitted changes".to_owned());
-    }
-    (unpushed > 0).then(|| format!("{} not pushed", words::count(unpushed, "commit")))
-}
-
 pub fn ask_about(index: &Index, unsaved: &[UnsavedFolder]) -> Option<Question> {
     if are_chats(index, unsaved) {
         let title = match unsaved {
@@ -155,7 +144,7 @@ mod tests {
     use meh_testing::Pretend as _;
 
     #[test]
-    fn an_archived_thread_says_why_its_folder_or_a_subthreads_is_still_there() {
+    fn an_archived_thread_has_the_folders_kept_for_it_and_its_subthreads() {
         let mut bench = Bench::new();
         let archived = |s: &mut meh_proto::thread::Summary| {
             s.archived = Some(meh_proto::event::Archived::Merged);
@@ -170,12 +159,8 @@ mod tests {
         };
         let worker = bench.index.workers.get_mut(&bench.worker).unwrap();
         worker.unsaved = vec![folder(open, true, 0), folder(child, false, 2)];
-        let why = |bench: &Bench, thread| why_kept(&bench.index, &kept(&bench.index, thread));
-        assert_eq!(why(&bench, top).unwrap(), "2 commits not pushed");
-        assert_eq!(why(&bench, open), None, "it isn't archived");
-        let worker = bench.index.workers.get_mut(&bench.worker).unwrap();
-        worker.unsaved.push(folder(top, true, 1));
-        assert_eq!(why(&bench, top).unwrap(), "Uncommitted changes");
+        assert_eq!(kept(&bench.index, top), [folder(child, false, 2)]);
+        assert_eq!(kept(&bench.index, open), [], "it isn't archived");
     }
 
     #[test]
@@ -193,7 +178,6 @@ mod tests {
         let folders = asks.folders.unwrap();
         assert_eq!(folders.label, "Delete its files too");
         assert_eq!(folders.text, "Otherwise they're kept for 30 days.");
-        assert_eq!(why_kept(&bench.index, &files).unwrap(), "Has files");
         let asks = ask_about(&bench.index, &files).unwrap();
         assert_eq!(asks.title, "Delete the files of “Compare phones”?");
         assert_eq!(

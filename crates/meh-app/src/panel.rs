@@ -833,7 +833,7 @@ impl Shell {
         self.is_side_open() && self.side.is_brief
     }
 
-    pub fn render_side_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub fn render_side_news(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         if self.side.thread.is_none() || self.kept.panel_open {
             return vec![];
         }
@@ -862,12 +862,18 @@ impl Shell {
                 }))
                 .into_any_element()
         });
+        news.into_iter().chain(files).collect()
+    }
+
+    pub fn render_side_toggle(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.side.thread.is_none() || self.kept.panel_open {
+            return None;
+        }
         let name = "Show the side panel";
         let open = ui::icon_button("side", "panel-right", name, &self.holes, cx)
             .occlude()
-            .on_click(cx.listener(|shell, _, window, cx| shell.show_side(window, cx)))
-            .into_any_element();
-        news.into_iter().chain(files).chain([open]).collect()
+            .on_click(cx.listener(|shell, _, window, cx| shell.show_side(window, cx)));
+        Some(open.into_any_element())
     }
 
     fn show_tool(&mut self, action: Value, window: &mut Window, cx: &mut Context<Self>) {

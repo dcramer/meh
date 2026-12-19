@@ -1,6 +1,6 @@
 use crate::{
     find::{is_many, score},
-    folders, project_name,
+    project_name,
     search::Typed,
     skills,
     system::{System, device_icon},
@@ -437,58 +437,6 @@ pub fn need_you(index: &Index, besides: Option<ThreadId>) -> Option<String> {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Archive {
-    pub name: String,
-    pub threads: Vec<Gone>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Gone {
-    pub thread: ThreadId,
-    pub title: String,
-    pub pr: Option<u64>,
-    pub since_ms: u64,
-    pub kept: Option<String>,
-}
-
-pub fn archived(index: &Index, typed: &str) -> Vec<Archive> {
-    let mut by_project: BTreeMap<ProjectId, Vec<Gone>> = BTreeMap::new();
-    for top in families(index).into_keys() {
-        let listed = &index.threads[&top];
-        let summary = &listed.summary;
-        if summary.archived.is_none() {
-            continue;
-        }
-        let found = Found {
-            place: Place::Thread(top),
-            title: summary.title.clone(),
-            detail: project_name(index, listed.project),
-        };
-        if score(typed, &found.title, &found.detail).is_some() {
-            by_project.entry(listed.project).or_default().push(Gone {
-                thread: top,
-                title: found.title,
-                pr: summary.pr.as_ref().map(|pr| pr.number),
-                since_ms: summary.archived_at_ms.unwrap_or(summary.last_active_ms),
-                kept: folders::why_kept(index, &folders::kept(index, top)),
-            });
-        }
-    }
-    let mut archives: Vec<_> = by_project
-        .into_iter()
-        .map(|(project, mut threads)| {
-            threads.sort_by_key(|gone| Reverse(gone.since_ms));
-            Archive {
-                name: project_name(index, project),
-                threads,
-            }
-        })
-        .collect();
-    archives.sort_by_key(|archive| Reverse(archive.threads[0].since_ms));
-    archives
-}
-
 pub fn is_archived(index: &Index, thread: ThreadId) -> bool {
     let listed = index.threads.get(&thread);
     listed.is_some_and(|listed| listed.summary.archived.is_some())
@@ -536,7 +484,6 @@ pub enum Place {
     Project(ProjectId),
     NewThread,
     NewChat,
-    Archived,
     Notifications,
     AddProject,
     NewProject,
@@ -557,7 +504,6 @@ impl Place {
             Self::Project(_) => "folder",
             Self::NewThread => "square-pen",
             Self::NewChat => "message-circle",
-            Self::Archived => "archive",
             Self::Notifications => "bell",
             Self::AddProject => "folder-plus",
             Self::NewProject => "plus",
@@ -654,7 +600,6 @@ pub fn jump(index: &Index, typed: &str, now: u64) -> Vec<Found> {
         );
     }
     add(Place::NewThread, "New thread".into(), "");
-    add(Place::Archived, "Archived threads".into(), "");
     add(Place::Notifications, "Notifications".into(), "");
     add(Place::AddProject, "Add a project".into(), "");
     add(Place::NewProject, "New project".into(), "");
@@ -1249,38 +1194,6 @@ pub(crate) mod tests {
                 ("Tests", None)
             ]
         );
-    }
-
-    #[test]
-    fn the_archive_has_what_was_archived_last_on_top() {
-        let mut bench = Bench::new();
-        let other = bench.another_project("web-app");
-        let archived_at = |at| {
-            move |s: &mut Summary| {
-                (s.archived, s.archived_at_ms) = (Some(Archived::Merged), Some(at));
-            }
-        };
-        bench.thread("Fix race", archived_at(10));
-        bench.thread("Bump sqlx", archived_at(20));
-        bench.thread("Still here", |_| {});
-        let last = bench.thread("Dark mode", archived_at(30));
-        bench.index.threads.get_mut(&last).unwrap().project = other;
-        let found = |typed: &str| -> Vec<(String, Vec<String>)> {
-            let title = |gone: Gone| gone.title;
-            archived(&bench.index, typed)
-                .into_iter()
-                .map(|it| (it.name, it.threads.into_iter().map(title).collect()))
-                .collect()
-        };
-        let web = ("web-app".to_owned(), vec!["Dark mode".to_owned()]);
-        let api = |titles: &[&str]| {
-            let titles = titles.iter().map(|&title| title.to_owned()).collect();
-            ("api-server".to_owned(), titles)
-        };
-        assert_eq!(found(""), [web.clone(), api(&["Bump sqlx", "Fix race"])]);
-        assert_eq!(found("race"), [api(&["Fix race"])]);
-        assert_eq!(found("Web"), [web], "a project's name finds all of it");
-        assert_eq!(found("zebra"), []);
     }
 
     #[test]

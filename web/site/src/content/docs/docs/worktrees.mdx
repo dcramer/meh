@@ -45,8 +45,8 @@ Five minutes after its thread is archived, its worktree goes. But only if no wor
   ]}
 />
 
-**Archived** says which threads still have a worktree because of unsaved work. After a week it goes too, and changes
-that weren't committed go in the snapshot, with what was staged. It stays until you delete it if a snapshot would miss
+An archived thread that still has a worktree has **Delete worktree** in its menu. After a week the worktree goes too,
+and changes that weren't committed go in the snapshot, with what was staged. It stays until you delete it if a snapshot would miss
 something:
 
 - commits made on a detached `HEAD` that no branch or remote has, even once the thread's pull request is merged
@@ -61,7 +61,7 @@ stash, an unfinished rebase, or a commit that's on none of its remote's branches
 uncommitted changes, even once the thread's pull request is merged. A tag that you made but didn't push doesn't count.
 
 When you archive a thread whose worktree would stay, the app asks first, and you can tick **Delete its worktree too**.
-Later, **Delete worktree** is in the thread's menu. Changes that aren't committed are lost then, and what only the
+Later, use **Delete worktree**. Changes that aren't committed are lost then, and what only the
 worktree or a submodule has. Other commits stay on the branch.
 
 If the cleanup script fails, or takes longer than 5 minutes, the worktree stays and the thread says why. meh tries

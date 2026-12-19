@@ -161,11 +161,6 @@ impl Shell {
         let has_pinned = sections
             .first()
             .is_some_and(|section| section.group == Group::Pinned);
-        let archived = match self.at {
-            At::Archived => true,
-            At::Thread(thread) => sidebar::is_archived(&hub.index, thread),
-            _ => false,
-        } && !self.shows_trouble;
         let empty =
             hub.index.state.real_projects().next().is_none() && hub.status == Status::Online;
         let ready = matches!(hub.updates.standing, Standing::Ready(_));
@@ -235,14 +230,7 @@ impl Shell {
                                 shell.go(At::Settings(Page::General), window, cx)
                             })),
                     )
-                    .child(self.render_bell(cx))
-                    .child(
-                        ui::icon_button("archived", "archive", "Archived threads", &self.holes, cx)
-                            .when(archived, |button| button.bg(look.pick))
-                            .on_click(cx.listener(|shell, _, window, cx| {
-                                shell.go(At::Archived, window, cx)
-                            })),
-                    ),
+                    .child(self.render_bell(cx)),
             )
             .child(self.render_edge(Edge::Sidebar, cx))
             .into_any_element()
@@ -559,6 +547,7 @@ impl Shell {
                 cx.stop_propagation();
                 let at = shell.spots.menu(own.clone());
                 shell.show_thread_menu(thread, at, window, cx);
+                shell.menu_is_of(thread);
             }));
         let has_menu = self.has_menu_of(thread);
         let at_rest = |it: Div| {
@@ -657,6 +646,7 @@ impl Shell {
                 cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
                     window.prevent_default();
                     shell.show_thread_menu(thread, event.position, window, cx);
+                    shell.menu_is_of(thread);
                 }),
             )
             .when(row.depth() == 0, |line| {
@@ -817,7 +807,6 @@ impl Shell {
             })
         });
         self.show_menu(at, lines, window, cx);
-        self.menu_is_of(thread);
         if !archived {
             self.look_before_archiving(thread, window, cx);
         }

@@ -13,7 +13,6 @@ mod trail;
 mod usage;
 
 use crate::{
-    archive::ArchiveList,
     hub::Hub,
     notifications::AllNotifications,
     rows::{Standing, needs_you},
@@ -40,7 +39,6 @@ pub struct Fields {
     held: BTreeMap<String, Held>,
     pub diagnostics: general::UnsharedDiagnostics,
     pub licenses: Option<Entity<licenses::LicenseList>>,
-    pub archive: Option<Entity<ArchiveList>>,
     pub notifications: Option<AllNotifications>,
     pub connectors: connectors::State,
     pub report: Option<(Vec<String>, usize)>,
@@ -67,7 +65,6 @@ impl Fields {
             connectors: self.connectors.start_over(),
             load_reports: self.load_reports,
             measure: self.measure,
-            archive: self.archive,
             searches: self.searches,
             ..Self::default()
         }
@@ -101,7 +98,6 @@ impl Shell {
                 self.arrive_at_connectors(window, cx);
             }
             At::Skills(_) => drop(self.fields.searches.remove(skills::SEARCH)),
-            At::Archived => self.arrive_at_archive(window, cx),
             At::Notifications => self.arrive_at_notifications(window, cx),
             At::Licenses => {
                 let shell = cx.weak_entity();

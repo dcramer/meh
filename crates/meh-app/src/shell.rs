@@ -67,7 +67,6 @@ pub enum At {
     Skills(skills::Id),
     Device(DeviceId),
     Project(ProjectId),
-    Archived,
     Notifications,
     Credits,
     Licenses,
@@ -817,7 +816,6 @@ impl Shell {
             return list.update(cx, |list, cx| list.focus(window, cx));
         }
         match self.at {
-            At::Archived => self.focus_archive(window, cx),
             At::Thread(_) | At::New(_) if self.setup.is_none() && !self.shows_trouble => {
                 self.composer.focus(window, cx)
             }
@@ -1229,6 +1227,14 @@ impl Shell {
                 .child(ui::mark(state, false, &look, cx))
                 .on_click(cx.listener(|shell, _, window, cx| shell.next_waiting(window, cx)))
         });
+        let more = thread.map(|thread| {
+            ui::more("open-thread", &self.spots, &self.holes, cx)
+                .occlude()
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    let at = shell.spots.menu("open-thread");
+                    shell.show_thread_menu(thread, at, window, cx);
+                }))
+        });
         let left = if hidden { px(10.) } else { px(20.) };
         let right = if self.is_side_open() {
             px(10.)
@@ -1292,7 +1298,9 @@ impl Shell {
                         )
                 }))
                 .children(waits)
-                .children(self.render_side_buttons(cx))
+                .children(self.render_side_news(cx))
+                .children(more)
+                .children(self.render_side_toggle(cx))
                 .into_any_element(),
         )
     }
@@ -1579,7 +1587,6 @@ impl Shell {
             At::Thread(thread) => (self.render_thread(thread, cx), true),
             At::New(_) => (div().into_any_element(), true),
             At::Licenses => (self.render_licenses(), false),
-            At::Archived => (self.render_archive(), false),
             At::Notifications => (self.render_notifications(cx), false),
             _ if self.at.page().is_some() => (self.render_settings(window, cx), false),
             _ => (self.render_nothing(cx), false),

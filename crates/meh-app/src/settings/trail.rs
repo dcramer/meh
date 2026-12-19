@@ -84,6 +84,6 @@ mod tests {
         for page in Page::ALL {
             assert!(At::Settings(page).above().is_empty());
         }
-        assert!(At::Archived.above().is_empty());
+        assert!(At::Notifications.above().is_empty());
     }
 }

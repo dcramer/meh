@@ -184,7 +184,6 @@ impl Shell {
                     Place::Project(project) => shell.go(At::New(Some(project)), window, cx),
                     Place::NewThread => shell.new_thread(window, cx),
                     Place::NewChat => shell.new_chat(window, cx),
-                    Place::Archived => shell.go(At::Archived, window, cx),
                     Place::Notifications => shell.go(At::Notifications, window, cx),
                     Place::AddProject => shell.add_project(window, cx),
                     Place::NewProject => shell.new_project(window, cx),
