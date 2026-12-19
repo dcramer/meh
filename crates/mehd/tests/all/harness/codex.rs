@@ -1,103 +1,26 @@
-use super::host::{IN_A_BIG_CONNECTOR, Meh, SKILL};
-use axum::{
-    Json, Router,
-    extract::State,
-    http::{
-        HeaderMap, StatusCode,
-        header::{AUTHORIZATION, CONTENT_TYPE},
-    },
-    response::{IntoResponse, Response},
-    routing::{get, post},
+use super::{
+    bench::{Bench, ends, ends_with},
+    host::{IN_A_BIG_CONNECTOR, Meh, SKILL},
+    mind::Does,
+    network::{Certificate, PretendAnthropic},
+    site::Site,
 };
 use meh_proto::{
-    content::Block,
-    event::{EventKind, ModelChoice, StepStatus, TurnEnd},
-    id::{DeviceId, ProfileId, ProjectId, ThreadId},
+    event::{EventKind, StepStatus, TurnEnd},
     profile::Harness,
 };
 use mehd::{
-    adapter::{
-        Launcher, Looks, SignIn, Work,
-        agents::{Agents, Programs},
-    },
-    door::Door,
-    install::Installer,
-    store::Store,
+    adapter::{Launcher, Looks},
     tools::definitions::INSTRUCTIONS,
-    worker::{NewThread, Update, Worker},
+    worker::Update,
 };
 use serde_json::{Value, json};
-use std::{
-    collections::{BTreeMap, VecDeque},
-    path::PathBuf,
-    process::Command,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{collections::BTreeMap, process::Command};
 
 const GETS_EVERY_TOOL_ON_A_PLAN: &str = "gpt-5.5";
+const ASKS: &str = "Go /ship, then $look";
 const GO: &str = "Go $acme-skills:ship, then $look";
-
-#[derive(Clone, Default)]
-struct Model {
-    script: Arc<Mutex<VecDeque<Value>>>,
-    asked: Arc<Mutex<Vec<Value>>>,
-    keys: Arc<Mutex<Vec<String>>>,
-    key: Arc<Mutex<String>>,
-    out: Arc<Mutex<bool>>,
-    models: Arc<Mutex<Value>>,
-}
-
-async fn list(State(model): State<Model>) -> Json<Value> {
-    Json(model.models.lock().unwrap().clone())
-}
-
-async fn respond(
-    State(model): State<Model>,
-    headers: HeaderMap,
-    Json(request): Json<Value>,
-) -> Response {
-    let key = headers.get(AUTHORIZATION).and_then(|key| key.to_str().ok());
-    let key = key.unwrap_or_default().to_owned();
-    let wanted = format!("Bearer {}", model.key.lock().unwrap());
-    let known = key == wanted;
-    model.keys.lock().unwrap().push(key);
-    if !known {
-        return StatusCode::UNAUTHORIZED.into_response();
-    }
-    if *model.out.lock().unwrap() {
-        let error = json!({"error": {"code": "subscription_sharing_usage_limit_exceeded",
-            "message": "Usage limit exceeded.", "param": null, "type": "invalid_request_error"}});
-        return (StatusCode::TOO_MANY_REQUESTS, Json(error)).into_response();
-    }
-    model.asked.lock().unwrap().push(request);
-    let say = json!({"type": "message", "role": "assistant", "id": "m",
-        "content": [{"type": "output_text", "text": "Nothing more to do."}]});
-    let item = model.script.lock().unwrap().pop_front().unwrap_or(say);
-    let usage = json!({"input_tokens": 100, "input_tokens_details": {"cached_tokens": 40},
-        "output_tokens": 7, "output_tokens_details": {"reasoning_tokens": 0}, "total_tokens": 107});
-    let events = [
-        json!({"type": "response.created", "response": {"id": "r"}}),
-        json!({"type": "response.output_item.done", "output_index": 0, "item": item}),
-        json!({"type": "response.completed", "response": {"id": "r", "usage": usage}}),
-    ];
-    let body: String = events
-        .iter()
-        .map(|event| {
-            format!(
-                "event: {}\ndata: {event}\n\n",
-                event["type"].as_str().unwrap()
-            )
-        })
-        .collect();
-    ([(CONTENT_TYPE, "text/event-stream")], body).into_response()
-}
-
-fn call(namespace: Option<&str>, name: &str, arguments: &Value) -> Value {
-    let id = format!("call-{:x}", rand::random::<u32>());
-    json!({"type": "function_call", "id": id, "call_id": id, "name": name,
-        "namespace": namespace, "arguments": arguments.to_string()})
-}
+const RUNS: [&str; 2] = ["echo port $PORT", "git status --short"];
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs scripts/agents-for-tests.sh"]
@@ -112,177 +35,69 @@ async fn codex_works_on_a_chatgpt_plan() {
 }
 
 async fn try_with(plan: bool) {
-    let model = Model::default();
-    let first = if plan { "access-1" } else { "sk-made-up" };
-    *model.key.lock().unwrap() = first.to_owned();
-    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../agents");
-    let programs = Programs {
-        openai: String::new(),
-        installer: Arc::new(Installer::given(folder, "node".into())),
-    };
-    *model.models.lock().unwrap() = json!({"models": [], "data": []});
+    let site = Site::new();
+    site.has_the_skill_look(".agents/skills");
+    site.is_a_repository();
+    let skills = site.path("skills");
+    let meh = Meh::with_a_skill(&skills);
+    let certificate = Certificate::for_anthropic();
+    let anthropic = PretendAnthropic::as_an_address_and_a_proxy(&certificate).await;
+    let mut bench = Bench::at(site, Harness::Codex, meh, anthropic).await;
+    let openai = bench.openai.account.clone();
     if plan {
-        let mut codex = Command::new(programs.installer.ready(Harness::Codex).unwrap().path);
-        let listed = codex
-            .args(["debug", "models", "--bundled"])
-            .output()
-            .unwrap();
-        *model.models.lock().unwrap() = serde_json::from_slice(&listed.stdout).unwrap();
+        let mut codex = Command::new(bench.program());
+        let listed = codex.args(["debug", "models", "--bundled"]).output();
+        let mut openai = openai.lock().unwrap();
+        openai.models = serde_json::from_slice(&listed.unwrap().stdout).unwrap();
+        openai.key = "access-1".to_owned();
+        bench.on_a_chatgpt_plan = true;
+        bench.choice.model = GETS_EVERY_TOOL_ON_A_PLAN.to_owned();
+    } else {
+        bench.uses_a_pretend_provider();
+        bench.sign_in.api_key = Some("made-up".to_owned());
     }
-    let app = Router::new()
-        .route("/v1/responses", post(respond))
-        .route("/v1/models", get(list))
-        .with_state(model.clone());
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(listener, app).await });
-
-    let dir = std::env::temp_dir().join(format!("meh-codex-{}", ThreadId::made_at(1)));
-    let (repo, account) = (dir.join("repo"), dir.join("account"));
-    for folder in [&repo, &account, &dir.join("trees")] {
-        std::fs::create_dir_all(folder).unwrap();
-    }
-    let config = format!(
-        "model_provider = \"fake\"\n[model_providers.fake]\nname = \"Fake\"\n\
-         base_url = \"http://{address}/v1\"\nwire_api = \"responses\"\n\
-         requires_openai_auth = true\n"
+    let catalogue = openai.lock().unwrap().models.clone();
+    let runs = |command: &str| Does::uses("exec_command", json!({"cmd": command}));
+    let renews = openai.clone();
+    bench.mind().plans(
+        GO,
+        vec![
+            Box::new(move |_| runs(RUNS[0])),
+            Box::new(move |_| {
+                if plan {
+                    renews.lock().unwrap().key = "access-2".to_owned();
+                }
+                runs(RUNS[1])
+            }),
+            Box::new(|_| Does::uses("mcp__meh__notify", json!({"message": "from a tool"}))),
+            Box::new(|_| Does::Says("Nothing more to do.".to_owned())),
+        ],
     );
-    if !plan {
-        std::fs::write(account.join("config.toml"), config).unwrap();
-    }
-    let look = repo.join(".agents/skills/look");
-    std::fs::create_dir_all(&look).unwrap();
-    std::fs::write(
-        look.join("SKILL.md"),
-        "---\nname: look\ndescription: Looks\n---\nLook.",
-    )
-    .unwrap();
-    let git = "git init -q -b main && git add . && git -c user.name=T -c user.email=t@example.com \
-               -c commit.gpgsign=false commit -q -m first";
-    assert!(
-        Command::new("sh")
-            .args(["-c", git])
-            .current_dir(&repo)
-            .status()
-            .unwrap()
-            .success()
-    );
-
-    let meh = Arc::new(Meh::with_a_skill(&dir.join("skills")));
-    let door = Door::new(&dir.join("run"), env!("CARGO_BIN_EXE_mehd").into());
-    let lent = model.key.clone();
-    let owner = Arc::new(move |method: String, params: Value| {
-        let known = method == "token" && params["name"] == "codex-chatgpt-one";
-        let token = known.then(|| json!(*lent.lock().unwrap()));
-        Box::pin(async move { token.ok_or_else(|| "no".to_owned()) }) as Work<_>
-    });
-    door.clone().open(meh.clone(), owner).await.unwrap();
-    let agents = Arc::new(Agents::new(
-        Programs {
-            openai: format!("http://{address}/v1"),
-            ..programs
-        },
-        meh.clone(),
-        door,
-    ));
-    let profile = ProfileId::made_at(1);
-    let sign_in = SignIn {
-        home: Some(account.clone()),
-        api_key: (!plan).then(|| "sk-made-up".into()),
-        plan: plan.then(|| agents.plan("codex-chatgpt-one")),
-        ..SignIn::default()
-    };
-    agents.set_profile(profile, Harness::Codex, sign_in);
-    let worker = Worker::start(
-        Store::open(&dir.join("threads.db")).unwrap(),
-        agents.clone(),
-    )
-    .unwrap();
-
-    let shell = |command: &str| call(None, "exec_command", &json!({"cmd": command}));
-    *model.script.lock().unwrap() = VecDeque::from([
-        shell("echo port $PORT"),
-        shell("git status --short"),
-        call(
-            Some("mcp__meh"),
-            "notify",
-            &json!({"message": "from a tool"}),
-        ),
-    ]);
+    let (agents, worker) = bench.start();
     let mut updates = worker.updates();
-    let new = |model: &str| NewThread {
-        is_chat: false,
-        id: ThreadId::made_at(1),
-        title: None,
-        setup: Default::default(),
-        project: ProjectId::made_at(1),
-        profile,
-        choice: ModelChoice {
-            model: model.into(),
-            effort: None,
-        },
-        repo: repo.clone(),
-        root: dir.join("trees"),
-        from: "main".into(),
-        parent: None,
-        sender: None,
-        content: vec![Block::text("Go /ship, then $look")],
-        device: None,
-        notes: Default::default(),
-    };
     let looks = Looks {
-        profile,
-        folder: repo.clone(),
-        packs: vec![dir.join("skills")],
+        profile: bench.profile,
+        folder: bench.site.path("repo"),
+        packs: vec![skills],
     };
     let skills = agents.skills(&looks).await.unwrap();
     for name in [SKILL, "look"] {
         assert!(skills.iter().any(|skill| skill.name == name), "{skills:?}");
     }
-    let first = if plan { "gpt-5.5" } else { "fake-model" };
-    let thread = worker.create(new(first)).await.unwrap();
-    let mut renewed = false;
-    let end = loop {
-        if plan && !renewed && model.asked.lock().unwrap().len() == 2 {
-            *model.key.lock().unwrap() = "access-2".to_owned();
-            renewed = true;
-        }
-        let update = tokio::time::timeout(Duration::from_secs(90), updates.recv());
-        if let Update::Event { event, .. } = update.await.expect("Codex took too long").unwrap()
-            && let EventKind::TurnFinished { end, usage } = event.kind
-        {
-            assert!(usage.all.output > 0);
-            break end;
-        }
-    };
-    let asked = model.asked.lock().unwrap().clone();
+    let thread = bench.thread(&worker, ASKS).await;
+    let (end, usage) = ends_with(&mut updates).await;
+    assert_eq!(end, TurnEnd::Finished);
+    assert!(usage.output > 0);
+    let heard = bench.openai.heard();
+    let (keys, asked): (Vec<_>, Vec<_>) = heard
+        .into_iter()
+        .map(|asked| (asked.paid_with, asked.request))
+        .unzip();
     let sent = asked[0]["input"].to_string();
     for opened in [GO, "<name>acme-skills:ship</name>", "<name>look</name>"] {
         assert!(sent.contains(opened), "{opened}: {sent}");
     }
-    let calls = meh.0.lock().unwrap().clone();
-    if std::env::var_os("SHOW").is_some() {
-        let tools = asked[0]["tools"].as_array().unwrap();
-        for tool in tools {
-            println!("tool: {} {}", tool["type"], tool["name"]);
-            if tool.to_string().contains("Leave a note") {
-                println!("{tool:#}");
-            }
-        }
-        for item in asked.last().unwrap()["input"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .skip(4)
-        {
-            println!("sent: {item}");
-        }
-        println!("calls: {calls:#?}");
-        for event in worker.after(thread, 0, 100).unwrap() {
-            println!("{}", serde_json::to_string(&event.kind).unwrap());
-        }
-    }
-    assert_eq!(end, TurnEnd::Finished);
+    let calls = bench.meh.0.lock().unwrap().clone();
     let port = worker.local(thread).unwrap().port.unwrap();
     let last = asked.last().unwrap()["input"].to_string();
     assert!(
@@ -295,19 +110,18 @@ async fn try_with(plan: bool) {
         last.contains("Noted for the person."),
         "the tool's answer came back"
     );
-    let keys = model.keys.lock().unwrap().clone();
     if plan {
         assert_eq!(keys.first().unwrap(), "Bearer access-1");
         assert_eq!(keys.last().unwrap(), "Bearer access-2", "{keys:?}");
         assert_allowed(&asked);
     } else {
-        assert_eq!(keys.len(), asked.len());
-        assert!(
-            keys.iter().all(|key| key == "Bearer sk-made-up"),
-            "{keys:?}"
-        );
+        assert!(keys.iter().all(|key| key == "Bearer made-up"), "{keys:?}");
+        assert!(openai.lock().unwrap().refused.is_empty());
     }
-    assert!(!account.join("auth.json").exists(), "Codex kept the key");
+    assert!(
+        !bench.account.join("auth.json").exists(),
+        "Codex kept the key"
+    );
     let notes = calls.iter().filter(|(_, name, _)| name == "notify");
     assert_eq!(notes.count(), 1, "{calls:?}");
     assert!(calls.iter().all(|(by, ..)| *by == thread));
@@ -317,14 +131,12 @@ async fn try_with(plan: bool) {
         _ => None,
     });
     let ended: BTreeMap<_, _> = steps.collect();
-    let ran = ["echo port $PORT", "git status --short"];
     assert_eq!(
         ended,
-        ran.map(|command| (command.to_owned(), StepStatus::Done))
+        RUNS.map(|command| (command.to_owned(), StepStatus::Done))
             .into(),
         "meh's own tools show themselves"
     );
-    let catalogue = model.models.lock().unwrap().clone();
     let first_asked = asked[0].clone();
     for asked in &asked {
         assert_eq!(asked["tools"], first_asked["tools"], "the cache stays good");
@@ -332,45 +144,32 @@ async fn try_with(plan: bool) {
         assert!(asked["input"].to_string().contains(SKILL), "{asked}");
         assert!(tools(asked).to_string().contains(&told()));
     }
-    model.asked.lock().unwrap().clear();
-    agents.title(profile, "Go").await.unwrap();
-    for asked in &*model.asked.lock().unwrap() {
-        assert_left_alone(asked, &catalogue);
+    agents.title(bench.profile, "Go").await.unwrap();
+    for asked in bench.openai.heard() {
+        assert_left_alone(&asked.request, &catalogue);
     }
     worker.delete(thread).await.unwrap();
     let mut kinds = BTreeMap::new();
-    for about in model.models.lock().unwrap()["models"].as_array().unwrap() {
+    for about in catalogue["models"].as_array().unwrap() {
         if about["visibility"] == "list" {
             let kind = format!("{} {}", about["tool_mode"], about["multi_agent_version"]);
             kinds.insert(kind, about["slug"].as_str().unwrap().to_owned());
         }
     }
     assert_eq!(kinds.len() > 1, plan);
-    for name in kinds.values() {
-        model.asked.lock().unwrap().clear();
-        let thread = worker.create(new(name)).await.unwrap();
-        loop {
-            let update = tokio::time::timeout(Duration::from_secs(90), updates.recv());
-            if let Update::Event { event, .. } = update.await.expect("Codex took too long").unwrap()
-                && let EventKind::TurnFinished { end, .. } = event.kind
-            {
-                assert_eq!(end, TurnEnd::Finished, "{name}");
-                break;
-            }
-        }
-        let asked = model.asked.lock().unwrap().clone();
+    for name in kinds.into_values() {
+        bench.openai.heard();
+        bench.choice.model.clone_from(&name);
+        let thread = bench.thread(&worker, "Go on").await;
+        assert_eq!(ends(&mut updates).await, TurnEnd::Finished, "{name}");
+        let heard = bench.openai.heard().into_iter();
+        let asked: Vec<_> = heard.map(|asked| asked.request).collect();
         assert_eq!(asked[0]["model"], *name);
-        assert!(
-            asked[0].to_string().contains("Leave a note"),
-            "{name} has meh's tools"
-        );
-        assert!(
-            asked[0].to_string().contains(&told()),
-            "{name} knows all of what meh says"
-        );
-        let has_every_tool = asked[0].to_string().contains(IN_A_BIG_CONNECTOR);
+        let first = asked[0].to_string();
+        assert!(first.contains("Leave a note"), "{name} has meh's tools");
+        assert!(first.contains(&told()), "{name} knows all of what meh says");
         assert_eq!(
-            has_every_tool,
+            first.contains(IN_A_BIG_CONNECTOR),
             name == GETS_EVERY_TOOL_ON_A_PLAN,
             "{name} looks up a connector's tools"
         );
@@ -378,46 +177,27 @@ async fn try_with(plan: bool) {
         worker.delete(thread).await.unwrap();
     }
     if plan {
-        *model.out.lock().unwrap() = true;
-        let thread = worker.create(new("gpt-5.5")).await.unwrap();
-        let mut seen = vec![];
-        while !matches!(seen.last(), Some(EventKind::TurnFinished { .. })) {
-            let update = tokio::time::timeout(Duration::from_secs(90), updates.recv());
-            if let Update::Event { event, .. } = update.await.expect("Codex took too long").unwrap()
-            {
-                seen.push(event.kind);
+        openai.lock().unwrap().is_out = true;
+        GETS_EVERY_TOOL_ON_A_PLAN.clone_into(&mut bench.choice.model);
+        let thread = bench.thread(&worker, ASKS).await;
+        let mut has_paused = false;
+        loop {
+            let Update::Event { event, .. } = meh_testing::soon(updates.recv()).await.unwrap()
+            else {
+                continue;
+            };
+            match event.kind {
+                EventKind::Paused { tries_again, .. } => has_paused |= tries_again,
+                EventKind::TurnFinished { .. } => break,
+                _ => {}
             }
         }
-        let is_pause = |kind: &EventKind| {
-            matches!(
-                kind,
-                EventKind::Paused {
-                    tries_again: true,
-                    ..
-                }
-            )
-        };
-        assert!(seen.iter().any(is_pause), "{seen:?}");
+        assert!(has_paused);
 
-        *model.out.lock().unwrap() = false;
-        model.asked.lock().unwrap().clear();
-        let person = Some(DeviceId::made_at(1));
-        let content = vec![Block::text("There's room again.")];
-        worker.send(thread, content, person).await.unwrap();
-        while !matches!(
-            seen.last(),
-            Some(EventKind::TurnFinished {
-                end: TurnEnd::Finished,
-                ..
-            })
-        ) {
-            let update = tokio::time::timeout(Duration::from_secs(90), updates.recv());
-            if let Update::Event { event, .. } = update.await.expect("Codex took too long").unwrap()
-            {
-                seen.push(event.kind);
-            }
-        }
-        let asked = model.asked.lock().unwrap()[0]["input"].to_string();
+        openai.lock().unwrap().is_out = false;
+        bench.say(&worker, thread, "There's room again.").await;
+        while ends(&mut updates).await != TurnEnd::Finished {}
+        let asked = bench.openai.heard()[0].request["input"].to_string();
         for said in [GO, "There's room again."] {
             let said = format!("\"text\":{}", json!(said));
             assert!(
@@ -427,7 +207,6 @@ async fn try_with(plan: bool) {
         }
         worker.delete(thread).await.unwrap();
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 fn told() -> String {

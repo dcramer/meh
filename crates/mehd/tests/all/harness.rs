@@ -6,5 +6,7 @@ mod host;
 mod idle;
 mod mind;
 mod network;
+mod openai;
 mod real;
+mod site;
 mod work;

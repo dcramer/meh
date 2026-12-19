@@ -99,8 +99,8 @@ pub async fn does_its_work(bench: Bench) {
     assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
 
     let calc = |at: &Path| std::fs::read_to_string(at.join("calc.py")).unwrap();
-    assert!(calc(&only_worktree(&bench.dir.join("trees"))).contains("a + b"));
-    let yours = calc(&bench.dir.join("repo"));
+    assert!(calc(&only_worktree(&bench.site.path("trees"))).contains("a + b"));
+    let yours = calc(&bench.site.path("repo"));
     assert!(yours.contains("a - b"), "your checkout changed: {yours}");
     let log = worker.after(thread, 0, 500).unwrap();
     for event in &log {
@@ -160,7 +160,7 @@ pub async fn does_its_work(bench: Bench) {
 fn works_for_a_pretend_model(harness: Harness) {
     without_the_internet(async {
         let bench = Bench::pretend(harness, false).await;
-        works_as_a_real_one_did(bench.mind(), harness, bench.dir.join("trees"));
+        works_as_a_real_one_did(bench.mind(), harness, bench.site.path("trees"));
         does_its_work(bench).await;
     });
 }

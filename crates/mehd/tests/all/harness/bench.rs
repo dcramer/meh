@@ -1,14 +1,9 @@
 use super::{
     host::Meh,
-    mind::{Does, Mind},
+    mind::Mind,
     network::{Certificate, PretendAnthropic, is_for_a_name},
-};
-use axum::{
-    Json, Router,
-    extract::State,
-    http::header::CONTENT_TYPE,
-    response::{IntoResponse, Response},
-    routing::post,
+    openai::PretendOpenai,
+    site::Site,
 };
 use meh_proto::{
     content::Block,
@@ -27,46 +22,10 @@ use mehd::{
     worker::{Limits, NewThread, Update, Worker},
 };
 use serde_json::{Value, json};
-use std::{
-    path::PathBuf,
-    process::Command,
-    sync::{Arc, Mutex},
-};
+use std::{path::PathBuf, sync::Arc};
 use tokio::sync::broadcast::Receiver;
 
-type Heard = Arc<Mutex<Vec<String>>>;
-
-async fn as_openai(
-    State((heard, mind)): State<(Heard, Mind)>,
-    Json(request): Json<Value>,
-) -> Response {
-    heard.lock().unwrap().push(request["input"].to_string());
-    let said = match mind.does(&request) {
-        Does::Uses(name, input) => {
-            let (server, name) = match name.rsplit_once("__") {
-                Some((server, name)) => (Some(server), name),
-                None => (None, &*name),
-            };
-            json!({"type": "function_call", "id": "f",
-                "call_id": format!("call_{}", rand::random::<u32>()), "namespace": server,
-                "name": name, "arguments": input.to_string()})
-        }
-        Does::Says(said) => json!({"type": "message", "role": "assistant", "id": "m",
-            "content": [{"type": "output_text", "text": said}]}),
-    };
-    let usage = json!({"input_tokens": 3, "output_tokens": 1, "total_tokens": 4});
-    let events = [
-        json!({"type": "response.created", "response": {"id": "r"}}),
-        json!({"type": "response.output_item.done", "output_index": 0, "item": said}),
-        json!({"type": "response.completed", "response": {"id": "r", "usage": usage}}),
-    ];
-    let line = |event: &Value| {
-        let kind = event["type"].as_str().unwrap();
-        format!("event: {kind}\ndata: {event}\n\n")
-    };
-    let body: String = events.iter().map(line).collect();
-    ([(CONTENT_TYPE, "text/event-stream")], body).into_response()
-}
+const A_CHATGPT_PLAN: &str = "codex-chatgpt-one";
 
 pub async fn ends(updates: &mut Receiver<Update>) -> TurnEnd {
     ends_with(updates).await.0
@@ -84,67 +43,55 @@ pub async fn ends_with(updates: &mut Receiver<Update>) -> (TurnEnd, Usage) {
 }
 
 pub struct Bench {
+    pub site: Site,
     pub account: PathBuf,
     pub profile: ProfileId,
     pub harness: Harness,
     pub choice: ModelChoice,
-    pub dir: PathBuf,
+    pub sign_in: SignIn,
+    pub on_a_chatgpt_plan: bool,
+    pub node: PathBuf,
     pub meh: Arc<Meh>,
-    sign_in: SignIn,
+    pub anthropic: PretendAnthropic,
+    pub openai: PretendOpenai,
     door: Arc<Door>,
-    anthropic: PretendAnthropic,
-    by_codex: Heard,
 }
 
 impl Bench {
     pub async fn pretend(harness: Harness, as_it_is: bool) -> Self {
         let certificate = Certificate::for_anthropic();
         let anthropic = PretendAnthropic::as_an_address_and_a_proxy(&certificate).await;
-        let by_codex = Heard::default();
-        let app = Router::new()
-            .route("/v1/responses", post(as_openai))
-            .with_state((by_codex.clone(), anthropic.mind.clone()));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        tokio::spawn(async move { axum::serve(listener, app).await });
-
-        let dir = std::env::temp_dir().join(format!("meh-bench-{}", ThreadId::made_at(1)));
-        let (repo, account) = (dir.join("repo"), dir.join("account"));
-        for folder in [&repo, &account, &dir.join("trees")] {
-            std::fs::create_dir_all(folder).unwrap();
-        }
-        let trusted = dir.join("network.pem");
-        std::fs::write(&trusted, &certificate.pem).unwrap();
+        let site = Site::new();
+        let trusted = site.write("network.pem", &certificate.pem);
         let mut settings = json!({"env": {"HTTPS_PROXY": anthropic.url, "NO_PROXY": "127.0.0.1",
             "NODE_EXTRA_CA_CERTS": trusted}});
         if as_it_is {
             settings["env"]["ANTHROPIC_API_KEY"] = json!("made-up");
         }
-        std::fs::write(account.join("settings.json"), settings.to_string()).unwrap();
-        let config = format!(
-            "model_provider = \"fake\"\n[model_providers.fake]\nname = \"Fake\"\n\
-             base_url = \"http://{address}/v1\"\nwire_api = \"responses\"\n\
-             requires_openai_auth = true\n"
-        );
-        std::fs::write(account.join("config.toml"), config).unwrap();
-        std::fs::write(repo.join("calc.py"), "def add(a, b):\n    return a - b\n").unwrap();
-        let git = "git init -q -b main && git add . && git -c user.name=T -c user.email=t@example.com \
-                   -c commit.gpgsign=false commit -q -m first";
-        let made = Command::new("sh")
-            .args(["-c", git])
-            .current_dir(&repo)
-            .status();
-        assert!(made.unwrap().success());
+        site.write("account/settings.json", settings);
+        site.is_a_repository();
+        let mut bench = Self::at(site, harness, Meh::default(), anthropic).await;
+        bench.sign_in.as_it_is = as_it_is;
+        bench.sign_in.api_key = (!as_it_is).then(|| "made-up".to_owned());
+        bench.uses_a_pretend_provider();
+        bench
+    }
 
-        let door = Door::new(&dir.join("run"), env!("CARGO_BIN_EXE_mehd").into());
-        let meh = Arc::<Meh>::default();
-        let nobody = Arc::new(|_, _| Box::pin(async { Err("no".to_owned()) }) as Work<_>);
-        door.clone().open(meh.clone(), nobody).await.unwrap();
+    pub async fn at(site: Site, harness: Harness, meh: Meh, anthropic: PretendAnthropic) -> Self {
+        let openai = PretendOpenai::with(anthropic.mind.clone()).await;
+        let door = Door::new(&site.path("run"), env!("CARGO_BIN_EXE_mehd").into());
+        let meh = Arc::new(meh);
+        let plan = openai.account.clone();
+        let owner = Arc::new(move |method: String, params: Value| {
+            let is_known = method == "token" && params["name"] == A_CHATGPT_PLAN;
+            let token = is_known.then(|| json!(plan.lock().unwrap().key));
+            Box::pin(async move { token.ok_or_else(|| "no".to_owned()) }) as Work<_>
+        });
+        door.clone().open(meh.clone(), owner).await.unwrap();
+        let account = site.path("account");
         Self {
             sign_in: SignIn {
                 home: Some(account.clone()),
-                api_key: (!as_it_is).then(|| "made-up".to_owned()),
-                as_it_is,
                 ..SignIn::default()
             },
             choice: ModelChoice {
@@ -155,15 +102,26 @@ impl Bench {
                 .into(),
                 effort: None,
             },
-            account,
             profile: ProfileId::made_at(1),
+            on_a_chatgpt_plan: false,
+            node: "node".into(),
+            site,
+            account,
             harness,
-            dir,
             meh,
-            door,
             anthropic,
-            by_codex,
+            openai,
+            door,
         }
+    }
+
+    pub fn uses_a_pretend_provider(&self) {
+        let config = format!(
+            "model_provider = \"fake\"\n[model_providers.fake]\nname = \"Fake\"\n\
+             base_url = \"{}\"\nwire_api = \"responses\"\nrequires_openai_auth = true\n",
+            self.openai.url
+        );
+        self.site.write("account/config.toml", config);
     }
 
     pub async fn on_your_account(harness: Harness) -> Self {
@@ -176,19 +134,30 @@ impl Bench {
         &self.anthropic.mind
     }
 
+    fn installer(&self) -> Installer {
+        let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../agents");
+        Installer::given(folder, self.node.clone())
+    }
+
+    pub fn program(&self) -> PathBuf {
+        self.installer().ready(self.harness).unwrap().path
+    }
+
     pub fn start(&self) -> (Arc<Agents>, Worker) {
         self.start_with(Limits::default())
     }
 
     pub fn start_with(&self, limits: Limits) -> (Arc<Agents>, Worker) {
-        let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../agents");
+        let openai = self.on_a_chatgpt_plan.then(|| self.openai.url.clone());
         let programs = Programs {
-            openai: String::new(),
-            installer: Arc::new(Installer::given(folder, "node".into())),
+            openai: openai.unwrap_or_default(),
+            installer: Arc::new(self.installer()),
         };
         let agents = Arc::new(Agents::new(programs, self.meh.clone(), self.door.clone()));
-        agents.set_profile(self.profile, self.harness, self.sign_in.clone());
-        let store = Store::open(&self.dir.join("threads.db")).unwrap();
+        let mut sign_in = self.sign_in.clone();
+        sign_in.plan = self.on_a_chatgpt_plan.then(|| agents.plan(A_CHATGPT_PLAN));
+        agents.set_profile(self.profile, self.harness, sign_in);
+        let store = Store::open(&self.site.path("threads.db")).unwrap();
         let worker = Worker::start_with(store, agents.clone(), limits).unwrap();
         (agents, worker)
     }
@@ -202,8 +171,8 @@ impl Bench {
             project: ProjectId::made_at(1),
             profile: self.profile,
             choice: self.choice.clone(),
-            repo: self.dir.join("repo"),
-            root: self.dir.join("trees"),
+            repo: self.site.path("repo"),
+            root: self.site.path("trees"),
             from: "main".into(),
             parent: None,
             sender: None,
@@ -221,21 +190,15 @@ impl Bench {
     }
 
     pub fn last_heard(&self, said: &str) -> String {
-        let by_claude = self
-            .anthropic
-            .heard()
-            .into_iter()
-            .filter(|asked| asked.path == "/v1/messages" && !is_for_a_name(&asked.request));
-        let by_claude = by_claude.map(|asked| asked.request["messages"].to_string());
-        let mut all: Vec<_> = by_claude.collect();
-        all.append(&mut self.by_codex.lock().unwrap());
-        all.into_iter().rfind(|heard| heard.contains(said)).unwrap()
-    }
-}
-
-impl Drop for Bench {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        let by_claude = self.anthropic.heard().into_iter();
+        let by_claude = by_claude
+            .filter(|asked| asked.path == "/v1/messages" && !is_for_a_name(&asked.request))
+            .map(|asked| asked.request["messages"].to_string());
+        let by_codex = self.openai.heard().into_iter();
+        let by_codex = by_codex.map(|asked| asked.request["input"].to_string());
+        let mut all: Vec<_> = by_claude.chain(by_codex).collect();
+        all.retain(|heard| heard.contains(said));
+        all.pop().unwrap()
     }
 }
 

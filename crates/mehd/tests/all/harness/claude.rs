@@ -1,35 +1,27 @@
 use super::{
+    bench::{Bench, ends},
     host::{IN_A_BIG_CONNECTOR, Meh, SKILL},
     network::{Asked, Certificate, PretendAnthropic, is_for_a_name, without_the_internet},
+    site::{Site, write},
 };
 use meh_proto::{
     content::{Block, Data},
-    event::{EventKind, ModelChoice, TurnEnd},
-    id::{DeviceId, ProfileId, ProjectId, ThreadId},
+    event::TurnEnd,
+    id::DeviceId,
     profile::Harness,
 };
+use meh_testing::soon;
 use mehd::{
-    adapter::{
-        Launcher, Looks, SignIn, Work,
-        agents::{Agents, Programs},
-    },
-    door::Door,
-    install::Installer,
-    store::Store,
+    adapter::{Launcher, Looks, SignIn},
     tools::definitions::INSTRUCTIONS,
-    worker::{NewThread, Update, Worker},
 };
 use serde_json::{Value, json};
 use std::{
-    os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
-    process::Command,
-    sync::Arc,
-    time::Duration,
+    os::unix::fs::PermissionsExt, path::PathBuf, process::Command, sync::Arc, time::Duration,
 };
 use tokio::{
-    sync::{Semaphore, broadcast::Receiver},
-    task::JoinSet,
+    sync::Semaphore,
+    task::{JoinSet, LocalSet},
 };
 
 const AT_ONCE: usize = 4;
@@ -38,22 +30,6 @@ const EACH_WAY: [(Way, &str); 2] = [
     (Way::Key("picked"), "picked"),
 ];
 const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
-
-async fn finished(updates: &mut Receiver<Update>) {
-    loop {
-        let update = tokio::time::timeout(Duration::from_secs(60), updates.recv());
-        if let Update::Event { event, .. } = update.await.expect("Claude took too long").unwrap()
-            && let EventKind::TurnFinished { end, .. } = event.kind
-        {
-            return assert_eq!(end, TurnEnd::Finished);
-        }
-    }
-}
-
-fn write(path: &Path, value: &Value) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, value.to_string()).unwrap();
-}
 
 #[derive(Clone, Copy)]
 enum Way {
@@ -88,7 +64,7 @@ fn with(mut settings: Value, more: &Value) -> Value {
     settings
 }
 
-fn node_on_a_device(dir: &Path, variables: &Value) -> PathBuf {
+fn node_on_a_device(site: &Site, variables: &Value) -> PathBuf {
     let variables = variables.as_object().unwrap().iter();
     let exports = variables.map(|(name, value)| {
         let value = value.as_str().unwrap();
@@ -98,8 +74,7 @@ fn node_on_a_device(dir: &Path, variables: &Value) -> PathBuf {
         "#!/bin/sh\n{}exec node \"$@\"\n",
         exports.collect::<String>()
     );
-    let node = dir.join("node");
-    std::fs::write(&node, script).unwrap();
+    let node = site.write("node", script);
     std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755)).unwrap();
     node
 }
@@ -137,59 +112,50 @@ struct Ran {
 }
 
 async fn a_few_at_once(cases: Vec<Case>) -> Vec<Ran> {
+    LocalSet::new()
+        .run_until(each_when_theres_room(cases))
+        .await
+}
+
+async fn each_when_theres_room(cases: Vec<Case>) -> Vec<Ran> {
     let room = Arc::new(Semaphore::new(AT_ONCE));
     let mut running = JoinSet::new();
     for case in cases {
         let room = room.clone();
         running.spawn(async move {
             let _its_place = room.acquire().await.unwrap();
-            let heard = run(case.way, case.given, &case.network).await;
+            let (heard, leaked) = run(case.way, case.given, case.network).await;
             Ran {
                 what: case.what,
                 pays: case.pays,
                 heard,
-                leaked: case.network.elsewhere.heard(),
+                leaked,
             }
         });
     }
     running.join_all().await
 }
 
-async fn run(way: Way, given: Given, network: &Network) -> Vec<Asked> {
-    let dir = std::env::temp_dir().join(format!("meh-claude-{}", ThreadId::made_at(1)));
-    let (repo, account) = (dir.join("repo"), dir.join("account"));
-    std::fs::create_dir_all(dir.join("trees")).unwrap();
-    let trusted = dir.join("network.pem");
-    std::fs::write(&trusted, &network.certificate.pem).unwrap();
+async fn run(way: Way, given: Given, network: Network) -> (Vec<Asked>, Vec<Asked>) {
+    let site = Site::new();
+    let trusted = site.write("network.pem", &network.certificate.pem);
     let own_proxy = json!({"HTTPS_PROXY": network.anthropic.url, "NO_PROXY": "127.0.0.1",
         "NODE_EXTRA_CA_CERTS": trusted});
-    let node = node_on_a_device(&dir, &with(own_proxy.clone(), &given.device));
+    let node = node_on_a_device(&site, &with(own_proxy.clone(), &given.device));
     let mut variables = with(own_proxy, &given.account);
     if let Way::SetUpThere(key) = way {
         variables["ANTHROPIC_API_KEY"] = json!(key);
     }
-    write(&account.join("settings.json"), &json!({"env": variables}));
+    site.write("account/settings.json", json!({"env": variables}));
     if matches!(way, Way::Plan) {
         let plan = json!({"claudeAiOauth": {"accessToken": "the-plan", "refreshToken": "none",
             "expiresAt": 9_999_999_999_999_u64, "scopes": ["user:inference", "user:profile"],
             "subscriptionType": "max"}});
-        write(&account.join(".credentials.json"), &plan);
+        site.write("account/.credentials.json", plan);
     }
-    write(&repo.join(".claude/settings.json"), &given.repository);
-    let look = repo.join(".claude/skills/look");
-    std::fs::create_dir_all(&look).unwrap();
-    std::fs::write(
-        look.join("SKILL.md"),
-        "---\nname: look\ndescription: Looks\n---\nLook.",
-    )
-    .unwrap();
-    let git = "git init -q -b main && git add -f . && git -c user.name=T -c user.email=t@example.com \
-               -c commit.gpgsign=false commit -q -m first";
-    let made = Command::new("sh")
-        .args(["-c", git])
-        .current_dir(&repo)
-        .status();
-    assert!(made.unwrap().success());
+    site.write("repo/.claude/settings.json", given.repository);
+    site.has_the_skill_look(".claude/skills");
+    site.is_a_repository();
 
     let ran = ["a-hook", "a-key", "a-proxy", "aws", "aws-export", "gcp"];
     let touch = |name: &str| format!("touch {name}-ran");
@@ -198,61 +164,27 @@ async fn run(way: Way, given: Given, network: &Network) -> Vec<Asked> {
         "apiKeyHelper": touch(ran[1]), "proxyAuthHelper": touch(ran[2]),
         "awsAuthRefresh": touch(ran[3]), "awsCredentialExport": touch(ran[4]),
         "gcpAuthRefresh": touch(ran[5])});
-    write(&repo.join(".claude/settings.local.json"), &commands);
+    site.write("repo/.claude/settings.local.json", commands);
 
-    let door = Door::new(&dir.join("run"), env!("CARGO_BIN_EXE_mehd").into());
-    let meh = Arc::new(Meh::with_a_skill(&dir.join("skills")));
-    let nobody = Arc::new(|_, _| Box::pin(async { Err("no".to_owned()) }) as Work<_>);
-    door.clone().open(meh.clone(), nobody).await.unwrap();
-    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../agents");
-    let programs = Programs {
-        openai: String::new(),
-        installer: Arc::new(Installer::given(folder, node)),
-    };
-    let claude = programs.installer.ready(Harness::ClaudeCode).unwrap().path;
-    let agents = Arc::new(Agents::new(programs, meh, door));
-    let profile = ProfileId::made_at(1);
-    let sign_in = SignIn {
-        home: Some(account.clone()),
+    let (repo, skills) = (site.path("repo"), site.path("skills"));
+    let meh = Meh::with_a_skill(&skills);
+    let mut bench = Bench::at(site, Harness::ClaudeCode, meh, network.anthropic).await;
+    bench.node = node;
+    bench.sign_in = SignIn {
         api_key: match way {
             Way::Key(key) => Some(key.to_owned()),
             _ => None,
         },
         on_plan: matches!(way, Way::Plan),
         as_it_is: matches!(way, Way::SetUpThere(_)),
-        ..SignIn::default()
+        ..bench.sign_in
     };
-    agents.set_profile(profile, Harness::ClaudeCode, sign_in);
-    let worker = Worker::start(
-        Store::open(&dir.join("threads.db")).unwrap(),
-        agents.clone(),
-    )
-    .unwrap();
+    let (agents, worker) = bench.start();
     let mut updates = worker.updates();
-    let new = NewThread {
-        is_chat: false,
-        id: ThreadId::made_at(1),
-        title: None,
-        setup: Default::default(),
-        project: ProjectId::made_at(1),
-        profile,
-        choice: ModelChoice {
-            model: "sonnet".into(),
-            effort: None,
-        },
-        repo: repo.clone(),
-        root: dir.join("trees"),
-        from: "main".into(),
-        parent: None,
-        sender: None,
-        content: vec![Block::text("Fix the token refresh race")],
-        device: None,
-        notes: Default::default(),
-    };
     let looks = Looks {
-        profile,
+        profile: bench.profile,
         folder: repo.clone(),
-        packs: vec![dir.join("skills")],
+        packs: vec![skills],
     };
     let skills = agents.skills(&looks).await.unwrap();
     let has = |name: &str, about: &str| {
@@ -267,18 +199,14 @@ async fn run(way: Way, given: Given, network: &Network) -> Vec<Asked> {
         assert!(!ran, "looking for skills ran {name}");
     }
 
-    let thread = worker.create(new).await.unwrap();
-    finished(&mut updates).await;
-    let named = async {
-        while worker.summary(thread).unwrap().title != "Token refresh race" {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    };
-    let named = tokio::time::timeout(Duration::from_secs(20), named).await;
-    named.expect("the thread has the name Claude Code gave it");
+    let thread = bench.thread(&worker, "Fix the token refresh race").await;
+    assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
+    while worker.summary(thread).unwrap().title != "Token refresh race" {
+        soon(updates.recv()).await.unwrap();
+    }
 
     let tree = worker.local(thread).unwrap().worktree.path;
-    write(&tree.join(".claude/settings.json"), &given.later);
+    write(&tree.join(".claude/settings.json"), given.later);
     tokio::time::sleep(Duration::from_secs(3)).await;
     let person = Some(DeviceId::made_at(1));
     let picture = Block::Image {
@@ -300,7 +228,7 @@ async fn run(way: Way, given: Given, network: &Network) -> Vec<Asked> {
         .unwrap();
     let again = vec![picture, Block::text("$ship on")];
     worker.send(thread, again, person).await.unwrap();
-    finished(&mut updates).await;
+    assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
 
     if matches!(way, Way::SetUpThere(_)) {
         let said = json!({"type": "user", "parent_tool_use_id": null,
@@ -309,21 +237,20 @@ async fn run(way: Way, given: Given, network: &Network) -> Vec<Asked> {
                         --input-format stream-json --output-format stream-json";
         let alone = Command::new("sh")
             .args(["-c", streamed])
-            .arg(claude)
+            .arg(bench.program())
             .arg(said.to_string())
             .env_clear()
             .envs(std::env::vars_os().filter(|(name, _)| name == "PATH" || name == "HOME"))
-            .env("CLAUDE_CONFIG_DIR", &account)
+            .env("CLAUDE_CONFIG_DIR", &bench.account)
             .current_dir(&repo)
             .output();
         assert!(alone.unwrap().status.success());
     }
 
     worker.delete(thread).await.unwrap();
-    std::fs::remove_dir_all(dir).unwrap();
-    let mut heard = network.anthropic.heard();
+    let mut heard = bench.anthropic.heard();
     heard.retain(|asked| asked.path == "/v1/messages");
-    heard
+    (heard, network.elsewhere.heard())
 }
 
 #[test]
@@ -332,7 +259,7 @@ fn claude_code_keeps_its_own_prompt_and_tools() {
     without_the_internet(async {
         let (first, _) = INSTRUCTIONS.split_once("\n\n").unwrap();
         let network = Network::open().await;
-        let heard = run(Way::SetUpThere("picked"), Given::default(), &network).await;
+        let (heard, _) = run(Way::SetUpThere("picked"), Given::default(), network).await;
         let is_alone = |asked: &Asked| asked.request["messages"].to_string().contains("On its own");
         let (names, heard): (Vec<_>, Vec<_>) = heard
             .into_iter()
