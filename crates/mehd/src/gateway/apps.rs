@@ -1,10 +1,5 @@
-use super::{Core, Gateway, together::devices};
-use crate::now_ms;
-use meh_link::{
-    api::{AppInfo, News},
-    pairing::DeviceKind,
-    release::Version,
-};
+use super::{Gateway, together::devices};
+use meh_link::{pairing::DeviceKind, release::Version};
 use meh_proto::id::DeviceId;
 
 pub(super) struct OpenApp {
@@ -14,7 +9,7 @@ pub(super) struct OpenApp {
 
 impl Drop for OpenApp {
     fn drop(&mut self) {
-        self.gateway.app_closed(self.app);
+        devices::app_closed(&mut self.gateway.core(), self.app);
     }
 }
 
@@ -30,48 +25,12 @@ impl Gateway {
         if device.kind == DeviceKind::Computer {
             return None;
         }
-        *core.open_apps.entry(app).or_default() += 1;
-        devices::apps_are_open(&mut core.view(), true);
-        let info = AppInfo {
-            online: true,
-            seen_ms: now_ms(),
-            release: release.map_or_else(String::new, |release| release.to_string()),
-            system,
-        };
-        self.set_app(&mut core, app, info);
+        let release = release.map_or_else(String::new, |release| release.to_string());
+        devices::app_opened(&mut core, app, release, system);
         Some(OpenApp {
             gateway: self.clone(),
             app,
         })
-    }
-
-    fn app_closed(&self, app: DeviceId) {
-        let mut core = self.core();
-        let Some(open) = core.open_apps.get_mut(&app) else {
-            return;
-        };
-        *open -= 1;
-        if *open > 0 {
-            return;
-        }
-        core.open_apps.remove(&app);
-        let is_one_open = !core.open_apps.is_empty();
-        devices::apps_are_open(&mut core.view(), is_one_open);
-        if let Some(info) = core.index.apps.get(&app) {
-            let info = AppInfo {
-                online: false,
-                seen_ms: now_ms(),
-                ..info.clone()
-            };
-            self.set_app(&mut core, app, info);
-        }
-    }
-
-    fn set_app(&self, core: &mut Core, app: DeviceId, info: AppInfo) {
-        if let Err(error) = core.store.put_app(app, &info) {
-            meh_telemetry::report!(error, "couldn't save when an app was seen");
-        }
-        core.index.show(News::App { app, info });
     }
 }
 
