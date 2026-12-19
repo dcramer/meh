@@ -16,19 +16,23 @@ export interface Reader {
 
 export class Scroll {
   #box: HTMLElement;
+  #above: HTMLElement;
   #reader: Reader;
   #following = true;
   #anchor: Anchor | null = null;
   #lastTop = 0;
   #settledSize = "";
   #isTouched = false;
+  #isGliding = false;
+  #slack = 0;
   #scrolledAt = -STILL_MS;
   #waiting: (() => void)[] = [];
   #resting = 0;
   #checking = 0;
 
-  constructor(box: HTMLElement, content: HTMLElement, reader: Reader) {
+  constructor(box: HTMLElement, content: HTMLElement, above: HTMLElement, reader: Reader) {
     this.#box = box;
+    this.#above = above;
     this.#reader = reader;
     box.addEventListener("scroll", () => this.#scrolled(), { passive: true });
     box.addEventListener("touchstart", (touch) => this.#touched(touch.target!), { passive: true });
@@ -57,11 +61,10 @@ export class Scroll {
   settle() {
     if (this.#following && this.#viewSize() === this.#settledSize && this.#youWentUp()) this.#follow(false);
     if (this.#following) {
-      this.#box.scrollTop = this.#box.scrollHeight;
+      if (!this.#isGliding) this.#box.scrollTop = this.#box.scrollHeight;
     } else if (this.#anchor?.node.isConnected) {
       const { node, top } = this.#anchor;
-      const moved = node.getBoundingClientRect().top - top;
-      if (Math.abs(moved) >= 1) this.#box.scrollTop += moved;
+      this.#takeBack(node.getBoundingClientRect().top - top);
       if (this.#holdsBadly(node)) this.#anchor = this.#reader.first();
     } else this.#anchor = this.#reader.first();
     this.#lastTop = this.#box.scrollTop;
@@ -75,7 +78,29 @@ export class Scroll {
   }
 
   #youWentUp(): boolean {
-    return this.#box.scrollTop < this.#lastTop - 1 && !this.#atBottom();
+    return this.#box.scrollTop < this.#lastTop - (this.#isGliding ? 0 : 1) && !this.#atBottom();
+  }
+
+  #takeBack(moved: number) {
+    if (Math.abs(moved) < 1) return;
+    if (this.#isGliding) this.#leave(this.#slack - Math.round(moved));
+    else this.#box.scrollTop += moved;
+  }
+
+  #leave(slack: number) {
+    if (slack === this.#slack) return;
+    this.#slack = slack;
+    this.#above.style.marginTop = slack ? `${slack}px` : "";
+  }
+
+  #land() {
+    this.#isGliding = false;
+    const slack = this.#slack;
+    this.#leave(0);
+    if (slack) this.#box.scrollTop -= slack;
+    if (this.#following) this.settle();
+    else this.#anchor = this.#reader.first();
+    this.#lastTop = this.#box.scrollTop;
   }
 
   #atBottom(): boolean {
@@ -116,6 +141,7 @@ export class Scroll {
   }
 
   goTo(node: Element, offset: number) {
+    this.#land();
     this.#follow(false);
     const top = this.#box.getBoundingClientRect().top + offset;
     this.#box.scrollTop += node.getBoundingClientRect().top - top;
@@ -125,7 +151,7 @@ export class Scroll {
 
   toBottom() {
     this.#follow(true);
-    this.settle();
+    this.#land();
   }
 
   whenStill(change: () => void) {
@@ -152,7 +178,7 @@ export class Scroll {
   #rest() {
     clearTimeout(this.#resting);
     cancelAnimationFrame(this.#checking);
-    if (this.#isTouched || !this.#waiting.length) return;
+    if (this.#isTouched || !(this.#isGliding || this.#waiting.length)) return;
     const left = this.#scrolledAt + STILL_MS - performance.now();
     if (left > 0) {
       this.#resting = window.setTimeout(() => this.#rest(), left);
@@ -162,12 +188,14 @@ export class Scroll {
     this.#checking = requestAnimationFrame(() => {
       if (this.#box.scrollTop !== scrollTop) this.#scrolledAt = performance.now();
       if (this.#isTouched || this.#scrolledAt + STILL_MS > performance.now()) return this.#rest();
+      if (this.#isGliding) this.#land();
       for (const change of this.#waiting.splice(0)) change();
     });
   }
 
   #scrolled() {
     this.#scrolledAt = performance.now();
+    if (this.#isTouched) this.#isGliding = true;
     if (this.#viewSize() !== this.#settledSize) this.settle();
     else {
       if (this.#atBottom()) this.#follow(true);
@@ -175,13 +203,13 @@ export class Scroll {
       if (!this.#following) this.#youMoved(this.#box.scrollTop - this.#lastTop);
       this.#lastTop = this.#box.scrollTop;
     }
+    if (this.#slack > this.#box.scrollTop) this.#land();
     this.#reader.moved();
   }
 
   #youMoved(by: number) {
     if (this.#anchor?.node.isConnected) {
-      const off = this.#anchor.node.getBoundingClientRect().top - (this.#anchor.top - by);
-      if (Math.abs(off) >= 1) this.#box.scrollTop += off;
+      this.#takeBack(this.#anchor.node.getBoundingClientRect().top - (this.#anchor.top - by));
     }
     this.#anchor = this.#reader.first();
   }

@@ -105,6 +105,10 @@ The first design was made as screenshots in December 2026. These are its decisio
   turn's work when you open it. Older turns go in above what you read, so the page has to move its scroll position.
   While a fling goes on, WebKit on iOS takes that back and you'd land somewhere else. So on a phone, `whenStill` in
   `scroll.ts` waits until the finger is up and the scrolling has stopped. The threads you had open stay in memory.
+- **Nothing but a finger stops a fling.** On iOS 26, any change to the scroll position ends it at once; iOS 27 goes on. Turns
+  above are drawn as you get near them and are rarely as tall as the space kept for them. So while a finger or a fling
+  moves the page, `scroll.ts` takes the difference from a margin above the turns. Once it's still, that goes into
+  the scroll position. The page doesn't follow what's new meanwhile either.
 - **Nothing typed is lost to a crash.** `meh-phone` keeps drafts in `drafts.json`, under the desktop's
   keys: a thread's ID, or `new`. Swift saves what's typed 400 ms after the last key, at once before sending,
   and when the app leaves the screen. Drafts stay on the phone: they're never sent to the

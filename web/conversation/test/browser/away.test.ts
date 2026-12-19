@@ -94,6 +94,39 @@ test("older turns come in above what you read, which stays put", async () => {
   assert.deepEqual(tab.errors, []);
 });
 
+test("on a phone, nothing stops a glide through turns that aren't drawn yet, and what you read stays put", async () => {
+  const { tab } = await open([...many(60, Date.now()).events.map((event) => ("content" in event && event.kind === "agent_message" ? { ...event, content: [{ type: "text" as const, text: "One\n\n".repeat((event.seq % 7) * 4 + 1) }] } : event))], 300, "mobile");
+  const seen = await tab.run<{ stopped: number[]; jumped: number; gave: number; slack: string; moved: number }>(`
+    const box = document.querySelector(".scroll"), log = document.querySelector(".log");
+    const { get, set } = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
+    const stopped = [];
+    const glide = (to) => set.call(box, to);
+    Object.defineProperty(box, "scrollTop", { configurable: true, get, set(to) { const from = get.call(box); set.call(box, to); if (Math.abs(get.call(box) - from) >= 1) stopped.push(get.call(box) - from); } });
+    const touched = document.querySelector(".agent p");
+    touched.dispatchEvent(new TouchEvent("touchstart", { bubbles: true }));
+    glide(get.call(box) - 60); ${frame}
+    touched.dispatchEvent(new TouchEvent("touchend", { bubbles: true }));
+    let jumped = 0, gave = 0;
+    const inSight = () => [...document.querySelectorAll(".turn")].filter((turn) => turn.offsetHeight && turn.getBoundingClientRect().top < 300).at(-1);
+    for (let left = 90; left; left--) {
+      const turn = inSight(), { bottom } = turn.getBoundingClientRect();
+      glide(get.call(box) - 40);
+      await new Promise(requestAnimationFrame);
+      if (turn.isConnected) jumped = Math.max(jumped, Math.abs(turn.getBoundingClientRect().bottom - bottom - 40));
+      gave = Math.max(gave, Math.abs(parseFloat(log.style.marginTop) || 0));
+    }
+    const during = [...stopped];
+    const turn = inSight(), { bottom } = turn.getBoundingClientRect();
+    ${atRest}
+    return { stopped: during, jumped, gave, slack: log.style.marginTop, moved: Math.abs(turn.getBoundingClientRect().bottom - bottom) };`);
+  assert.deepEqual(seen.stopped, [], "the page leaves the scroll position alone");
+  assert.ok(seen.gave > 1, "some turns were taller or shorter than the space kept for them");
+  assert.ok(seen.jumped < 2, `it jumped ${seen.jumped} px`);
+  assert.equal(seen.slack, "");
+  assert.ok(seen.moved < 2, `it moved ${seen.moved} px once still`);
+  assert.deepEqual(tab.errors, []);
+});
+
 test("on a phone, older turns wait until the scrolling has come to rest", async () => {
   const { tab } = await open(SHORT, 300, "mobile");
   const height = () => tab.run<number>("return document.querySelector('.scroll').scrollHeight");

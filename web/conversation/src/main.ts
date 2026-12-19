@@ -144,7 +144,7 @@ const dock = new Dock(answer, (full, seen) => {
 }, tellClosable);
 document.body.append(box, latest, tray.el, dock.el, aloud.el);
 
-const scroll = new Scroll(box, column, {
+const scroll = new Scroll(box, column, conversation.el, {
   first: () => conversation.first(),
   moved: fill,
   followed: (following) => {
