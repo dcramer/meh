@@ -5869,6 +5869,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "meh-thread"
+version = "0.1.0"
+dependencies = [
+ "meh-proto",
+]
+
+[[package]]
 name = "meh-version"
 version = "0.1.0"
 

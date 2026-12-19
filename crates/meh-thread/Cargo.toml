@@ -1,0 +1,13 @@
+[package]
+name = "meh-thread"
+description = "Decides what a thread does next, from what's known about it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+meh-proto = { workspace = true }
+
+[lints]
+workspace = true
