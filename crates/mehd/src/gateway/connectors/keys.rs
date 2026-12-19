@@ -1,8 +1,7 @@
-use super::super::Core;
+use super::super::{Core, components::connectors::KEY as KIND};
 use crate::secrets::{connector_secret, server_secrets};
 use meh_link::api::{ConnectorKey, ConnectorKeys};
 
-pub(in crate::gateway) const KIND: &str = "connector_key";
 pub(super) const LONGEST_FROM: usize = 100;
 
 impl Core {
@@ -13,7 +12,13 @@ impl Core {
             let held = wanted.values().filter_map(|secret| {
                 let own = connector_secret(*id, secret);
                 self.secrets.called(&own)?;
-                let key = self.keys.get(&own).cloned().unwrap_or_default();
+                let key = self
+                    .parts
+                    .connectors
+                    .keys
+                    .get(&own)
+                    .cloned()
+                    .unwrap_or_default();
                 Some((secret.clone(), key))
             });
             (!wanted.is_empty()).then(|| (*id, held.collect()))
@@ -29,7 +34,7 @@ impl Core {
             if let Err(error) = self.store.keep(KIND, &name, Some(&key)) {
                 meh_telemetry::report!(error, "couldn't save where a connector's key is from");
             }
-            self.keys.insert(name, key);
+            self.parts.connectors.keys.insert(name, key);
         }
     }
 
@@ -37,6 +42,8 @@ impl Core {
         let secrets = &self.secrets;
         self.new_keys.retain(|name, _| secrets.waits(name));
         let gone = self
+            .parts
+            .connectors
             .keys
             .extract_if(.., |name, _| secrets.called(name).is_none());
         for (name, _) in gone {

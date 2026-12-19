@@ -4,7 +4,7 @@ mod tests;
 use crate::link::{Asked, Link};
 use meh_link::{
     api::{
-        connectors::{AddConnector, ChangeConnector, RemoveConnector},
+        connectors::{ChangeConnector, RemoveConnector},
         extensions::KeepExtension,
         members::{RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
         profiles::RemoveProfile,
@@ -61,7 +61,6 @@ wanted!(
     SetProjectServer,
     RemoveProjectServer,
     RemoveProfile,
-    AddConnector,
     ChangeConnector,
     RemoveConnector,
     KeepExtension,

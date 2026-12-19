@@ -7,14 +7,14 @@ use meh_client::{compose, link::Link, now_ms};
 use meh_link::{
     api::{
         FoundAccount, FoundRepository, Index, ProjectSource, StartThread,
-        connectors::AddConnector,
+        connectors::{AddConnector, AddFrom},
         for_worker,
         settings::{Change, ChangeSettings},
     },
     client,
     keys::DeviceKey,
     pairing::{Code, DeviceKind, Introduction},
-    shared::{McpServer, Where},
+    shared::Where,
 };
 use meh_proto::{
     content::Block,
@@ -81,15 +81,14 @@ async fn main() -> Result<()> {
     let project = add_calc(&link, gateway).await?;
     let tickets = AddConnector {
         connector: ConnectorId::made_at(now_ms()),
-        name: "tickets".into(),
-        server: McpServer::Command {
-            command: "tickets".into(),
-            args: vec![],
-            secrets: vec![],
+        from: AddFrom::Typed {
+            words: "tickets".into(),
         },
         group: None,
+        key: None,
+        agreed: false,
     };
-    link.set_now(tickets).await?;
+    link.add_connector(tickets).await?;
     add_skills(&link).await?;
     for (title, words) in THREADS {
         start(&link, project, title, words).await?;

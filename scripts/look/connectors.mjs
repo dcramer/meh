@@ -7,7 +7,7 @@ import * as icons from './icons.mjs';
 import * as sentry from './sentry.mjs';
 import { answers } from './tickets.mjs';
 
-const LIST = resolve(import.meta.dirname, '../../crates/meh-link/src/popular.rs');
+const LIST = resolve(import.meta.dirname, '../../crates/mehd/src/gateway/components/connectors/known.rs');
 const LETS_EVERYBODY_IN = ['mcp.context7.com', 'mcp.deepwiki.com'];
 const SAYS_NO = 'mcp.notion.com';
 const SENTRY = 'mcp.sentry.dev';

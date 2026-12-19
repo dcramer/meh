@@ -7,17 +7,13 @@ use crate::gateway::{
 use meh_link::{
     api::{
         Scope,
-        connectors::AddConnector,
         extensions::KeepExtension,
         projects::RemoveProject,
         settings::{Change, Named},
     },
-    shared::{McpServer, setting::CantSet},
+    shared::setting::CantSet,
 };
-use meh_proto::{
-    extension::Package,
-    id::{ConnectorId, ProjectId},
-};
+use meh_proto::{extension::Package, id::ProjectId};
 
 struct Office {
     bench: Bench,
@@ -103,26 +99,15 @@ async fn changes_happen_all_or_none_with_a_line_for_each() {
 async fn what_is_sent_again_changes_nothing_and_isnt_in_the_log_twice() {
     let its = Office::new();
     let before = its.bench.audited().len();
-    let add = AddConnector {
-        connector: ConnectorId::made_at(1),
-        name: "Notes".into(),
-        server: McpServer::Command {
-            command: "notes".into(),
-            args: vec![],
-            secrets: vec![],
-        },
-        group: Some("Work".into()),
-    };
     let keep = KeepExtension {
         extension: "acme.notes".into(),
         package: Package::new("{}", "code"),
     };
     for _ in 0..2 {
         its.changes([its.renamed("web")]).await.unwrap();
-        its.asks(add.clone()).await.unwrap();
         its.asks(keep.clone()).await.unwrap();
     }
-    assert_eq!(its.told_since(before).len(), 3);
+    assert_eq!(its.told_since(before).len(), 2);
     let shown = its.bench.shown();
     assert_eq!(its.bench.after_a_restart(), shown);
 }

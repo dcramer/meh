@@ -545,8 +545,6 @@ impl Shell {
     fn hub_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.follow_launch(cx);
         let hub = self.hub.read(cx);
-        let there = &hub.index.state.connectors;
-        self.fields.connectors.hear_of(there);
         if hub.status == Status::Online {
             self.shows_trouble = false;
         }
@@ -581,6 +579,7 @@ impl Shell {
         self.read_open(window, cx);
         self.learn_notifications(cx);
         self.learn_page(cx);
+        self.learn_offers(cx);
         self.learn_tools(cx);
         self.learn_calls(cx);
         self.settle(window, cx);

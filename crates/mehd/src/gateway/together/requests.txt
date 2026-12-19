@@ -1,4 +1,5 @@
 POST   /v2/connectors                   admin    AddConnector
+GET    /v2/connectors/offers            admin    GetOffers
 DELETE /v2/connectors/{connector}       admin    RemoveConnector
 GET    /v2/connectors/{connector}       admin    GetConnector
 GET    /v2/connectors/{connector}/calls admin    GetConnectorCalls

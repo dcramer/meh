@@ -1,15 +1,22 @@
+mod adding;
+mod known;
+mod offers;
 mod requests;
+mod servers;
 mod state;
 mod store;
 #[cfg(test)]
 mod tests;
 
 use crate::gateway::{GatewayError, Result, Step, View, base::Tx};
-use meh_link::api::{News, tools::ConnectorTools};
+use meh_link::api::{ConnectorKey, News, tools::ConnectorTools};
 use meh_proto::id::{ConnectorId, DeviceId};
 use std::collections::BTreeMap;
 
+pub(in crate::gateway) use adding::KEY;
+pub use known::{popular_sites, site_of, whose};
 pub use requests::routes;
+pub use servers::as_sent;
 pub use state::{cleaned, couldnt_try, follow, is_tried, was_tried};
 pub use store::TOOLS;
 
@@ -20,6 +27,8 @@ pub struct State {
     tools: BTreeMap<ConnectorId, Described>,
     trying: BTreeMap<(ConnectorId, DeviceId), u32>,
     couldnt_try: BTreeMap<ConnectorId, String>,
+    found: offers::FoundThere,
+    pub(in crate::gateway) keys: BTreeMap<String, ConnectorKey>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

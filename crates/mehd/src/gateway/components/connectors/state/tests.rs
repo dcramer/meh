@@ -3,10 +3,7 @@ use crate::gateway::{
     bench::{Bench, Laptop, Worker, connector},
     changes::Op,
 };
-use meh_link::{
-    api::{Report, connectors::GetConnector, settings::Grouped},
-    popular,
-};
+use meh_link::api::{Report, connectors::GetConnector, settings::Grouped};
 use meh_proto::id::ProjectId;
 
 const LINEAR: &str = "https://mcp.linear.app/mcp";
@@ -177,7 +174,7 @@ fn one_that_turns_you_away_without_a_key_wants_a_sign_in_or_a_token() {
     assert_eq!(its.can, [Act::SignIn, header.clone()]);
     let made_at = GITHUB_TOKENS.to_owned();
     let paste = Act::PasteToken { made_at };
-    let its = shown(&index, popular::github());
+    let its = shown(&index, at("https://api.githubcopilot.com/mcp/", &[], false));
     assert_eq!(its.way_in, WayIn::TurnedAway);
     assert_eq!(its.can, [paste, header]);
     assert_eq!(its.known_as.as_deref(), Some("GitHub"));

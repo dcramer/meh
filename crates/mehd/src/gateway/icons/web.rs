@@ -4,10 +4,13 @@ use super::{
     drawing::{Drawn, Found, draw},
     page::{HEAD_ENDS, icons_named, is_short},
 };
-use crate::gateway::kept::{self, Source, Trouble};
+use crate::gateway::{
+    components::connectors::whose,
+    kept::{self, Source, Trouble},
+};
 use meh_link::{
     listen::{is_nearby, is_public},
-    popular, pretend, tls,
+    pretend, tls,
 };
 use reqwest::{
     Client, ClientBuilder, Response, StatusCode,
@@ -200,7 +203,7 @@ impl Web {
         let mut look = Look {
             internet,
             working: &self.working,
-            is_listed: popular::whose(site).is_some(),
+            is_listed: whose(site).is_some(),
             best: None,
             has_answered: false,
             was_refused: false,
@@ -333,10 +336,7 @@ impl Look<'_> {
     }
 
     fn may_show_from(&self, at: &Url) -> bool {
-        self.is_listed
-            || at
-                .host_str()
-                .is_some_and(|host| popular::whose(host).is_none())
+        self.is_listed || at.host_str().is_some_and(|host| whose(host).is_none())
     }
 
     async fn get(&mut self, mut at: Url, wanted: Wanted) -> Option<Page> {

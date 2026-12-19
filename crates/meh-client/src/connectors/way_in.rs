@@ -62,9 +62,16 @@ impl WayIn {
     }
 }
 
-pub(super) fn takes_a_token(state: &ConnectorState) -> bool {
+pub(super) fn token_made_at(state: &ConnectorState) -> Option<String> {
     let mut can = state.can.iter();
-    can.any(|act| matches!(act, api::Act::PasteToken { .. }))
+    can.find_map(|act| match act {
+        api::Act::PasteToken { made_at } => Some(made_at.clone()),
+        _ => None,
+    })
+}
+
+pub(super) fn takes_a_token(state: &ConnectorState) -> bool {
+    token_made_at(state).is_some()
 }
 
 pub(super) fn in_the_menu(state: &ConnectorState, way: &WayIn) -> Vec<Act> {

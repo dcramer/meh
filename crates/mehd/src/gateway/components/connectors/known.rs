@@ -1,5 +1,8 @@
-use crate::shared::McpServer;
+use meh_link::shared::McpServer;
 use std::collections::BTreeMap;
+use url::{Host, Url};
+
+const DRAWN_BY_US: &str = "github.com";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reach {
@@ -185,10 +188,6 @@ impl Popular {
             .map_or(self.site, |site| site.of)
     }
 
-    pub fn needs_first(&self) -> Option<&'static str> {
-        (self.needs == Needs::Node).then_some("Needs Node")
-    }
-
     fn addresses(&self) -> Vec<&'static str> {
         match self.reach {
             Reach::Address(url) => vec![url],
@@ -248,103 +247,40 @@ pub fn whose(host: &str) -> Option<&'static Popular> {
     })
 }
 
-pub fn github() -> McpServer {
-    GITHUB.server_at(GITHUB_ADDRESS)
+pub fn popular_sites() -> impl Iterator<Item = &'static str> {
+    let all = ALL.iter().map(|it| it.site);
+    all.filter(|site| *site != DRAWN_BY_US)
 }
 
-pub fn named(name: &str) -> &'static Popular {
-    let mut all = ALL.iter();
-    all.find(|it| it.name == name).expect("it's in the list")
+pub fn site_of(server: &McpServer) -> Option<String> {
+    site_behind(server).filter(|site| site != DRAWN_BY_US)
+}
+
+fn site_behind(server: &McpServer) -> Option<String> {
+    match server {
+        McpServer::Command { command, args, .. } => {
+            let is_it = |known: &McpServer| {
+                matches!(known, McpServer::Command { command: its, args: with, .. }
+                    if its == command && with == args)
+            };
+            let mut all = ALL.iter();
+            let known = all.find(|it| it.servers().iter().any(is_it))?;
+            Some(known.site.to_owned())
+        }
+        McpServer::Http { url, .. } => {
+            let url = Url::parse(url).ok().filter(|url| url.scheme() == "https")?;
+            let known = host_of(url.as_str()).and_then(at);
+            if let Some(known) = known {
+                return Some(known.site.to_owned());
+            }
+            let Some(Host::Domain(host)) = url.host() else {
+                return None;
+            };
+            let host = host.trim_end_matches('.');
+            host.contains('.').then(|| host.to_owned())
+        }
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::BTreeSet;
-
-    #[test]
-    fn each_is_there_once_and_encrypted() {
-        let once = |all: Vec<String>| all.iter().collect::<BTreeSet<_>>().len() == all.len();
-        assert!(once(ALL.iter().map(|it| it.name.to_lowercase()).collect()));
-        let addresses = ALL.iter().flat_map(Popular::addresses);
-        assert!(once(addresses.map(str::to_owned).collect()));
-        for it in &ALL {
-            for url in it.addresses() {
-                assert!(url.starts_with("https://"), "{url}");
-            }
-            assert!(!it.servers().is_empty());
-            for server in it.servers() {
-                let signs_in = matches!(server, McpServer::Http { sign_in: true, .. });
-                assert_eq!(signs_in, it.needs == Needs::SignIn);
-            }
-        }
-    }
-
-    #[test]
-    fn a_host_belongs_to_a_service_only_inside_its_own_sites() {
-        for it in &ALL {
-            let own = it.sites().iter().map(|site| site.of);
-            for host in own.chain([it.site]).chain(it.hosts()) {
-                assert_eq!(whose(host), Some(it), "{host}");
-            }
-            assert_eq!(whose(&format!("static.{}", it.site)), Some(it));
-            assert_eq!(whose(&format!("{}.", it.site)), Some(it));
-            assert_eq!(whose(&format!("fake{}", it.site)), None);
-            assert_eq!(whose(&format!("{}.evil.example", it.site)), None);
-        }
-    }
-
-    #[test]
-    fn each_says_what_it_is_for_in_a_few_words() {
-        for it in &ALL {
-            assert!(it.about.len() <= 40, "{}", it.about);
-            assert!(!it.about.ends_with('.') && !it.about.contains("http"));
-            let is_a_command = matches!(it.reach, Reach::Command(_));
-            assert_eq!(it.needs == Needs::Node, is_a_command);
-            assert_eq!(is_a_command, it.needs_first().is_some());
-        }
-    }
-
-    #[test]
-    fn each_has_a_site_of_its_own_that_is_only_a_host() {
-        let sites: BTreeSet<_> = ALL.iter().map(|it| it.site).collect();
-        assert_eq!(sites.len(), ALL.len());
-        for site in sites {
-            let is_plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.';
-            assert!(site.contains('.') && site.chars().all(is_plain), "{site}");
-            assert!(!site.starts_with("mcp.") && !site.starts_with("www."));
-        }
-        let (planetscale, datadog) = (named("PlanetScale"), named("Datadog"));
-        assert_eq!(
-            planetscale.site_at(planetscale.addresses()[0]),
-            "planetscale.com"
-        );
-        assert_eq!(datadog.site_at(datadog.addresses()[1]), "us3.datadoghq.com");
-    }
-
-    #[test]
-    fn a_host_leads_to_the_one_there_and_a_command_has_none() {
-        for it in &ALL {
-            assert_eq!(it.hosts().is_empty(), it.needs == Needs::Node);
-            assert_eq!(it.hosts().len(), it.addresses().len());
-            for host in it.hosts() {
-                assert_eq!(at(host), Some(it), "{host}");
-            }
-        }
-        for host in ["", "npx", "notion.com", "mcp.notion.com.evil.example"] {
-            assert_eq!(at(host), None, "{host}");
-        }
-        assert_eq!(host_of("https://mcp.linear.app@evil.example/mcp"), None);
-    }
-
-    #[test]
-    fn each_site_of_datadog_is_datadog() {
-        let sites = named("Datadog").sites();
-        let names: Vec<_> = sites.iter().map(|site| site.name).collect();
-        assert_eq!(names, ["US1", "US3", "US5", "EU1", "AP1", "AP2", "UK1"]);
-        for site in sites {
-            assert_eq!(site.url, format!("https://mcp.{}/v1/mcp", site.of));
-        }
-        assert!(named("Sentry").sites().is_empty());
-    }
-}
+mod tests;

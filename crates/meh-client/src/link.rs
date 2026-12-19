@@ -1,4 +1,4 @@
-use crate::{connectors::Found, copies::TURNS_AT_FIRST, notifications::PAGE, now_ms};
+use crate::{copies::TURNS_AT_FIRST, notifications::PAGE, now_ms};
 use meh_link::{
     answer::Request,
     api::{
@@ -6,9 +6,11 @@ use meh_link::{
         Endpoint, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
         FoundAccount, GitHubRepository, Index, Input, MoveGateway, Moved, NewAccount, NewCode,
         NewestAgent, News, OfferBuilds, Offered, Open, ProjectSource, PutAway, SetSecret, Sight,
-        SignInStarted, SignedOut, SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeSecrets,
+        SignInStarted, SignedOut, SkillsThere, StartChatGpt, StartSignIn, StartThread,
         TerminalChunk, ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, WantCode,
-        WantSkills, WhichAgent, Whose, WorkerCommand, for_thread, for_worker,
+        WantSkills, WhichAgent, Whose, WorkerCommand,
+        connectors::{AddConnector, Added},
+        for_thread, for_worker,
         members::Leave,
         order,
         skills::{CheckSkills, GetProjectSkills, GetThreadSkills, On, UpdateSkills},
@@ -809,15 +811,12 @@ impl Link {
         self.post(path, SetSecret { name, value })
     }
 
-    pub fn import_secrets(&self, connector: ConnectorId, found: Found) -> Asked<()> {
-        let path = format!("/v1/connectors/{connector}/import");
-        let Found { worker, id, from } = found;
-        let take = TakeSecrets {
-            worker,
-            found: id,
-            from: Some(from),
-        };
-        self.post(path, take)
+    pub fn add_connector(&self, asked: AddConnector) -> Asked<Added> {
+        let client = self.client.clone();
+        self.run(async move {
+            let added = client.ask_again(&asked).await;
+            added.map_err(|error| name_an_older_gateway(error, client.paired()))
+        })
     }
 
     pub fn try_connector(

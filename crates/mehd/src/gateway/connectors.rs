@@ -282,7 +282,14 @@ impl Gateway {
             since_ms: Some(now_ms()),
             ..ConnectorKey::default()
         };
-        let new = [(id, value.to_owned())];
+        let its = core.index.state.connectors.get(&connector);
+        let value = match (its, &id) {
+            (Some(its), SecretId::Connector { name, .. }) => {
+                connectors::as_sent(&its.server, name, value.to_owned())
+            }
+            _ => value.to_owned(),
+        };
+        let new = [(id, value)];
         core.gives_connector_keys(&caller, new.into(), key, Given::ByYou, what)
     }
 

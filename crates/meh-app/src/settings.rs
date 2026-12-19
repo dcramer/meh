@@ -91,13 +91,13 @@ impl Shell {
         match self.at {
             At::Settings(Page::Profiles) => {
                 self.hub.update(cx, Hub::ask_usage);
-                self.look_for_connectors_early(window, cx);
+                self.look_for_offers_early(cx);
             }
             At::Profile(_) => self.hub.update(cx, Hub::ask_usage),
             At::Device(id) => self.follow_load(id, cx),
             At::Settings(Page::Connectors) | At::GitHub => {
                 self.hub.update(cx, Hub::look_for_icons);
-                self.arrive_at_connectors(window, cx);
+                self.look_for_offers(cx);
             }
             At::Skills(_) => drop(self.fields.searches.remove(skills::SEARCH)),
             At::Connector(_) => {
@@ -117,7 +117,7 @@ impl Shell {
                 let list = cx.new(|cx| licenses::LicenseList::new(shell, window, cx));
                 self.fields.licenses = Some(list);
             }
-            At::Settings(_) => self.look_for_connectors_early(window, cx),
+            At::Settings(_) => self.look_for_offers_early(cx),
             _ => {}
         }
     }

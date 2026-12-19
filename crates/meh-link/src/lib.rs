@@ -13,7 +13,6 @@ pub mod notice;
 pub mod notification;
 pub mod pairing;
 pub mod place;
-pub mod popular;
 pub mod pretend;
 pub mod problem;
 mod receipt;

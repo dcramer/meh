@@ -288,6 +288,14 @@ of it out. What only its own page shows, such as each device and the tools, come
 state has a `page`, a mark that changes when that does, so an app asks again only then. What a device says of a
 connector is cut and cleaned as it arrives.
 
+### What connectors you could add
+
+`components/connectors/known.rs` is the list meh ships with. `offers.rs` joins it with what each device has set up, which it
+asks for when someone looks and keeps in memory for 10 minutes. **You're asked first by what would run:** anything but
+exactly a known one with nothing of its own. What a device says of where it's from is only used for words and the order. An
+offer's ID has a sum of what it runs. `adding.rs` asks the device again before it adds one, so nothing is added that
+wasn't shown, and saves the connector, its key and where that's from at once. A client sends which offer, never a server.
+
 ### What agents did with a connector
 
 The device that made a call keeps it, in `store/connector_calls.rs` beside its threads: the last `calls::MOST` of each

@@ -65,7 +65,7 @@ impl Shell {
             (it.id, buttons, self.can_be_taken_away(it))
         });
         let offers = shown.offers.iter().chain(&github.offers);
-        let offers = offers.map(|it| (&it.name, &it.about));
+        let offers = offers.map(|it| (&it.is.name, it.says()));
         let drawn = (
             github.is_yours,
             github.needs_you,
@@ -204,7 +204,7 @@ impl Shell {
 
     fn is_new(&self, id: ConnectorId) -> bool {
         let mut new = self.fields.connectors.just_added.iter();
-        new.any(|(new, _)| *new == id)
+        new.any(|new| new.id == id)
     }
 
     fn can_sign_in(&self, it: &Connector) -> bool {
@@ -300,7 +300,7 @@ impl Shell {
                 cx.stop_propagation();
                 let beside = shell.beside(id, cx);
                 let its = &mut shell.fields.connectors;
-                its.just_added.retain(|(new, _)| *new != id);
+                its.just_added.retain(|new| new.id != id);
                 if shell.hub.read(cx).index.state.connectors.contains_key(&id) {
                     shell.change(RemoveConnector { connector: id }, cx);
                 }

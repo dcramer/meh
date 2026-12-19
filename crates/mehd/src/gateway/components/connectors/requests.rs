@@ -1,4 +1,4 @@
-use super::state::Known;
+use super::{adding::add_connector, offers::get_offers, state::Known};
 use crate::{
     gateway::{
         Gateway, GatewayError, Result, View,
@@ -13,7 +13,7 @@ use meh_link::{
         calls::{
             Call, ConnectorCalls, GetConnectorCalls, LONGEST_ERROR, LONGEST_TOOL, MOST, OnADevice,
         },
-        connectors::{AddConnector, ChangeConnector, ConnectorPage, GetConnector, RemoveConnector},
+        connectors::{ChangeConnector, ConnectorPage, GetConnector, RemoveConnector},
         order::CallsOfConnector,
     },
     seen,
@@ -30,7 +30,8 @@ pub fn routes() -> Routes {
     Routes::default()
         .on(get_connector)
         .on(get_connector_calls)
-        .on(set::<AddConnector>)
+        .on(add_connector)
+        .on(get_offers)
         .on(set::<ChangeConnector>)
         .on(set::<RemoveConnector>)
 }

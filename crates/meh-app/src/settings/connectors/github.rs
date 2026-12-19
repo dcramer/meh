@@ -1,5 +1,4 @@
 use super::{
-    Key,
     fit::{Act, Entry},
     lines::{Mine, described},
 };
@@ -14,12 +13,12 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    connectors::{GitHub, Row as Connector},
-    servers::{self, AUTHORIZATION, LeadsTo},
+    connectors::{GITHUB, GITHUBS_SITE, GitHub, Row as Connector},
+    servers::{AUTHORIZATION, LeadsTo},
 };
-use meh_link::{
-    api::connectors::ChangeConnector,
-    popular::{self, GITHUB, GITHUB_TOKENS},
+use meh_link::api::{
+    Hidden,
+    connectors::{ChangeConnector, NewKey},
 };
 use meh_proto::id::ConnectorId;
 
@@ -64,9 +63,9 @@ impl Shell {
         });
         let entry = Entry {
             icon: emblem::githubs(emblem::IN_A_ROW, cx),
-            name: GITHUB.name.into(),
+            name: GITHUB.into(),
             from: None,
-            leads_to: LeadsTo::Host(GITHUB.site.to_owned()),
+            leads_to: LeadsTo::Host(GITHUBS_SITE.to_owned()),
             group: None,
             mark,
             words,
@@ -106,6 +105,7 @@ impl Shell {
     ) -> Vec<AnyElement> {
         let shown = self.shown_connectors(cx);
         let cover = self.cover(&shown, window, cx);
+        let made_at = shown.github.token_made_at().map(str::to_owned);
         let GitHub {
             needs_you: is_needed,
             tools,
@@ -146,17 +146,23 @@ impl Shell {
             .map(|it| self.render_connector_line(it, window, cx))
             .collect();
         for offer in offers {
-            let row = Row::new("Found on your devices").detail(offer.about.clone());
-            let row = row.show_some(offer.group.clone().map(|group| ui::tag(group, true, cx)));
-            let add = ui::button(SharedString::from(offer.key()), "Add", Weight::Plain, cx)
-                .on_click(
-                    cx.listener(move |shell, _, window, cx| shell.add_offered(&offer, window, cx)),
-                );
+            let place = offer.place.clone().unwrap_or_default();
+            let row = Row::new("Found on your devices").detail(format!("From {place}"));
+            let row = row.show_some(offer.is.group.clone().map(|group| ui::tag(group, true, cx)));
+            let add = ui::button(
+                SharedString::from(offer.is.id.clone()),
+                "Add",
+                Weight::Plain,
+                cx,
+            )
+            .on_click(
+                cx.listener(move |shell, _, window, cx| shell.add_offered(&offer, window, cx)),
+            );
             rows.push(row.control(add).render(cx));
         }
-        if has_none || refused.is_some() {
+        if let Some(made_at) = made_at.filter(|_| has_none || refused.is_some()) {
             let make = ui::button("make-token", "Make one", Weight::Plain, cx)
-                .on_click(|_, _, cx| cx.open_url(GITHUB_TOKENS))
+                .on_click(move |_, _, cx| cx.open_url(&made_at))
                 .named("Make a token on GitHub");
             let paste = ui::button("paste-token", "Paste it", Weight::Plain, cx)
                 .on_click(cx.listener(move |shell, _, window, cx| {
@@ -171,9 +177,9 @@ impl Shell {
             rows.push(row.control(together([make, paste])).render(cx));
         }
         let mut content = vec![
-            Head::new(GITHUB.name)
+            Head::new(GITHUB)
                 .lead(emblem::githubs(emblem::ON_ITS_OWN, cx))
-                .about(ui::quiet(GITHUB.site, cx))
+                .about(ui::quiet(GITHUBS_SITE, cx))
                 .below(self.at, &cx.weak_entity(), cx)
                 .render(),
             group([row.render(cx)]),
@@ -220,7 +226,6 @@ impl Shell {
             return;
         };
         let (server, secret) = super::with_key(&it.name, it.server, AUTHORIZATION.into());
-        let token = servers::as_sent(&server, &secret, token);
         #[expect(
             clippy::disallowed_methods,
             reason = "the token after it needs it done"
@@ -237,18 +242,15 @@ impl Shell {
     }
 
     fn add_github_tools(&mut self, token: String, window: &mut Window, cx: &mut Context<Self>) {
-        let (server, secret) =
-            super::with_key(GITHUB.name, popular::github(), AUTHORIZATION.into());
-        let token = servers::as_sent(&server, &secret, token);
+        let Some(offer) = self.shown_connectors(cx).github.takes_a_token else {
+            return;
+        };
         let group = self.fields.connectors.adds_to.clone();
-        self.set_up_connector(
-            GITHUB.name.into(),
-            server,
-            group,
-            Key::Typed { secret, token },
-            window,
-            cx,
-        );
+        let key = NewKey {
+            name: None,
+            value: Hidden(token),
+        };
+        self.set_up_connector(&offer, None, group, Some(key), window, cx);
     }
 
     fn confirm_leaving_github(&mut self, window: &mut Window, cx: &mut Context<Self>) {

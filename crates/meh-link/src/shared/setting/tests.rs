@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     api::{
-        connectors::{AddConnector, ChangeConnector, RemoveConnector},
+        connectors::{ChangeConnector, NewConnector, RemoveConnector},
         extensions::KeepExtension,
         members::{RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
         profiles::RemoveProfile,
@@ -69,8 +69,8 @@ impl All {
         all
     }
 
-    fn adds(&self, name: &str) -> AddConnector {
-        AddConnector {
+    fn adds(&self, name: &str) -> NewConnector {
+        NewConnector {
             connector: self.connector,
             name: name.into(),
             server: server("https://example.com"),

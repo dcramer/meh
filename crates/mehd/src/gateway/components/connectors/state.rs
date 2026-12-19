@@ -1,4 +1,4 @@
-use super::State;
+use super::{State, known::GITHUB_TOKENS, servers};
 use crate::{gateway::View, mcp::shortened};
 use meh_link::{
     api::{
@@ -8,9 +8,8 @@ use meh_link::{
             WayIn,
         },
     },
-    place,
-    popular::GITHUB_TOKENS,
-    seen, servers,
+    place, seen,
+    servers::secrets,
     shared::{Connector, McpServer, State as Settings},
 };
 use meh_proto::id::{ConnectorId, DeviceId};
@@ -173,7 +172,7 @@ impl<'a> Known<'a> {
                 None => WayIn::NotSignedIn,
             };
         }
-        let secrets = servers::secrets(server);
+        let secrets = secrets(server);
         let is_http = matches!(server, McpServer::Http { .. });
         if secrets.is_empty() {
             return match is_http && was_refused {
@@ -234,7 +233,7 @@ fn signed_in(its: &ConnectorSignIn) -> WayIn {
 
 fn can(server: &McpServer, way_in: &WayIn, was_refused: bool) -> Vec<Act> {
     let takes_a_token = servers::takes_a_token(server);
-    let secrets = servers::secrets(server);
+    let secrets = secrets(server);
     let is_http = matches!(server, McpServer::Http { .. });
     let has_a_session = matches!(way_in, WayIn::SignedIn { .. } | WayIn::Expired { .. });
     let signs_in = match way_in {

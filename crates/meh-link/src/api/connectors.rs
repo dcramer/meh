@@ -1,5 +1,6 @@
 use super::{
-    endpoint::endpoint,
+    Hidden,
+    endpoint::{Means, endpoint},
     settings::{Change, Grouped},
 };
 use crate::{
@@ -10,7 +11,7 @@ use crate::{
         setting::{CantSet, Setting, has_room, named, there},
     },
 };
-use meh_proto::id::{ConnectorId, DeviceId};
+use meh_proto::id::{ConnectorId, DeviceId, ProjectId};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,20 +152,156 @@ pub struct Failed {
     pub names_a_program: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GetOffers {
+    pub look: bool,
+}
+
+endpoint!(GetOffers: GET "/v2/connectors/offers" (), Admin => Offers);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Offers {
+    pub offers: Vec<Offer>,
+    pub silent: Vec<DeviceId>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Offer {
+    pub id: String,
+    pub name: String,
+    pub about: String,
+    pub known_as: Option<String>,
+    pub site: Option<String>,
+    pub from: OfferFrom,
+    pub leads_to: LeadsTo,
+    pub needs: Needs,
+    pub has_a_key: bool,
+    pub places: Vec<Place>,
+    pub group: Option<String>,
+    pub ask_first: Option<Agree>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum OfferFrom {
+    Known,
+    Settings {
+        of: String,
+        on: DeviceId,
+        #[serde(default)]
+        project: Option<ProjectId>,
+    },
+    Repository {
+        file: String,
+        on: DeviceId,
+        #[serde(default)]
+        project: Option<ProjectId>,
+    },
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Needs {
+    Nothing,
+    SignIn,
+    Token {
+        made_at: String,
+    },
+    Program {
+        name: String,
+    },
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Place {
+    pub name: String,
+    pub leads_to: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Agree {
+    pub runs: String,
+    pub sets: Vec<String>,
+    pub runs_as_you: bool,
+    pub isnt_the_real: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AddConnector {
+    pub connector: ConnectorId,
+    pub from: AddFrom,
+    #[serde(default)]
+    pub group: Option<String>,
+    #[serde(default)]
+    pub key: Option<NewKey>,
+    #[serde(default)]
+    pub agreed: bool,
+}
+
+endpoint!(AddConnector: POST "/v2/connectors" (), Admin => Added {
+    const MOST: usize = 64 * 1024;
+    const MEANS: Means = Means::Made;
+});
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AddFrom {
+    Offer {
+        offer: String,
+        #[serde(default)]
+        place: Option<String>,
+    },
+    Typed {
+        words: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NewKey {
+    #[serde(default)]
+    pub name: Option<String>,
+    pub value: Hidden,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Added {
+    pub next: Next,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Next {
+    Nothing,
+    SignIn,
+    SetKey {
+        name: String,
+    },
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewConnector {
     pub connector: ConnectorId,
     pub name: String,
     pub server: McpServer,
-    #[serde(default)]
     pub group: Option<String>,
 }
 
-endpoint!(AddConnector: POST "/v2/connectors" (), Admin => () {
-    const MOST: usize = 64 * 1024;
-});
-
-impl Setting for AddConnector {
+impl Setting for NewConnector {
     fn apply(&self, state: &mut State, now_ms: u64) -> Result<(), CantSet> {
         if state.connectors.contains_key(&self.connector) {
             return Ok(());

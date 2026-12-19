@@ -2,18 +2,19 @@ mod drawing;
 mod page;
 mod web;
 
+pub use super::components::connectors::popular_sites;
 pub use web::Web;
 
 use super::{
     Core, Gateway, GatewayError, Inner, Result,
+    components::connectors::{site_of, whose},
     kept::{Held, Kept},
 };
 use crate::now_ms;
 use drawing::Drawn;
 use meh_link::{
     api::{News, Scope},
-    icons::{Icon, popular_sites, site_of},
-    popular,
+    icons::Icon,
     shared::State,
 };
 use meh_proto::id::DeviceId;
@@ -148,7 +149,7 @@ impl Icons {
 }
 
 fn without_copies(mut icons: BTreeMap<String, Icon>) -> BTreeMap<String, Icon> {
-    let is_listed = |name: &String| popular::whose(name).is_some();
+    let is_listed = |name: &String| whose(name).is_some();
     let listed = icons.iter().filter(|(name, _)| is_listed(name));
     let taken: BTreeSet<_> = listed.map(|(_, icon)| icon.sum.clone()).collect();
     icons.retain(|name, icon| is_listed(name) || !taken.contains(&icon.sum));
@@ -254,7 +255,7 @@ mod tests {
         bench::{Bench, allow},
         store::Store,
     };
-    use meh_link::api::connectors::AddConnector;
+    use meh_link::api::connectors::NewConnector;
     use meh_link::pairing::Bytes;
     use meh_proto::id::ConnectorId;
     use serde_json::{from_value, json};
@@ -410,7 +411,7 @@ mod tests {
         let mut state = State::default();
         for at in 0..100 {
             let server = json!({"type": "http", "url": format!("https://mcp{at}.acme.dev/")});
-            let one = AddConnector {
+            let one = NewConnector {
                 connector: ConnectorId::made_at(at),
                 name: "One".into(),
                 server: from_value(server).unwrap(),

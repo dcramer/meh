@@ -1,0 +1,407 @@
+#[cfg(test)]
+mod tests;
+
+use super::{
+    State,
+    known::{self, ALL, Popular, Site},
+    servers::{as_listed, is_same, leads_to, site_of, the_real_one},
+};
+use crate::{
+    gateway::{Gateway, GatewayError, Result, View, shared::access::Caller},
+    mcp::shortened,
+    now_ms,
+    packs::sum_of,
+};
+use meh_link::{
+    answer::read,
+    api::{
+        FoundServer, Index,
+        connectors::{Agree, GetOffers, Needs, Offer, OfferFrom, Offers, Place},
+        for_worker, order,
+    },
+    seen,
+    servers::{quoted, readable, runs, secrets},
+    shared::{McpServer, State as Settings},
+};
+use meh_proto::id::{DeviceId, ProjectId};
+use std::{collections::BTreeMap, time::Duration};
+use tokio::task::JoinSet;
+use tracing::Instrument;
+
+const MOST_ON_A_DEVICE: usize = 200;
+const MOST_BYTES: usize = 16 * 1024;
+const LONGEST_ID: usize = 100;
+const LONGEST_FROM: usize = 100;
+const KNOWN_FOR: Duration = Duration::from_secs(10 * 60);
+const LOOKS_WITHIN: Duration = Duration::from_secs(5);
+const GIVES_KEYS_WITHIN: Duration = Duration::from_secs(10);
+const KNOWN: &str = "known-";
+const FOUND: &str = "found-";
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Listed {
+    asked_ms: u64,
+    servers: Vec<FoundServer>,
+}
+
+pub(super) type FoundThere = BTreeMap<DeviceId, Listed>;
+
+impl Listed {
+    fn is_recent(&self, now_ms: u64) -> bool {
+        let age = now_ms.checked_sub(self.asked_ms);
+        age.is_some_and(|age| age < KNOWN_FOR.as_millis() as u64)
+    }
+}
+
+#[cfg(test)]
+pub(super) fn is_old(listed: &mut Listed) {
+    listed.asked_ms -= KNOWN_FOR.as_millis() as u64;
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Found {
+    pub(super) offer: Offer,
+    pub(super) server: McpServer,
+    pub(super) from: String,
+    there: String,
+    same_as: String,
+    is_own: bool,
+}
+
+fn cleaned(mut is: FoundServer) -> Option<FoundServer> {
+    let size = serde_json::to_vec(&is.server).map_or(usize::MAX, |its| its.len());
+    if size > MOST_BYTES || is.id.len() > LONGEST_ID {
+        return None;
+    }
+    if let McpServer::Http { sign_in, .. } = &mut is.server {
+        *sign_in = false;
+    }
+    let keys = secrets(&is.server);
+    is.unset.retain(|name| keys.contains(name));
+    is.name = readable(&is.name);
+    is.from = shortened(&seen::on_one_line(&is.from), LONGEST_FROM);
+    Some(is)
+}
+
+fn with_what_is_set(it: &Popular, its: McpServer, is: &FoundServer) -> McpServer {
+    match (its, &is.server) {
+        (McpServer::Http { url, .. }, McpServer::Http { secrets, .. }) => {
+            let mut secrets = secrets.clone();
+            secrets.retain(|_, key| !is.unset.contains(key));
+            McpServer::Http {
+                url,
+                sign_in: secrets.is_empty() && it.needs == known::Needs::SignIn,
+                secrets,
+            }
+        }
+        _ => is.server.clone(),
+    }
+}
+
+fn needs(it: &Popular) -> Needs {
+    match it.needs {
+        known::Needs::Nothing => Needs::Nothing,
+        known::Needs::SignIn => Needs::SignIn,
+        known::Needs::Token => Needs::Token {
+            made_at: known::GITHUB_TOKENS.to_owned(),
+        },
+        known::Needs::Node => Needs::Program {
+            name: "Node".to_owned(),
+        },
+    }
+}
+
+fn asks_first(name: &str, server: &McpServer) -> Option<Agree> {
+    let sets = secrets(server);
+    if as_listed(server).is_some() && sets.is_empty() {
+        return None;
+    }
+    Some(Agree {
+        runs: runs(server),
+        sets: sets.iter().map(|name| quoted(name)).collect(),
+        runs_as_you: matches!(server, McpServer::Command { .. }),
+        isnt_the_real: the_real_one(name, server),
+    })
+}
+
+fn known_id(it: &Popular, site: Option<&Site>) -> String {
+    let site = site.map_or_else(String::new, |site| format!("-{}", site.name));
+    format!("{KNOWN}{}{site}", it.name).to_lowercase()
+}
+
+pub(super) fn known(offer: &str, place: Option<&str>) -> Result<Option<(&'static str, McpServer)>> {
+    if !offer.starts_with(KNOWN) {
+        return Ok(None);
+    }
+    let gone = || GatewayError::Worker("that isn't offered any more. Look again".into());
+    for it in &ALL {
+        let mut sites = it.sites().iter();
+        let is_named = |site: &&Site| match place {
+            Some(place) => known_id(it, None) == offer && site.name == place,
+            None => known_id(it, Some(site)) == offer,
+        };
+        if let Some(site) = sites.find(is_named) {
+            return Ok(Some((it.name, it.server_at(site.url))));
+        }
+        if known_id(it, None) == offer {
+            return match (it.sites(), place) {
+                ([], None) => Ok(Some((it.name, it.servers().swap_remove(0)))),
+                ([], Some(_)) => Err(gone()),
+                _ => Err(GatewayError::Worker(
+                    format!("say which {} it is", it.name).into(),
+                )),
+            };
+        }
+    }
+    Err(gone())
+}
+
+fn of_known(it: &Popular) -> Offer {
+    let server = it.servers().swap_remove(0);
+    let places = it.sites().iter().map(|site| Place {
+        name: site.name.to_owned(),
+        leads_to: site.of.to_owned(),
+    });
+    Offer {
+        id: known_id(it, None),
+        name: it.name.to_owned(),
+        about: it.about.to_owned(),
+        known_as: Some(it.name.to_owned()),
+        site: site_of(&server),
+        from: OfferFrom::Known,
+        leads_to: leads_to(&server),
+        needs: needs(it),
+        has_a_key: false,
+        places: places.collect(),
+        group: None,
+        ask_first: None,
+    }
+}
+
+fn found(index: &Index, worker: DeviceId, is: &FoundServer) -> Found {
+    let listed = as_listed(&is.server);
+    let it = listed.as_ref().map(|(it, _)| *it);
+    let server = match listed {
+        Some((it, its)) => with_what_is_set(it, its, is),
+        None => is.server.clone(),
+    };
+    let name = it.map_or(&*is.name, |it| it.name).to_owned();
+    let ask_first = asks_first(&name, &server);
+    let mut keys = secrets(&server).into_iter();
+    let has_a_key = keys.any(|key| !is.unset.contains(&key));
+    let what = |on: Option<DeviceId>| {
+        let what = serde_json::to_vec(&(on, &is.name, &is.server, is.project, &is.from));
+        sum_of(&what.expect("a server always serializes"))
+    };
+    let id = match (it, &ask_first, &server) {
+        (Some(it), None, McpServer::Http { url, .. }) => {
+            known_id(it, it.sites().iter().find(|site| site.url == url))
+        }
+        (Some(it), None, _) => known_id(it, None),
+        _ => format!("{FOUND}{worker}-{}", what(Some(worker))),
+    };
+    let is_own = is.is_from_own_settings();
+    let (on, project) = (worker, is.project);
+    let from = match is_own {
+        true => OfferFrom::Settings {
+            of: FoundServer::program(&is.from).to_owned(),
+            on,
+            project,
+        },
+        false => OfferFrom::Repository {
+            file: is.from.clone(),
+            on,
+            project,
+        },
+    };
+    let needs = match it {
+        _ if has_a_key => Needs::Nothing,
+        Some(it) => needs(it),
+        None => Needs::Unknown,
+    };
+    let group = |project: ProjectId| index.state.projects.get(&project)?.group.clone();
+    let offer = Offer {
+        id,
+        name,
+        about: it.map_or("", |it| it.about).to_owned(),
+        known_as: it.map(|it| it.name.to_owned()),
+        site: site_of(&server),
+        from,
+        leads_to: leads_to(&server),
+        needs,
+        has_a_key,
+        places: vec![],
+        group: is.project.and_then(group).filter(|_| ask_first.is_some()),
+        ask_first,
+    };
+    Found {
+        offer,
+        server,
+        from: is.from.clone(),
+        there: is.id.clone(),
+        same_as: what(None),
+        is_own,
+    }
+}
+
+fn each_once(all: Vec<Found>, is_same: impl Fn(&Found, &Found) -> bool) -> Vec<Found> {
+    let mut once: Vec<Found> = vec![];
+    for one in all {
+        match once.iter_mut().find(|there| is_same(there, &one)) {
+            Some(there) if one.offer.has_a_key && !there.offer.has_a_key => *there = one,
+            Some(_) => {}
+            None => once.push(one),
+        }
+    }
+    once
+}
+
+pub(super) fn is_yours(settings: &Settings, server: &McpServer) -> bool {
+    let mut yours = settings.connectors.values();
+    yours.any(|its| is_same(&its.server, server))
+}
+
+fn offers(index: &Index, there: &FoundThere) -> Vec<Offer> {
+    let is_online = |id: &DeviceId| index.workers.get(id).is_some_and(|info| info.online);
+    let mut devices: Vec<_> = there.iter().collect();
+    devices.sort_by_key(|(id, _)| !is_online(id));
+    let all = devices.into_iter().flat_map(|(worker, its)| {
+        let its = its.servers.iter();
+        its.map(|is| found(index, *worker, is))
+    });
+    let is_new = |it: &Found| !is_yours(&index.state, &it.server);
+    let (own, theirs): (Vec<_>, Vec<_>) = all.filter(is_new).partition(|it| it.is_own);
+    let mut own = each_once(own, |one, other| is_same(&one.server, &other.server));
+    own.retain(|it| !matches!(it.offer.needs, Needs::Token { .. }));
+    let is_in_own = |server: &McpServer| own.iter().any(|it| is_same(&it.server, server));
+    let mut theirs = each_once(theirs, |one, other| one.same_as == other.same_as);
+    theirs.retain(|it| it.offer.ask_first.is_some() && !is_in_own(&it.server));
+    let known = ALL.iter().filter(|it| {
+        let has_a_page = it.needs == known::Needs::Token;
+        let is_there =
+            |its: &McpServer| is_yours(&index.state, its) || (is_in_own(its) && !has_a_page);
+        !it.servers().iter().any(is_there)
+    });
+    let known: Vec<_> = known.map(of_known).collect();
+    let own = own.into_iter().map(|it| it.offer);
+    own.chain(known)
+        .chain(theirs.into_iter().map(|it| it.offer))
+        .collect()
+}
+
+pub async fn get_offers(gateway: Gateway, caller: Caller, asked: GetOffers) -> Result<Offers> {
+    if asked.look {
+        look(&gateway, &caller).await;
+    }
+    Ok(gateway.with(|core| {
+        let (mut view, now) = (core.view(), now_ms());
+        forget_the_old(&mut view, now);
+        let there = &view.mine::<State>().found;
+        let workers = view.index().workers.keys();
+        Offers {
+            offers: offers(view.index(), there),
+            silent: workers
+                .filter(|id| !there.contains_key(id))
+                .copied()
+                .collect(),
+        }
+    }))
+}
+
+fn forget_the_old(view: &mut View, now_ms: u64) {
+    let there: Vec<_> = view.index().workers.keys().copied().collect();
+    let found = &mut view.mine_mut::<State>().found;
+    found.retain(|id, its| there.contains(id) && its.is_recent(now_ms));
+}
+
+async fn look(gateway: &Gateway, caller: &Caller) {
+    let workers = gateway.with(|core| core.view().linked());
+    let mut looking = JoinSet::new();
+    for worker in workers {
+        let (gateway, caller) = (gateway.clone(), caller.clone());
+        let looks = async move { drop(what_is_on(&gateway, &caller, worker).await) };
+        looking.spawn(looks.in_current_span());
+    }
+    looking.join_all().await;
+}
+
+async fn what_is_on(
+    gateway: &Gateway,
+    caller: &Caller,
+    worker: DeviceId,
+) -> Result<Vec<FoundServer>> {
+    let command = for_worker::FindServers {}.into();
+    let what = order::Worker { command }.into();
+    let found = gateway.ask_device(caller, worker, None, what, LOOKS_WITHIN);
+    let found = read::<for_worker::FindServers>(found.await?)?;
+    let found = found.into_iter().filter_map(cleaned);
+    let servers: Vec<_> = found.take(MOST_ON_A_DEVICE).collect();
+    let listed = Listed {
+        asked_ms: now_ms(),
+        servers: servers.clone(),
+    };
+    gateway.with(|core| {
+        let mut view = core.view();
+        view.mine_mut::<State>().found.insert(worker, listed);
+    });
+    Ok(servers)
+}
+
+pub(super) struct Taken {
+    pub(super) found: Found,
+    pub(super) worker: DeviceId,
+    pub(super) keys: Vec<(String, String)>,
+}
+
+pub(super) async fn take(
+    gateway: &Gateway,
+    caller: &Caller,
+    offer: &str,
+    has_agreed: bool,
+) -> Result<Taken> {
+    let changed = || {
+        let why = "that changed since it was shown. Look again";
+        GatewayError::Worker(why.into())
+    };
+    let of = offer.strip_prefix(FOUND);
+    let worker = of.and_then(|of| of.rsplit_once('-')?.0.parse().ok());
+    let worker: DeviceId = worker.ok_or_else(changed)?;
+    let there = what_is_on(gateway, caller, worker).await?;
+    let found = gateway.with(|core| {
+        let view = core.view();
+        let mut all = there.iter().map(|is| found(view.index(), worker, is));
+        all.find(|it| it.offer.id == offer)
+    });
+    let found = found.ok_or_else(changed)?;
+    if found.offer.ask_first.is_some() && !has_agreed {
+        let why = "nobody agreed to what that runs. Its offer says what that is";
+        return Err(GatewayError::Worker(why.into()));
+    }
+    let keys = match found.offer.has_a_key {
+        true => keys_of(gateway, caller, worker, &found).await?,
+        false => vec![],
+    };
+    Ok(Taken {
+        found,
+        worker,
+        keys,
+    })
+}
+
+async fn keys_of(
+    gateway: &Gateway,
+    caller: &Caller,
+    worker: DeviceId,
+    found: &Found,
+) -> Result<Vec<(String, String)>> {
+    let what = order::SecretsOfFound {
+        found: found.there.clone(),
+    };
+    let given = gateway.ask_device(caller, worker, None, what.into(), GIVES_KEYS_WITHIN);
+    let given = read::<order::SecretsOfFound>(given.await?)?;
+    let wanted = secrets(&found.server);
+    let given = given.into_iter();
+    Ok(given
+        .filter(|(name, value)| wanted.contains(name) && !value.is_empty())
+        .collect())
+}

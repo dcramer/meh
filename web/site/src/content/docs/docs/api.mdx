@@ -89,6 +89,8 @@ These are there so far:
 | Everything under [Settings](#settings) | | 204 |
 | `GET /v2/usage?since=…` | | [What was used](#usage) |
 | `GET /v2/threads/{thread}/usage` | | [What one thread used](#usage) |
+| `GET /v2/connectors/offers?look=…` | | [Which connectors you could add](#adding-a-connector) |
+| `POST /v2/connectors` | `connector`, `from`, `group`, `key`, `agreed` | 201. [Adds one](#adding-a-connector), and says what it needs next |
 | `GET /v2/connectors/{connector}` | | [What only a connector's own page shows](#how-a-connector-is) |
 | `GET /v2/connectors/{connector}/calls?most=…` | | [What agents did with a connector](#a-connectors-calls) |
 | `GET /v2/threads/{thread}/skills?wait=…` | | [The skills a thread has](#which-skills-there-are) |
@@ -510,7 +512,6 @@ Everything else that changes settings is a request of its own:
 | `PUT /v2/projects/{project}/servers/{name}` | `server` | Adds or changes an MCP server that only this project has |
 | `DELETE /v2/projects/{project}/servers/{name}` | | Removes it |
 | `DELETE /v2/profiles/{profile}` | | Removes a profile |
-| `POST /v2/connectors` | `connector`, `name`, `server`, `group` | Adds a connector. You make up its ID |
 | `PUT /v2/connectors/{connector}/server` | `server` | Changes where it is, or which keys it takes |
 | `DELETE /v2/connectors/{connector}` | | Removes it |
 | `POST /v2/extensions` | `extension`, `package` | Adds an extension, or replaces it |
@@ -675,6 +676,42 @@ it out, so show it as it is.
 `not_tried`. Ask again when `page` in `connectors` is another one. For clients only.
 
 Skip a `type` you don't know. No key or sign-in is ever in any of this.
+
+## Adding a connector
+
+`GET /v2/connectors/offers` is what you could add: the ones meh knows, and what's set up for the agents on your devices,
+without what you have. With `look=true` it asks the devices first, for at most 5 seconds. Else it has what they said in the
+last 10 minutes. `{"offers", "silent"}`, where `silent` are the devices it knows nothing of. An offer has:
+
+- `id`, `name`, `about`, `leads_to`, `site`, and `known_as` if it's exactly one that meh knows.
+- `from`: a `type` of `known`, `settings` (`of` which agent, `on` which device, `project`) or `repository` (`file`, `on`,
+  `project`).
+- `needs`: `nothing`, `sign_in`, `token` (`made_at`), `program` (`name`) or `unknown`. `has_a_key` says that it brings one.
+- `places`, such as Datadog's sites, each with a `name`. Say which when you add it.
+- `group`, if it's from a project in one. It always goes there.
+- `ask_first`, if somebody has to see it before it's added: what it `runs`, the names it `sets`, whether it `runs_as_you`,
+  and `isnt_the_real` if it's only called like one that meh knows. The gateway decides that by what would run, not by
+  where it's from. It never has the value of a key.
+
+`POST /v2/connectors` adds one, with its key, in one go:
+
+```json
+{
+  "connector": "01K9Z3V7Q8M4T2B6C0D1E5F9GH",
+  "from": {"type": "offer", "offer": "known-datadog", "place": "EU1"},
+  "group": "Work"
+}
+```
+
+- `connector` is an ID that you make up. The same one again gets the same answer and adds nothing, so send it again if you
+  got none. One that was removed is refused.
+- `from` is an `offer`, or `typed` with the `words` of a command or an address.
+- `agreed` has to be true for an offer with `ask_first`. The gateway asks its device again. If it's off, or it no longer has
+  just that, nothing is added.
+- `key` is one you give it: `{"name", "value"}`. `name` is the variable or the header it goes in. Leave it out for
+  `Authorization`.
+
+The answer is `{"next"}` with a `type`: `nothing`, `sign_in` or `set_key` (`name`). For clients only.
 
 ## A connector's tools
 

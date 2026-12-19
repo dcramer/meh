@@ -213,7 +213,6 @@ struct Core {
     made_on: BTreeMap<ProjectId, DeviceId>,
     brought_by: BTreeMap<ProjectId, DeviceId>,
     secrets: Secrets,
-    keys: BTreeMap<String, ConnectorKey>,
     new_keys: BTreeMap<String, ConnectorKey>,
     signed_out: BTreeMap<ConnectorId, u64>,
     still_open: connectors::still_open::StillOpen,
@@ -309,7 +308,8 @@ impl Gateway {
         let prs = cards.collect();
         let held_icons = store.kept_or_dropped(icons::KIND)?;
         let rows = notifications::Rows::open(&store)?;
-        let parts = together::start::load(&store.begin(Keep::Soon)?, book, dir)?;
+        let mut parts = together::start::load(&store.begin(Keep::Soon)?, book, dir)?;
+        parts.connectors.keys = store.kept_or_dropped(components::connectors::KEY)?;
         let newest = changes::newest(None, settings.state());
         let index = Index {
             state: settings.state().clone(),
@@ -337,7 +337,6 @@ impl Gateway {
         };
         let made_on = store.kept(new_projects::MADE_ON)?;
         let brought_by = store.kept(adding::BROUGHT_BY)?;
-        let keys = store.kept_or_dropped(connectors::keys::KIND)?;
         let signed_out = store.kept_or_dropped(connectors::signed_out::KIND)?;
         let still_open = store.kept_or_dropped(connectors::still_open::KIND)?;
         let leftover = store.kept_or_dropped(agents::leftover::KIND)?;
@@ -372,7 +371,6 @@ impl Gateway {
             made_on,
             brought_by,
             secrets,
-            keys,
             new_keys: BTreeMap::new(),
             signed_out,
             still_open,

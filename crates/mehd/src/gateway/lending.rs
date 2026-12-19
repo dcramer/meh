@@ -152,12 +152,12 @@ mod tests {
         allow(&database);
         assert_eq!(since(gateway), first, "the old key is still the one");
 
-        let kept = bench.opened_again().core().keys.clone();
+        let kept = bench.opened_again().core().parts.connectors.keys.clone();
         assert_eq!(kept.into_values().next().unwrap().since_ms, first);
         connectors(&|all| drop(all.remove(&id)));
         assert_eq!(since(gateway), None);
-        assert!(gateway.core().keys.is_empty());
-        assert!(bench.opened_again().core().keys.is_empty());
+        assert!(gateway.core().parts.connectors.keys.is_empty());
+        assert!(bench.opened_again().core().parts.connectors.keys.is_empty());
     }
 
     #[test]
