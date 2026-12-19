@@ -87,6 +87,7 @@ impl ErrorCode {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Problem {
+    #[serde(alias = "detail")]
     pub error: String,
     #[serde(
         default,
@@ -96,6 +97,19 @@ pub struct Problem {
     pub code: Option<ErrorCode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved: Option<Box<Moved>>,
+}
+
+pub const PROBLEM: &str = "application/problem+json";
+
+#[derive(Serialize)]
+pub struct Detailed<'a> {
+    pub r#type: &'static str,
+    pub title: &'a str,
+    pub status: u16,
+    pub detail: &'a str,
+    pub code: ErrorCode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moved: Option<&'a Moved>,
 }
 
 fn if_known<'de, D: Deserializer<'de>>(from: D) -> Result<Option<ErrorCode>, D::Error> {
@@ -116,6 +130,21 @@ mod tests {
         assert_eq!(read(json!({"error": "no", "code": {"a": 1}})).code, None);
         let known = read(json!({"error": "no", "code": "no_thread"}));
         assert_eq!(known.code, Some(ErrorCode::NoThread));
+    }
+
+    #[test]
+    fn both_forms_of_a_problem_can_be_read() {
+        let detailed = Detailed {
+            r#type: "about:blank",
+            title: "Conflict",
+            status: 409,
+            detail: "it's archived",
+            code: ErrorCode::Refused,
+            moved: None,
+        };
+        let read: Problem = serde_json::from_value(json!(detailed)).unwrap();
+        assert_eq!(read.error, "it's archived");
+        assert_eq!(read.code, Some(ErrorCode::Refused));
     }
 
     #[test]

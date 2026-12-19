@@ -18,7 +18,7 @@ use meh_client::{
     notifications,
     outbox::{self, Outbox},
     reach::Reach,
-    usage::Statistics,
+    usage::{Statistics, each_day_kept},
 };
 use meh_desktop::{
     prefs::{Folder, Prefs},
@@ -533,7 +533,7 @@ impl Hub {
             return;
         };
         cx.spawn(async move |hub, cx| {
-            let answer = link.usage().await;
+            let answer = link.ask(each_day_kept(meh_client::now_ms())).await;
             let _ = hub.update(cx, |hub, cx| {
                 let answer = answer.map_err(|error| hub.why(&error));
                 hub.usage.answered(asked, answer);

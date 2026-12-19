@@ -1,7 +1,9 @@
 use crate::{
     api::{
-        Challenge, DEFAULT_PORT, ErrorCode, ForThread, Moved, PairFinish, PairFinished, PairStart,
-        PairStarted, Problem, SignIn, TakeIn, Token, WorkerCommand, proof_of_key,
+        Challenge, DEFAULT_PORT, Endpoint, ErrorCode, ForThread, Moved, PairFinish, PairFinished,
+        PairStart, PairStarted, Problem, SignIn, TakeIn, Token, WorkerCommand,
+        endpoint::{self, BeforeV2, Written},
+        proof_of_key,
     },
     keys::{DeviceKey, PublicKey, Purpose},
     pairing::{Bytes, CODE_LIFETIME_MS, Code, Fingerprint, Introduction, Joining, PairError},
@@ -151,7 +153,7 @@ pub async fn hand_in(to: &Moved, ticket: &str, take: &TakeIn) -> Result<()> {
         .bearer_auth(ticket)
         .header("content-type", "application/json")
         .body(body.expect("requests always serialize"));
-    read(send(request, &Method::POST, address, path, None).await?).await
+    read(send(request, &Asks::new(Method::POST, path), address).await?).await
 }
 
 fn http(tls: rustls::ClientConfig) -> Result<reqwest::Client> {
@@ -221,7 +223,11 @@ impl Answer {
 
 async fn read<T: DeserializeOwned>(answer: Answer) -> Result<T> {
     let body = check(answer).await?.body().await?;
-    serde_json::from_slice(&body).map_err(|e| ClientError::Unreadable(e.to_string()))
+    let body = match body.as_slice() {
+        [] => b"null",
+        body => body,
+    };
+    serde_json::from_slice(body).map_err(|e| ClientError::Unreadable(e.to_string()))
 }
 
 async fn check(answer: Answer) -> Result<Answer> {
@@ -250,14 +256,32 @@ fn refusal(status: StatusCode, guess: ErrorCode, body: &[u8]) -> ClientError {
     }
 }
 
-async fn send(
-    request: reqwest::RequestBuilder,
-    method: &Method,
-    address: &str,
-    path: &str,
-    does: Option<&str>,
-) -> Result<Answer> {
-    let route = template(path);
+struct Asks<'a> {
+    method: Method,
+    path: &'a str,
+    route: String,
+    does: Option<&'a str>,
+}
+
+impl<'a> Asks<'a> {
+    fn new(method: Method, path: &'a str) -> Self {
+        let route = template(path);
+        Self {
+            method,
+            path,
+            route,
+            does: None,
+        }
+    }
+}
+
+async fn send(request: reqwest::RequestBuilder, asks: &Asks<'_>, address: &str) -> Result<Answer> {
+    let Asks {
+        method,
+        route,
+        does,
+        ..
+    } = asks;
     let (host, port) = address.rsplit_once(':').unwrap_or((address, ""));
     let span = tracing::info_span!(
         "http.client",
@@ -299,7 +323,7 @@ async fn send(
     let response = result.map_err(|error| failed(&error, address))?;
     Ok(Answer {
         response,
-        route,
+        route: route.clone(),
         span,
     })
 }
@@ -339,7 +363,7 @@ async fn post<T: DeserializeOwned>(
     let request = request
         .header("content-type", "application/json")
         .body(body);
-    read(send(request, &Method::POST, address, path, None).await?).await
+    read(send(request, &Asks::new(Method::POST, path), address).await?).await
 }
 
 pub fn read_address(text: &str) -> String {
@@ -552,11 +576,38 @@ impl Client {
     }
 
     pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
-        read(self.request(Method::GET, path, None, None).await?.0).await
+        let asks = Asks::new(Method::GET, path);
+        read(self.request(&asks, None).await?.0).await
     }
 
     pub async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T> {
         self.post_to(path, None, body).await
+    }
+
+    pub async fn ask<E: Endpoint>(&self, asked: E) -> Result<E::Answer> {
+        let Written { path, body } = endpoint::write(&asked).map_err(|message| {
+            let code = ErrorCode::Unreadable;
+            ClientError::Refused { code, message }
+        })?;
+        let asks = Asks {
+            method: E::METHOD,
+            path: &path,
+            route: E::PATH.to_owned(),
+            does: Some(E::NAME),
+        };
+        let answer = read(self.request(&asks, body).await?.0).await;
+        let Err(ClientError::Refused {
+            code: ErrorCode::UnknownRequest,
+            ..
+        }) = answer
+        else {
+            return answer;
+        };
+        match asked.before_v2() {
+            Some(BeforeV2 { path, body: None }) => self.get(&path).await,
+            Some(BeforeV2 { path, body }) => self.post(&path, &body).await,
+            None => answer,
+        }
     }
 
     pub async fn tell_thread<T: DeserializeOwned>(
@@ -584,12 +635,15 @@ impl Client {
         body: &impl Serialize,
     ) -> Result<T> {
         let body = serde_json::to_vec(body).expect("requests always serialize");
-        let asked = self.request(Method::POST, path, Some(body), does);
-        read(asked.await?.0).await
+        let asks = Asks {
+            does,
+            ..Asks::new(Method::POST, path)
+        };
+        read(self.request(&asks, Some(body)).await?.0).await
     }
 
     pub async fn bytes(&self, path: &str) -> Result<(String, Vec<u8>)> {
-        let answer = check(self.request(Method::GET, path, None, None).await?.0).await?;
+        let answer = check(self.request(&Asks::new(Method::GET, path), None).await?.0).await?;
         let kind = answer
             .response
             .headers()
@@ -612,12 +666,12 @@ impl Client {
         let url = format!("https://{address}{path}");
         let request = self.0.patient.request(method.clone(), url);
         let request = request.headers(headers).bearer_auth(token).body(body);
-        let answer = send(request, &method, address, path, None).await?;
+        let answer = send(request, &Asks::new(method, path), address).await?;
         Ok(answer.response)
     }
 
     pub async fn stream<T: DeserializeOwned>(&self, path: &str) -> Result<Stream<T>> {
-        let (answer, way) = self.request(Method::GET, path, None, None).await?;
+        let (answer, way) = self.request(&Asks::new(Method::GET, path), None).await?;
         Ok(Stream {
             response: check(answer).await?.response,
             live: self.live(),
@@ -629,14 +683,8 @@ impl Client {
         })
     }
 
-    async fn request(
-        &self,
-        method: Method,
-        path: &str,
-        body: Option<Vec<u8>>,
-        does: Option<&str>,
-    ) -> Result<(Answer, Arc<Way>)> {
-        let is_safe_twice = method == Method::GET;
+    async fn request(&self, asks: &Asks<'_>, body: Option<Vec<u8>>) -> Result<(Answer, Arc<Way>)> {
+        let is_safe_twice = asks.method == Method::GET;
         let slowest = match is_safe_twice {
             true => SLOWEST_READ,
             false => SLOWEST_WORK,
@@ -645,12 +693,12 @@ impl Client {
         loop {
             let way = self.0.ways.get().await.inspect_err(|_| {
                 tracing::debug!(
-                    url.template = template(path),
-                    rpc.method = does,
+                    url.template = asks.route,
+                    rpc.method = asks.does,
                     "no way to the gateway"
                 );
             })?;
-            let asked = self.request_on(&way, &method, path, body.as_deref(), does);
+            let asked = self.request_on(&way, asks, body.as_deref());
             let error = match timeout(slowest, asked).await {
                 Ok(Ok(answer)) => return Ok((answer, way)),
                 Ok(Err(error)) => error,
@@ -669,14 +717,8 @@ impl Client {
         }
     }
 
-    async fn request_on(
-        &self,
-        way: &Way,
-        method: &Method,
-        path: &str,
-        body: Option<&[u8]>,
-        does: Option<&str>,
-    ) -> Result<Answer> {
+    async fn request_on(&self, way: &Way, asks: &Asks<'_>, body: Option<&[u8]>) -> Result<Answer> {
+        let Asks { method, path, .. } = asks;
         let address = &way.address;
         let is_big = body.is_some_and(|body| body.len() > BIG);
         let http = match is_big {
@@ -694,7 +736,7 @@ impl Client {
                     .header("content-type", "application/json")
                     .body(body.to_vec());
             }
-            let answer = send(request, method, address, path, does).await?;
+            let answer = send(request, asks, address).await?;
             if answer.response.status() != StatusCode::UNAUTHORIZED || fresh {
                 return Ok(answer);
             }

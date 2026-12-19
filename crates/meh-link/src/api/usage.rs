@@ -1,3 +1,4 @@
+use super::endpoint::{BeforeV2, endpoint};
 use meh_proto::{
     event::{ModelChoice, TurnEnd, Usage},
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
@@ -100,11 +101,88 @@ pub struct Below {
     pub usage: Usage,
 }
 
-pub fn path_of(thread: ThreadId) -> String {
-    format!("/v1/threads/{thread}/usage")
+pub const MOST_PERIODS: usize = 400;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Periods(Vec<u64>);
+
+impl Periods {
+    pub fn starting(starts: Vec<u64>) -> Result<Self, &'static str> {
+        let is_in_order = starts.is_sorted_by(|one, next| one < next);
+        match starts.len() {
+            1..=MOST_PERIODS if is_in_order => Ok(Self(starts)),
+            1..=MOST_PERIODS | 0 => Err("since needs the start of each period, in order"),
+            _ => Err("since has too many periods"),
+        }
+    }
+
+    pub fn starts(&self) -> &[u64] {
+        &self.0
+    }
+
+    pub fn first(&self) -> u64 {
+        self.0[0]
+    }
 }
 
-pub fn path(starts: &[u64]) -> String {
-    let starts: Vec<_> = starts.iter().map(u64::to_string).collect();
-    format!("/v1/usage?since={}", starts.join(","))
+impl TryFrom<String> for Periods {
+    type Error = &'static str;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        let starts = text.split(',').map(str::parse).collect::<Result<_, _>>();
+        Self::starting(starts.map_err(|_| "since is a list of times, with commas")?)
+    }
+}
+
+impl From<Periods> for String {
+    fn from(periods: Periods) -> Self {
+        let starts: Vec<_> = periods.0.iter().map(u64::to_string).collect();
+        starts.join(",")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetUsage {
+    pub since: Periods,
+}
+
+endpoint!(GetUsage: GET "/v2/usage" (), Read => UsageKept {
+    fn before_v2(&self) -> Option<BeforeV2> {
+        let since = String::from(self.since.clone());
+        let path = format!("/v1/usage?since={since}");
+        Some(BeforeV2 { path, body: None })
+    }
+});
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetThreadUsage {
+    pub thread: ThreadId,
+}
+
+endpoint!(GetThreadUsage: GET "/v2/threads/{thread}/usage" (thread), Read => ThreadUsed {
+    fn before_v2(&self) -> Option<BeforeV2> {
+        let path = format!("/v1/threads/{}/usage", self.thread);
+        Some(BeforeV2 { path, body: None })
+    }
+});
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn periods_are_in_order_and_not_too_many() {
+        let read = |text: &str| Periods::try_from(text.to_owned());
+        let three = read("1,20,300").unwrap();
+        assert_eq!((three.first(), three.starts()), (1, &[1, 20, 300][..]));
+        assert_eq!(String::from(three), "1,20,300");
+        for text in ["", ",", "1,", "x", "-1", "2,1", "1,1"] {
+            assert!(read(text).is_err(), "{text}");
+        }
+        assert!(Periods::starting(vec![]).is_err());
+        let most = MOST_PERIODS as u64;
+        assert!(Periods::starting((0..most).collect()).is_ok());
+        assert!(Periods::starting((0..=most).collect()).is_err());
+    }
 }

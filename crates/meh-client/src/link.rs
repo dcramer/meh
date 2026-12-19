@@ -1,19 +1,17 @@
-use crate::{
-    connectors::Found, copies::TURNS_AT_FIRST, notifications::PAGE, now_ms, usage::days_kept,
-};
+use crate::{connectors::Found, copies::TURNS_AT_FIRST, notifications::PAGE, now_ms};
 use meh_link::{
     answer::Request,
     api::{
         AddProfiles, AddProject, AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ChatGptStarted,
-        CheckSkills, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
+        CheckSkills, Endpoint, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
         FoundAccount, GitHubRepository, Index, Input, MoveGateway, Moved, NewAccount, NewCode,
         NewestAgent, News, OfferBuilds, Offered, Open, ProjectSource, PutAway, SetSecret, Sight,
         SignInStarted, SignedOut, SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeSecrets,
         TerminalChunk, ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices,
         UpdateSkills, WantCode, WantSkills, WhichAgent, WorkerCommand, for_thread, for_worker,
         order,
+        threads::{ChooseModel, PinThread, RenameThread},
         tools::{self, ConnectorTools},
-        usage,
     },
     client::{Client, ClientError, Paired},
     icons::sum_of,
@@ -67,16 +65,6 @@ fn name_an_older_gateway(error: ClientError, at: &Paired) -> ClientError {
             ClientError::GaveUp(needs_a_newer_mehd(&at.gateway_name))
         }
         error => error,
-    }
-}
-
-fn didnt_count(error: ClientError, at: &Paired) -> ClientError {
-    match error {
-        ClientError::Refused {
-            code: ErrorCode::Refused,
-            ..
-        } => ClientError::GaveUp(needs_a_newer_mehd(&at.gateway_name)),
-        error => name_an_older_gateway(error, at),
     }
 }
 
@@ -244,7 +232,7 @@ impl Link {
 
     pub fn find_at(&self, typed: String) -> Asked<()> {
         let client = self.client.clone();
-        self.ask(async move { client.find_at(&typed).await })
+        self.run(async move { client.find_at(&typed).await })
     }
 
     pub fn learn(&self, state: &State) -> Option<Vec<String>> {
@@ -539,11 +527,25 @@ impl Link {
         Following::start(&self.runtime, run)
     }
 
-    pub(crate) fn ask<T: Send + 'static>(
+    pub fn run<T: Send + 'static>(
         &self,
         work: impl Future<Output = Result<T>> + Send + 'static,
     ) -> Asked<T> {
         Asked(self.runtime.spawn(work.in_current_span()))
+    }
+
+    pub fn ask<E: Endpoint>(&self, asked: E) -> Asked<E::Answer> {
+        let client = self.client.clone();
+        self.run(async move {
+            let answer = client.ask(asked).await;
+            answer.map_err(|error| match error {
+                ClientError::Refused {
+                    code: ErrorCode::UnknownRequest,
+                    ..
+                } => name_an_older_gateway(error, client.paired()),
+                error => error,
+            })
+        })
     }
 
     fn post<T: DeserializeOwned + Send + 'static>(
@@ -552,12 +554,12 @@ impl Link {
         body: impl Serialize + Send + Sync + 'static,
     ) -> Asked<T> {
         let client = self.client.clone();
-        self.ask(async move { client.post(&path, &body).await })
+        self.run(async move { client.post(&path, &body).await })
     }
 
     fn get<T: DeserializeOwned + Send + 'static>(&self, path: String) -> Asked<T> {
         let client = self.client.clone();
-        self.ask(async move { client.get(&path).await })
+        self.run(async move { client.get(&path).await })
     }
 
     pub fn change(&self, ops: Vec<Op>) -> Asked<()> {
@@ -602,7 +604,7 @@ impl Link {
         what: impl Serialize + Send + Sync + 'static,
     ) -> Asked<T> {
         let (client, path) = (self.client.clone(), path.into());
-        self.ask(async move {
+        self.run(async move {
             let added = client.post(&path, &what).await;
             added.map_err(|error| name_an_older_gateway(error, client.paired()))
         })
@@ -647,7 +649,17 @@ impl Link {
     }
 
     pub fn tell_thread(&self, thread: ThreadId, command: ThreadCommand) -> Asked<Option<PutAway>> {
-        self.ask_thread(thread, command)
+        match command {
+            ThreadCommand::Choose { choice } => self.told(ChooseModel { thread, choice }),
+            ThreadCommand::Rename { title } => self.told(RenameThread { thread, title }),
+            ThreadCommand::Pin { pinned } => self.told(PinThread { thread, pinned }),
+            command => self.ask_thread(thread, command),
+        }
+    }
+
+    fn told(&self, asked: impl Endpoint<Answer = ()>) -> Asked<Option<PutAway>> {
+        let client = self.client.clone();
+        self.run(async move { client.ask(asked).await.map(|()| None) })
     }
 
     fn ask_thread<R>(&self, thread: ThreadId, request: R) -> Asked<R::Reply>
@@ -655,7 +667,7 @@ impl Link {
         R: Request<Reply: Send + 'static> + Into<ForThread>,
     {
         let (client, command) = (self.client.clone(), request.into());
-        self.ask(async move { client.tell_thread(thread, &command).await })
+        self.run(async move { client.tell_thread(thread, &command).await })
     }
 
     pub fn tabs(&self, thread: ThreadId) -> Asked<Vec<Tab>> {
@@ -680,7 +692,7 @@ impl Link {
             self.client.clone(),
             for_thread::LookInFolder { look }.into(),
         );
-        self.ask(async move {
+        self.run(async move {
             let seen = client.tell_thread(thread, &look).await;
             seen.map_err(|error| name_an_older_gateway(error, client.paired()))
         })
@@ -739,7 +751,7 @@ impl Link {
 
     pub fn blob(&self, thread: ThreadId, blob: BlobId) -> Asked<(String, Vec<u8>)> {
         let client = self.client.clone();
-        self.ask(async move {
+        self.run(async move {
             client
                 .bytes(&format!("/v1/threads/{thread}/blobs/{blob}"))
                 .await
@@ -749,7 +761,7 @@ impl Link {
     pub fn step(&self, thread: ThreadId, seq: u64) -> Asked<Option<Step>> {
         let client = self.client.clone();
         let after = seq.saturating_sub(1);
-        self.ask(async move {
+        self.run(async move {
             let path = format!("/v1/threads/{thread}/log?after={after}&limit=1");
             let events: Vec<Event> = client.get(&path).await?;
             Ok(events.into_iter().find_map(|event| match event.kind {
@@ -764,7 +776,7 @@ impl Link {
         R: Request<Reply: Send + 'static> + Into<WorkerCommand>,
     {
         let (client, command) = (self.client.clone(), request.into());
-        self.ask(async move {
+        self.run(async move {
             let told = client.tell_worker(worker, &command).await;
             told.map_err(|error| name_an_older_gateway(error, client.paired()))
         })
@@ -784,7 +796,7 @@ impl Link {
         gateway_decides: bool,
     ) -> Asked<BTreeMap<DeviceId, AskedUpdate>> {
         let link = self.clone();
-        self.ask(async move {
+        self.run(async move {
             if gateway_decides {
                 let asked = UpdateDevices { devices };
                 return link.client.post("/v1/updates", &asked).await;
@@ -848,7 +860,7 @@ impl Link {
 
     pub fn tools_of(&self, connector: ConnectorId) -> Asked<ConnectorTools> {
         let client = self.client.clone();
-        self.ask(async move { client.get(&tools::path(connector)).await })
+        self.run(async move { client.get(&tools::path(connector)).await })
     }
 
     pub fn begin_sign_in(&self, connector: ConnectorId, redirect: String) -> Asked<SignInStarted> {
@@ -889,28 +901,14 @@ impl Link {
         self.post("/v1/github/leave".into(), ())
     }
 
-    pub fn usage(&self) -> Asked<usage::UsageKept> {
-        let client = self.client.clone();
-        self.ask(async move {
-            let path = usage::path(&days_kept(now_ms()));
-            let kept = client.get(&path).await;
-            kept.map_err(|error| didnt_count(error, client.paired()))
-        })
-    }
-
-    pub fn used_by(&self, thread: ThreadId) -> Asked<usage::ThreadUsed> {
-        let client = self.client.clone();
-        self.ask(async move { client.get(&usage::path_of(thread)).await })
-    }
-
     pub fn load_of(&self, worker: DeviceId) -> Asked<LoadReport> {
         let client = self.client.clone();
-        self.ask(async move { client.get(&load::path(worker)).await })
+        self.run(async move { client.get(&load::path(worker)).await })
     }
 
     pub fn repositories(&self) -> Asked<Known<Vec<GitHubRepository>>> {
         let client = self.client.clone();
-        self.ask(async move {
+        self.run(async move {
             let listed = client.get("/v1/repositories").await;
             listed.map_err(|error| name_an_older_gateway(error, client.paired()))
         })
@@ -922,7 +920,7 @@ impl Link {
 
     pub fn icon(&self, sum: String) -> Asked<Vec<u8>> {
         let client = self.client.clone();
-        self.ask(async move {
+        self.run(async move {
             let (_, picture) = client.bytes(&format!("/v1/icons/{sum}")).await?;
             match sum_of(&picture) == sum {
                 true => Ok(picture),
@@ -946,13 +944,6 @@ impl Link {
     ) -> Asked<<order::TryChatGpt as Request>::Reply> {
         let finish = FinishChatGpt { back, worker };
         self.post("/v1/chatgpt/finish".into(), finish)
-    }
-
-    pub fn run<T: Send + 'static>(
-        &self,
-        work: impl Future<Output = Result<T>> + Send + 'static,
-    ) -> Asked<T> {
-        self.ask(work)
     }
 
     async fn ask_worker_now<R: Request + Into<WorkerCommand>>(
@@ -1018,18 +1009,6 @@ mod tests {
             "maximus needs a newer mehd for this"
         );
         assert_eq!(said(ErrorCode::Refused), "no");
-    }
-
-    #[test]
-    fn an_older_gateway_that_keeps_usage_from_phones_is_named() {
-        let said = |code| {
-            let message = "a phone can only use threads".into();
-            didnt_count(ClientError::Refused { code, message }, &maximus()).to_string()
-        };
-        let older = "maximus needs a newer mehd for this";
-        assert_eq!(said(ErrorCode::Refused), older);
-        assert_eq!(said(ErrorCode::UnknownRequest), older);
-        assert_eq!(said(ErrorCode::Failed), "a phone can only use threads");
     }
 
     #[test]

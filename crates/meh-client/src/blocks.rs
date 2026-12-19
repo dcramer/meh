@@ -61,13 +61,13 @@ pub fn clip(block: &Block, bytes: Vec<u8>) -> Clip {
 
 pub fn bytes(block: Block, copies: &Copies, link: &Link, thread: ThreadId) -> Asked<Vec<u8>> {
     let blob = match data(block) {
-        Data::Text(text) => return link.ask(async { Ok(text.into_bytes()) }),
+        Data::Text(text) => return link.run(async { Ok(text.into_bytes()) }),
         Data::Base64(text) => {
-            return link.ask(async move { Ok(decode(&text).unwrap_or_default()) });
+            return link.run(async move { Ok(decode(&text).unwrap_or_default()) });
         }
         Data::Blob { id, .. } => copies.blob(link, thread, id),
     };
-    link.ask(async move { Ok(blob.await?.1) })
+    link.run(async move { Ok(blob.await?.1) })
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@ use crate::{
 };
 use meh_link::api::{
     Index,
-    usage::{self, UsageKept},
+    usage::{self, GetUsage, Periods, UsageKept},
 };
 use meh_proto::{
     event::Usage,
@@ -85,8 +85,10 @@ impl Statistics {
     }
 }
 
-pub(crate) fn days_kept(now: u64) -> Vec<u64> {
-    days(now, DAYS_KEPT)
+pub fn each_day_kept(now: u64) -> GetUsage {
+    let since = Periods::starting(days(now, DAYS_KEPT));
+    let since = since.expect("the days kept are in order, and not too many");
+    GetUsage { since }
 }
 
 fn days(now: u64, most: u64) -> Vec<u64> {
@@ -465,7 +467,8 @@ mod tests {
 
     #[test]
     fn every_day_is_there_once_and_in_order() {
-        let days = days_kept(NOW);
+        let kept = each_day_kept(NOW);
+        let days = kept.since.starts();
         assert_eq!(days.len() as u64, DAYS_KEPT);
         assert!(days.is_sorted_by(|one, next| one < next));
         assert_eq!(days.last(), Some(&words::start_of_day(NOW)));

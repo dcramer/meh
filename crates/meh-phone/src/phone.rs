@@ -27,7 +27,7 @@ use meh_client::{
     sidebar,
     skills::Offers,
     tells::{Host, Platform, Theme},
-    usage::{Asked as AskedUsage, Statistics},
+    usage::{Asked as AskedUsage, Statistics, each_day_kept},
     words::sentence,
 };
 use meh_link::{
@@ -727,7 +727,8 @@ impl Actor {
         self.dirty = true;
         let done = self.done.clone();
         self.runtime.spawn(async move {
-            let answer = link.usage().await.map_err(|error| words(&error));
+            let answer = link.ask(each_day_kept(now_ms())).await;
+            let answer = answer.map_err(|error| words(&error));
             let _ = done.send(Done::Used(asked, answer));
         });
     }

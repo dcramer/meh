@@ -1,15 +1,18 @@
 pub mod agents;
 pub mod ask;
+pub mod endpoint;
 pub mod error;
 pub mod for_thread;
 pub mod for_worker;
 pub mod order;
 pub mod scope;
 pub mod screen;
+pub mod threads;
 pub mod tools;
 pub mod usage;
 
 pub use ask::Ask;
+pub use endpoint::Endpoint;
 pub use error::{ErrorCode, Problem};
 pub use for_thread::{ForThread, ThreadCommand};
 pub use for_worker::WorkerCommand;

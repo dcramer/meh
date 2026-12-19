@@ -1,9 +1,14 @@
 use super::*;
-use meh_link::api::usage::{self, ThreadUsed, UsageKept};
+use meh_link::api::usage::{GetThreadUsage, GetUsage, Periods, ThreadUsed, UsageKept};
 use meh_proto::event::Usage;
 
+fn since(starts: &[u64]) -> GetUsage {
+    let since = Periods::starting(starts.to_vec()).unwrap();
+    GetUsage { since }
+}
+
 async fn kept(app: &Client, starts: &[u64]) -> UsageKept {
-    app.get(&usage::path(starts)).await.unwrap()
+    app.ask(since(starts)).await.unwrap()
 }
 
 async fn until_used(app: &Client, turns: u64) -> UsageKept {
@@ -66,14 +71,13 @@ async fn a_question_about_usage_needs_periods_in_order() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_phone_may_see_what_was_used_and_a_worker_may_not() {
     let net = Net::new().await;
-    let path = usage::path(&[1]);
     let phone = net.join("phone", DeviceKind::Phone).await;
-    phone.get::<UsageKept>(&path).await.unwrap();
-    let of_one = usage::path_of(ThreadId::made_at(1));
-    phone.get::<ThreadUsed>(&of_one).await.unwrap();
+    phone.ask(since(&[1])).await.unwrap();
+    let thread = ThreadId::made_at(1);
+    phone.ask(GetThreadUsage { thread }).await.unwrap();
     let worker = net.join("worker", DeviceKind::Computer).await;
-    assert!(worker.get::<UsageKept>(&path).await.is_err());
-    assert!(worker.get::<ThreadUsed>(&of_one).await.is_err());
+    assert!(worker.ask(since(&[1])).await.is_err());
+    assert!(worker.ask(GetThreadUsage { thread }).await.is_err());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -91,12 +95,12 @@ async fn a_threads_usage_counts_what_ran_below_it_and_was_deleted_since() {
     for thread in &below[1..] {
         worker.delete(*thread).await.unwrap();
     }
-    let path = usage::path_of(top);
+    let of_top = GetThreadUsage { thread: top };
     let has_forgotten = |used: &ThreadUsed| {
         let deleted = used.below.iter().filter(|below| below.title.is_none());
         used.below.len() == 3 && deleted.count() == 2
     };
-    let look = async || remote.app.get::<ThreadUsed>(&path).await.unwrap();
+    let look = async || remote.app.ask(of_top).await.unwrap();
     let used = meh_testing::until(look, has_forgotten).await;
     let named = used.below.iter().find_map(|below| below.title.as_deref());
     assert_eq!(named, Some("one"));

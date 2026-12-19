@@ -307,7 +307,7 @@ impl Copies {
             return link.blob(thread, blob);
         };
         let asks = link.clone();
-        link.ask(async move {
+        link.run(async move {
             if let Some(kept) = disk.picture(thread, blob) {
                 return Ok(kept);
             }
@@ -322,7 +322,7 @@ impl Copies {
             return link.icon(sum);
         };
         let asks = link.clone();
-        link.ask(async move {
+        link.run(async move {
             if let Some(kept) = disk.icon(&sum) {
                 return Ok(kept);
             }

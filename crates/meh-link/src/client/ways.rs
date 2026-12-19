@@ -1,4 +1,4 @@
-use super::{ClientError, Result, builder, built, put_first, send, way_to};
+use super::{Asks, ClientError, Result, builder, built, put_first, send, way_to};
 use reqwest::Method;
 use std::{
     sync::{
@@ -41,7 +41,7 @@ pub(super) struct Ways {
 async fn answers(http: &reqwest::Client, address: &str) -> Result<()> {
     let path = "/v1/challenge";
     let request = http.post(format!("https://{address}{path}")).json(&());
-    send(request, &Method::POST, address, path, None)
+    send(request, &Asks::new(Method::POST, path), address)
         .await
         .map(drop)
 }

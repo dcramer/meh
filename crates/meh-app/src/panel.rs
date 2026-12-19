@@ -52,7 +52,10 @@ use meh_client::{
 };
 use meh_extensions::{Call, Extension, Say, ours};
 use meh_link::{
-    api::{OnScreen, ThreadCommand, usage::ThreadUsed},
+    api::{
+        OnScreen, ThreadCommand,
+        usage::{GetThreadUsage, ThreadUsed},
+    },
     shared::Op,
 };
 use meh_proto::{
@@ -379,7 +382,7 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let asked = link.used_by(thread);
+        let asked = link.ask(GetThreadUsage { thread });
         self.ask_either(asked, window, cx, move |shell, used, _, _| match used {
             Ok(used) => drop(shell.side.used.insert(thread, used)),
             Err(why) => tracing::warn!("couldn't ask what a thread used: {why}"),
