@@ -87,8 +87,12 @@ GitHub is one line on the page, with two things in it:
 
 ## What each one costs
 
-What a tool says about itself takes room in the agent's context. A connector's page shows how much at most, and how
-often it was used this week. Claude Code and Antigravity only look a tool up when they need it. One that's big and never used may not be worth keeping.
+A thread starts with only the names of a connector's tools. Its agent looks one up when it needs it, so having many
+costs little.
+
+Codex on a ChatGPT plan is different: OpenAI [doesn't support that there](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
+yet, so each thread gets everything the tools say about themselves. If you have such a plan, a connector's page shows how
+many tokens that is, beside how often it was called this week.
 
 ## Agents only get what's here
 

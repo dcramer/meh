@@ -282,7 +282,7 @@ impl Shell {
                 },
             ));
             let count = words::count(it.tools.len() as u64, "tool");
-            let row = Row::new(count).detail(it.weight).control(see);
+            let row = Row::new(count).detail(it.used).control(see);
             rows.push(row.render(cx));
             if is_open {
                 let names = mono(it.tools.join(", ")).text_color(look(cx).quiet);

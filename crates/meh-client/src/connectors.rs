@@ -11,6 +11,7 @@ use meh_link::{
 use meh_proto::{
     id::{ConnectorId, DeviceId},
     pr::github_repository,
+    profile::Account,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -29,7 +30,7 @@ pub struct Row {
     pub takes_a_token: bool,
     pub problems: Vec<String>,
     pub tools: Vec<String>,
-    pub weight: String,
+    pub used: String,
 }
 
 impl Row {
@@ -79,9 +80,12 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
         1 => "Called once this week".to_owned(),
         _ => format!("Called {calls} times this week"),
     };
-    let weight = newest.map(|its| {
-        let tokens = words::tokens(its.tokens);
-        format!("About {tokens} tokens in each thread. {called}.")
+    let used = newest.map(|its| match has_agents_that_get_every_definition(index) {
+        true => {
+            let tokens = words::tokens(its.tokens);
+            format!("{called}. About {tokens} tokens in each thread on a ChatGPT plan.")
+        }
+        false => called,
     });
     Row {
         id,
@@ -102,8 +106,13 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
         takes_a_token: servers::takes_a_token(&connector.server),
         problems,
         tools: newest.map(|its| its.tools.clone()).unwrap_or_default(),
-        weight: weight.unwrap_or_default(),
+        used: used.unwrap_or_default(),
     }
+}
+
+fn has_agents_that_get_every_definition(index: &Index) -> bool {
+    let mut profiles = index.state.profiles.values();
+    profiles.any(|profile| matches!(profile.account, Account::ChatGpt { .. }))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -472,9 +481,12 @@ mod tests {
     use super::*;
     use meh_link::{
         api::{ConnectorSignIn, WorkerInfo},
-        shared::{Op, Project},
+        shared::{Op, Profile, Project},
     };
-    use meh_proto::id::ProjectId;
+    use meh_proto::{
+        id::{ProfileId, ProjectId},
+        profile::Harness,
+    };
 
     fn remote(sign_in: bool) -> McpServer {
         McpServer::Http {
@@ -566,9 +578,21 @@ mod tests {
         assert_eq!(row.address, "https://mcp.linear.app/mcp");
         assert_eq!(row.signed_in.as_deref(), Some("dana@acme.dev"));
         assert_eq!(row.tools, ["find", "make"]);
+        assert_eq!(row.used, "Called 41 times this week");
+        let on_a_plan = Profile {
+            name: "Codex".into(),
+            harness: Harness::Codex,
+            account: Account::ChatGpt {
+                id: "a".into(),
+                email: None,
+            },
+            group: None,
+        };
+        let profile = ProfileId::made_at(1);
+        index.state.profiles.insert(profile, on_a_plan);
         assert_eq!(
-            row.weight,
-            "About 6k tokens in each thread. Called 41 times this week."
+            rows(&index)[0].used,
+            "Called 41 times this week. About 6k tokens in each thread on a ChatGPT plan."
         );
         assert_eq!(row.wants_sign_in, None);
 
@@ -592,7 +616,7 @@ mod tests {
         on_a_computer(&mut index, id, refused.clone());
         let row = &rows(&index)[0];
         assert_eq!(row.wants_sign_in, Some("It wants you to sign in"));
-        assert!(row.problems.is_empty() && row.weight.is_empty());
+        assert!(row.problems.is_empty() && row.used.is_empty());
 
         let (mut index, id) = with(McpServer::Http {
             url: "https://mcp.linear.app/mcp".into(),
