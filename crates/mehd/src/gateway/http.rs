@@ -20,11 +20,11 @@ use meh_link::{
     answer::{Failure, FailureKind},
     api::{
         AddProfiles, AddProject, AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ChatGptStarted,
-        ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread, GitHubRepository,
-        Index, Linked, MoveGateway, Moved, NewestAgent, News, OLDEST_API, OfferBuilds, Offered,
-        PairFinish, PairStart, Problem, Report, SetSecret, Settle, SignIn, SignInStarted,
-        SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets, TurnPage,
-        UpdateDevices, UpdateSkills, WantCode, WantSkills, WhichAgent, WorkerCommand,
+        CheckSkills, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
+        GitHubRepository, Index, Linked, MoveGateway, Moved, NewestAgent, News, OLDEST_API,
+        OfferBuilds, Offered, PairFinish, PairStart, Problem, Report, SetSecret, Settle, SignIn,
+        SignInStarted, SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets,
+        TurnPage, UpdateDevices, UpdateSkills, WantCode, WantSkills, WhichAgent, WorkerCommand,
         usage::{ThreadUsed, UsageKept},
     },
     client::{SYSTEM, USER_AGENT},
@@ -260,6 +260,7 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/github/leave", post(leave_github))
         .route("/v1/repositories", get(repositories))
         .route("/v1/skills", post(skills_there))
+        .route("/v1/skills/check", post(check_skills))
         .route("/v1/skills/update", post(update_skills))
         .route("/v1/icons", post(look_for_icons))
         .route("/v1/icons/{sum}", get(icon))
@@ -769,6 +770,16 @@ async fn skills_there(
     Json(want): Json<WantSkills>,
 ) -> Result<Json<SkillsThere>> {
     gateway.skills_there(want).await.map(Json)
+}
+
+async fn check_skills(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Json(CheckSkills { repository }): Json<CheckSkills>,
+) -> Result<Json<()>> {
+    let checking = async move { gateway.check_skills(device, repository).await };
+    let checked = tokio::spawn(checking.in_current_span()).await;
+    checked.map_err(io::Error::other)?.map(Json)
 }
 
 async fn update_skills(

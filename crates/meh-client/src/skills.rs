@@ -4,7 +4,7 @@ mod offers;
 pub use menu::{Choice, Menu};
 pub use offers::Offers;
 
-use crate::words::count;
+use crate::words::{ago, count, sentence};
 use meh_link::{
     api::Index,
     shared::{self, Op},
@@ -37,6 +37,8 @@ pub struct Repository {
     pub skills: Vec<Skill>,
     pub waits: Option<Waits>,
     pub trouble: Option<String>,
+    pub checked_ms: Option<u64>,
+    pub updated_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +46,12 @@ pub struct Skill {
     pub name: String,
     pub about: String,
     pub is_on: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Standing {
+    pub title: String,
+    pub about: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,6 +84,34 @@ impl Repository {
             0 => format!("None of {} on", count(all as u64, "skill")),
             on => format!("{on} of {} on", count(all as u64, "skill")),
         }
+    }
+
+    pub fn updated(&self, now: u64) -> Option<String> {
+        let at = self.updated_ms?;
+        Some(format!("Updated {}", ago(at, now)))
+    }
+
+    pub fn standing(&self, now: u64) -> Option<Standing> {
+        if self.is_reading() {
+            return None;
+        }
+        let checked = self.checked_ms;
+        let checked = checked.map(|at| format!("Checked {}", ago(at, now)));
+        let title = match (&self.waits, &self.trouble) {
+            (_, Some(why)) => sentence(why),
+            (Some(waits), None) => waits.words(),
+            (None, None) => "Up to date".into(),
+        };
+        let changed = self.waits.as_ref().map(|waits| waits.changed.join(", "));
+        let updated = match (&changed, self.updated_ms) {
+            (Some(_), Some(at)) => Some(format!("Last updated {}", ago(at, now))),
+            _ => self.updated(now),
+        };
+        let about = changed.into_iter().chain(updated).chain(checked);
+        Some(Standing {
+            title,
+            about: about.collect::<Vec<_>>().join(". "),
+        })
     }
 
     pub fn turn(&self, skill: &str, on: bool) -> Op {
@@ -118,6 +154,15 @@ pub fn repository(index: &Index, id: Id) -> Option<Repository> {
     Some(read(index, repository, index.state.skills.get(repository)?))
 }
 
+pub fn last_checked(all: &[Repository], now: u64) -> Option<String> {
+    let checked = all.iter().filter_map(|it| it.checked_ms).min()?;
+    Some(format!("Checked {}", ago(checked, now)))
+}
+
+fn at(ms: u64) -> Option<u64> {
+    (ms > 0).then_some(ms)
+}
+
 fn read(index: &Index, repository: &str, its: &shared::Skills) -> Repository {
     let known = index.skills.get(repository).cloned().unwrap_or_default();
     let name = match known.name.is_empty() {
@@ -147,6 +192,8 @@ fn read(index: &Index, repository: &str, its: &shared::Skills) -> Repository {
         skills: skills.collect(),
         waits,
         trouble: known.trouble,
+        checked_ms: at(known.checked_ms),
+        updated_ms: at(known.updated_ms),
     }
 }
 
@@ -208,6 +255,46 @@ mod tests {
         assert_eq!(waits.words(), "1 changed");
         let compared = "https://github.com/Acme/skills/compare/a..b";
         assert_eq!((&*waits.compared, &*waits.newest), (compared, "b"));
+    }
+
+    #[test]
+    fn a_repository_says_when_it_was_updated_and_checked() {
+        const MINUTE: u64 = 60_000;
+        let now = 1_000 * MINUTE;
+        let said = |known: KnownSkills| {
+            let standing = one(&index(Picked::All, Some(known))).standing(now);
+            standing.map(|its| (its.title, its.about))
+        };
+        let is = |title: &str, about: &str| Some((title.to_owned(), about.to_owned()));
+        let times = KnownSkills {
+            checked_ms: now - 4 * MINUTE,
+            updated_ms: now - 120 * MINUTE,
+            ..known()
+        };
+        assert_eq!(
+            said(times.clone()),
+            is(
+                "1 changed",
+                "ship. Last updated 2 hours ago. Checked 4 minutes ago"
+            )
+        );
+        let same = KnownSkills {
+            changed: vec![],
+            ..times
+        };
+        assert_eq!(
+            said(same.clone()),
+            is("Up to date", "Updated 2 hours ago. Checked 4 minutes ago")
+        );
+        let trouble = Some("couldn't reach GitHub".to_owned());
+        assert_eq!(
+            said(KnownSkills { trouble, ..same }),
+            is(
+                "Couldn't reach GitHub.",
+                "Updated 2 hours ago. Checked 4 minutes ago"
+            )
+        );
+        assert_eq!(said(KnownSkills::default()), None, "it's still being read");
     }
 
     #[test]

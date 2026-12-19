@@ -48,6 +48,7 @@ pub struct Fields {
     pub measure: Measure,
     pub check: Option<devices::Check>,
     pub asked_agent: Option<Harness>,
+    pub is_checking_skills: bool,
     pub turned: BTreeSet<String>,
     searches: search::Searches,
     scroll: ScrollHandle,

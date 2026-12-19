@@ -51,6 +51,7 @@ pub struct Version {
     pub is_yours: bool,
     pub skills: BTreeMap<String, Skill>,
     pub waiting: BTreeSet<String>,
+    pub since_ms: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,9 +65,23 @@ pub struct Skill {
 struct Look {
     next_ms: u64,
     failures: u32,
+    checked_ms: u64,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Asker {
+    Clock,
+    Person,
 }
 
 impl Look {
+    const AT_ONCE: u64 = 0;
+
+    fn work(&mut self, every: Duration) {
+        self.failures = 0;
+        self.next_ms = now_ms() + every.as_millis() as u64;
+    }
+
     fn fail(&mut self) {
         let wait = LOOK * 2_u32.saturating_pow(self.failures);
         self.failures += 1;
@@ -97,7 +112,13 @@ impl InUse {
     }
 
     pub fn look_again(&mut self) {
-        self.looks.clear();
+        for look in self.looks.values_mut() {
+            (look.next_ms, look.failures) = (Look::AT_ONCE, 0);
+        }
+    }
+
+    fn checked_ms(&self, repository: &str) -> u64 {
+        self.looks.get(repository).map_or(0, |look| look.checked_ms)
     }
 }
 
@@ -136,6 +157,8 @@ fn shown(version: &Version, newest: &str) -> KnownSkills {
         changed: version.waiting.iter().cloned().collect(),
         newest: newest.to_owned(),
         trouble: None,
+        checked_ms: 0,
+        updated_ms: version.since_ms,
     }
 }
 
@@ -254,6 +277,7 @@ impl Repositories {
             is_yours,
             skills,
             waiting: BTreeSet::new(),
+            since_ms: 0,
         })
     }
 
@@ -372,13 +396,13 @@ impl Gateway {
             };
             let had = core.skills.versions.get(&repository);
             let version = decide(had, &newest.is, &picked);
-            let trouble = newest.trouble;
+            let version = self.use_skills(core, repository.clone(), version);
             let known = KnownSkills {
-                trouble,
+                trouble: newest.trouble,
+                checked_ms: core.skills.checked_ms(&repository),
                 ..shown(&version, &newest.is.commit)
             };
-            shown_now.insert(repository.clone(), known);
-            self.use_skills(core, repository, version);
+            shown_now.insert(repository, known);
         }
         let gone = core.skills.versions.keys();
         let gone: Vec<_> = gone
@@ -393,11 +417,23 @@ impl Gateway {
         core.pass_on_skills();
     }
 
-    fn use_skills(&self, core: &mut Core, repository: String, version: Version) {
-        if core.skills.versions.get(&repository) != Some(&version) {
+    fn use_skills(&self, core: &mut Core, repository: String, version: Version) -> Version {
+        let had = core.skills.versions.get(&repository);
+        let its = core.index.state.skills.get(&repository);
+        let picked = its.map(|its| its.picked.clone()).unwrap_or_default();
+        let is_same = |had: &&Version| changed(had, &version, &picked).is_empty();
+        let version = Version {
+            since_ms: match had.filter(is_same) {
+                Some(had) => had.since_ms,
+                None => now_ms(),
+            },
+            ..version
+        };
+        if had != Some(&version) {
             keep(core, &repository, Some(&version));
-            core.skills.versions.insert(repository, version);
+            core.skills.versions.insert(repository, version.clone());
         }
+        version
     }
 
     fn show_skills(&self, core: &mut Core, skills: BTreeMap<String, KnownSkills>) {
@@ -420,11 +456,15 @@ impl Gateway {
         self.0.skills_wanted.notify_one();
     }
 
-    async fn look_at_skills(&self) {
-        let every = match self.0.github.token() {
+    fn looks_every(&self) -> Duration {
+        match self.0.github.token() {
             Some(_) => EVERY,
             None => SIGNED_OUT_EVERY,
-        };
+        }
+    }
+
+    async fn look_at_skills(&self) {
+        let every = self.looks_every();
         let (wanted, due) = {
             let Ok(mut core) = self.changing() else {
                 return;
@@ -442,45 +482,74 @@ impl Gateway {
             (wanted, due)
         };
         self.0.skills.keep_only(&wanted);
+        self.look_at_repositories(due, Asker::Clock).await;
+        self.forget_packs();
+    }
+
+    async fn look_at_repositories(&self, due: Vec<String>, asker: Asker) {
         for repository in due {
-            let troubles = self
-                .0
-                .skills
-                .refresh(std::slice::from_ref(&repository))
-                .await;
-            match troubles.get(&repository) {
-                Some(trouble) => self.couldnt_look(&repository, trouble),
-                None => self.could_look(&repository),
-            }
-        }
-        self.forget_packs().await;
-    }
-
-    fn could_look(&self, repository: &str) {
-        if let Some(look) = self.core().skills.looks.get_mut(repository) {
-            look.failures = 0;
+            let asked_ms = now_ms();
+            let its = std::slice::from_ref(&repository);
+            let mut troubles = {
+                let _keeps_what_comes = self.0.fetching_skills.read().await;
+                self.0.skills.refresh(its).await
+            };
+            self.looked(&repository, asked_ms, troubles.remove(&repository), asker);
         }
     }
 
-    fn couldnt_look(&self, repository: &str, trouble: &Trouble) {
+    fn looked(&self, repository: &str, asked_ms: u64, trouble: Option<Trouble>, asker: Asker) {
+        let every = self.looks_every();
         let mut core = self.core();
-        if let Some(look) = core.skills.looks.get_mut(repository) {
-            match trouble {
-                Trouble::Unreachable(_) => look.fail(),
-                _ => look.failures = 0,
-            }
+        if !core.index.state.skills.contains_key(repository) {
+            return;
         }
+        let look = core.skills.looks.entry(repository.to_owned()).or_default();
+        look.checked_ms = asked_ms;
+        let is_wanted_again = look.next_ms == Look::AT_ONCE;
+        match &trouble {
+            _ if is_wanted_again => {}
+            None => look.work(every),
+            Some(Trouble::Unreachable(_)) if asker == Asker::Clock => look.fail(),
+            Some(Trouble::Unreachable(_)) => {}
+            Some(_) => look.failures = 0,
+        }
+        if let Some(trouble) = trouble {
+            self.couldnt_read(&mut core, repository, &trouble);
+        }
+        if let Some(shown) = core.index.skills.get_mut(repository) {
+            shown.checked_ms = asked_ms;
+            let checked_ms = [(repository.to_owned(), asked_ms)].into();
+            self.tell(News::SkillsChecked { checked_ms });
+        }
+    }
+
+    pub async fn check_skills(&self, device: DeviceId, only: Option<String>) -> Answer<()> {
+        let due: Vec<_> = {
+            let core = self.changing()?;
+            core.only_clients(device, "check for updates")?;
+            let all = core.index.state.skills.keys();
+            let asked = all.filter(|its| only.as_ref().is_none_or(|only| only == *its));
+            asked.cloned().collect()
+        };
+        self.look_at_repositories(due, Asker::Person).await;
+        Ok(())
+    }
+
+    fn couldnt_read(&self, core: &mut Core, repository: &str, trouble: &Trouble) {
         if self.0.skills.known(&repository.to_owned()).is_none() {
             let mut skills = core.index.skills.clone();
             if let Some(known) = skills.get_mut(repository) {
                 known.trouble = Some(trouble.to_string());
             }
-            self.show_skills(&mut core, skills);
+            self.show_skills(core, skills);
         }
     }
 
-    async fn forget_packs(&self) {
-        let _one = self.0.fetching_skills.lock().await;
+    fn forget_packs(&self) {
+        let Ok(_nothing_comes) = self.0.fetching_skills.try_write() else {
+            return;
+        };
         let in_use = self.core().skills.packs();
         let newest = in_use.keys().filter_map(|its| self.0.skills.known(its));
         let newest: Vec<_> = newest.map(|known| known.is.sum).collect();
@@ -524,7 +593,8 @@ impl Gateway {
         if let Some(pack) = self.0.packs.pack(sum).await {
             return Ok(pack);
         }
-        let _one = self.0.fetching_skills.lock().await;
+        let _keeps_what_comes = self.0.fetching_skills.read().await;
+        let _one = self.0.fetching_again.lock().await;
         if let Some(pack) = self.0.packs.pack(sum).await {
             return Ok(pack);
         }
@@ -596,6 +666,7 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_link::{keys::DeviceKey, shared};
 
     fn version(commit: &str, is_yours: bool, skills: &[(&str, &str)]) -> Version {
         let skill = |sum: &str| Skill {
@@ -658,6 +729,65 @@ mod tests {
         let first: Vec<_> = waits.by_ref().take(7).collect();
         assert_eq!(first, [1, 2, 4, 8, 16, 32, 60]);
         assert_eq!(waits.last(), Some(60));
+    }
+
+    fn gateway(named: &str) -> (Gateway, PathBuf) {
+        let folder = format!("meh-{named}-{:x}", rand::random::<u64>());
+        let folder = std::env::temp_dir().join(folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let (own, key) = (DeviceId::made_at(1), DeviceKey::generate());
+        let gateway = Gateway::open(&folder, own, key, "atlas").unwrap();
+        (gateway, folder)
+    }
+
+    #[tokio::test]
+    async fn what_is_being_downloaded_isnt_tidied_away() {
+        let (gateway, folder) = gateway("coming");
+        let packs = folder.join("skills/packs");
+        std::fs::create_dir_all(&packs).unwrap();
+        let coming = packs.join("coming-1");
+        std::fs::write(&coming, "half").unwrap();
+        let downloading = gateway.0.fetching_skills.read().await;
+        gateway.forget_packs();
+        assert!(coming.exists());
+        drop(downloading);
+        gateway.forget_packs();
+        assert!(!coming.exists());
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[tokio::test]
+    async fn a_look_puts_off_the_next_one_unless_someone_wants_it_sooner() {
+        let (gateway, folder) = gateway("asking");
+        let its = "acme/skills";
+        let picked = shared::Skills::default();
+        gateway.core().index.state.skills.insert(its.into(), picked);
+        let mut looks = [(its.to_owned(), Look::default())];
+        looks[0].1.next_ms = now_ms();
+        gateway.core().skills.looks.extend(looks);
+        let look = |asker, trouble| {
+            gateway.looked(its, now_ms(), trouble, asker);
+            let core = gateway.core();
+            let look = &core.skills.looks[its];
+            assert!(look.checked_ms > 0);
+            (look.failures, look.next_ms)
+        };
+        let away = || Some(Trouble::Unreachable("GitHub"));
+        look(Asker::Clock, away());
+        let first = look(Asker::Clock, away());
+        for _ in 0..5 {
+            assert_eq!(look(Asker::Person, away()), first);
+        }
+        let soon = now_ms() + SIGNED_OUT_EVERY.as_millis() as u64;
+        let (failures, next_ms) = look(Asker::Person, None);
+        assert_eq!(failures, 0);
+        assert!(next_ms >= soon);
+        gateway.core().skills.look_again();
+        for trouble in [None, away()] {
+            let next = look(Asker::Clock, trouble);
+            assert_eq!(next, (0, Look::AT_ONCE), "asked for while it looked");
+        }
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]

@@ -1,15 +1,18 @@
 use crate::{
     groups::Grouped,
     look::look,
+    names,
     over::{Line, then},
-    rows::{Head, Row, failed, group, needs_you, section_with},
+    rows::{Head, Row, failed, group, needs_you, section, section_with},
     settings::search::Search,
     setup::Setup,
     shell::{At, Shell},
     ui::{self, Weight, field, sentence},
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
+    now_ms,
     sidebar::Page,
     skills::{self, Id, Repository, Skill, Waits},
 };
@@ -27,6 +30,7 @@ impl Shell {
         let add = ui::button("add-skills", "Add repository", Weight::Main, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.add_skills(window, cx)));
         let mut all = skills::repositories(&self.hub.read(cx).index);
+        let checked = skills::last_checked(&all, now_ms());
         let is_empty = all.is_empty();
         let search = self.search_page(Page::Skills, all.len(), window, cx);
         all.retain(|it| search.finds(&it.name, &[it.group.as_deref()]));
@@ -45,6 +49,12 @@ impl Shell {
             }
             true => Search::nothing(cx),
         });
+        if !is_empty {
+            let row = Row::new("Check for updates")
+                .detail(checked.unwrap_or_default())
+                .control(self.check_skills_button(None, cx));
+            content.push(section("Updates", [row.render(cx)]));
+        }
         content
     }
 
@@ -56,7 +66,12 @@ impl Shell {
                 let mark = ui::icon("x").text_color(look(cx).failed);
                 row.lead(mark).detail(sentence(trouble))
             }
-            None => row.icon("book-open", cx).detail(it.how_many()),
+            None => {
+                let updated = it.updated(now_ms()).filter(|_| it.waits.is_none());
+                let all = [it.how_many()].into_iter().chain(updated);
+                let about = all.filter(|said| !said.is_empty()).collect::<Vec<_>>();
+                row.icon("book-open", cx).detail(about.join(". "))
+            }
         };
         row.show_some(is_reading.then(|| ui::busy("Reading", cx)))
             .show_some(it.waits.map(|waits| ui::tag(waits.words(), true, cx)))
@@ -84,12 +99,7 @@ impl Shell {
                 shell.show_skills_menu(id, at, window, cx)
             }));
         let mut rows = vec![];
-        if let Some(waits) = it.waits.clone() {
-            rows.push(self.render_waits(&it, waits, cx));
-        }
-        if let Some(trouble) = &it.trouble {
-            rows.push(failed(sentence(trouble), cx).render(cx));
-        }
+        rows.extend(self.render_standing(&it, cx));
         if it.is_reading() {
             let row = Row::new("Skills").show(ui::busy("Reading", cx));
             rows.push(row.render(cx));
@@ -106,11 +116,26 @@ impl Shell {
         content
     }
 
-    fn render_waits(&self, it: &Repository, waits: Waits, cx: &mut Context<Self>) -> Stateful<Div> {
-        let (words, page) = (waits.words(), waits.compared);
+    fn render_standing(&self, it: &Repository, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let standing = it.standing(now_ms())?;
+        let row = match (&it.trouble, &it.waits) {
+            (Some(_), _) => failed(standing.title, cx),
+            (None, Some(_)) => Row::new(standing.title).lead(needs_you(cx)),
+            (None, None) => Row::new(standing.title),
+        };
+        let row = row.detail(standing.about);
+        let row = match &it.waits {
+            Some(waits) => Self::update_buttons(row, it, waits, cx),
+            None => row.control(self.check_skills_button(Some(it.repository.clone()), cx)),
+        };
+        Some(row.render(cx))
+    }
+
+    fn update_buttons(row: Row, it: &Repository, waits: &Waits, cx: &mut Context<Self>) -> Row {
+        let page = waits.compared.clone();
         let see = ui::button("see-changes", "See changes", Weight::Plain, cx)
             .on_click(move |_, _, cx| cx.open_url(&page));
-        let (repository, to) = (it.repository.clone(), waits.newest);
+        let (repository, to) = (it.repository.clone(), waits.newest.clone());
         let update = ui::button("update-skills", "Update", Weight::Main, cx).on_click(cx.listener(
             move |shell, _, _, cx| {
                 let Some(link) = shell.link(cx) else { return };
@@ -120,12 +145,42 @@ impl Shell {
                 });
             },
         ));
-        Row::new(words)
-            .lead(needs_you(cx))
-            .detail(waits.changed.join(", "))
-            .control(see)
-            .control(update)
-            .render(cx)
+        row.control(see).control(update)
+    }
+
+    fn check_skills_button(
+        &self,
+        repository: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let is_checking = self.fields.is_checking_skills;
+        ui::button("check-skills", "Check now", Weight::Plain, cx)
+            .when(is_checking, |button| button.opacity(0.5))
+            .children(names::off(is_checking))
+            .children(ui::working(is_checking, Weight::Plain, cx))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.check_skills(repository.clone(), window, cx)
+            }))
+    }
+
+    fn check_skills(
+        &mut self,
+        repository: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(link) = self.link(cx).filter(|_| !self.fields.is_checking_skills) else {
+            return;
+        };
+        self.fields.is_checking_skills = true;
+        cx.notify();
+        let asked = link.check_skills(repository);
+        self.ask_either(asked, window, cx, |shell, checked, _, cx| {
+            shell.fields.is_checking_skills = false;
+            if let Err(why) = checked {
+                shell.failed("Couldn't check for updates", &why, cx);
+            }
+        });
     }
 
     fn render_switches(

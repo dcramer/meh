@@ -8,7 +8,7 @@ use axum::{
     routing::get,
 };
 use flate2::{Compression, write::GzEncoder};
-use meh_link::api::{KnownSkills, SkillsThere, UpdateSkills, WantSkills, Whose};
+use meh_link::api::{CheckSkills, KnownSkills, SkillsThere, UpdateSkills, WantSkills, Whose};
 use meh_proto::skills::Picked;
 use std::{
     path::Path,
@@ -277,6 +277,84 @@ async fn the_gateway_says_which_skills_an_agent_has_in_a_thread_or_a_new_one() {
     assert!(!there.is_all && !there.is_looking);
     assert_eq!(names(there), ["acme-skills:ship"], "what you picked");
     watching.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_can_check_now_and_sees_when_skills_were_checked_and_updated() {
+    let (repository, at) = Repository::start().await;
+    let remote = remote_in(Net::with_github(&at).await).await;
+    let (mut news, mut index) = remote.ready().await;
+    let app = &remote.app;
+    let check = async |by: &Client, only: Option<&str>| {
+        let repository = only.map(str::to_owned);
+        by.post::<Value>("/v1/skills/check", &CheckSkills { repository })
+            .await
+    };
+    change(app, [skills("acme/skills", Some(Picked::All))]).await;
+    check(app, None).await.unwrap();
+    let is_known = |index: &Index| known(index).is_some_and(|its| its.checked_ms > 0);
+    until(&mut news, &mut index, is_known).await;
+    let first = known(&index).unwrap().clone();
+    assert!(first.updated_ms >= first.checked_ms);
+
+    check(app, Some("acme/skills")).await.unwrap();
+    let checked_again = |index: &Index| known(index).unwrap().checked_ms > first.checked_ms;
+    until(&mut news, &mut index, checked_again).await;
+    let again = known(&index).unwrap().clone();
+    let same = KnownSkills {
+        checked_ms: again.checked_ms,
+        ..first.clone()
+    };
+    assert_eq!(again, same, "nothing else changed");
+
+    repository.push('2', SHIP_CHANGED);
+    check(app, Some("acme/other")).await.unwrap();
+    assert!(
+        remote.net.gateway.index().skills["acme/skills"]
+            .changed
+            .is_empty()
+    );
+    check(app, None).await.unwrap();
+    until(&mut news, &mut index, |index| {
+        known(index).unwrap().changed == ["ship"]
+    })
+    .await;
+    assert_eq!(known(&index).unwrap().updated_ms, first.updated_ms);
+    let update = UpdateSkills {
+        repository: "acme/skills".into(),
+        to: "2".repeat(40),
+    };
+    app.post::<()>("/v1/skills/update", &update).await.unwrap();
+    let is_updated = |index: &Index| known(index).unwrap().updated_ms > first.updated_ms;
+    until(&mut news, &mut index, is_updated).await;
+
+    let phone = access::phone(&remote.net, app).await;
+    for by in [&phone, &remote.client] {
+        assert!(refusal(check(by, None).await).contains("only"));
+    }
+
+    let updated = known(&index).unwrap().clone();
+    change(app, [skills("acme/skills", Some(only("test")))]).await;
+    repository.push('3', FIRST);
+    check(app, None).await.unwrap();
+    until(&mut news, &mut index, |index| {
+        known(index).unwrap().commit.starts_with('3')
+    })
+    .await;
+    let its = known(&index).unwrap().clone();
+    assert_eq!(
+        its.updated_ms, updated.updated_ms,
+        "only one that's off changed"
+    );
+
+    repository.0.lock().unwrap().is_gone = true;
+    let before = known(&index).unwrap().checked_ms;
+    check(app, None).await.unwrap();
+    until(&mut news, &mut index, |index| {
+        let its = known(index).unwrap();
+        its.trouble.is_some() && its.checked_ms > before
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

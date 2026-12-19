@@ -4,6 +4,7 @@ use meh_link::{
     concern::{Concern, Suspended},
     search::{Results, Search},
 };
+use meh_proto::skills::Picked;
 
 const ONLY_THREADS: &str = "a phone can only use threads and start new projects";
 
@@ -65,6 +66,8 @@ async fn a_phone_cant_manage_the_gateway() {
         "/v1/github/finish".to_owned(),
         "/v1/github/leave".to_owned(),
         "/v1/icons".to_owned(),
+        "/v1/skills/check".to_owned(),
+        "/v1/skills/update".to_owned(),
     ] {
         is_refused(&path, phone.post(&path, &json!({})).await);
     }
@@ -109,7 +112,25 @@ async fn a_phone_changes_nothing_but_can_leave() {
         why: None,
     });
     let name = "mine".to_owned();
+    let repository = "acme/skills".to_owned();
+    let skills = |picked| Op::Skills {
+        repository: repository.clone(),
+        picked,
+    };
+    let added = [skills(Some(Picked::default()))];
+    change(&laptop, added).await;
+    let before = net.gateway.index().state.skills;
     for op in [
+        skills(Some(Picked::All)),
+        skills(None),
+        Op::Skills {
+            repository: "thief/skills".into(),
+            picked: Some(Picked::All),
+        },
+        Op::SkillsGroup {
+            repository: repository.clone(),
+            group: Some("Work".into()),
+        },
         Op::DeviceGone { id },
         Op::DeviceSuspended { id, suspended },
         Op::DeviceConcern {
@@ -133,6 +154,7 @@ async fn a_phone_changes_nothing_but_can_leave() {
         is_refused(&what, phone.post("/v1/changes", &changes).await);
         is_refused(&what, laptop.post("/v1/changes", &changes).await);
     }
+    assert_eq!(net.gateway.index().state.skills, before);
     change(&phone, [Op::DeviceGone { id: own }]).await;
     assert!(!net.gateway.index().state.devices.contains_key(&own));
 }

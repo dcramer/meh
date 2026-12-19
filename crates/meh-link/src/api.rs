@@ -210,6 +210,8 @@ pub struct KnownSkills {
     pub changed: Vec<String>,
     pub newest: String,
     pub trouble: Option<String>,
+    pub checked_ms: u64,
+    pub updated_ms: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,6 +219,12 @@ pub struct KnownSkills {
 pub struct KnownSkill {
     pub name: String,
     pub about: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CheckSkills {
+    pub repository: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -693,6 +701,13 @@ impl Index {
             },
             News::GitHub { github } => self.github = github,
             News::Skills { skills } => self.skills = skills,
+            News::SkillsChecked { checked_ms } => {
+                for (repository, at) in checked_ms {
+                    if let Some(known) = self.skills.get_mut(&repository) {
+                        known.checked_ms = at;
+                    }
+                }
+            }
             News::Handouts { handouts } => self.handouts = Some(handouts),
             News::NewestAgents { newest_agents } => self.newest_agents = newest_agents,
             News::Notified {
@@ -756,6 +771,9 @@ pub enum News {
     },
     Skills {
         skills: BTreeMap<String, KnownSkills>,
+    },
+    SkillsChecked {
+        checked_ms: BTreeMap<String, u64>,
     },
     Handouts {
         handouts: Handouts,

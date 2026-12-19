@@ -173,7 +173,8 @@ nothing for 40. After it:
 | `app` | `app`, `info`: a client connected or left. `info` has `online`, `seen_ms`, `release` and `system`, which is what it sent as `meh-system` when it asked for the news: `macos`, `linux` or `windows` |
 | `quota` | `profile`, `readings` |
 | `sign_ins` | `sign_ins`: how each connector's sign-in is doing |
-| `skills` | `skills`: for each repository, the skills it has, the `commit` in use, which that are on have `changed` since, and the `newest` commit |
+| `skills` | `skills`: for each repository, the skills it has, the `commit` in use, which that are on have `changed` since, the `newest` commit, when it was last checked in `checked_ms`, even if that failed, and when the ones that are on last changed in `updated_ms` |
+| `skills_checked` | `checked_ms`: for each repository that was checked again, when |
 | `icons` | `icons`: every [icon](#icons) there is now. It replaces the ones you had |
 | `pr` | `pr`, `card`: a pull request changed. `pr` is like `acme/api#482`, in lower case. `card` has `number`, `url`, `title`, `state`, `size` and `trouble`, which says why it may be old. Without a `card`, forget it |
 | `github` | `github`: `who` is signed in, `is_over` if they have to sign in again, and `cannot_sign_in` if the gateway was built without a GitHub app |
@@ -547,7 +548,7 @@ A host that isn't there has no icon, or none yet. Both are for clients only.
 ## Keys and secrets
 
 You can set these, but nothing gives them back. The gateway keeps them, and lends each to the workers
-that may use it. Setting a secret, signing in to a connector, importing one and updating skills are for clients only.
+that may use it. Setting a secret, signing in to a connector, importing one, and checking and updating skills are for clients only.
 
 | Request | |
 | --- | --- |
@@ -559,6 +560,7 @@ that may use it. Setting a secret, signing in to a connector, importing one and 
 | `POST /v1/connectors/{connector}/sign-in/finish` `{"back"}` | Ends it, with the address the browser came back to |
 | `POST /v1/connectors/{connector}/look` | Connects to it once, on one of your devices, and lists its tools |
 | `POST /v1/connectors/{connector}/import` `{"worker", "found"}` | Takes the secrets of a server that's set up for the agents on a device. Only the gateway gets them |
+| `POST /v1/skills/check` `{"repository"}` | Looks for changes now, in all of them without a `repository`. What it finds comes as news |
 | `POST /v1/skills/update` `{"repository", "to"}` | Uses the newest [skills](/docs/skills/) of a repository that isn't yours. `to` is the commit in `newest`, so you never take one you haven't seen |
 | `POST /v1/chatgpt` | Starts “Sign in with ChatGPT” for a Codex profile |
 | `POST /v1/chatgpt/finish` | Ends it, with what the browser came back with |
