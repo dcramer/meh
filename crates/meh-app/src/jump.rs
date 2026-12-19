@@ -22,6 +22,7 @@ use meh_link::{client::ClientError, search::Results};
 use meh_proto::id::ThreadId;
 use std::time::Duration;
 
+pub const ALL_BEFORE_YOU_TYPE: Pixels = px(460.);
 const TYPING_RESTS: Duration = Duration::from_millis(120);
 
 pub struct Search {

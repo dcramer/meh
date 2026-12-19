@@ -237,6 +237,8 @@ const LIKELY: usize = 5;
 const FEW_ROWS: Pixels = px(165.);
 const AROUND_ROWS: Pixels = px(20.);
 const FEWEST_ROWS: Pixels = px(45.);
+const BESIDE_ROWS: Pixels = px(5.);
+const AROUND_SEARCH: Pixels = px(147.);
 const FEW_TALL_ROWS: Pixels = px(286.);
 const TOO_SOON_TO_HAVE_READ: Duration = Duration::from_millis(600);
 const OPENS_AFTER: Duration = Duration::from_millis(80);
@@ -1010,7 +1012,7 @@ impl Shell {
             rows,
             &inside.scroll,
             size.height * 0.65,
-            px(0.),
+            BESIDE_ROWS,
         );
         let popup = ui::popup(cx)
             .w(ui::MENU)
@@ -1038,8 +1040,8 @@ impl Shell {
         let has_preview = matches!(list.kind, Kind::Jump) && jump::has_room_beside(size.width);
         let (width, most) = match list.kind {
             Kind::Menu { .. } => (ui::MENU, px(420.)),
-            Kind::Jump if has_preview => (px(760.), px(440.)),
-            Kind::Jump => (px(560.), px(420.)),
+            Kind::Jump if has_preview => (px(760.), jump::ALL_BEFORE_YOU_TYPE),
+            Kind::Jump => (px(560.), jump::ALL_BEFORE_YOU_TYPE),
             Kind::Keys => (px(400.), px(560.)),
             Kind::Profiles => (px(400.), px(420.)),
             Kind::Projects | Kind::Computers => (px(340.), px(420.)),
@@ -1071,9 +1073,10 @@ impl Shell {
             _ => FEW_ROWS,
         };
         let boxed = !matches!(list.kind, Kind::Jump);
-        let share = match list.kind {
-            Kind::Keys => 0.8,
-            _ => 0.65,
+        let room = match list.kind {
+            Kind::Keys => size.height * 0.8,
+            Kind::Jump => size.height - AROUND_SEARCH,
+            _ => size.height * 0.65,
         };
         let limits = matches!(list.kind, Kind::Profiles)
             .then(|| self.render_limits(lines.is_empty(), cx))
@@ -1090,8 +1093,11 @@ impl Shell {
         let above = lines.iter().take_while(|line| line.sits == Sits::InTheList);
         let below = rows.split_off(above.count());
         let nothing_found = rows.is_empty() && list.field.is_some();
-        let most = most.min(size.height * share);
-        let rows = scrolling("lines", rows, &list.scroll, most, px(0.));
+        let most = most.min(room);
+        let rows = match list.kind {
+            Kind::Jump => without_a_bar("lines", rows, &list.scroll, most, BESIDE_ROWS),
+            _ => scrolling("lines", rows, &list.scroll, most, BESIDE_ROWS),
+        };
         let preview = lines.get(list.chosen).filter(|_| has_preview);
         let preview = preview.and_then(|line| line.place);
         let rows = match preview {
@@ -1596,7 +1602,7 @@ pub fn centred(top: Pixels, child: impl IntoElement) -> Div {
         .child(child)
 }
 
-fn scrolling(
+fn without_a_bar(
     id: &'static str,
     rows: impl IntoIterator<Item = AnyElement>,
     scroll: &ScrollHandle,
@@ -1613,11 +1619,24 @@ fn scrolling(
         .overflow_y_scroll()
         .track_scroll(scroll)
         .children(rows);
-    let bar = Scrollbar::vertical(scroll).mode(ScrollbarMode::Always);
-    div()
-        .relative()
-        .child(rows)
-        .child(div().absolute().inset_0().right(px(-5.)).child(bar))
+    div().relative().child(rows)
+}
+
+fn scrolling(
+    id: &'static str,
+    rows: impl IntoIterator<Item = AnyElement>,
+    scroll: &ScrollHandle,
+    most: Pixels,
+    gutter: Pixels,
+) -> Div {
+    let bar = Scrollbar::vertical(scroll)
+        .mode(ScrollbarMode::Always)
+        .styles(|styles| {
+            styles
+                .track(|track| track.width(BESIDE_ROWS))
+                .thumb(|thumb| thumb.width(px(3.)).inset(px(1.)))
+        });
+    without_a_bar(id, rows, scroll, most, gutter).child(bar)
 }
 
 impl Kind {
