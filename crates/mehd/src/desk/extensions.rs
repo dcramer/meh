@@ -15,11 +15,13 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
 };
 
 const CODE: &str = "code";
 const DATA: &str = "data";
 const GONE: &str = "extensions-gone";
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 pub struct Ready {
     pub root: PathBuf,
@@ -124,6 +126,7 @@ pub fn has_a_fine_name(id: &str) -> bool {
 }
 
 fn unpack(package: &Package, root: &Path) -> io::Result<()> {
+    let _only_one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     if root.is_dir() {
         return Ok(());
     }
@@ -143,6 +146,7 @@ fn unpack(package: &Package, root: &Path) -> io::Result<()> {
 }
 
 fn keep_only(folder: &Path, stays: impl Fn(&str, &str) -> bool) -> io::Result<()> {
+    let _only_one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     let within = |folder: &Path| -> io::Result<Vec<(String, PathBuf)>> {
         match fs::read_dir(folder) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(vec![]),
@@ -198,6 +202,38 @@ mod tests {
         assert_eq!(fs::read_to_string(root.join("a/server.mjs")).unwrap(), "1");
         assert!(!all.join("elsewhere").exists());
         assert_eq!(fs::read_dir(all.join("toy")).unwrap().count(), 1);
+        fs::remove_dir_all(all).unwrap();
+    }
+
+    #[test]
+    fn several_threads_can_start_it_at_once() {
+        let server = json!({"command": "node", "args": ["${PLUGIN_ROOT}/server.mjs"]});
+        let servers = json!({"mcpServers": {"toy": server}}).to_string();
+        let package = Package {
+            files: [
+                ("mcp.json".to_owned(), servers.into()),
+                ("server.mjs".to_owned(), "1".repeat(1 << 16).into()),
+            ]
+            .into(),
+            ..Package::new("{}", "")
+        };
+        let all = folder();
+        for mark in 0..50 {
+            let root = all.join(format!("toy/{mark}"));
+            let together = std::sync::Barrier::new(8);
+            std::thread::scope(|scope| {
+                let start = || {
+                    together.wait();
+                    unpack(&package, &root)
+                };
+                let starts = [(); 8].map(|()| scope.spawn(start));
+                for start in starts {
+                    start.join().unwrap().unwrap();
+                }
+            });
+            let its = fs::read_to_string(root.join("server.mjs")).unwrap();
+            assert_eq!(its.len(), 1 << 16);
+        }
         fs::remove_dir_all(all).unwrap();
     }
 
