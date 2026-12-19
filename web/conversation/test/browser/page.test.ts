@@ -139,7 +139,8 @@ test("the place you're reading stays put, and the bottom is followed", async () 
   await tab.run(atRest);
   assert.equal(await tab.run(atBottom), true);
 
-  await tab.run("document.querySelector('.scroll').scrollTop -= 3000; await new Promise(requestAnimationFrame)");
+  await tab.run("document.querySelector('.scroll').scrollTop -= 3000");
+  await tab.run(atRest);
   await tab.run(`window.reading = [...document.querySelectorAll(".entry")].find((entry) => entry.getBoundingClientRect().bottom > 300); window.top0 = reading.getBoundingClientRect().top`);
   await say("while you read");
   await tab.run("[...document.querySelectorAll('.turn')].findLast((turn) => turn.getBoundingClientRect().bottom < 0).style.paddingBottom = '400px'");
