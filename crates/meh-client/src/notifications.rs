@@ -15,6 +15,7 @@ pub struct Line {
     pub thread: ThreadId,
     pub title: String,
     pub says: String,
+    pub icon: &'static str,
     pub when: String,
     pub state: State,
     pub can_read: bool,
@@ -91,12 +92,28 @@ fn line(index: &Index, is: &Notification, when: String) -> Option<Line> {
         thread: is.thread,
         title: summary.title.clone(),
         says: says(&is.what, is_archived),
+        icon: icon(&is.what),
         when,
         state,
         can_read: state != State::Quiet && !needs_you,
         can_put_back: state == State::Quiet && !needs_you,
         can_restore: is_archived && matches!(is.what, Happened::Archived { .. }),
     })
+}
+
+fn icon(what: &Happened) -> &'static str {
+    match what {
+        Happened::NeedsYou { sign_in: true, .. } => "log-in",
+        Happened::NeedsYou { .. } => "message-circle-question-mark",
+        Happened::Failed { .. } => "circle-alert",
+        Happened::Finished => "circle-check",
+        Happened::Archived { why, .. } => match why {
+            Archived::Merged => "git-merge",
+            Archived::Closed => "git-pull-request-closed",
+            Archived::Empty | Archived::ByHand | Archived::WithParent => "archive",
+        },
+        Happened::Unknown => "bell",
+    }
 }
 
 fn says(what: &Happened, is_archived: bool) -> String {
@@ -333,6 +350,31 @@ mod tests {
         history.learn(&bench.index.notifications, NOW);
         let days = history.days(&bench.index, NOW);
         assert!(!days[0].lines[0].is_unread(), "it's still there");
+    }
+
+    #[test]
+    fn what_ended_never_looks_like_a_question() {
+        let mut bench = Bench::new();
+        let archived = |why| Happened::Archived { why, pr: None };
+        let failed = Happened::Failed {
+            text: String::new(),
+        };
+        let kinds = [
+            asks(),
+            failed,
+            Happened::Finished,
+            merged(),
+            archived(Archived::Closed),
+            archived(Archived::Empty),
+        ];
+        let many = kinds.len();
+        for (at, what) in kinds.into_iter().enumerate() {
+            let thread = bench.thread("a", |_| {});
+            is_told(&mut bench, &note(thread, NOW - at as u64, what));
+        }
+        let lines = unread(&bench.index, NOW);
+        let icons: BTreeSet<_> = lines.iter().map(|line| line.icon).collect();
+        assert_eq!(icons.len(), many, "{icons:?}");
     }
 
     #[test]

@@ -375,6 +375,10 @@ impl Shell {
             .cursor_pointer()
             .lit(is_chosen.then_some(look.raise_3), look.raise_2)
             .ring(look.focus)
+            .child(ui::icon(line.icon).text_color(match is_unread {
+                true => look.text,
+                false => look.faint,
+            }))
             .child(
                 div()
                     .flex_1()
