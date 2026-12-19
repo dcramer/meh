@@ -812,6 +812,10 @@ impl Shell {
             At::Thread(_) | At::New(_) if self.setup.is_none() && !self.shows_trouble => {
                 self.composer.focus(window, cx)
             }
+            At::ConnectorTools(_) => match self.search_of_tools() {
+                Some(field) => field.update(cx, |field, cx| field.focus(window, cx)),
+                None => self.focus.focus(window, cx),
+            },
             _ => self.focus.focus(window, cx),
         }
     }

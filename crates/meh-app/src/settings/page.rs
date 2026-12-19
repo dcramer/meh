@@ -41,3 +41,8 @@ pub fn page(
         )
         .into_any_element()
 }
+
+pub fn centred(content: Div) -> Div {
+    let column = content.w_full().max_w(px(WIDEST)).px(px(SIDES));
+    div().w_full().flex().justify_center().child(column)
+}

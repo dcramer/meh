@@ -102,7 +102,7 @@ impl Shell {
             At::Skills(_) => drop(self.fields.searches.remove(skills::SEARCH)),
             At::Connector(_) => self.learn_tools(cx),
             At::ConnectorTools(_) => {
-                self.fields.searches.remove(connectors::tools::SEARCH);
+                self.start_searching_tools(window, cx);
                 self.learn_tools(cx);
             }
             At::Notifications => self.arrive_at_notifications(window, cx),
@@ -203,6 +203,9 @@ impl Shell {
                 .children(tabs)
                 .into_any_element()
         });
+        if let At::ConnectorTools(id) = at {
+            return self.render_tools_of(id, tabs, window, cx);
+        }
         let mut content: Vec<_> = tabs.into_iter().collect();
         content.extend(match at {
             At::Settings(Page::General) => self.render_general(window, cx),
@@ -212,7 +215,6 @@ impl Shell {
             At::Settings(Page::Projects) => self.render_projects(window, cx),
             At::Settings(Page::Connectors) => self.render_connectors(window, cx),
             At::Connector(id) => self.render_connector(id, cx),
-            At::ConnectorTools(id) => self.render_tools_of(id, window, cx),
             At::GitHub => self.render_github_page(window, cx),
             At::Settings(Page::Skills) => self.render_skills(window, cx),
             At::Skills(id) => self.render_skills_of(id, window, cx),

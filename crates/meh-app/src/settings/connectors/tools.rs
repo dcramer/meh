@@ -1,11 +1,12 @@
+mod page;
+
 use crate::{
     Confirm,
     look::look,
     names::Named as _,
-    rows::{Head, Row, group, panel, section, section_with, segment, segments},
-    settings::search::Search,
+    rows::{Row, panel, section, section_with},
     shell::{At, Shell},
-    ui::{self, Ring as _, mono},
+    ui::{self, Lit as _, Ring as _, mono},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -20,7 +21,6 @@ use meh_client::{
 use meh_proto::id::ConnectorId;
 use std::rc::Rc;
 
-pub const SEARCH: &str = "tools";
 const LINE: f32 = 1.45;
 
 #[derive(Default)]
@@ -29,6 +29,7 @@ pub(super) struct Seen {
     asking: Option<Asking>,
     opened: Option<usize>,
     only: Only,
+    listed: Option<page::Listed>,
 }
 
 struct Asking {
@@ -55,6 +56,16 @@ impl Seen {
     fn knows(&self, id: ConnectorId, sum: &str) -> bool {
         let known = self.known.as_ref();
         known.is_some_and(|(its, tools)| *its == id && tools.is_called(sum))
+    }
+
+    fn turn(&mut self, at: usize) {
+        let before = self.opened;
+        self.opened = (before != Some(at)).then_some(at);
+        if let Some(listed) = &self.listed {
+            for at in before.into_iter().chain([at]) {
+                listed.is_another_height(at);
+            }
+        }
     }
 
     fn asked_for(&self, it: &Connector, sum: &str) -> bool {
@@ -144,7 +155,7 @@ impl Shell {
             _ => {
                 let rows = tools.all.iter().enumerate();
                 let rows: Vec<_> = rows
-                    .map(|(at, tool)| self.a_tool_row(at, tool, &it.name, cx))
+                    .map(|(at, tool)| self.a_tool_row(at, tool, &it.name, None, cx))
                     .collect();
                 let called = ui::quiet(called, cx);
                 section_with("Tools", called, rows)
@@ -152,83 +163,12 @@ impl Shell {
         })
     }
 
-    pub fn render_tools_of(
-        &mut self,
-        id: ConnectorId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let index = &self.hub.read(cx).index;
-        let Some(connector) = index.state.connectors.get(&id) else {
-            return vec![];
-        };
-        let it = connectors::row(index, id, connector);
-        let tools = self.fields.connectors.tools.of(&it);
-        let kinds = tools.kinds();
-        let only = Some(self.fields.connectors.tools.only);
-        let only = only.filter(|only| kinds.contains(only)).unwrap_or_default();
-        let search = self.search_for(SEARCH, "Search tools", tools.count(), window, cx);
-        let found = tools.all.iter().enumerate().filter(|(_, tool)| {
-            let about = tool.details.as_ref().map(|its| &*its.about);
-            tool.is(only) && search.finds(&tool.name, &[about])
-        });
-        let rows: Vec<_> = found
-            .map(|(at, tool)| self.a_tool_row(at, tool, &it.name, cx))
-            .collect();
-        let about = match tools.are_of(&it) {
-            true => format!("As {} describes them. {}", it.name, it.used),
-            false => it.used.clone(),
-        };
-        let head = Head::new("Tools")
-            .below(self.at, &cx.weak_entity(), cx)
-            .within(&it.name, At::Connector(id), &cx.weak_entity(), cx)
-            .about(ui::quiet(about, cx))
-            .render();
-        let mut content = vec![head];
-        let kinds = (!kinds.is_empty()).then(|| {
-            let choices = kinds.into_iter().map(|kind| {
-                segment(kind.words(), kind.words(), kind == only, cx).on_click(cx.listener(
-                    move |shell, _, _, cx| {
-                        shell.fields.connectors.tools.only = kind;
-                        cx.notify();
-                    },
-                ))
-            });
-            segments(choices.collect::<Vec<_>>(), cx)
-        });
-        let field = search
-            .field
-            .map(|it| div().flex_1().min_w(px(220.)).child(it));
-        if field.is_some() || kinds.is_some() {
-            let above = div()
-                .w_full()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(12.))
-                .children(field)
-                .children(kinds);
-            content.push(above.into_any_element());
-        }
-        content.push(match rows.is_empty() {
-            true if tools.all.is_empty() => group([Row::new("No tools").render(cx)]),
-            true => Search::nothing(cx),
-            false => group(rows),
-        });
-        if tools.left_out > 0 {
-            let left_out = words::count(tools.left_out as u64, "more tool");
-            let left_out = format!("And {left_out}");
-            let line = ui::quiet(left_out, cx).px(px(16.));
-            content.push(line.into_any_element());
-        }
-        content
-    }
-
     fn a_tool_row(
         &self,
         at: usize,
         tool: &Tool,
         server: &str,
+        is_chosen: Option<bool>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let look = look(cx);
@@ -269,15 +209,14 @@ impl Shell {
             "chevron-right"
         };
         let turn = move |shell: &mut Self, cx: &mut Context<Self>| {
-            let opened = &mut shell.fields.connectors.tools.opened;
-            *opened = (!is_open).then_some(at);
+            shell.fields.connectors.tools.turn(at);
             cx.notify();
         };
         let head = head
             .role(Role::Button)
             .named(tool.name.clone())
             .aria_expanded(is_open)
-            .tab_index(0)
+            .when(is_chosen.is_none(), |head| head.tab_index(0))
             .relative()
             .cursor_pointer()
             .rounded(px(10.))
@@ -285,11 +224,14 @@ impl Shell {
             .child(ui::icon(chevron).text_color(look.faint))
             .on_action(cx.listener(move |shell, _: &Confirm, _, cx| turn(shell, cx)))
             .on_click(cx.listener(move |shell, _, _, cx| turn(shell, cx)));
-        row.when(!is_open, |row| row.hover(|style| style.bg(look.raise_2)))
-            .child(head)
-            .when(is_open, |row| {
-                row.child(render_details(details, server, cx))
-            })
+        let chosen = is_chosen.unwrap_or_default().then_some(look.raise_3);
+        row.when(!is_open || chosen.is_some(), |row| {
+            row.lit(chosen, look.raise_2)
+        })
+        .child(head)
+        .when(is_open, |row| {
+            row.child(render_details(details, server, cx))
+        })
     }
 }
 

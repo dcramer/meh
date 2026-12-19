@@ -15,7 +15,7 @@ pub type Searches = BTreeMap<&'static str, Entity<InputState>>;
 #[derive(Default)]
 pub struct Search {
     pub field: Option<AnyElement>,
-    typed: String,
+    pub typed: String,
 }
 
 impl Search {

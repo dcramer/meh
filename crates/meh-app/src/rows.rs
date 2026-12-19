@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 const FIELD: Pixels = px(300.);
-const CORNER: Pixels = px(10.);
+pub const CORNER: Pixels = px(10.);
 pub const TWO_LINES: Pixels = px(48.);
 
 type Open = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
