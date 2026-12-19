@@ -354,12 +354,12 @@ mod tests {
 
     #[test]
     fn however_much_a_server_says_it_stays_small() {
-        let long = "é".repeat(100_000);
-        let many: serde_json::Map<_, _> = (0..200)
+        let long = "é".repeat(LONGEST_ABOUT_A_TOOL + 1);
+        let many: serde_json::Map<_, _> = (0..=MOST_TAKEN)
             .map(|at| {
                 (
                     format!("{at}{long}"),
-                    json!({"description": long, "enum": vec![&long; 50]}),
+                    json!({"description": long, "enum": vec![&long; MOST_CHOICES + 1]}),
                 )
             })
             .collect();
