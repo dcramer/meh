@@ -236,6 +236,18 @@ pub fn host_of(url: &str) -> Option<&str> {
     (!host.is_empty() && !host.contains('@')).then_some(host)
 }
 
+pub fn whose(host: &str) -> Option<&'static Popular> {
+    let host = host.trim_end_matches('.');
+    let is_in = |site: &str| {
+        let rest = host.strip_suffix(site);
+        rest.is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+    };
+    ALL.iter().find(|it| {
+        let mut others = it.sites().iter();
+        is_in(it.site) || others.any(|site| is_in(site.of)) || it.hosts().contains(&host)
+    })
+}
+
 pub fn github() -> McpServer {
     GITHUB.server_at(GITHUB_ADDRESS)
 }
@@ -265,6 +277,20 @@ mod tests {
                 let signs_in = matches!(server, McpServer::Http { sign_in: true, .. });
                 assert_eq!(signs_in, it.needs == Needs::SignIn);
             }
+        }
+    }
+
+    #[test]
+    fn a_host_belongs_to_a_service_only_inside_its_own_sites() {
+        for it in &ALL {
+            let own = it.sites().iter().map(|site| site.of);
+            for host in own.chain([it.site]).chain(it.hosts()) {
+                assert_eq!(whose(host), Some(it), "{host}");
+            }
+            assert_eq!(whose(&format!("static.{}", it.site)), Some(it));
+            assert_eq!(whose(&format!("{}.", it.site)), Some(it));
+            assert_eq!(whose(&format!("fake{}", it.site)), None);
+            assert_eq!(whose(&format!("{}.evil.example", it.site)), None);
         }
     }
 

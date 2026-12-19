@@ -99,6 +99,26 @@ fn fit(room: f32, wants: Wants) -> Fit {
     }
 }
 
+fn fit_around(
+    room: f32,
+    wants: Wants,
+    host: f32,
+    who: impl Fn(f32) -> f32,
+    cut: impl Fn(f32) -> f32,
+) -> Fit {
+    let whole = Wants {
+        who: who(host),
+        ..wants
+    };
+    let first = fit(room, whole);
+    let shown = cut(first.who);
+    if shown >= host {
+        return first;
+    }
+    let who = who(shown);
+    fit(room, Wants { who, ..wants })
+}
+
 fn wants_for_who(name: f32, from: Option<f32>, host: f32, is_a_host: bool) -> f32 {
     let from = from.map_or(0., |from| BEFORE_FROM + from.min(ENOUGH_FOR_FROM));
     let host = match is_a_host {
@@ -138,20 +158,31 @@ pub struct Drawn {
 }
 
 impl Entry {
-    fn wants(&self, window: &Window) -> Wants {
-        let normal = FontWeight::NORMAL;
-        let quiet = |words: &str| ui::width_of(words, NAME, normal, window);
-        let from = self.from.as_deref();
-        let from = from.map(quiet);
+    fn fit(&self, room: f32, window: &Window) -> Fit {
+        let quiet = |words: &str| ui::width_of(words, NAME, FontWeight::NORMAL, window);
+        let from = self.from.as_deref().map(quiet);
         let name = ui::width_of(&self.name, NAME, FontWeight::SEMIBOLD, window);
-        let host = ui::width_of(self.leads_to.as_str(), HOST, normal, window);
+        let is_a_host = matches!(self.leads_to, LeadsTo::Host(_));
+        let host = host_width(self.leads_to.as_str(), window);
+        let who = |host| wants_for_who(name, from, host, is_a_host);
+        let cut = |who| host_width(&self.host_within(who, window), window);
+        fit_around(room, self.wants(window), host, who, cut)
+    }
+
+    fn host_within(&self, room: f32, window: &Window) -> String {
+        let fits = |words: &str| host_width(words, window) <= room;
+        self.leads_to.within(fits)
+    }
+
+    fn wants(&self, window: &Window) -> Wants {
+        let quiet = |words: &str| ui::width_of(words, NAME, FontWeight::NORMAL, window);
         let button = |act: &Act| {
             let words = act.words.map(|words| ui::button_width(words, window));
             words.unwrap_or(ICON_BUTTON)
         };
         let group = self.group.as_deref();
         Wants {
-            who: wants_for_who(name, from, host, matches!(self.leads_to, LeadsTo::Host(_))),
+            who: 0.,
             mark: self.mark.as_ref().map_or(0., |_| MARK),
             words: self.words.as_deref().map_or(0., quiet),
             button: self.act.as_ref().map_or(0., button),
@@ -164,10 +195,8 @@ impl Entry {
 
     pub fn draw(self, room: f32, window: &Window, cx: &App) -> Drawn {
         let room = room - f32::from(emblem::IN_A_ROW) - BESIDE_THE_ICON;
-        let fit = fit(room, self.wants(window));
-        let host = self
-            .leads_to
-            .within(|words| ui::width_of(words, HOST, FontWeight::NORMAL, window) <= fit.who);
+        let fit = self.fit(room, window);
+        let host = self.host_within(fit.who, window);
         let from = self.from.map(|from| {
             let name = ui::width_of(&self.name, NAME, FontWeight::SEMIBOLD, window);
             let whole = ui::width_of(&from, NAME, FontWeight::NORMAL, window);
@@ -201,6 +230,10 @@ impl Entry {
             has_chevron: fit.has_chevron,
         }
     }
+}
+
+fn host_width(words: &str, window: &Window) -> f32 {
+    ui::width_of(words, HOST, FontWeight::NORMAL, window)
 }
 
 fn name_and_host(name: SharedString, from: Option<(String, f32)>, host: String, cx: &App) -> Div {
@@ -343,6 +376,36 @@ mod tests {
             ..Wants::default()
         };
         assert_eq!(fit(room, wants).group, 41.);
+    }
+
+    #[test]
+    fn what_a_cut_host_leaves_goes_to_the_group() {
+        let ends = [400., 150., 30.];
+        let cut = |who: f32| {
+            let fits = ends.into_iter().find(|end| *end <= who);
+            fits.unwrap_or(30.)
+        };
+        let who = |host| wants_for_who(52., None, host, true);
+        let wants = Wants {
+            group: 41.,
+            button: ICON_BUTTON,
+            ..Wants::default()
+        };
+        let around = |room| fit_around(room, wants, ends[0], who, cut);
+        let has_none = Wants {
+            who: who(ends[0]),
+            ..wants
+        };
+        assert_eq!(fit(240., has_none).group, 0., "the whole host has its room");
+        assert_eq!(around(240.).group, 41.);
+        assert_eq!(cut(around(240.).who), 150.);
+        assert_eq!(around(180.).group, 41.);
+        for room in NARROWEST as u16..WIDEST as u16 {
+            let room = f32::from(room);
+            let (before, now) = (fit(room, has_none), around(room));
+            assert_eq!(cut(before.who), cut(now.who), "{room}: {now:?}");
+            assert!((taken(now, wants) - room).abs() < 0.1, "{room}: {now:?}");
+        }
     }
 
     #[test]

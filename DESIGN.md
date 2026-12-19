@@ -190,7 +190,8 @@ and only up to a dot, since half a name could pass for another. A command loses 
 
 An icon comes from the website of the host in its row, in the colours it has there. Where it would vanish, dark on dark or
 pale on pale, it's a little smaller on a tile of `text`. The plug is there from the start, and an icon that arrives later
-fades in over it, so nothing moves. GitHub has the mark meh already draws.
+fades in over it, so nothing moves. GitHub has the mark meh already draws. Another site with a listed service's icon keeps
+the plug.
 
 A list stays as simple as what's in it. Up to eight things are a plain list. With more, it starts with a search, and a
 menu shows at most five: the one that's chosen, then what was used last. What adds another stays in sight below. `is_many`

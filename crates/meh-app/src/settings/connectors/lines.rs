@@ -86,11 +86,23 @@ impl Shell {
             shell.fields.connectors.still.scrolled();
             cx.notify();
         });
+        let clicked = cx.listener(|shell, event: &ClickEvent, window, cx| {
+            let its = &shell.fields.connectors;
+            let id = its.still.cancels(event.click_count());
+            let id = id.filter(|id| {
+                let is_there = shell.spots.has(stop(*id), event.position());
+                is_there && its.is_signing_in(*id)
+            });
+            if let Some(id) = id {
+                shell.stop_signing_in(id, window, cx);
+            }
+        });
         let cover = div()
             .id("cover")
             .absolute()
             .inset_0()
             .block_mouse_except_scroll()
+            .on_click(clicked)
             .on_mouse_move(moved)
             .on_scroll(scrolled);
         Some(cover.into_any_element())
@@ -244,31 +256,34 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let is_signing_in = self.fields.connectors.is_signing_in(id);
-        let (what, words, icon) = match is_signing_in {
-            true => ("stop", "Cancel", "x"),
-            false => ("sign-in", "Sign in", "log-in"),
+        let (key, words, icon) = match is_signing_in {
+            true => (stop(id), "Cancel", "x"),
+            false => (format!("sign-in-{id}").into(), "Sign in", "log-in"),
         };
-        let key = SharedString::from(format!("{what}-{id}"));
+        let spot = is_signing_in.then(|| self.spots.record(key.clone().into()));
         let button = match is_an_icon {
             true => ui::icon_button(key, icon, words, &self.holes, cx),
             false => ui::button(key, words, Weight::Plain, cx),
         };
         let on_a_lit_row = look(cx).raise_3;
-        button.bg(on_a_lit_row).on_click(cx.listener(
-            move |shell, event: &ClickEvent, window, cx| {
-                cx.stop_propagation();
-                if event.click_count() > 1 {
-                    return;
-                }
-                match is_signing_in {
-                    true => {
-                        shell.fields.connectors.signing_in.remove(&id);
-                    }
-                    false => shell.sign_in_to_connector(id, window, cx),
-                }
-                shell.stand_at(Mine::Connector(id), window, cx);
-            },
-        ))
+        let button = button.relative().children(spot).bg(on_a_lit_row);
+        button.on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
+            cx.stop_propagation();
+            if event.click_count() > 1 {
+                return;
+            }
+            if is_signing_in {
+                return shell.stop_signing_in(id, window, cx);
+            }
+            shell.fields.connectors.still.signs_in(id);
+            shell.sign_in_to_connector(id, window, cx);
+            shell.stand_at(Mine::Connector(id), window, cx);
+        }))
+    }
+
+    fn stop_signing_in(&mut self, id: ConnectorId, window: &mut Window, cx: &mut Context<Self>) {
+        self.fields.connectors.signing_in.remove(&id);
+        self.stand_at(Mine::Connector(id), window, cx);
     }
 
     fn take_connector_away(
@@ -308,6 +323,10 @@ impl Shell {
         let yours = yours.iter().map(|it| Mine::Connector(it.id));
         next_to(&first.into_iter().chain(yours).collect::<Vec<_>>(), id)
     }
+}
+
+fn stop(id: ConnectorId) -> SharedString {
+    format!("stop-{id}").into()
 }
 
 pub(super) fn described(

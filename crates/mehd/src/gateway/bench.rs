@@ -12,7 +12,10 @@ use meh_proto::{
     thread::Summary,
 };
 use rusqlite::Connection;
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 pub(super) struct Bench {
     pub(super) gateway: Gateway,
@@ -21,18 +24,22 @@ pub(super) struct Bench {
 
 impl Bench {
     pub(super) fn new() -> Self {
+        Self::with_icons(Web::nowhere())
+    }
+
+    pub(super) fn with_icons(icons: Web) -> Self {
         let folder = format!("meh-unsaved-{:x}", rand::random::<u64>());
         let folder = std::env::temp_dir().join(folder);
         std::fs::create_dir_all(&folder).unwrap();
         let own = DeviceId::made_at(1);
-        let key = DeviceKey::generate();
-        let elsewhere = Elsewhere {
-            icons: Web::nowhere(),
-            ..Elsewhere::usual()
-        };
-        let gateway = Gateway::open_with(&folder, own, key, "atlas", elsewhere).unwrap();
+        let gateway = opened(&folder, own, DeviceKey::generate(), icons);
         let clock = Clock::new(own);
         Self { gateway, clock }
+    }
+
+    pub(super) fn opened_again(&self) -> Gateway {
+        let (own, key) = (self.gateway.id(), self.gateway.key().clone());
+        opened(self.gateway.folder(), own, key, Web::nowhere())
     }
 
     pub(super) fn sign(&mut self, op: Op, at_ms: u64) -> Signed {
@@ -69,6 +76,14 @@ impl Bench {
         let all = self.gateway.audited(10).unwrap().into_iter().rev();
         all.map(|it| it.what).collect()
     }
+}
+
+fn opened(folder: &Path, own: DeviceId, key: DeviceKey, icons: Web) -> Gateway {
+    let elsewhere = Elsewhere {
+        icons,
+        ..Elsewhere::usual()
+    };
+    Gateway::open_with(folder, own, key, "atlas", elsewhere).unwrap()
 }
 
 impl Drop for Bench {

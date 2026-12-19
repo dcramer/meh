@@ -14,6 +14,8 @@ use tokio::{net::TcpListener, sync::watch};
 
 const RED: &str = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAPElEQVR4nO3OsRUAEBBEQRQiEui/GoFII3RAQGYmvnf7QwB+F08HveZ5M1Da2G6km+cvCBAgQIAAAQIAFm8oBCBqwZYgAAAAAElFTkSuQmCC";
 
+const BLUE: &str = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAMUlEQVR42u3OMQ0AMAgAQZR0xr8evFAJDExt7pLfPwJgcLJ6kwEDBgwYMGDg/QHgexd2ByEf/5GlDQAAAABJRU5ErkJggg==";
+
 #[derive(Clone)]
 struct Sites {
     at: SocketAddr,
@@ -56,7 +58,12 @@ impl Sites {
     }
 
     fn put(&self, host: &str) {
-        let icon = STANDARD.decode(RED).unwrap();
+        let is_ours = popular_sites().any(|site| site == host);
+        self.put_as(host, if is_ours { RED } else { BLUE });
+    }
+
+    fn put_as(&self, host: &str, icon: &str) {
+        let icon = STANDARD.decode(icon).unwrap();
         self.icons.lock().unwrap().insert(host.to_owned(), icon);
     }
 
@@ -192,7 +199,7 @@ async fn a_removed_connector_takes_its_icon_with_it() {
     let (linear, add_linear) = connector(server_at("https://mcp.linear.app/mcp"));
     change(&app, [add_acme, add_linear]).await;
     until(&mut news, &mut index, |index| index.icons.len() == 2).await;
-    let sum = index.icons["mcp.acme.dev"].sum.clone();
+    let sum = index.icons["linear.app"].sum.clone();
     let gone = [acme, linear].map(|id| Op::ConnectorGone { id });
     change(&app, gone).await;
     until(&mut news, &mut index, |index| index.icons.len() == 1).await;
@@ -266,4 +273,36 @@ async fn a_connector_that_comes_back_meanwhile_is_asked_once() {
     sites.is_open.send_replace(true);
     until(&mut news, &mut index, |index| !index.icons.is_empty()).await;
     assert_eq!(*sites.asked.lock().unwrap(), ["mcp.slow.dev"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_of_a_known_services_icon_goes_even_when_it_was_found_first() {
+    let sites = Sites::serve().await;
+    let net = Net::with_icons(sites.web()).await;
+    let app = net.join("laptop", DeviceKind::App).await;
+    let (mut news, mut index) = news_of(&app).await;
+    sites.put("linear.app");
+    sites.put("mcp.acme.dev");
+    sites.put_as("copylinear.app", RED);
+    let (_, copy) = connector(server_at("https://copylinear.app/mcp"));
+    let (_, acme) = connector(server_at("https://mcp.acme.dev/mcp"));
+    change(&app, [copy, acme]).await;
+    until(&mut news, &mut index, |index| index.icons.len() == 2).await;
+    let (_, linear) = connector(server_at("https://mcp.linear.app/mcp"));
+    change(&app, [linear]).await;
+    let has_linears = |index: &Index| index.icons.contains_key("linear.app");
+    until(&mut news, &mut index, has_linears).await;
+    let names: Vec<_> = index.icons.keys().collect();
+    assert_eq!(names, ["linear.app", "mcp.acme.dev"]);
+
+    let (_, later) = connector(server_at("https://mcp.later.dev/mcp"));
+    sites.put_as("othercopy.dev", RED);
+    sites.put("mcp.later.dev");
+    let (_, copy) = connector(server_at("https://othercopy.dev/mcp"));
+    change(&app, [copy]).await;
+    sites.were_asked("othercopy.dev").await;
+    change(&app, [later]).await;
+    let has_later = |index: &Index| index.icons.contains_key("mcp.later.dev");
+    until(&mut news, &mut index, has_later).await;
+    assert!(!index.icons.contains_key("othercopy.dev"));
 }

@@ -7,11 +7,12 @@ use super::{
 use crate::gateway::kept::{self, Source, Trouble};
 use meh_link::{
     listen::{is_nearby, is_public},
-    pretend, tls,
+    popular, pretend, tls,
 };
 use reqwest::{
-    Client, ClientBuilder, StatusCode,
+    Client, ClientBuilder, Response, StatusCode,
     dns::{Addrs, Name, Resolve, Resolving},
+    header::LOCATION,
     redirect::Policy,
 };
 use std::{
@@ -113,18 +114,11 @@ struct Internet {
 
 impl Internet {
     fn new(builder: ClientBuilder, names: Names) -> reqwest::Result<Self> {
-        let redirects = Policy::custom(|attempt| {
-            let is_fine = attempt.previous().len() <= REDIRECTS && may_ask(attempt.url());
-            match is_fine {
-                true => attempt.follow(),
-                false => attempt.stop(),
-            }
-        });
         let client = builder
             .dns_resolver(names.clone())
             .no_proxy()
             .https_only(true)
-            .redirect(redirects)
+            .redirect(Policy::none())
             .referer(false)
             .user_agent(AGENT)
             .connect_timeout(CONNECTS_WITHIN)
@@ -206,6 +200,7 @@ impl Web {
         let mut look = Look {
             internet,
             working: &self.working,
+            is_listed: popular::whose(site).is_some(),
             best: None,
             has_answered: false,
             was_refused: false,
@@ -250,6 +245,7 @@ impl Source for Web {
 struct Look<'a> {
     internet: &'a Internet,
     working: &'a Arc<Mutex<()>>,
+    is_listed: bool,
     best: Option<Found>,
     has_answered: bool,
     was_refused: bool,
@@ -336,18 +332,38 @@ impl Look<'_> {
         }
     }
 
-    async fn get(&mut self, at: Url, wanted: Wanted) -> Option<Page> {
-        if !may_ask(&at) {
+    fn may_show_from(&self, at: &Url) -> bool {
+        self.is_listed
+            || at
+                .host_str()
+                .is_some_and(|host| popular::whose(host).is_none())
+    }
+
+    async fn get(&mut self, mut at: Url, wanted: Wanted) -> Option<Page> {
+        for _ in 0..=REDIRECTS {
+            let reply = self.ask(at).await?;
+            match sends_on_to(&reply) {
+                Some(next) => at = next,
+                None => return self.read(reply, wanted).await,
+            }
+        }
+        None
+    }
+
+    async fn ask(&mut self, at: Url) -> Option<Response> {
+        if !may_ask(&at) || !self.may_show_from(&at) {
             return None;
         }
         self.requests += 1;
-        let mut reply = self.internet.client.get(at).send().await.ok()?;
-        let from = reply.remote_addr();
-        if !from.is_some_and(|from| self.internet.names.lets(from)) {
-            return None;
-        }
+        let reply = self.internet.client.get(at).send().await.ok()?;
+        let from = reply.remote_addr()?;
+        let is_fine = self.internet.names.lets(from);
+        self.has_answered |= is_fine;
+        is_fine.then_some(reply)
+    }
+
+    async fn read(&mut self, mut reply: Response, wanted: Wanted) -> Option<Page> {
         let status = reply.status();
-        self.has_answered = true;
         self.was_refused |= status.is_server_error()
             || matches!(
                 status,
@@ -362,7 +378,14 @@ impl Look<'_> {
     }
 }
 
-async fn body(reply: &mut reqwest::Response, wanted: Wanted) -> Option<Vec<u8>> {
+fn sends_on_to(reply: &Response) -> Option<Url> {
+    let to = reply.headers().get(LOCATION)?;
+    let to = str::from_utf8(to.as_bytes()).ok()?;
+    let is_a_redirect = matches!(reply.status().as_u16(), 301 | 302 | 303 | 307 | 308);
+    is_a_redirect.then(|| reply.url().join(to).ok())?
+}
+
+async fn body(reply: &mut Response, wanted: Wanted) -> Option<Vec<u8>> {
     let at_most = match wanted {
         Wanted::Icon => LARGEST_ICON,
         Wanted::Head => LARGEST_PAGE,

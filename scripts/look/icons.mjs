@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { png } from './png.mjs';
 
 const LIST = resolve(import.meta.dirname, '../../crates/meh-link/src/popular.rs');
-const OWN = ['mcp.acme.example', 'acme.example'];
+const OWN = ['mcp.acme.example', 'acme.example', 'leadstolinear.example', 'copylinear.example'];
 const NOTHING = [0, 0, 0, 0];
 const WHITE = [255, 255, 255, 255];
 const INK = [24, 23, 23, 255];
@@ -26,9 +26,13 @@ function drawn(side, shape, colour, behind = NOTHING) {
 const icon = (body) => ({ body });
 const page = (href) => ({ body: `<!doctype html><title>Pretend</title><link rel="icon" sizes="64x64" href="${href}">` });
 
+const LINEARS = icon(drawn(64, 'disc', [94, 106, 210, 255]));
+
 const PAGES = {
   'sentry.io/favicon.ico': icon(drawn(64, 'diamond', [106, 74, 180, 255])),
-  'linear.app/favicon.ico': icon(drawn(64, 'disc', [94, 106, 210, 255])),
+  'linear.app/favicon.ico': LINEARS,
+  'copylinear.example/favicon.ico': LINEARS,
+  'leadstolinear.example/favicon.ico': { status: 302, headers: { location: 'https://linear.app/favicon.ico' } },
   'github.com/favicon.ico': icon(drawn(64, 'ring', INK)),
   'context7.com/favicon.ico': icon(drawn(64, 'bars', WHITE)),
   'notion.com/': page('/named.png'),
@@ -52,7 +56,7 @@ function own(host, pathname) {
 }
 
 export async function answer(host, pathname, response) {
-  const { status = 200, body = '', after = 0 } = own(host, pathname) ?? PAGES[host + pathname] ?? { status: 404 };
+  const { status = 200, headers = {}, body = '', after = 0 } = own(host, pathname) ?? PAGES[host + pathname] ?? { status: 404 };
   await new Promise((done) => setTimeout(done, after));
-  response.writeHead(status).end(body);
+  response.writeHead(status, headers).end(body);
 }

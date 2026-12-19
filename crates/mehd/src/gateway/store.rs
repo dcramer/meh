@@ -387,7 +387,9 @@ impl Store {
                 (Ok(key), Ok(value)) => drop(found.insert(key, value)),
                 _ => {
                     tracing::warn!(kind, "dropped something kept that can't be read");
-                    self.keep(kind, &key, None::<&()>)?;
+                    if let Err(error) = self.keep(kind, &key, None::<&()>) {
+                        meh_telemetry::report!(error, "couldn't drop something that can't be read");
+                    }
                 }
             }
         }

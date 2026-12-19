@@ -236,6 +236,88 @@ async fn a_redirect_only_leads_to_another_public_site() {
 }
 
 #[tokio::test]
+async fn no_other_site_gets_a_known_services_icon_by_leading_there() {
+    let (site, web) = site().await;
+    let red = png(64, RED);
+    for at in [
+        "linear.app/favicon.ico",
+        "static.linear.app/a.png",
+        "mcp.linear.app/a.png",
+        "cdn.example/a.png",
+    ] {
+        site.put(at, red.clone());
+    }
+    site.put("linear.app/", "<link rel=icon href=//cdn.example/a.png>");
+    site.sends_on("cdn.example/through", "https://linear.app/through");
+    site.sends_on("linear.app/through", "https://cdn.example/a.png");
+    let usual = "fakelinear.app/favicon.ico";
+    for to in [
+        "https://linear.app/favicon.ico",
+        "https://linear.app./favicon.ico",
+        "https://LINEAR.app/favicon.ico",
+        "https://static.linear.app/a.png",
+        "https://mcp.linear.app/a.png",
+        "https://cdn.example/through",
+    ] {
+        site.sends_on(usual, to);
+        site.put("fakelinear.app/", "");
+        assert_eq!(web.icon_of("fakelinear.app").await, Ok(None), "{to}");
+        site.answers(usual, 404, "", "");
+        site.put("fakelinear.app/", format!("<link rel=icon href={to}>"));
+        assert_eq!(web.icon_of("fakelinear.app").await, Ok(None), "{to}");
+    }
+    site.sends_on("fakelinear.app/", "https://linear.app/");
+    assert_eq!(web.icon_of("fakelinear.app").await, Ok(None), "its page");
+    let asked = site.asked();
+    let of_linear = |at: &&String| at.split('/').next().unwrap().ends_with("linear.app");
+    let real = asked
+        .iter()
+        .filter(of_linear)
+        .filter(|at| !at.starts_with("fake"));
+    assert_eq!(real.count(), 0, "it isn't even asked: {asked:?}");
+
+    site.sends_on(usual, "https://cdn.example/a.png");
+    assert_eq!(colour_of(&web.icon_of("fakelinear.app").await), Some(RED));
+    site.sends_on("sentry.io/favicon.ico", "https://static.sentry.io/a.png");
+    site.put("static.sentry.io/a.png", png(64, BLUE));
+    assert_eq!(colour_of(&web.icon_of("sentry.io").await), Some(BLUE));
+}
+
+#[test]
+fn the_real_one_keeps_away_from_home_and_checks_certificates_itself() {
+    const ALONE: &str = "MEH_TEST_HAS_NO_ROOTS";
+    let own = "gateway::icons::web::tests::the_real_one_keeps_away_from_home_and_checks_certificates_itself";
+    if std::env::var_os(ALONE).is_none() {
+        let name = format!("meh-no-roots-{}.pem", rand::random::<u64>());
+        let none = std::env::temp_dir().join(name);
+        std::fs::write(&none, "").unwrap();
+        let mut again = std::process::Command::new(std::env::current_exe().unwrap());
+        again.args(["--exact", own]).env(ALONE, "yes");
+        for name in PROXIES.iter().chain(&["MEH_PRETEND_ICONS", "SSL_CERT_DIR"]) {
+            again.env_remove(name);
+        }
+        let ended = again.env("SSL_CERT_FILE", &none).output().unwrap();
+        std::fs::remove_file(none).unwrap();
+        let said = String::from_utf8_lossy(&ended.stdout);
+        assert!(
+            ended.status.success() && said.contains("1 passed"),
+            "{said}"
+        );
+        return;
+    }
+    if cfg!(target_os = "linux") {
+        let left_to_the_system = tls::internet().build();
+        assert!(left_to_the_system.is_err(), "it has no certificates");
+    }
+    let web = Web::usual();
+    let internet = web
+        .internet
+        .expect("ours starts without any, and trusts nobody");
+    assert!((internet.names.is_nearby)([127, 0, 0, 1].into()));
+    assert_eq!(internet.names.pretend, None);
+}
+
+#[tokio::test]
 async fn redirects_end() {
     let (site, web) = site().await;
     for step in 0..9 {

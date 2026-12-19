@@ -13,6 +13,7 @@ use drawing::Drawn;
 use meh_link::{
     api::News,
     icons::{Icon, popular_sites, site_of},
+    popular,
     shared::State,
 };
 use meh_proto::id::DeviceId;
@@ -146,6 +147,14 @@ impl Icons {
     }
 }
 
+fn without_copies(mut icons: BTreeMap<String, Icon>) -> BTreeMap<String, Icon> {
+    let is_listed = |name: &String| popular::whose(name).is_some();
+    let listed = icons.iter().filter(|(name, _)| is_listed(name));
+    let taken: BTreeSet<_> = listed.map(|(_, icon)| icon.sum.clone()).collect();
+    icons.retain(|name, icon| is_listed(name) || !taken.contains(&icon.sum));
+    icons
+}
+
 fn added(state: &State) -> impl Iterator<Item = String> {
     let connectors = state.connectors.values();
     connectors.filter_map(|connector| site_of(&connector.server))
@@ -172,7 +181,7 @@ impl Gateway {
             let icon = self.0.icons.drawn(&name)?.icon;
             Some((name, icon))
         });
-        let icons: BTreeMap<String, Icon> = shown.collect();
+        let icons = without_copies(shown.collect());
         if icons != core.index.icons {
             core.index.icons.clone_from(&icons);
             self.tell(News::Icons { icons });
@@ -242,14 +251,14 @@ fn save(core: &Core, name: &String, held: Option<&Known>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        gateway::{Elsewhere, github::Places, store::Store},
-        install::Sources,
+    use crate::gateway::{
+        bench::{Bench, allow},
+        store::Store,
     };
-    use meh_link::{keys::DeviceKey, pairing::Bytes, shared::Op};
+    use meh_link::{pairing::Bytes, shared::Op};
     use meh_proto::id::ConnectorId;
     use serde_json::{from_value, json};
-    use std::{net::SocketAddr, path::PathBuf};
+    use std::net::SocketAddr;
 
     const HOUR_MS: u64 = 60 * 60 * 1000;
 
@@ -276,58 +285,27 @@ mod tests {
         Web::pretend(gone, meh_link::tls::internet())
     }
 
-    struct Opened(PathBuf);
-
-    impl Opened {
-        fn new() -> Self {
-            let name = format!("meh-icons-{}", rand::random::<u64>());
-            let folder = std::env::temp_dir().join(name);
-            std::fs::create_dir(&folder).unwrap();
-            Self(folder)
-        }
-
-        fn store(&self) -> Store {
-            Store::open(&self.0.join("gateway.db")).unwrap()
-        }
-
-        fn kept(&self) -> Vec<String> {
-            let kept = self.store().kept::<String, serde_json::Value>(KIND);
-            kept.unwrap().into_keys().collect()
-        }
-
-        fn gateway(&self) -> Gateway {
-            let (own, key) = (DeviceId::made_at(1), DeviceKey::generate());
-            let elsewhere = Elsewhere {
-                openai: "http://127.0.0.1:1".to_owned(),
-                github: Places::usual(),
-                agents: Sources::default(),
-                icons: gone(),
-            };
-            Gateway::open_with(&self.0, own, key, "atlas", elsewhere).unwrap()
-        }
-    }
-
-    impl Drop for Opened {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
+    fn rows(bench: &Bench) -> Vec<String> {
+        let store = Store::open(&bench.database()).unwrap();
+        let kept = store.kept::<String, serde_json::Value>(KIND);
+        kept.unwrap().into_keys().collect()
     }
 
     #[tokio::test]
     async fn an_icon_that_comes_after_its_connector_went_is_not_kept() {
-        let folder = Opened::new();
-        let gateway = folder.gateway();
+        let bench = Bench::new();
+        let gateway = &bench.gateway;
         let icon = known(Some(drawn()), 0);
         gateway.icon_changed(&"gone.dev".to_owned(), Some(&icon));
-        assert!(folder.kept().is_empty());
+        assert!(rows(&bench).is_empty());
         gateway.icon_changed(&"linear.app".to_owned(), Some(&icon));
-        assert_eq!(folder.kept(), ["linear.app"]);
+        assert_eq!(rows(&bench), ["linear.app"]);
     }
 
     #[tokio::test]
     async fn nothing_stays_of_a_connector_that_went_while_it_was_asked_for() {
-        let folder = Opened::new();
-        let gateway = folder.gateway();
+        let bench = Bench::with_icons(gone());
+        let gateway = &bench.gateway;
         gateway.ask_for_icons(["gone.dev".to_owned()].into());
         let is_there = || {
             gateway
@@ -344,16 +322,22 @@ mod tests {
 
     #[tokio::test]
     async fn a_row_that_cannot_be_read_is_dropped_and_the_gateway_opens() {
-        let folder = Opened::new();
-        let store = folder.store();
+        let bench = Bench::new();
+        let store = Store::open(&bench.database()).unwrap();
         let icon = known(Some(drawn()), 0);
         store.keep(KIND, &"linear.app", Some(&icon)).unwrap();
         store.keep(KIND, &"sentry.io", Some(&"broken")).unwrap();
-        drop(store);
-        let gateway = folder.gateway();
-        assert_eq!(gateway.0.icons.drawn(&"linear.app".into()), Some(drawn()));
-        assert_eq!(gateway.0.icons.drawn(&"sentry.io".into()), None);
-        assert_eq!(folder.kept(), ["linear.app"]);
+        let has_only_linears = || {
+            let gateway = bench.opened_again();
+            let of = |site: &str| gateway.0.icons.drawn(&site.to_owned());
+            assert_eq!((of("linear.app"), of("sentry.io")), (Some(drawn()), None));
+        };
+        let database = bench.refuse("DELETE ON kept");
+        has_only_linears();
+        assert_eq!(rows(&bench).len(), 2, "the disk is full");
+        allow(&database);
+        has_only_linears();
+        assert_eq!(rows(&bench), ["linear.app"]);
     }
 
     #[test]

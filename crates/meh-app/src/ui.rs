@@ -64,6 +64,10 @@ impl Spots {
         self.0.borrow().get(&id.into()).copied().unwrap_or_default()
     }
 
+    pub fn has(&self, id: impl Into<ElementId>, at: Point<Pixels>) -> bool {
+        self.of(id).contains(&at)
+    }
+
     pub fn menu(&self, id: impl Into<ElementId>) -> Point<Pixels> {
         let bounds = self.of(id);
         point(bounds.right() - MENU, bounds.bottom() + px(4.))
