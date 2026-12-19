@@ -117,12 +117,6 @@ struct Root: View {
                 gateway.startOver = nil
             }
         }
-        .onChange(of: Notifications.shared.wanted) {
-            if let thread = Notifications.shared.wanted {
-                place = .thread(thread)
-                Notifications.shared.wanted = nil
-            }
-        }
         .task {
             gateway.tell(["ask": "theme", "theme": scheme == .dark ? "dark" : "light"])
             host = PageHost(gateway: gateway)
@@ -145,6 +139,7 @@ struct Root: View {
         case .new: place = .newThread
         case .usage: place = .usage
         case .settings, .devices: place = .settings
+        case .notifications: place = .notifications
         default: place = first.map(Place.thread) ?? .nothing
         }
     }
@@ -165,7 +160,7 @@ struct Root: View {
             return true
         case .usage:
             return gateway.usage.map { !$0.asking } ?? false
-        case .new, .settings, .devices:
+        case .new, .settings, .devices, .notifications:
             return gateway.standing == .online && placed
         }
     }

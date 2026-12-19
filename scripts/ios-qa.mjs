@@ -76,6 +76,7 @@ async function shoot(name) {
 
 const tap = (name, more = {}) => ask({ do: 'tap', name, ...more });
 const tapText = (text, more = {}) => ask({ do: 'tap', text, ...more });
+const act = (name, text) => ask({ do: 'act', name, text });
 const see = (name, more = {}) => ask({ do: 'see', name, ...more });
 const seeText = (text, more = {}) => ask({ do: 'see', text, ...more });
 const gone = (name) => ask({ do: 'gone', name });
@@ -84,6 +85,7 @@ const page = (text, within = 30) => ask({ do: 'page_see', text, within });
 const pageTap = (text) => ask({ do: 'page_tap', text });
 const settle = () => pause(600);
 const looks = (text) => ask({ do: 'look', text, within: 5 });
+const OVERLOADED = 'Deploy the docs, failed, unread, Overloaded';
 let columns = false;
 const showSidebar = () => (columns ? see('Jump to anything') : tap('Show the sidebar'));
 
@@ -116,6 +118,44 @@ async function flow() {
     await see('Jump to anything', { within: 30 });
     const row = await see('Fix add so the tests pass');
     if (!row.label.endsWith('needs you')) throw new Error(`the row says "${row.label}", not that it needs you`);
+  });
+  await step('bell', async () => {
+    await tap('Notifications, needs you');
+    await seeText(OVERLOADED);
+    await see('Show all');
+  });
+  await step('bell-all', async () => {
+    await tap('Show all');
+    await seeText('Today');
+    await seeText(OVERLOADED);
+  });
+  await step('bell-read', async () => {
+    await tap('Back');
+    await tap('Mark all as read');
+    await ask({ do: 'gone', text: OVERLOADED });
+    await seeText('needs you, Should I fix');
+  });
+  await step('bell-all-read', async () => {
+    await tap('Show all');
+    await seeText('Deploy the docs, Overloaded');
+  });
+  await step('bell-unread', async () => {
+    await act('Deploy the docs', 'Mark as unread');
+    await seeText(OVERLOADED);
+    await tap('Back');
+    await seeText(OVERLOADED);
+  });
+  await step('bell-clear', async () => {
+    await tap('Show all');
+    await tap('Clear all');
+    await ask({ do: 'gone', text: OVERLOADED });
+    await seeText('needs you, Should I fix');
+    await tap('Back');
+  });
+  await step('bell-seen', async () => {
+    const { tree } = await ask({ do: 'tree' });
+    if (!tree.some((one) => one.name === 'Hide the sidebar')) await tap('Show the sidebar');
+    await see('Notifications');
   });
   await step('question', async () => {
     await tap('Fix add so the tests pass');

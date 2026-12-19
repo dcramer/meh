@@ -1,4 +1,5 @@
 use meh_client::{
+    notifications::{self, History},
     now_ms,
     pleasantries::{Moment, say},
     project_name, sidebar,
@@ -38,7 +39,13 @@ pub fn place_icon(index: &Index, on: &Where) -> &'static str {
     }
 }
 
-pub fn build(index: &Index, own: DeviceId, showing: &sidebar::Showing) -> Value {
+pub fn build(
+    index: &Index,
+    own: DeviceId,
+    showing: &sidebar::Showing,
+    history: Option<&History>,
+) -> Value {
+    let now = now_ms();
     let sections: Vec<Value> = sidebar::sections(index, showing)
         .into_iter()
         .map(|section| {
@@ -152,6 +159,13 @@ pub fn build(index: &Index, own: DeviceId, showing: &sidebar::Showing) -> Value 
         "projects": projects,
         "devices": devices,
         "profiles": profiles,
+        "news": notifications::news(index).map(state),
+        "unread": notifications::unread(index, now),
+        "history": history.map(|all| {
+            let days = all.days(index, now);
+            let can_clear = days.iter().any(|day| notifications::can_be_cleared(&day.lines));
+            json!({"days": days, "complete": all.is_complete(), "can_clear": can_clear})
+        }),
     })
 }
 
@@ -204,7 +218,7 @@ mod tests {
             open: Some(child),
             ..sidebar::Showing::default()
         };
-        let view = build(&index, DeviceId::made_at(9), &showing);
+        let view = build(&index, DeviceId::made_at(9), &showing, None);
         let rows = &view["sections"][0]["rows"];
         assert_eq!(rows[0]["branches_go_on"], json!([]));
         assert_eq!(rows[0]["working"], false);
@@ -222,7 +236,8 @@ mod tests {
             listed.summary.pretend("auto_resume", true);
             change(&mut listed.summary);
             index.threads.insert(id, listed);
-            let view = build(&index, DeviceId::made_at(9), &sidebar::Showing::default());
+            let showing = sidebar::Showing::default();
+            let view = build(&index, DeviceId::made_at(9), &showing, None);
             view["threads"][id.to_string()]["goes_out_at_ms"].clone()
         };
         assert_eq!(goes_out(|_| {}), json!(9));
@@ -247,6 +262,19 @@ mod tests {
             "server",
             "plug",
             "folder",
+            "bell",
+            "check",
+            "check-check",
+            "archive-restore",
+            "circle-dot",
+            "chevron-left",
+            "brush-cleaning",
+            "git-merge",
+            "git-pull-request-closed",
+            "log-in",
+            "message-circle-question-mark",
+            "circle-alert",
+            "circle-check",
         ];
         let anywhere = [place_icon(&index, &Where::Anywhere)];
         let all: Vec<_> = places

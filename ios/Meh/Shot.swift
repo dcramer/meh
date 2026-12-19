@@ -10,6 +10,7 @@ enum Screen: String, CaseIterable, Sendable {
     case usage
     case settings
     case devices
+    case notifications
 
     var sidebarOut: Bool {
         [.sidebar, .jump].contains(self)

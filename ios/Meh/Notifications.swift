@@ -4,9 +4,9 @@ import UserNotifications
 
 @MainActor
 @Observable
-final class Notifications: NSObject, UNUserNotificationCenterDelegate {
+final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDelegate {
     static let shared = Notifications()
-    var wanted: String?
+    var wanted: Place?
     @ObservationIgnored private weak var gateway: Gateway?
     @ObservationIgnored private var asked = false
     @ObservationIgnored private var kinds: [String: UNNotificationCategory] = [:]
@@ -19,9 +19,11 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         withObservationTracking {
             _ = gateway.waiting
             _ = gateway.standing
+            _ = gateway.unread
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.badge()
+                self?.takeAwayRead()
                 self?.watch(gateway)
             }
         }
@@ -36,17 +38,31 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().setBadgeCount(gateway.needsYou.count)
     }
 
+    private func takeAwayRead() {
+        guard let gateway, gateway.hasView else { return }
+        let unread = Set(gateway.unread.map(\.thread))
+        UNUserNotificationCenter.current().getDeliveredNotifications { @Sendable delivered in
+            let read = delivered.map(\.request).filter { request in
+                guard let threads = request.content.userInfo["threads"] as? [String] else { return false }
+                return unread.isDisjoint(with: threads)
+            }
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: read.map(\.identifier))
+        }
+    }
+
     private func post(_ alert: Alert) {
-        guard UIApplication.shared.applicationState != .active || gateway?.open != alert.thread else { return }
+        guard let thread = alert.threads.first else { return }
+        let isOpen = alert.threads.count == 1 && gateway?.open == thread
+        guard UIApplication.shared.applicationState != .active || !isOpen else { return }
         let center = UNUserNotificationCenter.current()
         let content = UNMutableNotificationContent()
         content.title = alert.title ?? "meh"
         content.body = alert.text
-        content.threadIdentifier = alert.thread
-        content.userInfo = ["thread": alert.thread]
+        content.threadIdentifier = thread
+        content.userInfo = ["threads": alert.threads]
         content.sound = .default
         if alert.why == "needs_you" {
-            let kind = "question-\(alert.thread)"
+            let kind = "question-\(thread)"
             var actions: [UNNotificationAction] = alert.choices.prefix(3).enumerated().map { at, choice in
                 UNNotificationAction(identifier: "choice \(at)", title: choice, options: [])
             }
@@ -62,36 +78,34 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
             content.userInfo["choices"] = alert.choices
             content.userInfo["question"] = alert.question
         }
-        let id = "\(alert.thread) \(alert.why) \(alert.text.hashValue)"
+        let id = "\(thread) \(alert.why) \(alert.text.hashValue)"
         center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
 
-    nonisolated func userNotificationCenter(
+    func userNotificationCenter(
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
     ) async {
         let info = response.notification.request.content.userInfo
-        guard let thread = info["thread"] as? String else { return }
+        guard let threads = info["threads"] as? [String], let thread = threads.first else { return }
         let choices = info["choices"] as? [String] ?? []
         let question = info["question"] as? String
         let action = response.actionIdentifier
         let typed = (response as? UNTextInputNotificationResponse)?.userText
-        await MainActor.run {
-            var answer: String?
-            if action == Self.own { answer = typed }
-            if action.hasPrefix("choice "), let at = Int(action.dropFirst("choice ".count)), at < choices.count {
-                answer = choices[at]
-            }
-            if let answer, !answer.isEmpty {
-                var ask: [String: Any] = ["ask": "answer", "thread": thread, "text": answer]
-                ask["question"] = question
-                gateway?.tell(ask)
-            } else {
-                wanted = thread
-            }
+        var answer: String?
+        if action == Self.own { answer = typed }
+        if action.hasPrefix("choice "), let at = Int(action.dropFirst("choice ".count)), at < choices.count {
+            answer = choices[at]
+        }
+        if let answer, !answer.isEmpty {
+            var ask: [String: Any] = ["ask": "answer", "thread": thread, "text": answer]
+            ask["question"] = question
+            gateway?.tell(ask)
+        } else {
+            wanted = threads.count == 1 ? .thread(thread) : .notifications
         }
     }
 
-    nonisolated func userNotificationCenter(
+    func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
         [.banner, .sound]

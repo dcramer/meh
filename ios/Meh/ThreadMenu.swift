@@ -52,6 +52,10 @@ final class Acts {
         tell(thread, ["do": "restore"])
     }
 
+    func markUnread(_ thread: String) {
+        tell(thread, ["do": "unread"])
+    }
+
     func askToRename(_ thread: String) {
         title = gateway.threads[thread]?.title ?? ""
         renaming = thread

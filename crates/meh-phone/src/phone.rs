@@ -18,6 +18,7 @@ use meh_client::{
     fence::Fence,
     folders, frames,
     link::{Following, Link, Network, Told, forget_this_app},
+    notifications::{self, History},
     now_ms,
     outbox::{self, Outbox, Unsent, is_starting},
     said::{self, BlockRef},
@@ -27,9 +28,10 @@ use meh_client::{
     words::sentence,
 };
 use meh_link::{
-    api::{News, StartThread, ThreadCommand, Why, usage::UsageKept},
+    api::{News, StartThread, ThreadCommand, usage::UsageKept},
     client::{self, ClientError, Paired},
     keys::{DeviceKey, replace_private},
+    notification::{ForNotifications, Notification},
     pairing::{Code, DeviceKind, Introduction},
     place, reporting,
     shared::{Op, Where},
@@ -95,6 +97,17 @@ enum Ask {
     InFront,
     InBack,
     FallsAsleep,
+    SeeNotifications,
+    ReadNotifications {
+        ids: Vec<String>,
+    },
+    ClearNotifications {
+        ids: Vec<String>,
+    },
+    History {
+        on: bool,
+    },
+    OlderHistory,
     Covered {
         on: bool,
     },
@@ -178,6 +191,7 @@ enum Done {
     Paired(Result<Box<(Paired, DeviceKey)>, String>, Option<u64>),
     Forgot(Option<u64>),
     Used(AskedUsage, Result<UsageKept, String>),
+    History(Result<Vec<Notification>, ClientError>),
 }
 
 #[derive(Clone, PartialEq)]
@@ -227,6 +241,8 @@ impl Phone {
             done,
             outside: BTreeMap::new(),
             dirty: false,
+            history: None,
+            loads_history: false,
             in_front: false,
             covered: false,
             theme: Theme::Dark,
@@ -341,6 +357,8 @@ struct Actor {
     done: UnboundedSender<Done>,
     outside: BTreeMap<QuestionId, u64>,
     dirty: bool,
+    history: Option<History>,
+    loads_history: bool,
     in_front: bool,
     covered: bool,
     theme: Theme,
@@ -628,12 +646,20 @@ impl Actor {
         let Some(own) = self.own() else { return };
         self.read_open();
         self.board.has_changed();
+        if let Some(history) = &mut self.history {
+            history.learn(&self.board.index.notifications, now_ms());
+        }
         let showing = sidebar::Showing {
             open: self.page.thread(),
             unsent: self.board.outbox().not_sent(),
             ..sidebar::Showing::default()
         };
-        self.tell(view::build(&self.board.index, own, &showing));
+        self.tell(view::build(
+            &self.board.index,
+            own,
+            &showing,
+            self.history.as_ref(),
+        ));
         if let Some(said) = self.starting.news(&self.board.index) {
             self.tell(said);
         }
@@ -650,6 +676,20 @@ impl Actor {
             return;
         };
         self.board.read(thread);
+    }
+
+    fn load_history(&mut self) {
+        let before = self.history.as_ref().and_then(History::older_than);
+        let (Some(before), Some(link)) = (before, &self.board.link) else {
+            return;
+        };
+        if std::mem::replace(&mut self.loads_history, true) {
+            return;
+        }
+        let (asked, done) = (link.notifications(before.as_deref()), self.done.clone());
+        self.runtime.spawn(async move {
+            let _ = done.send(Done::History(asked.await));
+        });
     }
 
     fn say_its_used(&self) {
@@ -721,20 +761,21 @@ impl Actor {
                 match &news {
                     News::All { .. } => self.set_standing(Standing::Online),
                     News::Alert {
+                        why, text, threads, ..
+                    } if threads.len() > 1 => {
+                        let title = notifications::many_finished(threads.len());
+                        self.tell(json!({"heard": "alert", "threads": threads, "why": why, "text": text, "title": title, "question": null, "choices": []}));
+                    }
+                    News::Alert {
                         thread, why, text, ..
                     } => {
-                        let why = match why {
-                            Why::NeedsYou => "needs_you",
-                            Why::Failed => "failed",
-                            Why::Finished => "finished",
-                        };
                         let title = self
                             .board
                             .index
                             .threads
                             .get(thread)
                             .map(|it| it.summary.title.clone());
-                        let mut said = json!({"heard": "alert", "thread": thread, "why": why, "text": text, "title": title, "question": null, "choices": []});
+                        let mut said = json!({"heard": "alert", "threads": [thread], "why": why, "text": text, "title": title, "question": null, "choices": []});
                         let asked = self
                             .board
                             .link
@@ -794,6 +835,18 @@ impl Actor {
 
     fn finished(&mut self, done: Done) {
         match done {
+            Done::History(page) => {
+                self.loads_history = false;
+                match (page, &mut self.history) {
+                    (Ok(page), Some(history)) => history.add(page, notifications::PAGE),
+                    (Err(error), Some(_)) => {
+                        let why = format!("Couldn't load notifications: {}", words(&error));
+                        self.tell(json!({"heard": "trouble", "text": why}));
+                    }
+                    (_, None) => {}
+                }
+                self.dirty = true;
+            }
             Done::Paired(Ok(paired), id) => {
                 let (paired, key) = *paired;
                 if let Err(error) = key.replace(&key_file(&self.home)) {
@@ -1004,6 +1057,7 @@ impl Actor {
                             sidebar::Place::NewThread => json!({"new_thread": true}),
                             sidebar::Place::Settings(page) => json!({"settings": page.name()}),
                             sidebar::Place::Profile(_) => json!({"usage": true}),
+                            sidebar::Place::Notifications => json!({"notifications": true}),
                             _ => json!({"elsewhere": true}),
                         };
                         let summary = match found.place {
@@ -1035,6 +1089,30 @@ impl Actor {
             Ask::Usage { on } => {
                 (self.shows_usage, self.dirty) = (on, true);
                 self.ask_usage();
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::SeeNotifications => {
+                self.board.change_notifications(ForNotifications::Seen);
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::ReadNotifications { ids } => {
+                self.board
+                    .change_notifications(ForNotifications::Read { ids });
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::ClearNotifications { ids } => {
+                self.board
+                    .change_notifications(ForNotifications::Clear { ids });
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::History { on } => {
+                self.history = on.then(History::default);
+                self.dirty = true;
+                self.load_history();
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::OlderHistory => {
+                self.load_history();
                 self.reply(id, Ok(Value::Null));
             }
             Ask::NewCode => {
@@ -1301,7 +1379,7 @@ impl Actor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::tls::GatewayCertificate;
+    use meh_link::{api::Why, tls::GatewayCertificate};
     use meh_proto::id::QuestionId;
     use meh_telemetry::Uuid;
     use rand::RngExt as _;
@@ -1497,6 +1575,8 @@ mod tests {
             done,
             outside: BTreeMap::new(),
             dirty: false,
+            history: None,
+            loads_history: false,
             in_front: false,
             covered: false,
             theme: Theme::Dark,
@@ -2075,6 +2155,53 @@ mod tests {
         }
     }
 
+    fn told_it_finished(bench: &mut Bench) {
+        let thread = bench.thread(None);
+        let is = json!({
+            "id": "one", "thread": thread, "at_ms": 1, "came_ms": 1, "what": {"is": "finished"},
+        });
+        let is = serde_json::from_value(is).expect("a notification");
+        bench.actor.board.index.beneath(|index| {
+            let listed = index.threads.get_mut(&thread).expect("it's there");
+            listed.summary.unread = Some(1);
+            index.notifications.unread.insert(thread, is);
+        });
+    }
+
+    fn viewed(bench: &mut Bench) -> Value {
+        bench.flush();
+        let heard = bench.heard();
+        let view = heard.into_iter().rfind(|said| said["heard"] == "view");
+        view.expect("a view")
+    }
+
+    #[test]
+    fn reading_a_notification_shows_at_once_and_is_undone_if_that_failed() {
+        let mut bench = bench();
+        told_it_finished(&mut bench);
+        assert_eq!(viewed(&mut bench)["unread"][0]["icon"], "circle-check");
+        bench.ask(json!({"ask": "read_notifications", "ids": ["one"]}));
+        assert_eq!(viewed(&mut bench)["unread"], json!([]));
+        bench.happens();
+        let unread = &viewed(&mut bench)["unread"];
+        assert_eq!(unread[0]["id"], "one", "nothing could be reached");
+    }
+
+    #[test]
+    fn clearing_every_notification_shows_at_once() {
+        let mut bench = bench();
+        told_it_finished(&mut bench);
+        bench.ask(json!({"ask": "history", "on": true}));
+        let history = &viewed(&mut bench)["history"];
+        assert_eq!(history["days"][0]["lines"][0]["id"], "one");
+        assert_eq!(history["can_clear"], true);
+        bench.ask(json!({"ask": "clear_notifications", "ids": ["one"]}));
+        let view = viewed(&mut bench);
+        assert_eq!(view["unread"], json!([]));
+        assert_eq!(view["history"]["days"], json!([]));
+        assert_eq!(view["history"]["can_clear"], false);
+    }
+
     #[test]
     fn a_device_you_remove_is_gone_at_once_and_back_if_that_failed() {
         let mut bench = bench();
@@ -2165,6 +2292,24 @@ mod tests {
         let events = [asks(1, before, "Old"), asks(2, now, "New")];
         assert_eq!(asked_last(&events), Some((now, &["New".to_owned()][..])));
         assert_eq!(asked_last(&[]), None);
+    }
+
+    #[test]
+    fn threads_that_finished_together_are_one_alert_about_all_of_them() {
+        let mut bench = bench();
+        let threads = [1, 2].map(ThreadId::made_at);
+        bench.actor.told(Told::News(News::Alert {
+            thread: threads[0],
+            why: Why::Finished,
+            text: "Fix it, Try it".into(),
+            threads: threads.to_vec(),
+        }));
+        let heard = bench.heard();
+        let alert = heard.iter().find(|said| said["heard"] == "alert");
+        let alert = alert.expect("it's heard");
+        assert_eq!(alert["threads"], json!(threads));
+        assert_eq!(alert["title"], "2 threads finished");
+        assert_eq!(alert["text"], "Fix it, Try it");
     }
 
     #[test]

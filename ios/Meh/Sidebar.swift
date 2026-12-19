@@ -76,9 +76,12 @@ struct Sidebar: View {
             trouble
             Line(icon: "gauge", words: "Usage", isOn: place == .usage) { go(.usage) }
                 .padding(.horizontal, 8)
-            Line(icon: "settings", words: "Settings", isOn: place == .settings) { go(.settings) }
-                .padding(.horizontal, 8)
-                .padding(.bottom, 4)
+            HStack(spacing: 2) {
+                Line(icon: "settings", words: "Settings", isOn: place == .settings) { go(.settings) }
+                Bell(isOn: place == .notifications) { go(.notifications) }
+            }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 4)
         }
         .background(look.rail)
         .task(id: looking) { await search() }
@@ -123,6 +126,7 @@ struct Sidebar: View {
                 else if place["new_thread"] != nil { .newThread }
                 else if place["usage"] != nil { .usage }
                 else if place["settings"] != nil { .settings }
+                else if place["notifications"] != nil { .notifications }
                 else { nil }
             return Found(
                 id: at,

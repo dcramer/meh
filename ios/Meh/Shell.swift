@@ -5,6 +5,7 @@ enum Place: Hashable {
     case newThread
     case usage
     case settings
+    case notifications
     case nothing
 }
 
@@ -27,6 +28,7 @@ struct Layout {
 extension EnvironmentValues {
     @Entry var sidebarIsBeside = false
     @Entry var column = Column.narrow
+    @Entry var sidebarIsOver = false
 }
 
 struct Shell: View {
@@ -43,10 +45,18 @@ struct Shell: View {
     var body: some View {
         GeometryReader { space in
             let layout = Layout(size: space.size, seam: Platform.seam(in: space))
-            if layout.hasColumns {
-                columns(layout)
-            } else {
-                drawer(width: max(space.size.width - Layout.roomBeside, 0))
+            Group {
+                if layout.hasColumns {
+                    columns(layout)
+                } else {
+                    drawer(width: max(space.size.width - Layout.roomBeside, 0))
+                }
+            }
+            .onChange(of: Notifications.shared.wanted, initial: true) { _, wanted in
+                guard let wanted else { return }
+                Notifications.shared.wanted = nil
+                place = wanted
+                if !layout.hasColumns { slide(out: false) }
             }
         }
         .background(look.ink.ignoresSafeArea())
@@ -75,6 +85,7 @@ struct Shell: View {
         let shown = sidebarOut ? width + min(pulled, 0) : max(min(pulled, width), 0)
         return ZStack(alignment: .leading) {
             main { slide(out: true) }
+                .environment(\.sidebarIsOver, sidebarOut)
                 .accessibilityHidden(sidebarOut)
             look.deep
                 .opacity((look.isDark ? 0.6 : 0.4) * shown / max(width, 1))
@@ -141,6 +152,8 @@ struct Shell: View {
                 UsageScreen(showSidebar: showSidebar)
             case .settings:
                 SettingsScreen(showSidebar: showSidebar)
+            case .notifications:
+                NotificationsScreen(showSidebar: showSidebar) { place = .thread($0) }
             case .nothing:
                 Empty(showSidebar: showSidebar) { place = .newThread }
             }
@@ -172,6 +185,7 @@ struct TopBar<Trailing: View>: View {
     let title: String
     var note: String?
     var device: TopBarDevice?
+    var back: (() -> Void)?
     let showSidebar: () -> Void
     @ViewBuilder var trailing: Trailing
     @Environment(\.look) private var look
@@ -179,9 +193,13 @@ struct TopBar<Trailing: View>: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            IconButton(
-                icon: "panel-left", name: sidebarIsBeside ? "Hide the sidebar" : "Show the sidebar",
-                action: showSidebar)
+            if let back {
+                IconButton(icon: "chevron-left", name: "Back", action: back)
+            } else {
+                IconButton(
+                    icon: "panel-left", name: sidebarIsBeside ? "Hide the sidebar" : "Show the sidebar",
+                    action: showSidebar)
+            }
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.heading)

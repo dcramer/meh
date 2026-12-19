@@ -70,9 +70,14 @@ The first design was made as screenshots in December 2026. These are its decisio
 - **It pairs as its model,** such as iPhone 18 Pro. iOS tells apps only "iPhone" or "iPad", unless Apple grants them the
   `user-assigned-device-name` entitlement, and then the phone's own name is used. The models are in
   `meh-phone/src/naming.rs`. One that's missing there pairs as iPhone or iPad, so add Apple's new ones each autumn.
+- **The bell** is beside Settings at the end of the sidebar, as on the desktop, and opens a screen instead of a popover:
+  what's unread, then **Show all** for the last 30 days, with Back at the top left and Clear all at the top right. Swipe
+  a row, or hold it, to mark it as read or unread, or restore its thread. `meh_client::notifications` decides what's in both.
 - **Notifications** have at most four actions, which is Apple's limit: the first three choices, plus a
   text action for your own words. One per question, never repeated. With previews hidden they say only
   "A thread needs you". The badge counts threads that need you.
+  Threads that finished together share one, which opens the bell's screen. What you've read or answered on any
+  device is gone from Notification Center once the app hears of it.
 - **It looks like the desktop.** Only the layout is its own: [DESIGN.md](../DESIGN.md#the-same-in-every-app) says
   what's shared. Geist at 22, 15, 13 and 12, the same marks on the right of a row, the same icons, never SF Symbols,
   and the same grouped rows in settings. Rows grow to 44 points so they're easy to tap, but the type stays the same
@@ -211,7 +216,7 @@ device, to see a thread whose device is off. Shots pair with that link, so every
 
 `./dev ios qa` is the walk-through: in the checkout's own simulator, against a fresh gateway, it pairs
 by handing the app a `meh://pair/` link, as the Camera app would (after a wrong link first), answers a question by tapping a choice in the conversation and another by
-typing it, uses Next, Jump to anything, a failed thread, a new thread, every look, Add
+typing it, reads and unreads what's under the bell, uses Next, Jump to anything, a failed thread, a new thread, every look, Add
 device and Unpair. Where the sidebar is a column, it also hides it and brings it back. It saves a simulator screenshot of every step in `target/ios-qa/shots`. Look at them:
 a step can pass while the screen is wrong. The flow is in [`ios-qa.mjs`](../scripts/ios-qa.mjs).
 
@@ -219,7 +224,7 @@ Not built yet: the desktop and the phone sharing one `./dev look`.
 
 - **The app drives itself.** Debug builds started with `-MehDrive <folder>` read `0001.json`, `0002.json`
   and so on from it, and answer each in `0001.done.json`. They find a control by the name `.named(...)`
-  gives it and act in-process: `tap`, `type`, `see`, `gone`, `look`, `tree`, `open_link`, and `page_see` and
+  gives it and act in-process: `tap`, `act` for what a swipe or a hold offers, `type`, `see`, `gone`, `look`, `tree`, `open_link`, and `page_see` and
   `page_tap` for the conversation, through JavaScript. Each waits up to `within` seconds. It needs no
   permission. A failure answers with everything that was on screen, and `ios-qa.mjs` saves it as
   `seen.json` beside a screenshot.

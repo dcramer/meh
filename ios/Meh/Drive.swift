@@ -55,6 +55,10 @@ enum Drive {
                     matches.isEmpty
                     ? "there's nothing on screen called \(name ?? text ?? "")"
                     : "\(matches[0].said) doesn't do anything when tapped"
+            case "act":
+                let matches = Tree.matching(name: name, text: nil, onScreen: false)
+                if matches.contains(where: { $0.act(text ?? "") }) { return ["ok": true] }
+                last = "\(name ?? "") has no action called \(text ?? "")"
             case "type":
                 if let field = Tree.field(name: name) {
                     field.becomeFirstResponder()
@@ -186,6 +190,12 @@ struct Node {
             return true
         }
         return object.accessibilityActivate()
+    }
+
+    func act(_ called: String) -> Bool {
+        guard let action = object.accessibilityCustomActions?.first(where: { $0.name == called }) else { return false }
+        if let handler = action.actionHandler { return handler(action) }
+        return action.target?.perform(action.selector, with: action) != nil
     }
 }
 

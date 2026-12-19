@@ -124,10 +124,13 @@ private struct ViewHeard: Codable {
     let projects: [ProjectInfo]
     let devices: [DeviceInfo]
     let profiles: [ProfileInfo]
+    let news: RowState?
+    let unread: [NotificationLine]
+    let history: NotificationHistory?
 }
 
 struct Alert: Sendable {
-    let thread: String
+    let threads: [String]
     let why: String
     let text: String
     let title: String?
@@ -207,6 +210,9 @@ final class Gateway {
     var devices: [DeviceInfo] = []
     var profiles: [ProfileInfo] = []
     private(set) var start: StartChoices?
+    private(set) var news: RowState?
+    private(set) var unread: [NotificationLine] = []
+    private(set) var history: NotificationHistory?
     var hasView = false
     var pageWaiting: [String: String] = [:]
     var hasQueue = false
@@ -375,10 +381,10 @@ final class Gateway {
         case "go": goTo = said["thread"] as? String
         case "start_over": startOver = said["project"] as? String
         case "alert":
-            guard let thread = said["thread"] as? String else { return }
+            guard let threads = said["threads"] as? [String], !threads.isEmpty else { return }
             alerted?(
                 Alert(
-                    thread: thread,
+                    threads: threads,
                     why: said["why"] as? String ?? "",
                     text: said["text"] as? String ?? "",
                     title: said["title"] as? String,
@@ -430,6 +436,9 @@ final class Gateway {
             threads = [:]
             attached = [:]
             start = nil
+            news = nil
+            unread = []
+            history = nil
         case "connecting": standing = .connecting
         case "online": standing = .online
         case "offline": standing = .offline(why)
@@ -456,6 +465,9 @@ final class Gateway {
         projects = view.projects
         devices = view.devices
         profiles = view.profiles
+        news = view.news
+        unread = view.unread
+        history = view.history
         hasView = true
     }
 
@@ -471,6 +483,10 @@ final class Gateway {
         let ok = said["ok"] ?? NSNull()
         let data = (try? JSONSerialization.data(withJSONObject: ok, options: .fragmentsAllowed)) ?? Data("null".utf8)
         answer.resume(returning: data)
+    }
+
+    func read(_ ids: [String]) {
+        tell(["ask": "read_notifications", "ids": ids])
     }
 
     var needsYou: [String] {
