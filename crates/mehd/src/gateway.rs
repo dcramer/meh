@@ -197,7 +197,6 @@ struct Core {
     builds: Builds,
     notice: Option<String>,
     most_agents: BTreeMap<Harness, Version>,
-    leftover: agents::leftover::Leftover,
 }
 
 pub struct Elsewhere {
@@ -292,7 +291,6 @@ impl Gateway {
         };
         let made_on = store.kept(new_projects::MADE_ON)?;
         let brought_by = store.kept(adding::BROUGHT_BY)?;
-        let leftover = store.kept_or_dropped(agents::leftover::KIND)?;
         let builds = Builds::open(dir, &store)?;
         let ages = Ages::open(&store, &Version::own(), now_ms())?;
         let identity = Identity {
@@ -333,7 +331,6 @@ impl Gateway {
             builds,
             notice: None,
             most_agents: BTreeMap::new(),
-            leftover,
         };
         let name = name.to_owned();
         let inner = Arc::new_cyclic(|gateway: &Weak<Inner>| Inner {

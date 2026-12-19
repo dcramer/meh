@@ -2,7 +2,7 @@ use super::follow;
 use crate::{
     gateway::{
         Components, Core, Keep, Result, Step, View, While,
-        components::{connectors, github, skills},
+        components::{agents, connectors, github, skills},
         shared::{api::Software, devices},
     },
     now_ms,
@@ -27,6 +27,7 @@ pub fn connected(view: &mut View, worker: DeviceId) {
         skills: _,
         usage: _,
     } = view.parts();
+    agents::connected(view, worker);
     skills::connected(view, worker);
 }
 

@@ -1,6 +1,6 @@
 use crate::gateway::{
     Components, View,
-    components::{connectors, extensions, github, skills},
+    components::{agents, connectors, extensions, github, skills},
     shared::{access::is_in, devices::was_before},
 };
 use meh_link::api::{News, WorkerInfo, order};
@@ -53,6 +53,7 @@ pub fn follow(view: &mut View) {
         skills: _,
         usage: _,
     } = view.parts();
+    agents::follow(view);
     connectors::follow(view);
     extensions::follow(view);
     github(view);

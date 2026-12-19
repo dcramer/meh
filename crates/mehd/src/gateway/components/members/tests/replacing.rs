@@ -6,6 +6,7 @@ use crate::gateway::{
     GatewayError,
     base::secrets::SecretId,
     bench::{Worker, summary},
+    components::agents::have_some_leftover,
     shared::access::is_for,
     store::Store,
 };
@@ -246,8 +247,7 @@ async fn a_stop_at_any_write_leaves_all_of_the_old_one_or_all_of_the_new_one() {
     let named_in = home.tables_that_name(old);
     assert_eq!(named_in, ["gone", "kept"].map(str::to_owned).into());
     let core = gateway.core();
-    assert!(!core.leftover.contains_key(&old));
-    assert_eq!(core.leftover[&home.new.id].len(), 1);
+    assert_eq!(have_some_leftover(&core.parts.agents), [home.new.id]);
     assert_eq!(core.made_on.values().collect::<Vec<_>>(), [&home.new.id]);
     assert_eq!(core.brought_by.values().collect::<Vec<_>>(), [&home.new.id]);
 }

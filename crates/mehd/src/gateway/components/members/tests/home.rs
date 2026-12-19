@@ -1,8 +1,8 @@
 use super::super::{State, requests::replace_device};
 use crate::gateway::{
     Gateway, Keep, Result, While,
-    agents::leftover,
     bench::{Bench, Laptop, Worker, summary},
+    components::agents,
     shared::access::Caller,
 };
 use meh_link::{
@@ -211,15 +211,10 @@ pub fn with_all_there_is() -> Home {
     at_once(home.is_deleted(OURS[2]));
     home.new.reports(home.gateway(), has("tower", &OURS[..1]));
     let mut core = home.gateway().core();
-    let there = [(Harness::Codex, Default::default())];
-    core.leftover.insert(home.old.id, there.into());
-    core.store
-        .keep(
-            leftover::KIND,
-            &home.old.id,
-            core.leftover.get(&home.old.id),
-        )
-        .unwrap();
+    core.save(While::ItMoves, Keep::Soon, |step| {
+        agents::is_leftover(step, home.old.id, Harness::Codex)
+    })
+    .unwrap();
     for (kind, project) in [("made_on", 5), ("brought_by", 6)] {
         let project = ProjectId::made_at(project);
         core.store.keep(kind, &project, Some(&home.old.id)).unwrap();

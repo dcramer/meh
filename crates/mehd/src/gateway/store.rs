@@ -5,7 +5,7 @@ pub use super::base::{StoreError, db::id};
 use super::{
     base::{
         Keep, Tx,
-        db::{begin, copy, empty_log, json, keep, kept, kept_or_dropped, open, parse},
+        db::{begin, copy, empty_log, json, keep, kept, open, parse},
         log,
         secrets::{self, Secrets},
     },
@@ -410,13 +410,6 @@ impl Store {
         kind: &str,
     ) -> Result<BTreeMap<K, V>> {
         kept(&self.fast.0, kind)
-    }
-
-    pub fn kept_or_dropped<K: FromStr + Ord, V: DeserializeOwned>(
-        &self,
-        kind: &str,
-    ) -> Result<BTreeMap<K, V>> {
-        kept_or_dropped(&self.fast.0, kind)
     }
 
     pub fn keep(

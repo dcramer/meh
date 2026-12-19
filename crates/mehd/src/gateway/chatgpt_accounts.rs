@@ -2,6 +2,7 @@ use super::{
     Gateway, Keep, Result,
     base::secrets::SecretId,
     chatgpt::{self, Session},
+    components::agents::is_set_up_again,
     lending::BY_YOU,
     save::While,
 };
@@ -57,9 +58,9 @@ impl Gateway {
             };
             core.save(While::ItsTheGateway, Keep::ForSure, |step| {
                 let secrets = step.secrets();
-                Ok(secrets.set_once_its_named(&id, session.kept(), BY_YOU)?)
+                secrets.set_once_its_named(&id, session.kept(), BY_YOU)?;
+                is_set_up_again(step, finish.worker, one_that_takes(AlsoTakes::ChatGptPlan))
             })?;
-            core.is_set_up_again(finish.worker, one_that_takes(AlsoTakes::ChatGptPlan));
         }
         self.relay(finish.worker, device, what).await
     }

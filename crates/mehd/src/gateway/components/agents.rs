@@ -1,14 +1,18 @@
+mod leftover;
 mod requests;
 mod store;
 #[cfg(test)]
 mod tests;
 
+pub use leftover::sets_up;
+#[cfg(test)]
+pub use leftover::{have_some_leftover, is_leftover};
 pub use requests::routes;
 
 use crate::gateway::{Result, Step, View, base::Tx};
 use meh_link::{
     api::{
-        News,
+        News, WorkerInfo,
         agents::{ModelsOf, ModelsSaid, Offered},
     },
     place,
@@ -16,13 +20,14 @@ use meh_link::{
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
-    profile::Model,
+    profile::{Harness, Model},
 };
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
 };
 
+use leftover::Leftover;
 pub use store::MODELS;
 
 const MOST_MODELS: usize = 100;
@@ -33,6 +38,7 @@ const LONGEST_DESCRIPTION: usize = 300;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
+    leftover: Leftover,
     said: BTreeMap<ProfileId, SaidBy>,
 }
 
@@ -51,8 +57,10 @@ struct Change {
 }
 
 pub fn load(tx: &Tx) -> Result<State> {
-    let said = store::models(tx)?;
-    Ok(State { said })
+    Ok(State {
+        leftover: Leftover::load(tx)?,
+        said: store::models(tx)?,
+    })
 }
 
 pub fn show(view: &mut View) {
@@ -61,6 +69,36 @@ pub fn show(view: &mut View) {
     for (profile, models) in all {
         view.show(News::Models { profile, models });
     }
+}
+
+pub fn follow(view: &mut View) {
+    leftover::follow(view);
+}
+
+pub fn connected(view: &mut View, worker: DeviceId) {
+    leftover::is_linked_anew(view, worker);
+}
+
+pub fn has_said_what_it_has(view: &mut View, worker: DeviceId) {
+    leftover::has_said_what_it_has(view, worker);
+}
+
+pub fn heard(step: &mut Step, worker: DeviceId, now: &WorkerInfo) -> Result<()> {
+    leftover::heard(step, worker, now)
+}
+
+pub fn is_set_up_again(step: &mut Step, worker: DeviceId, of: Harness) -> Result<()> {
+    leftover::is_set_up_again(step, worker, of)
+}
+
+pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<()> {
+    leftover::replace_device(step, old, new)?;
+    models_forgotten(step, &[old], &[])
+}
+
+pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> Result<()> {
+    leftover::forget(step, devices, profiles)?;
+    models_forgotten(step, devices, profiles)
 }
 
 pub fn models_said(
@@ -100,7 +138,7 @@ pub fn models_said(
     make(step, changes)
 }
 
-pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> Result<()> {
+fn models_forgotten(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> Result<()> {
     let mut changes = vec![];
     for (profile, by) in &step.mine::<State>().said {
         let is_gone = |id: &&DeviceId| devices.contains(id) || profiles.contains(profile);

@@ -1,7 +1,5 @@
 use super::{
-    Core, Gateway, GatewayError, Keep, Result, adding,
-    agents::leftover,
-    ages, builds,
+    Core, Gateway, GatewayError, Keep, Result, adding, ages, builds,
     components::github,
     connectors::tools,
     following::Wake,
@@ -155,12 +153,10 @@ impl Gateway {
                 self.archive_along(core, |_, child| child.worker == worker);
                 github::catch_up(&mut core.view(), worker);
                 self.wake(core, worker, &Wake::Back);
-                self.said_what_it_has(core, worker);
                 went_wrong.or_not()?;
             }
             Report::Info { info } => {
                 self.said_of_itself(core, worker, info, Brought::default(), Keep::Soon)?;
-                self.said_what_it_has(core, worker);
             }
             Report::Load { load } => {
                 core.index.show(News::Load { worker, load });
@@ -243,7 +239,7 @@ impl Gateway {
         core.save(While::ItMoves, keep, |step| {
             self.take_in(step, worker, info, brought)
         })?;
-        reports::is_followed(&mut core.view());
+        reports::is_followed(&mut core.view(), worker);
         self.0.builds_changed.notify_one();
         core.lend();
         self.ask_for_new_tools(core);
@@ -264,7 +260,6 @@ impl Gateway {
         let brought_later = adding::take_in(step, worker, brings_its_history, brought.projects)?;
         reports::cleaned(step, &mut info);
         tools::nobody_looked_in_the_future(step, worker, &mut info);
-        leftover::heard(step, worker, &info)?;
         hold_whats_held(step, worker, &info)?;
         builds::heard(step, worker, &info)?;
         ages::is_current(step, worker, &info.update.release, step.now_ms())?;

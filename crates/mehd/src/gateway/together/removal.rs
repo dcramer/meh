@@ -36,7 +36,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
         skills: _,
         usage: _,
     } = step.parts();
-    agents::forget(step, &[old], &[])?;
+    agents::replace_device(step, old, new)?;
     github::forget_devices(step, &[old]);
     skills::forget_devices(step, &[old]);
     measured::forget(step, old)?;

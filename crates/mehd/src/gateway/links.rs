@@ -10,10 +10,10 @@ use meh_link::{
     api::{Lent, Order, Report, ThreadNews, What, order},
     release::Version,
 };
-use meh_proto::{id::DeviceId, profile::Harness};
+use meh_proto::id::DeviceId;
 use serde_json::Value;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::HashMap,
     ops::Deref,
     time::{Duration, Instant},
 };
@@ -32,7 +32,6 @@ pub(super) struct Link {
     pub(super) pending: HashMap<u64, oneshot::Sender<Answer>>,
     heard: Instant,
     pub(super) lent: Option<Lent>,
-    pub(super) removes: Option<BTreeSet<Harness>>,
 }
 
 #[derive(Default)]
@@ -124,7 +123,6 @@ impl Gateway {
             pending: HashMap::new(),
             heard: Instant::now(),
             lent: None,
-            removes: None,
         };
         core.links.all.insert(worker, link);
         let state = follow::for_workers(&core.view());

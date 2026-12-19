@@ -6,6 +6,7 @@ use crate::gateway::{
     Gateway, GatewayError, Result,
     bench::{Bench, Worker},
     changes::Op,
+    components::agents::have_some_leftover,
     shared::access::Caller,
 };
 use meh_link::api::{
@@ -53,7 +54,7 @@ async fn a_stop_at_any_write_leaves_all_of_a_device_or_nothing() {
         named_in.remove("audit");
         assert_eq!(named_in, ["gone", "kept"].map(str::to_owned).into());
         let core = home.gateway().core();
-        assert!(!core.leftover.contains_key(&old) && core.made_on.is_empty());
+        assert!(have_some_leftover(&core.parts.agents).is_empty() && core.made_on.is_empty());
         assert_eq!(core.brought_by.len(), 1);
         assert!(!core.used.contains_key(&old));
     }

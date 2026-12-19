@@ -475,7 +475,6 @@ impl Core {
             secrets,
             access,
             links,
-            leftover,
             made_on,
             brought_by,
             copies,
@@ -498,7 +497,6 @@ impl Core {
                 access,
                 links,
                 not_redone: NotRedone {
-                    leftover,
                     made_on,
                     brought_by,
                     copies,

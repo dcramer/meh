@@ -1,8 +1,10 @@
 use super::{
     Gateway, GatewayError, Keep, Result,
-    agents::leftover::sets_up,
     base::secrets::SecretId,
-    components::github::note_click,
+    components::{
+        agents::{is_set_up_again, sets_up},
+        github::note_click,
+    },
     lending::BY_YOU,
     save::While,
     shared::{
@@ -230,7 +232,10 @@ impl Gateway {
         command: WorkerCommand,
     ) -> Result<Value> {
         if let Some(of) = sets_up(&command) {
-            self.core().is_set_up_again(worker, of);
+            let mut core = self.core();
+            core.save(While::ItMoves, Keep::ForSure, |step| {
+                is_set_up_again(step, worker, of)
+            })?;
         }
         if let Some(did) = command.describe() {
             let core = &mut self.core();
