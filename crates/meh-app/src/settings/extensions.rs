@@ -31,22 +31,24 @@ impl Shell {
             let row = Row::new(name.clone())
                 .lead(ui::icon(&it.is.shown_as().icon).text_color(look(cx).quiet));
             let row = if is_own(&it.id) {
-                let (id, key) = (it.id.clone(), SharedString::from(format!("more-{}", it.id)));
-                let more = ui::more(key.clone(), &self.spots, &self.holes, cx).on_click(
-                    cx.listener(move |shell, _, window, cx| {
-                        let at = shell.spots.menu(key.clone());
-                        shell.show_extension_menu(id.clone(), name.clone(), at, window, cx);
-                    }),
-                );
                 row.detail(it.about.clone())
                     .show_some(self.extension_sign(&it.id, cx))
-                    .show(more)
+                    .show(self.more_of_extension(it.id.clone(), name, cx))
             } else {
                 row.detail(it.about.clone())
             };
             row.control(switch.on_click(flip)).render(cx)
         });
-        let rows: Vec<_> = rows.collect();
+        let mut rows: Vec<_> = rows.collect();
+        rows.extend(self.unloadable_extensions(cx).into_iter().map(|it| {
+            Row::new(it.name.clone())
+                .icon("puzzle", cx)
+                .detail("Doesn't work with this meh")
+                .refused(true)
+                .show_some(self.extension_sign(&it.id, cx))
+                .show(self.more_of_extension(it.id, it.name, cx))
+                .render(cx)
+        }));
         let kept = &self.hub.read(cx).index.state.extensions;
         let has_own = !kept.is_empty();
         let more = offered()
@@ -177,6 +179,21 @@ impl Shell {
             cx,
         );
         self.shows_permissions(permissions);
+    }
+
+    fn more_of_extension(
+        &self,
+        id: String,
+        name: String,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let key = SharedString::from(format!("more-{id}"));
+        ui::more(key.clone(), &self.spots, &self.holes, cx).on_click(cx.listener(
+            move |shell, _, window, cx| {
+                let at = shell.spots.menu(key.clone());
+                shell.show_extension_menu(id.clone(), name.clone(), at, window, cx);
+            },
+        ))
     }
 
     fn show_extension_menu(

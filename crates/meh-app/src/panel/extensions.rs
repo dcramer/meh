@@ -290,13 +290,46 @@ pub fn to_agree_to(it: &Extension) -> (String, Vec<(String, String)>) {
     (text, its_command(it))
 }
 
-type Kept = (Package, Option<Arc<Extension>>);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unloadable {
+    pub id: String,
+    pub name: String,
+}
+
+impl Unloadable {
+    fn new(id: &str, package: &Package) -> Self {
+        let manifest: Value = serde_json::from_str(&package.manifest).unwrap_or_default();
+        let its = &manifest["extensions"]["tools.meh"];
+        let mut names = ["panel", "screens"].iter().map(|it| &its[*it]["name"]);
+        let name = names.find_map(|name| name.as_str().filter(|name| !name.trim().is_empty()));
+        Self {
+            id: id.to_owned(),
+            name: name.unwrap_or(name_of(id)).to_owned(),
+        }
+    }
+}
+
+type Kept = (Package, Result<Arc<Extension>, Unloadable>);
 
 #[derive(Default)]
 pub struct Loaded(RefCell<BTreeMap<String, Kept>>);
 
 impl Loaded {
     fn all(&self, kept: &BTreeMap<String, Package>) -> Vec<Arc<Extension>> {
+        self.follow(kept);
+        let loaded = self.0.borrow();
+        let all = loaded.values().filter_map(|(_, it)| it.as_ref().ok());
+        all.cloned().collect()
+    }
+
+    fn unloadable(&self, kept: &BTreeMap<String, Package>) -> Vec<Unloadable> {
+        self.follow(kept);
+        let loaded = self.0.borrow();
+        let all = loaded.values().filter_map(|(_, it)| it.as_ref().err());
+        all.cloned().collect()
+    }
+
+    fn follow(&self, kept: &BTreeMap<String, Package>) {
         let mut loaded = self.0.borrow_mut();
         loaded.retain(|id, (package, _)| kept.get(id) == Some(package));
         for (id, package) in kept {
@@ -305,11 +338,10 @@ impl Loaded {
                 let it = it.inspect_err(|why| {
                     tracing::warn!(meh.panel = name_of(id), "couldn't load it: {why}");
                 });
-                (package.clone(), it.ok().map(Arc::new))
+                let it = it.map(Arc::new).map_err(|_| Unloadable::new(id, package));
+                (package.clone(), it)
             });
         }
-        let all = loaded.values();
-        all.filter_map(|(_, it)| it.clone()).collect()
     }
 }
 
@@ -338,6 +370,11 @@ impl Shell {
             .cloned()
             .chain(self.loaded.all(kept))
             .collect()
+    }
+
+    pub fn unloadable_extensions(&self, cx: &App) -> Vec<Unloadable> {
+        self.loaded
+            .unloadable(&self.hub.read(cx).index.state.extensions)
     }
 
     pub fn extension(&self, id: &str, cx: &App) -> Option<Arc<Extension>> {
@@ -428,6 +465,25 @@ mod tests {
         );
         assert_eq!(loaded.all(&kept).len(), 1);
         assert!(loaded.all(&BTreeMap::new()).is_empty());
+    }
+
+    #[test]
+    fn one_that_no_longer_works_is_still_known_by_its_name() {
+        let asks_sentry = json!({"name": "errors", "description": "", "extensions": {"tools.meh": {
+            "api": 1, "panel": {"name": "Sentry", "icon": "bug"}, "may": {"ask": ["mcp.sentry.dev"]},
+        }}});
+        let package = |manifest: String| Package::new(manifest, "export default {};");
+        let kept = BTreeMap::from([
+            ("own:bad".to_owned(), package("{".to_owned())),
+            ("own:errors".to_owned(), package(asks_sentry.to_string())),
+        ]);
+        let loaded = Loaded::default();
+        assert!(loaded.all(&kept).is_empty());
+        let known = loaded.unloadable(&kept).into_iter();
+        let known: Vec<_> = known.map(|it| (it.id, it.name)).collect();
+        let is = |id: &str, name: &str| (id.to_owned(), name.to_owned());
+        assert_eq!(known, [is("own:bad", "bad"), is("own:errors", "Sentry")]);
+        assert!(loaded.unloadable(&BTreeMap::new()).is_empty());
     }
 
     #[test]
