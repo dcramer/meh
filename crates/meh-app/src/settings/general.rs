@@ -10,11 +10,10 @@ use gpui_kit::*;
 use meh_client::words;
 use meh_desktop::prefs::Look;
 use meh_link::{
-    api::{for_worker, settings::Change},
+    api::{devices::GetDebugReport, settings::Change},
     release::{VERSION, name_and_commit},
     shared::Diagnostics,
 };
-use meh_proto::id::DeviceId;
 
 const DEBUG_REPORT: &str = "debug-report";
 
@@ -232,7 +231,7 @@ impl Shell {
     }
 
     fn debug_report_row(&self, cx: &mut Context<Self>) -> Row {
-        let asking = self.fields.report.is_some();
+        let asking = self.fields.is_getting_a_report;
         let words = if asking {
             "Asking your devices"
         } else {
@@ -310,52 +309,22 @@ impl Shell {
     }
 
     fn copy_debug_report(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.fields.report.is_some() {
+        if self.fields.is_getting_a_report {
             return;
         }
         let Some(link) = self.link(cx) else { return };
-        let index = &self.hub.read(cx).index;
-        let name = |id: &DeviceId| {
-            index
-                .state
-                .devices
-                .get(id)
-                .map(|device| device.name.clone())
-        };
-        let computers = index.workers.iter().map(|(id, info)| {
-            (
-                *id,
-                name(id).unwrap_or_else(|| "A device".into()),
-                info.online,
-            )
-        });
-        let (online, offline): (Vec<_>, Vec<_>) = computers.partition(|(.., online)| *online);
-        let mut parts = vec![format!("meh app {} on {}", VERSION, std::env::consts::OS)];
-        parts.extend(
-            offline
-                .into_iter()
-                .map(|(_, name, _)| format!("== {name}\nOffline")),
-        );
-        if online.is_empty() {
-            return self.cant("None of your devices are online.", cx);
-        }
-        self.fields.report = Some((parts, online.len()));
-        for (worker, name, _) in online {
-            let asked = link.ask_worker(worker, for_worker::DebugReport {});
-            self.ask_either(asked, window, cx, move |shell, report, _, cx| {
-                let Some((parts, waiting)) = &mut shell.fields.report else {
-                    return;
-                };
-                let report = report.unwrap_or_else(|why| format!("No report: {why}"));
-                parts.push(format!("== {name}\n{report}"));
-                *waiting -= 1;
-                if *waiting == 0 {
-                    let text = parts.join("\n\n");
-                    shell.fields.report = None;
-                    shell.copy(DEBUG_REPORT, text, cx);
+        self.fields.is_getting_a_report = true;
+        let asked = link.ask(GetDebugReport {});
+        self.ask_either(asked, window, cx, |shell, report, _, cx| {
+            shell.fields.is_getting_a_report = false;
+            match report {
+                Ok(report) => {
+                    let app = format!("meh app {VERSION} on {}", std::env::consts::OS);
+                    shell.copy(DEBUG_REPORT, format!("{app}\n{report}"), cx);
                 }
-            });
-        }
+                Err(why) => shell.failed("Couldn't get a debug report", &why, cx),
+            }
+        });
         cx.notify();
     }
 }

@@ -1,4 +1,4 @@
-use super::{Gateway, GatewayError, components::github};
+use super::{Gateway, GatewayError, components::github, together::reports};
 use meh_link::{
     answer::{Answer, Failure, FailureKind, answer, answer_now, fine, written},
     api::{
@@ -111,7 +111,8 @@ impl Gateway {
                 had.map_err(|error| Failure::from(GatewayError::from(error)))
             }),
             Ask::Measured(measured) => answer_now(measured, |its| {
-                self.take_measured(worker, &its).map_err(Failure::from)
+                self.with(|core| reports::has_measured(core, worker, &its))
+                    .map_err(Failure::from)
             }),
         }
     }

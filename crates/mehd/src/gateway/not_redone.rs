@@ -157,7 +157,6 @@ fn replace_device(step: &mut Step, Replaced { old, new }: Replaced) -> Result<()
 }
 
 fn is_out_for_good(step: &mut Step, device: DeviceId) -> Result<()> {
-    store::forget_measured(step.tx(), device)?;
     builds::forget_handed(step.tx(), device)?;
     let beside = others_on_its_computer(step.index(), device);
     step.after(move |gateway, core| {

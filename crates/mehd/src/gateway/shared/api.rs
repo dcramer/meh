@@ -5,7 +5,7 @@ mod tests;
 mod unread;
 
 pub use live::{Goes, Listener, Software, event, listens, stream};
-pub use relay::{Relay, ThreadRelay, Words, relayed, words_for};
+pub use relay::{DeviceRelay, Relay, ThreadRelay, Words, relayed, words_for};
 pub use unread::hears_the_answer_while_sending;
 
 use crate::gateway::{Gateway, GatewayError, Result, shared::access::Caller};
@@ -139,8 +139,8 @@ impl Routes {
         self.adds::<E, _, _>(does, |File { mime, bytes }| kept_forever(&mime, bytes.0))
     }
 
-    pub fn relay<R: Relay>(self) -> Self {
-        self.on(relayed::<R>)
+    pub fn relay<R: Relay<To>, To: 'static>(self) -> Self {
+        self.on(relayed::<R, To>)
     }
 
     pub fn and(mut self, others: Self) -> Self {

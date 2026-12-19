@@ -322,8 +322,8 @@ async fn a_device_that_never_answers_isnt_waited_for_forever() {
 
 #[test]
 fn each_route_is_listed_once_joined() {
-    let one = Routes::default().relay::<PinThread>();
-    let both = one.and(Routes::default().relay::<RenameThread>());
+    let one = Routes::default().relay::<PinThread, _>();
+    let both = one.and(Routes::default().relay::<RenameThread, _>());
     let names: Vec<_> = both.all().iter().map(|it| it.name).collect();
     assert_eq!(names, ["PinThread", "RenameThread"]);
 }

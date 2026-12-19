@@ -1,7 +1,7 @@
 use super::news;
 use crate::gateway::{
     components::{
-        agents, connectors, extensions, github, members, projects, skills, threads, usage,
+        agents, connectors, devices, extensions, github, members, projects, skills, threads, usage,
     },
     shared::{api::Routes, settings},
 };
@@ -10,6 +10,7 @@ pub fn routes() -> Routes {
     Routes::default()
         .and(agents::routes())
         .and(connectors::routes())
+        .and(devices::routes())
         .and(extensions::routes())
         .and(github::routes())
         .and(members::routes())

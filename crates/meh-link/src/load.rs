@@ -1,4 +1,4 @@
-use meh_proto::id::{DeviceId, ThreadId};
+use meh_proto::id::ThreadId;
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
 
@@ -74,10 +74,6 @@ pub fn moment_of(at_ms: u64) -> u64 {
 pub fn day_until(now_ms: u64) -> RangeInclusive<u64> {
     let last = moment_of(now_ms);
     (last + MOMENT_MS).saturating_sub(DAY_MS)..=last
-}
-
-pub fn path(worker: DeviceId) -> String {
-    format!("/v1/workers/{worker}/load")
 }
 
 impl Room {

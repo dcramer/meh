@@ -23,7 +23,6 @@ mod its_projects;
 pub mod kept;
 mod lending;
 mod links;
-mod load;
 mod moving;
 mod new_projects;
 mod not_redone;
@@ -44,7 +43,7 @@ use crate::{
     arriving::Arriving, aside::Aside, install::Sources, now_ms, update::Updates, worker::Worker,
 };
 use ages::Ages;
-use base::{Board, Keep, Work, secrets::Secrets};
+use base::{Board, Keep, Work, log, secrets::Secrets};
 use builds::Builds;
 use components::members;
 use following::Watched;
@@ -441,7 +440,11 @@ impl Gateway {
     }
 
     pub fn audited(&self, limit: u32) -> Result<Vec<Did>> {
-        Ok(self.core().store.log(limit, None)?.items)
+        Ok(self
+            .core()
+            .store
+            .read(|db| log::read(db, limit, None))?
+            .items)
     }
 
     fn worker_of(&self, thread: ThreadId) -> Result<DeviceId> {

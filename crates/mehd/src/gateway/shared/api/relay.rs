@@ -1,7 +1,7 @@
 use crate::gateway::{Gateway, GatewayError, Result, View, shared::access::Caller};
 use meh_link::{
     answer::{Request as Asks, read},
-    api::{Endpoint, ForThread, Index, Listed, PutAway, What, order},
+    api::{Endpoint, ForThread, Index, Listed, PutAway, What, for_worker::WorkerCommand, order},
 };
 use meh_proto::id::{DeviceId, ThreadId};
 use serde_json::Value;
@@ -15,7 +15,7 @@ pub struct Words {
     pub goes_on: bool,
 }
 
-pub trait Relay: Endpoint {
+pub trait Relay<To>: Endpoint {
     const WAITS: Duration = USUAL_WAIT;
 
     fn device(&self, view: &View) -> Result<DeviceId>;
@@ -55,7 +55,9 @@ pub trait ThreadRelay: Endpoint {
     }
 }
 
-impl<R: ThreadRelay> Relay for R {
+pub struct ToThread;
+
+impl<R: ThreadRelay> Relay<ToThread> for R {
     const WAITS: Duration = <R as ThreadRelay>::WAITS;
 
     fn device(&self, view: &View) -> Result<DeviceId> {
@@ -80,6 +82,44 @@ impl<R: ThreadRelay> Relay for R {
     }
 }
 
+pub trait DeviceRelay: Endpoint {
+    type Command: Into<WorkerCommand> + Asks<Reply: Says<Self::Answer>>;
+
+    const WAITS: Duration = USUAL_WAIT;
+
+    fn device(&self) -> DeviceId;
+
+    fn command(&self) -> Self::Command;
+}
+
+pub struct ToDevice;
+
+impl<R: DeviceRelay> Relay<ToDevice> for R {
+    const WAITS: Duration = <R as DeviceRelay>::WAITS;
+
+    fn device(&self, _: &View) -> Result<DeviceId> {
+        Ok(DeviceRelay::device(self))
+    }
+
+    fn what(self) -> What {
+        let command = self.command().into();
+        order::Worker { command }.into()
+    }
+
+    fn answer(said: Value) -> Result<Self::Answer> {
+        Ok(read::<R::Command>(said)?.says())
+    }
+
+    fn words(&self, index: &Index) -> Option<Words> {
+        let command: WorkerCommand = self.command().into();
+        let name = index.state.device_name(DeviceRelay::device(self));
+        Some(Words {
+            did: format!("{} on {name}", command.describe()?),
+            goes_on: command.is_ongoing(),
+        })
+    }
+}
+
 pub fn words_for(index: &Index, thread: ThreadId, command: &ForThread) -> Option<Words> {
     let did = command.describe()?;
     let listed = index.threads.get(&thread);
@@ -90,7 +130,10 @@ pub fn words_for(index: &Index, thread: ThreadId, command: &ForThread) -> Option
     })
 }
 
-pub async fn relayed<R: Relay>(gateway: Gateway, caller: Caller, asked: R) -> Result<R::Answer> {
+pub async fn relayed<R, To>(gateway: Gateway, caller: Caller, asked: R) -> Result<R::Answer>
+where
+    R: Relay<To>,
+{
     let (device, words) = gateway.with(|core| {
         let view = core.view();
         let device = asked.device(&view)?;

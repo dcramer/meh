@@ -13,9 +13,14 @@ POST   /v2/connectors/{connector}/sign-in admin    StartSignIn
 POST   /v2/connectors/{connector}/sign-in/finish admin    FinishSignIn
 POST   /v2/connectors/{connector}/sign-out admin    SignOut
 POST   /v2/connectors/{connector}/try   admin    TryConnector
+GET    /v2/debug-report                 admin    GetDebugReport
 DELETE /v2/devices/{device}             admin    RemoveDevice
+PUT    /v2/devices/{device}/clone-folder admin    UseCloneFolder
+GET    /v2/devices/{device}/clone-folders admin    GetCloneFolders
+GET    /v2/devices/{device}/load        admin    GetLoad
 POST   /v2/devices/{device}/questions/{question}/settle admin    SettleQuestion
 POST   /v2/devices/{device}/replace     admin    ReplaceDevice
+GET    /v2/devices/{device}/report      admin    GetReport
 POST   /v2/devices/{device}/resume      admin    ResumeDevice
 POST   /v2/devices/{device}/suspend     admin    SuspendDevice
 POST   /v2/extensions                   admin    AddExtension

@@ -44,7 +44,7 @@ pub struct Fields {
     pub notifications: Option<AllNotifications>,
     pub connectors: connectors::State,
     pub extensions: extensions::Seen,
-    pub report: Option<(Vec<String>, usize)>,
+    pub is_getting_a_report: bool,
     pub asks_load: Option<Task<()>>,
     pub measure: Measure,
     pub check: Option<devices::Check>,

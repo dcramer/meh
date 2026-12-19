@@ -147,7 +147,7 @@ impl Gateway {
         Ok(result)
     }
 
-    async fn done(&self, caller: Caller, asked: impl Relay<Answer = ()>) -> Result<Value> {
+    async fn done<To>(&self, caller: Caller, asked: impl Relay<To, Answer = ()>) -> Result<Value> {
         relayed(self.clone(), caller, asked)
             .await
             .map(|()| Value::Null)

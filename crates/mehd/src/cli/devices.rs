@@ -11,7 +11,8 @@ use crate::{
 };
 use meh_link::{
     api::{
-        Diagnosis, WorkerInfo, for_worker,
+        Diagnosis, WorkerInfo,
+        devices::GetReport,
         members::{RemoveDevice, ResumeDevice, SuspendDevice},
     },
     load::Load,
@@ -195,7 +196,7 @@ async fn elsewhere(reach: &Reach, id: DeviceId, out: Out) -> Result<()> {
     if !info.online {
         return Err(is_offline(&name, info));
     }
-    let Diagnosis { report, problems } = reach.worker(id, for_worker::Diagnose {}).await?;
+    let Diagnosis { report, problems } = reach.ask(GetReport { device: id }).await?;
     out.say(&report);
     out.data(&json!({"device": id, "report": report}));
     match problems {

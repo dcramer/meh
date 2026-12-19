@@ -3,6 +3,7 @@ use super::{
     base::{
         Board, Keep, Tx, Work,
         board::Heard,
+        db::Stored,
         log,
         secrets::{self, Secrets, StagedSecrets},
     },
@@ -23,12 +24,13 @@ use crate::{aside::aside, now_ms};
 use meh_link::{
     api::{
         Hidden, Index, News, Scope, What,
-        members::{Log, ReplaceDevice, SignIn},
+        members::{ReplaceDevice, SignIn},
     },
     pairing::Bytes,
     shared::{self, setting::Setting},
 };
 use meh_proto::{hlc::Stamp, id::DeviceId};
+use rusqlite::Connection;
 use std::time::Duration;
 use tokio::sync::broadcast::Receiver;
 
@@ -368,8 +370,8 @@ impl View<'_> {
         self.access.is_who_it_says(&self.board.state, says)
     }
 
-    pub fn log(&self, most: u32, after: Option<u64>) -> Result<Log> {
-        Ok(self.store.log(most, after)?)
+    pub fn read<T>(&self, what: impl FnOnce(&Connection) -> Stored<T>) -> Result<T> {
+        Ok(self.store.read(what)?)
     }
 
     pub fn gives_a_token(&mut self, device: DeviceId) -> (Hidden, Duration) {

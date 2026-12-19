@@ -14,13 +14,11 @@ files:
 ignores: ['crates/meh-phone/src/bin/**']
 utils:
   sets-up-one-device:
-    regex: '::(KnownRepositories|KnownCloneFolders|CloneTo|LookForNew|FindAccounts|SignIn|SetKey|UseAgent|UseAgentPlatform|CouldHost)$'
+    regex: '::(KnownRepositories|LookForNew|FindAccounts|SignIn|SetKey|UseAgent|UseAgentPlatform|CouldHost)$'
   updates-or-repairs-one-device:
-    regex: '::(LookForUpdate|Update|TakeBuild|TakePart|Diagnose)$'
+    regex: '::(LookForUpdate|Update|TakeBuild|TakePart)$'
   is-live-while-someone-looks:
     regex: '::Terminal$'
-  is-still-to-move-to-the-gateway:
-    regex: '::DebugReport$'
 rule:
   any:
     - kind: scoped_type_identifier
@@ -31,4 +29,3 @@ rule:
       - matches: sets-up-one-device
       - matches: updates-or-repairs-one-device
       - matches: is-live-while-someone-looks
-      - matches: is-still-to-move-to-the-gateway

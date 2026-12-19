@@ -28,7 +28,10 @@ use meh_desktop::{
     wsl,
 };
 use meh_link::{
-    api::{News, ThreadCommand, Why, members::SettleQuestion, settings::Change as Setting},
+    api::{
+        News, ThreadCommand, Why, devices::GetLoad, members::SettleQuestion,
+        settings::Change as Setting,
+    },
     client::Paired,
     concern::Concern,
     keys::DeviceKey,
@@ -574,7 +577,7 @@ impl Hub {
             return;
         };
         cx.spawn(async move |hub, cx| {
-            let Ok(report) = link.load_of(id).await else {
+            let Ok(report) = link.ask(GetLoad { device: id }).await else {
                 return;
             };
             let _ = hub.update(cx, |hub, cx| {

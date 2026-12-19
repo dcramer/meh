@@ -1,5 +1,8 @@
 use super::*;
-use meh_link::load::{self, LoadReport, MOMENT_MS, Moment, ThreadLoad, moment_of};
+use meh_link::{
+    api::devices::GetLoad,
+    load::{LoadReport, MOMENT_MS, Moment, ThreadLoad, moment_of},
+};
 
 const GIB: u64 = 1 << 30;
 
@@ -9,7 +12,7 @@ fn now_ms() -> u64 {
 }
 
 async fn load_of(app: &Client, worker: DeviceId) -> LoadReport {
-    app.get(&load::path(worker)).await.unwrap()
+    app.ask(GetLoad { device: worker }).await.unwrap()
 }
 
 async fn until_moments(remote: &Remote, expected: &[u64]) -> LoadReport {
@@ -103,7 +106,11 @@ async fn only_an_app_can_ask_how_busy_a_device_was() {
     let remote = remote().await;
     let phone = remote.net.join("phone", DeviceKind::Phone).await;
     for other in [&phone, &remote.client] {
-        let refused = other.get::<LoadReport>(&load::path(remote.worker)).await;
+        let refused = other
+            .ask(GetLoad {
+                device: remote.worker,
+            })
+            .await;
         assert!(refused.is_err(), "{refused:?}");
     }
 }

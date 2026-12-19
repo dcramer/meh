@@ -5,6 +5,7 @@ use super::{
 use crate::{
     gateway::{
         Gateway, Keep, Result, View, While,
+        base::log,
         shared::{access::Caller, api::Routes},
     },
     now_ms,
@@ -87,7 +88,7 @@ pub async fn get_log(gateway: Gateway, _: Caller, asked: GetLog) -> Result<Log> 
     const USUAL: u32 = 200;
     const MOST: u32 = 1000;
     let most = asked.limit.unwrap_or(USUAL).min(MOST);
-    gateway.with(|core| core.view().log(most, asked.after))
+    gateway.with(|core| core.view().read(|db| log::read(db, most, asked.after)))
 }
 
 pub async fn suspend_device(gateway: Gateway, caller: Caller, asked: SuspendDevice) -> Result<()> {

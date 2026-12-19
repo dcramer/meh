@@ -1,5 +1,6 @@
 pub mod agents;
 pub mod connectors;
+pub mod devices;
 pub mod extensions;
 pub mod github;
 pub mod members;

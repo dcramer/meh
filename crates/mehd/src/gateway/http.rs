@@ -8,6 +8,7 @@ use super::{
     },
     components::{
         connectors::icons,
+        devices::get_load,
         extensions, github, skills,
         usage::{get_thread_usage, get_usage},
     },
@@ -47,7 +48,7 @@ use meh_link::{
         OfferBuilds, Offered, Problem, Report, Scope, SetSecret, Settle, SignInStarted, SignedOut,
         SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets, TurnPage,
         UpdateDevices, WantSkills, WhichAgent, WorkerCommand,
-        devices::{FollowNews, GetIndex},
+        devices::{FollowNews, GetIndex, GetLoad},
         endpoint::File,
         github::{
             FinishGitHubSignIn, GetRepositories, GitHubSignInStarted, SignOutOfGitHub,
@@ -536,10 +537,12 @@ async fn worker(
 
 async fn load(
     State(gateway): State<Gateway>,
-    _: Caller,
-    Path(worker): Path<DeviceId>,
+    Admits(caller): Admits,
+    Path(device): Path<DeviceId>,
 ) -> Result<Json<LoadReport>> {
-    gateway.load_of(worker).map(Json)
+    get_load(gateway, caller, GetLoad { device })
+        .await
+        .map(Json)
 }
 
 async fn offer_builds(

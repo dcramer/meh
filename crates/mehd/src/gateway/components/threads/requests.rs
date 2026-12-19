@@ -14,9 +14,9 @@ use meh_proto::id::ThreadId;
 
 pub fn routes() -> Routes {
     Routes::default()
-        .relay::<ChooseModel>()
-        .relay::<RenameThread>()
-        .relay::<PinThread>()
+        .relay::<ChooseModel, _>()
+        .relay::<RenameThread, _>()
+        .relay::<PinThread, _>()
 }
 
 impl ThreadRelay for ChooseModel {

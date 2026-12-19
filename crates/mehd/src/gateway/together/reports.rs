@@ -1,9 +1,9 @@
 use crate::gateway::{
     Core, Keep, Result, Step, View, While,
-    components::{agents, connectors},
+    components::{agents, connectors, devices::measured},
     shared::devices,
 };
-use meh_link::api::{WorkerInfo, agents::ModelsSaid, tools::ConnectorTools};
+use meh_link::api::{WorkerInfo, agents::ModelsSaid, ask, tools::ConnectorTools};
 use meh_proto::id::{ConnectorId, DeviceId, ProfileId};
 use std::collections::BTreeMap;
 
@@ -19,6 +19,12 @@ pub fn worker_is(step: &mut Step, worker: DeviceId, info: WorkerInfo) -> Result<
 pub fn is_followed(view: &mut View) {
     view.devices().have_changed();
     connectors::show_each(view);
+}
+
+pub fn has_measured(core: &mut Core, worker: DeviceId, its: &ask::Measured) -> Result<()> {
+    core.save(While::ItMoves, Keep::Soon, |step| {
+        measured::takes(step, worker, its)
+    })
 }
 
 pub fn models(

@@ -1,6 +1,5 @@
 mod from_changes;
 mod from_file;
-mod measured;
 
 pub use super::base::{StoreError, db::id};
 use super::{
@@ -10,7 +9,7 @@ use super::{
         log,
         secrets::{self, Secrets},
     },
-    components::{agents, connectors, extensions, skills, usage},
+    components::{agents, connectors, devices, extensions, skills, usage},
     notifications::Row,
     shared::settings::{Settings, StagedSettings},
 };
@@ -21,7 +20,7 @@ use crate::{
     moving, now_ms, private,
     update::trial,
 };
-use meh_link::api::{Listed, members::Log};
+use meh_link::api::Listed;
 use meh_proto::{
     id::{DeviceId, ProfileId, ThreadId},
     quota::Reading,
@@ -87,7 +86,7 @@ const STEPS: [Step; 18] = [
     ),
     Step::Sql(usage::TABLES),
     Step::Sql(usage::EACH_TURN_ONCE),
-    Step::Sql(measured::TABLES),
+    Step::Sql(devices::measured::TABLES),
     Step::Sql(agents::MODELS),
     Step::Sql(connectors::TOOLS),
     Step::Code(from_changes::step),
@@ -141,10 +140,6 @@ pub(super) fn forget_profile(db: &Connection, profile: ProfileId) -> Result<()> 
     let id = profile.to_string();
     db.execute("DELETE FROM quotas WHERE profile = ?1", [id])?;
     Ok(())
-}
-
-pub(super) fn forget_measured(db: &Connection, device: DeviceId) -> Result<()> {
-    Ok(measured::forget(db, &device.to_string())?)
 }
 
 pub(super) fn forget_thread(db: &Connection, thread: ThreadId) -> rusqlite::Result<()> {
@@ -494,21 +489,28 @@ impl Store {
         aside(|| log::add(&self.fast.0, line))
     }
 
-    pub fn log(&self, most: u32, after: Option<u64>) -> Result<Log> {
-        aside(|| log::read(&self.fast.0, most, after))
+    pub fn read<T>(&self, what: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        aside(|| what(&self.fast.0))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::migrate::MigrateError;
+    use crate::{gateway::shared, migrate::MigrateError};
     use meh_link::{
+        api::WorkerInfo,
         notification::{Happened, Notification},
         release::Version,
     };
     use meh_proto::{extension::Package, id::ConnectorId};
     use serde_json::{Value, json};
+
+    fn logged(store: &Store) -> Vec<(u64, String)> {
+        let log = store.read(|db| log::read(db, 10, None)).unwrap();
+        let lines = log.items.into_iter().map(|it| (it.at_ms, it.what));
+        lines.collect()
+    }
 
     #[test]
     fn steps_that_shipped_stay_as_they_were() {
@@ -524,6 +526,25 @@ mod tests {
     }
 
     #[test]
+    fn a_gateway_from_before_devices_said_how_busy_they_are_keeps_its_devices() {
+        let folder = meh_testing::Folder::new();
+        let path = folder.join("gateway.db");
+        let (worker, info) = (DeviceId::made_at(1), WorkerInfo::default());
+        let mut old = open(&path, "FULL").unwrap();
+        migrate(&mut old, None, &STEPS[..9]).unwrap();
+        let its = params![worker.to_string(), json(&info)];
+        old.execute("INSERT INTO workers VALUES (?1, ?2)", its)
+            .unwrap();
+        drop(old);
+        let store = Store::open(&path).unwrap();
+        let known = shared::devices::load(&store.begin(Keep::Soon).unwrap(), 1).unwrap();
+        assert_eq!(known.workers, [(worker, info)].into());
+        let said = "SELECT count(*) FROM measured, moments";
+        let said: i64 = store.fast.0.query_row(said, [], |row| row.get(0)).unwrap();
+        assert_eq!(said, 0);
+    }
+
+    #[test]
     fn a_gateway_from_before_models_and_tools_were_kept_goes_on_with_what_it_had() {
         let folder = meh_testing::Folder::new();
         let path = folder.join("gateway.db");
@@ -533,7 +554,7 @@ mod tests {
             .unwrap();
         drop(old);
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.log(10, None).unwrap().items[0].what, "paired");
+        assert_eq!(logged(&store)[0].1, "paired");
         let (device, profile) = (DeviceId::made_at(1), ProfileId::made_at(1));
         let row = params![device.to_string(), profile.to_string(), "1.0.0", 7, "[]"];
         let add = "INSERT INTO models VALUES (?1, ?2, ?3, ?4, ?5)";
@@ -690,7 +711,7 @@ mod tests {
         let install = store.install().unwrap();
         assert_eq!(install.get_version_num(), 4);
         assert_eq!(Store::open(&path).unwrap().install().unwrap(), install);
-        assert_eq!(store.log(10, None).unwrap().items[0].what, "paired");
+        assert_eq!(logged(&store)[0].1, "paired");
         assert_eq!(store.quotas().unwrap()[&profile], [reading]);
         forget_profile(&store.durable.0, profile).unwrap();
         assert!(store.quotas().unwrap().is_empty());
@@ -757,17 +778,10 @@ mod tests {
                 .unwrap();
         }
         store.audit(9 * minute, device, "typed", true).unwrap();
-        let lines: Vec<_> = store
-            .log(10, None)
-            .unwrap()
-            .items
-            .into_iter()
-            .rev()
-            .map(|it| (it.at_ms / minute, it.what))
-            .collect();
+        let lines = logged(&store);
+        let lines = lines.iter().rev();
         let lines: Vec<_> = lines
-            .iter()
-            .map(|(at, what)| (*at, what.as_str()))
+            .map(|(at, what)| (at / minute, what.as_str()))
             .collect();
         let sent = (8, "sent a message");
         assert_eq!(
