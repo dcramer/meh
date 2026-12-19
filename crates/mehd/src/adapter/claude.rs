@@ -588,6 +588,7 @@ impl Translator {
         };
         let (limit, short) = window_name(name);
         let reading = Reading {
+            name: None,
             limit,
             window: short,
             used_percent: used * 100.0,

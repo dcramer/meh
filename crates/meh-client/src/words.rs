@@ -192,7 +192,7 @@ impl Room {
     pub fn of_model(model: &Model, readings: &[Reading], now: u64) -> Self {
         let words = [model.id.to_lowercase(), model.name.to_lowercase()];
         let own = readings.iter().filter(|reading| {
-            let limit = reading.limit.to_lowercase();
+            let limit = reading.limit_name().to_lowercase();
             !is_general(reading)
                 && words
                     .iter()
@@ -282,6 +282,7 @@ mod tests {
 
     fn reading(limit: &str, window: &str, used: f64, resets: u64) -> Reading {
         Reading {
+            name: None,
             limit: limit.into(),
             window: window.into(),
             used_percent: used,

@@ -101,6 +101,10 @@ impl Agent for Started {
         self.agent.can_rest()
     }
 
+    fn can_make_way(&self) -> bool {
+        self.agent.can_make_way()
+    }
+
     fn is_outdated(&self) -> bool {
         let now = self.installer.ready(self.harness);
         now.is_some_and(|now| now.version > self.program.version)

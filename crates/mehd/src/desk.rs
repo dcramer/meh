@@ -623,8 +623,9 @@ impl Desk {
 
     fn places_of_the_agents(&self) -> Places {
         let held = self.0.held.lock().unwrap();
-        let folders = held.places.iter().filter_map(|place| place.folder.clone());
-        Places::of_the_agents(&self.0.user, folders.collect(), &held.checkouts)
+        let own = held.places.iter();
+        let own = own.filter_map(|place| Some((place.harness, place.folder.clone()?)));
+        Places::of_the_agents(&self.0.user, own, &held.checkouts)
     }
 
     fn known_folders(&self) -> Result<KnownFolders, String> {

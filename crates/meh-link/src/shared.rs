@@ -1,6 +1,7 @@
 use crate::{
     concern::{Concern, Suspended},
     keys::{DeviceKey, PublicKey, Purpose},
+    known::known,
     pairing::{Bytes, DeviceKind, Fingerprint, Introduction},
 };
 use meh_proto::{
@@ -710,6 +711,7 @@ pub struct Skills {
 pub struct State {
     pub devices: BTreeMap<DeviceId, Device>,
     pub projects: BTreeMap<ProjectId, Project>,
+    #[serde(deserialize_with = "known")]
     pub profiles: BTreeMap<ProfileId, Profile>,
     #[serde(default)]
     pub connectors: BTreeMap<ConnectorId, Connector>,

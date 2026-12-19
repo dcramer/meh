@@ -257,6 +257,7 @@ impl Book {
             let mut found: BTreeMap<_, Vec<_>> = BTreeMap::new();
             while let Some(row) = rows.next()? {
                 found.entry(id(row, 0)?).or_default().push(Reading {
+                    name: None,
                     limit: row.get(1)?,
                     window: row.get(2)?,
                     as_of_ms: count(row, 3)?,
@@ -584,6 +585,7 @@ mod tests {
         let bench = Bench::new();
         let profile = ProfileId::made_at(1);
         let reading = |as_of_ms, window: &str| Reading {
+            name: None,
             limit: "claude".into(),
             window: window.into(),
             used_percent: 20.,

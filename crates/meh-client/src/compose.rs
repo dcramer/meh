@@ -1227,6 +1227,7 @@ mod tests {
         let ids = [1, 2, 3, 4].map(|n| add_profile(&mut bench, n, &format!("p{n}")));
         for (id, used) in [(ids[0], 100.0), (ids[1], 80.0), (ids[2], 10.0)] {
             let reading = Reading {
+                name: None,
                 limit: "claude".into(),
                 window: "5-hour".into(),
                 used_percent: used,

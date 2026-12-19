@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -201,19 +201,27 @@ async fn choose(
     Ok(())
 }
 
+pub type Made = OnceLock<String>;
+
+fn made(opened: &Value, made: &Made) -> Result<String> {
+    let id = session_id(opened)?;
+    Ok(made.get_or_init(|| id).clone())
+}
+
 pub async fn inspect(
     peer: &Peer,
     sign_in: &SignIn,
-) -> Result<(Option<Account>, Vec<Model>, Option<String>)> {
+    session: &Made,
+) -> Result<(Option<Account>, Vec<Model>)> {
     let folder = std::env::temp_dir();
     let asked = json!({"cwd": folder, "mcpServers": []});
     let mut opened = match peer.request("session/new", asked).await {
         Err(RpcError::Refused(SIGN_IN_NEEDED, ..)) if sign_in.cloud.is_none() => {
-            return Ok((None, vec![], None));
+            return Ok((None, vec![]));
         }
         opened => opened?,
     };
-    let session = session_id(&opened)?;
+    let session = made(&opened, session)?;
     let tier = &opened["_meta"]["antigravity"]["tier"];
     let tier = tier.as_str().or(tier["name"].as_str());
     let account = match &sign_in.cloud {
@@ -231,7 +239,7 @@ pub async fn inspect(
     let _ = peer
         .request("session/close", json!({"sessionId": session}))
         .await;
-    Ok((Some(account), models, Some(session)))
+    Ok((Some(account), models))
 }
 
 async fn models(peer: &Peer, session: &str, options: Value) -> Result<Vec<Model>> {
@@ -273,11 +281,12 @@ pub async fn ask_once(
     peer: &Peer,
     mut incoming: mpsc::UnboundedReceiver<Incoming>,
     prompt: &str,
-) -> Result<(String, String)> {
+    session: &Made,
+) -> Result<String> {
     let folder = std::env::temp_dir();
     let asked = json!({"cwd": folder, "mcpServers": []});
     let opened = peer.request("session/new", asked).await?;
-    let session = session_id(&opened)?;
+    let session = made(&opened, session)?;
     let prompt = json!({"sessionId": session, "prompt": input(&[Block::text(prompt)])});
     let asked = peer.request_in_order("session/prompt", prompt)?;
     let mut said = String::new();
@@ -296,7 +305,7 @@ pub async fn ask_once(
                 return if said.is_empty() {
                     Err(SessionError::Silent)
                 } else {
-                    Ok((said, session))
+                    Ok(said)
                 };
             }
             Incoming::Reply { .. } => {}
@@ -604,7 +613,14 @@ impl Agent for Antigravity {
     }
 
     fn close(&self) -> Reply<'_, ()> {
-        Box::pin(async { Ok(()) })
+        Box::pin(async {
+            self.process.end().await;
+            Ok(())
+        })
+    }
+
+    fn can_make_way(&self) -> bool {
+        self.session.state.lock().unwrap().asked.is_empty()
     }
 
     fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
@@ -1029,6 +1045,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn one_makes_way_between_turns_and_has_ended_once_closed() {
+        let (session, mut outputs, mut agy) = started().await;
+        let child = Command::new("sleep").arg("60").process_group(0).spawn();
+        let child = child.unwrap();
+        let pid = child.id().unwrap().to_string();
+        let mut antigravity = Antigravity {
+            session,
+            process: Process::new(child),
+        };
+        assert!(antigravity.can_make_way());
+        let (hello, choice) = (says("hello"), choice("", None));
+        antigravity.send(&hello, &choice).await.unwrap();
+        assert!(!antigravity.can_make_way(), "a turn");
+        let asked = agy.hears("session/prompt").await;
+        agy.answer(&asked, json!({"stopReason": "end_turn"})).await;
+        while !matches!(
+            meh_testing::soon(outputs.recv()).await,
+            Some(Output::Event(EventKind::TurnFinished { .. }))
+        ) {}
+        assert!(antigravity.can_make_way());
+        assert!(!antigravity.can_rest(), "it doesn't say what it still runs");
+        antigravity.close().await.unwrap();
+        let found = std::process::Command::new("kill")
+            .args(["-0", &pid])
+            .output();
+        assert!(!found.unwrap().status.success());
+    }
+
+    #[tokio::test]
     async fn permission_is_always_given() {
         let (_session, _outputs, mut agy) = started().await;
         let choices = json!([{"optionId": "no", "kind": "reject_once"},
@@ -1063,9 +1108,10 @@ mod tests {
             agy.answer(&close, json!({})).await;
         };
         let signed_in = SignIn::default();
-        let (found, ()) = tokio::join!(inspect(&peer, &signed_in), agys);
-        let (account, models, session) = found.unwrap();
-        assert_eq!(session.as_deref(), Some(SESSION));
+        let session = Made::new();
+        let (found, ()) = tokio::join!(inspect(&peer, &signed_in, &session), agys);
+        let (account, models) = found.unwrap();
+        assert_eq!(session.get().map(String::as_str), Some(SESSION));
         assert_eq!(
             account,
             Some(Account::Subscription {
@@ -1094,10 +1140,11 @@ mod tests {
                 agy.refuse(&new, SIGN_IN_NEEDED, "Authentication required")
                     .await;
             };
-            tokio::join!(inspect(&peer, &sign_in), agys).0
+            let session = Made::new();
+            tokio::join!(inspect(&peer, &sign_in, &session), agys).0
         };
         let nobody = look(SignIn::default()).await.unwrap();
-        assert_eq!(nobody, (None, vec![], None));
+        assert_eq!(nobody, (None, vec![]));
         let cloud = Cloud {
             project: "acme-1".into(),
             location: "global".into(),

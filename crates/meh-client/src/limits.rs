@@ -98,7 +98,7 @@ fn window(reading: &Reading, now: u64) -> Window {
     let name = if words::is_general(reading) {
         length
     } else {
-        format!("{}, {}", capital(&reading.limit), reading.window)
+        format!("{}, {}", capital(reading.limit_name()), reading.window)
     };
     let left = reading.left_percent(now);
     let old = left.is_some() && is_old(reading.as_of_ms, now);
@@ -217,6 +217,7 @@ mod tests {
 
     fn reading(limit: &str, window: &str, used: f64, as_of: u64, resets: u64) -> Reading {
         Reading {
+            name: None,
             limit: limit.into(),
             window: window.into(),
             used_percent: used,

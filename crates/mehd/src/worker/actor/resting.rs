@@ -44,7 +44,7 @@ impl Actor {
         let agent = self.agent.as_ref().filter(|_| !has_more);
         agent.is_some_and(|(agent, outputs)| {
             let is_old = self.has_new_tools || agent.is_outdated();
-            is_old && outputs.is_empty() && agent.can_rest()
+            is_old && outputs.is_empty() && agent.can_make_way()
         })
     }
 

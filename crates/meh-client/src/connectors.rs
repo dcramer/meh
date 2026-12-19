@@ -662,7 +662,7 @@ mod tests {
             id: name.into(),
             name: name.into(),
             server,
-            from: FoundServer::CLAUDE_CODE.into(),
+            from: FoundServer::settings_of(meh_proto::profile::Harness::ClaudeCode),
             project: None,
             unset: BTreeSet::new(),
         }
@@ -795,7 +795,7 @@ mod tests {
         let (mut index, project) = with_a_work_project();
         index.state.projects.get_mut(&project).unwrap().name = "codex".into();
         let own = FoundServer {
-            from: FoundServer::CODEX.into(),
+            from: FoundServer::settings_of(meh_proto::profile::Harness::Codex),
             ..found("board", typed("board-mcp"))
         };
         let theirs = in_repository(project, "wiki", typed("wiki-mcp"));

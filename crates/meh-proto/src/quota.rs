@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Reading {
     pub limit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub window: String,
     pub used_percent: f64,
     pub resets_at_ms: Option<u64>,
@@ -10,6 +12,10 @@ pub struct Reading {
 }
 
 impl Reading {
+    pub fn limit_name(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.limit)
+    }
+
     pub fn left_percent(&self, now_ms: u64) -> Option<f64> {
         if self.resets_at_ms.is_some_and(|at| at <= now_ms) {
             return None;
@@ -42,6 +48,7 @@ mod tests {
     #[test]
     fn a_window_past_its_reset_has_no_number() {
         let reading = Reading {
+            name: None,
             limit: "codex".into(),
             window: "5-hour".into(),
             used_percent: 29.0,

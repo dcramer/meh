@@ -1,4 +1,7 @@
-use super::{KeyCheck, Runs, Shop, SignOfASignIn, Source, Starting, folder_from};
+use super::{
+    KeyCheck, Runs, Shop, SignOfASignIn, Source, Starting, folder_from, given_in,
+    servers::{self, Known, OwnSettings},
+};
 use crate::{
     adapter::{
         Inspected, Looks, NotStarted, Reply, Running, SignIn,
@@ -68,6 +71,13 @@ impl super::OnDevice for OnDevice {
         folder_from(HOME, ".claude")
     }
 
+    fn own_settings(&self, user: &Path, own: Option<&Path>) -> Option<OwnSettings> {
+        Some(OwnSettings {
+            file: settings_file(user, own.map(Path::to_owned).or_else(|| given_in(HOME))),
+            read: known_servers,
+        })
+    }
+
     fn sign_in(&self) -> &'static [&'static str] {
         &["auth", "login"]
     }
@@ -113,6 +123,22 @@ impl super::OnDevice for OnDevice {
         let own = BY_SESSION.map(|kind| search.inside(&folder.join(kind)));
         let own = own.into_iter().flatten();
         own.filter(|path| starts_with(path, session)).collect()
+    }
+}
+
+fn settings_file(user: &Path, folder: Option<PathBuf>) -> PathBuf {
+    folder
+        .unwrap_or_else(|| user.to_owned())
+        .join(".claude.json")
+}
+
+fn known_servers(settings: &str) -> Known {
+    let settings: Value = serde_json::from_str(settings).unwrap_or_default();
+    Known {
+        servers: servers::all_in_json(&settings),
+        in_folders: servers::folders(&settings)
+            .map(|(folder, its)| (folder, servers::all_in_json(its)))
+            .collect(),
     }
 }
 
@@ -211,7 +237,17 @@ impl Runs for Runner {
 
 #[cfg(test)]
 mod tests {
-    use super::has_another_way_in;
+    use super::{has_another_way_in, settings_file};
+    use std::path::Path;
+
+    #[test]
+    fn its_settings_are_where_its_variable_says() {
+        let user = Path::new("/home/dana");
+        let usual = settings_file(user, None);
+        assert_eq!(usual, Path::new("/home/dana/.claude.json"));
+        let moved = settings_file(user, Some("/work/claude".into()));
+        assert_eq!(moved, Path::new("/work/claude/.claude.json"));
+    }
 
     #[test]
     fn one_thats_set_up_without_its_own_sign_in_is_noticed() {

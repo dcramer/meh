@@ -43,6 +43,7 @@ pub struct Site {
     pub name: &'static str,
     pub hosts: &'static [&'static str],
     pub ends: Ends,
+    pub refuses_with: &'static [&'static str],
 }
 
 #[derive(Clone, Copy)]
@@ -87,6 +88,7 @@ const CLAUDE_CODE: About = About {
         ends: Ends::WithACodeToPaste {
             asked_for_with: "Paste code",
         },
+        refuses_with: &["Couldn't log in: "],
     },
     accounts: Accounts {
         plan_of: "",
@@ -119,6 +121,7 @@ const CODEX: About = About {
         name: "ChatGPT",
         hosts: &["auth.openai.com"],
         ends: Ends::WithACodeToEnterThere,
+        refuses_with: &["Error logging in"],
     },
     accounts: Accounts {
         plan_of: "ChatGPT ",
@@ -158,6 +161,7 @@ const ANTIGRAVITY: About = About {
         ends: Ends::WithACodeToPaste {
             asked_for_with: "paste the authorization code",
         },
+        refuses_with: &[],
     },
     accounts: Accounts {
         plan_of: "",

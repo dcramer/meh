@@ -2,6 +2,7 @@ mod antigravity;
 mod claude_code;
 mod codex;
 mod models;
+pub mod servers;
 
 use crate::{
     adapter::{
@@ -18,6 +19,7 @@ use meh_proto::{
     skills::Skill,
 };
 use reqwest::{Client, RequestBuilder};
+use servers::OwnSettings;
 use std::{
     io,
     path::{Path, PathBuf},
@@ -38,6 +40,10 @@ pub trait OnDevice: Sync {
     fn settings_folder(&self) -> PathBuf;
     fn clean_settings(&self) -> io::Result<()> {
         Ok(())
+    }
+
+    fn own_settings(&self, _user: &Path, _own: Option<&Path>) -> Option<OwnSettings> {
+        None
     }
 
     fn sign_in(&self) -> &'static [&'static str];
@@ -139,6 +145,9 @@ pub struct KeyCheck {
 }
 
 fn folder_from(variable: &str, usual: &str) -> PathBuf {
-    let own = std::env::var_os(variable).map(PathBuf::from);
-    own.unwrap_or_else(|| crate::home::home_folder().join(usual))
+    given_in(variable).unwrap_or_else(|| crate::home::home_folder().join(usual))
+}
+
+fn given_in(variable: &str) -> Option<PathBuf> {
+    std::env::var_os(variable).map(PathBuf::from)
 }

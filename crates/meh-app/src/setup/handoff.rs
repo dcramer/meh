@@ -70,6 +70,7 @@ impl Shell {
     ) {
         let Some(link) = self.link(cx) else { return };
         let profile = self.signing_in_again();
+        let site = &about(harness).site;
         let command = for_worker::SignIn { harness, profile };
         let asked = link.ask_worker(worker, command);
         self.ask_either(asked, window, cx, move |shell, id, window, cx| {
@@ -81,7 +82,7 @@ impl Shell {
             cx.observe_in(&terminal, window, move |shell, terminal, window, cx| {
                 if terminal.read(cx).closed {
                     if !std::mem::replace(&mut over, true) {
-                        let complaint = find_complaint(&terminal.read(cx).text_shown());
+                        let complaint = find_complaint(site, &terminal.read(cx).text_shown());
                         done(shell, complaint, window, cx);
                     }
                 } else {
@@ -92,7 +93,7 @@ impl Shell {
             .detach();
             let handoff = Handoff {
                 terminal,
-                site: &about(harness).site,
+                site,
                 page: None,
                 code: None,
                 sent: false,
@@ -217,25 +218,28 @@ fn find_code(text: &str) -> Option<String> {
     text.split_whitespace().find(is_code).map(str::to_owned)
 }
 
-fn find_complaint(text: &str) -> Option<String> {
-    let starts = [
-        "Couldn't log in: ",
-        "Error logging in",
-        "error: ",
-        "failed to ",
-    ];
-    let at = starts.iter().filter_map(|start| text.rfind(start)).max()?;
+const ANY_PROGRAM_SAYS: [&str; 2] = ["error: ", "failed to "];
+
+fn find_complaint(site: &Site, text: &str) -> Option<String> {
+    let starts = site.refuses_with.iter().chain(&ANY_PROGRAM_SAYS);
+    let at = starts.filter_map(|start| text.rfind(start)).max()?;
     let said = text[at..].split_whitespace().collect::<Vec<_>>().join(" ");
-    Some(said.trim_start_matches("Couldn't log in: ").to_owned())
+    let its = site.refuses_with.iter().filter(|its| its.ends_with(": "));
+    let bare = its.filter_map(|its| said.strip_prefix(its)).next();
+    Some(bare.unwrap_or(&said).to_owned())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{find_complaint, find_link};
+    use super::find_link;
     use meh_proto::profile::Harness;
 
     fn read(harness: Harness, shown: &str) -> Option<(String, Option<String>)> {
         super::read(&super::about(harness).site, shown)
+    }
+
+    fn find_complaint(harness: Harness, shown: &str) -> Option<String> {
+        super::find_complaint(&super::about(harness).site, shown)
     }
 
     #[test]
@@ -295,9 +299,14 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_code_says_so_in_claudes_words() {
+    fn a_refused_code_says_so_in_the_agents_own_words() {
         let shown = "Paste code here if prompted > Couldn't log in: That code wasn't accepted.\n";
-        assert_eq!(find_complaint(shown).unwrap(), "That code wasn't accepted.");
-        assert_eq!(find_complaint("Logged in."), None);
+        let complaint = |shown| find_complaint(Harness::ClaudeCode, shown);
+        assert_eq!(complaint(shown).unwrap(), "That code wasn't accepted.");
+        assert_eq!(complaint("Logged in."), None);
+        let shown = "Error logging in with device code: it expired\n";
+        let complaint = find_complaint(Harness::Codex, shown);
+        assert_eq!(complaint.as_deref(), Some(shown.trim()));
+        assert_eq!(find_complaint(Harness::ClaudeCode, shown), None);
     }
 }

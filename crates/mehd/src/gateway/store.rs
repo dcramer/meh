@@ -608,6 +608,7 @@ mod tests {
 
         let profile = ProfileId::made_at(1);
         let reading = Reading {
+            name: None,
             limit: "codex".into(),
             window: "5h".into(),
             used_percent: 29.,

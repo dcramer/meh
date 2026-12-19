@@ -1,18 +1,19 @@
 use super::guarded::{Chosen, Guard};
+use crate::harness::{
+    on_device,
+    servers::{self, Known, OwnSettings, Server},
+};
 use meh_link::{
     api::{FoundServer, Lent},
     shared::McpServer,
 };
-use meh_proto::id::ProjectId;
-use serde_json::{Map, Value};
+use meh_proto::{id::ProjectId, profile::Harness};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
-const CLAUDE_CODE: &str = FoundServer::CLAUDE_CODE;
-const CODEX: &str = FoundServer::CODEX;
 const IN_REPOSITORY: &str = FoundServer::IN_REPOSITORY;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -23,72 +24,54 @@ pub struct Found {
 
 #[derive(Default)]
 pub struct Places {
-    pub claude: Vec<PathBuf>,
-    pub codex: Vec<PathBuf>,
-    pub checkouts: BTreeMap<ProjectId, PathBuf>,
+    settings: Vec<(Harness, OwnSettings)>,
+    checkouts: BTreeMap<ProjectId, PathBuf>,
 }
 
 impl Places {
     pub fn of_the_agents(
-        home: &Path,
-        given: Vec<PathBuf>,
+        user: &Path,
+        own: impl IntoIterator<Item = (Harness, PathBuf)>,
         checkouts: &BTreeMap<ProjectId, PathBuf>,
     ) -> Self {
-        let own = |usual: PathBuf, file: &str| {
-            let given = given.iter().map(|folder| folder.join(file));
-            std::iter::once(usual).chain(given).collect()
-        };
+        let usual = Harness::ALL.map(|of| (of, None));
+        let own = own.into_iter().map(|(of, folder)| (of, Some(folder)));
+        let settings = usual.into_iter().chain(own).filter_map(|(of, folder)| {
+            Some((of, on_device(of).own_settings(user, folder.as_deref())?))
+        });
         Self {
-            claude: own(home.join(".claude.json"), ".claude.json"),
-            codex: own(home.join(".codex/config.toml"), "config.toml"),
+            settings: settings.collect(),
             checkouts: checkouts.clone(),
         }
     }
 
     pub fn worked_in(&self, guard: &Guard) -> BTreeSet<PathBuf> {
-        let open = |file: &PathBuf| guard.opens(file, &Chosen::NOTHING);
-        let claude = self.claude.iter().filter_map(open);
-        let codex = self.codex.iter().filter_map(open);
-        let settings = claude
-            .map(|file| read_json(&file))
-            .chain(codex.map(|file| read_toml(&file)));
-        let folders = settings.flat_map(|settings| {
-            let projects = settings["projects"].as_object();
-            let named = projects.into_iter().flat_map(Map::keys);
-            named.map(PathBuf::from).collect::<Vec<_>>()
-        });
+        let read = |(_, its): &(Harness, OwnSettings)| {
+            let file = guard.opens(&its.file, &Chosen::NOTHING)?;
+            Some((its.read)(&text_of(&file)).in_folders.into_keys())
+        };
+        let folders = self.settings.iter().filter_map(read).flatten();
         folders.filter(|folder| folder.is_absolute()).collect()
     }
 
     pub fn look(&self) -> Vec<Found> {
         let mut all = vec![];
-        for file in &self.claude {
-            let settings = read_json(file);
-            add(&mut all, &settings["mcpServers"], CLAUDE_CODE, None, claude);
+        for (of, its) in &self.settings {
+            let Known {
+                servers,
+                mut in_folders,
+            } = (its.read)(&text_of(&its.file));
+            let from = FoundServer::settings_of(*of);
+            add(&mut all, servers, &from, None);
             for (project, folder) in &self.checkouts {
-                let its = &settings["projects"][folder.to_string_lossy().as_ref()];
-                add(
-                    &mut all,
-                    &its["mcpServers"],
-                    CLAUDE_CODE,
-                    Some(*project),
-                    claude,
-                );
+                let its = in_folders.remove(folder).unwrap_or_default();
+                add(&mut all, its, &from, Some(*project));
             }
         }
-        for file in &self.codex {
-            let settings = read_toml(file);
-            add(&mut all, &settings["mcp_servers"], CODEX, None, codex);
-        }
         for (project, folder) in &self.checkouts {
-            let settings = read_json(&folder.join(IN_REPOSITORY));
-            add(
-                &mut all,
-                &settings["mcpServers"],
-                IN_REPOSITORY,
-                Some(*project),
-                claude,
-            );
+            let settings = serde_json::from_str(&text_of(&folder.join(IN_REPOSITORY)));
+            let its = servers::all_in_json(&settings.unwrap_or_default());
+            add(&mut all, its, IN_REPOSITORY, Some(*project));
         }
         let mut seen = BTreeSet::new();
         all.retain(|found| seen.insert(found.is.id.clone()));
@@ -96,36 +79,23 @@ impl Places {
     }
 }
 
-fn read_json(file: &Path) -> Value {
-    let text = std::fs::read(file).unwrap_or_default();
-    serde_json::from_slice(&text).unwrap_or_default()
+fn text_of(file: &Path) -> String {
+    std::fs::read_to_string(file).unwrap_or_default()
 }
 
-fn read_toml(file: &Path) -> Value {
-    let text = std::fs::read_to_string(file).unwrap_or_default();
-    toml::from_str(&text).unwrap_or_default()
-}
-
-type Read = (McpServer, BTreeMap<String, String>);
-
-fn add(
-    all: &mut Vec<Found>,
-    servers: &Value,
-    from: &str,
-    project: Option<ProjectId>,
-    read: fn(&Value) -> Option<Read>,
-) {
-    let named: BTreeMap<_, _> = servers.as_object().into_iter().flatten().collect();
-    for (name, entry) in named {
-        let Some((server, secrets)) = read(entry).filter(|(server, _)| !is_meh(server)) else {
-            continue;
-        };
+fn add(all: &mut Vec<Found>, servers: Vec<Server>, from: &str, project: Option<ProjectId>) {
+    for Server {
+        name,
+        server,
+        secrets,
+    } in servers
+    {
         let has_a_value = |name: &String| secrets.get(name).is_some_and(|its| !its.is_empty());
         let mut unset = names(&server);
         unset.retain(|name| !has_a_value(name));
         let is = FoundServer {
-            id: id(name, &server, project),
-            name: name.clone(),
+            id: id(&name, &server, project),
+            name,
             server,
             from: from.to_owned(),
             project,
@@ -150,76 +120,6 @@ fn id(name: &str, server: &McpServer, project: Option<ProjectId>) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
-}
-
-fn is_meh(server: &McpServer) -> bool {
-    let McpServer::Command { command, args, .. } = server else {
-        return false;
-    };
-    let program = Path::new(command).file_name();
-    program.is_some_and(|name| name == "meh" || name == "mehd")
-        && args.first().is_some_and(|first| first == "mcp")
-}
-
-fn text(entry: &Value, key: &str) -> Option<String> {
-    entry[key].as_str().map(str::to_owned)
-}
-
-fn texts(map: &Value) -> BTreeMap<String, String> {
-    let all = map.as_object().into_iter().flat_map(Map::iter);
-    all.filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_owned())))
-        .collect()
-}
-
-fn command(entry: &Value) -> Option<Read> {
-    let args = entry["args"].as_array().into_iter().flatten();
-    let environment = texts(&entry["env"]);
-    let server = McpServer::Command {
-        command: text(entry, "command")?,
-        args: args
-            .filter_map(|arg| arg.as_str().map(str::to_owned))
-            .collect(),
-        secrets: environment.keys().cloned().collect(),
-    };
-    Some((server, environment))
-}
-
-fn address(url: String, headers: BTreeMap<String, String>, unknown: Vec<(String, String)>) -> Read {
-    let own = headers.keys().map(|name| (name.clone(), name.clone()));
-    let server = McpServer::Http {
-        url,
-        secrets: own.chain(unknown).collect(),
-        sign_in: false,
-    };
-    (server, headers)
-}
-
-fn without_references((server, mut secrets): Read) -> Read {
-    secrets.retain(|_, value| !value.contains("${"));
-    (server, secrets)
-}
-
-fn claude(entry: &Value) -> Option<Read> {
-    let read = match text(entry, "url") {
-        Some(_) if entry["type"] == "sse" => return None,
-        Some(url) => address(url, texts(&entry["headers"]), vec![]),
-        None => command(entry)?,
-    };
-    Some(without_references(read))
-}
-
-fn codex(entry: &Value) -> Option<Read> {
-    if entry["enabled"] == false {
-        return None;
-    }
-    let Some(url) = text(entry, "url") else {
-        return command(entry);
-    };
-    let named = texts(&entry["env_http_headers"]);
-    let token = text(entry, "bearer_token_env_var");
-    let token = token.map(|name| ("Authorization".to_owned(), name));
-    let unknown = named.into_iter().chain(token).collect();
-    Some(address(url, texts(&entry["http_headers"]), unknown))
 }
 
 #[cfg(test)]
@@ -263,11 +163,12 @@ mod tests {
             .iter()
             .map(|it| (&*it.is.name, &*it.is.from, it.is.project))
             .collect();
+        let [claude, codex] = [Harness::ClaudeCode, Harness::Codex].map(FoundServer::settings_of);
         let expected = [
-            ("docs", CLAUDE_CODE, None),
-            ("github", CLAUDE_CODE, None),
-            ("logs", CLAUDE_CODE, Some(project)),
-            ("search", CODEX, None),
+            ("docs", &*claude, None),
+            ("github", &claude, None),
+            ("logs", &claude, Some(project)),
+            ("search", &codex, None),
             ("postgres", IN_REPOSITORY, Some(project)),
         ];
         assert_eq!(summary, expected);

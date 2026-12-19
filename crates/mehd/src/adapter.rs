@@ -97,6 +97,9 @@ pub trait Agent: Send + Sync {
     fn can_rest(&self) -> bool {
         false
     }
+    fn can_make_way(&self) -> bool {
+        self.can_rest()
+    }
     fn is_outdated(&self) -> bool {
         false
     }

@@ -148,6 +148,7 @@ mod tests {
 
     fn reading(window: &str, used_percent: f64) -> Reading {
         Reading {
+            name: None,
             limit: String::new(),
             window: window.into(),
             used_percent,

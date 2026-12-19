@@ -880,12 +880,14 @@ pub struct FoundServer {
 }
 
 impl FoundServer {
-    pub const CLAUDE_CODE: &str = "Claude Code's settings";
-    pub const CODEX: &str = "Codex's settings";
     pub const IN_REPOSITORY: &str = ".mcp.json";
 
+    pub fn settings_of(harness: Harness) -> String {
+        format!("{}'s settings", harness.name())
+    }
+
     pub fn is_from_own_settings(&self) -> bool {
-        [Self::CLAUDE_CODE, Self::CODEX].contains(&&*self.from)
+        self.from != Self::IN_REPOSITORY
     }
 }
 
@@ -1340,6 +1342,22 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(older.handouts, None);
+    }
+
+    #[test]
+    fn a_profile_only_a_newer_meh_knows_is_left_out_and_the_rest_is_read() {
+        let key = serde_json::json!({"type": "api_key", "ends": "1234"});
+        let profile = |harness: &str, account: &serde_json::Value| serde_json::json!({"name": harness, "harness": harness, "account": account});
+        let known = ProfileId::made_at(1);
+        let mut index = serde_json::to_value(Index::default()).unwrap();
+        index["state"]["profiles"] = serde_json::json!({
+            known.to_string(): profile("codex", &key),
+            ProfileId::made_at(2).to_string(): profile("from_later", &key),
+            ProfileId::made_at(3).to_string(): profile("codex", &serde_json::json!({"type": "from_later"})),
+        });
+        let read: Index = serde_json::from_value(index).unwrap();
+        let left: Vec<_> = read.state.profiles.into_keys().collect();
+        assert_eq!(left, [known]);
     }
 
     #[test]

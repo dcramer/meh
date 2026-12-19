@@ -1,4 +1,7 @@
-use super::{KeyCheck, Runs, Shop, SignOfASignIn, Source, Starting, folder_from};
+use super::{
+    KeyCheck, Runs, Shop, SignOfASignIn, Source, Starting, folder_from, given_in,
+    servers::{self, Known, OwnSettings, address, command, text, texts},
+};
 use crate::{
     adapter::{
         Inspected, Looks, NotStarted, Reply, Running, SignIn,
@@ -14,10 +17,14 @@ use crate::{
     process::{Process, pipes},
     rpc::{self, Incoming, Peer},
 };
-use meh_link::release::Version;
+use meh_link::{release::Version, shared::McpServer};
 use meh_proto::{profile::Harness, skills::Skill};
 use reqwest::Client;
-use std::path::{Path, PathBuf};
+use serde_json::Value;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 use tokio::sync::mpsc;
 
 const HOME: &str = "CODEX_HOME";
@@ -54,6 +61,13 @@ impl super::OnDevice for OnDevice {
 
     fn settings_folder(&self) -> PathBuf {
         folder_from(HOME, ".codex")
+    }
+
+    fn own_settings(&self, user: &Path, own: Option<&Path>) -> Option<OwnSettings> {
+        Some(OwnSettings {
+            file: settings_file(user, own.map(Path::to_owned).or_else(|| given_in(HOME))),
+            read: known_servers,
+        })
     }
 
     fn sign_in(&self) -> &'static [&'static str] {
@@ -98,6 +112,36 @@ impl super::OnDevice for OnDevice {
             .filter(its)
             .collect()
     }
+}
+
+fn settings_file(user: &Path, folder: Option<PathBuf>) -> PathBuf {
+    folder
+        .unwrap_or_else(|| user.join(".codex"))
+        .join("config.toml")
+}
+
+fn known_servers(settings: &str) -> Known {
+    let settings: Value = toml::from_str(settings).unwrap_or_default();
+    Known {
+        servers: servers::all(&settings["mcp_servers"], read_server),
+        in_folders: servers::folders(&settings)
+            .map(|(folder, _)| (folder, vec![]))
+            .collect(),
+    }
+}
+
+fn read_server(entry: &Value) -> Option<(McpServer, BTreeMap<String, String>)> {
+    if entry["enabled"] == false {
+        return None;
+    }
+    let Some(url) = text(entry, "url") else {
+        return command(entry);
+    };
+    let named = texts(&entry["env_http_headers"]);
+    let token = text(entry, "bearer_token_env_var");
+    let token = token.map(|name| ("Authorization".to_owned(), name));
+    let unknown = named.into_iter().chain(token).collect();
+    Some(address(url, texts(&entry["http_headers"]), unknown))
 }
 
 fn has_another_way_in(config: &str) -> bool {
@@ -258,7 +302,17 @@ impl Runs for Runner {
 
 #[cfg(test)]
 mod tests {
-    use super::has_another_way_in;
+    use super::{has_another_way_in, settings_file};
+    use std::path::Path;
+
+    #[test]
+    fn its_settings_are_where_its_variable_says() {
+        let user = Path::new("/home/dana");
+        let usual = settings_file(user, None);
+        assert_eq!(usual, Path::new("/home/dana/.codex/config.toml"));
+        let moved = settings_file(user, Some("/work/codex".into()));
+        assert_eq!(moved, Path::new("/work/codex/config.toml"));
+    }
 
     #[test]
     fn one_thats_set_up_without_its_own_sign_in_is_noticed() {

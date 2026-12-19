@@ -3,7 +3,7 @@ use crate::{
     adapter::{
         Inspected, Looks, NotSignedIn, NotStarted, Reply, Running, SignIn,
         acp::SIGN_IN_NEEDED,
-        acp_session::{self, Antigravity, Meh, Options, Session, SessionError},
+        acp_session::{self, Antigravity, Made, Meh, Options, Session, SessionError},
         sessions::{self, Search, starts_with},
         skills::in_packs,
         terms,
@@ -81,16 +81,55 @@ impl super::OnDevice for OnDevice {
 #[derive(Default)]
 pub struct Runner;
 
-type Spare = (Process, Peer, mpsc::UnboundedReceiver<Incoming>);
+struct Spare {
+    process: Option<Process>,
+    peer: Peer,
+    settings: PathBuf,
+    session: Made,
+}
 
-fn spare(shop: &Shop, sign_in: &SignIn) -> Result<Spare, String> {
-    let here = std::env::temp_dir();
-    let program = shop.programs.ready(HARNESS)?;
-    let mut process = acp_session::spawn(&program, sign_in, &here, None)
-        .map_err(|e| format!("couldn't start Antigravity: {e}"))?;
-    let (stdout, stdin) = pipes(&mut process)?;
-    let (peer, incoming) = rpc::connect(stdout, stdin, Some(terms::ANTIGRAVITY));
-    Ok((Process::new(process), peer, incoming))
+impl Spare {
+    fn start(
+        shop: &Shop,
+        sign_in: &SignIn,
+    ) -> Result<(Self, mpsc::UnboundedReceiver<Incoming>), String> {
+        let here = std::env::temp_dir();
+        let program = shop.programs.ready(HARNESS)?;
+        let mut process = acp_session::spawn(&program, sign_in, &here, None)
+            .map_err(|e| format!("couldn't start Antigravity: {e}"))?;
+        let (stdout, stdin) = pipes(&mut process)?;
+        let (peer, incoming) = rpc::connect(stdout, stdin, Some(terms::ANTIGRAVITY));
+        let spare = Self {
+            process: Some(Process::new(process)),
+            peer,
+            settings: sign_in.settings_folder(HARNESS),
+            session: Made::new(),
+        };
+        Ok((spare, incoming))
+    }
+
+    fn leaves_nothing(&mut self) -> impl Future<Output = ()> + Send + use<> {
+        let process = self.process.take();
+        let (settings, session) = (self.settings.clone(), self.session.take());
+        async move {
+            if let Some(process) = process {
+                process.end().await;
+            }
+            if let Some(session) = session {
+                sessions::forget(HARNESS, &settings, &session);
+            }
+        }
+    }
+}
+
+impl Drop for Spare {
+    fn drop(&mut self) {
+        if self.process.is_some()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            runtime.spawn(self.leaves_nothing());
+        }
+    }
 }
 
 impl Runs for Runner {
@@ -135,17 +174,14 @@ impl Runs for Runner {
 
     fn inspect<'a>(&'a self, shop: &'a Shop, sign_in: &'a SignIn) -> Reply<'a, Inspected> {
         Box::pin(async move {
-            let (process, peer, _incoming) = spare(shop, sign_in)?;
+            let (mut spare, _incoming) = Spare::start(shop, sign_in)?;
             let read = async {
-                acp_session::initialize(&peer, sign_in).await?;
-                acp_session::inspect(&peer, sign_in).await
+                acp_session::initialize(&spare.peer, sign_in).await?;
+                acp_session::inspect(&spare.peer, sign_in, &spare.session).await
             };
-            let (account, models, session) = read.await.map_err(|error| error.to_string())?;
-            process.end().await;
-            if let Some(session) = session {
-                sessions::forget(HARNESS, &sign_in.settings_folder(HARNESS), &session);
-            }
-            Ok((account, models))
+            let found = read.await.map_err(|error| error.to_string());
+            spare.leaves_nothing().await;
+            found
         })
     }
 
@@ -160,15 +196,14 @@ impl Runs for Runner {
         asked: &'a str,
     ) -> Reply<'a, String> {
         Box::pin(async move {
-            let (process, peer, incoming) = spare(shop, sign_in)?;
+            let (mut spare, incoming) = Spare::start(shop, sign_in)?;
             let asking = async {
-                acp_session::initialize(&peer, sign_in).await?;
-                acp_session::ask_once(&peer, incoming, asked).await
+                acp_session::initialize(&spare.peer, sign_in).await?;
+                acp_session::ask_once(&spare.peer, incoming, asked, &spare.session).await
             };
-            let (said, session) = asking.await.map_err(|error| error.to_string())?;
-            process.end().await;
-            sessions::forget(HARNESS, &sign_in.settings_folder(HARNESS), &session);
-            Ok(said)
+            let said = asking.await.map_err(|error| error.to_string());
+            spare.leaves_nothing().await;
+            said
         })
     }
 
@@ -180,5 +215,34 @@ impl Runs for Runner {
                 .header("x-goog-api-key", key),
             refused_with: &[400, 401, 403],
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::{io::duplex, process::Command};
+
+    const SESSION: &str = "ec33ebf9-0cba-4100-8142-c61503f6c587";
+
+    #[tokio::test]
+    async fn a_session_nobody_asked_for_is_gone_even_when_the_answer_never_came() {
+        let settings = std::env::temp_dir().join(format!("meh-agy-{:x}", rand::random::<u64>()));
+        let kept = settings.join("antigravity-cli/conversations");
+        std::fs::create_dir_all(&kept).unwrap();
+        let file = kept.join(format!("{SESSION}.db"));
+        std::fs::write(&file, "").unwrap();
+        let process = Command::new("sleep").arg("60").process_group(0).spawn();
+        let (ours, _theirs) = duplex(64);
+        let (reader, writer) = tokio::io::split(ours);
+        let spare = Spare {
+            process: Some(Process::new(process.unwrap())),
+            peer: rpc::connect(reader, writer, Some(terms::ANTIGRAVITY)).0,
+            settings: settings.clone(),
+            session: SESSION.to_owned().into(),
+        };
+        drop(spare);
+        meh_testing::until(async || file.exists(), |is_there| !is_there).await;
+        std::fs::remove_dir_all(settings).unwrap();
     }
 }

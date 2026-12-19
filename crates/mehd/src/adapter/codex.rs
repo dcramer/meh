@@ -200,6 +200,7 @@ impl Translator {
             let name = window_name(minutes);
             let reading = Reading {
                 limit: limit.clone(),
+                name: snapshot["limitName"].as_str().map(str::to_owned),
                 window: name.clone(),
                 used_percent,
                 resets_at_ms: window["resetsAt"].as_u64().map(|s| s * 1000),
@@ -734,6 +735,18 @@ mod tests {
             cut_off: None,
         };
         assert_eq!(out_of_room(&mut codex)[0], Output::Event(paused));
+    }
+
+    #[test]
+    fn a_limit_of_its_own_has_the_name_codex_gives_it() {
+        let limits = json!({"rateLimits": {"limitId": "codex_1", "limitName": "GPT-5.9-Codex-Spark",
+            "primary": {"usedPercent": 40, "windowDurationMins": 300, "resetsAt": NOW}}});
+        let output = codex().notification("account/rateLimits/updated", &limits, NOW);
+        let [Output::Quota(readings)] = &output[..] else {
+            panic!("{output:?}")
+        };
+        assert_eq!(readings[0].limit, "codex_1");
+        assert_eq!(readings[0].limit_name(), "GPT-5.9-Codex-Spark");
     }
 
     #[test]
