@@ -43,7 +43,15 @@ pub enum WaitsForYou {
 
 impl WaitsForYou {
     pub fn needs_a_person(self) -> bool {
-        matches!(self, Self::YouStoppedIt | Self::OutOfTurns)
+        match self {
+            Self::YouStoppedIt | Self::OutOfTurns => true,
+            Self::AThreadStoppedIt
+            | Self::Failed
+            | Self::CutOff
+            | Self::NoRoom
+            | Self::Archived
+            | Self::Unknown => false,
+        }
     }
 }
 
@@ -99,6 +107,8 @@ pub struct Summary {
     pub unread: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unread_because: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shown_unread: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trying: Option<Trying>,
     #[serde(default, skip_serializing_if = "Notes::is_empty")]
@@ -179,6 +189,7 @@ impl Summary {
             notes: Notes::new(),
             unread: None,
             unread_because: None,
+            shown_unread: None,
         })
     }
 
@@ -272,8 +283,7 @@ impl Summary {
                 }
                 let says_something = *end != TurnEnd::Interrupted && self.question.is_none();
                 if says_something && self.parent.is_none() {
-                    self.unread = Some(event.seq);
-                    self.unread_because = None;
+                    self.is_unread_from(event.seq, None);
                 }
                 self.usage.add(&usage.all);
             }
@@ -282,10 +292,11 @@ impl Summary {
                 self.restored = false;
             }
             EventKind::Pinned { pinned } => self.pinned = *pinned,
-            EventKind::Unread { unread, because } => {
-                self.unread = unread.then_some(event.seq);
-                self.unread_because.clone_from(because);
-            }
+            EventKind::Unread {
+                unread: true,
+                because,
+            } => self.is_unread_from(event.seq, because.clone()),
+            EventKind::Unread { unread: false, .. } => self.read(),
             EventKind::Trying { folder, agreed } => {
                 let before = self.trying.take();
                 let folder = folder.clone().filter(|_| self.archived.is_none());
@@ -403,6 +414,18 @@ impl Summary {
         if self.sign_in.is_none() {
             self.waiting_since_ms = None;
         }
+    }
+
+    pub fn note_what_shows(&mut self) {
+        if self.is_unread() {
+            self.shown_unread = self.unread;
+        }
+    }
+
+    fn is_unread_from(&mut self, seq: u64, because: Option<String>) {
+        let was_shown = self.unread == self.shown_unread;
+        let untold = self.unread_because.take().filter(|_| !was_shown);
+        (self.unread, self.unread_because) = (Some(seq), because.or(untold));
     }
 
     fn read(&mut self) {

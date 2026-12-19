@@ -624,6 +624,7 @@ impl Store {
 fn write(db: &Connection, thread: ThreadId, at_ms: u64, change: &Change) -> Result<Written> {
     let mut summary = read_summary(db, thread)?.ok_or(StoreError::NoThread)?;
     let before = summary.clone();
+    summary.note_what_shows();
     let mut events = vec![];
     for kind in &change.events {
         events.push(add(db, thread, &mut summary, at_ms, kind.clone())?);

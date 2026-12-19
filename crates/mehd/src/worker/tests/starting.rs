@@ -269,6 +269,85 @@ async fn an_agent_that_dies_before_its_told_anything_failed_to_start() {
     assert_eq!(summary.waits_for_you, Some(Failed));
 }
 
+fn says_the_account_is_signed_out(updates: &mut broadcast::Receiver<Update>) -> bool {
+    std::iter::from_fn(|| updates.try_recv().ok())
+        .any(|update| matches!(update, Update::SignIn { works: false, .. }))
+}
+
+#[tokio::test]
+async fn an_agent_that_began_to_start_before_someone_signed_in_starts_again() {
+    let mut bench = Bench::new();
+    let mut updates = bench.worker.updates();
+    let thread = bench.thread_that_starts().await;
+    bench.worker.signed_in(BTreeSet::from([bench.profile]));
+    bench.at_that_moment(Meanwhile::NeedsASignIn);
+    bench.is_starting(2).await;
+    assert_eq!(bench.doing(thread), Doing::Starting);
+    bench.at_that_moment(Meanwhile::Succeeds);
+    bench.started().await;
+    assert_eq!(bench.fake.heard(), ["send one"]);
+    assert_eq!(bench.times(thread, needs_sign_in), 0);
+    assert!(!says_the_account_is_signed_out(&mut updates));
+}
+
+#[tokio::test]
+async fn an_agent_that_starts_again_after_a_sign_in_can_still_need_one() {
+    let mut bench = Bench::new();
+    let mut updates = bench.worker.updates();
+    bench.thread_that_starts().await;
+    bench.worker.signed_in(BTreeSet::from([bench.profile]));
+    bench.at_that_moment(Meanwhile::NeedsASignIn);
+    bench.is_starting(2).await;
+    bench.at_that_moment(Meanwhile::NeedsASignIn);
+    bench.until(needs_sign_in).await;
+    bench.is_settled().await;
+    assert_eq!(bench.launches().len(), 2);
+    assert!(says_the_account_is_signed_out(&mut updates));
+}
+
+#[tokio::test]
+async fn a_sign_in_while_nothing_can_be_written_down_still_counts() {
+    let bench = Bench::new();
+    let mut updates = bench.worker.updates();
+    bench.thread_that_starts().await;
+    let locked = Arc::new(AtomicBool::new(true));
+    let is_still = locked.clone();
+    let breaks = move || is_still.load(Ordering::SeqCst).then(is_locked);
+    let store = &bench.worker.shared.store;
+    store.with(|store| store.breaks_when(Box::new(breaks)));
+    bench.at_that_moment(Meanwhile::NeedsASignIn);
+    bench.is_settled().await;
+    bench.worker.signed_in(BTreeSet::from([bench.profile]));
+    bench.is_settled().await;
+    bench.starts_at_once();
+    locked.store(false, Ordering::SeqCst);
+    bench.writes_again().await;
+    assert_eq!(bench.fake.heard(), ["send one"]);
+    assert!(!says_the_account_is_signed_out(&mut updates));
+}
+
+#[tokio::test]
+async fn an_agent_that_started_with_an_older_sign_in_tries_the_newer_one() {
+    let mut bench = Bench::new();
+    let mut updates = bench.worker.updates();
+    let thread = bench.thread_that_starts().await;
+    bench.worker.signed_in(BTreeSet::from([bench.profile]));
+    bench.at_that_moment(Meanwhile::Succeeds);
+    bench.started().await;
+    bench.starts_at_once();
+    sign_in_dies(&bench);
+    bench.started().await;
+    let summary = bench.worker.summary(thread).unwrap();
+    assert_eq!((summary.sign_in, bench.launches().len()), (None, 2));
+    assert!(!says_the_account_is_signed_out(&mut updates));
+
+    sign_in_dies(&bench);
+    bench.until(needs_sign_in).await;
+    bench.is_settled().await;
+    assert_eq!(bench.launches().len(), 2, "that was the newest");
+    assert!(says_the_account_is_signed_out(&mut updates));
+}
+
 #[tokio::test]
 async fn deleting_a_thread_whose_agent_starts_ends_it() {
     let bench = Bench::new();

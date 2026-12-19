@@ -7,7 +7,9 @@ pub(super) mod inbox;
 pub(super) mod process;
 mod pull_requests;
 mod resting;
+mod signing_in;
 pub(super) mod starting_over;
+mod words;
 mod writing;
 
 use super::{Ask, Command, Result, Shared, Update, WorkerError, plans, slots::Slot};
@@ -80,6 +82,7 @@ impl Shared {
             starts_anyway: false,
             traced: Traced::default(),
             tries_again: false,
+            tried_sign_in: 0,
             unsaved: None,
             looks: None,
             handed,
@@ -162,6 +165,7 @@ pub(super) struct Actor {
     starts_anyway: bool,
     traced: Traced,
     tries_again: bool,
+    tried_sign_in: u64,
     unsaved: Option<Unsaved>,
     looks: Option<bool>,
     handed: Vec<String>,
@@ -379,12 +383,6 @@ impl Actor {
                 }
             }
             Command::Renew => self.process.gets_new_tools(),
-            Command::SignedIn => {
-                if self.summary.sign_in.is_some() {
-                    self.tries_again = true;
-                    self.resume(GoesOn::SignedIn);
-                }
-            }
             Command::Ask {
                 question,
                 choices,
@@ -554,7 +552,6 @@ impl Actor {
         }
         if !runs_elsewhere && !is_native {
             local.wakes = 0;
-            local.next_turn_is_free = true;
             local.new_task_is_settled |= offer.is_some();
         }
         let id = items::answer(question);
@@ -943,14 +940,6 @@ impl Actor {
             return GoesOn::LimitMayBeOver;
         }
         GoesOn::LimitIsOver
-    }
-
-    fn signed_out(&self) -> EventKind {
-        let profile = self.summary.profile;
-        let name = self.shared.name.lock().unwrap().clone();
-        let text = self.shared.launcher.sign_in_words(profile, &name);
-        let told = self.shared.signed_out.lock().unwrap().contains(&profile);
-        EventKind::SignInNeeded { text, told }
     }
 
     fn resume(&mut self, why: GoesOn) {

@@ -122,7 +122,9 @@ fn what_holds(why: Option<WaitsForYou>) -> String {
         Some(WaitsForYou::AThreadStoppedIt) => "It was stopped",
         Some(WaitsForYou::CutOff) => "It kept being cut off",
         Some(WaitsForYou::NoRoom) => "The disk was full",
-        Some(_) => "It couldn't go on",
+        Some(WaitsForYou::Failed | WaitsForYou::Archived | WaitsForYou::Unknown) => {
+            "It couldn't go on"
+        }
     };
     let who = match why.is_none_or(WaitsForYou::needs_a_person) {
         true => "they write",

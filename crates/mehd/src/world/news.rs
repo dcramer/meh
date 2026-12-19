@@ -685,6 +685,19 @@ async fn a_subthread_deleted_on_another_device_was_stopped() {
 }
 
 #[tokio::test]
+async fn a_subthread_that_ends_keeps_the_reason_you_should_look() {
+    let its = Family::new().await;
+    let why = "maria asked for changes on #65.".to_owned();
+    let noted = its.worker().unread_because(its.child, why.clone());
+    noted.await.unwrap();
+    its.ends().await;
+    its.world.settles().await;
+    let summary = its.worker().summary(its.child).unwrap();
+    assert!(summary.is_unread());
+    assert_eq!(summary.unread_because, Some(why));
+}
+
+#[tokio::test]
 async fn a_subthread_is_unread_if_its_parent_rests_and_doesnt_wait_for_it() {
     let its = Family::new().await;
     let is_unread = || its.worker().summary(its.child).unwrap().unread.is_some();

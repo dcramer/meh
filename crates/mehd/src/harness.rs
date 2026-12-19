@@ -67,6 +67,10 @@ pub trait OnDevice: Sync {
         false
     }
 
+    fn shows_plans_with(&self) -> Option<&'static str> {
+        None
+    }
+
     fn records(&self, search: &Search, folder: &Path, session: &str) -> Vec<PathBuf>;
     fn leftovers(&self, _: &Search, _folder: &Path, _session: &str) -> Vec<PathBuf> {
         vec![]

@@ -1,14 +1,15 @@
 use super::{
     Actor,
     inbox::{now_waits_for_you, wrote},
-    writing::{didnt_get, failed, stopped},
+    words::MAY_BE_KNOWN,
+    writing::{didnt_get, failed},
 };
 use crate::{
     adapter::{NotSent, new_uuid},
     notes::note,
     store::{
         Change, Local, StoreError,
-        inbox::{Body, Id, Item, ItemChange, MAY_BE_KNOWN, NewItem, PAST, past},
+        inbox::{Body, Id, Item, ItemChange, NewItem, PAST, past},
     },
     worker::{Result, Update, WorkerError},
 };
@@ -395,6 +396,7 @@ impl Actor {
         let (first, anew) = (self.how_to_launch(&first), self.how_to_launch(&anew));
         let launcher = self.shared.launcher.clone();
         let _in_its_turn = self.traced.span().entered();
+        self.tried_sign_in = self.newest_sign_in();
         self.process.launch(launcher, first, anew);
     }
 
@@ -412,15 +414,6 @@ impl Actor {
         self.happened(Change {
             events: vec![failed(error)],
             local: Some(local),
-            ..Change::default()
-        });
-    }
-
-    pub(super) fn start_unheard(&mut self) {
-        self.tries_again = false;
-        let signed_out = self.signed_out();
-        self.happened(Change {
-            events: vec![EventKind::TurnStarted, signed_out, stopped()],
             ..Change::default()
         });
     }
@@ -449,14 +442,28 @@ impl Actor {
     }
 
     fn may_be_known(&self, item: &Item, going: &Going) -> bool {
-        let is_news = matches!(item.body, Body::Over { .. } | Body::WaitOver { .. });
+        let is_news = match item.body {
+            Body::Over { .. } | Body::WaitOver { .. } => true,
+            Body::WaitCancelled { .. }
+            | Body::Message { .. }
+            | Body::Answer { .. }
+            | Body::PullRequest { .. }
+            | Body::GoOn { .. }
+            | Body::Lost { .. }
+            | Body::Setup { .. }
+            | Body::Emptied
+            | Body::App { .. }
+            | Body::Note { .. }
+            | Body::Past { .. } => false,
+        };
         let says_nothing_else = !going.carries_on();
         item.is_doubtful && (is_news || says_nothing_else)
     }
 
     fn words_of(&self, items: &[Item], going: &Going) -> Vec<String> {
+        let harness = self.shared.launcher.harness(self.summary.profile);
         let words = items.iter().map(|item| {
-            let mut words = item.words();
+            let mut words = item.words(harness);
             if matches!(item.body, Body::GoOn { .. }) {
                 if going.items().any(|item| item.is_doubtful) {
                     words.push_str(" You may already have had what comes with this.");

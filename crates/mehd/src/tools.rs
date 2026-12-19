@@ -119,7 +119,14 @@ pub fn state(summary: &Summary) -> &'static str {
     match summary.waits_for_you.filter(|_| is_at_rest) {
         Some(WaitsForYou::YouStoppedIt) => return "stopped by the person, and waits for them",
         Some(WaitsForYou::OutOfTurns) => return "used up its turns, and waits for the person",
-        Some(_) => return "held until someone writes to it",
+        Some(
+            WaitsForYou::AThreadStoppedIt
+            | WaitsForYou::Failed
+            | WaitsForYou::CutOff
+            | WaitsForYou::NoRoom
+            | WaitsForYou::Archived
+            | WaitsForYou::Unknown,
+        ) => return "held until someone writes to it",
         None => {}
     }
     match (now.doing, summary.mark()) {
@@ -531,10 +538,18 @@ fn with_minutes(mut arguments: Value) -> problem::Result<Value> {
 }
 
 fn sent(waits_for_you: Option<WaitsForYou>) -> String {
-    let why = match waits_for_you.filter(|why| why.needs_a_person()) {
-        None => return "Sent.".to_owned(),
-        Some(WaitsForYou::OutOfTurns) => "The thread used up its turns without them",
-        Some(_) => "They stopped the thread",
+    let Some(why) = waits_for_you.filter(|why| why.needs_a_person()) else {
+        return "Sent.".to_owned();
+    };
+    let why = match why {
+        WaitsForYou::OutOfTurns => "The thread used up its turns without them",
+        WaitsForYou::YouStoppedIt => "They stopped the thread",
+        WaitsForYou::AThreadStoppedIt
+        | WaitsForYou::Failed
+        | WaitsForYou::CutOff
+        | WaitsForYou::NoRoom
+        | WaitsForYou::Archived
+        | WaitsForYou::Unknown => "The thread is held",
     };
     format!(
         "Sent, but your message waits for the person. {why}, and it goes on once they say so. Don't \

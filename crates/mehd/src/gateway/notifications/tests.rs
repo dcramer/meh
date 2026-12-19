@@ -1,7 +1,7 @@
 use super::*;
 use meh_proto::{
-    event::{Checks, Event, EventKind, ModelChoice, PrState, PullRequest, TurnEnd, Usage},
-    id::{DeviceId, ProfileId, QuestionId},
+    event::{Checks, CutOff, Event, EventKind, ModelChoice, PrState, PullRequest, TurnEnd, Usage},
+    id::{DeviceId, MessageId, ProfileId, QuestionId},
 };
 
 const MINUTE: u64 = MINUTE_MS;
@@ -47,6 +47,7 @@ impl Bench {
 
     fn hears(&mut self, kind: EventKind) -> &mut Self {
         let before = self.summary.clone();
+        self.summary.note_what_shows();
         let event = Event {
             seq: before.seq + 1,
             at_ms: self.around.now_ms,
@@ -291,6 +292,68 @@ fn a_reason_to_look_makes_it_a_failure_with_those_words() {
         because: Some(why.clone()),
     });
     assert_eq!(bench.what(), &Happened::Failed { text: why });
+}
+
+#[test]
+fn a_reason_to_look_from_during_a_turn_comes_when_it_ends_and_only_once() {
+    const WHY: &str = "maria asked for changes on #65.";
+    let ends = |end| EventKind::TurnFinished {
+        end,
+        usage: Usage::default().into(),
+    };
+    let paused = |cut_off| EventKind::Paused {
+        window: String::new(),
+        until_ms: MINUTE,
+        auto_resume: true,
+        tries_again: false,
+        cut_off,
+    };
+    let news = || EventKind::UserMessage {
+        id: MessageId::made_at(1),
+        content: vec![],
+        device: None,
+        queued: true,
+        from: None,
+    };
+    let again = || [news(), EventKind::Resumed, EventKind::TurnStarted];
+    let over = |end| vec![ends(end)];
+    let error = "the network is down".to_owned();
+    let limit = [paused(None), ends(TurnEnd::Interrupted)];
+    let cut_off = [paused(Some(CutOff::Meh))];
+    let done = || again().into_iter().chain(over(TurnEnd::Finished));
+    for (then, also) in [
+        (over(TurnEnd::Finished), ""),
+        (over(TurnEnd::Interrupted), ""),
+        (over(TurnEnd::Failed { error }), "network"),
+        (limit.into_iter().chain(done()).collect(), ""),
+        (cut_off.into_iter().chain(done()).collect(), ""),
+    ] {
+        let mut bench = Bench::new();
+        bench.hears(EventKind::TurnStarted);
+        bench.hears(EventKind::Unread {
+            unread: true,
+            because: Some(WHY.to_owned()),
+        });
+        assert!(bench.row.is_none(), "it still works on it");
+        for kind in then.clone() {
+            bench.hears(kind);
+        }
+        let Happened::Failed { text } = bench.what() else {
+            panic!("{then:?}: {:?}", bench.what());
+        };
+        assert!(
+            text.contains(WHY) && text.contains(also),
+            "{then:?}: {text}"
+        );
+
+        let id = bench.row().is.id.clone();
+        bench.turn(TurnEnd::Interrupted);
+        assert_eq!(bench.row().is.id, id, "{then:?}: it's still the same");
+        let why = WHY.to_owned();
+        assert_eq!(bench.what(), &Happened::Failed { text: why }, "{then:?}");
+        bench.hears(news()).turn(TurnEnd::Finished);
+        assert_eq!(bench.what(), &Happened::Finished, "{then:?}");
+    }
 }
 
 #[test]

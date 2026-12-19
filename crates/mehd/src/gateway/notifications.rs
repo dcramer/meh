@@ -106,12 +106,12 @@ fn newest(thread: ThreadId, summary: &Summary) -> Option<Newest> {
         return is(format!("asked-{question}"), since, what);
     }
     let over = summary.unread.filter(|_| summary.is_unread())?;
-    let text = || {
-        let said = summary.unread_because.as_ref().or(summary.said.as_ref());
-        said.cloned().unwrap_or_default()
-    };
-    let what = match summary.now().failed || summary.unread_because.is_some() {
-        true => Happened::Failed { text: text() },
+    let failed = summary.now().failed;
+    let error = summary.said.as_deref().filter(|_| failed);
+    let why = summary.unread_because.as_deref();
+    let text = why.into_iter().chain(error).collect::<Vec<_>>().join(" ");
+    let what = match failed || why.is_some() {
+        true => Happened::Failed { text },
         false => Happened::Finished,
     };
     is(format!("over-{over}"), summary.last_active_ms, what)

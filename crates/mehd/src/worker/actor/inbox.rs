@@ -1,8 +1,8 @@
-use super::Actor;
+use super::{Actor, words::news_of};
 use crate::{
     store::{
         Change, Local,
-        inbox::{Body, Id, Item, ItemChange, NewItem, Seen, news_of},
+        inbox::{Body, Id, Item, ItemChange, NewItem, Seen},
     },
     worker::{MOST_WAITS, Over, Result, WorkerError},
 };

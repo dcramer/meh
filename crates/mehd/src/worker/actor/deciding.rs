@@ -38,6 +38,10 @@ fn what(item: &Item, summary: &Summary) -> What {
 impl Actor {
     pub(super) async fn do_whats_next(&mut self, between: bool) {
         self.leave_an_agent_that_exited();
+        if self.tries_the_newer_sign_in() {
+            return;
+        }
+        let sign_in = self.newest_sign_in();
         let waiting = self.waiting();
         let thread = self.known(&waiting, &self.local, between);
         let all = waiting.unwrap_or_default();
@@ -49,7 +53,10 @@ impl Actor {
             Next::Wait => {}
             Next::Rest => self.give_up_its_place().await,
             Next::AskItsSession => self.ask_its_session(),
-            Next::AskToSignIn => self.start_unheard(),
+            Next::AskToSignIn => {
+                self.tried_sign_in = sign_in;
+                self.start_unheard();
+            }
             Next::LineUp => self.line_up(),
             Next::Start { items, counts } => self.start(these(items), counts).await,
             Next::Steer { items } => self.steer(these(items)).await,

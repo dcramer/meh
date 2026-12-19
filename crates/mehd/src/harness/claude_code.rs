@@ -117,6 +117,10 @@ impl super::OnDevice for OnDevice {
         true
     }
 
+    fn shows_plans_with(&self) -> Option<&'static str> {
+        Some("CronList")
+    }
+
     fn records(&self, search: &Search, folder: &Path, session: &str) -> Vec<PathBuf> {
         let projects = search.inside(&folder.join("projects"));
         let all = projects.iter().flat_map(|project| search.inside(project));

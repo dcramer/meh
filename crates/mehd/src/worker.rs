@@ -213,7 +213,6 @@ enum Command {
     DontResume,
     StartAnyway,
     Renew,
-    SignedIn,
     Ready,
     Ask {
         question: String,
@@ -287,6 +286,7 @@ struct Shared {
     updates: broadcast::Sender<Update>,
     traces: Mutex<HashMap<ThreadId, String>>,
     signed_out: Mutex<HashSet<ProfileId>>,
+    sign_ins: Mutex<HashMap<ProfileId, u64>>,
     starting: Mutex<HashMap<ThreadId, Weak<tokio::sync::Mutex<()>>>>,
     knows_accounts: AtomicBool,
     without_account: Mutex<HashSet<ThreadId>>,
@@ -389,6 +389,7 @@ impl Worker {
             updates,
             traces: Mutex::default(),
             signed_out: Mutex::default(),
+            sign_ins: Mutex::default(),
             starting: Mutex::default(),
             knows_accounts: AtomicBool::default(),
             without_account: Mutex::default(),
@@ -916,12 +917,15 @@ impl Worker {
         let mut out = self.shared.signed_out.lock().unwrap();
         out.retain(|profile| !profiles.contains(profile));
         drop(out);
+        let mut sign_ins = self.shared.sign_ins.lock().unwrap();
+        for profile in &profiles {
+            *sign_ins.entry(*profile).or_default() += 1;
+        }
+        drop(sign_ins);
         self.accounts_came();
-        let waits =
-            |summary: &Summary| summary.sign_in.is_some() && profiles.contains(&summary.profile);
         let all = self.all().unwrap_or_default().into_iter();
-        let waiting = all.filter(|(_, (_, summary))| waits(summary));
-        self.tell(waiting.map(|(thread, _)| thread), || Command::SignedIn);
+        let its = all.filter(|(_, (_, summary))| profiles.contains(&summary.profile));
+        self.tell(its.map(|(thread, _)| thread), || Command::Ready);
     }
 
     pub fn knows_accounts(&self) {

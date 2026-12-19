@@ -224,7 +224,11 @@ impl Process {
 impl Actor {
     pub(super) fn has_started(&mut self, start: Start) {
         match start {
-            Ok(started) if !started.running.0.is_signed_in() => self.start_unheard(),
+            Ok(started) if !started.running.0.is_signed_in() => {
+                if !self.has_a_newer_sign_in() {
+                    self.start_unheard();
+                }
+            }
             Ok(started) => self.process.is_there(started),
             Err(error) => {
                 meh_telemetry::report!(

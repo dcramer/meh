@@ -1,17 +1,22 @@
-use super::{Body, GoesOn, Item};
-use crate::worker::offers;
+use crate::{
+    harness::on_device,
+    store::inbox::{Body, GoesOn, Item},
+    worker::offers,
+};
 use meh_link::api::Finished;
 use meh_proto::{
     event::{CutOff, SubthreadEnd},
+    profile::Harness,
     words,
 };
 
 const EMPTIED: &str = "This chat was archived more than 30 days ago, so meh deleted what was in \
 its folder. The folder is there again, but it's empty.";
-pub const MAY_BE_KNOWN: &str = "(You may already have heard this. Look before you do it again.)";
+pub(super) const MAY_BE_KNOWN: &str =
+    "(You may already have heard this. Look before you do it again.)";
 
 impl Item {
-    pub fn words(&self) -> String {
+    pub(super) fn words(&self, harness: Option<Harness>) -> String {
         match &self.body {
             Body::Over { finished, work } => {
                 let work = work.iter().map(|work| format!("\n{work}"));
@@ -42,7 +47,9 @@ impl Item {
                 plans,
             } => {
                 let ran = (!background.is_empty()).then(|| what_ran(*by, background));
-                let planned = plans.as_deref().map(no_longer_planned);
+                let planned = plans
+                    .as_deref()
+                    .map(|plans| no_longer_planned(plans, harness));
                 let all: Vec<_> = ran.into_iter().chain(planned).collect();
                 all.join("\n\n")
             }
@@ -55,11 +62,21 @@ impl Item {
         }
     }
 
-    pub fn for_the_person(&self) -> Option<&str> {
+    pub(super) fn for_the_person(&self) -> Option<&str> {
         match &self.body {
             Body::WaitOver { note, .. } => Some(note),
             Body::PullRequest { news, .. } => Some(news),
-            _ => None,
+            Body::Over { .. }
+            | Body::WaitCancelled { .. }
+            | Body::Message { .. }
+            | Body::Answer { .. }
+            | Body::GoOn { .. }
+            | Body::Lost { .. }
+            | Body::Setup { .. }
+            | Body::Emptied
+            | Body::App { .. }
+            | Body::Note { .. }
+            | Body::Past { .. } => None,
         }
     }
 }
@@ -108,20 +125,22 @@ fn what_ran(by: CutOff, tasks: &[String]) -> String {
     )
 }
 
-fn no_longer_planned(plans: &[String]) -> String {
+fn no_longer_planned(plans: &[String], harness: Option<Harness>) -> String {
     let texts: Vec<_> = plans.iter().map(|text| format!("\"{text}\"")).collect();
     let what = if texts.is_empty() {
         String::new()
     } else {
         format!(": {}", words::all(&texts))
     };
+    let with = harness.and_then(|of| on_device(of).shows_plans_with());
+    let with = with.map(|tool| format!(" with {tool}")).unwrap_or_default();
     format!(
         "You had planned to go on by yourself later{what}. You were stopped since, so that may be \
-         gone. Look with CronList what's still planned, and plan again what you still need."
+         gone. Look{with} what's still planned, and plan again what you still need."
     )
 }
 
-pub fn news_of(finished: &Finished) -> String {
+pub(super) fn news_of(finished: &Finished) -> String {
     let Finished {
         title,
         summary,
@@ -135,6 +154,23 @@ pub fn news_of(finished: &Finished) -> String {
         SubthreadEnd::Stopped => format!("Your subthread \"{title}\" was stopped."),
         SubthreadEnd::Failed => {
             format!("Your subthread \"{title}\" didn't finish. {summary}")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_agent_that_has_a_tool_for_its_plans_is_told_to_use_it() {
+        let told = |harness| no_longer_planned(&["Look again".to_owned()], harness);
+        assert!(
+            told(Some(Harness::ClaudeCode)).contains("Look with CronList what's still planned")
+        );
+        for harness in [None, Some(Harness::Codex), Some(Harness::Antigravity)] {
+            let told = told(harness);
+            assert!(told.contains("Look what's still planned"), "{told}");
         }
     }
 }

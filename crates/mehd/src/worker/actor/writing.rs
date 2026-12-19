@@ -236,9 +236,7 @@ impl Actor {
                 }
             }
             EventKind::SignInNeeded { .. } => {
-                let profile = self.summary.profile;
-                self.shared.signed_out.lock().unwrap().insert(profile);
-                self.sign_in_works(false);
+                self.needs_a_sign_in();
             }
             EventKind::Note {
                 waits_for_you: true,
@@ -260,12 +258,6 @@ impl Actor {
             }
             Err(error) => self.report(&error),
         }
-    }
-
-    pub(super) fn sign_in_works(&self, works: bool) {
-        let profile = self.summary.profile;
-        let update = Update::SignIn { profile, works };
-        let _ = self.shared.updates.send(update);
     }
 
     fn alert_that_it_waits(&self) {

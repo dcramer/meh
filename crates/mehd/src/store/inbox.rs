@@ -1,10 +1,8 @@
 pub mod begin;
 pub mod everything;
 mod queue;
-mod words;
 
 pub use queue::follow;
-pub use words::{MAY_BE_KNOWN, news_of};
 
 use super::{Result, Store, StoreError, news, pull_requests, read_local, read_summary};
 use meh_link::api::Finished;
