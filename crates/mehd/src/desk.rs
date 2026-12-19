@@ -54,8 +54,9 @@ use meh_link::{
     answer::{Answer, Failure, FailureKind, answer, answer_now, fine},
     api::{
         BlobReply, CloneFolders, Commits, ConnectorUse, ErrorCode, FoundRepository, KnownProject,
-        Lent, Order, PutAway, Report, SeenFolder, Sight, StartThread, TerminalAction,
-        TerminalChunk, ThreadCommand, UnsavedFolder, What, Why, WorkerCommand, WorkerInfo,
+        Lent, Order, ProjectsThere, PutAway, Report, SeenFolder, Sight, StartThread,
+        TerminalAction, TerminalChunk, ThreadCommand, UnsavedFolder, UpdateThere, What, Why,
+        WorkerCommand, WorkerInfo,
         for_thread::{self, ForThread},
         order,
         tools::ConnectorTools,
@@ -232,13 +233,19 @@ impl Desk {
         let clones_to = worker.setting::<Option<PathBuf>>(CLONES_TO)?;
         let clones_to = clones_to.unwrap_or_else(|| home.repositories());
         let info = WorkerInfo {
-            clones_to: Some(clones::shown(&clones_to, &user)),
-            release: meh_link::release::VERSION.to_owned(),
             system: std::env::consts::OS.to_owned(),
             tags: tags::automatic(),
             machine: machine::id(&home),
             wsl: pc::here(),
             to_stay_on: service::to_stay_on(),
+            projects: ProjectsThere {
+                clones_to: Some(clones::shown(&clones_to, &user)),
+                ..ProjectsThere::default()
+            },
+            update: UpdateThere {
+                release: meh_link::release::VERSION.to_owned(),
+                ..UpdateThere::default()
+            },
             ..WorkerInfo::default()
         };
         let (state, checkouts) = (State::default(), worker.setting("checkouts")?);
@@ -630,7 +637,7 @@ impl Desk {
         }
         self.0.worker.set_setting(CLONES_TO, &folder).map_err(say)?;
         let shown = clones::shown(folder.as_ref().unwrap_or(&own), &user);
-        self.set_info(|info| info.clones_to = Some(shown.clone()));
+        self.set_info(|info| info.projects.clones_to = Some(shown.clone()));
         Ok(shown)
     }
 
@@ -885,7 +892,7 @@ impl Desk {
             (!branch.is_empty()).then_some((thread, branch))
         };
         let branches = all.into_keys().filter_map(branch).collect();
-        self.set_info(|info| info.branches = branches);
+        self.set_info(|info| info.threads.branches = branches);
     }
 
     pub fn info(&self) -> WorkerInfo {
@@ -1098,7 +1105,7 @@ impl Desk {
                 return Ok(Some(self.put_away(thread, &drop_folders).await));
             }
             ThreadCommand::DropFolder => worker.drop_folder(thread).await.map(|()| {
-                self.set_info(|info| info.unsaved.retain(|it| it.thread != thread));
+                self.set_info(|info| info.threads.unsaved.retain(|it| it.thread != thread));
             }),
             ThreadCommand::Restore => worker.restore(thread).await,
             ThreadCommand::Keep => self.keep(thread),
@@ -1154,8 +1161,10 @@ impl Desk {
             }
         }
         self.set_info(|info| {
-            info.unsaved.retain(|it| !threads.contains(&it.thread));
-            info.unsaved.extend(unsaved.iter().cloned());
+            info.threads
+                .unsaved
+                .retain(|it| !threads.contains(&it.thread));
+            info.threads.unsaved.extend(unsaved.iter().cloned());
         });
         PutAway {
             unsaved,
@@ -1392,7 +1401,7 @@ impl Desk {
         let held = self.0.held.lock().unwrap();
         let connectors = held.state.connectors.iter();
         let connectors = connectors.map(|(id, connector)| Serving::connector(*id, connector));
-        let here = held.info.projects.iter();
+        let here = held.info.projects.has.iter();
         let servers = here.flat_map(|project| connectors::serving(&held.state, *project, None));
         let own = servers.filter(|serving| matches!(serving.source, Source::Project(_)));
         let extensions = connectors::extensions(&held.state);
@@ -1406,7 +1415,7 @@ impl Desk {
 
     pub fn tell_connectors(&self) {
         let used = self.0.connectors.used(&self.all_servers());
-        self.set_info(|info| info.connectors = used);
+        self.set_info(|info| info.connectors.used = used);
     }
 
     fn describe_what_was_saved(&self) {
@@ -1866,6 +1875,7 @@ mod tests {
                 .unwrap()
                 .info
                 .connectors
+                .used
                 .get(&id)
                 .cloned()
         };

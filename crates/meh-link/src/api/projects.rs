@@ -5,6 +5,16 @@ use crate::shared::{
 };
 use meh_proto::id::ProjectId;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectsThere {
+    #[serde(rename = "projects")]
+    pub has: BTreeSet<ProjectId>,
+    pub remotes: BTreeMap<ProjectId, String>,
+    pub clones_to: Option<String>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoveProject {

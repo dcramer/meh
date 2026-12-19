@@ -125,7 +125,7 @@ pub fn can_have(index: &Index, id: DeviceId, project: ProjectId) -> Result<(), S
     let has = index
         .workers
         .get(&id)
-        .is_some_and(|info| info.projects.contains(&project));
+        .is_some_and(|info| info.projects.has.contains(&project));
     if has || shared.remote.is_some() {
         return Ok(());
     }
@@ -187,7 +187,7 @@ pub fn looked_at_the_tools(
     };
     let server = its.server.mark();
     let uses = index.workers.iter().filter_map(|(worker, info)| {
-        let its = info.connectors.get(&connector)?;
+        let its = info.connectors.used.get(&connector)?;
         let is_of_this_server = its.server.is_empty() || its.server == server;
         (its.looked_ms > 0 && is_of_this_server).then_some((*worker, its))
     });
@@ -263,7 +263,7 @@ pub fn sign_in_at(index: &Index, project: ProjectId, on: &Where) -> Option<Devic
     let may = may(index, project, on).ok()?;
     let online = may.into_iter().filter(|id| index.workers[id].online);
     online.min_by_key(|id| {
-        let has_checkout = index.workers[id].projects.contains(&project);
+        let has_checkout = index.workers[id].projects.has.contains(&project);
         (!has_checkout, index.state.devices[id].name.clone())
     })
 }
@@ -280,22 +280,30 @@ pub fn could_sign_in(index: &Index, id: DeviceId, profile: ProfileId) -> bool {
     let info = index.workers.get(&id);
     account.is_some_and(Account::is_signed_in_on_each_device)
         && could_use(&index.state, id, profile)
-        && info.is_some_and(|info| info.online && info.own_sign_ins.is_some())
+        && info.is_some_and(|info| info.online && info.agents.own_sign_ins.is_some())
 }
 
 pub fn sign_ins_wanted(index: &Index) -> BTreeMap<DeviceId, ProfileId> {
     let can_run_nothing = |(id, info): (&DeviceId, &WorkerInfo)| {
         let takes_threads = index.state.devices.get(id)?.takes_threads();
-        let asked = info.own_sign_ins.as_ref()?;
-        let is_sure = info.agents.iter().all(|agent| asked.contains_key(agent))
-            && info.installing.iter().flatten().next().is_none();
-        if !takes_threads || !is_sure || !info.profiles.is_empty() {
+        let asked = info.agents.own_sign_ins.as_ref()?;
+        let is_sure = info
+            .agents
+            .installed
+            .iter()
+            .all(|agent| asked.contains_key(agent))
+            && info.agents.installing.iter().flatten().next().is_none();
+        if !takes_threads || !is_sure || !info.agents.profiles.is_empty() {
             return None;
         }
         let profiles = index.state.profiles.iter();
         let could = profiles.filter(|(profile, _)| could_sign_in(index, *id, **profile));
         let first = could.min_by_key(|(profile, its)| {
-            let is_there = info.agents.iter().any(|agent| agent == its.harness.name());
+            let is_there = info
+                .agents
+                .installed
+                .iter()
+                .any(|agent| agent == its.harness.name());
             (!is_there, **profile)
         });
         Some((*id, *first?.0))
@@ -315,11 +323,11 @@ pub enum Presence {
 
 pub fn presence(info: &WorkerInfo, harness: Harness) -> Presence {
     let names = |list: &[String]| list.iter().any(|name| name == harness.name());
-    match &info.installing {
-        _ if names(&info.agents) => Presence::Here,
+    match &info.agents.installing {
+        _ if names(&info.agents.installed) => Presence::Here,
         Some(coming) if !names(coming) => Presence::Absent,
         _ if info.agent_failure(harness).is_some() => Presence::Failed,
-        Some(_) if info.failed_agents.is_none() && may_have_failed(info) => {
+        Some(_) if info.agents.failed_agents.is_none() && may_have_failed(info) => {
             Presence::ComingOrFailed
         }
         Some(_) => Presence::Coming,
@@ -328,7 +336,7 @@ pub fn presence(info: &WorkerInfo, harness: Harness) -> Presence {
 }
 
 pub fn may_have_failed(info: &WorkerInfo) -> bool {
-    match &info.failed_agents {
+    match &info.agents.failed_agents {
         Some(failed) => !failed.is_empty(),
         None => !info.problems.is_empty(),
     }
@@ -419,7 +427,7 @@ fn choose(
         };
         return Err(why.into());
     }
-    let signed_in = |id: &DeviceId| index.workers[id].profiles.contains(&profile);
+    let signed_in = |id: &DeviceId| index.workers[id].agents.profiles.contains(&profile);
     let online = |id: &DeviceId| index.workers[id].takes_messages();
     if !left.iter().any(online) {
         let why = if one {
@@ -460,7 +468,7 @@ fn choose(
     };
     let best = left.into_iter().min_by_key(|id| {
         let info = &index.workers[id];
-        let has_checkout = info.projects.contains(&project);
+        let has_checkout = info.projects.has.contains(&project);
         let agent = presence(info, shared.harness);
         let (cant_run, has_to_get_it) = (agent == Presence::Failed, agent != Presence::Here);
         (
@@ -505,9 +513,10 @@ pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
             let info = &index.workers[&id];
             let name = |id: &ProfileId| Some(index.state.profiles.get(id)?.name.clone());
             let to_sign_in = allowed(&index.state, project).into_iter();
-            let to_sign_in = to_sign_in
-                .filter(|its| !info.profiles.contains(its) && could_sign_in(index, id, *its));
-            let ready = info.profiles.iter();
+            let to_sign_in = to_sign_in.filter(|its| {
+                !info.agents.profiles.contains(its) && could_sign_in(index, id, *its)
+            });
+            let ready = info.agents.profiles.iter();
             let ready = ready.filter(|its| allows(&index.state, project, **its));
             let running = |l: &&crate::api::Listed| l.worker == id && l.summary.now().is_running();
             Computer {
@@ -529,7 +538,7 @@ pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
 pub fn profiles(index: &Index, project: ProjectId) -> BTreeMap<ProfileId, Vec<DeviceId>> {
     let mut all: BTreeMap<_, Vec<_>> = BTreeMap::new();
     for computer in computers(index, project) {
-        let signed_in = index.workers[&computer.id].profiles.iter();
+        let signed_in = index.workers[&computer.id].agents.profiles.iter();
         for profile in signed_in.filter(|its| allows(&index.state, project, **its)) {
             all.entry(*profile).or_default().push(computer.id);
         }
@@ -685,7 +694,7 @@ mod tests {
             };
             self.index.state.profiles.insert(id, profile);
             for computer in signed_in {
-                self.info(*computer).profiles.insert(id);
+                self.info(*computer).agents.profiles.insert(id);
             }
             id
         }
@@ -768,7 +777,7 @@ mod tests {
         let profile = bench.subscription(None);
         let [idle, busy] = ["idle", "busy"].map(|name| {
             let id = bench.computer(name, &[]);
-            bench.info(id).profiles.insert(profile);
+            bench.info(id).agents.profiles.insert(profile);
             id
         });
         bench.running(busy, profile);
@@ -834,7 +843,7 @@ mod tests {
             assert_eq!(refused.words, "old has to update first");
         }
         let new = bench.computer("new", &[]);
-        bench.info(new).profiles.insert(profile);
+        bench.info(new).agents.profiles.insert(profile);
         let picked = pick(&bench.index, bench.project, profile, None, &Where::Anywhere);
         assert_eq!(picked, Ok(new));
     }
@@ -887,7 +896,7 @@ mod tests {
         bench.running(a, codex);
         assert_eq!(bench.pick(codex, "work"), Ok(b));
         let project = bench.project;
-        bench.info(a).projects.insert(project);
+        bench.info(a).projects.has.insert(project);
         assert_eq!(
             bench.pick(codex, "Work"),
             Ok(a),
@@ -898,20 +907,20 @@ mod tests {
         assert_eq!(bench.pick(codex, "anywhere"), Ok(b));
         assert_eq!(bench.pick(codex, "C"), Ok(c), "a device by its name");
         assert_eq!(bench.pick(codex, "a"), refused("a is offline"));
-        bench.info(a).is_restarting = true;
+        bench.info(a).update.is_restarting = true;
         assert_eq!(bench.pick(codex, "a"), Ok(a), "it's back in a moment");
         assert_eq!(bench.pick(codex, "anywhere"), Ok(b), "that one's here");
     }
 
     fn has_codex(info: &mut WorkerInfo) {
-        info.agents = vec!["Codex".into()];
-        (info.installing, info.failed_agents) = (Some(vec![]), Some(BTreeMap::new()));
+        info.agents.installed = vec!["Codex".into()];
+        (info.agents.installing, info.agents.failed_agents) = (Some(vec![]), Some(BTreeMap::new()));
     }
 
     fn installs_codex(info: &mut WorkerInfo) {
-        info.agents.clear();
-        info.installing = Some(vec!["Codex".into()]);
-        info.failed_agents = Some(BTreeMap::new());
+        info.agents.installed.clear();
+        info.agents.installing = Some(vec!["Codex".into()]);
+        info.agents.failed_agents = Some(BTreeMap::new());
     }
 
     fn cant_get_codex(info: &mut WorkerInfo) {
@@ -920,7 +929,7 @@ mod tests {
             why: "couldn't reach registry.npmjs.org".into(),
             is_outdated: true,
         };
-        info.failed_agents = Some([("Codex".to_owned(), failure)].into());
+        info.agents.failed_agents = Some([("Codex".to_owned(), failure)].into());
     }
 
     #[test]
@@ -932,7 +941,7 @@ mod tests {
         );
         let codex = bench.profile("Codex", None, &[a, b]);
         let project = bench.project;
-        bench.info(a).projects.insert(project);
+        bench.info(a).projects.has.insert(project);
         bench.running(b, codex);
         cant_get_codex(bench.info(a));
         for gets_it in [has_codex, installs_codex] {
@@ -940,10 +949,10 @@ mod tests {
             assert_eq!(bench.pick(codex, "anywhere"), Ok(b));
             assert_eq!(bench.pick(codex, "work"), Ok(b));
         }
-        (bench.info(b).online, bench.info(b).is_restarting) = (false, true);
+        (bench.info(b).online, bench.info(b).update.is_restarting) = (false, true);
         assert_eq!(bench.pick(codex, "anywhere"), Ok(b), "it's back soon");
         assert_eq!(bench.pick(codex, "a"), Ok(a), "you asked for it");
-        bench.info(b).is_restarting = false;
+        bench.info(b).update.is_restarting = false;
         assert_eq!(bench.pick(codex, "anywhere"), Ok(a), "it keeps trying");
     }
 
@@ -957,14 +966,14 @@ mod tests {
         bench.running(b, codex);
         assert_eq!(bench.pick(codex, "anywhere"), Ok(b));
         let project = bench.project;
-        bench.info(a).projects.insert(project);
+        bench.info(a).projects.has.insert(project);
         assert_eq!(
             bench.pick(codex, "anywhere"),
             Ok(a),
             "it's ready in a minute"
         );
         cant_get_codex(bench.info(a));
-        bench.info(a).agents = vec!["Codex".into()];
+        bench.info(a).agents.installed = vec!["Codex".into()];
         assert_eq!(
             bench.pick(codex, "anywhere"),
             Ok(a),
@@ -980,7 +989,7 @@ mod tests {
         let profiles = &mut bench.index.state.profiles;
         profiles.get_mut(&codex).unwrap().harness = Harness::Codex;
         for id in [a, b] {
-            bench.info(id).own_sign_ins = Some(BTreeMap::new());
+            bench.info(id).agents.own_sign_ins = Some(BTreeMap::new());
         }
         cant_get_codex(bench.info(a));
         let on = Where::Anywhere;
@@ -1077,7 +1086,7 @@ mod tests {
     fn a_thread_waits_for_a_sign_in_only_where_that_can_happen() {
         let mut bench = Bench::new();
         let (mac, old) = (bench.computer("mac", &[]), bench.computer("old", &[]));
-        bench.info(mac).own_sign_ins = Some(BTreeMap::new());
+        bench.info(mac).agents.own_sign_ins = Some(BTreeMap::new());
         let claude = bench.subscription(None);
         let start = |bench: &Bench, id, on: &Where| {
             let picked = pick_or_wait_for_a_sign_in(&bench.index, bench.project, id, None, on);
@@ -1106,7 +1115,7 @@ mod tests {
         let key = bench.profile("Key", None, &[]);
         let missing = refused("Key isn't signed in on mac");
         assert_eq!(start(&bench, key, &on(mac)), missing);
-        bench.info(old).profiles.insert(claude);
+        bench.info(old).agents.profiles.insert(claude);
         assert_eq!(start(&bench, claude, &Where::Anywhere), Ok(old));
         bench.info(mac).online = false;
         let away = refused("mac is offline");
@@ -1117,7 +1126,7 @@ mod tests {
     fn a_sign_in_is_wanted_where_no_thread_could_run() {
         let mut bench = Bench::new();
         let mac = bench.computer("mac", &[]);
-        bench.info(mac).agents = vec!["Claude Code".into()];
+        bench.info(mac).agents.installed = vec!["Claude Code".into()];
         let codex = bench.profile("Codex", None, &[]);
         assert!(sign_ins_wanted(&bench.index).is_empty());
         let codex_plan = bench.subscription(None);
@@ -1130,16 +1139,16 @@ mod tests {
             .harness = Harness::Codex;
         let claude = bench.subscription(None);
         assert!(sign_ins_wanted(&bench.index).is_empty(), "nobody looked");
-        bench.info(mac).own_sign_ins = Some(BTreeMap::new());
+        bench.info(mac).agents.own_sign_ins = Some(BTreeMap::new());
         assert!(sign_ins_wanted(&bench.index).is_empty(), "it couldn't ask");
         let nobody = [("Claude Code".to_owned(), OwnSignIn::Nobody)];
-        bench.info(mac).own_sign_ins = Some(nobody.into());
+        bench.info(mac).agents.own_sign_ins = Some(nobody.into());
         let wanted = BTreeMap::from([(mac, claude)]);
         assert_eq!(sign_ins_wanted(&bench.index), wanted, "its agent is there");
 
-        bench.info(mac).profiles.insert(codex);
+        bench.info(mac).agents.profiles.insert(codex);
         assert!(sign_ins_wanted(&bench.index).is_empty(), "something runs");
-        bench.info(mac).profiles.clear();
+        bench.info(mac).agents.profiles.clear();
         bench.device(mac).no_threads = true;
         assert!(sign_ins_wanted(&bench.index).is_empty(), "you said so");
         bench.device(mac).no_threads = false;
@@ -1250,7 +1259,7 @@ mod tests {
                 ..ConnectorUse::default()
             };
             let info = bench.index.workers.get_mut(&worker).unwrap();
-            info.connectors.insert(connector, its);
+            info.connectors.used.insert(connector, its);
             let looked = looked_at_its_tools(&bench.index, connector).into_iter();
             looked.map(|(worker, _)| worker).collect::<Vec<_>>()
         };

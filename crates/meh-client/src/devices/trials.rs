@@ -25,16 +25,16 @@ impl Trials {
             .retain(|_, at| now.duration_since(*at) < Self::SHOWN_FOR);
         let mut has_one_passed = false;
         for (id, info) in index.workers.iter().filter(|(_, info)| info.online) {
-            if info.is_proving {
+            if info.update.is_proving {
                 let trial = self.going.entry(*id).or_insert_with(|| Trial {
-                    release: info.release.clone(),
+                    release: info.update.release.clone(),
                     since: now,
                 });
-                if trial.release != info.release {
-                    (trial.release, trial.since) = (info.release.clone(), now);
+                if trial.release != info.update.release {
+                    (trial.release, trial.since) = (info.update.release.clone(), now);
                 }
             } else if let Some(trial) = self.going.remove(id)
-                && trial.release == info.release
+                && trial.release == info.update.release
             {
                 self.passed.insert(*id, now);
                 has_one_passed = true;
@@ -69,14 +69,14 @@ mod tests {
         let at = |seconds| start + Duration::from_secs(seconds);
         assert!(!trials.follow(&bench.index, at(0)), "it was never checked");
 
-        bench.at(id).is_proving = true;
+        bench.at(id).update.is_proving = true;
         assert!(!trials.follow(&bench.index, at(10)));
         assert!(!trials.follow(&bench.index, at(14)));
         assert_eq!(trials.share(id, at(15)), 0.5, "from when it began");
         assert_eq!(trials.share(id, at(60)), 1.);
         assert_eq!(trials.passed_at(id, at(15)), None);
 
-        bench.at(id).is_proving = false;
+        bench.at(id).update.is_proving = false;
         assert!(trials.follow(&bench.index, at(20)));
         assert_eq!(trials.passed_at(id, at(21)), Some(at(20)));
         assert_eq!(trials.passed_at(id, at(22)), None, "it's old news");
@@ -87,17 +87,17 @@ mod tests {
     fn a_version_that_was_rolled_back_didnt_work() {
         let (mut bench, now) = (Bench::new(), Instant::now());
         let (id, mut trials) = (bench.first, Trials::default());
-        bench.at(id).release = "0.4.4".into();
-        bench.at(id).is_proving = true;
+        bench.at(id).update.release = "0.4.4".into();
+        bench.at(id).update.is_proving = true;
         trials.follow(&bench.index, now);
         bench.at(id).online = false;
-        bench.at(id).is_proving = false;
+        bench.at(id).update.is_proving = false;
         assert!(!trials.follow(&bench.index, now), "it stopped");
         bench.at(id).online = true;
-        bench.at(id).release = "0.4.3".into();
+        bench.at(id).update.release = "0.4.3".into();
         assert!(!trials.follow(&bench.index, now));
         assert_eq!(trials.passed_at(id, now), None);
-        bench.at(id).release = "0.4.4".into();
+        bench.at(id).update.release = "0.4.4".into();
         assert!(!trials.follow(&bench.index, now), "that trial is over");
     }
 }

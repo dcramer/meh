@@ -1,0 +1,233 @@
+use super::*;
+use crate::gateway::{
+    bench::{Bench, Worker, allow, summary},
+    changes::Op,
+};
+use meh_link::{
+    api::{AgentVersion, AgentsThere, Hold, Index, ProjectsThere, ThreadsThere, UpdateThere},
+    build::Running,
+    concern::Concern,
+    release::Version,
+};
+use meh_proto::{
+    profile::{Account, Harness},
+    thread::HeldBy,
+};
+
+fn codex(of: &str) -> Profile {
+    Profile {
+        name: format!("Codex ({of})"),
+        harness: Harness::Codex,
+        account: Account::Subscription {
+            email: Some(format!("dana@{of}")),
+            plan: None,
+        },
+        group: None,
+    }
+}
+
+fn hello(info: WorkerInfo, threads: &[ThreadId]) -> Report {
+    let its = || (ProjectId::made_at(1), summary(ProfileId::made_at(1)));
+    Report::Hello {
+        info,
+        threads: threads.iter().map(|id| (*id, its())).collect(),
+        projects: BTreeMap::new(),
+        profiles: BTreeMap::new(),
+    }
+}
+
+struct Held {
+    bench: Bench,
+    worker: Worker,
+    thread: ThreadId,
+    project: ProjectId,
+}
+
+impl Held {
+    fn new() -> Self {
+        let bench = Bench::new();
+        let worker = Worker::joins(&bench.gateway, 2);
+        let (thread, project) = (ThreadId::made_at(1), ProjectId::made_at(1));
+        let profile = ProfileId::made_at(1);
+        let says_more = bench.edits(|state| {
+            state.profiles.insert(profile, codex("acme.dev"));
+            let project = state.projects.entry(project).or_default();
+            project.name = "api".into();
+            let device = state.devices.get_mut(&worker.id).unwrap();
+            device.concerns.insert(Concern::Outdated, 1);
+        });
+        says_more.unwrap();
+        let version = AgentVersion {
+            version: "0.200.0".into(),
+            ..AgentVersion::default()
+        };
+        let info = WorkerInfo {
+            agents: AgentsThere {
+                installed: vec!["codex".into()],
+                installing: Some(vec![]),
+                versions: [("codex".to_owned(), version)].into(),
+                profiles: [profile].into(),
+                ..AgentsThere::default()
+            },
+            update: UpdateThere {
+                release: "0.0.1".into(),
+                ..UpdateThere::default()
+            },
+            ..WorkerInfo::default()
+        };
+        worker.reports(&bench.gateway, hello(info, &[thread]));
+        Self {
+            bench,
+            worker,
+            thread,
+            project,
+        }
+    }
+
+    fn says(&self, report: &Report) -> Result<()> {
+        let gateway = &self.bench.gateway;
+        let reports = vec![report.clone()];
+        gateway
+            .report(self.worker.id, self.worker.link, reports)
+            .map(drop)
+    }
+
+    fn later(&self) -> WorkerInfo {
+        let index = self.bench.gateway.index();
+        let before = index.workers[&self.worker.id].clone();
+        WorkerInfo {
+            agents: AgentsThere {
+                profiles: BTreeSet::new(),
+                own_sign_ins: Some(BTreeMap::new()),
+                ..before.agents
+            },
+            projects: ProjectsThere {
+                remotes: [(self.project, "git@github.com:acme/api.git".to_owned())].into(),
+                ..before.projects
+            },
+            threads: ThreadsThere {
+                hold: Some(Hold {
+                    threads: [self.thread].into(),
+                    ..Hold::default()
+                }),
+                ..before.threads
+            },
+            update: UpdateThere {
+                release: Version::own().to_string(),
+                build: Some(Running::default()),
+                ..before.update
+            },
+            ..WorkerInfo::default()
+        }
+    }
+}
+
+#[test]
+fn what_follows_from_a_report_is_saved_with_it_or_not_at_all() {
+    let held = Held::new();
+    let info = held.later();
+    let report = Report::Info { info };
+    let writes = held.bench.refused_at_each_write(|| held.says(&report));
+    assert!(writes >= 4, "{writes}");
+
+    let index = held.bench.gateway.index();
+    let device = &index.state.devices[&held.worker.id];
+    assert!(!device.is_outdated());
+    let project = &index.state.projects[&held.project];
+    assert_eq!(
+        project.remote.as_deref(),
+        Some("git@github.com:acme/api.git")
+    );
+    let summary = serde_json::to_value(&index.threads[&held.thread].summary).unwrap();
+    assert_eq!(summary["held"], serde_json::json!(HeldBy::Update));
+
+    let once = held.bench.everything();
+    held.says(&report).unwrap();
+    assert_eq!(held.bench.everything(), once);
+}
+
+#[test]
+fn what_a_device_brings_is_saved_with_the_device_or_not_at_all() {
+    let bench = Bench::new();
+    let worker = Worker::joins(&bench.gateway, 2);
+    let project = |name: &str| KnownProject {
+        name: name.into(),
+        remote: None,
+        is_for_chats: false,
+    };
+    let (first, second) = (ProjectId::made_at(1), ProjectId::made_at(2));
+    let report = Report::Hello {
+        info: WorkerInfo::default(),
+        threads: BTreeMap::new(),
+        projects: [(first, project("api")), (second, project("site"))].into(),
+        profiles: [(ProfileId::made_at(3), codex("acme.dev"))].into(),
+    };
+    let says = || {
+        let reports = vec![report.clone()];
+        let said = bench.gateway.report(worker.id, worker.link, reports);
+        said.map(drop)
+    };
+    assert_eq!(bench.refused_at_each_write(says), 6);
+    let state = bench.gateway.index().state;
+    assert!(
+        [first, second]
+            .iter()
+            .all(|id| state.projects.contains_key(id))
+    );
+    assert_eq!(state.profiles.len(), 1);
+
+    let once = bench.everything();
+    says().unwrap();
+    assert_eq!(bench.everything(), once);
+}
+
+#[test]
+fn a_thread_that_cant_be_saved_doesnt_stop_the_others() {
+    let bench = Bench::new();
+    let worker = Worker::joins(&bench.gateway, 2);
+    let all = [1, 2, 3].map(ThreadId::made_at);
+    let report = hello(WorkerInfo::default(), &all);
+    let says = || {
+        let reports = vec![report.clone()];
+        bench.gateway.report(worker.id, worker.link, reports)
+    };
+    let database = bench.refuse(&format!("INSERT ON threads WHEN NEW.id = '{}'", all[0]));
+    assert!(says().is_err(), "so it says it all again");
+    let listed = |index: Index| index.threads.into_keys().collect::<Vec<_>>();
+    assert_eq!(listed(bench.gateway.index()), all[1..]);
+    allow(&database);
+    says().unwrap();
+    assert_eq!(listed(bench.gateway.index()), all);
+    assert_eq!(listed(bench.opened_again().index()), all);
+}
+
+#[test]
+fn a_device_that_leaves_is_shown_as_gone_even_with_a_full_disk() {
+    let held = Held::new();
+    let (gateway, worker) = (&held.bench.gateway, &held.worker);
+    let database = held.bench.refuse("INSERT ON workers");
+    let (_, mut news) = gateway.news();
+    gateway.unlink(worker.id, worker.link);
+    allow(&database);
+    let its = |index: Index| index.workers[&worker.id].clone();
+    assert!(!its(gateway.index()).online && its(gateway.index()).gone_ms.is_some());
+    let mut heard = std::iter::from_fn(|| news.try_recv().ok());
+    assert!(heard.any(|(_, it)| matches!(it, News::Worker { info, .. } if !info.online)));
+    assert!(!its(held.bench.opened_again().index()).online);
+}
+
+#[test]
+fn a_device_that_went_leaves_the_index_of_those_who_only_hear_the_news() {
+    let held = Held::new();
+    let (gateway, worker) = (&held.bench.gateway, &held.worker);
+    let load = meh_link::load::Load::default();
+    worker.reports(gateway, Report::Load { load });
+    let (mut index, mut news) = gateway.news();
+    assert!(index.loads.contains_key(&worker.id));
+    gateway.set(Op::DeviceGone { id: worker.id }).unwrap();
+    while let Ok((_, heard)) = news.try_recv() {
+        index.apply(heard);
+    }
+    assert_eq!(index, gateway.index());
+    assert!(!index.workers.contains_key(&worker.id) && index.loads.is_empty());
+}

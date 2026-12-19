@@ -10,6 +10,7 @@ use super::{
     not_redone::{self, After, NotRedone, Went},
     shared::{
         access::{Access, Caller, is_in, not_suspended},
+        devices::Devices,
         github::GitHub,
         settings::{self, Id, StagedSettings},
     },
@@ -252,6 +253,7 @@ pub struct View<'a> {
     work: &'a mut Work<Gateway>,
     github: &'a GitHub,
     access: &'a mut Access,
+    devices: &'a mut Devices,
     secrets: &'a Secrets,
 }
 
@@ -270,6 +272,10 @@ impl View<'_> {
 
     pub fn mine_mut<P: Part>(&mut self) -> &mut P {
         P::of_mut(self.parts)
+    }
+
+    pub fn devices(&mut self) -> &mut Devices {
+        self.devices
     }
 
     pub fn github(&self) -> &GitHub {
@@ -370,6 +376,9 @@ impl Core {
             made_on,
             brought_by,
             copies,
+            builds,
+            ages,
+            asking_for_tools,
             ..
         } = self;
         let now_ms = now_ms();
@@ -390,6 +399,9 @@ impl Core {
                     made_on,
                     brought_by,
                     copies,
+                    builds,
+                    ages,
+                    asking_for_tools,
                 },
                 replaced: None,
                 later: vec![],
@@ -478,6 +490,7 @@ impl Core {
             work: &mut self.work,
             github: &self.github,
             access: &mut self.access,
+            devices: &mut self.devices,
             secrets: &self.secrets,
         }
     }

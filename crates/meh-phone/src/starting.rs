@@ -122,7 +122,7 @@ mod tests {
     use meh_client::models::NOT_LISTED_YET;
     use meh_link::{
         api::{
-            WorkerInfo,
+            AgentsThere, WorkerInfo,
             agents::{ModelsOf, Offered},
         },
         keys::DeviceKey,
@@ -155,7 +155,10 @@ mod tests {
             index.state.devices.insert(id, device);
             let info = WorkerInfo {
                 online: true,
-                profiles: [profile].into(),
+                agents: AgentsThere {
+                    profiles: [profile].into(),
+                    ..AgentsThere::default()
+                },
                 ..WorkerInfo::default()
             };
             index.workers.insert(id, info);
@@ -197,7 +200,7 @@ mod tests {
         let mut starting = Starting::default();
         assert_eq!(starting.news(&bench.index), None, "no project yet");
         let there = bench.index.workers.get_mut(&bench.workstation).unwrap();
-        there.projects.insert(bench.project);
+        there.projects.has.insert(bench.project);
         starting.go_to(&bench.index, bench.project);
         let said = starting.news(&bench.index).expect("it's new");
         assert_eq!(chosen(&said), [WORKSTATION], "it has the folder");

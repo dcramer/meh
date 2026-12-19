@@ -87,7 +87,7 @@ impl Gateway {
         let has_a_profile: BTreeSet<_> = profiles.map(|profile| profile.harness).collect();
         let is_installed = |of: &Harness| {
             let mut workers = core.index.workers.values();
-            workers.any(|info| info.versions.contains_key(of.name()))
+            workers.any(|info| info.agents.versions.contains_key(of.name()))
         };
         let is_used = |of: &Harness| has_a_profile.contains(of) || is_installed(of);
         Harness::ALL.into_iter().filter(is_used).collect()
@@ -192,7 +192,11 @@ impl Core {
         let newest = newest.and_then(|its| its.version.parse::<Version>().ok());
         let workers = self.index.workers.iter().filter(|(_, info)| info.online);
         let behind = workers.filter(|(_, info)| {
-            let has = info.versions.get(of.name()).filter(|its| !its.is_given);
+            let has = info
+                .agents
+                .versions
+                .get(of.name())
+                .filter(|its| !its.is_given);
             let has = has.and_then(|its| its.version.parse::<Version>().ok());
             has.zip(newest).is_some_and(|(has, newest)| has < newest)
         });
@@ -215,7 +219,7 @@ mod tests {
         install::tests::Npm,
     };
     use meh_link::{
-        api::{AgentVersion, WorkerCommand, WorkerInfo, order::Order, order::What},
+        api::{AgentVersion, AgentsThere, WorkerCommand, WorkerInfo, order::Order, order::What},
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
     };
@@ -264,7 +268,10 @@ mod tests {
             };
             let info = WorkerInfo {
                 online: true,
-                versions: [(CODEX.name().to_owned(), version)].into(),
+                agents: AgentsThere {
+                    versions: [(CODEX.name().to_owned(), version)].into(),
+                    ..AgentsThere::default()
+                },
                 ..WorkerInfo::default()
             };
             let id = DeviceId::made_at(id);

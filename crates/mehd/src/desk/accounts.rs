@@ -9,7 +9,9 @@ use crate::{
     worktree,
 };
 use meh_link::{
-    api::{AgentFailure, FoundAccount, Lent, OwnSignIn, Report, WorkerInfo},
+    api::{
+        AgentFailure, AgentsThere, FoundAccount, Lent, OwnSignIn, ProjectsThere, Report, WorkerInfo,
+    },
     shared::{Profile, State},
 };
 use meh_proto::{
@@ -381,11 +383,17 @@ impl Desk {
             .collect();
         projects.extend(held.state.chats());
         let mut info = WorkerInfo {
-            projects,
-            remotes,
-            profiles,
-            sign_outs,
-            own_sign_ins: self.own_sign_ins(held),
+            projects: ProjectsThere {
+                has: projects,
+                remotes,
+                ..held.info.clone().projects
+            },
+            agents: AgentsThere {
+                profiles,
+                sign_outs,
+                own_sign_ins: self.own_sign_ins(held),
+                ..held.info.clone().agents
+            },
             ..held.info.clone()
         };
         if let Some(agents) = self.0.launcher.agents() {
@@ -395,13 +403,13 @@ impl Desk {
                     .map(|of| of.name().to_owned())
                     .collect()
             };
-            info.agents = names(&agents.installed);
+            info.agents.installed = names(&agents.installed);
             let versions = agents.versions.iter().filter(|(of, _)| used.contains(of));
-            info.versions = versions
+            info.agents.versions = versions
                 .map(|(of, version)| (of.name().to_owned(), version.clone()))
                 .collect();
             let coming = used.difference(&agents.installed).copied().collect();
-            info.installing = Some(names(&coming));
+            info.agents.installing = Some(names(&coming));
             let failed = agents.failed.iter().filter(|(of, _)| used.contains(of));
             let failed = failed.map(|(of, error)| {
                 let failure = AgentFailure {
@@ -410,13 +418,13 @@ impl Desk {
                 };
                 (of.name().to_owned(), failure)
             });
-            info.failed_agents = Some(failed.collect());
+            info.agents.failed_agents = Some(failed.collect());
             let for_older_apps: Vec<_> = info.agent_failures().collect();
-            info.problems_about_agents = for_older_apps.len();
+            info.agents.problems_about_agents = for_older_apps.len();
             info.problems = for_older_apps;
             info.problems.extend(held.trouble.iter().cloned());
         }
-        let back = info.profiles.difference(&held.info.profiles);
+        let back = info.agents.profiles.difference(&held.info.agents.profiles);
         let back: BTreeSet<_> = back.copied().collect();
         if info != held.info {
             held.info = info.clone();

@@ -50,7 +50,7 @@ async fn has_in_work(app: &Client, remote: &str) {
 pub async fn uses(remote: &Remote, project: ProjectId) {
     let gateway = &remote.net.gateway;
     meh_testing::until(
-        async || gateway.index().workers[&remote.worker].projects.clone(),
+        async || gateway.index().workers[&remote.worker].projects.has.clone(),
         |projects| projects.contains(&project),
     )
     .await;

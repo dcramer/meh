@@ -1,5 +1,6 @@
 use super::*;
 use meh_link::{
+    api::UpdateThere,
     build::{Proof, Running, hex},
     pairing::Bytes,
 };
@@ -78,8 +79,11 @@ impl Group {
         };
         let info = WorkerInfo {
             online: true,
-            release: version.into(),
-            build: Some(running),
+            update: UpdateThere {
+                release: version.into(),
+                build: Some(running),
+                ..UpdateThere::default()
+            },
             ..WorkerInfo::default()
         };
         self.index.workers.insert(id, info);
@@ -103,23 +107,23 @@ impl Group {
     }
 
     fn tells(&mut self, id: DeviceId, update: Option<NewVersion>) {
-        self.info(id).update = update;
+        self.info(id).update.next = update;
         self.hears(id);
     }
 
     fn now_runs(&mut self, id: DeviceId, version: &str) {
         let info = self.info(id);
-        let kind = info.build.as_ref().unwrap().file.clone();
+        let kind = info.update.build.as_ref().unwrap().file.clone();
         let its = build(kind.strip_prefix("mehd-").unwrap(), version);
-        info.release = version.into();
-        info.build.as_mut().unwrap().sum = its.sum;
-        info.update = None;
+        info.update.release = version.into();
+        info.update.build.as_mut().unwrap().sum = its.sum;
+        info.update.next = None;
         self.hears(id);
     }
 
     fn is_released(&mut self) {
         for info in self.index.workers.values_mut() {
-            info.build.as_mut().unwrap().takes_any = false;
+            info.update.build.as_mut().unwrap().takes_any = false;
         }
     }
 
@@ -151,7 +155,7 @@ impl Group {
     fn hands(&mut self, id: DeviceId, how: Ended) {
         let (to, version) = self.next().expect("nothing goes out");
         assert_eq!(to, id, "it went to another one");
-        let kind = &self.index.workers[&id].build.as_ref().unwrap().file;
+        let kind = &self.index.workers[&id].update.build.as_ref().unwrap().file;
         let its = self.kept.iter().find(|it| it.file == *kind);
         let its = its.unwrap().clone();
         let handed = self.handed.entry(id).or_default();
@@ -485,8 +489,8 @@ fn another_build_of_the_same_number_is_taken_once() {
     group.kept = vec![theirs.clone()];
     group.hands(gateway, Ended::Took);
     let info = group.info(gateway);
-    info.build.as_mut().unwrap().sum = theirs.sum.clone();
-    info.update = None;
+    info.update.build.as_mut().unwrap().sum = theirs.sum.clone();
+    info.update.next = None;
     group.hears(gateway);
     group.now += 48 * HOUR;
     group.kept = vec![mine.clone()];

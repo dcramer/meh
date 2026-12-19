@@ -135,7 +135,7 @@ impl Desk {
         let sizes = meh_telemetry::blocking(move || sizes(folders, &owners)).await;
         let (all, each) = sizes.unwrap_or_default();
         self.has_measured_folders(each);
-        self.set_info(|info| info.disk_bytes = all);
+        self.set_info(|info| info.threads.disk_bytes = all);
         Ok(())
     }
 
@@ -147,14 +147,14 @@ impl Desk {
                 found.insert(thread);
             }
         }
-        self.set_info(|info| info.stale = found);
+        self.set_info(|info| info.threads.stale = found);
         Ok(())
     }
 
     pub fn keep(&self, thread: ThreadId) -> Result<(), WorkerError> {
         self.worker().set_setting(&kept_name(thread), &now_ms())?;
         self.set_info(|info| {
-            info.stale.remove(&thread);
+            info.threads.stale.remove(&thread);
         });
         Ok(())
     }
@@ -265,7 +265,7 @@ impl Desk {
         }
         let threads = archived.into_iter().map(|(_, thread, _)| thread);
         let unsaved = self.unsaved_among(threads).await;
-        self.set_info(|info| info.unsaved = unsaved);
+        self.set_info(|info| info.threads.unsaved = unsaved);
         Ok(())
     }
 }

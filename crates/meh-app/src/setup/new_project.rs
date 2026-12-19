@@ -179,7 +179,8 @@ impl Shell {
         let info = hub.index.workers.get(&worker);
         let on = hub.device_name(worker);
         let words = match &making.at {
-            None => info.and_then(|info| Some(format!("Goes in {}.", info.clones_to.as_ref()?))),
+            None => info
+                .and_then(|info| Some(format!("Goes in {}.", info.projects.clones_to.as_ref()?))),
             Some(at) => Some(whats_there(at, &on)),
         };
         if making.at.is_none() {

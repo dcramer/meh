@@ -175,7 +175,7 @@ async fn once_it_knows_its_build(link: &Link, own: DeviceId) -> Result<Index, Cl
     let mut index = link.index().await?;
     for _ in 0..LOOKS {
         let own = index.workers.get(&own);
-        if own.is_some_and(|info| info.build.is_some()) {
+        if own.is_some_and(|info| info.update.build.is_some()) {
             break;
         }
         tokio::time::sleep(BETWEEN).await;
@@ -185,7 +185,11 @@ async fn once_it_knows_its_build(link: &Link, own: DeviceId) -> Result<Index, Cl
 }
 
 fn why_not_now(index: &Index, own: DeviceId, name: &str) -> Option<String> {
-    if index.workers.get(&own).is_some_and(|info| info.is_proving) {
+    if index
+        .workers
+        .get(&own)
+        .is_some_and(|info| info.update.is_proving)
+    {
         return Some(
             "it just updated and is still checking that it works. Give it a minute".into(),
         );
@@ -227,21 +231,21 @@ async fn changed(link: &Link, own: DeviceId, before: &WorkerInfo) -> Result<(), 
 }
 
 fn is_another(before: &WorkerInfo, now: &WorkerInfo) -> bool {
-    let is_rebuilt = match (&before.build, &now.build) {
+    let is_rebuilt = match (&before.update.build, &now.update.build) {
         (Some(before), Some(now)) => before.sum != now.sum,
         _ => false,
     };
-    is_rebuilt || before.release != now.release
+    is_rebuilt || before.update.release != now.update.release
 }
 
 fn failed_at(info: &WorkerInfo) -> Option<u64> {
-    info.update.as_ref()?.failed_at()
+    info.update.next.as_ref()?.failed_at()
 }
 
 fn why_it_failed_again(now: &WorkerInfo, known: &mut Option<u64>) -> Option<String> {
     let failed = failed_at(now);
     let is_new = failed != std::mem::replace(known, failed);
-    let update = now.update.as_ref().filter(|_| is_new)?;
+    let update = now.update.next.as_ref().filter(|_| is_new)?;
     update.why_it_failed()
 }
 
@@ -253,6 +257,7 @@ fn why_it_wasnt_handed_out(index: &Index, own: DeviceId) -> Option<String> {
 mod tests {
     use super::*;
     use meh_client::link::Network;
+    use meh_link::api::UpdateThere;
     use meh_link::{
         api::NewVersion, build::Running, client::Paired, keys::DeviceKey, pairing::Bytes,
         tls::GatewayCertificate,
@@ -262,15 +267,18 @@ mod tests {
 
     fn runs(release: &str, sum: Option<&str>, problem: Option<&str>) -> WorkerInfo {
         WorkerInfo {
-            release: release.into(),
-            build: sum.map(|sum| Running {
-                sum: sum.into(),
-                ..Running::default()
-            }),
-            update: problem.map(|problem| NewVersion {
-                problem: Some(problem.into()),
-                ..NewVersion::default()
-            }),
+            update: UpdateThere {
+                release: release.into(),
+                build: sum.map(|sum| Running {
+                    sum: sum.into(),
+                    ..Running::default()
+                }),
+                next: problem.map(|problem| NewVersion {
+                    problem: Some(problem.into()),
+                    ..NewVersion::default()
+                }),
+                ..UpdateThere::default()
+            },
             ..WorkerInfo::default()
         }
     }
@@ -288,7 +296,7 @@ mod tests {
     fn a_problem_from_an_earlier_try_doesnt_count() {
         let failed = |at| {
             let mut info = runs("0.1.0", None, Some("no network"));
-            info.update.as_mut().unwrap().failed_ms = at;
+            info.update.next.as_mut().unwrap().failed_ms = at;
             info
         };
         let mut known = failed_at(&failed(Some(1)));
@@ -310,7 +318,7 @@ mod tests {
         let mut index = Index::default();
         index.workers.insert(own, runs("0.1.0", None, None));
         assert_eq!(why_not_now(&index, own, "atlas"), None);
-        index.workers.get_mut(&own).unwrap().is_proving = true;
+        index.workers.get_mut(&own).unwrap().update.is_proving = true;
         assert!(
             why_not_now(&index, own, "atlas")
                 .unwrap()

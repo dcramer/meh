@@ -333,7 +333,7 @@ fn detail(index: &Index, listed: &Listed) -> String {
     let is_held = matches!(summary.now().doing, Doing::Later(Later::Held(_)));
     let goes_on_there = is_held || State::of(summary) == State::Working;
     let info = index.workers.get(&listed.worker);
-    let is_restarting = info.is_some_and(|info| info.is_restarting);
+    let is_restarting = info.is_some_and(|info| info.update.is_restarting);
     if goes_on_there && !is_restarting && !is_online(index, listed) {
         return "offline".into();
     }
@@ -1382,7 +1382,7 @@ pub(crate) mod tests {
         let mut bench = Bench::new();
         let mut shown = |held, online, is_restarting| {
             let info = bench.index.workers.entry(bench.worker).or_default();
-            (info.online, info.is_restarting) = (online, is_restarting);
+            (info.online, info.update.is_restarting) = (online, is_restarting);
             let thread = bench.thread("t", |s| {
                 s.pretend("due", true);
                 s.pretend("held", held);

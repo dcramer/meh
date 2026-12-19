@@ -1,7 +1,5 @@
 use super::{
-    Core, Gateway, GatewayError, Keep, Result, StoreError,
-    save::{Step, While},
-    shared::access::Caller,
+    Core, Gateway, GatewayError, Keep, Result, base::db::keep, save::Step, shared::access::Caller,
 };
 use crate::secrets::key_of;
 use meh_link::{
@@ -169,20 +167,72 @@ fn name_for(state: &State, harness: Harness, account: &Account) -> String {
 
 const FOLDER_LIMIT: Duration = Duration::from_secs(60);
 
-impl Core {
-    fn remember_who_brought(
-        &mut self,
-        project: ProjectId,
-        worker: DeviceId,
-    ) -> std::result::Result<(), StoreError> {
-        self.store.keep(BROUGHT_BY, &project, Some(&worker))?;
-        self.brought_by.insert(project, worker);
-        Ok(())
-    }
+fn group_of(state: &State, device: DeviceId) -> Option<String> {
+    state.devices.get(&device)?.group.clone()
+}
 
-    fn group_of(&self, device: DeviceId) -> Option<String> {
-        self.index.state.devices.get(&device)?.group.clone()
+pub(super) fn take_in(
+    step: &mut Step,
+    worker: DeviceId,
+    brings_its_history: bool,
+    known: BTreeMap<ProjectId, KnownProject>,
+) -> Result<BTreeSet<ProjectId>> {
+    let group = group_of(step.settings(), worker);
+    let mut brought_later = BTreeSet::new();
+    for (id, mut repository) in known {
+        let is_known = project_there(step.settings(), id, None, &repository).is_some();
+        if is_known || step.is_gone(id) || repository.name.trim().is_empty() {
+            continue;
+        }
+        if !brings_its_history || repository.is_for_chats {
+            repository.remote = None;
+        }
+        if !brings_its_history {
+            keep(step.tx(), BROUGHT_BY, &id, Some(&worker))?;
+            step.after(move |_, core| {
+                core.brought_by.insert(id, worker);
+            });
+            brought_later.insert(id);
+        }
+        let project = new_project(step.settings(), repository, group.clone());
+        put_project(step, id, project)?;
     }
+    Ok(brought_later)
+}
+
+pub(super) fn take_in_profiles(
+    step: &mut Step,
+    worker: DeviceId,
+    known: BTreeMap<ProfileId, Profile>,
+    used: &BTreeSet<ProfileId>,
+) -> Result<()> {
+    let group = group_of(step.settings(), worker);
+    let signs_in_itself = |(_, profile): &(ProfileId, Profile)| key_of(profile).is_none();
+    for (id, profile) in known.into_iter().filter(signs_in_itself) {
+        let state = step.settings();
+        if state.profiles.contains_key(&id) || step.is_gone(id) {
+            continue;
+        }
+        let there = state.profile_of(profile.harness, &profile.account);
+        if there.is_some() && !used.contains(&id) {
+            continue;
+        }
+        let on = state.devices.get(&worker);
+        let name = match on.filter(|_| there.is_some()) {
+            Some(device) => format!("{}, on {}", profile.name, device.name),
+            None => free_name(state, &profile),
+        };
+        let profile = Profile {
+            name,
+            group: group.clone(),
+            ..profile
+        };
+        step.edit(|state| {
+            state.profiles.insert(id, profile);
+            Ok(())
+        })?;
+    }
+    Ok(())
 }
 
 impl Gateway {
@@ -302,80 +352,13 @@ impl Gateway {
             Ok(ids)
         })
     }
-
-    pub(super) fn take_in(
-        &self,
-        core: &mut Core,
-        worker: DeviceId,
-        known: BTreeMap<ProjectId, KnownProject>,
-    ) -> Result<()> {
-        let group = core.group_of(worker);
-        let just_joined = group.is_none() && !core.index.workers.contains_key(&worker);
-        let brings_its_history = just_joined || worker == self.0.own;
-        for (id, mut repository) in known {
-            let state = &core.index.state;
-            let is_known = project_there(state, id, None, &repository).is_some();
-            let is_gone = core.settings.is_gone(id);
-            if is_known || is_gone || repository.name.trim().is_empty() {
-                continue;
-            }
-            if !brings_its_history || repository.is_for_chats {
-                repository.remote = None;
-            }
-            if !brings_its_history {
-                core.remember_who_brought(id, worker)?;
-            }
-            let project = new_project(&core.index.state, repository, group.clone());
-            core.save(While::ItMoves, Keep::ForSure, |step| {
-                put_project(step, id, project)
-            })?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn take_in_profiles(
-        &self,
-        core: &mut Core,
-        worker: DeviceId,
-        known: BTreeMap<ProfileId, Profile>,
-        used: &BTreeSet<ProfileId>,
-    ) -> Result<()> {
-        let group = core.group_of(worker);
-        let signs_in_itself = |(_, profile): &(ProfileId, Profile)| key_of(profile).is_none();
-        for (id, profile) in known.into_iter().filter(signs_in_itself) {
-            let state = &core.index.state;
-            if state.profiles.contains_key(&id) || core.settings.is_gone(id) {
-                continue;
-            }
-            let there = state.profile_of(profile.harness, &profile.account);
-            if there.is_some() && !used.contains(&id) {
-                continue;
-            }
-            let name = match there {
-                Some(_) => format!("{}, on {}", profile.name, core.device_name(worker)),
-                None => free_name(state, &profile),
-            };
-            let profile = Profile {
-                name,
-                group: group.clone(),
-                ..profile
-            };
-            core.save(While::ItMoves, Keep::ForSure, |step| {
-                step.edit(|state| {
-                    state.profiles.insert(id, profile);
-                    Ok(())
-                })
-            })?;
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::gateway::bench::{Bench, allow, with_a_thread};
-    use meh_link::api::{Report, WorkerInfo};
+    use meh_link::api::{ProjectsThere, Report, WorkerInfo};
 
     fn person(email: &str) -> NewAccount {
         let account = Account::Subscription {
@@ -549,7 +532,10 @@ mod tests {
         let remote = "https://github.com/acme/api";
         let hello = Report::Hello {
             info: WorkerInfo {
-                remotes: [(id, remote.to_owned())].into(),
+                projects: ProjectsThere {
+                    remotes: [(id, remote.to_owned())].into(),
+                    ..ProjectsThere::default()
+                },
                 ..WorkerInfo::default()
             },
             threads: BTreeMap::new(),

@@ -3,7 +3,7 @@ use super::{
     home::{Home, ITS_OWN, OURS, at_once, has, on},
 };
 use crate::gateway::{bench::Worker, store::Store};
-use meh_link::api::{Report, WorkerInfo, members::RemoveDevice};
+use meh_link::api::{Report, UpdateThere, WorkerInfo, members::RemoveDevice};
 use meh_proto::id::{DeviceId, ThreadId};
 
 fn is_removed(home: &Home) {
@@ -171,7 +171,10 @@ async fn one_that_starts_again_for_an_update_isnt_off() {
     home.old.comes_back(&gateway);
     let info = WorkerInfo {
         machine: Some("tower".into()),
-        is_restarting: true,
+        update: UpdateThere {
+            is_restarting: true,
+            ..UpdateThere::default()
+        },
         ..WorkerInfo::default()
     };
     home.old.reports(&gateway, Report::Info { info });

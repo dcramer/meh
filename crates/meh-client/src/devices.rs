@@ -35,13 +35,13 @@ pub fn update(index: &Index, id: DeviceId, now: u64) -> Update {
     let Some(info) = index.workers.get(&id) else {
         return Update::default();
     };
-    if info.is_restarting {
+    if info.update.is_restarting {
         return Update {
             is_restarting: true,
             ..Update::default()
         };
     }
-    if info.is_proving && info.online {
+    if info.update.is_proving && info.online {
         return Update {
             is_proving: true,
             ..Update::default()
@@ -55,7 +55,7 @@ pub fn update(index: &Index, id: DeviceId, now: u64) -> Update {
 
 pub fn is_ready(info: &WorkerInfo, version: &str) -> String {
     let has = version_name(version);
-    match read(&info.release) == read(version) {
+    match read(&info.update.release) == read(version) {
         true => format!("A different {has} is ready to install."),
         false => format!("{} is ready to install.", capital(&has)),
     }
@@ -120,14 +120,14 @@ pub fn starts_now(index: &Index, id: DeviceId) -> bool {
         .as_ref()
         .is_some_and(|all| all.contains_key(&id));
     let info = index.workers.get(&id);
-    !is_handed && info.is_some_and(|info| info.update.is_some())
+    !is_handed && info.is_some_and(|info| info.update.next.is_some())
 }
 
 const RESTARTS_WITHIN: Duration = Duration::from_secs(30);
 
 pub fn is_restarting(index: &Index, id: DeviceId, gone_for: Duration) -> bool {
     let info = index.workers.get(&id);
-    info.is_some_and(|info| info.is_restarting) && gone_for < RESTARTS_WITHIN
+    info.is_some_and(|info| info.update.is_restarting) && gone_for < RESTARTS_WITHIN
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,7 +154,7 @@ impl Asked {
                 handout: Some(handout.clone()),
             });
         }
-        let new = info.update.as_ref()?;
+        let new = info.update.next.as_ref()?;
         Some(Self {
             version: new.version.clone(),
             failed_at: new.failed_at(),
@@ -163,7 +163,10 @@ impl Asked {
     }
 
     pub fn goes_on(&mut self, index: &Index, id: DeviceId) -> bool {
-        let is_proving = index.workers.get(&id).is_some_and(|info| info.is_proving);
+        let is_proving = index
+            .workers
+            .get(&id)
+            .is_some_and(|info| info.update.is_proving);
         let now = Self::to_start(index, id).filter(|_| !is_proving);
         let Some(now) = now.filter(|now| now.version == self.version) else {
             return false;
@@ -251,7 +254,7 @@ pub fn sign(update: &Update, sending: Option<Sending>, name: &str) -> Option<Sig
 
 fn from_itself(index: &Index, info: &WorkerInfo, now: u64) -> Update {
     let is_automatic = !index.state.no_updates;
-    let Some(new) = &info.update else {
+    let Some(new) = &info.update.next else {
         return Update::default();
     };
     let went_wrong = info.online && new.went_wrong();
@@ -294,8 +297,9 @@ fn new_version(new: &NewVersion, is_automatic: bool, now: u64) -> String {
 }
 
 pub fn versions(info: &WorkerInfo) -> String {
-    let own = (!info.release.is_empty()).then(|| format!("meh {}", version_name(&info.release)));
-    let agents = info.versions.iter();
+    let own = (!info.update.release.is_empty())
+        .then(|| format!("meh {}", version_name(&info.update.release)));
+    let agents = info.agents.versions.iter();
     let agents = agents.map(|(name, about)| format!("{name} {}", about.version));
     own.into_iter().chain(agents).collect::<Vec<_>>().join(", ")
 }
@@ -353,7 +357,7 @@ pub fn was_here_before(index: &Index, new: DeviceId) -> Option<DeviceId> {
         let info = index.workers.get(*id);
         **id != new
             && info.is_some_and(|info| {
-                !info.online && !info.is_restarting && info.machine.as_ref() == Some(machine)
+                !info.online && !info.update.is_restarting && info.machine.as_ref() == Some(machine)
             })
     };
     index.state.devices.keys().find(is_it).copied()
@@ -427,6 +431,7 @@ pub fn own_settings(index: &Index, gateway: DeviceId) -> Option<String> {
 pub(crate) mod tests {
     use super::*;
     use meh_link::api::AgentVersion;
+    use meh_link::api::{AgentsThere, UpdateThere};
     use meh_link::build::Running;
     use meh_link::load::Room;
     use meh_link::shared::{Device, Project};
@@ -442,7 +447,7 @@ pub(crate) mod tests {
             super::is_restarting(&bench.index, first, Duration::from_secs(seconds))
         };
         assert!(!is_restarting(&bench, 1), "it didn't say so");
-        bench.at(first).is_restarting = true;
+        bench.at(first).update.is_restarting = true;
         assert!(is_restarting(&bench, 1));
         assert!(!is_restarting(&bench, 30));
     }
@@ -467,13 +472,16 @@ pub(crate) mod tests {
             ..AgentVersion::default()
         };
         let mut info = WorkerInfo {
-            versions: [("Codex".to_owned(), codex)].into(),
+            agents: AgentsThere {
+                versions: [("Codex".to_owned(), codex)].into(),
+                ..AgentsThere::default()
+            },
             ..WorkerInfo::default()
         };
         assert_eq!(versions(&info), "Codex 0.178.0");
-        info.release = "0.5.0-dev.404+31f001a".into();
+        info.update.release = "0.5.0-dev.404+31f001a".into();
         assert_eq!(versions(&info), "meh build 404, Codex 0.178.0");
-        info.release = "0.5.0".into();
+        info.update.release = "0.5.0".into();
         assert_eq!(versions(&info), "meh 0.5.0, Codex 0.178.0");
     }
 
@@ -579,15 +587,15 @@ pub(crate) mod tests {
         assert_eq!((shows, act), (Shows::Ready, Some(Act::TryAgain)));
         assert_eq!(words, "Try again on linux-01");
 
-        bench.at(first).is_restarting = true;
+        bench.at(first).update.is_restarting = true;
         let updating = Some((Shows::Restarting, None));
         let sign = |bench: &Bench| shown(bench, first).map(|(shows, act, _)| (shows, act));
         assert_eq!(sign(&bench), updating, "whoever asked for it");
         bench.at(first).online = false;
         assert_eq!(sign(&bench), updating);
-        (bench.at(first).online, bench.at(first).is_restarting) = (true, false);
+        (bench.at(first).online, bench.at(first).update.is_restarting) = (true, false);
 
-        bench.at(first).is_proving = true;
+        bench.at(first).update.is_proving = true;
         let (shows, act, _) = shown(&bench, first).unwrap();
         assert_eq!((shows, act), (Shows::Proving, None));
     }
@@ -620,13 +628,13 @@ pub(crate) mod tests {
         assert_eq!(after(&mut bench, &[(None, Some(2))]), [false]);
 
         bench.offer(first, None, None);
-        bench.at(first).is_proving = true;
+        bench.at(first).update.is_proving = true;
         assert!(!asked.clone().goes_on(&bench.index, first), "it started");
-        bench.at(first).is_proving = false;
+        bench.at(first).update.is_proving = false;
         bench.at(first).online = false;
         assert!(!asked.clone().goes_on(&bench.index, first), "it restarts");
         bench.at(first).online = true;
-        bench.at(first).update = None;
+        bench.at(first).update.next = None;
         assert!(!asked.clone().goes_on(&bench.index, first), "it has it");
         bench.index.workers.remove(&first);
         assert!(!asked.clone().goes_on(&bench.index, first));
@@ -738,7 +746,10 @@ pub(crate) mod tests {
                 index.state.devices.insert(id, device);
                 let info = WorkerInfo {
                     online: true,
-                    release: "0.4.3".into(),
+                    update: UpdateThere {
+                        release: "0.4.3".into(),
+                        ..UpdateThere::default()
+                    },
                     ..WorkerInfo::default()
                 };
                 index.workers.insert(id, info);
@@ -755,7 +766,7 @@ pub(crate) mod tests {
         }
 
         fn offer(&mut self, id: DeviceId, by_ms: Option<u64>, problem: Option<&str>) {
-            self.at(id).update = Some(NewVersion {
+            self.at(id).update.next = Some(NewVersion {
                 version: "0.4.4".into(),
                 by_ms,
                 problem: problem.map(str::to_owned),
@@ -764,7 +775,7 @@ pub(crate) mod tests {
         }
 
         fn offer_failed(&mut self, id: DeviceId, at: u64) {
-            self.at(id).update = Some(NewVersion {
+            self.at(id).update.next = Some(NewVersion {
                 version: "0.4.4".into(),
                 rolled_back: Some("stopped 3 times".into()),
                 failed_ms: Some(at),
@@ -778,8 +789,8 @@ pub(crate) mod tests {
 
         pub fn takes(&mut self, id: DeviceId, release: &str, takes_any: bool) {
             let info = self.at(id);
-            info.release = release.into();
-            info.build = Some(Running {
+            info.update.release = release.into();
+            info.update.build = Some(Running {
                 file: "mehd-linux-x64".into(),
                 sum: format!("sum of {release}"),
                 takes_any,
@@ -830,8 +841,8 @@ pub(crate) mod tests {
     fn builds_go_by_their_number() {
         let mut bench = Bench::new();
         let first = bench.first;
-        bench.at(first).release = "0.5.0-dev.114+e3a62bd".into();
-        bench.at(first).update = Some(NewVersion {
+        bench.at(first).update.release = "0.5.0-dev.114+e3a62bd".into();
+        bench.at(first).update.next = Some(NewVersion {
             version: "0.5.0-dev.120".into(),
             ..NewVersion::default()
         });
@@ -844,7 +855,7 @@ pub(crate) mod tests {
         let first = bench.first;
         bench.offer_failed(first, 1);
         let says = bench.says(first);
-        let failure = bench.at(first).update.as_ref().unwrap().failure(true);
+        let failure = bench.at(first).update.next.as_ref().unwrap().failure(true);
         assert_eq!(Some(says.words), failure);
         assert_eq!((says.act, says.went_wrong), (Some(Act::TryAgain), true));
 
@@ -861,7 +872,7 @@ pub(crate) mod tests {
         let first = bench.first;
         let sentence = "It went back, because it stopped 3 times";
         let sent = serde_json::json!({"version": "0.4.4", "problem": sentence});
-        bench.at(first).update = serde_json::from_value(sent).unwrap();
+        bench.at(first).update.next = serde_json::from_value(sent).unwrap();
         let says = bench.says(first);
         assert_eq!(says.words, format!("0.4.4 is out. {sentence}"));
         assert_eq!((says.act, says.went_wrong), (Some(Act::TryAgain), true));

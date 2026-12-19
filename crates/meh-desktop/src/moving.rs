@@ -110,7 +110,7 @@ async fn release_of(link: &Link) -> Result<Option<Version>, Stuck> {
     let index = link.index().await;
     let index = index.map_err(|error| didnt_move(error, link.paired()))?;
     let own = index.workers.get(&link.paired().gateway);
-    Ok(own.and_then(|own| own.release.parse().ok()))
+    Ok(own.and_then(|own| own.update.release.parse().ok()))
 }
 
 async fn hand_over(old: &Link, new: &Link) -> Result<Moved, Stuck> {

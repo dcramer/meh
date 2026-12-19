@@ -13,6 +13,38 @@ use crate::{
 };
 use meh_proto::id::{ConnectorId, DeviceId, ProjectId};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectorUse {
+    pub tools: Vec<String>,
+    pub tokens: u64,
+    pub looked_ms: u64,
+    pub calls_this_week: u64,
+    pub problem: Option<String>,
+    pub was_refused: bool,
+    pub lacks_its_program: bool,
+    #[serde(default)]
+    pub worked_ms: Option<u64>,
+    #[serde(default)]
+    pub failed_ms: Option<u64>,
+    #[serde(default)]
+    pub printed: String,
+    #[serde(default)]
+    pub described: String,
+    #[serde(default)]
+    pub server: String,
+    #[serde(default)]
+    pub called_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectorsThere {
+    #[serde(rename = "connectors")]
+    pub used: BTreeMap<ConnectorId, ConnectorUse>,
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

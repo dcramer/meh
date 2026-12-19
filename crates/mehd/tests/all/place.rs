@@ -60,7 +60,7 @@ fn client_in(folder: &Path) -> Client {
 
 pub fn is_signed_in(index: &Index) -> bool {
     let mut workers = index.workers.values();
-    workers.any(|info| !info.profiles.is_empty())
+    workers.any(|info| !info.agents.profiles.is_empty())
 }
 
 #[derive(Debug)]

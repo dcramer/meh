@@ -7,8 +7,8 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use meh_link::{
     answer::Answer,
     api::{
-        AskedUpdate, BuildTaken, Handout, NewVersion, Offered, Report, Step as Handing, What,
-        WorkerInfo, for_worker,
+        AskedUpdate, BuildTaken, Handout, NewVersion, Offered, Report, Step as Handing,
+        UpdateThere, What, WorkerInfo, for_worker,
         members::Leave,
         order,
         settings::{Change, ChangeSettings},
@@ -108,8 +108,11 @@ impl Fake {
             unpacks: true,
         };
         let info = WorkerInfo {
-            release: version.into(),
-            build: Some(running),
+            update: UpdateThere {
+                release: version.into(),
+                build: Some(running),
+                ..UpdateThere::default()
+            },
             ..WorkerInfo::default()
         };
         Self {
@@ -185,7 +188,7 @@ impl Fake {
                 if let Some(build) = after {
                     let info = {
                         let mut info = info.lock().unwrap();
-                        info.update = Some(NewVersion {
+                        info.update.next = Some(NewVersion {
                             version: build.version.clone(),
                             was_sent: true,
                             sum: build.sum.clone(),
@@ -216,9 +219,9 @@ impl Fake {
         self.is_off();
         {
             let mut info = self.info.lock().unwrap();
-            let new = info.update.take().unwrap();
-            info.release = new.version;
-            info.build.as_mut().unwrap().sum = new.sum;
+            let new = info.update.next.take().unwrap();
+            info.update.release = new.version;
+            info.update.build.as_mut().unwrap().sum = new.sum;
         }
         self.is_on(How::Works);
     }
@@ -419,7 +422,7 @@ async fn one_that_rolled_back_isnt_sent_there_again() {
     group.own.gets(&["1.1.0"]).await;
     group.own.restarts_as_new();
     worker.gets(&["1.1.0"]).await;
-    worker.info.lock().unwrap().update = None;
+    worker.info.lock().unwrap().update.next = None;
     worker.is_off();
     worker.is_on(How::Works);
     group.is_done().await;
@@ -631,10 +634,18 @@ async fn a_build_thats_damaged_on_disk_is_brought_again() {
 async fn an_older_worker_gets_parts_it_can_read() {
     let group = Handed::new().await;
     let worker = Fake::joins(&group.net, "gpu-01", LINUX, "0.9.0").await;
-    worker.info.lock().unwrap().build.as_mut().unwrap().unpacks = false;
+    worker
+        .info
+        .lock()
+        .unwrap()
+        .update
+        .build
+        .as_mut()
+        .unwrap()
+        .unpacks = false;
     worker.is_on(How::Works);
     let silent = Fake::joins(&group.net, "gpu-02", LINUX, "0.8.0").await;
-    silent.info.lock().unwrap().build = None;
+    silent.info.lock().unwrap().update.build = None;
     silent.is_on(How::Works);
     give(&group.app, &[&new(LINUX, "1.0.0", PART + 1)]).await;
     group.own.gets(&["1.0.0"]).await;
@@ -696,7 +707,14 @@ async fn a_gateway_with_release_keys_keeps_only_what_is_signed_and_on_offer() {
     let updates = Updates::checked_with(us.keys(), &Home(net.dir.join("atlas")));
     net.gateway.has_updates(updates.clone());
     let own = Fake::new(&net.gateway, net.gateway.id(), LINUX, "1.0.0");
-    own.info.lock().unwrap().build.as_mut().unwrap().takes_any = false;
+    own.info
+        .lock()
+        .unwrap()
+        .update
+        .build
+        .as_mut()
+        .unwrap()
+        .takes_any = false;
     own.is_on(How::Works);
     let new = new(LINUX, "1.1.0", 2 * PART);
     let forged = others.signs(&new, us.notice(1, "1.1.0"));
@@ -767,7 +785,7 @@ async fn release_group() -> (Handed, Fake) {
     let worker = Fake::joins(&group.net, "gpu-01", LINUX, "1.0.0").await;
     for fake in [&group.own, &worker] {
         let mut info = fake.info.lock().unwrap();
-        info.build.as_mut().unwrap().takes_any = false;
+        info.update.build.as_mut().unwrap().takes_any = false;
     }
     group.own.is_on(How::Works);
     worker.is_on(How::Works);
@@ -777,7 +795,7 @@ async fn release_group() -> (Handed, Fake) {
 }
 
 fn is_out(worker: &Fake, problem: Option<&str>) {
-    worker.info.lock().unwrap().update = Some(NewVersion {
+    worker.info.lock().unwrap().update.next = Some(NewVersion {
         version: "1.1.0".into(),
         problem: problem.map(str::to_owned),
         failed_ms: problem.map(|_| 1),
@@ -814,7 +832,16 @@ async fn one_that_isnt_what_it_says_shows_why_until_another_works() {
     let updates = Updates::default();
     let kind = updates.look_at_itself().unwrap().file;
     let group = Handed::with(|_| updates).await;
-    group.own.info.lock().unwrap().build.as_mut().unwrap().file = kind.clone();
+    group
+        .own
+        .info
+        .lock()
+        .unwrap()
+        .update
+        .build
+        .as_mut()
+        .unwrap()
+        .file = kind.clone();
     group.own.is_on(How::Works);
 
     let lies = program(&kind, "1.0.5", "99.0.0");

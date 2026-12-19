@@ -30,7 +30,7 @@ impl Desk {
         let mut room = self.0.worker.room();
         loop {
             let line = room.borrow_and_update().waits_for_room();
-            self.set_info(|info| info.line = line);
+            self.set_info(|info| info.threads.line = line);
             let most_turns = self.0.worker.most_turns();
             let load = self.0.held.lock().unwrap().load.clone();
             if let Some(load) = load {

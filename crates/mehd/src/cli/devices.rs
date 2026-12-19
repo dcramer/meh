@@ -135,14 +135,14 @@ fn list(reach: &Reach, tag: Option<&str>, out: Out) {
                 .unwrap_or_default(),
             tags.join(", "),
             if is_gateway { "gateway" } else { "" }.to_owned(),
-            info.release.clone(),
+            info.update.release.clone(),
             group.clone().unwrap_or_default(),
         ]);
         data.push(json!({
             "device": id, "name": name, "online": info.online, "suspended": suspended, "gone_ms": info.gone_ms,
             "running": running, "tags": tags, "group": group, "gateway": is_gateway,
-            "this": reach.own() == Some(id), "release": info.release, "system": info.system,
-            "problems": info.all_problems().collect::<Vec<_>>(), "update": info.update, "load": load,
+            "this": reach.own() == Some(id), "release": info.update.release, "system": info.system,
+            "problems": info.all_problems().collect::<Vec<_>>(), "update": info.update.next, "load": load,
             "short_of": load.map(Load::short_of).unwrap_or_default(),
         }));
     }

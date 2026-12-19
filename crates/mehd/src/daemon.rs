@@ -115,7 +115,7 @@ impl Daemon {
         let (looking, telling) = (updates.clone(), desk.clone());
         meh_telemetry::blocking(move || {
             let running = looking.look_at_itself();
-            telling.set_info(|info| info.build = running);
+            telling.set_info(|info| info.update.build = running);
         });
         trial::tidy(&home);
         let (told, passing_on) = (installer.clone(), gateway.clone());
@@ -319,10 +319,11 @@ impl Daemon {
     }
 
     pub async fn proven(&self, trial: Option<&Trial>) -> String {
-        self.desk.set_info(|info| info.is_proving = trial.is_some());
+        self.desk
+            .set_info(|info| info.update.is_proving = trial.is_some());
         let passed = async {
             self.updates.proven().await;
-            self.desk.set_info(|info| info.is_proving = false);
+            self.desk.set_info(|info| info.update.is_proving = false);
             std::future::pending().await
         };
         tokio::select! {

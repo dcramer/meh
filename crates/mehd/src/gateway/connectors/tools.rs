@@ -1,5 +1,6 @@
 use crate::gateway::{
-    Core, Gateway, GatewayError, Keep, Result, components::connectors, together::reports,
+    Core, Gateway, GatewayError, Keep, Result, components::connectors, save::Step,
+    together::reports,
 };
 use meh_link::{
     api::{WorkerInfo, order, tools::ConnectorTools},
@@ -30,36 +31,37 @@ struct New {
     sum: String,
 }
 
-impl Core {
-    pub(in crate::gateway) fn nobody_looked_in_the_future(
-        &mut self,
-        worker: DeviceId,
-        info: &mut WorkerInfo,
-        now: u64,
-    ) {
-        let before = self.index.workers.get(&worker);
-        let said_before = self.asking_for_tools.ahead.remove(&worker);
-        let said_before = said_before.unwrap_or_default();
-        let mut ahead = BTreeMap::new();
-        for (id, its) in &mut info.connectors {
-            let (said, last) = (its.looked_ms, said_before.get(id));
-            if said <= now && last != Some(&said) {
-                continue;
-            }
-            let before = before.and_then(|info| info.connectors.get(id));
-            let same = before.filter(|before| {
-                before.looked_ms > 0
-                    && last.is_none_or(|last| *last == said)
-                    && (&before.described, &before.server) == (&its.described, &its.server)
-            });
-            its.looked_ms = same.map_or(now, |before| before.looked_ms.min(now));
-            ahead.insert(*id, said);
+pub(in crate::gateway) fn nobody_looked_in_the_future(
+    step: &mut Step,
+    worker: DeviceId,
+    info: &mut WorkerInfo,
+) {
+    let (now, before) = (step.now_ms(), step.index().workers.get(&worker));
+    let said_before = step.not_redone().asking_for_tools.ahead.get(&worker);
+    let mut ahead = BTreeMap::new();
+    for (id, its) in &mut info.connectors.used {
+        let said = its.looked_ms;
+        let last = said_before.and_then(|before| before.get(id));
+        if said <= now && last != Some(&said) {
+            continue;
         }
-        if !ahead.is_empty() {
-            self.asking_for_tools.ahead.insert(worker, ahead);
-        }
+        let before = before.and_then(|info| info.connectors.used.get(id));
+        let same = before.filter(|before| {
+            before.looked_ms > 0
+                && last.is_none_or(|last| *last == said)
+                && (&before.described, &before.server) == (&its.described, &its.server)
+        });
+        its.looked_ms = same.map_or(now, |before| before.looked_ms.min(now));
+        ahead.insert(*id, said);
     }
+    step.after(move |_, core| {
+        let all = &mut core.asking_for_tools.ahead;
+        all.remove(&worker);
+        all.extend((!ahead.is_empty()).then_some((worker, ahead)));
+    });
+}
 
+impl Core {
     fn new_tools(&self) -> Vec<New> {
         let connectors = self.index.state.connectors.keys();
         let new = connectors.filter_map(|connector| self.new_tools_of(*connector));
@@ -144,6 +146,7 @@ mod tests {
     use super::*;
     use crate::gateway::bench::{Bench, Laptop, Worker, connector};
     use crate::gateway::changes::Op;
+    use meh_link::api::ConnectorsThere;
     use meh_link::{
         api::{ConnectorUse, Report, What, WorkerInfo, tools::ConnectorTool},
         shared::McpServer,
@@ -168,7 +171,9 @@ mod tests {
                 ..ConnectorUse::default()
             };
             let info = WorkerInfo {
-                connectors: [(connector(), its)].into(),
+                connectors: ConnectorsThere {
+                    used: [(connector(), its)].into(),
+                },
                 ..WorkerInfo::default()
             };
             self.reports(gateway, Report::Info { info });
@@ -333,7 +338,7 @@ mod tests {
         let (one, other) = (Worker::joins(gateway, 2), Worker::joins(gateway, 3));
         has_a_connector(gateway);
         let looked = |worker: &Worker| {
-            gateway.index().workers[&worker.id].connectors[&connector()].looked_ms
+            gateway.index().workers[&worker.id].connectors.used[&connector()].looked_ms
         };
         one.has(gateway, "a", u64::MAX);
         let first = looked(&one);
@@ -349,7 +354,10 @@ mod tests {
         assert_eq!(looked(&other), later);
         assert_eq!(gateway.core().new_tools_of(connector()).unwrap().sum, "b");
         assert_eq!(
-            bench.opened_again().index().workers[&one.id].connectors[&connector()].looked_ms,
+            bench.opened_again().index().workers[&one.id]
+                .connectors
+                .used[&connector()]
+                .looked_ms,
             again
         );
     }

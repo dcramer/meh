@@ -19,6 +19,7 @@ pub fn settings(view: &mut View) {
         let state = state.clone();
         view.send(worker, order::State { state });
     }
+    view.devices().have_changed();
     skills::follow(view);
 }
 

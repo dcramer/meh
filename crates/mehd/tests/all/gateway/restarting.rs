@@ -26,9 +26,9 @@ fn has_answered(desk: &Desk, thread: ThreadId, times: usize) -> bool {
 
 impl Remote {
     async fn goes(&self) {
-        self.desk.set_info(|info| info.is_restarting = true);
+        self.desk.set_info(|info| info.update.is_restarting = true);
         let info = async || self.net.gateway.index().workers[&self.worker].clone();
-        meh_testing::until(info, |info| info.is_restarting).await;
+        meh_testing::until(info, |info| info.update.is_restarting).await;
         self.link.abort();
         meh_testing::until(info, |info| !info.online).await;
         self.desk.worker().stop().await;
@@ -70,12 +70,16 @@ async fn what_an_update_holds_is_a_wait_everywhere_and_starts_after_it() {
     settled(remote.desk.worker()).await;
 
     let hold = Hold::new(remote.desk.worker(), u64::MAX);
-    remote.desk.set_info(|info| info.hold = Some(hold.told()));
+    remote
+        .desk
+        .set_info(|info| info.threads.hold = Some(hold.told()));
     remote.send(old, NEXT).await.unwrap();
     let new = remote.start(NEW).await;
     let is_in_line = async || hold.told().threads;
     meh_testing::until(is_in_line, |held| held.len() == 2).await;
-    remote.desk.set_info(|info| info.hold = Some(hold.told()));
+    remote
+        .desk
+        .set_info(|info| info.threads.hold = Some(hold.told()));
     let held = Doing::Later(Later::Held(HeldBy::Update));
     let is_held = |index: &Index, thread| {
         let listed = index.threads.get(&thread);
@@ -159,7 +163,7 @@ async fn a_device_that_stays_away_is_offline_and_takes_no_messages() {
     remote.goes().await;
     let gateway = &remote.net.gateway;
     let gone = gateway.index().workers[&remote.worker].gone_ms.unwrap();
-    let is_restarting = || gateway.index().workers[&remote.worker].is_restarting;
+    let is_restarting = || gateway.index().workers[&remote.worker].update.is_restarting;
     gateway.give_up_on_restarts(gone + 5 * 60_000);
     assert!(is_restarting(), "it may still roll back");
     gateway.give_up_on_restarts(gone + 6 * 60_000 + 1);

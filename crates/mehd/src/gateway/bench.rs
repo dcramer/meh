@@ -4,6 +4,7 @@ use super::{
     base::secrets::{SecretId, Secrets},
     changes::{Change, Op, Signed, after},
     components::{agents, connectors, skills},
+    handing::Handed,
     icons::Web,
     save::While,
     shared::{github::Places, settings::Settings},
@@ -151,6 +152,7 @@ impl Bench {
             leftover: core.leftover.clone(),
             made_on: core.made_on.clone(),
             brought_by: core.brought_by.clone(),
+            handed: core.builds.handed(),
             saved: tables(&database).into_iter().map(rows).collect(),
         }
     }
@@ -239,6 +241,7 @@ pub(super) struct Everything {
     leftover: Leftover,
     made_on: BTreeMap<ProjectId, DeviceId>,
     brought_by: BTreeMap<ProjectId, DeviceId>,
+    handed: BTreeMap<DeviceId, Handed>,
     saved: BTreeMap<String, Vec<Vec<Value>>>,
 }
 

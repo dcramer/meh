@@ -39,7 +39,7 @@ fn versions(
     of: Harness,
 ) -> impl Iterator<Item = (DeviceId, &WorkerInfo, &AgentVersion)> {
     let workers = index.workers.iter();
-    workers.filter_map(move |(id, info)| Some((*id, info, info.versions.get(of.name())?)))
+    workers.filter_map(move |(id, info)| Some((*id, info, info.agents.versions.get(of.name())?)))
 }
 
 pub fn standing(index: &Index, of: Harness, now: u64) -> Option<Standing> {
@@ -156,7 +156,10 @@ mod tests {
                 next,
                 ..AgentVersion::default()
             };
-            self.at(id).versions.insert(OF.name().to_owned(), its);
+            self.at(id)
+                .agents
+                .versions
+                .insert(OF.name().to_owned(), its);
         }
 
         fn newest(&mut self, version: &str, trouble: Option<&str>) {
@@ -276,7 +279,7 @@ mod tests {
         let first = bench.first;
         bench.newest("2.1.354", None);
         bench.has(first, "2.1.353", None);
-        let its = bench.at(first).versions.get_mut(OF.name()).unwrap();
+        let its = bench.at(first).agents.versions.get_mut(OF.name()).unwrap();
         its.is_given = true;
         assert_eq!(bench.waits_for(), ["Runs the one MEH_AGENTS points at"]);
         assert_eq!(bench.standing().act, Some(Act::Check));

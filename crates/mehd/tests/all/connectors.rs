@@ -580,7 +580,7 @@ async fn how_each_call_went_is_known_without_what_was_said() {
     assert_eq!(place.until_called(0).await, []);
     let index = place.index().await;
     let used = index.workers.values().next().unwrap();
-    let used = &used.connectors[&notes];
+    let used = &used.connectors.used[&notes];
     assert_eq!(used.called_ms, None);
     assert_eq!(used.calls_this_week, tried as u64 + 5);
 }

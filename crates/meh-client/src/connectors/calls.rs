@@ -33,7 +33,7 @@ pub struct Called(Vec<(DeviceId, Option<u64>, bool)>);
 impl Called {
     pub fn so_far(index: &Index, id: ConnectorId) -> Self {
         let all = index.workers.iter().filter_map(|(worker, info)| {
-            let its = info.connectors.get(&id)?;
+            let its = info.connectors.used.get(&id)?;
             its.called_ms
                 .is_some()
                 .then_some((*worker, its.called_ms, info.online))
@@ -48,7 +48,9 @@ impl Called {
 
 pub fn are_known(index: &Index, id: ConnectorId) -> bool {
     let mut uses = index.workers.values();
-    let mut uses = uses.by_ref().filter_map(|info| info.connectors.get(&id));
+    let mut uses = uses
+        .by_ref()
+        .filter_map(|info| info.connectors.used.get(&id));
     !Called::so_far(index, id).is_nothing() || uses.all(|its| its.calls_this_week == 0)
 }
 

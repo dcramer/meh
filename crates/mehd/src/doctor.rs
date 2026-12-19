@@ -70,11 +70,16 @@ async fn tools(programs: &Programs, info: Option<WorkerInfo>, path: Option<&str>
     }
     let installer = &programs.installer;
     let info = info.unwrap_or_default();
-    let own_sign_ins = info.own_sign_ins.as_ref();
+    let own_sign_ins = info.agents.own_sign_ins.as_ref();
     let mut none = true;
     for of in Harness::ALL {
         let (name, program) = (of.name(), installer.ready(of));
-        let is_coming = info.installing.iter().flatten().any(|its| its == name);
+        let is_coming = info
+            .agents
+            .installing
+            .iter()
+            .flatten()
+            .any(|its| its == name);
         let check = match program {
             Some(program) => match version(&program.path, path).await {
                 Some(version) => {
@@ -113,7 +118,7 @@ fn about_one_thats_missing(info: &WorkerInfo, of: Harness) -> Option<Check> {
 }
 
 fn only_said(info: &WorkerInfo) -> impl Iterator<Item = &String> {
-    let is_older = info.failed_agents.is_none();
+    let is_older = info.agents.failed_agents.is_none();
     info.problems.iter().filter(move |_| is_older)
 }
 
@@ -343,6 +348,7 @@ pub fn as_json(checks: &[Check]) -> Value {
 mod tests {
     use super::*;
     use meh_link::api::AgentFailure;
+    use meh_link::api::AgentsThere;
     use std::collections::BTreeMap;
 
     #[test]
@@ -367,17 +373,20 @@ mod tests {
     fn an_agent_thats_missing_is_only_fine_while_nothing_says_otherwise() {
         let about = |info: &WorkerInfo| about_one_thats_missing(info, Harness::Codex);
         let mut info = WorkerInfo {
-            failed_agents: Some(BTreeMap::new()),
             problems: vec!["git is missing".into()],
+            agents: AgentsThere {
+                failed_agents: Some(BTreeMap::new()),
+                ..AgentsThere::default()
+            },
             ..WorkerInfo::default()
         };
         assert!(about(&info).unwrap().0);
         assert_eq!(only_said(&info).next(), None);
         let failed = [("Codex".to_owned(), AgentFailure::default())];
-        info.failed_agents = Some(failed.into());
+        info.agents.failed_agents = Some(failed.into());
         assert!(!about(&info).unwrap().0);
 
-        info.failed_agents = None;
+        info.agents.failed_agents = None;
         assert_eq!(about(&info), None, "an older mehd only says it");
         assert_eq!(only_said(&info).collect::<Vec<_>>(), ["git is missing"]);
         info.problems.clear();

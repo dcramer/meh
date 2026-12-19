@@ -1,9 +1,10 @@
 use super::{Core, Gateway};
-use crate::gateway::shared::devices::others_on_its_computer;
+use crate::gateway::{Result, base::db::keep, save::Step, shared::devices::others_on_its_computer};
 use crate::harness::{AlsoTakes, one_that_takes};
 use meh_link::{
     api::{OwnSignIn, WorkerCommand, WorkerInfo, for_worker, order},
     place::{Presence, presence},
+    shared::Profile,
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
@@ -46,7 +47,7 @@ pub fn handed_over(
 }
 
 fn has_a_copy_of_mehs_own(info: &WorkerInfo, of: Harness) -> bool {
-    let version = info.versions.get(of.name());
+    let version = info.agents.versions.get(of.name());
     presence(info, of) == Presence::Here && version.is_some_and(|its| !its.is_given)
 }
 
@@ -66,7 +67,7 @@ fn is_sure_whose_it_was(info: &WorkerInfo, of: Harness) -> bool {
 }
 
 fn own_sign_in(info: &WorkerInfo, of: Harness) -> Option<OwnSignIn> {
-    info.own_sign_ins.as_ref()?.get(of.name()).copied()
+    info.agents.own_sign_ins.as_ref()?.get(of.name()).copied()
 }
 
 impl Core {
@@ -80,54 +81,13 @@ impl Core {
             let had_it = |info: &WorkerInfo| match own_sign_in(info, of) {
                 Some(OwnSignIn::WithoutAProfile) => false,
                 Some(OwnSignIn::Refused) => true,
-                _ => info.profiles.contains(id),
+                _ => info.agents.profiles.contains(id),
             };
             let workers = self.index.workers.iter();
             let had = workers.filter(|(_, info)| had_it(info) && has_a_copy_of_mehs_own(info, of));
             all.extend(had.map(|(worker, _)| (*worker, of)));
         }
         all
-    }
-
-    pub(in crate::gateway) fn follow_its_sign_ins(&mut self, worker: DeviceId, now: &WorkerInfo) {
-        let Some(before) = self.index.workers.get(&worker) else {
-            return;
-        };
-        let lost = before.profiles.difference(&now.profiles);
-        let lost = lost.filter_map(|id| self.index.state.profiles.get(id));
-        let agents: BTreeSet<_> = lost.map(|profile| profile.harness).collect();
-        let is_leftover =
-            |of: &Harness| has_a_copy_of_mehs_own(before, *of) && is_sure_whose_it_was(now, *of);
-        let agents = agents.into_iter().filter(is_leftover);
-        let agents = agents.map(|of| (worker, of)).collect();
-        let gained = now.profiles.difference(&before.profiles);
-        let gained = gained.filter_map(|id| self.index.state.profiles.get(id));
-        let gained: BTreeSet<_> = gained.map(|profile| profile.harness).collect();
-        let is_used_again = |(of, note): &(&Harness, &Note)| {
-            let someone_signed_in =
-                note.was_signed_out && own_sign_in(now, **of) == Some(OwnSignIn::WithoutAProfile);
-            gained.contains(of) || someone_signed_in
-        };
-        let noted = self.leftover.get(&worker).into_iter().flatten();
-        let used: Vec<_> = noted.filter(is_used_again).map(|(of, _)| *of).collect();
-        for of in used {
-            self.isnt_leftover(worker, of);
-        }
-        self.note_leftover(agents);
-        self.follow_notes(worker, now);
-    }
-
-    fn follow_notes(&mut self, worker: DeviceId, info: &WorkerInfo) {
-        let Some(notes) = self.leftover.get_mut(&worker) else {
-            return;
-        };
-        let before = notes.clone();
-        for (of, note) in notes.iter_mut() {
-            note.follow(own_sign_in(info, *of));
-        }
-        if *notes != before {
-            self.save_leftover(worker);
-        }
     }
 
     pub(in crate::gateway) fn note_leftover(&mut self, agents: Vec<(DeviceId, Harness)>) {
@@ -180,6 +140,60 @@ impl Core {
             meh_telemetry::report!(error, "couldn't save which agents are left over");
         }
     }
+}
+
+fn follow_its_sign_ins(
+    noted: &BTreeMap<Harness, Note>,
+    profiles: &BTreeMap<ProfileId, Profile>,
+    before: &WorkerInfo,
+    now: &WorkerInfo,
+) -> BTreeMap<Harness, Note> {
+    let (had, has) = (&before.agents.profiles, &now.agents.profiles);
+    let agents_of = |ids: BTreeSet<ProfileId>| -> BTreeSet<Harness> {
+        let its = ids.iter().filter_map(|id| profiles.get(id));
+        its.map(|profile| profile.harness).collect()
+    };
+    let (lost, gained) = (agents_of(had - has), agents_of(has - had));
+    let is_used_again = |of: Harness, note: &Note| {
+        let someone_signed_in =
+            note.was_signed_out && own_sign_in(now, of) == Some(OwnSignIn::WithoutAProfile);
+        gained.contains(&of) || someone_signed_in
+    };
+    let mut notes = noted.clone();
+    notes.retain(|of, note| !is_used_again(*of, note));
+    let is_leftover =
+        |of: &Harness| has_a_copy_of_mehs_own(before, *of) && is_sure_whose_it_was(now, *of);
+    for of in lost.into_iter().filter(is_leftover) {
+        notes.entry(of).or_insert_with(|| {
+            let mut note = Note::default();
+            note.follow(own_sign_in(before, of));
+            note
+        });
+    }
+    for (of, note) in &mut notes {
+        note.follow(own_sign_in(now, *of));
+    }
+    notes
+}
+
+pub fn heard(step: &mut Step, worker: DeviceId, now: &WorkerInfo) -> Result<()> {
+    let Some(before) = step.index().workers.get(&worker) else {
+        return Ok(());
+    };
+    let noted = step.not_redone().leftover.get(&worker);
+    let noted = noted.cloned().unwrap_or_default();
+    let profiles = &step.index().state.profiles;
+    let notes = follow_its_sign_ins(&noted, profiles, before, now);
+    if notes == noted {
+        return Ok(());
+    }
+    let left = (!notes.is_empty()).then_some(notes);
+    keep(step.tx(), KIND, &worker, left.as_ref())?;
+    step.after(move |_, core| {
+        core.leftover.remove(&worker);
+        core.leftover.extend(left.map(|left| (worker, left)));
+    });
+    Ok(())
 }
 
 impl Gateway {
@@ -248,6 +262,7 @@ mod tests {
     use crate::gateway::bench::Bench;
     use crate::gateway::changes::Op;
     use crate::gateway::{Keep, save::While};
+    use meh_link::api::AgentsThere;
     use meh_link::{
         api::{
             AgentFailure, AgentVersion, Hidden, Order, Report, members::ReplaceDevice, order::What,
@@ -298,10 +313,13 @@ mod tests {
             ..AgentVersion::default()
         };
         WorkerInfo {
-            agents: vec![CODEX.name().into()],
-            installing: Some(vec![]),
-            versions: [(CODEX.name().to_owned(), version)].into(),
-            profiles: profiles.iter().copied().collect(),
+            agents: AgentsThere {
+                installed: vec![CODEX.name().into()],
+                installing: Some(vec![]),
+                versions: [(CODEX.name().to_owned(), version)].into(),
+                profiles: profiles.iter().copied().collect(),
+                ..AgentsThere::default()
+            },
             ..WorkerInfo::default()
         }
     }
@@ -404,29 +422,31 @@ mod tests {
     #[tokio::test]
     async fn an_agent_stays_when_its_unclear_why_it_has_no_profile() {
         let given = |info: &mut WorkerInfo| {
-            let versions = info.versions.values_mut();
+            let versions = info.agents.versions.values_mut();
             versions.for_each(|its| its.is_given = true);
         };
         let coming = |info: &mut WorkerInfo| {
-            info.installing = Some(std::mem::take(&mut info.agents));
+            info.agents.installing = Some(std::mem::take(&mut info.agents.installed));
         };
         let failed = |info: &mut WorkerInfo| {
             coming(info);
             let failed = (CODEX.name().to_owned(), AgentFailure::default());
-            info.failed_agents = Some([failed].into());
+            info.agents.failed_agents = Some([failed].into());
         };
         let cases: [(&str, Change); 7] = [
-            ("it never had the profile", &|info| info.profiles.clear()),
+            ("it never had the profile", &|info| {
+                info.agents.profiles.clear()
+            }),
             ("it isn't meh's own copy", &given),
             ("nobody knows whose copy it is", &|info| {
-                info.versions.clear()
+                info.agents.versions.clear()
             }),
             ("it's being installed", &coming),
             ("it couldn't be installed", &failed),
             ("it didn't say what's installed", &|info| {
-                info.installing = None
+                info.agents.installing = None
             }),
-            ("it has none", &|info| info.agents.clear()),
+            ("it has none", &|info| info.agents.installed.clear()),
         ];
         for (why, change) in cases {
             for is_off in [false, true] {
@@ -436,7 +456,7 @@ mod tests {
                 let mut info = has(&[profile]);
                 change(&mut info);
                 if why.contains("didn't say") {
-                    info.agents.clear();
+                    info.agents.installed.clear();
                 }
                 let mut its = Linked::new(gateway, id);
                 its.says(gateway, info);
@@ -467,7 +487,8 @@ mod tests {
         Linked::that_has(gateway, id, &[profile]).leaves(gateway);
         remove(gateway, profile);
         let mut info = has(&[]);
-        info.versions
+        info.agents
+            .versions
             .values_mut()
             .for_each(|its| its.is_given = true);
         let mut its = Linked::new(gateway, id);
@@ -556,8 +577,11 @@ mod tests {
     #[tokio::test]
     async fn who_takes_a_devices_place_removes_its_agents_unless_someone_uses_them() {
         let says = |own: OwnSignIn, machine: &str| WorkerInfo {
-            own_sign_ins: Some([(CODEX.name().to_owned(), own)].into()),
             machine: Some(machine.into()),
+            agents: AgentsThere {
+                own_sign_ins: Some([(CODEX.name().to_owned(), own)].into()),
+                ..has(&[]).agents
+            },
             ..has(&[])
         };
         let cases = [
@@ -611,7 +635,7 @@ mod tests {
             let (id, profile) = (join(gateway, 2), add(gateway, 1));
             let mut its = Linked::that_has(gateway, id, &[profile]);
             let mut info = has(&[]);
-            info.own_sign_ins = own.map(|own| [(CODEX.name().to_owned(), own)].into());
+            info.agents.own_sign_ins = own.map(|own| [(CODEX.name().to_owned(), own)].into());
             its.says(gateway, info);
             assert!(its.told().is_empty(), "the profile is still there");
             remove(gateway, profile);
@@ -622,7 +646,10 @@ mod tests {
     #[tokio::test]
     async fn one_where_someone_signs_in_again_outside_meh_keeps_it() {
         let own = |own, profiles: &[ProfileId]| WorkerInfo {
-            own_sign_ins: Some([(CODEX.name().to_owned(), own)].into()),
+            agents: AgentsThere {
+                own_sign_ins: Some([(CODEX.name().to_owned(), own)].into()),
+                ..has(profiles).agents
+            },
             ..has(profiles)
         };
         let bench = Bench::new();
@@ -644,7 +671,10 @@ mod tests {
     #[tokio::test]
     async fn one_where_someone_may_have_signed_in_unseen_keeps_it() {
         let own = |own: Option<OwnSignIn>, profiles: &[ProfileId]| WorkerInfo {
-            own_sign_ins: own.map(|own| [(CODEX.name().to_owned(), own)].into()),
+            agents: AgentsThere {
+                own_sign_ins: own.map(|own| [(CODEX.name().to_owned(), own)].into()),
+                ..has(profiles).agents
+            },
             ..has(profiles)
         };
         for signed_out in [OwnSignIn::Nobody, OwnSignIn::Refused] {
@@ -683,7 +713,10 @@ mod tests {
             its.says(
                 gateway,
                 WorkerInfo {
-                    own_sign_ins,
+                    agents: AgentsThere {
+                        own_sign_ins,
+                        ..has(&[key]).agents
+                    },
                     ..has(&[key])
                 },
             );
@@ -705,7 +738,10 @@ mod tests {
         its.says(
             gateway,
             WorkerInfo {
-                own_sign_ins: Some(without.into()),
+                agents: AgentsThere {
+                    own_sign_ins: Some(without.into()),
+                    ..has(&[]).agents
+                },
                 ..has(&[])
             },
         );
@@ -725,7 +761,10 @@ mod tests {
         its.says(
             gateway,
             WorkerInfo {
-                own_sign_ins,
+                agents: AgentsThere {
+                    own_sign_ins,
+                    ..has(&[]).agents
+                },
                 ..has(&[])
             },
         );
@@ -745,7 +784,10 @@ mod tests {
         its.says(
             gateway,
             WorkerInfo {
-                own_sign_ins,
+                agents: AgentsThere {
+                    own_sign_ins,
+                    ..has(&[]).agents
+                },
                 ..has(&[])
             },
         );
@@ -777,7 +819,7 @@ mod tests {
         remove(gateway, profile);
         let mut its = Linked::new(gateway, id);
         let mut coming = has(&[]);
-        coming.installing = Some(std::mem::take(&mut coming.agents));
+        coming.agents.installing = Some(std::mem::take(&mut coming.agents.installed));
         its.says(gateway, coming);
         assert!(its.told().is_empty());
         its.says(gateway, has(&[]));

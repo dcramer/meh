@@ -84,14 +84,18 @@ use pairing::LetIn;
 use receipts::Receipts;
 use save::{Components, Step, View, While};
 pub(crate) use shared::signing_in::random;
-use shared::{access::Access, settings::Settings};
+use shared::{
+    access::Access,
+    devices::{self, Devices},
+    settings::Settings,
+};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::{Arc, MutexGuard, OnceLock, Weak},
 };
 use store::Store;
-use tokio::sync::{Notify, broadcast, watch};
+use tokio::sync::{Notify, broadcast};
 
 #[derive(Debug, thiserror::Error)]
 pub enum GatewayError {
@@ -172,7 +176,6 @@ struct Inner {
     updates: OnceLock<Updates>,
     arriving: tokio::sync::Mutex<BTreeMap<String, Arriving>>,
     builds_changed: Notify,
-    restarted: watch::Sender<()>,
     openai: chatgpt::OpenAi,
     github: github::GitHub,
     prs: prs::Prs,
@@ -197,7 +200,7 @@ struct Core {
     receipts: Receipts,
     ages: Ages,
     links: Links,
-    open_apps: HashMap<DeviceId, usize>,
+    devices: Devices,
     watches: HashMap<ThreadId, Watched>,
     terminals: HashMap<String, broadcast::Sender<TerminalChunk>>,
     used: HashMap<DeviceId, u64>,
@@ -282,13 +285,6 @@ impl Gateway {
         let this = Device::new(name.to_owned(), DeviceKind::Computer, key.public());
         let is_known = settings.knows_this_device(own, || this.clone());
         let certificate = GatewayCertificate::load_or_create(dir)?;
-        let mut workers = store.workers()?;
-        workers.values_mut().for_each(|info| info.online = false);
-        let mut apps = store.apps()?;
-        for (id, info) in apps.iter_mut().filter(|(_, info)| info.online) {
-            (info.online, info.seen_ms) = (false, now_ms());
-            store.put_app(*id, info)?;
-        }
         let session = secrets
             .get(&SecretId::GitHub)
             .and_then(|kept| github::Session::read(kept.reveal()));
@@ -300,24 +296,25 @@ impl Gateway {
             .map(|(id, held)| (id.clone(), held.known.is.card()));
         let prs = cards.collect();
         let rows = notifications::Rows::open(&store)?;
-        let parts = {
+        let (parts, known) = {
             let tx = store.begin(Keep::Soon)?;
             let parts = together::start::load(&tx, book, dir, icons)?;
+            let known = devices::load(&tx, now_ms())?;
             tx.commit().map_err(StoreError::from)?;
-            parts
+            (parts, known)
         };
         let newest = changes::newest(None, settings.state());
         let index = Index {
             state: settings.state().clone(),
             newest,
             threads: store.threads()?,
-            workers,
+            workers: known.workers,
             quotas: store.quotas()?,
             sign_ins: BTreeMap::new(),
             keys: BTreeMap::new(),
             signed_out: BTreeSet::new(),
             may_still_be_let_in: BTreeSet::new(),
-            apps,
+            apps: known.apps,
             loads: BTreeMap::new(),
             prs,
             github: github.account(session.as_ref()),
@@ -353,7 +350,7 @@ impl Gateway {
             receipts,
             ages,
             links: Links::default(),
-            open_apps: HashMap::new(),
+            devices: Devices::default(),
             watches: HashMap::new(),
             terminals: HashMap::new(),
             used: HashMap::new(),
@@ -394,7 +391,6 @@ impl Gateway {
             updates: OnceLock::new(),
             arriving: tokio::sync::Mutex::default(),
             builds_changed: Notify::new(),
-            restarted: watch::Sender::new(()),
             openai: chatgpt::OpenAi::new(openai),
             prs: Kept::new(github.clone(), held, {
                 let gateway = gateway.clone();

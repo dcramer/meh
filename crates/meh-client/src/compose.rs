@@ -172,7 +172,7 @@ impl Start {
         let Some(Where::Computer { id: on }) = self.on.as_ref().filter(|_| !self.picked.on) else {
             return false;
         };
-        let has_it = |info: &WorkerInfo| info.projects.contains(&project);
+        let has_it = |info: &WorkerInfo| info.projects.has.contains(&project);
         !index.workers.get(on).is_some_and(has_it)
             && index
                 .workers
@@ -296,7 +296,7 @@ pub fn computers(index: &Index, project: ProjectId, last: Option<&Where>) -> Vec
                 worker,
                 name: index.state.devices.get(&worker)?.name.clone(),
                 online: info.takes_messages(),
-                has_checkout: info.projects.contains(&project),
+                has_checkout: info.projects.has.contains(&project),
                 last_used: last == Some(&Where::Computer { id: worker }),
             })
         })
@@ -327,7 +327,7 @@ pub fn projects(index: &Index) -> Vec<ProjectChoice> {
             on: index
                 .workers
                 .iter()
-                .filter(|(_, info)| info.projects.contains(&id))
+                .filter(|(_, info)| info.projects.has.contains(&id))
                 .map(|(worker, _)| name(index, *worker))
                 .collect(),
         })
@@ -422,23 +422,23 @@ pub fn all_tags(index: &Index) -> BTreeSet<String> {
 }
 
 pub fn why_its_not_installed(info: &WorkerInfo, harness: Harness) -> Vec<String> {
-    match &info.failed_agents {
+    match &info.agents.failed_agents {
         Some(_) => info.agent_failure(harness).into_iter().collect(),
         None => info.problems.clone(),
     }
 }
 
 pub fn why_its_agents_arent_ready(info: &WorkerInfo) -> Option<String> {
-    match &info.failed_agents {
+    match &info.agents.failed_agents {
         Some(_) => info.agent_failures().next(),
         None => info.problems.first().cloned(),
     }
 }
 
 pub fn has_its_agents(info: &WorkerInfo) -> bool {
-    match &info.installing {
+    match &info.agents.installing {
         Some(coming) => coming.is_empty(),
-        None => !info.agents.is_empty(),
+        None => !info.agents.installed.is_empty(),
     }
 }
 
@@ -453,7 +453,7 @@ fn about_its_agent(
     let (agent, computer) = (harness.name(), name(index, worker));
     match presence(info, harness) {
         Presence::Failed => {
-            let failure = info.failed_agents.as_ref()?.get(agent)?;
+            let failure = info.agents.failed_agents.as_ref()?.get(agent)?;
             Some(format!(
                 "{agent} can't run on {computer} yet: {}.",
                 failure.why
@@ -498,7 +498,7 @@ pub fn notice(index: &Index, project: ProjectId, start: &Start) -> Option<String
             return Some(said);
         }
     }
-    if info?.projects.contains(&project) {
+    if info?.projects.has.contains(&project) {
         return None;
     }
     Some(match on {
@@ -521,7 +521,7 @@ pub fn notice(index: &Index, project: ProjectId, start: &Start) -> Option<String
 pub fn sign_outs(index: &Index, profile: ProfileId) -> Vec<(String, String)> {
     let mut by_command: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for (id, info) in &index.workers {
-        if let Some(command) = info.sign_outs.get(&profile) {
+        if let Some(command) = info.agents.sign_outs.get(&profile) {
             by_command
                 .entry(command)
                 .or_default()
@@ -537,7 +537,7 @@ pub fn sign_outs(index: &Index, profile: ProfileId) -> Vec<(String, String)> {
 pub fn sign_outs_on(index: &Index, worker: DeviceId) -> Vec<(String, String)> {
     let mut by_command: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     let own = index.workers.get(&worker).into_iter();
-    for (id, command) in own.flat_map(|info| &info.sign_outs) {
+    for (id, command) in own.flat_map(|info| &info.agents.sign_outs) {
         if let Some(profile) = index.state.profiles.get(id) {
             by_command.entry(command).or_default().push(&profile.name);
         }
@@ -614,14 +614,14 @@ pub fn needs_sign_in(index: &Index, profile: ProfileId) -> bool {
     let mut could = workers
         .filter(|(id, _)| place::could_use(&index.state, **id, profile))
         .peekable();
-    could.peek().is_some() && could.all(|(_, info)| !info.profiles.contains(&profile))
+    could.peek().is_some() && could.all(|(_, info)| !info.agents.profiles.contains(&profile))
 }
 
 pub fn is_signed_in(index: &Index, worker: DeviceId, profile: ProfileId) -> bool {
     index
         .workers
         .get(&worker)
-        .is_some_and(|info| info.profiles.contains(&profile))
+        .is_some_and(|info| info.agents.profiles.contains(&profile))
 }
 
 pub fn is_signed_in_at(index: &Index, project: ProjectId, profile: ProfileId, on: &Where) -> bool {
@@ -638,7 +638,7 @@ mod tests {
         sidebar::tests::Bench,
     };
     use meh_link::{
-        api::{AgentFailure, WorkerInfo},
+        api::{AgentFailure, AgentsThere, ProjectsThere, WorkerInfo},
         keys::DeviceKey,
         pairing::DeviceKind,
         shared::{Device, Profile, Project},
@@ -723,8 +723,14 @@ mod tests {
         let (own, of_work) = (bench.chats_in(None), bench.chats_in(Some("Work")));
         let info = WorkerInfo {
             online: true,
-            projects: [own, of_work].into(),
-            profiles: [work].into(),
+            projects: ProjectsThere {
+                has: [own, of_work].into(),
+                ..ProjectsThere::default()
+            },
+            agents: AgentsThere {
+                profiles: [work].into(),
+                ..AgentsThere::default()
+            },
             ..WorkerInfo::default()
         };
         let laptop = add_computer(&mut bench, "laptop", info);
@@ -753,7 +759,10 @@ mod tests {
         let id = add_profile(&mut bench, 1, "Claude");
         let info = || WorkerInfo {
             online: true,
-            profiles: [id].into(),
+            agents: AgentsThere {
+                profiles: [id].into(),
+                ..AgentsThere::default()
+            },
             ..WorkerInfo::default()
         };
         let laptop = add_computer(&mut bench, "DF7", info());
@@ -770,7 +779,7 @@ mod tests {
         bench.index.state.projects.insert(project, shared);
         start.complete(&bench.index, project, None);
         let there = bench.index.workers.get_mut(&workstation).unwrap();
-        there.projects.insert(project);
+        there.projects.has.insert(project);
         assert!(start.complete(&bench.index, project, None));
         assert_eq!(start.on, at(workstation));
         assert!(!start.complete(&bench.index, project, None), "it settles");
@@ -796,13 +805,14 @@ mod tests {
         add_computer(&mut bench, "linux-02", WorkerInfo::default());
         assert!(needs_sign_in(&bench.index, id));
         let info = bench.index.workers.get_mut(&first).unwrap();
-        info.profiles.insert(id);
+        info.agents.profiles.insert(id);
         assert!(!needs_sign_in(&bench.index, id));
         bench
             .index
             .workers
             .get_mut(&first)
             .unwrap()
+            .agents
             .profiles
             .clear();
         for device in bench.index.state.devices.values_mut() {
@@ -834,10 +844,13 @@ mod tests {
         };
         WorkerInfo {
             online: true,
-            installing: Some(vec![harness.name().into()]),
-            failed_agents: Some([(harness.name().into(), failure)].into()),
             problems: vec!["for an older app".into(), about_the_device.into()],
-            problems_about_agents: 1,
+            agents: AgentsThere {
+                installing: Some(vec![harness.name().into()]),
+                failed_agents: Some([(harness.name().into(), failure)].into()),
+                problems_about_agents: 1,
+                ..AgentsThere::default()
+            },
             ..WorkerInfo::default()
         }
     }
@@ -905,8 +918,11 @@ mod tests {
         let project = bench.project;
         let here = || WorkerInfo {
             online: true,
-            projects: [project].into(),
             tags: ["linux".to_owned()].into(),
+            projects: ProjectsThere {
+                has: [project].into(),
+                ..ProjectsThere::default()
+            },
             ..WorkerInfo::default()
         };
         let atlas = add_computer(&mut bench, "atlas", here());
@@ -953,7 +969,10 @@ mod tests {
         let (first, second) = (bench.project, ProjectId::made_at(2));
         let info = |projects: &[ProjectId]| WorkerInfo {
             online: true,
-            projects: projects.iter().copied().collect(),
+            projects: ProjectsThere {
+                has: projects.iter().copied().collect(),
+                ..ProjectsThere::default()
+            },
             ..WorkerInfo::default()
         };
         let atlas = add_computer(&mut bench, "atlas", info(&[first, second]));
@@ -1010,7 +1029,10 @@ mod tests {
             &mut bench,
             "atlas",
             WorkerInfo {
-                projects: [web].into(),
+                projects: ProjectsThere {
+                    has: [web].into(),
+                    ..ProjectsThere::default()
+                },
                 ..WorkerInfo::default()
             },
         );
@@ -1054,10 +1076,16 @@ mod tests {
         );
         let info = |online, projects: &[ProjectId]| WorkerInfo {
             online,
-            projects: projects.iter().copied().collect(),
-            profiles: [work, home].into(),
             tags: ["linux".to_owned()].into(),
-            agents: vec!["Codex".into()],
+            projects: ProjectsThere {
+                has: projects.iter().copied().collect(),
+                ..ProjectsThere::default()
+            },
+            agents: AgentsThere {
+                profiles: [work, home].into(),
+                installed: vec!["Codex".into()],
+                ..AgentsThere::default()
+            },
             ..WorkerInfo::default()
         };
         let atlas = add_computer(&mut bench, "atlas", info(true, &[project]));
@@ -1151,7 +1179,7 @@ mod tests {
         let project = bench.project;
         let claude = add_profile(&mut bench, 1, "Claude");
         let mut failing = with_a_failure(Harness::ClaudeCode, "git is missing");
-        failing.own_sign_ins = Some(BTreeMap::new());
+        failing.agents.own_sign_ins = Some(BTreeMap::new());
         let atlas = add_computer(&mut bench, "atlas", failing);
         let lab = add_computer(&mut bench, "lab", WorkerInfo::default());
         let said = |bench: &Bench, on: &Where| {
@@ -1169,12 +1197,12 @@ mod tests {
         let none_there = "api-server isn't on atlas, and has no remote to clone it from.";
         assert_eq!(said(&bench, &on_atlas).as_deref(), Some(none_there));
         for id in [atlas, lab] {
-            of(&mut bench, id).projects.insert(project);
+            of(&mut bench, id).projects.has.insert(project);
         }
         let why = Some("Claude Code can't run on atlas yet: no network.".to_owned());
         assert_eq!(said(&bench, &on_atlas), why, "and nobody can sign in");
         for id in [atlas, lab] {
-            of(&mut bench, id).profiles.insert(claude);
+            of(&mut bench, id).agents.profiles.insert(claude);
         }
         for on in [&on_atlas, &Where::Anywhere] {
             assert_eq!(said(&bench, on), why);
@@ -1182,10 +1210,10 @@ mod tests {
         of(&mut bench, lab).online = true;
         assert_eq!(said(&bench, &Where::Anywhere), None, "lab can");
 
-        of(&mut bench, atlas).failed_agents = Some(BTreeMap::new());
+        of(&mut bench, atlas).agents.failed_agents = Some(BTreeMap::new());
         let coming = "atlas is still installing Claude Code. That can take a minute.";
         assert_eq!(said(&bench, &on_atlas).as_deref(), Some(coming));
-        of(&mut bench, atlas).agents = vec!["Claude Code".into()];
+        of(&mut bench, atlas).agents.installed = vec!["Claude Code".into()];
         assert_eq!(said(&bench, &on_atlas), None);
     }
 
@@ -1196,11 +1224,14 @@ mod tests {
         let project = bench.project;
         let claude = add_profile(&mut bench, 1, "Claude");
         let mut failing = with_a_failure(Harness::ClaudeCode, "git is missing");
-        failing.own_sign_ins = Some(BTreeMap::new());
-        failing.projects.insert(project);
+        failing.agents.own_sign_ins = Some(BTreeMap::new());
+        failing.projects.has.insert(project);
         let ready = WorkerInfo {
-            agents: vec!["Claude Code".into()],
-            failed_agents: None,
+            agents: AgentsThere {
+                installed: vec!["Claude Code".into()],
+                failed_agents: None,
+                ..failing.clone().agents
+            },
             ..failing.clone()
         };
         add_computer(&mut bench, "atlas", failing);
@@ -1215,12 +1246,12 @@ mod tests {
         assert_eq!(said(&bench), "Claude isn't signed in on any device.");
 
         let info = bench.index.workers.get_mut(&lab).unwrap();
-        (info.online, info.profiles) = (false, [claude].into());
+        (info.online, info.agents.profiles) = (false, [claude].into());
         let away = "Every device where Claude is signed in is offline.";
         assert_eq!(said(&bench), away);
 
         let info = bench.index.workers.get_mut(&lab).unwrap();
-        info.profiles.clear();
+        info.agents.profiles.clear();
         let its = |bench: &mut Bench, change: fn(&mut Profile)| {
             change(bench.index.state.profiles.get_mut(&claude).unwrap());
         };
@@ -1243,8 +1274,14 @@ mod tests {
         profile.account = Account::on_device("bedrock");
         let both = WorkerInfo {
             online: true,
-            projects: [project].into(),
-            profiles: [billed, plan].into(),
+            projects: ProjectsThere {
+                has: [project].into(),
+                ..ProjectsThere::default()
+            },
+            agents: AgentsThere {
+                profiles: [billed, plan].into(),
+                ..AgentsThere::default()
+            },
             ..WorkerInfo::default()
         };
         let worker = add_computer(&mut bench, "atlas", both.clone());
@@ -1252,7 +1289,10 @@ mod tests {
         assert_eq!(first(&bench), Some(plan));
 
         let only_billed = WorkerInfo {
-            profiles: [billed].into(),
+            agents: AgentsThere {
+                profiles: [billed].into(),
+                ..both.clone().agents
+            },
             ..both.clone()
         };
         bench.index.workers.insert(worker, only_billed);
@@ -1302,8 +1342,14 @@ mod tests {
         let [a, b] = [1, 2].map(|n| add_profile(&mut bench, n, &format!("p{n}")));
         let info = WorkerInfo {
             online: true,
-            projects: [bench.project].into(),
-            profiles: [a, b].into(),
+            projects: ProjectsThere {
+                has: [bench.project].into(),
+                ..ProjectsThere::default()
+            },
+            agents: AgentsThere {
+                profiles: [a, b].into(),
+                ..AgentsThere::default()
+            },
             ..WorkerInfo::default()
         };
         let [atlas, lab] =
@@ -1368,7 +1414,10 @@ mod tests {
                 (other, "claude auth logout".into()),
             ];
             let info = WorkerInfo {
-                sign_outs: sign_outs.into(),
+                agents: AgentsThere {
+                    sign_outs: sign_outs.into(),
+                    ..AgentsThere::default()
+                },
                 ..WorkerInfo::default()
             };
             let id = DeviceId::made_at(id);
@@ -1397,8 +1446,11 @@ mod tests {
             let own = |list: &[&str]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
             WorkerInfo {
                 online: true,
-                agents: own(agents),
-                installing: installing.map(own),
+                agents: AgentsThere {
+                    installed: own(agents),
+                    installing: installing.map(own),
+                    ..AgentsThere::default()
+                },
                 ..WorkerInfo::default()
             }
         };

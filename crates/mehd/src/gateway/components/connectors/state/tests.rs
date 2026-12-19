@@ -3,7 +3,7 @@ use crate::gateway::{
     bench::{Bench, Laptop, Worker, connector},
     changes::Op,
 };
-use meh_link::api::{Report, connectors::GetConnector, settings::Grouped};
+use meh_link::api::{ConnectorsThere, Report, connectors::GetConnector, settings::Grouped};
 use meh_proto::id::ProjectId;
 
 const LINEAR: &str = "https://mcp.linear.app/mcp";
@@ -61,7 +61,9 @@ fn with_keys(keys: &[(&str, ConnectorKey)]) -> Index {
 fn on(mut index: Index, worker: DeviceId, its: ConnectorUse) -> Index {
     let info = WorkerInfo {
         online: true,
-        connectors: [(connector(), its)].into(),
+        connectors: ConnectorsThere {
+            used: [(connector(), its)].into(),
+        },
         ..WorkerInfo::default()
     };
     index.workers.insert(worker, info);
@@ -249,7 +251,9 @@ impl Office {
             (ConnectorId::made_at(99), ConnectorUse::default()),
         ];
         let info = WorkerInfo {
-            connectors: connectors.into(),
+            connectors: ConnectorsThere {
+                used: connectors.into(),
+            },
             ..WorkerInfo::default()
         };
         worker.reports(&self.bench.gateway, Report::Info { info });

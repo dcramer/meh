@@ -98,7 +98,7 @@ impl Trial {
     fn can_start(&mut self, profile: ProfileId) {
         let (gateway, project) = (self.gateway(), self.bench.project);
         let info = self.bench.index.workers.get_mut(&gateway).unwrap();
-        (info.projects, info.profiles) = ([project].into(), [profile].into());
+        (info.projects.has, info.agents.profiles) = ([project].into(), [profile].into());
         let state = &mut self.bench.index.state;
         let device = Device {
             name: "atlas".into(),
@@ -1008,7 +1008,7 @@ fn a_new_thread_its_device_still_cant_take_goes_to_hear_why() {
     let (_, id) = trial.start("Fix the race");
     let gateway = trial.gateway();
     let info = trial.bench.index.workers.get_mut(&gateway).unwrap();
-    info.profiles.clear();
+    info.agents.profiles.clear();
     let half_a_minute = MINUTE / 2;
     assert!(trial.next(WRITTEN).is_empty());
     assert!(trial.next(WRITTEN + half_a_minute - 1).is_empty());
@@ -1030,7 +1030,7 @@ fn a_device_that_was_away_gets_its_half_minute_again() {
     let gateway = trial.gateway();
     let set = |trial: &mut Trial, online| {
         let info = trial.bench.index.workers.get_mut(&gateway).unwrap();
-        (info.online, info.profiles) = (online, BTreeSet::new());
+        (info.online, info.agents.profiles) = (online, BTreeSet::new());
     };
     let second = 1000;
     for (at, online) in [(0, true), (20, false), (25, true), (31, true), (54, true)] {
@@ -1046,7 +1046,7 @@ fn a_new_thread_its_device_can_never_take_is_yours_after_ten_minutes() {
     trial.start("Fix the race");
     let gateway = trial.gateway();
     let info = trial.bench.index.workers.get_mut(&gateway).unwrap();
-    info.projects.clear();
+    info.projects.has.clear();
     let errand = trial.only(WRITTEN + 11 * MINUTE);
     let late = Outcome::NotSent(NotSent::TooLate);
     assert_eq!(judge(&errand, &[]), Some(late));

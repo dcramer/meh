@@ -103,7 +103,9 @@ impl Core {
 
     fn may_push(&self, worker: DeviceId, names: &[String]) -> bool {
         let its = self.index.workers.get(&worker);
-        let its = its.into_iter().flat_map(|info| info.branches.values());
+        let its = its
+            .into_iter()
+            .flat_map(|info| info.threads.branches.values());
         let its: BTreeSet<_> = its.map(String::as_str).collect();
         let mut names = names.iter().map(|name| name.strip_prefix("refs/heads/"));
         names.all(|name| {

@@ -15,7 +15,12 @@ async fn chats() -> Chats {
     let mut remote = remote().await;
     let (mut news, mut index) = remote.ready().await;
     let project = index.state.chats_of(remote.profile).unwrap();
-    let can_have = |index: &Index| index.workers[&remote.worker].projects.contains(&project);
+    let can_have = |index: &Index| {
+        index.workers[&remote.worker]
+            .projects
+            .has
+            .contains(&project)
+    };
     until(&mut news, &mut index, can_have).await;
     remote.project = project;
     Chats { remote, project }

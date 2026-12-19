@@ -82,24 +82,26 @@ impl Try {
 
 impl Handed {
     pub fn heard(&mut self, info: &WorkerInfo, now: u64) {
-        let Some(running) = &info.build else { return };
-        let own = read(&info.release);
+        let Some(running) = &info.update.build else {
+            return;
+        };
+        let own = read(&info.update.release);
         if read(&self.runs) != own {
             self.ran.clear();
             let is_past = |it: &Try| read(&it.version) < own && (!it.went_back || it.was_fixed);
             self.tries.retain(|_, it| !is_past(it));
         }
-        self.runs.clone_from(&info.release);
+        self.runs.clone_from(&info.update.release);
         self.sum.clone_from(&running.sum);
         for (sum, its) in &mut self.tries {
-            let new = info.update.as_ref();
+            let new = info.update.next.as_ref();
             let has_it = new.is_some_and(|new| new.sum == *sum && !new.is_given_up());
             let lost_it = its.has_it && !has_it;
             if lost_it && now.saturating_sub(its.at_ms) >= REST.as_millis() as u64 {
                 its.count = 0;
             }
             its.has_it = has_it;
-            let runs_that = !info.is_proving && its.version == info.release;
+            let runs_that = !info.update.is_proving && its.version == info.update.release;
             its.was_fixed |= its.went_back && runs_that && its.back_to != running.sum;
         }
         let is_another = self.ran.insert(running.sum.clone());
@@ -107,7 +109,7 @@ impl Handed {
         if is_another && has_it {
             self.asked = None;
         }
-        if let Some(new) = info.update.as_ref().filter(|new| new.went_back()) {
+        if let Some(new) = info.update.next.as_ref().filter(|new| new.went_back()) {
             let which = match new.sum.is_empty() {
                 true => new.version.clone(),
                 false => new.sum.clone(),
@@ -205,11 +207,11 @@ impl<'a> Fleet<'a> {
     }
 
     fn runs(&self, id: DeviceId) -> Option<Version> {
-        read(&self.info(id)?.release)
+        read(&self.info(id)?.update.release)
     }
 
     fn its_kind(&self, id: DeviceId) -> Option<&'a str> {
-        Some(self.info(id)?.build.as_ref()?.file.as_str())
+        Some(self.info(id)?.update.build.as_ref()?.file.as_str())
     }
 
     fn takes(&self, id: DeviceId, build: &Build) -> bool {
@@ -219,7 +221,7 @@ impl<'a> Fleet<'a> {
         self.why_not(id, build).is_ok()
             && (is_asked || !ran)
             && self.info(id).is_some_and(|info| {
-                let new = info.update.as_ref();
+                let new = info.update.next.as_ref();
                 let brings = new.is_some_and(|new| new.brings(build));
                 let rests = new.is_some_and(|new| new.again_ms.is_some());
                 !brings || (is_asked && !rests && !self.goes_by_itself(id))
@@ -233,12 +235,12 @@ impl<'a> Fleet<'a> {
 
     fn why_not(&self, id: DeviceId, build: &Build) -> Result<(), String> {
         let info = self.info(id).ok_or("that device is gone")?;
-        let running = info.build.as_ref().ok_or(CANT_REPLACE)?;
-        let own = read(&info.release).ok_or("it doesn't say which version it runs")?;
+        let running = info.update.build.as_ref().ok_or(CANT_REPLACE)?;
+        let own = read(&info.update.release).ok_or("it doesn't say which version it runs")?;
         build
             .fits(running, own)
             .map_err(|error| error.to_string())?;
-        let is_told = info.update.as_ref();
+        let is_told = info.update.next.as_ref();
         let went_back = is_told.is_some_and(|new| new.went_back_from(build))
             || self
                 .handed
@@ -267,7 +269,7 @@ impl<'a> Fleet<'a> {
     }
 
     fn is_on_its_way(&self, id: DeviceId) -> Option<&'a NewVersion> {
-        let new = self.info(id)?.update.as_ref();
+        let new = self.info(id)?.update.next.as_ref();
         new.filter(|new| !new.went_wrong())
     }
 
@@ -300,12 +302,12 @@ impl<'a> Fleet<'a> {
 
     fn downloads(&self, id: DeviceId) -> bool {
         let info = self.info(id);
-        let running = info.and_then(|info| info.build.as_ref());
+        let running = info.and_then(|info| info.update.build.as_ref());
         running.is_some_and(|running| !running.takes_any)
     }
 
     fn waits_for_a_download(&self, id: DeviceId, build: &Build) -> bool {
-        let new = self.info(id).and_then(|info| info.update.as_ref());
+        let new = self.info(id).and_then(|info| info.update.next.as_ref());
         let couldnt = new.is_some_and(|new| {
             new.went_wrong() && !new.was_sent && read(&new.version) == build.version()
         });
@@ -350,7 +352,7 @@ impl<'a> Fleet<'a> {
     }
 
     fn handout(&self, id: DeviceId) -> Option<Handout> {
-        if self.info(id)?.is_proving {
+        if self.info(id)?.update.is_proving {
             return None;
         }
         let of = |version: &str, step| Handout {
@@ -407,7 +409,7 @@ impl<'a> Fleet<'a> {
     }
 
     fn turned_down_by(&self, id: DeviceId) -> Option<&'a TurnedDown> {
-        let new = self.info(id)?.update.as_ref();
+        let new = self.info(id)?.update.next.as_ref();
         let has_no_other = new.is_none_or(NewVersion::is_given_up);
         self.turned_down
             .filter(|it| id == self.gateway && has_no_other && self.takes(id, &it.build))
@@ -416,7 +418,7 @@ impl<'a> Fleet<'a> {
     fn arriving_for(&self, id: DeviceId) -> Option<Handout> {
         let (version, percent) = *self.arriving.get(self.its_kind(id)?)?;
         let is_newer = read(version) > self.runs(id);
-        let new = self.info(id)?.update.as_ref();
+        let new = self.info(id)?.update.next.as_ref();
         let has_it = new.is_some_and(|new| read(&new.version) >= read(version));
         (is_newer && !has_it).then(|| Handout {
             version: version.to_owned(),
@@ -428,7 +430,7 @@ impl<'a> Fleet<'a> {
 
     fn downloads_after(&self, id: DeviceId) -> Option<Handout> {
         let info = self.info(id)?;
-        let is_told = info.update.is_some() || !info.online || id == self.gateway;
+        let is_told = info.update.next.is_some() || !info.online || id == self.gateway;
         if is_told || !self.downloads(id) || self.index.state.no_updates {
             return None;
         }

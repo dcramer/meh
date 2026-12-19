@@ -151,11 +151,11 @@ impl Agents {
         let Some(info) = info.filter(|info| info.online) else {
             return false;
         };
-        let some = !info.agents.is_empty() || compose::has_its_agents(info);
-        if !some || self.asked.as_ref() == Some(&info.agents) {
+        let some = !info.agents.installed.is_empty() || compose::has_its_agents(info);
+        if !some || self.asked.as_ref() == Some(&info.agents.installed) {
             return false;
         }
-        self.asked = Some(info.agents.clone());
+        self.asked = Some(info.agents.installed.clone());
         true
     }
 }
@@ -1328,7 +1328,7 @@ impl Shell {
     ) -> Vec<AnyElement> {
         let problems = info.all_problems();
         let mut lines: Vec<_> = problems.map(|problem| failed(problem, cx)).collect();
-        let is_looking = info.installing.is_none() && info.agents.is_empty();
+        let is_looking = info.agents.installing.is_none() && info.agents.installed.is_empty();
         if is_looking {
             if lines.is_empty() {
                 lines.push(busy("Looking for the agents you use", cx));

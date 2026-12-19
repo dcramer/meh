@@ -29,9 +29,9 @@ const LONGEST_DOMAIN: usize = 100;
 
 pub fn cleaned(info: &mut WorkerInfo, settings: &Settings) {
     let is_there = |id: &ConnectorId| settings.connectors.contains_key(id);
-    info.connectors.retain(|id, _| is_there(id));
+    info.connectors.used.retain(|id, _| is_there(id));
     let cut = |text: &str, most| shortened(&seen::on_one_line(text), most);
-    for its in info.connectors.values_mut() {
+    for its in info.connectors.used.values_mut() {
         its.tools.truncate(MOST_TOOLS);
         for name in &mut its.tools {
             *name = cut(name, LONGEST_NAME);
@@ -67,7 +67,7 @@ impl<'a> Known<'a> {
 
     fn uses(&self, id: ConnectorId) -> impl Iterator<Item = (DeviceId, &'a ConnectorUse)> {
         let workers = self.index.workers.iter();
-        workers.filter_map(move |(worker, info)| Some((*worker, info.connectors.get(&id)?)))
+        workers.filter_map(move |(worker, info)| Some((*worker, info.connectors.used.get(&id)?)))
     }
 
     fn newest(&self, id: ConnectorId) -> Option<&'a ConnectorUse> {
@@ -106,14 +106,14 @@ impl<'a> Known<'a> {
         let mut online = workers.clone().filter(|(_, info)| info.online);
         let another_stands_in = !online.any(|(worker, _)| self.gets(*worker, id));
         let shown = workers.filter(|(worker, info)| {
-            self.gets(**worker, id) || (another_stands_in && info.connectors.contains_key(&id))
+            self.gets(**worker, id) || (another_stands_in && info.connectors.used.contains_key(&id))
         });
         let shown = shown.map(|(worker, info)| OnADevice {
             worker: *worker,
             is_online: info.online,
             how: match info.online && self.is_being_tried(id, *worker) {
                 true => How::Checking,
-                false => info.connectors.get(&id).map_or(How::NotTried, how),
+                false => info.connectors.used.get(&id).map_or(How::NotTried, how),
             },
         });
         shown.collect()

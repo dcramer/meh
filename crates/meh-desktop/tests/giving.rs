@@ -4,7 +4,10 @@ use meh_desktop::{
     giving::{self, Give},
 };
 use meh_link::{
-    api::{ErrorCode, Order, Report, What, WorkerCommand, WorkerInfo, for_worker::TakePart, order},
+    api::{
+        ErrorCode, Order, Report, UpdateThere, What, WorkerCommand, WorkerInfo,
+        for_worker::TakePart, order,
+    },
     build::{Build, PART, Running, sum_of, unpack},
     client::{self, ClientError},
     keys::DeviceKey,
@@ -89,8 +92,11 @@ async fn an_app_gives_what_the_gateway_wants_and_can_go() {
     };
     let hello = Report::Hello {
         info: WorkerInfo {
-            release: "1.0.0".into(),
-            build: Some(running),
+            update: UpdateThere {
+                release: "1.0.0".into(),
+                build: Some(running),
+                ..UpdateThere::default()
+            },
             ..WorkerInfo::default()
         },
         threads: BTreeMap::new(),

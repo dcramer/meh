@@ -144,6 +144,7 @@ impl Mac {
         let index: meh_link::api::Index = self.client.get("/v1/index").await.unwrap();
         index.workers[&self.worker]
             .projects
+            .has
             .iter()
             .copied()
             .collect()

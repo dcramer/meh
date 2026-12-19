@@ -73,7 +73,7 @@ async fn a_device_says_which_models_it_has_also_for_a_key_its_lent() {
     until(&mut news, &mut index, online).await;
     remote.desk.sign_in_changed(plan, false);
     until(&mut news, &mut index, |index| {
-        !index.workers[&worker].profiles.contains(&plan)
+        !index.workers[&worker].agents.profiles.contains(&plan)
     })
     .await;
     assert_eq!(said_by(&index, key), [worker]);

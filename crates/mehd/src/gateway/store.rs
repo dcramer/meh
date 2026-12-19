@@ -20,7 +20,7 @@ use crate::{
     moving, now_ms, private,
     update::trial,
 };
-use meh_link::api::{AppInfo, Listed, WorkerInfo};
+use meh_link::api::Listed;
 use meh_proto::{
     id::{DeviceId, ProfileId, ThreadId},
     quota::Reading,
@@ -150,11 +150,8 @@ pub(super) fn forget_profile(db: &Connection, profile: ProfileId) -> Result<()> 
     Ok(())
 }
 
-pub(super) fn forget_device(db: &Connection, device: DeviceId) -> Result<()> {
-    let id = device.to_string();
-    db.execute("DELETE FROM workers WHERE id = ?1", [&id])?;
-    db.execute("DELETE FROM apps WHERE id = ?1", [&id])?;
-    Ok(measured::forget(db, &id)?)
+pub(super) fn forget_measured(db: &Connection, device: DeviceId) -> Result<()> {
+    Ok(measured::forget(db, &device.to_string())?)
 }
 
 pub(super) fn forget_thread(db: &Connection, thread: ThreadId) -> rusqlite::Result<()> {
@@ -428,30 +425,6 @@ impl Store {
             "DELETE FROM notifications WHERE at_ms < ?1 OR id IN (
                  SELECT id FROM notifications ORDER BY at_ms DESC, id DESC LIMIT -1 OFFSET ?2)",
             params![before_ms as i64, most as i64],
-        )?;
-        Ok(())
-    }
-
-    pub fn workers(&self) -> Result<BTreeMap<DeviceId, WorkerInfo>> {
-        self.pairs("SELECT id, info FROM workers")
-    }
-
-    pub fn put_worker(&self, worker: DeviceId, info: &WorkerInfo) -> Result<()> {
-        self.fast.execute(
-            "INSERT OR REPLACE INTO workers (id, info) VALUES (?1, ?2)",
-            params![worker.to_string(), json(info)],
-        )?;
-        Ok(())
-    }
-
-    pub fn apps(&self) -> Result<BTreeMap<DeviceId, AppInfo>> {
-        self.pairs("SELECT id, info FROM apps")
-    }
-
-    pub fn put_app(&self, app: DeviceId, info: &AppInfo) -> Result<()> {
-        self.fast.execute(
-            "INSERT OR REPLACE INTO apps (id, info) VALUES (?1, ?2)",
-            params![app.to_string(), json(info)],
         )?;
         Ok(())
     }

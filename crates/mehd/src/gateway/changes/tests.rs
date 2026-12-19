@@ -4,7 +4,6 @@ use crate::{
     gateway::{
         base::secrets::SecretId,
         bench::{Bench, Laptop, allow, project, with_a_thread},
-        store::Store,
     },
 };
 use meh_link::{
@@ -301,8 +300,7 @@ fn a_device_that_couldnt_be_removed_keeps_all_it_had() {
     assert!(!gateway.index().workers.contains_key(&worker));
     assert!(!gateway.is_linked(worker));
     assert_eq!(bench.after_a_restart(), bench.shown());
-    let store = Store::open(&bench.database()).unwrap();
-    assert!(store.workers().unwrap().is_empty());
+    assert!(bench.opened_again().index().workers.is_empty());
 }
 
 fn pair_on_one_machine(bench: &Bench, at: u64) -> (DeviceId, UnboundedReceiver<Order>) {
@@ -370,8 +368,7 @@ fn devices_on_one_machine_that_are_removed_together_are_all_forgotten() {
     let gone = gone.map(|op| bench.sign(op, now_ms()));
     gateway.change(gateway.id(), &gone).unwrap();
     assert!(gateway.index().workers.is_empty());
-    let store = Store::open(&bench.database()).unwrap();
-    assert!(store.workers().unwrap().is_empty());
+    assert!(bench.opened_again().index().workers.is_empty());
 }
 
 #[test]

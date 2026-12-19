@@ -74,7 +74,7 @@ impl Shell {
         }
         let hub = self.hub.read(cx);
         let workers = hub.index.workers.iter();
-        let on = workers.filter(|(_, info)| info.projects.contains(&id));
+        let on = workers.filter(|(_, info)| info.projects.has.contains(&id));
         let on: Vec<_> = on.map(|(worker, _)| hub.device_name(*worker)).collect();
         if on.is_empty() {
             "No remote".into()

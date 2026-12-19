@@ -2,7 +2,9 @@ use super::{
     adding::{ByHand, uses},
     *,
 };
-use meh_link::api::{FoundRepository, NewProject, Report, Unstarted, What, WorkerInfo};
+use meh_link::api::{
+    FoundRepository, NewProject, ProjectsThere, Report, Unstarted, What, WorkerInfo,
+};
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
 fn new(worker: DeviceId, name: &str) -> NewProject {
@@ -229,7 +231,10 @@ async fn some_places_cant_be_a_project() {
 fn says_the_remote(project: ProjectId) -> Report {
     let remote = "https://github.com/acme/secret".to_owned();
     let info = WorkerInfo {
-        remotes: BTreeMap::from([(project, remote)]),
+        projects: ProjectsThere {
+            remotes: BTreeMap::from([(project, remote)]),
+            ..ProjectsThere::default()
+        },
         ..WorkerInfo::default()
     };
     Report::Info { info }

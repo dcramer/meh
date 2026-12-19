@@ -20,7 +20,7 @@ fn restarting(index: &Index, now: u64) -> Option<Note> {
         .iter()
         .filter(|(_, worker)| worker.online)
         .filter_map(|(id, worker)| {
-            let update = worker.update.as_ref()?;
+            let update = worker.update.next.as_ref()?;
             Some((update.by_ms?, *id))
         });
     let (by, device) = due.min()?;
@@ -40,7 +40,7 @@ fn stale(index: &Index) -> Option<Note> {
         .workers
         .values()
         .filter(|worker| worker.online)
-        .flat_map(|worker| &worker.stale);
+        .flat_map(|worker| &worker.threads.stale);
     let (thread, listed) = stale.find_map(|id| {
         let listed = index.threads.get(id)?;
         (listed.summary.archived.is_none()).then_some((*id, listed))
@@ -92,7 +92,7 @@ mod tests {
         let mut bench = Bench::new();
         let due = |bench: &mut Bench, by_ms| {
             let worker = bench.index.workers.get_mut(&bench.worker).unwrap();
-            worker.update = Some(NewVersion {
+            worker.update.next = Some(NewVersion {
                 version: "0.4.3".into(),
                 by_ms,
                 ..NewVersion::default()
@@ -119,6 +119,7 @@ mod tests {
             .workers
             .get_mut(&bench.worker)
             .unwrap()
+            .threads
             .stale
             .insert(thread);
         let note = current(&bench.index, NOW).unwrap();

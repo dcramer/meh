@@ -119,8 +119,9 @@ fn whole(count: u64) -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{STEPS, forget_device, open};
+    use super::super::{STEPS, forget_measured, open};
     use super::*;
+    use crate::gateway::{Keep, shared::devices};
     use crate::migrate::migrate;
     use meh_link::{
         api::WorkerInfo,
@@ -235,7 +236,8 @@ mod tests {
         drop(old);
 
         let store = folder.store();
-        assert_eq!(store.workers().unwrap(), [(worker, info)].into());
+        let known = devices::load(&store.begin(Keep::Soon).unwrap(), NOW).unwrap();
+        assert_eq!(known.workers, [(worker, info)].into());
         assert_eq!(store.measured(worker).unwrap(), None);
         let sent = with(vec![moment(NOW, 1, 1, 1)]);
         store.put_measured(worker, &sent, NOW).unwrap();
@@ -243,7 +245,7 @@ mod tests {
 
         let store = folder.store();
         assert_eq!(store.measured(worker).unwrap().unwrap().load, sent.load);
-        forget_device(&store.durable.0, worker).unwrap();
+        forget_measured(&store.durable.0, worker).unwrap();
         assert_eq!(store.measured(worker).unwrap(), None);
         assert_eq!(store.moments(worker, NOW).unwrap(), []);
     }

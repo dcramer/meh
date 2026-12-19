@@ -49,8 +49,8 @@ pub struct Giving {
 impl Seen {
     fn new(index: &Index, gateway: DeviceId, carried: &[Carried]) -> Self {
         let runs = index.workers.iter().filter_map(|(id, info)| {
-            let running = info.build.as_ref()?;
-            Some((*id, info.release.clone(), running.sum.clone()))
+            let running = info.update.build.as_ref()?;
+            Some((*id, info.update.release.clone(), running.sum.clone()))
         });
         Self {
             gateway,
@@ -88,7 +88,7 @@ impl Giving {
                 let new = newer::to_send(index, gateway, carried);
                 let is_wanted = new.is_some_and(|new| {
                     let info = &index.workers[&gateway];
-                    let is_newer = new.build.version() > info.release.parse().ok();
+                    let is_newer = new.build.version() > info.update.release.parse().ok();
                     let is_automatic = !index.state.no_updates && has_rested && is_newer;
                     self.is_asked || (is_automatic && !went_back(info, &new.build))
                 });
@@ -254,7 +254,7 @@ mod tests {
         assert_eq!(giving.sent(), None);
         assert_eq!(next(&mut giving, &bench, NOW + 1), None);
 
-        bench.at(bench.first).disk_bytes = 9;
+        bench.at(bench.first).threads.disk_bytes = 9;
         assert_eq!(next(&mut giving, &bench, NOW + 1), None);
         bench.takes(bench.second, "0.5.0-dev.140", true);
         assert_eq!(next(&mut giving, &bench, NOW + 1), offer);
@@ -295,17 +295,17 @@ mod tests {
             rolled_back: rolled_back.map(str::to_owned),
             ..NewVersion::default()
         };
-        bench.at(first).update = Some(sent(None));
+        bench.at(first).update.next = Some(sent(None));
         let much_later = LATER + LATER - NOW;
         assert_eq!(next(&mut giving, &bench, much_later), None, "it has it");
-        bench.at(first).update = Some(sent(Some("crashed")));
+        bench.at(first).update.next = Some(sent(Some("crashed")));
         assert_eq!(next(&mut giving, &bench, much_later), None, "it went back");
         giving.ask();
         assert_eq!(next(&mut giving, &bench, much_later), directly);
         assert!(giving.ended(much_later), "someone asked");
 
         bench.takes(first, NEW, true);
-        bench.at(first).update = None;
+        bench.at(first).update.next = None;
         assert_eq!(next(&mut giving, &bench, much_later * 2), None);
     }
 

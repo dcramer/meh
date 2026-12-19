@@ -459,7 +459,7 @@ async fn an_update_you_asked_for_shows_before_the_gateway_says_so() {
     threads.thread("b", |summary| summary.pretend("running", true));
     has_device(&mut threads, worker, "atlas");
     let info = threads.index.workers.get_mut(&worker).expect("a worker");
-    info.hold = Some(Hold {
+    info.threads.hold = Some(Hold {
         threads: [thread].into(),
         ..Hold::default()
     });

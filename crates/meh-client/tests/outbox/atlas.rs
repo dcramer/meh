@@ -314,7 +314,9 @@ impl Atlas {
         atlas.until("it can run threads", || {
             let index = atlas.gateway.index();
             let mut workers = index.workers.values();
-            workers.any(|info| info.projects.contains(&project) && info.profiles.contains(&profile))
+            workers.any(|info| {
+                info.projects.has.contains(&project) && info.agents.profiles.contains(&profile)
+            })
         });
         atlas
     }

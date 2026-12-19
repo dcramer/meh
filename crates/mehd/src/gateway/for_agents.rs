@@ -189,7 +189,7 @@ impl Gateway {
         let its = its.filter(|(_, listed)| listed.project == project);
         let known = |(id, listed): (&ThreadId, &Listed)| {
             let worker = core.index.workers.get(&listed.worker);
-            let branch = worker.and_then(|its| its.branches.get(id)).cloned();
+            let branch = worker.and_then(|its| its.threads.branches.get(id)).cloned();
             let listed = listed.clone();
             (*id, KnownThread { listed, branch })
         };

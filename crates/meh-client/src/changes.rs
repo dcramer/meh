@@ -119,12 +119,12 @@ impl Real {
         }
         for (worker, stale) in std::mem::take(&mut self.stale) {
             if let Some(info) = index.workers.get_mut(&worker) {
-                info.stale = stale;
+                info.threads.stale = stale;
             }
         }
         for (worker, unsaved) in std::mem::take(&mut self.unsaved) {
             if let Some(info) = index.workers.get_mut(&worker) {
-                info.unsaved = unsaved;
+                info.threads.unsaved = unsaved;
             }
         }
         if let Some(state) = self.state.take() {
@@ -185,11 +185,11 @@ impl Real {
             ThreadCommand::Keep => {
                 let mut was_stale = false;
                 for (worker, info) in &mut index.workers {
-                    if info.stale.contains(&thread) {
+                    if info.threads.stale.contains(&thread) {
                         self.stale
                             .entry(*worker)
-                            .or_insert_with(|| info.stale.clone());
-                        was_stale |= info.stale.remove(&thread);
+                            .or_insert_with(|| info.threads.stale.clone());
+                        was_stale |= info.threads.stale.remove(&thread);
                     }
                 }
                 was_stale
@@ -197,11 +197,11 @@ impl Real {
             ThreadCommand::DropFolder => {
                 let mut was_unsaved = false;
                 for (worker, info) in &mut index.workers {
-                    if info.unsaved.iter().any(|it| it.thread == thread) {
+                    if info.threads.unsaved.iter().any(|it| it.thread == thread) {
                         self.unsaved
                             .entry(*worker)
-                            .or_insert_with(|| info.unsaved.clone());
-                        info.unsaved.retain(|it| it.thread != thread);
+                            .or_insert_with(|| info.threads.unsaved.clone());
+                        info.threads.unsaved.retain(|it| it.thread != thread);
                         was_unsaved = true;
                     }
                 }
@@ -723,13 +723,13 @@ mod tests {
         let mut bench = Bench::new();
         let thread = bench.thread("a", |_| {});
         let worker = bench.worker;
-        let stale = &mut bench.index.workers.get_mut(&worker).unwrap().stale;
+        let stale = &mut bench.index.workers.get_mut(&worker).unwrap().threads.stale;
         stale.insert(thread);
         let mut app = App::new(bench);
         let number = app.tell(thread, ThreadCommand::Keep).unwrap();
-        assert!(app.shown.workers[&worker].stale.is_empty());
+        assert!(app.shown.workers[&worker].threads.stale.is_empty());
         app.shown.forget(number);
-        assert!(app.shown.workers[&worker].stale.contains(&thread));
+        assert!(app.shown.workers[&worker].threads.stale.contains(&thread));
     }
 
     #[test]
@@ -743,12 +743,12 @@ mod tests {
             unpushed: 0,
         }];
         let info = bench.index.workers.get_mut(&worker).unwrap();
-        info.unsaved = kept.clone();
+        info.threads.unsaved = kept.clone();
         let mut app = App::new(bench);
         let number = app.tell(thread, ThreadCommand::DropFolder).unwrap();
-        assert!(app.shown.workers[&worker].unsaved.is_empty());
+        assert!(app.shown.workers[&worker].threads.unsaved.is_empty());
         app.shown.forget(number);
-        assert_eq!(app.shown.workers[&worker].unsaved, kept);
+        assert_eq!(app.shown.workers[&worker].threads.unsaved, kept);
     }
 
     #[test]

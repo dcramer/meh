@@ -243,7 +243,7 @@ impl Core {
     fn who_rings(&self, now_ms: u64) -> Option<DeviceId> {
         let devices = &self.index.state.devices;
         let is_away = self.is_away(now_ms);
-        let connected = self.open_apps.keys().filter_map(|id| {
+        let connected = self.devices.open_apps().filter_map(|id| {
             let device = devices.get(id).filter(|device| has_a_screen(device))?;
             let is_with_you = is_away && device.kind == DeviceKind::Phone;
             Some((is_with_you, self.used.get(id), *id))

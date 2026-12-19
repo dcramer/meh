@@ -74,7 +74,7 @@ pub fn kept(index: &Index, thread: ThreadId) -> Vec<UnsavedFolder> {
     if index
         .workers
         .values()
-        .all(|worker| worker.unsaved.is_empty())
+        .all(|worker| worker.threads.unsaved.is_empty())
     {
         return vec![];
     }
@@ -83,7 +83,10 @@ pub fn kept(index: &Index, thread: ThreadId) -> Vec<UnsavedFolder> {
         .chain(family(&index.threads, thread))
         .filter(|id| crate::sidebar::is_archived(index, *id))
         .collect();
-    let kept = index.workers.values().flat_map(|worker| &worker.unsaved);
+    let kept = index
+        .workers
+        .values()
+        .flat_map(|worker| &worker.threads.unsaved);
     kept.filter(|it| threads.contains(&it.thread))
         .cloned()
         .collect()
@@ -158,7 +161,7 @@ mod tests {
             unpushed,
         };
         let worker = bench.index.workers.get_mut(&bench.worker).unwrap();
-        worker.unsaved = vec![folder(open, true, 0), folder(child, false, 2)];
+        worker.threads.unsaved = vec![folder(open, true, 0), folder(child, false, 2)];
         assert_eq!(kept(&bench.index, top), [folder(child, false, 2)]);
         assert_eq!(kept(&bench.index, open), [], "it isn't archived");
     }

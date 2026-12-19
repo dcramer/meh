@@ -2,7 +2,10 @@ use super::{
     Core, Gateway, GatewayError, Result,
     shared::{access::is_for, trouble::Trouble},
 };
-use meh_link::api::{Ask, StartThread, ThreadCommand, ask};
+use meh_link::{
+    api::{Ask, StartThread, ThreadCommand, ask},
+    shared::State,
+};
 use meh_proto::{
     id::{DeviceId, ProjectId, ThreadId},
     pr::{NewPr, PrDetail, PrId, github_repository},
@@ -20,20 +23,19 @@ fn only_if(is_allowed: bool, why: &str) -> Result<()> {
     }
 }
 
+fn repositories_of(state: &State, is_one: impl Fn(ProjectId) -> bool) -> Vec<String> {
+    let some = state.projects.iter().filter(|(id, _)| is_one(**id));
+    some.filter_map(|(_, project)| github_repository(project.remote.as_deref()?))
+        .collect()
+}
+
 impl Core {
     pub(super) fn is_for(&self, worker: DeviceId, project: ProjectId) -> bool {
         is_for(&self.index.state, worker, project)
     }
 
-    fn repositories_of(&self, is_one: impl Fn(ProjectId) -> bool) -> Vec<String> {
-        let projects = self.index.state.projects.iter();
-        let some = projects.filter(|(id, _)| is_one(**id));
-        some.filter_map(|(_, project)| github_repository(project.remote.as_deref()?))
-            .collect()
-    }
-
     fn repositories_for(&self, worker: DeviceId) -> Vec<String> {
-        self.repositories_of(|id| self.is_for(worker, id))
+        repositories_of(&self.index.state, |id| self.is_for(worker, id))
     }
 
     pub(super) fn runs_on(&self, worker: DeviceId, thread: ThreadId) -> bool {
@@ -106,8 +108,8 @@ impl Gateway {
         }
     }
 
-    pub(super) fn is_only_for_others(&self, core: &Core, worker: DeviceId, remote: &str) -> bool {
-        let others = core.repositories_of(|id| !core.is_for(worker, id));
+    pub(super) fn is_only_for_others(&self, state: &State, worker: DeviceId, remote: &str) -> bool {
+        let others = repositories_of(state, |id| !is_for(state, worker, id));
         github_repository(remote).is_some_and(|name| self.is_among(&others, &[&name]))
     }
 

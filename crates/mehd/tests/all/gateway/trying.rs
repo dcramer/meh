@@ -60,7 +60,7 @@ impl Bench {
 
     async fn until_it(&mut self, on: DeviceId, is_so: impl Fn(&ConnectorUse) -> bool) {
         let id = self.id;
-        let its = move |index: &Index| index.workers.get(&on)?.connectors.get(&id).cloned();
+        let its = move |index: &Index| index.workers.get(&on)?.connectors.used.get(&id).cloned();
         until(&mut self.news, &mut self.index, |index| {
             its(index).is_some_and(|its| is_so(&its))
         })
@@ -68,7 +68,7 @@ impl Bench {
     }
 
     fn on(&self, worker: DeviceId) -> &ConnectorUse {
-        &self.index.workers[&worker].connectors[&self.id]
+        &self.index.workers[&worker].connectors.used[&self.id]
     }
 }
 
@@ -114,7 +114,7 @@ async fn every_device_that_gets_a_connector_is_asked_and_says_what_happened_ther
     let names: Vec<_> = its.tools.iter().map(|tool| &tool.name).collect();
     assert_eq!(names, ["find", "ask", "slow", "grow"]);
     assert_eq!(its.sum, described);
-    let on_the_other = bench.index.workers[&here].connectors.get(&bench.id);
+    let on_the_other = bench.index.workers[&here].connectors.used.get(&bench.id);
     assert_eq!(on_the_other, None, "it's only for other projects");
 
     change(&bench.remote.app, [only_for(None)]).await;
@@ -130,7 +130,7 @@ async fn every_device_that_gets_a_connector_is_asked_and_says_what_happened_ther
     std::fs::remove_dir(bench.remote.net.dir.join("user/taken")).unwrap();
     bench.check().await.unwrap();
     let one_works = |index: &Index| {
-        let on = |worker| &index.workers[&worker].connectors[&bench.id];
+        let on = |worker| &index.workers[&worker].connectors.used[&bench.id];
         works(on(here)) != works(on(there))
     };
     until(&mut bench.news, &mut bench.index, one_works).await;

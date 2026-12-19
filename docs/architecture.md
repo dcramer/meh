@@ -189,6 +189,21 @@ With `While::ItsTheGateway` it's refused once the gateway moves, before the work
 `Keep::ForSure` is on disk when it returns. `Keep::Soon` may be lost with the power, which is fine for what a device says
 again. A `View` is for what's never saved: it reads and shows.
 
+### What a device says of itself
+
+A worker says what it has in one `WorkerInfo`: with `Hello` when it connects, and with `Info` when something changed. Each
+part has its owner's name and is in the owner's file of types in `meh-link/src/api`: `AgentsThere`, `ConnectorsThere`,
+`ProjectsThere`, `ThreadsThere` and `UpdateThere`. What's left is of the device itself, in `devices.rs`. On the wire all of
+it is one flat object, so an older worker is still read. A new field goes in its owner's part.
+
+`gateway/reports.rs` makes one save of it: the row in `workers`, and what follows from it, such as which threads are held,
+how its update went and that it isn't too old any more. For `Hello` that includes the projects and profiles it brought.
+Then there's one more for each thread, and one that can't be saved doesn't stop the others.
+
+`shared/devices.rs` keeps what each worker said, when each app was last seen, and which apps are open. That a device left
+is also shown when it can't be saved. What's known of a device goes when the settings no longer have it, in
+`Index::apply`, so the gateway and every client drop the same.
+
 ### A job
 
 What the gateway does without being asked is a job, and `base/work.rs` runs them all. To add one:

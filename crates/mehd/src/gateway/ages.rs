@@ -1,6 +1,6 @@
 use super::{
     Core, Gateway, GatewayError, Keep,
-    save::While,
+    save::{Step, While},
     store::{Store, StoreError},
 };
 use meh_link::{
@@ -86,17 +86,28 @@ impl Core {
 
     fn turns_outdated(&mut self, worker: DeviceId, now: u64) -> bool {
         let info = self.index.workers.get(&worker);
-        let too_old = info.filter(|info| info.online && self.ages.is_too_old(&info.release, now));
+        let too_old =
+            info.filter(|info| info.online && self.ages.is_too_old(&info.update.release, now));
         let Some(info) = too_old else {
             self.ages.behind.remove(&worker);
             return false;
         };
         let by_itself = !self.settings.state().no_updates;
-        let update = info.update.as_ref().filter(|new| !new.went_wrong());
+        let update = info.update.next.as_ref().filter(|new| !new.went_wrong());
         let is_coming = update.is_some_and(|new| by_itself || new.was_sent || new.by_ms.is_some());
-        let is_busy_with_it = is_coming || info.is_proving;
+        let is_busy_with_it = is_coming || info.update.is_proving;
         let had_time = self.ages.had_time(worker, now);
         !is_busy_with_it && (had_time || !by_itself)
+    }
+
+    fn is_current_by_now(&mut self, worker: DeviceId, now: u64) -> Result<(), GatewayError> {
+        let Some(info) = self.index.workers.get(&worker) else {
+            return Ok(());
+        };
+        let release = info.update.release.clone();
+        self.save(While::ItMoves, Keep::ForSure, |step| {
+            is_current(step, worker, &release, now)
+        })
     }
 }
 
@@ -106,37 +117,37 @@ impl Gateway {
         let workers = core.index.workers.keys().copied();
         let others: Vec<_> = workers.filter(|id| *id != self.0.own).collect();
         for worker in others {
+            let device = core.settings.state().devices.get(&worker);
+            let is_outdated = device.is_some_and(|device| device.is_outdated());
             let done = match core.turns_outdated(worker, now) {
                 true => self.raise(&mut core, worker, Concern::Outdated),
-                false => self.settle_if_current(&mut core, worker, now),
+                false if is_outdated => core.is_current_by_now(worker, now),
+                false => Ok(()),
             };
             if let Err(error) = done {
                 meh_telemetry::report!(error, "couldn't say that a device is outdated");
             }
         }
     }
+}
 
-    pub(super) fn settle_if_current(
-        &self,
-        core: &mut Core,
-        worker: DeviceId,
-        now: u64,
-    ) -> Result<(), GatewayError> {
-        let info = core.index.workers.get(&worker);
-        let is_current = info.is_some_and(|info| !core.ages.is_too_old(&info.release, now));
-        let device = core.settings.state().devices.get(&worker);
-        if !is_current || !device.is_some_and(|device| device.is_outdated()) {
-            return Ok(());
-        }
-        core.save(While::ItMoves, Keep::ForSure, |step| {
-            step.edit(|state| {
-                if let Some(device) = state.devices.get_mut(&worker) {
-                    device.concerns.remove(&Concern::Outdated);
-                }
-                Ok(())
-            })
-        })
+pub(super) fn is_current(
+    step: &mut Step,
+    worker: DeviceId,
+    release: &str,
+    now: u64,
+) -> Result<(), GatewayError> {
+    let device = step.settings().devices.get(&worker);
+    let is_outdated = device.is_some_and(|device| device.is_outdated());
+    if !is_outdated || step.not_redone().ages.is_too_old(release, now) {
+        return Ok(());
     }
+    step.edit(|state| {
+        if let Some(device) = state.devices.get_mut(&worker) {
+            device.concerns.remove(&Concern::Outdated);
+        }
+        Ok(())
+    })
 }
 
 #[cfg(test)]

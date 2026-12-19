@@ -325,7 +325,10 @@ async fn a_computer_has_only_the_agents_you_use() {
     desk.use_agent(Harness::Codex, false);
     desk.use_agent(Harness::Antigravity, false);
     assert_eq!(desk.used_agents(), [Harness::ClaudeCode].into());
-    assert_eq!(desk.info().installing, Some(vec!["Claude Code".to_owned()]));
+    assert_eq!(
+        desk.info().agents.installing,
+        Some(vec!["Claude Code".to_owned()])
+    );
     assert!(
         desk.look_for_accounts().await.is_empty(),
         "nothing to ask yet"
@@ -333,15 +336,15 @@ async fn a_computer_has_only_the_agents_you_use() {
 
     launcher.install(Harness::ClaudeCode).await.unwrap();
     desk.show_agents();
-    assert_eq!(desk.info().agents, ["Claude Code"]);
-    assert_eq!(desk.info().installing, Some(vec![]));
+    assert_eq!(desk.info().agents.installed, ["Claude Code"]);
+    assert_eq!(desk.info().agents.installing, Some(vec![]));
     let found =
         |found: Vec<FoundAccount>| found.into_iter().map(|its| its.harness).collect::<Vec<_>>();
     assert_eq!(found(desk.look_for_accounts().await), [Harness::ClaudeCode]);
 
     launcher.install(Harness::Codex).await.unwrap();
     desk.show_agents();
-    assert_eq!(desk.info().agents, ["Claude Code"]);
+    assert_eq!(desk.info().agents.installed, ["Claude Code"]);
     assert_eq!(found(desk.look_for_accounts().await), [Harness::ClaudeCode]);
 
     let why = "couldn't reach nodejs.org".to_owned();
@@ -360,7 +363,7 @@ async fn a_computer_has_only_the_agents_you_use() {
         let said: Vec<_> = info.agent_failures().collect();
         assert_eq!(info.problems, said, "an older app only reads these");
         assert_eq!(info.all_problems().collect::<Vec<_>>(), said);
-        info.failed_agents.unwrap().remove("Codex").unwrap()
+        info.agents.failed_agents.unwrap().remove("Codex").unwrap()
     };
     assert_eq!(codex(&desk).why, "couldn't reach nodejs.org");
     assert!(!codex(&desk).is_outdated);
@@ -651,7 +654,8 @@ impl Remote {
             .unwrap();
         let set_up = |index: &Index| {
             let info = &index.workers[&self.worker];
-            info.projects.contains(&self.project) && info.profiles.contains(&self.profile)
+            info.projects.has.contains(&self.project)
+                && info.agents.profiles.contains(&self.profile)
         };
         until(&mut news, &mut index, set_up).await;
         (news, index)
@@ -829,7 +833,7 @@ async fn threads_can_go_on_when_their_computer_joins_another_gateway() {
         let mut index = Index::default();
         let is_back = |index: &Index| {
             let ready = index.workers.values();
-            let mut ready = ready.filter(|info| info.profiles.contains(&r.profile));
+            let mut ready = ready.filter(|info| info.agents.profiles.contains(&r.profile));
             index.threads.contains_key(&thread) && ready.next().is_some()
         };
         until(&mut news, &mut index, is_back).await;
@@ -859,7 +863,7 @@ async fn a_project_is_cloned_once_into_the_folder_you_chose() {
     let mut index = Index::default();
     let online = |index: &Index| index.workers.get(&r.worker).is_some_and(|w| w.online);
     until(&mut news, &mut index, online).await;
-    let own = index.workers[&r.worker].clones_to.clone().unwrap();
+    let own = index.workers[&r.worker].projects.clones_to.clone().unwrap();
     assert!(own.ends_with("/repositories"), "{own}");
 
     let ask = async |command: Value| {
@@ -873,7 +877,8 @@ async fn a_project_is_cloned_once_into_the_folder_you_chose() {
     let chosen = folder.display().to_string();
     let command = serde_json::json!({"do": "clone_to", "folder": chosen});
     assert_eq!(ask(command.clone()).await.unwrap(), chosen);
-    let shows = |index: &Index| index.workers[&r.worker].clones_to.as_ref() == Some(&chosen);
+    let shows =
+        |index: &Index| index.workers[&r.worker].projects.clones_to.as_ref() == Some(&chosen);
     until(&mut news, &mut index, shows).await;
 
     ask(serde_json::json!({"do": "find_accounts"}))
@@ -891,7 +896,7 @@ async fn a_project_is_cloned_once_into_the_folder_you_chose() {
     .await;
     let signed_in = |index: &Index| {
         let info = &index.workers[&r.worker];
-        info.profiles.contains(&r.profile)
+        info.agents.profiles.contains(&r.profile)
     };
     until(&mut news, &mut index, signed_in).await;
     tokio::join!(r.start("one"), r.start("two"));
@@ -958,7 +963,12 @@ async fn clones_with_its_checkout_in(folder: &str, worked_there_since: bool) -> 
     let path = format!("/v1/workers/{}", r.worker);
     let look = json!({"do": "find_accounts"});
     r.app.post::<Value>(&path, &look).await.unwrap();
-    let signed_in = |index: &Index| index.workers[&r.worker].profiles.contains(&r.profile);
+    let signed_in = |index: &Index| {
+        index.workers[&r.worker]
+            .agents
+            .profiles
+            .contains(&r.profile)
+    };
     until(&mut news, &mut index, signed_in).await;
     if worked_there_since {
         work_there();
@@ -1283,7 +1293,7 @@ async fn archiving_deletes_the_folders_you_agreed_to_and_loses_nothing_else() {
     let put_away: PutAway = remote.app.post(&path, &archive).await.unwrap();
     assert_eq!(put_away.unsaved, [changed(below)]);
     assert_eq!(look().await, [changed(below)]);
-    let kept = |index: &Index| index.workers[&remote.worker].unsaved == [changed(below)];
+    let kept = |index: &Index| index.workers[&remote.worker].threads.unsaved == [changed(below)];
     until(&mut news, &mut index, kept).await;
 }
 
@@ -1712,7 +1722,8 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     remote.app.post::<Value>(&own, &checkout).await.unwrap();
     meh_testing::until(its, |its| {
         its.as_ref().is_some_and(|its| {
-            its.projects.contains(&remote.project) && its.profiles.contains(&remote.profile)
+            its.projects.has.contains(&remote.project)
+                && its.agents.profiles.contains(&remote.profile)
         })
     })
     .await;
@@ -1840,7 +1851,12 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         "add model && git -c user.name=T -c user.email=t@example.com -c commit.gpgsign=false commit -qm model",
     );
     meh_testing::until(
-        async || gateway.index().workers[&remote.worker].branches.clone(),
+        async || {
+            gateway.index().workers[&remote.worker]
+                .threads
+                .branches
+                .clone()
+        },
         |branches| branches.contains_key(&child),
     )
     .await;
@@ -2134,7 +2150,7 @@ async fn a_key_typed_once_works_on_every_computer() {
     let has = |worker: DeviceId| {
         move |index: &Index| {
             let info = index.workers.get(&worker);
-            info.is_some_and(|info| info.online && info.profiles.contains(&id))
+            info.is_some_and(|info| info.online && info.agents.profiles.contains(&id))
         }
     };
     until(&mut news, &mut index, has(remote.worker)).await;
@@ -2212,13 +2228,13 @@ async fn a_removed_device_forgets_the_keys_it_was_lent() {
     };
     gateway.set(profile).unwrap();
     until(&mut news, &mut index, |index| {
-        index.workers[&remote.worker].profiles.contains(&id)
+        index.workers[&remote.worker].agents.profiles.contains(&id)
     })
     .await;
 
     gateway.set(Op::DeviceGone { id: remote.worker }).unwrap();
     meh_testing::until(
-        async || remote.desk.info().profiles,
+        async || remote.desk.info().agents.profiles,
         |profiles| !profiles.contains(&id),
     )
     .await;
@@ -2461,7 +2477,7 @@ async fn chatgpt_is_signed_in_to_once_for_every_computer() {
     let has = |worker: DeviceId, wanted: bool| {
         move |index: &Index| {
             let info = index.workers.get(&worker);
-            info.is_some_and(|info| info.online && info.profiles.contains(&id) == wanted)
+            info.is_some_and(|info| info.online && info.agents.profiles.contains(&id) == wanted)
         }
     };
     let both = |wanted: bool| {
@@ -2902,14 +2918,19 @@ async fn a_dead_sign_in_leaves_the_device_until_you_sign_in_again() {
     let remote = remote_in(Net::new().await).await;
     let (mut news, mut index) = remote.ready().await;
     let (desk, profile) = (&remote.desk, remote.profile);
-    let is_here = |index: &Index| index.workers[&remote.worker].profiles.contains(&profile);
+    let is_here = |index: &Index| {
+        index.workers[&remote.worker]
+            .agents
+            .profiles
+            .contains(&profile)
+    };
     assert!(is_here(&index));
 
     desk.sign_in_changed(profile, false);
     until(&mut news, &mut index, |index| !is_here(index)).await;
     let found = desk.look_for_accounts().await;
     assert!(found.is_empty(), "what the agent says isn't enough");
-    assert!(!desk.info().profiles.contains(&profile));
+    assert!(!desk.info().agents.profiles.contains(&profile));
 
     let harness = Harness::Codex;
     let again = WorkerCommand::from(for_worker::SignIn {
@@ -2951,11 +2972,17 @@ async fn what_an_agent_already_uses_on_a_device_is_an_account_too() {
         account,
     };
     change(&remote.app, [profile]).await;
-    let is_here = |index: &Index| index.workers[&remote.worker].profiles.contains(&id);
+    let is_here = |index: &Index| index.workers[&remote.worker].agents.profiles.contains(&id);
     until(&mut news, &mut index, is_here).await;
     let info = &index.workers[&remote.worker];
-    assert!(info.profiles.contains(&remote.profile), "the plan stays");
-    assert!(!info.sign_outs.contains_key(&id), "meh didn't sign it in");
+    assert!(
+        info.agents.profiles.contains(&remote.profile),
+        "the plan stays"
+    );
+    assert!(
+        !info.agents.sign_outs.contains_key(&id),
+        "meh didn't sign it in"
+    );
 
     desk.sign_in_changed(id, false);
     until(&mut news, &mut index, |index| !is_here(index)).await;
@@ -2997,9 +3024,9 @@ async fn agent_platform_is_a_sign_in_of_the_device_it_was_tried_on() {
         account,
     };
     change(&remote.app, [profile]).await;
-    let is_here = |index: &Index| index.workers[&remote.worker].profiles.contains(&id);
+    let is_here = |index: &Index| index.workers[&remote.worker].agents.profiles.contains(&id);
     until(&mut news, &mut index, is_here).await;
-    let sign_outs = &index.workers[&remote.worker].sign_outs;
+    let sign_outs = &index.workers[&remote.worker].agents.sign_outs;
     assert!(!sign_outs.contains_key(&id), "that would sign out gcloud");
     let found = remote.desk.look_for_accounts().await;
     assert_eq!(found.len(), 2, "it's still there after a look: {found:?}");
@@ -3151,7 +3178,7 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     assert_eq!(greeted(), 2, "a renewed sign-in keeps the connection");
     until(&mut news, &mut index, |index| {
         let used = index.workers.get(&remote.worker);
-        let used = used.and_then(|info| info.connectors.get(&id));
+        let used = used.and_then(|info| info.connectors.used.get(&id));
         used.is_some_and(|used| used.calls_this_week == 3)
     })
     .await;
@@ -3179,7 +3206,7 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     assert!(looked.is_err());
     until(&mut news, &mut index, |index| {
         let used = index.workers.get(&remote.worker);
-        let used = used.and_then(|info| info.connectors.get(&id));
+        let used = used.and_then(|info| info.connectors.used.get(&id));
         used.is_some_and(|used| used.was_refused && !used.lacks_its_program)
     })
     .await;
@@ -3201,7 +3228,7 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     assert!(looked.is_err());
     until(&mut news, &mut index, |index| {
         let used = index.workers.get(&remote.worker);
-        let used = used.and_then(|info| info.connectors.get(&missing));
+        let used = used.and_then(|info| info.connectors.used.get(&missing));
         used.is_some_and(|used| used.lacks_its_program && !used.was_refused)
     })
     .await;
@@ -3401,7 +3428,7 @@ async fn threads_join_the_project_a_new_gateway_has_for_the_same_repository() {
         let its = index.threads.get(&thread);
         let info = index.workers.values().find(|info| info.online);
         its.is_some_and(|its| its.project == theirs)
-            && info.is_some_and(|info| info.projects.contains(&theirs))
+            && info.is_some_and(|info| info.projects.has.contains(&theirs))
     };
     until(&mut news, &mut index, moved).await;
     assert!(!index.state.projects.contains_key(&remote.project));
@@ -3763,7 +3790,7 @@ async fn a_device_thats_back_removes_an_agent_whose_last_profile_went() {
     let (worker, profile) = (remote.worker, remote.profile);
     let has_it = |index: &Index| {
         let info = &index.workers[&worker];
-        info.versions.contains_key("Codex") && info.profiles.contains(&profile)
+        info.agents.versions.contains_key("Codex") && info.agents.profiles.contains(&profile)
     };
     until(&mut news, &mut index, has_it).await;
     remote.link.abort();

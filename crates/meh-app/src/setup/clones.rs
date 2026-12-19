@@ -22,7 +22,7 @@ impl Shell {
         info: &WorkerInfo,
         cx: &Context<Self>,
     ) -> Option<Stateful<Div>> {
-        let now = info.clones_to.clone()?;
+        let now = info.projects.clones_to.clone()?;
         let row = Row::new("Cloned repos").code(now.clone());
         let row = match info.online {
             false => row,

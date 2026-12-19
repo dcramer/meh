@@ -366,7 +366,7 @@ impl Updates {
                 (since, hold) = (None, None);
                 self.now.send_replace(false);
                 let failed = last.sent_one_that_went_back().cloned().map(Failed::told);
-                desk.set_info(|info| (info.update, info.hold) = (failed, None));
+                desk.set_info(|info| (info.update.next, info.threads.hold) = (failed, None));
                 if wanted.changed().await.is_err() {
                     return std::future::pending().await;
                 }
@@ -381,7 +381,7 @@ impl Updates {
                     sum: sent.as_ref().map_or("", |sent| sent.sum()).to_owned(),
                     ..how
                 };
-                desk.set_info(|info| (info.update, info.hold) = (Some(update), held));
+                desk.set_info(|info| (info.update.next, info.threads.hold) = (Some(update), held));
             };
             let sum = sent.as_ref().map(|sent| sent.sum());
             if !*self.now.borrow() {
@@ -438,7 +438,7 @@ impl Updates {
                     match put_in_place(home, own, &program, version, sum).await {
                         Ok(()) => {
                             holding.until_it_restarts();
-                            desk.set_info(|info| info.is_restarting = true);
+                            desk.set_info(|info| info.update.is_restarting = true);
                             return version;
                         }
                         Err(error) => {
@@ -484,7 +484,7 @@ impl Updates {
             }
             line.mark_unchanged();
             let held = hold.told();
-            desk.set_info(|info| info.hold = Some(held));
+            desk.set_info(|info| info.threads.hold = Some(held));
             tokio::select! {
                 _ = now.wait_for(|now| *now) => {}
                 _ = line.changed() => {}

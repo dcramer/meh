@@ -126,7 +126,7 @@ fn runs_there_for_sure(of: &Whose) -> bool {
 
 fn can_say(index: &Index, of: Of) -> bool {
     let info = index.workers.get(&of.worker);
-    info.is_some_and(|info| info.online && info.profiles.contains(&of.profile))
+    info.is_some_and(|info| info.online && info.agents.profiles.contains(&of.profile))
 }
 
 fn whose(index: &Index, of: &Whose) -> Result<(Option<Of>, Vec<Skill>)> {

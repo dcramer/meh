@@ -1,14 +1,47 @@
 use super::{
-    Core, Gateway, Keep, Result, components::connectors, following::Wake, save::While,
-    shared::devices::others_on_its_computer, together::reports,
+    Core, Gateway, GatewayError, Keep, Result, adding,
+    agents::leftover,
+    ages, builds,
+    connectors::tools,
+    following::Wake,
+    new_projects::may_say_the_remote_of,
+    restarting::hold_whats_held,
+    save::{Step, While},
+    shared::devices::others_on_its_computer,
+    together::reports,
 };
 use crate::{log_error, now_ms};
-use meh_link::api::{Listed, News, Report, ThreadCommand, ThreadNews, WorkerInfo, order};
+use meh_link::{
+    api::{KnownProject, Listed, News, Report, ThreadCommand, ThreadNews, WorkerInfo, order},
+    shared::Profile,
+};
 use meh_proto::{
-    id::{DeviceId, ProfileId, ThreadId},
+    id::{DeviceId, ProfileId, ProjectId, ThreadId},
     quota::Reading,
 };
 use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Default)]
+struct Brought {
+    projects: BTreeMap<ProjectId, KnownProject>,
+    profiles: BTreeMap<ProfileId, Profile>,
+    used: BTreeSet<ProfileId>,
+}
+
+#[derive(Default)]
+struct WentWrong(Option<GatewayError>);
+
+impl WentWrong {
+    fn unless(&mut self, done: Result<()>) {
+        if let Err(error) = done {
+            self.0.get_or_insert(error);
+        }
+    }
+
+    fn or_not(self) -> Result<()> {
+        self.0.map_or(Ok(()), Err)
+    }
+}
 
 impl Core {
     fn deleted_on_its_computer(&self, worker: DeviceId) -> Result<BTreeSet<ThreadId>> {
@@ -63,21 +96,25 @@ impl Gateway {
                 projects,
                 profiles,
             } => {
-                self.take_in(core, worker, projects)?;
-                self.set_info(core, worker, info)?;
                 let used = threads.values().map(|(_, summary)| summary.profile);
-                self.take_in_profiles(core, worker, profiles, &used.collect())?;
+                let brought = Brought {
+                    projects,
+                    used: used.collect(),
+                    profiles,
+                };
+                self.said_of_itself(core, worker, info, brought, Keep::ForSure)?;
+                let mut went_wrong = WentWrong::default();
                 let gone =
                     core.index.threads.iter().filter(|(id, listed)| {
                         listed.worker == worker && !threads.contains_key(id)
                     });
                 let gone: Vec<_> = gone.map(|(id, _)| *id).collect();
                 for thread in gone {
-                    self.is_gone_from(core, thread, worker)?;
+                    went_wrong.unless(self.is_gone_from(core, thread, worker));
                 }
                 for thread in core.store.deletions(worker)? {
                     if !threads.contains_key(&thread) {
-                        core.store.deleted(thread, worker)?;
+                        went_wrong.unless(core.store.deleted(thread, worker).map_err(Into::into));
                     }
                 }
                 let deleted = core.deleted_on_its_computer(worker)?;
@@ -94,7 +131,7 @@ impl Gateway {
                         core.store.delete_there(thread, &[worker])?;
                         core.deletes(worker, thread);
                     } else {
-                        self.list(core, thread, listed)?;
+                        went_wrong.unless(self.list(core, thread, listed));
                     }
                 }
                 core.copies.are_only(worker, copies);
@@ -118,9 +155,10 @@ impl Gateway {
                 self.catch_up_on_prs(core, worker);
                 self.wake(core, worker, &Wake::Back);
                 self.said_what_it_has(core, worker);
+                went_wrong.or_not()?;
             }
             Report::Info { info } => {
-                self.set_info(core, worker, info)?;
+                self.said_of_itself(core, worker, info, Brought::default(), Keep::Soon)?;
                 self.said_what_it_has(core, worker);
             }
             Report::Load { load } => {
@@ -193,50 +231,60 @@ impl Gateway {
         Ok(())
     }
 
-    fn set_info(&self, core: &mut Core, worker: DeviceId, mut info: WorkerInfo) -> Result<()> {
-        (info.online, info.gone_ms) = (true, None);
-        connectors::cleaned(&mut info, core.settings.state());
-        core.nobody_looked_in_the_future(worker, &mut info, now_ms());
-        core.store.put_worker(worker, &info)?;
-        core.follow_its_sign_ins(worker, &info);
-        core.index.index_mut().workers.insert(worker, info.clone());
-        self.show_whats_held(core, worker)?;
-        self.0.restarted.send_replace(());
-        core.heard_of_builds(worker, &info);
-        self.settle_if_current(core, worker, now_ms())?;
+    fn said_of_itself(
+        &self,
+        core: &mut Core,
+        worker: DeviceId,
+        info: WorkerInfo,
+        brought: Brought,
+        keep: Keep,
+    ) -> Result<()> {
+        core.save(While::ItMoves, keep, |step| {
+            self.take_in(step, worker, info, brought)
+        })?;
+        reports::is_followed(&mut core.view());
         self.0.builds_changed.notify_one();
         core.lend();
-        let unknown = |id: &_| {
-            core.settings
-                .state()
-                .projects
-                .get(id)
-                .is_some_and(|p| p.remote.is_none() && !p.is_for_chats)
-        };
-        let remotes: Vec<_> = info
-            .remotes
-            .clone()
-            .into_iter()
-            .filter(|(id, _)| unknown(id) && core.may_say_the_remote_of(worker, *id))
-            .filter(|(_, remote)| !self.is_only_for_others(core, worker, remote))
-            .collect();
-        core.index.show(News::Worker {
-            worker,
-            info: Box::new(info),
-        });
-        connectors::show_each(&mut core.view());
         self.ask_for_new_tools(core);
-        for (id, remote) in remotes {
-            core.save(While::ItMoves, Keep::ForSure, |step| {
+        Ok(())
+    }
+
+    fn take_in(
+        &self,
+        step: &mut Step,
+        worker: DeviceId,
+        mut info: WorkerInfo,
+        brought: Brought,
+    ) -> Result<()> {
+        let is_new = !step.index().workers.contains_key(&worker);
+        let devices = &step.settings().devices;
+        let has_no_group = devices.get(&worker).is_none_or(|its| its.group.is_none());
+        let brings_its_history = (is_new && has_no_group) || worker == self.0.own;
+        let brought_later = adding::take_in(step, worker, brings_its_history, brought.projects)?;
+        reports::cleaned(step, &mut info);
+        tools::nobody_looked_in_the_future(step, worker, &mut info);
+        leftover::heard(step, worker, &info)?;
+        hold_whats_held(step, worker, &info)?;
+        builds::heard(step, worker, &info)?;
+        ages::is_current(step, worker, &info.update.release, step.now_ms())?;
+        for (id, remote) in &info.projects.remotes {
+            let project = step.settings().projects.get(id);
+            let has_none = project.is_some_and(|its| its.remote.is_none() && !its.is_for_chats);
+            if has_none
+                && !brought_later.contains(id)
+                && may_say_the_remote_of(step, worker, *id)
+                && !self.is_only_for_others(step.settings(), worker, remote)
+            {
                 step.edit(|state| {
-                    if let Some(project) = state.projects.get_mut(&id) {
-                        project.remote = Some(remote);
+                    if let Some(project) = state.projects.get_mut(id) {
+                        project.remote = Some(remote.clone());
                     }
                     Ok(())
-                })
-            })?;
+                })?;
+            }
         }
-        Ok(())
+        adding::take_in_profiles(step, worker, brought.profiles, &brought.used)?;
+        reports::worker_is(step, worker, info)
     }
 
     pub(super) fn list(&self, core: &mut Core, thread: ThreadId, mut listed: Listed) -> Result<()> {
@@ -320,3 +368,6 @@ impl Gateway {
         core.index.show(News::Quota { profile, readings });
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -80,8 +80,10 @@ impl Crowd {
                 info.online = at % 9 != 8;
                 info.wsl = None;
                 let known = self.0.iter().skip(at % 3).step_by(3);
-                info.projects.extend(known.map(|member| member.project));
-                info.profiles.extend(self.0.iter().map(|it| it.profile));
+                info.projects.has.extend(known.map(|member| member.project));
+                info.agents
+                    .profiles
+                    .extend(self.0.iter().map(|it| it.profile));
                 state.devices.entry(member.device).or_insert(it);
                 index.workers.entry(member.device).or_insert(info);
             }

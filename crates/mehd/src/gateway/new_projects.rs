@@ -1,4 +1,7 @@
-use super::{Core, Gateway, Keep, Result, StoreError, adding};
+use super::{
+    Core, Gateway, Keep, Result, StoreError, adding, not_redone::NotRedone, save::Step,
+    shared::access::is_for,
+};
 use meh_link::{
     answer::Failure,
     api::{KnownProject, NewProject, Scope, order},
@@ -7,15 +10,19 @@ use meh_proto::id::{DeviceId, ProjectId};
 
 pub(super) const MADE_ON: &str = "made_on";
 
-impl Core {
-    pub(super) fn may_say_the_remote_of(&self, worker: DeviceId, project: ProjectId) -> bool {
-        let made_on = self.made_on.get(&project);
-        let made_on = made_on.filter(|on| self.settings.state().devices.contains_key(on));
-        let is_brought_later = self.brought_by.contains_key(&project);
-        let is_for_it = self.is_for(worker, project) && !is_brought_later;
-        is_for_it && made_on.is_none_or(|on| *on == worker)
-    }
+pub(super) fn may_say_the_remote_of(step: &Step, worker: DeviceId, project: ProjectId) -> bool {
+    let NotRedone {
+        made_on,
+        brought_by,
+        ..
+    } = step.not_redone();
+    let made_on = made_on.get(&project);
+    let made_on = made_on.filter(|on| step.settings().devices.contains_key(on));
+    let is_for_it = is_for(step.settings(), worker, project) && !brought_by.contains_key(&project);
+    is_for_it && made_on.is_none_or(|on| *on == worker)
+}
 
+impl Core {
     fn remember_where_its_made(
         &mut self,
         project: ProjectId,

@@ -43,12 +43,12 @@ async fn turns_start_again_when_a_new_version_cant_be_put_in_place() {
         async move { updates.ready(&home, &desk, &own).await }
     });
     let told = until(
-        async || desk.info().update,
+        async || desk.info().update.next,
         |new| new.as_ref().is_some_and(|new| new.again_ms.is_some()),
     );
     let told = told.await.unwrap();
     assert!(told.was_sent && !told.is_given_up(), "{told:?}");
-    assert_eq!(desk.info().hold, None);
+    assert_eq!(desk.info().threads.hold, None);
     assert_eq!(std::fs::read_to_string(&own).unwrap(), "the old one");
     let thread = world.thread(HERE, "Still works", None).await;
     world.ends(HERE, thread, "Still works").await;
@@ -56,7 +56,7 @@ async fn turns_start_again_when_a_new_version_cant_be_put_in_place() {
 
     updates.now().unwrap();
     let again = until(
-        async || desk.info().update,
+        async || desk.info().update.next,
         |new| {
             let is_later = |new: &NewVersion| new.failed_ms > told.failed_ms;
             new.as_ref().is_some_and(is_later)

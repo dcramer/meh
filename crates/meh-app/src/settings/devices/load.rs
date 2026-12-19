@@ -74,7 +74,7 @@ impl Shell {
 }
 
 fn meters(load: &Load, info: &WorkerInfo, cx: &App) -> Stateful<Div> {
-    let folders = match info.disk_bytes {
+    let folders = match info.threads.disk_bytes {
         0 => format!("Of {}", load.disk_in_all()),
         taken => format!("Worktrees take up {}", disk_size(taken)),
     };

@@ -14,6 +14,64 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const EVERY_DEVICE_TAKES: &str = "default";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OwnSignIn {
+    Nobody,
+    WithoutAProfile,
+    WithAProfile,
+    Refused,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentFailure {
+    pub why: String,
+    pub is_outdated: bool,
+}
+
+impl AgentFailure {
+    pub fn words(&self, agent: &str) -> String {
+        let what = match self.is_outdated {
+            true => "is too old",
+            false => "isn't installed yet",
+        };
+        format!("{agent} {what}: {}. It keeps trying", self.why)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentVersion {
+    pub version: String,
+    pub next: Option<NextAgent>,
+    pub is_given: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NextAgent {
+    pub version: String,
+    pub by_ms: Option<u64>,
+    pub problem: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentsThere {
+    pub profiles: BTreeSet<ProfileId>,
+    #[serde(rename = "agents")]
+    pub installed: Vec<String>,
+    pub installing: Option<Vec<String>>,
+    pub failed_agents: Option<BTreeMap<String, AgentFailure>>,
+    pub problems_about_agents: usize,
+    pub versions: BTreeMap<String, AgentVersion>,
+    pub sign_outs: BTreeMap<ProfileId, String>,
+    pub own_sign_ins: Option<BTreeMap<String, OwnSignIn>>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ModelsSaid {
@@ -249,7 +307,7 @@ mod tests {
         fn is_ready(&mut self, device: DeviceId) {
             let info = self.index.workers.get_mut(&device).unwrap();
             info.online = true;
-            info.profiles = [self.profile].into();
+            info.agents.profiles = [self.profile].into();
         }
 
         fn used(&mut self, model: &str, effort: &str) {
@@ -383,7 +441,13 @@ mod tests {
         desk.is_ready(a);
         assert_eq!(usual(&desk, &Where::Anywhere), "big");
         assert_eq!(desk.usual().1.as_deref(), Some("low"));
-        desk.index.workers.get_mut(&a).unwrap().profiles.clear();
+        desk.index
+            .workers
+            .get_mut(&a)
+            .unwrap()
+            .agents
+            .profiles
+            .clear();
         assert_eq!(
             usual(&desk, &Where::Anywhere),
             "small",

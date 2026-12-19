@@ -116,7 +116,7 @@ async fn add_calc(link: &Link, gateway: DeviceId) -> Result<ProjectId> {
     let project = link.add_project(from).await?;
     let has_it = |index: &Index| {
         let gateway = index.workers.get(&gateway);
-        gateway.is_some_and(|worker| worker.projects.contains(&project))
+        gateway.is_some_and(|worker| worker.projects.has.contains(&project))
     };
     wait_until(link, has_it, "the gateway never said it has calc").await?;
     Ok(project)

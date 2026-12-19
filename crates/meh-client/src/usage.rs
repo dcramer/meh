@@ -260,7 +260,7 @@ fn billed_in_all(index: &Index, by_profile: &BTreeMap<ProfileId, Usage>) -> Opti
 
 pub fn uncounted(index: &Index, kept: &UsageKept, id: ProfileId) -> Vec<DeviceId> {
     let workers = index.workers.iter();
-    let its = workers.filter(|(_, info)| info.profiles.contains(&id));
+    let its = workers.filter(|(_, info)| info.agents.profiles.contains(&id));
     let uncounted = its.filter(|(worker, _)| !kept.devices.contains(worker));
     uncounted.map(|(worker, _)| *worker).collect()
 }

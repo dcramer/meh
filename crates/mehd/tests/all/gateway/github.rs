@@ -12,7 +12,9 @@ use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
-use meh_link::api::{GitHubRepository, KnownProject, Report, SignInStarted, WorkerInfo, ask};
+use meh_link::api::{
+    GitHubRepository, KnownProject, ProjectsThere, Report, SignInStarted, WorkerInfo, ask,
+};
 use meh_proto::{
     known::Known,
     pr::{NewPr, PrCard, PrChange, PrId},
@@ -454,7 +456,10 @@ fn brings(projects: &[(ProjectId, Option<&str>)]) -> Report {
 
 fn names(project: ProjectId, name: &str) -> Report {
     let info = WorkerInfo {
-        remotes: [(project, format!("https://github.com/{name}"))].into(),
+        projects: ProjectsThere {
+            remotes: [(project, format!("https://github.com/{name}"))].into(),
+            ..ProjectsThere::default()
+        },
         ..WorkerInfo::default()
     };
     Report::Info { info }
@@ -1151,7 +1156,7 @@ async fn a_worker_cant_push_a_branch_meh_didnt_make_whatever_it_says() {
     let its = remote.desk.worker().local(thread).unwrap().worktree.branch;
     remote.link.abort();
     let mut info = index.workers[&remote.worker].clone();
-    info.branches = [(thread, its.clone()), (ThreadId::made_at(1), "main".into())].into();
+    info.threads.branches = [(thread, its.clone()), (ThreadId::made_at(1), "main".into())].into();
     let says = [Report::Info { info }];
     let mut link = remote.client.stream::<Value>("/link/orders").await.unwrap();
     let linked = link.next().await.unwrap();

@@ -1,6 +1,6 @@
 use super::*;
 use meh_link::{
-    api::{NewVersion, Report, WorkerInfo},
+    api::{NewVersion, Report, UpdateThere, WorkerInfo},
     concern::Concern,
     release::Version,
 };
@@ -35,7 +35,10 @@ impl Old {
         let id = worker.paired().device;
         let (link, _) = net.gateway.link(id);
         let info = WorkerInfo {
-            release: "0.0.1".into(),
+            update: UpdateThere {
+                release: "0.0.1".into(),
+                ..UpdateThere::default()
+            },
             ..WorkerInfo::default()
         };
         let old = Self {
@@ -96,7 +99,7 @@ async fn a_device_two_weeks_behind_takes_no_threads_until_its_updated() {
     let refused = old.app.post::<Value>("/v1/changes", &changes).await;
     assert!(refusal(refused).contains("once the device is updated"));
 
-    old.info.release = Version::own().to_string();
+    old.info.update.release = Version::own().to_string();
     old.says();
     let device = &old.net.gateway.index().state.devices[&old.id];
     assert!(!device.is_outdated(), "at once, not at the next look");
@@ -123,12 +126,12 @@ async fn an_update_thats_coming_is_waited_for_and_one_that_failed_isnt() {
         version: Version::own().to_string(),
         ..NewVersion::default()
     };
-    old.info.update = Some(new.clone());
+    old.info.update.next = Some(new.clone());
     old.says();
     assert!(!old.is_outdated(due));
     assert!(!old.is_outdated(due + 5 * HOUR), "it's downloading");
     let problem = Some("the disk is full".to_owned());
-    old.info.update = Some(NewVersion { problem, ..new });
+    old.info.update.next = Some(NewVersion { problem, ..new });
     old.says();
     assert!(old.is_outdated(due + 6 * HOUR));
 }
@@ -140,7 +143,7 @@ async fn nobody_waits_for_an_update_you_have_to_start() {
         .gateway
         .set(Op::AutomaticUpdates { on: false })
         .unwrap();
-    old.info.update = Some(NewVersion {
+    old.info.update.next = Some(NewVersion {
         version: Version::own().to_string(),
         ..NewVersion::default()
     });

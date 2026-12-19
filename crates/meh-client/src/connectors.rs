@@ -371,7 +371,7 @@ fn github(index: &Index, tools: Vec<Row>, offers: Vec<Offer>) -> GitHub {
 mod tests {
     use super::*;
     use meh_link::{
-        api::{ConnectorUse, WorkerInfo},
+        api::{ConnectorUse, ConnectorsThere, WorkerInfo},
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
         shared::{McpServer, Project},
@@ -411,7 +411,7 @@ mod tests {
     pub(super) fn on_a_computer(index: &mut Index, id: ConnectorId, its: ConnectorUse) {
         let connectors = [(id, its)].into();
         let info = WorkerInfo {
-            connectors,
+            connectors: ConnectorsThere { used: connectors },
             ..WorkerInfo::default()
         };
         index.workers.insert(DeviceId::made_at(1), info);

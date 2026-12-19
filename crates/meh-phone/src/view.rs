@@ -137,7 +137,7 @@ pub fn build(
                 "you": *id == own,
                 "online": worker.map(|it| it.online).or(app.map(|it| it.online)).unwrap_or(false),
                 "system": worker.map(|it| it.system.clone()).or(app.map(|it| it.system.clone())).unwrap_or_default(),
-                "release": worker.map(|it| it.release.clone()).or(app.map(|it| it.release.clone())).unwrap_or_default(),
+                "release": worker.map(|it| it.update.release.clone()).or(app.map(|it| it.release.clone())).unwrap_or_default(),
             })
         })
         .collect();

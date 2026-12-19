@@ -45,7 +45,7 @@ impl Gateway {
             .index
             .workers
             .get(&to)
-            .map(|info| info.release.parse::<Version>());
+            .map(|info| info.update.release.parse::<Version>());
         if matches!(release, Some(Ok(release)) if release < Version::own()) {
             return refuse(format!(
                 "{name} runs an older meh than {own}. Update it first"

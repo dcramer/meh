@@ -234,7 +234,11 @@ pub fn why_suspended(suspended: &Suspended) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::{api::WorkerInfo, keys::DeviceKey, shared::Profile};
+    use meh_link::{
+        api::{AgentsThere, WorkerInfo},
+        keys::DeviceKey,
+        shared::Profile,
+    };
     use meh_proto::profile::Harness;
 
     const EVERY: [Concern; 4] = [
@@ -312,7 +316,10 @@ mod tests {
         index.state.profiles.insert(claude, profile);
         let info = WorkerInfo {
             online: true,
-            own_sign_ins: Some(BTreeMap::new()),
+            agents: AgentsThere {
+                own_sign_ins: Some(BTreeMap::new()),
+                ..AgentsThere::default()
+            },
             ..WorkerInfo::default()
         };
         index.workers.insert(worker, info);

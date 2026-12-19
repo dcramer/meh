@@ -69,7 +69,7 @@ pub async fn status(out: Out) -> Result<()> {
         out.say(format!("\n{}", lines.join("\n")));
     }
     data["set_up"] = json!(true);
-    data["update"] = json!(info.update);
+    data["update"] = json!(info.update.next);
     data["automatic_updates"] = json!(is_automatic);
     data["problems"] = info.all_problems().collect();
     data["others"] = json!(others);
@@ -187,7 +187,7 @@ async fn ask_the_gateway(is_connected: bool, out: Out) -> Option<Reach> {
 }
 
 fn say_what_it_needs(info: &WorkerInfo, is_automatic: Option<bool>, out: Out) {
-    if let Some(update) = &info.update {
+    if let Some(update) = &info.update.next {
         let is_automatic = is_automatic.unwrap_or(!update.went_wrong());
         let what = updates::say(update, is_automatic, now_ms());
         out.say(format!("{what}. To install it now, run: meh update"));
@@ -244,7 +244,7 @@ fn wrong_with(
     }
     let problems = info.all_problems();
     let problems = problems.map(|problem| wrong(format!("{name}: {problem}"), None));
-    let update = info.update.as_ref();
+    let update = info.update.next.as_ref();
     let update = update.filter(|update| needs_a_word(update, is_automatic));
     let update = update.map(|update| {
         let what = updates::say(update, is_automatic, now);
@@ -305,7 +305,7 @@ mod tests {
         );
         there.problems.clear();
         assert!(lines("gpu-01", &there, true).is_empty());
-        there.update = Some(update(None, None));
+        there.update.next = Some(update(None, None));
         assert_eq!(
             lines("gpu-01", &there, false),
             ["gpu-01: 0.4.3 is out, waiting for your go-ahead.  meh update gpu-01"]

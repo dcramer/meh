@@ -1,8 +1,11 @@
 use super::{
     Core, Gateway, Result, adding,
     agents::leftover::{self, Leftover},
+    ages::Ages,
     base::{db::keep, secrets},
-    builds, chatgpt,
+    builds::{self, Builds},
+    chatgpt,
+    connectors::tools::Asking,
     copies::Copies,
     new_projects, receipts,
     restarting::show_if_held,
@@ -33,6 +36,9 @@ pub(super) struct NotRedone<'a> {
     pub(super) made_on: &'a By,
     pub(super) brought_by: &'a By,
     pub(super) copies: &'a Copies,
+    pub(super) builds: &'a Builds,
+    pub(super) ages: &'a Ages,
+    pub(super) asking_for_tools: &'a Asking,
 }
 
 pub(super) fn fit(step: &mut Step) -> Result<()> {
@@ -83,10 +89,7 @@ fn projects_of(all: &By, device: DeviceId) -> Vec<ProjectId> {
 
 fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {
     let NotRedone {
-        leftover: _,
-        made_on,
-        brought_by: _,
-        copies,
+        made_on, copies, ..
     } = step.not_redone();
     let (mut moved, mut gone) = (vec![], vec![]);
     for (thread, mut listed) in threads_of(step.index(), device) {
@@ -130,7 +133,7 @@ fn replace_device(step: &mut Step, Replaced { old, new }: Replaced) -> Result<()
         leftover,
         made_on,
         brought_by,
-        copies: _,
+        ..
     } = step.not_redone();
     let mut moved = vec![];
     for (thread, mut listed) in threads_of(step.index(), old) {
@@ -172,15 +175,11 @@ fn replace_device(step: &mut Step, Replaced { old, new }: Replaced) -> Result<()
 }
 
 fn is_out_for_good(step: &mut Step, device: DeviceId) -> Result<()> {
-    store::forget_device(step.tx(), device)?;
+    store::forget_measured(step.tx(), device)?;
     builds::forget_handed(step.tx(), device)?;
     forget_receipt(step, device)?;
     let beside = others_on_its_computer(step.index(), device);
     step.after(move |gateway, core| {
-        let index = core.index.index_mut();
-        index.workers.remove(&device);
-        index.loads.remove(&device);
-        index.apps.remove(&device);
         core.used.remove(&device);
         core.adding.remove(&device);
         core.copies.went(device);
@@ -192,7 +191,6 @@ fn is_out_for_good(step: &mut Step, device: DeviceId) -> Result<()> {
         for worker in beside {
             gateway.end_link(core, worker);
         }
-        gateway.0.restarted.send_replace(());
         gateway.0.builds_changed.notify_one();
     });
     Ok(())

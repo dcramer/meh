@@ -33,7 +33,7 @@ pub fn of(index: &Index, thread: ThreadId, is_asked: impl Fn(DeviceId) -> bool) 
     let info = index.workers.get(&worker)?;
     let by = info.holds(thread)?;
     let device = index.state.devices.get(&worker)?.name.clone();
-    if info.is_restarting || (by == HeldBy::Update && is_asked(worker)) {
+    if info.update.is_restarting || (by == HeldBy::Update && is_asked(worker)) {
         return Some(Held::Updating { device });
     }
     if !info.online {
@@ -51,7 +51,7 @@ fn by_an_update(
     info: &WorkerInfo,
     device: String,
 ) -> Option<Held> {
-    let hold = info.hold.as_ref()?;
+    let hold = info.threads.hold.as_ref()?;
     let there = index.threads.values().filter(|it| it.worker == worker);
     let left = there.filter(|it| it.summary.now().is_running()).count();
     if left == 0 {
@@ -66,7 +66,7 @@ fn by_an_update(
 }
 
 fn by_the_limit(info: &WorkerInfo, thread: ThreadId, device: String) -> Option<Held> {
-    let line = info.line.as_ref()?;
+    let line = info.threads.line.as_ref()?;
     Some(Held::Limit {
         device,
         most: line.most,
@@ -113,7 +113,7 @@ mod tests {
         assert_eq!(of(index, held, nobody), None);
         index.workers.entry(bench.worker).or_default().online = true;
 
-        index.workers.entry(bench.worker).or_default().hold = Some(Hold {
+        index.workers.entry(bench.worker).or_default().threads.hold = Some(Hold {
             until_ms: 100,
             running: 3,
             threads: [held].into(),
@@ -160,7 +160,7 @@ mod tests {
         let index = &mut bench.index;
         let info = index.workers.entry(bench.worker).or_default();
         info.online = true;
-        info.hold = Some(Hold {
+        info.threads.hold = Some(Hold {
             threads: [held].into(),
             ..Hold::default()
         });
@@ -170,11 +170,11 @@ mod tests {
             of(index, held, |_| false)
         };
         let updating = Some(Held::Updating { device: device() });
-        assert_eq!(shown(|info| info.is_restarting = true), updating);
+        assert_eq!(shown(|info| info.update.is_restarting = true), updating);
         assert_eq!(shown(|info| info.online = false), updating);
         let away = Some(Held::Away { device: device() });
-        assert_eq!(shown(|info| info.is_restarting = false), away);
-        let back = shown(|info| (info.online, info.hold) = (true, None));
+        assert_eq!(shown(|info| info.update.is_restarting = false), away);
+        let back = shown(|info| (info.online, info.threads.hold) = (true, None));
         assert_eq!(back, None);
     }
 
@@ -187,7 +187,7 @@ mod tests {
             ["First", "Second"].map(|it| bench.thread(it, |it| it.pretend("due", true)));
         let index = &mut bench.index;
         let info = index.workers.entry(bench.worker).or_default();
-        info.line = Some(Line {
+        info.threads.line = Some(Line {
             most: 1,
             threads: vec![first, second],
         });

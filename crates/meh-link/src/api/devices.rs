@@ -1,0 +1,153 @@
+use super::{
+    agents::AgentsThere, connectors::ConnectorsThere, projects::ProjectsThere,
+    threads::ThreadsThere, updates::UpdateThere,
+};
+use meh_proto::{id::ThreadId, profile::Harness, thread::HeldBy};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WorkerInfo {
+    pub online: bool,
+    pub gone_ms: Option<u64>,
+    pub system: String,
+    pub tags: BTreeSet<String>,
+    pub machine: Option<String>,
+    pub wsl: Option<InWsl>,
+    pub to_stay_on: Option<String>,
+    pub problems: Vec<String>,
+    #[serde(flatten)]
+    pub agents: AgentsThere,
+    #[serde(flatten)]
+    pub connectors: ConnectorsThere,
+    #[serde(flatten)]
+    pub projects: ProjectsThere,
+    #[serde(flatten)]
+    pub threads: ThreadsThere,
+    #[serde(flatten)]
+    pub update: UpdateThere,
+}
+
+impl WorkerInfo {
+    pub fn takes_messages(&self) -> bool {
+        self.online || self.update.is_restarting
+    }
+
+    pub fn is_away(&self) -> bool {
+        !self.online && !self.update.is_restarting
+    }
+
+    pub fn holds(&self, thread: ThreadId) -> Option<HeldBy> {
+        let by_an_update = self.threads.hold.as_ref();
+        if by_an_update.is_some_and(|hold| hold.threads.contains(&thread)) {
+            return Some(HeldBy::Update);
+        }
+        let line = self.threads.line.as_ref();
+        line.is_some_and(|line| line.threads.contains(&thread))
+            .then_some(HeldBy::Limit)
+    }
+
+    pub fn agent_failure(&self, harness: Harness) -> Option<String> {
+        let failure = self.agents.failed_agents.as_ref()?.get(harness.name())?;
+        Some(failure.words(harness.name()))
+    }
+
+    pub fn agent_failures(&self) -> impl Iterator<Item = String> {
+        let failed = self.agents.failed_agents.iter().flatten();
+        failed.map(|(name, failure)| failure.words(name))
+    }
+
+    pub fn device_problems(&self) -> impl Iterator<Item = &String> {
+        self.problems.iter().skip(self.agents.problems_about_agents)
+    }
+
+    pub fn all_problems(&self) -> impl Iterator<Item = String> {
+        self.agent_failures().chain(self.device_problems().cloned())
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InWsl {
+    pub pc: String,
+    pub system: String,
+    pub is_shut_in: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppInfo {
+    pub online: bool,
+    pub seen_ms: u64,
+    pub release: String,
+    pub system: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_proto::id::{ConnectorId, ProfileId, ProjectId};
+    use serde_json::{Value, json};
+
+    fn as_its_sent() -> Value {
+        let (thread, project) = (ThreadId::made_at(1), ProjectId::made_at(2));
+        let (profile, connector) = (ProfileId::made_at(3), ConnectorId::made_at(4));
+        let named = |id: &dyn ToString, value: Value| json!({ id.to_string(): value });
+        json!({
+            "online": true,
+            "gone_ms": 7,
+            "release": "0.41.0",
+            "system": "Ubuntu 26.04",
+            "tags": ["linux"],
+            "projects": [project],
+            "remotes": named(&project, json!("git@github.com:acme/api.git")),
+            "profiles": [profile],
+            "agents": ["codex"],
+            "installing": ["claude"],
+            "problems": ["the disk is nearly full"],
+            "failed_agents": { "claude": { "why": "no network", "is_outdated": false } },
+            "problems_about_agents": 0,
+            "stale": [thread],
+            "unsaved": [{ "thread": thread, "uncommitted": true, "unpushed": 2 }],
+            "disk_bytes": 9,
+            "update": {
+                "version": "0.42.0", "by_ms": 1, "problem": null, "was_sent": false,
+                "sum": "abc", "rolled_back": null, "failed_ms": null, "again_ms": null
+            },
+            "hold": null,
+            "line": null,
+            "is_restarting": false,
+            "is_proving": true,
+            "branches": named(&thread, json!("fix")),
+            "connectors": named(&connector, json!({})),
+            "machine": "m",
+            "versions": { "codex": {} },
+            "sign_outs": named(&profile, json!("it was refused")),
+            "own_sign_ins": { "codex": "nobody" },
+            "build": null,
+            "clones_to": "~/src",
+            "wsl": { "pc": "DESK", "system": "Windows 11", "is_shut_in": false },
+            "to_stay_on": "sudo loginctl enable-linger"
+        })
+    }
+
+    #[test]
+    fn what_a_device_says_is_read_and_sent_as_before_it_had_owners() {
+        let sent = as_its_sent();
+        let read: WorkerInfo = serde_json::from_value(sent.clone()).unwrap();
+        let again = serde_json::to_value(&read).unwrap();
+        assert_eq!(
+            serde_json::from_value::<WorkerInfo>(again.clone()).unwrap(),
+            read
+        );
+        let without_defaults = |mut all: Value| {
+            all["connectors"] = Value::Null;
+            all["versions"] = Value::Null;
+            all
+        };
+        assert_eq!(without_defaults(again), without_defaults(sent));
+        let empty: WorkerInfo = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(empty, WorkerInfo::default(), "an older one says less");
+    }
+}

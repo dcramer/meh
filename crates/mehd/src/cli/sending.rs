@@ -66,7 +66,7 @@ async fn give(reach: &Reach, id: DeviceId, build: &Build, from: &Path) -> Result
 async fn send_directly(reach: &Reach, build: &Build, from: &Path) -> Result<()> {
     let gateway = reach.gateway();
     let info = reach.index.workers.get(&gateway);
-    let running = info.and_then(|info| info.build.as_ref());
+    let running = info.and_then(|info| info.update.build.as_ref());
     let packed = running.is_some_and(|running| running.unpacks);
     let begin = for_worker::TakeBuild {
         build: build.clone(),
@@ -97,13 +97,14 @@ async fn follow(reach: &Reach, id: DeviceId, sum: &str) -> Result<Option<DeviceI
             News::Worker { worker, info: its } if worker == id => info = *its,
             _ => continue,
         }
-        if let Some(new) = info.update.as_ref().filter(|new| new.sum == sum) {
+        if let Some(new) = info.update.next.as_ref().filter(|new| new.sum == sum) {
             return match new.failure(false) {
                 Some(failure) => Err(failure.into()),
                 None => Ok(None),
             };
         }
         if info
+            .update
             .build
             .as_ref()
             .is_some_and(|running| running.sum == sum)
@@ -135,7 +136,7 @@ pub async fn send(device: Option<&str>, from: &Path, out: Out) -> Result<()> {
         return Err(devices::is_offline(&name, &info));
     }
     let shown = version_name(&build.version);
-    let running = info.build.as_ref();
+    let running = info.update.build.as_ref();
     let is_running = running.is_some_and(|running| running.sum == build.sum);
     let installs = "installs it once nothing's running";
     if is_running {

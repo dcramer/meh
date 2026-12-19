@@ -4,6 +4,50 @@ use super::{
 };
 use meh_proto::{event::ModelChoice, id::ThreadId};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnsavedFolder {
+    pub thread: ThreadId,
+    #[serde(default)]
+    pub uncommitted: bool,
+    #[serde(default)]
+    pub unpushed: u32,
+}
+
+impl UnsavedFolder {
+    pub fn loses_no_more_than(&self, agreed: &Self) -> bool {
+        self.thread == agreed.thread && (agreed.uncommitted || !self.uncommitted)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Hold {
+    pub until_ms: u64,
+    pub running: usize,
+    pub threads: BTreeSet<ThreadId>,
+    #[serde(default)]
+    pub can_start_anyway: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Line {
+    pub most: u32,
+    pub threads: Vec<ThreadId>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThreadsThere {
+    pub stale: BTreeSet<ThreadId>,
+    pub unsaved: Vec<UnsavedFolder>,
+    pub disk_bytes: u64,
+    pub hold: Option<Hold>,
+    pub line: Option<Line>,
+    pub branches: BTreeMap<ThreadId, String>,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChooseModel {

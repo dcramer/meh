@@ -2,6 +2,7 @@ use super::{
     Core, Gateway, GatewayError, Result,
     base::{Tx, db::keep},
     handing::{Asking, Ended, Fleet, Handed, KeptBuild, Next, Percent, TurnedDown, is_whole},
+    save::Step,
     store::Store,
 };
 use crate::{
@@ -87,6 +88,11 @@ where
 }
 
 impl Builds {
+    #[cfg(test)]
+    pub fn handed(&self) -> BTreeMap<DeviceId, Handed> {
+        self.handed.clone()
+    }
+
     pub fn went(&mut self, device: DeviceId) {
         self.handed.remove(&device);
     }
@@ -185,10 +191,17 @@ impl Core {
         }
         self.builds.handed.insert(device, handed);
     }
+}
 
-    pub(super) fn heard_of_builds(&mut self, worker: DeviceId, info: &WorkerInfo) {
-        self.write_down(worker, |handed| handed.heard(info, now_ms()));
+pub(super) fn heard(step: &mut Step, worker: DeviceId, info: &WorkerInfo) -> Result<()> {
+    let before = step.not_redone().builds.handed.get(&worker);
+    let mut handed = before.cloned().unwrap_or_default();
+    handed.heard(info, step.now_ms());
+    if before != Some(&handed) {
+        keep(step.tx(), HANDED, &worker, Some(&handed))?;
+        step.after(move |_, core| drop(core.builds.handed.insert(worker, handed)));
     }
+    Ok(())
 }
 
 pub(super) fn forget_handed(tx: &Tx, device: DeviceId) -> Result<()> {
@@ -245,7 +258,7 @@ impl Gateway {
             None => None,
             Some(id) => {
                 let info = core.index.workers.get(&id);
-                let kind = info.and_then(|info| info.build.as_ref());
+                let kind = info.and_then(|info| info.update.build.as_ref());
                 let kind = kind.map(|running| running.file.as_str());
                 let its = builds.iter().zip(&refused);
                 let mut its = its.filter(|(build, _)| kind == Some(&build.file));
@@ -425,7 +438,7 @@ impl Gateway {
             let mut core = self.changing()?;
             for id in devices {
                 let info = core.index.workers.get(&id);
-                let known = info.and_then(|info| info.update.as_ref());
+                let known = info.and_then(|info| info.update.next.as_ref());
                 let known = known.map(|new| new.version.clone());
                 let asking = match info.is_some_and(|info| info.online) {
                     true => core.fleet(self.0.own, self.updates()).ask(id),
@@ -577,7 +590,7 @@ impl Gateway {
         let is_packed = {
             let core = self.core();
             let info = core.index.workers.get(&id);
-            let running = info.and_then(|info| info.build.as_ref());
+            let running = info.and_then(|info| info.update.build.as_ref());
             running.is_some_and(|running| running.unpacks)
         };
         let begin = for_worker::TakeBuild {

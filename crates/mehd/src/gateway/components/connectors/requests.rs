@@ -77,7 +77,7 @@ fn who_called(view: &View, connector: ConnectorId) -> Result<Vec<DeviceId>> {
     is_there(view, connector)?;
     let workers = view.index().workers.iter();
     let called = workers.filter(|(_, info)| {
-        let its = info.connectors.get(&connector);
+        let its = info.connectors.used.get(&connector);
         its.is_some_and(|its| its.called_ms.is_some())
     });
     Ok(called.map(|(worker, _)| *worker).collect())
@@ -148,7 +148,7 @@ mod tests {
         changes::Op,
     };
     use meh_link::{
-        api::{ConnectorUse, Report, Scope, What, WorkerInfo},
+        api::{ConnectorUse, ConnectorsThere, Report, Scope, What, WorkerInfo},
         shared::McpServer,
     };
     use meh_proto::{
@@ -163,7 +163,9 @@ mod tests {
             ..ConnectorUse::default()
         };
         let info = WorkerInfo {
-            connectors: [(connector(), its)].into(),
+            connectors: ConnectorsThere {
+                used: [(connector(), its)].into(),
+            },
             ..WorkerInfo::default()
         };
         worker.reports(gateway, Report::Info { info });

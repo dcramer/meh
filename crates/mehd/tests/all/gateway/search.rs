@@ -25,7 +25,8 @@ async fn two() -> Two {
     }
     let is_ready = |index: &Index| {
         let info = &index.workers[&id];
-        info.projects.contains(&remote.project) && info.profiles.contains(&remote.profile)
+        info.projects.has.contains(&remote.project)
+            && info.agents.profiles.contains(&remote.profile)
     };
     until(&mut news, &mut index, is_ready).await;
     Two {

@@ -2,6 +2,7 @@ pub mod agents;
 pub mod ask;
 pub mod calls;
 pub mod connectors;
+pub mod devices;
 pub mod endpoint;
 pub mod error;
 pub mod extensions;
@@ -18,27 +19,33 @@ pub mod settings;
 pub mod skills;
 pub mod threads;
 pub mod tools;
+pub mod updates;
 pub mod usage;
 pub mod work;
 
+pub use agents::{AgentFailure, AgentVersion, AgentsThere, NextAgent, OwnSignIn};
 pub use ask::Ask;
+pub use connectors::{ConnectorUse, ConnectorsThere};
+pub use devices::{AppInfo, InWsl, WorkerInfo};
 pub use endpoint::Endpoint;
 pub use error::{ErrorCode, Problem};
 pub use for_thread::{ForThread, ThreadCommand};
 pub use for_worker::WorkerCommand;
 pub use order::{Order, What};
+pub use projects::ProjectsThere;
 pub use scope::Scope;
 pub use screen::{Held, Input, MouseButton, MouseIs, OnScreen, Open, Picture, Sight};
+pub use threads::{Hold, Line, ThreadsThere, UnsavedFolder};
+pub use updates::{NewVersion, UpdateThere};
 
 use crate::{
     answer::{Answer, sent},
-    build::{Build, Running},
+    build::Build,
     icons::Icon,
     keys::PublicKey,
     load::Load,
     notification::{Notification, Notifications},
     pairing::{Bytes, DeviceKind, Introduction, Welcome},
-    release::{Version, name as version_name},
     shared::{McpServer, Profile, State, Where},
 };
 use meh_proto::{
@@ -52,7 +59,7 @@ use meh_proto::{
     profile::{Account, Harness, Model},
     quota::Reading,
     skills::Skill,
-    thread::{HeldBy, Summary, WaitsForYou},
+    thread::{Summary, WaitsForYou},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -359,15 +366,6 @@ impl GitHub {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AppInfo {
-    pub online: bool,
-    pub seen_ms: u64,
-    pub release: String,
-    pub system: String,
-}
-
 pub type Threads = BTreeMap<ThreadId, Listed>;
 
 pub fn family(all: &Threads, thread: ThreadId) -> Vec<ThreadId> {
@@ -424,155 +422,6 @@ pub struct PutAway {
     pub waits_for_you: Option<WaitsForYou>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UnsavedFolder {
-    pub thread: ThreadId,
-    #[serde(default)]
-    pub uncommitted: bool,
-    #[serde(default)]
-    pub unpushed: u32,
-}
-
-impl UnsavedFolder {
-    pub fn loses_no_more_than(&self, agreed: &Self) -> bool {
-        self.thread == agreed.thread && (agreed.uncommitted || !self.uncommitted)
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct WorkerInfo {
-    pub online: bool,
-    #[serde(default)]
-    pub gone_ms: Option<u64>,
-    pub release: String,
-    pub system: String,
-    pub tags: BTreeSet<String>,
-    pub projects: BTreeSet<ProjectId>,
-    pub remotes: BTreeMap<ProjectId, String>,
-    pub profiles: BTreeSet<ProfileId>,
-    pub agents: Vec<String>,
-    pub installing: Option<Vec<String>>,
-    pub problems: Vec<String>,
-    #[serde(default)]
-    pub failed_agents: Option<BTreeMap<String, AgentFailure>>,
-    #[serde(default)]
-    pub problems_about_agents: usize,
-    pub stale: BTreeSet<ThreadId>,
-    pub unsaved: Vec<UnsavedFolder>,
-    pub disk_bytes: u64,
-    pub update: Option<NewVersion>,
-    #[serde(default)]
-    pub hold: Option<Hold>,
-    #[serde(default)]
-    pub line: Option<Line>,
-    #[serde(default)]
-    pub is_restarting: bool,
-    #[serde(default)]
-    pub is_proving: bool,
-    #[serde(default)]
-    pub branches: BTreeMap<ThreadId, String>,
-    pub connectors: BTreeMap<ConnectorId, ConnectorUse>,
-    pub machine: Option<String>,
-    pub versions: BTreeMap<String, AgentVersion>,
-    pub sign_outs: BTreeMap<ProfileId, String>,
-    pub own_sign_ins: Option<BTreeMap<String, OwnSignIn>>,
-    pub build: Option<Running>,
-    pub clones_to: Option<String>,
-    pub wsl: Option<InWsl>,
-    pub to_stay_on: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum OwnSignIn {
-    Nobody,
-    WithoutAProfile,
-    WithAProfile,
-    Refused,
-    #[serde(other)]
-    Unknown,
-}
-
-impl WorkerInfo {
-    pub fn takes_messages(&self) -> bool {
-        self.online || self.is_restarting
-    }
-
-    pub fn is_away(&self) -> bool {
-        !self.online && !self.is_restarting
-    }
-
-    pub fn holds(&self, thread: ThreadId) -> Option<HeldBy> {
-        let by_an_update = self.hold.as_ref();
-        if by_an_update.is_some_and(|hold| hold.threads.contains(&thread)) {
-            return Some(HeldBy::Update);
-        }
-        let line = self.line.as_ref();
-        line.is_some_and(|line| line.threads.contains(&thread))
-            .then_some(HeldBy::Limit)
-    }
-
-    pub fn agent_failure(&self, harness: Harness) -> Option<String> {
-        let failure = self.failed_agents.as_ref()?.get(harness.name())?;
-        Some(failure.words(harness.name()))
-    }
-
-    pub fn agent_failures(&self) -> impl Iterator<Item = String> {
-        let failed = self.failed_agents.iter().flatten();
-        failed.map(|(name, failure)| failure.words(name))
-    }
-
-    pub fn device_problems(&self) -> impl Iterator<Item = &String> {
-        self.problems.iter().skip(self.problems_about_agents)
-    }
-
-    pub fn all_problems(&self) -> impl Iterator<Item = String> {
-        self.agent_failures().chain(self.device_problems().cloned())
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AgentFailure {
-    pub why: String,
-    pub is_outdated: bool,
-}
-
-impl AgentFailure {
-    pub fn words(&self, agent: &str) -> String {
-        let what = match self.is_outdated {
-            true => "is too old",
-            false => "isn't installed yet",
-        };
-        format!("{agent} {what}: {}. It keeps trying", self.why)
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct InWsl {
-    pub pc: String,
-    pub system: String,
-    pub is_shut_in: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AgentVersion {
-    pub version: String,
-    pub next: Option<NextAgent>,
-    pub is_given: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct NextAgent {
-    pub version: String,
-    pub by_ms: Option<u64>,
-    pub problem: Option<String>,
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ConnectorSignIn {
@@ -593,137 +442,16 @@ pub struct ConnectorKey {
     pub on: Option<DeviceId>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ConnectorUse {
-    pub tools: Vec<String>,
-    pub tokens: u64,
-    pub looked_ms: u64,
-    pub calls_this_week: u64,
-    pub problem: Option<String>,
-    pub was_refused: bool,
-    pub lacks_its_program: bool,
-    #[serde(default)]
-    pub worked_ms: Option<u64>,
-    #[serde(default)]
-    pub failed_ms: Option<u64>,
-    #[serde(default)]
-    pub printed: String,
-    #[serde(default)]
-    pub described: String,
-    #[serde(default)]
-    pub server: String,
-    #[serde(default)]
-    pub called_ms: Option<u64>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Line {
-    pub most: u32,
-    pub threads: Vec<ThreadId>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Hold {
-    pub until_ms: u64,
-    pub running: usize,
-    pub threads: BTreeSet<ThreadId>,
-    #[serde(default)]
-    pub can_start_anyway: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct NewVersion {
-    pub version: String,
-    #[serde(default)]
-    pub by_ms: Option<u64>,
-    #[serde(default)]
-    pub problem: Option<String>,
-    #[serde(default)]
-    pub was_sent: bool,
-    #[serde(default)]
-    pub sum: String,
-    #[serde(default)]
-    pub rolled_back: Option<String>,
-    #[serde(default)]
-    pub failed_ms: Option<u64>,
-    #[serde(default)]
-    pub again_ms: Option<u64>,
-}
-
-impl NewVersion {
-    pub fn went_wrong(&self) -> bool {
-        self.rolled_back.is_some() || self.problem.is_some()
-    }
-
-    pub fn went_back(&self) -> bool {
-        let was_never_tried = self.again_ms.is_some();
-        self.rolled_back.is_some() || (self.was_sent && self.problem.is_some() && !was_never_tried)
-    }
-
-    pub fn is_given_up(&self) -> bool {
-        self.was_sent && self.went_back()
-    }
-
-    pub fn went_back_from(&self, build: &Build) -> bool {
-        self.went_back() && self.is(build)
-    }
-
-    pub fn brings(&self, build: &Build) -> bool {
-        let couldnt_download = !self.was_sent
-            && self.problem.is_some()
-            && self.failed_ms.is_some()
-            && self.again_ms.is_none();
-        let is_newer = self.version.parse::<Version>().ok() > build.version();
-        !self.went_back() && !couldnt_download && (is_newer || self.is(build))
-    }
-
-    fn is(&self, build: &Build) -> bool {
-        match self.sum.is_empty() {
-            true => self.version.parse::<Version>().ok() == build.version(),
-            false => self.sum == build.sum,
-        }
-    }
-
-    pub fn failed_at(&self) -> Option<u64> {
-        self.went_wrong()
-            .then(|| self.failed_ms.unwrap_or_default())
-    }
-
-    pub fn why_it_failed(&self) -> Option<String> {
-        match &self.rolled_back {
-            Some(did) => {
-                let version = version_name(&self.version);
-                Some(format!("{version} {did}, so meh rolled it back."))
-            }
-            None => self.problem.clone(),
-        }
-    }
-
-    pub fn failure(&self, is_automatic: bool) -> Option<String> {
-        let why = self.why_it_failed()?;
-        let version = version_name(&self.version);
-        let tries_again = is_automatic && !self.was_sent;
-        Some(match (&self.rolled_back, self.is_given_up()) {
-            (Some(_), _) if tries_again => format!("{why} It'll try again within a day."),
-            (Some(_), _) => why,
-            (None, true) => format!("{version} didn't work. {why}"),
-            (None, false) if self.again_ms.is_some() && (tries_again || self.was_sent) => {
-                format!("{version} is out. {why}. It'll try again within a day.")
-            }
-            (None, false) => format!("{version} is out. {why}"),
-        })
-    }
-}
-
 impl Index {
     pub fn apply(&mut self, news: News) {
         match news {
             News::All { index: all } => *self = *all,
             News::State { state, newest } => {
                 self.state = *state;
+                let devices = &self.state.devices;
+                self.workers.retain(|id, _| devices.contains_key(id));
+                self.loads.retain(|id, _| devices.contains_key(id));
+                self.apps.retain(|id, _| devices.contains_key(id));
                 self.newest = self.newest.max(newest);
             }
             News::Thread { thread, listed } => drop(self.threads.insert(thread, *listed)),

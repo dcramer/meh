@@ -111,8 +111,8 @@ pub async fn run(whose: Whose, check: bool, yes: bool, out: Out) -> Result<()> {
     let newest = newest(&reach).await;
     let info = |id: &DeviceId| {
         let mut info = reach.index.workers.get(id).cloned().unwrap_or_default();
-        if *id == reach.gateway() && info.update.is_none() {
-            info.update.clone_from(&newest);
+        if *id == reach.gateway() && info.update.next.is_none() {
+            info.update.next.clone_from(&newest);
         }
         info
     };
@@ -125,7 +125,7 @@ pub async fn run(whose: Whose, check: bool, yes: bool, out: Out) -> Result<()> {
     {
         return Err(devices::is_offline(&reach.device_name(*id), info));
     }
-    let starts = |info: &WorkerInfo| info.update.as_ref().is_some_and(is_startable);
+    let starts = |info: &WorkerInfo| info.update.next.as_ref().is_some_and(is_startable);
     let has_one = |id| {
         let waits = [Handing::Ready, Handing::Waiting];
         handout(&reach, id).is_some_and(|it| waits.contains(&it.step))
@@ -165,7 +165,11 @@ pub async fn run(whose: Whose, check: bool, yes: bool, out: Out) -> Result<()> {
             failed.push((name, Problem::from(problem)));
             continue;
         }
-        let known = info.update.as_ref().map(|update| update.version.clone());
+        let known = info
+            .update
+            .next
+            .as_ref()
+            .map(|update| update.version.clone());
         let known = known.unwrap_or_default();
         let version = Some(answer.version).filter(|version| !version.is_empty());
         let version = version.unwrap_or(known);
@@ -231,14 +235,14 @@ fn list(reach: &Reach, known: &[(DeviceId, WorkerInfo)], out: Out) -> Result<()>
     for (id, info) in known {
         let name = reach.device_name(*id);
         let handout = handout(reach, *id);
-        let next = match (handout, &info.update) {
+        let next = match (handout, &info.update.next) {
             (Some(handout), _) => say_handout(reach, handout, now_ms()),
             (None, Some(update)) => say(update, is_automatic, now_ms()),
             (None, None) => "nothing newer that it knows of".to_owned(),
         };
-        rows.push(vec![name.clone(), version_name(&info.release), next]);
+        rows.push(vec![name.clone(), version_name(&info.update.release), next]);
         data.push(json!({
-            "device": id, "name": name, "release": info.release, "update": info.update,
+            "device": id, "name": name, "release": info.update.release, "update": info.update.next,
             "online": info.online, "handout": handout,
         }));
     }
@@ -246,7 +250,7 @@ fn list(reach: &Reach, known: &[(DeviceId, WorkerInfo)], out: Out) -> Result<()>
     out.data(&data);
     let is_none = known
         .iter()
-        .all(|(id, info)| info.update.is_none() && handout(reach, *id).is_none());
+        .all(|(id, info)| info.update.next.is_none() && handout(reach, *id).is_none());
     if is_none && KEYS.is_none() {
         out.say(
             "You built this one, so it doesn't look for updates. An app you built with a newer mehd can update it.",
