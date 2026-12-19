@@ -10,12 +10,15 @@ pub struct Write {
     written: Option<Written>,
     #[serde(default)]
     selected: Option<Range<usize>>,
+    #[serde(default)]
+    cursor: Option<Range<usize>>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct Wrote {
     field: String,
     written: Written,
+    cursor: usize,
 }
 
 impl Write {
@@ -28,7 +31,9 @@ impl Write {
             Written::over(selected.unwrap_or(end..end), &self.field)
         });
         let edit = written.write(&self.said, &self.field, end);
+        let moved = self.cursor.and_then(|cursor| edit.moves(cursor));
         Wrote {
+            cursor: moved.map_or(edit.replace.start + edit.with.len(), |cursor| cursor.end),
             field: edit.apply(&self.field),
             written,
         }
@@ -58,6 +63,24 @@ mod tests {
         let taken_back =
             write(&json!({"said": "", "field": last["field"], "written": last["written"]}));
         assert_eq!(taken_back["field"], "Hi. Thanks");
+    }
+
+    #[test]
+    fn the_cursor_stays_behind_what_you_say_unless_you_put_it_elsewhere() {
+        let first =
+            write(&json!({"said": "look", "field": "Hi", "cursor": {"start": 2, "end": 2}}));
+        assert_eq!(
+            (&first["field"], &first["cursor"]),
+            (&json!("Hi look"), &json!(7))
+        );
+        let next = |cursor: usize| {
+            write(&json!({
+                "said": "look at it", "field": "Hi look", "written": first["written"],
+                "cursor": {"start": cursor, "end": cursor},
+            }))
+        };
+        assert_eq!(next(7)["cursor"], 13);
+        assert_eq!(next(1)["cursor"], 1);
     }
 
     #[test]

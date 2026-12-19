@@ -91,7 +91,7 @@ struct NewThreadScreen: View {
                 }
                 Spacer(minLength: 8)
                 if !gateway.speech.talks(in: Gateway.newThread) { AttachButton(draft: Gateway.newThread) }
-                TalkButton(draft: Gateway.newThread)
+                TalkButton(draft: Gateway.newThread, selection: $skills.selection) { typing = true }
                 send
             }
             .padding(.leading, 2)

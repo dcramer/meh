@@ -142,6 +142,8 @@ whatever rate they come in, so a headset that takes over halfway changes nothing
 - **An empty `.part` file says the model is wanted.** `Remove` deletes it, and so does picking Apple's halfway.
 - **The simulator has no Metal for this engine,** so it's built without and runs on the processor. That's fast enough there. The
   Mac build has Metal.
+- **A touch under 0.7 seconds is a tap,** by the time of the touch itself. The keyboard opens on the same touch and can hold
+  up the app, so measuring when the app hears of it took slow taps for holds, and stopped listening at once.
 - **To try it without a microphone,** start a debug build with `-MehHears <recording.wav>`. It hears that each time you talk.
   With `MEH_SPEECH_MODELS=http://127.0.0.1:<port>` in its environment, the model comes from there instead of Hugging Face.
   `simctl` passes on what's called `SIMCTL_CHILD_MEH_SPEECH_MODELS`.

@@ -2,8 +2,10 @@ import SwiftUI
 
 struct TalkButton: View {
     let draft: String
+    @Binding var selection: TextSelection?
+    let focus: () -> Void
     @GestureState private var isTouched = false
-    @State private var isPressed = false
+    @State private var pressed: Date?
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
@@ -18,6 +20,7 @@ struct TalkButton: View {
             if speech.model == .here || talk != nil { button } else { GetSpeechButton() }
         }
         .onChange(of: draft) { left, _ in speech.leave(left) }
+        .onChange(of: speech.cursor) { putCursor() }
         .onDisappear { speech.leave(draft) }
     }
 
@@ -35,36 +38,46 @@ struct TalkButton: View {
         )
         .frame(width: Size.row, height: Size.row)
         .contentShape(Rectangle())
-        .opacity(isPressed && talk == nil ? 0.7 : 1)
+        .opacity(pressed != nil && talk == nil ? 0.7 : 1)
         .gesture(
             DragGesture(minimumDistance: 0)
                 .updating($isTouched) { _, isTouched, _ in isTouched = true }
-                .onChanged { _ in press() }
-                .onEnded { _ in letGo() }
+                .onChanged { touch in press(at: touch.time) }
+                .onEnded { touch in letGo(at: touch.time) }
         )
         .onChange(of: isTouched) {
-            if !isTouched { letGo() }
+            if !isTouched { Task { letGo(at: .now) } }
         }
         .accessibilityElement()
         .accessibilityLabel(name)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction {
             speech.press(in: draft)
-            speech.letGo()
+            speech.letGo(after: 0)
+            focus()
         }
         .named(name)
     }
 
-    private func press() {
-        guard !isPressed else { return }
-        isPressed = true
-        speech.press(in: draft)
+    private func putCursor() {
+        let text = gateway.drafts[draft, default: ""]
+        guard let cursor = speech.cursor, cursor.draft == draft,
+            let at = text.utf8.index(text.startIndex, offsetBy: cursor.at, limitedBy: text.endIndex)
+        else { return }
+        selection = TextSelection(insertionPoint: at)
     }
 
-    private func letGo() {
-        guard isPressed else { return }
-        isPressed = false
-        speech.letGo()
+    private func press(at time: Date) {
+        guard pressed == nil else { return }
+        pressed = time
+        speech.press(in: draft)
+        focus()
+    }
+
+    private func letGo(at time: Date) {
+        guard let since = pressed else { return }
+        pressed = nil
+        speech.letGo(after: time.timeIntervalSince(since))
     }
 
     private var name: String {
