@@ -27,14 +27,21 @@ impl Core {
             return false;
         };
         let project = state.projects.get(&project);
-        project.is_none_or(|project| shares(&project.group, &device.group))
+        match project {
+            Some(project) => shares(&project.group, &device.group),
+            None => device.group.is_none(),
+        }
+    }
+
+    fn repositories_of(&self, is_one: impl Fn(ProjectId) -> bool) -> Vec<String> {
+        let projects = self.index.state.projects.iter();
+        let some = projects.filter(|(id, _)| is_one(**id));
+        some.filter_map(|(_, project)| github_repository(project.remote.as_deref()?))
+            .collect()
     }
 
     fn repositories_for(&self, worker: DeviceId) -> Vec<String> {
-        let projects = self.index.state.projects.iter();
-        let its = projects.filter(|(id, _)| self.is_for(worker, **id));
-        its.filter_map(|(_, project)| github_repository(project.remote.as_deref()?))
-            .collect()
+        self.repositories_of(|id| self.is_for(worker, id))
     }
 
     pub(super) fn runs_on(&self, worker: DeviceId, thread: ThreadId) -> bool {
@@ -106,6 +113,12 @@ impl Gateway {
             | Ask::Measured(_) => Ok(()),
         }
     }
+
+    pub(super) fn is_only_for_others(&self, core: &Core, worker: DeviceId, remote: &str) -> bool {
+        let others = core.repositories_of(|id| !core.is_for(worker, id));
+        github_repository(remote).is_some_and(|name| self.is_among(&others, &[&name]))
+    }
+
     fn is_among(&self, its: &[String], names: &[&str]) -> bool {
         let github = &self.0.github;
         its.iter().any(|its| {
@@ -153,10 +166,8 @@ impl Gateway {
         if self.0.github.token().is_none() {
             return Err(SIGNED_OUT.into());
         }
-        let is_its_own = self
-            .has_one_of(worker, &[&new.repository, &new.from])
-            .await?;
-        only_if(is_its_own, &not_a_project(&new.repository))
+        let is_its_own = self.has_one_of(worker, &[&new.from]).await?;
+        only_if(is_its_own, &not_a_project(&new.from))
     }
 }
 

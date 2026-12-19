@@ -161,4 +161,11 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
     let commits = order::Commits { thread: two };
     let gone = desk.ask(commits).await.unwrap_err();
     assert_eq!(gone.kind, FailureKind::NoThread, "{gone}");
+
+    change(&remote.app, [Op::ProjectGone { id: project }]).await;
+    let why = threads().await.unwrap_err().words;
+    assert!(why.contains("isn't for that project"), "{why}");
+    let commits = order::Commits { thread: two };
+    let gone = desk.ask(commits).await.unwrap_err();
+    assert_eq!(gone.kind, FailureKind::NoThread, "{gone}");
 }

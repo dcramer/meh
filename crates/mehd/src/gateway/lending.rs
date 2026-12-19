@@ -114,13 +114,22 @@ impl Gateway {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gateway::bench::{Bench, project};
+    use crate::{
+        gateway::bench::{Bench, project, summary},
+        now_ms,
+        secrets::key_name,
+    };
     use meh_link::{
+        api::{Report, WorkerInfo},
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
-        shared::{Connector, McpServer, Op},
+        shared::{Change, Connector, McpServer, Op, Profile, Signed},
     };
-    use meh_proto::id::ConnectorId;
+    use meh_proto::{
+        hlc::Clock,
+        id::{ConnectorId, ProfileId, ThreadId},
+        profile::{Account, Harness},
+    };
     use std::collections::BTreeMap;
 
     type Connectors = BTreeMap<ConnectorId, Connector>;
@@ -213,5 +222,88 @@ mod tests {
         std::fs::remove_dir(&in_the_way).unwrap();
         gateway.settle(&mut gateway.core()).unwrap();
         assert_eq!(held().as_deref(), Some("old"));
+    }
+
+    #[test]
+    fn a_device_isnt_lent_a_key_for_saying_it_has_the_account() {
+        let bench = Bench::new();
+        let gateway = &bench.gateway;
+        let [app, worker] = [2, 3].map(DeviceId::made_at);
+        let key = DeviceKey::generate();
+        for (id, kind) in [(app, DeviceKind::App), (worker, DeviceKind::Computer)] {
+            let device = Introduction {
+                id,
+                key: key.public(),
+                name: format!("{kind:?}"),
+                kind,
+            };
+            gateway.set(Op::Device { device }).unwrap();
+        }
+        let harness = Harness::Codex;
+        let person = Account::Subscription {
+            email: Some("dana@acme.dev".into()),
+            plan: None,
+        };
+        let chatgpt = Account::ChatGpt {
+            id: "oaiapp_1".into(),
+            email: None,
+        };
+        let accounts = [Account::key("sk-good-4f2a"), chatgpt, person];
+        let theirs = accounts.each_ref().map(|_| ProfileId::made_at(1));
+        let ops = theirs.into_iter().zip(accounts.clone());
+        let ops = ops.flat_map(|(id, account)| {
+            let group = Some("Home".to_owned());
+            let add = Op::Profile {
+                id,
+                harness,
+                account,
+            };
+            [add, Op::ProfileGroup { id, group }]
+        });
+        let work = || Some("Work".to_owned());
+        let its_group = Op::DeviceGroup {
+            id: worker,
+            group: work(),
+        };
+        let mut clock = Clock::new(app);
+        let signed = ops.chain([its_group]).map(|op| {
+            let stamp = clock.tick(now_ms());
+            Signed::new(&Change { stamp, op }, &key)
+        });
+        let name = key_name(harness, "4f2a");
+        let secret = "sk-good-4f2a".to_owned();
+        gateway.core().new_secrets.insert(name.clone(), secret);
+        gateway.change(app, &signed.collect::<Vec<_>>()).unwrap();
+        assert!(gateway.core().secrets.get(&name).is_some());
+
+        let (link, _orders) = gateway.link(worker);
+        let claimed = accounts.map(|account| {
+            let (name, group) = ("Mine".to_owned(), None);
+            let profile = Profile {
+                name,
+                harness,
+                account,
+                group,
+            };
+            (ProfileId::made_at(2), profile)
+        });
+        let project = ProjectId::made_at(1);
+        let threads = claimed.iter().map(|(id, _)| {
+            let thread = ThreadId::made_at(1);
+            (thread, (project, summary(*id)))
+        });
+        let hello = Report::Hello {
+            info: WorkerInfo::default(),
+            threads: threads.collect(),
+            projects: BTreeMap::new(),
+            profiles: claimed.clone().into(),
+        };
+        gateway.report(worker, link, vec![hello]).unwrap();
+        let profiles = gateway.index().state.profiles;
+        let [key, chatgpt, person] = claimed.map(|(id, _)| profiles.get(&id));
+        assert_eq!((key, chatgpt), (None, None));
+        let person = person.expect("it's signed in there itself");
+        assert_eq!(person.group, work());
+        assert_eq!(gateway.core().has_a_use_for(worker), Lent::default());
     }
 }

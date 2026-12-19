@@ -50,10 +50,25 @@ An agent's tools ask through its worker, so a worker's key can ask the same with
 | **What a thread used** | Its own threads, and what ran below them |
 | **Write to a thread** | As one of its own threads. It can interrupt one too, and nothing else |
 | **Fetch and push** | Repositories of its projects, and branches that start with `meh/` |
-| **Pull requests** | That go into or come from a repository of its projects. A repository renamed on GitHub counts under both names |
+| **Pull requests** | It reads those that go into or come from a repository of its projects, and opens those that come from one. A repository renamed on GitHub counts under both names |
 | **Change one** | Right after a client clicked exactly that, once. `gateway/clicks.rs` remembers the click for 2 minutes |
 
-A worker without a group may have every project, so groups are what makes this tight.
+A worker without a group may have every project, so groups are what makes this tight. A project that was removed is for
+none that has a group.
+
+## What a worker's word is worth
+
+A worker brings its history when it joins, and reports what it has. What that gives it:
+
+| It says | Counts |
+| --- | --- |
+| **A profile** | If the worker signs in to it by itself. Never an API key or a ChatGPT account, whose secret the gateway has |
+| **A project or profile that's new here** | In the worker's own group, if it has one |
+| **A new project's repository** | If the worker brought it when it first linked, before it had a group. Any other project is listed without a repository, and a client has to add that. `brought_by` has those |
+| **The repository of a project without one** | Once, if the project is for it. Never for chats, or one that the gateway knows only other groups' projects have |
+
+A worker that's updated or comes back reports all of it again, but by then the gateway has it. The gateway's own device can
+bring its history at any time.
 
 ## When a device comes back
 
@@ -120,8 +135,9 @@ A connector or profile that needs you says so in its own state.
   an app or script has its key there too.
 - **What a worker may do is still a lot.** It gets all shared settings and the keys its projects use, and can write to
   agents on other workers in the same projects. If the gateway runs one of those, that leads to every key it has. It
-  also says itself which repository a project without one has, and which pull request a thread's panel shows. For a
-  project that was started new in meh, only the device it was made on can say that, for as long as you have that device.
+  also says itself which repository a project you added without one has, which project its threads are in, and which pull
+  request a thread's panel shows. For a project that was started new in meh, only the device it was made on can say its
+  repository, for as long as you have that device.
 - **What a copied key did before it was noticed.** It could let devices in and vouch for them, and nobody is asked about
   those again. `meh audit` on the gateway lists them.
 - **Suspending by itself** isn't built. When it is, rule 4 holds for the only client too: a key in two places is proof,

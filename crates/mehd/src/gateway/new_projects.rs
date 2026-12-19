@@ -2,7 +2,6 @@ use super::{Core, Gateway, Result, StoreError, adding};
 use meh_link::{
     answer::Failure,
     api::{KnownProject, NewProject, order},
-    shared::Op,
 };
 use meh_proto::id::{DeviceId, ProjectId};
 
@@ -12,7 +11,9 @@ impl Core {
     pub(super) fn may_say_the_remote_of(&self, worker: DeviceId, project: ProjectId) -> bool {
         let made_on = self.made_on.get(&project);
         let made_on = made_on.filter(|on| self.shared.state().devices.contains_key(on));
-        self.is_for(worker, project) && made_on.is_none_or(|on| *on == worker)
+        let is_brought_later = self.brought_by.contains_key(&project);
+        let is_for_it = self.is_for(worker, project) && !is_brought_later;
+        is_for_it && made_on.is_none_or(|on| *on == worker)
     }
 
     fn remember_where_its_made(
@@ -74,10 +75,7 @@ impl Gateway {
             remote,
             is_for_chats: false,
         };
-        let mut ops = adding::new_project(&core.index.state, id, repository);
-        if group.is_some() {
-            ops.push(Op::ProjectGroup { id, group });
-        }
+        let ops = adding::new_project(&core.index.state, id, repository, group);
         self.add_for(&mut core, device, ops)?;
         Ok(id)
     }

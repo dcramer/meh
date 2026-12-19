@@ -208,6 +208,7 @@ struct Core {
     clicks: clicks::Clicks,
     adding: HashMap<DeviceId, Arc<tokio::sync::Mutex<()>>>,
     made_on: BTreeMap<ProjectId, DeviceId>,
+    brought_by: BTreeMap<ProjectId, DeviceId>,
     secrets: Secrets,
     new_secrets: BTreeMap<String, String>,
     keys: BTreeMap<String, ConnectorKey>,
@@ -359,6 +360,7 @@ impl Gateway {
         };
         let newest_skills = store.kept("skills")?;
         let made_on = store.kept(new_projects::MADE_ON)?;
+        let brought_by = store.kept(adding::BROUGHT_BY)?;
         let keys = store.kept_or_dropped(connectors::keys::KIND)?;
         let signed_out = store.kept_or_dropped(connectors::signed_out::KIND)?;
         let still_open = store.kept_or_dropped(connectors::still_open::KIND)?;
@@ -391,6 +393,7 @@ impl Gateway {
             placed: HashMap::new(),
             adding: HashMap::new(),
             made_on,
+            brought_by,
             secrets,
             new_secrets: BTreeMap::new(),
             keys,

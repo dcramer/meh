@@ -1,3 +1,4 @@
+use super::adding::ByHand;
 use super::*;
 use axum::{
     Json, Router,
@@ -11,7 +12,7 @@ use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
-use meh_link::api::{GitHubRepository, Report, SignInStarted, ask};
+use meh_link::api::{GitHubRepository, KnownProject, Report, SignInStarted, WorkerInfo, ask};
 use meh_proto::{
     known::Known,
     pr::{NewPr, PrCard, PrChange, PrId},
@@ -425,6 +426,61 @@ async fn sign_in(github: &GitHub, app: &Client, news: &mut Stream<News>, index: 
     let asked = begin(github, app).await;
     finish(app, &asked["state"], "code=c0de").await.unwrap();
     until(news, index, |index| index.github.is_signed_in()).await;
+}
+
+fn says(by: &ByHand, report: Report) {
+    let taken = by.gateway.report(by.worker, by.link, vec![report]);
+    assert!(taken.unwrap());
+}
+
+fn brings(projects: &[(ProjectId, Option<&str>)]) -> Report {
+    let known = |(id, name): &(ProjectId, Option<&str>)| {
+        let remote = name.map(|name| format!("https://github.com/{name}.git"));
+        let (name, is_for_chats) = ("brought".to_owned(), false);
+        let project = KnownProject {
+            name,
+            remote,
+            is_for_chats,
+        };
+        (*id, project)
+    };
+    Report::Hello {
+        info: WorkerInfo::default(),
+        threads: BTreeMap::new(),
+        projects: projects.iter().map(known).collect(),
+        profiles: BTreeMap::new(),
+    }
+}
+
+fn names(project: ProjectId, name: &str) -> Report {
+    let info = WorkerInfo {
+        remotes: [(project, format!("https://github.com/{name}"))].into(),
+        ..WorkerInfo::default()
+    };
+    Report::Info { info }
+}
+
+async fn opens(by: &ByHand, into: &str, from: &str) -> bool {
+    let new = NewPr {
+        repository: into.into(),
+        from: from.into(),
+        branch: "meh/fix-it".into(),
+        title: "Fix it".into(),
+        body: String::new(),
+        draft: false,
+    };
+    let opened = by.gateway.open_pr(by.worker, new).await;
+    !opened.is_err_and(|error| error.to_string().contains("one of this device's"))
+}
+
+async fn reaches(by: &ByHand, name: &str) -> bool {
+    let carries = by.gateway.carries(by.worker, name);
+    assert_eq!(
+        carries,
+        opens(by, name, name).await,
+        "git and pull requests agree on {name}"
+    );
+    carries
 }
 
 async fn catch_what_a_hook_sees(remote: &Remote, thread: ThreadId) -> PathBuf {
@@ -1120,4 +1176,100 @@ async fn a_worker_cant_push_a_branch_meh_didnt_make_whatever_it_says() {
     assert_eq!(status, 403, "{said}");
     assert!(said.contains("own branch"), "{said}");
     assert_ne!(push(&its).await.0, 403);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_in_a_group_reaches_no_repository_by_naming_it() {
+    let github = GitHub::start().await;
+    let net = Net::with_github(&github.at).await;
+    let app = net.join("laptop", DeviceKind::App).await;
+    let mut news = app.stream::<News>("/v1/news").await.unwrap();
+    sign_in(&github, &app, &mut news, &mut Index::default()).await;
+    let by = ByHand::new(&net).await;
+    let work = || Some("Work".to_owned());
+    let [theirs, made, brought, bare, added] = [1, 2, 3, 4, 5].map(ProjectId::made_at);
+    let (id, harness) = (ProfileId::made_at(1), Harness::Codex);
+    let account = Account::key("sk-1234");
+    let groups = [
+        Op::DeviceGroup {
+            id: by.worker,
+            group: work(),
+        },
+        Op::Project {
+            id: theirs,
+            name: "theirs".into(),
+        },
+        Op::ProjectRemote {
+            id: theirs,
+            remote: Some("git@github.com:acme/api.git".into()),
+        },
+        Op::ProjectGroup {
+            id: theirs,
+            group: Some("Home".into()),
+        },
+        Op::Project {
+            id: made,
+            name: "made".into(),
+        },
+        Op::ProjectGroup {
+            id: made,
+            group: work(),
+        },
+        Op::Profile {
+            id,
+            harness,
+            account,
+        },
+        Op::ProfileGroup { id, group: work() },
+    ];
+    change(&app, groups).await;
+
+    says(&by, brings(&[(brought, Some("acme/web")), (bare, None)]));
+    let its = net.projects();
+    for id in [brought, bare] {
+        assert_eq!(its[&id].group, work(), "it's in the device's group only");
+    }
+    assert!(!reaches(&by, "acme/web").await);
+    says(&by, names(bare, "acme/before"));
+    assert!(!reaches(&by, "acme/before").await);
+
+    let state = net.gateway.index().state;
+    let chats: Vec<_> = state.chats().collect();
+    assert_eq!(chats.len(), 1);
+    says(&by, names(chats[0], "acme/before"));
+    assert_eq!(net.projects()[&chats[0]].remote, None);
+    assert!(!reaches(&by, "acme/before").await);
+    says(&by, names(made, "acme/api"));
+    assert_eq!(net.projects()[&made].remote, None, "another group has it");
+    assert!(!reaches(&by, "acme/api").await);
+
+    let add = json!({"id": added, "from": {"remote": "git@github.com:acme/web"}});
+    let id: ProjectId = app.post("/v1/projects", &add).await.unwrap();
+    assert_eq!(id, added, "it's not the one the device brought");
+    let group = net.projects()[&id].group.clone();
+    assert_eq!(group.as_deref(), Some("Home"), "with its owner's others");
+    assert!(!reaches(&by, "acme/web").await);
+    change(&app, [Op::ProjectGroup { id, group: work() }]).await;
+    assert!(reaches(&by, "acme/web").await, "you put it there");
+    assert!(!opens(&by, "acme/web", "acme/api").await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_joins_brings_its_repositories_once() {
+    let github = GitHub::start().await;
+    let net = Net::with_github(&github.at).await;
+    let app = net.join("laptop", DeviceKind::App).await;
+    let mut news = app.stream::<News>("/v1/news").await.unwrap();
+    sign_in(&github, &app, &mut news, &mut Index::default()).await;
+    let by = ByHand::new(&net).await;
+    let [first, later] = [1, 2].map(ProjectId::made_at);
+    says(&by, brings(&[(first, Some("acme/api"))]));
+    assert!(reaches(&by, "acme/api").await);
+    says(
+        &by,
+        brings(&[(first, Some("acme/api")), (later, Some("acme/web"))]),
+    );
+    assert!(reaches(&by, "acme/api").await);
+    assert!(net.projects().contains_key(&later));
+    assert!(!reaches(&by, "acme/web").await);
 }

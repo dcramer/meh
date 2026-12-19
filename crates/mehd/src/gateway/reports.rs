@@ -24,8 +24,8 @@ impl Gateway {
                 projects,
                 profiles,
             } => {
+                self.take_in(core, worker, projects)?;
                 self.set_info(core, worker, info)?;
-                self.take_in(core, projects)?;
                 let used = threads.values().map(|(_, summary)| summary.profile);
                 self.take_in_profiles(core, worker, profiles, &used.collect())?;
                 let gone =
@@ -156,13 +156,14 @@ impl Gateway {
                 .state()
                 .projects
                 .get(id)
-                .is_some_and(|p| p.remote.is_none())
+                .is_some_and(|p| p.remote.is_none() && !p.is_for_chats)
         };
         let remotes: Vec<_> = info
             .remotes
             .clone()
             .into_iter()
             .filter(|(id, _)| unknown(id) && core.may_say_the_remote_of(worker, *id))
+            .filter(|(_, remote)| !self.is_only_for_others(core, worker, remote))
             .collect();
         self.tell(News::Worker {
             worker,

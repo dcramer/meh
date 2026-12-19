@@ -1,4 +1,5 @@
-use super::{Core, Gateway, GatewayError, Result};
+use super::{Core, Gateway, GatewayError, Result, StoreError};
+use crate::secrets::key_of;
 use meh_link::{
     answer::Failure,
     api::{
@@ -16,6 +17,8 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+
+pub(super) const BROUGHT_BY: &str = "brought_by";
 
 fn project_there(
     state: &State,
@@ -37,15 +40,19 @@ fn project_there(
         .or_else(|| state.project_at(remote?))
 }
 
-pub fn new_project(state: &State, id: ProjectId, repository: KnownProject) -> Vec<Op> {
+pub fn new_project(
+    state: &State,
+    id: ProjectId,
+    repository: KnownProject,
+    its_devices: Option<String>,
+) -> Vec<Op> {
     let KnownProject {
         name,
         remote,
         is_for_chats,
     } = repository;
-    let group = remote
-        .as_deref()
-        .and_then(|remote| group_beside(state, remote));
+    let beside = |remote| group_beside(state, remote);
+    let group = its_devices.or_else(|| remote.as_deref().and_then(beside));
     let mut ops = vec![Op::Project { id, name }];
     if is_for_chats {
         ops.push(Op::ProjectForChats { id });
@@ -158,6 +165,22 @@ fn name_for(state: &State, harness: Harness, account: &Account) -> String {
 
 const FOLDER_LIMIT: Duration = Duration::from_secs(60);
 
+impl Core {
+    fn remember_who_brought(
+        &mut self,
+        project: ProjectId,
+        worker: DeviceId,
+    ) -> std::result::Result<(), StoreError> {
+        self.store.keep(BROUGHT_BY, &project, Some(&worker))?;
+        self.brought_by.insert(project, worker);
+        Ok(())
+    }
+
+    fn group_of(&self, device: DeviceId) -> Option<String> {
+        self.index.state.devices.get(&device)?.group.clone()
+    }
+}
+
 impl Gateway {
     pub async fn add_project(&self, device: DeviceId, add: AddProject) -> Result<ProjectId> {
         let AddProject { id, from } = add;
@@ -257,7 +280,7 @@ impl Gateway {
         if core.shared.is_project_gone(id) {
             return Err(Failure::from("that project was removed. Add it again").into());
         }
-        let ops = new_project(&core.index.state, id, repository);
+        let ops = new_project(&core.index.state, id, repository, None);
         self.add_for(core, device, ops)?;
         Ok(id)
     }
@@ -277,16 +300,26 @@ impl Gateway {
     pub(super) fn take_in(
         &self,
         core: &mut Core,
+        worker: DeviceId,
         known: BTreeMap<ProjectId, KnownProject>,
     ) -> Result<()> {
-        for (id, repository) in known {
+        let group = core.group_of(worker);
+        let just_joined = group.is_none() && !core.index.workers.contains_key(&worker);
+        let brings_its_history = just_joined || worker == self.0.own;
+        for (id, mut repository) in known {
             let state = &core.index.state;
             let is_known = project_there(state, id, None, &repository).is_some();
             let is_gone = core.shared.is_project_gone(id);
             if is_known || is_gone || repository.name.trim().is_empty() {
                 continue;
             }
-            let ops = new_project(state, id, repository);
+            if !brings_its_history || repository.is_for_chats {
+                repository.remote = None;
+            }
+            if !brings_its_history {
+                core.remember_who_brought(id, worker)?;
+            }
+            let ops = new_project(&core.index.state, id, repository, group.clone());
             self.add(core, ops)?;
         }
         Ok(())
@@ -299,7 +332,9 @@ impl Gateway {
         known: BTreeMap<ProfileId, Profile>,
         used: &BTreeSet<ProfileId>,
     ) -> Result<()> {
-        for (id, profile) in known {
+        let group = core.group_of(worker);
+        let signs_in_itself = |(_, profile): &(ProfileId, Profile)| key_of(profile).is_none();
+        for (id, profile) in known.into_iter().filter(signs_in_itself) {
             let state = &core.index.state;
             if state.profiles.contains_key(&id) || core.shared.is_profile_gone(id) {
                 continue;
@@ -318,7 +353,12 @@ impl Gateway {
                 harness,
                 account,
             };
-            self.add(core, new_profile(new, name))?;
+            let mut ops = new_profile(new, name);
+            if group.is_some() {
+                let group = group.clone();
+                ops.push(Op::ProfileGroup { id, group });
+            }
+            self.add(core, ops)?;
         }
         Ok(())
     }
@@ -327,7 +367,7 @@ impl Gateway {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gateway::bench::{Bench, allow};
+    use crate::gateway::bench::{Bench, allow, with_a_thread};
     use meh_link::api::{Report, WorkerInfo};
 
     fn person(email: &str) -> NewAccount {
@@ -427,7 +467,7 @@ mod tests {
             let joins = |remote: &str| {
                 let id = ProjectId::made_at(2);
                 let mut next = state.clone();
-                for op in new_project(&state, id, repository("new", remote)) {
+                for op in new_project(&state, id, repository("new", remote), None) {
                     next.apply(op);
                 }
                 next.projects[&id].group.clone()
@@ -503,5 +543,59 @@ mod tests {
         gateway.report(own, link, vec![hello()]).unwrap();
         assert_eq!(gateway.index().state.profiles[&id].name, "Work");
         assert_eq!(bench.after_a_restart(), bench.shown());
+    }
+
+    #[test]
+    fn a_project_brought_later_never_says_its_remote_not_even_after_a_restart() {
+        let bench = Bench::new();
+        let (worker, link, _) = with_a_thread(&bench);
+        let id = ProjectId::made_at(2);
+        let remote = "https://github.com/acme/api";
+        let hello = Report::Hello {
+            info: WorkerInfo {
+                remotes: [(id, remote.to_owned())].into(),
+                ..WorkerInfo::default()
+            },
+            threads: BTreeMap::new(),
+            projects: [(id, repository("api", remote))].into(),
+            profiles: BTreeMap::new(),
+        };
+        let gateway = &bench.gateway;
+        gateway.report(worker, link, vec![hello.clone()]).unwrap();
+        assert_eq!(gateway.index().state.projects[&id].remote, None);
+
+        let again = bench.opened_again();
+        let (link, _orders) = again.link(worker);
+        again.report(worker, link, vec![hello]).unwrap();
+        let its = &again.index().state.projects[&id];
+        assert_eq!((its.name.as_str(), &its.remote), ("api", &None));
+    }
+
+    #[test]
+    fn the_gateways_own_device_can_bring_its_history_at_any_time() {
+        let bench = Bench::new();
+        let gateway = &bench.gateway;
+        let own = gateway.id();
+        let (link, _orders) = gateway.link(own);
+        let says = |projects| {
+            let hello = Report::Hello {
+                info: WorkerInfo::default(),
+                threads: BTreeMap::new(),
+                projects,
+                profiles: BTreeMap::new(),
+            };
+            gateway.report(own, link, vec![hello]).unwrap();
+        };
+        says(BTreeMap::new());
+        let (api, chats) = (ProjectId::made_at(1), ProjectId::made_at(2));
+        let remote = "https://github.com/acme/api";
+        let for_chats = KnownProject {
+            is_for_chats: true,
+            ..repository("Chats", "https://github.com/acme/web")
+        };
+        says([(api, repository("api", remote)), (chats, for_chats)].into());
+        let projects = gateway.index().state.projects;
+        assert_eq!(projects[&api].remote.as_deref(), Some(remote));
+        assert_eq!(projects[&chats].remote, None);
     }
 }

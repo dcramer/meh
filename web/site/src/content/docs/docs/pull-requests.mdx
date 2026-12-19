@@ -88,6 +88,8 @@ you archive it.
 - **The gateway only passes on what a worker needs:** the repositories of [projects it's for](/docs/profiles/#keeping-work-and-personal-apart), their
   pull requests, and pushes to branches that start with `meh/`. `meh audit` lists those pushes. That holds for someone who
   took the [worker's own key](/docs/security/#if-an-agent-is-tricked) too.
+- **The projects a worker has when it joins** come along. One it brings later is listed without its
+  repository, and meh doesn't use your sign-in for that until you paste its address in **Add a project**.
 - **Only you comment, approve, merge or mark as ready with your sign-in,** by clicking it in the app. The gateway
   checks that you did.
 - **A pull request in a repository you haven't added** doesn't show here in full. Add it as a

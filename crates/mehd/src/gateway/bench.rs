@@ -108,27 +108,32 @@ pub(super) fn with_a_thread(bench: &Bench) -> (DeviceId, u64, ThreadId) {
         kind: DeviceKind::Computer,
     };
     gateway.set(Op::Device { device }).unwrap();
+    let summary = summary(ProfileId::made_at(1));
+    let (link, _) = gateway.link(worker);
+    let has_a_thread = Report::Hello {
+        info: WorkerInfo::default(),
+        threads: [(thread, (ProjectId::made_at(1), summary))].into(),
+        projects: BTreeMap::new(),
+        profiles: BTreeMap::new(),
+    };
+    gateway.report(worker, link, vec![has_a_thread]).unwrap();
+    (worker, link, thread)
+}
+
+pub(super) fn summary(profile: ProfileId) -> Summary {
     let created = EventKind::Created {
         title: "Fix it".into(),
-        profile: ProfileId::made_at(1),
+        profile,
         choice: ModelChoice {
             model: "m".into(),
             effort: None,
         },
         parent: None,
     };
-    let summary = Summary::start(&Event {
+    let first = Event {
         seq: 1,
         at_ms: 0,
         kind: created,
-    });
-    let (link, _) = gateway.link(worker);
-    let has_a_thread = Report::Hello {
-        info: WorkerInfo::default(),
-        threads: [(thread, (ProjectId::made_at(1), summary.unwrap()))].into(),
-        projects: BTreeMap::new(),
-        profiles: BTreeMap::new(),
     };
-    gateway.report(worker, link, vec![has_a_thread]).unwrap();
-    (worker, link, thread)
+    Summary::start(&first).unwrap()
 }
