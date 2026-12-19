@@ -27,6 +27,27 @@ fn servers_are_named_for_what_they_are() {
     );
     assert_eq!(name("bench-tools --port 1").as_deref(), Some("bench-tools"));
     assert_eq!(name("node tools/bench.js").as_deref(), Some("bench"));
+    for (typed, its) in [
+        ("npx -y @acme/tickets --token hush", "tickets"),
+        ("npx -y @acme/tickets hush", "tickets"),
+        ("npx --yes --package=x @acme/tickets", "tickets"),
+        (
+            "docker run -i --rm -e TOKEN=hush ghcr.io/acme/board",
+            "board",
+        ),
+        ("uvx --from acme-tools board --key hush", "board"),
+        ("python3 -m board hush", "board"),
+        ("deno run -A board.ts", "board"),
+        ("node --token hush", "node"),
+        ("https://hush@mcp.acme.dev/mcp", "acme"),
+        ("https://dana:hush@mcp.acme.dev:8443/mcp", "acme"),
+        ("https://mcp.acme.dev?key=hush", "acme"),
+        ("http://[::1]:3000/mcp", "server"),
+    ] {
+        assert_eq!(name(typed).as_deref(), Some(its), "{typed}");
+    }
+    assert_eq!(name("ACME_KEY=hush npx -y @acme/tickets"), None);
+    assert_eq!(name("https:///mcp"), None);
     assert_eq!(name("   "), None);
     assert_eq!(name("sh -c 'left open"), None);
     let (_, server) = read(r#"sh -c "a b" """#).unwrap();

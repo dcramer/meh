@@ -216,7 +216,7 @@ async fn look(gateway: Gateway, repository: String) -> Did {
 | **`keep_only`, `stop`** | Ends those that nothing needs any more, also in the middle. So a job removes what it began when it's dropped, such as half a download |
 | **`once`** | Asks something that isn't a job. Whoever asks the same meanwhile gets the same answer. The component keeps it |
 | **`at`** | Runs it then. For what a component learned outside of the job, such as when a new sign-in runs out |
-| **`hold`** | None of these kinds begins until it's dropped. Sign-ins wait like that until an update is known to work |
+| **`hold`** | None of these kinds begins by itself until it's dropped. Renewing sign-ins and ending replaced ones wait like that until an update is known to work, so going back finds one that still works |
 | **`hold_still`** | None at all begins until it's dropped. For a move. What's under way is stopped, but what must finish is waited for |
 
 A job has one run at a time. One that fails waits a minute, then twice as long each time, up to an hour. `Next` or
@@ -328,7 +328,7 @@ connector is cut and cleaned as it arrives.
 `components/connectors/known.rs` is the list meh ships with. `offers.rs` joins it with what each device has set up, which it
 asks for when someone looks and keeps in memory for 10 minutes. **You're asked first by what would run:** anything but
 exactly a known one with nothing of its own. What a device says of where it's from is only used for words and the order. An
-offer's ID has a sum of what it runs. `adding.rs` asks the device again before it adds one, so nothing is added that
+offer's ID has a sum of what it runs, what you were shown and the group it goes to. `adding.rs` asks the device again before it adds one, so nothing is added that
 wasn't shown, and saves the connector, its key and where that's from at once. A client sends which offer, never a server.
 
 ### Signing in to a connector
@@ -337,17 +337,20 @@ Only a client can open a browser, so signing in is two requests, in `components/
 `once` job: it saves the sign-in, that the connector uses it, and that it takes the place of a key in `Authorization`
 together, or none of it. A code works only once, so the gateway remembers for 10 minutes that it was used.
 
-- **`renewing.rs` has a job for each sign-in,** which runs when it's due. A renewed one that can't be saved is kept in memory
-  and saved before anything else is asked, since the old one is worth nothing by then.
+- **`renewing.rs` has a job for each sign-in,** which runs when it's due. Before `mehd` restarts, one that's under way may finish.
+- **`unsaved.rs` keeps what couldn't be saved in memory,** and tries again each minute. A renewed one is saved before
+  anything else is asked, since the old one is worth nothing by then. One that has no place any more is ended.
 - **`ending.rs` has one for each in `ending`,** for at most a day. `still_open.rs` remembers what the service didn't confirm.
-- **`to_lend` compares addresses.** A sign-in is only lent to the address it was made for.
+- **`to_lend` compares addresses.** A sign-in is only lent to the address it was made for. When a connector gets another
+  address, its sign-in is ended.
 - **For a move they hold still first,** then the gate closes, then the database is copied. The other way around, one that was
   just renewed couldn't be saved.
 
 `icons.rs` has a job for each website whose icon is missing or old: when a connector is added, and when someone looks at
 the page with connectors. An icon is good for a month, and none for a day.
 
-`trying.rs` tries a connector once it's added, signed in to or given a key, and when someone asks.
+`trying.rs` tries a connector once it's added, signed in to or given a key, and when someone asks. If no project has it yet,
+that's on the gateway's own device or another one, but only one that its group allows.
 
 ### What agents did with a connector
 

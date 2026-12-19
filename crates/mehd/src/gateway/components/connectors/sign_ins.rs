@@ -4,8 +4,9 @@ mod service;
 mod still_open;
 #[cfg(test)]
 mod tests;
+mod unsaved;
 
-use super::{State, trying, was_removed};
+use super::{State, follow, trying, was_removed};
 use crate::{
     gateway::{
         Gateway, GatewayError, Keep, Result, Step, View, While,
@@ -30,15 +31,17 @@ use meh_link::{
     shared::McpServer,
 };
 use meh_proto::id::{ConnectorId, DeviceId};
-use service::{Attempt, Services, Session};
+use service::{Attempt, Ended, Services, Session};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
 };
 use tokio::time::timeout;
+use unsaved::Unsaved;
 
-pub use renewing::{keep_unsaved, renew_now};
+pub use renewing::renew_now;
 pub use service::Error;
+pub use unsaved::keep_unsaved;
 pub(super) use {ending::want as end, renewing::want as renew};
 
 const SIGNED_OUT: &str = "signed_out_connector";
@@ -61,7 +64,7 @@ pub(super) struct SignIns {
     finished: BTreeMap<By, Finished>,
     sign_outs: BTreeMap<ConnectorId, u64>,
     exchanges: still_open::Exchanges,
-    unsaved: BTreeMap<ConnectorId, renewing::Renewed>,
+    unsaved: unsaved::All,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -124,6 +127,10 @@ fn held(secrets: &Secrets, connector: ConnectorId) -> Option<(Secret, Session)> 
     Some((kept.clone(), Session::read(kept.reveal())?))
 }
 
+fn is_for(server: &McpServer, session: &Session) -> bool {
+    matches!(server, McpServer::Http { url, .. } if *url == session.server)
+}
+
 fn address(index: &Index, connector: ConnectorId) -> Result<String> {
     let its = index.state.connectors.get(&connector);
     match &its.ok_or_else(was_removed)?.server {
@@ -156,9 +163,7 @@ pub fn to_lend(index: &Index, secrets: &Secrets, name: &str) -> Option<String> {
     let session = Session::read(kept)?;
     let mut connectors = index.state.connectors.iter();
     let (_, its) = connectors.find(|(id, _)| connector_sign_in(**id) == name)?;
-    let is_for_this_server =
-        matches!(&its.server, McpServer::Http { url, .. } if *url == session.server);
-    let access = session.access().filter(|_| is_for_this_server);
+    let access = session.access().filter(|_| is_for(&its.server, &session));
     access.map(str::to_owned)
 }
 
@@ -168,6 +173,7 @@ pub(super) fn may_still_be_live(view: &View) -> BTreeSet<ConnectorId> {
     let ending = ending::still_live(view.secrets(), now);
     let mine = &view.mine::<State>().sign_ins;
     let all = still_open::connectors(&mine.still_open, now).chain(ending);
+    let all = all.chain(unsaved::still_live(view, now));
     all.filter(|id| index.state.connectors.contains_key(id))
         .collect()
 }
@@ -186,7 +192,25 @@ pub(super) fn forget(step: &mut Step) -> Result<()> {
     for connector in still_open {
         still_open::changes(step, connector, BTreeMap::clear)?;
     }
+    forget_those_for_another_address(step);
     Ok(())
+}
+
+fn forget_those_for_another_address(step: &mut Step) {
+    let connectors = step.settings().connectors.iter();
+    let servers: Vec<_> = connectors
+        .map(|(id, its)| (*id, its.server.clone()))
+        .collect();
+    let secrets = step.secrets();
+    for (connector, server) in servers {
+        let id = SecretId::SignIn { connector };
+        let held = secrets
+            .get(&id)
+            .and_then(|kept| Session::read(kept.reveal()));
+        if held.is_some_and(|session| !is_for(&server, &session)) {
+            secrets.remove(&id);
+        }
+    }
 }
 
 fn is_signed_out(step: &mut Step, connector: ConnectorId, since_ms: Option<u64>) -> Result<()> {
@@ -305,8 +329,9 @@ async fn finishes(gateway: Gateway, caller: Caller, it: Finishing) -> Result<()>
             Ok(())
         })
     });
-    if kept.is_err() {
-        got_too_late(&gateway, &services, connector, session, exchange).await;
+    match &kept {
+        Ok(()) => drop(unsaved::save(&gateway, connector, None)),
+        Err(_) => got_too_late(&gateway, &services, connector, session, exchange).await,
     }
     kept
 }
@@ -322,9 +347,8 @@ fn is_signed_in(
     if step.mine::<State>().sign_ins.sign_outs(connector) != sign_outs {
         return Err(signed_out_meanwhile());
     }
-    match &its.server {
-        McpServer::Http { url, .. } if *url == session.server => {}
-        _ => return Err(refused("its address was changed meanwhile. Start again")),
+    if !is_for(&its.server, session) {
+        return Err(refused("its address was changed meanwhile. Start again"));
     }
     let what = format!("signed in to {}", its.name);
     step.edit(|state| {
@@ -349,9 +373,11 @@ fn is_signed_in(
 fn got_nothing(gateway: &Gateway, exchange: u64, why: &Error) {
     let is_known = !matches!(why, Error::Unreachable(_));
     let saved = gateway.with(|core| {
-        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+        let saved = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             still_open::has_exchanged(step, exchange, is_known)
-        })
+        });
+        follow(&mut core.view());
+        saved
     });
     if let Err(error) = saved {
         meh_telemetry::report!(error, "couldn't save that a sign-in came to nothing");
@@ -365,16 +391,19 @@ async fn got_too_late(
     session: Session,
     exchange: u64,
 ) {
-    let saved = gateway.with(|core| {
-        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            let id = SecretId::SignIn { connector };
-            step.secrets().must_end(&id, session.kept());
-            still_open::has_exchanged(step, exchange, true)
-        })
-    });
-    if let Err(error) = saved {
-        meh_telemetry::report!(error, "couldn't save a sign-in to end");
-        if let Err(error) = services.revoke(&session).await {
+    let to_end = Unsaved {
+        was: None,
+        is: Secret::new(session.kept()),
+        exchange,
+    };
+    let Err(error) = unsaved::save(gateway, connector, Some(to_end)) else {
+        return;
+    };
+    meh_telemetry::report!(error, "couldn't save a sign-in to end");
+    match services.revoke(&session).await {
+        Ok(Ended::There) => unsaved::has_ended(gateway, connector, exchange),
+        Ok(Ended::OnlyHere) => {}
+        Err(error) => {
             tracing::warn!("exception.message" = %error, "couldn't end a connector's sign-in");
         }
     }
@@ -385,6 +414,7 @@ pub async fn sign_out(gateway: Gateway, caller: Caller, asked: SignOut) -> Resul
     let ending = gateway.with(|core| {
         let ending = core.act(&caller, Keep::ForSure, |step| signs_out(step, connector))?;
         let mut view = core.view();
+        follow(&mut view);
         let ends = ending.map(|id| view.work(|work| work.now(&ending::key(id), now_ms())));
         Result::Ok(ends)
     })?;

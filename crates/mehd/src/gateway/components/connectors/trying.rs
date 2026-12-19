@@ -69,8 +69,10 @@ fn who_can(view: &View, connector: ConnectorId, needs_a_secret: bool) -> Vec<Dev
     if !all.is_empty() {
         return all;
     }
-    let own = online.iter().find(|id| **id == view.own());
-    let other = || online.first().filter(|_| !needs_a_secret);
+    let could_get_it = |id: &&DeviceId| place::could_get_connector(view.index(), **id, connector);
+    let mut others = online.iter().filter(could_get_it);
+    let own = others.clone().find(|id| **id == view.own());
+    let other = || others.next().filter(|_| !needs_a_secret);
     own.or_else(other).copied().into_iter().collect()
 }
 
@@ -122,7 +124,7 @@ async fn look(gateway: &Gateway, connector: ConnectorId, by: DeviceId) -> Result
         looking.spawn(looks.in_current_span());
     }
     let looked = looking.join_all().await;
-    let nobody = GatewayError::Worker("none of your devices are online to try it".into());
+    let nobody = GatewayError::Worker("no device that could use it is online".into());
     let looked = looked.into_iter().reduce(|first, other| first.or(other));
     let looked = looked.unwrap_or(Err(nobody));
     if let Err(why) = &looked {

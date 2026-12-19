@@ -43,6 +43,7 @@ use tokio::task::JoinSet;
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 const NETWORK: Duration = Duration::from_secs(20);
+const SIGN_INS: Duration = Duration::from_secs(10);
 const ACCOUNTS: Duration = Retries::LAST;
 const GLANCE: Duration = Duration::from_secs(5);
 const TRY_AGAIN: Duration = Duration::from_secs(10);
@@ -338,7 +339,14 @@ impl Daemon {
         .await;
     }
 
-    pub async fn stop(self) {
+    pub async fn lets_sign_ins_finish(&self) -> Option<impl Sized + use<'_>> {
+        let gateway = self.gateway.as_ref()?;
+        let stands = tokio::time::timeout(SIGN_INS, gateway.stands_still()).await;
+        let stands = log_error("sign-ins took too long to finish", stands)?;
+        log_error("couldn't save sign-ins before stopping", stands)
+    }
+
+    pub async fn stop(&self) {
         self.desk.worker().stop().await;
         self.desk.proxy().stop().await;
         let threads = self.desk.worker().threads();

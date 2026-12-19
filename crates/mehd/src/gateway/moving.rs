@@ -223,7 +223,8 @@ impl Gateway {
     }
 
     pub fn holds_sign_ins(&self) -> Still {
-        self.core().view().work(|work| work.hold(&[Kind::SignIns]))
+        let kinds = [Kind::SignIns, Kind::EndingSignIns];
+        self.core().view().work(|work| work.hold(&kinds))
     }
 
     pub fn note_move(&self, device: DeviceId, name: &str) {

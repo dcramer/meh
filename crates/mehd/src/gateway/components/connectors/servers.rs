@@ -8,12 +8,16 @@ use std::collections::BTreeMap;
 pub fn read(typed: &str) -> Option<(String, McpServer)> {
     let typed = typed.trim();
     if typed.starts_with("https://") || typed.starts_with("http://") {
-        let host = typed
-            .split("//")
-            .nth(1)?
-            .split(['/', ':', '?'])
-            .next()
-            .filter(|host| !host.is_empty())?;
+        let host = typed.split_once("//")?.1;
+        let host = host.split(['/', '?', '#', '\\']).next()?;
+        let host = host.rsplit('@').next()?;
+        let host = match host.starts_with('[') {
+            true => host,
+            false => host.split(':').next()?,
+        };
+        if host.is_empty() {
+            return None;
+        }
         let parts: Vec<_> = host
             .split('.')
             .filter(|part| !["mcp", "www", "api"].contains(part))
@@ -22,7 +26,7 @@ pub fn read(typed: &str) -> Option<(String, McpServer)> {
         let name = if bare {
             "server"
         } else {
-            parts.first().unwrap_or(&host)
+            parts.first().copied().unwrap_or(host)
         }
         .to_owned();
         return Some((
@@ -36,16 +40,14 @@ pub fn read(typed: &str) -> Option<(String, McpServer)> {
     }
     let words = split_words(typed)?;
     let (command, args) = words.split_first()?;
+    if sets_a_variable(command) {
+        return None;
+    }
     let program = command.rsplit(['/', '\\']).next()?.trim_end_matches(".exe");
-    let runner = [
-        "npx", "uvx", "node", "python", "python3", "bun", "bunx", "deno", "docker",
-    ]
-    .contains(&program);
-    let named = args
-        .iter()
-        .rfind(|arg| !arg.starts_with('-'))
-        .filter(|_| runner)
-        .map_or(program, String::as_str);
+    let named = match RUNNERS.contains(&program) {
+        true => what_it_runs(args).unwrap_or(program),
+        false => program,
+    };
     let mut parts = named.rsplit('/');
     let last = parts.next()?.split('@').next()?;
     let last = [".js", ".mjs", ".cjs", ".ts", ".py"]
@@ -64,6 +66,50 @@ pub fn read(typed: &str) -> Option<(String, McpServer)> {
             secrets: vec![],
         },
     ))
+}
+
+const RUNNERS: [&str; 9] = [
+    "npx", "uvx", "node", "python", "python3", "bun", "bunx", "deno", "docker",
+];
+const TAKE_NOTHING: [&str; 13] = [
+    "-y",
+    "--yes",
+    "-i",
+    "--interactive",
+    "-t",
+    "--tty",
+    "-it",
+    "--rm",
+    "--init",
+    "-m",
+    "-u",
+    "-A",
+    "--allow-all",
+];
+const SUBCOMMANDS: [&str; 3] = ["run", "x", "exec"];
+
+pub fn starts_with_a_variable(typed: &str) -> bool {
+    typed.split_whitespace().next().is_some_and(sets_a_variable)
+}
+
+fn sets_a_variable(word: &str) -> bool {
+    let name = word.split_once('=').map(|(name, _)| name);
+    let is_fine = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    name.is_some_and(|name| !name.is_empty() && name.chars().all(is_fine))
+}
+
+fn what_it_runs(args: &[String]) -> Option<&str> {
+    let mut is_a_value = false;
+    for arg in args {
+        if arg.starts_with('-') {
+            is_a_value = !arg.contains('=') && !TAKE_NOTHING.contains(&&**arg);
+        } else if std::mem::take(&mut is_a_value) || SUBCOMMANDS.contains(&&**arg) {
+            continue;
+        } else {
+            return Some(arg);
+        }
+    }
+    None
 }
 
 fn split_words(text: &str) -> Option<Vec<String>> {

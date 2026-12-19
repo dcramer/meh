@@ -433,7 +433,7 @@ impl<G: Clone + 'static> Work<G> {
             }
             let at = slot.due_ms(self.is_open, now_ms);
             let at = at.filter(|at| *at <= now_ms);
-            if !self.is_held(key.of) && (slot.asked.is_some() || at.is_some()) {
+            if slot.asked.is_some() || (at.is_some() && !self.is_held(key.of)) {
                 due.push((slot.asked.is_none(), at, key.clone()));
             }
         }

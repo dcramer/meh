@@ -153,6 +153,13 @@ pub fn gets_connector(index: &Index, id: DeviceId, connector: ConnectorId) -> bo
     })
 }
 
+pub fn could_get_connector(index: &Index, id: DeviceId, connector: ConnectorId) -> bool {
+    let device = index.state.devices.get(&id);
+    let connector = index.state.connectors.get(&connector);
+    let both = device.zip(connector);
+    both.is_some_and(|(device, connector)| shares(&connector.group, &device.group))
+}
+
 pub fn connectors_of(index: &Index, id: DeviceId) -> BTreeSet<ConnectorId> {
     let projects = index.state.projects.iter();
     let its = projects.filter(|(project, its)| {

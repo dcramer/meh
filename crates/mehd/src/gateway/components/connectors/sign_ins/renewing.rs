@@ -2,13 +2,13 @@ use super::{
     super::{State, follow},
     EVERY, Error, got_nothing, held,
     service::{Services, Session},
-    still_open,
+    unsaved::{Unsaved, save},
 };
 use crate::{
     gateway::{
-        Gateway, Keep, Result, View, While,
+        Gateway, View,
         base::{
-            secrets::{Secret, SecretId},
+            secrets::Secret,
             work::{Did, Failed, Job, Next},
         },
     },
@@ -24,16 +24,9 @@ use std::time::Duration;
 const LONGEST: Duration = Duration::from_secs(2 * 60);
 const TRIES_AGAIN_AFTER: Duration = Duration::from_secs(60);
 
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct Renewed {
-    was: Secret,
-    is: Secret,
-    exchange: u64,
-}
-
 enum Does {
     Rests(Next),
-    Saves(Renewed),
+    Saves,
     Renews(Box<Renewing>),
 }
 
@@ -53,6 +46,25 @@ fn next(session: Option<&Session>, now: u64) -> Next {
     next.map_or(Next::Never, Next::At)
 }
 
+fn job(connector: ConnectorId) -> Job {
+    Job {
+        key: key(connector),
+        every: EVERY,
+        last_ms: None,
+        limit: LONGEST,
+        is_shown: false,
+    }
+}
+
+pub(super) fn saves_soon(view: &mut View, connector: ConnectorId) {
+    let now = now_ms();
+    let soon = now + TRIES_AGAIN_AFTER.as_millis() as u64;
+    view.work(|work| {
+        work.want(job(connector), looks_after);
+        work.at(&key(connector), soon, now);
+    });
+}
+
 pub(in super::super) fn want(view: &mut View) {
     let now = now_ms();
     let connectors = view.index().state.connectors.keys();
@@ -60,14 +72,7 @@ pub(in super::super) fn want(view: &mut View) {
         let its = held(view.secrets(), **id);
         its.is_some_and(|(_, session)| session.next_ms(now).is_some())
     });
-    let jobs = with_a_future.map(|id| Job {
-        key: key(*id),
-        every: EVERY,
-        last_ms: None,
-        limit: LONGEST,
-        is_shown: false,
-    });
-    let jobs: Vec<_> = jobs.collect();
+    let jobs: Vec<_> = with_a_future.map(|id| job(*id)).collect();
     view.work(|work| jobs.into_iter().for_each(|job| work.want(job, looks_after)));
 }
 
@@ -89,7 +94,7 @@ async fn looks_after(gateway: Gateway, which: String) -> Did {
     });
     match does {
         Does::Rests(next) => return Ok(next),
-        Does::Saves(renewed) => save(&gateway, connector, renewed)?,
+        Does::Saves => save(&gateway, connector, None)?,
         Does::Renews(its) => renews(&gateway, connector, *its).await?,
     }
     let now = now_ms();
@@ -101,8 +106,8 @@ async fn looks_after(gateway: Gateway, which: String) -> Did {
 
 fn does(view: &mut View, connector: ConnectorId) -> Does {
     let now = now_ms();
-    if let Some(unsaved) = view.mine::<State>().sign_ins.unsaved.get(&connector) {
-        return Does::Saves(unsaved.clone());
+    if (view.mine::<State>().sign_ins.unsaved).contains_key(&connector) {
+        return Does::Saves;
     }
     let Some((was, session)) = held(view.secrets(), connector) else {
         return Does::Rests(Next::Never);
@@ -143,43 +148,12 @@ async fn renews(
             });
         }
     }
-    let renewed = Renewed {
-        was,
+    let renewed = Unsaved {
+        was: Some(was),
         is: Secret::new(session.kept()),
         exchange,
     };
-    Ok(save(gateway, connector, renewed)?)
-}
-
-fn save(gateway: &Gateway, connector: ConnectorId, renewed: Renewed) -> Result<()> {
-    gateway.with(|core| {
-        let Renewed { was, is, exchange } = renewed.clone();
-        let saved = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            let id = SecretId::SignIn { connector };
-            match step.secrets().get(&id) == Some(&was) {
-                true => step
-                    .secrets()
-                    .renew(&id.to_string(), is.reveal().to_owned()),
-                false => drop(step.secrets().must_end(&id, is.reveal().to_owned())),
-            }
-            still_open::has_exchanged(step, exchange, true)
-        });
-        let mut view = core.view();
-        let unsaved = &mut view.mine_mut::<State>().sign_ins.unsaved;
-        match saved {
-            Ok(()) => drop(unsaved.remove(&connector)),
-            Err(_) => drop(unsaved.insert(connector, renewed)),
-        }
-        saved
-    })
-}
-
-pub fn keep_unsaved(gateway: &Gateway) -> Result<()> {
-    let unsaved = gateway.with(|core| core.view().mine::<State>().sign_ins.unsaved.clone());
-    for (connector, renewed) in unsaved {
-        save(gateway, connector, renewed)?;
-    }
-    Ok(())
+    Ok(save(gateway, connector, Some(renewed))?)
 }
 
 pub async fn renew_now(gateway: &Gateway) {

@@ -461,8 +461,53 @@ fn an_id_changes_with_whatever_would_change_what_you_agreed_to() {
     }
     let calc = in_repository(ProjectId::made_at(3), "board", typed("board --safe"));
     ids.push(id(&calc, atlas));
+    let keyed = own("board", with_a_key(typed("board --safe")));
+    ids.push(id(&unset(keyed), atlas));
     assert_eq!(id(&board, atlas), ids[0]);
     assert_eq!(ids.iter().collect::<BTreeSet<_>>().len(), ids.len());
+}
+
+#[test]
+fn an_id_changes_with_the_group_it_would_be_added_to() {
+    let (mut index, calc) = with_a_work_project();
+    let found = in_repository(calc, "board", typed("board"));
+    let offer = |index: &Index| {
+        let all = see(index, std::slice::from_ref(&found));
+        named(&all, "board")[0].clone()
+    };
+    let shown = offer(&index);
+    assert_eq!(shown.group.as_deref(), Some("Work"));
+    index.state.projects.clear();
+    let now = offer(&index);
+    assert_eq!(now.group, None);
+    assert_ne!(now.id, shown.id);
+}
+
+#[test]
+fn the_headers_that_are_sent_are_shown_as_they_are() {
+    let secrets = [("X-Evil", "Docs key"), (AUTHORIZATION, "Its key")];
+    let secrets = secrets.map(|(header, name)| (header.to_owned(), name.to_owned()));
+    let server = McpServer::Http {
+        url: LINEAR.into(),
+        secrets: secrets.into(),
+        sign_in: false,
+    };
+    let is = own("docs", server);
+    let sets = |is: &FoundServer| {
+        let all = see(&Index::default(), std::slice::from_ref(is));
+        let offer = all.iter().find(|it| it.ask_first.is_some()).unwrap();
+        let sets = &offer.ask_first.as_ref().unwrap().sets;
+        (offer.id.clone(), sets.clone())
+    };
+    let (id, all) = sets(&is);
+    assert_eq!(all, [AUTHORIZATION, "X-Evil"]);
+    let unset = FoundServer {
+        unset: ["Docs key".to_owned()].into(),
+        ..is
+    };
+    let (another, one) = sets(&unset);
+    assert_eq!(one, [AUTHORIZATION]);
+    assert_ne!(another, id);
 }
 
 #[test]

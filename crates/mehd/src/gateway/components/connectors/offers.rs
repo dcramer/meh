@@ -112,13 +112,16 @@ fn needs(it: &Popular) -> Needs {
 }
 
 fn asks_first(name: &str, server: &McpServer) -> Option<Agree> {
-    let sets = secrets(server);
+    let sets: Vec<_> = match server {
+        McpServer::Command { secrets, .. } => secrets.iter().collect(),
+        McpServer::Http { secrets, .. } => secrets.keys().collect(),
+    };
     if as_listed(server).is_some() && sets.is_empty() {
         return None;
     }
     Some(Agree {
         runs: runs(server),
-        sets: sets.iter().map(|name| quoted(name)).collect(),
+        sets: sets.into_iter().map(|name| quoted(name)).collect(),
         runs_as_you: matches!(server, McpServer::Command { .. }),
         isnt_the_real: the_real_one(name, server),
     })
@@ -189,16 +192,19 @@ fn found(index: &Index, worker: DeviceId, is: &FoundServer) -> Found {
     let ask_first = asks_first(&name, &server);
     let mut keys = secrets(&server).into_iter();
     let has_a_key = keys.any(|key| !is.unset.contains(&key));
-    let what = |on: Option<DeviceId>| {
-        let what = serde_json::to_vec(&(on, &is.name, &is.server, is.project, &is.from));
-        sum_of(&what.expect("a server always serializes"))
-    };
+    let group = |project: ProjectId| index.state.projects.get(&project)?.group.clone();
+    let group = is.project.and_then(group).filter(|_| ask_first.is_some());
+    let what = (&is.name, &is.server, is.project, &is.from);
+    let mark =
+        |what: serde_json::Result<Vec<u8>>| sum_of(&what.expect("an offer always serializes"));
+    let same_as = mark(serde_json::to_vec(&what));
+    let shown = mark(serde_json::to_vec(&(what, &ask_first, &group, has_a_key)));
     let id = match (it, &ask_first, &server) {
         (Some(it), None, McpServer::Http { url, .. }) => {
             known_id(it, it.sites().iter().find(|site| site.url == url))
         }
         (Some(it), None, _) => known_id(it, None),
-        _ => format!("{FOUND}{worker}-{}", what(Some(worker))),
+        _ => format!("{FOUND}{worker}-{shown}"),
     };
     let is_own = is.is_from_own_settings();
     let (on, project) = (worker, is.project);
@@ -219,7 +225,6 @@ fn found(index: &Index, worker: DeviceId, is: &FoundServer) -> Found {
         Some(it) => needs(it),
         None => Needs::Unknown,
     };
-    let group = |project: ProjectId| index.state.projects.get(&project)?.group.clone();
     let offer = Offer {
         id,
         name,
@@ -231,7 +236,7 @@ fn found(index: &Index, worker: DeviceId, is: &FoundServer) -> Found {
         needs,
         has_a_key,
         places: vec![],
-        group: is.project.and_then(group).filter(|_| ask_first.is_some()),
+        group,
         ask_first,
     };
     Found {
@@ -239,7 +244,7 @@ fn found(index: &Index, worker: DeviceId, is: &FoundServer) -> Found {
         server,
         from: is.from.clone(),
         there: is.id.clone(),
-        same_as: what(None),
+        same_as,
         is_own,
     }
 }

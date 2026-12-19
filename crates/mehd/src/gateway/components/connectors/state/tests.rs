@@ -380,7 +380,7 @@ async fn a_try_shows_where_its_under_way_and_ends_even_if_nobody_waits() {
         .await
         .unwrap_err();
     let trouble = Trouble {
-        what: "none of your devices are online to try it".into(),
+        what: "no device that could use it is online".into(),
         ..Trouble::default()
     };
     assert_eq!(office.shown().trouble, [trouble]);

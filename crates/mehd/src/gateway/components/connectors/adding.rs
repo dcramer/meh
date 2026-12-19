@@ -4,7 +4,7 @@ mod tests;
 use super::{
     keys::{self, NewSecret},
     offers::{self, Taken},
-    servers::{as_listed, as_sent, free_name, read},
+    servers::{as_listed, as_sent, free_name, read, starts_with_a_variable},
     trying,
 };
 use crate::{
@@ -63,8 +63,14 @@ fn next_of(view: &View, connector: ConnectorId) -> Option<Next> {
 async fn what_is_new(gateway: &Gateway, caller: &Caller, asked: &AddConnector) -> Result<New> {
     match &asked.from {
         AddFrom::Typed { words } => {
-            let (name, server) = read(words)
-                .ok_or_else(|| GatewayError::Worker("that isn't a command or an address".into()))?;
+            let unreadable = || {
+                let why = match starts_with_a_variable(words) {
+                    true => "leave out the variable, and set it as a key",
+                    false => "that isn't a command or an address",
+                };
+                GatewayError::Worker(why.into())
+            };
+            let (name, server) = read(words).ok_or_else(unreadable)?;
             let (name, server) = match as_listed(&server) {
                 Some((it, its)) => (it.name.to_owned(), its),
                 None => (name, server),

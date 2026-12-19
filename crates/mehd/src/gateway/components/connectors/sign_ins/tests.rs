@@ -21,6 +21,7 @@ struct Seen {
     revoked: Vec<String>,
     lasts: u64,
     is_down: bool,
+    cant_end: bool,
 }
 
 #[derive(Clone)]
@@ -46,6 +47,7 @@ impl Service {
                 revoked: vec![],
                 lasts: 60,
                 is_down: false,
+                cant_end: false,
             })),
             may_answer: Arc::new(Semaphore::new(1000)),
         };
@@ -108,7 +110,7 @@ impl Service {
 
     fn revokes(&self, asked: &BTreeMap<String, String>) -> StatusCode {
         let mut seen = self.seen.lock().unwrap();
-        if seen.is_down {
+        if seen.is_down || seen.cant_end {
             return StatusCode::SERVICE_UNAVAILABLE;
         }
         seen.revoked.push(asked["token"].clone());
@@ -357,6 +359,81 @@ async fn a_renewed_one_that_cant_be_saved_is_saved_later_and_never_asked_for_aga
 }
 
 #[tokio::test]
+async fn a_new_one_that_can_be_neither_saved_nor_ended_is_ended_later() {
+    let office = Office::new().await;
+    let _works = office.works();
+    let back = office.starts().await;
+    let database = office.bench.refuse("INSERT ON ending");
+    let accounts = "CREATE TRIGGER also BEFORE INSERT ON secrets
+                    BEGIN SELECT RAISE(ABORT, 'disk full'); END";
+    database.execute_batch(accounts).unwrap();
+    let held = office.service.may_answer.clone();
+    let permits = held.available_permits();
+    held.forget_permits(permits);
+    let finishes = office.finishes(&back);
+    let codes = async || office.service.seen.lock().unwrap().codes;
+    meh_testing::until(codes, |codes| *codes == 1).await;
+    office.service.seen.lock().unwrap().cant_end = true;
+    held.add_permits(permits);
+    meh_testing::soon(finishes).await.unwrap().unwrap_err();
+    assert!(office.may_still_be_live());
+    assert_eq!((office.lent(), office.to_end()), (None, 0));
+
+    database.execute_batch("DROP TRIGGER also").unwrap();
+    allow(&database);
+    office.service.seen.lock().unwrap().cant_end = false;
+    keep_unsaved(&office.bench.gateway).unwrap();
+    office.service.until_revoked(&["refresh-1"]).await;
+    meh_testing::until(async || office.may_still_be_live(), |live| !live).await;
+}
+
+#[tokio::test]
+async fn one_that_was_renewed_but_not_saved_is_ended_once_you_sign_in_again() {
+    let office = Office::new().await;
+    office.holds(office.service.session(0, now_ms() + 60_000, true));
+    let database = office.bench.refuse("INSERT ON secrets");
+    let _works = office.works();
+    renew_now(&office.bench.gateway).await;
+    assert_eq!(office.renewals(), ["refresh-0"]);
+    assert!(!office.may_still_be_live(), "it's the one you have");
+    allow(&database);
+    office.signs_in().await;
+    assert_eq!(office.lent().as_deref(), Some("access-2"));
+    office
+        .service
+        .until_revoked(&["refresh-0", "refresh-1"])
+        .await;
+}
+
+#[tokio::test]
+async fn one_for_another_address_is_ended_and_you_can_sign_in_again() {
+    let mut office = Office::new().await;
+    office.holds(office.service.session(0, in_an_hour(), true));
+    let _works = office.works();
+    let changes = |name: &str, path: &str| {
+        let McpServer::Http { url, secrets, .. } = office.service.server(None) else {
+            panic!("it has an address");
+        };
+        Op::Connector {
+            id: connector(),
+            name: name.to_owned(),
+            server: McpServer::Http {
+                url: format!("{url}{path}"),
+                secrets,
+                sign_in: true,
+            },
+        }
+    };
+    let (renamed, moved) = (changes("Issues", ""), changes("Issues", "/v2"));
+    office.laptop.changes(&office.bench.gateway, renamed);
+    assert!(matches!(office.way_in(), api::WayIn::SignedIn { .. }));
+    office.laptop.changes(&office.bench.gateway, moved);
+    assert!(matches!(office.way_in(), api::WayIn::NotSignedIn));
+    office.service.until_revoked(&["refresh-0"]).await;
+    assert_eq!(office.bench.holds(&its()), None);
+}
+
+#[tokio::test]
 async fn one_that_was_renewed_after_another_took_its_place_is_ended() {
     let office = Office::new().await;
     office.holds(office.service.session(0, now_ms() + 60_000, true));
@@ -421,6 +498,21 @@ async fn none_is_renewed_on_trial_but_you_can_sign_out() {
     assert_eq!(office.renewals(), Vec::<String>::new());
     drop(on_trial);
     meh_testing::until(async || office.renewals(), |all| all == &["refresh-1"]).await;
+}
+
+#[tokio::test]
+async fn the_one_you_had_isnt_ended_on_trial_by_signing_in_again() {
+    let office = Office::new().await;
+    office.holds(office.service.session(0, in_an_hour(), true));
+    let on_trial = office.bench.gateway.holds_sign_ins();
+    let _works = office.works();
+    office.signs_in().await;
+    tokio::task::yield_now().await;
+    assert_eq!(office.lent().as_deref(), Some("access-1"));
+    assert_eq!(office.service.seen.lock().unwrap().revoked.len(), 0);
+    assert_eq!(office.to_end(), 1);
+    drop(on_trial);
+    office.service.until_revoked(&["refresh-0"]).await;
 }
 
 #[tokio::test]

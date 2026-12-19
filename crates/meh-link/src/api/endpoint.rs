@@ -183,13 +183,22 @@ pub fn read<E: Endpoint>(
     }
     let mut fields: Map<String, Value> = match body.trim_ascii() {
         [] => Map::new(),
-        body => serde_json::from_slice(body).map_err(|error| error.to_string())?,
+        body => serde_json::from_slice(body).map_err(|error| without_what_was_sent(&error))?,
     };
     for (name, text) in in_path {
         let value = E::read_in_path(name, text).map_err(|error| format!("{name}: {error}"))?;
         fields.insert(name.clone(), value);
     }
-    serde_json::from_value(Value::Object(fields)).map_err(|error| error.to_string())
+    serde_json::from_value(Value::Object(fields)).map_err(|error| without_what_was_sent(&error))
+}
+
+fn without_what_was_sent(error: &serde_json::Error) -> String {
+    let said = error.to_string();
+    let Some((before, expected)) = said.rsplit_once(", expected ") else {
+        return said;
+    };
+    let what = before.split(['"', '`']).next().unwrap_or_default();
+    format!("{}, expected {expected}", what.trim_end())
 }
 
 #[cfg(test)]
@@ -315,6 +324,23 @@ mod tests {
         let path = [("name".to_owned(), "one".to_owned())];
         let query = "name=two&words=x&most=1&is_new=false";
         assert_eq!(read::<Find>(&path, query, b"").unwrap().name, "one");
+    }
+
+    #[test]
+    fn a_value_that_cant_be_read_isnt_repeated() {
+        let path = [("name".to_owned(), "TOKEN".to_owned())];
+        let thread = ThreadId::made_at(1).to_string();
+        for body in [
+            json!({"thread": thread, "value": {"hush": "hush, expected \" hush"}}),
+            json!({"thread": thread, "value": "x", "until": "hush, expected \" hush"}),
+            json!("hush"),
+        ] {
+            let why = read::<SetSecret>(&path, "", body.to_string().as_bytes()).unwrap_err();
+            assert!(
+                !why.contains("hush") && why.contains(", expected "),
+                "{why}"
+            );
+        }
     }
 
     #[test]

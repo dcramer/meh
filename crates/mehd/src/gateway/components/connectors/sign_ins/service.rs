@@ -14,6 +14,14 @@ use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fmt, time::Duration};
 use url::{Host, Url};
 
+const USUAL_CODES: [&str; 6] = [
+    "invalid_request",
+    "invalid_scope",
+    "invalid_target",
+    "access_denied",
+    "unsupported_grant_type",
+    "slow_down",
+];
 const MARGIN_MS: u64 = 20 * 60 * 1000;
 const SOONEST_MS: u64 = 60 * 1000;
 const LARGEST: usize = 256 * 1024;
@@ -571,8 +579,9 @@ impl Services {
             "invalid_grant" | "invalid_client" | "unauthorized_client" => Err(Error::Over),
             _ if status.is_server_error() || matches!(status.as_u16(), 408 | 429) => Err(away()),
             code => {
+                let is_usual = USUAL_CODES.contains(&code);
                 tracing::error!(
-                    "error.type" = code,
+                    "error.type" = if is_usual { code } else { "another" },
                     "http.response.status_code" = status.as_u16(),
                     "a connector refused a sign-in"
                 );

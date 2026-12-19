@@ -387,6 +387,16 @@ fn a_kind_thats_held_waits_while_others_go_on() {
 }
 
 #[test]
+fn one_thats_asked_for_by_hand_goes_on_while_its_kind_is_held() {
+    let mut office = Office::new();
+    office.wants("a", None);
+    office.wants("b", None);
+    let _still = office.work.hold(&[Kind::Skills]);
+    let _asked = office.work.now(&key("b"), START);
+    assert_eq!(office.begins(), ["b"]);
+}
+
+#[test]
 fn one_can_be_put_off_to_a_time_before_it_ever_ran() {
     let mut office = Office::new();
     office.wants("a", None);

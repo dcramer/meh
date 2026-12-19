@@ -96,6 +96,10 @@ fn gives(what: &What) -> bool {
     matches!(what, What::SecretsOfFound(_))
 }
 
+fn tries(what: &What) -> bool {
+    matches!(what, What::LookAtConnector(_))
+}
+
 fn board(command: &str) -> FoundServer {
     let (name, mut server) = read(command).unwrap();
     if let McpServer::Command { secrets, .. } = &mut server {
@@ -285,6 +289,35 @@ async fn a_key_of_a_project_goes_to_its_group_whatever_was_asked() {
 }
 
 #[tokio::test]
+async fn it_is_only_tried_on_a_device_that_could_use_it() {
+    let mut office = Office::new();
+    let _works = tokio::spawn(office.bench.gateway.clone().works());
+    let atlas = office.atlas.id;
+    let is_for = |group: &str| Op::DeviceGroup {
+        id: atlas,
+        group: Some(group.to_owned()),
+    };
+    let adds = |number: u64| AddConnector {
+        connector: ConnectorId::made_at(number),
+        group: Some("Work".into()),
+        ..typed(&format!("board --port {number}"))
+    };
+    office.bench.gateway.set(is_for("Home")).unwrap();
+    let first = adds(1);
+    let id = first.connector;
+    office.adds(first).await.unwrap();
+    let gateway = office.bench.gateway.clone();
+    let trouble = async || gateway.index().connectors[&id].trouble.clone();
+    let trouble = meh_testing::until(trouble, |all| !all.is_empty()).await;
+    assert_eq!(trouble[0].what, "no device that could use it is online");
+    assert!(office.atlas.wasnt_asked(tries));
+
+    office.bench.gateway.set(is_for("Work")).unwrap();
+    office.adds(adds(2)).await.unwrap();
+    office.atlas.is_asked(tries).await;
+}
+
+#[tokio::test]
 async fn a_known_one_says_what_it_needs_next_and_is_added_once() {
     let office = Office::new();
     let asked = offered("known-linear");
@@ -357,6 +390,7 @@ async fn what_is_typed_can_have_a_key_and_nonsense_is_refused() {
     for asked in [
         typed("   "),
         typed("sh -c 'left open"),
+        typed("BOARD_KEY=hush board"),
         with(typed("board"), None, "hush"),
         with(typed("board"), Some("A=B"), "hush"),
         with(typed("board"), Some("A B"), "hush"),

@@ -698,8 +698,8 @@ last 10 minutes. `{"offers", "silent"}`, where `silent` are the devices it knows
 - `needs`: `nothing`, `sign_in`, `token` (`made_at`), `program` (`name`) or `unknown`. `has_a_key` says that it brings one.
 - `places`, such as Datadog's sites, each with a `name`. Say which when you add it.
 - `group`, if it's from a project in one. It always goes there.
-- `ask_first`, if somebody has to see it before it's added: what it `runs`, the names it `sets`, whether it `runs_as_you`,
-  and `isnt_the_real` if it's only called like one that meh knows. The gateway decides that by what would run, not by
+- `ask_first`, if somebody has to see it before it's added: what it `runs`, the variables or headers it `sets`, whether it
+  `runs_as_you`, and `isnt_the_real` if it's only called like one that meh knows. The gateway decides that by what would run, not by
   where it's from. It never has the value of a key.
 
 `POST /v2/connectors` adds one, with its key, in one go:
@@ -715,10 +715,12 @@ last 10 minutes. `{"offers", "silent"}`, where `silent` are the devices it knows
 - `connector` is an ID that you make up. The same one again gets the same answer and adds nothing, so send it again if you
   got none. One that was removed is refused.
 - `from` is an `offer`, or `typed` with the `words` of a command or an address.
-- `agreed` has to be true for an offer with `ask_first`. The gateway asks its device again. If it's off, or it no longer has
-  just that, nothing is added.
+- `agreed` has to be true for an offer with `ask_first`. The gateway asks its device again. If it's off, or anything you
+  were shown is different now, nothing is added.
 - `key` is one you give it: `{"name", "value"}`. `name` is the variable or the header it goes in. Leave it out for
   `Authorization`.
+
+A command that starts with a variable, such as `KEY=… npx`, is refused: give that as the `key`.
 
 The answer is `{"next"}` with a `type`: `nothing`, `sign_in` or `set_key` (`name`). The gateway tries it right away, unless
 you have to sign in first. For clients only.
@@ -742,7 +744,7 @@ means that the service hasn't confirmed that. If it couldn't be reached, the gat
 takes the place of a sign-in.
 
 The gateway tries a connector once you've signed in or set a key. `POST …/try` has it done again: every online device that
-gets the connector connects once and lists its tools, or another device if none of those is online. The answer is
+gets the connector connects once and lists its tools. If none of those is online, another device that its group allows does. The answer is
 [how the connector is](#how-a-connector-is) then.
 
 ## A connector's tools
