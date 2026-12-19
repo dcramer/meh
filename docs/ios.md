@@ -154,6 +154,7 @@ Only these differ, on purpose:
 | | Desktop | iPhone |
 | --- | --- | --- |
 | **A typed answer while the gateway or the worker can't be reached** | It stays in the composer, which says why | It's tried, and comes back if it failed. The app has often only just been opened, and connects while you type |
+| **Send while you dictate** | Stops listening, and you press it again to send | Stops, waits for the last words and sends. A thumb shouldn't have to tap twice |
 | **Open changes, a file or a large block** | In the panel | Says that it's on your computer |
 | **Sign in, Update now and Change limit** | Goes there | Says that it's on your computer |
 | **Skills after `$` or `/`** | What the agent has in that project | What you picked in meh |

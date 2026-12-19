@@ -161,7 +161,9 @@ struct ThreadScreen: View {
             HStack(spacing: 0) {
                 if !gateway.speech.talks(in: thread) { AttachButton(draft: thread) }
                 TalkButton(draft: thread)
-                SendButton(isOff: gateway.isEmpty(thread) || sending || gateway.speech.talks(in: thread), action: send)
+                SendButton(isOff: !gateway.canSend(thread) || sending) {
+                    gateway.speech.send(thread, send)
+                }
             }
         }
     }

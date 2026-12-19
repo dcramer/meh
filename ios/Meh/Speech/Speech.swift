@@ -27,6 +27,7 @@ final class Speech {
         let selected: Range<Int>?
         var written: Any?
         var isOver = false
+        var sends: (() -> Void)?
     }
 
     var model: Model { engine == .apple ? apples : ours }
@@ -210,6 +211,12 @@ final class Speech {
         if talks(in: draft) { stop() }
     }
 
+    func send(_ draft: String, _ sends: @escaping () -> Void) {
+        guard talks(in: draft) else { return sends() }
+        talk?.sends = sends
+        stop()
+    }
+
     func throwAway() {
         if talk?.written != nil { write("") }
         giveUp()
@@ -236,6 +243,7 @@ final class Speech {
         } else if let text = said["text"] as? String {
             if !text.isEmpty || talk.written != nil { write(text) }
             finish()
+            if let sends = talk.sends, gateway?.isEmpty(talk.draft) == false { sends() }
         } else if let why = said["failed"] as? String {
             trouble = why
             finish()
