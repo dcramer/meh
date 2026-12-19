@@ -1,7 +1,10 @@
-use super::{Core, Gateway, GatewayError, Result, pairing::another_name, secret, store::Store};
+use super::{
+    Core, Gateway, GatewayError, Result, pairing::another_name, secret, shared::access::Moving,
+    store::Store,
+};
 use crate::now_ms;
 use meh_link::{
-    api::{Expected, Lent, Moved, News, order},
+    api::{Expected, Lent, Moved, News, Scope, order},
     pairing::{Bytes, DeviceKind, Introduction},
     release::Version,
     shared::{Op, Refused, Shared},
@@ -21,19 +24,11 @@ pub(super) struct Expecting {
     until: Instant,
 }
 
-pub(super) enum Moving {
-    No,
-    Taking,
-    From(DeviceId),
-    To(String),
-    Done(Box<Moved>),
-}
-
 impl Gateway {
     pub fn may_move(&self, device: DeviceId, to: DeviceId) -> Result<(String, String)> {
         let core = self.core();
         let refuse = |why: String| Err(GatewayError::Worker(why.into()));
-        core.only_an_app(device)?;
+        core.may(device, Scope::App)?;
         let (own, name) = (core.device_name(self.0.own), core.device_name(to));
         if to == self.0.own {
             return refuse(format!("{own} is the gateway already"));
@@ -67,7 +62,7 @@ impl Gateway {
 
     pub fn may_move_out(&self, app: DeviceId) -> Result<String> {
         let core = self.changing()?;
-        core.only_an_app(app)?;
+        core.may(app, Scope::App)?;
         let own = core.device_name(self.0.own);
         let mut threads = core.index.threads.values();
         if threads.any(|listed| listed.worker == self.0.own && listed.summary.now().is_running()) {
@@ -80,7 +75,7 @@ impl Gateway {
 
     pub fn expect(&self, app: DeviceId, from: DeviceId) -> Result<Expected> {
         let mut core = self.changing()?;
-        core.only_an_app(app)?;
+        core.may(app, Scope::App)?;
         let own = core.shared.state().devices.get(&self.0.own);
         let to = own.and_then(|own| {
             let gateway = own.gateway.as_ref()?;
@@ -117,16 +112,16 @@ impl Gateway {
         let mut core = self.changing()?;
         let expected = core.expecting.take().filter(|it| it.from == from);
         expected.ok_or(GatewayError::SignedOut)?;
-        core.moving = Moving::Taking;
+        core.access.moves(Moving::Taking);
         Ok(())
     }
 
     pub fn let_nobody_in(&self) {
-        self.core().moving = Moving::Taking;
+        self.core().access.moves(Moving::Taking);
     }
 
     pub fn waits_for(&self, from: DeviceId) -> bool {
-        matches!(self.core().moving, Moving::From(it) if it == from)
+        matches!(self.core().access.moving(), Moving::From(it) if *it == from)
     }
 
     pub fn is_known_in(&self, folder: &Path) -> Result<()> {
@@ -172,16 +167,17 @@ impl Gateway {
     }
 
     pub fn hold(&self, name: &str) -> Result<()> {
-        self.changing()?.moving = Moving::To(name.to_owned());
+        let to = Moving::To(name.to_owned());
+        self.changing()?.access.moves(to);
         Ok(())
     }
 
     pub fn only(&self, before: DeviceId) {
-        self.core().moving = Moving::From(before);
+        self.core().access.moves(Moving::From(before));
     }
 
     pub fn carry_on(&self) {
-        self.core().moving = Moving::No;
+        self.core().access.moves(Moving::No);
     }
 
     pub async fn renewing(&self) -> tokio::sync::MutexGuard<'_, ()> {
@@ -215,44 +211,22 @@ impl Gateway {
     }
 
     pub fn step_down(&self, to: Moved) {
-        self.core().moving = Moving::Done(Box::new(to));
+        self.core().access.moves(Moving::Done(Box::new(to)));
     }
 
     pub fn point_to(&self, to: Moved) {
         let to = Box::new(to);
         let core = &mut self.core();
-        core.moving = Moving::Done(to.clone());
+        core.access.moves(Moving::Done(to.clone()));
         for worker in core.links.keys().copied().collect::<Vec<_>>() {
             let _ = core.send(worker, None, order::Moved { to: to.clone() });
         }
         core.index.show(News::Moved { to });
     }
 
-    pub(super) fn admits(&self, device: DeviceId, link: bool) -> Result<()> {
-        let core = self.core();
-        if link && !core.is_worker(device) {
-            let why = "only a worker can take orders";
-            return Err(GatewayError::Worker(why.into()));
-        }
-        match &core.moving {
-            Moving::From(before) if *before == device => Ok(()),
-            Moving::To(_) if link => Ok(()),
-            moving => self.stays(moving),
-        }
-    }
-
-    pub(super) fn stays(&self, moving: &Moving) -> Result<()> {
-        match moving {
-            Moving::No => Ok(()),
-            Moving::Taking | Moving::From(_) => Err(GatewayError::Moving(self.0.name.clone())),
-            Moving::To(name) => Err(GatewayError::Moving(name.clone())),
-            Moving::Done(to) => Err(GatewayError::Moved(to.clone())),
-        }
-    }
-
     pub(super) fn changing(&self) -> Result<MutexGuard<'_, Core>> {
         let core = self.core();
-        self.stays(&core.moving)?;
+        core.access.is_the_gateway()?;
         Ok(core)
     }
 }

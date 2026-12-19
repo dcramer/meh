@@ -1,5 +1,7 @@
 use super::{
     Core, Gateway, GatewayError, Keep, Result, chats,
+    save::While,
+    shared::access::not_suspended,
     store::{Gone, put_changes},
     suspending::suspended,
     together::removal,
@@ -34,27 +36,30 @@ impl Core {
 impl Gateway {
     fn may_send(&self, core: &Core, change: &Change) -> Result<()> {
         let author = change.stamp.device;
-        core.not_suspended(author)?;
-        self.may_change(core, author, &change.op)?;
+        not_suspended(core.shared.state(), author)?;
+        core.may_change(author, &change.op)?;
         let why = match &change.op {
             Op::Device { .. } => "a device can only be added with a code",
             Op::Gateway { .. } => "only the gateway says where it is",
             op if chats::is_fixed(op, core.shared.state()) => {
                 "that's where meh keeps chats, so it can't be changed"
             }
-            Op::DeviceGone { id } if *id == self.0.own => {
-                "that's your gateway. Make another device the gateway first"
-            }
-            Op::DeviceGone { id } if author != self.0.own && author != *id => {
-                return core.only_clients(author, "remove a device");
+            Op::DeviceGone { id } => {
+                core.access.not_the_gateway(*id)?;
+                return match author == *id {
+                    true => Ok(()),
+                    false => core.beyond_doubt(author),
+                };
             }
             Op::DeviceConcern {
-                concern, since_ms, ..
+                id,
+                concern,
+                since_ms,
             } => {
-                return self.may_settle(core, author, *concern, *since_ms);
+                return self.may_settle(core, author, *id, *concern, *since_ms);
             }
-            Op::DeviceSuspended { id, suspended } => {
-                return self.may_suspend(core, author, *id, *suspended);
+            Op::DeviceSuspended { id, .. } => {
+                return self.may_suspend(core, author, *id);
             }
             _ => return Ok(()),
         };
@@ -70,33 +75,34 @@ impl Gateway {
                 has_a_connector |= matches!(change.op, Op::Connector { .. });
             }
         }
-        for what in self.accept(&mut core, changes, Shared::accept)? {
+        for what in self.accept(&mut core, While::ItsTheGateway, changes, Shared::accept)? {
             self.audit(&mut core, device, &what, false);
         }
         if has_a_connector {
             self.look_for_added_icons(&core);
         }
-        self.settle_what_is_moot(&mut core)
+        self.settle_what_is_moot(&mut core, While::ItsTheGateway)
     }
 
     pub fn set(&self, op: Op) -> Result<()> {
         let mut core = self.core();
-        self.decide(&mut core, vec![op])?;
-        self.settle_what_is_moot(&mut core)
+        self.decide(&mut core, While::ItMoves, vec![op])?;
+        self.settle_what_is_moot(&mut core, While::ItMoves)
     }
 
-    pub(super) fn decide(&self, core: &mut Core, ops: Vec<Op>) -> Result<()> {
+    pub(super) fn decide(&self, core: &mut Core, during: While, ops: Vec<Op>) -> Result<()> {
         let changes = self.signed(core, ops);
-        self.accept(core, &changes, Shared::accept).map(drop)
+        self.accept(core, during, &changes, Shared::accept)
+            .map(drop)
     }
 
-    pub(super) fn add(&self, core: &mut Core, ops: Vec<Op>) -> Result<Vec<String>> {
+    pub(super) fn add(&self, core: &mut Core, during: While, ops: Vec<Op>) -> Result<Vec<String>> {
         let changes = self.signed(core, ops);
-        self.accept(core, &changes, Shared::accept_added)
+        self.accept(core, during, &changes, Shared::accept_added)
     }
 
     pub(super) fn add_for(&self, core: &mut Core, device: DeviceId, ops: Vec<Op>) -> Result<()> {
-        for what in self.add(core, ops)? {
+        for what in self.add(core, While::ItsTheGateway, ops)? {
             self.audit(core, device, &what, false);
         }
         Ok(())
@@ -110,6 +116,7 @@ impl Gateway {
     fn accept(
         &self,
         core: &mut Core,
+        during: While,
         changes: &[Signed],
         by: fn(&mut Shared, &Signed, u64) -> std::result::Result<Option<Change>, Refused>,
     ) -> Result<Vec<String>> {
@@ -138,7 +145,7 @@ impl Gateway {
             ..core.gone_in(next.state())
         };
         core.secrets.keep(next.state(), &core.new_secrets)?;
-        core.save(Keep::ForSure, |step| {
+        core.save(during, Keep::ForSure, |step| {
             put_changes(step.tx(), &newer, &gone)?;
             removal::forget(step, &gone.devices, &gone.profiles, next.state())
         })?;
@@ -177,7 +184,7 @@ impl Gateway {
         self.0.skills_wanted.notify_one();
         self.0.agents_wanted.notify_one();
         self.tidy(core);
-        self.make_room_for_chats(core)?;
+        self.make_room_for_chats(core, during)?;
         Ok(did)
     }
 

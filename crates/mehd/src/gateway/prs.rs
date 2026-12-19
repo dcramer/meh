@@ -5,7 +5,9 @@ use super::{
     sign_in::NOT_OPEN,
 };
 use crate::{now_ms, secrets::GITHUB};
-use meh_link::api::{FinishSignIn, GitHub as Account, News, SignInStarted, StartSignIn, order};
+use meh_link::api::{
+    FinishSignIn, GitHub as Account, News, Scope, SignInStarted, StartSignIn, order,
+};
 use meh_proto::{
     event::{Awaited, PrState},
     id::DeviceId,
@@ -24,7 +26,6 @@ const STILL_ALLOWED: &str = "you're signed out here, but GitHub couldn't be told
                              revoke it on GitHub, under Settings, Applications";
 
 const NOBODY_CLICKED: &str = "only you can change a pull request, in the app";
-const SIGN_IN: &str = "sign in to GitHub";
 const LOOK: Duration = Duration::from_secs(5);
 const WAITED_FOR: Duration = Duration::from_secs(30);
 const USUAL: Duration = Duration::from_secs(60);
@@ -220,7 +221,7 @@ impl Gateway {
 
     pub fn begin_github(&self, device: DeviceId, start: StartSignIn) -> Result<SignInStarted> {
         let mut core = self.changing()?;
-        core.only_clients(device, SIGN_IN)?;
+        core.may(device, Scope::Admin)?;
         let (url, attempt) = self.0.github.begin(start.redirect)?;
         self.audit(&mut core, device, "started signing in to GitHub", false);
         core.githubs.insert(device, attempt);
@@ -243,7 +244,7 @@ impl Gateway {
         let session = {
             let _one = self.0.renewing.lock().await;
             let mut core = self.changing()?;
-            core.only_clients(device, SIGN_IN)?;
+            core.may(device, Scope::Admin)?;
             let kept = core.secrets.get(GITHUB);
             core.secrets.set(GITHUB, "")?;
             core.githubs.clear();

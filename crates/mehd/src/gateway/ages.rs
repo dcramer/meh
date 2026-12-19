@@ -1,5 +1,6 @@
 use super::{
     Core, Gateway, GatewayError,
+    save::While,
     store::{Store, StoreError},
 };
 use meh_link::{
@@ -129,7 +130,7 @@ impl Gateway {
             concern: Concern::Outdated,
             since_ms: None,
         };
-        self.decide(core, vec![settled])
+        self.decide(core, While::ItMoves, vec![settled])
     }
 }
 

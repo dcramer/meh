@@ -11,7 +11,7 @@ use super::{
 use crate::now_ms;
 use drawing::Drawn;
 use meh_link::{
-    api::News,
+    api::{News, Scope},
     icons::{Icon, popular_sites, site_of},
     popular,
     shared::State,
@@ -202,7 +202,7 @@ impl Gateway {
     pub fn look_for_icons(&self, device: DeviceId) -> Result<()> {
         let wanted = {
             let core = self.changing()?;
-            core.only_clients(device, "ask for icons")?;
+            core.may(device, Scope::Admin)?;
             wanted(&core.index.state)
         };
         self.ask_for_icons(wanted);

@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{install::Sources, now_ms};
 use meh_link::{
-    api::{NewestAgent, NewestAgents, News, for_worker, order},
+    api::{NewestAgent, NewestAgents, News, Scope, for_worker, order},
     release::Version,
 };
 use meh_proto::{id::DeviceId, profile::Harness};
@@ -140,7 +140,7 @@ impl Gateway {
     }
 
     pub async fn check_agent(&self, device: DeviceId, of: Harness) -> Answer<NewestAgent> {
-        self.core().only_clients(device, "check for updates")?;
+        self.core().may(device, Scope::Admin)?;
         Ok(self.look_for_agent(of, JUST_NOW).await)
     }
 
@@ -149,7 +149,7 @@ impl Gateway {
         device: DeviceId,
         of: Harness,
     ) -> Answer<BTreeMap<DeviceId, String>> {
-        self.core().only_clients(device, "update agents")?;
+        self.core().may(device, Scope::Admin)?;
         self.look_for_agent(of, JUST_NOW).await;
         Ok(self.update_where_its_behind(device, of).await)
     }
@@ -354,10 +354,11 @@ mod tests {
         bench.is_out(Version::new(0, 201, 0));
         let (mut old, _new) = (bench.worker(2, "0.200.0"), bench.worker(3, "0.201.0"));
         let (gateway, own) = (bench.gateway.clone(), bench.gateway.id());
-        assert!(gateway.update_agent(own, CODEX).await.is_err(), "no client");
         gateway.look_for_agent(CODEX, Duration::ZERO).await;
         let behind = gateway.core().behind_with(CODEX);
         assert_eq!(behind.len(), 1);
+        let by_a_worker = gateway.update_agent(behind[0], CODEX).await;
+        assert!(by_a_worker.is_err(), "no client");
         let updating = tokio::spawn({
             let gateway = gateway.clone();
             async move { gateway.update_where_its_behind(own, CODEX).await }

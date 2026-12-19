@@ -1,4 +1,4 @@
-use super::{Gateway, GatewayError, following::Asked};
+use super::{Gateway, GatewayError, access::scopes_of, following::Asked, shared::access};
 use crate::{
     moving::{self, moving_out, stepping_in},
     passage::Errand,
@@ -137,7 +137,7 @@ fn bearer(parts: &Parts) -> Option<&str> {
 
 #[derive(Clone)]
 struct Member {
-    device: DeviceId,
+    caller: access::Caller,
     session: watch::Receiver<()>,
 }
 
@@ -152,7 +152,7 @@ async fn only_members(
         Ok(member) => member,
         Err(error) => return error.into_response(),
     };
-    let (device, mut session) = (member.device, member.session.clone());
+    let (device, mut session) = (member.caller.device(), member.session.clone());
     parts.extensions.insert(member);
     tokio::select! {
         biased;
@@ -173,9 +173,9 @@ fn let_in(
     if let Some(Extension(ConnectInfo(guest))) = guest {
         guest.is_known_now();
     }
-    gateway.admits(device, parts.uri.path().starts_with("/link/"))?;
-    gateway.may_request(device, &parts.method, route)?;
-    Ok(Member { device, session })
+    let scopes = scopes_of(&parts.method, route);
+    let caller = gateway.lets_in(device, scopes)?;
+    Ok(Member { caller, session })
 }
 
 fn member(parts: &Parts) -> Result<&Member> {
@@ -188,7 +188,7 @@ impl FromRequestParts<Gateway> for Caller {
     type Rejection = GatewayError;
 
     async fn from_request_parts(parts: &mut Parts, _: &Gateway) -> Result<Self> {
-        member(parts).map(|member| Self(member.device))
+        member(parts).map(|member| Self(member.caller.device()))
     }
 }
 

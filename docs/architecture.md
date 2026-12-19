@@ -26,7 +26,7 @@ There are two kinds, and which one it is settles what it may have:
 | **Full client** | The desktop app | Manage everything: devices, accounts, connectors, settings, the gateway itself |
 | **Thin client** | The iPhone app | Read, answer and start threads, and start a new project. It has no controls that manage anything, and says that those are on your computer |
 
-The gateway holds each to it, in [`access.rs`](gateway-access.md#what-a-device-may-do). A thin client doesn't show what it
+The gateway holds each to it, in [`shared/access.rs`](gateway-access.md#what-a-device-may-do). A thin client doesn't show what it
 would be refused. What it needs to show comes from the gateway, since it can't ask a device.
 
 Each client is made for one job, and leaves out what that job doesn't need.
@@ -141,6 +141,9 @@ kind of `News`, and a line in `Index::apply`.
    news. It sees everything as it was before the save.
 2. If anything fails, also at the end, nothing changed on disk or in memory, and nobody heard.
 3. Once it's saved, memory changes, then clients hear it.
+
+With `While::ItsTheGateway` it's refused once the gateway moves, before the work runs. That's for all that people ask for.
+`While::ItMoves` is for what a device reports, which would be lost otherwise, and for what moving itself writes.
 
 `Keep::ForSure` is on disk when it returns. `Keep::Soon` may be lost with the power, which is fine for what a device says
 again. A `View` is for what's never saved: it reads and shows.

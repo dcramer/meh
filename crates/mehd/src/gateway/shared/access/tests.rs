@@ -1,0 +1,141 @@
+use super::*;
+use meh_link::{
+    concern::{Concern, Suspended},
+    keys::DeviceKey,
+    shared::Device,
+};
+use std::collections::BTreeSet;
+
+const KINDS: [DeviceKind; 4] = [
+    DeviceKind::App,
+    DeviceKind::Script,
+    DeviceKind::Phone,
+    DeviceKind::Computer,
+];
+
+struct Settings(State);
+
+impl Settings {
+    fn joins(&mut self, kind: DeviceKind) -> DeviceId {
+        let id = DeviceId::made_at(1);
+        let device = Device {
+            name: "one".into(),
+            kind,
+            key: DeviceKey::generate().public(),
+            gateway: None,
+            tags: BTreeSet::new(),
+            group: None,
+            no_threads: false,
+            most_turns: None,
+            concerns: Default::default(),
+            suspended: None,
+        };
+        self.0.devices.insert(id, device);
+        id
+    }
+
+    fn device(&mut self, id: DeviceId) -> &mut Device {
+        self.0.devices.get_mut(&id).unwrap()
+    }
+}
+
+fn a_gateway() -> (Settings, Access) {
+    let mut settings = Settings(State::default());
+    let own = settings.joins(DeviceKind::Computer);
+    (settings, Access::new(own, "desk".into()))
+}
+
+fn has(access: &Access, settings: &State, device: DeviceId) -> Vec<&'static str> {
+    let has = |scope: &&Scope| access.may(settings, device, &[**scope]).is_ok();
+    Scope::ALL.iter().filter(has).map(|it| it.name()).collect()
+}
+
+fn why<T>(refused: Result<T>) -> String {
+    refused.err().expect("it's refused").to_string()
+}
+
+#[test]
+fn what_each_kind_of_device_may() {
+    let (mut settings, access) = a_gateway();
+    let [app, script, phone, worker] = KINDS.map(|kind| settings.joins(kind));
+    for (device, scopes) in [
+        (app, &["read", "operate", "admin", "app", "member"][..]),
+        (script, &["read", "operate", "admin", "member"]),
+        (phone, &["read", "operate", "member"]),
+        (worker, &["work", "member"]),
+        (access.own, &["read", "operate", "admin", "work", "member"]),
+    ] {
+        assert_eq!(has(&access, &settings.0, device), scopes);
+    }
+    let stranger = access.may(&settings.0, DeviceId::made_at(1), &[Scope::Member]);
+    assert!(matches!(stranger, Err(GatewayError::NotPaired)));
+}
+
+#[test]
+fn a_caller_is_who_was_let_in() {
+    let (mut settings, access) = a_gateway();
+    let phone = settings.joins(DeviceKind::Phone);
+    let either = [Scope::Admin, Scope::Operate];
+    let caller = access.admits(&settings.0, phone, &either).unwrap();
+    assert_eq!(caller.device(), phone);
+}
+
+#[test]
+fn the_gate_comes_before_being_suspended_and_that_before_the_scope() {
+    let (mut settings, mut access) = a_gateway();
+    let worker = settings.joins(DeviceKind::Computer);
+    settings.device(worker).suspended = Some(Suspended {
+        since_ms: 1,
+        why: None,
+    });
+    access.moves(Moving::Taking);
+    let asks = |access: &Access, settings: &Settings| {
+        let asked = access.admits(&settings.0, worker, &[Scope::Admin]);
+        asked.expect_err("it's refused")
+    };
+    assert!(matches!(asks(&access, &settings), GatewayError::Moving(_)));
+    access.moves(Moving::No);
+    assert!(matches!(asks(&access, &settings), GatewayError::Suspended));
+    settings.device(worker).suspended = None;
+    assert!(matches!(asks(&access, &settings), GatewayError::Worker(_)));
+}
+
+#[test]
+fn while_it_moves_only_workers_links_and_the_gateway_before_get_in() {
+    let (mut settings, mut access) = a_gateway();
+    let [app, _, _, worker] = KINDS.map(|kind| settings.joins(kind));
+    let is_in = |access: &Access, device, scope| {
+        let admitted = access.admits(&settings.0, device, &[scope]);
+        admitted.is_ok()
+    };
+    access.moves(Moving::To("laptop".into()));
+    assert!(is_in(&access, worker, Scope::Work));
+    assert!(!is_in(&access, worker, Scope::Member));
+    assert!(!is_in(&access, app, Scope::Read));
+    access.moves(Moving::From(app));
+    assert!(is_in(&access, app, Scope::Read));
+    assert!(!is_in(&access, worker, Scope::Work));
+    access.moves(Moving::Taking);
+    assert!(!is_in(&access, app, Scope::Read));
+    assert!(why(access.is_the_gateway()).contains("desk"));
+}
+
+#[test]
+fn one_in_doubt_and_the_gateway_itself_are_told_so() {
+    let (mut settings, access) = a_gateway();
+    let app = settings.joins(DeviceKind::App);
+    access.beyond_doubt(&settings.0, app).unwrap();
+    access.not_the_gateway(app).unwrap();
+    not_itself(access.own, app).unwrap();
+
+    settings.device(app).concerns = [(Concern::Joined, 1)].into();
+    let doubted = why(access.beyond_doubt(&settings.0, app));
+    assert!(doubted.contains("this device itself"));
+    let gone = DeviceId::made_at(1);
+    assert!(access.beyond_doubt(&settings.0, gone).is_err());
+    settings.device(access.own).concerns = [(Concern::Joined, 1)].into();
+    let own = access.beyond_doubt(&settings.0, access.own);
+    own.expect("whoever is at the gateway is you");
+    assert!(why(access.not_the_gateway(access.own)).contains("your gateway"));
+    assert!(why(not_itself(app, app)).contains("itself"));
+}

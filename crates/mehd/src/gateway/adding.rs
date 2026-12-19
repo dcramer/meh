@@ -1,10 +1,10 @@
-use super::{Core, Gateway, GatewayError, Result, StoreError};
+use super::{Core, Gateway, GatewayError, Result, StoreError, save::While};
 use crate::secrets::key_of;
 use meh_link::{
     answer::Failure,
     api::{
-        AddProfiles, AddProject, KnownProject, NewAccount, ProjectSource, SeenFolder, for_worker,
-        order,
+        AddProfiles, AddProject, KnownProject, NewAccount, ProjectSource, Scope, SeenFolder,
+        for_worker, order,
     },
     shared::{Op, Profile, Project, State, repository_name, same_owner, same_remote},
 };
@@ -202,7 +202,7 @@ impl Gateway {
                     is_for_chats: false,
                 };
                 let mut core = self.changing()?;
-                core.only_clients(device, "add a project")?;
+                core.may(device, Scope::Admin)?;
                 match project_there(&core.index.state, id, None, &repository) {
                     Some(there) => Ok(there),
                     None => self.add_repository(&mut core, device, id, repository),
@@ -217,7 +217,7 @@ impl Gateway {
         worker: DeviceId,
     ) -> Result<Arc<tokio::sync::Mutex<()>>> {
         let mut core = self.changing()?;
-        core.only_clients(device, "add a project")?;
+        core.may(device, Scope::Operate)?;
         if !core.is_worker(worker) {
             return Err(GatewayError::Offline(core.device_name(worker)));
         }
@@ -243,7 +243,7 @@ impl Gateway {
         loop {
             let project = {
                 let mut core = self.changing()?;
-                core.only_clients(device, "add a project")?;
+                core.may(device, Scope::Admin)?;
                 let there = project_there(&core.index.state, id, used_for, &repository);
                 match there {
                     Some(there) if told == Some(there) => return Ok(there),
@@ -287,7 +287,7 @@ impl Gateway {
 
     pub fn add_profiles(&self, device: DeviceId, add: AddProfiles) -> Result<Vec<ProfileId>> {
         let mut core = self.changing()?;
-        core.only_clients(device, "add a profile")?;
+        core.may(device, Scope::Admin)?;
         let is_gone = |new: &NewAccount| core.shared.is_profile_gone(new.id);
         if add.accounts.iter().any(is_gone) {
             return Err(Failure::from("that profile was removed. Add it again").into());
@@ -320,7 +320,7 @@ impl Gateway {
                 core.remember_who_brought(id, worker)?;
             }
             let ops = new_project(&core.index.state, id, repository, group.clone());
-            self.add(core, ops)?;
+            self.add(core, While::ItMoves, ops)?;
         }
         Ok(())
     }
@@ -358,7 +358,7 @@ impl Gateway {
                 let group = group.clone();
                 ops.push(Op::ProfileGroup { id, group });
             }
-            self.add(core, ops)?;
+            self.add(core, While::ItMoves, ops)?;
         }
         Ok(())
     }

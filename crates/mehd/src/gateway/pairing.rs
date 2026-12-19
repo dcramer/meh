@@ -1,7 +1,7 @@
-use super::{Gateway, GatewayError, Result, secret};
+use super::{Gateway, GatewayError, Result, save::While, secret};
 use crate::now_ms;
 use meh_link::{
-    api::{Index, NewCode, PairFinish, PairFinished, PairStart, PairStarted, WorkerInfo},
+    api::{Index, NewCode, PairFinish, PairFinished, PairStart, PairStarted, Scope, WorkerInfo},
     concern::Concern,
     pairing::{Code, DeviceKind, Introduction, Offer, PairError, Welcome},
     shared::{Op, State},
@@ -37,7 +37,8 @@ impl Gateway {
 
     fn asked_for_code(&self, device: DeviceId) -> Result<()> {
         let mut core = self.core();
-        core.only_clients(device, "add a device")?;
+        core.may(device, Scope::Admin)?;
+        core.beyond_doubt(device)?;
         self.audit(&mut core, device, "asked to add a device", false);
         Ok(())
     }
@@ -117,7 +118,7 @@ impl Gateway {
         let mut ops = vec![op];
         ops.extend(another.map(|name| Op::DeviceName { id, name }));
         let is_asked_about = !is_from_here || core.has_somebody_to_tell();
-        self.decide(&mut core, ops)?;
+        self.decide(&mut core, While::ItsTheGateway, ops)?;
         if is_asked_about {
             self.raise(&mut core, id, Concern::Joined)?;
         }

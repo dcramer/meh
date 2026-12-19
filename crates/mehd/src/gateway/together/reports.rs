@@ -1,5 +1,5 @@
 use crate::gateway::{
-    Core, Keep, Result,
+    Core, Keep, Result, While,
     components::{agents, connectors},
 };
 use meh_link::api::{agents::ModelsSaid, tools::ConnectorTools};
@@ -12,7 +12,7 @@ pub fn models(
     said: BTreeMap<ProfileId, ModelsSaid>,
     now_ms: u64,
 ) -> Result<()> {
-    core.save(Keep::Soon, |step| {
+    core.save(While::ItMoves, Keep::Soon, |step| {
         agents::models_said(step, device, said, now_ms)
     })
 }
@@ -23,7 +23,7 @@ pub fn tools(
     server: String,
     tools: &ConnectorTools,
 ) -> Result<()> {
-    core.save(Keep::Soon, |step| {
+    core.save(While::ItMoves, Keep::Soon, |step| {
         connectors::tools_described(step, connector, server, tools)
     })
 }

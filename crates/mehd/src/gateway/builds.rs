@@ -1,7 +1,6 @@
 use super::{
     Core, Gateway, GatewayError, Result,
     handing::{Asking, Ended, Fleet, Handed, KeptBuild, Next, Percent, TurnedDown, is_whole},
-    moving::Moving,
     store::Store,
 };
 use crate::{
@@ -516,7 +515,7 @@ impl Gateway {
         let mut core = self.core();
         let fleet = core.fleet(self.0.own, self.updates());
         let next = match fleet.next() {
-            Next::Hand(id, build) if matches!(core.moving, Moving::No) => (id, build.clone()),
+            Next::Hand(id, build) if core.access.is_the_gateway().is_ok() => (id, build.clone()),
             Next::Hand(..) | Next::Later(None) => {
                 self.show_handouts(&mut core);
                 return Err(LOOKS_EVERY);

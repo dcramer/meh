@@ -1,4 +1,4 @@
-use super::{Core, Gateway, Result};
+use super::{Core, Gateway, Result, save::While};
 use crate::now_ms;
 use meh_link::shared::{Op, State};
 use meh_proto::id::ProjectId;
@@ -41,11 +41,11 @@ pub(super) fn is_fixed(op: &Op, state: &State) -> bool {
 }
 
 impl Gateway {
-    pub(super) fn make_room_for_chats(&self, core: &mut Core) -> Result<()> {
+    pub(super) fn make_room_for_chats(&self, core: &mut Core, during: While) -> Result<()> {
         let missing = missing(core.shared.state());
         match missing.is_empty() {
             true => Ok(()),
-            false => self.add(core, missing).map(drop),
+            false => self.add(core, during, missing).map(drop),
         }
     }
 }

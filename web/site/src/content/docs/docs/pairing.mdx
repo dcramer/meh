@@ -77,7 +77,8 @@ aren't sure yet, and remove the device when you are.
 
 Choose **Suspend** or **Resume** in the device's menu in **Settings > Devices**, or run
 [`meh device suspend`](/docs/command/#when-something-is-wrong) on the gateway. Only a desktop app, a script or the gateway can. No device can suspend or resume
-itself, and your gateway can't be suspended.
+itself, and your gateway can't be suspended. A device you've been asked about can't suspend or resume another until you've
+answered.
 
 - **A worker** gets no new threads and forgets the keys it was lent. What's already running there carries on, but
   you can't see or stop it from elsewhere.
@@ -89,7 +90,8 @@ itself, and your gateway can't be suspended.
 Choose it in **Settings > Devices**. It's cut off at once and for good. To let it back in, pair it again.
 
 Only a desktop app, a script or the gateway can remove a device. A worker or a phone can only remove itself, so
-somebody who takes over one can't lock you out.
+somebody who takes over one can't lock you out. While there's a question about an app or script, it can't remove another
+device or make a code to add one either.
 
 A removed worker still has its threads, code and own sign-ins on disk. If it's yours, sign out there and run
 [`meh setup uninstall`](/docs/setup/#remove-meh).

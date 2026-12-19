@@ -1,7 +1,7 @@
 use super::{Core, Gateway, Result, chatgpt::Session, sign_in};
 use crate::secrets::{is_chatgpt, key_of, project_secrets, secret_name, used};
 use meh_link::{
-    api::{Lent, order},
+    api::{Lent, Scope, order},
     place,
 };
 use meh_proto::id::{DeviceId, ProjectId};
@@ -56,7 +56,7 @@ impl Gateway {
         value: &str,
     ) -> Result<()> {
         let mut core = self.changing()?;
-        core.only_clients(device, "set a secret")?;
+        core.may(device, Scope::Admin)?;
         let own = secret_name(project, name);
         if value.is_empty() {
             core.new_secrets.remove(&own);

@@ -4,6 +4,7 @@ pub mod error;
 pub mod for_thread;
 pub mod for_worker;
 pub mod order;
+pub mod scope;
 pub mod screen;
 pub mod tools;
 pub mod usage;
@@ -13,6 +14,7 @@ pub use error::{ErrorCode, Problem};
 pub use for_thread::{ForThread, ThreadCommand};
 pub use for_worker::WorkerCommand;
 pub use order::{Order, What};
+pub use scope::Scope;
 pub use screen::{Held, Input, MouseButton, MouseIs, OnScreen, Open, Picture, Sight};
 
 use crate::{

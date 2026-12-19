@@ -99,8 +99,22 @@ impl View<'_> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum While {
+    ItsTheGateway,
+    ItMoves,
+}
+
 impl Core {
-    pub fn save<T>(&mut self, keep: Keep, work: impl FnOnce(&mut Step) -> Result<T>) -> Result<T> {
+    pub(super) fn save<T>(
+        &mut self,
+        during: While,
+        keep: Keep,
+        work: impl FnOnce(&mut Step) -> Result<T>,
+    ) -> Result<T> {
+        if during == While::ItsTheGateway {
+            self.access.is_the_gateway()?;
+        }
         let Self {
             store,
             index,
@@ -141,6 +155,7 @@ mod tests {
     use crate::gateway::{
         Gateway, GatewayError,
         bench::{Bench, Everything, allow_writes},
+        shared::access::Moving,
         together::{removal, reports},
     };
     use meh_link::{
@@ -258,13 +273,16 @@ mod tests {
         let office = Office::new();
         let ([worker, other], [profile, gone]) = (office.workers, office.profiles);
         let both = || {
-            office.gateway().core().save(Keep::ForSure, |step| {
-                agents::models_said(step, worker, [(profile, only("new"))].into(), 9)?;
-                step.tx()
-                    .execute("INSERT INTO audit VALUES (9, 9, 'x', 'said')", [])
-                    .map_err(crate::gateway::StoreError::from)?;
-                Ok(())
-            })
+            office
+                .gateway()
+                .core()
+                .save(While::ItsTheGateway, Keep::ForSure, |step| {
+                    agents::models_said(step, worker, [(profile, only("new"))].into(), 9)?;
+                    step.tx()
+                        .execute("INSERT INTO audit VALUES (9, 9, 'x', 'said')", [])
+                        .map_err(crate::gateway::StoreError::from)?;
+                    Ok(())
+                })
         };
         assert_eq!(office.refused_at_each_write(both), 3);
         let models = office.gateway().index().models;
@@ -272,7 +290,7 @@ mod tests {
 
         let removes = || {
             let mut core = office.gateway().core();
-            core.save(Keep::ForSure, |step| {
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
                 removal::forget(step, &[other], &[gone], &step.index().state)
             })
         };
@@ -280,6 +298,33 @@ mod tests {
         let models = office.gateway().index().models;
         assert_eq!(models.keys().collect::<Vec<_>>(), [&profile]);
         assert_eq!(models[&profile].said_by, [worker].into());
+    }
+
+    #[test]
+    fn nothing_people_ask_for_is_saved_while_the_gateway_moves() {
+        let office = Office::new();
+        let [worker, _] = office.workers;
+        let before = office.bench.everything();
+        let moves = |moving| office.gateway().core().access.moves(moving);
+        let asked_for = || {
+            let mut core = office.gateway().core();
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                agents::models_said(step, worker, BTreeMap::new(), 9)
+            })
+        };
+        for moving in [
+            Moving::Taking,
+            Moving::From(worker),
+            Moving::To("desk".into()),
+        ] {
+            moves(moving);
+            assert!(office.leaves_nothing(&before, asked_for));
+            assert!(matches!(asked_for(), Err(GatewayError::Moving(_))));
+        }
+        office.says(worker, "new", &office.profiles).unwrap();
+        assert_ne!(office.bench.everything(), before, "what's reported is kept");
+        moves(Moving::No);
+        asked_for().unwrap();
     }
 
     #[test]
@@ -312,10 +357,13 @@ mod tests {
         let before = office.bench.everything();
         let [worker, _] = office.workers;
         let then = |ends: fn(&mut Step) -> Result<()>| {
-            office.gateway().core().save(Keep::Soon, |step| {
-                agents::models_said(step, worker, BTreeMap::new(), 9)?;
-                ends(step)
-            })
+            office
+                .gateway()
+                .core()
+                .save(While::ItsTheGateway, Keep::Soon, |step| {
+                    agents::models_said(step, worker, BTreeMap::new(), 9)?;
+                    ends(step)
+                })
         };
         let changed_its_mind = || then(|_| Err(Failure::from("no").into()));
         assert!(office.leaves_nothing(&before, changed_its_mind));

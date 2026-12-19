@@ -8,7 +8,8 @@ it. A new way to lock a device out needs its row here, with the way back.
 
 1. **Whoever is at the gateway is you.** A code made on the gateway's own computer (`meh setup code`, or the app when the
    gateway runs beside it) always gets a new app in. It's the last way back, so nothing may depend on having a client.
-2. **A device in doubt can't clear itself,** or anyone else. It can still ask to leave.
+2. **A device in doubt can't clear itself,** or anyone else, and lets nobody in or out: it makes no codes, and suspends,
+   resumes and removes no other device. It can always leave.
 3. **Being away isn't suspicious.** Keys, receipts and the gateway's certificate don't run out after a week or a year.
 4. **A guess never locks anyone out. Proof may.** A key in two places is proof. A new network is a guess, so it may only
    ask.
@@ -19,11 +20,27 @@ it. A new way to lock a device out needs its row here, with the way back.
 
 ## What a device may do
 
-| Access | Who | May |
-| --- | --- | --- |
-| **Everything** | [Full clients](architecture.md#clients): desktop apps. Also scripts and the gateway's own device | All of it: threads, devices, keys, settings and the gateway itself |
-| **Threads** | Thin clients: phones | Read, start and answer threads, [chats](../web/site/src/content/docs/docs/new-thread.mdx) too, start a new project, see what was used, and leave. Nothing that loses work for good |
-| **Work** | Workers | Run threads over `/link/`, ask what [an agent needs](#what-a-worker-may-ask), update itself and leave. Of the index it only gets its own threads |
+Each request needs one scope, and a device has those of its kind. The table is `Role::scopes` in
+`gateway/shared/access.rs`:
+
+| | `read` | `operate` | `admin` | `work` | `app` | `member` |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Desktop app** | Yes | Yes | Yes | | Yes | Yes |
+| **Script** | Yes | Yes | Yes | | | Yes |
+| **Phone** | Yes | Yes | | | | Yes |
+| **Worker** | | | | Yes | | Yes |
+| **The gateway's own device** | Yes | Yes | Yes | Yes | | Yes |
+
+| Scope | For |
+| --- | --- |
+| **`read`** | Reading threads, [chats](../web/site/src/content/docs/docs/new-thread.mdx) too, the index and what was used |
+| **`operate`** | Starting and answering threads, and starting a new project. Nothing that loses work for good |
+| **`admin`** | Everything else: devices, keys, settings, files and screens |
+| **`work`** | Running threads over `/link/`. What [an agent needs](#what-a-worker-may-ask) is asked there too |
+| **`app`** | Choosing the gateway, and agreeing that an extension's code may run. Only for somebody who sees the desktop app |
+| **`member`** | Any device that's let in: leaving, updating itself, and the index. A worker gets only its own threads of that |
+
+`ticket` and `anyone` are for who isn't a device yet: signing in and joining with a code.
 
 A phone is easier to lose than a computer, so it manages nothing. It can start a new project just as the desktop app
 does, with a path and files to commit too, and look at what's at that path first. An agent it writes to could do as much
@@ -31,9 +48,22 @@ already. It can't add a repository that's already there, or ask a worker anythin
 gateway, which asks the agent. It can't say whether a device is yours either, and doesn't count as another client when
 your only app is in doubt. Someone with only a phone does the rest at the gateway, with `meh setup code` and `meh device`.
 
-The table is `gateway/access.rs`, and it's checked before anything runs: requests in `http.rs`, changes to the shared
-settings by who signed them, and what's sent to a thread or a worker. It lists what phones and workers may do, so a new
-request is closed to both until somebody opens it, and a new thread command won't compile until somebody decides.
+A request is let in in this order: its token, whether this is still the gateway, whether the device is suspended, and the
+scope. `Access::admits` does the last three, before the body is read. For `/v1`, `gateway/access.rs` says which scope a
+request needs, and then what's in it: changes to the shared settings by who signed them, and what's sent to a thread or a
+worker. A request that isn't listed there needs `admin`, so it's closed to phones and workers until somebody opens it, and
+a new thread command won't compile until somebody decides. `Core::save` asks again whether this is still the gateway. Only
+what a device reports, and what the gateway changes as it moves, is saved then too.
+
+What also depends on how things stand is a function in `gateway/shared/access.rs`:
+
+| | Asked before |
+| --- | --- |
+| **`beyond_doubt`:** there's no question about who asks | Answering one, making or taking a code, and suspending, resuming or removing another device |
+| **`not_itself`:** it's about another device | Answering a question, suspending and resuming |
+| **`not_the_gateway`:** it isn't about the gateway's own | Suspending, resuming and removing |
+
+Whoever is at the gateway is you, so its own device is never in doubt. It can set keys and answer questions too.
 
 `meh` is a client, so on a worker it needs a client's key: the app's, or a script's in the same folder. Without one it
 shows how the worker is doing and updates it. `cli/reach.rs` picks the key.
@@ -92,7 +122,10 @@ bring its history at any time.
 
 With one computer for everything, **Connect again** needs no code: the gateway is right there.
 
-Held by `your_only_app_gets_a_new_key_from_the_gateway`, `a_thief_isnt_trusted_once_your_only_app_is_gone`,
+Whoever has a stolen key can't let another device in or keep yours out once there's a question about it, but still uses
+threads and keys until somebody suspends it.
+
+Held by `your_only_app_gets_a_new_key_from_the_gateway`, `a_device_in_doubt_lets_nobody_in_or_out_but_can_leave`, `a_thief_isnt_trusted_once_your_only_app_is_gone`,
 `a_device_is_new_until_one_you_had_says_its_yours` and `only_a_client_beyond_doubt_suspends_and_resumes`.
 
 ## How it asks and acts
@@ -111,7 +144,7 @@ key, and `gateway/ages.rs` a worker that's too far behind. A new concern is a na
 its words. It won't compile without the words. The apps draw whatever is there, and an older app says that something
 needs a look.
 
-A device can't answer a question about itself, or resume another while it has one. `Outdated` is no question: it's
+A device can't answer a question about itself, or decide about another device while it has one. `Outdated` is no question: it's
 over once the device is updated, and until then `Device::takes_threads` is false.
 
 A `Concern` is a doubt about a device, and one that has any can't act for others. Something it only lacks, such as a

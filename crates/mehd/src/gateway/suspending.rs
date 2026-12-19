@@ -1,5 +1,8 @@
-use super::{Core, Gateway, GatewayError, Result};
-use meh_link::{concern::Suspended, shared::State};
+use super::{
+    Core, Gateway, GatewayError, Result,
+    shared::access::{not_itself, not_suspended},
+};
+use meh_link::shared::State;
 use meh_proto::id::DeviceId;
 use std::collections::BTreeSet;
 
@@ -9,44 +12,16 @@ pub fn suspended(state: &State) -> BTreeSet<DeviceId> {
     suspended.map(|(id, _)| *id).collect()
 }
 
-impl Core {
-    pub fn not_suspended(&self, id: DeviceId) -> Result<()> {
-        let device = self.shared.state().devices.get(&id);
-        match device.is_some_and(|device| device.suspended.is_some()) {
-            true => Err(GatewayError::Suspended),
-            false => Ok(()),
-        }
-    }
-}
-
 impl Gateway {
     pub(super) fn why_its_out(&self, id: DeviceId) -> GatewayError {
-        let suspended = self.core().not_suspended(id).err();
+        let suspended = not_suspended(self.core().shared.state(), id).err();
         suspended.unwrap_or(GatewayError::NotPaired)
     }
 
-    pub(super) fn may_suspend(
-        &self,
-        core: &Core,
-        author: DeviceId,
-        id: DeviceId,
-        suspended: Option<Suspended>,
-    ) -> Result<()> {
-        let refuse = |why: &str| Err(GatewayError::Worker(why.into()));
-        if id == self.0.own {
-            return refuse("that's your gateway, so it can't be suspended");
-        }
-        if author == self.0.own {
-            return Ok(());
-        }
-        if author == id {
-            return refuse("a device can't suspend itself. Do it on another one of yours");
-        }
-        core.only_clients(author, "suspend or resume a device")?;
-        match suspended {
-            Some(_) => Ok(()),
-            None => core.only_beyond_doubt(author),
-        }
+    pub(super) fn may_suspend(&self, core: &Core, author: DeviceId, id: DeviceId) -> Result<()> {
+        core.access.not_the_gateway(id)?;
+        not_itself(author, id)?;
+        core.beyond_doubt(author)
     }
 
     pub(super) fn follow_suspensions(&self, core: &mut Core, before: &BTreeSet<DeviceId>) {

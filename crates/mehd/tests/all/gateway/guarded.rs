@@ -241,31 +241,61 @@ async fn a_device_is_new_until_one_you_had_says_its_yours() {
 async fn a_thief_isnt_trusted_once_your_only_app_is_gone() {
     let net = Net::new().await;
     let laptop = net.join("laptop", DeviceKind::App).await;
-    let code = |by: &Client| {
-        let by = by.clone();
-        async move { by.post("/v1/codes", &WantCode::default()).await.unwrap() }
-    };
-    let thief = net
-        .join_with(code(&laptop).await, "thief", DeviceKind::App)
-        .await;
+    let code = laptop.post("/v1/codes", &WantCode::default()).await;
+    let thief = net.join_with(code.unwrap(), "thief", DeviceKind::App).await;
     assert!(net.is_new(&thief));
     let id = laptop.paired().device;
     says(&laptop, Op::DeviceGone { id }).await.unwrap();
     assert!(net.is_new(&thief), "nobody said it's yours");
-
-    let friend = net
-        .join_with(code(&thief).await, "friend", DeviceKind::App)
-        .await;
-    assert!(net.is_new(&friend), "it can't bring in one that's trusted");
-    let itself = says(&friend, mine(&thief)).await;
+    let itself = says(&thief, mine(&thief)).await;
     assert!(refusal(itself).contains("a code from your gateway"));
 
     let laptop = net.join("laptop", DeviceKind::App).await;
     assert!(!net.is_new(&laptop), "only you can be at the gateway");
-    for bad in [&thief, &friend] {
-        let id = bad.paired().device;
-        says(&laptop, Op::DeviceGone { id }).await.unwrap();
+    let id = thief.paired().device;
+    says(&laptop, Op::DeviceGone { id }).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_in_doubt_lets_nobody_in_or_out_but_can_leave() {
+    let net = Net::new().await;
+    let laptop = net.join("laptop", DeviceKind::App).await;
+    let worker = net.join("gpu-01", DeviceKind::Computer).await;
+    let new = net.join("desktop", DeviceKind::App).await;
+    let typed = WantCode {
+        code: Some(meh_link::pairing::Code::generate().reveal().to_owned()),
+        kind: Some(DeviceKind::App),
+    };
+    let codes = async |by: &Client| {
+        [
+            by.post::<Value>("/v1/codes", &WantCode::default()).await,
+            by.post("/v1/codes", &typed).await,
+        ]
+    };
+    for refused in codes(&new).await {
+        assert!(refusal(refused).contains("this device itself"));
     }
+    let removes = |id| Op::DeviceGone { id };
+    for asked in [
+        suspends(&laptop),
+        suspends(&worker),
+        removes(laptop.paired().device),
+        removes(worker.paired().device),
+    ] {
+        let refused = says(&new, asked).await;
+        assert!(refusal(refused).contains("this device itself"));
+    }
+    new.get::<Index>("/v1/index").await.unwrap();
+
+    says(&laptop, mine(&new)).await.unwrap();
+    for made in codes(&new).await {
+        made.unwrap();
+    }
+    says(&new, removes(worker.paired().device)).await.unwrap();
+
+    let phone = net.join("phone", DeviceKind::Phone).await;
+    assert!(net.is_new(&phone));
+    says(&phone, removes(phone.paired().device)).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

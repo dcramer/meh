@@ -13,7 +13,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        ConnectorKey, ConnectorSignIn, FinishSignIn, Lent, News, SignInStarted, SignedOut,
+        ConnectorKey, ConnectorSignIn, FinishSignIn, Lent, News, Scope, SignInStarted, SignedOut,
         StartSignIn, TakeSecrets, order,
     },
     place,
@@ -25,8 +25,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use still_open::Left;
 use tokio::task::{JoinHandle, JoinSet};
 use tracing::Instrument;
-
-const SET_UP: &str = "set up a connector";
 
 #[derive(Default)]
 pub(super) struct SigningIn {
@@ -216,7 +214,7 @@ impl Gateway {
         value: &str,
     ) -> Result<()> {
         let mut core = self.changing()?;
-        core.only_clients(device, SET_UP)?;
+        core.may(device, Scope::Admin)?;
         let own = connector_secret(connector, name);
         if value.is_empty() {
             core.new_secrets.remove(&own);
@@ -247,7 +245,7 @@ impl Gateway {
             from,
         }: TakeSecrets,
     ) -> Result<()> {
-        self.changing()?.only_clients(device, SET_UP)?;
+        self.changing()?.may(device, Scope::Admin)?;
         let taken = self.order(worker, device, order::SecretsOfFound { found });
         let taken = taken.await?;
         let mut core = self.changing()?;
@@ -279,7 +277,7 @@ impl Gateway {
     ) -> Result<SignInStarted> {
         let (url, sign_outs) = {
             let mut core = self.changing()?;
-            core.only_clients(device, SET_UP)?;
+            core.may(device, Scope::Admin)?;
             let sign_outs = core.signing_in.sign_outs(connector);
             let what = format!("started signing in to {}", core.connector_name(connector));
             self.audit(&mut core, device, &what, false);
@@ -305,7 +303,7 @@ impl Gateway {
     ) -> Result<SignedOut> {
         let ending = {
             let mut core = self.changing()?;
-            core.only_clients(device, SET_UP)?;
+            core.may(device, Scope::Admin)?;
             let kept = core.secrets.get(&connector_sign_in(connector));
             let session = kept.and_then(|kept| Session::read(&kept));
             let left = session
@@ -394,7 +392,7 @@ impl Gateway {
         sign_outs: u64,
         session: &Session,
     ) -> Result<()> {
-        self.stays(&core.moving)?;
+        core.access.is_the_gateway()?;
         if !core.index.state.connectors.contains_key(&connector) {
             return Err(sign_in::Error::Refused("that connector was removed".into()).into());
         }
@@ -412,7 +410,7 @@ impl Gateway {
     ) -> Result<Value> {
         let (workers, lent) = {
             let core = self.core();
-            core.only_clients(device, SET_UP)?;
+            core.may(device, Scope::Admin)?;
             let found = core.index.state.connectors.get(&connector);
             let found =
                 found.ok_or_else(|| GatewayError::Worker("that connector was removed".into()))?;

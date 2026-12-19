@@ -1,119 +1,59 @@
-use super::{Core, Gateway, GatewayError, Result};
+use super::{Core, Gateway, Result, shared::access::Caller};
 use axum::http::Method;
 use meh_link::{
-    api::{ForThread, Index, ProjectSource, ThreadCommand, for_worker::WorkerCommand},
-    pairing::DeviceKind,
+    api::{ForThread, Index, ProjectSource, Scope, ThreadCommand, for_worker::WorkerCommand},
     shared::Op,
 };
 use meh_proto::id::DeviceId;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Access {
-    Everything,
-    Threads,
-    Work,
-}
-
-impl Access {
-    pub fn of(kind: DeviceKind) -> Self {
-        match kind {
-            DeviceKind::Phone => Self::Threads,
-            DeviceKind::Computer => Self::Work,
-            DeviceKind::App | DeviceKind::Script => Self::Everything,
-        }
-    }
-
-    fn has_request(self, method: &Method, route: &str) -> bool {
-        let request = (method.as_str(), route);
-        match self {
-            Self::Everything => true,
-            Self::Threads => matches!(
-                request,
-                ("GET", "/v1/index")
-                    | ("GET", "/v1/news")
-                    | ("GET", "/v1/search")
-                    | ("GET", "/v1/usage")
-                    | ("GET" | "POST", "/v1/notifications")
-                    | ("POST", "/v1/here")
-                    | ("POST", "/v1/changes")
-                    | ("POST", "/v1/projects")
-                    | ("POST", "/v1/skills")
-                    | ("POST", "/v1/workers/{worker}")
-                    | ("POST", "/v1/threads")
-                    | ("POST", "/v1/threads/{thread}")
-                    | ("GET", "/v1/threads/{thread}/log")
-                    | ("GET", "/v1/threads/{thread}/events")
-                    | ("GET", "/v1/threads/{thread}/turns")
-                    | ("GET", "/v1/threads/{thread}/usage")
-                    | ("GET", "/v1/threads/{thread}/turns/{at}")
-                    | ("GET", "/v1/threads/{thread}/blobs/{blob}")
-            ),
-            Self::Work => {
-                route.starts_with("/link/")
-                    || matches!(
-                        request,
-                        ("GET", "/v1/index")
-                            | ("POST", "/v1/changes")
-                            | ("POST", "/v1/updates")
-                            | ("POST", "/v1/gateway/settle")
-                    )
-            }
-        }
-    }
-
-    fn has_change(self, author: DeviceId, op: &Op) -> bool {
-        self == Self::Everything || matches!(op, Op::DeviceGone { id } if *id == author)
-    }
-
-    fn has_source(self, from: &ProjectSource) -> bool {
-        match self {
-            Self::Everything => true,
-            Self::Work => false,
-            Self::Threads => matches!(from, ProjectSource::New(_)),
-        }
-    }
-
-    fn has_worker_command(self, command: &WorkerCommand) -> bool {
-        match self {
-            Self::Everything => true,
-            Self::Work => false,
-            Self::Threads => matches!(command, WorkerCommand::LookForNew(_)),
-        }
-    }
-
-    fn has_command(self, command: &ForThread) -> bool {
-        match self {
-            Self::Everything => true,
-            Self::Work => false,
-            Self::Threads => match command {
-                ForThread::ThreadCommand(command) => loses_no_work(command),
-                ForThread::App(_) => true,
-                ForThread::Panels(_)
-                | ForThread::Panel(_)
-                | ForThread::Fetch(_)
-                | ForThread::LookInFolder(_)
-                | ForThread::WatchFolder(_)
-                | ForThread::SeeScreens(_)
-                | ForThread::SeeScreen(_)
-                | ForThread::UseScreen(_)
-                | ForThread::UnsavedFolders(_)
-                | ForThread::SayTried(_) => false,
-            },
-        }
-    }
-
-    fn only_if(self, is_allowed: bool) -> Result<()> {
-        let why = match self {
-            _ if is_allowed => return Ok(()),
-            Self::Work => "only a client can do that. This device just runs threads",
-            _ => "a phone can only use threads and start new projects. Do this in the desktop app",
-        };
-        Err(GatewayError::Worker(why.into()))
+pub fn scopes_of(method: &Method, route: &str) -> &'static [Scope] {
+    match (method.as_str(), route) {
+        (_, route) if route.starts_with("/link/") => &[Scope::Work],
+        ("GET", "/v1/index") | ("POST", "/v1/changes") => &[Scope::Member],
+        ("POST", "/v1/updates" | "/v1/gateway/settle") => &[Scope::Admin, Scope::Work],
+        (
+            "GET",
+            "/v1/news"
+            | "/v1/search"
+            | "/v1/usage"
+            | "/v1/notifications"
+            | "/v1/threads/{thread}/log"
+            | "/v1/threads/{thread}/events"
+            | "/v1/threads/{thread}/turns"
+            | "/v1/threads/{thread}/usage"
+            | "/v1/threads/{thread}/turns/{at}"
+            | "/v1/threads/{thread}/blobs/{blob}",
+        )
+        | ("POST", "/v1/skills" | "/v1/here") => &[Scope::Read],
+        (
+            "POST",
+            "/v1/notifications"
+            | "/v1/projects"
+            | "/v1/workers/{worker}"
+            | "/v1/threads"
+            | "/v1/threads/{thread}",
+        ) => &[Scope::Operate],
+        _ => &[Scope::Admin],
     }
 }
 
-fn loses_no_work(command: &ThreadCommand) -> bool {
+fn scope_of_command(command: &ForThread) -> Scope {
+    let command = match command {
+        ForThread::ThreadCommand(command) => command,
+        ForThread::App(_) => return Scope::Operate,
+        ForThread::Panels(_)
+        | ForThread::Panel(_)
+        | ForThread::Fetch(_)
+        | ForThread::LookInFolder(_)
+        | ForThread::WatchFolder(_)
+        | ForThread::SeeScreens(_)
+        | ForThread::SeeScreen(_)
+        | ForThread::UseScreen(_)
+        | ForThread::UnsavedFolders(_)
+        | ForThread::SayTried(_) => return Scope::Admin,
+    };
     match command {
+        ThreadCommand::Archive { drop_folders } if !drop_folders.is_empty() => Scope::Admin,
         ThreadCommand::Send { .. }
         | ThreadCommand::Edit { .. }
         | ThreadCommand::Remove { .. }
@@ -130,64 +70,79 @@ fn loses_no_work(command: &ThreadCommand) -> bool {
         | ThreadCommand::Pin { .. }
         | ThreadCommand::Read { .. }
         | ThreadCommand::Unread
+        | ThreadCommand::Archive { .. }
         | ThreadCommand::Restore
-        | ThreadCommand::Keep => true,
-        ThreadCommand::Archive { drop_folders } => drop_folders.is_empty(),
+        | ThreadCommand::Keep => Scope::Operate,
         ThreadCommand::DropFolder
-        | ThreadCommand::LetRun { .. }
         | ThreadCommand::StopTrying
         | ThreadCommand::Note { .. }
-        | ThreadCommand::Delete => false,
+        | ThreadCommand::Delete => Scope::Admin,
+        ThreadCommand::LetRun { .. } => Scope::App,
+    }
+}
+
+impl Core {
+    pub(super) fn may(&self, device: DeviceId, scope: Scope) -> Result<Caller> {
+        self.access.may(self.shared.state(), device, &[scope])
+    }
+
+    pub(super) fn beyond_doubt(&self, device: DeviceId) -> Result<()> {
+        self.access.beyond_doubt(self.shared.state(), device)
+    }
+
+    pub(super) fn may_change(&self, author: DeviceId, op: &Op) -> Result<()> {
+        let leaves = matches!(op, Op::DeviceGone { id } if *id == author);
+        let scope = if leaves { Scope::Member } else { Scope::Admin };
+        self.may(author, scope).map(drop)
     }
 }
 
 impl Gateway {
-    fn access(&self, core: &Core, id: DeviceId) -> Result<Access> {
-        let device = core.shared.state().devices.get(&id);
-        let kind = device.ok_or(GatewayError::NotPaired)?.kind;
-        Ok(match id == self.0.own {
-            true => Access::Everything,
-            false => Access::of(kind),
-        })
+    pub(super) fn lets_in(&self, device: DeviceId, scopes: &[Scope]) -> Result<Caller> {
+        let core = self.core();
+        core.access.admits(core.shared.state(), device, scopes)
     }
 
-    pub(super) fn may_request(&self, device: DeviceId, method: &Method, route: &str) -> Result<()> {
-        let access = self.access(&self.core(), device)?;
-        access.only_if(access.has_request(method, route))
+    pub(super) fn may_command(&self, device: DeviceId, command: &ForThread) -> Result<Caller> {
+        self.core().may(device, scope_of_command(command))
     }
 
-    pub(super) fn may_command(&self, device: DeviceId, command: &ForThread) -> Result<()> {
-        let access = self.access(&self.core(), device)?;
-        access.only_if(access.has_command(command))
+    pub(super) fn may_add(&self, device: DeviceId, from: &ProjectSource) -> Result<Caller> {
+        let is_new = matches!(from, ProjectSource::New(_));
+        let scope = if is_new { Scope::Operate } else { Scope::Admin };
+        self.core().may(device, scope)
     }
 
-    pub(super) fn may_add(&self, device: DeviceId, from: &ProjectSource) -> Result<()> {
-        let access = self.access(&self.core(), device)?;
-        access.only_if(access.has_source(from))
+    pub(super) fn may_tell_worker(
+        &self,
+        device: DeviceId,
+        command: &WorkerCommand,
+    ) -> Result<Caller> {
+        let is_for_a_new_project = matches!(command, WorkerCommand::LookForNew(_));
+        let scope = match is_for_a_new_project {
+            true => Scope::Operate,
+            false => Scope::Admin,
+        };
+        self.core().may(device, scope)
     }
 
-    pub(super) fn may_tell_worker(&self, device: DeviceId, command: &WorkerCommand) -> Result<()> {
-        let access = self.access(&self.core(), device)?;
-        access.only_if(access.has_worker_command(command))
-    }
-
-    pub(super) fn may_change(&self, core: &Core, author: DeviceId, op: &Op) -> Result<()> {
-        let access = self.access(core, author)?;
-        access.only_if(access.has_change(author, op))
-    }
-
-    pub(super) fn may_update(&self, device: DeviceId, devices: &[DeviceId]) -> Result<()> {
-        let access = self.access(&self.core(), device)?;
+    pub(super) fn may_update(&self, device: DeviceId, devices: &[DeviceId]) -> Result<Caller> {
         let is_itself = devices.iter().all(|id| *id == device);
-        access.only_if(is_itself || access != Access::Work)
+        let scope = if is_itself {
+            Scope::Member
+        } else {
+            Scope::Admin
+        };
+        self.core().may(device, scope)
     }
 
     pub fn index_for(&self, device: DeviceId) -> Result<Index> {
         let core = self.core();
-        match self.access(&core, device)? {
-            Access::Everything | Access::Threads => Ok(core.index.clone()),
-            Access::Work => Ok(only_its_own(&core.index, device)),
-        }
+        core.may(device, Scope::Member)?;
+        Ok(match core.may(device, Scope::Read) {
+            Ok(_) => core.index.clone(),
+            Err(_) => only_its_own(&core.index, device),
+        })
     }
 }
 

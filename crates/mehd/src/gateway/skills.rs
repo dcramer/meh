@@ -12,7 +12,7 @@ use crate::{
 };
 use archive::Opened;
 use meh_link::{
-    api::{KnownSkill, KnownSkills, News, UpdateSkills, order},
+    api::{KnownSkill, KnownSkills, News, Scope, UpdateSkills, order},
     shared::State,
 };
 use meh_proto::{
@@ -551,7 +551,7 @@ impl Gateway {
     pub async fn check_skills(&self, device: DeviceId, only: Option<String>) -> Answer<()> {
         let due: Vec<_> = {
             let core = self.changing()?;
-            core.only_clients(device, "check for updates")?;
+            core.may(device, Scope::Admin)?;
             let all = core.index.state.skills.keys();
             let asked = all.filter(|its| only.as_ref().is_none_or(|only| only == *its));
             asked.cloned().collect()
@@ -598,7 +598,7 @@ impl Gateway {
     pub fn update_skills(&self, device: DeviceId, update: &UpdateSkills) -> Answer<()> {
         let UpdateSkills { repository, to } = update;
         let mut core = self.changing()?;
-        core.only_clients(device, "update skills")?;
+        core.may(device, Scope::Admin)?;
         let newest = self.0.skills.known(repository);
         let newest = newest.filter(|newest| newest.is.commit == *to);
         let Some(newest) = newest else {

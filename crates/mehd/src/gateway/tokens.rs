@@ -1,4 +1,9 @@
-use super::{Core, Gateway, GatewayError, Result, moving::Moving, receipts::Odd, secret};
+use super::{
+    Core, Gateway, GatewayError, Result,
+    receipts::Odd,
+    secret,
+    shared::access::{Moving, not_suspended},
+};
 use meh_link::{
     api::{Challenge, SignIn, Token, proof_of_key},
     concern::Concern,
@@ -24,7 +29,7 @@ impl Gateway {
         }
         let mut core = self.core();
         let device = core.shared.state().devices.get(&sign_in.device);
-        let key = match (device, &core.moving) {
+        let key = match (device, core.access.moving()) {
             (Some(device), _) => device.key,
             (None, Moving::Taking) => return Err(GatewayError::Moving(self.0.name.clone())),
             (None, _) => return Err(GatewayError::NotPaired),
@@ -32,7 +37,7 @@ impl Gateway {
         let proof = proof_of_key(self.0.own, &sign_in.challenge);
         key.verify(Purpose::SignIn, &proof, &sign_in.signature.0)
             .map_err(|_| GatewayError::NotPaired)?;
-        core.not_suspended(sign_in.device)?;
+        not_suspended(core.shared.state(), sign_in.device)?;
         if !core.used_challenges.is_new(&sign_in.challenge.0) {
             return Err(GatewayError::SignedOut);
         }

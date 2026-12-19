@@ -1,7 +1,7 @@
 use super::{Core, Gateway, Result, StoreError, adding};
 use meh_link::{
     answer::Failure,
-    api::{KnownProject, NewProject, order},
+    api::{KnownProject, NewProject, Scope, order},
 };
 use meh_proto::id::{DeviceId, ProjectId};
 
@@ -62,7 +62,7 @@ impl Gateway {
         };
         let path = self.soon(worker, self.order(worker, device, make)).await?;
         let mut core = self.changing()?;
-        core.only_clients(device, "add a project")?;
+        core.may(device, Scope::Operate)?;
         let on = core.device_name(worker);
         let what = format!("started a repository in {path} for project {id} on {on}");
         self.audit(&mut core, device, &what, false);

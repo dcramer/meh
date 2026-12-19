@@ -40,6 +40,7 @@ mod repositories;
 mod restarting;
 mod save;
 mod search;
+mod shared;
 mod sign_in;
 mod skills;
 mod store;
@@ -81,10 +82,11 @@ use meh_proto::{
     pr::{PrDetail, PrId},
     profile::Harness,
 };
-use moving::{Expecting, Moving};
+use moving::Expecting;
 use pairing::LetIn;
 use receipts::Receipts;
-use save::{Components, Step, View};
+use save::{Components, Step, View, While};
+use shared::access::Access;
 pub(crate) use sign_in::random;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -225,7 +227,7 @@ struct Core {
     chatgpts: HashMap<DeviceId, chatgpt::Attempt>,
     githubs: HashMap<DeviceId, github::Attempt>,
     signing_in: connectors::SigningIn,
-    moving: Moving,
+    access: Access,
     expecting: Option<Expecting>,
     is_proven: bool,
     offers_release: bool,
@@ -268,24 +270,6 @@ impl Core {
     fn is_worker(&self, id: DeviceId) -> bool {
         let device = self.shared.state().devices.get(&id);
         device.is_some_and(|device| device.kind == DeviceKind::Computer)
-    }
-
-    fn only_clients(&self, device: DeviceId, what: &str) -> Result<()> {
-        let device = self.shared.state().devices.get(&device);
-        if device.is_some_and(|device| device.kind != DeviceKind::Computer) {
-            return Ok(());
-        }
-        let why = format!("only a client can {what}. Open meh, then Settings");
-        Err(GatewayError::Worker(why.into()))
-    }
-
-    fn only_an_app(&self, id: DeviceId) -> Result<()> {
-        let device = self.shared.state().devices.get(&id);
-        if device.is_some_and(|device| device.kind == DeviceKind::App) {
-            return Ok(());
-        }
-        let why = "only an app can choose the gateway";
-        Err(GatewayError::Worker(why.into()))
     }
 }
 
@@ -415,7 +399,7 @@ impl Gateway {
             chatgpts: HashMap::new(),
             githubs: HashMap::new(),
             signing_in: connectors::SigningIn::default(),
-            moving: Moving::No,
+            access: Access::new(own, name.to_owned()),
             expecting: None,
             is_proven: false,
             offers_release: false,
@@ -474,7 +458,7 @@ impl Gateway {
         let gateway = Self(inner);
         together::start::show(&mut gateway.core().view());
         gateway.settle_skills(&mut gateway.core());
-        gateway.make_room_for_chats(&mut gateway.core())?;
+        gateway.make_room_for_chats(&mut gateway.core(), While::ItsTheGateway)?;
         gateway.show_sign_ins(&mut gateway.core());
         gateway.show_icons(&mut gateway.core());
         Ok(gateway)

@@ -1,4 +1,4 @@
-use super::{Core, Gateway, Result, following::Wake, together::reports};
+use super::{Core, Gateway, Result, following::Wake, save::While, together::reports};
 use crate::{log_error, now_ms};
 use meh_link::{
     api::{Listed, News, Report, ThreadCommand, ThreadNews, WorkerInfo, order},
@@ -176,7 +176,8 @@ impl Gateway {
         self.ask_for_new_tools(core);
         for (id, remote) in remotes {
             let remote = Some(remote);
-            self.decide(core, vec![Op::ProjectRemote { id, remote }])?;
+            let known = vec![Op::ProjectRemote { id, remote }];
+            self.decide(core, While::ItMoves, known)?;
         }
         Ok(())
     }

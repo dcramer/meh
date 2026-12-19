@@ -3,7 +3,10 @@ use super::{
     github::GitHub,
     kept::{Kept, Result, Source, Trouble},
 };
-use meh_link::{api::GitHubRepository, build::hex};
+use meh_link::{
+    api::{GitHubRepository, Scope},
+    build::hex,
+};
 use meh_proto::{id::DeviceId, known::Known, words::read_time};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -102,7 +105,7 @@ impl Gateway {
     ) -> Answer<Known<Vec<GitHubRepository>>> {
         let who = {
             let core = self.core();
-            core.only_clients(device, "list your repositories")?;
+            core.may(device, Scope::Admin)?;
             let github = core.index.github.clone();
             github.who.filter(|_| !github.is_over)
         };
