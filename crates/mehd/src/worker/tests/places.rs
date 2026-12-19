@@ -190,6 +190,45 @@ async fn a_held_thread_that_goes_on_with_its_own_turn_has_a_place() {
 }
 
 #[tokio::test]
+async fn a_thread_that_begins_by_itself_is_counted_even_at_the_limit() {
+    let mut bench = Bench::with_room_for(1).await;
+    let one = bench.thread("one").await;
+    bench.started().await;
+    let agent_of_one = bench.fake.0.lock().unwrap().say.clone().unwrap();
+    bench.finish().await;
+
+    let two = bench.thread("two").await;
+    bench.started().await;
+    let agent_of_two = bench.fake.0.lock().unwrap().say.clone().unwrap();
+    let three = bench.thread("three").await;
+    bench.line(|room| room.put_off().contains(&three)).await;
+
+    agent_of_one
+        .send(Output::Event(EventKind::TurnStarted))
+        .unwrap();
+    meh_testing::until(
+        async || bench.worker.summary(one).unwrap().as_stored().running,
+        |running| *running,
+    )
+    .await;
+    assert!(!bench.worker.hold_turns());
+
+    agent_of_two
+        .send(Output::Event(finished(TurnEnd::Finished)))
+        .unwrap();
+    bench.is_settled().await;
+    assert_eq!(bench.running(), 1);
+    assert!(bench.worker.summary(two).is_ok());
+    assert!(!bench.worker.hold_turns());
+    assert_eq!(bench.fake.heard(), ["send one", "send two"]);
+
+    agent_of_one
+        .send(Output::Event(finished(TurnEnd::Finished)))
+        .unwrap();
+    assert_eq!(bench.hears_next().await, "send three");
+}
+
+#[tokio::test]
 async fn a_thread_that_begins_by_itself_doesnt_wait_in_line_for_its_own_place() {
     let mut bench = Bench::with_room_for(1).await;
     let one = bench.thread("one").await;

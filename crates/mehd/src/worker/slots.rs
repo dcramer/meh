@@ -111,6 +111,11 @@ impl Slots {
         is_taken.then(|| Slot(self.clone()))
     }
 
+    pub fn count(&self) -> Slot {
+        self.0.send_modify(|room| room.running += 1);
+        Slot(self.clone())
+    }
+
     pub fn lets_keep(&self) -> bool {
         let room = self.0.borrow();
         !room.is_closed && !room.puts_off && room.running <= room.most
@@ -251,5 +256,22 @@ mod tests {
         assert!(slots.take(false).is_none());
         slots.open();
         assert!(slots.take(false).is_some());
+    }
+
+    #[test]
+    fn a_counted_turn_holds_a_place_even_above_the_limit() {
+        let one = ThreadId::made_at(1);
+        let slots = Slots::new(1);
+        let first = slots.take(false).unwrap();
+        let mut waits = Box::pin(slots.line_up(one, false).comes());
+        let extra = slots.count();
+        assert!(!slots.lets_keep());
+        assert!(!slots.close());
+        drop(first);
+        assert!(now(&mut waits).is_none(), "the extra turn fills the limit");
+        assert!(!slots.close());
+        assert!(slots.lets_keep());
+        drop(extra);
+        assert!(now(&mut waits).is_some());
     }
 }

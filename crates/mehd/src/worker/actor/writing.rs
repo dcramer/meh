@@ -214,10 +214,8 @@ impl Actor {
             EventKind::TurnStarted => {
                 self.begin_trace(&[]);
                 if self.slot.is_none() {
-                    self.slot = self.shared.slots.take(true);
-                    if self.slot.is_some() {
-                        self.waiting = None;
-                    }
+                    self.slot = Some(self.shared.slots.count());
+                    (self.waiting, self.starts_anyway) = (None, false);
                 }
             }
             EventKind::Asked { .. } => self.outlived = false,
