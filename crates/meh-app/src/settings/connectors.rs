@@ -270,6 +270,8 @@ impl Shell {
     }
 
     fn check_again(&mut self, id: ConnectorId, window: &mut Window, cx: &mut Context<Self>) {
+        self.fields.connectors.tools.may_ask_again();
+        self.learn_tools(cx);
         if !self.fields.connectors.is_busy_with(id) {
             self.try_connector_after(id, std::future::ready(Ok(())), window, cx);
         }

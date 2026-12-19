@@ -202,6 +202,7 @@ fn is_this_week(day: u64) -> bool {
 pub struct Connectors {
     worker: Worker,
     kept: Mutex<Kept>,
+    describing: Mutex<()>,
     tried: AllTried,
 }
 
@@ -214,6 +215,7 @@ impl Connectors {
             tried: AllTried::new(worker.clone()),
             worker,
             kept: Mutex::new(kept),
+            describing: Mutex::default(),
         }
     }
 
@@ -232,6 +234,42 @@ impl Connectors {
         let kept = self.kept.lock().unwrap();
         let is_described = kept.described.contains_key(&serving.key());
         matches!(serving.source, Source::Connector(_)) && !is_described
+    }
+
+    pub fn describe_what_was_saved(&self, serving: &Serving, hidden: &Hidden) -> bool {
+        let _one_at_a_time = self.describing.lock().unwrap();
+        let learned = self
+            .learned(serving)
+            .filter(|_| self.has_to_describe(serving));
+        let Some(learned) = learned else {
+            return false;
+        };
+        let described = Described::new(&learned.tools, hidden);
+        let mut kept = self.kept.lock().unwrap();
+        let key = serving.key();
+        let looked_since =
+            kept.learned.get(&key).map(|its| its.looked_ms) != Some(learned.looked_ms);
+        if looked_since {
+            return false;
+        }
+        kept.described.insert(key, described);
+        self.save(&kept);
+        true
+    }
+
+    pub fn has_saved_what_to_describe(&self, serving: &Serving) -> bool {
+        let is_saved = self
+            .kept
+            .lock()
+            .unwrap()
+            .learned
+            .contains_key(&serving.key());
+        is_saved && self.has_to_describe(serving)
+    }
+
+    #[cfg(test)]
+    pub fn forget_descriptions(&self) {
+        self.kept.lock().unwrap().described.clear();
     }
 
     pub fn era(&self, serving: &Serving) -> Option<Era> {
@@ -522,9 +560,12 @@ mod tests {
         assert!(!again.has_to_describe(&serving));
         let newer = set(0);
         assert_eq!(newer.described(&serving), None);
-        assert!(
-            newer.has_to_describe(&serving),
-            "it's looked at again when it's used"
-        );
+        assert!(newer.has_saved_what_to_describe(&serving));
+        let looked_ms = newer.use_of(&serving).looked_ms;
+        assert!(newer.describe_what_was_saved(&serving, &hidden));
+        assert!(!newer.describe_what_was_saved(&serving, &hidden), "once");
+        let again = Connectors::new(worker);
+        assert_eq!(again.described(&serving), Some(described));
+        assert_eq!(again.use_of(&serving).looked_ms, looked_ms, "nobody looked");
     }
 }

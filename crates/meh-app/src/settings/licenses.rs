@@ -2,7 +2,7 @@ use crate::{
     Confirm, Down, Up,
     look::look,
     names::{self, Named as _},
-    rows::Head,
+    rows::{Head, scrolls_by_page},
     settings::about::LICENSES,
     shell::{At, Shell},
     ui::{self, Lit as _},
@@ -114,18 +114,6 @@ impl LicenseList {
             item_ix: row,
             offset_in_item: px(0.),
         });
-    }
-
-    fn scroll_by_page(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let height = self.drawn_rows.viewport_bounds().size.height - px(40.);
-        let by = match event.keystroke.key.as_str() {
-            "pagedown" => height,
-            "pageup" => -height,
-            _ => return,
-        };
-        self.drawn_rows.scroll_by(by);
-        cx.stop_propagation();
-        cx.notify();
     }
 
     fn render_row(&mut self, row: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -268,7 +256,12 @@ impl Render for LicenseList {
                     list.scroll_to_top(chosen);
                 }
             }))
-            .capture_key_down(cx.listener(|list, event, _, cx| list.scroll_by_page(event, cx)))
+            .capture_key_down(cx.listener(|list, event, _, cx| {
+                if scrolls_by_page(&list.drawn_rows, event) {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .child(
                 div().flex_none().w_full().flex().justify_center().child(
                     div()

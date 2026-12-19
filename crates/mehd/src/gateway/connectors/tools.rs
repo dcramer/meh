@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(in crate::gateway) struct Asking {
     under_way: BTreeSet<ConnectorId>,
     refused: BTreeMap<ConnectorId, New>,
+    ahead: BTreeMap<DeviceId, BTreeMap<ConnectorId, u64>>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -25,21 +26,31 @@ struct New {
 
 impl Core {
     pub(in crate::gateway) fn nobody_looked_in_the_future(
-        &self,
+        &mut self,
         worker: DeviceId,
         info: &mut WorkerInfo,
         now: u64,
     ) {
         let before = self.index.workers.get(&worker);
+        let said_before = self.asking_for_tools.ahead.remove(&worker);
+        let said_before = said_before.unwrap_or_default();
+        let mut ahead = BTreeMap::new();
         for (id, its) in &mut info.connectors {
-            if its.looked_ms > now {
-                let before = before.and_then(|info| info.connectors.get(id));
-                let same = before.filter(|before| {
-                    before.looked_ms > 0
-                        && (&before.described, &before.server) == (&its.described, &its.server)
-                });
-                its.looked_ms = same.map_or(now, |before| before.looked_ms.min(now));
+            let (said, last) = (its.looked_ms, said_before.get(id));
+            if said <= now && last != Some(&said) {
+                continue;
             }
+            let before = before.and_then(|info| info.connectors.get(id));
+            let same = before.filter(|before| {
+                before.looked_ms > 0
+                    && last.is_none_or(|last| *last == said)
+                    && (&before.described, &before.server) == (&its.described, &its.server)
+            });
+            its.looked_ms = same.map_or(now, |before| before.looked_ms.min(now));
+            ahead.insert(*id, said);
+        }
+        if !ahead.is_empty() {
+            self.asking_for_tools.ahead.insert(worker, ahead);
         }
     }
 
@@ -363,13 +374,16 @@ mod tests {
         meh_testing::until(async || crate::now_ms(), |now| *now > first).await;
         one.has(gateway, "a", u64::MAX);
         assert_eq!(looked(&one), first, "saying it again isn't looking again");
-        let later = crate::now_ms();
+        one.has(gateway, "a", u64::MAX - 1);
+        let again = looked(&one);
+        assert!(again > first, "it looked again and found the same");
+        let later = meh_testing::until(async || crate::now_ms(), |now| *now > again).await;
         other.has(gateway, "b", later);
         assert_eq!(looked(&other), later);
         assert_eq!(gateway.core().new_tools_of(connector()).unwrap().sum, "b");
         assert_eq!(
             bench.opened_again().index().workers[&one.id].connectors[&connector()].looked_ms,
-            first
+            again
         );
     }
 

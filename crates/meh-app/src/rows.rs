@@ -10,6 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 const FIELD: Pixels = px(300.);
+const STAYS_IN_VIEW: Pixels = px(40.);
 pub const CORNER: Pixels = px(10.);
 pub const TWO_LINES: Pixels = px(48.);
 
@@ -495,6 +496,17 @@ pub fn segment(
         .hover(|style| style.text_color(look.text))
         .ring(look.focus)
         .child(ui::steady(words, on))
+}
+
+pub fn scrolls_by_page(list: &ListState, event: &KeyDownEvent) -> bool {
+    let page = list.viewport_bounds().size.height - STAYS_IN_VIEW;
+    let by = match event.keystroke.key.as_str() {
+        "pagedown" => page,
+        "pageup" => -page,
+        _ => return false,
+    };
+    list.scroll_by(by);
+    true
 }
 
 pub fn needs_you(cx: &App) -> Div {

@@ -205,7 +205,8 @@ draw. With an older gateway they say that nothing is listed yet, and start with 
 ### What a connector's tools do
 
 A worker describes the tools when a server lists them, without the connector's keys and never longer than its limits, and
-reports only a `sum` of that. The gateway asks for the rest once, from the device that `place::looked_at_its_tools` names,
+reports only a `sum` of that. After an update it describes the ones it had saved, once it has their keys, without starting
+a server. The gateway asks for the rest once, from the device that `place::looked_at_its_tools` names,
 and keeps it until the connector goes or its address changes. `gateway/connectors/tools.rs` asks, and
 `components/connectors.rs` keeps. An app shows it with the same `looked_at_its_tools`.
 

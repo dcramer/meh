@@ -1,6 +1,6 @@
 use crate::{
     Confirm, Down, Up,
-    rows::{CORNER, Head, Row, group, segment, segments},
+    rows::{CORNER, Head, Row, group, scrolls_by_page, segment, segments},
     settings::{page::centred, search::Search},
     shell::{At, Shell},
     ui,
@@ -122,12 +122,13 @@ impl Shell {
             .render();
         let kinds = (!kinds.is_empty()).then(|| {
             let choices = kinds.into_iter().map(|kind| {
-                segment(kind.words(), kind.words(), kind == only, cx).on_click(cx.listener(
-                    move |shell, _, _, cx| {
-                        shell.fields.connectors.tools.only = kind;
-                        cx.notify();
-                    },
-                ))
+                let pick = move |shell: &mut Self, cx: &mut Context<Self>| {
+                    shell.fields.connectors.tools.only = kind;
+                    cx.notify();
+                };
+                segment(kind.words(), kind.words(), kind == only, cx)
+                    .on_action(cx.listener(move |shell, _: &Confirm, _, cx| pick(shell, cx)))
+                    .on_click(cx.listener(move |shell, _, _, cx| pick(shell, cx)))
             });
             segments(choices.collect::<Vec<_>>(), cx)
         });
@@ -178,6 +179,13 @@ impl Shell {
                 let chosen = listed.and_then(|its| its.found.get(its.chosen?).copied());
                 if let Some(at) = chosen {
                     seen.turn(at);
+                    cx.notify();
+                }
+            }))
+            .capture_key_down(cx.listener(|shell, event, _, cx| {
+                let listed = shell.fields.connectors.tools.listed.as_ref();
+                if listed.is_some_and(|its| scrolls_by_page(&its.drawn, event)) {
+                    cx.stop_propagation();
                     cx.notify();
                 }
             }))

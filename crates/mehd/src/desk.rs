@@ -25,7 +25,9 @@ use crate::{
     doctor,
     harness::on_device,
     home::Home,
-    log_error, machine, moving,
+    log_error, machine,
+    mcp::Hidden,
+    moving,
     panels::{self, preview},
     passage::Way,
     pc,
@@ -946,6 +948,7 @@ impl Desk {
         self.0.connectors.keep_only(&servers);
         self.0.proxy.end_replaced_extensions(self);
         self.tell_connectors();
+        self.describe_what_was_saved();
         if missing.is_empty() {
             return;
         }
@@ -1391,6 +1394,34 @@ impl Desk {
         self.set_info(|info| info.connectors = used);
     }
 
+    fn describe_what_was_saved(&self) {
+        let mut all = self.all_servers();
+        all.retain(|serving| self.connectors().has_saved_what_to_describe(serving));
+        if all.is_empty() {
+            return;
+        }
+        let lent = self.0.lent.lock().unwrap().clone();
+        let hidden = |serving: Serving| {
+            let (secrets, token) = secrets_for(&serving, &lent).ok()?;
+            let hidden = Hidden::new(secrets.values(), token.as_ref());
+            Some((serving, hidden))
+        };
+        let ready: Vec<_> = all.into_iter().filter_map(hidden).collect();
+        if ready.is_empty() {
+            return;
+        }
+        let desk = self.clone();
+        meh_telemetry::blocking(move || {
+            let mut has_news = false;
+            for (serving, hidden) in ready {
+                has_news |= desk.connectors().describe_what_was_saved(&serving, &hidden);
+            }
+            if has_news {
+                desk.tell_connectors();
+            }
+        });
+    }
+
     async fn found_servers(&self) -> Result<Vec<Found>, String> {
         let places = self.places_of_the_agents();
         meh_telemetry::blocking(move || places.look())
@@ -1600,6 +1631,7 @@ impl Session {
             }),
             What::Lend(lend) => answer_now(lend, |its| {
                 desk.set_lent(its.lent);
+                desk.describe_what_was_saved();
                 worker.knows_accounts();
                 fine(())
             }),
@@ -1723,6 +1755,8 @@ fn may_note(notes: &Notes, by: &str, note: &Value) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{mcp::Listed, no_agents};
+    use meh_link::shared::{Connector, McpServer};
     use meh_proto::{
         content::Block,
         event::{Event, ModelChoice, Usage},
@@ -1771,5 +1805,57 @@ mod tests {
         };
         assert_eq!(says(false).as_deref(), Some("Fix race is done"));
         assert_eq!(says(true), None, "your next message starts it again");
+    }
+
+    #[tokio::test]
+    async fn saved_tools_are_described_once_their_keys_are_here_and_nothing_starts() {
+        let folder = meh_testing::Folder::new();
+        let desk = no_agents::desk(&folder);
+        let (id, started) = (ConnectorId::made_at(1), folder.join("started"));
+        let connector = Connector {
+            name: "Notes".into(),
+            server: McpServer::Command {
+                command: "touch".into(),
+                args: vec![started.display().to_string()],
+                secrets: vec!["NOTES_KEY".into()],
+            },
+            group: None,
+        };
+        let serving = Serving::connector(id, &connector);
+        let hello = serde_json::json!({});
+        let tool = serde_json::json!({"name": "find", "description": "As ntn-secret-1"});
+        let listed = Listed {
+            tools: vec![tool],
+            fresh_for_ms: None,
+        };
+        let connectors = desk.connectors();
+        connectors.learn(&serving, &hello, listed, &Hidden::default());
+        connectors.forget_descriptions();
+        let state = State {
+            connectors: [(id, connector)].into(),
+            ..State::default()
+        };
+        desk.set_state(state);
+        assert!(connectors.has_saved_what_to_describe(&serving));
+
+        let key = (connector_secret(id, "NOTES_KEY"), "ntn-secret-1".into());
+        desk.set_lent(Lent([key].into()));
+        desk.describe_what_was_saved();
+        let told = async || {
+            desk.0
+                .held
+                .lock()
+                .unwrap()
+                .info
+                .connectors
+                .get(&id)
+                .cloned()
+        };
+        let is_described =
+            |its: &Option<ConnectorUse>| its.as_ref().is_some_and(|its| !its.described.is_empty());
+        meh_testing::until(told, is_described).await;
+        let described = connectors.described(&serving).unwrap();
+        assert_eq!(described.tools[0].about, "As •••");
+        assert!(!started.exists());
     }
 }

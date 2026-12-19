@@ -2,6 +2,7 @@ mod page;
 
 use crate::{
     Confirm,
+    hub::Status,
     look::look,
     names::Named as _,
     rows::{Row, panel, section, section_with},
@@ -74,6 +75,10 @@ impl Seen {
             is_same && (!asked.has_failed || asked.connector == *it)
         })
     }
+
+    pub(super) fn may_ask_again(&mut self) {
+        self.asking.take_if(|asked| asked.has_failed);
+    }
 }
 
 impl Shell {
@@ -81,7 +86,13 @@ impl Shell {
         let (At::Connector(id) | At::ConnectorTools(id)) = self.at else {
             return;
         };
-        let index = &self.hub.read(cx).index;
+        let hub = self.hub.read(cx);
+        let link = hub.link.clone().filter(|_| hub.status == Status::Online);
+        let Some(link) = link else {
+            self.fields.connectors.tools.asking = None;
+            return;
+        };
+        let index = &hub.index;
         let sum = index.connector_tools.get(&id).cloned();
         let seen = &self.fields.connectors.tools;
         let Some(sum) = sum.filter(|sum| !seen.knows(id, sum)) else {
@@ -94,10 +105,6 @@ impl Shell {
         if seen.asked_for(&connector, &sum) {
             return;
         }
-        let Some(link) = self.link(cx) else {
-            self.fields.connectors.tools.asking = None;
-            return;
-        };
         let task = cx.spawn(async move |shell, cx| {
             let its = link.tools_of(id).await;
             let _ = shell.update(cx, |shell, cx| {
