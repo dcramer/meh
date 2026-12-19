@@ -4,21 +4,25 @@ severity: error
 message: >-
   A set time is too short on a busy computer and too long on any other. Wait for what should come with
   meh_testing::until or soon. That nothing comes is certain after Worker::settled or Gateway::handed_out, or after
-  something that comes later. Let time pass with meh_testing::passes. What you pretend is slow does
-  pretend_it_takes, or holds until the test lets it go.
+  something that comes later. Let time pass with meh_testing::passes, or what takes long go by with quickly, and
+  never with passes inside quickly. What you pretend is slow does pretend_it_takes, or holds until the test lets it go.
 files: ['**/tests/**/*.rs', '**/tests.rs']
 ignores:
-  - 'crates/meh-client/tests/bad_internet.rs'
   - 'crates/mehd/src/worker/tests/histories.rs'
   - 'crates/mehd/tests/all/{claude,codex,idle,offline,real}.rs'
 rule:
   kind: call_expression
   has: { field: function, regex: '(^|::)(sleep|timeout)$' }
   not:
-    inside:
-      kind: function_item
-      stopBy: end
-      follows: { kind: attribute_item, regex: 'start_paused = true' }
+    any:
+      - inside:
+          kind: function_item
+          stopBy: end
+          follows: { kind: attribute_item, regex: 'start_paused = true' }
+      - inside:
+          kind: call_expression
+          stopBy: end
+          has: { field: function, regex: '(^|::)quickly$' }
 ---
 id: unit-tests-dont-wait-a-while
 language: rust
@@ -26,8 +30,8 @@ severity: error
 message: >-
   A set time is too short on a busy computer and too long on any other. Wait for what should come with
   meh_testing::until or soon. That nothing comes is certain after Worker::settled or Gateway::handed_out, or after
-  something that comes later. Let time pass with meh_testing::passes. What you pretend is slow does
-  pretend_it_takes, or holds until the test lets it go.
+  something that comes later. Let time pass with meh_testing::passes, or what takes long go by with quickly, and
+  never with passes inside quickly. What you pretend is slow does pretend_it_takes, or holds until the test lets it go.
 rule:
   kind: call_expression
   has: { field: function, regex: '(^|::)(sleep|timeout)$' }
@@ -36,10 +40,15 @@ rule:
     stopBy: end
     has: { field: name, regex: '^tests$' }
   not:
-    inside:
-      kind: function_item
-      stopBy: end
-      follows: { kind: attribute_item, regex: 'start_paused = true' }
+    any:
+      - inside:
+          kind: function_item
+          stopBy: end
+          follows: { kind: attribute_item, regex: 'start_paused = true' }
+      - inside:
+          kind: call_expression
+          stopBy: end
+          has: { field: function, regex: '(^|::)quickly$' }
 ---
 id: page-tests-dont-wait-a-while
 language: typescript

@@ -15,18 +15,19 @@ use meh_link::{
     tls::GatewayCertificate,
 };
 use meh_proto::id::DeviceId;
+use meh_testing::{pretend_it_takes, quickly};
 use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicU32, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::watch,
-    time::{sleep, timeout},
+    time::{Instant, sleep, timeout},
 };
 use tokio_rustls::TlsAcceptor;
 
@@ -64,7 +65,7 @@ async fn news(State(seen): State<Arc<Seen>>, version: Version) -> Response {
     tokio::spawn(async move {
         let _ = out.write_all(all.as_bytes()).await;
         loop {
-            sleep(Duration::from_secs(1)).await;
+            pretend_it_takes(Duration::from_secs(1)).await;
             if out.write_all(b": here\n\n").await.is_err() {
                 return;
             }
@@ -98,7 +99,7 @@ impl futures_core::Stream for Chunks {
 
 async fn work(State(seen): State<Arc<Seen>>) -> Json<bool> {
     seen.work.fetch_add(1, Ordering::Relaxed);
-    sleep(Duration::from_secs(1)).await;
+    pretend_it_takes(Duration::from_secs(1)).await;
     Json(true)
 }
 
@@ -188,6 +189,9 @@ async fn pass_on(mut socket: TcpStream, to: String, number: u32, net: watch::Rec
     let Ok(mut gateway) = TcpStream::connect(to).await else {
         return;
     };
+    for end in [&socket, &gateway] {
+        end.set_nodelay(true).unwrap();
+    }
     let (mut up, mut down) = ([0; 4096], [0; 4096]);
     let stalled = |net: &watch::Receiver<Network>| match *net.borrow() {
         Network::StallsWhatsOpen(before) => number < before,
@@ -204,7 +208,7 @@ async fn pass_on(mut socket: TcpStream, to: String, number: u32, net: watch::Rec
                 Ok(read) if read > 0 && (stalled(&net) || *net.borrow() == Network::NoAnswers) => {}
                 Ok(read) if read > 0 => {
                     if *net.borrow() == Network::Slow {
-                        sleep(Duration::from_secs_f64(read as f64 / SLOW)).await;
+                        pretend_it_takes(Duration::from_secs_f64(read as f64 / SLOW)).await;
                     }
                     drop(socket.write_all(&down[..read]).await);
                 }
@@ -249,131 +253,152 @@ async fn index(following: &mut Following<Told>) {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn addresses_where_nothing_answers_cost_little() {
-    let gateway = Gateway::open(false).await;
-    let ((_one, one), (_two, two)) = (silent().await, silent().await);
-    let client = gateway.client(&[&one, &two, &gateway.address]);
-    let started = Instant::now();
-    assert!(client.post::<bool>("/work", &()).await.unwrap());
-    let took = started.elapsed();
-    assert!(took < Duration::from_secs(4), "{took:?}");
-    assert_eq!(client.addresses()[0], gateway.address);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn work_whose_answer_is_lost_isnt_done_twice() {
-    let gateway = Gateway::open(false).await;
-    let between = Between::open(&gateway).await;
-    let client = gateway.client(&[&between.address, &gateway.address]);
-    client.post::<bool>("/work", &()).await.unwrap();
-
-    between.network.send_replace(Network::NoAnswers);
-    let lost = client.post::<bool>("/work", &()).await.unwrap_err();
-    assert!(matches!(lost, ClientError::Lost), "{lost}");
-    assert_eq!(gateway.seen.work.load(Ordering::Relaxed), 2);
-
-    client.post::<bool>("/work", &()).await.unwrap();
-    assert_eq!(client.addresses()[0], gateway.address, "it moved on");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_hint_finds_a_new_connection_at_once_and_nobody_is_bothered() {
-    let gateway = Gateway::open(false).await;
-    let between = Between::open(&gateway).await;
-    let link = gateway.link(&[&between.address]);
-    let mut following = link.follow();
-    timeout(Duration::from_secs(5), index(&mut following))
-        .await
-        .unwrap();
-    assert_eq!(*gateway.seen.versions.lock().unwrap(), [Version::HTTP_2]);
-
-    link.look_again();
-    sleep(Duration::from_secs(1)).await;
-    let asked = gateway.seen.news.load(Ordering::Relaxed);
-    assert_eq!(asked, 1, "a connection that works is kept");
-
-    between.network.send_replace(Network::StallsWhatsOpen(1));
-    sleep(Duration::from_millis(200)).await;
-    link.look_again();
-    timeout(Duration::from_secs(5), index(&mut following))
-        .await
-        .unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_gateway_that_moved_is_found_at_the_address_someone_types() {
-    let gateway = Gateway::open(false).await;
-    let other = Gateway::open(false).await;
-    let (_old, old) = silent().await;
-    let link = gateway.link(&[&old]);
-    let mut following = link.follow();
-
-    let wrong = link.find_at(other.address.clone()).await.unwrap_err();
-    assert!(matches!(wrong, ClientError::WrongGateway { .. }), "{wrong}");
-    let nobody = link.find_at("127.0.0.1:1".into()).await.unwrap_err();
-    assert!(
-        matches!(nobody, ClientError::Unreachable { .. }),
-        "{nobody}"
-    );
-    let nonsense = link.find_at("not an address".into()).await.unwrap_err();
-    assert!(
-        matches!(nonsense, ClientError::Unreachable { .. }),
-        "{nonsense}"
-    );
-    assert_eq!(link.addresses(), std::slice::from_ref(&old));
-
-    let typed = format!(" https://{}/ ", gateway.address);
-    link.find_at(typed).await.unwrap();
-    assert_eq!(link.addresses(), [gateway.address.clone(), old]);
-    let back = async {
-        loop {
-            match following.news.recv().await {
-                Some(Told::News(News::All { .. })) => return,
-                Some(_) => {}
-                None => panic!("it stopped"),
-            }
-        }
-    };
-    timeout(Duration::from_secs(5), back).await.unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_dead_connection_is_noticed_without_a_hint() {
-    let gateway = Gateway::open(false).await;
-    let between = Between::open(&gateway).await;
-    let link = gateway.link(&[&between.address]);
-    let mut following = link.follow();
-    index(&mut following).await;
-    between.network.send_replace(Network::StallsWhatsOpen(1));
-    timeout(Duration::from_secs(30), index(&mut following))
-        .await
-        .unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_gateway_that_hangs_up_is_asked_less_and_less() {
-    let gateway = Gateway::open(true).await;
-    let link = gateway.link(&[&gateway.address]);
-    let _following = link.follow();
-    sleep(Duration::from_secs(10)).await;
-    let asked = gateway.seen.news.load(Ordering::Relaxed);
-    assert!((2..=20).contains(&asked), "{asked} times in 10 seconds");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_slow_connection_isnt_taken_for_a_dead_one() {
-    let gateway = Gateway::with(Seen {
-        padding: 900_000,
-        ..Seen::default()
+    quickly(async {
+        let gateway = Gateway::open(false).await;
+        let ((_one, one), (_two, two)) = (silent().await, silent().await);
+        let client = gateway.client(&[&one, &two, &gateway.address]);
+        let started = Instant::now();
+        assert!(client.post::<bool>("/work", &()).await.unwrap());
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(4), "{took:?}");
+        assert_eq!(client.addresses()[0], gateway.address);
     })
     .await;
-    let between = Between::open(&gateway).await;
-    between.network.send_replace(Network::Slow);
-    let link = gateway.link(&[&between.address]);
-    let mut following = link.follow();
-    timeout(Duration::from_secs(100), index(&mut following))
-        .await
-        .unwrap();
-    assert_eq!(gateway.seen.news.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn work_whose_answer_is_lost_isnt_done_twice() {
+    quickly(async {
+        let gateway = Gateway::open(false).await;
+        let between = Between::open(&gateway).await;
+        let client = gateway.client(&[&between.address, &gateway.address]);
+        client.post::<bool>("/work", &()).await.unwrap();
+
+        between.network.send_replace(Network::NoAnswers);
+        let lost = client.post::<bool>("/work", &()).await.unwrap_err();
+        assert!(matches!(lost, ClientError::Lost), "{lost}");
+        assert_eq!(gateway.seen.work.load(Ordering::Relaxed), 2);
+
+        client.post::<bool>("/work", &()).await.unwrap();
+        assert_eq!(client.addresses()[0], gateway.address, "it moved on");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_hint_finds_a_new_connection_at_once_and_nobody_is_bothered() {
+    quickly(async {
+        let gateway = Gateway::open(false).await;
+        let between = Between::open(&gateway).await;
+        let link = gateway.link(&[&between.address]);
+        let mut following = link.follow();
+        timeout(Duration::from_secs(5), index(&mut following))
+            .await
+            .unwrap();
+        assert_eq!(*gateway.seen.versions.lock().unwrap(), [Version::HTTP_2]);
+
+        link.look_again();
+        sleep(Duration::from_secs(1)).await;
+        let asked = gateway.seen.news.load(Ordering::Relaxed);
+        assert_eq!(asked, 1, "a connection that works is kept");
+
+        between.network.send_replace(Network::StallsWhatsOpen(1));
+        sleep(Duration::from_millis(200)).await;
+        link.look_again();
+        timeout(Duration::from_secs(5), index(&mut following))
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_gateway_that_moved_is_found_at_the_address_someone_types() {
+    quickly(async {
+        let gateway = Gateway::open(false).await;
+        let other = Gateway::open(false).await;
+        let (_old, old) = silent().await;
+        let link = gateway.link(&[&old]);
+        let mut following = link.follow();
+
+        let wrong = link.find_at(other.address.clone()).await.unwrap_err();
+        assert!(matches!(wrong, ClientError::WrongGateway { .. }), "{wrong}");
+        let nobody = link.find_at("127.0.0.1:1".into()).await.unwrap_err();
+        assert!(
+            matches!(nobody, ClientError::Unreachable { .. }),
+            "{nobody}"
+        );
+        let nonsense = link.find_at("not an address".into()).await.unwrap_err();
+        assert!(
+            matches!(nonsense, ClientError::Unreachable { .. }),
+            "{nonsense}"
+        );
+        assert_eq!(link.addresses(), std::slice::from_ref(&old));
+
+        let typed = format!(" https://{}/ ", gateway.address);
+        link.find_at(typed).await.unwrap();
+        assert_eq!(link.addresses(), [gateway.address.clone(), old]);
+        let back = async {
+            loop {
+                match following.news.recv().await {
+                    Some(Told::News(News::All { .. })) => return,
+                    Some(_) => {}
+                    None => panic!("it stopped"),
+                }
+            }
+        };
+        timeout(Duration::from_secs(5), back).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_dead_connection_is_noticed_without_a_hint() {
+    quickly(async {
+        let gateway = Gateway::open(false).await;
+        let between = Between::open(&gateway).await;
+        let link = gateway.link(&[&between.address]);
+        let mut following = link.follow();
+        index(&mut following).await;
+        between.network.send_replace(Network::StallsWhatsOpen(1));
+        timeout(Duration::from_secs(30), index(&mut following))
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_gateway_that_hangs_up_is_asked_less_and_less() {
+    quickly(async {
+        let gateway = Gateway::open(true).await;
+        let link = gateway.link(&[&gateway.address]);
+        let _following = link.follow();
+        sleep(Duration::from_secs(10)).await;
+        let asked = gateway.seen.news.load(Ordering::Relaxed);
+        assert!((2..=20).contains(&asked), "{asked} times in 10 seconds");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_slow_connection_isnt_taken_for_a_dead_one() {
+    quickly(async {
+        let gateway = Gateway::with(Seen {
+            padding: 900_000,
+            ..Seen::default()
+        })
+        .await;
+        let between = Between::open(&gateway).await;
+        between.network.send_replace(Network::Slow);
+        let link = gateway.link(&[&between.address]);
+        let mut following = link.follow();
+        timeout(Duration::from_secs(100), index(&mut following))
+            .await
+            .unwrap();
+        assert_eq!(gateway.seen.news.load(Ordering::Relaxed), 1);
+    })
+    .await;
 }

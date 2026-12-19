@@ -1,9 +1,11 @@
 mod disk;
 mod pretend;
+mod timeline;
 
 pub use disk::{Disk, on_a_disk_that_stalls};
 pub use pretend::Pretend;
 use std::{fmt::Debug, panic::Location, time::Duration};
+pub use timeline::{Timeline, lives_through, quickly};
 use tokio::time::{Instant, advance, pause, resume, sleep, timeout};
 
 const IS_STUCK: Duration = Duration::from_secs(60);
@@ -109,13 +111,19 @@ pub async fn pretend_it_takes(time: Duration) {
 mod tests {
     use super::*;
     use std::panic::{AssertUnwindSafe, catch_unwind};
-    use tokio::{runtime::Builder, sync::mpsc::unbounded_channel};
+    use tokio::{
+        runtime::{Builder, Runtime},
+        sync::mpsc::unbounded_channel,
+    };
 
-    fn why(waits: impl Future<Output = ()>) -> String {
-        let mut clock = Builder::new_current_thread();
-        let clock = clock.enable_time().start_paused(true).build().unwrap();
-        let failed = catch_unwind(AssertUnwindSafe(|| clock.block_on(waits)));
+    pub(crate) fn why(runtime: &Runtime, waits: impl Future<Output = ()>) -> String {
+        let failed = catch_unwind(AssertUnwindSafe(|| runtime.block_on(waits)));
         *failed.unwrap_err().downcast::<String>().unwrap()
+    }
+
+    fn at_once() -> Runtime {
+        let mut runtime = Builder::new_current_thread();
+        runtime.enable_time().start_paused(true).build().unwrap()
     }
 
     #[test]
@@ -125,7 +133,9 @@ mod tests {
             looks += 1;
             looks.min(7)
         };
-        let said = why(async { assert_eq!(until(count, |looks| *looks == 8).await, 8) });
+        let said = why(&at_once(), async {
+            assert_eq!(until(count, |looks| *looks == 8).await, 8)
+        });
         assert!(said.contains("lib.rs:"), "{said}");
         assert!(said.ends_with("Last: Some(\n    7,\n)"), "{said}");
 
@@ -133,7 +143,10 @@ mod tests {
         say.send("one").unwrap();
         let mut heard = vec![];
         let mut next = async |heard: &mut Vec<_>| told.recv().await.map(|word| heard.push(word));
-        let said = why(hears(&mut heard, &mut next, |heard| heard.len() == 2));
+        let said = why(
+            &at_once(),
+            hears(&mut heard, &mut next, |heard| heard.len() == 2),
+        );
         assert!(said.contains("lib.rs:"), "{said}");
         assert!(
             said.ends_with("never came. So far: [\n    \"one\",\n]"),
@@ -141,7 +154,10 @@ mod tests {
         );
 
         drop(say);
-        let said = why(hears(&mut heard, next, |heard| heard.len() == 2));
+        let said = why(
+            &at_once(),
+            hears(&mut heard, next, |heard| heard.len() == 2),
+        );
         assert!(said.contains("ended before it came. So far: ["), "{said}");
     }
 
@@ -165,7 +181,7 @@ mod tests {
             *ticks += 1;
             Some(())
         };
-        let said = why(async { hears(&mut 0, next, |_| false).await });
+        let said = why(&at_once(), async { hears(&mut 0, next, |_| false).await });
         assert!(said.ends_with("never came. So far: 2"), "{said}");
     }
 }

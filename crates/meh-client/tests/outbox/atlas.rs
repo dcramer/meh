@@ -1,4 +1,4 @@
-use meh_client::link::Link;
+use meh_client::{link::Link, now_ms};
 use meh_link::{
     api::Index,
     client::{self, Client, Paired},
@@ -13,6 +13,7 @@ use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId, QuestionId, ThreadId},
     profile::{Account, Harness, Model},
 };
+use meh_testing::Timeline;
 use mehd::{
     adapter::{
         Agent, Capabilities, Inspected, Launch, Launcher, NotSent, NotStarted, Output, Reply,
@@ -33,19 +34,14 @@ use std::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
+    time::Duration,
 };
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _},
     net::{TcpListener, TcpStream},
-    runtime::{Handle, Runtime},
+    runtime::Handle,
     sync::{mpsc, watch},
 };
-
-#[track_caller]
-pub fn until(what: &str, mut is_so: impl FnMut() -> bool) {
-    let look = || is_so().then_some(()).ok_or(what);
-    meh_testing::blocks_until(look, Result::is_ok).unwrap();
-}
 
 pub const TAKES_LONG: &str = "Take your time";
 pub const ASKS: &str = "Ask me first";
@@ -78,7 +74,7 @@ impl Agent for Echo {
             usage: Usage::default(),
         };
         let asked = EventKind::Asked {
-            id: QuestionId::made_at(meh_client::now_ms()),
+            id: QuestionId::made_at(now_ms()),
             question: "In place?".into(),
             choices: vec!["Yes".into()],
             pick: None,
@@ -161,7 +157,7 @@ struct Line {
 
 pub struct Atlas {
     pub dir: PathBuf,
-    runtime: Runtime,
+    time: Timeline,
     gateway: Gateway,
     line: watch::Sender<Line>,
     address: String,
@@ -175,6 +171,9 @@ async fn carry(from: TcpStream, to: String, mut line: watch::Receiver<Line>) {
     let Ok(there) = TcpStream::connect(to).await else {
         return;
     };
+    for end in [&from, &there] {
+        end.set_nodelay(true).unwrap();
+    }
     let (mut here_reads, mut here_writes) = from.into_split();
     let (mut there_reads, mut there_writes) = there.into_split();
     let now = line.clone();
@@ -246,7 +245,7 @@ impl Atlas {
     pub fn new() -> Self {
         let dir = std::env::temp_dir().join(format!("meh-atlas-{}", ThreadId::made_at(1)));
         std::fs::create_dir_all(dir.join("gateway")).unwrap();
-        let runtime = Runtime::new().unwrap();
+        let time = Timeline::default();
         let (line, seen) = watch::channel(Line {
             passes: Passes::All,
             connections: 0,
@@ -297,10 +296,10 @@ impl Atlas {
             }
             (gateway, app, stand_between(direct, seen).await)
         };
-        let (gateway, app, address) = runtime.block_on(set_up);
+        let (gateway, app, address) = time.block_on(set_up);
         let atlas = Self {
             dir,
-            runtime,
+            time,
             gateway,
             line,
             address,
@@ -308,12 +307,26 @@ impl Atlas {
             project,
             profile,
         };
-        until("it can run threads", || {
+        atlas.until("it can run threads", || {
             let index = atlas.gateway.index();
             let mut workers = index.workers.values();
             workers.any(|info| info.projects.contains(&project) && info.profiles.contains(&profile))
         });
         atlas
+    }
+
+    #[track_caller]
+    pub fn until(&self, what: &str, mut is_so: impl FnMut() -> bool) {
+        let look = || is_so().then_some(()).ok_or(what);
+        self.time.until(look, Result::is_ok).unwrap();
+    }
+
+    pub fn passes(&self, time: Duration) {
+        self.time.passes(time);
+    }
+
+    pub fn now_ms(&self) -> u64 {
+        now_ms() + self.time.is_ahead_by().as_millis() as u64
     }
 
     fn hang_up(&self, passes: Passes) {
@@ -342,7 +355,7 @@ impl Atlas {
     pub fn tell(&self, thread: ThreadId, command: &Value) {
         let path = format!("/v1/threads/{thread}");
         let told = self.app.post::<Value>(&path, command);
-        self.runtime.block_on(told).unwrap();
+        self.time.block_on(told).unwrap();
     }
 
     pub fn pair(&self, key: DeviceKey) -> Link {
@@ -354,16 +367,16 @@ impl Atlas {
         };
         let code = self.gateway.new_code().code.parse().unwrap();
         let pairing = client::pair(&self.address, &code, false, introduction);
-        let (paired, _) = self.runtime.block_on(pairing).unwrap();
+        let (paired, _) = self.time.block_on(pairing).unwrap();
         self.link_to(paired, key)
     }
 
     pub fn link_to(&self, paired: Paired, key: DeviceKey) -> Link {
-        Link::new(paired, key, self.runtime.handle().clone()).unwrap()
+        Link::new(paired, key, self.time.handle().clone()).unwrap()
     }
 
     pub fn handle(&self) -> &Handle {
-        self.runtime.handle()
+        self.time.handle()
     }
 
     pub fn index(&self) -> Index {
@@ -373,7 +386,7 @@ impl Atlas {
     pub fn log(&self, thread: ThreadId) -> Vec<EventKind> {
         let own = self.app.paired().device;
         let events = self.gateway.events(own, thread, 0, 1000, false);
-        let events = self.runtime.block_on(events).unwrap_or_default();
+        let events = self.time.block_on(events).unwrap_or_default();
         events.into_iter().map(|event| event.kind).collect()
     }
 

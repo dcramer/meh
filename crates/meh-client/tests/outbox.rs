@@ -1,7 +1,7 @@
 #[path = "outbox/atlas.rs"]
 mod atlas;
 
-use atlas::{ASKS, Atlas, TAKES_LONG, until};
+use atlas::{ASKS, Atlas, TAKES_LONG};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_client::{
     answers::{self, Answers},
@@ -25,10 +25,13 @@ use meh_proto::{
     thread::Doing,
 };
 use serde_json::json;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use tokio::{sync::mpsc::UnboundedReceiver, task::JoinSet};
 
-const LONG_ENOUGH_TO_SEND_IT_AGAIN_MS: u64 = 4_000;
+const LONG_ENOUGH_TO_SEND_IT_AGAIN: Duration = Duration::from_secs(4);
 
 struct App<'a> {
     atlas: &'a Atlas,
@@ -38,7 +41,6 @@ struct App<'a> {
     news: Following<Told>,
     is_online: bool,
     has_heard: bool,
-    later_ms: u64,
     outbox: Outbox,
     going: JoinSet<(MessageId, Outcome)>,
     said: Vec<Notice>,
@@ -65,7 +67,6 @@ impl<'a> App<'a> {
             index: Index::default(),
             is_online: false,
             has_heard: false,
-            later_ms: 0,
             going: JoinSet::new(),
             said: vec![],
             gone: vec![],
@@ -88,7 +89,7 @@ impl<'a> App<'a> {
     }
 
     fn goes_on(&mut self) {
-        let now = now_ms() + self.later_ms;
+        let now = self.atlas.now_ms();
         while let Ok(told) = self.news.news.try_recv() {
             self.has_heard = true;
             if let Told::News(news) = told {
@@ -120,7 +121,8 @@ impl<'a> App<'a> {
 
     #[track_caller]
     fn until(&mut self, what: &str, is_so: impl Fn(&Self) -> bool) {
-        until(what, || {
+        let atlas = self.atlas;
+        atlas.until(what, || {
             self.goes_on();
             is_so(self)
         });
@@ -134,7 +136,7 @@ impl<'a> App<'a> {
 
     fn has_nothing_to_do_later_either(&mut self) {
         self.until("it's online", |app| app.is_online);
-        self.later_ms += LONG_ENOUGH_TO_SEND_IT_AGAIN_MS;
+        self.atlas.passes(LONG_ENOUGH_TO_SEND_IT_AGAIN);
         self.goes_on();
         self.until("nothing is on its way", |app| app.going.is_empty());
     }
@@ -146,14 +148,16 @@ impl<'a> App<'a> {
     fn say_all(&mut self, thread: ThreadId, content: Vec<Block>) -> MessageId {
         let summary = &self.index.threads[&thread].summary;
         let gateway = self.link.paired().gateway;
-        let id = self.outbox.say(gateway, thread, summary, content, now_ms());
+        let id = self
+            .outbox
+            .say(gateway, thread, summary, content, self.atlas.now_ms());
         self.goes_on();
         id
     }
 
     fn start(&mut self, text: &str) -> ThreadId {
         let start = StartThread {
-            id: ThreadId::made_at(now_ms()),
+            id: ThreadId::made_at(self.atlas.now_ms()),
             on: Where::Anywhere,
             project: self.atlas.project,
             profile: self.atlas.profile,
@@ -169,7 +173,8 @@ impl<'a> App<'a> {
         };
         let (thread, gateway) = (start.id, self.link.paired().gateway);
         let worker = *self.index.workers.keys().next().unwrap();
-        self.outbox.start(gateway, start, worker, now_ms());
+        self.outbox
+            .start(gateway, start, worker, self.atlas.now_ms());
         self.goes_on();
         thread
     }
@@ -192,7 +197,10 @@ impl<'a> App<'a> {
     }
 
     fn put_away(&mut self, thread: ThreadId, command: &ThreadCommand) {
-        assert!(self.outbox.put_away(thread, command, &self.index, now_ms()));
+        assert!(
+            self.outbox
+                .put_away(thread, command, &self.index, self.atlas.now_ms())
+        );
     }
 }
 
@@ -314,7 +322,7 @@ fn a_message_waits_for_you_when_you_wrote_from_another_device_meanwhile() {
 
     let rows = app.outbox.rows(thread, &app.index, "atlas", true);
     let id = rows.iter().find(|row| row.not_sent.is_some()).unwrap().id;
-    app.outbox.send_now(id, &app.index, now_ms());
+    app.outbox.send_now(id, &app.index, atlas.now_ms());
     app.has_nothing_left();
     let all = ["First", "Tests, please", "Now the tests"];
     assert_eq!(atlas.told(thread), all);
@@ -389,7 +397,7 @@ fn a_message_far_down_the_log_is_known_to_have_arrived() {
     for _ in 0..101 {
         sent_from_another_device(&atlas, thread, "More");
     }
-    until("the log is long", || {
+    atlas.until("the log is long", || {
         atlas.index().threads[&thread].summary.seq > before + 200
     });
     let content = json!([{"type": "text", "text": "Now the tests"}]);
@@ -406,8 +414,8 @@ fn a_message_that_waits_can_be_changed_or_removed() {
     app.is_cut_off();
     let first = app.say(thread, "Use tabs");
     let second = app.say(thread, "Delete it");
-    app.outbox.reword(first, "Use spaces", now_ms());
-    app.outbox.remove(second, now_ms());
+    app.outbox.reword(first, "Use spaces", atlas.now_ms());
+    app.outbox.remove(second, atlas.now_ms());
     atlas.is_back();
     app.has_nothing_left();
     app.has_nothing_to_do_later_either();
@@ -423,11 +431,11 @@ fn what_you_remove_after_its_reply_was_lost_is_removed_there_too() {
         let id = app.say(thread, "Delete everything");
         app.until("it arrives", |_| atlas.told(thread).len() == 2);
         if is_still_going {
-            app.outbox.remove(id, now_ms());
+            app.outbox.remove(id, atlas.now_ms());
         }
         app.is_cut_off();
         if !is_still_going {
-            app.outbox.remove(id, now_ms());
+            app.outbox.remove(id, atlas.now_ms());
         }
         let kept = app.files().concat();
         assert!(!kept.contains("everything"), "{kept}");
@@ -450,7 +458,7 @@ fn a_change_made_after_its_reply_was_lost_follows_it_there() {
         atlas.lose_replies();
         let id = app.say(thread, "Delete everything");
         app.until("it arrives", |_| atlas.told(thread).len() == 2);
-        app.outbox.reword(id, "Keep everything", now_ms());
+        app.outbox.reword(id, "Keep everything", atlas.now_ms());
         app.is_cut_off();
         if quits {
             app = app.quit_and_open();
@@ -471,7 +479,7 @@ fn a_change_the_agent_was_too_quick_for_is_told_about() {
     atlas.lose_replies();
     let id = app.say(thread, "Delete everything");
     app.until("it arrives", |_| atlas.told(thread).len() == 2);
-    app.outbox.remove(id, now_ms());
+    app.outbox.remove(id, atlas.now_ms());
     app.is_cut_off();
     atlas.is_back();
     app.has_nothing_left();
@@ -488,7 +496,7 @@ fn a_change_to_a_new_thread_that_did_start_is_for_the_message_it_has_there() {
     let thread = app.start(TAKES_LONG);
     app.until("it starts", |_| atlas.told(thread).len() == 1);
     let its = app.outbox.rows(thread, &app.index, "atlas", true)[0].id;
-    app.outbox.reword(its, "Be quick", now_ms());
+    app.outbox.reword(its, "Be quick", atlas.now_ms());
     app.is_cut_off();
     atlas.is_back();
     app.has_nothing_left();
@@ -544,10 +552,10 @@ fn two_messages_edited_and_removed_while_replies_are_lost() {
     app.until("it arrives", |_| atlas.told(thread).len() == 2);
     app.is_cut_off();
     let two = app.say(thread, "Two");
-    app.outbox.reword(one, "One, changed", now_ms());
+    app.outbox.reword(one, "One, changed", atlas.now_ms());
     let mut app = app.quit_and_open();
-    app.outbox.reword(two, "Two, changed", now_ms());
-    app.outbox.remove(one, now_ms());
+    app.outbox.reword(two, "Two, changed", atlas.now_ms());
+    app.outbox.remove(one, atlas.now_ms());
     let mut app = app.quit_and_open();
     atlas.is_back();
     app.has_nothing_left();
@@ -571,7 +579,7 @@ fn an_edit_whose_own_reply_is_lost_isnt_repeated_harmfully() {
     atlas.lose_replies();
     let id = app.say(thread, "One");
     app.until("it arrives", |_| atlas.told(thread).len() == 2);
-    app.outbox.reword(id, "Changed here", now_ms());
+    app.outbox.reword(id, "Changed here", atlas.now_ms());
     app.is_cut_off();
     atlas.is_back();
     let is_edit = |kind: &EventKind| matches!(kind, EventKind::MessageEdited { .. });
@@ -588,7 +596,8 @@ fn an_edit_whose_own_reply_is_lost_isnt_repeated_harmfully() {
     );
 }
 
-struct Driven {
+struct Driven<'a> {
+    atlas: &'a Atlas,
     board: Board,
     happened: UnboundedReceiver<Happened>,
     news: Following<Told>,
@@ -596,17 +605,18 @@ struct Driven {
     said: Vec<board::Notice>,
 }
 
-impl Driven {
-    fn open(link: Link, home: &Path) -> Self {
-        Self::open_with(link, home, Outbox::open(outbox::folder(home)))
+impl<'a> Driven<'a> {
+    fn open(atlas: &'a Atlas, link: Link, home: &Path) -> Self {
+        Self::open_with(atlas, link, home, Outbox::open(outbox::folder(home)))
     }
 
-    fn open_with(link: Link, home: &Path, outbox: Outbox) -> Self {
+    fn open_with(atlas: &'a Atlas, link: Link, home: &Path, outbox: Outbox) -> Self {
         let answers = Answers::open(answers::file(home), now_ms());
         let (mut board, happened) = Board::new(outbox, answers);
         let news = link.follow();
         board.connects(link);
         Self {
+            atlas,
             board,
             happened,
             news,
@@ -617,7 +627,8 @@ impl Driven {
 
     #[track_caller]
     fn until(&mut self, what: &str, is_so: impl Fn(&Self) -> bool) {
-        until(what, || {
+        let atlas = self.atlas;
+        atlas.until(what, || {
             while let Ok(told) = self.news.news.try_recv() {
                 self.is_online = matches!(told, Told::News(_));
                 match told {
@@ -633,7 +644,7 @@ impl Driven {
     }
 }
 
-fn asked(atlas: &Atlas) -> (Driven, PathBuf, ThreadId, QuestionId) {
+fn asked(atlas: &Atlas) -> (Driven<'_>, PathBuf, ThreadId, QuestionId) {
     let mut app = App::new(atlas);
     let thread = app.start(ASKS);
     let question = |index: &Index| index.threads.get(&thread)?.summary.question;
@@ -641,7 +652,7 @@ fn asked(atlas: &Atlas) -> (Driven, PathBuf, ThreadId, QuestionId) {
     app.has_nothing_left();
     let question = question(&app.index).unwrap();
     let App { link, home, .. } = app;
-    let mut driven = Driven::open(link, &home);
+    let mut driven = Driven::open(atlas, link, &home);
     driven.until("it's online", |it| {
         it.board.index.threads.contains_key(&thread)
     });
@@ -661,7 +672,7 @@ fn an_answer_whose_reply_was_lost_is_found_in_its_thread() {
         if quits {
             let paired = driven.board.link.as_ref().unwrap().paired().clone();
             let key = DeviceKey::load_or_create(&home.join("app.key")).unwrap();
-            driven = Driven::open(atlas.link_to(paired, key), &home);
+            driven = Driven::open(&atlas, atlas.link_to(paired, key), &home);
         }
         atlas.is_back();
         driven.until("it's found", |it| !it.said.is_empty());
@@ -697,7 +708,7 @@ fn a_board_sends_what_was_written_offline_and_says_what_wasnt_sent() {
     let atlas = Atlas::new();
     let (app, thread) = with_a_thread(&atlas);
     let App { link, home, .. } = app;
-    let mut driven = Driven::open(link, &home);
+    let mut driven = Driven::open(&atlas, link, &home);
     driven.until("it's online", |it| {
         it.board.index.threads.contains_key(&thread)
     });
@@ -765,7 +776,7 @@ fn what_another_outbox_left_is_taken_over_and_never_sent_twice() {
         };
         outbox.take_over(before, now_ms()).unwrap();
     }
-    let mut driven = Driven::open_with(link, &home, outbox);
+    let mut driven = Driven::open_with(&atlas, link, &home, outbox);
     driven.until("only one is left", |it| {
         let rows = it.board.unsent(thread);
         rows.iter().any(|row| row.not_sent.is_some())
