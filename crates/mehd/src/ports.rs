@@ -14,6 +14,14 @@ use std::{
 pub const PORTS: std::ops::Range<u16> = DEFAULT_PORT..DEFAULT_PORT + 1000;
 const HANDED_ON: &str = "MEH_SOCKETS";
 
+#[cfg(target_os = "linux")]
+const KEPT_TO_ITSELF: FdFlags = FdFlags::CLOEXEC;
+#[cfg(not(target_os = "linux"))]
+const KEPT_TO_ITSELF: FdFlags = {
+    let closed_on_fork = FdFlags::from_bits_retain(2);
+    FdFlags::CLOEXEC.union(closed_on_fork)
+};
+
 static OPEN: Mutex<Vec<Open>> = Mutex::new(vec![]);
 
 struct Open {
@@ -28,8 +36,17 @@ pub fn bind(listen: &[IpAddr], port: u16) -> io::Result<Vec<TcpListener>> {
     let addresses = listen::addresses(listen, port).into_iter();
     addresses
         .filter(|address| !is_ours(address))
-        .map(TcpListener::bind)
+        .map(open_at)
         .collect()
+}
+
+fn open_at(address: SocketAddr) -> io::Result<TcpListener> {
+    kept_to_itself(TcpListener::bind(address)?)
+}
+
+fn kept_to_itself(socket: TcpListener) -> io::Result<TcpListener> {
+    fcntl_setfd(&socket, KEPT_TO_ITSELF)?;
+    Ok(socket)
 }
 
 pub fn bind_first(
@@ -62,12 +79,12 @@ pub fn listen(address: SocketAddr) -> io::Result<tokio::net::TcpListener> {
     let socket = match open.iter_mut().find(|open| open.address == address) {
         Some(open) => {
             open.is_used = true;
-            open.socket.try_clone()?
+            kept_to_itself(open.socket.try_clone()?)?
         }
         None => {
-            let socket = TcpListener::bind(address)?;
+            let socket = open_at(address)?;
             open.push(Open {
-                socket: socket.try_clone()?,
+                socket: kept_to_itself(socket.try_clone()?)?,
                 address: socket.local_addr()?,
                 is_used: true,
             });
@@ -106,8 +123,7 @@ pub fn take_what_was_handed_on() -> io::Result<()> {
     let mut sockets = vec![];
     for number in handed_to(std::process::id(), &said) {
         let socket = unsafe { OwnedFd::from_raw_fd(number) };
-        fcntl_setfd(&socket, FdFlags::CLOEXEC)?;
-        sockets.push(TcpListener::from(socket));
+        sockets.push(kept_to_itself(TcpListener::from(socket))?);
     }
     hold(sockets)
 }
@@ -136,7 +152,11 @@ fn close_every_copy(socket: TcpListener) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::Ipv4Addr;
+    use std::{
+        io::{Read, Write},
+        net::Ipv4Addr,
+        os::unix::process::CommandExt,
+    };
 
     const HERE: [IpAddr; 1] = [IpAddr::V4(Ipv4Addr::LOCALHOST)];
 
@@ -153,12 +173,23 @@ mod tests {
     }
 
     #[test]
-    fn a_port_is_free_at_once_even_if_a_program_being_started_has_a_copy() {
+    fn a_port_is_free_at_once_even_while_a_program_is_being_started() {
         let (port, mut sockets) = bind_first(&HERE, PORTS).unwrap();
-        let ours = sockets.remove(0);
-        let _its_copy = ours.try_clone().unwrap();
-        close_every_copy(ours);
-        assert!(TcpListener::bind((HERE[0], port)).is_ok());
+        let (mut starts, mut says_it_starts) = io::pipe().unwrap();
+        let (mut waits, mut goes_on) = io::pipe().unwrap();
+        let mut program = Command::new("true");
+        let before_it_runs = move || {
+            says_it_starts.write_all(b"1")?;
+            waits.read_exact(&mut [0])
+        };
+        unsafe { program.pre_exec(before_it_runs) };
+        let starting = std::thread::spawn(move || program.status());
+        starts.read_exact(&mut [0]).unwrap();
+        close_every_copy(sockets.remove(0));
+        let again = TcpListener::bind((HERE[0], port));
+        goes_on.write_all(b"1").unwrap();
+        assert!(starting.join().unwrap().unwrap().success());
+        assert!(again.is_ok(), "{again:?}");
     }
 
     #[test]
