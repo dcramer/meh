@@ -1,8 +1,5 @@
 use super::{
-    Core, Gateway, Result, StoreError,
-    save::Step,
-    store,
-    together::devices::{self, COMES_BACK_WITHIN},
+    Core, Gateway, Result, StoreError, save::Step, store, together::devices::COMES_BACK_WITHIN,
 };
 use meh_link::api::{Index, Listed, News, What, WorkerInfo};
 use meh_proto::{
@@ -75,9 +72,5 @@ impl Gateway {
             }
         };
         let _ = tokio::time::timeout(COMES_BACK_WITHIN, is_back).await;
-    }
-
-    pub fn give_up_on_restarts(&self, now_ms: u64) {
-        devices::give_up_on_restarts(&mut self.core(), now_ms);
     }
 }

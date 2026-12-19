@@ -1,7 +1,7 @@
 use super::{
-    Core, Gateway, GatewayError, Result, components::connectors, following::Wake,
-    shared::access::is_in, together::devices,
+    Core, Gateway, GatewayError, Result, following::Wake, shared::access::is_in, together::devices,
 };
+use crate::now_ms;
 use meh_link::{
     answer::{Answer, Request, read},
     api::{Lent, Order, Report, ThreadNews, What, order},
@@ -14,8 +14,12 @@ use std::{
     ops::Deref,
     time::{Duration, Instant},
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::{
+    sync::{mpsc, oneshot},
+    time::sleep,
+};
 
+const TICK: Duration = Duration::from_secs(15);
 const WORKER_SILENCE: Duration = Duration::from_secs(45);
 pub(super) const ORDER_LIMIT: Duration = Duration::from_secs(15 * 60);
 
@@ -148,10 +152,22 @@ impl Gateway {
         if core.links.all.remove(&worker).is_none() {
             return;
         }
-        devices::left(core, worker);
-        connectors::show_each(&mut core.view());
+        devices::disconnected(core, worker);
         self.0.builds_changed.notify_one();
         self.wake(core, worker, &Wake::News(ThreadNews::Offline));
+    }
+
+    pub async fn ticks(self) {
+        loop {
+            sleep(TICK).await;
+            self.drop_silent();
+            self.tick(now_ms());
+            self.look_at_ages(now_ms());
+        }
+    }
+
+    pub fn tick(&self, now_ms: u64) {
+        devices::tick(&mut self.core(), now_ms);
     }
 
     pub fn drop_silent(&self) {

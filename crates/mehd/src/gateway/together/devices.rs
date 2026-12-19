@@ -1,15 +1,28 @@
 use crate::{
-    gateway::{Core, Keep, Result, Step, View, While, components::skills, shared::devices},
+    gateway::{
+        Components, Core, Keep, Result, Step, View, While,
+        components::{connectors, skills},
+        shared::{api::Software, devices},
+    },
     now_ms,
     update::trial::REACHES_WITHIN,
 };
-use meh_link::api::{AppInfo, News, WorkerInfo};
+use meh_link::{
+    api::{AppInfo, News, WorkerInfo},
+    pairing::DeviceKind,
+};
 use meh_proto::id::DeviceId;
 use std::time::Duration;
 
 pub const COMES_BACK_WITHIN: Duration = REACHES_WITHIN.saturating_add(Duration::from_secs(60));
 
 pub fn connected(view: &mut View, worker: DeviceId) {
+    let Components {
+        agents: _,
+        connectors: _,
+        skills: _,
+        usage: _,
+    } = view.parts();
     skills::connected(view, worker);
 }
 
@@ -36,19 +49,31 @@ fn app_is(core: &mut Core, app: DeviceId, info: AppInfo) {
     also_if_unsaved(core, news, |step| devices::app_is(step, app, info));
 }
 
-pub fn left(core: &mut Core, worker: DeviceId) {
-    let Some(info) = core.view().index().workers.get(&worker).cloned() else {
-        return;
-    };
-    let info = WorkerInfo {
-        online: false,
-        gone_ms: Some(now_ms()),
-        ..info
-    };
-    worker_is(core, worker, info);
+pub fn disconnected(core: &mut Core, worker: DeviceId) {
+    let info = core.view().index().workers.get(&worker).cloned();
+    if let Some(info) = info {
+        let info = WorkerInfo {
+            online: false,
+            gone_ms: Some(now_ms()),
+            ..info
+        };
+        worker_is(core, worker, info);
+    }
+    let mut view = core.view();
+    let Components {
+        agents: _,
+        connectors: _,
+        skills: _,
+        usage: _,
+    } = view.parts();
+    connectors::show_each(&mut view);
 }
 
-pub fn give_up_on_restarts(core: &mut Core, now_ms: u64) {
+pub fn tick(core: &mut Core, now_ms: u64) {
+    give_up_on_restarts(core, now_ms);
+}
+
+fn give_up_on_restarts(core: &mut Core, now_ms: u64) {
     let longest = COMES_BACK_WITHIN.as_millis() as u64;
     let view = core.view();
     let restarting = view.index().workers.iter().filter(|(_, info)| {
@@ -66,8 +91,13 @@ pub fn give_up_on_restarts(core: &mut Core, now_ms: u64) {
     }
 }
 
-pub fn app_opened(core: &mut Core, app: DeviceId, release: String, system: String) {
+pub fn app_opened(core: &mut Core, app: DeviceId, software: Software) -> bool {
+    let Software { release, system } = software;
     let mut view = core.view();
+    let device = view.index().state.devices.get(&app);
+    if device.is_none_or(|device| device.kind == DeviceKind::Computer) {
+        return false;
+    }
     view.devices().opens(app);
     view.work(|work| work.apps_are_open(true));
     let info = AppInfo {
@@ -77,6 +107,7 @@ pub fn app_opened(core: &mut Core, app: DeviceId, release: String, system: Strin
         system,
     };
     app_is(core, app, info);
+    true
 }
 
 pub fn app_closed(core: &mut Core, app: DeviceId) {

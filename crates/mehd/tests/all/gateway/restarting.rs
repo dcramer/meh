@@ -164,9 +164,9 @@ async fn a_device_that_stays_away_is_offline_and_takes_no_messages() {
     let gateway = &remote.net.gateway;
     let gone = gateway.index().workers[&remote.worker].gone_ms.unwrap();
     let is_restarting = || gateway.index().workers[&remote.worker].update.is_restarting;
-    gateway.give_up_on_restarts(gone + 5 * 60_000);
+    gateway.tick(gone + 5 * 60_000);
     assert!(is_restarting(), "it may still roll back");
-    gateway.give_up_on_restarts(gone + 6 * 60_000 + 1);
+    gateway.tick(gone + 6 * 60_000 + 1);
     assert!(!is_restarting());
     let refused = remote.send(thread, NEXT).await.unwrap_err();
     assert_eq!(refused.to_string(), "gpu-01 is offline");

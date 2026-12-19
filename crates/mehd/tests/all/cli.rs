@@ -1,6 +1,6 @@
 use crate::place::{Place, Said};
 use meh_link::{
-    api::Index,
+    api::{Index, devices::GetIndex},
     client::{Client, Paired},
     keys::DeviceKey,
     pairing::DeviceKind,
@@ -61,7 +61,7 @@ async fn a_script_joins_as_a_device_of_its_own() {
     let device = paired.device;
     let key = DeviceKey::load_or_create(&folder.join("device.key")).unwrap();
     let client = Client::new(paired, key).unwrap();
-    let index: Index = client.get("/v1/index").await.unwrap();
+    let index: Index = client.ask(GetIndex {}).await.unwrap();
     assert_eq!(index.state.devices[&device].kind, DeviceKind::Script);
     assert_eq!(index.state.devices[&device].name, "deploy-bot");
 

@@ -179,7 +179,7 @@ impl Daemon {
                     noticing.clone().watch_notifications()
                 });
                 keep("dropping silent devices", move || {
-                    http::drop_silent(listening_to.clone())
+                    listening_to.clone().ticks()
                 });
                 let (hosting, before, its_home) = (gateway.clone(), from.clone(), home.clone());
                 let is_kept = updates.clone();

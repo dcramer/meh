@@ -1,5 +1,5 @@
 use crate::{an_agent_worked_in, place::Place};
-use meh_link::client::Client;
+use meh_link::{api::devices::GetIndex, client::Client};
 use meh_proto::id::{DeviceId, ProjectId};
 use mehd::gateway::changes::Op;
 use serde_json::{Value, json};
@@ -141,7 +141,7 @@ impl Mac {
     }
 
     async fn has(&self) -> Vec<ProjectId> {
-        let index: meh_link::api::Index = self.client.get("/v1/index").await.unwrap();
+        let index: meh_link::api::Index = self.client.ask(GetIndex {}).await.unwrap();
         index.workers[&self.worker]
             .projects
             .has

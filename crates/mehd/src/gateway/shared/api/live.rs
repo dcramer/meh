@@ -1,0 +1,147 @@
+use super::{Admitted, Listed, Routes, let_in, problem};
+use crate::gateway::{Gateway, Result, shared::access::Caller};
+use axum::{
+    extract::{Request, State},
+    http::{HeaderMap, header},
+    response::{
+        IntoResponse, Response,
+        sse::{Event, KeepAlive, Sse},
+    },
+    routing::get,
+};
+use meh_link::{
+    api::{Endpoint, endpoint::Live},
+    client::{SYSTEM, USER_AGENT},
+    release::Version,
+};
+use serde::Serialize;
+use std::{
+    convert::Infallible,
+    marker::PhantomData,
+    pin::Pin,
+    task::{Context, Poll},
+    time::Duration,
+};
+use tokio::sync::{mpsc, watch};
+use tracing::{Instrument, Span};
+
+const SIGN_OF_LIFE: Duration = Duration::from_secs(15);
+const WAITING: usize = 64;
+
+pub type Goes = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Software {
+    pub release: String,
+    pub system: String,
+}
+
+impl Software {
+    fn of(headers: &HeaderMap) -> Self {
+        let text = |name: &str| headers.get(name)?.to_str().ok();
+        let agent = text(header::USER_AGENT.as_str());
+        let release = agent.and_then(|agent| agent.strip_prefix(USER_AGENT)?.parse().ok());
+        Self {
+            release: release.map_or_else(String::new, |it: Version| it.to_string()),
+            system: text(SYSTEM).unwrap_or_default().to_owned(),
+        }
+    }
+}
+
+pub struct Listener<T> {
+    out: mpsc::Sender<Event>,
+    says: PhantomData<fn(&T)>,
+    pub software: Software,
+}
+
+impl<T: Serialize> Listener<T> {
+    pub async fn hears(&self, message: &T) -> bool {
+        self.out.send(event(message)).await.is_ok()
+    }
+
+    pub async fn leaves(&self) {
+        self.out.closed().await;
+    }
+}
+
+struct Received(mpsc::Receiver<Event>);
+
+impl futures_core::Stream for Received {
+    type Item = std::result::Result<Event, Infallible>;
+
+    fn poll_next(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.0.poll_recv(context).map(|event| event.map(Ok))
+    }
+}
+
+pub fn event(message: &impl Serialize) -> Event {
+    Event::default().data(serde_json::to_string(message).expect("messages always serialize"))
+}
+
+pub fn stream(events: mpsc::Receiver<Event>) -> Response {
+    Sse::new(Received(events))
+        .keep_alive(KeepAlive::new().interval(SIGN_OF_LIFE))
+        .into_response()
+}
+
+pub async fn listens<E, T, A>(
+    (gateway, caller, asked): (Gateway, Caller, E),
+    mut until_out: watch::Receiver<()>,
+    headers: &HeaderMap,
+    begins: impl FnOnce(Gateway, Caller, E, Listener<T>) -> A,
+) -> Result<Response>
+where
+    A: Future<Output = Result<Goes>>,
+{
+    let (out, events) = mpsc::channel(WAITING);
+    let listener = Listener {
+        out,
+        says: PhantomData,
+        software: Software::of(headers),
+    };
+    let goes = begins(gateway, caller, asked, listener).await?;
+    let until_its_out = async move {
+        tokio::select! {
+            biased;
+            _ = until_out.changed() => {}
+            () = goes => {}
+        }
+    };
+    tokio::spawn(until_its_out.in_current_span());
+    Ok(stream(events))
+}
+
+impl Routes {
+    pub fn live<E, T, F, A>(mut self, begins: F) -> Self
+    where
+        E: Endpoint<Answer = Live<T>>,
+        T: Serialize + 'static,
+        F: Fn(Gateway, Caller, E, Listener<T>) -> A + Clone + Send + Sync + 'static,
+        A: Future<Output = Result<Goes>> + Send + 'static,
+    {
+        const {
+            assert!(
+                E::SCOPE.is_for_a_device(),
+                "live is for a device that's let in"
+            )
+        };
+        let answers = move |State(gateway): State<Gateway>, request: Request| {
+            let begins = begins.clone();
+            async move {
+                Span::current().record("rpc.method", E::NAME);
+                let (parts, body) = request.into_parts();
+                let began = async {
+                    let Admitted { caller, until_out } = let_in(&gateway, &parts, &[E::SCOPE])?;
+                    let headers = parts.headers.clone();
+                    let asked: E = super::read(Request::from_parts(parts, body)).await?;
+                    listens((gateway, caller, asked), until_out, &headers, begins).await
+                };
+                began.await.unwrap_or_else(|error| problem(&error))
+            }
+        };
+        assert_eq!(E::METHOD, axum::http::Method::GET, "what's live is read");
+        self.router = self.router.route(E::PATH, get(answers));
+        self.all.push(Listed::of::<E>());
+        self
+    }
+}

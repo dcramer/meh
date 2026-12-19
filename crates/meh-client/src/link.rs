@@ -8,7 +8,9 @@ use meh_link::{
         NewestAgent, News, OfferBuilds, Offered, Open, ProjectSource, PutAway, SetSecret, Sight,
         SignInStarted, SkillsThere, StartChatGpt, StartSignIn, StartThread, TerminalChunk,
         ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, WantCode, WantSkills,
-        WhichAgent, Whose, WorkerCommand, for_thread, for_worker,
+        WhichAgent, Whose, WorkerCommand,
+        devices::{FollowNews, GetIndex},
+        for_thread, for_worker,
         icons::GetIcon,
         members::Leave,
         order,
@@ -310,7 +312,7 @@ impl Link {
         patience: &mut Patience,
         absence: &mut Absence,
     ) -> ClientError {
-        let connecting = self.client.stream::<News>("/v1/news");
+        let connecting = self.client.follow(FollowNews {});
         let mut stream = match absence.during(connecting).await {
             Ok(stream) => stream,
             Err(error) => return error,
@@ -577,7 +579,7 @@ impl Link {
     }
 
     pub fn index(&self) -> Asked<Index> {
-        self.get("/v1/index".into())
+        self.ask(GetIndex {})
     }
 
     pub fn hand_gateway_to(&self, to: DeviceId) -> Asked<Moved> {

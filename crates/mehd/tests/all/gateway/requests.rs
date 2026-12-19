@@ -55,7 +55,8 @@ async fn each_request_is_refused_without_its_scope_whatever_is_in_it() {
                 };
                 let method = it.method.clone();
                 let asked = member.carry(method, &path, HeaderMap::new(), body.into());
-                let answer = asked.await.unwrap().bytes().await.unwrap();
+                let mut answer = asked.await.unwrap();
+                let answer = answer.chunk().await.unwrap().unwrap_or_default();
                 let problem = serde_json::from_slice::<Problem>(&answer);
                 let refused = problem.is_ok_and(|it| it.code == Some(ErrorCode::Refused));
                 let what = format!("{} {kind:?} {body:?}", it.name);

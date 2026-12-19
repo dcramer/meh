@@ -4,7 +4,7 @@ use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::Method;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
-use std::{fmt::Display, str::FromStr};
+use std::{fmt::Display, marker::PhantomData, str::FromStr};
 
 pub(super) const USUAL_MOST: usize = 16 * 1024;
 
@@ -25,10 +25,23 @@ pub struct File {
     pub bytes: Bytes,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(bound = "")]
+pub struct Live<T>(#[serde(skip)] PhantomData<fn() -> T>);
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct BeforeV2 {
     pub path: String,
     pub body: Option<Value>,
+}
+
+impl BeforeV2 {
+    pub fn read_at(path: &str) -> Self {
+        Self {
+            path: path.to_owned(),
+            body: None,
+        }
+    }
 }
 
 pub trait Endpoint: Serialize + DeserializeOwned + Send + Sync + 'static + sealed::Sealed {

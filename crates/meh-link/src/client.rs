@@ -2,7 +2,7 @@ use crate::{
     api::{
         Challenge, DEFAULT_PORT, Endpoint, ErrorCode, ForThread, Moved, PairFinish, PairFinished,
         PairStart, PairStarted, Problem, SignIn, TakeIn, Token, WorkerCommand,
-        endpoint::{self, BeforeV2, File, Written},
+        endpoint::{self, BeforeV2, File, Live, Written},
         proof_of_key,
     },
     keys::{DeviceKey, PublicKey, Purpose},
@@ -607,7 +607,7 @@ impl Client {
         self.post_to(path, None, body).await
     }
 
-    async fn asks<E: Endpoint>(&self, asked: &E) -> Result<Answer> {
+    async fn asks<E: Endpoint>(&self, asked: &E) -> Result<(Answer, Arc<Way>)> {
         let Written { path, body } = endpoint::write(asked).map_err(|message| {
             let code = ErrorCode::Unreadable;
             ClientError::Refused { code, message }
@@ -624,18 +624,18 @@ impl Client {
             route: E::PATH.to_owned(),
             does: Some(E::NAME),
         };
-        Ok(self.request(&asks, body).await?.0)
+        self.request(&asks, body).await
     }
 
     pub async fn file<E: Endpoint<Answer = File>>(&self, asked: E) -> Result<File> {
-        let answer = check(self.asks(&asked).await?).await?;
+        let answer = check(self.asks(&asked).await?.0).await?;
         let mime = mime_of(&answer);
         let bytes = Bytes(answer.body().await?);
         Ok(File { mime, bytes })
     }
 
     pub async fn ask<E: Endpoint>(&self, asked: E) -> Result<E::Answer> {
-        let answer = read(self.asks(&asked).await?).await;
+        let answer = read(self.asks(&asked).await?.0).await;
         let Err(ClientError::Refused {
             code: ErrorCode::UnknownRequest,
             ..
@@ -721,7 +721,29 @@ impl Client {
     }
 
     pub async fn stream<T: DeserializeOwned>(&self, path: &str) -> Result<Stream<T>> {
-        let (answer, way) = self.request(&Asks::new(Method::GET, path), None).await?;
+        self.streams(self.request(&Asks::new(Method::GET, path), None).await?)
+            .await
+    }
+
+    pub async fn follow<E, T>(&self, asked: E) -> Result<Stream<T>>
+    where
+        E: Endpoint<Answer = Live<T>>,
+        T: DeserializeOwned,
+    {
+        let stream = self.streams(self.asks(&asked).await?).await;
+        match (stream, asked.before_v2()) {
+            (
+                Err(ClientError::Refused {
+                    code: ErrorCode::UnknownRequest,
+                    ..
+                }),
+                Some(BeforeV2 { path, .. }),
+            ) => self.stream(&path).await,
+            (stream, _) => stream,
+        }
+    }
+
+    async fn streams<T>(&self, (answer, way): (Answer, Arc<Way>)) -> Result<Stream<T>> {
         Ok(Stream {
             response: check(answer).await?.response,
             live: self.live(),

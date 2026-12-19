@@ -2,7 +2,6 @@ mod access;
 mod adding;
 mod agents;
 mod ages;
-mod apps;
 mod base;
 #[cfg(test)]
 mod bench;
@@ -57,7 +56,6 @@ use crate::{
 use ages::Ages;
 use base::{
     Board, Keep, Work,
-    board::Heard,
     secrets::{SecretId, Secrets},
 };
 use builds::Builds;
@@ -459,10 +457,6 @@ impl Gateway {
 
     pub fn index(&self) -> Index {
         self.core().index.clone()
-    }
-
-    fn news(&self) -> (Index, broadcast::Receiver<Heard>) {
-        self.core().index.follow()
     }
 
     fn audit(&self, core: &mut Core, device: DeviceId, what: &str, ongoing: bool) {

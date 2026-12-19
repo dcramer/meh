@@ -11,9 +11,12 @@ use super::{
     following::Asked,
     shared::{
         access,
-        api::{Admitted, bearer, kept_forever, let_in, problem},
+        api::{Admitted, bearer, event as sent, kept_forever, let_in, listens, problem, stream},
     },
-    together,
+    together::{
+        self,
+        news::{follow_news, get_index},
+    },
 };
 use crate::{
     moving::{self, moving_out, stepping_in},
@@ -24,12 +27,9 @@ use axum::{
     Router,
     body::Bytes as Body,
     extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, MatchedPath, Request, State},
-    http::{HeaderMap, StatusCode, Uri, Version, header, request::Parts},
+    http::{HeaderMap, StatusCode, Uri, Version, request::Parts},
     middleware::{Next, from_fn, from_fn_with_state},
-    response::{
-        IntoResponse, Response,
-        sse::{Event as Sent, KeepAlive, Sse},
-    },
+    response::{IntoResponse, Response},
     routing::{any, get, post},
 };
 use meh_link::{
@@ -37,23 +37,21 @@ use meh_link::{
     api::{
         AddProfiles, AddProject, AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ChatGptStarted,
         ConnectorUse, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
-        GitHubRepository, Index, Linked, MoveGateway, Moved, NewestAgent, News, OLDEST_API,
-        OfferBuilds, Offered, PairFinish, PairStart, Problem, Report, Scope, SetSecret, Settle,
-        SignIn, SignInStarted, SignedOut, SkillsThere, StartChatGpt, StartSignIn, StartThread,
-        TakeIn, TakeSecrets, TurnPage, UpdateDevices, WantCode, WantSkills, WhichAgent,
-        WorkerCommand,
+        GitHubRepository, Index, Linked, MoveGateway, Moved, NewestAgent, OLDEST_API, OfferBuilds,
+        Offered, PairFinish, PairStart, Problem, Report, Scope, SetSecret, Settle, SignIn,
+        SignInStarted, SignedOut, SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeIn,
+        TakeSecrets, TurnPage, UpdateDevices, WantCode, WantSkills, WhichAgent, WorkerCommand,
+        devices::{FollowNews, GetIndex},
         endpoint::File,
         icons::{GetIcon, LookForIcons},
         skills::{CheckSkills, UpdateSkills},
         tools::ConnectorTools,
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
     },
-    client::{SYSTEM, USER_AGENT},
     listen::{Guest, Limits, Strangers, encrypt},
     load::LoadReport,
     notification::ForNotifications,
     pairing::PairError,
-    release::Version as Release,
     search::{Results, Search},
     shared::{Refused, setting::CantSet},
 };
@@ -64,19 +62,16 @@ use meh_proto::{
     outline::Turn,
     pr::{PrDetail, PrId},
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
-    convert::Infallible,
     io,
     net::SocketAddr,
-    pin::Pin,
     sync::Arc,
-    task::{Context, Poll},
     time::{Duration, Instant},
 };
-use tokio::sync::{broadcast, mpsc, watch};
+use tokio::sync::{mpsc, watch};
 use tokio_rustls::TlsAcceptor;
 use tracing::{Instrument, Span, field::Empty};
 
@@ -84,7 +79,6 @@ mod extract;
 
 use extract::{Json, Path, Query};
 
-const KEEP_ALIVE: Duration = Duration::from_secs(15);
 const SMALL: usize = 16 * 1024;
 const LARGE: usize = 64 * 1024 * 1024;
 const STRANGERS: Limits = Limits {
@@ -392,8 +386,8 @@ async fn new_code(
     Ok(Json(()).into_response())
 }
 
-async fn index(State(gateway): State<Gateway>, Caller(device): Caller) -> Result<Json<Index>> {
-    gateway.index_for(device).map(Json)
+async fn index(State(gateway): State<Gateway>, Admits(caller): Admits) -> Result<Json<Index>> {
+    get_index(gateway, caller, GetIndex {}).await.map(Json)
 }
 
 async fn change(
@@ -956,79 +950,14 @@ async fn icon(
     Ok(kept_forever(&mime, bytes.0))
 }
 
-struct Received(mpsc::Receiver<Sent>);
-
-impl futures_core::Stream for Received {
-    type Item = std::result::Result<Sent, Infallible>;
-
-    fn poll_next(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.0.poll_recv(context).map(|sent| sent.map(Ok))
-    }
-}
-
-fn sent(message: &impl Serialize) -> Sent {
-    Sent::default().data(serde_json::to_string(message).expect("messages always serialize"))
-}
-
-fn stream(received: mpsc::Receiver<Sent>) -> Response {
-    Sse::new(Received(received))
-        .keep_alive(KeepAlive::new().interval(KEEP_ALIVE))
-        .into_response()
-}
-
-fn release_of(headers: &HeaderMap) -> Option<Release> {
-    let agent = headers.get(header::USER_AGENT)?.to_str().ok()?;
-    agent.strip_prefix(USER_AGENT)?.parse().ok()
-}
-
-fn system_of(headers: &HeaderMap) -> String {
-    let system = headers.get(SYSTEM).and_then(|system| system.to_str().ok());
-    system.unwrap_or_default().to_owned()
-}
-
 async fn news(
     State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    UntilRemoved(mut session): UntilRemoved,
+    Admits(caller): Admits,
+    UntilRemoved(session): UntilRemoved,
     headers: HeaderMap,
-) -> Response {
-    let (out, received) = mpsc::channel(64);
-    let open = gateway.app_opened(device, release_of(&headers), system_of(&headers));
-    tokio::spawn(async move {
-        let _open = open;
-        let follow = async {
-            loop {
-                let (index, mut news) = gateway.news();
-                if out
-                    .send(sent(&News::All {
-                        index: Box::new(index),
-                    }))
-                    .await
-                    .is_err()
-                {
-                    return;
-                }
-                loop {
-                    let news = tokio::select! {
-                        news = news.recv() => news,
-                        () = out.closed() => return,
-                    };
-                    match news {
-                        Ok((to, _)) if to.is_some_and(|to| to != device) => {}
-                        Ok((_, news)) if out.send(sent(&news)).await.is_err() => return,
-                        Ok(_) => {}
-                        Err(broadcast::error::RecvError::Lagged(_)) => break,
-                        Err(broadcast::error::RecvError::Closed) => return,
-                    }
-                }
-            }
-        };
-        tokio::select! {
-            () = follow => {}
-            _ = session.changed() => {}
-        }
-    });
-    stream(received)
+) -> Result<Response> {
+    let asked = (gateway, caller, FollowNews {});
+    listens(asked, session, &headers, follow_news).await
 }
 
 async fn events(
@@ -1195,15 +1124,6 @@ pub async fn serve(gateway: Gateway, addresses: &[SocketAddr]) -> io::Result<Vec
         tokio::spawn(async move { axum::serve(encrypted, router).await });
     }
     Ok(listening)
-}
-
-pub async fn drop_silent(gateway: Gateway) {
-    loop {
-        tokio::time::sleep(KEEP_ALIVE).await;
-        gateway.drop_silent();
-        gateway.give_up_on_restarts(crate::now_ms());
-        gateway.look_at_ages(crate::now_ms());
-    }
 }
 
 pub async fn renew_sign_ins(gateway: Gateway) {

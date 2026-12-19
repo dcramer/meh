@@ -1,10 +1,33 @@
 use super::{
-    agents::AgentsThere, connectors::ConnectorsThere, projects::ProjectsThere,
-    threads::ThreadsThere, updates::UpdateThere,
+    Index, News,
+    agents::AgentsThere,
+    connectors::ConnectorsThere,
+    endpoint::{BeforeV2, Live, endpoint},
+    projects::ProjectsThere,
+    threads::ThreadsThere,
+    updates::UpdateThere,
 };
 use meh_proto::{id::ThreadId, profile::Harness, thread::HeldBy};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetIndex {}
+
+endpoint!(GetIndex: GET "/v2/index" (), Member => Index {
+    fn before_v2(&self) -> Option<BeforeV2> {
+        Some(BeforeV2::read_at("/v1/index"))
+    }
+});
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FollowNews {}
+
+endpoint!(FollowNews: GET "/v2/news" (), Read => Live<News> {
+    fn before_v2(&self) -> Option<BeforeV2> {
+        Some(BeforeV2::read_at("/v1/news"))
+    }
+});
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

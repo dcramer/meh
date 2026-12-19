@@ -9,9 +9,11 @@ use crate::{
     update,
 };
 use meh_link::{
-    api::{BuildPart, BuildTaken, News, OfferBuilds, Offered, WorkerInfo, for_worker},
+    api::{
+        BuildPart, BuildTaken, News, OfferBuilds, Offered, WorkerInfo, devices::FollowNews,
+        for_worker,
+    },
     build::{Build, MOST_REPEATS, PART, pack},
-    client::Stream,
     pairing::Bytes,
     release::name as version_name,
 };
@@ -84,7 +86,7 @@ async fn send_directly(reach: &Reach, build: &Build, from: &Path) -> Result<()> 
 }
 
 async fn follow(reach: &Reach, id: DeviceId, sum: &str) -> Result<Option<DeviceId>> {
-    let mut news: Stream<News> = reach.stream("/v1/news").await?;
+    let mut news = reach.follow(FollowNews {}).await?;
     let (mut handout, mut info) = (None, WorkerInfo::default());
     loop {
         match news.next().await.map_err(|error| error.to_string())? {

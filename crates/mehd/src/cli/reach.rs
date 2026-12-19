@@ -5,7 +5,7 @@ use crate::{
 };
 use meh_link::{
     answer::Request,
-    api::{Endpoint, ErrorCode, Index, WorkerCommand},
+    api::{Endpoint, ErrorCode, Index, WorkerCommand, devices::GetIndex, endpoint::Live},
     client::{Client, ClientError, Paired, Stream},
     keys::DeviceKey,
     pairing::{Bytes, DeviceKind},
@@ -171,7 +171,7 @@ impl Way {
             let mut moves = 0;
             loop {
                 let client = self.client()?;
-                match client.get("/v1/index").await {
+                match client.ask(GetIndex {}).await {
                     Ok(index) => return Ok((client, index)),
                     Err(ClientError::Moved(to)) if moves < 3 => {
                         self.paired = self.paired.with(&to);
@@ -239,8 +239,12 @@ impl Reach {
         self.told(self.client.post(path, body).await)
     }
 
-    pub async fn stream<T: DeserializeOwned>(&self, path: &str) -> Result<Stream<T>> {
-        self.told(self.client.stream(path).await)
+    pub async fn follow<E, T>(&self, asked: E) -> Result<Stream<T>>
+    where
+        E: Endpoint<Answer = Live<T>>,
+        T: DeserializeOwned,
+    {
+        self.told(self.client.follow(asked).await)
     }
 
     pub async fn worker<R: Request + Into<WorkerCommand>>(

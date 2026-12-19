@@ -2,6 +2,7 @@ use meh_client::{link::Link, now_ms};
 use meh_link::{
     api::{
         Index,
+        devices::GetIndex,
         members::{ResumeDevice, SettleQuestion, SuspendDevice},
         projects::RemoveProject,
     },
@@ -240,7 +241,7 @@ fn repository(dir: &Path) -> PathBuf {
 }
 
 async fn change(app: &Client, ops: impl IntoIterator<Item = Op>) {
-    let index: Index = app.get("/v1/index").await.unwrap();
+    let index: Index = app.ask(GetIndex {}).await.unwrap();
     let changes = Signed::all(ops, index.newest, app.paired().device, app.key());
     app.post::<()>("/v1/changes", &changes).await.unwrap();
 }

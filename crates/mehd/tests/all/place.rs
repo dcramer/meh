@@ -1,5 +1,5 @@
 use meh_link::{
-    api::{Index, StartThread, ThreadCommand},
+    api::{Index, StartThread, ThreadCommand, devices::GetIndex},
     client::{Client, Paired},
     keys::DeviceKey,
     problem::{Problem, Reason},
@@ -219,12 +219,12 @@ impl Place {
     }
 
     pub async fn index(&self) -> Index {
-        self.person().get("/v1/index").await.unwrap()
+        self.person().ask(GetIndex {}).await.unwrap()
     }
 
     #[track_caller]
     pub fn until_index(&self, is_wanted: impl Fn(&Index) -> bool) -> impl Future<Output = Index> {
-        let looks = async || self.person().get::<Index>("/v1/index").await;
+        let looks = async || self.person().ask(GetIndex {}).await;
         let found = meh_testing::until(looks, move |index| index.as_ref().is_ok_and(&is_wanted));
         async { found.await.unwrap() }
     }
@@ -356,12 +356,12 @@ impl Place {
         let (folder, said) = self.join_as_script(name);
         assert_eq!(said.code, 0, "{}", said.problem);
         let client = client_in(&folder);
-        let index = client.get("/v1/index").await.unwrap();
+        let index = client.ask(GetIndex {}).await.unwrap();
         (client, index)
     }
 
     pub async fn change(&self, client: &Client, ops: impl IntoIterator<Item = Op>) {
-        let index: Index = client.get("/v1/index").await.unwrap();
+        let index: Index = client.ask(GetIndex {}).await.unwrap();
         let own = client.paired().device;
         let signed = Signed::all(ops, index.newest, own, client.key());
         client.post::<Value>("/v1/changes", &signed).await.unwrap();

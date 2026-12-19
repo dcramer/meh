@@ -292,6 +292,7 @@ The gateway answers it in `requests.rs` in its component's folder, with one of t
 | --- | --- | --- |
 | **`on`** | What the gateway does or knows | `async fn get_usage(gateway: Gateway, caller: Caller, asked: GetUsage) -> Result<UsageKept>` |
 | **`file`** | A picture or another file, which can be kept forever under that address | The same, with `File` as the answer. A client gets it with `Client::file` |
+| **`live`** | What someone gets as it happens, as server-sent events | `follow_news(gateway, caller, asked, listener) -> Result<Goes>`. What's refused comes before the first event. `Goes` runs until it ends, the client leaves or the device is out. The answer is `Live<News>`, and a client gets it with `Client::follow` |
 | **`relay`** | What it only passes on to a device | `Relay`: which device, the order, and words for the audit log. About a thread, `ThreadRelay`: the thread and the command, whose reply has to fit the answer |
 
 `on` does the rest, in `shared/api.rs`. It lets the device in before it reads anything, stays in the caller's trace, and
@@ -307,6 +308,16 @@ scope, so a function that takes one can't be called for nobody.
 that nobody answers. `MEH_WRITE_TYPES=1 cargo test -p mehd --lib the_list_has` writes the list.
 
 A new component's `routes()` goes in `together/requests.rs`.
+
+### The index and the news
+
+`together/news.rs` answers both, since they're everyone's. Each client has its own place in the last 1024 news, taken in
+the same step as the index it starts with, so nothing is missed in between. One that reads too slowly to keep its place gets
+everything again. It holds up nobody, and the gateway keeps nothing more for it.
+
+`together/devices.rs` has what follows from a connection, for every component: `connected`, `disconnected`, and `tick` for
+what only time changes, such as an update that a device didn't come back from. `tick` runs every 15 seconds, and saves
+nothing when nothing changed.
 
 `before_v2` in those braces is for a gateway that's older than `/v2`: `Client::ask` asks it that instead. A request that
 `/v1` never had doesn't need one, and then a client says that the gateway needs an update. All of it goes with `/v1`.

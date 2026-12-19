@@ -35,7 +35,7 @@ async fn asks_for_a_code_while(
     app: Client,
     happens: impl FnOnce(DeviceId) -> Op,
 ) -> StatusCode {
-    app.get::<Index>("/v1/index").await.unwrap();
+    app.ask(GetIndex {}).await.unwrap();
     let (say, body) = mpsc::channel(1);
     let device = app.paired().device;
     let asking = tokio::spawn(async move {
@@ -73,7 +73,7 @@ async fn a_request_that_was_under_way_says_what_happened_to_its_device() {
 async fn strangers_cant_take_up_every_connection() {
     let net = Net::new().await;
     let app = net.join("laptop", DeviceKind::App).await;
-    let mut news = app.stream::<News>("/v1/news").await.unwrap();
+    let mut news = app.follow(FollowNews {}).await.unwrap();
     news.next().await.unwrap();
     let mut waiting = JoinSet::new();
     for _ in 0..200 {
@@ -91,7 +91,7 @@ async fn strangers_cant_take_up_every_connection() {
     net.gateway.set(Op::Project { id, name }).unwrap();
     assert!(news.next().await.is_ok(), "who was in stays in");
     waiting.shutdown().await;
-    let asks = async || app.get::<Index>("/v1/index").await.map(drop);
+    let asks = async || app.ask(GetIndex {}).await.map(drop);
     meh_testing::until(asks, Result::is_ok).await.unwrap();
 }
 
@@ -285,7 +285,7 @@ async fn a_device_in_doubt_lets_nobody_in_or_out_but_can_leave() {
         let refused = says(&new, asked).await;
         assert!(refusal(refused).contains("this device itself"));
     }
-    new.get::<Index>("/v1/index").await.unwrap();
+    new.ask(GetIndex {}).await.unwrap();
 
     says(&laptop, mine(&new)).await.unwrap();
     for made in codes(&new).await {
@@ -314,7 +314,7 @@ async fn your_only_app_gets_a_new_key_from_the_gateway() {
     let again = net.join("laptop", DeviceKind::App).await;
     assert!(!net.is_new(&again), "the old one is in no place to say");
     says(&again, suspends(&laptop)).await.unwrap();
-    assert!(is_suspended(&laptop.get::<Index>("/v1/index").await));
+    assert!(is_suspended(&laptop.ask(GetIndex {}).await));
     says(&again, Op::DeviceGone { id }).await.unwrap();
 }
 
@@ -336,13 +336,13 @@ async fn a_suspended_device_is_out_until_its_resumed() {
     let net = Net::new().await;
     let laptop = net.join("laptop", DeviceKind::App).await;
     let desktop = net.join("desktop", DeviceKind::App).await;
-    let mut news = desktop.stream::<News>("/v1/news").await.unwrap();
+    let mut news = desktop.follow(FollowNews {}).await.unwrap();
     news.next().await.unwrap();
     let signed_before = signed(&desktop, [mine(&desktop)]).await;
     says(&laptop, suspends(&desktop)).await.unwrap();
     let ends = async { while news.next().await.is_ok() {} };
     soon(ends).await;
-    assert!(is_suspended(&desktop.get::<Index>("/v1/index").await));
+    assert!(is_suspended(&desktop.ask(GetIndex {}).await));
     let handed_on = laptop.post::<Value>("/v1/changes", &signed_before).await;
     assert!(is_suspended(&handed_on), "its signature still counts");
     assert!(
@@ -351,7 +351,7 @@ async fn a_suspended_device_is_out_until_its_resumed() {
     );
 
     says(&laptop, resumes(&desktop)).await.unwrap();
-    desktop.get::<Index>("/v1/index").await.unwrap();
+    desktop.ask(GetIndex {}).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -363,7 +363,7 @@ async fn a_suspended_worker_is_away_and_takes_no_threads() {
     assert!(net.device(&worker).takes_threads());
     says(&laptop, suspends(&worker)).await.unwrap();
     assert!(!net.device(&worker).takes_threads());
-    assert!(is_suspended(&worker.get::<Index>("/v1/index").await));
+    assert!(is_suspended(&worker.ask(GetIndex {}).await));
     net.gateway
         .set(Op::DeviceSuspended {
             id,

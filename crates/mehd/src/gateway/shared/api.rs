@@ -1,7 +1,9 @@
+mod live;
 mod relay;
 #[cfg(test)]
 mod tests;
 
+pub use live::{Goes, Listener, Software, event, listens, stream};
 pub use relay::{Relay, ThreadRelay, Words, relayed, words_for};
 
 use crate::gateway::{Gateway, GatewayError, Result, shared::access::Caller};
@@ -33,6 +35,17 @@ pub struct Listed {
     pub path: &'static str,
     pub scope: Scope,
     pub name: &'static str,
+}
+
+impl Listed {
+    fn of<E: Endpoint>() -> Self {
+        Self {
+            method: E::METHOD,
+            path: E::PATH,
+            scope: E::SCOPE,
+            name: E::NAME,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -73,12 +86,7 @@ impl Routes {
         };
         let route = on(method, answers).layer(DefaultBodyLimit::max(E::MOST));
         self.router = self.router.route(E::PATH, route);
-        self.all.push(Listed {
-            method: E::METHOD,
-            path: E::PATH,
-            scope: E::SCOPE,
-            name: E::NAME,
-        });
+        self.all.push(Listed::of::<E>());
         self
     }
 

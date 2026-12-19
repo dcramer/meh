@@ -18,7 +18,9 @@ POST   /v2/devices/{device}/suspend     admin    SuspendDevice
 POST   /v2/extensions                   admin    KeepExtension
 POST   /v2/icons/look                   admin    LookForIcons
 GET    /v2/icons/{sum}                  read     GetIcon
+GET    /v2/index                        member   GetIndex
 POST   /v2/leave                        member   Leave
+GET    /v2/news                         read     FollowNews
 DELETE /v2/profiles/{profile}           admin    RemoveProfile
 DELETE /v2/projects/{project}           admin    RemoveProject
 DELETE /v2/projects/{project}/servers/{name} admin    RemoveProjectServer

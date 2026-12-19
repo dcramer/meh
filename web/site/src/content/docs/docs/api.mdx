@@ -14,7 +14,7 @@ use too.
 | --- | --- |
 | `/v1/pair` | Once, to be let in |
 | `/v1/token` | Every 10 minutes, for a new pass |
-| `/v1/news` | Everything, then each change |
+| `/v2/news` | Everything, then each change |
 | `/v1/threads/…/events` | One thread, as it happens |
 | `/v1/threads/…/turns` | One thread, a page of turns at a time |
 | `/v1/threads/…` | To send, answer or stop |
@@ -83,6 +83,8 @@ These are there so far:
 
 | `/v2` | Has | Answers |
 | --- | --- | --- |
+| `GET /v2/index` | | [Everything at a glance](#everything-at-a-glance) |
+| `GET /v2/news` | | [The same, then each change](#everything-at-a-glance) |
 | `PUT /v2/threads/{thread}/model` | `choice` | 204 |
 | `PUT /v2/threads/{thread}/title` | `title` | 204 |
 | `PUT /v2/threads/{thread}/pinned` | `pinned` | 204 |
@@ -200,11 +202,11 @@ remove itself, and links to the gateway to do its work. Anything else is `refuse
 
 ## Everything at a glance
 
-`GET /v1/index` is one `Index`: the shared settings, every thread's summary, what each device
+`GET /v2/index` is one `Index`: the shared settings, every thread's summary, what each device
 says about itself and how busy it is, each profile's limits and [models](#which-models-there-are), each app's version and when it was last connected, the card of every pull request a thread has, and
 who's signed in to GitHub. It has the unread [notifications](#notifications) and your connectors' [icons](#icons) too.
 
-`GET /v1/news` streams the same as server-sent events, one JSON object in each. The first is
+`GET /v2/news` streams the same as server-sent events, one JSON object in each. The first is
 `{"news": "all", "index"}`. It can come again if you fall behind, and then it replaces
 everything you had. A stream that's quiet still sends a comment every 15 seconds, so connect again if you hear
 nothing for 40. After it:

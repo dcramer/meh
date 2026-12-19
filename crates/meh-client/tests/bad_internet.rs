@@ -165,7 +165,7 @@ impl Gateway {
         let app = Router::new()
             .route("/v1/challenge", post(challenge))
             .route("/v1/token", post(token))
-            .route("/v1/news", get(news))
+            .route("/v2/news", get(news))
             .route("/work", post(work).get(work))
             .route("/v1/builds", post(wants_nothing))
             .route("/v1/updates", post(updates))

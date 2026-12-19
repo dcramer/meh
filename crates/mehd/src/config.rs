@@ -4,7 +4,7 @@ use crate::{
     ports::{self, PORTS},
 };
 use meh_link::{
-    api::{DEFAULT_PORT, ErrorCode, Index},
+    api::{DEFAULT_PORT, ErrorCode, devices::GetIndex},
     client::{self, Client, ClientError, Paired},
     keys::{DeviceKey, replace_private},
     listen::addresses,
@@ -161,7 +161,7 @@ impl Config {
         let Ok(client) = Client::new(there, key) else {
             return Ok(false);
         };
-        let asked = tokio::time::timeout(ANSWERS, client.get::<Index>("/v1/index")).await;
+        let asked = tokio::time::timeout(ANSWERS, client.ask(GetIndex {})).await;
         Ok(matches!(asked, Ok(Ok(_))))
     }
 
@@ -173,7 +173,7 @@ impl Config {
         let Ok(client) = Client::new((**paired).clone(), key) else {
             return Ok(true);
         };
-        let asked = tokio::time::timeout(ANSWERS, client.get::<Index>("/v1/index")).await;
+        let asked = tokio::time::timeout(ANSWERS, client.ask(GetIndex {})).await;
         Ok(match asked {
             Err(_) => true,
             Ok(Err(error)) => matches!(

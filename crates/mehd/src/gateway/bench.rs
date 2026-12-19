@@ -1,7 +1,10 @@
 use super::{
     Components, Elsewhere, Gateway, Keep,
     agents::leftover::Leftover,
-    base::secrets::{SecretId, Secrets},
+    base::{
+        board::Heard,
+        secrets::{SecretId, Secrets},
+    },
     changes::{Change, Op, Signed, after},
     components::{agents, connectors, skills},
     handing::Handed,
@@ -30,13 +33,19 @@ use std::{
     path::{Path, PathBuf},
     sync::LazyLock,
 };
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::{broadcast::Receiver, mpsc::UnboundedReceiver};
 
 pub(super) struct Bench {
     _folder: meh_testing::Folder,
     pub(super) gateway: Gateway,
     signed: Option<Stamp>,
     github: Places,
+}
+
+impl Gateway {
+    pub(super) fn news(&self) -> (Index, Receiver<Heard>) {
+        self.with(|core| core.view().follow())
+    }
 }
 
 impl Bench {

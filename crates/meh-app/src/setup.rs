@@ -41,7 +41,7 @@ use meh_desktop::{
 use meh_link::{
     api::{
         CloneFolders, ErrorCode, FoundAccount, FoundRepository, GitHub, GitHubRepository, Index,
-        NewProject, ProjectSource, WorkerInfo, for_worker,
+        NewProject, ProjectSource, WorkerInfo, devices::GetIndex, for_worker,
     },
     client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
@@ -990,7 +990,7 @@ impl Shell {
             if !is_leaving {
                 return Ok((paired, None));
             }
-            let index = async { Client::new(paired.clone(), its_key)?.get("/v1/index").await };
+            let index = async { Client::new(paired.clone(), its_key)?.ask(GetIndex {}).await };
             let index: Index = index
                 .await
                 .map_err(|error: ClientError| error.to_string())?;

@@ -2,6 +2,7 @@ use super::{
     Core, Gateway, Result, StoreError,
     base::{
         Board, Keep, Tx, Work,
+        board::Heard,
         secrets::{self, Secrets, StagedSecrets},
     },
     changes,
@@ -23,6 +24,7 @@ use meh_link::{
     shared::{self, setting::Setting},
 };
 use meh_proto::{hlc::Stamp, id::DeviceId};
+use tokio::sync::broadcast::Receiver;
 
 pub struct Components {
     pub(super) agents: agents::State,
@@ -306,6 +308,17 @@ impl View<'_> {
             }
         }
         answer
+    }
+
+    pub fn may(&self, caller: &Caller, scope: Scope) -> bool {
+        let may = self
+            .access
+            .may(&self.board.state, caller.device(), &[scope]);
+        may.is_ok()
+    }
+
+    pub fn follow(&self) -> (Index, Receiver<Heard>) {
+        self.board.follow()
     }
 
     pub fn show(&mut self, news: News) {

@@ -1,3 +1,4 @@
+use super::news;
 use crate::gateway::{
     components::{agents, connectors, extensions, members, projects, skills, threads, usage},
     shared::{api::Routes, settings},
@@ -9,6 +10,7 @@ pub fn routes() -> Routes {
         .and(connectors::routes())
         .and(extensions::routes())
         .and(members::routes())
+        .and(news::routes())
         .and(projects::routes())
         .and(settings::routes())
         .and(skills::routes())

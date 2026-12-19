@@ -1,8 +1,6 @@
 use super::{Core, Gateway, Result, shared::access::Caller};
 use axum::http::Method;
-use meh_link::api::{
-    ForThread, Index, ProjectSource, Scope, ThreadCommand, for_worker::WorkerCommand,
-};
+use meh_link::api::{ForThread, ProjectSource, Scope, ThreadCommand, for_worker::WorkerCommand};
 use meh_proto::id::DeviceId;
 
 pub fn scopes_of(method: &Method, route: &str) -> &'static [Scope] {
@@ -127,35 +125,5 @@ impl Gateway {
             Scope::Admin
         };
         self.core().may(device, scope)
-    }
-
-    pub fn index_for(&self, device: DeviceId) -> Result<Index> {
-        let core = self.core();
-        core.may(device, Scope::Member)?;
-        Ok(match core.may(device, Scope::Read) {
-            Ok(_) => core.index.clone(),
-            Err(_) => only_its_own(&core.index, device),
-        })
-    }
-}
-
-fn only_its_own(index: &Index, worker: DeviceId) -> Index {
-    let threads = index.threads.iter();
-    let threads = threads.filter(|(_, listed)| listed.worker == worker);
-    let info = index.workers.get_key_value(&worker);
-    let handouts = index.handouts.as_ref().map(|all| {
-        let its = all.get_key_value(&worker).into_iter();
-        its.map(|(id, handout)| (*id, handout.clone())).collect()
-    });
-    Index {
-        state: index.state.clone(),
-        newest: index.newest,
-        threads: threads.map(|(id, its)| (*id, its.clone())).collect(),
-        workers: info
-            .map(|(id, info)| (*id, info.clone()))
-            .into_iter()
-            .collect(),
-        handouts,
-        ..Index::default()
     }
 }

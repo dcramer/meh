@@ -1189,7 +1189,7 @@ async fn a_device_in_a_group_reaches_no_repository_by_naming_it() {
     let github = GitHub::start().await;
     let net = Net::with_github(&github.at).await;
     let app = net.join("laptop", DeviceKind::App).await;
-    let mut news = app.stream::<News>("/v1/news").await.unwrap();
+    let mut news = app.follow(FollowNews {}).await.unwrap();
     sign_in(&github, &app, &mut news, &mut Index::default()).await;
     let by = ByHand::new(&net).await;
     let work = || Some("Work".to_owned());
@@ -1265,7 +1265,7 @@ async fn a_device_that_joins_brings_its_repositories_once() {
     let github = GitHub::start().await;
     let net = Net::with_github(&github.at).await;
     let app = net.join("laptop", DeviceKind::App).await;
-    let mut news = app.stream::<News>("/v1/news").await.unwrap();
+    let mut news = app.follow(FollowNews {}).await.unwrap();
     sign_in(&github, &app, &mut news, &mut Index::default()).await;
     let by = ByHand::new(&net).await;
     let [first, later] = [1, 2].map(ProjectId::made_at);
