@@ -640,7 +640,7 @@ test("a thread in line says how many start before it, and leads to the limit", a
 test("a page the agent shows says where it is, and opens beside the conversation", async () => {
   const { tab } = await host.open("pages");
   const cards = await tab.run<string[]>("return [...document.querySelectorAll('.card')].map((card) => card.innerText.replace(/\\s+/g, ' ').trim())");
-  assert.deepEqual(cards, ["Docs localhost:5173/docs Open", "localhost:5174 Open"]);
+  assert.deepEqual(cards, ["Docs localhost:5173/docs", "localhost:5174"]);
   await tab.run("for (const open of document.querySelectorAll('.card .actions button')) open.click()");
   const opened = (await calls(tab)).map((call) => call.call === "openPanel" && [call.name, call.detail]);
   assert.deepEqual(opened, [["page", "http://localhost:5173/docs/"], ["page", "http://localhost:5174/"]]);

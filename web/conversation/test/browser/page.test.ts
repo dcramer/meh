@@ -327,7 +327,7 @@ test("a page an agent made wears the app's theme, and changes with it", async ()
 });
 
 test("a phone runs a page in the thread's width, and offers no panel it doesn't have", async () => {
-  const opens = "return [...document.querySelectorAll('figure button')].filter((n) => n.innerText === 'Open').length";
+  const opens = "return document.querySelectorAll('figure button[aria-label^=\"Open \"]').length";
   const { tab } = await host.open("shownPages", { width: 390, platform: "mobile" });
   await tab.until(`return ${stageHeight} !== 240`);
   assert.equal(await tab.run(opens), 0);

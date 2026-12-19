@@ -214,12 +214,6 @@ export function copyButton(copy: () => void, label = "Copy"): HTMLButtonElement 
   return button;
 }
 
-export function copied(button: HTMLButtonElement, send: Send, call: Call) {
-  send(call);
-  button.textContent = "Copied";
-  setTimeout(() => (button.textContent = "Copy"), COPIED_MS);
-}
-
 export function diff(text: string): HTMLPreElement {
   const lines = text.split("\n").map((line) => {
     const file = /^(?:\+\+\+|---|diff |index )/.test(line);

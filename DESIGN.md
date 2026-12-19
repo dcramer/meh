@@ -193,8 +193,9 @@ moves what's next to it.
 
 The bigger the thing, the rounder: a button 6, a card or a picture 8, a popup 10, a page in a conversation 12.
 
-A small action everyone knows is an icon, with its name in a tooltip: copy, save, zoom, close. Once it's copied, the
-icon is a tick for a moment. Anything else says what it does in words.
+A small action everyone knows is an icon, with its name in a tooltip: open, copy, save, zoom, close. Open has the side
+panel's icon when that's where it leads, and an arrow out of a box when it leaves meh. Once something's copied, the icon
+is a tick for a moment. Anything else says what it does in words.
 
 ## Motion
 
