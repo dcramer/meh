@@ -452,6 +452,7 @@ fn read_model(model: &Value) -> Option<Model> {
             .filter_map(|e| e.as_str().map(str::to_owned))
             .collect(),
         default_effort: None,
+        is_older: false,
     })
 }
 

@@ -1,7 +1,7 @@
 use super::{Desk, Held};
 use crate::{
     adapter::{Cloud, SignIn},
-    harness::{SignOfASignIn, on_device},
+    harness::{SignOfASignIn, TAKES_A_CHATGPT_PLAN, TAKES_A_CLOUD_PROJECT, on_device},
     log_error, now_ms, search_path,
     secrets::{chatgpt_name, cloud_name, is_chatgpt, key_name, key_of},
     terminal::Start,
@@ -446,7 +446,7 @@ impl Desk {
     }
 
     pub(super) async fn try_agent_platform(&self, cloud: Cloud) -> Result<FoundAccount, String> {
-        let harness = Harness::Antigravity;
+        let harness = TAKES_A_CLOUD_PROJECT;
         self.need_agent(harness).await?;
         let folder = self.0.home.accounts().join(cloud_name(&cloud));
         std::fs::create_dir_all(&folder).map_err(say)?;
@@ -501,7 +501,7 @@ impl Desk {
             plan: Some(self.0.launcher.plan(&name)),
             ..SignIn::default()
         };
-        let harness = Harness::Codex;
+        let harness = TAKES_A_CHATGPT_PLAN;
         self.need_agent(harness).await?;
         let (_, models) = self.0.launcher.inspect(harness, &sign_in).await?;
         Ok(FoundAccount {

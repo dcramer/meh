@@ -1,6 +1,7 @@
 mod antigravity;
 mod claude_code;
 mod codex;
+mod models;
 
 use crate::{
     adapter::{
@@ -12,13 +13,19 @@ use crate::{
     processes::Environment,
 };
 use meh_link::release::Version;
-use meh_proto::{profile::Harness, skills::Skill};
+use meh_proto::{
+    profile::{Harness, Model},
+    skills::Skill,
+};
 use reqwest::{Client, RequestBuilder};
 use std::{
     io,
     path::{Path, PathBuf},
     sync::Arc,
 };
+
+pub const TAKES_A_CHATGPT_PLAN: Harness = Harness::Codex;
+pub const TAKES_A_CLOUD_PROJECT: Harness = Harness::Antigravity;
 
 pub trait OnDevice: Sync {
     fn oldest(&self) -> Version;
@@ -77,6 +84,9 @@ pub struct SignOfASignIn {
 pub trait Runs: Send + Sync {
     fn start<'a>(&'a self, shop: &'a Shop, starting: Starting) -> Reply<'a, Running, NotStarted>;
     fn inspect<'a>(&'a self, shop: &'a Shop, sign_in: &'a SignIn) -> Reply<'a, Inspected>;
+    fn mark_older(&self, models: &mut [Model]) {
+        models::mark_older_by_name(models);
+    }
     fn skills<'a>(
         &'a self,
         shop: &'a Shop,

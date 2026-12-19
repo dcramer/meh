@@ -6,60 +6,31 @@ use crate::{
     ui::{self, Weight, busy, field, text},
 };
 use gpui_kit::*;
+use meh_client::harness::{Ends, Site, about};
 use meh_link::api::for_worker;
 use meh_proto::{id::DeviceId, profile::Harness};
 
-#[derive(Clone, Copy, PartialEq)]
-pub enum Site {
-    Claude,
-    ChatGpt,
-    Google,
+fn owns(site: &Site, link: &str) -> bool {
+    let rest = link.strip_prefix("https://").unwrap_or_default();
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    site.hosts.contains(&host)
 }
 
-impl Site {
-    pub fn of(harness: Harness) -> Self {
-        match harness {
-            Harness::ClaudeCode => Self::Claude,
-            Harness::Codex => Self::ChatGpt,
-            Harness::Antigravity => Self::Google,
+fn read(site: &Site, shown: &str) -> Option<(String, Option<String>)> {
+    let links = shown.match_indices("https://");
+    let mut links = links.filter_map(|(at, _)| find_link(&shown[at..]));
+    let page = links.find(|link| owns(site, link))?;
+    match site.ends {
+        Ends::WithACodeToPaste { asked_for_with } => {
+            shown.contains(asked_for_with).then_some((page, None))
         }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Claude => "Claude",
-            Self::ChatGpt => "ChatGPT",
-            Self::Google => "Google",
-        }
-    }
-
-    fn owns(self, link: &str) -> bool {
-        let rest = link.strip_prefix("https://").unwrap_or_default();
-        let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-        match self {
-            Self::Claude => ["claude.ai", "claude.com", "platform.claude.com"].contains(&host),
-            Self::ChatGpt => host == "auth.openai.com",
-            Self::Google => host == "accounts.google.com",
-        }
-    }
-
-    fn read(self, shown: &str) -> Option<(String, Option<String>)> {
-        let links = shown.match_indices("https://");
-        let mut links = links.filter_map(|(at, _)| find_link(&shown[at..]));
-        let page = links.find(|link| self.owns(link))?;
-        match self {
-            Self::Claude => shown.contains("Paste code").then_some((page, None)),
-            Self::Google => shown
-                .contains("paste the authorization code")
-                .then_some((page, None)),
-            Self::ChatGpt => find_code(shown).map(|code| (page, Some(code))),
-        }
+        Ends::WithACodeToEnterThere => find_code(shown).map(|code| (page, Some(code))),
     }
 }
 
 pub struct Handoff {
     terminal: Entity<Terminal>,
-    site: Site,
+    site: &'static Site,
     page: Option<String>,
     code: Option<String>,
     sent: bool,
@@ -90,7 +61,7 @@ impl Shell {
 
     pub fn hand_off(
         &mut self,
-        site: Site,
+        harness: Harness,
         worker: DeviceId,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -99,20 +70,7 @@ impl Shell {
     ) {
         let Some(link) = self.link(cx) else { return };
         let profile = self.signing_in_again();
-        let command = match site {
-            Site::Claude => for_worker::SignIn {
-                harness: Harness::ClaudeCode,
-                profile,
-            },
-            Site::ChatGpt => for_worker::SignIn {
-                harness: Harness::Codex,
-                profile,
-            },
-            Site::Google => for_worker::SignIn {
-                harness: Harness::Antigravity,
-                profile,
-            },
-        };
+        let command = for_worker::SignIn { harness, profile };
         let asked = link.ask_worker(worker, command);
         self.ask_either(asked, window, cx, move |shell, id, window, cx| {
             let terminal = match id {
@@ -134,7 +92,7 @@ impl Shell {
             .detach();
             let handoff = Handoff {
                 terminal,
-                site,
+                site: &about(harness).site,
                 page: None,
                 code: None,
                 sent: false,
@@ -150,7 +108,7 @@ impl Shell {
             return;
         };
         let shown = handoff.terminal.read(cx).text_shown();
-        let Some((page, code)) = handoff.site.read(&shown) else {
+        let Some((page, code)) = read(handoff.site, &shown) else {
             return;
         };
         cx.open_url(&page);
@@ -273,7 +231,12 @@ fn find_complaint(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Site, find_complaint, find_link};
+    use super::{find_complaint, find_link};
+    use meh_proto::profile::Harness;
+
+    fn read(harness: Harness, shown: &str) -> Option<(String, Option<String>)> {
+        super::read(&super::about(harness).site, shown)
+    }
 
     #[test]
     fn a_link_is_found_even_when_its_broken_up() {
@@ -292,26 +255,32 @@ mod tests {
     fn claude_waits_for_the_whole_link() {
         let page = "https://claude.ai/oauth/authorize?code=true&client_id=9d1c&state=abc";
         let early = "Opening browser to sign in…\nhttps://claude.ai/oauth/auth";
-        assert_eq!(Site::Claude.read(early), None);
+        assert_eq!(read(Harness::ClaudeCode, early), None);
         let all =
             format!("If the browser didn't open, visit:\n{page}\n\nPaste code here if prompted > ");
-        assert_eq!(Site::Claude.read(&all), Some((page.to_owned(), None)));
+        assert_eq!(
+            read(Harness::ClaudeCode, &all),
+            Some((page.to_owned(), None))
+        );
         let elsewhere = all.replace("claude.ai", "claude.ai.evil.example");
-        assert_eq!(Site::Claude.read(&elsewhere), None);
+        assert_eq!(read(Harness::ClaudeCode, &elsewhere), None);
     }
 
     #[test]
     fn google_waits_for_a_code_to_be_pasted() {
         let page = "https://accounts.google.com/o/oauth2/auth?client_id=1&state=abc";
         let shown = format!("See https://antigravity.google/terms\n\n  {page}\n");
-        assert_eq!(Site::Google.read(&shown), None);
+        assert_eq!(read(Harness::Antigravity, &shown), None);
         let all = format!(
             "{shown}\nThen paste the authorization code, or the full URL of the page you land on, \
              and press Enter:"
         );
-        assert_eq!(Site::Google.read(&all), Some((page.to_owned(), None)));
+        assert_eq!(
+            read(Harness::Antigravity, &all),
+            Some((page.to_owned(), None))
+        );
         let elsewhere = all.replace("accounts.google.com", "accounts.google.com.evil.example");
-        assert_eq!(Site::Google.read(&elsewhere), None);
+        assert_eq!(read(Harness::Antigravity, &elsewhere), None);
     }
 
     #[test]
@@ -320,7 +289,7 @@ mod tests {
                      2. Enter this one-time code (expires in 15 minutes)\n   AB12-CD34E\n";
         let page = "https://auth.openai.com/codex/device".to_owned();
         assert_eq!(
-            Site::ChatGpt.read(codex),
+            read(Harness::Codex, codex),
             Some((page, Some("AB12-CD34E".into())))
         );
     }

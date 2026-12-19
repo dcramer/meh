@@ -1263,6 +1263,7 @@ mod tests {
             efforts: vec!["high".into()],
             default_effort: Some("high".into()),
             is_default,
+            is_older: false,
         };
         let both = [model("a", false), model("b", true)];
         let of = |bench: &Bench, models| choice(&bench.index, project, id, models);

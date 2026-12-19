@@ -1,10 +1,9 @@
-use crate::words::{self, Room, ago, clock, when};
-use meh_link::api::{Index, usage::Used};
-use meh_proto::{
-    id::ProfileId,
-    profile::{Account, Harness},
-    quota::Reading,
+use crate::{
+    harness,
+    words::{self, Room, ago, clock, when},
 };
+use meh_link::api::{Index, usage::Used};
+use meh_proto::{id::ProfileId, profile::Account, quota::Reading};
 
 const MINUTE: u64 = 60_000;
 const HOUR: u64 = 60 * MINUTE;
@@ -74,36 +73,23 @@ pub fn limits(index: &Index, id: ProfileId, past: &[Reading], now: u64) -> Limit
         account if account.pays_per_use() => {
             "Billed for what you use, with no limit of its own.".to_owned()
         }
-        Account::Subscription { .. } if profile.harness == Harness::Antigravity => {
-            "Antigravity only tells you once you've hit a limit, and when it resets. Google has said that \
-             using an account outside its own apps risks a suspension. An API key or Agent \
-             Platform doesn't."
-                .to_owned()
-        }
         Account::ChatGpt { .. } => {
             "OpenAI doesn't say how much is left of a plan your gateway is signed in to.".to_owned()
         }
-        _ => match latest.iter().map(|r| r.as_of_ms).max() {
-            None => "Its limits show here after its first reply.".to_owned(),
-            Some(as_of) => format!("As of {}. {}", ago(as_of, now), elsewhere(profile.harness)),
+        _ => match &harness::about(profile.harness).limits {
+            harness::Limits::OnlyOnceHit { about } => (*about).to_owned(),
+            harness::Limits::Reported { elsewhere } => {
+                match latest.iter().map(|r| r.as_of_ms).max() {
+                    None => "Its limits show here after its first reply.".to_owned(),
+                    Some(as_of) => format!("As of {}. {elsewhere}", ago(as_of, now)),
+                }
+            }
         },
     };
     Limits {
         windows: latest.iter().map(|reading| window(reading, now)).collect(),
         pace: latest.iter().find_map(|reading| pace(reading, past, now)),
         about,
-    }
-}
-
-fn elsewhere(harness: Harness) -> &'static str {
-    match harness {
-        Harness::ClaudeCode => {
-            "Claude on the web and on other devices uses the same limits, and shows up here after this profile's next reply."
-        }
-        Harness::Codex => {
-            "Codex on the web and on other devices uses the same limits, and shows up here after this profile's next reply."
-        }
-        Harness::Antigravity => "Antigravity on other devices uses the same limits.",
     }
 }
 
@@ -236,6 +222,7 @@ mod tests {
     use super::*;
     use crate::sidebar::tests::Bench;
     use meh_link::shared::Profile;
+    use meh_proto::profile::Harness;
 
     const NOW: u64 = 1_797_300_000_000;
 

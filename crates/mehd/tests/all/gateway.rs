@@ -203,6 +203,7 @@ impl Launcher for Echoes {
             efforts: vec!["low".into(), "high".into()],
             default_effort: Some("high".into()),
             is_default: true,
+            is_older: false,
         };
         if sign_in.as_it_is {
             let way = *self.way.lock().unwrap();

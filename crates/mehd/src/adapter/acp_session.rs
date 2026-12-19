@@ -258,6 +258,7 @@ async fn models(peer: &Peer, session: &str, options: Value) -> Result<Vec<Model>
             default_effort: current(&with_it, EFFORT),
             is_default,
             id,
+            is_older: false,
         });
     }
     Ok(models)

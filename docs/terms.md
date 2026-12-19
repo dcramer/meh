@@ -1,8 +1,8 @@
 # Staying within the makers' terms
 
 meh runs other companies' agents with people's own accounts. This is what their terms ask, how meh keeps to
-it, and what makes sure. Read it before changing anything in `crates/mehd/src/adapter`, `crates/mehd/src/install`
-or `agents/claude.mjs`. It's our reading, not legal advice. Checked on 17 December 2026.
+it, and what makes sure. Read it before changing anything in `crates/mehd/src/adapter`, `crates/mehd/src/harness`,
+`crates/mehd/src/install` or `agents/claude.mjs`. It's our reading, not legal advice. Checked on 17 December 2026.
 
 ## The short answer
 

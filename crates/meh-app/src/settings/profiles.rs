@@ -15,7 +15,13 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::{compose, limits, sidebar::Page, words};
+use meh_client::{
+    compose,
+    harness::{self, Limits},
+    limits,
+    sidebar::Page,
+    words,
+};
 use meh_link::{
     place,
     shared::{Op, Profile},
@@ -210,11 +216,16 @@ impl Shell {
                     let words = "ChatGPT doesn't tell meh what's left.";
                     row.child(ui::quiet(words, cx)).child(see)
                 }
-                Account::Subscription { .. } if profile.harness == Harness::Antigravity => {
-                    let words = "Antigravity only tells you once you've hit a limit.";
+                _ => {
+                    let words = match harness::about(profile.harness).limits {
+                        Limits::Reported { .. } => "Shown after its first reply.".to_owned(),
+                        Limits::OnlyOnceHit { .. } => {
+                            let agent = profile.harness.name();
+                            format!("{agent} only tells you once you've hit a limit.")
+                        }
+                    };
                     row.child(ui::quiet(words, cx))
                 }
-                _ => row.child(ui::quiet("Shown after its first reply.", cx)),
             }
         };
         Some(section("Limits", [row]))

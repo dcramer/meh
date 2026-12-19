@@ -1,3 +1,4 @@
+use crate::harness;
 use meh_link::shared::Profile;
 pub use meh_proto::words::{all, clock, local, tokens, when};
 use meh_proto::{
@@ -75,18 +76,15 @@ pub fn dollars(micros: u64) -> String {
     format!("${:.2}", micros as f64 / 1e6)
 }
 
-pub fn account(harness: Harness, account: &Account) -> String {
+pub fn account(of: Harness, account: &Account) -> String {
     match account {
         Account::Subscription { email, plan } => {
-            let plan = plan.as_ref().map(|plan| match harness {
-                Harness::ClaudeCode | Harness::Antigravity => plan_name(plan),
-                Harness::Codex => format!("ChatGPT {}", plan_name(plan)),
-            });
+            let its = &harness::about(of).accounts;
+            let plan = plan.as_ref();
+            let plan = plan.map(|plan| format!("{}{}", its.plan_of, plan_name(plan)));
             let parts: Vec<_> = plan.into_iter().chain(email.clone()).collect();
-            if parts.is_empty() && harness == Harness::Antigravity {
-                "Google account".into()
-            } else if parts.is_empty() {
-                "Subscription".into()
+            if parts.is_empty() {
+                its.nameless.into()
             } else {
                 parts.join(", ")
             }
@@ -112,16 +110,18 @@ pub fn account(harness: Harness, account: &Account) -> String {
     }
 }
 
-pub fn signed_in(harness: Harness, found: &Account) -> String {
-    match found {
-        Account::Subscription {
-            email: Some(email), ..
-        } => format!("Signed in as {email}"),
-        Account::Subscription { email: None, .. } if harness == Harness::Antigravity => {
-            "Signed in with Google".to_owned()
-        }
-        Account::OnDevice { way } => format!("Uses {}", Account::way_name(way)),
-        other => format!("Signed in as {}", account(harness, other)),
+pub fn signed_in(of: Harness, found: &Account) -> String {
+    let nameless = harness::about(of).accounts.signed_in_nameless;
+    match (found, nameless) {
+        (
+            Account::Subscription {
+                email: Some(email), ..
+            },
+            _,
+        ) => format!("Signed in as {email}"),
+        (Account::Subscription { .. }, Some(words)) => words.to_owned(),
+        (Account::OnDevice { way }, _) => format!("Uses {}", Account::way_name(way)),
+        _ => format!("Signed in as {}", account(of, found)),
     }
 }
 
@@ -367,6 +367,7 @@ mod tests {
             efforts: vec![],
             default_effort: None,
             is_default: false,
+            is_older: false,
         };
         let readings = [
             reading("all", "week", 10.0, NOW + DAY),

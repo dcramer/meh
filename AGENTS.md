@@ -81,6 +81,8 @@
   before adding an option.
 - Only add an agent that looks a connector's tools up when it needs them, so a thread never starts with all of their
   definitions. Measure it on the real program first: "Connectors' tools" in `docs/terms.md` says how.
+- What's true of one agent goes in its file in `mehd/src/harness` or its record in `meh-client/src/harness.rs`, never in a
+  `match` elsewhere. `docs/architecture.md` has the traits, and how to add one.
 - Little to set up: meh makes the right choice for people, and a setting has to earn its place.
 - Clients show and ask. The gateway decides what's shared, and a worker decides about its threads. Before adding a rule
   to `meh-app`, `meh-client`, `meh-desktop`, `meh-phone`, `ios`, `web/conversation` or `mehd/src/cli`, read

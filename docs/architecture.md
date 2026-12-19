@@ -68,6 +68,26 @@ Then:
   `Board` in `meh-client/src/board.rs` does this for both apps. When nobody can know what comes of it, such as an update
   or a sign-in, the app shows that it's under way instead. `docs/motion.md` has the rest.
 
+## What's true of one agent
+
+Claude Code, Codex and Antigravity differ in where they come from, how you sign in, what they call things and how they
+run. Each says so in one place on each side, and everything else asks. Nothing else names an agent: `rules/harness-in-one-place.yml`
+checks that.
+
+| | Where | Says |
+| --- | --- | --- |
+| **`Harness`** | `meh-proto/src/profile.rs` | Its names, and who makes it |
+| **`OnDevice`** | `mehd/src/harness/`, a file for each | What's true without running it: where it comes from, the oldest version meh can use, its settings, how to sign in and out, which files a session leaves |
+| **`Runs`** | The same file | What running it takes: starting a thread, its account and models, which of those are older, its skills, checking a key |
+| **`Agent`** | `mehd/src/adapter/`, its session | What a running one does with a message, a question or an interruption, and what it can't do, in `Capabilities` |
+| **`About`** | `meh-client/src/harness.rs`, a record for each | What the apps show: ways to sign in, the page it opens, words for its accounts and limits |
+
+To add one, add it to `Harness` and `Harness::ALL`, and the compiler asks for the rest. It also needs a logo in
+`meh-app/logos`, a list of what meh may ask of it in `adapter/terms.rs`, and its maker's terms in [terms.md](terms.md).
+
+A default in a trait is what most agents do. When one can tell better, such as which of its models are older, it answers
+for itself in its own file.
+
 ## When you should hear of something
 
 The worker says what happened in a thread, and the gateway makes a notification of it.

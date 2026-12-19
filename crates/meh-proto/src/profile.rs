@@ -98,6 +98,8 @@ pub struct Model {
     pub efforts: Vec<String>,
     pub default_effort: Option<String>,
     pub is_default: bool,
+    #[serde(default)]
+    pub is_older: bool,
 }
 
 impl Account {
@@ -245,6 +247,7 @@ mod tests {
             efforts: vec!["low".into(), "high".into()],
             default_effort: Some("low".into()),
             is_default: false,
+            is_older: false,
         };
         assert_eq!(model.effort(Some("high")).as_deref(), Some("high"));
         assert_eq!(model.effort(Some("max")).as_deref(), Some("low"));

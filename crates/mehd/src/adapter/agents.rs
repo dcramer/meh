@@ -151,7 +151,10 @@ impl Agents {
 
     async fn ask(&self, harness: Harness, sign_in: &SignIn) -> Result<Inspected, String> {
         self.shop.programs.need(harness).await?;
-        self.runners.of(harness).inspect(&self.shop, sign_in).await
+        let runner = self.runners.of(harness);
+        let (account, mut models) = runner.inspect(&self.shop, sign_in).await?;
+        runner.mark_older(&mut models);
+        Ok((account, models))
     }
 
     async fn list_skills(&self, looks: &Looks) -> Result<Vec<Skill>, String> {

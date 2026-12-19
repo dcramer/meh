@@ -200,7 +200,7 @@ const TAG_SIDES: f32 = 7.;
 pub const AGENT: Pixels = px(15.);
 
 pub fn agent(harness: Harness, look: &Look) -> Svg {
-    icon(logos::agent(harness))
+    icon(&logos::agent(harness))
         .size(AGENT)
         .text_color(look.code)
 }

@@ -2,16 +2,17 @@ use crate::{
     hub::Hub,
     look::look,
     rows::{Row, group, segment, segments},
-    setup::{
-        Setup, Step,
-        handoff::{Handoff, Site},
-        listen,
-    },
+    setup::{Setup, Step, handoff::Handoff, listen},
     shell::{At, Shell},
     ui::{self, Weight, busy, failed, field, text},
 };
 use gpui_kit::{component::input::InputState, *};
-use meh_client::{compose, link::Asked, words};
+use meh_client::{
+    compose,
+    harness::{By, about},
+    link::Asked,
+    words,
+};
 use meh_desktop::{browser::Door, setup};
 use meh_link::{
     api::{FoundAccount, Hidden, for_worker},
@@ -38,10 +39,7 @@ pub struct Adding {
 #[derive(Clone, Copy, PartialEq)]
 enum How {
     Here(usize),
-    Plan,
-    Subscription,
-    Key,
-    AgentPlatform,
+    Signing(By),
 }
 
 enum Stage {
@@ -100,7 +98,7 @@ impl Adding {
         Self {
             worker,
             harness,
-            how: How::Subscription,
+            how: How::Signing(By::Subscription),
             here: vec![],
             again: None,
             stage: Stage::Kind,
@@ -168,7 +166,7 @@ impl Shell {
                 .into_iter()
                 .find(|harness| presence(info, *harness) == Presence::Here)
         });
-        let adding = Adding::new(worker, used.unwrap_or(Harness::ClaudeCode));
+        let adding = Adding::new(worker, used.unwrap_or(Harness::ALL[0]));
         self.setup = Some(Setup::profile(adding, group, window, cx));
         self.over = None;
         self.let_go_of_page(cx);
@@ -224,17 +222,13 @@ impl Shell {
         else {
             return;
         };
-        let how = match shared.account {
-            Account::ApiKey { .. } => How::Key,
-            Account::ChatGpt { .. } => How::Plan,
-            Account::Subscription { .. } => How::Subscription,
-            Account::AgentPlatform { .. } => How::AgentPlatform,
-            Account::OnDevice { .. } => return self.look_on_device(worker, shared, window, cx),
+        let Some(how) = By::of(&shared.account) else {
+            return self.look_on_device(worker, shared, window, cx);
         };
         self.add_profile_on(worker, window, cx);
         if let Some(adding) = self.adding() {
             adding.harness = shared.harness;
-            (adding.how, adding.again) = (how, Some(profile));
+            (adding.how, adding.again) = (How::Signing(how), Some(profile));
         }
         self.begin(window, cx);
     }
@@ -286,19 +280,15 @@ impl Shell {
             }
             return;
         }
-        if adding.how == How::Plan {
+        if adding.how == How::Signing(By::Plan) {
             return self.continue_with_chatgpt(window, cx);
         }
-        if adding.how == How::AgentPlatform {
+        if adding.how == How::Signing(By::AgentPlatform) {
             return self.ask_for_a_cloud(window, cx);
         }
-        if adding.how == How::Key {
+        if adding.how == How::Signing(By::Key) {
             adding.stage = Stage::Key;
-            let starts = match harness {
-                Harness::ClaudeCode => "sk-ant-…",
-                Harness::Codex => "sk-…",
-                Harness::Antigravity => "AIza…",
-            };
+            let starts = about(harness).key.starts;
             let field = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(starts));
             listen(&field, window, cx);
             field.update(cx, |field, cx| field.focus(window, cx));
@@ -314,7 +304,7 @@ impl Shell {
             (setup.field, setup.trouble) = (field, None);
         }
         self.hand_off(
-            Site::of(harness),
+            harness,
             worker,
             window,
             cx,
@@ -410,7 +400,7 @@ impl Shell {
         let Some(adding) = self.adding() else { return };
         adding.stage = Stage::Checking;
         let (worker, harness, again) = (adding.worker, adding.harness, adding.again);
-        if adding.how != How::Subscription {
+        if adding.how != How::Signing(By::Subscription) {
             return self.begin(window, cx);
         }
         let asked = link.ask_worker(worker, for_worker::FindAccounts {});
@@ -528,7 +518,7 @@ impl Shell {
         if was_refused {
             self.begin(window, cx);
             if let Some(setup) = &mut self.setup {
-                let who = Site::of(harness).name();
+                let who = about(harness).site.name;
                 setup.trouble = Some(format!(
                     "{who} refused that code. Use the one from the page that just opened."
                 ));
@@ -718,12 +708,6 @@ impl Shell {
                 (format!("Installing {agent} on {device}"), content)
             }
             Stage::Key => {
-                let whose = match adding.harness {
-                    Harness::ClaudeCode => "Claude",
-                    Harness::Codex => "OpenAI",
-                    Harness::Antigravity => "Gemini",
-                };
-                let article = if whose == "OpenAI" { "an" } else { "a" };
                 let kept = "Your gateway keeps it for all your devices. It can't be read back.";
                 let label = if *waiting { "Checking it" } else { "Add" };
                 let next = self.next_button(label, ready, cx);
@@ -732,7 +716,7 @@ impl Shell {
                     ui::quiet(kept, cx).mt(px(-10.)).into_any_element(),
                     self.foot(None, vec![next], cx),
                 ];
-                (format!("Add {article} {whose} API key"), content)
+                (about(adding.harness).key.title.to_owned(), content)
             }
             Stage::AgentPlatform { location } => {
                 let how = format!("{device} signs in with the login gcloud keeps on it.");
@@ -769,7 +753,7 @@ impl Shell {
                 (title, content)
             }
             Stage::Handoff(handoff) => (sign_in, self.render_handoff(handoff.as_ref(), cx)),
-            Stage::Checking if adding.how == How::Plan => {
+            Stage::Checking if adding.how == How::Signing(By::Plan) => {
                 let checking = busy("Checking what your plan has", cx);
                 (
                     "Sign in to ChatGPT".into(),
@@ -828,27 +812,10 @@ impl Shell {
                 ways.push((How::Here(at), who, format!("Already signed in on {device}")));
             }
         }
-        let mut offer = |how: How, name: &str, detail: &str| {
-            ways.push((how, name.to_owned(), detail.to_owned()));
-        };
-        match now {
-            Harness::ClaudeCode => {
-                let plans = "Pro, Max, Team or Enterprise";
-                offer(How::Subscription, "Claude subscription", plans);
-                offer(How::Key, "API key", "Billed per use");
-            }
-            Harness::Codex => {
-                offer(How::Plan, "ChatGPT plan", "");
-                offer(How::Key, "API key", "Billed per use");
-            }
-            Harness::Antigravity => {
-                let cloud = "Billed to the project, through gcloud";
-                let risk = "Google may suspend accounts used outside its own apps";
-                offer(How::Key, "Gemini API key", "Billed per use");
-                offer(How::AgentPlatform, "Google Cloud project", cloud);
-                offer(How::Subscription, "Google account", risk);
-            }
-        }
+        ways.extend(about(now).ways.iter().map(|way| {
+            let (name, detail) = (way.name.to_owned(), way.detail.to_owned());
+            (How::Signing(way.by), name, detail)
+        }));
         let ways = ways
             .into_iter()
             .enumerate()

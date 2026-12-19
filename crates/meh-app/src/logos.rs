@@ -45,12 +45,8 @@ impl AssetSource for Assets {
     }
 }
 
-pub fn agent(harness: Harness) -> &'static str {
-    match harness {
-        Harness::ClaudeCode => "agent-claude",
-        Harness::Codex => "agent-codex",
-        Harness::Antigravity => "agent-antigravity",
-    }
+pub fn agent(harness: Harness) -> String {
+    format!("agent-{}", harness.slug())
 }
 
 pub fn place(hub: &Hub, on: &Where) -> &'static str {
@@ -77,7 +73,7 @@ mod tests {
     #[test]
     fn every_agent_and_system_has_a_logo() {
         let agents = Harness::ALL.map(agent);
-        let systems = System::ALL.map(System::icon);
+        let systems = System::ALL.map(|system| system.icon().to_owned());
         for name in agents.into_iter().chain(systems) {
             let path = format!("icons/{name}.svg");
             assert!(LOGOS.iter().any(|(logo, _)| *logo == path), "{name}");

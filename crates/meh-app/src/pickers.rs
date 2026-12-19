@@ -227,22 +227,22 @@ impl Shell {
                 })
             }
         };
-        let (newest, older) = models::newest_and_older(all);
+        let (front, more) = models::up_front_and_more(all);
         let numbered = |(at, model)| Line {
             key: ('1'..='9').nth(at),
             ..line(model)
         };
-        let mut lines: Vec<_> = newest.into_iter().enumerate().map(numbered).collect();
+        let mut lines: Vec<_> = front.into_iter().enumerate().map(numbered).collect();
         let chosen = all.iter().find(|model| model.id == choice.model);
         if let Some(model) = chosen.filter(|model| !model.efforts.is_empty()) {
             lines.push(Line::default());
             lines.push(effort_line(model, choice.effort.as_ref()));
         }
-        if !older.is_empty() {
+        if !more.is_empty() {
             lines.push(Line::default());
             lines.push(Line::opens(
                 "More models",
-                older.into_iter().map(line).collect(),
+                more.into_iter().map(line).collect(),
             ));
         }
         lines
@@ -371,6 +371,7 @@ mod tests {
             efforts: vec!["low".into(), "xhigh".into()],
             default_effort: usual.map(str::to_owned),
             is_default: true,
+            is_older: false,
         }
     }
 

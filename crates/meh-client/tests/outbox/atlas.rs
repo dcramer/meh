@@ -127,6 +127,7 @@ impl Launcher for Echoes {
             efforts: vec![],
             default_effort: None,
             is_default: true,
+            is_older: false,
         };
         Box::pin(async { Ok((Some(account()), vec![model])) })
     }

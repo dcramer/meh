@@ -19,14 +19,6 @@ pub fn state(state: sidebar::State) -> &'static str {
     }
 }
 
-pub fn agent(harness: meh_proto::profile::Harness) -> &'static str {
-    match harness {
-        meh_proto::profile::Harness::ClaudeCode => "Claude",
-        meh_proto::profile::Harness::Codex => "Codex",
-        meh_proto::profile::Harness::Antigravity => "Antigravity",
-    }
-}
-
 pub fn device_name(index: &Index, device: DeviceId) -> String {
     index
         .state
@@ -104,7 +96,7 @@ pub fn build(index: &Index, own: DeviceId, showing: &sidebar::Showing) -> Value 
                     "worker_name": device_name(index, listed.worker),
                     "worker_icon": icon(index, listed.worker),
                     "online": online,
-                    "agent": profile.map(|it| agent(it.harness)),
+                    "agent": profile.map(|it| it.harness.short_name()),
                     "profile_name": profile.map(|it| it.name.clone()),
                     "model": summary.choice.model,
                     "pinned": summary.pinned,
@@ -147,7 +139,7 @@ pub fn build(index: &Index, own: DeviceId, showing: &sidebar::Showing) -> Value 
         .state
         .profiles
         .iter()
-        .map(|(id, profile)| json!({"id": id, "name": profile.name, "agent": agent(profile.harness)}))
+        .map(|(id, profile)| json!({"id": id, "name": profile.name, "agent": profile.harness.short_name()}))
         .collect();
     json!({
         "heard": "view",
