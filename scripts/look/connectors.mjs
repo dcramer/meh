@@ -18,6 +18,7 @@ const SIGNS_OUT_SOON = 'mcp.atlassian.com';
 const MAY = {
   [SENTRY]: 'org:read project:write team:write event:write',
   'mcp.linear.app': 'read write',
+  [NEVER_ENDS_A_SIGN_IN]: `projects:read ${'and-'.repeat(900)}so-on`,
   'mcp.cloudflare.com': ['account', 'workers', 'd1', 'kv', 'r2', 'dns', 'logs', 'queues', 'pages', 'ai'].flatMap((what) => [`${what}:read`, `${what}:write`]).join(' '),
 };
 

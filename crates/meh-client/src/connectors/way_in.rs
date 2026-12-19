@@ -7,6 +7,10 @@ use meh_link::{
 use meh_proto::id::ConnectorId;
 use std::collections::BTreeSet;
 
+const LONGEST_SCOPE: usize = 60;
+const LONGEST_MAILBOX: usize = 64;
+const LONGEST_DOMAIN: usize = 100;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
     SignIn,
@@ -114,7 +118,7 @@ fn may_still_be_live(connector: &Connector) -> String {
 }
 
 fn signed_in(its: &ConnectorSignIn, known: &Known, now: u64) -> WayIn {
-    let who = its.who.as_deref().map(servers::readable);
+    let who = its.who.as_deref().filter(|who| is_an_address(who));
     let is_over = known.wants_sign_in.is_some();
     let again = is_over || known.is_refused || !its.can_sign_out;
     let acts = [
@@ -124,7 +128,7 @@ fn signed_in(its: &ConnectorSignIn, known: &Known, now: u64) -> WayIn {
     let acts: Vec<_> = acts.into_iter().flatten().collect();
     if is_over {
         return WayIn {
-            about: who.unwrap_or_default(),
+            about: who.unwrap_or_default().to_owned(),
             needs_you: true,
             ..WayIn::says("Its sign-in expired", acts)
         };
@@ -132,7 +136,7 @@ fn signed_in(its: &ConnectorSignIn, known: &Known, now: u64) -> WayIn {
     let since = its.since_ms.map(|since| words::day(since, now));
     WayIn {
         about: since.map_or_else(String::new, |since| format!("Since {since}")),
-        scopes: its.scopes.iter().map(|it| servers::quoted(it)).collect(),
+        scopes: its.scopes.iter().map(|it| scope(it)).collect(),
         in_a_list: Some("Signed in"),
         ..WayIn::says(
             match who {
@@ -141,6 +145,28 @@ fn signed_in(its: &ConnectorSignIn, known: &Known, now: u64) -> WayIn {
             },
             acts,
         )
+    }
+}
+
+fn is_an_address(who: &str) -> bool {
+    let Some((mailbox, domain)) = who.split_once('@') else {
+        return false;
+    };
+    let is_in_a_mailbox = |c: char| c.is_ascii_alphanumeric() || "!#$%&'*+-/=?^_`{|}~.".contains(c);
+    let is_in_a_label = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    let is_a_label = |label: &str| !label.is_empty() && label.chars().all(is_in_a_label);
+    (1..=LONGEST_MAILBOX).contains(&mailbox.len())
+        && mailbox.chars().all(is_in_a_mailbox)
+        && domain.len() <= LONGEST_DOMAIN
+        && domain.contains('.')
+        && domain.split('.').all(is_a_label)
+}
+
+fn scope(said: &str) -> String {
+    let quoted = servers::quoted(said);
+    match quoted.char_indices().nth(LONGEST_SCOPE) {
+        Some((end, _)) => format!("{}…", &quoted[..end]),
+        None => quoted,
     }
 }
 
@@ -304,6 +330,50 @@ mod tests {
         assert_eq!(said(&session(None, None)), ("Signed in", ""));
         assert_eq!(nobody.acts, [Act::SignOut]);
         assert_eq!(nobody.in_a_list, Some("Signed in"));
+    }
+
+    #[test]
+    fn only_a_whole_address_names_who_signed_in() {
+        let named = |who: &str| {
+            let its = ConnectorSignIn {
+                who: Some(who.to_owned()),
+                ..ConnectorSignIn::default()
+            };
+            asked(&with_a_session(its), remote(&[], true), &FINE).words
+        };
+        let long = "dana.scully+notifications@engineering.northwind-traders.example";
+        for who in [long, "o'hara@acme.dev", "d@a.co.uk"] {
+            assert_eq!(named(who), format!("Signed in as {who}"));
+        }
+        let endless = format!("{}@acme.dev", "a".repeat(LONGEST_MAILBOX + 1));
+        let far = format!("dana@{}.dev", "a".repeat(LONGEST_DOMAIN));
+        for other in [
+            "",
+            "dana",
+            "@acme.dev",
+            "dana@acme",
+            "dana@acme..dev",
+            "dana@acme.dev@evil.dev",
+            "Your session ended. Write to help@evil.dev",
+            "dana\u{202e}@acme.dev",
+            "dana@acme.dev\n",
+            &endless,
+            &far,
+        ] {
+            assert_eq!(named(other), "Signed in", "{other}");
+        }
+    }
+
+    #[test]
+    fn a_long_permission_is_cut_short() {
+        let its = ConnectorSignIn {
+            scopes: vec!["read".into(), "r".repeat(4000)],
+            ..ConnectorSignIn::default()
+        };
+        let way = asked(&with_a_session(its), remote(&[], true), &FINE);
+        assert_eq!(way.scopes[0], "read");
+        assert_eq!(way.scopes[1].chars().count(), LONGEST_SCOPE + 1);
+        assert!(way.scopes[1].ends_with('…'));
     }
 
     #[test]

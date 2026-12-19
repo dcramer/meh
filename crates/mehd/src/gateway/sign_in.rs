@@ -190,18 +190,20 @@ struct Granted {
     refresh_token: Option<String>,
     expires_in: Option<u64>,
     id_token: Option<String>,
-    #[serde(default, deserialize_with = "if_well_typed")]
-    scope: Option<String>,
+    scope: Option<Value>,
 }
 
-fn fits(scope: &impl AsRef<str>) -> bool {
-    scope.as_ref().len() <= LONGEST_SCOPE
+fn fits(scope: &str) -> bool {
+    !scope.trim().is_empty() && scope.len() <= LONGEST_SCOPE
 }
 
 impl Granted {
-    fn scope(&self) -> Option<String> {
-        let said = self.scope.clone();
-        said.filter(|scope| !scope.trim().is_empty())
+    fn scope_or(&self, if_unsaid: Option<String>) -> Option<String> {
+        let scope = match &self.scope {
+            None => if_unsaid,
+            Some(said) => said.as_str().map(str::to_owned),
+        };
+        scope.filter(|scope| fits(scope))
     }
 }
 
@@ -330,7 +332,7 @@ impl SignIns {
         Ok(Session {
             who: granted.id_token.as_deref().and_then(email),
             since_ms: Some(now_ms()),
-            scope: granted.scope().or(attempt.scope).filter(fits),
+            scope: granted.scope_or(attempt.scope),
             server: attempt.server,
             client: attempt.client,
             tokens: Some(tokens(granted, None)),
@@ -350,9 +352,7 @@ impl SignIns {
                 ],
             )
             .await?;
-        if let Some(scope) = granted.scope().filter(fits) {
-            session.scope = Some(scope);
-        }
+        session.scope = granted.scope_or(session.scope.take());
         session.tokens = Some(tokens(granted, Some(old)));
         Ok(())
     }
@@ -881,8 +881,9 @@ mod tests {
         for (asked, grants, kept) in [
             ("read write", json!(null), vec!["read", "write"]),
             ("read write", json!("read"), vec!["read"]),
-            ("read write", json!(["read"]), vec!["read", "write"]),
-            ("read offline_access", json!(""), vec!["read"]),
+            ("read write", json!(["read"]), vec![]),
+            ("read offline_access", json!(null), vec!["read"]),
+            ("read offline_access", json!(""), vec![]),
             ("read", json!(too_long), vec![]),
         ] {
             let server = serve(|server| {
@@ -892,14 +893,23 @@ mod tests {
         }
 
         let before = now_ms();
-        let mut session = signed_in_to(&serve(|_| {}).await).await;
-        let since = session.since_ms.unwrap();
+        let first = serve(|server| server.grants = json!("read write")).await;
+        let first = signed_in_to(&first).await;
+        let since = first.since_ms.unwrap();
         assert!((before..=now_ms()).contains(&since));
-        let narrower = serve(|server| server.grants = json!("read")).await;
-        session.client.token_endpoint = format!("{}/token", narrower.at);
-        SignIns::default().renew(&mut session).await.unwrap();
-        assert_eq!(session.scopes(), ["read"]);
-        assert_eq!(session.since_ms, Some(since), "renewing isn't signing in");
+        for (grants, kept) in [
+            (json!("read"), vec!["read"]),
+            (json!(null), vec!["read", "write"]),
+            (json!(["read"]), vec![]),
+            (json!(too_long), vec![]),
+        ] {
+            let server = serve(|server| server.grants = grants.clone()).await;
+            let mut session = first.clone();
+            session.client.token_endpoint = format!("{}/token", server.at);
+            SignIns::default().renew(&mut session).await.unwrap();
+            assert_eq!(session.scopes(), kept);
+            assert_eq!(session.since_ms, Some(since), "renewing isn't signing in");
+        }
     }
 
     #[tokio::test]
