@@ -71,7 +71,7 @@ impl Ages {
 
 impl Core {
     pub fn only_up_to_date(&self, worker: DeviceId) -> Result<(), GatewayError> {
-        let device = self.shared.state().devices.get(&worker);
+        let device = self.settings.state().devices.get(&worker);
         match device.filter(|device| device.is_outdated()) {
             Some(device) => {
                 let too_old = Failure::new(FailureKind::TooOld, device.has_to_update());
@@ -88,7 +88,7 @@ impl Core {
             self.ages.behind.remove(&worker);
             return false;
         };
-        let by_itself = !self.shared.state().no_updates;
+        let by_itself = !self.settings.state().no_updates;
         let update = info.update.as_ref().filter(|new| !new.went_wrong());
         let is_coming = update.is_some_and(|new| by_itself || new.was_sent || new.by_ms.is_some());
         let is_busy_with_it = is_coming || info.is_proving;
@@ -121,7 +121,7 @@ impl Gateway {
     ) -> Result<(), GatewayError> {
         let info = core.index.workers.get(&worker);
         let is_current = info.is_some_and(|info| !core.ages.is_too_old(&info.release, now));
-        let device = core.shared.state().devices.get(&worker);
+        let device = core.settings.state().devices.get(&worker);
         if !is_current || !device.is_some_and(|device| device.is_outdated()) {
             return Ok(());
         }

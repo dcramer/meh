@@ -156,7 +156,7 @@ impl Gateway {
         self.0.builds_changed.notify_one();
         core.lend();
         let unknown = |id: &_| {
-            core.shared
+            core.settings
                 .state()
                 .projects
                 .get(id)

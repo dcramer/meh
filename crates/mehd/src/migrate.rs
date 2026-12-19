@@ -60,6 +60,24 @@ pub fn migrate(db: &mut Connection, path: Option<&Path>, steps: &[Step]) -> Resu
     ran
 }
 
+pub fn look<T>(
+    db: &mut Connection,
+    name: &str,
+    steps: &[Step],
+    look: impl FnOnce(&Transaction) -> T,
+) -> Result<T> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    take(&tx, name, steps)?;
+    let seen = look(&tx);
+    tx.rollback()?;
+    Ok(seen)
+}
+
+pub fn is_new(db: &Connection) -> rusqlite::Result<bool> {
+    let version = db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0));
+    Ok(version? == 0)
+}
+
 fn steps_done(db: &Connection, name: &str, steps: &[Step]) -> Result<usize> {
     let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
     usize::try_from(version)
@@ -70,14 +88,7 @@ fn steps_done(db: &Connection, name: &str, steps: &[Step]) -> Result<usize> {
 
 fn run(db: &mut Connection, name: &str, steps: &[Step]) -> Result<()> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let done = steps_done(&tx, name, steps)?;
-    for (at, step) in steps.iter().enumerate().skip(done) {
-        step.take(&tx).map_err(|why| MigrateError::Step {
-            name: name.to_owned(),
-            step: at + 1,
-            why,
-        })?;
-    }
+    let done = take(&tx, name, steps)?;
     let dangling = "SELECT EXISTS (SELECT 1 FROM pragma_foreign_key_check)";
     if tx.query_row(dangling, [], |row| row.get(0))? {
         return Err(MigrateError::Dangling(name.to_owned()));
@@ -88,6 +99,18 @@ fn run(db: &mut Connection, name: &str, steps: &[Step]) -> Result<()> {
         tracing::info!("brought {name} from version {done} to {}", steps.len());
     }
     Ok(())
+}
+
+fn take(tx: &Transaction, name: &str, steps: &[Step]) -> Result<usize> {
+    let done = steps_done(tx, name, steps)?;
+    for (at, step) in steps.iter().enumerate().skip(done) {
+        step.take(tx).map_err(|why| MigrateError::Step {
+            name: name.to_owned(),
+            step: at + 1,
+            why,
+        })?;
+    }
+    Ok(done)
 }
 
 #[cfg(test)]

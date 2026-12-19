@@ -28,7 +28,7 @@ impl Gateway {
             return Err(GatewayError::SignedOut);
         }
         let mut core = self.core();
-        let device = core.shared.state().devices.get(&sign_in.device);
+        let device = core.settings.state().devices.get(&sign_in.device);
         let key = match (device, core.access.moving()) {
             (Some(device), _) => device.key,
             (None, Moving::Taking) => return Err(GatewayError::Moving(self.0.name.clone())),
@@ -37,7 +37,7 @@ impl Gateway {
         let proof = proof_of_key(self.0.own, &sign_in.challenge);
         key.verify(Purpose::SignIn, &proof, &sign_in.signature.0)
             .map_err(|_| GatewayError::NotPaired)?;
-        not_suspended(core.shared.state(), sign_in.device)?;
+        not_suspended(core.settings.state(), sign_in.device)?;
         if !core.used_challenges.is_new(&sign_in.challenge.0) {
             return Err(GatewayError::SignedOut);
         }

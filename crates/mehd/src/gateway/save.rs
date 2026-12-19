@@ -1,13 +1,26 @@
 use super::{
-    Core, Result,
-    base::{Board, Keep, Tx},
+    Core, Gateway, Result, StoreError,
+    base::{
+        Board, Keep, Tx,
+        secrets::{self, StagedSecrets},
+    },
     components::{agents, connectors, usage},
+    links::Links,
+    not_redone::{self, Went},
+    shared::{
+        access::Caller,
+        settings::{self, Id, StagedSettings},
+    },
+    store,
+    together::{fit, follow},
 };
-use crate::aside::aside;
+use crate::{aside::aside, now_ms};
 use meh_link::{
-    api::{Index, News},
+    api::{Index, News, What},
     shared,
 };
+use meh_proto::{hlc::Stamp, id::DeviceId};
+use std::collections::BTreeMap;
 
 pub struct Components {
     pub(super) agents: agents::State,
@@ -50,14 +63,22 @@ impl Part for usage::Book {
     }
 }
 
+pub(super) type Dates = BTreeMap<String, Stamp>;
+
 type Later = Box<dyn FnOnce(&mut Components)>;
 
 pub struct Step<'a> {
     index: &'a Index,
     parts: &'a Components,
     tx: Tx<'a>,
+    now_ms: u64,
+    settings: StagedSettings<'a>,
+    secrets: StagedSecrets<'a>,
+    known: &'a Dates,
+    dated: Dates,
     later: Vec<Later>,
     news: Vec<News>,
+    lines: Vec<String>,
 }
 
 impl<'a> Step<'a> {
@@ -66,7 +87,34 @@ impl<'a> Step<'a> {
     }
 
     pub fn settings(&self) -> &shared::State {
-        &self.index.state
+        self.settings.state()
+    }
+
+    pub fn is_gone(&self, id: impl Into<Id>) -> bool {
+        self.settings.is_gone(id)
+    }
+
+    pub fn edit<T>(&mut self, edit: impl FnOnce(&mut shared::State) -> Result<T>) -> Result<T> {
+        self.settings.edit(edit)
+    }
+
+    pub fn secrets(&mut self) -> &mut StagedSecrets<'a> {
+        &mut self.secrets
+    }
+
+    pub(super) fn is_newer(&mut self, slot: String, stamp: Stamp) -> bool {
+        let known = self.dated.get(&slot).or_else(|| self.known.get(&slot));
+        let is_newer = known.is_none_or(|known| *known < stamp);
+        if is_newer {
+            self.dated.insert(slot, stamp);
+        }
+        is_newer
+    }
+
+    pub(super) fn changed_after(&self, op: &shared::Op, stamp: Stamp) -> bool {
+        let slot = op.slot();
+        let known = self.dated.get(&slot).or_else(|| self.known.get(&slot));
+        known.is_some_and(|known| *known > stamp)
     }
 
     pub fn parts(&self) -> &'a Components {
@@ -89,11 +137,57 @@ impl<'a> Step<'a> {
     pub fn show(&mut self, news: News) {
         self.news.push(news);
     }
+
+    pub fn log(&mut self, what: String) {
+        self.lines.push(what);
+    }
+
+    fn settle(&mut self) -> Result<bool> {
+        self.settings.settle(self.now_ms);
+        let differs = self.settings.differs() || self.secrets.differs();
+        if differs {
+            fit::fit(self)?;
+            not_redone::fit(self)?;
+            self.secrets.keep_only(self.settings.names_secrets());
+        }
+        Ok(differs)
+    }
+
+    fn keep(mut self, by: Option<DeviceId>, before: u64) -> Result<Kept> {
+        let differs = self.settle()?;
+        let is_change = differs || self.tx.total_changes() > before;
+        let settings = self.settings.write(&self.tx, self.now_ms)?;
+        let secrets = self.secrets.write(&self.tx)?;
+        if let Some(by) = by.filter(|_| is_change) {
+            for line in &self.lines {
+                store::audit(&self.tx, self.now_ms, by, line, false)?;
+            }
+        }
+        self.tx.commit().map_err(StoreError::from)?;
+        Ok(Kept {
+            differs,
+            settings,
+            secrets,
+            dated: self.dated,
+            later: self.later,
+            news: self.news,
+        })
+    }
+}
+
+struct Kept {
+    differs: bool,
+    settings: Option<settings::Changed>,
+    secrets: secrets::Changed,
+    dated: Dates,
+    later: Vec<Later>,
+    news: Vec<News>,
 }
 
 pub struct View<'a> {
     board: &'a mut Board,
     parts: &'a mut Components,
+    links: &'a mut Links,
 }
 
 impl View<'_> {
@@ -112,6 +206,14 @@ impl View<'_> {
     pub fn show(&mut self, news: News) {
         self.board.show(news);
     }
+
+    pub fn linked(&self) -> Vec<DeviceId> {
+        self.links.keys().copied().collect()
+    }
+
+    pub fn send(&mut self, worker: DeviceId, what: impl Into<What>) {
+        let _ = self.links.send(worker, None, what.into());
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,6 +229,28 @@ impl Core {
         keep: Keep,
         work: impl FnOnce(&mut Step) -> Result<T>,
     ) -> Result<T> {
+        self.save_by(None, during, keep, work)
+    }
+
+    pub fn act<T>(
+        &mut self,
+        by: &Caller,
+        keep: Keep,
+        work: impl FnOnce(&mut Step) -> Result<T>,
+    ) -> Result<T> {
+        let device = by.device();
+        let answer = self.save_by(Some(device), While::ItsTheGateway, keep, work)?;
+        self.used.insert(device, now_ms());
+        Ok(answer)
+    }
+
+    fn save_by<T>(
+        &mut self,
+        by: Option<DeviceId>,
+        during: While,
+        keep: Keep,
+        work: impl FnOnce(&mut Step) -> Result<T>,
+    ) -> Result<T> {
         if during == While::ItsTheGateway {
             self.access.is_the_gateway()?;
         }
@@ -134,32 +258,94 @@ impl Core {
             store,
             index,
             parts,
+            settings,
+            secrets,
+            dates,
             ..
         } = self;
-        let (answer, later, news) = aside(|| {
+        let now_ms = now_ms();
+        let (answer, kept) = aside(|| {
+            let tx = store.begin(keep)?;
+            let before = tx.total_changes();
             let mut step = Step {
                 index,
                 parts,
-                tx: store.begin(keep)?,
+                tx,
+                now_ms,
+                settings: StagedSettings::new(settings),
+                secrets: StagedSecrets::new(secrets, now_ms),
+                known: dates,
+                dated: Dates::new(),
                 later: vec![],
                 news: vec![],
+                lines: vec![],
             };
             let answer = work(&mut step)?;
-            let Step {
-                tx, later, news, ..
-            } = step;
-            tx.commit().map_err(super::StoreError::from)?;
-            Result::Ok((answer, later, news))
+            Result::Ok((answer, step.keep(by, before)?))
         })?;
-        later.into_iter().for_each(|change| change(parts));
-        news.into_iter().for_each(|news| index.show(news));
+        self.take(kept);
         Ok(answer)
+    }
+
+    fn take(&mut self, kept: Kept) {
+        let Kept {
+            differs,
+            settings,
+            secrets,
+            dated,
+            later,
+            news,
+        } = kept;
+        let forgotten = secrets.forgotten.clone();
+        let went = differs.then(|| Went::from(self, settings.as_ref(), forgotten));
+        later.into_iter().for_each(|change| change(&mut self.parts));
+        if secrets.took_any_away() {
+            self.store.empty_log();
+        }
+        self.secrets.take(secrets);
+        if let Some(changed) = settings {
+            self.index.index_mut().state = changed.state.clone();
+            self.settings.take(changed);
+        }
+        let known = self.index.newest;
+        let newest = known.max(dated.values().max().copied());
+        self.dates.extend(dated);
+        self.index.index_mut().newest = newest;
+        news.into_iter().for_each(|news| self.index.show(news));
+        let is_told = went.as_ref().is_some_and(Went::are_new_settings);
+        if let Some(went) = went {
+            self.follow(went);
+        }
+        if newest != known && !is_told {
+            self.show_settings();
+        }
+    }
+
+    fn show_settings(&mut self) {
+        let state = Box::new(self.index.state.clone());
+        let newest = self.index.newest;
+        self.index.show(News::State { state, newest });
+    }
+
+    fn follow(&mut self, went: Went) {
+        let gateway = self.within.upgrade().map(Gateway);
+        if let Some(gateway) = &gateway {
+            gateway.shut_out_who_went(self, &went);
+        }
+        if went.are_new_settings() {
+            self.show_settings();
+            follow::follow(&mut self.view());
+        }
+        if let Some(gateway) = &gateway {
+            gateway.follow_whats_not_redone(self, went);
+        }
     }
 
     pub fn view(&mut self) -> View<'_> {
         View {
             board: &mut self.index,
             parts: &mut self.parts,
+            links: &mut self.links,
         }
     }
 }
@@ -169,27 +355,35 @@ mod tests {
     use super::*;
     use crate::gateway::{
         Gateway, GatewayError,
-        bench::{Bench, Everything, allow_writes},
+        base::secrets::{Given, SecretId},
+        bench::{self, Bench, Everything, allow_writes},
         shared::access::Moving,
         together::{removal, reports},
     };
     use meh_link::{
         answer::Failure,
-        api::agents::ModelsSaid,
+        api::{Scope, agents::ModelsSaid},
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
-        shared::Op,
+        shared::{Connector, McpServer, Op},
     };
     use meh_proto::{
-        id::{DeviceId, ProfileId},
+        id::{ConnectorId, DeviceId, ProfileId},
         profile::{Account, Harness, Model},
     };
-    use std::collections::BTreeMap;
 
     struct Office {
         bench: Bench,
         workers: [DeviceId; 2],
         profiles: [ProfileId; 2],
+    }
+
+    fn cant_be_kept(step: &Step) {
+        let owed = "CREATE TABLE owed (to_whom INTEGER REFERENCES owed (id)
+                        DEFERRABLE INITIALLY DEFERRED, id INTEGER PRIMARY KEY);
+                    INSERT INTO owed VALUES (7, 1);";
+        let runs = step.tx().execute_batch(owed);
+        runs.expect("only keeping it is refused");
     }
 
     fn only(model: &str) -> ModelsSaid {
@@ -306,7 +500,7 @@ mod tests {
         let removes = || {
             let mut core = office.gateway().core();
             core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-                removal::forget(step, &[other], &[gone], &step.index().state)
+                removal::forget(step, &[other], &[gone])
             })
         };
         assert_eq!(office.refused_at_each_write(removes), 2);
@@ -362,8 +556,205 @@ mod tests {
             gateway.change(gateway.id(), &gone).map(drop)
         };
         let lists = office.workers.len() * office.profiles.len();
-        assert_eq!(office.refused_at_each_write(removes), gone.len() + lists);
+        let each = ["its settings", "that it's gone", "a line in the log"].len();
+        let writes = lists + gone.len() * each;
+        assert_eq!(office.refused_at_each_write(removes), writes);
         assert!(office.gateway().index().models.is_empty());
+    }
+
+    fn docs(secret: &str) -> Connector {
+        Connector {
+            name: "docs".into(),
+            server: McpServer::Command {
+                command: "docs".into(),
+                args: vec![],
+                secrets: vec![secret.into()],
+            },
+            group: None,
+        }
+    }
+
+    fn of_docs(connector: ConnectorId, name: &str) -> SecretId {
+        let name = name.into();
+        SecretId::Connector { connector, name }
+    }
+
+    #[test]
+    fn settings_and_secrets_are_saved_together_or_not_at_all() {
+        let office = Office::new();
+        let bench = &office.bench;
+        let [old, new] = [7, 8].map(ConnectorId::made_at);
+        let (theirs, ours) = (of_docs(old, "OLD"), of_docs(new, "NEW"));
+        let adds = |step: &mut Step, id, called: &str, value: &str| {
+            step.edit(|state| {
+                state.connectors.insert(id, docs(called));
+                Ok(())
+            })?;
+            let given = Some(Given::ByYou);
+            step.secrets()
+                .set(&of_docs(id, called), value.into(), given)?;
+            step.log(format!("added {called}"));
+            Ok(())
+        };
+        let own = office.gateway().id();
+        let by = office.gateway().core().may(own, Scope::Admin).unwrap();
+        let act = |work: &dyn Fn(&mut Step) -> Result<()>| {
+            let mut core = office.gateway().core();
+            core.act(&by, Keep::ForSure, work)
+        };
+        act(&|step| adds(step, old, "OLD", "old value")).unwrap();
+        assert_eq!(bench.holds(&theirs).as_deref(), Some("old value"));
+
+        let swaps = |step: &mut Step| {
+            step.edit(|state| {
+                state.connectors.remove(&old);
+                Ok(())
+            })?;
+            adds(step, new, "NEW", "new value")
+        };
+        let before = bench.everything();
+        let never_kept = || {
+            act(&|step| {
+                swaps(step)?;
+                cant_be_kept(step);
+                Ok(())
+            })
+        };
+        assert!(office.leaves_nothing(&before, never_kept));
+        let changed_its_mind = || {
+            act(&|step| {
+                swaps(step)?;
+                Err(Failure::from("no").into())
+            })
+        };
+        assert!(office.leaves_nothing(&before, changed_its_mind));
+
+        let writes = [
+            "the new one",
+            "the old one goes",
+            "and is gone",
+            "its key goes",
+            "the new key",
+            "a line in the log",
+        ];
+        assert_eq!(office.refused_at_each_write(|| act(&swaps)), writes.len());
+        let left = office.gateway().index().state.connectors;
+        assert_eq!(left.keys().collect::<Vec<_>>(), [&new]);
+        assert_eq!(bench.holds(&theirs), None);
+        assert_eq!(bench.holds(&ours).as_deref(), Some("new value"));
+        assert_eq!(bench.after_a_restart(), bench.shown());
+        assert_eq!(bench.audited(), ["added OLD", "added NEW"]);
+        assert_eq!(
+            bench.opened_again().core().settings,
+            office.gateway().core().settings
+        );
+        let same = |step: &mut Step| {
+            step.edit(|state| {
+                state.connectors.insert(new, docs("NEW"));
+                Ok(())
+            })?;
+            step.log("added NEW".into());
+            Ok(())
+        };
+        act(&same).unwrap();
+        assert_eq!(
+            bench.audited().len(),
+            2,
+            "nothing changed, so nothing's told"
+        );
+    }
+
+    #[test]
+    fn this_device_keeps_its_row_when_it_cant_be_read() {
+        let office = Office::new();
+        let db = rusqlite::Connection::open(office.bench.database()).unwrap();
+        let own = office.gateway().id();
+        let odd = r#"{"name":"atlas","kind":"from the future","group":"Office"}"#;
+        let sql = "UPDATE settings SET json = ?1 WHERE id = ?2";
+        assert_eq!(db.execute(sql, [odd, &own.to_string()]).unwrap(), 1);
+        let row = || -> String {
+            let sql = "SELECT json FROM settings WHERE id = ?1";
+            db.query_row(sql, [own.to_string()], |row| row.get(0))
+                .unwrap()
+        };
+        let again = office.bench.opened_again();
+        assert!(again.index().state.devices.contains_key(&own));
+        assert_eq!(row(), odd);
+
+        let group = |group: &str| Op::DeviceGroup {
+            id: own,
+            group: Some(group.to_owned()),
+        };
+        let refused = again.set(group("Home")).unwrap_err();
+        assert!(refused.to_string().contains("a newer meh"), "{refused}");
+        assert_eq!(again.index().state.devices[&own].group, None);
+        again
+            .set(bench::project(
+                meh_proto::id::ProjectId::made_at(9),
+                "other",
+            ))
+            .unwrap();
+        assert_eq!(row(), odd);
+    }
+
+    #[test]
+    fn a_renewed_sign_in_is_kept_however_long() {
+        let office = Office::new();
+        let github = SecretId::GitHub;
+        let mut core = office.gateway().core();
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            Ok(step.secrets().set(&github, "short".into(), None)?)
+        })
+        .unwrap();
+        let long = "x".repeat(17 * 1024);
+        core.renewed(&github.to_string(), long.clone()).unwrap();
+        assert_eq!(core.secrets.get(&github).unwrap().reveal(), long);
+    }
+
+    #[test]
+    fn a_save_sees_what_it_did_and_ends_with_all_of_it() {
+        let office = Office::new();
+        let bench = &office.bench;
+        let id = ConnectorId::made_at(7);
+        let mut core = office.gateway().core();
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            for tag in ["fast", "quiet"] {
+                let [worker, _] = office.workers;
+                step.edit(|state| {
+                    let its = state.devices.get_mut(&worker);
+                    its.expect("it's there").tags.insert(tag.into());
+                    Ok(())
+                })?;
+                let its = &step.settings().devices[&worker];
+                assert!(its.tags.contains(tag));
+            }
+            step.edit(|state| {
+                state.connectors.insert(id, docs("KEY"));
+                Ok(())
+            })?;
+            for value in ["first", "second"] {
+                let given = Some(Given::ByYou);
+                step.secrets()
+                    .set(&of_docs(id, "KEY"), value.into(), given)?;
+                let now = step.secrets().get(&of_docs(id, "KEY"));
+                assert_eq!(now.unwrap().reveal(), value);
+            }
+            let refused: Result<()> = step.edit(|state| {
+                state.connectors.clear();
+                Err(Failure::from("no").into())
+            });
+            refused.unwrap_err();
+            step.secrets()
+                .set(&of_docs(id, "UNNAMED"), "nobody's".into(), None)?;
+            Ok(())
+        })
+        .unwrap();
+        drop(core);
+        let state = office.gateway().index().state;
+        assert_eq!(state.devices[&office.workers[0]].tags.len(), 2);
+        assert_eq!(bench.holds(&of_docs(id, "KEY")).as_deref(), Some("second"));
+        assert_eq!(bench.holds(&of_docs(id, "UNNAMED")), None);
+        assert_eq!(bench.after_a_restart(), bench.shown());
     }
 
     #[test]
@@ -382,21 +773,16 @@ mod tests {
         };
         let changed_its_mind = || then(|_| Err(Failure::from("no").into()));
         assert!(office.leaves_nothing(&before, changed_its_mind));
-        let cant_be_kept = || {
+        let never_kept = || {
             then(|step| {
-                let owed = "CREATE TABLE owed (to_whom INTEGER REFERENCES owed (id)
-                                DEFERRABLE INITIALLY DEFERRED, id INTEGER PRIMARY KEY);
-                            INSERT INTO owed VALUES (7, 1);";
-                step.tx()
-                    .execute_batch(owed)
-                    .expect("only keeping it is refused");
+                cant_be_kept(step);
                 Ok(())
             })
         };
         let refused = |error: &GatewayError| error.to_string().contains("FOREIGN KEY");
         let mut why = None;
         assert!(office.leaves_nothing(&before, || {
-            cant_be_kept().inspect_err(|error| why = Some(refused(error)))
+            never_kept().inspect_err(|error| why = Some(refused(error)))
         }));
         assert_eq!(why, Some(true));
         then(|_| Ok(())).unwrap();

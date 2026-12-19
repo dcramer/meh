@@ -28,15 +28,44 @@ pub(super) struct Link {
 }
 
 #[derive(Default)]
-pub(super) struct Links(HashMap<DeviceId, Link>);
+pub(super) struct Links {
+    all: HashMap<DeviceId, Link>,
+    last: u64,
+}
 
 impl Links {
     pub(super) fn get_mut(&mut self, worker: DeviceId) -> Option<&mut Link> {
-        self.0.get_mut(&worker)
+        self.all.get_mut(&worker)
+    }
+
+    fn next(&mut self) -> u64 {
+        self.last += 1;
+        self.last
+    }
+
+    pub(super) fn send(
+        &mut self,
+        worker: DeviceId,
+        device: Option<DeviceId>,
+        what: What,
+    ) -> Option<oneshot::Receiver<Answer>> {
+        let id = self.next();
+        let link = self.all.get_mut(&worker)?;
+        let traceparent = meh_telemetry::here();
+        let order = Order {
+            id,
+            device,
+            traceparent,
+            what,
+        };
+        link.orders.send(order).ok()?;
+        let (reply, wait) = oneshot::channel();
+        link.pending.insert(id, reply);
+        Some(wait)
     }
 
     fn forget_who_gave_up(&mut self, worker: DeviceId) {
-        if let Some(link) = self.0.get_mut(&worker) {
+        if let Some(link) = self.all.get_mut(&worker) {
             link.pending.retain(|_, reply| !reply.is_closed());
         }
     }
@@ -46,38 +75,19 @@ impl Deref for Links {
     type Target = HashMap<DeviceId, Link>;
 
     fn deref(&self) -> &Self::Target {
-        &self.0
+        &self.all
     }
 }
 
 impl Core {
-    fn next(&mut self) -> u64 {
-        self.next += 1;
-        self.next
-    }
-
     pub(super) fn send(
         &mut self,
         worker: DeviceId,
         device: Option<DeviceId>,
         what: impl Into<What>,
     ) -> Result<oneshot::Receiver<Answer>> {
-        let id = self.next();
-        let offline = GatewayError::Offline(self.device_name(worker));
-        let Some(link) = self.links.get_mut(worker) else {
-            return Err(offline);
-        };
-        link.orders
-            .send(Order {
-                id,
-                device,
-                traceparent: meh_telemetry::here(),
-                what: what.into(),
-            })
-            .map_err(|_| offline)?;
-        let (reply, wait) = oneshot::channel();
-        link.pending.insert(id, reply);
-        Ok(wait)
+        let sent = self.links.send(worker, device, what.into());
+        sent.ok_or_else(|| GatewayError::Offline(self.device_name(worker)))
     }
 
     fn pass_on(&mut self, worker: DeviceId) {
@@ -95,7 +105,7 @@ impl Core {
 impl Gateway {
     pub fn link(&self, worker: DeviceId) -> (u64, mpsc::UnboundedReceiver<Order>) {
         let mut core = self.core();
-        let id = core.next();
+        let id = core.links.next();
         let (orders, received) = mpsc::unbounded_channel();
         let link = Link {
             id,
@@ -106,7 +116,7 @@ impl Gateway {
             packs: None,
             removes: None,
         };
-        core.links.0.insert(worker, link);
+        core.links.all.insert(worker, link);
         let state = Box::new(core.index.state.clone());
         let _ = core.send(worker, None, order::State { state });
         core.send_skills(worker);
@@ -132,7 +142,7 @@ impl Gateway {
     }
 
     pub(super) fn end_link(&self, core: &mut Core, worker: DeviceId) {
-        if core.links.0.remove(&worker).is_none() {
+        if core.links.all.remove(&worker).is_none() {
             return;
         }
         core.index.index_mut().loads.remove(&worker);
@@ -158,6 +168,7 @@ impl Gateway {
         let silent = |link: &Link| link.heard.elapsed() > WORKER_SILENCE;
         let gone: Vec<_> = {
             let core = self.core();
+            core.store.empty_log_again();
             core.links
                 .iter()
                 .filter(|(_, l)| silent(l))

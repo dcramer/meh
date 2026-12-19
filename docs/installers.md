@@ -88,6 +88,15 @@ kind of computer also has to start and say the version it was offered as, or the
 A gateway from before this has no `handouts` in its index. The app sends that one its own kind directly, and nothing to
 workers.
 
+A new mehd is on trial until `Updates::prove` is sure of it. Before it changes a database, it copies it to
+`~/.meh/updates/before-` with its version, whole or not at all, and `secrets.json` too when it moves that into the
+gateway's. If it goes back, all of them are put back together, and what was changed since is lost. So until then it
+renews no sign-in, because the old one would be left with a token that's used up, and it takes over from no other gateway.
+
+The copies go after a week, but never while the new one is on trial. Those of the gateway's data go sooner when it goes
+back, when the gateway moves away, and when one that moved here has settled. A `secrets.json` without its database is put
+there too, so it's also gone after a week.
+
 The app's part is in [`updater.rs`](../crates/meh-desktop/src/updater.rs), and mehd's in
 [`update.rs`](../crates/mehd/src/update.rs) and [`trial.rs`](../crates/mehd/src/update/trial.rs).
 [Updates](https://meh.tools/docs/updates/) in the docs says what people see.

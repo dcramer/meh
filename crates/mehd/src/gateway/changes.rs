@@ -1,47 +1,92 @@
 use super::{
     Core, Gateway, GatewayError, Keep, Result, chats,
-    save::While,
-    shared::access::not_suspended,
-    store::{Gone, put_changes},
-    suspending::suspended,
-    together::removal,
+    save::{Step, While},
+    shared::access::{Caller, not_suspended},
 };
 use crate::now_ms;
 use meh_link::{
-    api::{News, order},
-    shared::{Change, Op, Refused, Shared, Signed, State},
+    api::Scope,
+    shared::{Change, Op, Refused, Signed},
 };
-use meh_proto::id::DeviceId;
-use std::collections::BTreeSet;
+use meh_proto::{hlc::Stamp, id::DeviceId};
 
 impl Core {
-    fn gone_in(&self, next: &State) -> Gone {
-        let now = &self.index.state;
-        let devices = now.devices.keys().copied();
-        let devices = devices.filter(|id| !next.devices.contains_key(id));
-        let devices = devices.collect::<Vec<_>>();
-        let profiles = now.profiles.keys().copied();
-        let profiles = profiles.filter(|id| !next.profiles.contains_key(id));
-        let threads = self.index.threads.iter();
-        let threads = threads.filter(|(_, listed)| devices.contains(&listed.worker));
-        Gone {
-            profiles: profiles.collect(),
-            threads: threads.map(|(id, _)| *id).collect(),
-            devices,
-            slots: vec![],
-        }
+    fn dated(&mut self, ops: Vec<Op>) -> Vec<Change> {
+        let now = now_ms();
+        let date = |op| Change {
+            stamp: self.clock.tick(now),
+            op,
+        };
+        ops.into_iter().map(date).collect()
     }
+}
+
+fn put_all(step: &mut Step, changes: Vec<Change>) -> Result<()> {
+    changes.into_iter().try_for_each(|it| put(step, it))
+}
+
+fn put(step: &mut Step, Change { stamp, op }: Change) -> Result<()> {
+    let is_newer = step.is_newer(op.slot(), stamp);
+    let is_gone = match &op {
+        Op::Device { device } if step.settings().devices.contains_key(&device.id) => {
+            return Err(Refused::Removed.into());
+        }
+        Op::Project { id, .. } => step.is_gone(*id),
+        Op::Profile { id, .. } => step.is_gone(*id),
+        Op::Connector { id, .. } => step.is_gone(*id),
+        _ => step.settings().went_with_its_extension(&op, stamp),
+    };
+    if is_gone || !is_newer {
+        return Ok(());
+    }
+    let before = step.settings().clone();
+    let what = op.describe(&before);
+    let stays = added_again_since(step, &op, stamp);
+    step.edit(|state| {
+        state.apply_at(op, stamp);
+        for op in stays {
+            state.apply_at(op, stamp);
+        }
+        Ok(())
+    })?;
+    if *step.settings() != before {
+        step.log(what);
+    }
+    Ok(())
+}
+
+fn added_again_since(step: &Step, op: &Op, removed: Stamp) -> Vec<Op> {
+    let Op::ExtensionKept { id, package: None } = op else {
+        return vec![];
+    };
+    let settings = step.settings();
+    let package = settings
+        .extensions
+        .get(id)
+        .map(|package| Op::ExtensionKept {
+            id: id.clone(),
+            package: Some(package.clone()),
+        });
+    let choices = settings.projects.iter().filter_map(|(project, its)| {
+        Some(Op::ProjectChoice {
+            id: *project,
+            by: id.clone(),
+            choice: Some(its.choices.get(id)?.clone()),
+        })
+    });
+    let all = package.into_iter().chain(choices);
+    all.filter(|op| step.changed_after(op, removed)).collect()
 }
 
 impl Gateway {
     fn may_send(&self, core: &Core, change: &Change) -> Result<()> {
         let author = change.stamp.device;
-        not_suspended(core.shared.state(), author)?;
+        not_suspended(core.settings.state(), author)?;
         core.may_change(author, &change.op)?;
         let why = match &change.op {
             Op::Device { .. } => "a device can only be added with a code",
             Op::Gateway { .. } => "only the gateway says where it is",
-            op if chats::is_fixed(op, core.shared.state()) => {
+            op if chats::is_fixed(op, core.settings.state()) => {
                 "that's where meh keeps chats, so it can't be changed"
             }
             Op::DeviceGone { id } => {
@@ -68,127 +113,51 @@ impl Gateway {
 
     pub fn change(&self, device: DeviceId, changes: &[Signed]) -> Result<()> {
         let mut core = self.changing()?;
+        let caller = core.may(device, Scope::Member)?;
         let mut has_a_connector = false;
         for signed in changes {
             if let Ok(change) = serde_json::from_str::<Change>(&signed.change) {
                 self.may_send(&core, &change)?;
+                if change.stamp.device != device {
+                    return Err(Refused::NotAMember.into());
+                }
                 has_a_connector |= matches!(change.op, Op::Connector { .. });
             }
         }
-        for what in self.accept(&mut core, While::ItsTheGateway, changes, Shared::accept)? {
-            self.audit(&mut core, device, &what, false);
-        }
+        let mut clock = core.clock.clone();
+        core.act(&caller, Keep::ForSure, |step| {
+            for signed in changes {
+                let is_gone = |id| step.is_gone(id);
+                let change = signed.by_a_member(step.settings(), is_gone)?;
+                clock
+                    .observe(change.stamp, now_ms())
+                    .map_err(Refused::from)?;
+                put(step, change)?;
+            }
+            Ok(())
+        })?;
+        core.clock = clock;
         if has_a_connector {
             self.look_for_added_icons(&core);
-        }
-        self.settle_what_is_moot(&mut core, While::ItsTheGateway)
-    }
-
-    pub fn set(&self, op: Op) -> Result<()> {
-        let mut core = self.core();
-        self.decide(&mut core, While::ItMoves, vec![op])?;
-        self.settle_what_is_moot(&mut core, While::ItMoves)
-    }
-
-    pub(super) fn decide(&self, core: &mut Core, during: While, ops: Vec<Op>) -> Result<()> {
-        let changes = self.signed(core, ops);
-        self.accept(core, during, &changes, Shared::accept)
-            .map(drop)
-    }
-
-    pub(super) fn add(&self, core: &mut Core, during: While, ops: Vec<Op>) -> Result<Vec<String>> {
-        let changes = self.signed(core, ops);
-        self.accept(core, during, &changes, Shared::accept_added)
-    }
-
-    pub(super) fn add_for(&self, core: &mut Core, device: DeviceId, ops: Vec<Op>) -> Result<()> {
-        for what in self.add(core, While::ItsTheGateway, ops)? {
-            self.audit(core, device, &what, false);
         }
         Ok(())
     }
 
-    fn signed(&self, core: &mut Core, ops: Vec<Op>) -> Vec<Signed> {
-        let sign = |op| core.shared.sign(op, &self.0.key, now_ms());
-        ops.into_iter().map(sign).collect()
+    pub fn set(&self, op: Op) -> Result<()> {
+        self.decide(&mut self.core(), While::ItMoves, vec![op])
     }
 
-    fn accept(
-        &self,
-        core: &mut Core,
-        during: While,
-        changes: &[Signed],
-        by: fn(&mut Shared, &Signed, u64) -> std::result::Result<Option<Change>, Refused>,
-    ) -> Result<Vec<String>> {
-        let mut next = core.shared.clone();
-        let (mut newer, mut did) = (vec![], vec![]);
-        for signed in changes {
-            let before = next.state().clone();
-            if let Some(change) = by(&mut next, signed, now_ms())? {
-                newer.push((change.op.slot(), signed));
-                if *next.state() != before {
-                    did.push(change.op.describe(&before));
-                }
-            }
-        }
-        if newer.is_empty() {
-            return Ok(did);
-        }
-        let slots: BTreeSet<_> = next.changes().map(|(slot, _)| slot).collect();
-        newer.retain(|(slot, _)| slots.contains(&**slot));
-        let before = core.shared.changes().map(|(slot, _)| slot);
-        let gone = Gone {
-            slots: before
-                .filter(|slot| !slots.contains(slot))
-                .map(str::to_owned)
-                .collect(),
-            ..core.gone_in(next.state())
-        };
-        core.secrets.keep(next.state(), &core.new_secrets)?;
-        core.save(during, Keep::ForSure, |step| {
-            put_changes(step.tx(), &newer, &gone)?;
-            removal::forget(step, &gone.devices, &gone.profiles, next.state())
-        })?;
-        let were_suspended = suspended(core.shared.state());
-        let had_agents = core.agents_of(&gone.profiles);
-        core.shared = next;
-        core.index.index_mut().state = core.shared.state().clone();
-        core.note_leftover(had_agents);
-        for profile in &gone.profiles {
-            core.index.index_mut().quotas.remove(profile);
-        }
-        for device in gone.devices {
-            self.cut_off(core, device);
-        }
-        for thread in gone.threads {
-            self.unlist(core, thread);
-        }
-        self.follow_suspensions(core, &were_suspended);
-        core.index.index_mut().newest = core.shared.newest();
-        let (state, newest) = (Box::new(core.index.state.clone()), core.index.newest);
-        for worker in core.links.keys().copied().collect::<Vec<_>>() {
-            let _ = core.send(
-                worker,
-                None,
-                order::State {
-                    state: state.clone(),
-                },
-            );
-        }
-        for worker in core.leftover.keys().copied().collect::<Vec<_>>() {
-            self.remove_leftover(core, worker);
-        }
-        core.index.show(News::State { state, newest });
-        self.0.builds_changed.notify_one();
-        self.settle_skills(core);
-        self.0.skills_wanted.notify_one();
-        self.0.agents_wanted.notify_one();
-        self.tidy(core);
-        self.make_room_for_chats(core, during)?;
-        Ok(did)
+    pub(super) fn decide(&self, core: &mut Core, during: While, ops: Vec<Op>) -> Result<()> {
+        let changes = core.dated(ops);
+        core.save(during, Keep::ForSure, |step| put_all(step, changes))
     }
 
-    fn cut_off(&self, core: &mut Core, device: DeviceId) {
+    pub(super) fn add_for(&self, core: &mut Core, by: &Caller, ops: Vec<Op>) -> Result<()> {
+        let changes = core.dated(ops);
+        core.act(by, Keep::ForSure, |step| put_all(step, changes))
+    }
+
+    pub(super) fn cut_off(&self, core: &mut Core, device: DeviceId) {
         let gone = core.index.index_mut().workers.remove(&device);
         self.shut_out(core, device);
         self.forget_receipt(core, device);
@@ -216,13 +185,13 @@ mod tests {
     use crate::{
         aside::tests::{goes_on_while_locked, locked},
         gateway::{
-            bench::{Bench, allow, project, with_a_thread},
+            base::secrets::SecretId,
+            bench::{Bench, Laptop, allow, project, with_a_thread},
             store::Store,
         },
-        secrets::{Secrets, key_name},
     };
     use meh_link::{
-        api::{Order, Report, WorkerInfo},
+        api::{News, Order, Report, WorkerInfo},
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
     };
@@ -262,6 +231,195 @@ mod tests {
     }
 
     #[test]
+    fn a_change_that_arrives_late_doesnt_undo_a_newer_one() {
+        let mut bench = Bench::new();
+        let gateway = bench.gateway.clone();
+        let (id, own) = (ProjectId::made_at(1), gateway.id());
+        gateway.set(project(id, "api")).unwrap();
+        let at = now_ms();
+        let older = bench.sign(project(id, "older"), at);
+        let newer = bench.sign(project(id, "newer"), at + 1000);
+        let name = || gateway.index().state.projects[&id].name.clone();
+
+        let database = bench.refuse("INSERT ON settings");
+        let refused = gateway.change(own, std::slice::from_ref(&newer));
+        refused.unwrap_err();
+        allow(&database);
+        gateway.change(own, std::slice::from_ref(&older)).unwrap();
+        assert_eq!(name(), "older", "what was refused doesn't count");
+        gateway.change(own, std::slice::from_ref(&newer)).unwrap();
+        gateway.change(own, std::slice::from_ref(&older)).unwrap();
+        assert_eq!(name(), "newer");
+        let told = bench.audited();
+        gateway.change(own, &[newer, older]).unwrap();
+        assert_eq!((name(), bench.audited()), ("newer".into(), told));
+        gateway.set(project(id, "last")).unwrap();
+        assert_eq!(name(), "last");
+    }
+
+    #[test]
+    fn a_change_made_after_all_the_news_is_kept() {
+        let mut bench = Bench::new();
+        let gateway = bench.gateway.clone();
+        let (id, own) = (ProjectId::made_at(1), gateway.id());
+        gateway.set(project(id, "api")).unwrap();
+        let laptop = Laptop::joins(&gateway);
+        let (index, mut news) = gateway.news();
+        let mut newest = index.newest;
+        let ahead = bench.sign(project(id, "api"), now_ms() + 60_000);
+        gateway.change(own, &[ahead]).unwrap();
+        while let Ok(heard) = news.try_recv() {
+            if let (_, meh_link::api::News::State { newest: its, .. }) = heard {
+                newest = its;
+            }
+        }
+        let mut laptop = laptop.knows(newest);
+        laptop.changes(&gateway, project(id, "later"));
+        assert_eq!(gateway.index().state.projects[&id].name, "later");
+    }
+
+    #[test]
+    fn what_was_added_after_an_extension_was_removed_stays_if_thats_heard_late() {
+        let bench = Bench::new();
+        let gateway = bench.gateway.clone();
+        let mut laptop = Laptop::joins(&gateway);
+        let (early, late) = (ProjectId::made_at(1), ProjectId::made_at(2));
+        let by = || "acme.notes".to_owned();
+        let kept = |package| Op::ExtensionKept { id: by(), package };
+        let package = || Some(meh_proto::extension::Package::new("{}", "code"));
+        let chooses = |id| Op::ProjectChoice {
+            id,
+            by: by(),
+            choice: Some(serde_json::json!("this")),
+        };
+        for id in [early, late] {
+            laptop.changes(&gateway, project(id, "api"));
+        }
+        laptop.changes(&gateway, kept(package()));
+        laptop.changes(&gateway, chooses(early));
+        let removed = laptop.signs(kept(None));
+        let since = [laptop.signs(kept(package())), laptop.signs(chooses(late))];
+        gateway.change(laptop.id, &since).unwrap();
+        gateway.change(laptop.id, &[removed]).unwrap();
+        for gateway in [gateway, bench.opened_again()] {
+            let state = gateway.index().state.clone();
+            assert!(state.extensions.contains_key(&by()));
+            assert!(state.extensions_gone.contains_key(&by()));
+            assert!(!state.projects[&early].choices.contains_key(&by()));
+            assert!(state.projects[&late].choices.contains_key(&by()));
+        }
+    }
+
+    #[test]
+    fn a_key_that_an_unread_profile_shares_is_kept() {
+        let bench = Bench::new();
+        let gateway = bench.gateway.clone();
+        let (unread, twin) = (ProfileId::made_at(1), ProfileId::made_at(2));
+        let harness = Harness::Codex;
+        let with_the_key = |id| Op::Profile {
+            id,
+            harness,
+            account: Account::key("sk-made-up-4f2a"),
+        };
+        gateway.set(with_the_key(unread)).unwrap();
+        let ends = "4f2a".to_owned();
+        let name = SecretId::Key { harness, ends };
+        gateway
+            .core()
+            .save(While::ItsTheGateway, Keep::ForSure, |step| {
+                Ok(step.secrets().set(&name, "sk-made-up-4f2a".into(), None)?)
+            })
+            .unwrap();
+        let db = rusqlite::Connection::open(bench.database()).unwrap();
+        let newer = "UPDATE settings SET json = json_set(json, '$.harness', 'a newer one')
+                         WHERE id = ?1";
+        assert_eq!(db.execute(newer, [unread.to_string()]).unwrap(), 1);
+        let gateway = bench.opened_again();
+        assert!(!gateway.index().state.profiles.contains_key(&unread));
+        gateway.set(with_the_key(twin)).unwrap();
+        gateway.set(Op::ProfileGone { id: twin }).unwrap();
+        assert!(gateway.core().secrets.get(&name).is_some());
+    }
+
+    #[test]
+    fn a_profile_of_an_agent_from_a_newer_meh_keeps_its_key() {
+        let bench = Bench::new();
+        let db = rusqlite::Connection::open(bench.database()).unwrap();
+        let id = ProfileId::made_at(1).to_string();
+        let profile = r#"{"name":"","harness":"later","account":{"type":"api_key","ends":"4f2a"},"group":null}"#;
+        let add = "INSERT INTO settings VALUES ('profile', ?1, ?2)";
+        db.execute(add, [&*id, profile]).unwrap();
+        let add = "INSERT INTO secrets (name, value) VALUES ('later-key-4f2a', 'hush')";
+        db.execute(add, []).unwrap();
+        let gateway = bench.opened_again();
+        gateway.set(project(ProjectId::made_at(1), "api")).unwrap();
+        let count = |table: &str, what: &str| -> i64 {
+            let sql = format!("SELECT count(*) FROM {table} WHERE {what}");
+            db.query_row(&sql, [], |row| row.get(0)).unwrap()
+        };
+        assert_eq!(count("settings", "kind = 'profile'"), 1);
+        assert_eq!(count("secrets", "name = 'later-key-4f2a'"), 1);
+    }
+
+    #[test]
+    fn only_who_signed_a_change_can_send_it() {
+        let bench = Bench::new();
+        let gateway = &bench.gateway;
+        let mut app = Laptop::joins(gateway);
+        let (worker, _, _) = with_a_thread(&bench);
+        let in_group = |name: &str| Op::DeviceGroup {
+            id: worker,
+            group: Some(name.to_owned()),
+        };
+        let once = app.signs(in_group("Work"));
+        gateway.change(app.id, std::slice::from_ref(&once)).unwrap();
+        app.changes(gateway, in_group("Sandbox"));
+        let again = bench.opened_again();
+        for gateway in [gateway, &again] {
+            let refused = gateway.change(worker, std::slice::from_ref(&once));
+            refused.unwrap_err();
+            let its = gateway.index().state.devices[&worker].group.clone();
+            assert_eq!(its.as_deref(), Some("Sandbox"));
+        }
+    }
+
+    #[test]
+    fn a_removed_profile_takes_its_key_along_beside_one_that_cant_be_read() {
+        let bench = Bench::new();
+        let db = rusqlite::Connection::open(bench.database()).unwrap();
+        let add = "INSERT INTO settings VALUES ('profile', ?1, '{\"from\": \"a newer one\"}')";
+        db.execute(add, [ProfileId::made_at(2).to_string()])
+            .unwrap();
+        let gateway = bench.opened_again();
+        let id = ProfileId::made_at(1);
+        let harness = Harness::Codex;
+        let ends = "4f2a".to_owned();
+        let name = SecretId::Key { harness, ends };
+        let ends = "9c1d".to_owned();
+        let may_be_the_unreads = SecretId::Key { harness, ends };
+        let account = Account::key("sk-made-up-4f2a");
+        gateway
+            .set(Op::Profile {
+                id,
+                harness,
+                account,
+            })
+            .unwrap();
+        gateway
+            .core()
+            .save(While::ItsTheGateway, Keep::ForSure, |step| {
+                let secrets = step.secrets();
+                secrets.set(&name, "sk-made-up-4f2a".into(), None)?;
+                Ok(secrets.set(&may_be_the_unreads, "sk-made-up-9c1d".into(), None)?)
+            })
+            .unwrap();
+        gateway.set(Op::ProfileGone { id }).unwrap();
+        let core = gateway.core();
+        assert!(core.secrets.get(&name).is_none());
+        assert!(core.secrets.get(&may_be_the_unreads).is_some());
+    }
+
+    #[test]
     fn a_list_of_changes_happens_whole_or_not_at_all() {
         let mut bench = Bench::new();
         let gateway = bench.gateway.clone();
@@ -270,7 +428,7 @@ mod tests {
         let remote = Some("git@github.com:acme/api.git".to_owned());
         let list = [project(id, "api"), Op::ProjectRemote { id, remote }];
         let list = list.map(|op| bench.sign(op, now_ms()));
-        let database = bench.refuse("INSERT ON changes WHEN NEW.slot LIKE '%/remote'");
+        let database = bench.refuse("INSERT ON settings WHEN NEW.kind = 'project'");
         let error = gateway.change(own, &list).unwrap_err();
         assert!(error.to_string().contains("disk full"), "{error}");
         allow(&database);
@@ -400,9 +558,10 @@ mod tests {
         let (before, own) = (bench.shown(), gateway.id());
         let (harness, account) = (Harness::Codex, Account::key("sk-good-4f2a"));
         let id = ProfileId::made_at(1);
-        let name = key_name(harness, "4f2a");
-        let key = "sk-good-4f2a".to_owned();
-        gateway.core().new_secrets.insert(name.clone(), key.clone());
+        let ends = "4f2a".to_owned();
+        let name = SecretId::Key { harness, ends };
+        bench.is_given(&name, "sk-good-4f2a").unwrap();
+        assert_eq!(bench.holds(&name), None, "nothing names it yet");
         let profile = Op::Profile {
             id,
             harness,
@@ -410,39 +569,25 @@ mod tests {
         };
         let add = [bench.sign(profile, now_ms())];
 
-        let in_the_way = gateway.folder().join("secrets.new");
-        std::fs::create_dir(&in_the_way).unwrap();
-        gateway.change(own, &add).unwrap_err();
-        std::fs::remove_dir(&in_the_way).unwrap();
-        assert_eq!(bench.shown(), before);
-        assert_eq!(bench.after_a_restart(), before);
-
-        let database = bench.refuse("INSERT ON changes");
-        gateway.change(own, &add).unwrap_err();
-        allow(&database);
+        for refused in ["INSERT ON secrets", "INSERT ON settings"] {
+            let database = bench.refuse(refused);
+            gateway.change(own, &add).unwrap_err();
+            allow(&database);
+            assert_eq!(bench.shown(), before);
+            assert_eq!(bench.after_a_restart(), before);
+            assert_eq!(bench.holds(&name), None);
+        }
         let other = project(ProjectId::made_at(1), "api");
         gateway.set(other).unwrap();
-        assert_eq!(gateway.core().secrets.get(&name), None);
+        assert_eq!(bench.holds(&name), None);
 
         gateway.change(own, &add).unwrap();
         assert!(gateway.index().state.profiles.contains_key(&id));
         assert_eq!(bench.after_a_restart(), bench.shown());
-        let kept = Secrets::open(&gateway.folder().join("secrets.json")).unwrap();
-        assert_eq!(kept.get(&name), Some(key));
-    }
+        assert_eq!(bench.holds(&name).as_deref(), Some("sk-good-4f2a"));
 
-    #[test]
-    fn a_setting_that_was_saved_isnt_reported_as_failed() {
-        let bench = Bench::new();
-        let gateway = &bench.gateway;
-        gateway.core().secrets.set("unused", "old").unwrap();
-        let in_the_way = gateway.folder().join("secrets.new");
-        std::fs::create_dir(&in_the_way).unwrap();
-        gateway.set(project(ProjectId::made_at(1), "api")).unwrap();
-        assert_eq!(gateway.index().state.projects.len(), 1);
-        std::fs::remove_dir(&in_the_way).unwrap();
-        gateway.set(project(ProjectId::made_at(2), "web")).unwrap();
-        assert_eq!(gateway.core().secrets.get("unused"), None);
+        gateway.set(Op::ProfileGone { id }).unwrap();
+        assert_eq!(bench.holds(&name), None, "it goes with its profile");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]

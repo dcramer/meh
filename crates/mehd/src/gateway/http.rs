@@ -637,6 +637,8 @@ async fn take_in(
     _: HasTicket,
     Json(take): Json<TakeIn>,
 ) -> Result<Json<()>> {
+    let renews = gateway.clone();
+    let _renewing = renews.renewing().await;
     let taking = meh_telemetry::blocking(move || moving_out::take_in(&gateway, &take));
     taking.await.map_err(io::Error::other)?.map(Json)
 }

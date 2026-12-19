@@ -34,6 +34,7 @@ ignores:
   - 'crates/meh-proto/src/profile.rs'
   - 'crates/meh-client/src/harness.rs'
   - 'crates/mehd/src/harness/**'
+  - 'crates/mehd/src/gateway/store/from_changes.rs'
   - 'crates/mehd/src/install/{google,sidecar}.rs'
   - 'crates/meh-app/src/{logos,tips}.rs'
   - 'crates/meh-desktop/src/licenses.rs'

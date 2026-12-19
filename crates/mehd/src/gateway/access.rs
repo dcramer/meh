@@ -83,11 +83,11 @@ fn scope_of_command(command: &ForThread) -> Scope {
 
 impl Core {
     pub(super) fn may(&self, device: DeviceId, scope: Scope) -> Result<Caller> {
-        self.access.may(self.shared.state(), device, &[scope])
+        self.access.may(self.settings.state(), device, &[scope])
     }
 
     pub(super) fn beyond_doubt(&self, device: DeviceId) -> Result<()> {
-        self.access.beyond_doubt(self.shared.state(), device)
+        self.access.beyond_doubt(self.settings.state(), device)
     }
 
     pub(super) fn may_change(&self, author: DeviceId, op: &Op) -> Result<()> {
@@ -100,7 +100,7 @@ impl Core {
 impl Gateway {
     pub(super) fn lets_in(&self, device: DeviceId, scopes: &[Scope]) -> Result<Caller> {
         let core = self.core();
-        core.access.admits(core.shared.state(), device, scopes)
+        core.access.admits(core.settings.state(), device, scopes)
     }
 
     pub(super) fn may_command(&self, device: DeviceId, command: &ForThread) -> Result<Caller> {

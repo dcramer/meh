@@ -1,6 +1,9 @@
 use super::{
-    Gateway, Result,
+    Gateway, Keep, Result,
+    base::secrets::SecretId,
     chatgpt::{self, Session},
+    lending::BY_YOU,
+    save::While,
 };
 use crate::{
     harness::{AlsoTakes, one_that_takes},
@@ -23,7 +26,7 @@ impl Gateway {
                 .again
                 .and_then(|id| core.index.state.profiles.get(&id));
             let kept = profile.and_then(key_of).filter(|name| is_chatgpt(name));
-            kept.and_then(|name| Session::read(&core.secrets.get(&name)?))
+            kept.and_then(|name| Session::read(core.secrets.called(&name)?.reveal()))
         };
         let host = self.0.key.public().thumbprint();
         let begun = self.0.openai.begin(start.redirect, &host, again).await?;
@@ -38,9 +41,7 @@ impl Gateway {
         })?;
         let session = self.0.openai.finish(attempt, &finish.back).await?;
         let name = chatgpt_name(&session.id);
-        let lent = session
-            .access()
-            .map(|token| (name.clone(), token.to_owned()));
+        let lent = session.access().map(|token| (name, token.to_owned()));
         let what = order::TryChatGpt {
             account: Account::ChatGpt {
                 id: session.id.clone(),
@@ -51,8 +52,13 @@ impl Gateway {
         {
             let _one = self.0.renewing.lock().await;
             let mut core = self.changing()?;
-            core.new_secrets.insert(name, session.kept());
-            self.settle(&mut core)?;
+            let id = SecretId::ChatGpt {
+                account: session.id.clone(),
+            };
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                let secrets = step.secrets();
+                Ok(secrets.set_once_its_named(&id, session.kept(), BY_YOU)?)
+            })?;
             core.is_set_up_again(finish.worker, one_that_takes(AlsoTakes::ChatGptPlan));
         }
         self.relay(finish.worker, device, what).await
@@ -60,11 +66,11 @@ impl Gateway {
 
     #[doc(hidden)]
     pub fn end_chatgpts_soon(&self) {
-        let core = self.core();
+        let mut core = self.core();
         for (name, kept) in core.secrets.chatgpts() {
-            if let Some(mut session) = Session::read(&kept) {
+            if let Some(mut session) = Session::read(kept.reveal()) {
                 session.end_soon();
-                let _ = core.secrets.set(&name, &session.kept());
+                let _ = core.renewed(&name, session.kept());
             }
         }
     }
@@ -75,7 +81,8 @@ impl Gateway {
             return;
         };
         for (name, kept) in kept {
-            let Some(mut session) = Session::read(&kept).filter(Session::needs_renewing) else {
+            let Some(mut session) = Session::read(kept.reveal()).filter(Session::needs_renewing)
+            else {
                 continue;
             };
             match self.0.openai.renew(&mut session).await {
@@ -87,14 +94,13 @@ impl Gateway {
                 }
             }
             let mut core = self.core();
-            if core.secrets.get(&name).is_none() {
+            if core.secrets.called(&name).is_none() {
                 self.revoke(session);
                 continue;
             }
-            if let Err(error) = core.secrets.set(&name, &session.kept()) {
+            if let Err(error) = core.renewed(&name, session.kept()) {
                 meh_telemetry::report!(error, "couldn't save a ChatGPT sign-in");
             }
-            core.lend();
         }
     }
 

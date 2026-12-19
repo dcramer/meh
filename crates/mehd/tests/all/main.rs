@@ -2,6 +2,7 @@ mod cli;
 mod connectors;
 mod gateway;
 mod harness;
+mod kept;
 #[cfg(target_os = "linux")]
 mod known_folders;
 mod moving;

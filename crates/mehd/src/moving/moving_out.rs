@@ -4,9 +4,10 @@ use crate::{
     home::Home,
     log_error,
     moving::{self, again_in, hold_still, let_go, reach, refuse},
+    update::trial,
 };
 use meh_link::{
-    api::{Expected, Moved, Settle, TakeIn},
+    api::{Expected, Lent, Moved, Settle, TakeIn},
     client::{self, Client, ClientError, Paired},
     keys::{DeviceKey, replace_private},
     pairing::Bytes,
@@ -92,7 +93,7 @@ async fn hand_everything(
 ) -> Result<(), GatewayError> {
     let _renewing = gateway.renewing().await;
     gateway.note_move(app, &new.name);
-    let (name, database, secrets) = gateway.all_it_keeps_for(new)?;
+    let (name, database) = gateway.all_it_keeps_for(new)?;
     new.name = name;
     let paired = new.paired(gateway.id());
     let mut config = Config::load(home)?;
@@ -107,7 +108,7 @@ async fn hand_everything(
         from: gateway.id(),
         name: new.name.clone(),
         database,
-        secrets,
+        secrets: Lent::default(),
     };
     let handed = client::hand_in(new, &ticket, &take).await;
     let started = handed.is_ok() && moving::answers(&paired, gateway.key()).await;
@@ -190,8 +191,7 @@ pub fn take_in(gateway: &Gateway, take: &TakeIn) -> Result<(), GatewayError> {
 
 fn keep(gateway: &Gateway, home: &Home, take: &TakeIn) -> Result<(), GatewayError> {
     let _ = std::fs::remove_dir_all(folder(home));
-    let (database, secrets) = gateway.all_it_keeps()?;
-    put(&before(home), &database, &secrets.0)?;
+    put(&before(home), &gateway.all_it_keeps()?, &BTreeMap::new())?;
     put(&incoming(home), &take.database, &take.secrets.0)?;
     gateway.is_known_in(&incoming(home))?;
     let mut config = Config::load(home)?;
@@ -213,6 +213,7 @@ fn put(folder: &Path, database: &Bytes, secrets: &BTreeMap<String, String>) -> i
 pub fn put_in_place(home: &Home) -> io::Result<()> {
     let mut config = Config::load(home)?;
     let Some(taken) = config.taken.clone() else {
+        let _ = std::fs::remove_dir_all(folder(home));
         return Ok(());
     };
     let from = if taken.undo {
@@ -232,6 +233,7 @@ pub fn put_in_place(home: &Home) -> io::Result<()> {
     if taken.undo {
         config.taken = None;
         config.name = taken.name_before;
+        trial::forget_gateway(home);
         config.save(home)?;
         let _ = std::fs::remove_dir_all(folder(home));
     }
@@ -305,6 +307,7 @@ fn settled(gateway: &Gateway, home: &Home) {
         return;
     };
     let _ = std::fs::remove_dir_all(folder(home));
+    trial::forget_gateway_once_it_works(home);
     gateway.carry_on();
     tracing::info!("this device is the gateway now");
     let gone = Op::Gateway {

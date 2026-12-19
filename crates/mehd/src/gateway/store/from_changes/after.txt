@@ -1,0 +1,26 @@
+connector 01HF7YAT01DDM3HWMJGWQHZCRM {"name":"docs","server":{"type":"command","command":"docs","args":["--all"],"secrets":["TOKEN","OTHER"]},"group":null}
+connector 01HF7YAT02EQHHP8JDZZR03DFK {"name":"tracker","server":{"type":"http","url":"https://mcp.acme.dev","secrets":{"X-Key":"KEY"},"sign_in":true},"group":"Office"}
+device 01HF7YAT01R5BN36M2PBNPCSDT {"name":"atlas","kind":"computer","key":"gZIMo1RvmminhYuuBnPt0SO_I9Y3LDWKqRkdCg2xvQ8","gateway":{"addresses":["https://atlas:7433","https://10.0.0.2:7433"],"certificate":"AQID"},"tags":[],"group":null,"no_threads":false,"most_turns":null,"concerns":{},"suspended":null}
+device 01HF7YAT02ADDF62VE1GJWAXS2 {"name":"gpu-01","kind":"computer","key":"bOnBwYvnW4QXJe1Ofzi_mfNDZ-ba1aa5JO3yM9MX17Y","gateway":null,"tags":["gpu"],"group":"Office","no_threads":false,"most_turns":3,"concerns":{"copied_key":1700000000200},"suspended":{"since_ms":1700000000500,"why":"copied_key"}}
+device 01HF7YAT03GA8WSQR8NP9NJ0PG {"name":"Sam's laptop","kind":"app","key":"_PcmykOt7l2485aEnxMgJtrKZNz375St25y2ZFDLrMM","gateway":null,"tags":[],"group":null,"no_threads":true,"most_turns":null,"concerns":{"joined":1700000000100},"suspended":null}
+device 01HF7YAT04ZZXM2NWRDR7M3XTS {"name":"phone","kind":"phone","key":"cuPccTu-9Y5oPn9vsqOOzNSLYz8vYYXuBL3_3wrlW8o","gateway":null,"tags":[],"group":null,"no_threads":false,"most_turns":null,"concerns":{},"suspended":null}
+device 01HF7YAT05TM1H7954A9H10B8E {"name":"ci","kind":"script","key":"jXzDhBCUKdWYFT55TPmTGbx2TVFKdBPbNHdZvjwpVoo","gateway":null,"tags":[],"group":null,"no_threads":false,"most_turns":null,"concerns":{"outdated":1700000000300,"unknown":1700000000400},"suspended":{"since_ms":1700000000500,"why":null}}
+diagnostics  {"share":true,"dsn":"https://public@sentry.acme.dev/1","full":false}
+extension own:gone {"gone":{"ms":1700000001023,"count":0,"device":"01HF7YAT03GA8WSQR8NP9NJ0PG"}}
+extension own:notes {"package":{"manifest":"{\"name\":\"notes\"}","code":"again","files":{"a.html":"<p>"},"release":"1.2.0"},"gone":{"ms":1700000001021,"count":0,"device":"01HF7YAT01R5BN36M2PBNPCSDT"}}
+extension own:quiet {"off":true}
+profile 01HF7YAT01M7Z060HZKV9DCKYF {"name":"Work","harness":"claude_code","account":{"type":"subscription","email":"dana@acme.dev","plan":"max"},"group":"Office"}
+profile 01HF7YAT02VMHP9650VMEB1NZ1 {"name":"Claude","harness":"claude_code","account":{"type":"api_key","organization":null,"ends":""},"group":null}
+profile 01HF7YAT030T1V0G743HYX5TFX {"name":"Codex","harness":"codex","account":{"type":"chat_gpt","id":"oaiapp_1","email":null},"group":null}
+profile 01HF7YAT04PJHNP18E4P2BEPWE {"name":"Antigravity","harness":"antigravity","account":{"type":"agent_platform","project":"acme-1","location":"global"},"group":null}
+profile 01HF7YAT05V8MRM07EMHSEJ1YF {"name":"Codex","harness":"codex","account":{"type":"on_device","way":"bedrock"},"group":null}
+profile 01HF7YAT06AS3D965X3ZRK5ZNG {"name":"Codex","harness":"codex","account":{"type":"api_key","organization":"acme","ends":"4f2a"},"group":null}
+project 01HF7YAT01QN14DTRC7VZ7R8MM {"name":"web-app","remote":"git@github.com:acme/api.git","group":"Office","setup":{"script":"npm ci","copy":[".env"],"cleanup":"rm -r tmp"},"limits":{"subthreads":9,"depth":2},"servers":{"docs":{"type":"http","url":"https://docs.acme.dev","secrets":{},"sign_in":false},"tests":{"type":"command","command":"docs","args":["--all"],"secrets":["TOKEN","OTHER"]}},"choices":{"own:quiet":{"shows":"all"}}}
+project 01HF7YAT02A7E08S9ENFS7XZH5 {"name":"chats","is_for_chats":true,"remote":null,"group":null,"setup":{"script":null,"copy":[],"cleanup":null},"limits":{"subthreads":6,"depth":2},"servers":{},"choices":{"own:notes":{"from":"after it was added again"}}}
+skills acme/more {"picked":{"only":["review","write"]},"group":"Office"}
+skills acme/skills {"picked":"all","group":null}
+updates  {"off":true}
+gone connector 01HF7YAT03VQVARN1VRNXRN629 1700000001030
+gone device 01HF7YAT0626XVJ573S2VKSAGW 1700000001005
+gone profile 01HF7YAT07MVMXQ2SBA320D7RD 1700000001042
+gone project 01HF7YAT03PEVBR2DTGERNYKTQ 1700000001032

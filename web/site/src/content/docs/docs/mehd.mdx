@@ -98,9 +98,8 @@ Then run `meh restart`. Without systemd, `MEH_LOG=debug meh restart` is all it t
 ├─ spare            8 MB to give up when the disk is full, so threads can still say so
 ├─ app/             the app's: its settings, its key and copies of threads you've read
 │
-├─ gateway.db       only on the gateway: settings, thread list
-├─ gateway.key      only on the gateway: proves that it's yours
-└─ secrets.json     only on the gateway: keys and secrets
+├─ gateway.db       only on the gateway: settings, thread list, keys and secrets
+└─ gateway.key      only on the gateway: proves that it's yours
 ```
 
 Only your user can open this folder. Nothing in it is encrypted, so turn on your disk's encryption.

@@ -14,7 +14,7 @@ pub fn suspended(state: &State) -> BTreeSet<DeviceId> {
 
 impl Gateway {
     pub(super) fn why_its_out(&self, id: DeviceId) -> GatewayError {
-        let suspended = not_suspended(self.core().shared.state(), id).err();
+        let suspended = not_suspended(self.core().settings.state(), id).err();
         suspended.unwrap_or(GatewayError::NotPaired)
     }
 
@@ -25,7 +25,7 @@ impl Gateway {
     }
 
     pub(super) fn follow_suspensions(&self, core: &mut Core, before: &BTreeSet<DeviceId>) {
-        let now = suspended(core.shared.state());
+        let now = suspended(core.settings.state());
         for id in now.difference(before) {
             self.shut_out(core, *id);
         }

@@ -4,10 +4,7 @@ mod store;
 mod tests;
 
 use crate::gateway::{GatewayError, Result, Step, View, base::Tx};
-use meh_link::{
-    api::{News, tools::ConnectorTools},
-    shared,
-};
+use meh_link::api::{News, tools::ConnectorTools};
 use meh_proto::id::ConnectorId;
 use std::collections::BTreeMap;
 
@@ -60,16 +57,14 @@ pub fn tools_described(
     Ok(())
 }
 
-pub fn forget(step: &mut Step, next: &shared::State) -> Result<()> {
+pub fn forget(step: &mut Step) -> Result<()> {
     let is_there = |id: &ConnectorId, its: &Described| {
-        let next = next.connectors.get(id);
+        let next = step.settings().connectors.get(id);
         next.is_some_and(|next| next.server.mark() == its.server)
     };
-    for (connector, its) in &step.mine::<State>().tools {
-        let connector = *connector;
-        if is_there(&connector, its) {
-            continue;
-        }
+    let tools = step.mine::<State>().tools.iter();
+    let gone = tools.filter(|(id, its)| !is_there(id, its));
+    for connector in gone.map(|(id, _)| *id).collect::<Vec<_>>() {
         store::forget_tools(step.tx(), connector)?;
         let sum = None;
         step.show(News::ConnectorTools { connector, sum });

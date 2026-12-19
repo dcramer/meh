@@ -1,5 +1,5 @@
 use super::{
-    Net, Remote, change, finish_signing_in_to, remote_in, sign_in_to, start_signing_in_to,
+    Net, Remote, change, finish_signing_in_to, keeps, remote_in, sign_in_to, start_signing_in_to,
     tracker::Tracker, until,
 };
 use meh_link::{
@@ -82,8 +82,7 @@ impl Bench {
     }
 
     fn keeps_tokens(&self) -> bool {
-        let kept = self.remote.net.dir.join("atlas/secrets.json");
-        std::fs::read_to_string(kept).is_ok_and(|kept| kept.contains("refresh-"))
+        keeps(&self.remote.net.dir.join("atlas"), "refresh-")
     }
 
     async fn until_a_thread_has_it(&self, thread: ThreadId, has_it: bool) {

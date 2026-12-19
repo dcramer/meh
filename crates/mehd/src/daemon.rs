@@ -181,10 +181,12 @@ impl Daemon {
                     http::drop_silent(listening_to.clone())
                 });
                 let (hosting, before, its_home) = (gateway.clone(), from.clone(), home.clone());
+                let is_kept = updates.clone();
                 let taken = config.taken.clone();
                 keep("finishing a move", move || {
                     let (hosting, its_home) = (hosting.clone(), its_home.clone());
                     let (taken, before) = (taken.clone(), before.clone());
+                    let is_kept = is_kept.clone();
                     async move {
                         if let Some(taken) = taken {
                             moving_out::settle_in(&hosting, &taken).await;
@@ -194,6 +196,7 @@ impl Daemon {
                         {
                             return;
                         }
+                        is_kept.proven().await;
                         keep("renewing sign-ins", move || {
                             http::renew_sign_ins(hosting.clone())
                         });
@@ -268,6 +271,10 @@ impl Daemon {
         });
         let its = desk.clone();
         keep("tidying up", move || its.clone().tidy());
+        let its_home = home.clone();
+        keep("forgetting what was before updates", move || {
+            trial::keep_only_a_week(its_home.clone())
+        });
         let its = desk.clone();
         keep("watching extensions being tried", move || {
             its.clone().follow_trials()

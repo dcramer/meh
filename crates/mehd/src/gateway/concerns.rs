@@ -5,7 +5,7 @@ use meh_proto::id::DeviceId;
 
 impl Core {
     pub fn has_somebody_to_tell(&self) -> bool {
-        let mut devices = self.shared.state().devices.values();
+        let mut devices = self.settings.state().devices.values();
         devices.any(|it| {
             it.kind == DeviceKind::App && it.concerns.is_empty() && it.suspended.is_none()
         })
@@ -14,7 +14,7 @@ impl Core {
 
 impl Gateway {
     pub(super) fn raise(&self, core: &mut Core, id: DeviceId, concern: Concern) -> Result<()> {
-        let device = core.shared.state().devices.get(&id);
+        let device = core.settings.state().devices.get(&id);
         if device.is_none_or(|device| device.concerns.contains_key(&concern)) {
             return Ok(());
         }
@@ -50,20 +50,5 @@ impl Gateway {
         }
         core.beyond_doubt(author)?;
         not_itself(author, id)
-    }
-
-    pub(super) fn settle_what_is_moot(&self, core: &mut Core, during: While) -> Result<()> {
-        let devices = core.shared.state().devices.iter();
-        let out = devices.filter(|(_, device)| device.suspended.is_some());
-        let settled: Vec<_> = out
-            .flat_map(|(id, device)| {
-                device.concerns.keys().map(|concern| Op::DeviceConcern {
-                    id: *id,
-                    concern: *concern,
-                    since_ms: None,
-                })
-            })
-            .collect();
-        self.decide(core, during, settled)
     }
 }

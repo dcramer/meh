@@ -469,9 +469,12 @@ signature covers its exact bytes:
 Sign `meh change v1`, a zero byte, and the string. Every kind of change is an `Op` in
 [`shared.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-link/src/shared.rs).
 
-The newest change to a thing wins, whatever order they arrive in. So your stamp has to be
-newer than `newest` in the index: use the later of your clock and its `ms`, and if that's its
-`ms`, a `count` one higher. More than 5 minutes ahead of the gateway's clock is refused.
+The newest change to a thing wins, whatever order they arrive in. So your stamp has to be newer than
+`newest` in the index: use the later of your clock and its `ms`, and if that's its `ms`, a `count`
+one higher. More than 5 minutes ahead of the gateway's clock is refused. A gateway that restarted only
+remembers when extensions were removed, so for anything else the first change to arrive is taken.
+
+You can only send changes your own device signed.
 
 A list happens whole or not at all: if one change in it is refused or can't be saved, none of them
 is made. Then you can send the same list again.

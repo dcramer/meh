@@ -5,10 +5,11 @@ pub(crate) mod stepping_in;
 use crate::{
     config::{self, Before, Config, Role},
     desk::Desk,
-    gateway::{Gateway, GatewayError},
+    gateway::{Gateway, GatewayError, empty_secrets},
     home::Home,
     log_error,
     ports::{self, PORTS},
+    private,
     update::trial,
     words::say,
 };
@@ -138,6 +139,7 @@ pub fn take_over(desk: &Desk, to: &Moved, database: &Bytes, secrets: &Lent) -> R
         port.parse().ok()
     });
     let port = port.ok_or("it didn't say which port to use")?;
+    not_on_trial(home)?;
     if !desk.worker().hold_turns() {
         return Err("a thread is running there. Wait for it, or stop it".into());
     }
@@ -167,6 +169,13 @@ pub fn take_over(desk: &Desk, to: &Moved, database: &Bytes, secrets: &Lent) -> R
     }
     again_in(Duration::from_millis(500));
     Ok(())
+}
+
+fn not_on_trial(home: &Home) -> Result<(), String> {
+    match trial::is_on(home) {
+        true => Err("it was just updated. Try again in a few minutes".into()),
+        false => Ok(()),
+    }
 }
 
 async fn is_it_me(before: &Paired, own: DeviceId, key: &DeviceKey) -> bool {
@@ -210,6 +219,7 @@ pub async fn settle_in(gateway: &Gateway, home: &Home, before: &Before) -> bool 
         config.save(home)
     });
     log_error("couldn't save that this is the gateway", saved);
+    trial::forget_gateway_once_it_works(home);
     let gone = Op::Gateway {
         id: before.paired.gateway,
         addresses: vec![],
@@ -246,6 +256,7 @@ fn go_back(home: &Home, before: &Before) -> bool {
     });
     let saved = log_error("couldn't save who the gateway is", saved).is_some();
     if saved {
+        trial::forget_gateway(home);
         forget(home, before.hosted.is_some());
     }
     saved
@@ -291,7 +302,7 @@ pub async fn hand_over(
     let result = async {
         let _renewing = gateway.renewing().await;
         gateway.note_move(device, &name);
-        let (database, secrets) = gateway.all_it_keeps()?;
+        let database = gateway.all_it_keeps()?;
         let home = Home(gateway.folder().to_owned());
         let mut config = Config::load(&home)?;
         let paired = new.paired(gateway.id());
@@ -300,7 +311,7 @@ pub async fn hand_over(
         };
         *heading = Some(Box::new(paired.clone()));
         config.save(&home)?;
-        let hand = gateway.hand(to, new.clone(), database, secrets);
+        let hand = gateway.hand(to, new.clone(), database);
         let handed = timeout(HAND, hand).await;
         let handed = handed.unwrap_or_else(|_| Err(GatewayError::Offline(name.clone())));
         let started = match &handed {
@@ -369,8 +380,29 @@ pub(crate) fn step_down(home: &Home, paired: Paired) -> io::Result<()> {
         };
     }
     config.save(home)?;
-    remove(&home.0.join("secrets.json"));
+    trial::forget_gateway(home);
+    keep_no_secrets(home);
     Ok(())
+}
+
+fn keep_no_secrets(home: &Home) -> bool {
+    remove(&home.0.join("secrets.json"));
+    forget_half_made(home);
+    let emptied = empty_secrets(&home.0.join("gateway.db"));
+    let emptied = log_error(
+        "couldn't delete the gateway's keys from its database",
+        emptied,
+    );
+    emptied.unwrap_or_default()
+}
+
+pub(crate) fn forget_half_made(home: &Home) {
+    trial::forget_half_made(home);
+    for name in ["gateway.copy", "gateway.with", "gateway.new", "secrets.new"] {
+        let file = home.0.join(name);
+        private::beside(&file).for_each(|file| remove(&file));
+        remove(&file);
+    }
 }
 
 pub(crate) async fn answers(to: &Paired, key: &DeviceKey) -> bool {
@@ -413,12 +445,15 @@ pub fn follow(home: &Home, now: &Paired, to: &Moved) -> Paired {
 }
 
 pub fn forget(home: &Home, points: bool) {
-    remove(&home.0.join("secrets.json"));
+    let is_empty = keep_no_secrets(home);
+    trial::forget_gateway_with_secrets(home);
+    if !points || !is_empty {
+        let database = home.0.join("gateway.db");
+        private::beside(&database).for_each(|file| remove(&file));
+        remove(&database);
+    }
     if !points {
-        for name in ["gateway.db-wal", "gateway.db-shm", "gateway.db"] {
-            remove(&home.0.join(name));
-        }
-        trial::forget_store(home, "gateway.db");
+        trial::forget_gateway(home);
         let _ = std::fs::remove_dir_all(crate::gateway::builds_folder(&home.0));
     }
 }

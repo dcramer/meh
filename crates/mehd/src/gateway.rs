@@ -32,6 +32,7 @@ mod links;
 mod load;
 mod moving;
 mod new_projects;
+mod not_redone;
 mod notifications;
 mod pairing;
 mod prs;
@@ -50,19 +51,17 @@ mod together;
 mod tokens;
 
 pub use builds::folder as builds_folder;
-pub use store::{Audited, StoreError};
+pub use store::{Audited, StoreError, empty_secrets, has_secrets};
 
 use crate::{
-    arriving::Arriving,
-    aside::Aside,
-    install::Sources,
-    now_ms,
-    secrets::{GITHUB, Secrets},
-    update::Updates,
-    worker::Worker,
+    arriving::Arriving, aside::Aside, install::Sources, now_ms, update::Updates, worker::Worker,
 };
 use ages::Ages;
-use base::{Board, Keep, board::Heard};
+use base::{
+    Board, Keep,
+    board::Heard,
+    secrets::{SecretId, Secrets},
+};
 use builds::Builds;
 use challenges::{Challenges, Used};
 use following::Watched;
@@ -72,12 +71,13 @@ use meh_link::{
     answer::{Failure, FailureKind},
     api::{ConnectorKey, Index, Moved, TerminalChunk},
     keys::DeviceKey,
-    pairing::{Attempt, DeviceKind, Introduction, PairError},
+    pairing::{Attempt, DeviceKind, PairError},
     release::Version,
-    shared::{Op, Refused, Shared},
+    shared::{Device, Refused},
     tls::GatewayCertificate,
 };
 use meh_proto::{
+    hlc::Clock,
     id::{ConnectorId, DeviceId, ProjectId, ThreadId},
     pr::{PrDetail, PrId},
     profile::Harness,
@@ -85,8 +85,8 @@ use meh_proto::{
 use moving::Expecting;
 use pairing::LetIn;
 use receipts::Receipts;
-use save::{Components, Step, View, While};
-use shared::access::Access;
+use save::{Components, Dates, Step, View, While};
+use shared::{access::Access, settings::Settings};
 pub(crate) use sign_in::random;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -94,7 +94,7 @@ use std::{
     sync::{Arc, MutexGuard, OnceLock, Weak},
     time::Instant,
 };
-use store::{Gone, Store};
+use store::Store;
 use tokio::sync::{Notify, broadcast, watch};
 
 #[derive(Debug, thiserror::Error)]
@@ -193,7 +193,10 @@ struct Inner {
 }
 
 struct Core {
-    shared: Shared,
+    within: Weak<Inner>,
+    settings: Settings,
+    clock: Clock,
+    dates: Dates,
     store: Store,
     index: Board,
     parts: Components,
@@ -217,7 +220,6 @@ struct Core {
     made_on: BTreeMap<ProjectId, DeviceId>,
     brought_by: BTreeMap<ProjectId, DeviceId>,
     secrets: Secrets,
-    new_secrets: BTreeMap<String, String>,
     keys: BTreeMap<String, ConnectorKey>,
     new_keys: BTreeMap<String, ConnectorKey>,
     signed_out: BTreeMap<ConnectorId, u64>,
@@ -234,7 +236,6 @@ struct Core {
     notice: Option<String>,
     most_agents: BTreeMap<Harness, Version>,
     leftover: agents::leftover::Leftover,
-    next: u64,
 }
 
 fn secret() -> String {
@@ -262,12 +263,12 @@ impl Elsewhere {
 
 impl Core {
     fn device_name(&self, id: DeviceId) -> String {
-        let device = self.shared.state().devices.get(&id);
+        let device = self.settings.state().devices.get(&id);
         device.map_or_else(|| "that device".to_owned(), |d| d.name.clone())
     }
 
     fn is_worker(&self, id: DeviceId) -> bool {
-        let device = self.shared.state().devices.get(&id);
+        let device = self.settings.state().devices.get(&id);
         device.is_some_and(|device| device.kind == DeviceKind::Computer)
     }
 }
@@ -292,22 +293,21 @@ impl Gateway {
         } = elsewhere;
         let store = Store::open(&dir.join("gateway.db"))?;
         let book = components::usage::Book::open(&dir.join("gateway.db"))?;
-        let shared = Shared::load(own, store.changes()?)?;
-        let mut shared = shared.of_install(store.install()?);
+        let (mut settings, secrets) = (store.settings()?, store.secrets()?);
+        let this = Device {
+            name: name.to_owned(),
+            kind: DeviceKind::Computer,
+            key: key.public(),
+            gateway: None,
+            tags: BTreeSet::new(),
+            group: None,
+            no_threads: false,
+            most_turns: None,
+            concerns: BTreeMap::new(),
+            suspended: None,
+        };
+        let is_known = settings.knows_this_device(own, || this.clone());
         let certificate = GatewayCertificate::load_or_create(dir)?;
-        if !shared.state().devices.contains_key(&own) {
-            let (name, kind) = (name.to_owned(), DeviceKind::Computer);
-            let device = Introduction {
-                id: own,
-                key: key.public(),
-                name,
-                kind,
-            };
-            let signed = shared.sign(Op::Device { device }, &key, now_ms());
-            if let Some(change) = shared.accept(&signed, now_ms())? {
-                store.put_changes(&[(change.op.slot(), &signed)], &Gone::default())?;
-            }
-        }
         let mut workers = store.workers()?;
         workers.values_mut().for_each(|info| info.online = false);
         let mut apps = store.apps()?;
@@ -315,10 +315,9 @@ impl Gateway {
             (info.online, info.seen_ms) = (false, now_ms());
             store.put_app(*id, info)?;
         }
-        let secrets = Secrets::open(&dir.join("secrets.json"))?;
         let session = secrets
-            .get(GITHUB)
-            .and_then(|kept| github::Session::read(&kept));
+            .get(&SecretId::GitHub)
+            .and_then(|kept| github::Session::read(kept.reveal()));
         let github = github::GitHub::new(github);
         github.use_token(session.as_ref().and_then(github::Session::access));
         let held = store.kept::<PrId, Held<PrDetail>>("pr")?;
@@ -329,9 +328,10 @@ impl Gateway {
         let held_icons = store.kept_or_dropped(icons::KIND)?;
         let rows = notifications::Rows::open(&store)?;
         let parts = together::start::load(&store.begin(Keep::Soon)?, book)?;
+        let newest = settings.state().extensions_gone.values().max().copied();
         let index = Index {
-            state: shared.state().clone(),
-            newest: shared.newest(),
+            state: settings.state().clone(),
+            newest,
             threads: store.threads()?,
             workers,
             quotas: store.quotas()?,
@@ -365,7 +365,10 @@ impl Gateway {
         let receipts = Receipts::open(&store)?;
         let ages = Ages::open(&store, &Version::own(), now_ms())?;
         let core = Core {
-            shared,
+            within: Weak::new(),
+            settings,
+            clock: Clock::resume(own, newest),
+            dates: Dates::new(),
             store,
             index: Board::new(index),
             parts,
@@ -389,7 +392,6 @@ impl Gateway {
             made_on,
             brought_by,
             secrets,
-            new_secrets: BTreeMap::new(),
             keys,
             new_keys: BTreeMap::new(),
             signed_out,
@@ -406,7 +408,6 @@ impl Gateway {
             notice: None,
             most_agents: BTreeMap::new(),
             leftover,
-            next: 0,
         };
         let challenges = Challenges::new()?;
         let name = name.to_owned();
@@ -417,7 +418,10 @@ impl Gateway {
             name,
             certificate,
             challenges,
-            core: Aside::new(core),
+            core: Aside::new(Core {
+                within: gateway.clone(),
+                ..core
+            }),
             worker: OnceLock::new(),
             updates: OnceLock::new(),
             arriving: tokio::sync::Mutex::default(),
@@ -454,9 +458,18 @@ impl Gateway {
             renewing: Default::default(),
         });
         let gateway = Self(inner);
+        if !is_known {
+            gateway
+                .core()
+                .save(While::ItsTheGateway, Keep::ForSure, |step| {
+                    step.edit(|state| {
+                        state.devices.insert(own, this);
+                        Ok(())
+                    })
+                })?;
+        }
         together::start::show(&mut gateway.core().view());
         gateway.settle_skills(&mut gateway.core());
-        gateway.make_room_for_chats(&mut gateway.core(), While::ItsTheGateway)?;
         gateway.show_sign_ins(&mut gateway.core());
         gateway.show_icons(&mut gateway.core());
         Ok(gateway)

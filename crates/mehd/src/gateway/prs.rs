@@ -1,10 +1,12 @@
 use super::{
-    Core, Gateway, GatewayError, Result,
+    Core, Gateway, GatewayError, Keep, Result,
+    base::secrets::SecretId,
     github::{GitHub, Pace, Session},
     kept::{Held, Kept, Trouble},
+    lending::BY_YOU,
     sign_in::NOT_OPEN,
 };
-use crate::{now_ms, secrets::GITHUB};
+use crate::now_ms;
 use meh_link::api::{
     FinishSignIn, GitHub as Account, News, Scope, SignInStarted, StartSignIn, order,
 };
@@ -234,8 +236,13 @@ impl Gateway {
         let session = self.0.github.finish(attempt, &finish.back).await?;
         let _one = self.0.renewing.lock().await;
         let mut core = self.changing()?;
-        core.secrets.set(GITHUB, &session.kept())?;
-        self.audit(&mut core, device, "signed in to GitHub", false);
+        let caller = core.may(device, Scope::Admin)?;
+        core.act(&caller, Keep::ForSure, |step| {
+            let secrets = step.secrets();
+            secrets.set(&SecretId::GitHub, session.kept(), BY_YOU)?;
+            step.log("signed in to GitHub".into());
+            Ok(())
+        })?;
         self.use_github(&mut core, Some(&session));
         Ok(())
     }
@@ -244,13 +251,18 @@ impl Gateway {
         let session = {
             let _one = self.0.renewing.lock().await;
             let mut core = self.changing()?;
-            core.may(device, Scope::Admin)?;
-            let kept = core.secrets.get(GITHUB);
-            core.secrets.set(GITHUB, "")?;
+            let caller = core.may(device, Scope::Admin)?;
+            let session = core.act(&caller, Keep::ForSure, |step| {
+                let secrets = step.secrets();
+                let kept = secrets.get(&SecretId::GitHub);
+                let session = kept.and_then(|kept| Session::read(kept.reveal()));
+                secrets.remove(&SecretId::GitHub);
+                step.log("signed out of GitHub".into());
+                Ok(session)
+            })?;
             core.githubs.clear();
-            self.audit(&mut core, device, "signed out of GitHub", false);
             self.use_github(&mut core, None);
-            kept.and_then(|kept| Session::read(&kept))
+            session
         };
         let Some(session) = session.filter(|session| !session.account().is_over) else {
             return Ok(());
@@ -279,11 +291,11 @@ impl Gateway {
 
     #[doc(hidden)]
     pub fn end_github_soon(&self) {
-        let core = self.core();
-        let kept = core.secrets.get(GITHUB);
-        if let Some(mut session) = kept.and_then(|kept| Session::read(&kept)) {
+        let mut core = self.core();
+        let kept = core.secrets.get(&SecretId::GitHub);
+        if let Some(mut session) = kept.and_then(|kept| Session::read(kept.reveal())) {
             session.end_soon();
-            let _ = core.secrets.set(GITHUB, &session.kept());
+            let _ = core.renewed(&SecretId::GitHub.to_string(), session.kept());
         }
     }
 
@@ -294,10 +306,11 @@ impl Gateway {
 
     pub async fn renew_github(&self) {
         let _one = self.0.renewing.lock().await;
-        let Ok(kept) = self.changing().map(|core| core.secrets.get(GITHUB)) else {
+        let kept = |core: &Core| core.secrets.get(&SecretId::GitHub).cloned();
+        let Ok(kept) = self.changing().map(|core| kept(&core)) else {
             return;
         };
-        let session = kept.and_then(|kept| Session::read(&kept));
+        let session = kept.and_then(|kept| Session::read(kept.reveal()));
         if !self.0.github.can_sign_in() {
             let account = self.0.github.account(session.as_ref());
             return self.show_github(&mut self.core(), account);
@@ -315,10 +328,10 @@ impl Gateway {
             }
         }
         let mut core = self.core();
-        if core.secrets.get(GITHUB).is_none() {
+        if core.secrets.get(&SecretId::GitHub).is_none() {
             return;
         }
-        if let Err(error) = core.secrets.set(GITHUB, &session.kept()) {
+        if let Err(error) = core.renewed(&SecretId::GitHub.to_string(), session.kept()) {
             meh_telemetry::report!(error, "couldn't save the GitHub sign-in");
         }
         self.use_github(&mut core, Some(&session));

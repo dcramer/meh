@@ -1,0 +1,105 @@
+use super::*;
+use meh_link::{api::News, shared::Diagnostics};
+use std::sync::{Arc, Mutex};
+
+const SECRET: &str = "hush-4f2a-hush";
+
+struct Sentry {
+    got: Arc<Mutex<Vec<u8>>>,
+    address: String,
+}
+
+impl Sentry {
+    async fn start() -> Self {
+        let got = Arc::new(Mutex::new(vec![]));
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0));
+        let listener = listener.await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let kept = got.clone();
+        let keeps = move |body: axum::body::Bytes| async move {
+            kept.lock().unwrap().extend_from_slice(&body);
+            "{}"
+        };
+        let app = axum::Router::new().fallback(keeps);
+        tokio::spawn(async { axum::serve(listener, app).await.unwrap() });
+        let address = format!("http://meh@localhost:{port}/1");
+        Self { got, address }
+    }
+
+    fn heard(&self, what: &str) -> bool {
+        let got = self.got.lock().unwrap();
+        got.windows(what.len()).any(|it| it == what.as_bytes())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_secret_is_only_in_the_gateways_database() {
+    let sentry = Sentry::start().await;
+    let mut net = Net::new().await;
+    let app = net.app.clone();
+    let mut news = app.stream::<News>("/v1/news").await.unwrap();
+    let diagnostics = Diagnostics {
+        share: Some(true),
+        dsn: Some(sentry.address.clone()),
+        full: true,
+    };
+    net.change(&app, Op::Diagnostics { diagnostics })
+        .await
+        .unwrap();
+    let id = net.with_secret().await;
+
+    let path = format!("/v1/projects/{id}/secrets");
+    let sets = async |value: &str| {
+        let secret = json!({"name": "TOKEN", "value": value});
+        app.post::<()>(&path, &secret).await
+    };
+    sets(SECRET).await.unwrap();
+    let too_long = sets(&SECRET.repeat(2000)).await.unwrap_err();
+    assert!(too_long.to_string().contains("16 KB"), "{too_long}");
+    let database = rusqlite::Connection::open(net.atlas.home.join("gateway.db")).unwrap();
+    let refuse = "CREATE TRIGGER refuse BEFORE INSERT ON secrets
+                  BEGIN SELECT RAISE(ABORT, 'disk full'); END";
+    database.execute_batch(refuse).unwrap();
+    let refused = sets(&format!("{SECRET}-too")).await.unwrap_err();
+    database.execute_batch("DROP TRIGGER refuse").unwrap();
+    drop(database);
+    assert!(net.atlas.keeps(SECRET));
+
+    let name = "the last one".to_owned();
+    net.change(&app, Op::Project { id, name }).await.unwrap();
+    let mut said = format!("{too_long} {refused} {refused:?}");
+    while !said.contains("the last one") {
+        said += &serde_json::to_string(&news.next().await.unwrap()).unwrap();
+    }
+    let ask = |of: &Computer| format!("/v1/workers/{}", of.device());
+    let report = json!({"do": "debug_report"});
+    for computer in [&net.atlas, &net.gpu] {
+        let report: String = app.post(&ask(computer), &report).await.unwrap();
+        assert!(report.contains("mehd"), "{report}");
+        said += &report;
+    }
+    for asked in ["/v1/index", "/v1/audit?limit=100"] {
+        said += &app.get::<Value>(asked).await.unwrap().to_string();
+    }
+    assert!(said.contains("set TOKEN for notes"), "it says who set it");
+    assert!(!said.contains(SECRET));
+
+    let heard = async || sentry.heard("/secrets");
+    meh_testing::until(heard, |heard| *heard).await;
+    assert!(!sentry.heard(SECRET));
+
+    let holds = net.atlas.files_with(SECRET);
+    let database = net.atlas.home.join("gateway.db");
+    let is_the_database = |file: &PathBuf| file.with_extension("db") == database;
+    assert!(
+        !holds.is_empty() && holds.iter().all(is_the_database),
+        "{holds:?}"
+    );
+    for computer in [&net.gpu, &net.laptop] {
+        assert_eq!(computer.files_with(SECRET), NOWHERE);
+    }
+
+    sets("another").await.unwrap();
+    let left = async || net.atlas.files_with(SECRET);
+    meh_testing::until(left, |left| left.is_empty()).await;
+}

@@ -1,6 +1,6 @@
 use std::{
     fs, io,
-    os::unix::fs::OpenOptionsExt,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -31,6 +31,24 @@ pub fn beside(database: &Path) -> impl Iterator<Item = PathBuf> {
         path.push(more);
         path.into()
     })
+}
+
+pub fn keep_to_you(database: &Path) -> io::Result<()> {
+    match make(database) {
+        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
+        _ => {}
+    }
+    for file in beside(database).chain([database.to_owned()]) {
+        let known = match fs::metadata(&file) {
+            Ok(known) => known.permissions(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        if known.mode() & 0o777 != ONLY_YOU {
+            fs::set_permissions(&file, fs::Permissions::from_mode(ONLY_YOU))?;
+        }
+    }
+    Ok(())
 }
 
 pub fn bring_to_disk(file: &Path) -> io::Result<()> {

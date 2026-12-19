@@ -1,0 +1,476 @@
+#[cfg(test)]
+mod tests;
+
+use crate::{
+    gateway::{
+        GatewayError, Result,
+        base::{
+            StoreError, Tx,
+            db::{Stored, json, parse},
+        },
+    },
+    secrets::{
+        GITHUB, chatgpt_name, connector_secrets, key_ending, key_of, may_be_a_profiles,
+        project_secrets,
+    },
+};
+use meh_link::shared::{Device, Diagnostics, Project, Refused, State};
+use meh_proto::{
+    extension::Package,
+    hlc::Stamp,
+    id::{ConnectorId, DeviceId, ProfileId, ProjectId},
+    profile::Account,
+};
+use meh_telemetry::Uuid;
+use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
+
+pub const TABLES: &str = "CREATE TABLE settings (
+    kind TEXT NOT NULL,
+    id TEXT NOT NULL,
+    json TEXT NOT NULL,
+    PRIMARY KEY (kind, id)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE gone (
+    kind TEXT NOT NULL,
+    id TEXT NOT NULL,
+    at_ms INTEGER NOT NULL,
+    PRIMARY KEY (kind, id)
+) STRICT, WITHOUT ROWID;";
+
+const DEVICE: &str = "device";
+const PROJECT: &str = "project";
+const PROFILE: &str = "profile";
+const CONNECTOR: &str = "connector";
+const SKILLS: &str = "skills";
+const EXTENSION: &str = "extension";
+const DIAGNOSTICS: &str = "diagnostics";
+const UPDATES: &str = "updates";
+const THE_ONLY_ONE: &str = "";
+const WORKED_OUT: [&str; 4] = ["connectors", "allowed", "rules", "archiving"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Id {
+    Device(DeviceId),
+    Project(ProjectId),
+    Profile(ProfileId),
+    Connector(ConnectorId),
+}
+
+impl From<DeviceId> for Id {
+    fn from(id: DeviceId) -> Self {
+        Self::Device(id)
+    }
+}
+
+impl From<ProjectId> for Id {
+    fn from(id: ProjectId) -> Self {
+        Self::Project(id)
+    }
+}
+
+impl From<ProfileId> for Id {
+    fn from(id: ProfileId) -> Self {
+        Self::Profile(id)
+    }
+}
+
+impl From<ConnectorId> for Id {
+    fn from(id: ConnectorId) -> Self {
+        Self::Connector(id)
+    }
+}
+
+impl Id {
+    fn kind(self) -> &'static str {
+        match self {
+            Self::Device(_) => DEVICE,
+            Self::Project(_) => PROJECT,
+            Self::Profile(_) => PROFILE,
+            Self::Connector(_) => CONNECTOR,
+        }
+    }
+
+    fn read(kind: &str, id: &str) -> Option<Self> {
+        match kind {
+            DEVICE => id.parse().ok().map(Self::Device),
+            PROJECT => id.parse().ok().map(Self::Project),
+            PROFILE => id.parse().ok().map(Self::Profile),
+            CONNECTOR => id.parse().ok().map(Self::Connector),
+            _ => None,
+        }
+    }
+
+    fn all_in(state: &State) -> BTreeSet<Self> {
+        let devices = state.devices.keys().copied().map(Self::Device);
+        let projects = state.projects.keys().copied().map(Self::Project);
+        let profiles = state.profiles.keys().copied().map(Self::Profile);
+        let connectors = state.connectors.keys().copied().map(Self::Connector);
+        let all = devices.chain(projects).chain(profiles).chain(connectors);
+        all.collect()
+    }
+}
+
+impl fmt::Display for Id {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Device(id) => id.fmt(f),
+            Self::Project(id) => id.fmt(f),
+            Self::Profile(id) => id.fmt(f),
+            Self::Connector(id) => id.fmt(f),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Extension {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    off: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    package: Option<Package>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gone: Option<Stamp>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Updates {
+    #[serde(default)]
+    off: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Settings {
+    state: State,
+    gone: BTreeSet<Id>,
+    unread: BTreeMap<(String, String), MayName>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum MayName {
+    Nothing,
+    WhatEndsWith(String),
+    AnyKey,
+}
+
+impl MayName {
+    fn read(kind: &str, json: &str) -> Self {
+        if kind != PROFILE {
+            return Self::Nothing;
+        }
+        let Ok(mut row) = serde_json::from_str::<Value>(json) else {
+            return Self::AnyKey;
+        };
+        let Some(account) = row.get_mut("account") else {
+            return Self::Nothing;
+        };
+        match Account::deserialize(account.take()) {
+            Ok(Account::ApiKey { ends, .. }) => Self::WhatEndsWith(key_ending(&ends)),
+            Ok(Account::ChatGpt { id, .. }) => Self::WhatEndsWith(chatgpt_name(&id)),
+            Ok(
+                Account::Subscription { .. }
+                | Account::AgentPlatform { .. }
+                | Account::OnDevice { .. },
+            ) => Self::Nothing,
+            Err(_) => Self::AnyKey,
+        }
+    }
+
+    fn names(&self, secret: &str) -> bool {
+        match self {
+            Self::Nothing => false,
+            Self::WhatEndsWith(ending) => may_be_a_profiles(secret) && secret.ends_with(ending),
+            Self::AnyKey => may_be_a_profiles(secret),
+        }
+    }
+}
+
+impl Settings {
+    pub fn load(db: &Connection, install: Uuid) -> Stored<Self> {
+        let mut settings = Self::default();
+        settings.state.install = Some(install);
+        let mut all = db.prepare("SELECT kind, id, json FROM settings")?;
+        let mut rows = all.query([])?;
+        while let Some(row) = rows.next()? {
+            let (kind, id): (String, String) = (row.get(0)?, row.get(1)?);
+            let json: String = row.get(2)?;
+            if settings.read(&kind, &id, &json).is_none() {
+                tracing::error!(kind, id, "left a setting alone that can't be read");
+                let may_name = MayName::read(&kind, &json);
+                settings.unread.insert((kind, id), may_name);
+            }
+        }
+        let mut all = db.prepare("SELECT kind, id FROM gone")?;
+        let mut rows = all.query([])?;
+        while let Some(row) = rows.next()? {
+            let (kind, id): (String, String) = (row.get(0)?, row.get(1)?);
+            match Id::read(&kind, &id) {
+                Some(id) => drop(settings.gone.insert(id)),
+                None => tracing::error!(kind, id, "can't read what's gone"),
+            }
+        }
+        settings.state.share_connectors();
+        Ok(settings)
+    }
+
+    fn read(&mut self, kind: &str, id: &str, json: &str) -> Option<()> {
+        fn put<K: std::str::FromStr + Ord, V: DeserializeOwned>(
+            all: &mut BTreeMap<K, V>,
+            id: &str,
+            json: &str,
+        ) -> Option<()> {
+            all.insert(id.parse().ok()?, parse(json).ok()?);
+            Some(())
+        }
+        let state = &mut self.state;
+        match kind {
+            DEVICE => put(&mut state.devices, id, json),
+            PROJECT => put(&mut state.projects, id, json),
+            PROFILE => put(&mut state.profiles, id, json),
+            CONNECTOR => put(&mut state.connectors, id, json),
+            SKILLS => put(&mut state.skills, id, json),
+            EXTENSION => {
+                let Extension { off, package, gone } = parse(json).ok()?;
+                if off {
+                    state.extensions_off.insert(id.to_owned());
+                }
+                state
+                    .extensions
+                    .extend(package.map(|it| (id.to_owned(), it)));
+                let gone = gone.map(|stamp| (id.to_owned(), stamp));
+                state.extensions_gone.extend(gone);
+                Some(())
+            }
+            DIAGNOSTICS => {
+                state.diagnostics = parse(json).ok()?;
+                Some(())
+            }
+            UPDATES => {
+                state.no_updates = parse::<Updates>(json).ok()?.off;
+                Some(())
+            }
+            _ => None,
+        }
+    }
+
+    pub fn state(&self) -> &State {
+        &self.state
+    }
+
+    pub fn is_gone(&self, id: impl Into<Id>) -> bool {
+        self.gone.contains(&id.into())
+    }
+
+    pub fn knows_this_device(&mut self, id: DeviceId, device: impl FnOnce() -> Device) -> bool {
+        let cant_be_read = self
+            .unread
+            .contains_key(&(DEVICE.to_owned(), id.to_string()));
+        if cant_be_read {
+            self.state.devices.insert(id, device());
+        }
+        self.state.devices.contains_key(&id)
+    }
+
+    fn is_named_unread(&self, secret: &str) -> bool {
+        self.unread.values().any(|unread| unread.names(secret))
+    }
+
+    fn may_name_unread(&self, secret: &str) -> bool {
+        self.unread.keys().any(|(kind, id)| match &**kind {
+            PROFILE => may_be_a_profiles(secret),
+            _ => secret.split('/').nth(1) == Some(id),
+        })
+    }
+
+    pub fn take(&mut self, Changed { state, went }: Changed) {
+        self.state = state;
+        self.gone.extend(went);
+    }
+}
+
+pub struct Changed {
+    pub state: State,
+    went: BTreeSet<Id>,
+}
+
+pub struct StagedSettings<'a> {
+    before: &'a Settings,
+    next: Option<State>,
+    went: BTreeSet<Id>,
+}
+
+impl<'a> StagedSettings<'a> {
+    pub fn new(before: &'a Settings) -> Self {
+        Self {
+            before,
+            next: None,
+            went: BTreeSet::new(),
+        }
+    }
+
+    pub fn state(&self) -> &State {
+        self.next.as_ref().unwrap_or(&self.before.state)
+    }
+
+    pub fn is_gone(&self, id: impl Into<Id>) -> bool {
+        let id = id.into();
+        self.went.contains(&id) || self.before.is_gone(id)
+    }
+
+    pub fn edit<T>(&mut self, edit: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
+        let mut next = self.state().clone();
+        let answer = edit(&mut next)?;
+        let (was, is) = (Id::all_in(self.state()), Id::all_in(&next));
+        if let Some(id) = is.difference(&was).find(|id| self.is_gone(**id)) {
+            return Err(cant_come_back(*id));
+        }
+        self.went.extend(was.difference(&is));
+        self.next = Some(next);
+        Ok(answer)
+    }
+
+    pub fn names_secrets(&self) -> impl Fn(&str) -> bool + use<'a> {
+        let (used, before) = (secrets_used(self.state()), self.before);
+        let named = secrets_used(&before.state);
+        move |secret| {
+            let may_be_unread = !named.contains(secret) && before.may_name_unread(secret);
+            used.contains(secret) || before.is_named_unread(secret) || may_be_unread
+        }
+    }
+
+    pub fn settle(&mut self, now_ms: u64) {
+        if let Some(next) = &mut self.next {
+            next.settle(now_ms);
+        }
+    }
+
+    pub fn differs(&self) -> bool {
+        !self.went.is_empty() || *self.state() != self.before.state
+    }
+
+    pub fn write(self, tx: &Tx, now_ms: u64) -> Stored<Option<Changed>> {
+        let is_changed = self.differs();
+        let Some(state) = self.next.filter(|_| is_changed) else {
+            return Ok(None);
+        };
+        let (was, is) = (rows(&self.before.state), rows(&state));
+        for ((kind, id), json) in &is {
+            let known = was.get(&(*kind, id.clone()));
+            if known != Some(json) {
+                if self
+                    .before
+                    .unread
+                    .contains_key(&((*kind).to_owned(), id.clone()))
+                {
+                    if *kind == DEVICE && only_its_place_differs(&self.before.state, &state, id) {
+                        continue;
+                    }
+                    return Err(StoreError::Newer);
+                }
+                tx.execute(
+                    "INSERT OR REPLACE INTO settings (kind, id, json) VALUES (?1, ?2, ?3)",
+                    [*kind, id, json],
+                )?;
+            }
+        }
+        for (kind, id) in was.keys().filter(|key| !is.contains_key(*key)) {
+            let sql = "DELETE FROM settings WHERE kind = ?1 AND id = ?2";
+            tx.execute(sql, [*kind, id])?;
+        }
+        for id in &self.went {
+            tx.execute(
+                "INSERT OR REPLACE INTO gone (kind, id, at_ms) VALUES (?1, ?2, ?3)",
+                params![id.kind(), id.to_string(), now_ms as i64],
+            )?;
+        }
+        let went = self.went;
+        Ok(Some(Changed { state, went }))
+    }
+}
+
+fn only_its_place_differs(before: &State, after: &State, id: &str) -> bool {
+    let without = |state: &State| {
+        let device = state.devices.get(&id.parse().ok()?)?;
+        Some(Device {
+            gateway: None,
+            ..device.clone()
+        })
+    };
+    without(before) == without(after)
+}
+
+fn cant_come_back(id: Id) -> GatewayError {
+    match id {
+        Id::Device(_) => Refused::Removed.into(),
+        Id::Project(_) => GatewayError::Worker("that project was removed. Add it again".into()),
+        Id::Profile(_) => GatewayError::Worker("that profile was removed. Add it again".into()),
+        Id::Connector(_) => GatewayError::Worker("that connector was removed. Add it again".into()),
+    }
+}
+
+fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
+    fn of<K: ToString, V>(
+        kind: &'static str,
+        all: &BTreeMap<K, V>,
+        json: fn(&V) -> String,
+    ) -> impl Iterator<Item = ((&'static str, String), String)> {
+        all.iter()
+            .map(move |(id, it)| ((kind, id.to_string()), json(it)))
+    }
+    let only = |kind, json| ((kind, THE_ONLY_ONE.to_owned()), json);
+    let off = state.no_updates;
+    let updates = off.then(|| only(UPDATES, json(&Updates { off })));
+    let is_set = state.diagnostics != Diagnostics::default();
+    let diagnostics = is_set.then(|| only(DIAGNOSTICS, json(&state.diagnostics)));
+    of(DEVICE, &state.devices, json)
+        .chain(of(PROJECT, &state.projects, project))
+        .chain(of(PROFILE, &state.profiles, json))
+        .chain(of(CONNECTOR, &state.connectors, json))
+        .chain(of(SKILLS, &state.skills, json))
+        .chain(of(EXTENSION, &extensions(state), json))
+        .chain(updates)
+        .chain(diagnostics)
+        .collect()
+}
+
+fn project(project: &Project) -> String {
+    let mut all = serde_json::to_value(project).expect("a project always serializes");
+    if let Value::Object(all) = &mut all {
+        all.retain(|field, _| !WORKED_OUT.contains(&&**field));
+    }
+    all.to_string()
+}
+
+fn extensions(state: &State) -> BTreeMap<String, Extension> {
+    let mut all: BTreeMap<String, Extension> = BTreeMap::new();
+    for id in &state.extensions_off {
+        all.entry(id.clone()).or_default().off = true;
+    }
+    for (id, package) in &state.extensions {
+        all.entry(id.clone()).or_default().package = Some(package.clone());
+    }
+    for (id, stamp) in &state.extensions_gone {
+        all.entry(id.clone()).or_default().gone = Some(*stamp);
+    }
+    all
+}
+
+pub fn went<K: Copy + Ord, V>(before: &BTreeMap<K, V>, now: &BTreeMap<K, V>) -> Vec<K> {
+    let ids = before.keys().filter(|id| !now.contains_key(id));
+    ids.copied().collect()
+}
+
+pub fn secrets_used(state: &State) -> BTreeSet<String> {
+    let keys = state.profiles.values().filter_map(key_of);
+    let servers = state.projects.iter();
+    let servers = servers.flat_map(|(id, project)| project_secrets(*id, project));
+    let connectors = state.connectors.iter();
+    let connectors = connectors.flat_map(|(id, connector)| connector_secrets(*id, connector));
+    let github = std::iter::once(GITHUB.to_owned());
+    let used = keys.chain(servers).chain(connectors).chain(github);
+    used.collect()
+}

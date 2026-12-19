@@ -1,10 +1,17 @@
-use super::{Core, Gateway, Result, chatgpt::Session, sign_in};
-use crate::secrets::{is_chatgpt, key_of, project_secrets, secret_name, used};
+use super::{
+    Core, Gateway, Keep, Result,
+    base::secrets::{Given, SecretId},
+    chatgpt::Session,
+    save::While,
+};
+use crate::secrets::{is_chatgpt, key_of, project_secrets};
 use meh_link::{
     api::{Lent, Scope, order},
     place,
 };
 use meh_proto::id::{DeviceId, ProjectId};
+
+pub(super) const BY_YOU: Option<Given> = Some(Given::ByYou);
 
 impl Core {
     pub(super) fn lend(&mut self) {
@@ -21,6 +28,13 @@ impl Core {
                 link.lent = Some(lent);
             }
         }
+    }
+
+    pub(super) fn renewed(&mut self, name: &str, value: String) -> Result<()> {
+        self.save(While::ItMoves, Keep::ForSure, |step| {
+            step.secrets().renew(name, value);
+            Ok(())
+        })
     }
 
     fn has_a_use_for(&self, worker: DeviceId) -> Lent {
@@ -56,58 +70,24 @@ impl Gateway {
         value: &str,
     ) -> Result<()> {
         let mut core = self.changing()?;
-        core.may(device, Scope::Admin)?;
-        let own = secret_name(project, name);
-        if value.is_empty() {
-            core.new_secrets.remove(&own);
-            core.secrets.set(&own, "")?;
-        } else {
-            core.new_secrets.insert(own, value.to_owned());
-        }
+        let caller = core.may(device, Scope::Admin)?;
+        let id = SecretId::Project {
+            project,
+            name: name.to_owned(),
+        };
         let place = core.index.state.projects.get(&project);
         let place = place.map_or("a project", |project| &project.name);
         let what = format!("set {name} for {place}");
-        self.audit(&mut core, device, &what, false);
-        self.settle(&mut core)
-    }
-
-    pub(super) fn settle(&self, core: &mut Core) -> Result<()> {
-        let kept = core.secrets.keep(&core.index.state, &core.new_secrets);
-        self.tidy(core);
-        Ok(kept?)
-    }
-
-    pub(super) fn tidy(&self, core: &mut Core) {
-        let before = core.secrets.chatgpts();
-        let sign_ins = core.secrets.sign_ins();
-        let used = used(&core.index.state);
-        core.keep_new_keys(&used);
-        core.new_secrets.retain(|name, _| !used.contains(name));
-        if let Err(error) = core.secrets.forget_unused(&core.index.state) {
-            meh_telemetry::report!(error, "couldn't forget the secrets nothing uses");
-        }
-        core.forget_unused_keys();
-        core.forget_unused_sign_outs();
-        core.forget_removed_that_were_open();
-        core.lend();
-        for (name, kept) in before {
-            if core.secrets.get(&name).is_none()
-                && let Some(session) = Session::read(&kept)
-            {
-                self.revoke(session);
+        core.act(&caller, Keep::ForSure, |step| {
+            match value {
+                "" => step.secrets().remove(&id),
+                new => step
+                    .secrets()
+                    .set_once_its_named(&id, new.to_owned(), BY_YOU)?,
             }
-        }
-        for (name, kept) in sign_ins {
-            if core.secrets.get(&name).is_none()
-                && let Some(session) = sign_in::Session::read(&kept)
-            {
-                let connector = core.connector_signed_in_as(&name);
-                let left = core.leave_open(connector, &session);
-                self.end_sign_in(session, left);
-            }
-        }
-        self.show_sign_ins(core);
-        self.show_icons(core);
+            step.log(what);
+            Ok(())
+        })
     }
 }
 
@@ -115,9 +95,8 @@ impl Gateway {
 mod tests {
     use super::*;
     use crate::{
-        gateway::bench::{Bench, project, summary},
+        gateway::bench::{Bench, Laptop, allow, project, summary},
         now_ms,
-        secrets::key_name,
     };
     use meh_link::{
         api::{Report, WorkerInfo},
@@ -157,11 +136,10 @@ mod tests {
             server,
             group: None,
         };
-        let connectors = |gateway: &Gateway, change: &dyn Fn(&mut Connectors)| {
-            change(&mut gateway.core().index.index_mut().state.connectors);
-            gateway.settle(&mut gateway.core()).unwrap();
+        let connectors = |change: &dyn Fn(&mut Connectors)| {
+            bench.edits(|state| change(&mut state.connectors)).unwrap();
         };
-        connectors(gateway, &|all| drop(all.insert(id, connector.clone())));
+        connectors(&|all| drop(all.insert(id, connector.clone())));
         gateway.set_connector_secret(app, id, "KEY", "one").unwrap();
         let since = |gateway: &Gateway| {
             let keys = gateway.index().keys;
@@ -170,17 +148,16 @@ mod tests {
         let first = since(gateway);
         assert!(first.is_some());
 
-        let in_the_way = gateway.folder().join("secrets.new");
-        std::fs::create_dir(&in_the_way).unwrap();
+        let database = bench.refuse("INSERT ON secrets");
         gateway
             .set_connector_secret(app, id, "KEY", "two")
             .unwrap_err();
-        std::fs::remove_dir(&in_the_way).unwrap();
+        allow(&database);
         assert_eq!(since(gateway), first, "the old key is still the one");
 
         let kept = bench.opened_again().core().keys.clone();
         assert_eq!(kept.into_values().next().unwrap().since_ms, first);
-        connectors(gateway, &|all| drop(all.remove(&id)));
+        connectors(&|all| drop(all.remove(&id)));
         assert_eq!(since(gateway), None);
         assert!(gateway.core().keys.is_empty());
         assert!(bench.opened_again().core().keys.is_empty());
@@ -195,34 +172,31 @@ mod tests {
         let server = |name: &str| {
             let secrets = vec!["TOKEN".to_owned()];
             let (command, args) = ("docs".to_owned(), vec![]);
-            let server = McpServer::Command {
+            let server = Some(McpServer::Command {
                 command,
                 args,
                 secrets,
-            };
-            let mut core = gateway.core();
-            let project = &mut core.index.index_mut().state.projects;
-            let servers = &mut project.get_mut(&id).unwrap().servers;
-            servers.insert(name.to_owned(), server);
+            });
+            let name = name.to_owned();
+            gateway.set(Op::ProjectServer { id, name, server }).unwrap();
         };
-        let app = DeviceId::made_at(2);
-        let device = Introduction {
-            id: app,
-            key: DeviceKey::generate().public(),
-            name: "laptop".into(),
-            kind: DeviceKind::App,
-        };
-        gateway.set(Op::Device { device }).unwrap();
+        let app = Laptop::joins(gateway).id;
         server("docs");
         let set = |value| gateway.set_secret(app, id, "TOKEN", value);
-        let held = || gateway.core().secrets.get(&secret_name(id, "TOKEN"));
+        let name = SecretId::Project {
+            project: id,
+            name: "TOKEN".into(),
+        };
         set("old").unwrap();
-        let in_the_way = gateway.folder().join("secrets.new");
-        std::fs::create_dir(&in_the_way).unwrap();
+        let database = bench.refuse("INSERT ON secrets");
         set("new").unwrap_err();
-        std::fs::remove_dir(&in_the_way).unwrap();
-        gateway.settle(&mut gateway.core()).unwrap();
-        assert_eq!(held().as_deref(), Some("old"));
+        allow(&database);
+        server("more docs");
+        assert_eq!(bench.holds(&name).as_deref(), Some("old"));
+        set("").unwrap();
+        assert_eq!(bench.holds(&name), None);
+        let said = "set TOKEN for api";
+        assert_eq!(bench.audited(), [said, said], "only what happened is told");
     }
 
     #[test]
@@ -271,11 +245,11 @@ mod tests {
             let stamp = clock.tick(now_ms());
             Signed::new(&Change { stamp, op }, &key)
         });
-        let name = key_name(harness, "4f2a");
-        let secret = "sk-good-4f2a".to_owned();
-        gateway.core().new_secrets.insert(name.clone(), secret);
+        let ends = "4f2a".to_owned();
+        let name = SecretId::Key { harness, ends };
+        bench.is_given(&name, "sk-good-4f2a").unwrap();
         gateway.change(app, &signed.collect::<Vec<_>>()).unwrap();
-        assert!(gateway.core().secrets.get(&name).is_some());
+        assert!(bench.holds(&name).is_some());
 
         let (link, _orders) = gateway.link(worker);
         let claimed = accounts.map(|account| {

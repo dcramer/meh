@@ -1,3 +1,4 @@
+use crate::kept::{files_with, keeps};
 use meh_link::{
     answer::FailureKind,
     api::{
@@ -2115,10 +2116,7 @@ async fn a_key_typed_once_works_on_every_computer() {
     let remote = remote().await;
     let (mut news, mut index) = remote.ready().await;
     let gateway = &remote.net.gateway;
-    let kept = |word: &str| {
-        let file = remote.net.dir.join("atlas/secrets.json");
-        std::fs::read_to_string(file).is_ok_and(|text| text.contains(word))
-    };
+    let kept = |word: &str| keeps(&remote.net.dir.join("atlas"), word);
     let order = format!("/v1/workers/{}", remote.worker);
     let set_key = |key: &str| json!({"do": "set_key", "harness": "codex", "key": key});
 
@@ -2180,7 +2178,10 @@ async fn a_key_typed_once_works_on_every_computer() {
         args: vec![],
         secrets: vec!["TOKEN".to_owned()],
     };
-    let refused = gateway.set(docs(Some(server.clone()))).unwrap_err();
+    let stamp = Clock::new(gateway.id()).tick(1);
+    let op = docs(Some(server.clone()));
+    let its_own = Signed::new(&Change { stamp, op }, gateway.key());
+    let refused = gateway.change(gateway.id(), &[its_own]).unwrap_err();
     assert!(refused.to_string().contains("only a client"), "{refused}");
     change(&remote.app, [docs(Some(server))]).await;
     assert!(kept("hush"));
@@ -2501,9 +2502,8 @@ async fn chatgpt_is_signed_in_to_once_for_every_computer() {
         assert_eq!(String::from_utf8_lossy(&written.stdout), "", "{computer}");
     }
 
-    let file = remote.net.dir.join("atlas/secrets.json");
-    let kept = std::fs::read_to_string(&file).unwrap();
-    assert!(kept.contains("refresh-2") && !kept.contains("refresh-1"));
+    let atlas = remote.net.dir.join("atlas");
+    assert!(keeps(&atlas, "refresh-2") && !keeps(&atlas, "refresh-1"));
     openai.how.lock().unwrap().over = true;
     gateway.end_chatgpts_soon();
     gateway.renew_chatgpts().await;
@@ -2535,7 +2535,7 @@ async fn chatgpt_is_signed_in_to_once_for_every_computer() {
         |revoked| revoked.contains(&refresh),
     )
     .await;
-    assert!(!std::fs::read_to_string(file).unwrap().contains("refresh-"));
+    assert!(files_with(&atlas, "refresh-").is_empty());
 }
 
 mod tracker {
@@ -3138,8 +3138,8 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     )
     .await;
     assert_eq!(tracker.seen.lock().unwrap().revoked, ["refresh-2"]);
-    let kept = std::fs::read_to_string(remote.net.dir.join("atlas/secrets.json")).unwrap();
-    assert!(!kept.contains("refresh-"));
+    let atlas = remote.net.dir.join("atlas");
+    assert!(files_with(&atlas, "refresh-").is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3167,10 +3167,7 @@ async fn a_server_set_up_for_the_agents_is_imported_with_its_secrets() {
     let take = json!({"worker": remote.worker, "found": found.id, "from": found.from});
     let import = format!("/v1/connectors/{id}/import");
     app.post::<()>(&import, &take).await.unwrap();
-    let kept = || {
-        let file = remote.net.dir.join("atlas/secrets.json");
-        std::fs::read_to_string(file).is_ok_and(|kept| kept.contains("imported-hush"))
-    };
+    let kept = || keeps(&remote.net.dir.join("atlas"), "imported-hush");
     assert!(!kept(), "no connector uses it yet");
     let connector = Op::Connector {
         id,

@@ -1,13 +1,16 @@
 use super::{
-    Core, Gateway, GatewayError, Result, pairing::another_name, secret, shared::access::Moving,
-    store::Store,
+    Core, Gateway, GatewayError, Result,
+    pairing::another_name,
+    secret,
+    shared::{access::Moving, settings::StagedSettings},
+    store,
 };
-use crate::now_ms;
+use crate::{home::Home, update::trial};
 use meh_link::{
     api::{Expected, Lent, Moved, News, Scope, order},
     pairing::{Bytes, DeviceKind, Introduction},
     release::Version,
-    shared::{Op, Refused, Shared},
+    shared::Op,
 };
 use meh_proto::id::DeviceId;
 use std::{
@@ -76,7 +79,11 @@ impl Gateway {
     pub fn expect(&self, app: DeviceId, from: DeviceId) -> Result<Expected> {
         let mut core = self.changing()?;
         core.may(app, Scope::App)?;
-        let own = core.shared.state().devices.get(&self.0.own);
+        if trial::is_on(&Home(self.0.folder.clone())) {
+            let why = "it was just updated. Try again in a few minutes";
+            return Err(GatewayError::Worker(why.into()));
+        }
+        let own = core.settings.state().devices.get(&self.0.own);
         let to = own.and_then(|own| {
             let gateway = own.gateway.as_ref()?;
             Some(Moved {
@@ -125,29 +132,24 @@ impl Gateway {
     }
 
     pub fn is_known_in(&self, folder: &Path) -> Result<()> {
-        let store = Store::open(&folder.join("gateway.db"))?;
-        let shared = Shared::load(self.0.own, store.changes()?)?;
-        let this = shared.state().devices.get(&self.0.own);
+        let settings = store::look(&folder.join("gateway.db"))?;
+        let this = settings.state().devices.get(&self.0.own);
         match this {
             Some(this) if this.key == self.0.key.public() => Ok(()),
             _ => Err(GatewayError::NotPaired),
         }
     }
 
-    pub fn all_it_keeps_for(&self, new: &Moved) -> Result<(String, Bytes, Lent)> {
-        let mut core = self.core();
-        let secrets = Lent(core.secrets.all());
-        let state = core.shared.state();
+    pub fn all_it_keeps_for(&self, new: &Moved) -> Result<(String, Bytes)> {
+        let core = self.core();
+        let state = core.settings.state();
         if let Some(known) = state.devices.get(&new.gateway) {
             if known.key != new.key {
                 return Err(GatewayError::NotPaired);
             }
             let name = known.name.clone();
             let database = core.store.copy(&self.0.folder)?;
-            return Ok((name, Bytes(database), secrets));
-        }
-        if core.shared.is_gone(new.gateway) {
-            return Err(Refused::Removed.into());
+            return Ok((name, Bytes(database)));
         }
         let mut device = Introduction {
             id: new.gateway,
@@ -159,11 +161,13 @@ impl Gateway {
             device.name = name;
         }
         let name = device.name.clone();
-        let op = Op::Device { device };
-        let slot = op.slot();
-        let signed = core.shared.sign(op, &self.0.key, now_ms());
-        let database = core.store.copy_with(&self.0.folder, &slot, &signed)?;
-        Ok((name, Bytes(database), secrets))
+        let mut with_it = StagedSettings::new(&core.settings);
+        with_it.edit(|state| {
+            state.apply(Op::Device { device });
+            Ok(())
+        })?;
+        let database = core.store.copy_with(&self.0.folder, with_it)?;
+        Ok((name, Bytes(database)))
     }
 
     pub fn hold(&self, name: &str) -> Result<()> {
@@ -189,23 +193,15 @@ impl Gateway {
         self.audit(&mut self.core(), device, &what, false);
     }
 
-    pub fn all_it_keeps(&self) -> Result<(Bytes, Lent)> {
-        let core = self.core();
-        let database = core.store.copy(&self.0.folder)?;
-        Ok((Bytes(database), Lent(core.secrets.all())))
+    pub fn all_it_keeps(&self) -> Result<Bytes> {
+        Ok(Bytes(self.core().store.copy(&self.0.folder)?))
     }
 
-    pub async fn hand(
-        &self,
-        worker: DeviceId,
-        to: Moved,
-        database: Bytes,
-        secrets: Lent,
-    ) -> Result<()> {
+    pub async fn hand(&self, worker: DeviceId, to: Moved, database: Bytes) -> Result<()> {
         let what = order::TakeOver {
             to: Box::new(to),
             database,
-            secrets,
+            secrets: Lent::default(),
         };
         self.order(worker, self.0.own, what).await
     }

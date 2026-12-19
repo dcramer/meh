@@ -1,12 +1,15 @@
 use super::{
-    Gateway, GatewayError, Result,
+    Gateway, GatewayError, Keep, Result,
     agents::leftover::sets_up,
+    base::secrets::SecretId,
+    lending::BY_YOU,
+    save::While,
     shared::{
         access::Caller,
         api::{Relay, relayed, words_for},
     },
 };
-use crate::{now_ms, secrets::key_name};
+use crate::now_ms;
 use meh_link::{
     answer::{Failure, Request, read},
     api::{
@@ -221,7 +224,8 @@ impl Gateway {
             WorkerCommand::SetKey(for_worker::SetKey { harness, key }) => {
                 match Account::key(key.0.trim()) {
                     Account::ApiKey { ends, .. } => {
-                        Some((key_name(*harness, &ends), key.0.trim().to_owned()))
+                        let harness = *harness;
+                        Some((SecretId::Key { harness, ends }, key.0.trim().to_owned()))
                     }
                     Account::Subscription { .. }
                     | Account::ChatGpt { .. }
@@ -234,10 +238,11 @@ impl Gateway {
         let reply = self
             .relay(worker, device, order::Worker { command })
             .await?;
-        if let Some((name, key)) = key {
+        if let Some((id, key)) = key {
             let mut core = self.changing()?;
-            core.new_secrets.insert(name, key);
-            self.settle(&mut core)?;
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                Ok(step.secrets().set_once_its_named(&id, key, BY_YOU)?)
+            })?;
         }
         Ok(reply)
     }

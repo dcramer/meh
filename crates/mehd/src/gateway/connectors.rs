@@ -4,12 +4,14 @@ pub(super) mod still_open;
 pub(super) mod tools;
 
 use super::{
-    Core, Gateway, GatewayError, Result,
+    Core, Gateway, GatewayError, Keep, Result,
+    base::secrets::{Given, SecretId},
+    shared::access::Caller,
     sign_in::{self, Attempt, Ended, NOT_OPEN, Session},
 };
 use crate::{
     now_ms,
-    secrets::{connector_secret, connector_secrets, connector_sign_in, is_sign_in},
+    secrets::{connector_secrets, connector_sign_in, is_sign_in},
 };
 use meh_link::{
     api::{
@@ -92,11 +94,11 @@ impl Core {
     }
 
     pub fn secret_to_lend(&self, name: &str) -> Option<String> {
-        let kept = self.secrets.get(name)?;
+        let kept = self.secrets.called(name)?.reveal();
         if !is_sign_in(name) {
-            return Some(kept);
+            return Some(kept.to_owned());
         }
-        let session = Session::read(&kept)?;
+        let session = Session::read(kept)?;
         let connectors = self.index.state.connectors.iter();
         let mut its = connectors.filter(|(id, _)| connector_sign_in(**id) == name);
         let is_for_this_server = its.any(|(_, connector)| {
@@ -112,7 +114,8 @@ impl Core {
         let connectors = self.index.state.connectors.keys();
         connectors
             .filter_map(|id| {
-                let session = Session::read(&self.secrets.get(&connector_sign_in(*id))?)?;
+                let kept = self.secrets.called(&connector_sign_in(*id))?;
+                let session = Session::read(kept.reveal())?;
                 let sign_in = ConnectorSignIn {
                     is_over: session.is_over(),
                     since_ms: session.since_ms,
@@ -154,6 +157,50 @@ impl Core {
             self.is_ended(left);
         }
         now_known
+    }
+
+    fn keep_sign_in(
+        &mut self,
+        device: DeviceId,
+        connector: ConnectorId,
+        sign_outs: u64,
+        session: &Session,
+    ) -> Result<()> {
+        self.access.is_the_gateway()?;
+        let caller = self.may(device, Scope::Admin)?;
+        if !self.index.state.connectors.contains_key(&connector) {
+            return Err(sign_in::Error::Refused("that connector was removed".into()).into());
+        }
+        if self.signing_in.sign_outs(connector) != sign_outs {
+            return Err(signed_out_meanwhile());
+        }
+        let what = format!("signed in to {}", self.connector_name(connector));
+        self.sign_in(&caller, connector, session.kept(), what)
+    }
+
+    fn gives_connector_keys(
+        &mut self,
+        by: &Caller,
+        new: Vec<(SecretId, String)>,
+        key: ConnectorKey,
+        given: Given,
+        what: String,
+    ) -> Result<()> {
+        let before = self.new_keys.clone();
+        let names = new.iter().map(|(id, _)| (id.to_string(), key.clone()));
+        self.new_keys.extend(names);
+        let done = self.act(by, Keep::ForSure, |step| {
+            for (id, value) in new {
+                let secrets = step.secrets();
+                secrets.set_once_its_named(&id, value, Some(given))?;
+            }
+            step.log(what);
+            Ok(())
+        });
+        if done.is_err() {
+            self.new_keys = before;
+        }
+        done
     }
 
     fn connector_name(&self, id: ConnectorId) -> String {
@@ -214,25 +261,23 @@ impl Gateway {
         value: &str,
     ) -> Result<()> {
         let mut core = self.changing()?;
-        core.may(device, Scope::Admin)?;
-        let own = connector_secret(connector, name);
-        if value.is_empty() {
-            core.new_secrets.remove(&own);
-            core.secrets.set(&own, "")?;
-        } else {
-            let since_ms = Some(now_ms());
-            core.new_keys.insert(
-                own.clone(),
-                ConnectorKey {
-                    since_ms,
-                    ..ConnectorKey::default()
-                },
-            );
-            core.new_secrets.insert(own, value.to_owned());
-        }
+        let caller = core.may(device, Scope::Admin)?;
+        let name = name.to_owned();
         let what = format!("set {name} for {}", core.connector_name(connector));
-        self.audit(&mut core, device, &what, false);
-        self.settle(&mut core)
+        let id = SecretId::Connector { connector, name };
+        if value.is_empty() {
+            return core.act(&caller, Keep::ForSure, |step| {
+                step.secrets().remove(&id);
+                step.log(what);
+                Ok(())
+            });
+        }
+        let key = ConnectorKey {
+            since_ms: Some(now_ms()),
+            ..ConnectorKey::default()
+        };
+        let new = [(id, value.to_owned())];
+        core.gives_connector_keys(&caller, new.into(), key, Given::ByYou, what)
     }
 
     pub async fn take_secrets(
@@ -245,7 +290,7 @@ impl Gateway {
             from,
         }: TakeSecrets,
     ) -> Result<()> {
-        self.changing()?.may(device, Scope::Admin)?;
+        let caller = self.changing()?.may(device, Scope::Admin)?;
         let taken = self.order(worker, device, order::SecretsOfFound { found });
         let taken = taken.await?;
         let mut core = self.changing()?;
@@ -254,19 +299,11 @@ impl Gateway {
             from: from.map(|from| from.chars().take(keys::LONGEST_FROM).collect()),
             on: Some(worker),
         };
-        for (name, value) in taken {
-            let own = connector_secret(connector, &name);
-            core.new_keys.insert(own.clone(), key.clone());
-            core.new_secrets.insert(own, value);
-        }
-        let from = core.device_name(worker);
-        self.audit(
-            &mut core,
-            device,
-            &format!("imported a connector from {from}"),
-            false,
-        );
-        self.settle(&mut core)
+        let of = |name| SecretId::Connector { connector, name };
+        let new = taken.into_iter().map(|(name, value)| (of(name), value));
+        let what = format!("imported a connector from {}", core.device_name(worker));
+        let given = Given::From(worker);
+        core.gives_connector_keys(&caller, new.collect(), key, given, what)
     }
 
     pub async fn begin_sign_in(
@@ -303,22 +340,21 @@ impl Gateway {
     ) -> Result<SignedOut> {
         let ending = {
             let mut core = self.changing()?;
-            core.may(device, Scope::Admin)?;
-            let kept = core.secrets.get(&connector_sign_in(connector));
-            let session = kept.and_then(|kept| Session::read(&kept));
+            let caller = core.may(device, Scope::Admin)?;
+            let id = SecretId::SignIn { connector };
+            let kept = core.secrets.get(&id);
+            let session = kept.and_then(|kept| Session::read(kept.reveal()));
             let left = session
                 .as_ref()
                 .and_then(|session| core.leave_open(Some(connector), session));
-            if let Err(error) = core.secrets.set(&connector_sign_in(connector), "") {
+            let what = format!("signed out of {}", core.connector_name(connector));
+            if let Err(error) = core.sign_out(&caller, connector, what) {
                 left.into_iter().for_each(|left| core.is_ended(left));
-                return Err(error.into());
+                return Err(error);
             }
             core.leave_open_what_is_under_way(connector);
             core.signing_in.sign_out(connector);
-            core.remember_signing_out(connector);
-            let what = format!("signed out of {}", core.connector_name(connector));
-            self.audit(&mut core, device, &what, false);
-            self.tidy(&mut core);
+            self.show_sign_ins(&mut core);
             session.map(|session| self.end_sign_in(session, left))
         };
         if let Some(ending) = ending {
@@ -368,39 +404,20 @@ impl Gateway {
                 return Err(why.into());
             }
         };
-        let before = core.secrets.get(&connector_sign_in(connector));
-        if let Err(why) = self.keep_sign_in(&mut core, connector, sign_outs, &session) {
+        let before = core.secrets.get(&SecretId::SignIn { connector });
+        let before = before.and_then(|kept| Session::read(kept.reveal()));
+        if let Err(why) = core.keep_sign_in(device, connector, sign_outs, &session) {
             let left = core.got_too_late(Some(connector), left, &session);
             self.show_sign_ins(&mut core);
             self.end_sign_in(session, left);
             return Err(why);
         }
-        core.forget_signing_out(connector);
-        if let Some(before) = before.and_then(|kept| Session::read(&kept)) {
+        if let Some(before) = before {
             let left = core.leave_open(Some(connector), &before);
             self.end_sign_in(before, left);
         }
-        let what = format!("signed in to {}", core.connector_name(connector));
-        self.audit(&mut core, device, &what, false);
-        self.settle(&mut core)
-    }
-
-    fn keep_sign_in(
-        &self,
-        core: &mut Core,
-        connector: ConnectorId,
-        sign_outs: u64,
-        session: &Session,
-    ) -> Result<()> {
-        core.access.is_the_gateway()?;
-        if !core.index.state.connectors.contains_key(&connector) {
-            return Err(sign_in::Error::Refused("that connector was removed".into()).into());
-        }
-        if core.signing_in.sign_outs(connector) != sign_outs {
-            return Err(signed_out_meanwhile());
-        }
-        let name = connector_sign_in(connector);
-        Ok(core.secrets.set(&name, &session.kept())?)
+        self.show_sign_ins(&mut core);
+        Ok(())
     }
 
     pub async fn look_at_connector(
@@ -444,7 +461,8 @@ impl Gateway {
             return;
         };
         for (name, kept) in kept {
-            let Some(mut session) = Session::read(&kept).filter(Session::needs_renewing) else {
+            let Some(mut session) = Session::read(kept.reveal()).filter(Session::needs_renewing)
+            else {
                 continue;
             };
             let (connector, exchange) = {
@@ -466,17 +484,16 @@ impl Gateway {
                     continue;
                 }
             }
-            if core.secrets.get(&name).is_none() {
+            if core.secrets.called(&name).is_none() {
                 let left = core.got_too_late(connector, left, &session);
                 self.show_sign_ins(&mut core);
                 self.end_sign_in(session, left);
                 continue;
             }
-            if let Err(error) = core.secrets.set(&name, &session.kept()) {
+            if let Err(error) = core.renewed(&name, session.kept()) {
                 meh_telemetry::report!(error, "couldn't save a connector's sign-in");
             }
             self.show_sign_ins(&mut core);
-            core.lend();
         }
         self.show_sign_ins(&mut self.core());
     }

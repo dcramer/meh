@@ -139,14 +139,35 @@ kind of `News`, and a line in `Index::apply`.
 
 1. The work gets a `Step`. It writes with `tx()`, and says with `change` and `show` what follows in memory and in the
    news. It sees everything as it was before the save.
-2. If anything fails, also at the end, nothing changed on disk or in memory, and nobody heard.
-3. Once it's saved, memory changes, then clients hear it.
+2. It changes settings with `edit`, and keys, tokens and sign-ins with `secrets()`. Two changes in one save both arrive:
+   `settings()` and `secrets()` have what the save did so far.
+3. If either changed, the save ends with what follows from that: `State::settle` puts the settings right by themselves,
+   `together/fit.rs` lets components drop what's about something gone, and secrets that nothing names go.
+4. If anything fails, also at the end, nothing changed on disk or in memory, and nobody heard.
+5. Once it's saved, memory changes, then clients hear it, and `together/follow.rs` tells workers. That only sends.
+
+`Core::act` is a save that somebody asked for: `log` in its `Step` says what they did, and is saved with it. When nothing
+changed, nothing is logged.
+
+`gateway/not_redone.rs` has what else has to happen then, until its component is redone.
 
 With `While::ItsTheGateway` it's refused once the gateway moves, before the work runs. That's for all that people ask for.
 `While::ItMoves` is for what a device reports, which would be lost otherwise, and for what moving itself writes.
 
 `Keep::ForSure` is on disk when it returns. `Keep::Soon` may be lost with the power, which is fine for what a device says
 again. A `View` is for what's never saved: it reads and shows.
+
+### Settings and secrets
+
+`shared/settings.rs` keeps each device, project, profile, connector, extension and repository of skills as one row, as
+clients see it. `gone` has the IDs that were removed, and none of them can come back. A row that can't be read stays, and
+so do its secrets, and changing it is refused. When each was last changed is only kept in memory, so that one that arrives
+late doesn't undo a newer one.
+
+`base/secrets.rs` keeps every key, token and sign-in, under a `SecretId`. A `Secret` prints as "a secret", and only
+`reveal()` says it. Settings say which are used, so one that's set before its profile or connector waits in memory. Files
+with secrets are for your user only, in `private.rs`, and what's deleted is overwritten, also in the log beside the
+database.
 
 ### A request
 

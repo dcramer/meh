@@ -64,7 +64,7 @@ impl Gateway {
         self.only_take(Offer::new(code, now_ms()), by, only);
         let core = self.core();
         let addresses = core
-            .shared
+            .settings
             .state()
             .devices
             .get(&self.0.own)
@@ -199,7 +199,7 @@ mod tests {
                 machine: None,
             })
         };
-        let database = bench.refuse("INSERT ON changes WHEN NEW.slot LIKE '%/name'");
+        let database = bench.refuse("INSERT ON settings WHEN NEW.json LIKE '%atlas 2%'");
         let error = pair().unwrap_err();
         assert!(error.to_string().contains("disk full"), "{error}");
         allow(&database);

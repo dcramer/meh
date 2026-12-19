@@ -1,4 +1,6 @@
-use crate::{home::Home, moving, now_ms, private, spare::has_room};
+use crate::{
+    gateway::has_secrets, home::Home, log_error, moving, now_ms, private, spare::has_room,
+};
 pub use meh_link::release::STAYS_UP;
 use meh_link::{api::NewVersion, release::Version};
 use rusqlite::Connection;
@@ -15,6 +17,7 @@ const STARTS: u32 = 3;
 const GATEWAY: &str = "gateway.db";
 const SECRETS: &str = "secrets.json";
 const PARTIAL: &str = "partial";
+const TO_FORGET: &str = "forget-the-gateway";
 const DOWNLOADED: &str = "mehd-";
 const REST: Duration = Duration::from_secs(24 * 60 * 60);
 const BACKUP: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -249,6 +252,7 @@ impl Trial {
         tracing::info!("{} works, so {} isn't needed", self.to, self.from);
         let _ = fs::remove_file(folder(home).join("trial.json"));
         let _ = fs::remove_file(folder(home).join("failed.json"));
+        forget_what_waited(home);
     }
 
     pub fn give_up(&self, home: &Home, own: &Path, did: &str) -> io::Result<()> {
@@ -270,12 +274,32 @@ impl Trial {
         let _ = save(&folder.join("trial.json"), &going_back);
         restore(home, &self.to)?;
         replace(&folder.join("previous"), own)?;
+        forget_gateway(home);
+        forget_half_made(home);
         fs::remove_file(folder.join("trial.json"))
     }
 }
 
 pub fn replace(new: &Path, own: &Path) -> io::Result<()> {
     whole(own, |beside| fs::copy(new, beside).map(drop))
+}
+
+pub fn put_secrets_aside(home: &Path) -> io::Result<()> {
+    let own = home.join(SECRETS);
+    if !own.exists() {
+        return Ok(());
+    }
+    let folder = before(&Home(home.to_owned()), &Version::own().to_string());
+    fs::create_dir_all(&folder)?;
+    let nothing = folder.join(GATEWAY);
+    if !nothing.exists() {
+        private::make_empty(&nothing)?;
+    }
+    back_up_secrets(home, &folder)?;
+    private::remove(&own)?;
+    private::bring_folder_to_disk(&own)?;
+    tracing::warn!(to = %folder.display(), "there's no database, so its secrets were put aside");
+    Ok(())
 }
 
 pub fn back_up(db: &Connection, path: &Path) -> rusqlite::Result<()> {
@@ -353,9 +377,38 @@ fn each_before(home: &Home) -> impl Iterator<Item = PathBuf> {
     kept.map(|it| it.path())
 }
 
-pub fn forget_store(home: &Home, name: &str) {
+pub fn forget_gateway(home: &Home) {
     for kept in each_before(home) {
-        moving::remove(&kept.join(name));
+        moving::remove(&kept.join(GATEWAY));
+        moving::remove(&kept.join(SECRETS));
+    }
+    moving::remove(&folder(home).join(TO_FORGET));
+}
+
+pub fn forget_gateway_once_it_works(home: &Home) {
+    if !is_on(home) {
+        return forget_gateway(home);
+    }
+    let waits = fs::write(folder(home).join(TO_FORGET), "");
+    log_error("couldn't save what to forget after an update", waits);
+    if !is_on(home) {
+        forget_what_waited(home);
+    }
+}
+
+fn forget_what_waited(home: &Home) {
+    if folder(home).join(TO_FORGET).exists() {
+        forget_gateway(home);
+    }
+}
+
+pub fn forget_gateway_with_secrets(home: &Home) {
+    for kept in each_before(home) {
+        moving::remove(&kept.join(SECRETS));
+        let database = kept.join(GATEWAY);
+        if has_secrets(&database) {
+            moving::remove(&database);
+        }
     }
 }
 
@@ -372,12 +425,30 @@ pub fn tidy(home: &Home) {
         if name.starts_with(DOWNLOADED) {
             let _ = fs::remove_file(entry.path());
         }
-        let old = entry
+    }
+    forget_old(home);
+}
+
+pub async fn keep_only_a_week(home: Home) {
+    loop {
+        tokio::time::sleep(REST).await;
+        let its = home.clone();
+        let _ = meh_telemetry::blocking(move || forget_old(&its)).await;
+    }
+}
+
+fn forget_old(home: &Home) {
+    let needed = is_on(home).then(|| before(home, &Version::own().to_string()));
+    if needed.is_none() {
+        forget_what_waited(home);
+    }
+    for kept in each_before(home).filter(|kept| Some(kept) != needed.as_ref()) {
+        let is_old = kept
             .metadata()
             .and_then(|about| about.modified())
             .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > BACKUP));
-        if old && name.starts_with("before-") {
-            let _ = fs::remove_dir_all(entry.path());
+        if is_old {
+            let _ = fs::remove_dir_all(kept);
         }
     }
 }
@@ -405,14 +476,33 @@ pub mod tests {
         let home = home();
         let kept = before(&home, "0.1.0");
         fs::create_dir_all(&kept).unwrap();
-        for name in ["gateway.db", "threads.db"] {
-            fs::write(kept.join(name), "kept").unwrap();
-        }
+        let database = kept.join(GATEWAY);
+        let keeps = |sql: &str| {
+            let _ = fs::remove_file(&database);
+            Connection::open(&database)
+                .unwrap()
+                .execute_batch(sql)
+                .unwrap();
+            for name in [SECRETS, "threads.db"] {
+                fs::write(kept.join(name), "kept").unwrap();
+            }
+        };
+        let left = || {
+            assert!(kept.join("threads.db").exists());
+            (database.exists(), kept.join(SECRETS).exists())
+        };
+        let with_secrets = "CREATE TABLE secrets (name TEXT); INSERT INTO secrets VALUES ('it')";
+        keeps("CREATE TABLE changes (slot TEXT)");
         moving::forget(&home, true);
-        assert!(kept.join("gateway.db").exists());
-        moving::forget(&home, false);
-        assert!(!kept.join("gateway.db").exists());
-        assert!(kept.join("threads.db").exists());
+        assert_eq!(left(), (true, false), "it has settings and no secrets");
+        keeps(with_secrets);
+        moving::forget(&home, true);
+        assert_eq!(left(), (false, false));
+        for keeps_one in ["CREATE TABLE changes (slot TEXT)", with_secrets] {
+            keeps(keeps_one);
+            moving::forget(&home, false);
+            assert_eq!(left(), (false, false));
+        }
     }
 
     #[test]

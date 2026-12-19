@@ -1,14 +1,17 @@
 use super::{
-    Components, Elsewhere, Gateway,
+    Components, Elsewhere, Gateway, Keep,
+    base::secrets::{SecretId, Secrets},
     components::{agents, connectors},
     icons::Web,
+    save::While,
+    shared::settings::Settings,
     store::Store,
 };
 use meh_link::{
     api::{Index, Listed, Order, Report, What, WorkerInfo},
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
-    shared::{Change, Op, Shared, Signed, State},
+    shared::{Change, Op, Signed, State},
 };
 use meh_proto::{
     event::{Event, EventKind, ModelChoice},
@@ -109,6 +112,8 @@ impl Bench {
         };
         Everything {
             index: core.index.clone(),
+            settings: core.settings.clone(),
+            secrets: core.secrets.clone(),
             agents: agents.clone(),
             connectors: connectors.clone(),
             saved: tables(&database).into_iter().map(rows).collect(),
@@ -117,9 +122,33 @@ impl Bench {
 
     pub(super) fn after_a_restart(&self) -> (State, BTreeMap<ThreadId, Listed>) {
         let store = Store::open(&self.database()).unwrap();
-        let shared = Shared::load(self.gateway.id(), store.changes().unwrap()).unwrap();
-        let shared = shared.of_install(store.install().unwrap());
-        (shared.state().clone(), store.threads().unwrap())
+        let settings = store.settings().unwrap();
+        (settings.state().clone(), store.threads().unwrap())
+    }
+
+    pub(super) fn edits(&self, change: impl FnOnce(&mut State)) -> super::Result<()> {
+        let mut core = self.gateway.core();
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            step.edit(|state| {
+                change(state);
+                Ok(())
+            })
+        })
+    }
+
+    pub(super) fn is_given(&self, id: &SecretId, value: &str) -> super::Result<()> {
+        let mut core = self.gateway.core();
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            let secrets = step.secrets();
+            Ok(secrets.set_once_its_named(id, value.to_owned(), None)?)
+        })
+    }
+
+    pub(super) fn holds(&self, id: &SecretId) -> Option<String> {
+        let core = self.gateway.core();
+        let kept = Store::open(&self.database()).unwrap().secrets().unwrap();
+        assert_eq!(kept.get(id), core.secrets.get(id));
+        Some(core.secrets.get(id)?.reveal().to_owned())
     }
 
     pub(super) fn shown(&self) -> (State, BTreeMap<ThreadId, Listed>) {
@@ -136,6 +165,8 @@ impl Bench {
 #[derive(Debug, PartialEq)]
 pub(super) struct Everything {
     pub(super) index: Index,
+    settings: Settings,
+    secrets: Secrets,
     agents: agents::State,
     connectors: connectors::State,
     saved: BTreeMap<String, Vec<Vec<Value>>>,
@@ -175,6 +206,13 @@ impl Laptop {
         gateway.set(Op::Device { device }).unwrap();
         let clock = Clock::new(id);
         Self { id, key, clock }
+    }
+
+    pub(super) fn knows(mut self, newest: Option<meh_proto::hlc::Stamp>) -> Self {
+        if let Some(newest) = newest {
+            self.clock.observe(newest, crate::now_ms()).unwrap();
+        }
+        self
     }
 
     pub(super) fn signs(&mut self, op: Op) -> Signed {

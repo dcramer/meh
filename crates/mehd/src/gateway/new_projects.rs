@@ -10,7 +10,7 @@ pub(super) const MADE_ON: &str = "made_on";
 impl Core {
     pub(super) fn may_say_the_remote_of(&self, worker: DeviceId, project: ProjectId) -> bool {
         let made_on = self.made_on.get(&project);
-        let made_on = made_on.filter(|on| self.shared.state().devices.contains_key(on));
+        let made_on = made_on.filter(|on| self.settings.state().devices.contains_key(on));
         let is_brought_later = self.brought_by.contains_key(&project);
         let is_for_it = self.is_for(worker, project) && !is_brought_later;
         is_for_it && made_on.is_none_or(|on| *on == worker)
@@ -21,7 +21,7 @@ impl Core {
         project: ProjectId,
         worker: DeviceId,
     ) -> std::result::Result<(), StoreError> {
-        let state = self.shared.state();
+        let state = self.settings.state();
         let is_gone = |id: &&ProjectId| !state.projects.contains_key(id);
         let gone: Vec<_> = self.made_on.keys().filter(is_gone).copied().collect();
         for id in gone {
@@ -50,7 +50,7 @@ impl Gateway {
             if core.index.state.projects.contains_key(&id) {
                 return Ok(id);
             }
-            if core.shared.is_project_gone(id) {
+            if core.settings.is_gone(id) {
                 return Err(Failure::from("that project was removed. Add it again").into());
             }
         }
@@ -62,13 +62,13 @@ impl Gateway {
         };
         let path = self.soon(worker, self.order(worker, device, make)).await?;
         let mut core = self.changing()?;
-        core.may(device, Scope::Operate)?;
+        let caller = core.may(device, Scope::Operate)?;
         let on = core.device_name(worker);
         let what = format!("started a repository in {path} for project {id} on {on}");
         self.audit(&mut core, device, &what, false);
         core.remember_where_its_made(id, worker)?;
         let remote = None;
-        let its = core.shared.state().devices.get(&worker);
+        let its = core.settings.state().devices.get(&worker);
         let group = its.and_then(|device| device.group.clone());
         let repository = KnownProject {
             name,
@@ -76,7 +76,7 @@ impl Gateway {
             is_for_chats: false,
         };
         let ops = adding::new_project(&core.index.state, id, repository, group);
-        self.add_for(&mut core, device, ops)?;
+        self.add_for(&mut core, &caller, ops)?;
         Ok(id)
     }
 }

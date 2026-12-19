@@ -1,4 +1,4 @@
-use super::{Core, Gateway, GatewayError, Result, StoreError, save::While};
+use super::{Core, Gateway, GatewayError, Result, StoreError, save::While, shared::access::Caller};
 use crate::secrets::key_of;
 use meh_link::{
     answer::Failure,
@@ -202,10 +202,10 @@ impl Gateway {
                     is_for_chats: false,
                 };
                 let mut core = self.changing()?;
-                core.may(device, Scope::Admin)?;
+                let caller = core.may(device, Scope::Admin)?;
                 match project_there(&core.index.state, id, None, &repository) {
                     Some(there) => Ok(there),
-                    None => self.add_repository(&mut core, device, id, repository),
+                    None => self.add_repository(&mut core, &caller, id, repository),
                 }
             }
         }
@@ -243,12 +243,12 @@ impl Gateway {
         loop {
             let project = {
                 let mut core = self.changing()?;
-                core.may(device, Scope::Admin)?;
+                let caller = core.may(device, Scope::Admin)?;
                 let there = project_there(&core.index.state, id, used_for, &repository);
                 match there {
                     Some(there) if told == Some(there) => return Ok(there),
                     None if told == Some(id) => {
-                        return self.add_repository(&mut core, device, id, repository);
+                        return self.add_repository(&mut core, &caller, id, repository);
                     }
                     there => there.unwrap_or(id),
                 }
@@ -273,27 +273,27 @@ impl Gateway {
     fn add_repository(
         &self,
         core: &mut Core,
-        device: DeviceId,
+        by: &Caller,
         id: ProjectId,
         repository: KnownProject,
     ) -> Result<ProjectId> {
-        if core.shared.is_project_gone(id) {
+        if core.settings.is_gone(id) {
             return Err(Failure::from("that project was removed. Add it again").into());
         }
         let ops = new_project(&core.index.state, id, repository, None);
-        self.add_for(core, device, ops)?;
+        self.add_for(core, by, ops)?;
         Ok(id)
     }
 
     pub fn add_profiles(&self, device: DeviceId, add: AddProfiles) -> Result<Vec<ProfileId>> {
         let mut core = self.changing()?;
-        core.may(device, Scope::Admin)?;
-        let is_gone = |new: &NewAccount| core.shared.is_profile_gone(new.id);
+        let caller = core.may(device, Scope::Admin)?;
+        let is_gone = |new: &NewAccount| core.settings.is_gone(new.id);
         if add.accounts.iter().any(is_gone) {
             return Err(Failure::from("that profile was removed. Add it again").into());
         }
         let (ids, ops) = new_profiles(&core.index.state, add);
-        self.add_for(&mut core, device, ops)?;
+        self.add_for(&mut core, &caller, ops)?;
         Ok(ids)
     }
 
@@ -309,7 +309,7 @@ impl Gateway {
         for (id, mut repository) in known {
             let state = &core.index.state;
             let is_known = project_there(state, id, None, &repository).is_some();
-            let is_gone = core.shared.is_project_gone(id);
+            let is_gone = core.settings.is_gone(id);
             if is_known || is_gone || repository.name.trim().is_empty() {
                 continue;
             }
@@ -320,7 +320,7 @@ impl Gateway {
                 core.remember_who_brought(id, worker)?;
             }
             let ops = new_project(&core.index.state, id, repository, group.clone());
-            self.add(core, While::ItMoves, ops)?;
+            self.decide(core, While::ItMoves, ops)?;
         }
         Ok(())
     }
@@ -336,7 +336,7 @@ impl Gateway {
         let signs_in_itself = |(_, profile): &(ProfileId, Profile)| key_of(profile).is_none();
         for (id, profile) in known.into_iter().filter(signs_in_itself) {
             let state = &core.index.state;
-            if state.profiles.contains_key(&id) || core.shared.is_profile_gone(id) {
+            if state.profiles.contains_key(&id) || core.settings.is_gone(id) {
                 continue;
             }
             let there = state.profile_of(profile.harness, &profile.account);
@@ -358,7 +358,7 @@ impl Gateway {
                 let group = group.clone();
                 ops.push(Op::ProfileGroup { id, group });
             }
-            self.add(core, While::ItMoves, ops)?;
+            self.decide(core, While::ItMoves, ops)?;
         }
         Ok(())
     }
@@ -535,7 +535,7 @@ mod tests {
             projects: BTreeMap::new(),
             profiles: [(id, profile.clone())].into(),
         };
-        let database = bench.refuse("INSERT ON changes WHEN NEW.slot LIKE '%/name'");
+        let database = bench.refuse("INSERT ON settings WHEN NEW.kind = 'profile'");
         gateway.report(own, link, vec![hello()]).unwrap_err();
         allow(&database);
         assert_eq!(bench.shown(), before);

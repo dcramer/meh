@@ -1,23 +1,28 @@
+mod from_changes;
+mod from_file;
 mod measured;
 
 pub use super::base::{StoreError, db::id};
 use super::{
     base::{
         Keep, Tx,
-        db::{begin, json, open, parse},
+        db::{begin, copy, empty_log, json, open, parse},
+        secrets::Secrets,
     },
     components::{agents, connectors, usage},
     notifications::Row,
+    shared::settings::{Settings, StagedSettings, went},
 };
 use crate::{
     aside::aside,
-    migrate::{Step, migrate},
+    home::Home,
+    migrate::{self, Step, migrate},
+    moving, now_ms, private,
+    update::trial,
 };
 use meh_link::{
-    api::{AppInfo, Listed, WorkerInfo},
-    keys::replace_private,
-    pairing::Bytes,
-    shared::Signed,
+    api::{AppInfo, Index, Listed, WorkerInfo},
+    shared::State,
 };
 use meh_proto::{
     id::{DeviceId, ProfileId, ThreadId},
@@ -26,11 +31,11 @@ use meh_proto::{
 use meh_telemetry::Uuid;
 use rusqlite::{Connection, Params, Statement, params};
 use serde::{Serialize, de::DeserializeOwned};
-use std::{collections::BTreeMap, path::Path, str::FromStr};
+use std::{cell::Cell, collections::BTreeMap, fs, path::Path, str::FromStr};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 12] = [
+const STEPS: [Step; 14] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -87,6 +92,8 @@ const STEPS: [Step; 12] = [
     Step::Sql(measured::TABLES),
     Step::Sql(agents::MODELS),
     Step::Sql(connectors::TOOLS),
+    Step::Code(from_changes::step),
+    Step::Code(from_file::step),
 ];
 const STRETCH_MS: i64 = 5 * 60 * 1000;
 const AUDIT_ROWS: i64 = 50_000;
@@ -101,6 +108,7 @@ pub struct Audited {
 pub struct Store {
     durable: Database,
     fast: Database,
+    has_old_secrets: Cell<bool>,
 }
 
 #[derive(Default)]
@@ -108,7 +116,19 @@ pub struct Gone {
     pub devices: Vec<DeviceId>,
     pub profiles: Vec<ProfileId>,
     pub threads: Vec<ThreadId>,
-    pub slots: Vec<String>,
+}
+
+impl Gone {
+    pub fn of(index: &Index, next: &State) -> Self {
+        let devices = went(&index.state.devices, &next.devices);
+        let threads = index.threads.iter();
+        let threads = threads.filter(|(_, listed)| devices.contains(&listed.worker));
+        Self {
+            profiles: went(&index.state.profiles, &next.profiles),
+            threads: threads.map(|(id, _)| *id).collect(),
+            devices,
+        }
+    }
 }
 
 struct Database(Connection);
@@ -134,20 +154,7 @@ impl Database {
     }
 }
 
-pub(super) fn put_changes(
-    db: &Connection,
-    changes: &[(String, &Signed)],
-    gone: &Gone,
-) -> Result<()> {
-    for (slot, signed) in changes {
-        db.execute(
-            "INSERT OR REPLACE INTO changes (slot, change, signature) VALUES (?1, ?2, ?3)",
-            params![slot, signed.change, signed.signature.0],
-        )?;
-    }
-    for slot in &gone.slots {
-        db.execute("DELETE FROM changes WHERE slot = ?1", [slot])?;
-    }
+pub(super) fn forget(db: &Connection, gone: &Gone) -> Result<()> {
     for profile in &gone.profiles {
         let id = profile.to_string();
         db.execute("DELETE FROM quotas WHERE profile = ?1", [id])?;
@@ -167,71 +174,171 @@ pub(super) fn put_changes(
     Ok(())
 }
 
+pub(super) fn audit(
+    db: &Connection,
+    at_ms: u64,
+    device: DeviceId,
+    what: &str,
+    ongoing: bool,
+) -> Result<()> {
+    let added = db.execute(
+        "INSERT INTO audit (at_ms, device, what) SELECT ?1, ?2, ?3 WHERE NOT EXISTS (
+            SELECT 1 FROM (SELECT * FROM audit ORDER BY id DESC LIMIT 1)
+            WHERE device = ?2 AND what = ?3 AND at_ms > ?1 - ?4)",
+        params![
+            at_ms as i64,
+            device.to_string(),
+            what,
+            if ongoing { STRETCH_MS } else { 0 }
+        ],
+    )?;
+    if added > 0 {
+        let newest = db.last_insert_rowid();
+        db.execute("DELETE FROM audit WHERE id <= ?1", [newest - AUDIT_ROWS])?;
+    }
+    Ok(())
+}
+
+pub(super) fn keep(
+    db: &Connection,
+    kind: &str,
+    id: &impl ToString,
+    held: Option<&impl Serialize>,
+) -> Result<()> {
+    let id = id.to_string();
+    match held {
+        Some(held) => db.execute(
+            "INSERT OR REPLACE INTO kept (kind, id, held) VALUES (?1, ?2, ?3)",
+            params![kind, id, json(held)],
+        ),
+        None => db.execute("DELETE FROM kept WHERE kind = ?1 AND id = ?2", [kind, &id]),
+    }?;
+    Ok(())
+}
+
+pub fn look(path: &Path) -> Result<Settings> {
+    let mut db = Connection::open(path)?;
+    let seen = migrate::look(&mut db, "the gateway's database", &STEPS, |tx| {
+        Settings::load(tx, install(tx)?)
+    });
+    seen?
+}
+
+pub fn has_secrets(path: &Path) -> bool {
+    path.exists() && count_secrets(path).is_none_or(|count| count > 0)
+}
+
+fn count_secrets(path: &Path) -> Option<i64> {
+    let db = Connection::open(path).ok()?;
+    let is_there = "SELECT count(*) FROM sqlite_schema WHERE name = 'secrets'";
+    match db.query_row(is_there, [], |row| row.get(0)).ok()? {
+        0 => Some(0),
+        _ => db
+            .query_row("SELECT count(*) FROM secrets", [], |row| row.get(0))
+            .ok(),
+    }
+}
+
+pub fn empty_secrets(path: &Path) -> Result<bool> {
+    if !path.exists() {
+        return Ok(true);
+    }
+    if !has_secrets(path) && !private::beside(path).any(|file| file.exists()) {
+        return Ok(true);
+    }
+    let db = open(path, "FULL")?;
+    if has_secrets(path) {
+        db.execute("DELETE FROM secrets", [])?;
+    }
+    empty_log(&db)
+}
+
+fn install(db: &Connection) -> Result<Uuid> {
+    let all = "SELECT id FROM install";
+    let id: String = db.query_row(all, [], |row| row.get(0))?;
+    id.parse()
+        .map_err(|_| StoreError::Unreadable("the install's ID".to_owned()))
+}
+
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         let mut durable = open(path, "FULL")?;
+        if migrate::is_new(&durable)?
+            && let Some(home) = path.parent()
+        {
+            trial::put_secrets_aside(home)?;
+        }
         migrate(&mut durable, Some(path), &STEPS)?;
-        Ok(Self {
+        from_file::forget(path)?;
+        let folder = path.parent().unwrap_or(Path::new("."));
+        moving::forget_half_made(&Home(folder.to_owned()));
+        let store = Self {
             durable: Database(durable),
             fast: Database(open(path, "NORMAL")?),
-        })
+            has_old_secrets: Cell::new(true),
+        };
+        store.empty_log();
+        Ok(store)
+    }
+
+    pub fn empty_log(&self) {
+        self.has_old_secrets.set(true);
+        self.empty_log_again();
+    }
+
+    pub fn empty_log_again(&self) {
+        if !self.has_old_secrets.get() {
+            return;
+        }
+        match aside(|| empty_log(&self.durable.0)) {
+            Ok(is_empty) => self.has_old_secrets.set(!is_empty),
+            Err(error) => {
+                meh_telemetry::report!(error, "couldn't empty the log beside the database");
+            }
+        }
     }
 
     pub fn copy(&self, beside: &Path) -> Result<Vec<u8>> {
+        self.copy_as(beside, |_| Ok(()))
+    }
+
+    pub fn copy_with(&self, beside: &Path, settings: StagedSettings) -> Result<Vec<u8>> {
+        self.copy_as(beside, |copy| {
+            let db = Connection::open(copy)?;
+            db.pragma_update(None, "journal_mode", "MEMORY")?;
+            let tx = begin(&db)?;
+            settings.write(&tx, now_ms())?;
+            Ok(tx.commit()?)
+        })
+    }
+
+    fn copy_as(&self, beside: &Path, change: impl FnOnce(&Path) -> Result<()>) -> Result<Vec<u8>> {
         let path = beside.join("gateway.copy");
-        let unreadable = |error: std::io::Error| StoreError::Unreadable(error.to_string());
-        let _ = std::fs::remove_file(&path);
-        self.durable
-            .execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
-        let bytes = std::fs::read(&path).map_err(unreadable);
-        std::fs::remove_file(&path).map_err(unreadable)?;
+        let bytes = aside(|| {
+            copy(&self.durable.0, &path)?;
+            change(&path)?;
+            Ok(fs::read(&path)?)
+        });
+        private::remove(&path)?;
         bytes
     }
 
-    pub fn copy_with(&self, beside: &Path, slot: &str, signed: &Signed) -> Result<Vec<u8>> {
-        let path = beside.join("gateway.with");
-        let unreadable = |error: std::io::Error| StoreError::Unreadable(error.to_string());
-        replace_private(&path, &self.copy(beside)?).map_err(unreadable)?;
-        let copy = Self::open(&path)?;
-        copy.put_changes(&[(slot.to_owned(), signed)], &Gone::default())?;
-        let bytes = copy.copy(beside);
-        drop(copy);
-        std::fs::remove_file(&path).map_err(unreadable)?;
-        bytes
+    pub fn settings(&self) -> Result<Settings> {
+        Settings::load(&self.durable.0, self.install()?)
     }
 
-    pub fn changes(&self) -> Result<Vec<Signed>> {
-        let mut query = self
-            .durable
-            .prepare("SELECT change, signature FROM changes")?;
-        let rows = query.query_map([], |row| {
-            Ok(Signed {
-                change: row.get(0)?,
-                signature: Bytes(row.get(1)?),
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    pub fn secrets(&self) -> Result<Secrets> {
+        Secrets::load(&self.durable.0)
     }
 
-    pub fn install(&self) -> Result<Uuid> {
-        let all = "SELECT id FROM install";
-        let id: String = self.durable.0.query_row(all, [], |row| row.get(0))?;
-        id.parse()
-            .map_err(|_| StoreError::Unreadable("the install's ID".to_owned()))
+    fn install(&self) -> Result<Uuid> {
+        install(&self.durable.0)
     }
 
     pub fn begin(&self, keep: Keep) -> Result<Tx<'_>> {
         begin(match keep {
             Keep::ForSure => &self.durable.0,
             Keep::Soon => &self.fast.0,
-        })
-    }
-
-    pub fn put_changes(&self, changes: &[(String, &Signed)], gone: &Gone) -> Result<()> {
-        aside(|| {
-            let tx = self.begin(Keep::ForSure)?;
-            put_changes(&tx, changes, gone)?;
-            Ok(tx.commit()?)
         })
     }
 
@@ -403,17 +510,7 @@ impl Store {
         id: &impl ToString,
         held: Option<&impl Serialize>,
     ) -> Result<()> {
-        let id = id.to_string();
-        match held {
-            Some(held) => self.fast.execute(
-                "INSERT OR REPLACE INTO kept (kind, id, held) VALUES (?1, ?2, ?3)",
-                params![kind, id, json(held)],
-            ),
-            None => self
-                .fast
-                .execute("DELETE FROM kept WHERE kind = ?1 AND id = ?2", [kind, &id]),
-        }?;
-        Ok(())
+        aside(|| keep(&self.fast.0, kind, id, held))
     }
 
     fn pairs<K: FromStr + Ord, V: DeserializeOwned>(&self, sql: &str) -> Result<BTreeMap<K, V>> {
@@ -466,24 +563,7 @@ impl Store {
     }
 
     pub fn audit(&self, at_ms: u64, device: DeviceId, what: &str, ongoing: bool) -> Result<()> {
-        let added = self.fast.execute(
-            "INSERT INTO audit (at_ms, device, what) SELECT ?1, ?2, ?3 WHERE NOT EXISTS (
-                SELECT 1 FROM (SELECT * FROM audit ORDER BY id DESC LIMIT 1)
-                WHERE device = ?2 AND what = ?3 AND at_ms > ?1 - ?4)",
-            params![
-                at_ms as i64,
-                device.to_string(),
-                what,
-                if ongoing { STRETCH_MS } else { 0 }
-            ],
-        )?;
-        if added == 0 {
-            return Ok(());
-        }
-        let newest = self.fast.0.last_insert_rowid();
-        self.fast
-            .execute("DELETE FROM audit WHERE id <= ?1", [newest - AUDIT_ROWS])?;
-        Ok(())
+        aside(|| audit(&self.fast.0, at_ms, device, what, ongoing))
     }
 
     pub fn audited(&self, limit: u32) -> Result<Vec<Audited>> {
@@ -505,12 +585,8 @@ impl Store {
 mod tests {
     use super::*;
     use crate::migrate::MigrateError;
-    use meh_link::{
-        keys::DeviceKey,
-        notification::{Happened, Notification},
-        shared::{Change, Op, Shared},
-    };
-    use meh_proto::{extension::Package, hlc::Clock, id::ConnectorId};
+    use meh_link::notification::{Happened, Notification};
+    use meh_proto::id::ConnectorId;
 
     #[test]
     fn steps_that_shipped_stay_as_they_were() {
@@ -518,56 +594,10 @@ mod tests {
             crate::migrate::tests::shapes(&STEPS),
             [
                 "819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d", "8afb712b", "6ec1e2f3", "6ec1e2f3",
-                "5d7af68a", "dd5f20e6", "004d88f1", "2f509fd0", "44a1bc95"
+                "5d7af68a", "dd5f20e6", "004d88f1", "2f509fd0", "44a1bc95", "6a96d9ef", "981e08df"
             ],
             "add a step instead of changing one, and its shape here"
         );
-    }
-
-    #[test]
-    fn an_extension_an_older_gateway_removed_stays_removed_once_its_added_again() {
-        let folder = std::env::temp_dir().join(format!("meh-older-{:x}", rand::random::<u64>()));
-        std::fs::create_dir_all(&folder).unwrap();
-        let path = folder.join("gateway.db");
-        let mut old = open(&path, "FULL").unwrap();
-        migrate(&mut old, None, &STEPS[..6]).unwrap();
-        let key = DeviceKey::generate();
-        let mut clock = Clock::new(DeviceId::made_at(1));
-        let mut signed = |op| {
-            let stamp = clock.tick(1);
-            Signed::new(&Change { stamp, op }, &key)
-        };
-        let kept = |id: &str, package| Op::ExtensionKept {
-            id: id.into(),
-            package,
-        };
-        let package = || Some(Package::new("{}", "a"));
-        for (id, package) in [("own:one", None), ("own:two", package())] {
-            let its = signed(kept(id, package));
-            old.execute(
-                "INSERT INTO changes VALUES (?1, ?2, ?3)",
-                params![format!("extension/{id}/kept"), its.change, its.signature.0],
-            )
-            .unwrap();
-        }
-        drop(old);
-
-        let store = Store::open(&path).unwrap();
-        for id in ["own:one", "own:two"] {
-            let again = signed(kept(id, package()));
-            let slot = format!("extension/{id}/kept");
-            store
-                .put_changes(&[(slot, &again)], &Gone::default())
-                .unwrap();
-        }
-        let shared = Shared::load(DeviceId::made_at(1), store.changes().unwrap()).unwrap();
-        let state = shared.state();
-        assert_eq!(state.extensions.len(), 2);
-        assert_eq!(
-            state.extensions_gone.keys().collect::<Vec<_>>(),
-            ["own:one"]
-        );
-        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
@@ -646,7 +676,7 @@ mod tests {
             profiles: vec![profile],
             ..Gone::default()
         };
-        store.put_changes(&[], &gone).unwrap();
+        forget(&store.durable.0, &gone).unwrap();
         assert!(store.quotas().unwrap().is_empty());
         assert!(store.unread_notifications().unwrap().is_empty());
         let thread = ThreadId::made_at(1);
@@ -730,5 +760,98 @@ mod tests {
             [(1, "typed"), (7, "typed"), sent, sent, (9, "typed")]
         );
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    fn has(path: &Path, value: &str) -> bool {
+        let files = private::beside(path).chain([path.to_owned()]);
+        let bytes = files.filter_map(|file| fs::read(file).ok());
+        let is_in = |bytes: Vec<u8>| bytes.windows(value.len()).any(|it| it == value.as_bytes());
+        bytes.into_iter().any(is_in)
+    }
+
+    fn with_a_secret() -> (meh_testing::Within<std::path::PathBuf>, Store) {
+        let path = meh_testing::Folder::new().holds(|it| it.join("gateway.db"));
+        let store = Store::open(&path).unwrap();
+        let add = "INSERT INTO secrets (name, value) VALUES ('github', 'hush-4f2a')";
+        store.durable.execute(add, []).unwrap();
+        (path, store)
+    }
+
+    #[test]
+    fn a_secret_that_went_is_in_no_file_once_the_log_can_be_emptied() {
+        let (path, store) = with_a_secret();
+        let reads = Connection::open(&*path).unwrap();
+        reads.execute_batch("BEGIN; SELECT * FROM secrets").unwrap();
+        store.durable.execute("DELETE FROM secrets", []).unwrap();
+        store.empty_log();
+        assert!(has(&path, "hush-4f2a"), "somebody still reads it");
+        assert!(store.has_old_secrets.get());
+        reads.execute_batch("COMMIT").unwrap();
+        store.empty_log_again();
+        assert!(!has(&path, "hush-4f2a"));
+        assert!(!store.has_old_secrets.get());
+    }
+
+    #[test]
+    fn every_connection_overwrites_what_it_deletes() {
+        let (_path, store) = with_a_secret();
+        for database in [&store.durable, &store.fast] {
+            let is_on = "PRAGMA secure_delete";
+            let is_on: i64 = database.0.query_row(is_on, [], |row| row.get(0)).unwrap();
+            assert_eq!(is_on, 1);
+        }
+    }
+
+    #[test]
+    fn a_copy_is_only_yours_and_leaves_nothing_behind() {
+        let (path, store) = with_a_secret();
+        let folder = path.parent().unwrap();
+        let before = folder.read_dir().unwrap().count();
+        let copy = store.copy(folder).unwrap();
+        let other = meh_testing::Folder::new();
+        let place = other.join("gateway.db");
+        fs::write(&place, copy).unwrap();
+        let there = Store::open(&place).unwrap();
+        assert_eq!(there.secrets().unwrap(), store.secrets().unwrap());
+        assert_eq!(folder.read_dir().unwrap().count(), before);
+        for file in private::beside(&path).chain([path.clone()]) {
+            use std::os::unix::fs::PermissionsExt;
+            let Ok(about) = fs::metadata(&file) else {
+                continue;
+            };
+            let mode = about.permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "{}", file.display());
+        }
+    }
+
+    #[test]
+    fn one_thats_only_looked_into_stays_as_it_is() {
+        let folder = meh_testing::Folder::new();
+        let path = folder.join("gateway.db");
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(from_changes::tests::OLD).unwrap();
+        drop(db);
+        fs::write(folder.join("secrets.json"), r#"{"github": "it"}"#).unwrap();
+        let before = fs::read(&path).unwrap();
+        let settings = look(&path).unwrap();
+        assert_eq!(settings.state().devices.len(), 5);
+        assert_eq!(fs::read(&path).unwrap(), before);
+        let left = folder.read_dir().unwrap().flatten();
+        let mut left: Vec<_> = left.map(|it| it.file_name()).collect();
+        left.sort();
+        assert_eq!(left, ["gateway.db", "secrets.json"]);
+    }
+
+    #[test]
+    fn one_without_its_secrets_has_none_in_any_file() {
+        let (path, store) = with_a_secret();
+        assert!(has_secrets(&path));
+        drop(store);
+        assert!(empty_secrets(&path).unwrap());
+        assert!(!has_secrets(&path) && !has(&path, "hush-4f2a"));
+        assert!(empty_secrets(&path).unwrap());
+        assert!(empty_secrets(&path.with_file_name("never.there")).unwrap());
+        fs::write(&*path, "not a database").unwrap();
+        assert!(has_secrets(&path), "it can't be ruled out");
     }
 }

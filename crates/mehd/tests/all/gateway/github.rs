@@ -607,8 +607,9 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
     github.set(|how| how.is_down = true);
     assert!(refusal(leave().await).contains("GitHub couldn't be told"));
     until(&mut news, &mut index, |index| index.github.who.is_none()).await;
-    let kept = std::fs::read_to_string(folder.join("secrets.json")).unwrap();
-    assert!(!kept.contains("gho-") && !kept.contains("ghr-"));
+    for token in ["gho-", "ghr-"] {
+        assert!(files_with(&folder, token).is_empty(), "{token}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

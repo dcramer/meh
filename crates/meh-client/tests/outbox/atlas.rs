@@ -234,11 +234,9 @@ fn repository(dir: &Path) -> PathBuf {
 
 async fn change(app: &Client, ops: impl IntoIterator<Item = Op>) {
     let index: Index = app.get("/v1/index").await.unwrap();
-    let newest = index.newest.unwrap();
-    let mut clock = Clock::new(app.paired().device);
-    clock.observe(newest, newest.ms).unwrap();
+    let mut clock = Clock::resume(app.paired().device, index.newest);
     let sign = |op| {
-        let stamp = clock.tick(newest.ms);
+        let stamp = clock.tick(1);
         Signed::new(&Change { stamp, op }, app.key())
     };
     let changes: Vec<_> = ops.into_iter().map(sign).collect();

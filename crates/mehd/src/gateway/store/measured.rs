@@ -247,7 +247,7 @@ mod tests {
             devices: vec![worker],
             ..Gone::default()
         };
-        store.put_changes(&[], &gone).unwrap();
+        super::super::forget(&store.durable.0, &gone).unwrap();
         assert_eq!(store.measured(worker).unwrap(), None);
         assert_eq!(store.moments(worker, NOW).unwrap(), []);
     }
