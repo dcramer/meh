@@ -65,3 +65,12 @@ test("the files the design names are there", () => {
   assert.ok(brand.length > 12 && linked.length > 5);
   assert.deepEqual([...brand, ...linked].filter((path) => !existsSync(at(path))), []);
 });
+
+test("the site greets people as the app does", () => {
+  const page = read("web/site/src/pages/index.astro");
+  const app = [...read("crates/meh-client/src/pleasantries.rs").matchAll(/\(Self::NewThread, (?:(\d+)\.\.=(\d+)|_)\) => &\["Good (\w+)\."\]/g)];
+  const hours = app.map(([, from, to, name]) => (from ? `hour >= ${from} && hour <= ${to} ? "${name}"` : `"${name}"`));
+  assert.equal(hours.length, 3);
+  assert.ok(page.includes(`dataset.greeting = ${hours.join(" : ")};`));
+  for (const [, , , name] of app) assert.ok(page.includes(`<span class="${name}">${name}.</span>`), name);
+});

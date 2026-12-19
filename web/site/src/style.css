@@ -25,7 +25,8 @@
   --on-button: #fff4dc;
   --panel: #fff4dc;
 }
-[data-time="night"] .at-day, [data-time="day"] .at-night { display: none; }
+h1 span { display: none; }
+[data-greeting="morning"] .morning, [data-greeting="afternoon"] .afternoon, [data-greeting="evening"] .evening { display: inline; }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -64,7 +65,7 @@ main {
   padding: 40px 0 70px;
 }
 
-h1 { margin: 0; font: 800 clamp(76px, 9.6vw, 168px)/0.88 var(--slab); letter-spacing: -0.045em; }
+h1 { margin: 0; font: 800 min(7.7vw, 135px)/0.88 var(--slab); letter-spacing: -0.045em; }
 p { margin: 0; max-width: min(24em, 41vw); font-size: clamp(20px, 1.65vw, 24px); line-height: 1.42; color: var(--quiet); text-wrap: pretty; }
 .together { white-space: nowrap; }
 
@@ -118,6 +119,7 @@ button { border: 0; font: inherit; cursor: pointer; }
   canvas { bottom: auto; height: min(130vw, 640px); }
   header { justify-content: space-between; }
   main { justify-content: flex-start; padding: min(88vw, 520px) 0 4px; }
+  h1 { font-size: min(78px, (100vw - 2 * var(--side)) / 5.4); }
   p { max-width: 24em; }
   .systems { position: static; margin-top: 8px; }
   .systems a { min-height: 44px; }

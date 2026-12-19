@@ -5,13 +5,13 @@ import besley from "@fontsource/besley/files/besley-latin-800-normal.woff2?url";
 ---
 
 <!doctype html>
-<html lang="en" data-time="night">
+<html lang="en" data-time="night" data-greeting="evening">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>meh</title>
 <meta name="description" content="A meta-harness that runs on your devices and works with any client. We named it accordingly.">
-<meta property="og:title" content="Go to bed.">
+<meta property="og:title" content="meh">
 <meta property="og:description" content="A meta-harness that runs on your devices and works with any client. We named it accordingly.">
 <meta property="og:url" content="https://meh.tools/">
 <meta property="og:type" content="website">
@@ -25,6 +25,7 @@ import besley from "@fontsource/besley/files/besley-latin-800-normal.woff2?url";
     const hour = new Date().getHours();
     const time = hour >= 6 && hour < 20 ? "day" : "night";
     document.documentElement.dataset.time = time;
+    document.documentElement.dataset.greeting = hour >= 5 && hour <= 11 ? "morning" : hour >= 12 && hour <= 16 ? "afternoon" : "evening";
     document.querySelector("meta[name=theme-color]").content = time === "day" ? "#f0b341" : "#161719";
     return time;
   }
@@ -36,7 +37,7 @@ import besley from "@fontsource/besley/files/besley-latin-800-normal.woff2?url";
 <canvas aria-hidden="true"></canvas>
 <header>meh <a href="/docs/">Docs</a></header>
 <main>
-  <h1><span class="at-night">Go to <br>bed.</span><span class="at-day">Go <br>outside.</span></h1>
+  <h1>Good <br><span class="morning">morning.</span><span class="afternoon">afternoon.</span><span class="evening">evening.</span></h1>
   <p>A meta-harness that runs on your devices and works with any client. <span class="together">We named it accordingly.</span></p>
   <div class="get">
     <div class="download">

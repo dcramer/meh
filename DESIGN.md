@@ -190,7 +190,7 @@ corporate. It's stiff, or it explains the plumbing:
 
 | We'd say | Not |
 | --- | --- |
-| Go to bed. | Ship faster while you sleep! |
+| Good evening. | Ship faster while you sleep! |
 | A meta-harness that runs on your devices and works with any client. We named it accordingly. | The next-generation agent platform |
 | Nothing needs you. Meh. | You're all caught up! 🎉 |
 | Updating | Updating. This app is sending it. |
