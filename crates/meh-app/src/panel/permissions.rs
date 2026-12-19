@@ -2,13 +2,13 @@ use crate::{look::look, ui};
 use gpui_kit::*;
 use meh_extensions::{API, Extension};
 use meh_link::api::extensions::OfferedExtension;
-use meh_proto::extension::{May, Needs, Program, Reads};
+use meh_proto::extension::{Needs, Program, Reads, Scopes};
 use serde::Deserialize as _;
 use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Wants {
-    may: May,
+    scopes: Scopes,
     runs: Option<String>,
     checks: bool,
 }
@@ -16,7 +16,7 @@ pub struct Wants {
 impl From<&Extension> for Wants {
     fn from(it: &Extension) -> Self {
         Self {
-            may: it.is.may.clone(),
+            scopes: it.is.scopes.clone(),
             runs: it.program.as_ref().map(Program::words),
             checks: !it.is.tags.is_empty(),
         }
@@ -25,15 +25,18 @@ impl From<&Extension> for Wants {
 
 impl Wants {
     pub fn of_an_offer(offer: &OfferedExtension) -> Option<Self> {
-        let may = match &offer.may {
-            Value::Null => Some(May::default()),
-            may => May::deserialize(may).ok(),
+        let scopes = match &offer.scopes {
+            Value::Null => Some(Scopes::default()),
+            scopes => Scopes::deserialize(scopes).ok(),
         };
         let (runs, checks) = (offer.runs.clone(), !offer.tags.is_empty());
         let knows_needs = |needs: &String| Needs::named(needs).is_some();
         let is_known = offer.api <= API && offer.needs.iter().all(knows_needs);
-        may.filter(|_| is_known)
-            .map(|may| Self { may, runs, checks })
+        scopes.filter(|_| is_known).map(|scopes| Self {
+            scopes,
+            runs,
+            checks,
+        })
     }
 }
 
@@ -48,8 +51,14 @@ enum Permission {
 }
 
 impl Permission {
-    fn all(Wants { may, runs, checks }: Wants) -> Vec<Self> {
-        let May { read, changes, say } = &may;
+    fn all(
+        Wants {
+            scopes,
+            runs,
+            checks,
+        }: Wants,
+    ) -> Vec<Self> {
+        let Scopes { read, changes, say } = &scopes;
         let reads = match read {
             Reads::All(true) => Some(Self::ReadAll),
             Reads::Under(places) if read.is_any() => Some(Self::ReadSome(places.clone())),
@@ -79,7 +88,7 @@ impl Permission {
         let only = |words: &str| (words.to_owned(), None);
         match self {
             Self::Program(_) => only("Run a program that gives your agents tools"),
-            Self::Tags => only("Check which of your devices it works on"),
+            Self::Tags => only("See information about your devices"),
             Self::ReadAll => only("Read any file in a thread's worktree"),
             Self::ReadSome(places) => (
                 "Read some files in a thread's worktree".to_owned(),
@@ -167,14 +176,18 @@ mod tests {
     use crate::logos::Assets;
     use std::prelude::v1::test;
 
-    fn all(may: &May, runs: Option<String>) -> Vec<Permission> {
-        let may = may.clone();
+    fn all(scopes: &Scopes, runs: Option<String>) -> Vec<Permission> {
+        let scopes = scopes.clone();
         let checks = false;
-        Permission::all(Wants { may, runs, checks })
+        Permission::all(Wants {
+            scopes,
+            runs,
+            checks,
+        })
     }
 
-    fn said(may: &May, runs: bool) -> Vec<String> {
-        let all = all(may, runs.then(|| "node server.mjs".to_owned())).into_iter();
+    fn said(scopes: &Scopes, runs: bool) -> Vec<String> {
+        let all = all(scopes, runs.then(|| "node server.mjs".to_owned())).into_iter();
         all.map(|it| match it.words() {
             (words, Some(which)) => format!("{words}: {which}"),
             (words, None) => words,
@@ -183,9 +196,9 @@ mod tests {
     }
 
     #[test]
-    fn everything_one_may_do_has_a_row() {
-        assert!(said(&May::default(), false).is_empty());
-        let all = May {
+    fn everything_one_can_do_has_a_row() {
+        assert!(said(&Scopes::default(), false).is_empty());
+        let all = Scopes {
             read: Reads::All(true),
             changes: true,
             say: true,
@@ -200,7 +213,7 @@ mod tests {
             ]
         );
         for it in super::Permission::all(Wants {
-            may: all,
+            scopes: all,
             runs: Some("node server.mjs".to_owned()),
             checks: true,
         }) {
@@ -212,13 +225,17 @@ mod tests {
     #[test]
     fn what_an_update_adds_or_changes_is_marked() {
         let all = |say: bool, runs: &str| {
-            let may = May {
+            let scopes = Scopes {
                 changes: true,
                 say,
-                ..May::default()
+                ..Scopes::default()
             };
             let (runs, checks) = (Some(runs.to_owned()), false);
-            Permission::all(Wants { may, runs, checks })
+            Permission::all(Wants {
+                scopes,
+                runs,
+                checks,
+            })
         };
         let had = all(false, "node server.mjs");
         let new = |now| {
@@ -236,11 +253,11 @@ mod tests {
 
     #[test]
     fn what_its_author_wrote_never_reads_as_mehs_words() {
-        let may = May {
+        let scopes = Scopes {
             read: Reads::Under(vec!["coverage/".into(), "lcov.info".into()]),
-            ..May::default()
+            ..Scopes::default()
         };
         let read = "Read some files in a thread's worktree: coverage/, lcov.info";
-        assert_eq!(said(&may, false), [read]);
+        assert_eq!(said(&scopes, false), [read]);
     }
 }

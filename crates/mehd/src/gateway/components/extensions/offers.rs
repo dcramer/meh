@@ -63,7 +63,7 @@ impl Offer {
                 .as_u64()
                 .and_then(|api| api.try_into().ok())
                 .unwrap_or_default(),
-            may: its["may"].clone(),
+            scopes: its["scopes"].clone(),
             runs: program.map(|program| program.words()),
             needs: text(&its["needs"]),
             tags: asks_in(&self.package.manifest).map_or(vec![], |asks| asks.tags),
@@ -114,5 +114,5 @@ fn is_within(offered: &Package, had: &Package) -> bool {
         return false;
     };
     let checks_nothing_new = new.tags.is_empty() || !had.tags.is_empty();
-    runs_nothing_else && checks_nothing_new && new.may.is_within(&had.may)
+    runs_nothing_else && checks_nothing_new && new.scopes.is_within(&had.scopes)
 }

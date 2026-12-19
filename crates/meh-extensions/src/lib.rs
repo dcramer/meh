@@ -4,7 +4,7 @@ mod wall;
 
 use meh_proto::{
     event::PullRequest,
-    extension::{self, CODE, May, Needs, Notes, Package, Program},
+    extension::{self, CODE, Needs, Notes, Package, Program, Scopes},
     folder::Look,
     id::ThreadId,
     ui::View,
@@ -36,7 +36,8 @@ pub struct Ours {
     #[serde(default)]
     pub opens: Option<String>,
     #[serde(default)]
-    pub may: May,
+    #[serde(alias = "may")]
+    pub scopes: Scopes,
     #[serde(default)]
     pub needs: Option<Needs>,
     #[serde(default)]
@@ -98,10 +99,10 @@ impl Ask {
         matches!(self, Self::Say(Say::Send { .. } | Say::Start { .. }))
     }
 
-    fn is_allowed(&self, may: &May) -> bool {
+    fn is_allowed(&self, scopes: &Scopes) -> bool {
         match self {
-            Self::Look(look) => may.looks(look),
-            Self::Say(Say::Send { .. } | Say::Start { .. }) => may.say,
+            Self::Look(look) => scopes.looks(look),
+            Self::Say(Say::Send { .. } | Say::Start { .. }) => scopes.say,
             Self::Say(Say::Keep { .. } | Say::Choose { .. }) => true,
         }
     }
@@ -352,7 +353,7 @@ impl Extension {
         F: Future<Output = Result<Value, String>>,
     {
         let ask: Ask = serde_json::from_str(words).map_err(|_| "this meh can't do that")?;
-        if !ask.is_allowed(&self.is.may) {
+        if !ask.is_allowed(&self.is.scopes) {
             return Err(format!(
                 "{} didn't say in plugin.json that it does that",
                 self.id

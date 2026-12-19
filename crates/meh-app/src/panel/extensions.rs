@@ -495,7 +495,7 @@ mod tests {
     #[test]
     fn one_that_doesnt_work_is_still_known_by_its_name_and_says_what_it_needs() {
         let asks_sentry = json!({"name": "errors", "description": "", "extensions": {"tools.meh": {
-            "api": 1, "panel": {"name": "Sentry", "icon": "bug"}, "may": {"ask": ["mcp.sentry.dev"]},
+            "api": 1, "panel": {"name": "Sentry", "icon": "bug"}, "scopes": {"ask": ["mcp.sentry.dev"]},
         }}});
         let errors = Package::new(asks_sentry.to_string(), "export default {};");
         let bad = Package::new("{", "");

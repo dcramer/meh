@@ -32,7 +32,7 @@ const ALL_TYPES: &str = include_str!("../../../meh-extensions/meh.d.ts");
 
 const HOW: &str = "\
 - `tools.meh/meh.d.ts` has everything it can use. Read that first, and leave it as it is.
-- `tools.meh/main.ts` is the panel. `plugin.json` has its name, a Lucide icon, and in `may` what it \
+- `tools.meh/main.ts` is the panel. `plugin.json` has its name, a Lucide icon, and in `scopes` what it \
 needs: `\"read\": [\"coverage/\"]` for files there or `true` for any, `\"changes\": true`, and \
 `\"say\": true` to message this thread or start another. They see all of it before they agree, so ask for no more than it needs.
 - It knows the thread's project, repository, pull request and branch without asking for anything.
@@ -424,7 +424,7 @@ fn starting_with(name: &str) -> Value {
         "extensions": {"tools.meh": {
             "api": 1,
             "panel": {"name": title, "icon": "puzzle"},
-            "may": {"changes": true, "say": true},
+            "scopes": {"changes": true, "say": true},
         }},
     })
 }

@@ -21,9 +21,9 @@ fn thread() -> Thread {
     }
 }
 
-fn made(may: &Value, code: &str) -> Extension {
+fn made(scopes: &Value, code: &str) -> Extension {
     let manifest = json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": {
-        "api": 1, "panel": {"name": "Toy", "icon": "box"}, "may": may,
+        "api": 1, "panel": {"name": "Toy", "icon": "box"}, "scopes": scopes,
     }}});
     Extension::read(&Package::new(manifest.to_string(), code)).unwrap()
 }
@@ -76,7 +76,7 @@ async fn a_thread_that_never_answers_holds_up_no_other() {
 #[tokio::test]
 async fn what_a_new_one_starts_from_works() {
     let manifest = json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": {
-        "api": 1, "panel": {"name": "Toy", "icon": "box"}, "may": {"changes": true, "say": true},
+        "api": 1, "panel": {"name": "Toy", "icon": "box"}, "scopes": {"changes": true, "say": true},
     }}});
     let code = include_str!("../starter/main.ts");
     let it = Extension::own(&Package::new(manifest.to_string(), code)).unwrap();
@@ -648,9 +648,9 @@ async fn markdown_has_nothing_in_it_that_isnt_shown() {
 
 #[test]
 fn what_it_asks_for_has_to_be_something_there_is() {
-    let own = |may: Value| {
+    let own = |scopes: Value| {
         let manifest = json!({"name": "toy", "description": "", "extensions": {"tools.meh": {
-            "api": 1, "panel": {"name": "Toy", "icon": "box"}, "may": may,
+            "api": 1, "panel": {"name": "Toy", "icon": "box"}, "scopes": scopes,
         }}});
         Extension::own(&Package::new(manifest.to_string(), "export default {};")).map(drop)
     };

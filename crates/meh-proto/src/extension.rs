@@ -89,13 +89,13 @@ impl Reads {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct May {
+pub struct Scopes {
     pub read: Reads,
     pub changes: bool,
     pub say: bool,
 }
 
-impl May {
+impl Scopes {
     pub fn is_within(&self, had: &Self) -> bool {
         let Self { read, changes, say } = self;
         read.is_within(&had.read) && (!changes || had.changes) && (!say || had.say)
@@ -144,7 +144,8 @@ impl Needs {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct Asks {
-    pub may: May,
+    #[serde(alias = "may")]
+    pub scopes: Scopes,
     pub needs: Option<Needs>,
     pub tags: Vec<String>,
 }
@@ -180,8 +181,8 @@ pub fn is_from_an_extension(tag: &str) -> bool {
     tag.contains(':')
 }
 
-pub fn may_in(manifest: &str) -> Result<May, String> {
-    Ok(asks_in(manifest)?.may)
+pub fn scopes_in(manifest: &str) -> Result<Scopes, String> {
+    Ok(asks_in(manifest)?.scopes)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -412,14 +413,14 @@ mod tests {
 
     #[test]
     fn it_reads_only_the_places_it_named() {
-        let may = |read: Value| serde_json::from_value::<May>(json!({"read": read})).unwrap();
-        let reads = |may: &May, path: &str| {
+        let scopes = |read: Value| serde_json::from_value::<Scopes>(json!({"read": read})).unwrap();
+        let reads = |scopes: &Scopes, path: &str| {
             let path = path.to_owned();
             let read = Look::Read { path: path.clone() };
-            assert_eq!(may.looks(&read), may.looks(&Look::List { path }));
-            may.looks(&read)
+            assert_eq!(scopes.looks(&read), scopes.looks(&Look::List { path }));
+            scopes.looks(&read)
         };
-        let some = may(json!(["coverage/", "lcov.info"]));
+        let some = scopes(json!(["coverage/", "lcov.info"]));
         for path in ["coverage", "coverage/a/b.json", "lcov.info"] {
             assert!(reads(&some, path), "{path}");
         }
@@ -431,41 +432,44 @@ mod tests {
             "a/coverage/b",
         ] {
             assert!(!reads(&some, path), "{path}");
-            assert!(reads(&may(json!(true)), path), "{path}");
-            assert!(!reads(&may(json!([""])), path), "{path}");
-            assert!(!reads(&may(json!(false)), path), "{path}");
+            assert!(reads(&scopes(json!(true)), path), "{path}");
+            assert!(!reads(&scopes(json!([""])), path), "{path}");
+            assert!(!reads(&scopes(json!(false)), path), "{path}");
         }
         assert!(!some.looks(&Look::Changes) && some.looks(&Look::Branch));
         let link = "coverage/a:4".to_owned();
-        assert!(!may(json!(true)).looks(&Look::Find { link }));
+        assert!(!scopes(json!(true)).looks(&Look::Find { link }));
     }
 
     #[test]
-    fn what_it_may_is_read_whole_or_not_at_all() {
-        let manifest = |may: Value| json!({"extensions": {"tools.meh": {"may": may}}}).to_string();
-        assert_eq!(may_in(&manifest(json!({}))), Ok(May::default()));
-        assert!(may_in(&manifest(json!({"say": true}))).unwrap().say);
-        let newer = may_in(&manifest(json!({"say": true, "microphone": true})));
+    fn its_scopes_are_read_whole_or_not_at_all() {
+        let manifest =
+            |scopes: Value| json!({"extensions": {"tools.meh": {"scopes": scopes}}}).to_string();
+        assert_eq!(scopes_in(&manifest(json!({}))), Ok(Scopes::default()));
+        assert!(scopes_in(&manifest(json!({"say": true}))).unwrap().say);
+        let before = r#"{"extensions": {"tools.meh": {"may": {"say": true}}}}"#;
+        assert!(scopes_in(before).unwrap().say, "one kept since before");
+        let newer = scopes_in(&manifest(json!({"say": true, "microphone": true})));
         assert!(newer.unwrap_err().contains("microphone"));
     }
 
     #[test]
     fn what_wants_nothing_more_is_within_what_it_had() {
-        let may = |may: Value| serde_json::from_value::<May>(may).unwrap();
-        let all = may(json!({"read": true, "changes": true, "say": true}));
-        let some = may(json!({"read": ["coverage"]}));
-        let nothing = May::default();
+        let scopes = |scopes: Value| serde_json::from_value::<Scopes>(scopes).unwrap();
+        let all = scopes(json!({"read": true, "changes": true, "say": true}));
+        let some = scopes(json!({"read": ["coverage"]}));
+        let nothing = Scopes::default();
         for (new, had, is_within) in [
             (&nothing, &some, true),
             (&some, &all, true),
             (&all, &all, true),
             (&some, &some, true),
-            (&may(json!({"read": ["coverage/html"]})), &some, true),
-            (&may(json!({"read": ["coverage", "src"]})), &some, false),
-            (&may(json!({"read": true})), &some, false),
+            (&scopes(json!({"read": ["coverage/html"]})), &some, true),
+            (&scopes(json!({"read": ["coverage", "src"]})), &some, false),
+            (&scopes(json!({"read": true})), &some, false),
             (&some, &nothing, false),
-            (&may(json!({"say": true})), &some, false),
-            (&may(json!({"changes": true})), &nothing, false),
+            (&scopes(json!({"say": true})), &some, false),
+            (&scopes(json!({"changes": true})), &nothing, false),
         ] {
             assert_eq!(new.is_within(had), is_within, "{new:?} in {had:?}");
         }

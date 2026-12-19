@@ -7,7 +7,7 @@
       "api": 1,
       "panel": { "name": "Files", "icon": "folder" },
       "opens": "file",
-      "may": { "read": true, "changes": true }
+      "scopes": { "read": true, "changes": true }
     }
   }
 }

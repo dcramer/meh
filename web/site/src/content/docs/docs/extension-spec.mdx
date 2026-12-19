@@ -37,7 +37,7 @@ The code is one TypeScript file that can only import `"meh"`. There's nothing to
     "tools.meh": {
       "api": 1,
       "panel": { "name": "Long files", "icon": "ruler" },
-      "may": { "changes": true, "say": true }
+      "scopes": { "changes": true, "say": true }
     }
   }
 }
@@ -51,7 +51,7 @@ The code is one TypeScript file that can only import `"meh"`. There's nothing to
 | `panel.name` | What its tab says |
 | `panel.icon` | A name from [Lucide](https://lucide.dev/icons/) |
 | `screens` | A `name` and `icon`, for one whose program [opens panels](#a-live-screen) |
-| `may` | Its [scopes](#scopes). Leave it out if it needs none |
+| `scopes` | Its [scopes](#scopes). Leave it out if it needs none |
 | `needs` | `"mac"`, if it only works there. Its program then never starts on another system |
 | `tags` | Tags its program may [put on a device](#tags-on-devices), 8 at most, such as `["ready"]` |
 | `opens` | `"file"` or `"change"`, if it should open when one is clicked elsewhere in the app. `at` is then `{ file: "src/a.ts" }` or `{ change: "src/a.ts" }`. A file also has the `line` of the link that was clicked, if there is one: `{ file: "src/a.ts", line: 41 }`. Files and Changes come first while they're on |
@@ -136,10 +136,10 @@ after the action, once the panel is drawn again. If either fails, none of them h
 
 ## Scopes
 
-An extension gets nothing until it asks for it in `may` and you agree, all of it or none. You see a list of permissions, one
+An extension gets nothing until it asks for it in `scopes` and you agree, all of it or none. You see a list of permissions, one
 to a row. The list is meh's and so are its words, so an author can't add to it or make it sound milder.
 
-| In `may` | You read | |
+| In `scopes` | You read | |
 | --- | --- | --- |
 | `"changes": true` | See what a thread changed | |
 | `"read": ["coverage/", "lcov.info"]` | Read some files in a thread's worktree. Below it: `coverage/, lcov.info` | Those files, and all in those folders |
@@ -147,7 +147,7 @@ to a row. The list is meh's and so are its words, so an author can't add to it o
 | `"say": true` | Send messages and start threads | |
 
 There's no scope for sending without a click, using the network, reading a conversation, starting a program
-or seeing a sign-in. [A server it brings](#tools-for-agents) isn't in `may`, and gets a row by itself: Run a program that gives your agents tools. A meh that doesn't know a
+or seeing a sign-in. [A server it brings](#tools-for-agents) isn't in `scopes`, and gets a row by itself: Run a program that gives your agents tools. A meh that doesn't know a
 scope doesn't load the extension, and says which one it is.
 
 ## Tools for agents

@@ -140,13 +140,13 @@ mod tests {
     use serde_json::{Value, json};
     use std::prelude::v1::test;
 
-    fn offer(yours: Yours, api: u32, may: Value) -> OfferedExtension {
+    fn offer(yours: Yours, api: u32, scopes: Value) -> OfferedExtension {
         OfferedExtension {
             extension: "own:toy".into(),
             mark: "2".into(),
             yours,
             api,
-            may,
+            scopes,
             ..OfferedExtension::default()
         }
     }

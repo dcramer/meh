@@ -6,7 +6,7 @@
     "tools.meh": {
       "api": 1,
       "panel": { "name": "Coverage", "icon": "gauge" },
-      "may": { "read": ["coverage/", "lcov.info"], "changes": true, "say": true }
+      "scopes": { "read": ["coverage/", "lcov.info"], "changes": true, "say": true }
     }
   }
 }

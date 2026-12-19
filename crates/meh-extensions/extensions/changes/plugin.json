@@ -7,7 +7,7 @@
       "api": 1,
       "panel": { "name": "Changes", "icon": "diff" },
       "opens": "change",
-      "may": { "changes": true, "say": true }
+      "scopes": { "changes": true, "say": true }
     }
   }
 }

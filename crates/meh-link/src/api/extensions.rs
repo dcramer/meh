@@ -31,7 +31,8 @@ pub struct OfferedExtension {
     pub about: String,
     pub site: Option<String>,
     pub api: u32,
-    pub may: Value,
+    #[serde(alias = "may")]
+    pub scopes: Value,
     pub runs: Option<String>,
     pub needs: Option<String>,
     pub tags: Vec<String>,

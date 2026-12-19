@@ -28,11 +28,11 @@ use serde_json::{Value, json};
 const TOY: &str = "own:toy";
 const OLD: &str = "0.0.1";
 
-fn toy(may: &Value, code: &str) -> Package {
+fn toy(scopes: &Value, code: &str) -> Package {
     let manifest = json!({
         "name": "toy", "description": "A toy", "homepage": "https://toy.dev",
         "extensions": {"tools.meh": {
-            "api": 1, "panel": {"name": "Toy", "icon": "box"}, "may": may,
+            "api": 1, "panel": {"name": "Toy", "icon": "box"}, "scopes": scopes,
         }},
     });
     Package::new(manifest.to_string(), code)
@@ -210,7 +210,7 @@ async fn an_offer_is_added_as_it_was_shown_and_only_once() {
         about: "A toy".into(),
         site: Some("https://toy.dev".into()),
         api: 1,
-        may: json!({"say": true}),
+        scopes: json!({"say": true}),
         runs: None,
         needs: None,
         tags: vec![],
@@ -266,17 +266,17 @@ async fn adding_happens_whole_or_not_at_all() {
 
 #[tokio::test]
 async fn an_update_that_wants_nothing_more_comes_by_itself_and_changes_no_choice() {
-    let may = json!({"say": true});
+    let scopes = json!({"say": true});
     let its = Office::offering(toy(&json!({}), "0"));
     let id = ProjectId::made_at(1);
     its.bench.gateway.set(project(id, "api")).unwrap();
-    its.has(from(OLD, toy(&may, "1")));
+    its.has(from(OLD, toy(&scopes, "1")));
     its.turned(false);
     let (by, choice) = (TOY.to_owned(), Some(json!("this")));
     let chosen = Op::ProjectChoice { id, by, choice };
     its.bench.gateway.set(chosen).unwrap();
 
-    let newer = toy(&may, "2");
+    let newer = toy(&scopes, "2");
     its.offers(newer.clone());
     assert_eq!(
         its.offered().await.yours,
@@ -550,7 +550,7 @@ fn what_meh_offers_can_be_read_and_kept() {
         let words = [&shown.name, &shown.icon, &shown.about];
         assert!(words.iter().all(|it| !it.is_empty()), "{shown:?}");
         assert!(shown.site.is_some() && shown.api > 0, "{shown:?}");
-        meh_proto::extension::may_in(&offer.package.manifest).unwrap();
+        meh_proto::extension::scopes_in(&offer.package.manifest).unwrap();
         assert_eq!(
             shown.runs,
             offer.package.program().unwrap().map(|it| it.words())
