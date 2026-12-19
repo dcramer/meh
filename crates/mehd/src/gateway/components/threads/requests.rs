@@ -5,7 +5,7 @@ use crate::gateway::{
 use meh_link::{
     answer::Failure,
     api::{
-        ForThread, Index, Listed, ThreadCommand,
+        Index, Listed, ThreadCommand,
         threads::{ChooseModel, PinThread, RenameThread},
     },
     place,
@@ -20,6 +20,8 @@ pub fn routes() -> Routes {
 }
 
 impl ThreadRelay for ChooseModel {
+    type Command = ThreadCommand;
+
     fn thread(&self) -> ThreadId {
         self.thread
     }
@@ -30,30 +32,34 @@ impl ThreadRelay for ChooseModel {
         Ok(takes.map_err(Failure::from)?)
     }
 
-    fn command(&self) -> ForThread {
+    fn command(&self) -> ThreadCommand {
         let choice = self.choice.clone();
-        ThreadCommand::Choose { choice }.into()
+        ThreadCommand::Choose { choice }
     }
 }
 
 impl ThreadRelay for RenameThread {
+    type Command = ThreadCommand;
+
     fn thread(&self) -> ThreadId {
         self.thread
     }
 
-    fn command(&self) -> ForThread {
+    fn command(&self) -> ThreadCommand {
         let title = self.title.clone();
-        ThreadCommand::Rename { title }.into()
+        ThreadCommand::Rename { title }
     }
 }
 
 impl ThreadRelay for PinThread {
+    type Command = ThreadCommand;
+
     fn thread(&self) -> ThreadId {
         self.thread
     }
 
-    fn command(&self) -> ForThread {
+    fn command(&self) -> ThreadCommand {
         let pinned = self.pinned;
-        ThreadCommand::Pin { pinned }.into()
+        ThreadCommand::Pin { pinned }
     }
 }

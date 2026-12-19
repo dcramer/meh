@@ -210,6 +210,21 @@ async fn who_is_removed_meanwhile_hears_nothing_more() {
 }
 
 #[tokio::test]
+async fn who_leaves_hears_that_it_worked() {
+    let left = || {
+        tokio::spawn(async {
+            tokio::task::yield_now().await;
+            Ok("done")
+        })
+    };
+    let is_out = || async { GatewayError::NotPaired };
+    let answer = heard(Scope::Member, is_out(), left()).await;
+    assert_eq!(answer.unwrap(), "done");
+    let answer = heard(Scope::Admin, is_out(), left()).await;
+    assert!(matches!(answer, Err(GatewayError::NotPaired)));
+}
+
+#[tokio::test]
 async fn what_it_means_is_its_status_and_nothing_to_say_has_no_body() {
     let body = |response: Response| async {
         let status = response.status().as_u16();

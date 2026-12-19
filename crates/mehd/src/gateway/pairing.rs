@@ -1,4 +1,4 @@
-use super::{Gateway, GatewayError, Result, save::While, secret};
+use super::{Core, Gateway, GatewayError, Result, save::While, secret};
 use crate::now_ms;
 use meh_link::{
     api::{Index, NewCode, PairFinish, PairFinished, PairStart, PairStarted, Scope, WorkerInfo},
@@ -10,28 +10,34 @@ use meh_proto::id::DeviceId;
 
 pub(super) struct LetIn {
     offer: Offer,
-    is_from_here: bool,
+    by: Option<DeviceId>,
     only: Option<DeviceKind>,
+}
+
+impl Core {
+    fn code_counts(&self) -> Result<()> {
+        let let_in = self.offer.as_ref().ok_or(PairError::Expired)?;
+        match let_in.by.map(|by| self.beyond_doubt(by)) {
+            Some(Err(_)) => Err(PairError::Expired.into()),
+            None | Some(Ok(())) => Ok(()),
+        }
+    }
 }
 
 impl Gateway {
     pub fn offer(&self, code: Code) {
-        self.only_take(Offer::new(code, now_ms()), true, None);
+        self.only_take(Offer::new(code, now_ms()), None, None);
     }
 
     pub fn accept_code(&self, device: DeviceId, code: Code) -> Result<()> {
         self.asked_for_code(device)?;
-        self.only_take(Offer::from_device(code, now_ms()), false, None);
+        self.only_take(Offer::from_device(code, now_ms()), Some(device), None);
         Ok(())
     }
 
-    fn only_take(&self, offer: Offer, is_from_here: bool, only: Option<DeviceKind>) {
+    fn only_take(&self, offer: Offer, by: Option<DeviceId>, only: Option<DeviceKind>) {
         let mut core = self.core();
-        core.offer = Some(LetIn {
-            offer,
-            is_from_here,
-            only,
-        });
+        core.offer = Some(LetIn { offer, by, only });
         core.attempts.clear();
     }
 
@@ -44,18 +50,18 @@ impl Gateway {
     }
 
     pub fn new_code(&self) -> NewCode {
-        self.shown_code(true, None)
+        self.shown_code(None, None)
     }
 
     pub fn new_code_for(&self, device: DeviceId, only: Option<DeviceKind>) -> Result<NewCode> {
         self.asked_for_code(device)?;
-        Ok(self.shown_code(false, only))
+        Ok(self.shown_code(Some(device), only))
     }
 
-    fn shown_code(&self, is_from_here: bool, only: Option<DeviceKind>) -> NewCode {
+    fn shown_code(&self, by: Option<DeviceId>, only: Option<DeviceKind>) -> NewCode {
         let code = Code::generate();
         let shown = code.reveal().to_owned();
-        self.only_take(Offer::new(code, now_ms()), is_from_here, only);
+        self.only_take(Offer::new(code, now_ms()), by, only);
         let core = self.core();
         let addresses = core
             .shared
@@ -74,6 +80,7 @@ impl Gateway {
 
     pub fn pair_start(&self, start: &PairStart) -> Result<PairStarted> {
         let mut core = self.changing()?;
+        core.code_counts()?;
         let let_in = core.offer.as_mut().ok_or(PairError::Expired)?;
         let (attempt, message) = let_in
             .offer
@@ -88,12 +95,13 @@ impl Gateway {
 
     pub fn pair_finish(&self, finish: &PairFinish) -> Result<PairFinished> {
         let mut core = self.changing()?;
+        core.code_counts()?;
         let attempt = core
             .attempts
             .remove(&finish.attempt)
             .ok_or(PairError::Expired)?;
         let let_in = core.offer.as_ref().ok_or(PairError::Expired)?;
-        let (is_from_here, only) = (let_in.is_from_here, let_in.only);
+        let (is_from_here, only) = (let_in.by.is_none(), let_in.only);
         let own = self.0.certificate.fingerprint();
         let (gateway, key) = (self.0.own, self.0.key.public());
         let device = finish.introduction.clone();

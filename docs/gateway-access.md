@@ -124,7 +124,7 @@ bring its history at any time.
 
 With one computer for everything, **Connect again** needs no code: the gateway is right there.
 
-Whoever has a stolen key can't let another device in or keep yours out once there's a question about it, but still uses
+A code that a device made doesn't count while there's a question about it. Whoever has a stolen key can't let another device in or keep yours out once there's a question about it, but still uses
 threads and keys until somebody suspends it.
 
 Held by `your_only_app_gets_a_new_key_from_the_gateway`, `a_device_in_doubt_lets_nobody_in_or_out_but_can_leave`, `a_thief_isnt_trusted_once_your_only_app_is_gone`,

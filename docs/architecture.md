@@ -173,15 +173,16 @@ The gateway answers it in `requests.rs` in its component's folder, with one of t
 | | For | To write |
 | --- | --- | --- |
 | **`on`** | What the gateway does or knows | `async fn get_usage(gateway: Gateway, caller: Caller, asked: GetUsage) -> Result<UsageKept>` |
-| **`relay`** | What it only passes on to a device | `Relay`: which device, the order, and words for the audit log. About a thread, `ThreadRelay`: the thread and the command |
+| **`relay`** | What it only passes on to a device | `Relay`: which device, the order, and words for the audit log. About a thread, `ThreadRelay`: the thread and the command, whose reply has to fit the answer |
 
 `on` does the rest, in `shared/api.rs`. It lets the device in before it reads anything, stays in the caller's trace, and
 finishes the work if the caller hangs up. If the device is removed or suspended meanwhile, it hears that and nothing else.
+Only a `Member` request is still answered then, since it may be what made the device leave.
 What goes wrong is `application/problem+json` with our `code`. `relay` waits 2 minutes, or what `WAITS` says.
 
 Such a function gets at everything with `gateway.with(|core| …)`, and in there with `core.save` and `core.view`. It asks a
-device with `gateway.ask_device`, outside of `with`. A `Caller` is made only by letting a device in, so a function that
-takes one can't be called for nobody.
+device with `gateway.ask_device`, outside of `with`. Only `Access` makes a `Caller`, for a device that has the
+scope, so a function that takes one can't be called for nobody.
 
 `together/requests.txt` lists every request with its scope. Tests keep it, ask each one without its scope, and find one
 that nobody answers. `MEH_WRITE_TYPES=1 cargo test -p mehd --lib the_list_has` writes the list.

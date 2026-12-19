@@ -140,8 +140,14 @@ test('what is redone changes things only in a save', () => {
       [COMPONENT, 'fn a(gateway: &Gateway) { gateway.with(|core| core.index.threads.len()) }'],
       [COMPONENT, 'fn a(gateway: &Gateway) { gateway.with(|it| it.index.threads.len()) }'],
       [COMPONENT, 'fn a(gateway: &Gateway) { gateway.relay_within(worker, None, what, LIMIT) }'],
+      [COMPONENT, 'fn a(gateway: &Gateway) { gateway.clone().relay_within(worker, None, what, LIMIT) }'],
+      [COMPONENT, 'fn a(gateway: &Gateway) { gateway.with(|core| { let it = gateway.with(|core| core.view()); }) }'],
     ],
     ['gateway-changes-only-in-a-save'],
+  );
+  each(
+    [[COMPONENT, 'fn a(gateway: &Gateway) { gateway.with(|core| core.save(While::ItMoves, Keep::Soon, add)) }']],
+    ['gateway-asks-whether-it-still-is'],
   );
   each([[COMPONENT, 'fn a(step: &Step) { step.parts() }']], ['gateway-parts-are-for-together']);
   each(
@@ -190,7 +196,7 @@ test('what goes down, and tests, are left alone', () => {
       [DEEPER, 'fn a() { vec![super::said()] }'],
       ['components/agents/store/deep.rs', 'use super::super::Said;'],
       ['base/db/deep.rs', 'use super::super::Board;'],
-      ['together/reports.rs', 'fn a(core: &mut Core) { core.save(Keep::Soon, |step| Ok(())); core.view().show(news) }'],
+      ['together/reports.rs', 'fn a(core: &mut Core) { core.save(While::ItMoves, Keep::Soon, |step| Ok(())); core.view().show(news) }'],
       [COMPONENT, 'fn a(gateway: Gateway) { gateway.with(|core| core.view().index().threads.len()) }'],
       ['shared/api/relay.rs', 'async fn a(gateway: Gateway) { gateway.ask_device(&caller, device, words, what, limit).await }'],
       ['lending.rs', 'use super::{Core, together::removal}; impl Core { fn a(&mut self) { self.index.index_mut() } }'],

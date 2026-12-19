@@ -405,3 +405,49 @@ async fn a_suspended_app_isnt_somebody_to_tell() {
     let desktop = net.join("desktop", DeviceKind::App).await;
     assert!(!net.is_new(&desktop), "nobody could answer");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_code_doesnt_count_while_theres_a_question_about_who_made_it() {
+    let net = Net::new().await;
+    let laptop = net.join("laptop", DeviceKind::App).await;
+    let made: NewCode = laptop
+        .post("/v1/codes", &WantCode::default())
+        .await
+        .unwrap();
+    let code = made.code.parse().unwrap();
+    net.gateway.set(asks(&laptop, Concern::CopiedKey)).unwrap();
+    let key = DeviceKey::generate();
+    let introduction = || Introduction {
+        id: DeviceId::made_at(1),
+        key: key.public(),
+        name: "desktop".into(),
+        kind: DeviceKind::App,
+    };
+    let pairs = || client::pair(&net.address, &code, false, introduction());
+    assert!(pairs().await.is_err());
+    let settled = settled(&laptop, Concern::CopiedKey);
+    net.gateway.set(settled).unwrap();
+    pairs().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_is_at_the_gateway_answers_questions_and_sets_keys() {
+    let net = Net::new().await;
+    net.join("laptop", DeviceKind::App).await;
+    let desktop = net.join("desktop", DeviceKind::App).await;
+    assert!(net.is_new(&desktop));
+    let (own, newest) = (net.gateway.id(), net.gateway.index().newest.unwrap());
+    let mut clock = Clock::new(own);
+    clock.observe(newest, newest.ms).unwrap();
+    let change = Change {
+        stamp: clock.tick(newest.ms),
+        op: mine(&desktop),
+    };
+    let change = Signed::new(&change, net.gateway.key());
+    net.gateway.change(own, &[change]).unwrap();
+    assert!(!net.is_new(&desktop));
+    let project = ProjectId::made_at(1);
+    net.gateway
+        .set_secret(own, project, "TOKEN", "its-own")
+        .unwrap();
+}

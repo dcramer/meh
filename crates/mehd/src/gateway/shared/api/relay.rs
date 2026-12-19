@@ -1,9 +1,10 @@
 use crate::gateway::{Gateway, GatewayError, Result, View, shared::access::Caller};
 use meh_link::{
-    answer::Failure,
-    api::{Endpoint, ForThread, Index, Listed, What, order},
+    answer::{Request as Asks, read},
+    api::{Endpoint, ForThread, Index, Listed, PutAway, What, order},
 };
 use meh_proto::id::{DeviceId, ThreadId};
+use serde_json::Value;
 use std::time::Duration;
 
 const USUAL_WAIT: Duration = Duration::from_secs(2 * 60);
@@ -21,15 +22,33 @@ pub trait Relay: Endpoint {
 
     fn what(self) -> What;
 
+    fn answer(said: Value) -> Result<Self::Answer>;
+
     fn words(&self, index: &Index) -> Option<Words>;
 }
 
+pub trait Says<T> {
+    fn says(self) -> T;
+}
+
+impl<T> Says<T> for T {
+    fn says(self) -> T {
+        self
+    }
+}
+
+impl Says<()> for Option<PutAway> {
+    fn says(self) {}
+}
+
 pub trait ThreadRelay: Endpoint {
+    type Command: Into<ForThread> + Asks<Reply: Says<Self::Answer>>;
+
     const WAITS: Duration = USUAL_WAIT;
 
     fn thread(&self) -> ThreadId;
 
-    fn command(&self) -> ForThread;
+    fn command(&self) -> Self::Command;
 
     fn fits(&self, _: &Index, _: &Listed) -> Result<()> {
         Ok(())
@@ -48,12 +67,16 @@ impl<R: ThreadRelay> Relay for R {
     }
 
     fn what(self) -> What {
-        let (thread, command) = (self.thread(), self.command());
+        let (thread, command) = (self.thread(), self.command().into());
         order::Thread { thread, command }.into()
     }
 
+    fn answer(said: Value) -> Result<Self::Answer> {
+        Ok(read::<R::Command>(said)?.says())
+    }
+
     fn words(&self, index: &Index) -> Option<Words> {
-        words_for(index, self.thread(), &self.command())
+        words_for(index, self.thread(), &self.command().into())
     }
 }
 
@@ -74,7 +97,5 @@ pub async fn relayed<R: Relay>(gateway: Gateway, caller: Caller, asked: R) -> Re
         Result::Ok((device, asked.words(view.index())))
     })?;
     let told = gateway.ask_device(&caller, device, words, asked.what(), R::WAITS);
-    let answer = serde_json::from_value(told.await?);
-    Ok(answer
-        .map_err(|error| Failure::from(format!("that device answered something else: {error}")))?)
+    R::answer(told.await?)
 }

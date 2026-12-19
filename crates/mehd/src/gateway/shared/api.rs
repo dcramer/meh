@@ -24,7 +24,7 @@ use meh_link::{
     listen::Guest,
 };
 use std::io;
-use tokio::sync::watch;
+use tokio::{sync::watch, task::JoinHandle};
 use tracing::{Instrument, Span};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,21 +125,39 @@ where
         mut until_out,
     } = let_in(&gateway, &parts, &[E::SCOPE])?;
     let device = caller.device();
-    let answer = async {
-        let asked = read(Request::from_parts(parts, body)).await?;
-        let work = does(gateway.clone(), caller, asked);
-        let work = tokio::spawn(work.in_current_span());
-        let answer = work.await.map_err(io::Error::other)??;
-        Ok(said::<E>(&answer))
-    };
     let is_out = async {
         let _ = until_out.changed().await;
         gateway.why_its_out(device)
     };
+    tokio::pin!(is_out);
+    let asked = unless(&mut is_out, read(Request::from_parts(parts, body))).await?;
+    let work = does(gateway.clone(), caller, asked);
+    let work = tokio::spawn(work.in_current_span());
+    let answer = heard(E::SCOPE, is_out, work).await?;
+    Ok(said::<E>(&answer))
+}
+
+async fn unless<T>(
+    is_out: impl Future<Output = GatewayError>,
+    answer: impl Future<Output = Result<T>>,
+) -> Result<T> {
     tokio::select! {
         biased;
         why = is_out => Err(why),
         answer = answer => answer,
+    }
+}
+
+async fn heard<T>(
+    scope: Scope,
+    is_out: impl Future<Output = GatewayError>,
+    work: JoinHandle<Result<T>>,
+) -> Result<T> {
+    let answer = async { work.await.map_err(io::Error::other)? };
+    let may_be_leaving = scope == Scope::Member;
+    match may_be_leaving {
+        true => answer.await,
+        false => unless(is_out, answer).await,
     }
 }
 

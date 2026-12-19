@@ -604,7 +604,13 @@ impl Client {
             return answer;
         };
         match asked.before_v2() {
-            Some(BeforeV2 { path, body: None }) => self.get(&path).await,
+            Some(BeforeV2 { path, body: None }) => match self.get(&path).await {
+                Err(ClientError::Refused {
+                    code: ErrorCode::Refused,
+                    ..
+                }) => answer,
+                known => known,
+            },
             Some(BeforeV2 { path, body }) => self.post(&path, &body).await,
             None => answer,
         }

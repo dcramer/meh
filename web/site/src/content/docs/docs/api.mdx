@@ -77,7 +77,7 @@ part of this API.
 
 ## From `/v1` to `/v2`
 
-The API moves to `/v2`, a part at a time. Until all of it has, `/v1` stays as it is, and both work with the same token.
+The API moves to `/v2`, a part at a time. Until all of it has, `/v1` stays, and both work with the same token.
 These are there so far:
 
 | `/v2` | Has | Answers |
@@ -98,7 +98,8 @@ A gateway that doesn't have one yet says `unknown_request`. What's different fro
   codes are those above, and `detail` is the sentence to show. `moved` is there too when another device is the gateway.
 - **A request has at most 16 KB,** and `too_large` says it had more.
 - **It's done even if you hang up** before the reply.
-- **A device gets 2 minutes** to do what it's asked about a thread. Then it's `too_slow`.
+- **A device gets 2 minutes** to do what it's asked about a thread. Then it's `too_slow`. That goes for `choose`,
+  `rename` and `pin` under `/v1` too.
 
 ## Pairing
 

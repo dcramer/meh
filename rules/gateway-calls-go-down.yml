@@ -145,8 +145,19 @@ ignores: ['**/tests.rs', '**/tests/**']
 rule:
   any:
     - kind: field_expression
-      has: { field: value, regex: '^(gateway|core)(\(\))?$' }
-      not: { regex: '^(core\.(save|view)|gateway\.(ask_device|clone|lets_in|who_has|why_its_out|with))$' }
+      has: { field: value, regex: '^(gateway|core)(\(\))?(\.clone\(\))*$' }
+      not: { regex: '^(core\.(save|view)|gateway(\.clone\(\))*\.(ask_device|clone|lets_in|who_has|why_its_out|with))$' }
+    - kind: call_expression
+      all:
+        - has: { field: function, regex: '^gateway(\.clone\(\))*\.(with|ask_device|lets_in|who_has|why_its_out)$' }
+        - inside:
+            kind: closure_expression
+            stopBy: end
+            inside:
+              kind: arguments
+              inside:
+                kind: call_expression
+                has: { field: function, regex: '^gateway(\.clone\(\))*\.with$' }
     - kind: closure_parameters
       not: { regex: '^\|core\|$' }
       inside:
@@ -155,12 +166,28 @@ rule:
           kind: arguments
           inside:
             kind: call_expression
-            has: { field: function, regex: '^gateway\.with$' }
+            has: { field: function, regex: '^gateway(\.clone\(\))*\.with$' }
     - kind: field_expression
       has: { field: field, regex: '^(index_mut|core)$' }
       inside: { kind: call_expression, field: function }
     - kind: scoped_identifier
       regex: '::(index_mut|core)$'
+  not:
+    inside: { kind: mod_item, stopBy: end, has: { field: name, regex: '^tests$' } }
+---
+id: gateway-asks-whether-it-still-is
+language: rust
+severity: error
+message: >-
+  Once the gateway moves, only what devices report and what moving writes is saved. What people ask for is saved with
+  While::ItsTheGateway: "A save" in docs/architecture.md.
+files:
+  - 'crates/mehd/src/gateway/{base,shared,components}.rs'
+  - 'crates/mehd/src/gateway/{base,shared,components}/**'
+ignores: ['**/tests.rs', '**/tests/**']
+rule:
+  kind: identifier
+  regex: '^ItMoves$'
   not:
     inside: { kind: mod_item, stopBy: end, has: { field: name, regex: '^tests$' } }
 ---
