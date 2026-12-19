@@ -83,10 +83,18 @@ fn of(threads: &[ThreadId]) -> impl Fn(&str) -> bool {
 
 fn stop_within(grace: Duration, find: impl Fn() -> Vec<String>) {
     let started = Instant::now();
+    stop_as_time_passes(|| started.elapsed(), grace, find);
+}
+
+fn stop_as_time_passes(
+    waited: impl Fn() -> Duration,
+    grace: Duration,
+    find: impl Fn() -> Vec<String>,
+) {
     let mut asked = BTreeSet::new();
     loop {
         let found = find();
-        let waited = started.elapsed();
+        let waited = waited();
         if found.is_empty() || waited >= grace + DYING {
             return;
         }
@@ -257,13 +265,12 @@ mod tests {
     async fn asks_what_starts_meanwhile_to_stop_too() {
         let thread = ThreadId::made_at(1);
         let mut command = Command::new("sh");
-        command.args(["-c", "trap 'sleep 60 & exit' TERM; sleep 60 & wait"]);
+        command.args(["-c", "trap 'sleep 600 & exit' TERM; sleep 600 & wait"]);
         let mut late = command.envs(environment(thread, None)).spawn().unwrap();
         has_two(thread).await;
         let reaper = std::thread::spawn(move || late.wait());
-        let started = Instant::now();
-        stop(thread);
-        assert!(started.elapsed() < GRACE, "it had to be killed");
+        let never_long_enough_to_kill = || Duration::ZERO;
+        stop_as_time_passes(never_long_enough_to_kill, GRACE, || find(of(&[thread])));
         reaper.join().unwrap().unwrap();
         assert_eq!(find(of(&[thread])), Vec::<String>::new());
     }

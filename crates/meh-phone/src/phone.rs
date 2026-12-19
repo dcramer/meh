@@ -1639,7 +1639,7 @@ mod tests {
         let load = bench.last_told("load");
         assert_eq!(load["sending"][0]["starts"], true, "{load}");
         let message = bench.actor.board.unsent(thread)[0].id;
-        bench.happens();
+        bench.isnt_going(message);
         says(
             &mut bench,
             thread,
@@ -1696,7 +1696,7 @@ mod tests {
         bench.ask(json!({"ask": "open", "thread": thread}));
         bench.actor.flush();
         let message = bench.actor.board.unsent(thread)[0].id;
-        bench.happens();
+        bench.isnt_going(message);
         says(
             &mut bench,
             thread,
@@ -2014,6 +2014,12 @@ mod tests {
             let happened = self._runtime.block_on(happens).expect("it runs");
             self.actor.happened(happened);
             self.actor.settle();
+        }
+
+        fn isnt_going(&mut self, message: MessageId) {
+            while self.actor.board.outbox().is_going(message) {
+                self.happens();
+            }
         }
 
         fn flush(&mut self) {

@@ -229,7 +229,8 @@ impl Place {
     }
 
     pub async fn start_a_thread(&self, prompt: &str, title: &str) -> ThreadId {
-        let index = self.index().await;
+        let is_up = |index: &Index| index.workers.values().next().is_some_and(|its| its.online);
+        let index = self.until_index(is_up).await;
         let start = StartThread {
             id: ThreadId::made_at(now_ms()),
             on: Where::Computer {
