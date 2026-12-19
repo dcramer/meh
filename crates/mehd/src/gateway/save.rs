@@ -4,11 +4,12 @@ use super::{
         Board, Keep, Tx, Work,
         secrets::{self, StagedSecrets},
     },
+    changes,
     components::{agents, connectors, skills, usage},
     links::Links,
     not_redone::{self, Went},
     shared::{
-        access::{Access, Caller},
+        access::{Access, Caller, not_suspended},
         github::GitHub,
         settings::{self, Id, StagedSettings},
     },
@@ -17,11 +18,10 @@ use super::{
 };
 use crate::{aside::aside, now_ms};
 use meh_link::{
-    api::{Index, News, What},
-    shared,
+    api::{Index, News, Scope, What},
+    shared::{self, setting::Setting},
 };
 use meh_proto::{hlc::Stamp, id::DeviceId};
-use std::collections::BTreeMap;
 
 pub struct Components {
     pub(super) agents: agents::State,
@@ -75,8 +75,6 @@ impl Part for usage::Book {
     }
 }
 
-pub(super) type Dates = BTreeMap<String, Stamp>;
-
 type Later = Box<dyn FnOnce(&mut Components)>;
 
 pub struct Step<'a> {
@@ -86,14 +84,18 @@ pub struct Step<'a> {
     now_ms: u64,
     settings: StagedSettings<'a>,
     secrets: StagedSecrets<'a>,
-    known: &'a Dates,
-    dated: Dates,
+    access: &'a Access,
     later: Vec<Later>,
     news: Vec<News>,
     lines: Vec<String>,
+    newest: Option<Stamp>,
 }
 
 impl<'a> Step<'a> {
+    pub fn dated(&mut self, stamp: Stamp) {
+        self.newest = self.newest.max(Some(stamp));
+    }
+
     pub fn index(&self) -> &'a Index {
         self.index
     }
@@ -118,19 +120,23 @@ impl<'a> Step<'a> {
         &mut self.secrets
     }
 
-    pub(super) fn is_newer(&mut self, slot: String, stamp: Stamp) -> bool {
-        let known = self.dated.get(&slot).or_else(|| self.known.get(&slot));
-        let is_newer = known.is_none_or(|known| *known < stamp);
-        if is_newer {
-            self.dated.insert(slot, stamp);
+    pub fn set(&mut self, setting: &(impl Setting + ?Sized)) -> Result<()> {
+        let before = self.settings().clone();
+        let what = setting.describe(&before);
+        let now_ms = self.now_ms;
+        self.edit(|state| Ok(setting.apply(state, now_ms)?))?;
+        if *self.settings() != before {
+            self.log(what);
         }
-        is_newer
+        Ok(())
     }
 
-    pub(super) fn changed_after(&self, op: &shared::Op, stamp: Stamp) -> bool {
-        let slot = op.slot();
-        let known = self.dated.get(&slot).or_else(|| self.known.get(&slot));
-        known.is_some_and(|known| *known > stamp)
+    pub fn access(&self) -> &'a Access {
+        self.access
+    }
+
+    pub fn beyond_doubt(&self, caller: &Caller) -> Result<()> {
+        self.access.beyond_doubt(self.settings(), caller.device())
     }
 
     pub fn parts(&self) -> &'a Components {
@@ -184,9 +190,9 @@ impl<'a> Step<'a> {
             differs,
             settings,
             secrets,
-            dated: self.dated,
             later: self.later,
             news: self.news,
+            newest: self.newest,
         })
     }
 }
@@ -195,9 +201,9 @@ struct Kept {
     differs: bool,
     settings: Option<settings::Changed>,
     secrets: secrets::Changed,
-    dated: Dates,
     later: Vec<Later>,
     news: Vec<News>,
+    newest: Option<Stamp>,
 }
 
 pub struct View<'a> {
@@ -280,6 +286,9 @@ impl Core {
         work: impl FnOnce(&mut Step) -> Result<T>,
     ) -> Result<T> {
         let device = by.device();
+        let settings = self.settings.state();
+        not_suspended(settings, device)?;
+        self.access.may(settings, device, &[Scope::Member])?;
         let answer = self.save_by(Some(device), While::ItsTheGateway, keep, work)?;
         self.used.insert(device, now_ms());
         Ok(answer)
@@ -301,7 +310,7 @@ impl Core {
             parts,
             settings,
             secrets,
-            dates,
+            access,
             ..
         } = self;
         let now_ms = now_ms();
@@ -315,11 +324,11 @@ impl Core {
                 now_ms,
                 settings: StagedSettings::new(settings),
                 secrets: StagedSecrets::new(secrets, now_ms),
-                known: dates,
-                dated: Dates::new(),
+                access,
                 later: vec![],
                 news: vec![],
                 lines: vec![],
+                newest: None,
             };
             let answer = work(&mut step)?;
             Result::Ok((answer, step.keep(by, before)?))
@@ -333,10 +342,11 @@ impl Core {
             differs,
             settings,
             secrets,
-            dated,
             later,
             news,
+            newest,
         } = kept;
+        let known = self.index.newest;
         let forgotten = secrets.forgotten.clone();
         let went = differs.then(|| Went::from(self, settings.as_ref(), forgotten));
         later.into_iter().for_each(|change| change(&mut self.parts));
@@ -348,21 +358,21 @@ impl Core {
             self.index.index_mut().state = changed.state.clone();
             self.settings.take(changed);
         }
-        let known = self.index.newest;
-        let newest = known.max(dated.values().max().copied());
-        self.dates.extend(dated);
-        self.index.index_mut().newest = newest;
+        let newest = changes::newest(known.max(newest), &self.index.state);
+        if newest != known {
+            self.index.index_mut().newest = newest;
+        }
         news.into_iter().for_each(|news| self.index.show(news));
-        let is_told = went.as_ref().is_some_and(Went::are_new_settings);
+        let are_shown = went.as_ref().is_some_and(Went::are_new_settings);
         if let Some(went) = went {
             self.follow(went);
         }
-        if newest != known && !is_told {
+        if newest != known && !are_shown {
             self.show_settings();
         }
     }
 
-    fn show_settings(&mut self) {
+    pub(super) fn show_settings(&mut self) {
         let state = Box::new(self.index.state.clone());
         let newest = self.index.newest;
         self.index.show(News::State { state, newest });
@@ -397,6 +407,7 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gateway::changes::Op;
     use crate::gateway::{
         Gateway, GatewayError,
         base::secrets::{Given, SecretId},
@@ -409,12 +420,13 @@ mod tests {
         api::{Scope, agents::ModelsSaid},
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
-        shared::{Connector, McpServer, Op},
+        shared::{Connector, McpServer},
     };
     use meh_proto::{
         id::{ConnectorId, DeviceId, ProfileId},
         profile::{Account, Harness, Model},
     };
+    use std::collections::BTreeMap;
 
     struct Office {
         bench: Bench,

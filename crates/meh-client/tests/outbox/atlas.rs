@@ -1,15 +1,18 @@
 use meh_client::{link::Link, now_ms};
 use meh_link::{
-    api::Index,
+    api::{
+        Index,
+        members::{ResumeDevice, SettleQuestion, SuspendDevice},
+        projects::RemoveProject,
+    },
     client::{self, Client, Paired},
+    concern::Concern,
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
-    shared::{Change, Op, Signed},
 };
 use meh_proto::{
     content::Block,
     event::{EventKind, ModelChoice, TurnEnd, Usage},
-    hlc::Clock,
     id::{DeviceId, ProfileId, ProjectId, QuestionId, ThreadId},
     profile::{Account, Harness, Model},
 };
@@ -20,7 +23,11 @@ use mehd::{
         Running, SignIn,
     },
     desk::Desk,
-    gateway::{Gateway, http},
+    gateway::{
+        Gateway,
+        changes::{Op, Signed},
+        http,
+    },
     home::Home,
     link,
     store::Store,
@@ -234,12 +241,7 @@ fn repository(dir: &Path) -> PathBuf {
 
 async fn change(app: &Client, ops: impl IntoIterator<Item = Op>) {
     let index: Index = app.get("/v1/index").await.unwrap();
-    let mut clock = Clock::resume(app.paired().device, index.newest);
-    let sign = |op| {
-        let stamp = clock.tick(1);
-        Signed::new(&Change { stamp, op }, app.key())
-    };
-    let changes: Vec<_> = ops.into_iter().map(sign).collect();
+    let changes = Signed::all(ops, index.newest, app.paired().device, app.key());
     app.post::<()>("/v1/changes", &changes).await.unwrap();
 }
 
@@ -358,6 +360,44 @@ impl Atlas {
         let path = format!("/v1/threads/{thread}");
         let told = self.app.post::<Value>(&path, command);
         self.time.block_on(told).unwrap();
+    }
+
+    pub fn has_another_device(&self) -> DeviceId {
+        let id = DeviceId::made_at(4);
+        let device = Introduction {
+            id,
+            key: DeviceKey::generate().public(),
+            name: "forge".into(),
+            kind: DeviceKind::Computer,
+        };
+        self.gateway.set(Op::Device { device }).unwrap();
+        id
+    }
+
+    pub fn knows_its_theirs(&self, device: DeviceId) {
+        let asked = self.app.ask(SettleQuestion {
+            device,
+            question: Concern::Joined,
+            since_ms: None,
+        });
+        self.time.block_on(asked).unwrap();
+    }
+
+    pub fn suspends(&self, device: DeviceId) {
+        let asked = self.app.ask(SuspendDevice { device });
+        self.time.block_on(asked).unwrap();
+    }
+
+    pub fn resumes(&self, device: DeviceId) {
+        let since_ms = None;
+        let asked = self.app.ask(ResumeDevice { device, since_ms });
+        self.time.block_on(asked).unwrap();
+    }
+
+    pub fn removes_its_project(&self) {
+        let project = self.project;
+        let removed = self.app.ask(RemoveProject { project });
+        self.time.block_on(removed).unwrap();
     }
 
     pub fn pair(&self, key: DeviceKey) -> Link {

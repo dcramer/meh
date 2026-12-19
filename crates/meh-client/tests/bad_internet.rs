@@ -1,22 +1,32 @@
 use axum::{
     Json, Router,
     extract::State,
-    http::{HeaderValue, Version, header::CONTENT_TYPE},
+    http::{HeaderValue, Method, StatusCode, Uri, Version, header::CONTENT_TYPE},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use meh_client::link::{Following, Link, Told};
+use meh_client::{
+    answers::Answers,
+    board::{Board, Notice},
+    link::{Following, Link, Told},
+    outbox::Outbox,
+};
 use meh_link::{
-    api::{Challenge, Index, News, Token},
+    api::{
+        AskedUpdate, Challenge, ErrorCode, Index, News, OfferBuilds, Offered, Problem, Token,
+        UpdateDevices, settings::Change,
+    },
     client::{Client, ClientError, Paired},
     keys::DeviceKey,
     listen::encrypt,
-    pairing::Bytes,
+    pairing::{Bytes, DeviceKind},
+    shared::Device,
     tls::GatewayCertificate,
 };
 use meh_proto::id::DeviceId;
 use meh_testing::{pretend_it_takes, quickly};
 use std::{
+    collections::BTreeMap,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU32, Ordering},
@@ -35,6 +45,7 @@ use tokio_rustls::TlsAcceptor;
 struct Seen {
     news: AtomicU32,
     work: AtomicU32,
+    unknown: Mutex<Vec<String>>,
     versions: Mutex<Vec<Version>>,
     hangs_up: bool,
     padding: usize,
@@ -103,6 +114,31 @@ async fn work(State(seen): State<Arc<Seen>>) -> Json<bool> {
     Json(true)
 }
 
+async fn wants_nothing(State(seen): State<Arc<Seen>>) -> Json<Offered> {
+    seen.work.fetch_add(1, Ordering::Relaxed);
+    Json(Offered { wants: vec![] })
+}
+
+async fn updates(Json(asked): Json<UpdateDevices>) -> Json<BTreeMap<DeviceId, AskedUpdate>> {
+    let starts = AskedUpdate {
+        now: true,
+        ..AskedUpdate::default()
+    };
+    let devices = asked.devices.into_iter();
+    Json(devices.map(|id| (id, starts.clone())).collect())
+}
+
+async fn unknown(State(seen): State<Arc<Seen>>, method: Method, asked: Uri) -> Response {
+    let asked = format!("{method} {}", asked.path());
+    seen.unknown.lock().unwrap().push(asked);
+    let problem = Problem {
+        error: "there's no such request".into(),
+        code: Some(ErrorCode::UnknownRequest),
+        moved: None,
+    };
+    (StatusCode::NOT_FOUND, Json(problem)).into_response()
+}
+
 impl Gateway {
     async fn open(hangs_up: bool) -> Self {
         Self::with(Seen {
@@ -131,6 +167,9 @@ impl Gateway {
             .route("/v1/token", post(token))
             .route("/v1/news", get(news))
             .route("/work", post(work).get(work))
+            .route("/v1/builds", post(wants_nothing))
+            .route("/v1/updates", post(updates))
+            .fallback(unknown)
             .with_state(seen.clone());
         let certificate = GatewayCertificate::generate().unwrap();
         let mut tls = certificate.server_config().unwrap();
@@ -399,6 +438,52 @@ async fn a_slow_connection_isnt_taken_for_a_dead_one() {
             .await
             .unwrap();
         assert_eq!(gateway.seen.news.load(Ordering::Relaxed), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_older_gateway_is_named_when_a_setting_changes_and_can_still_be_updated() {
+    quickly(async {
+        let gateway = Gateway::open(false).await;
+        let link = gateway.link(&[&gateway.address]);
+        let folder = meh_testing::Folder::new();
+        let answers = Answers::open(folder.join("answers.json"), 1);
+        let (mut board, mut happened) = Board::new(Outbox::open(folder.join("outbox")), answers);
+        board.connects(link.clone());
+        let mut index = Index::default();
+        let atlas = link.paired().gateway;
+        let key = DeviceKey::generate().public();
+        let device = Device::new("atlas".into(), DeviceKind::Computer, key);
+        index.state.devices.insert(atlas, device);
+        let index = Box::new(index);
+        board.hears(News::All { index });
+
+        let off = || Change::AutomaticUpdates { on: false };
+        board.change(off());
+        assert!(board.index.state.no_updates, "it shows at once");
+        let said = board.happened(happened.recv().await.unwrap());
+        let [Notice::SettingsAreBack, Notice::Problem(problem)] = &said[..] else {
+            panic!("{said:?}");
+        };
+        assert_eq!(problem.why, "atlas needs a newer mehd for this");
+        assert!(!board.index.state.no_updates);
+
+        board.change_by_itself(off());
+        assert!(!board.index.state.no_updates, "nobody asked for that");
+        sleep(Duration::from_secs(5)).await;
+        assert!(happened.try_recv().is_err());
+        let unknown = || gateway.seen.unknown.lock().unwrap().clone();
+        assert_eq!(unknown(), ["POST /v2/settings"], "it isn't asked again");
+
+        let offer = OfferBuilds {
+            builds: vec![],
+            asked_for: None,
+        };
+        link.offer_builds(offer).await.unwrap();
+        let asked = link.update_devices(vec![atlas], true).await.unwrap();
+        assert!(asked[&atlas].now);
+        assert_eq!(unknown().len(), 1);
     })
     .await;
 }

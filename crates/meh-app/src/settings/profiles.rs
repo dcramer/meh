@@ -21,8 +21,12 @@ use meh_client::{
     words,
 };
 use meh_link::{
+    api::{
+        profiles::RemoveProfile,
+        settings::{Change, Named},
+    },
     place,
-    shared::{Op, Profile},
+    shared::Profile,
 };
 use meh_proto::{
     id::{ProfileId, ProjectId},
@@ -271,7 +275,8 @@ impl Shell {
                 &rename,
                 "Rename",
                 move |shell, name, _, cx| {
-                    shell.change(Op::ProfileName { id, name }, cx);
+                    let of = Named::Profile(id);
+                    shell.change(Change::Name { of, name }, cx);
                 },
                 window,
                 cx,
@@ -319,7 +324,7 @@ impl Shell {
                     sign_outs.clone(),
                     "Remove profile",
                     then(move |shell, window, cx| {
-                        shell.change(Op::ProfileGone { id }, cx);
+                        shell.change(RemoveProfile { profile: id }, cx);
                         shell.leave_removed(Page::Profiles, window, cx);
                     }),
                     window,

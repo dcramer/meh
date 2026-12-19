@@ -8,7 +8,9 @@ use meh_link::{
         NewestAgent, News, OfferBuilds, Offered, Open, ProjectSource, PutAway, SetSecret, Sight,
         SignInStarted, SignedOut, SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeSecrets,
         TerminalChunk, ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, WantCode,
-        WantSkills, WhichAgent, Whose, WorkerCommand, for_thread, for_worker, order,
+        WantSkills, WhichAgent, Whose, WorkerCommand, for_thread, for_worker,
+        members::Leave,
+        order,
         skills::{CheckSkills, GetProjectSkills, GetThreadSkills, On, UpdateSkills},
         threads::{ChooseModel, PinThread, RenameThread},
         tools::{self, ConnectorTools},
@@ -20,13 +22,12 @@ use meh_link::{
     notification::{ForNotifications, Notification},
     pairing::{Bytes, DeviceKind},
     search::{Results, Search},
-    shared::{Change, Op, Signed, State},
+    shared::State,
 };
 use meh_proto::{
     event::{Event, EventKind, Step},
     extension::Tried,
     folder::{Look, Seen, Watched},
-    hlc::{Clock, Stamp},
     id::{BlobId, ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     known::Known,
     outline::Turn,
@@ -34,11 +35,7 @@ use meh_proto::{
     ui::{Shown, Tab},
 };
 use serde::{Serialize, de::DeserializeOwned};
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{collections::BTreeMap, time::Duration};
 use tokio::{
     runtime::{Handle, Runtime},
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
@@ -69,19 +66,7 @@ fn name_an_older_gateway(error: ClientError, at: &Paired) -> ClientError {
 }
 
 pub async fn forget_this_app(there: Paired, key: DeviceKey) -> Result<()> {
-    let own = there.device;
-    let client = Client::new(there, key)?;
-    let index: Index = client.get("/v1/index").await?;
-    let mut clock = Clock::new(own);
-    if let Some(newest) = index.newest {
-        let _ = clock.observe(newest, now_ms());
-    }
-    let change = Change {
-        stamp: clock.tick(now_ms()),
-        op: Op::DeviceGone { id: own },
-    };
-    let gone = Signed::new(&change, client.key());
-    client.post("/v1/changes", &[gone]).await
+    Client::new(there, key)?.ask_again(&Leave {}).await
 }
 
 #[derive(Debug)]
@@ -115,7 +100,6 @@ impl Network {
 pub struct Link {
     client: Client,
     runtime: Handle,
-    clock: Arc<Mutex<Clock>>,
 }
 
 type Result<T> = std::result::Result<T, ClientError>;
@@ -209,12 +193,10 @@ fn why_away(error: &ClientError) -> String {
 
 impl Link {
     pub fn new(paired: Paired, key: DeviceKey, runtime: Handle) -> Result<Self> {
-        let clock = Arc::new(Mutex::new(Clock::new(paired.device)));
         let _guard = runtime.enter();
         Ok(Self {
             client: Client::new(paired, key)?,
             runtime,
-            clock,
         })
     }
 
@@ -337,11 +319,8 @@ impl Link {
                 Ok(news) => {
                     patience.connected();
                     absence.is_over();
-                    match &news {
-                        News::All { index } => self.observe(index.newest),
-                        News::State { newest, .. } => self.observe(*newest),
-                        News::Moved { to } => return ClientError::Moved(to.clone()),
-                        _ => {}
+                    if let News::Moved { to } = &news {
+                        return ClientError::Moved(to.clone());
                     }
                     if out.send(Told::News(news)).is_err() {
                         return ClientError::Lost;
@@ -350,12 +329,6 @@ impl Link {
                 Err(ClientError::Unreadable(_)) => {}
                 Err(error) => return error,
             }
-        }
-    }
-
-    fn observe(&self, newest: Option<Stamp>) {
-        if let Some(newest) = newest {
-            let _ = self.clock.lock().unwrap().observe(newest, now_ms());
         }
     }
 
@@ -562,21 +535,17 @@ impl Link {
         self.run(async move { client.get(&path).await })
     }
 
-    pub fn change(&self, ops: Vec<Op>) -> Asked<()> {
-        let signed: Vec<Signed> = {
-            let mut clock = self.clock.lock().unwrap();
-            let sign = |op| {
-                Signed::new(
-                    &Change {
-                        stamp: clock.tick(now_ms()),
-                        op,
-                    },
-                    self.client.key(),
-                )
-            };
-            ops.into_iter().map(sign).collect()
-        };
-        self.post("/v1/changes".into(), signed)
+    pub fn set(&self, asked: impl Endpoint<Answer = ()>) -> Asked<()> {
+        let client = self.client.clone();
+        self.run(async move { client.ask(asked).await })
+    }
+
+    pub fn set_now(&self, asked: impl Endpoint<Answer = ()> + Clone) -> Asked<()> {
+        let client = self.client.clone();
+        self.run(async move {
+            let set = client.ask_again(&asked).await;
+            set.map_err(|error| name_an_older_gateway(error, client.paired()))
+        })
     }
 
     pub fn add_project(&self, from: ProjectSource) -> Asked<ProjectId> {

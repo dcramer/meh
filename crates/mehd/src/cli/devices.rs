@@ -10,11 +10,13 @@ use crate::{
     words,
 };
 use meh_link::{
-    api::{Diagnosis, WorkerInfo, for_worker},
+    api::{
+        Diagnosis, WorkerInfo, for_worker,
+        members::{RemoveDevice, ResumeDevice, SuspendDevice},
+    },
     load::Load,
     pairing::DeviceKind,
     place,
-    shared::Op,
 };
 use meh_proto::id::DeviceId;
 use serde_json::json;
@@ -31,9 +33,8 @@ pub async fn run(what: Option<Device>, out: Out) -> Result<()> {
                 let why = format!("{name} is your gateway, so it can't be suspended");
                 return Err(Problem::refused(why).hint("meh stop, on that device"));
             }
-            let suspended = Some(device.suspended_at(now_ms()));
             if device.suspended.is_none() {
-                reach.change(Op::DeviceSuspended { id, suspended }).await?;
+                reach.change(SuspendDevice { device: id }).await?;
             }
             out.say(format!(
                 "{name} is suspended. To let it back in: meh device resume '{wanted}'"
@@ -43,9 +44,13 @@ pub async fn run(what: Option<Device>, out: Out) -> Result<()> {
         Some(Device::Resume { device }) => {
             let (id, device) = reach.any_device(&device)?;
             let name = &device.name;
-            let suspended = None;
-            if device.suspended.is_some() {
-                reach.change(Op::DeviceSuspended { id, suspended }).await?;
+            if let Some(suspended) = &device.suspended {
+                let since_ms = Some(suspended.since_ms);
+                let resume = ResumeDevice {
+                    device: id,
+                    since_ms,
+                };
+                reach.change(resume).await?;
                 out.say(format!("Resumed {name}. It's back in a few seconds."));
             } else {
                 out.say(format!("{name} isn't suspended."));
@@ -74,7 +79,7 @@ pub async fn run(what: Option<Device>, out: Out) -> Result<()> {
             if !confirm(&question, yes)? {
                 return Ok(());
             }
-            reach.change(Op::DeviceGone { id }).await?;
+            reach.change(RemoveDevice { device: id }).await?;
             out.say(format!("Removed {name}. To use it again, {again}"));
             out.data(&json!({"device": id, "removed": true}));
         }

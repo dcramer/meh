@@ -5,9 +5,10 @@ use super::{
 use meh_link::{
     api::{Index, News, SignedOut},
     client::{Client, ClientError, Stream},
-    shared::{McpServer, Op},
+    shared::McpServer,
 };
 use meh_proto::id::{ConnectorId, ThreadId};
+use mehd::gateway::changes::Op;
 use serde_json::{Value, json};
 
 struct Bench {

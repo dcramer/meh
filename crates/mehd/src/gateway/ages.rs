@@ -1,5 +1,5 @@
 use super::{
-    Core, Gateway, GatewayError,
+    Core, Gateway, GatewayError, Keep,
     save::While,
     store::{Store, StoreError},
 };
@@ -7,7 +7,6 @@ use meh_link::{
     answer::{Failure, FailureKind},
     concern::Concern,
     release::Version,
-    shared::Op,
 };
 use meh_proto::id::DeviceId;
 use std::{
@@ -125,12 +124,14 @@ impl Gateway {
         if !is_current || !device.is_some_and(|device| device.is_outdated()) {
             return Ok(());
         }
-        let settled = Op::DeviceConcern {
-            id: worker,
-            concern: Concern::Outdated,
-            since_ms: None,
-        };
-        self.decide(core, While::ItMoves, vec![settled])
+        core.save(While::ItMoves, Keep::ForSure, |step| {
+            step.edit(|state| {
+                if let Some(device) = state.devices.get_mut(&worker) {
+                    device.concerns.remove(&Concern::Outdated);
+                }
+                Ok(())
+            })
+        })
     }
 }
 

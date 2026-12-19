@@ -1,0 +1,142 @@
+use super::endpoint::endpoint;
+use crate::{
+    concern::Concern,
+    shared::{
+        State,
+        setting::{CantSet, Setting, there},
+    },
+};
+use meh_proto::id::DeviceId;
+use serde::{Deserialize, Serialize};
+
+fn is_another(since_ms: u64, seen_ms: Option<u64>) -> bool {
+    seen_ms.is_some_and(|seen_ms| seen_ms != since_ms)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuspendDevice {
+    pub device: DeviceId,
+}
+
+endpoint!(SuspendDevice: POST "/v2/devices/{device}/suspend" (device), Admin => ());
+
+impl Setting for SuspendDevice {
+    fn apply(&self, state: &mut State, now_ms: u64) -> Result<(), CantSet> {
+        let device = there(&mut state.devices, &self.device, "device")?;
+        if device.suspended.is_none() {
+            device.suspended = Some(device.suspended_at(now_ms));
+        }
+        Ok(())
+    }
+
+    fn describe(&self, state: &State) -> String {
+        format!("suspended {}", state.device_name(self.device))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResumeDevice {
+    pub device: DeviceId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since_ms: Option<u64>,
+}
+
+impl ResumeDevice {
+    pub fn seen_in(self, state: &State) -> Self {
+        let device = state.devices.get(&self.device);
+        let suspended = device.and_then(|device| device.suspended);
+        let since_ms = suspended.map(|suspended| suspended.since_ms);
+        Self { since_ms, ..self }
+    }
+}
+
+endpoint!(ResumeDevice: POST "/v2/devices/{device}/resume" (device), Admin => ());
+
+impl Setting for ResumeDevice {
+    fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
+        let device = there(&mut state.devices, &self.device, "device")?;
+        if let Some(suspended) = &device.suspended
+            && is_another(suspended.since_ms, self.since_ms)
+        {
+            return Err(CantSet::because("it was suspended again since"));
+        }
+        device.suspended = None;
+        Ok(())
+    }
+
+    fn describe(&self, state: &State) -> String {
+        format!("resumed {}", state.device_name(self.device))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SettleQuestion {
+    pub device: DeviceId,
+    pub question: Concern,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since_ms: Option<u64>,
+}
+
+impl SettleQuestion {
+    pub fn seen_in(self, state: &State) -> Self {
+        let device = state.devices.get(&self.device);
+        let since_ms = device.and_then(|device| device.concerns.get(&self.question));
+        Self {
+            since_ms: since_ms.copied(),
+            ..self
+        }
+    }
+}
+
+endpoint!(SettleQuestion:
+    POST "/v2/devices/{device}/questions/{question}/settle" (device, question), Admin => ());
+
+impl Setting for SettleQuestion {
+    fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
+        if self.question == Concern::Outdated {
+            let why = "that's over once the device is updated";
+            return Err(CantSet::because(why));
+        }
+        let device = there(&mut state.devices, &self.device, "device")?;
+        if let Some(since_ms) = device.concerns.get(&self.question)
+            && is_another(*since_ms, self.since_ms)
+        {
+            return Err(CantSet::because("there's a new question about it since"));
+        }
+        device.concerns.remove(&self.question);
+        Ok(())
+    }
+
+    fn describe(&self, state: &State) -> String {
+        let device = state.device_name(self.device);
+        match self.question {
+            Concern::Joined => format!("said {device} is theirs"),
+            Concern::CopiedKey => format!("said the key of {device} is fine"),
+            Concern::Outdated => format!("updated {device}"),
+            Concern::Unknown => format!("settled a question about {device}"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoveDevice {
+    pub device: DeviceId,
+}
+
+endpoint!(RemoveDevice: DELETE "/v2/devices/{device}" (device), Admin => ());
+
+impl Setting for RemoveDevice {
+    fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
+        state.remove_device(self.device);
+        Ok(())
+    }
+
+    fn describe(&self, state: &State) -> String {
+        format!("removed {}", state.device_name(self.device))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Leave {}
+
+endpoint!(Leave: POST "/v2/leave" (), Member => ());

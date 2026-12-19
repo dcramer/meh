@@ -1,10 +1,10 @@
 use crate::place::{Place, Said, is_signed_in, now_ms};
-use meh_link::shared::Op;
 use meh_proto::{
     id::ProfileId,
     profile::{Account, Harness},
     thread::{Mark, Summary},
 };
+use mehd::gateway::changes::Op;
 use serde_json::json;
 
 #[tokio::test(flavor = "multi_thread")]

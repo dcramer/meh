@@ -5,11 +5,16 @@
 
 use meh_client::{compose, link::Link, now_ms};
 use meh_link::{
-    api::{FoundAccount, FoundRepository, Index, ProjectSource, StartThread, for_worker},
+    api::{
+        FoundAccount, FoundRepository, Index, ProjectSource, StartThread,
+        connectors::AddConnector,
+        for_worker,
+        settings::{Change, ChangeSettings},
+    },
     client,
     keys::DeviceKey,
     pairing::{Code, DeviceKind, Introduction},
-    shared::{McpServer, Op, Where},
+    shared::{McpServer, Where},
 };
 use meh_proto::{
     content::Block,
@@ -74,16 +79,17 @@ async fn main() -> Result<()> {
         .await?;
     link.add_profiles(&accounts, None).await?;
     let project = add_calc(&link, gateway).await?;
-    let tickets = Op::Connector {
-        id: ConnectorId::made_at(now_ms()),
+    let tickets = AddConnector {
+        connector: ConnectorId::made_at(now_ms()),
         name: "tickets".into(),
         server: McpServer::Command {
             command: "tickets".into(),
             args: vec![],
             secrets: vec![],
         },
+        group: None,
     };
-    link.change(vec![tickets]).await?;
+    link.set_now(tickets).await?;
     add_skills(&link).await?;
     for (title, words) in THREADS {
         start(&link, project, title, words).await?;
@@ -118,11 +124,12 @@ async fn add_calc(link: &Link, gateway: DeviceId) -> Result<ProjectId> {
 }
 
 async fn add_skills(link: &Link) -> Result<()> {
-    let every = SKILLS.map(|repository| Op::Skills {
+    let every = SKILLS.map(|repository| Change::PickSkills {
         repository: repository.into(),
-        picked: Some(Picked::All),
+        picked: Picked::All,
     });
-    link.change(every.into()).await?;
+    let changes = every.into();
+    link.set_now(ChangeSettings { changes }).await?;
     let are_known = |index: &Index| {
         let mut known = SKILLS
             .iter()

@@ -1,12 +1,10 @@
 use super::*;
 use crate::gateway::{
     bench::{Bench, Laptop, allow_writes},
+    changes::Op,
     together::reports,
 };
-use meh_link::{
-    api::tools::ConnectorTool,
-    shared::{McpServer, Op},
-};
+use meh_link::{api::tools::ConnectorTool, shared::McpServer};
 use std::sync::LazyLock;
 
 fn connector() -> ConnectorId {

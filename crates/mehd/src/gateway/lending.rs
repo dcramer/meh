@@ -94,18 +94,15 @@ impl Gateway {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        gateway::bench::{Bench, Laptop, allow, project, summary},
-        now_ms,
-    };
+    use crate::gateway::bench::{Bench, Laptop, allow, project, summary};
+    use crate::gateway::changes::{Op, Signed};
     use meh_link::{
         api::{Report, WorkerInfo},
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
-        shared::{Change, Connector, McpServer, Op, Profile, Signed},
+        shared::{Connector, McpServer, Profile},
     };
     use meh_proto::{
-        hlc::Clock,
         id::{ConnectorId, ProfileId, ThreadId},
         profile::{Account, Harness},
     };
@@ -240,15 +237,11 @@ mod tests {
             id: worker,
             group: work(),
         };
-        let mut clock = Clock::new(app);
-        let signed = ops.chain([its_group]).map(|op| {
-            let stamp = clock.tick(now_ms());
-            Signed::new(&Change { stamp, op }, &key)
-        });
+        let signed = Signed::all(ops.chain([its_group]), None, app, &key);
         let ends = "4f2a".to_owned();
         let name = SecretId::Key { harness, ends };
         bench.is_given(&name, "sk-good-4f2a").unwrap();
-        gateway.change(app, &signed.collect::<Vec<_>>()).unwrap();
+        gateway.change(app, &signed).unwrap();
         assert!(bench.holds(&name).is_some());
 
         let (link, _orders) = gateway.link(worker);

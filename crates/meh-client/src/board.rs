@@ -5,12 +5,13 @@ use crate::{
     now_ms,
     outbox::{self, Errand, Gone, Outbox, Outcome, Row, To, Unsent},
     said::Said,
+    settings::{By, Queue, Waiting, Wanted, Went, is_an_older_gateways},
 };
 use meh_link::{
     api::{News, StartThread, ThreadCommand, read_with},
     client::ClientError,
     notification::ForNotifications,
-    shared::Op,
+    shared::State,
 };
 use meh_proto::{
     content::Block,
@@ -27,6 +28,7 @@ pub struct Board {
     pub index: Shown,
     pub link: Option<Link>,
     outbox: Outbox,
+    settings: Queue,
     is_online: bool,
     is_looking: bool,
     happens: UnboundedSender<Happened>,
@@ -40,6 +42,8 @@ pub struct Happened(What);
 
 enum What {
     Answered(Answered),
+    SettingWent(u64, Result<(), ClientError>),
+    NoNewsOf(u64),
     Went(MessageId, Outcome),
     AnswerWent(u64, Result<(), ClientError>),
     AnswerLooked(u64, Result<Found, ClientError>),
@@ -95,6 +99,7 @@ impl Board {
             index: Shown::default(),
             link: None,
             outbox,
+            settings: Queue::default(),
             is_online: false,
             is_looking: false,
             happens,
@@ -126,10 +131,87 @@ impl Board {
         }
     }
 
-    #[expect(clippy::disallowed_methods, reason = "this is what shows it")]
-    pub fn change(&mut self, ops: Vec<Op>) {
-        if let Some(link) = self.link.clone() {
-            self.show_early(&link, link.change(ops.clone()), Change::Settings(ops));
+    pub fn change(&mut self, wanted: impl Into<Wanted>) {
+        self.wants(wanted.into(), By::Someone);
+    }
+
+    pub fn change_by_itself(&mut self, wanted: impl Into<Wanted>) {
+        self.wants(wanted.into(), By::Itself);
+    }
+
+    pub fn has_an_older_gateway(&self) -> bool {
+        self.settings.is_for_an_older_gateway()
+    }
+
+    fn wants(&mut self, wanted: Wanted, by: By) {
+        if self.link.is_none() || !self.settings.takes(by) {
+            return;
+        }
+        self.has_changed = true;
+        let wanted = self.as_someone_saw(wanted);
+        let change = Change::Settings(wanted.clone());
+        let failed = change.didnt_happen(&self.index);
+        let shown = self.index.add(change, now_ms());
+        self.settings.add(Waiting {
+            wanted,
+            by,
+            failed,
+            shown,
+        });
+        self.send_what_waits();
+    }
+
+    fn as_someone_saw(&mut self, wanted: Wanted) -> Wanted {
+        let shown = wanted.clone().seen_in(&self.index.state);
+        let theirs = self.index.beneath(|it| wanted.seen_in(&it.state));
+        match shown == theirs {
+            true => shown,
+            false => shown.seen_in(&State::default()),
+        }
+    }
+
+    fn send_a_setting(&mut self, link: &Link) {
+        if let Some((number, wanted)) = self.settings.send_next() {
+            let (asked, happens) = (wanted.send(link), self.happens.clone());
+            let going = async move {
+                let went = What::SettingWent(number, asked.await);
+                let _ = happens.send(Happened(went));
+            };
+            link.spawn(going.in_current_span());
+        }
+    }
+
+    fn setting_went(&mut self, number: u64, answer: Result<(), ClientError>) -> Vec<Notice> {
+        let went = self.settings.went(number, answer);
+        self.send_what_waits();
+        match went {
+            Went::Waits => vec![],
+            Went::Saved(waiting) => {
+                if let (Some(shown), Some(link)) = (waiting.shown, &self.link) {
+                    let happens = self.happens.clone();
+                    link.spawn(async move {
+                        tokio::time::sleep(NEWS_FOLLOWS_WITHIN).await;
+                        let _ = happens.send(Happened(What::NoNewsOf(shown)));
+                    });
+                }
+                vec![]
+            }
+            Went::Refused(waiting, error) => {
+                self.has_changed = true;
+                if let Some(shown) = waiting.shown {
+                    self.index.forget(shown);
+                }
+                let is_quiet = waiting.by == By::Itself && is_an_older_gateways(&error);
+                let problem = (!is_quiet).then(|| {
+                    Notice::Problem(Problem {
+                        what: waiting.failed,
+                        why: self.why(&error),
+                        again: Some(Change::Settings(waiting.wanted)),
+                    })
+                });
+                let back = std::iter::once(Notice::SettingsAreBack);
+                back.chain(problem).collect()
+            }
         }
     }
 
@@ -262,7 +344,7 @@ impl Board {
 
     pub fn try_again(&mut self, change: Change) {
         match change {
-            Change::Settings(ops) => self.change(ops),
+            Change::Settings(wanted) => self.change(wanted),
             Change::Thread { thread, command } => self.tell(thread, command),
             Change::Notifications(change) => self.change_notifications(change),
         }
@@ -281,6 +363,7 @@ impl Board {
                 self.index.forget(number);
             }
             self.outbox.is_back();
+            self.settings.is_back();
             self.answers.is_back();
         }
         self.index.beneath(|index| index.apply(news));
@@ -302,6 +385,7 @@ impl Board {
 
     pub fn starts_over(&mut self) {
         self.index.start_over();
+        self.settings.start_over();
         self.unread_again.clear();
     }
 
@@ -406,6 +490,7 @@ impl Board {
             for errand in self.outbox.next(&self.index, own, now) {
                 self.send_one(errand, &link);
             }
+            self.send_a_setting(&link);
         }
         if let Some(link) = self.link.clone() {
             self.settle_answers(&link);
@@ -428,7 +513,8 @@ impl Board {
     }
 
     fn look_again_soon(&mut self, link: &Link) {
-        let waits = self.is_online && self.outbox.is_waiting();
+        let is_waiting = self.outbox.is_waiting() || self.settings.is_waiting();
+        let waits = self.is_online && is_waiting;
         if self.is_looking || !(waits || self.answers.waits(self.is_online)) {
             return;
         }
@@ -484,6 +570,14 @@ impl Board {
         self.has_changed |= matches!(what, What::Answered(_) | What::Went(..));
         match what {
             What::Answered(answered) => self.answered(answered),
+            What::SettingWent(number, answer) => self.setting_went(number, answer),
+            What::NoNewsOf(shown) => {
+                if self.index.forget(shown) {
+                    self.has_changed = true;
+                    tracing::warn!("a setting was changed, but no news of it came");
+                }
+                vec![]
+            }
             What::Went(id, outcome) => self.went(id, outcome),
             What::AnswerWent(number, answer) => {
                 let words = answer.as_ref().err().map(|error| self.why(error));
@@ -498,6 +592,7 @@ impl Board {
             What::Notice(notice) => vec![notice],
             What::Looks => {
                 self.is_looking = false;
+                self.settings.goes_on();
                 self.send_what_waits();
                 vec![]
             }
@@ -536,8 +631,6 @@ impl Board {
         if was_there && answer.is_ok() {
             tracing::warn!("a change was made, but no news of it came");
         }
-        let is_setting = matches!(change, Change::Settings(_));
-        let settings = (was_there && is_setting).then_some(Notice::SettingsAreBack);
         let problem = answer
             .err()
             .filter(|_| was_there || shown.is_none())
@@ -548,7 +641,7 @@ impl Board {
                     again: Some(change),
                 })
             });
-        settings.into_iter().chain(problem).collect()
+        problem.into_iter().collect()
     }
 }
 
@@ -632,20 +725,6 @@ pub(crate) mod tests {
             again: Some(Change::Thread { thread, command }),
         };
         assert_eq!(notices, [Notice::Problem(problem)]);
-    }
-
-    #[tokio::test]
-    async fn a_setting_that_didnt_get_through_is_put_back() {
-        let bench = Bench::new();
-        let (mut board, mut happened) = board(bench);
-        board.change(vec![Op::AutomaticUpdates { on: false }]);
-        assert!(board.index.state.no_updates);
-        let notices = board.happened(happened.recv().await.unwrap());
-        assert!(!board.index.state.no_updates);
-        assert!(matches!(
-            &notices[..],
-            [Notice::SettingsAreBack, Notice::Problem(_)]
-        ));
     }
 
     #[tokio::test]

@@ -6,8 +6,9 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_link::{
+    api::settings::Change,
     load::{turns, usual_turns},
-    shared::{Device, Op},
+    shared::Device,
 };
 use meh_proto::id::DeviceId;
 
@@ -58,7 +59,7 @@ impl Shell {
         let line = |words: String, most: Option<u32>| Line {
             on: now == most,
             ..Line::new(words, move |shell, _, cx| {
-                shell.change(Op::DeviceTurns { id, most }, cx)
+                shell.change(Change::DeviceTurns { device: id, most }, cx)
             })
         };
         let mut lines = vec![line(automatic(self.cores_of(id, cx)), None)];
@@ -71,7 +72,7 @@ impl Shell {
                 "Save",
                 move |shell, typed, _, cx| {
                     let most = Some(turns(&typed)?);
-                    shell.change(Op::DeviceTurns { id, most }, cx);
+                    shell.change(Change::DeviceTurns { device: id, most }, cx);
                     Ok::<_, String>(())
                 },
                 window,

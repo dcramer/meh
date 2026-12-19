@@ -4,7 +4,6 @@ use meh_link::{
     api::{ConnectorUse, Listed, WorkerInfo, calls::Call as Told},
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
-    shared::Op,
 };
 use meh_proto::{
     event::{Event, EventKind, ModelChoice},
@@ -94,7 +93,7 @@ fn a_device_thats_missing_is_named() {
             name: name.into(),
             kind: DeviceKind::Computer,
         };
-        index.state.apply(Op::Device { device });
+        index.state.add_device(device);
         let info = WorkerInfo {
             online,
             ..WorkerInfo::default()

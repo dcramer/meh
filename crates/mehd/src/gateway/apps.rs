@@ -79,7 +79,8 @@ impl Gateway {
 mod tests {
     use super::*;
     use crate::gateway::bench::Bench;
-    use meh_link::{keys::DeviceKey, pairing::Introduction, shared::Op};
+    use crate::gateway::changes::Op;
+    use meh_link::{keys::DeviceKey, pairing::Introduction};
 
     #[test]
     fn an_app_with_two_connections_is_online_until_both_are_gone() {

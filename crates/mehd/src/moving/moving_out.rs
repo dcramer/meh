@@ -12,7 +12,6 @@ use meh_link::{
     keys::{DeviceKey, replace_private},
     pairing::Bytes,
     release::Version,
-    shared::Op,
 };
 use meh_proto::id::DeviceId;
 use std::{
@@ -310,10 +309,6 @@ fn settled(gateway: &Gateway, home: &Home) {
     trial::forget_gateway_once_it_works(home);
     gateway.carry_on();
     tracing::info!("this device is the gateway now");
-    let gone = Op::Gateway {
-        id: taken.from,
-        addresses: vec![],
-        certificate: Bytes(vec![]),
-    };
-    log_error("couldn't note who the gateway is", gateway.set(gone));
+    let noted = gateway.isnt_the_gateway(taken.from);
+    log_error("couldn't note who the gateway is", noted);
 }

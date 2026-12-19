@@ -1,6 +1,11 @@
 use super::*;
 use meh_link::{
-    api::{TurnPage, UnsavedFolder, WantCode, tools},
+    api::{
+        TurnPage, UnsavedFolder, WantCode,
+        members::{Leave, RemoveDevice, ResumeDevice, SuspendDevice},
+        settings::{self, ChangeSettings},
+        tools,
+    },
     concern::{Concern, Suspended},
     search::{Results, Search},
 };
@@ -159,6 +164,44 @@ async fn a_phone_changes_nothing_but_can_leave() {
     assert_eq!(net.gateway.index().state.skills, before);
     change(&phone, [Op::DeviceGone { id: own }]).await;
     assert!(!net.gateway.index().state.devices.contains_key(&own));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_who_manages_the_gateway_changes_settings_but_anyone_can_leave() {
+    let net = Net::new().await;
+    let laptop = net.join("laptop", DeviceKind::App).await;
+    let phone = phone(&net, &laptop).await;
+    let worker = net.join("gpu-01", DeviceKind::Computer).await;
+    let device = id_of(&laptop);
+    let off = || ChangeSettings {
+        changes: vec![settings::Change::AutomaticUpdates { on: false }],
+    };
+    let resume = |device| ResumeDevice {
+        device,
+        since_ms: None,
+    };
+    for who in [&phone, &worker] {
+        let own = id_of(who);
+        for (what, refused) in [
+            ("settings", who.ask(off()).await),
+            ("another", who.ask(RemoveDevice { device }).await),
+            ("itself", who.ask(resume(own)).await),
+            ("suspending", who.ask(SuspendDevice { device }).await),
+        ] {
+            let Err(ClientError::Refused { code, .. }) = refused else {
+                panic!("{what}: {refused:?}");
+            };
+            assert_eq!(code, ErrorCode::Refused, "{what}");
+        }
+        who.ask(Leave {}).await.unwrap();
+        assert!(!net.gateway.index().state.devices.contains_key(&own));
+        assert!(who.ask(Leave {}).await.is_err(), "it isn't one any more");
+    }
+    assert!(!net.gateway.index().state.no_updates);
+    laptop.ask(off()).await.unwrap();
+    assert!(net.gateway.index().state.no_updates);
+    laptop.ask(RemoveDevice { device }).await.unwrap();
+    assert!(!net.gateway.index().state.devices.contains_key(&device));
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -9,15 +9,13 @@ use meh_link::{
     client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
     pairing::{Bytes, DeviceKind, Introduction},
-    shared::{Change, McpServer, Op, Signed},
+    shared::McpServer,
     tls::GatewayCertificate,
 };
-use meh_proto::{
-    hlc::Clock,
-    id::{DeviceId, ProjectId},
-};
+use meh_proto::id::{DeviceId, ProjectId};
 use mehd::{
     config::{Before, Config, Role, Taken},
+    gateway::changes::{Op, Signed},
     home::Home,
 };
 use serde_json::{Value, json};
@@ -204,7 +202,6 @@ struct Net {
     laptop: Computer,
     app: Client,
     key: DeviceKey,
-    clock: Clock,
 }
 
 async fn a_gateway(name: &str) -> (Computer, String, Client, DeviceKey) {
@@ -240,7 +237,6 @@ async fn a_gateway(name: &str) -> (Computer, String, Client, DeviceKey) {
 impl Net {
     async fn new() -> Self {
         let (atlas, address, app, key) = a_gateway("atlas").await;
-        let clock = Clock::new(app.paired().device);
         let (mut gpu, mut laptop) = (Computer::new("gpu"), Computer::new("laptop"));
         for computer in [&mut gpu, &mut laptop] {
             let code = atlas.code().await;
@@ -253,18 +249,14 @@ impl Net {
             laptop,
             app,
             key,
-            clock,
         }
     }
 
     async fn change(&mut self, app: &Client, op: Op) -> Result<(), ClientError> {
         let index: Index = app.get("/v1/index").await?;
-        if let Some(newest) = index.newest {
-            let _ = self.clock.observe(newest, now());
-        }
-        let stamp = self.clock.tick(now());
-        let signed = Signed::new(&Change { stamp, op }, &self.key);
-        app.post("/v1/changes", &[signed]).await
+        let own = app.paired().device;
+        let signed = Signed::all([op], index.newest, own, &self.key);
+        app.post("/v1/changes", &signed).await
     }
 
     async fn with_secret(&mut self) -> ProjectId {
@@ -293,11 +285,6 @@ impl Net {
     async fn move_to(&self, to: DeviceId) -> Result<Moved, ClientError> {
         self.app.post("/v1/gateway", &json!({ "to": to })).await
     }
-}
-
-fn now() -> u64 {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-    now.unwrap().as_millis() as u64
 }
 
 #[track_caller]
@@ -658,20 +645,14 @@ impl Another {
     async fn new() -> Self {
         let (computer, _, app, key) = a_gateway("maximus").await;
         let project = ProjectId::made_at(2);
-        let index: Index = app.get("/v1/index").await.unwrap();
-        let mut clock = Clock::new(app.paired().device);
-        if let Some(newest) = index.newest {
-            let _ = clock.observe(newest, now());
-        }
-        let mut signed = |op| {
-            let stamp = clock.tick(now());
-            [Signed::new(&Change { stamp, op }, &key)]
+        let change = async |op| {
+            let index: Index = app.get("/v1/index").await.unwrap();
+            let own = app.paired().device;
+            let signed = Signed::all([op], index.newest, own, &key);
+            app.post::<()>("/v1/changes", &signed).await.unwrap();
         };
-        let named = signed(Op::Project {
-            id: project,
-            name: "left behind".into(),
-        });
-        app.post::<()>("/v1/changes", &named).await.unwrap();
+        let name = "left behind".into();
+        change(Op::Project { id: project, name }).await;
         let secret = json!({"name": "OLD", "value": STALE});
         let path = format!("/v1/projects/{project}/secrets");
         app.post::<()>(&path, &secret).await.unwrap();
@@ -680,12 +661,12 @@ impl Another {
             args: vec![],
             secrets: vec!["OLD".into()],
         };
-        let docs = signed(Op::ProjectServer {
+        let docs = Op::ProjectServer {
             id: project,
             name: "docs".into(),
             server: Some(server),
-        });
-        app.post::<()>("/v1/changes", &docs).await.unwrap();
+        };
+        change(docs).await;
         assert!(computer.keeps(STALE));
         Self {
             computer,

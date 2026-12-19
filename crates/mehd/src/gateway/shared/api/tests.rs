@@ -1,5 +1,5 @@
 use super::*;
-use crate::gateway::{bench::Bench, bench::with_a_thread, http};
+use crate::gateway::{bench::Bench, bench::with_a_thread, changes::Op, http};
 use axum::{body::Body, body::to_bytes, http::Request as Asked};
 use meh_link::{
     api::{
@@ -9,7 +9,6 @@ use meh_link::{
     },
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
-    shared::Op,
 };
 use meh_proto::id::{DeviceId, ThreadId};
 use serde_json::{Value, json};
@@ -211,16 +210,15 @@ async fn who_is_removed_meanwhile_hears_nothing_more() {
 
 #[tokio::test]
 async fn who_leaves_hears_that_it_worked() {
-    let left = || {
+    fn later<T: Send + 'static>(answer: T) -> JoinHandle<Result<T>> {
         tokio::spawn(async {
             tokio::task::yield_now().await;
-            Ok("done")
+            Ok(answer)
         })
-    };
+    }
     let is_out = || async { GatewayError::NotPaired };
-    let answer = heard(Scope::Member, is_out(), left()).await;
-    assert_eq!(answer.unwrap(), "done");
-    let answer = heard(Scope::Admin, is_out(), left()).await;
+    heard(is_out(), later(())).await.unwrap();
+    let answer = heard(is_out(), later("what only a member hears")).await;
     assert!(matches!(answer, Err(GatewayError::NotPaired)));
 }
 

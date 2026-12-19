@@ -18,8 +18,8 @@ use meh_client::{
     servers::{self, AUTHORIZATION, LeadsTo},
 };
 use meh_link::{
+    api::connectors::ChangeConnector,
     popular::{self, GITHUB, GITHUB_TOKENS},
-    shared::Op,
 };
 use meh_proto::id::ConnectorId;
 
@@ -221,12 +221,14 @@ impl Shell {
         };
         let (server, secret) = super::with_key(&it.name, it.server, AUTHORIZATION.into());
         let token = servers::as_sent(&server, &secret, token);
-        let name = it.name;
         #[expect(
             clippy::disallowed_methods,
             reason = "the token after it needs it done"
         )]
-        let changed = link.change(vec![Op::Connector { id, name, server }]);
+        let changed = link.set_now(ChangeConnector {
+            connector: id,
+            server,
+        });
         let work = async move {
             changed.await?;
             link.set_connector_secret(id, secret, token).await

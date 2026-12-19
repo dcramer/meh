@@ -8,7 +8,10 @@ use meh_link::{
     answer::Answer,
     api::{
         AskedUpdate, BuildTaken, Handout, NewVersion, Offered, Report, Step as Handing, What,
-        WorkerInfo, for_worker, order,
+        WorkerInfo, for_worker,
+        members::Leave,
+        order,
+        settings::{Change, ChangeSettings},
     },
     build::{Build, PART, Proof, Running as Runs, hex, pack, unpack},
 };
@@ -464,6 +467,34 @@ async fn with_updates_off_it_waits_until_someone_asks() {
     group.own.gets(&["1.1.0", "1.2.0"]).await;
     group.is_done().await;
     assert_eq!(worker.versions(), ["1.1.0"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gateway_too_old_to_take_settings_is_updated_from_the_app() {
+    for is_off in [false, true] {
+        let group = Handed::new().await;
+        if is_off {
+            group.updates_are_off().await;
+        }
+        let app = requests::as_if_older(&group.net, &group.app).await;
+        let changes = vec![Change::AutomaticUpdates { on: true }];
+        let refused = app.ask(ChangeSettings { changes }).await.unwrap_err();
+        let unknown = ErrorCode::UnknownRequest;
+        assert!(
+            matches!(refused, ClientError::Refused { code, .. } if code == unknown),
+            "{refused:?}"
+        );
+        let newer = new(LINUX, "1.1.0", PART + 9);
+        assert_eq!(give(&app, &[&newer]).await.len(), 1);
+        if is_off {
+            group.is_done().await;
+            let answer = ask(&app, &[group.own.id]).await.remove(&group.own.id);
+            assert_eq!(answer.unwrap().problem, None);
+        }
+        group.own.gets(&["1.1.0"]).await;
+        group.own.restarts_as_new();
+        group.app.ask(Leave {}).await.unwrap();
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

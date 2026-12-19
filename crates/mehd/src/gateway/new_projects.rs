@@ -1,4 +1,4 @@
-use super::{Core, Gateway, Result, StoreError, adding};
+use super::{Core, Gateway, Keep, Result, StoreError, adding};
 use meh_link::{
     answer::Failure,
     api::{KnownProject, NewProject, Scope, order},
@@ -75,8 +75,10 @@ impl Gateway {
             remote,
             is_for_chats: false,
         };
-        let ops = adding::new_project(&core.index.state, id, repository, group);
-        self.add_for(&mut core, &caller, ops)?;
+        let project = adding::new_project(&core.index.state, repository, group);
+        core.act(&caller, Keep::ForSure, |step| {
+            adding::put_project(step, id, project)
+        })?;
         Ok(id)
     }
 }

@@ -10,9 +10,9 @@ use gpui_kit::*;
 use meh_client::words;
 use meh_desktop::prefs::Look;
 use meh_link::{
-    api::for_worker,
+    api::{for_worker, settings::Change},
     release::{VERSION, name_and_commit},
-    shared::{Diagnostics, Op},
+    shared::Diagnostics,
 };
 use meh_proto::id::DeviceId;
 
@@ -277,7 +277,7 @@ impl Shell {
     fn set_diagnostics(&mut self, to: &Diagnostics, cx: &mut Context<Self>) {
         self.fields.diagnostics.test_report = None;
         let diagnostics = to.clone();
-        self.change(Op::Diagnostics { diagnostics }, cx);
+        self.change(Change::Diagnostics { diagnostics }, cx);
         cx.notify();
     }
 

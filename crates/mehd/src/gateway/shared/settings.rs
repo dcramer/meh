@@ -1,5 +1,8 @@
+mod requests;
 #[cfg(test)]
 mod tests;
+
+pub use requests::{routes, set};
 
 use crate::{
     gateway::{

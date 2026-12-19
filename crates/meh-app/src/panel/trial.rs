@@ -14,7 +14,10 @@ use meh_client::{
     tabs::{Key, Tab},
 };
 use meh_extensions::Extension;
-use meh_link::{api::ThreadCommand, client::ClientError, shared::Op};
+use meh_link::{
+    api::{ThreadCommand, extensions::KeepExtension, settings::Change},
+    client::ClientError,
+};
 use meh_proto::{
     extension::{InFolder, Package, Tried},
     folder::Watched,
@@ -319,14 +322,16 @@ impl Shell {
         self.shows_permissions(vec![asks]);
     }
 
-    pub fn keep_extension(&self, id: String, package: Package, cx: &mut Context<Self>) {
-        let on = Op::Extension {
-            id: id.clone(),
-            on: true,
-        };
-        let package = Some(package);
-        let kept = Op::ExtensionKept { id, package };
-        self.hub
-            .update(cx, |hub, cx| hub.change(vec![kept, on], cx));
+    pub fn keep_extension(&self, extension: String, package: Package, cx: &mut Context<Self>) {
+        let state = &self.hub.read(cx).index.state;
+        let on = state.extensions_off.contains(&extension);
+        let on = on.then(|| Change::TurnExtension {
+            extension: extension.clone(),
+            on,
+        });
+        self.change(KeepExtension { extension, package }, cx);
+        if let Some(on) = on {
+            self.change(on, cx);
+        }
     }
 }

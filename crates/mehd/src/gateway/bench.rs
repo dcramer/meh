@@ -1,6 +1,7 @@
 use super::{
     Components, Elsewhere, Gateway, Keep,
     base::secrets::{SecretId, Secrets},
+    changes::{Change, Op, Signed, after},
     components::{agents, connectors, skills},
     icons::Web,
     save::While,
@@ -11,11 +12,11 @@ use meh_link::{
     api::{Index, Listed, Order, Report, What, WorkerInfo},
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
-    shared::{Change, Op, Signed, State},
+    shared::State,
 };
 use meh_proto::{
     event::{Event, EventKind, ModelChoice},
-    hlc::Clock,
+    hlc::Stamp,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     thread::Summary,
 };
@@ -31,7 +32,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 pub(super) struct Bench {
     _folder: meh_testing::Folder,
     pub(super) gateway: Gateway,
-    clock: Clock,
+    signed: Option<Stamp>,
     github: Places,
 }
 
@@ -64,11 +65,10 @@ impl Bench {
         let own = DeviceId::made_at(1);
         let github = world.github.clone();
         let gateway = opened(&folder, own, DeviceKey::generate(), world);
-        let clock = Clock::new(own);
         Self {
             _folder: folder,
             gateway,
-            clock,
+            signed: None,
             github,
         }
     }
@@ -84,7 +84,8 @@ impl Bench {
     }
 
     pub(super) fn sign(&mut self, op: Op, at_ms: u64) -> Signed {
-        let stamp = self.clock.tick(at_ms);
+        let stamp = after(self.signed, self.gateway.id(), at_ms);
+        self.signed = Some(stamp);
         Signed::new(&Change { stamp, op }, self.gateway.key())
     }
 
@@ -217,7 +218,7 @@ fn opened(folder: &Path, own: DeviceId, key: DeviceKey, world: Elsewhere) -> Gat
 pub(super) struct Laptop {
     pub(super) id: DeviceId,
     key: DeviceKey,
-    clock: Clock,
+    newest: Option<Stamp>,
 }
 
 impl Laptop {
@@ -230,19 +231,18 @@ impl Laptop {
             kind: DeviceKind::App,
         };
         gateway.set(Op::Device { device }).unwrap();
-        let clock = Clock::new(id);
-        Self { id, key, clock }
+        let newest = None;
+        Self { id, key, newest }
     }
 
-    pub(super) fn knows(mut self, newest: Option<meh_proto::hlc::Stamp>) -> Self {
-        if let Some(newest) = newest {
-            self.clock.observe(newest, crate::now_ms()).unwrap();
-        }
-        self
+    pub(super) fn knows(self, newest: Option<Stamp>) -> Self {
+        let newest = self.newest.max(newest);
+        Self { newest, ..self }
     }
 
     pub(super) fn signs(&mut self, op: Op) -> Signed {
-        let stamp = self.clock.tick(crate::now_ms());
+        let stamp = after(self.newest, self.id, crate::now_ms());
+        self.newest = Some(stamp);
         Signed::new(&Change { stamp, op }, &self.key)
     }
 

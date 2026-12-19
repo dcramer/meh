@@ -5,12 +5,13 @@ use meh_link::{
         tools::{self, ConnectorTools},
     },
     client::{ClientError, Stream},
-    shared::{McpServer, Op},
+    shared::McpServer,
 };
 use meh_proto::{
     event::EventKind,
     id::{ConnectorId, DeviceId},
 };
+use mehd::gateway::changes::Op;
 use serde_json::{Value, json};
 
 const PRETEND: &str = include_str!("../../data/mcp.sh");

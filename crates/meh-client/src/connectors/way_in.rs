@@ -233,7 +233,6 @@ mod tests {
     use meh_link::{
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
-        shared::Op,
     };
     use meh_proto::{id::DeviceId, profile::Harness};
     use std::sync::LazyLock;
@@ -297,7 +296,7 @@ mod tests {
             name: "forge".into(),
             kind: DeviceKind::Computer,
         };
-        index.state.apply(Op::Device { device });
+        index.state.add_device(device);
         index
     }
 

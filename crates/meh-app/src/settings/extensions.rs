@@ -13,7 +13,7 @@ use meh_client::{
     extensions::{Newer, from_this_app},
 };
 use meh_extensions::{Offer, offered};
-use meh_link::shared::Op;
+use meh_link::api::settings::Change;
 use meh_proto::extension::is_own;
 
 impl Shell {
@@ -24,8 +24,8 @@ impl Shell {
             let name = it.is.shown_as().name.clone();
             let id = it.id.clone();
             let flip = cx.listener(move |shell, _, _, cx| {
-                let id = id.clone();
-                shell.change(Op::Extension { id, on: !on }, cx);
+                let extension = id.clone();
+                shell.change(Change::TurnExtension { extension, on: !on }, cx);
             });
             let switch = ui::switch(SharedString::from(&it.id), name.clone(), on, cx);
             let row = Row::new(name.clone())
@@ -218,8 +218,8 @@ impl Shell {
                 vec![],
                 "Remove extension",
                 then(move |shell, _, cx| {
-                    let (id, package) = (id.clone(), None);
-                    shell.change(Op::ExtensionKept { id, package }, cx);
+                    let extension = id.clone();
+                    shell.change(Change::RemoveExtension { extension }, cx);
                 }),
                 window,
                 cx,

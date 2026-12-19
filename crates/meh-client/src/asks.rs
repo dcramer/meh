@@ -4,7 +4,7 @@ use meh_link::{
     concern::{Concern, Suspended},
     pairing::DeviceKind,
     place,
-    shared::{Device, Op},
+    shared::Device,
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
@@ -219,36 +219,6 @@ pub fn label(answer: Answer, about: About) -> &'static str {
         Answer::Settle(_) => words_for(about).settle.unwrap_or("Ignore"),
         Answer::RunNoThreads => "Don't run threads",
         Answer::SignIn(_) => "Sign in",
-    }
-}
-
-pub fn settle(device: DeviceId, concern: Concern) -> Op {
-    Op::DeviceConcern {
-        id: device,
-        concern,
-        since_ms: None,
-    }
-}
-
-pub fn run_no_threads(device: DeviceId) -> Op {
-    Op::DeviceThreads {
-        id: device,
-        on: false,
-    }
-}
-
-pub fn suspend(index: &Index, device: DeviceId, now: u64) -> Option<Op> {
-    let suspended = index.state.devices.get(&device)?.suspended_at(now);
-    Some(Op::DeviceSuspended {
-        id: device,
-        suspended: Some(suspended),
-    })
-}
-
-pub fn resume(device: DeviceId) -> Op {
-    Op::DeviceSuspended {
-        id: device,
-        suspended: None,
     }
 }
 

@@ -1,6 +1,7 @@
 use crate::{an_agent_worked_in, place::Place};
-use meh_link::{client::Client, shared::Op};
+use meh_link::client::Client;
 use meh_proto::id::{DeviceId, ProjectId};
+use mehd::gateway::changes::Op;
 use serde_json::{Value, json};
 use std::{
     fs::{File, FileTimes},

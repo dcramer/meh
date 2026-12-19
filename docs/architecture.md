@@ -113,7 +113,7 @@ Then:
   gateway that sends no code.
 - **What you change shows before it's confirmed.** The app sends it and shows what will come of it meanwhile. News from the
   gateway takes the guess's place, and the app never keeps one. If it's refused, the app puts things back and says so.
-  `Board` in `meh-client/src/board.rs` does this for both apps. When nobody can know what comes of it, such as an update
+  `Board` in `meh-client/src/board.rs` does this for both apps, with a preview of each setting from its `apply`. When nobody can know what comes of it, such as an update
   or a sign-in, the app shows that it's under way instead. `docs/motion.md` has the rest.
 
 ## Where code goes in the gateway
@@ -201,8 +201,16 @@ A component doesn't spawn or sleep: `rules/gateway-work-in-one-place.yml` checks
 
 `shared/settings.rs` keeps each device, project, profile, connector, extension and repository of skills as one row, as
 clients see it. `gone` has the IDs that were removed, and none of them can come back. A row that can't be read stays, and
-so do its secrets, and changing it is refused. When each was last changed is only kept in memory, so that one that arrives
-late doesn't undo a newer one.
+so do its secrets, and changing it is refused.
+
+What someone changes is a `Setting` from `meh-link`: `apply` does it to the `State`, or says why not, and `describe` is its
+line in the audit log. The gateway does it with `step.set`, and a client does the same to show it before the answer, so both
+always agree on what comes of it. A setting with one value, such as a name or a switch, is one more kind of `Change`, which
+`POST /v2/settings` takes a list of. What needs more, such as removing a device or adding a connector, is a request of its
+component. Saying it twice has to change nothing more, because a client sends it again when it got no answer.
+
+`gateway/changes.rs` has all that older apps need for `/v1/changes`: the signed `Op`, when each setting was last changed, and
+the rule that the newest wins. It turns an `Op` into today's `Setting`, and goes with `/v1`.
 
 `base/secrets.rs` keeps every key, token and sign-in, under a `SecretId`. A `Secret` prints as "a secret", and only
 `reveal()` says it. Settings say which are used, so one that's set before its profile or connector waits in memory. Files
@@ -380,5 +388,8 @@ These look like the gateway's job, and aren't:
   app.
 - **Keeping a message that couldn't be sent.** The gateway never got it, so only the app can send it once it's back, or
   say why it didn't. Both apps have the outbox of `meh-client/src/outbox.rs`, and `Board` sends what's in it.
+- **Sending settings in order.** The queue in `meh-client/src/settings.rs` sends one, waits for the answer, then sends the
+  next. When no answer comes, it goes again. It's in memory, and starts over with another gateway. What the app changes by
+  itself, such as an update for an extension, isn't sent to a gateway that's too old for it, and nobody hears of it.
 - **Keeping an answer until it's known to have arrived.** It's sent once. When the app can't tell what came of it,
   `meh-client/src/answers.rs` looks for it in its thread. If it isn't there, what you typed goes back in the message box.

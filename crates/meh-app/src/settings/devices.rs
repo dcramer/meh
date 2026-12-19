@@ -29,13 +29,17 @@ use meh_client::{
 };
 use meh_desktop::{moving, newer};
 use meh_link::{
-    api::{WorkerInfo, for_worker},
+    api::{
+        WorkerInfo, for_worker,
+        members::{RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
+        settings::{Change, Named},
+    },
     client::is_on_a_tailnet,
     concern::{Concern, Suspended},
     load::Short,
     pairing::DeviceKind,
     place, release,
-    shared::{Device, Op},
+    shared::Device,
 };
 use meh_proto::id::DeviceId;
 use std::{collections::BTreeSet, time::Instant};
@@ -47,6 +51,11 @@ const UNINSTALL: &str = "meh setup uninstall";
 pub enum Check {
     Looking,
     Done(String),
+}
+
+fn resumes(device: DeviceId) -> ResumeDevice {
+    let since_ms = None;
+    ResumeDevice { device, since_ms }
 }
 
 impl Shell {
@@ -126,9 +135,22 @@ impl Shell {
                     button.on_click(cx.listener(move |shell, _, window, cx| match answer {
                         Answer::Update => {}
                         Answer::Remove => shell.ask_to_remove(id, window, cx),
-                        Answer::Suspend => shell.suspend(id, cx),
-                        Answer::Settle(concern) => shell.change(asks::settle(id, concern), cx),
-                        Answer::RunNoThreads => shell.change(asks::run_no_threads(id), cx),
+                        Answer::Suspend => shell.change(SuspendDevice { device: id }, cx),
+                        Answer::Settle(concern) => shell.change(
+                            SettleQuestion {
+                                device: id,
+                                question: concern,
+                                since_ms: None,
+                            },
+                            cx,
+                        ),
+                        Answer::RunNoThreads => shell.change(
+                            Change::DeviceThreads {
+                                device: id,
+                                on: false,
+                            },
+                            cx,
+                        ),
                         Answer::SignIn(profile) => shell.sign_in_on(id, profile, window, cx),
                     })),
                 )
@@ -138,13 +160,6 @@ impl Shell {
             .render(cx)
     }
 
-    fn suspend(&mut self, id: DeviceId, cx: &mut Context<Self>) {
-        let index = &self.hub.read(cx).index;
-        if let Some(op) = asks::suspend(index, id, meh_client::now_ms()) {
-            self.change(op, cx);
-        }
-    }
-
     fn suspended_row(
         &self,
         id: DeviceId,
@@ -152,7 +167,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let resume = ui::button("resume", "Resume", Weight::Plain, cx)
-            .on_click(cx.listener(move |shell, _, _, cx| shell.change(asks::resume(id), cx)));
+            .on_click(cx.listener(move |shell, _, _, cx| shell.change(resumes(id), cx)));
         let is_copied = suspended.why == Some(Concern::CopiedKey);
         let remove = is_copied.then(|| {
             ui::button("suspended-remove", "Remove…", Weight::Plain, cx).on_click(
@@ -351,9 +366,9 @@ impl Shell {
             .when(is_looking, |button| button.opacity(0.5))
             .children(crate::names::off(is_looking))
             .on_click(cx.listener(|shell, _, window, cx| shell.look_for_updates(window, cx)));
-        let switch = ui::switch("updates", "Update automatically", on, cx).on_click(
-            cx.listener(move |shell, _, _, cx| shell.change(Op::AutomaticUpdates { on: !on }, cx)),
-        );
+        let switch = ui::switch("updates", "Update automatically", on, cx).on_click(cx.listener(
+            move |shell, _, _, cx| shell.change(Change::AutomaticUpdates { on: !on }, cx),
+        ));
         let (words, button) = self.app_update(cx);
         let own = words.map(|words| {
             let row = Row::new("This app").detail(words);
@@ -509,9 +524,17 @@ impl Shell {
             (false, 0) => "Doesn't run threads",
             (false, _) => "No new threads. The ones already running get to finish.",
         };
-        let switch = ui::switch("runs", "Run threads", on, cx).on_click(
-            cx.listener(move |shell, _, _, cx| shell.change(Op::DeviceThreads { id, on: !on }, cx)),
-        );
+        let switch = ui::switch("runs", "Run threads", on, cx).on_click(cx.listener(
+            move |shell, _, _, cx| {
+                shell.change(
+                    Change::DeviceThreads {
+                        device: id,
+                        on: !on,
+                    },
+                    cx,
+                )
+            },
+        ));
         let runs = Row::new("Run threads").detail(words).control(switch);
         let tags = self.render_tags(id, &device.name, &info.tags, &device.tags, cx);
         let name = div()
@@ -746,8 +769,8 @@ impl Shell {
                     .child(ui::icon("x").size(px(11.)).text_color(look(cx).quiet))
                     .on_click(cx.listener(move |shell, _, _, cx| {
                         shell.change(
-                            Op::DeviceTag {
-                                id,
+                            Change::DeviceTag {
+                                device: id,
                                 tag: tag.clone(),
                                 on: false,
                             },
@@ -777,7 +800,14 @@ impl Shell {
                         if automatic.contains(&tag) {
                             return Err(format!("It's already tagged {tag}."));
                         }
-                        shell.change(Op::DeviceTag { id, tag, on: true }, cx);
+                        shell.change(
+                            Change::DeviceTag {
+                                device: id,
+                                tag,
+                                on: true,
+                            },
+                            cx,
+                        );
                         Ok(())
                     },
                     window,
@@ -900,7 +930,8 @@ impl Shell {
                 &rename,
                 "Rename",
                 move |shell, name, _, cx| {
-                    shell.change(Op::DeviceName { id, name }, cx);
+                    let of = Named::Device(id);
+                    shell.change(Change::Name { of, name }, cx);
                 },
                 window,
                 cx,
@@ -923,11 +954,11 @@ impl Shell {
         let is_suspended = device.suspended.is_some();
         if is_suspended {
             lines.push(Line::new("Resume", move |shell, _, cx| {
-                shell.change(asks::resume(id), cx);
+                shell.change(resumes(id), cx);
             }));
         } else if !is_gateway && !own {
             lines.push(Line::new("Suspend", move |shell, _, cx| {
-                shell.suspend(id, cx);
+                shell.change(SuspendDevice { device: id }, cx);
             }));
         }
         if !is_gateway {
@@ -980,7 +1011,7 @@ impl Shell {
             sign_outs,
             "Remove device",
             then(move |shell, window, cx| {
-                shell.change(Op::DeviceGone { id }, cx);
+                shell.change(RemoveDevice { device: id }, cx);
                 shell.leave_removed(Page::Devices, window, cx);
             }),
             window,

@@ -9,7 +9,13 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{sidebar::Page, words};
-use meh_link::shared::{McpServer, Op, Project, Setup};
+use meh_link::{
+    api::{
+        projects::{RemoveProject, RemoveProjectServer, SetProjectServer},
+        settings::{Change, Named},
+    },
+    shared::{McpServer, Project, Setup},
+};
 use meh_proto::{id::ProjectId, pr::github_repository};
 use std::collections::BTreeMap;
 
@@ -129,7 +135,10 @@ impl Shell {
                 "Rename this project",
                 &rename,
                 "Rename",
-                move |shell, name, _, cx| shell.change(Op::Project { id, name }, cx),
+                move |shell, name, _, cx| {
+                    let of = Named::Project(id);
+                    shell.change(Change::Name { of, name }, cx);
+                },
                 window,
                 cx,
             );
@@ -141,7 +150,7 @@ impl Shell {
                 vec![],
                 "Remove project",
                 then(move |shell, window, cx| {
-                    shell.change(Op::ProjectGone { id }, cx);
+                    shell.change(RemoveProject { project: id }, cx);
                     shell.leave_removed(Page::Projects, window, cx);
                 }),
                 window,
@@ -168,7 +177,7 @@ impl Shell {
                 let setup = projects.get(&id).map(|project| project.setup.clone());
                 let mut setup = setup.unwrap_or_default();
                 change(&mut setup, value);
-                shell.change(Op::ProjectSetup { id, setup }, cx);
+                shell.change(Change::ProjectSetup { project: id, setup }, cx);
             }
         };
         let copy = self.saved_field(
@@ -303,10 +312,10 @@ impl Shell {
                         }
                     };
                     shell.change(
-                        Op::ProjectServer {
-                            id,
+                        SetProjectServer {
+                            project: id,
                             name: name.clone(),
-                            server: Some(server),
+                            server,
                         },
                         cx,
                     );
@@ -319,10 +328,9 @@ impl Shell {
         lines.push(Line {
             danger: true,
             ..Line::new("Remove…", move |shell, window, cx| {
-                let gone = Op::ProjectServer {
-                    id,
+                let gone = RemoveProjectServer {
+                    project: id,
                     name: name.clone(),
-                    server: None,
                 };
                 shell.confirm_removal(
                     format!("Remove {name}?"),

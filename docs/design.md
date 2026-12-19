@@ -1562,7 +1562,8 @@ with numbers of their own.
 - **Limits belong to the profile,** so a thread's Usage tab no longer guesses its share of them (this
   replaces US1's estimate).
 - **Settings come from people.** `meh` has no command for diagnostics or connectors, and the gateway
-  refuses such a change when it's signed with a device's own key. Only an agent at a shell would try.
+  refuses such a change from a worker. Only an agent at a shell would try. The gateway's own device may:
+  whoever has its key can let in an app anyway.
 - **Claude Code before 2.1.326** can't be told about connectors over stdin, only on its command line,
   which every user of the computer can read. There, the thread's key goes in the environment instead.
 

@@ -6,8 +6,8 @@ pub use offers::Offers;
 
 use crate::words::{ago, count, sentence};
 use meh_link::{
-    api::Index,
-    shared::{self, Op},
+    api::{Index, settings::Change},
+    shared,
 };
 use meh_proto::skills::Picked;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -115,22 +115,22 @@ impl Repository {
         })
     }
 
-    pub fn turn(&self, skill: &str, on: bool) -> Op {
+    pub fn turn(&self, skill: &str, on: bool) -> Change {
         let all = self.skills.iter().map(|skill| skill.name.as_str());
         self.pick(self.picked.with(all, skill, on))
     }
 
-    pub fn turn_all(&self, on: bool) -> Op {
+    pub fn turn_all(&self, on: bool) -> Change {
         self.pick(match on {
             true => Picked::All,
             false => Picked::default(),
         })
     }
 
-    fn pick(&self, picked: Picked) -> Op {
-        Op::Skills {
+    fn pick(&self, picked: Picked) -> Change {
+        Change::PickSkills {
             repository: self.repository.clone(),
-            picked: Some(picked),
+            picked,
         }
     }
 
@@ -207,11 +207,11 @@ mod tests {
     fn index(picked: Picked, known: Option<KnownSkills>) -> Index {
         let mut index = Index::default();
         let repository = "acme/skills".to_owned();
-        let picked = Some(picked);
-        index.state.apply(Op::Skills {
+        let picked = Change::PickSkills {
             repository: repository.clone(),
             picked,
-        });
+        };
+        index.state.show(&picked, 1).unwrap();
         index.skills.extend(known.map(|known| (repository, known)));
         index
     }
@@ -241,11 +241,14 @@ mod tests {
     fn a_repository_says_how_many_are_on_and_changes_show_right_away() {
         let mut index = index(Picked::default(), Some(known()));
         assert_eq!(one(&index).how_many(), "None of 2 skills on");
-        index.state.apply(one(&index).turn("ship", true));
+        let change = one(&index).turn("ship", true);
+        index.state.show(&change, 1).unwrap();
         assert_eq!(one(&index).how_many(), "1 of 2 skills on");
-        index.state.apply(one(&index).turn_all(true));
+        let change = one(&index).turn_all(true);
+        index.state.show(&change, 1).unwrap();
         assert_eq!(one(&index).how_many(), "All 2 skills");
-        index.state.apply(one(&index).turn("ship", false));
+        let change = one(&index).turn("ship", false);
+        index.state.show(&change, 1).unwrap();
         assert_eq!(one(&index).how_many(), "1 of 2 skills on");
         assert_eq!(one(&index).turn("test", false), one(&index).turn_all(false));
     }

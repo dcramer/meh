@@ -35,12 +35,12 @@ This page says why. What an extension can do changes there first, and a test run
 | **Changes and Files,** in TypeScript | `crates/meh-extensions/extensions`. mehd no longer has them |
 | **Looking into a thread's folder,** and hearing when what was seen is different | `Look` and `Watched` in `meh-proto`, answered by `mehd/src/desk/folder.rs` |
 | **Drawing them,** beside mehd's own panels | `meh-app/src/panel/extensions.rs` |
-| **On and off,** shared by every device | `Op::Extension { id, on }`, and Settings > Extensions |
+| **On and off,** shared by every device | `Change::TurnExtension`, and Settings > Extensions |
 | **Trying one in a thread:** the `extension_try` tool, `EventKind::Trying`, and what the app says back | `mehd/src/desk/trying.rs`, `meh-app/src/panel/trial.rs`. A new one starts as `crates/meh-extensions/starter` |
-| **Keeping one,** for every app | `Op::ExtensionKept`, with all its files in the shared settings: 64 KB at most, signed, and never from an agent |
+| **Keeping one,** for every app | `KeepExtension`, with all its files in the shared settings: 64 KB at most, and never from an agent |
 | **Tools for agents:** a server that an extension brings, in `mcp.json` | `Program` in `meh-proto/src/extension/program.rs` reads the command. `connectors::extensions` adds it to a thread's servers, and `mehd/src/desk/extensions.rs` unpacks its files and clears them away. `mehd/src/desk/trying.rs` does it for one you're trying, after `ThreadCommand::LetRun` |
 | **A live screen,** from the server to the panel | `mehd/src/screens.rs` listens to the server, and apps ask with `ForThread::SeeScreens`, `SeeScreen` and `UseScreen`. `meh-app/src/screen.rs` draws it |
-| **A choice for a project,** after a click | `Op::ProjectChoice` |
+| **A choice for a project,** after a click | `Change::ProjectChoice` |
 | **Starting a thread and keeping a note on one,** after a click | `StartThread.notes`, `ThreadCommand::Note` and `EventKind::Noted` |
 | **Markdown, and rows you can search** | `View::Markdown` and `find` on `View::Rows` |
 | **Three examples:** Coverage, Leftovers and Browser | `crates/meh-extensions/examples`, each a package of its own, tested in the engine. meh offers the last one in Settings > Extensions: `offered` in `src/lib.rs`. [What they taught us](#the-examples) |

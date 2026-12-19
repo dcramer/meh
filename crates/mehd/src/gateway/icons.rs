@@ -254,7 +254,8 @@ mod tests {
         bench::{Bench, allow},
         store::Store,
     };
-    use meh_link::{pairing::Bytes, shared::Op};
+    use meh_link::api::connectors::AddConnector;
+    use meh_link::pairing::Bytes;
     use meh_proto::id::ConnectorId;
     use serde_json::{from_value, json};
     use std::net::SocketAddr;
@@ -409,11 +410,13 @@ mod tests {
         let mut state = State::default();
         for at in 0..100 {
             let server = json!({"type": "http", "url": format!("https://mcp{at}.acme.dev/")});
-            state.apply(Op::Connector {
-                id: ConnectorId::made_at(at),
+            let one = AddConnector {
+                connector: ConnectorId::made_at(at),
                 name: "One".into(),
                 server: from_value(server).unwrap(),
-            });
+                group: None,
+            };
+            state.show(&one, 1).unwrap();
         }
         let wanted = wanted(&state);
         assert_eq!(wanted.len(), MOST_SITES);

@@ -31,13 +31,15 @@ use meh_client::{
     words::sentence,
 };
 use meh_link::{
-    api::{News, SkillsThere, StartThread, ThreadCommand, WantSkills, Whose, usage::UsageKept},
+    api::{
+        News, SkillsThere, StartThread, ThreadCommand, WantSkills, Whose, members, usage::UsageKept,
+    },
     client::{self, ClientError, Paired},
     keys::{DeviceKey, replace_private},
     notification::{ForNotifications, Notification},
     pairing::{Code, DeviceKind, Introduction},
     place, reporting,
-    shared::{Op, Where},
+    shared::Where,
 };
 use meh_proto::{
     content::Block,
@@ -1193,7 +1195,7 @@ impl Actor {
                 });
             }
             Ask::RemoveDevice { device } => {
-                self.board.change(vec![Op::DeviceGone { id: device }]);
+                self.board.change(members::RemoveDevice { device });
                 self.reply(id, Ok(Value::Null));
             }
         }
@@ -2370,7 +2372,7 @@ mod tests {
     }
 
     #[test]
-    fn a_device_you_remove_is_gone_at_once_and_back_if_that_failed() {
+    fn a_device_you_remove_is_gone_at_once_and_goes_when_the_gateway_is_back() {
         let mut bench = bench();
         let laptop = DeviceId::made_at(7);
         let device =
@@ -2384,11 +2386,11 @@ mod tests {
             devices.contains_key(&laptop)
         };
         assert!(!is_there(&bench));
-        bench.heard();
-        bench.happens();
-        assert!(is_there(&bench));
-        let trouble = bench.trouble();
-        assert_eq!(trouble, "Couldn't change that: can't reach gateway");
+        let index = bench.actor.board.index.beneath(|index| index.clone());
+        assert!(index.state.devices.contains_key(&laptop), "it's not saved");
+        let index = Box::new(index);
+        bench.actor.told(Told::News(News::All { index }));
+        assert!(!is_there(&bench), "it's on its way");
     }
 
     #[test]

@@ -30,10 +30,15 @@ use meh_client::{
 };
 use meh_desktop::browser::Door;
 use meh_link::{
-    api::{FoundServer, for_worker},
+    api::{
+        FoundServer,
+        connectors::{AddConnector, ChangeConnector, RemoveConnector},
+        for_worker,
+        settings::{Change, Named},
+    },
     client::ClientError,
     popular,
-    shared::{Connector as Added, McpServer, Op},
+    shared::{Connector as Added, McpServer},
 };
 use meh_proto::id::{ConnectorId, DeviceId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -340,15 +345,12 @@ impl Shell {
         let id = given_up.unwrap_or_else(|| ConnectorId::made_at(meh_client::now_ms()));
         let signs_in = matches!(server, McpServer::Http { sign_in: true, .. });
         let is_githubs = servers::takes_a_token(&server);
-        let mut ops = vec![Op::Connector {
-            id,
+        let add = AddConnector {
+            connector: id,
             name: name.clone(),
             server: server.clone(),
-        }];
-        if group.is_some() || given_up.is_some() {
-            let group = group.clone();
-            ops.push(Op::ConnectorGroup { id, group });
-        }
+            group: group.clone(),
+        };
         let added = Added {
             name: name.clone(),
             server: server.clone(),
@@ -359,7 +361,7 @@ impl Shell {
             clippy::disallowed_methods,
             reason = "a new thing waits for the gateway"
         )]
-        let changed = link.change(ops);
+        let changed = link.set_now(add);
         let (tell, told) = oneshot::channel();
         cx.spawn(async move |shell, cx| {
             let changed = changed.await;
@@ -468,8 +470,10 @@ impl Shell {
                             }
                             cx.notify();
                         });
-                        let signs_in =
-                            signing_in(&server).map(|server| Op::Connector { id, name, server });
+                        let signs_in = signing_in(&server).map(|server| ChangeConnector {
+                            connector: id,
+                            server,
+                        });
                         come_back(&link, id, door, signs_in).await
                     };
                     work.await.map_err(|error| (failed, error))
@@ -532,16 +536,15 @@ impl Shell {
                 shell.add_connector_key(id, window, cx)
             }));
         }
-        let (name, server) = (connector.name.clone(), connector.server.clone());
+        let name = connector.name.clone();
         lines.push(Line::new("Rename", move |shell, window, cx| {
-            let server = server.clone();
             shell.ask_for(
                 "Rename this connector",
                 &name,
                 "Rename",
                 move |shell, name, _, cx| {
-                    let server = server.clone();
-                    shell.change(Op::Connector { id, name, server }, cx);
+                    let of = Named::Connector(id);
+                    shell.change(Change::Name { of, name }, cx);
                 },
                 window,
                 cx,
@@ -557,7 +560,7 @@ impl Shell {
                     vec![],
                     "Remove connector",
                     then(move |shell, window, cx| {
-                        shell.change(Op::ConnectorGone { id }, cx);
+                        shell.change(RemoveConnector { connector: id }, cx);
                         shell.leave_removed(Page::Connectors, window, cx);
                     }),
                     window,
@@ -586,8 +589,8 @@ impl Shell {
             "Continue",
             move |shell, typed, window, cx| {
                 let (server, secret) = with_key(&name, server.clone(), typed);
-                let name = name.clone();
-                shell.change(Op::Connector { id, name, server }, cx);
+                let connector = id;
+                shell.change(ChangeConnector { connector, server }, cx);
                 shell.set_connector_secret(id, secret, window, cx);
             },
             window,
@@ -685,16 +688,16 @@ async fn come_back(
     link: &Link,
     id: ConnectorId,
     door: Door,
-    signs_in: Option<Op>,
+    signs_in: Option<ChangeConnector>,
 ) -> Result<(), String> {
     let back = link.run(async { Ok(door.wait().await) }).await;
     let back = back.map_err(said)?.map_err(lost)?;
-    if let Some(op) = signs_in {
+    if let Some(change) = signs_in {
         #[expect(
             clippy::disallowed_methods,
             reason = "the sign-in after it needs it done"
         )]
-        link.change(vec![op]).await.map_err(said)?;
+        link.set_now(change).await.map_err(said)?;
     }
     link.finish_sign_in(id, back).await.map_err(said)
 }
@@ -760,11 +763,10 @@ mod tests {
     #[test]
     fn adding_one_again_makes_a_new_one_once_somebody_else_removed_it() {
         let (id, it) = (ConnectorId::made_at(1), cloudflare());
-        let (name, server) = (it.name.clone(), it.server.clone());
         let mut index = Index::default();
-        index.state.apply(Op::Connector { id, name, server });
+        index.state.connectors.insert(id, it.clone());
         let there = index.state.connectors.clone();
-        index.state.apply(Op::ConnectorGone { id });
+        index.state.connectors.remove(&id);
         let gone = &index.state.connectors;
 
         let mut heard = State::default();

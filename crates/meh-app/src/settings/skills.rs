@@ -16,7 +16,7 @@ use meh_client::{
     sidebar::Page,
     skills::{self, Id, Repository, Skill, Waits},
 };
-use meh_link::shared::Op;
+use meh_link::api::settings::{self, Change};
 use meh_proto::skills::{Picked, repository_of};
 
 pub const SEARCH: &str = "skills";
@@ -255,8 +255,8 @@ impl Shell {
                     vec![],
                     "Remove repository",
                     then(move |shell, window, cx| {
-                        let (repository, picked) = (repository.clone(), None);
-                        shell.change(Op::Skills { repository, picked }, cx);
+                        let repository = repository.clone();
+                        shell.change(Change::RemoveSkills { repository }, cx);
                         shell.leave_removed(Page::Skills, window, cx);
                     }),
                     window,
@@ -300,13 +300,12 @@ impl Shell {
         self.close_setup(window, cx);
         let id = Id::of(&repository);
         if id.find(&self.hub.read(cx).index.state).is_none() {
-            let added = Op::Skills {
+            let added = Change::PickSkills {
                 repository: repository.clone(),
-                picked: Some(Picked::default()),
+                picked: Picked::default(),
             };
-            let grouped = Op::SkillsGroup { repository, group };
-            self.hub
-                .update(cx, |hub, cx| hub.change(vec![added, grouped], cx));
+            let of = settings::Grouped::Skills(repository);
+            self.change(vec![added, Change::Group { of, group }], cx);
         }
         self.go(At::Skills(id), window, cx);
     }

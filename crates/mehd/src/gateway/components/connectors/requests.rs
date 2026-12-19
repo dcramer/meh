@@ -1,7 +1,7 @@
 use crate::{
     gateway::{
         Gateway, GatewayError, Result, View,
-        shared::{access::Caller, api::Routes},
+        shared::{access::Caller, api::Routes, settings::set},
     },
     mcp::shortened,
     now_ms,
@@ -12,6 +12,7 @@ use meh_link::{
         calls::{
             Call, ConnectorCalls, GetConnectorCalls, LONGEST_ERROR, LONGEST_TOOL, MOST, OnADevice,
         },
+        connectors::{AddConnector, ChangeConnector, RemoveConnector},
         order::CallsOfConnector,
     },
     seen,
@@ -25,7 +26,11 @@ const ANSWERS_WITHIN: Duration = Duration::from_secs(10);
 const MOST_BYTES_IN_A_CHARACTER: usize = 4;
 
 pub fn routes() -> Routes {
-    Routes::default().on(get_connector_calls)
+    Routes::default()
+        .on(get_connector_calls)
+        .on(set::<AddConnector>)
+        .on(set::<ChangeConnector>)
+        .on(set::<RemoveConnector>)
 }
 
 fn who_called(view: &View, connector: ConnectorId) -> Result<Vec<DeviceId>> {
@@ -100,10 +105,13 @@ pub async fn get_connector_calls(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gateway::bench::{Bench, Laptop, Worker, connector};
+    use crate::gateway::{
+        bench::{Bench, Laptop, Worker, connector},
+        changes::Op,
+    };
     use meh_link::{
         api::{ConnectorUse, Report, Scope, What, WorkerInfo},
-        shared::{McpServer, Op},
+        shared::McpServer,
     };
     use meh_proto::{
         event::{Event, EventKind, ModelChoice},

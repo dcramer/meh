@@ -1,10 +1,10 @@
-use super::{Core, Gateway, GatewayError, Result, save::While, secret};
+use super::{Core, Gateway, GatewayError, Keep, Result, save::While, secret};
 use crate::now_ms;
 use meh_link::{
     api::{Index, NewCode, PairFinish, PairFinished, PairStart, PairStarted, Scope, WorkerInfo},
     concern::Concern,
     pairing::{Code, DeviceKind, Introduction, Offer, PairError, Welcome},
-    shared::{Op, State},
+    shared::{Refused, State},
 };
 use meh_proto::id::DeviceId;
 
@@ -121,12 +121,18 @@ impl Gateway {
             return Err(GatewayError::Worker(why.into()));
         }
         let id = device.id;
-        let op = Op::Device { device };
-        let what = op.describe(&core.index.state);
-        let mut ops = vec![op];
-        ops.extend(another.map(|name| Op::DeviceName { id, name }));
+        let what = format!("paired the {} {}", kind_of(device.kind), device.name);
+        let name = another.unwrap_or_else(|| device.name.clone());
         let is_asked_about = !is_from_here || core.has_somebody_to_tell();
-        self.decide(&mut core, While::ItsTheGateway, ops)?;
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            step.edit(|state| {
+                if state.devices.contains_key(&id) {
+                    return Err(Refused::Removed.into());
+                }
+                state.add_device(Introduction { name, ..device });
+                Ok(())
+            })
+        })?;
         if is_asked_about {
             self.raise(&mut core, id, Concern::Joined)?;
         }
@@ -142,6 +148,15 @@ impl Gateway {
     pub fn is_known_to_nobody(&self) -> bool {
         let own = self.id();
         self.core().index.state.devices.keys().all(|id| *id == own)
+    }
+}
+
+fn kind_of(kind: DeviceKind) -> &'static str {
+    match kind {
+        DeviceKind::Computer => "device",
+        DeviceKind::App => "app",
+        DeviceKind::Phone => "phone",
+        DeviceKind::Script => "script",
     }
 }
 

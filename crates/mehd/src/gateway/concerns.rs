@@ -1,6 +1,6 @@
-use super::{Core, Gateway, GatewayError, Result, save::While, shared::access::not_itself};
+use super::{Core, Gateway, Keep, Result, save::While};
 use crate::now_ms;
-use meh_link::{concern::Concern, pairing::DeviceKind, shared::Op};
+use meh_link::{concern::Concern, pairing::DeviceKind};
 use meh_proto::id::DeviceId;
 
 impl Core {
@@ -18,37 +18,18 @@ impl Gateway {
         if device.is_none_or(|device| device.concerns.contains_key(&concern)) {
             return Ok(());
         }
-        let since_ms = Some(now_ms());
-        let raised = Op::DeviceConcern {
-            id,
-            concern,
-            since_ms,
-        };
-        self.decide(core, While::ItMoves, vec![raised])?;
+        core.save(While::ItMoves, Keep::ForSure, |step| {
+            step.edit(|state| {
+                if let Some(device) = state.devices.get_mut(&id) {
+                    device.concerns.insert(concern, now_ms());
+                }
+                Ok(())
+            })
+        })?;
         tracing::warn!(device = %id, concern = concern.name(), "a device needs a look");
         if concern == Concern::CopiedKey {
             self.note(core, id, "used a key that's in two places", false);
         }
         Ok(())
-    }
-
-    pub(super) fn may_settle(
-        &self,
-        core: &Core,
-        author: DeviceId,
-        id: DeviceId,
-        concern: Concern,
-        since_ms: Option<u64>,
-    ) -> Result<()> {
-        if since_ms.is_some() {
-            let why = "only the gateway raises questions about a device";
-            return Err(GatewayError::Worker(why.into()));
-        }
-        if concern == Concern::Outdated {
-            let why = "that's over once the device is updated";
-            return Err(GatewayError::Worker(why.into()));
-        }
-        core.beyond_doubt(author)?;
-        not_itself(author, id)
     }
 }

@@ -7,9 +7,10 @@ use meh_link::{
         for_thread,
     },
     client::Client,
-    shared::{McpServer, Op},
+    shared::McpServer,
 };
 use meh_proto::{event::EventKind, id::ConnectorId};
+use mehd::gateway::changes::Op;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,

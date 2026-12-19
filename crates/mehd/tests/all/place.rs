@@ -3,17 +3,17 @@ use meh_link::{
     client::{Client, Paired},
     keys::DeviceKey,
     problem::{Problem, Reason},
-    shared::{Change, Op, Setup, Signed, Where},
+    shared::{Setup, Where},
 };
 use meh_proto::{
     content::Block,
     event::{Event, EventKind, ModelChoice},
     extension::Notes,
-    hlc::Clock,
     id::{ProfileId, ProjectId, QuestionId, ThreadId},
     profile::{Account, Harness},
     thread::Summary,
 };
+use mehd::gateway::changes::{Op, Signed};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use serde_json::{Value, json};
 use std::{
@@ -362,12 +362,8 @@ impl Place {
 
     pub async fn change(&self, client: &Client, ops: impl IntoIterator<Item = Op>) {
         let index: Index = client.get("/v1/index").await.unwrap();
-        let mut clock = Clock::resume(client.paired().device, index.newest);
-        let sign = |op| {
-            let stamp = clock.tick(now_ms());
-            Signed::new(&Change { stamp, op }, client.key())
-        };
-        let signed: Vec<_> = ops.into_iter().map(sign).collect();
+        let own = client.paired().device;
+        let signed = Signed::all(ops, index.newest, own, client.key());
         client.post::<Value>("/v1/changes", &signed).await.unwrap();
     }
 

@@ -23,7 +23,7 @@ use meh_link::{
     },
     listen::Guest,
 };
-use std::io;
+use std::{any::TypeId, io};
 use tokio::{sync::watch, task::JoinHandle};
 use tracing::{Instrument, Span};
 
@@ -133,7 +133,7 @@ where
     let asked = unless(&mut is_out, read(Request::from_parts(parts, body))).await?;
     let work = does(gateway.clone(), caller, asked);
     let work = tokio::spawn(work.in_current_span());
-    let answer = heard(E::SCOPE, is_out, work).await?;
+    let answer = heard(is_out, work).await?;
     Ok(said::<E>(&answer))
 }
 
@@ -148,14 +148,13 @@ async fn unless<T>(
     }
 }
 
-async fn heard<T>(
-    scope: Scope,
+async fn heard<T: 'static>(
     is_out: impl Future<Output = GatewayError>,
     work: JoinHandle<Result<T>>,
 ) -> Result<T> {
     let answer = async { work.await.map_err(io::Error::other)? };
-    let may_be_leaving = scope == Scope::Member;
-    match may_be_leaving {
+    let says_nothing = TypeId::of::<T>() == TypeId::of::<()>();
+    match says_nothing {
         true => answer.await,
         false => unless(is_out, answer).await,
     }

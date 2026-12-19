@@ -8,10 +8,9 @@ mod base;
 mod bench;
 mod builds;
 mod challenges;
-mod changes;
+pub mod changes;
 mod chatgpt;
 mod chatgpt_accounts;
-mod chats;
 mod clicks;
 mod commands;
 mod components;
@@ -72,11 +71,10 @@ use meh_link::{
     keys::DeviceKey,
     pairing::{Attempt, DeviceKind, PairError},
     release::Version,
-    shared::{Device, Refused},
+    shared::{Device, Refused, setting::CantSet},
     tls::GatewayCertificate,
 };
 use meh_proto::{
-    hlc::Clock,
     id::{ConnectorId, DeviceId, ProjectId, ThreadId},
     pr::{PrDetail, PrId},
     profile::Harness,
@@ -84,7 +82,7 @@ use meh_proto::{
 use moving::Expecting;
 use pairing::LetIn;
 use receipts::Receipts;
-use save::{Components, Dates, Step, View, While};
+use save::{Components, Step, View, While};
 pub(crate) use shared::signing_in::random;
 use shared::{access::Access, settings::Settings};
 use std::{
@@ -129,6 +127,8 @@ pub enum GatewayError {
     Pairing(#[from] PairError),
     #[error(transparent)]
     Refused(#[from] Refused),
+    #[error(transparent)]
+    CantSet(#[from] CantSet),
     #[error("{0} took too long to answer")]
     TooSlow(String),
     #[error(transparent)]
@@ -188,8 +188,7 @@ struct Inner {
 struct Core {
     within: Weak<Inner>,
     settings: Settings,
-    clock: Clock,
-    dates: Dates,
+    dates: changes::Dates,
     store: Store,
     index: Board,
     parts: Components,
@@ -288,18 +287,7 @@ impl Gateway {
         let store = Store::open(&dir.join("gateway.db"))?;
         let book = components::usage::Book::open(&dir.join("gateway.db"))?;
         let (mut settings, secrets) = (store.settings()?, store.secrets()?);
-        let this = Device {
-            name: name.to_owned(),
-            kind: DeviceKind::Computer,
-            key: key.public(),
-            gateway: None,
-            tags: BTreeSet::new(),
-            group: None,
-            no_threads: false,
-            most_turns: None,
-            concerns: BTreeMap::new(),
-            suspended: None,
-        };
+        let this = Device::new(name.to_owned(), DeviceKind::Computer, key.public());
         let is_known = settings.knows_this_device(own, || this.clone());
         let certificate = GatewayCertificate::load_or_create(dir)?;
         let mut workers = store.workers()?;
@@ -322,7 +310,7 @@ impl Gateway {
         let held_icons = store.kept_or_dropped(icons::KIND)?;
         let rows = notifications::Rows::open(&store)?;
         let parts = together::start::load(&store.begin(Keep::Soon)?, book, dir)?;
-        let newest = settings.state().extensions_gone.values().max().copied();
+        let newest = changes::newest(None, settings.state());
         let index = Index {
             state: settings.state().clone(),
             newest,
@@ -358,8 +346,7 @@ impl Gateway {
         let core = Core {
             within: Weak::new(),
             settings,
-            clock: Clock::resume(own, newest),
-            dates: Dates::new(),
+            dates: changes::Dates::default(),
             store,
             index: Board::new(index),
             parts,

@@ -1,0 +1,176 @@
+use super::requests::{leave, remove_device, resume_device, settle_question, suspend_device};
+use crate::gateway::{
+    Gateway, GatewayError, Result,
+    bench::{Bench, Laptop, Worker},
+    shared::access::Caller,
+};
+use meh_link::{
+    api::{
+        Scope,
+        members::{Leave, RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
+    },
+    concern::Concern,
+};
+use meh_proto::id::DeviceId;
+
+struct Members {
+    bench: Bench,
+    laptop: DeviceId,
+    worker: Worker,
+}
+
+impl Members {
+    fn new() -> Self {
+        let bench = Bench::new();
+        let laptop = Laptop::joins(&bench.gateway).id;
+        let worker = Worker::joins(&bench.gateway, 2);
+        Self {
+            bench,
+            laptop,
+            worker,
+        }
+    }
+
+    fn gateway(&self) -> Gateway {
+        self.bench.gateway.clone()
+    }
+
+    fn caller(&self, device: DeviceId) -> Caller {
+        self.gateway().lets_in(device, &[Scope::Member]).unwrap()
+    }
+
+    fn is_asked_about(&self, device: DeviceId, question: Concern) {
+        let asks = self.bench.edits(|state| {
+            let its = state.devices.get_mut(&device).unwrap();
+            its.concerns.insert(question, 1);
+        });
+        asks.unwrap();
+    }
+
+    fn is_there(&self, device: DeviceId) -> bool {
+        self.gateway().index().state.devices.contains_key(&device)
+    }
+}
+
+fn why(refused: Result<()>) -> String {
+    match refused {
+        Err(GatewayError::Worker(why)) => why.to_string(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_device_is_suspended_until_its_resumed_and_each_is_in_the_log_once() {
+    let its = Members::new();
+    let (gateway, device) = (its.gateway(), its.worker.id);
+    let by = || its.caller(its.laptop);
+    its.is_asked_about(device, Concern::CopiedKey);
+    for _ in 0..2 {
+        let asked = SuspendDevice { device };
+        suspend_device(gateway.clone(), by(), asked).await.unwrap();
+    }
+    let suspended = gateway.index().state.devices[&device].suspended.unwrap();
+    assert_eq!(suspended.why, Some(Concern::CopiedKey));
+    assert!(!gateway.is_linked(device), "it's out at once");
+    for _ in 0..2 {
+        let asked = ResumeDevice {
+            device,
+            since_ms: None,
+        };
+        resume_device(gateway.clone(), by(), asked).await.unwrap();
+    }
+    assert_eq!(its.bench.audited(), ["suspended gpu-2", "resumed gpu-2"]);
+}
+
+#[tokio::test]
+async fn nobody_answers_a_question_about_itself_or_while_theres_one() {
+    let its = Members::new();
+    let (gateway, device) = (its.gateway(), its.worker.id);
+    let by = || its.caller(its.laptop);
+    its.is_asked_about(its.laptop, Concern::Joined);
+    its.is_asked_about(device, Concern::Joined);
+    let settles = |device, question| {
+        let asked = SettleQuestion {
+            device,
+            question,
+            since_ms: None,
+        };
+        settle_question(gateway.clone(), by(), asked)
+    };
+    for device in [its.laptop, device] {
+        let refused = why(settles(device, Concern::Joined).await);
+        assert!(refused.contains("this device itself"), "{refused}");
+    }
+    let asked = SuspendDevice { device };
+    let refused = why(suspend_device(gateway.clone(), by(), asked).await);
+    assert!(refused.contains("this device itself"), "{refused}");
+    let asked = RemoveDevice { device };
+    let refused = why(remove_device(gateway.clone(), by(), asked).await);
+    assert!(refused.contains("this device itself"), "{refused}");
+
+    let trusted = its.bench.edits(|state| {
+        let laptop = state.devices.get_mut(&its.laptop).unwrap();
+        laptop.concerns.clear();
+    });
+    trusted.unwrap();
+    settles(device, Concern::Joined).await.unwrap();
+    settles(device, Concern::Joined).await.unwrap();
+    assert_eq!(its.bench.audited(), ["said gpu-2 is theirs"]);
+    its.is_asked_about(device, Concern::Outdated);
+    let outdated = settles(device, Concern::Outdated).await.unwrap_err();
+    assert!(outdated.to_string().contains("once the device is updated"));
+}
+
+#[tokio::test]
+async fn a_device_can_always_leave_but_the_gateway_stays() {
+    let its = Members::new();
+    let (gateway, device) = (its.gateway(), its.worker.id);
+    let own = gateway.id();
+    let stays = [
+        why(leave(gateway.clone(), its.caller(own), Leave {}).await),
+        why(remove_device(
+            gateway.clone(),
+            its.caller(its.laptop),
+            RemoveDevice { device: own },
+        )
+        .await),
+        why(suspend_device(
+            gateway.clone(),
+            its.caller(its.laptop),
+            SuspendDevice { device: own },
+        )
+        .await),
+    ];
+    assert!(stays.iter().all(|why| why.contains("your gateway")));
+    for _ in 0..2 {
+        let asked = RemoveDevice { device };
+        let by = its.caller(its.laptop);
+        remove_device(gateway.clone(), by, asked).await.unwrap();
+    }
+    assert!(!its.is_there(device));
+    its.is_asked_about(its.laptop, Concern::Joined);
+    let itself = its.caller(its.laptop);
+    leave(gateway.clone(), itself, Leave {}).await.unwrap();
+    assert!(!its.is_there(its.laptop));
+    assert_eq!(its.bench.audited(), ["removed gpu-2", "removed laptop"]);
+}
+
+#[tokio::test]
+async fn who_was_let_in_before_it_went_changes_nothing_any_more() {
+    let its = Members::new();
+    let (gateway, device) = (its.gateway(), its.worker.id);
+    let (before, late) = (its.caller(its.laptop), its.caller(its.laptop));
+    let goes_out = its.bench.edits(|state| {
+        let laptop = state.devices.get_mut(&its.laptop).unwrap();
+        laptop.suspended = Some(laptop.suspended_at(1));
+    });
+    goes_out.unwrap();
+    let asked = RemoveDevice { device };
+    let refused = remove_device(gateway.clone(), before, asked).await;
+    assert!(matches!(refused, Err(GatewayError::Suspended)));
+    let removed = its.bench.edits(|state| state.remove_device(its.laptop));
+    removed.unwrap();
+    let refused = remove_device(gateway.clone(), late, asked).await;
+    assert!(matches!(refused, Err(GatewayError::NotPaired)));
+    assert!(its.is_there(device));
+}

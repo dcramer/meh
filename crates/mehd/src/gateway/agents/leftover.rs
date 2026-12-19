@@ -233,11 +233,11 @@ impl Gateway {
 mod tests {
     use super::*;
     use crate::gateway::bench::Bench;
+    use crate::gateway::changes::Op;
     use meh_link::{
         api::{AgentFailure, AgentVersion, Hidden, Order, Report, order::What},
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
-        shared::Op,
     };
     use meh_proto::profile::Account;
     use serde_json::Value;

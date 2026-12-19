@@ -8,7 +8,8 @@ use axum::{
 };
 use meh_link::{
     api::{
-        Problem, Scope,
+        Endpoint as _, Problem, Scope,
+        members::Leave,
         threads::{ChooseModel, PinThread, RenameThread},
         usage::{GetThreadUsage, GetUsage, Periods, UsageKept},
     },
@@ -48,6 +49,10 @@ async fn each_request_is_refused_without_its_scope_whatever_is_in_it() {
             });
             let path = segments.collect::<Vec<_>>().join("/");
             for body in BODIES {
+                let member = match it.name {
+                    Leave::NAME => net.join("another", kind).await,
+                    _ => member.clone(),
+                };
                 let method = it.method.clone();
                 let asked = member.carry(method, &path, HeaderMap::new(), body.into());
                 let answer = asked.await.unwrap().bytes().await.unwrap();
@@ -79,7 +84,7 @@ async fn keeps_usage_from_phones(request: Request, next: Next) -> Response {
     (StatusCode::CONFLICT, problem.to_string()).into_response()
 }
 
-async fn as_if_older(net: &Net, app: &Client) -> Client {
+pub(super) async fn as_if_older(net: &Net, app: &Client) -> Client {
     let router = http::router(net.gateway.clone()).layer(from_fn(doesnt_know_v2));
     served_by(net, app, router).await
 }

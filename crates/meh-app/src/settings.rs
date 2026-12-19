@@ -27,8 +27,7 @@ use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
 };
-use meh_client::sidebar::Page;
-use meh_link::shared::Op;
+use meh_client::{settings::Wanted, sidebar::Page};
 use meh_proto::profile::Harness;
 use page::page;
 use std::{
@@ -121,8 +120,8 @@ impl Shell {
         }
     }
 
-    pub fn change(&self, op: Op, cx: &mut Context<Self>) {
-        self.hub.update(cx, |hub, cx| hub.change(vec![op], cx));
+    pub fn change(&self, wanted: impl Into<Wanted>, cx: &mut Context<Self>) {
+        self.hub.update(cx, |hub, cx| hub.change(wanted, cx));
     }
 
     pub fn saved_field(

@@ -37,6 +37,7 @@ pub mod said;
 pub mod search;
 pub mod sending;
 pub mod servers;
+pub mod settings;
 pub mod sidebar;
 pub mod skills;
 pub mod sky;

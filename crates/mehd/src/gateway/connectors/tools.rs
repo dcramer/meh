@@ -137,9 +137,10 @@ impl Gateway {
 mod tests {
     use super::*;
     use crate::gateway::bench::{Bench, Laptop, Worker, connector};
+    use crate::gateway::changes::Op;
     use meh_link::{
         api::{ConnectorUse, Report, What, WorkerInfo, tools::ConnectorTool},
-        shared::{McpServer, Op},
+        shared::McpServer,
     };
     use meh_proto::id::ProjectId;
 

@@ -1,8 +1,7 @@
 use super::{Core, Gateway, Result, shared::access::Caller};
 use axum::http::Method;
-use meh_link::{
-    api::{ForThread, Index, ProjectSource, Scope, ThreadCommand, for_worker::WorkerCommand},
-    shared::Op,
+use meh_link::api::{
+    ForThread, Index, ProjectSource, Scope, ThreadCommand, for_worker::WorkerCommand,
 };
 use meh_proto::id::DeviceId;
 
@@ -88,12 +87,6 @@ impl Core {
 
     pub(super) fn beyond_doubt(&self, device: DeviceId) -> Result<()> {
         self.access.beyond_doubt(self.settings.state(), device)
-    }
-
-    pub(super) fn may_change(&self, author: DeviceId, op: &Op) -> Result<()> {
-        let leaves = matches!(op, Op::DeviceGone { id } if *id == author);
-        let scope = if leaves { Scope::Member } else { Scope::Admin };
-        self.may(author, scope).map(drop)
     }
 }
 

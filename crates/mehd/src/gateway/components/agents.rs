@@ -1,6 +1,9 @@
+mod requests;
 mod store;
 #[cfg(test)]
 mod tests;
+
+pub use requests::routes;
 
 use crate::gateway::{Result, Step, View, base::Tx};
 use meh_link::{

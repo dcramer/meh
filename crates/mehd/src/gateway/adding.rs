@@ -1,4 +1,8 @@
-use super::{Core, Gateway, GatewayError, Result, StoreError, save::While, shared::access::Caller};
+use super::{
+    Core, Gateway, GatewayError, Keep, Result, StoreError,
+    save::{Step, While},
+    shared::access::Caller,
+};
 use crate::secrets::key_of;
 use meh_link::{
     answer::Failure,
@@ -6,7 +10,7 @@ use meh_link::{
         AddProfiles, AddProject, KnownProject, NewAccount, ProjectSource, Scope, SeenFolder,
         for_worker, order,
     },
-    shared::{Op, Profile, Project, State, repository_name, same_owner, same_remote},
+    shared::{Profile, Project, State, repository_name, same_owner, same_remote},
 };
 use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId},
@@ -42,10 +46,9 @@ fn project_there(
 
 pub fn new_project(
     state: &State,
-    id: ProjectId,
     repository: KnownProject,
     its_devices: Option<String>,
-) -> Vec<Op> {
+) -> Project {
     let KnownProject {
         name,
         remote,
@@ -53,17 +56,31 @@ pub fn new_project(
     } = repository;
     let beside = |remote| group_beside(state, remote);
     let group = its_devices.or_else(|| remote.as_deref().and_then(beside));
-    let mut ops = vec![Op::Project { id, name }];
-    if is_for_chats {
-        ops.push(Op::ProjectForChats { id });
+    Project {
+        name,
+        is_for_chats,
+        remote,
+        group,
+        ..Project::default()
     }
-    if remote.is_some() {
-        ops.push(Op::ProjectRemote { id, remote });
+}
+
+pub fn put_project(step: &mut Step, id: ProjectId, project: Project) -> Result<()> {
+    let name = project.name.clone();
+    let has_remote = project.remote.is_some();
+    let group = project.group.clone();
+    step.edit(|state| {
+        state.projects.insert(id, project);
+        Ok(())
+    })?;
+    step.log(format!("added project {name}"));
+    if has_remote {
+        step.log(format!("set where {name} is cloned from"));
     }
-    if group.is_some() {
-        ops.push(Op::ProjectGroup { id, group });
+    if let Some(group) = group {
+        step.log(format!("put the project {name} in the group {group}"));
     }
-    ops
+    Ok(())
 }
 
 fn group_beside(state: &State, remote: &str) -> Option<String> {
@@ -78,43 +95,30 @@ fn group_beside(state: &State, remote: &str) -> Option<String> {
     first.clone().filter(|_| groups.next().is_none())
 }
 
-fn new_profiles(state: &State, add: AddProfiles) -> (Vec<ProfileId>, Vec<Op>) {
-    let mut next = state.clone();
-    let (mut ids, mut ops) = (vec![], vec![]);
+fn put_profiles(state: &mut State, add: AddProfiles) -> (Vec<ProfileId>, Vec<String>) {
+    let (mut ids, mut lines) = (vec![], vec![]);
     for new in add.accounts {
         let id = new.id;
-        let sent_before = next.profiles.contains_key(&id).then_some(id);
-        let there = sent_before.or_else(|| next.profile_of(new.harness, &new.account));
+        let sent_before = state.profiles.contains_key(&id).then_some(id);
+        let there = sent_before.or_else(|| state.profile_of(new.harness, &new.account));
         ids.push(there.unwrap_or(id));
         if there.is_some() {
             continue;
         }
-        let name = name_for(&next, new.harness, &new.account);
-        let mut its = new_profile(new, name);
-        if add.group.is_some() {
-            let group = add.group.clone();
-            its.push(Op::ProfileGroup { id, group });
+        let name = name_for(state, new.harness, &new.account);
+        lines.push(format!("added profile {name}"));
+        if let Some(group) = &add.group {
+            lines.push(format!("put the profile {name} in the group {group}"));
         }
-        for op in &its {
-            next.apply(op.clone());
-        }
-        ops.extend(its);
+        let profile = Profile {
+            name,
+            harness: new.harness,
+            account: new.account,
+            group: add.group.clone(),
+        };
+        state.profiles.insert(id, profile);
     }
-    (ids, ops)
-}
-
-fn new_profile(new: NewAccount, name: String) -> Vec<Op> {
-    let NewAccount {
-        id,
-        harness,
-        account,
-    } = new;
-    let add = Op::Profile {
-        id,
-        harness,
-        account,
-    };
-    vec![add, Op::ProfileName { id, name }]
+    (ids, lines)
 }
 
 fn free_name(state: &State, profile: &Profile) -> String {
@@ -280,8 +284,8 @@ impl Gateway {
         if core.settings.is_gone(id) {
             return Err(Failure::from("that project was removed. Add it again").into());
         }
-        let ops = new_project(&core.index.state, id, repository, None);
-        self.add_for(core, by, ops)?;
+        let project = new_project(&core.index.state, repository, None);
+        core.act(by, Keep::ForSure, |step| put_project(step, id, project))?;
         Ok(id)
     }
 
@@ -292,9 +296,11 @@ impl Gateway {
         if add.accounts.iter().any(is_gone) {
             return Err(Failure::from("that profile was removed. Add it again").into());
         }
-        let (ids, ops) = new_profiles(&core.index.state, add);
-        self.add_for(&mut core, &caller, ops)?;
-        Ok(ids)
+        core.act(&caller, Keep::ForSure, |step| {
+            let (ids, lines) = step.edit(|state| Ok(put_profiles(state, add)))?;
+            lines.into_iter().for_each(|line| step.log(line));
+            Ok(ids)
+        })
     }
 
     pub(super) fn take_in(
@@ -319,8 +325,10 @@ impl Gateway {
             if !brings_its_history {
                 core.remember_who_brought(id, worker)?;
             }
-            let ops = new_project(&core.index.state, id, repository, group.clone());
-            self.decide(core, While::ItMoves, ops)?;
+            let project = new_project(&core.index.state, repository, group.clone());
+            core.save(While::ItMoves, Keep::ForSure, |step| {
+                put_project(step, id, project)
+            })?;
         }
         Ok(())
     }
@@ -347,18 +355,17 @@ impl Gateway {
                 Some(_) => format!("{}, on {}", profile.name, core.device_name(worker)),
                 None => free_name(state, &profile),
             };
-            let (harness, account) = (profile.harness, profile.account);
-            let new = NewAccount {
-                id,
-                harness,
-                account,
+            let profile = Profile {
+                name,
+                group: group.clone(),
+                ..profile
             };
-            let mut ops = new_profile(new, name);
-            if group.is_some() {
-                let group = group.clone();
-                ops.push(Op::ProfileGroup { id, group });
-            }
-            self.decide(core, While::ItMoves, ops)?;
+            core.save(While::ItMoves, Keep::ForSure, |step| {
+                step.edit(|state| {
+                    state.profiles.insert(id, profile);
+                    Ok(())
+                })
+            })?;
         }
         Ok(())
     }
@@ -387,11 +394,7 @@ mod tests {
             accounts: accounts.to_vec(),
             group: group.map(str::to_owned),
         };
-        let (ids, ops) = new_profiles(state, add);
-        for op in ops {
-            state.apply(op);
-        }
-        ids
+        put_profiles(state, add).0
     }
 
     #[test]
@@ -464,14 +467,7 @@ mod tests {
                 ..Project::default()
             };
             state.projects.insert(ProjectId::made_at(1), project);
-            let joins = |remote: &str| {
-                let id = ProjectId::made_at(2);
-                let mut next = state.clone();
-                for op in new_project(&state, id, repository("new", remote), None) {
-                    next.apply(op);
-                }
-                next.projects[&id].group.clone()
-            };
+            let joins = |remote: &str| new_project(&state, repository("new", remote), None).group;
             [joins(&acme("new")), joins("git@github.com:dana/new.git")]
         };
         let work = Some("Work".to_owned());

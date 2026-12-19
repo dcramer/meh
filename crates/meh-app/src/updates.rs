@@ -6,7 +6,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    board::Problem,
+    board::{Board, Problem},
     devices::{Asked, Trials},
     extensions::{self, Newer},
 };
@@ -17,10 +17,9 @@ use meh_desktop::{
 };
 use meh_extensions::{Offer, offered};
 use meh_link::{
-    api::Index,
+    api::{Index, extensions::KeepExtension},
     client::ClientError,
     release::{LOOK, Version},
-    shared::Op,
 };
 use meh_proto::id::DeviceId;
 use std::{
@@ -94,6 +93,10 @@ impl AppUpdates {
         self.asked.keys().copied().collect()
     }
 
+    pub fn tries_again(&mut self) {
+        self.tried_by_itself.clear();
+    }
+
     fn follow(&mut self, index: &Index) -> bool {
         self.asked
             .retain(|id, (asked, _)| asked.goes_on(index, *id));
@@ -112,11 +115,27 @@ impl Hub {
         kept.is_some_and(|kept| kept.is_same(&offer.package))
     }
 
+    pub fn show_only_real_updates(&mut self) {
+        let whole = offered().iter().filter(|offer| self.is_whole(offer));
+        let whole: BTreeSet<_> = whole.map(|offer| offer.it.id.clone()).collect();
+        self.updates.updated.retain(|id, _| whole.contains(id));
+    }
+
     pub fn update_extension(&mut self, offer: &Offer, cx: &mut Context<Self>) {
+        self.updates_extension(offer, Board::change, cx);
+    }
+
+    fn updates_extension(
+        &mut self,
+        offer: &Offer,
+        change: impl FnOnce(&mut Board, KeepExtension),
+        cx: &mut Context<Self>,
+    ) {
         let is_seen = !self.is_whole(offer);
-        let id = offer.it.id.clone();
-        let package = Some(extensions::from_this_app(&offer.package));
-        self.change(vec![Op::ExtensionKept { id, package }], cx);
+        let package = extensions::from_this_app(&offer.package);
+        let extension = offer.it.id.clone();
+        change(&mut self.board, KeepExtension { extension, package });
+        cx.notify();
         if is_seen {
             let at = Instant::now();
             self.updates.updated.insert(offer.it.id.clone(), at);
@@ -134,7 +153,7 @@ impl Hub {
             }
             let this = (offer.it.id.clone(), offer.it.mark.clone());
             if self.updates.tried_by_itself.insert(this) {
-                self.update_extension(offer, cx);
+                self.updates_extension(offer, Board::change_by_itself, cx);
             }
         }
     }

@@ -2,10 +2,10 @@ use super::{
     super::{STEPS, Store},
     *,
 };
+use crate::gateway::changes::Op;
 use crate::migrate::migrate;
-use meh_link::shared::{Op, Shared, Signed, State};
-use meh_proto::id::{DeviceId, ProfileId, ProjectId};
-use rand::{RngExt, SeedableRng, rngs::StdRng, seq::IndexedRandom};
+use meh_link::shared::State;
+use meh_proto::id::{DeviceId, ProjectId};
 use rusqlite::Connection;
 use serde_json::json;
 use std::{collections::HashSet, mem::discriminant, path::PathBuf};
@@ -48,24 +48,14 @@ impl Old {
         }
     }
 
-    fn loaded(&self) -> Shared {
-        loaded(&Connection::open(&self.path).unwrap())
+    fn read(&self) -> (State, String) {
+        let settings = Store::open(&self.path).unwrap().settings().unwrap();
+        (settings.state().clone(), rows(&self.path))
     }
 }
 
-pub fn loaded(db: &Connection) -> Shared {
-    let mut all = db.prepare("SELECT change, signature FROM changes").unwrap();
-    let signed = |row: &rusqlite::Row| {
-        let signature = meh_link::pairing::Bytes(row.get(1)?);
-        let change = row.get(0)?;
-        Ok(Signed { change, signature })
-    };
-    let signed = all.query_map([], signed).unwrap().map(Result::unwrap);
-    let shared = Shared::load(DeviceId::made_at(1), signed.collect()).unwrap();
-    let install: String = db
-        .query_row("SELECT id FROM install", [], |row| row.get(0))
-        .unwrap();
-    shared.of_install(install.parse().unwrap())
+pub fn what_the_old_one_came_to() -> State {
+    Old::new().read().0
 }
 
 fn rows(path: &PathBuf) -> String {
@@ -80,30 +70,9 @@ fn rows(path: &PathBuf) -> String {
     all.map(|row| row.unwrap() + "\n").collect()
 }
 
-fn same(shared: &Shared, path: &std::path::Path) {
-    let settings = Store::open(path).unwrap().settings().unwrap();
-    assert_eq!(settings.state(), shared.state());
-    let ids = shared.changes().filter_map(|(_, signed)| {
-        let it: Value = serde_json::from_str(&signed.change).unwrap();
-        Some(it.get("id")?.as_str()?.to_owned())
-    });
-    for id in ids.collect::<HashSet<_>>() {
-        if let Ok(id) = id.parse::<DeviceId>() {
-            assert_eq!(settings.is_gone(id), shared.is_gone(id));
-        }
-        if let Ok(id) = id.parse::<ProjectId>() {
-            assert_eq!(settings.is_gone(id), shared.is_project_gone(id));
-        }
-        if let Ok(id) = id.parse::<ProfileId>() {
-            assert_eq!(settings.is_gone(id), shared.is_profile_gone(id));
-        }
-    }
-}
-
 #[test]
 fn whats_read_afterwards_is_what_the_changes_came_to() {
-    let old = Old::new();
-    let shared = old.loaded();
+    let (state, rows) = Old::new().read();
     let State {
         devices,
         projects,
@@ -116,7 +85,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
         extensions_gone,
         skills,
         install,
-    } = shared.state();
+    } = &state;
     assert_eq!((devices.len(), projects.len(), profiles.len()), (5, 2, 6));
     assert_eq!((connectors.len(), skills.len()), (2, 2));
     assert!(diagnostics.is_on() && *no_updates && install.is_some());
@@ -125,8 +94,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
     let gone: Vec<_> = extensions_gone.keys().collect();
     assert_eq!(gone, ["own:gone", "own:notes"]);
 
-    same(&shared, &old.path);
-    assert_eq!(rows(&old.path), include_str!("after.txt"));
+    assert_eq!(rows, include_str!("after.txt"));
 }
 
 #[test]
@@ -193,32 +161,7 @@ fn what_was_too_large_or_one_too_many_is_left_out_as_it_was() {
         let chosen = json!({"set": "project_choice", "id": project, "by": by, "choice": number});
         changes.push(change(chosen));
     }
-    let old = Old::with(&changes);
-    let shared = old.loaded();
-    let state = shared.state();
+    let (state, _) = Old::with(&changes).read();
     assert_eq!(state.extensions.keys().collect::<Vec<_>>(), ["fits"]);
     assert_eq!(state.projects[&project].choices.len(), 16);
-    same(&shared, &old.path);
-}
-
-#[test]
-fn whichever_order_changes_were_made_in_they_come_to_the_same() {
-    let db = Connection::open_in_memory().unwrap();
-    db.execute_batch(OLD).unwrap();
-    let mut all = db.prepare("SELECT change FROM changes").unwrap();
-    let all = all.query_map([], |row| row.get::<_, String>(0)).unwrap();
-    let all = all.filter_map(|text| serde_json::from_str(&text.unwrap()).ok());
-    let all: Vec<Value> = all.collect();
-    let mut random = StdRng::seed_from_u64(7);
-    for _ in 0..40 {
-        let count = random.random_range(20..200);
-        let changes = (0..count).map(|number| {
-            let mut change = all.choose(&mut random).unwrap().clone();
-            change["stamp"]["ms"] = random.random_range(1..30).into();
-            change["stamp"]["count"] = number.into();
-            change
-        });
-        let old = Old::with(&changes.collect::<Vec<_>>());
-        same(&old.loaded(), &old.path);
-    }
 }

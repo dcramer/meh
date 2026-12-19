@@ -15,16 +15,22 @@ How a client looks, and what it notifies you about, stays with that client.
 ## Which change wins
 
 Each setting counts by itself: change a project's name on one laptop and its script on another, and you get
-both. For the same setting, the newest wins.
+both. For the same setting, the one that reaches the gateway last wins.
 
-| Project name | When | |
+| Project name | Reaches the gateway | |
 | --- | --- | --- |
 | backend, from the laptop | 10:02 | |
-| server, from the desktop | 10:05 | **Wins,** even if it arrives first |
+| server, from the desktop | 10:05 | **Wins** |
 
-A client dates its change after the newest one it has seen, so you always win over what's on your screen. Only when
-two devices change the same thing at once does the clock that's ahead win. The gateway refuses a change from more than
-5 minutes ahead.
+## When the gateway can't be reached
+
+The app shows your change right away and sends it once the gateway is back, in the order you made them. If the gateway
+refuses one, the app puts it back and says why. If a device was suspended again in the meantime, a Resume that waited
+doesn't let it in. Changes that still wait are lost if you quit the app.
+
+If the gateway's `mehd` is older than the app, it may not know how to take a change. The app says so, and everything else
+goes on working. [Update the gateway](/docs/updates/), then change it again. An app you unpair from such a gateway stays in
+its list of devices until you remove it there.
 
 ## Who can change them
 

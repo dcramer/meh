@@ -10,7 +10,7 @@ use meh_link::{
     keys::DeviceKey,
     load::{Load, Room},
     pairing::{Bytes, DeviceKind, Introduction},
-    shared::{Archiving, Change, McpServer, Op, Signed, State, Where},
+    shared::{Archiving, McpServer, State, Where},
 };
 use meh_proto::{
     brief::{Brief, Tests},
@@ -19,7 +19,6 @@ use meh_proto::{
         Archived, Awaited, Checks, Event, EventKind, ModelChoice, PrState, Sender, Step, StepKind,
         StepStatus, TurnEnd, Usage, Wait,
     },
-    hlc::Clock,
     id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
     outline::Turn,
     pr::{Check, CheckState, MergeMethod, Mergeable, PrDetail, Review, Verdict},
@@ -38,6 +37,7 @@ use mehd::{
     desk::Desk,
     gateway::{
         Elsewhere, Gateway,
+        changes::{Op, Signed},
         github::{App, Places},
         http,
         icons::Web,
@@ -620,14 +620,7 @@ async fn remote_in(net: Net) -> Remote {
 
 async fn signed(app: &Client, ops: impl IntoIterator<Item = Op>) -> Vec<Signed> {
     let index: Index = app.get("/v1/index").await.unwrap();
-    let newest = index.newest.unwrap();
-    let mut clock = Clock::new(app.paired().device);
-    clock.observe(newest, newest.ms).unwrap();
-    let mut sign = |op| {
-        let stamp = clock.tick(newest.ms);
-        Signed::new(&Change { stamp, op }, app.key())
-    };
-    ops.into_iter().map(&mut sign).collect()
+    Signed::all(ops, index.newest, app.paired().device, app.key())
 }
 
 async fn change(app: &Client, ops: impl IntoIterator<Item = Op>) {
@@ -2178,11 +2171,6 @@ async fn a_key_typed_once_works_on_every_computer() {
         args: vec![],
         secrets: vec!["TOKEN".to_owned()],
     };
-    let stamp = Clock::new(gateway.id()).tick(1);
-    let op = docs(Some(server.clone()));
-    let its_own = Signed::new(&Change { stamp, op }, gateway.key());
-    let refused = gateway.change(gateway.id(), &[its_own]).unwrap_err();
-    assert!(refused.to_string().contains("only a client"), "{refused}");
     change(&remote.app, [docs(Some(server))]).await;
     assert!(kept("hush"));
     let thread = remote.start("Hello").await;

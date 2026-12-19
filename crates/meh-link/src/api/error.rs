@@ -19,6 +19,7 @@ pub enum ErrorCode {
     AlreadySetUp,
     ChangeRefused,
     NoThread,
+    Gone,
     NotARepository,
     NoModel,
     Refused,
@@ -44,7 +45,7 @@ impl ErrorCode {
             | Self::NoModel
             | Self::Refused
             | Self::DeviceTooOld => 409,
-            Self::CodeOver => 410,
+            Self::CodeOver | Self::Gone => 410,
             Self::TooLarge => 413,
             Self::Moved => 421,
             Self::Suspended => 423,

@@ -2,6 +2,7 @@ pub use super::shared::api::Listed;
 use super::{
     Gateway, GatewayError,
     access::scopes_of,
+    changes::Signed,
     components::{
         skills,
         usage::{get_thread_usage, get_usage},
@@ -50,7 +51,7 @@ use meh_link::{
     pairing::PairError,
     release::Version as Release,
     search::{Results, Search},
-    shared::{Refused, Signed},
+    shared::{Refused, setting::CantSet},
 };
 use meh_proto::{
     event::Event,
@@ -103,7 +104,7 @@ impl GatewayError {
             }
             Self::Suspended => ErrorCode::Suspended,
             Self::Refused(Refused::BadSignature) => ErrorCode::BadSignature,
-            Self::Refused(Refused::Unreadable | Refused::OnlyApps | Refused::Clock(_)) => {
+            Self::Refused(Refused::Unreadable | Refused::TooFarAhead(_)) => {
                 ErrorCode::ChangeRefused
             }
             Self::Pairing(PairError::BadCode) => ErrorCode::BadCode,
@@ -111,6 +112,8 @@ impl GatewayError {
             Self::Pairing(PairError::Expired) => ErrorCode::CodeOver,
             Self::SetUpAlready(_) => ErrorCode::AlreadySetUp,
             Self::NoThread => ErrorCode::NoThread,
+            Self::CantSet(CantSet::Gone(_)) => ErrorCode::Gone,
+            Self::CantSet(CantSet::Refused(_)) => ErrorCode::Refused,
             Self::Offline(_) => ErrorCode::Offline,
             Self::Moving(_) => ErrorCode::Moving,
             Self::Moved(_) => ErrorCode::Moved,

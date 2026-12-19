@@ -9,6 +9,7 @@ use super::{
     suspending::suspended,
 };
 use crate::secrets::{is_chatgpt, is_sign_in};
+use meh_link::shared::State;
 use meh_proto::{id::DeviceId, profile::Harness};
 use std::collections::BTreeSet;
 
@@ -17,8 +18,15 @@ pub(super) fn fit(step: &mut Step) -> Result<()> {
     Ok(store::forget(step.tx(), &gone)?)
 }
 
+fn has_new_connectors(before: &State, now: &State) -> bool {
+    let its = |state: &State, id| state.connectors.get(id).map(|it| it.server.clone());
+    let mut all = now.connectors.keys();
+    all.any(|id| its(before, id) != its(now, id))
+}
+
 pub(super) struct Went {
     are_new_settings: bool,
+    has_new_connectors: bool,
     gone: Gone,
     had_agents: Vec<(DeviceId, Harness)>,
     were_suspended: BTreeSet<DeviceId>,
@@ -36,6 +44,7 @@ impl Went {
         let gone = Gone::of(&core.index, next);
         Self {
             are_new_settings: settings.is_some(),
+            has_new_connectors: has_new_connectors(before, next),
             had_agents: core.agents_of(&gone.profiles),
             gone,
             were_suspended: suspended(before),
@@ -73,6 +82,9 @@ impl Gateway {
             }
             self.0.builds_changed.notify_one();
             self.0.agents_wanted.notify_one();
+        }
+        if went.has_new_connectors {
+            self.look_for_added_icons(core);
         }
         core.keep_new_keys();
         core.forget_unused_keys();

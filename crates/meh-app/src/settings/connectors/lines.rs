@@ -12,7 +12,7 @@ use meh_client::{
     connectors::{Row as Connector, Shown},
     sidebar::Page,
 };
-use meh_link::shared::Op;
+use meh_link::api::connectors::RemoveConnector;
 use meh_proto::id::ConnectorId;
 use std::{cell::Cell, rc::Rc};
 
@@ -301,7 +301,7 @@ impl Shell {
                 let its = &mut shell.fields.connectors;
                 its.just_added.retain(|(new, _)| *new != id);
                 if shell.hub.read(cx).index.state.connectors.contains_key(&id) {
-                    shell.change(Op::ConnectorGone { id }, cx);
+                    shell.change(RemoveConnector { connector: id }, cx);
                 }
                 match beside {
                     Some(beside) => shell.stand_at(beside, window, cx),

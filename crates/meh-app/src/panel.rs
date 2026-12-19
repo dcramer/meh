@@ -51,12 +51,10 @@ use meh_client::{
     words,
 };
 use meh_extensions::{Call, Extension, Say, ours};
-use meh_link::{
-    api::{
-        OnScreen, ThreadCommand,
-        usage::{GetThreadUsage, ThreadUsed},
-    },
-    shared::Op,
+use meh_link::api::{
+    OnScreen, ThreadCommand,
+    settings::Change,
+    usage::{GetThreadUsage, ThreadUsed},
 };
 use meh_proto::{
     content::Block,
@@ -1109,11 +1107,16 @@ impl Shell {
             Say::Keep { keep } => self.tell(thread, ThreadCommand::Note { by, note: keep }, cx),
             Say::Choose { choice } => {
                 let threads = &self.hub.read(cx).index.threads;
-                let Some(id) = threads.get(&thread).map(|it| it.project) else {
+                let Some(project) = threads.get(&thread).map(|it| it.project) else {
                     return;
                 };
                 let choice = (!choice.is_null()).then_some(choice);
-                self.change(Op::ProjectChoice { id, by, choice }, cx);
+                let choice = Change::ProjectChoice {
+                    project,
+                    by,
+                    choice,
+                };
+                self.change(choice, cx);
             }
             Say::Start { title, text, keep } => {
                 let notes = (!keep.is_null()).then_some((by, keep));

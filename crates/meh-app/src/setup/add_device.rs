@@ -21,10 +21,14 @@ use meh_desktop::{
     wsl,
 };
 use meh_link::{
-    api::{NewCode, WorkerInfo},
+    api::{
+        NewCode, WorkerInfo,
+        members::RemoveDevice,
+        settings::{self, Change, Named},
+    },
     client,
     pairing::{Code, DeviceKind},
-    shared::{Device, Op, Where},
+    shared::{Device, Where},
 };
 use meh_proto::id::DeviceId;
 use std::{
@@ -1251,29 +1255,30 @@ impl Shell {
         let Some(old) = devices.get(&before).cloned() else {
             return;
         };
-        self.change(Op::DeviceGone { id: before }, cx);
-        let (name, group) = (old.name, old.group);
-        self.change(Op::DeviceName { id: new, name }, cx);
-        self.change(Op::DeviceGroup { id: new, group }, cx);
-        self.change(
-            Op::DeviceThreads {
-                id: new,
-                on: !old.no_threads,
-            },
-            cx,
-        );
-        let most = old.most_turns;
-        self.change(Op::DeviceTurns { id: new, most }, cx);
-        for tag in old.tags {
-            self.change(
-                Op::DeviceTag {
-                    id: new,
-                    tag,
-                    on: true,
-                },
-                cx,
-            );
-        }
+        self.change(RemoveDevice { device: before }, cx);
+        let name = Change::Name {
+            of: Named::Device(new),
+            name: old.name,
+        };
+        let group = Change::Group {
+            of: settings::Grouped::Device(new),
+            group: old.group,
+        };
+        let threads = Change::DeviceThreads {
+            device: new,
+            on: !old.no_threads,
+        };
+        let turns = Change::DeviceTurns {
+            device: new,
+            most: old.most_turns,
+        };
+        let tags = old.tags.into_iter().map(|tag| Change::DeviceTag {
+            device: new,
+            tag,
+            on: true,
+        });
+        self.change(vec![name, group, threads, turns], cx);
+        tags.for_each(|tag| self.change(tag, cx));
     }
 
     pub fn show_joined(&mut self, device: DeviceId, window: &mut Window, cx: &mut Context<Self>) {

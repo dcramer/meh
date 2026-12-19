@@ -53,10 +53,10 @@ part of this API.
 | --- | --- | --- |
 | `unreadable` | 400 | The gateway can't read the request. It may be older than your client |
 | `bad_code` | 400 | That isn't a pairing code |
-| `change_refused` | 400 | The change was refused. `error` says why |
+| `change_refused` | 400 | Only from `/v1/changes`: the gateway can't take that change. `error` says why |
 | `signed_out` | 401 | The token is missing or has run out. Sign in again |
 | `not_paired` | 403 | This device isn't paired, or was removed. Pair again, as a new device |
-| `bad_signature` | 403 | The change's signature is wrong |
+| `bad_signature` | 403 | Only from `/v1/changes`: the change's signature is wrong |
 | `wrong_code` | 403 | The pairing code didn't match |
 | `unknown_request` | 404 | No such request in this release |
 | `no_thread` | 404 | No such thread |
@@ -65,6 +65,7 @@ part of this API.
 | `refused` | 409 | The device said no. `error` says why |
 | `device_too_old` | 409 | The device needs a newer `mehd` for this |
 | `already_set_up` | 409 | That computer is paired already, as another device |
+| `gone` | 410 | What you want to change was removed |
 | `code_over` | 410 | The pairing code was used, or has run out |
 | `too_large` | 413 | The request is bigger than the gateway takes |
 | `moved` | 421 | Another device is the gateway now. `moved` says which |
@@ -85,6 +86,7 @@ These are there so far:
 | `PUT /v2/threads/{thread}/model` | `choice` | 204 |
 | `PUT /v2/threads/{thread}/title` | `title` | 204 |
 | `PUT /v2/threads/{thread}/pinned` | `pinned` | 204 |
+| Everything under [Settings](#settings) | | 204 |
 | `GET /v2/usage?since=…` | | [What was used](#usage) |
 | `GET /v2/threads/{thread}/usage` | | [What one thread used](#usage) |
 | `GET /v2/connectors/{connector}/calls?most=…` | | [What agents did with a connector](#a-connectors-calls) |
@@ -101,7 +103,8 @@ A gateway that doesn't have one yet says `unknown_request`. What's different fro
 - **An error is [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)**, with the type `application/problem+json`:
   `{"type": "about:blank", "title": "Not Found", "status": 404, "detail": "no such thread", "code": "no_thread"}`. The
   codes are those above, and `detail` is the sentence to show. `moved` is there too when another device is the gateway.
-- **A request has at most 16 KB,** and `too_large` says it had more.
+- **A request has at most 16 KB,** and `too_large` says it had more. Settings, servers and connectors can have 64 KB, and
+  an extension 400 KB.
 - **It's done even if you hang up** before the reply.
 - **A device gets 2 minutes** to do what it's asked about a thread. Then it's `too_slow`. That goes for `choose`,
   `rename` and `pin` under `/v1` too.
@@ -197,7 +200,7 @@ nothing for 40. After it:
 
 | `news` | Has |
 | --- | --- |
-| `state` | `state`, `newest`: all of the shared settings |
+| `state` | `state`: all of the shared settings |
 | `thread` | `thread`, `listed`: a thread is new or changed. |
 | `thread_gone` | `thread` |
 | `worker` | `worker`, `info`: a device came, went, or changed |
@@ -463,31 +466,71 @@ A device with an older `mehd` has no moments and no threads. Its worker sends ne
 
 ## Settings
 
-`POST /v1/changes` takes a list of signed changes to the shared settings: projects, profiles
-and devices. Each is `{"change", "signature"}`. `change` is JSON **as a string**, because the
-signature covers its exact bytes:
+`POST /v2/settings` changes settings that have one value: names, groups, tags, what's on. It takes 1 to 50 changes, in
+order:
 
 ```json
-{"stamp": {"ms": 1780000000000, "count": 0, "device": "01K…"}, "set": "project", "id": "01K…", "name": "web-app"}
+{"changes": [
+  {"type": "name", "of": {"project": "01K…"}, "name": "web-app"},
+  {"type": "group", "of": {"project": "01K…"}, "group": "Work"}
+]}
 ```
 
-Sign `meh change v1`, a zero byte, and the string. Every kind of change is an `Op` in
-[`shared.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-link/src/shared.rs).
+They happen whole or not at all. If one is refused, none of them is made, and `detail` says why. The code `gone`
+means that what it's about was removed.
 
-The newest change to a thing wins, whatever order they arrive in. So your stamp has to be newer than
-`newest` in the index: use the later of your clock and its `ms`, and if that's its `ms`, a `count`
-one higher. More than 5 minutes ahead of the gateway's clock is refused. A gateway that restarted only
-remembers when extensions were removed, so for anything else the first change to arrive is taken.
+| `type` | Has |
+| --- | --- |
+| `name` | `of`: a `device`, `project`, `profile` or `connector`, with its ID. `name`: 1 to 80 characters |
+| `group` | `of`: the same, or `skills` with a repository. `group`, or `null` for none |
+| `device_tag` | `device`, `tag`, and `on`: whether it has it |
+| `device_threads` | `device`, and `on`: whether threads run there |
+| `device_turns` | `device`, and `most`: how many agents run at once, 1 to 100. `null` lets meh decide |
+| `project_setup` | `project`, and `setup`: how its worktrees are set up |
+| `project_choice` | `project`, `by`: an extension, and its `choice` |
+| `turn_extension` | `extension`, and `on` |
+| `remove_extension` | `extension` |
+| `pick_skills` | `repository`, such as `acme/skills`, and `picked`. It's added if it isn't there |
+| `remove_skills` | `repository` |
+| `diagnostics` | `diagnostics` |
+| `automatic_updates` | `on` |
 
-You can only send changes your own device signed.
+Everything else that changes settings is a request of its own:
 
-A list happens whole or not at all: if one change in it is refused or can't be saved, none of them
-is made. Then you can send the same list again.
+| Request | Has | Does |
+| --- | --- | --- |
+| `POST /v2/devices/{device}/suspend` | | [Suspends](/docs/pairing/) another device |
+| `POST /v2/devices/{device}/resume` | `since_ms` | Lets it in again |
+| `POST /v2/devices/{device}/questions/{question}/settle` | `since_ms` | Answers a question about another device, such as `joined`: it's yours |
+| `DELETE /v2/devices/{device}` | | Removes a device |
+| `POST /v2/leave` | | Removes the device that asks. Any may, but the gateway itself and a suspended one |
+| `DELETE /v2/projects/{project}` | | Removes a project |
+| `PUT /v2/projects/{project}/servers/{name}` | `server` | Adds or changes an MCP server that only this project has |
+| `DELETE /v2/projects/{project}/servers/{name}` | | Removes it |
+| `DELETE /v2/profiles/{profile}` | | Removes a profile |
+| `POST /v2/connectors` | `connector`, `name`, `server`, `group` | Adds a connector. You make up its ID |
+| `PUT /v2/connectors/{connector}/server` | `server` | Changes where it is, or which keys it takes |
+| `DELETE /v2/connectors/{connector}` | | Removes it |
+| `POST /v2/extensions` | `extension`, `package` | Adds an extension, or replaces it |
+
+All of them answer 204, and are for clients that manage things. A phone can only leave. The fields are in
+[`meh-link/src/api`](https://github.com/dcramer/meh/tree/main/crates/meh-link/src/api).
+
+Send one again if you got no answer: it says what should be so. Wait for the answer before you send the next one, so they
+arrive in order. The one that arrives last wins, also over what someone else changed in between.
+
+`since_ms` is optional, and says which suspension or question you mean, by when it began. With it, you can't undo a newer
+one that you haven't seen: that's `refused`.
+
+#### Signed changes
+
+`POST /v1/changes` is how clients did this before, with a signature and a date on each change. A gateway still takes them
+from older clients, until `/v1` goes. Don't use it for anything new.
 
 ### Adding projects and accounts
 
 Say what to add, and the gateway decides the rest: whether you have it already, what it's called, and which
-[group](/docs/profiles/#keeping-work-and-personal-apart) it joins. Nothing here is signed. For clients only.
+[group](/docs/profiles/#keeping-work-and-personal-apart) it joins. For clients only.
 
 | Request | Answers |
 | --- | --- |

@@ -162,9 +162,13 @@ fn what_failed(its: &ConnectorUse) -> String {
 mod tests {
     use super::*;
     use meh_link::{
+        api::{
+            connectors::AddConnector,
+            settings::{Change, Grouped},
+        },
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
-        shared::{McpServer, Op},
+        shared::{McpServer, Project},
     };
     use meh_proto::id::ProjectId;
 
@@ -186,12 +190,18 @@ mod tests {
                 sign_in: false,
             };
             let name = "Linear".to_owned();
-            index.state.apply(Op::Connector { id, name, server });
-            let project = Op::Project {
-                id: ProjectId::made_at(1),
-                name: "api".into(),
+            let linear = AddConnector {
+                connector: id,
+                name,
+                server,
+                group: None,
             };
-            index.state.apply(project);
+            let project = Project {
+                name: "api".into(),
+                ..Project::default()
+            };
+            index.state.projects.insert(ProjectId::made_at(1), project);
+            index.state.show(&linear, 1).unwrap();
             Self { index, id }
         }
 
@@ -203,7 +213,7 @@ mod tests {
                 name: name.into(),
                 kind: DeviceKind::Computer,
             };
-            self.index.state.apply(Op::Device { device });
+            self.index.state.add_device(device);
             let info = WorkerInfo {
                 online,
                 projects: self.index.state.projects.keys().copied().collect(),
@@ -323,10 +333,12 @@ mod tests {
         let atlas = bench.add("atlas", true, Some(worked(0)));
         let forge = bench.add("forge", true, None);
         let group = Some("Work".to_owned());
+        let of = Grouped::Device(atlas);
         bench
             .index
             .state
-            .apply(Op::DeviceGroup { id: atlas, group });
+            .show(&Change::Group { of, group }, 1)
+            .unwrap();
         let names = |bench: &Bench| {
             let all = bench.shown(None).into_iter();
             all.map(|[name, ..]| name).collect::<Vec<_>>()

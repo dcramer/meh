@@ -1,0 +1,137 @@
+#[cfg(test)]
+mod tests;
+
+use super::State;
+use crate::seen;
+use meh_proto::{
+    hlc::Stamp,
+    id::{ConnectorId, DeviceId, ProfileId, ProjectId},
+};
+use std::collections::BTreeMap;
+
+const LONGEST_NAME: usize = 80;
+const MOST_OF_A_KIND: usize = 500;
+
+pub trait Setting {
+    fn apply(&self, state: &mut State, now_ms: u64) -> Result<(), CantSet>;
+
+    fn describe(&self, state: &State) -> String;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum CantSet {
+    #[error("that {0} was removed")]
+    Gone(&'static str),
+    #[error("{0}")]
+    Refused(String),
+}
+
+impl CantSet {
+    pub(crate) fn because(why: impl Into<String>) -> Self {
+        Self::Refused(why.into())
+    }
+
+    pub fn is_for_chats() -> Self {
+        Self::because("that's where meh keeps chats, so it can't be changed")
+    }
+}
+
+pub(crate) fn there<'a, K: Ord, V>(
+    all: &'a mut BTreeMap<K, V>,
+    id: &K,
+    what: &'static str,
+) -> Result<&'a mut V, CantSet> {
+    all.get_mut(id).ok_or(CantSet::Gone(what))
+}
+
+pub(crate) fn has_room(there_are: usize, what: &str) -> Result<(), CantSet> {
+    if there_are < MOST_OF_A_KIND {
+        return Ok(());
+    }
+    let why = format!("You can have {MOST_OF_A_KIND} {what} at most.");
+    Err(CantSet::Refused(why))
+}
+
+pub(crate) fn named(typed: &str) -> Result<String, CantSet> {
+    let name = seen::on_one_line(typed);
+    if name.is_empty() {
+        return Err(CantSet::because("Type a name."));
+    }
+    if name.chars().count() > LONGEST_NAME {
+        let why = format!("A name can have {LONGEST_NAME} letters at most.");
+        return Err(CantSet::Refused(why));
+    }
+    Ok(name)
+}
+
+pub(crate) fn put_in(what: &str, group: Option<&str>) -> String {
+    match group {
+        Some(group) => format!("put {what} in the group {group}"),
+        None => format!("took {what} out of its group"),
+    }
+}
+
+fn name_or_id<K: Ord + ToString, V>(
+    all: &BTreeMap<K, V>,
+    id: &K,
+    name: impl Fn(&V) -> &String,
+) -> String {
+    let its = all.get(id).map(|it| name(it).clone());
+    its.unwrap_or_else(|| id.to_string())
+}
+
+impl State {
+    pub fn device_name(&self, id: DeviceId) -> String {
+        name_or_id(&self.devices, &id, |it| &it.name)
+    }
+
+    pub fn project_name(&self, id: ProjectId) -> String {
+        name_or_id(&self.projects, &id, |it| &it.name)
+    }
+
+    pub fn profile_name(&self, id: ProfileId) -> String {
+        name_or_id(&self.profiles, &id, |it| &it.name)
+    }
+
+    pub fn connector_name(&self, id: ConnectorId) -> String {
+        name_or_id(&self.connectors, &id, |it| &it.name)
+    }
+
+    pub fn show(&mut self, setting: &(impl Setting + ?Sized), now_ms: u64) -> Result<(), CantSet> {
+        setting.apply(self, now_ms)?;
+        self.share_connectors();
+        Ok(())
+    }
+
+    pub fn remove_device(&mut self, id: DeviceId) {
+        self.devices.remove(&id);
+    }
+
+    pub fn remove_project(&mut self, id: ProjectId) {
+        self.projects.remove(&id);
+    }
+
+    pub fn remove_profile(&mut self, id: ProfileId) {
+        self.profiles.remove(&id);
+    }
+
+    pub fn remove_connector(&mut self, id: ConnectorId) {
+        self.connectors.remove(&id);
+    }
+
+    pub fn remove_extension(&mut self, id: &str, now_ms: u64) {
+        let mut was_there = self.extensions.remove(id).is_some();
+        for project in self.projects.values_mut() {
+            was_there |= project.choices.remove(id).is_some();
+        }
+        if !was_there {
+            return;
+        }
+        let last = self.extensions_gone.values().max();
+        let last = last.filter(|last| last.ms >= now_ms);
+        let (ms, count) = last.map_or((now_ms, 0), |last| (last.ms, last.count + 1));
+        let device = DeviceId::made_at(now_ms);
+        let gone = Stamp { ms, count, device };
+        self.extensions_gone.insert(id.to_owned(), gone);
+    }
+}

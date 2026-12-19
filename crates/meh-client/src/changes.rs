@@ -1,7 +1,8 @@
+use crate::settings::Wanted;
 use meh_link::{
     api::{Index, Listed, SuggestionAct, ThreadCommand, UnsavedFolder, family, read_with},
     notification::{ForNotifications, Notifications},
-    shared::{Op, State},
+    shared::State,
 };
 use meh_proto::{
     event::{Archived, Event, EventKind, TurnEnd},
@@ -19,7 +20,7 @@ pub enum Change {
         thread: ThreadId,
         command: ThreadCommand,
     },
-    Settings(Vec<Op>),
+    Settings(Wanted),
     Notifications(ForNotifications),
 }
 
@@ -136,7 +137,7 @@ impl Real {
 
     fn lay(&mut self, index: &mut Index, change: &Change, at_ms: u64) -> bool {
         match change {
-            Change::Settings(ops) => self.set(index, ops),
+            Change::Settings(wanted) => self.set(index, wanted, at_ms),
             Change::Notifications(ForNotifications::Seen) => self.see(index, at_ms),
             Change::Notifications(ForNotifications::Read { ids }) => {
                 self.read_these(index, ids, at_ms)
@@ -152,14 +153,9 @@ impl Real {
         }
     }
 
-    fn set(&mut self, index: &mut Index, ops: &[Op]) -> bool {
+    fn set(&mut self, index: &mut Index, wanted: &Wanted, at_ms: u64) -> bool {
         let mut state = index.state.clone();
-        for op in ops {
-            if state.has(op) {
-                state.apply(op.clone());
-            }
-        }
-        if state == index.state {
+        if wanted.show(&mut state, at_ms).is_err() || state == index.state {
             return false;
         }
         let before = std::mem::replace(&mut index.state, state);
@@ -466,6 +462,7 @@ impl Change {
 mod tests {
     use super::*;
     use crate::sidebar::tests::Bench;
+    use meh_link::api::settings::{self, Named};
     use meh_link::notification::{Happened, Notification};
     use meh_proto::event::ModelChoice;
     use meh_testing::Pretend as _;
@@ -760,16 +757,15 @@ mod tests {
         let project = bench.project;
         let mut app = App::new(bench);
         let named = |id, name: &str| {
-            Change::Settings(vec![Op::Project {
-                id,
-                name: name.into(),
-            }])
+            let of = Named::Project(id);
+            let name = name.into();
+            Change::Settings(settings::Change::Name { of, name }.into())
         };
         let new = meh_proto::id::ProjectId::made_at(77);
         let added = app.shown.add(named(new, "x"), NOW);
         assert_eq!(added, None);
         let number = app.shown.add(named(project, "site"), NOW);
-        let off = Change::Settings(vec![Op::AutomaticUpdates { on: false }]);
+        let off = Change::Settings(settings::Change::AutomaticUpdates { on: false }.into());
         app.shown.add(off, NOW).unwrap();
         assert_eq!(app.shown.state.projects[&project].name, "site");
         app.shown.forget(number.unwrap());

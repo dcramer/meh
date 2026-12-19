@@ -1,9 +1,6 @@
-use super::{Core, Gateway, Result, following::Wake, save::While, together::reports};
+use super::{Core, Gateway, Keep, Result, following::Wake, save::While, together::reports};
 use crate::{log_error, now_ms};
-use meh_link::{
-    api::{Listed, News, Report, ThreadCommand, ThreadNews, WorkerInfo, order},
-    shared::Op,
-};
+use meh_link::api::{Listed, News, Report, ThreadCommand, ThreadNews, WorkerInfo, order};
 use meh_proto::{
     id::{DeviceId, ProfileId, ThreadId},
     quota::Reading,
@@ -175,9 +172,14 @@ impl Gateway {
         });
         self.ask_for_new_tools(core);
         for (id, remote) in remotes {
-            let remote = Some(remote);
-            let known = vec![Op::ProjectRemote { id, remote }];
-            self.decide(core, While::ItMoves, known)?;
+            core.save(While::ItMoves, Keep::ForSure, |step| {
+                step.edit(|state| {
+                    if let Some(project) = state.projects.get_mut(&id) {
+                        project.remote = Some(remote);
+                    }
+                    Ok(())
+                })
+            })?;
         }
         Ok(())
     }

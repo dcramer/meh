@@ -1,11 +1,16 @@
 use crate::gateway::{
-    components::{connectors, skills, threads, usage},
-    shared::api::Routes,
+    components::{agents, connectors, extensions, members, projects, skills, threads, usage},
+    shared::{api::Routes, settings},
 };
 
 pub fn routes() -> Routes {
     Routes::default()
+        .and(agents::routes())
         .and(connectors::routes())
+        .and(extensions::routes())
+        .and(members::routes())
+        .and(projects::routes())
+        .and(settings::routes())
         .and(skills::routes())
         .and(threads::routes())
         .and(usage::routes())

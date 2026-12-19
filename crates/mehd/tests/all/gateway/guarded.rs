@@ -436,15 +436,9 @@ async fn whoever_is_at_the_gateway_answers_questions_and_sets_keys() {
     net.join("laptop", DeviceKind::App).await;
     let desktop = net.join("desktop", DeviceKind::App).await;
     assert!(net.is_new(&desktop));
-    let (own, newest) = (net.gateway.id(), net.gateway.index().newest.unwrap());
-    let mut clock = Clock::new(own);
-    clock.observe(newest, newest.ms).unwrap();
-    let change = Change {
-        stamp: clock.tick(newest.ms),
-        op: mine(&desktop),
-    };
-    let change = Signed::new(&change, net.gateway.key());
-    net.gateway.change(own, &[change]).unwrap();
+    let (own, newest) = (net.gateway.id(), net.gateway.index().newest);
+    let changes = Signed::all([mine(&desktop)], newest, own, net.gateway.key());
+    net.gateway.change(own, &changes).unwrap();
     assert!(!net.is_new(&desktop));
     let project = ProjectId::made_at(1);
     net.gateway

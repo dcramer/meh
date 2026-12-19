@@ -120,6 +120,21 @@ pub enum ClientError {
 
 type Result<T> = std::result::Result<T, ClientError>;
 
+impl ClientError {
+    pub fn is_no_answer(&self) -> bool {
+        match self {
+            Self::Unreachable { .. } | Self::Lost => true,
+            Self::Refused { code, .. } => {
+                matches!(
+                    code,
+                    ErrorCode::Moving | ErrorCode::Offline | ErrorCode::TooSlow
+                )
+            }
+            _ => false,
+        }
+    }
+}
+
 pub const USER_AGENT: &str = "meh/";
 pub const SYSTEM: &str = "meh-system";
 const CONNECT: Duration = Duration::from_secs(10);
@@ -130,6 +145,8 @@ const SLOWEST_WORK: Duration = Duration::from_secs(16 * 60);
 const SIGN_IN: Duration = Duration::from_secs(20);
 const BIG: usize = 256 * 1024;
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
+const TRIES_AGAIN: usize = 5;
+const BETWEEN_TRIES: Duration = Duration::from_secs(1);
 
 pub async fn can_reach(addresses: &[String]) -> bool {
     const REACH: Duration = Duration::from_secs(3);
@@ -589,6 +606,12 @@ impl Client {
             let code = ErrorCode::Unreadable;
             ClientError::Refused { code, message }
         })?;
+        if body.as_ref().is_some_and(|body| body.len() > E::MOST) {
+            return Err(ClientError::Refused {
+                code: ErrorCode::TooLarge,
+                message: format!("{} KB is the most it can be", E::MOST / 1024),
+            });
+        }
         let asks = Asks {
             method: E::METHOD,
             path: &path,
@@ -614,6 +637,16 @@ impl Client {
             Some(BeforeV2 { path, body }) => self.post(&path, &body).await,
             None => answer,
         }
+    }
+
+    pub async fn ask_again<E: Endpoint + Clone>(&self, asked: &E) -> Result<E::Answer> {
+        for _ in 0..TRIES_AGAIN {
+            match self.ask(asked.clone()).await {
+                Err(error) if error.is_no_answer() => tokio::time::sleep(BETWEEN_TRIES).await,
+                answer => return answer,
+            }
+        }
+        self.ask(asked.clone()).await
     }
 
     pub async fn tell_thread<T: DeserializeOwned>(

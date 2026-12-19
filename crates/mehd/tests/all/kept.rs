@@ -1,11 +1,12 @@
 use meh_link::{
     pairing::{Bytes, Introduction},
-    shared::{Change, Device, Op, Project},
+    shared::{Device, Project},
 };
 use meh_proto::{
     hlc::Stamp,
     id::{DeviceId, ProjectId},
 };
+use mehd::gateway::changes::{Change, Op};
 use rusqlite::{Connection, OpenFlags, params};
 use serde::de::DeserializeOwned;
 use std::{

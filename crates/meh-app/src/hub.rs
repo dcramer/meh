@@ -18,6 +18,7 @@ use meh_client::{
     notifications,
     outbox::{self, Outbox},
     reach::Reach,
+    settings::Wanted,
     usage::{Statistics, each_day_kept},
 };
 use meh_desktop::{
@@ -27,14 +28,13 @@ use meh_desktop::{
     wsl,
 };
 use meh_link::{
-    api::{News, ThreadCommand, Why},
+    api::{News, ThreadCommand, Why, members::SettleQuestion, settings::Change as Setting},
     client::Paired,
     concern::Concern,
     keys::DeviceKey,
     notification::ForNotifications,
     pairing::DeviceKind,
     release::VERSION,
-    shared::Op,
 };
 use meh_proto::id::{DeviceId, MessageId, QuestionId, ThreadId};
 use std::{
@@ -72,6 +72,12 @@ const COPIES: Limits = Limits {
 const INDEX_BYTES: u64 = 8 << 20;
 const INDEX_KEPT_EVERY: Duration = Duration::from_secs(20);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Said {
+    NotYet,
+    ItsMine,
+}
+
 pub struct Hub {
     folder: Folder,
     pub prefs: Prefs,
@@ -105,7 +111,7 @@ pub struct Hub {
     saving: Option<Task<()>>,
     notified: BTreeMap<Tag, Vec<ThreadId>>,
     used: Option<Instant>,
-    added_here: BTreeSet<DeviceId>,
+    added_here: BTreeMap<DeviceId, Said>,
     announced: Vec<Ask>,
     pub last_used: Option<WindowId>,
     pub answered_in: BTreeMap<QuestionId, WindowId>,
@@ -191,7 +197,7 @@ impl Hub {
             saving: None,
             notified: BTreeMap::new(),
             used: None,
-            added_here: BTreeSet::new(),
+            added_here: BTreeMap::new(),
             announced: vec![],
             last_used: None,
             answered_in: BTreeMap::new(),
@@ -454,6 +460,13 @@ impl Hub {
                 self.status = Status::Online;
                 (self.start_failed, self.gone_since) = (None, None);
                 self.tried = true;
+                if is_back && self.board.has_an_older_gateway() {
+                    self.answered = false;
+                    self.updates.tries_again();
+                    for said in self.added_here.values_mut() {
+                        *said = Said::NotYet;
+                    }
+                }
                 let crowd = &self.crowd;
                 self.board.hears(news);
                 self.board
@@ -701,21 +714,25 @@ impl Hub {
     }
 
     pub fn added_here(&mut self, device: DeviceId, cx: &mut Context<Self>) {
-        self.added_here.insert(device);
+        self.added_here.insert(device, Said::NotYet);
         self.follow_asks(cx);
     }
 
     fn follow_asks(&mut self, cx: &mut Context<Self>) {
+        let waits = self.board.has_an_older_gateway();
         let is_ours = |it: &Ask| {
-            it.about == About::Concern(Concern::Joined) && self.added_here.contains(&it.device)
+            let said = self.added_here.get(&it.device);
+            let is_ours = said.is_some_and(|said| waits || *said == Said::NotYet);
+            it.about == About::Concern(Concern::Joined) && is_ours
         };
         let (ours, open): (Vec<_>, Vec<_>) = self.asks().into_iter().partition(is_ours);
-        for it in &ours {
-            self.added_here.remove(&it.device);
-        }
-        if !ours.is_empty() {
-            let settled = |it: Ask| asks::settle(it.device, Concern::Joined);
-            self.change(ours.into_iter().map(settled).collect(), cx);
+        for it in ours.iter().filter(|_| !waits) {
+            self.added_here.insert(it.device, Said::ItsMine);
+            self.board.change_by_itself(SettleQuestion {
+                device: it.device,
+                question: Concern::Joined,
+                since_ms: None,
+            });
         }
         let is_open = |it: &Ask| open.iter().any(|its| its.tag() == it.tag());
         let workers = &self.board.index.workers;
@@ -758,8 +775,8 @@ impl Hub {
         }
     }
 
-    pub fn change(&mut self, ops: Vec<Op>, cx: &mut Context<Self>) {
-        self.board.change(ops);
+    pub fn change(&mut self, wanted: impl Into<Wanted>, cx: &mut Context<Self>) {
+        self.board.change(wanted);
         cx.notify();
     }
 
@@ -827,6 +844,7 @@ impl Hub {
                     cx.emit(HubEvent::Answered(answer));
                 }
                 Notice::SettingsAreBack => {
+                    self.show_only_real_updates();
                     self.follow_settings(cx);
                     self.follow_asks(cx);
                 }
@@ -872,7 +890,8 @@ impl Hub {
             });
             self.board.index.state.apply_to_reports();
         } else if !std::mem::replace(&mut self.answered, true) {
-            self.change(vec![Op::Diagnostics { diagnostics: ours }], cx);
+            let ours = Setting::Diagnostics { diagnostics: ours };
+            self.board.change_by_itself(ours);
         }
     }
 

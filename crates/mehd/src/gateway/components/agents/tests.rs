@@ -1,13 +1,14 @@
 use super::*;
-use crate::gateway::bench::{Bench, allow, project};
+use crate::gateway::{
+    bench::{Bench, allow, project},
+    changes::{Op, Signed},
+};
 use meh_link::{
     api::{Report, WorkerInfo, agents::Models},
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
-    shared::{self, Op, Signed},
 };
 use meh_proto::{
-    hlc::Clock,
     id::ProjectId,
     profile::{Account, Harness},
 };
@@ -248,11 +249,7 @@ fn a_device_speaks_only_for_profiles_it_could_use() {
         id: worker,
         group: group("Work"),
     };
-    let mut clock = Clock::new(app);
-    let groups = [home, work].map(|op| {
-        let stamp = clock.tick(crate::now_ms());
-        Signed::new(&shared::Change { stamp, op }, &key)
-    });
+    let groups = Signed::all([home, work], None, app, &key);
     gateway.change(app, &groups).unwrap();
     let of = || list("1.0.0", [usual("big")]);
     office.says(worker, [(theirs, of()), (ProfileId::made_at(9), of())]);

@@ -1,18 +1,18 @@
 use crate::{
     config::{self, Config, Role},
-    door, now_ms,
+    door,
     problem::{Exit, Problem, Result},
 };
 use meh_link::{
     answer::Request,
-    api::{ErrorCode, Index, WorkerCommand},
+    api::{Endpoint, ErrorCode, Index, WorkerCommand},
     client::{Client, ClientError, Paired, Stream},
     keys::DeviceKey,
     pairing::{Bytes, DeviceKind},
-    shared::{Change, Device, Op, Signed},
+    shared::Device,
     tls::GatewayCertificate,
 };
-use meh_proto::{hlc::Clock, id::DeviceId};
+use meh_proto::id::DeviceId;
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{
     path::{Path, PathBuf},
@@ -251,11 +251,8 @@ impl Reach {
         self.told(self.client.tell_worker(worker, &request.into()).await)
     }
 
-    pub async fn change(&self, op: Op) -> Result<()> {
-        let mut clock = Clock::resume(self.way.paired.device, self.index.newest);
-        let stamp = clock.tick(now_ms());
-        let signed = Signed::new(&Change { stamp, op }, self.client.key());
-        self.post("/v1/changes", &[signed]).await
+    pub async fn change<E: Endpoint<Answer = ()> + Clone>(&self, asked: E) -> Result<()> {
+        self.told(self.client.ask_again(&asked).await)
     }
 
     pub fn device_name(&self, id: DeviceId) -> String {

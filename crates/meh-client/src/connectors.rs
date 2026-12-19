@@ -478,8 +478,8 @@ pub fn free_name(index: &Index, just_added: &[(ConnectorId, Connector)], name: &
 mod tests {
     use super::*;
     use meh_link::{
-        api::{ConnectorSignIn, WorkerInfo},
-        shared::{Op, Project},
+        api::{ConnectorSignIn, WorkerInfo, connectors::AddConnector},
+        shared::Project,
     };
     use meh_proto::id::ProjectId;
 
@@ -815,11 +815,13 @@ mod tests {
 
         let id = ConnectorId::made_at(1);
         let name = "Linear".to_owned();
-        index.state.apply(Op::Connector {
-            id,
+        let linear = AddConnector {
+            connector: id,
             name,
             server: evil,
-        });
+            group: None,
+        };
+        index.state.show(&linear, 1).unwrap();
         let row = rows(&index).swap_remove(0);
         assert_eq!(row.leads_to.as_str(), "mcp.linear.app.evil.example");
         assert_eq!(

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::{convert::Infallible, fmt, str::FromStr};
 
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
@@ -21,6 +22,22 @@ impl Concern {
             Self::Outdated => "outdated",
             Self::Unknown => "unknown",
         }
+    }
+}
+
+impl fmt::Display for Concern {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+impl FromStr for Concern {
+    type Err = Infallible;
+
+    fn from_str(name: &str) -> Result<Self, Infallible> {
+        let known = [Self::Joined, Self::CopiedKey, Self::Outdated];
+        let known = known.into_iter().find(|it| it.name() == name);
+        Ok(known.unwrap_or(Self::Unknown))
     }
 }
 

@@ -1,7 +1,8 @@
 use super::{
-    Core, Gateway, GatewayError, Result,
+    Core, Gateway, GatewayError, Keep, Result,
     base::work::Still,
     pairing::another_name,
+    save::While,
     secret,
     shared::{access::Moving, settings::StagedSettings},
     store,
@@ -11,7 +12,6 @@ use meh_link::{
     api::{Expected, Lent, Moved, News, Scope, order},
     pairing::{Bytes, DeviceKind, Introduction},
     release::Version,
-    shared::Op,
 };
 use meh_proto::id::DeviceId;
 use std::{
@@ -164,11 +164,35 @@ impl Gateway {
         let name = device.name.clone();
         let mut with_it = StagedSettings::new(&core.settings);
         with_it.edit(|state| {
-            state.apply(Op::Device { device });
+            state.add_device(device);
             Ok(())
         })?;
         let database = core.store.copy_with(&self.0.folder, with_it)?;
         Ok((name, Bytes(database)))
+    }
+
+    pub fn is_at(&self, addresses: Vec<String>) -> Result<()> {
+        let certificate = Bytes(self.certificate().fingerprint().to_vec());
+        let its = meh_link::shared::Gateway {
+            addresses,
+            certificate,
+        };
+        self.leads_to(self.0.own, Some(its))
+    }
+
+    pub fn isnt_the_gateway(&self, before: DeviceId) -> Result<()> {
+        self.leads_to(before, None)
+    }
+
+    fn leads_to(&self, id: DeviceId, its: Option<meh_link::shared::Gateway>) -> Result<()> {
+        self.core().save(While::ItMoves, Keep::ForSure, |step| {
+            step.edit(|state| {
+                if let Some(device) = state.devices.get_mut(&id) {
+                    device.gateway = its;
+                }
+                Ok(())
+            })
+        })
     }
 
     pub fn hold(&self, name: &str) -> Result<()> {

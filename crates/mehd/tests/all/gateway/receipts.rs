@@ -107,7 +107,8 @@ async fn a_copied_key_is_noticed_and_still_let_in() {
         .unwrap();
     assert!(!net.is_asked_about(&paired), "that was the answer");
     let device = net.gateway.index().state.devices[&id].clone();
-    assert_eq!(device.suspended, suspended, "it still says why");
+    let its = device.suspended.unwrap();
+    assert_eq!(its.why, why, "it still says why");
     let suspended = None;
     net.gateway
         .set(Op::DeviceSuspended { id, suspended })

@@ -3,7 +3,7 @@ use super::{
         STEPS, Store,
         from_changes::{
             self,
-            tests::{OLD, loaded},
+            tests::{OLD, what_the_old_one_came_to},
         },
         open,
     },
@@ -125,7 +125,7 @@ impl House {
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
         assert_eq!(version, 12, "{at}");
-        assert_eq!(loaded(&db).state(), &before(), "{at}");
+        assert_eq!(install(&db), install(&old_database()), "{at}");
         assert_eq!(changes(&db), changes(&old_database()), "{at}");
         assert_eq!(fs::read(self.file("mehd")).unwrap(), b"the old one");
         assert_eq!(Trial::resume(&self.home), None);
@@ -153,7 +153,12 @@ fn old_database() -> Connection {
 }
 
 fn before() -> State {
-    loaded(&old_database()).state().clone()
+    what_the_old_one_came_to()
+}
+
+fn install(db: &Connection) -> String {
+    let its = db.query_row("SELECT id FROM install", [], |row| row.get(0));
+    its.unwrap()
 }
 
 fn changes(db: &Connection) -> Vec<(String, String, Vec<u8>)> {

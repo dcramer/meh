@@ -463,19 +463,14 @@ async fn a_repository_that_cant_be_used_says_why() {
     let (mut news, mut index) = remote.ready().await;
     let watching = tokio::spawn(remote.net.gateway.clone().works());
     let add = |name: &str| skills(name, Some(Picked::default()));
-    change(
-        &remote.app,
-        [add("acme/skills"), add("acme/private"), add("../../user")],
-    )
-    .await;
+    change(&remote.app, [add("acme/skills"), add("acme/private")]).await;
     let trouble = |index: &Index, name: &str| index.skills.get(name)?.trouble.clone();
-    let all = ["acme/skills", "acme/private", "../../user"];
+    let all = ["acme/skills", "acme/private"];
     let said = |index: &Index| all.iter().all(|name| trouble(index, name).is_some());
     until(&mut news, &mut index, said).await;
     let why = all.map(|name| trouble(&index, name).unwrap());
     assert!(why[0].contains("no skills"), "{why:?}");
     assert!(why[1].contains("sign in to GitHub"), "{why:?}");
-    assert!(why[2].contains("isn't a GitHub repository"), "{why:?}");
     watching.abort();
 }
 

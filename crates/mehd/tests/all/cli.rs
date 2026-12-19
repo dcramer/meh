@@ -5,8 +5,8 @@ use meh_link::{
     keys::DeviceKey,
     pairing::DeviceKind,
     problem::Reason,
-    shared::Op,
 };
+use mehd::gateway::changes::Op;
 use serde_json::{Value, json};
 use std::{os::unix::fs::PermissionsExt, path::PathBuf};
 

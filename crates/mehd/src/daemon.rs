@@ -28,7 +28,6 @@ use meh_link::{
     notice::Notice,
     pairing::Code,
     release::{KEYS, VERSION, Version},
-    shared::Op,
 };
 use meh_proto::profile::Harness;
 use serde_json::{Value, json};
@@ -543,13 +542,7 @@ async fn listen_on(
         .get(&gateway.id())
         .and_then(|device| device.gateway.as_ref());
     if own.is_none_or(|own| own.addresses != reachable) {
-        let certificate = meh_link::pairing::Bytes(gateway.certificate().fingerprint().to_vec());
-        let gateway_id = gateway.id();
-        gateway.set(Op::Gateway {
-            id: gateway_id,
-            addresses: reachable,
-            certificate,
-        })?;
+        gateway.is_at(reachable)?;
     }
     Ok(())
 }

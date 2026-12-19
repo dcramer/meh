@@ -20,7 +20,6 @@ use meh_link::{
     listen,
     pairing::Bytes,
     pretend,
-    shared::Op,
     tls::GatewayCertificate,
 };
 use meh_proto::id::DeviceId;
@@ -220,12 +219,8 @@ pub async fn settle_in(gateway: &Gateway, home: &Home, before: &Before) -> bool 
     });
     log_error("couldn't save that this is the gateway", saved);
     trial::forget_gateway_once_it_works(home);
-    let gone = Op::Gateway {
-        id: before.paired.gateway,
-        addresses: vec![],
-        certificate: Bytes(vec![]),
-    };
-    log_error("couldn't note who the gateway is", gateway.set(gone));
+    let noted = gateway.isnt_the_gateway(before.paired.gateway);
+    log_error("couldn't note who the gateway is", noted);
     true
 }
 

@@ -12,10 +12,14 @@ use meh_client::{
     said::Said,
 };
 use meh_link::{
-    api::{Index, News, StartThread, ThreadCommand},
+    api::{
+        Index, News, StartThread, ThreadCommand,
+        members::{ResumeDevice, SuspendDevice},
+        settings::{Change, Named},
+    },
     client::Paired,
     keys::DeviceKey,
-    shared::Where,
+    shared::{Setup, Where},
 };
 use meh_proto::{
     content::{Block, Data},
@@ -789,4 +793,171 @@ fn what_another_outbox_left_is_taken_over_and_never_sent_twice() {
     assert_eq!(driven.board.change_unsent(&send), Some(Changed::Stays));
     driven.until("it arrives", |_| atlas.told(thread).len() == 4);
     assert_eq!(atlas.told(thread)[3], "And the site");
+}
+
+fn at_a_board(atlas: &Atlas) -> Driven<'_> {
+    let App { link, home, .. } = App::new(atlas);
+    let mut driven = Driven::open(atlas, link, &home);
+    driven.until("it's online", |it| {
+        it.board.index.state.projects.contains_key(&atlas.project)
+    });
+    driven
+}
+
+fn named(atlas: &Atlas, name: &str) -> Change {
+    Change::Name {
+        of: Named::Project(atlas.project),
+        name: name.into(),
+    }
+}
+
+fn its_name(atlas: &Atlas, index: &Index) -> Option<String> {
+    let project = index.state.projects.get(&atlas.project);
+    project.map(|project| project.name.clone())
+}
+
+#[test]
+fn settings_changed_offline_show_at_once_and_go_in_order_when_its_back() {
+    let atlas = Atlas::new();
+    let mut driven = at_a_board(&atlas);
+    atlas.cut_off();
+    driven.until("it's offline", |it| !it.is_online);
+    for name in ["web", "site", "docs"] {
+        driven.board.change(named(&atlas, name));
+        let shown = its_name(&atlas, &driven.board.index);
+        assert_eq!(shown.as_deref(), Some(name));
+    }
+    driven.board.change(Change::AutomaticUpdates { on: false });
+    assert_eq!(its_name(&atlas, &atlas.index()).as_deref(), Some("api"));
+    atlas.is_back();
+    driven.until("they arrive", |_| atlas.index().state.no_updates);
+    assert_eq!(its_name(&atlas, &atlas.index()).as_deref(), Some("docs"));
+    assert_eq!(driven.said, []);
+}
+
+#[test]
+fn a_setting_whose_reply_was_lost_goes_again_and_is_kept() {
+    let atlas = Atlas::new();
+    let mut driven = at_a_board(&atlas);
+    atlas.lose_replies();
+    driven.board.change(named(&atlas, "web"));
+    driven.board.change(Change::AutomaticUpdates { on: false });
+    let has_it = |atlas: &Atlas| its_name(atlas, &atlas.index()).as_deref() == Some("web");
+    driven.until("the first arrives", |_| has_it(&atlas));
+    assert!(!atlas.index().state.no_updates, "the next one waits");
+    atlas.is_back();
+    driven.until("the next one follows", |_| atlas.index().state.no_updates);
+    assert!(has_it(&atlas));
+    assert_eq!(driven.said, []);
+}
+
+#[test]
+fn a_refused_setting_is_undone_with_why_and_the_next_one_still_goes() {
+    let atlas = Atlas::new();
+    let mut driven = at_a_board(&atlas);
+    atlas.cut_off();
+    driven.until("it's offline", |it| !it.is_online);
+    let turns = Change::DeviceTurns {
+        device: *driven.board.index.workers.keys().next().unwrap(),
+        most: Some(0),
+    };
+    driven.board.change(vec![named(&atlas, "web"), turns]);
+    driven.board.change(Change::AutomaticUpdates { on: false });
+    atlas.is_back();
+    driven.until("it says so", |it| !it.said.is_empty());
+    let [
+        board::Notice::SettingsAreBack,
+        board::Notice::Problem(problem),
+    ] = &driven.said[..]
+    else {
+        panic!("{:?}", driven.said);
+    };
+    assert_eq!(problem.what, "Couldn't change that");
+    assert!(!problem.why.is_empty());
+    let name = its_name(&atlas, &driven.board.index);
+    assert_eq!(name.as_deref(), Some("api"));
+    driven.until("the next one goes", |_| atlas.index().state.no_updates);
+    let name = its_name(&atlas, &atlas.index());
+    assert_eq!(name.as_deref(), Some("api"), "all or none");
+}
+
+#[test]
+fn a_change_to_what_was_removed_meanwhile_says_so() {
+    let atlas = Atlas::new();
+    let mut driven = at_a_board(&atlas);
+    atlas.cut_off();
+    driven.until("it's offline", |it| !it.is_online);
+    driven.board.change(named(&atlas, "web"));
+    atlas.removes_its_project();
+    atlas.is_back();
+    driven.until("it says so", |it| !it.said.is_empty());
+    let Some(board::Notice::Problem(problem)) = driven.said.last() else {
+        panic!("{:?}", driven.said);
+    };
+    assert_eq!(problem.why, "that project was removed");
+    assert_eq!(its_name(&atlas, &driven.board.index), None);
+}
+
+fn why_it_was_undone(driven: &mut Driven) -> String {
+    driven.until("it says so", |it| !it.said.is_empty());
+    let said = driven.said.drain(..).next_back();
+    let Some(board::Notice::Problem(problem)) = said else {
+        panic!("{said:?}");
+    };
+    problem.why
+}
+
+#[test]
+fn a_resume_that_waited_doesnt_undo_a_newer_suspension() {
+    let atlas = Atlas::new();
+    let device = atlas.has_another_device();
+    let mut driven = at_a_board(&atlas);
+    let laptop = driven.board.link.as_ref().unwrap().paired().device;
+    atlas.knows_its_theirs(laptop);
+    let resume = || ResumeDevice {
+        device,
+        since_ms: None,
+    };
+    let is_out = |index: &Index| index.state.devices[&device].suspended.is_some();
+    atlas.suspends(device);
+    driven.until("it shows", |it| is_out(&it.board.index));
+    atlas.cut_off();
+    driven.until("it's offline", |it| !it.is_online);
+    driven.board.change(resume());
+    assert!(!is_out(&driven.board.index));
+    atlas.resumes(device);
+    atlas.suspends(device);
+    atlas.is_back();
+    let why = why_it_was_undone(&mut driven);
+    assert_eq!(why, "it was suspended again since");
+    assert!(is_out(&atlas.index()) && is_out(&driven.board.index));
+
+    atlas.cut_off();
+    driven.until("it's offline", |it| !it.is_online);
+    driven.board.change(resume());
+    driven.board.change(SuspendDevice { device });
+    driven.board.change(resume());
+    driven.board.change(Change::AutomaticUpdates { on: false });
+    atlas.is_back();
+    driven.until("all of it arrives", |_| atlas.index().state.no_updates);
+    assert!(!is_out(&atlas.index()), "its own suspension is no surprise");
+    assert_eq!(driven.said, []);
+}
+
+#[test]
+fn a_setting_thats_too_large_is_undone_and_the_next_one_still_goes() {
+    let atlas = Atlas::new();
+    let mut driven = at_a_board(&atlas);
+    let setup = Setup {
+        script: Some("x".repeat(5 << 20)),
+        ..Setup::default()
+    };
+    driven.board.change(Change::ProjectSetup {
+        project: atlas.project,
+        setup,
+    });
+    driven.board.change(Change::AutomaticUpdates { on: false });
+    let why = why_it_was_undone(&mut driven);
+    assert_eq!(why, "64 KB is the most it can be");
+    driven.until("the next one goes", |_| atlas.index().state.no_updates);
 }

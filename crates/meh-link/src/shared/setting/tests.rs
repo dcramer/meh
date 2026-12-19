@@ -1,0 +1,515 @@
+use super::*;
+use crate::{
+    api::{
+        connectors::{AddConnector, ChangeConnector, RemoveConnector},
+        extensions::KeepExtension,
+        members::{RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
+        profiles::RemoveProfile,
+        projects::{RemoveProject, RemoveProjectServer, SetProjectServer},
+        settings::{Change, ChangeSettings, Grouped, Named},
+    },
+    concern::Concern,
+    keys::DeviceKey,
+    pairing::DeviceKind,
+    shared::{Device, Diagnostics, McpServer, Project, Setup},
+};
+use meh_proto::{
+    extension::Package,
+    profile::{Account, Harness},
+    skills::Picked,
+};
+use serde_json::json;
+
+const NOW: u64 = 1_000;
+
+struct All {
+    state: State,
+    device: DeviceId,
+    project: ProjectId,
+    chats: ProjectId,
+    profile: ProfileId,
+    connector: ConnectorId,
+}
+
+fn server(url: &str) -> McpServer {
+    McpServer::Http {
+        url: url.into(),
+        secrets: BTreeMap::new(),
+        sign_in: false,
+    }
+}
+
+impl All {
+    fn new() -> Self {
+        let mut state = State::default();
+        let (device, project) = (DeviceId::made_at(1), ProjectId::made_at(1));
+        let key = DeviceKey::generate().public();
+        let gpu = Device::new("gpu-01".into(), DeviceKind::Computer, key);
+        state.devices.insert(device, gpu);
+        let name = "api".to_owned();
+        let api = Project {
+            name,
+            ..Project::default()
+        };
+        state.projects.insert(project, api);
+        let profile = ProfileId::made_at(1);
+        state.put_profile(profile, Harness::Codex, Account::key("sk-1234"));
+        state.settle(NOW);
+        let chats = state.chats().next().unwrap();
+        let mut all = Self {
+            state,
+            device,
+            project,
+            chats,
+            profile,
+            connector: ConnectorId::made_at(1),
+        };
+        let added = all.adds("Linear");
+        all.does(&added);
+        all
+    }
+
+    fn adds(&self, name: &str) -> AddConnector {
+        AddConnector {
+            connector: self.connector,
+            name: name.into(),
+            server: server("https://example.com"),
+            group: None,
+        }
+    }
+
+    fn does(&mut self, setting: &impl Setting) -> String {
+        let words = setting.describe(&self.state);
+        self.state.show(setting, NOW).unwrap();
+        let once = self.state.clone();
+        self.state.show(setting, NOW + 1).unwrap();
+        assert_eq!(self.state, once, "a second time does nothing: {words}");
+        words
+    }
+
+    fn refuses(&mut self, setting: &impl Setting) -> CantSet {
+        let mut state = self.state.clone();
+        setting.apply(&mut state, NOW).unwrap_err()
+    }
+}
+
+#[test]
+fn each_change_says_how_it_should_be_and_what_it_did() {
+    let mut all = All::new();
+    let (device, project) = (all.device, all.project);
+    let work = || Some("Work".to_owned());
+    let repository = || "acme/skills".to_owned();
+    let extension = || "own:errors".to_owned();
+    let tag = |on| Change::DeviceTag {
+        device,
+        tag: "gpu".into(),
+        on,
+    };
+    let chosen = |choice| Change::ProjectChoice {
+        project,
+        by: extension(),
+        choice,
+    };
+    let own = Diagnostics {
+        share: Some(true),
+        dsn: Some("https://a@example.com/1".into()),
+        full: true,
+    };
+    for (change, words) in [
+        (
+            Change::Name {
+                of: Named::Device(device),
+                name: " big  one ".into(),
+            },
+            "renamed gpu-01 to big one",
+        ),
+        (
+            Change::Name {
+                of: Named::Project(project),
+                name: "site".into(),
+            },
+            "renamed project api to site",
+        ),
+        (
+            Change::Name {
+                of: Named::Profile(all.profile),
+                name: "Mine".into(),
+            },
+            "renamed profile Codex to Mine",
+        ),
+        (
+            Change::Name {
+                of: Named::Connector(all.connector),
+                name: "Board".into(),
+            },
+            "renamed the connector Linear to Board",
+        ),
+        (
+            Change::Group {
+                of: Grouped::Device(device),
+                group: work(),
+            },
+            "put big one in the group Work",
+        ),
+        (
+            Change::Group {
+                of: Grouped::Device(device),
+                group: None,
+            },
+            "took big one out of its group",
+        ),
+        (tag(true), "tagged big one with gpu"),
+        (tag(false), "took the tag gpu off big one"),
+        (
+            Change::DeviceThreads { device, on: false },
+            "stopped threads from running on big one",
+        ),
+        (
+            Change::DeviceTurns {
+                device,
+                most: Some(8),
+            },
+            "let big one run 8 agents at once",
+        ),
+        (
+            Change::DeviceTurns { device, most: None },
+            "let big one run an automatic number of agents at once",
+        ),
+        (
+            Change::ProjectSetup {
+                project,
+                setup: Setup {
+                    script: Some("npm ci".into()),
+                    ..Setup::default()
+                },
+            },
+            "changed how worktrees of site are set up",
+        ),
+        (
+            chosen(Some(json!("acme/site"))),
+            "chose what the extension errors shows for site",
+        ),
+        (
+            chosen(None),
+            "forgot what the extension errors shows for site",
+        ),
+        (
+            Change::TurnExtension {
+                extension: extension(),
+                on: false,
+            },
+            "turned the extension errors off",
+        ),
+        (
+            Change::PickSkills {
+                repository: repository(),
+                picked: Picked::All,
+            },
+            "added the skills of acme/skills",
+        ),
+        (
+            Change::PickSkills {
+                repository: repository(),
+                picked: Picked::default(),
+            },
+            "chose skills from acme/skills",
+        ),
+        (
+            Change::Group {
+                of: Grouped::Skills(repository()),
+                group: work(),
+            },
+            "put the skills of acme/skills in the group Work",
+        ),
+        (
+            Change::RemoveSkills {
+                repository: repository(),
+            },
+            "removed the skills of acme/skills",
+        ),
+        (
+            Change::Diagnostics { diagnostics: own },
+            "sent diagnostics to your own Sentry, with full details",
+        ),
+        (
+            Change::AutomaticUpdates { on: false },
+            "turned automatic updates off",
+        ),
+    ] {
+        assert_eq!(all.does(&change), words);
+        let sent = serde_json::to_string(&change).unwrap();
+        assert_eq!(serde_json::from_str::<Change>(&sent).unwrap(), change);
+    }
+    let its = &all.state.devices[&device];
+    assert_eq!((its.name.as_str(), &its.group), ("big one", &None));
+    assert!(all.state.no_updates && all.state.diagnostics.is_full());
+}
+
+#[test]
+fn each_other_request_does_the_same_the_second_time() {
+    let mut all = All::new();
+    let (device, project, connector) = (all.device, all.project, all.connector);
+    let concerns = [(Concern::Joined, 1), (Concern::CopiedKey, 2)];
+    all.state.devices.get_mut(&device).unwrap().concerns = concerns.into();
+    let question = Concern::Joined;
+    let settled = SettleQuestion {
+        device,
+        question,
+        since_ms: None,
+    };
+    assert_eq!(all.does(&settled), "said gpu-01 is theirs");
+    let resume = |since_ms| ResumeDevice { device, since_ms };
+    assert_eq!(all.does(&SuspendDevice { device }), "suspended gpu-01");
+    let suspended = all.state.devices[&device].suspended.unwrap();
+    assert_eq!(suspended.why, Some(Concern::CopiedKey));
+    assert_eq!(suspended.since_ms, NOW, "not when it was sent again");
+    assert_eq!(all.does(&resume(None)), "resumed gpu-01");
+
+    let name = || "board".to_owned();
+    let board = SetProjectServer {
+        project,
+        name: name(),
+        server: server("https://example.com?key=secret"),
+    };
+    assert_eq!(all.does(&board), "set the MCP server board of api");
+    let gone = RemoveProjectServer {
+        project,
+        name: name(),
+    };
+    assert_eq!(all.does(&gone), "removed the MCP server board of api");
+
+    let again = all.adds("Another");
+    all.does(&again);
+    assert_eq!(all.state.connectors[&connector].name, "Linear");
+    let server = server("https://example.com/new");
+    let changed = ChangeConnector { connector, server };
+    assert_eq!(all.does(&changed), "changed the connector Linear");
+    let removed = RemoveConnector { connector };
+    assert_eq!(all.does(&removed), "removed the connector Linear");
+
+    let profile = all.profile;
+    all.does(&RemoveProfile { profile });
+    all.does(&RemoveProject { project });
+    all.does(&RemoveDevice { device });
+    let State {
+        devices,
+        projects,
+        profiles,
+        connectors,
+        ..
+    } = &all.state;
+    assert!(devices.is_empty() && profiles.is_empty() && connectors.is_empty());
+    assert_eq!(projects.keys().collect::<Vec<_>>(), [&all.chats]);
+}
+
+#[test]
+fn whats_about_something_thats_gone_says_so() {
+    let mut all = All::new();
+    let (device, project) = (DeviceId::made_at(9), ProjectId::made_at(9));
+    let of = Named::Device(device);
+    let name = "x".to_owned();
+    let why = all.refuses(&Change::Name { of, name });
+    assert_eq!(why, CantSet::Gone("device"));
+    assert_eq!(why.to_string(), "that device was removed");
+    let of = Grouped::Skills("acme/skills".into());
+    let why = all.refuses(&Change::Group { of, group: None });
+    assert_eq!(why, CantSet::Gone("repository of skills"));
+    let setup = Setup::default();
+    let why = all.refuses(&Change::ProjectSetup { project, setup });
+    assert_eq!(why, CantSet::Gone("project"));
+    let why = all.refuses(&SuspendDevice { device });
+    assert_eq!(why, CantSet::Gone("device"));
+    let changed = ChangeConnector {
+        connector: ConnectorId::made_at(9),
+        server: server("https://example.com"),
+    };
+    assert_eq!(all.refuses(&changed), CantSet::Gone("connector"));
+}
+
+#[test]
+fn where_chats_are_kept_only_a_choice_changes() {
+    let mut all = All::new();
+    let project = all.chats;
+    let fixed = CantSet::is_for_chats();
+    let name = "Mine".to_owned();
+    let of = Named::Project(project);
+    assert_eq!(all.refuses(&Change::Name { of, name }), fixed);
+    let of = Grouped::Project(project);
+    assert_eq!(all.refuses(&Change::Group { of, group: None }), fixed);
+    let setup = Setup::default();
+    let why = all.refuses(&Change::ProjectSetup { project, setup });
+    assert_eq!(why, fixed);
+    assert_eq!(all.refuses(&RemoveProject { project }), fixed);
+    all.does(&Change::ProjectChoice {
+        project,
+        by: "own:errors".into(),
+        choice: Some(json!(1)),
+    });
+}
+
+#[test]
+fn whats_too_long_or_one_too_many_is_refused() {
+    let mut all = All::new();
+    let (device, project) = (all.device, all.project);
+    let named = |name: String| {
+        let of = Named::Device(device);
+        Change::Name { of, name }
+    };
+    all.does(&named("é".repeat(80)));
+    for name in ["é".repeat(81), " \n".into(), String::new()] {
+        all.refuses(&named(name));
+    }
+    for most in [0, 101] {
+        let most = Some(most);
+        all.refuses(&Change::DeviceTurns { device, most });
+    }
+    let tag = |tag: String| {
+        let on = true;
+        Change::DeviceTag { device, tag, on }
+    };
+    for at in 0..MOST_TAGS_HERE {
+        all.does(&tag(format!("tag-{at}")));
+    }
+    all.refuses(&tag("one-more".into()));
+    all.refuses(&Change::ProjectChoice {
+        project,
+        by: "own:errors".into(),
+        choice: Some(json!("x".repeat(2000))),
+    });
+    let large = KeepExtension {
+        extension: "own:large".into(),
+        package: Package::new("{}", "c".repeat(Package::LARGEST)),
+    };
+    all.refuses(&large);
+    all.refuses(&Change::PickSkills {
+        repository: "../secrets".into(),
+        picked: Picked::All,
+    });
+    let off = |at: usize| Change::TurnExtension {
+        extension: format!("own:{at}"),
+        on: false,
+    };
+    for at in 0..MOST_OF_A_KIND {
+        all.state.show(&off(at), NOW).unwrap();
+    }
+    all.refuses(&off(MOST_OF_A_KIND));
+    all.does(&off(0));
+    let many = |count| ChangeSettings {
+        changes: vec![off(0); count],
+    };
+    assert!(many(0).check().is_err() && many(51).check().is_err());
+    assert!(many(1).check().is_ok() && many(50).check().is_ok());
+}
+
+const MOST_TAGS_HERE: usize = 20;
+
+#[test]
+fn a_group_is_the_same_however_its_typed() {
+    let mut all = All::new();
+    let grouped = |of, group: &str| Change::Group {
+        of,
+        group: Some(group.into()),
+    };
+    let (device, profile) = (all.device, all.profile);
+    all.does(&grouped(Grouped::Device(device), "Work"));
+    all.does(&grouped(Grouped::Profile(profile), " work"));
+    let its = all.state.profiles[&profile].group.as_deref();
+    assert_eq!(its, Some("Work"));
+    all.refuses(&grouped(Grouped::Device(device), " "));
+    let older = "x".repeat(60);
+    all.state.devices.get_mut(&device).unwrap().group = Some(older.clone());
+    all.does(&grouped(Grouped::Profile(profile), &older));
+}
+
+#[test]
+fn an_extension_goes_with_what_was_chosen_for_it_each_time_later_than_before() {
+    let mut all = All::new();
+    let project = all.project;
+    let extension = || "own:errors".to_owned();
+    let kept = |code: &str| KeepExtension {
+        extension: extension(),
+        package: Package::new("{}", code),
+    };
+    let removed = || Change::RemoveExtension {
+        extension: extension(),
+    };
+    all.does(&removed());
+    assert!(all.state.extensions_gone.is_empty(), "it was never there");
+    assert_eq!(all.does(&kept("a")), "added the extension errors");
+    assert_eq!(all.does(&kept("b")), "changed the extension errors");
+    all.does(&Change::ProjectChoice {
+        project,
+        by: extension(),
+        choice: Some(json!(1)),
+    });
+    assert_eq!(all.does(&removed()), "removed the extension errors");
+    assert!(all.state.projects[&project].choices.is_empty());
+    let first = all.state.extensions_gone["own:errors"];
+    assert_eq!(first.ms, NOW);
+    all.does(&kept("a"));
+    all.does(&removed());
+    assert!(all.state.extensions_gone["own:errors"] > first);
+}
+
+#[test]
+fn connectors_and_skills_are_in_every_project_until_theyre_in_a_group() {
+    let mut all = All::new();
+    let (project, connector) = (all.project, all.connector);
+    let skills = |name: &str, picked| Change::PickSkills {
+        repository: format!("acme/{name}"),
+        picked,
+    };
+    all.does(&skills("skills", Picked::All));
+    all.does(&skills("none", Picked::default()));
+    let has = |state: &State| {
+        let skills = state.skills_for(project).count();
+        let connectors = &state.projects[&project].connectors;
+        (skills, connectors.contains(&connector))
+    };
+    assert_eq!(has(&all.state), (1, true));
+    let work = |of| Change::Group {
+        of,
+        group: Some("Work".into()),
+    };
+    all.does(&work(Grouped::Skills("acme/skills".into())));
+    all.does(&work(Grouped::Connector(connector)));
+    assert_eq!(has(&all.state), (0, false));
+    all.does(&skills("skills", Picked::All));
+    all.does(&work(Grouped::Project(project)));
+    assert_eq!(has(&all.state), (1, true));
+}
+
+#[test]
+fn an_answer_is_only_for_what_someone_saw() {
+    let mut all = All::new();
+    let device = all.device;
+    let concern = Concern::CopiedKey;
+    let settle = SettleQuestion {
+        device,
+        question: concern,
+        since_ms: None,
+    };
+    let resume = ResumeDevice {
+        device,
+        since_ms: None,
+    };
+    let its = |state: &mut State, since_ms| {
+        let its = state.devices.get_mut(&device).unwrap();
+        its.concerns = [(concern, since_ms)].into();
+        its.suspended = Some(its.suspended_at(since_ms));
+    };
+    its(&mut all.state, 1);
+    let (settles, resumes) = (settle.seen_in(&all.state), resume.seen_in(&all.state));
+    its(&mut all.state, 2);
+    let before = all.state.clone();
+    let is_refused = |it| matches!(it, Err(CantSet::Refused(_)));
+    assert!(is_refused(all.state.show(&settles, NOW)));
+    assert!(is_refused(all.state.show(&resumes, NOW)));
+    assert_eq!(all.state, before);
+    all.state.show(&settle.seen_in(&before), NOW).unwrap();
+    all.state.show(&resume.seen_in(&before), NOW).unwrap();
+    all.state.show(&settles, NOW).unwrap();
+    all.state.show(&resumes, NOW).unwrap();
+    let its = &all.state.devices[&device];
+    assert!(its.concerns.is_empty() && its.suspended.is_none());
+}

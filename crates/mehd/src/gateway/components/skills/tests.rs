@@ -3,12 +3,10 @@ use crate::gateway::{
     Keep, While,
     base::work::Next,
     bench::{Bench, Worker, project},
+    changes::Op,
 };
 use axum::{Router, extract::State as Shared, http::Uri};
-use meh_link::{
-    api::{Scope, skills::CheckSkills},
-    shared::Op,
-};
+use meh_link::api::{Scope, skills::CheckSkills};
 use meh_proto::id::ProjectId;
 use serde_json::json;
 use std::{
