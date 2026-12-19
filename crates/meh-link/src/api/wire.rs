@@ -149,7 +149,6 @@ fn asks() -> Vec<Value> {
         json!({"ask": "change_pr", "pr": "a/b#1", "change": {"do": "merge"}}),
         json!({"ask": "github_token"}),
         json!({"ask": "turns_used", "ledger": "a", "turns": [turn_used()]}),
-        json!({"ask": "thread_used", "thread": T}),
         json!({
             "ask": "measured",
             "load": {

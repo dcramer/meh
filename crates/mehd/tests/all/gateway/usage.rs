@@ -1,6 +1,6 @@
 use super::*;
-use meh_link::api::usage::{self, UsageKept};
-use meh_proto::ui::{Row, Shown, View};
+use meh_link::api::usage::{self, ThreadUsed, UsageKept};
+use meh_proto::event::Usage;
 
 async fn kept(app: &Client, starts: &[u64]) -> UsageKept {
     app.get(&usage::path(starts)).await.unwrap()
@@ -69,31 +69,15 @@ async fn a_phone_may_see_what_was_used_and_a_worker_may_not() {
     let path = usage::path(&[1]);
     let phone = net.join("phone", DeviceKind::Phone).await;
     phone.get::<UsageKept>(&path).await.unwrap();
+    let of_one = usage::path_of(ThreadId::made_at(1));
+    phone.get::<ThreadUsed>(&of_one).await.unwrap();
     let worker = net.join("worker", DeviceKind::Computer).await;
     assert!(worker.get::<UsageKept>(&path).await.is_err());
-}
-
-async fn usage_of(remote: &Remote, thread: ThreadId) -> View {
-    let look = json!({"do": "panel", "panel": "usage", "action": null});
-    let path = format!("/v1/threads/{thread}");
-    let shown: Shown = remote.app.post(&path, &look).await.unwrap();
-    shown.view
-}
-
-fn rows_of(view: &View) -> Vec<(String, String)> {
-    let View::Column { children } = view else {
-        panic!("{view:?}");
-    };
-    let rows = children.iter().filter_map(|child| match child {
-        View::Rows { rows, .. } => Some(rows),
-        _ => None,
-    });
-    let brief = |row: &Row| (row.title.clone(), row.detail.clone());
-    rows.flatten().map(brief).collect()
+    assert!(worker.get::<ThreadUsed>(&of_one).await.is_err());
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_threads_panel_counts_what_ran_below_it_and_was_deleted_since() {
+async fn a_threads_usage_counts_what_ran_below_it_and_was_deleted_since() {
     let remote = remote().await;
     remote.ready().await;
     let worker = remote.desk.worker();
@@ -107,16 +91,22 @@ async fn a_threads_panel_counts_what_ran_below_it_and_was_deleted_since() {
     for thread in &below[1..] {
         worker.delete(*thread).await.unwrap();
     }
-    let each = EACH_TURN_USES.to_string();
-    let row = |title: &str, tokens: &str| (title.to_owned(), tokens.to_owned());
-    let has_forgotten = |rows: &Vec<(String, String)>| rows.len() == 3;
-    let look = async || rows_of(&usage_of(&remote, top).await);
-    let rows = meh_testing::until(look, has_forgotten).await;
-    assert_eq!(
-        rows[1..],
-        [
-            row("one", &each),
-            row("Deleted threads", &(2 * EACH_TURN_USES).to_string()),
-        ]
-    );
+    let path = usage::path_of(top);
+    let has_forgotten = |used: &ThreadUsed| {
+        let deleted = used.below.iter().filter(|below| below.title.is_none());
+        used.below.len() == 3 && deleted.count() == 2
+    };
+    let look = async || remote.app.get::<ThreadUsed>(&path).await.unwrap();
+    let used = meh_testing::until(look, has_forgotten).await;
+    let named = used.below.iter().find_map(|below| below.title.as_deref());
+    assert_eq!(named, Some("one"));
+    assert_eq!(used.turns.len(), 1);
+    let its = |usage: &Usage| usage.total();
+    let all: u64 = used.by_profile.values().map(its).sum();
+    let apart = used
+        .turns
+        .iter()
+        .chain(used.below.iter().map(|it| &it.usage));
+    assert_eq!(all, apart.map(its).sum::<u64>());
+    assert_eq!(all, 4 * EACH_TURN_USES);
 }

@@ -92,7 +92,6 @@ impl Gateway {
             Ask::Thread(its) => core.may_tell(worker, its),
             Ask::Describe(its) => core.may_reach(worker, its.thread),
             Ask::Commits(its) => core.may_reach(worker, its.thread),
-            Ask::ThreadUsed(its) => only_if(core.runs_on(worker, its.thread), NOT_ITS_OWN),
             Ask::Finished(its) => {
                 let news = &its.finished;
                 let is_known = core.index.threads.contains_key(&news.thread);

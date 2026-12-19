@@ -24,7 +24,7 @@ use meh_proto::{
     profile::{Account, Harness, Model},
     skills::Skill,
     thread::{Mark, Summary},
-    ui::{Shown, View},
+    ui::{Shown, Tab},
 };
 use meh_testing::soon;
 use mehd::{
@@ -1526,22 +1526,17 @@ async fn info_shows_the_memory_its_device_last_measured_until_everything_is_stop
     let memory = [(thread, 640_000_000), (ThreadId::made_at(2), 1 << 30)];
     let load = nearly_out_of_memory();
     remote.desk.has_measured(1, &load, memory.into());
-    let opens = async |action: Value| {
-        let ask = json!({"do": "panel", "panel": "info", "action": action});
-        let path = format!("/v1/threads/{thread}");
-        let shown: Shown = remote.app.post(&path, &ask).await.unwrap();
-        let View::Column { children } = shown.view else {
-            panic!("{:?}", shown.view)
-        };
-        let [View::Facts { rows }, _] = &children[..] else {
-            panic!("{children:?}")
-        };
-        let its = rows.iter().find(|(name, _)| name == "Memory");
-        its.map(|(_, its)| its.clone())
+    let path = format!("/v1/threads/{thread}");
+    let says = async || {
+        let panels = json!({"do": "panels"});
+        let tabs: Vec<Tab> = remote.app.post(&path, &panels).await.unwrap();
+        let info = tabs.into_iter().find(|tab| tab.id == "info").unwrap();
+        info.glance.map(|glance| glance.says)
     };
-    assert_eq!(opens(Value::Null).await.as_deref(), Some("640 MB"));
-    assert_eq!(opens(json!({"do": "stop"})).await, None);
-    assert_eq!(opens(Value::Null).await, None);
+    assert_eq!(says().await.as_deref(), Some("640 MB"));
+    let stop = json!({"do": "panel", "panel": "info", "action": {"do": "stop"}});
+    remote.app.post::<Shown>(&path, &stop).await.unwrap();
+    assert_eq!(says().await, None);
 }
 
 #[tokio::test(flavor = "multi_thread")]

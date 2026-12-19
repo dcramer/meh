@@ -1,9 +1,13 @@
-use super::{Context, Panel};
+use super::{Context, Panel, show};
 use crate::adapter::Reply;
+use crate::desk::Desk;
 use crate::words::say;
 use meh_link::answer::Failure;
-use meh_proto::ui::{Button, Shown, Tab, View};
-use serde_json::{Value, json};
+use meh_proto::{
+    id::ThreadId,
+    ui::{Glance, Shown, Tab, View},
+};
+use serde_json::Value;
 
 pub struct Info;
 
@@ -20,74 +24,58 @@ impl Panel for Info {
         "info"
     }
 
-    fn tab(&self, _: &Context<'_>, tab: Tab) -> Option<Tab> {
-        Some(Tab { below: true, ..tab })
+    fn tab(&self, context: &Context<'_>, tab: Tab) -> Option<Tab> {
+        let megabytes = context.desk.memory_of(context.thread) / 1_000_000;
+        let uses = (megabytes > 0).then(|| Glance::new(format!("{megabytes} MB"), ""));
+        Some(Tab {
+            below: true,
+            glance: uses,
+            ..tab
+        })
     }
 
     fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown, Failure> {
         Box::pin(async move {
             let Context { desk, thread, .. } = context;
-            let mut toast = None;
             if action["do"] == "stop" {
+                stop_its_tasks(desk, thread).await;
                 crate::processes::stop_soon(thread).await;
                 desk.has_stopped_all_of(thread);
-                toast = Some("Stopped everything it was running".to_owned());
             }
             let summary = desk.worker().summary(thread).map_err(say)?;
             let local = desk.worker().local(thread).map_err(say)?;
             let state = desk.state();
-            let name = |id| {
-                state
-                    .devices
-                    .get(id)
-                    .map_or("this device", |d| d.name.as_str())
-            };
-            let computer = name(&desk.own()).to_owned();
             let profile = state.profiles.get(&summary.profile);
-            let effort = summary
-                .choice
-                .effort
-                .map(|effort| format!(", {effort} effort"));
-            let id = summary.choice.model;
-            let model = profile.map_or(id.clone(), |it| desk.model_name(it.harness, &id));
-            let model = format!("{model}{}", effort.unwrap_or_default());
-            let sandbox = format!("Off. The agent can do what your user can on {computer}.");
+            let profile = profile.map_or_else(|| "Removed".to_owned(), |it| it.name.clone());
+            let mut code = vec!["Branch".to_owned()];
             let folder = if local.removed {
                 "Cleaned up. Send a message to bring it back.".to_owned()
             } else {
+                code.extend(["Folder", "Worktree"].map(str::to_owned));
                 local.worktree.path.display().to_string()
             };
-            let mut rows = vec![
-                (
-                    "Profile".to_owned(),
-                    profile.map_or_else(|| "Removed".to_owned(), |it| it.name.clone()),
-                ),
-                ("Model".to_owned(), model),
-                ("Runs on".to_owned(), computer),
-                ("Folder".to_owned(), folder),
-                ("Sandbox".to_owned(), sandbox),
-            ];
-            if !local.is_chat {
-                rows.insert(3, ("Branch".to_owned(), local.worktree.branch));
+            let mut rows = vec![];
+            if local.is_chat {
+                rows.push(("Folder".to_owned(), folder));
+            } else {
+                rows.push(("Branch".to_owned(), local.worktree.branch));
+                rows.push(("Worktree".to_owned(), folder));
             }
-            let using = desk.memory_of(thread);
-            if using > 0 {
-                rows.push(("Memory".to_owned(), format!("{} MB", using / 1_000_000)));
-            }
+            rows.push(("Profile".to_owned(), profile));
             rows.extend(local.port.map(|port| ("Port".to_owned(), port.to_string())));
-            let question = "Stop its dev servers and anything else it left running?";
-            let stop =
-                Button::new("Stop what it's running", json!({"do": "stop"})).confirm(question);
-            let children = vec![
-                View::Facts { rows },
-                View::Buttons {
-                    buttons: vec![stop],
-                },
-            ];
-            Ok(Shown {
-                view: View::Column { children },
-                toast,
-            })
+            Ok(show(View::Facts { rows, code }))
         })
+    }
+}
+
+async fn stop_its_tasks(desk: &Desk, thread: ThreadId) {
+    let tasks = desk
+        .worker()
+        .summary(thread)
+        .map(|summary| summary.background);
+    for task in tasks.unwrap_or_default() {
+        if let Err(why) = desk.worker().stop_task(thread, task.id).await {
+            tracing::warn!("the agent didn't stop its task: {why}");
+        }
     }
 }

@@ -385,6 +385,14 @@ no end. So for days or months in your own time zone, send when they start there.
 `usage` has `input`, `output`, `cache_read` and `cache_write` in tokens, which don't overlap, and `cost_micros` in
 millionths of a dollar if the agent said what it costs.
 
+`GET /v1/threads/{thread}/usage` is what one thread used:
+
+| Field | |
+| --- | --- |
+| `turns` | Each of its own turns, oldest first |
+| `below` | Each thread below it that used something, with all it used |
+| `by_profile` | What it and those below it used, by profile |
+
 ## How busy a device was
 
 `GET /v1/workers/{worker}/load` is [a device's last 24 hours](/docs/worker/#how-busy-it-is), and what its threads use.

@@ -1,8 +1,12 @@
+mod details;
+mod work;
+
+use self::work::Up;
 use crate::{
-    look::look,
+    look::{Look, MONO, look},
     names::Named as _,
     shell::Shell,
-    ui::{self, Ring as _, Weight},
+    ui::{self, Ring as _},
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -12,12 +16,14 @@ use gpui_kit::{
 };
 use meh_client::{
     now_ms,
-    tabs::{Key, Kind, Tab, Thing, address, local_port},
+    tabs::{Key, Kind, Tab, Thing, address},
     words,
 };
 use meh_link::api::OnScreen;
 use meh_proto::ui::{Glance, Tab as Plugin};
 use serde_json::Value;
+
+const PULL_REQUEST: &str = "pull_request";
 
 pub fn icon_of(plugin: &Plugin) -> &str {
     if plugin.icon.is_empty() {
@@ -27,21 +33,15 @@ pub fn icon_of(plugin: &Plugin) -> &str {
     }
 }
 
-fn says(thing: &Thing, running: Option<u16>, now: u64) -> (String, String) {
-    let ago = words::ago(thing.at_ms, now);
+fn about(thing: &Thing) -> String {
     let Kind::Page = thing.kind else {
-        return (thing.kind.word().to_owned(), ago);
+        return thing.kind.word().to_owned();
     };
     let Key::Page(url) = &thing.tab.key else {
-        return (String::new(), ago);
+        return String::new();
     };
     let at = address(url);
-    let more = if at == thing.tab.name { "" } else { at };
-    let is_up = running.is_some() && local_port(url) == running;
-    (
-        more.to_owned(),
-        if is_up { "Running".to_owned() } else { ago },
-    )
+    if at == thing.tab.name { "" } else { at }.to_owned()
 }
 
 impl Shell {
@@ -54,6 +54,7 @@ impl Shell {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 let typed = field.read(cx).value().to_string();
                 field.update(cx, |field, cx| field.set_value("", window, cx));
+                shell.side.asks_for_a_page = false;
                 shell.open_page(&typed, window, cx);
             }
         })
@@ -62,93 +63,78 @@ impl Shell {
         field
     }
 
+    pub fn ask_for_a_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let asks_already = self.side.asks_for_a_page && self.side.tabs.at.is_none();
+        self.open_overview(window, cx);
+        self.side.asks_for_a_page = !asks_already;
+        if self.side.asks_for_a_page {
+            let field = self.address_field(window, cx);
+            field.update(cx, |field, cx| field.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    pub fn stops_asking_for_a_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let is_seen = self.is_side_open() && self.side.tabs.at.is_none();
+        if !is_seen || !std::mem::take(&mut self.side.asks_for_a_page) {
+            return false;
+        }
+        self.focus_main(window, cx);
+        cx.notify();
+        true
+    }
+
     pub fn render_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let look = look(cx);
-        let now = now_ms();
-        let field = self.address_field(window, cx);
-        let plugins: Vec<_> = self.side.plugins.iter().filter(|it| !it.below).collect();
-        let running = plugins.iter().find_map(|it| it.url.as_deref());
-        let running = running.and_then(local_port);
-        let things: Vec<_> = self
-            .side
-            .things
-            .newest_first()
-            .enumerate()
-            .map(|(at, thing)| self.render_thing(at, thing, running, now, cx))
-            .collect();
-        let screens = self.side.on_screen.clone().into_iter().enumerate();
-        let screens = screens.map(|(at, it)| self.render_on_screen(at, &it, cx));
-        let things: Vec<_> = screens
-            .collect::<Vec<_>>()
-            .into_iter()
-            .chain(things)
-            .collect();
-        let is_shown = |plugin: &Plugin| {
-            let mut shown = self.side.things.newest_first();
-            plugin.url.as_ref().is_some_and(|url| {
-                let port = local_port(url);
-                shown.any(|thing| match &thing.tab.key {
-                    Key::Page(page) => local_port(page) == port,
-                    _ => false,
+        let field = self.side.asks_for_a_page.then(|| {
+            let field = self.address_field(window, cx);
+            crate::names::field(
+                "Open a port or a URL",
+                ui::input(&field).aria_label("Open a port or a URL"),
+            )
+        });
+        let up = self.what_is_up(cx);
+        let changes = self.that_opens("change", cx).map(|it| it.id.clone());
+        let has_a_place = |plugin: &&Plugin| {
+            plugin.below
+                || plugin.id == PULL_REQUEST
+                || plugin.url.is_some()
+                || Some(&plugin.id) == changes.as_ref()
+        };
+        let others = self.side.plugins.iter().filter(|it| !has_a_place(it));
+        let (say, tools): (Vec<_>, Vec<_>) = others.partition(|it| it.glance.is_some());
+        let tools: Vec<_> = tools.into_iter().map(|it| render_button(it, cx)).collect();
+        let say: Vec<_> = say.into_iter().map(|it| render_glance(it, cx)).collect();
+        let work = self.render_work(changes.as_deref(), cx);
+        let running = self.render_running(&up, cx);
+        let made = self.render_made(&up, cx);
+        let is_empty = work.is_none() && running.is_none() && made.is_none() && say.is_empty();
+        let is_heard = self.side.heard.is_enough();
+        let trouble = self.side.trouble.clone();
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(18.))
+            .px(px(16.))
+            .pb(px(18.))
+            .children(field)
+            .when(is_heard, |body| {
+                body.when(!tools.is_empty(), |body| {
+                    body.child(div().flex().flex_wrap().gap(px(6.)).children(tools))
+                })
+                .children(work)
+                .children(running)
+                .children(made)
+                .when(!say.is_empty(), |body| body.child(list(say)))
+                .when(is_empty, |body| {
+                    let nothing = ui::quiet("Nothing to look at yet.", cx);
+                    body.child(nothing.py(px(36.)).flex().justify_center())
                 })
             })
-        };
-        let has_more = |plugin: &Plugin| {
-            plugin.glance.is_some() || plugin.url.is_some() || plugin.icon.is_empty()
-        };
-        let (full, empty): (Vec<&Plugin>, Vec<&Plugin>) = plugins
-            .into_iter()
-            .filter(|plugin| !is_shown(plugin))
-            .partition(|plugin| has_more(plugin));
-        let full: Vec<_> = full
-            .into_iter()
-            .map(|plugin| self.render_glance(plugin, cx))
-            .collect();
-        let empty: Vec<_> = empty
-            .into_iter()
-            .map(|plugin| {
-                let id = plugin.id.clone();
-                let name = SharedString::from(format!("empty-{id}"));
-                ui::button(name, plugin.name.clone(), Weight::Quiet, cx)
-                    .flex_row_reverse()
-                    .h(px(28.))
-                    .px(px(7.))
-                    .text_color(look.quiet)
-                    .child(
-                        ui::icon(icon_of(plugin))
-                            .size(px(14.))
-                            .text_color(look.quiet),
-                    )
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.open_tool(&id, Value::Null, window, cx);
-                    }))
-            })
-            .collect();
-        let view = self.side.view.clone();
-        let trouble = self.side.trouble.clone();
-        let key = self.side.tool().unwrap_or_default();
-        let below = view.map(|view| {
-            div()
-                .border_t_1()
-                .border_color(look.line)
-                .pt(px(14.))
-                .child(self.render_view(&view, key, window, cx))
-        });
-        let list = |rows: Vec<AnyElement>| div().flex().flex_col().mx(px(-8.)).children(rows);
+            .children(trouble.map(|trouble| ui::quiet(trouble, cx)));
         div()
             .size_full()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .flex_none()
-                    .px(px(16.))
-                    .pb(px(12.))
-                    .child(crate::names::field(
-                        "Open a port or a URL",
-                        ui::input(&field).aria_label("Open a port or a URL"),
-                    )),
-            )
             .child(
                 div()
                     .id("overview-body")
@@ -157,46 +143,25 @@ impl Shell {
                     .overflow_y_scroll()
                     .track_scroll(&self.side.scroll)
                     .vertical_scrollbar(&self.side.scroll)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(16.))
-                            .px(px(16.))
-                            .pb(px(20.))
-                            .when(!things.is_empty(), |body| {
-                                body.child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(4.))
-                                        .child(ui::label(self.shown_by(cx), cx))
-                                        .child(list(things)),
-                                )
-                            })
-                            .when(!full.is_empty(), |body| body.child(list(full)))
-                            .when(!empty.is_empty(), |body| {
-                                body.child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(4.))
-                                        .child(ui::label("Nothing here yet", cx))
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .flex_wrap()
-                                                .gap(px(4.))
-                                                .mx(px(-8.))
-                                                .children(empty),
-                                        ),
-                                )
-                            })
-                            .children(trouble.map(|trouble| ui::quiet(trouble, cx)))
-                            .children(below),
-                    ),
+                    .child(body),
             )
+            .children(self.render_details(&up, window, cx))
             .into_any_element()
+    }
+
+    fn render_made(&self, up: &[Up], cx: &mut Context<Self>) -> Option<AnyElement> {
+        let now = now_ms();
+        let screens = self.side.on_screen.iter().enumerate();
+        let screens = screens.map(|(at, it)| self.render_on_screen(at, it, cx));
+        let is_up = |thing: &&Thing| up.iter().any(|up| up.opens.as_ref() == Some(&thing.tab));
+        let mut rows: Vec<_> = screens.collect();
+        let things = self.side.things.newest_first().filter(|it| !is_up(it));
+        for (at, thing) in things.enumerate() {
+            let (more, when) = (about(thing), words::ago(thing.at_ms, now));
+            let tab = thing.tab.clone();
+            rows.push(self.render_opens(("thing", at), tab, more, when, cx));
+        }
+        (!rows.is_empty()).then(|| section(ui::label(self.shown_by(cx), cx), rows))
     }
 
     fn shown_by(&self, cx: &App) -> String {
@@ -204,18 +169,6 @@ impl Shell {
         let profile = self.profile(cx).and_then(|id| profiles.get(&id));
         let agent = profile.map_or("The agent", |profile| profile.harness.short_name());
         format!("From {agent}")
-    }
-
-    fn render_thing(
-        &self,
-        at: usize,
-        thing: &Thing,
-        running: Option<u16>,
-        now: u64,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let (more, when) = says(thing, running, now);
-        self.render_opens(("thing", at), thing.tab.clone(), more, when, cx)
     }
 
     fn render_on_screen(&self, at: usize, it: &OnScreen, cx: &mut Context<Self>) -> AnyElement {
@@ -242,100 +195,123 @@ impl Shell {
             .items_center()
             .h(px(32.))
             .child(ui::icon(&tab.icon).text_color(look.quiet))
-            .child(
-                div()
-                    .flex_none()
-                    .max_w(relative(0.6))
-                    .truncate()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(tab.name.clone()),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(look.quiet)
-                    .child(more),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(px(12.))
-                    .text_color(look.faint)
-                    .child(when),
-            )
+            .child(name(tab.name.clone()))
+            .child(quietly(more, &look))
+            .child(note(when, &look))
             .on_click(
                 cx.listener(move |shell, _, window, cx| shell.open_tab(tab.clone(), window, cx)),
             )
             .into_any_element()
     }
+}
 
-    fn render_glance(&self, plugin: &Plugin, cx: &mut Context<Self>) -> AnyElement {
-        let look = look(cx);
-        let Glance {
-            says,
-            counts,
-            more,
-            failed,
-        } = match (&plugin.glance, &plugin.url) {
-            (Some(glance), _) => glance.clone(),
-            (None, Some(url)) => Glance::new("Running", address(url)),
-            (None, None) => Glance::default(),
-        };
-        let id = plugin.id.clone();
-        let counts = counts.map(|(added, removed)| {
-            div()
-                .flex()
-                .gap(px(6.))
-                .font_family(crate::look::MONO)
-                .child(div().text_color(look.added).child(format!("+{added}")))
-                .child(div().text_color(look.removed).child(format!("−{removed}")))
-        });
-        let head = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(
-                div()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(plugin.name.clone()),
-            )
-            .when(failed, |head| head.child(ui::dot(look.failed).size(px(6.))))
-            .child(div().flex_1())
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .text_size(px(12.))
-                    .text_color(look.quiet)
-                    .child(says)
-                    .children(counts),
-            );
-        line(
-            SharedString::from(format!("plugin-{id}")),
-            plugin.name.clone(),
-            cx,
-        )
-        .py(px(6.))
-        .child(ui::icon(icon_of(plugin)).mt(px(2.)).text_color(look.quiet))
+fn render_button(plugin: &Plugin, cx: &mut Context<Shell>) -> AnyElement {
+    let look = look(cx);
+    let id = plugin.id.clone();
+    div()
+        .id(SharedString::from(format!("tool-{id}")))
+        .role(Role::Button)
+        .named(plugin.name.clone())
+        .tab_index(0)
+        .flex()
+        .flex_1()
+        .min_w(px(110.))
+        .items_center()
+        .justify_center()
+        .gap(px(7.))
+        .h(px(32.))
+        .px(px(9.))
+        .rounded(px(6.))
+        .bg(look.raise)
+        .text_size(px(13.))
+        .cursor_pointer()
+        .hover(|style| style.bg(look.raise_2))
+        .ring(look.focus)
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(1.))
-                .child(head)
-                .when(!more.is_empty(), |body| {
-                    body.child(div().truncate().text_color(look.quiet).child(more))
-                }),
+            ui::icon(icon_of(plugin))
+                .size(px(14.))
+                .text_color(look.quiet),
         )
+        .child(div().min_w_0().truncate().child(plugin.name.clone()))
         .on_click(cx.listener(move |shell, _, window, cx| {
             shell.open_tool(&id, Value::Null, window, cx);
         }))
         .into_any_element()
-    }
+}
+
+fn render_glance(plugin: &Plugin, cx: &mut Context<Shell>) -> AnyElement {
+    let look = look(cx);
+    let Glance {
+        says,
+        counts,
+        more,
+        failed,
+    } = plugin.glance.clone().unwrap_or_default();
+    let id = plugin.id.clone();
+    line(
+        SharedString::from(format!("plugin-{id}")),
+        plugin.name.clone(),
+        cx,
+    )
+    .items_center()
+    .min_h(px(32.))
+    .child(ui::icon(icon_of(plugin)).text_color(look.quiet))
+    .child(name(plugin.name.clone()))
+    .child(quietly(more, &look))
+    .when(failed, |row| row.child(ui::dot(look.failed)))
+    .child(note(says, &look))
+    .children(counts.map(|counts| added_and_removed(counts, &look)))
+    .on_click(cx.listener(move |shell, _, window, cx| {
+        shell.open_tool(&id, Value::Null, window, cx);
+    }))
+    .into_any_element()
+}
+
+fn section(head: impl IntoElement, rows: Vec<AnyElement>) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(head)
+        .child(list(rows))
+        .into_any_element()
+}
+
+fn list(rows: Vec<AnyElement>) -> Div {
+    div().flex().flex_col().mx(px(-8.)).children(rows)
+}
+
+fn name(name: String) -> Div {
+    div()
+        .flex_none()
+        .max_w(relative(0.6))
+        .truncate()
+        .font_weight(FontWeight::MEDIUM)
+        .child(name)
+}
+
+fn quietly(words: String, look: &Look) -> Div {
+    let words = div().truncate().text_color(look.quiet).child(words);
+    div().flex_1().min_w_0().child(words)
+}
+
+fn note(words: String, look: &Look) -> Div {
+    div()
+        .flex_none()
+        .text_size(px(12.))
+        .text_color(look.faint)
+        .child(words)
+}
+
+fn added_and_removed((added, removed): (u32, u32), look: &Look) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .gap(px(6.))
+        .font_family(MONO)
+        .text_size(px(12.))
+        .child(div().text_color(look.added).child(format!("+{added}")))
+        .child(div().text_color(look.removed).child(format!("−{removed}")))
 }
 
 fn line(id: impl Into<ElementId>, name: String, cx: &App) -> Stateful<Div> {

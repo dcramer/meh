@@ -46,6 +46,18 @@ impl Desk {
             .flatten()
     }
 
+    pub fn is_on_github(&self, thread: ThreadId) -> bool {
+        let Ok(project) = self.worker().project(thread) else {
+            return false;
+        };
+        let state = self.state();
+        let remote = state
+            .projects
+            .get(&project)
+            .and_then(|it| it.remote.as_deref());
+        remote.and_then(github_repository).is_some()
+    }
+
     pub fn reach_through(&self, way: Way) {
         *self.0.way.lock().unwrap() = Some(way);
     }

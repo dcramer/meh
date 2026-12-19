@@ -24,7 +24,8 @@ use meh_link::{
         GitHubRepository, Index, Linked, MoveGateway, Moved, NewestAgent, News, OLDEST_API,
         OfferBuilds, Offered, PairFinish, PairStart, Problem, Report, SetSecret, Settle, SignIn,
         SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets, TurnPage,
-        UpdateDevices, UpdateSkills, WantCode, WhichAgent, WorkerCommand, usage::UsageKept,
+        UpdateDevices, UpdateSkills, WantCode, WhichAgent, WorkerCommand,
+        usage::{ThreadUsed, UsageKept},
     },
     client::{SYSTEM, USER_AGENT},
     listen::{Guest, Limits, Strangers, encrypt},
@@ -222,6 +223,7 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/threads/{thread}/log", get(log))
         .route("/v1/threads/{thread}/events", get(events))
         .route("/v1/threads/{thread}/turns", get(turns))
+        .route("/v1/threads/{thread}/usage", get(thread_used))
         .route("/v1/threads/{thread}/turns/{at}", get(turn))
         .route("/v1/threads/{thread}/blobs/{blob}", get(blob))
         .route("/v1/search", get(search))
@@ -411,6 +413,14 @@ async fn usage(
     let starts: std::result::Result<Vec<u64>, _> = starts;
     let starts = starts.map_err(|error| GatewayError::Unreadable(error.to_string()))?;
     gateway.usage(&starts).map(Json)
+}
+
+async fn thread_used(
+    State(gateway): State<Gateway>,
+    _: Caller,
+    Path(thread): Path<ThreadId>,
+) -> Result<Json<ThreadUsed>> {
+    gateway.used_by(thread).map(Json)
 }
 
 #[derive(Deserialize)]

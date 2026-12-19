@@ -15,10 +15,12 @@ use serde_json::{Value, json};
 pub struct PullRequest;
 
 const ID: &str = "pull_request";
+const OPEN: &str = "Commit what's left, then open a pull request with meh's pr_open tool.";
 
 #[derive(Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 enum Action {
+    Open,
     Ready,
     Approve,
     Merge,
@@ -34,7 +36,7 @@ impl Action {
             Self::Approve => PrChange::Approve,
             Self::Merge => PrChange::Merge,
             Self::Reply { text } => PrChange::Comment { text: text.clone() },
-            Self::Fix { .. } | Self::FixChecks => return None,
+            Self::Open | Self::Fix { .. } | Self::FixChecks => return None,
         })
     }
 }
@@ -62,8 +64,19 @@ impl Panel for PullRequest {
             return None;
         }
         let pr = context.desk.known_pr(context.thread);
+        let is_running = context
+            .desk
+            .worker()
+            .summary(context.thread)
+            .is_ok_and(|summary| summary.now().is_running());
+        let next = match &pr {
+            Some(pr) => next(pr, is_running),
+            None => (!is_running && context.desk.is_on_github(context.thread))
+                .then(|| Button::new("Open a pull request", json!({"do": "open"}))),
+        };
         Some(Tab {
             glance: pr.as_ref().map(glance),
+            next,
             ..tab
         })
     }
@@ -88,11 +101,48 @@ fn glance(pr: &PrDetail) -> Glance {
     let more = match failed.as_slice() {
         [name] if is_open => format!("{name} failed"),
         [_, ..] if is_open => format!("{} failed", plural(failed.len(), "check")),
+        [] if is_open && pr.checks_state() == Checks::Pending => "Checks are running".to_owned(),
         _ => standing(pr, None),
     };
     Glance {
         failed: is_open && !failed.is_empty(),
         ..Glance::new(format!("#{}", pr.number), more.trim_end_matches('.'))
+    }
+}
+
+fn next(pr: &PrDetail, is_running: bool) -> Option<Button> {
+    let checks = pr.checks_state();
+    if pr.is_open() && checks == Checks::Failing {
+        return (!is_running).then(|| to_fix_checks().primary());
+    }
+    let can_merge = matches!(pr.mergeable, Mergeable::Yes | Mergeable::Unknown);
+    match pr.state {
+        PrState::Draft => Some(to_get_ready()),
+        PrState::Open if can_merge && !pr.changes_requested && checks != Checks::Pending => {
+            Some(to_merge(pr, pr.merges_by.label()))
+        }
+        _ => None,
+    }
+}
+
+fn to_get_ready() -> Button {
+    Button::new("Mark ready for review", json!({"do": "ready"})).primary()
+}
+
+fn to_fix_checks() -> Button {
+    Button::new("Ask the agent to fix", json!({"do": "fix_checks"}))
+}
+
+fn to_merge(pr: &PrDetail, label: &str) -> Button {
+    let failing = pr.checks_state() == Checks::Failing;
+    let but = if failing { "A check failed. " } else { "" };
+    let question = format!("{but}Merge #{} into the default branch?", pr.number);
+    let button = Button::new(label, json!({"do": "merge"})).confirm(question);
+    let can_merge = matches!(pr.mergeable, Mergeable::Yes | Mergeable::Unknown);
+    if can_merge && !failing {
+        button.primary()
+    } else {
+        button
     }
 }
 
@@ -110,6 +160,7 @@ async fn perform(context: &Context<'_>, action: Action) -> Result<(), Failure> {
             .map_err(say)
     };
     match action {
+        Action::Open => tell(OPEN.to_owned()).await?,
         Action::Ready => {
             desk.change_pr(thread, PrChange::Ready).await?;
         }
@@ -266,15 +317,10 @@ fn pull_request(pr: &PrDetail, merge: Option<&str>, rules: Option<&Archiving>) -
     ];
     let mut buttons = vec![];
     if pr.state == PrState::Draft {
-        buttons.push(Button::new("Mark ready for review", json!({"do": "ready"})).primary());
+        buttons.push(to_get_ready());
     }
     if let Some(label) = merge {
-        let failing = pr.checks_state() == Checks::Failing;
-        let but = if failing { "A check failed. " } else { "" };
-        let question = format!("{but}Merge #{} into the default branch?", pr.number);
-        let button = Button::new(label, json!({"do": "merge"})).confirm(question);
-        let ready = !failing && matches!(pr.mergeable, Mergeable::Yes | Mergeable::Unknown);
-        buttons.push(if ready { button.primary() } else { button });
+        buttons.push(to_merge(pr, label));
         if !pr.yours {
             buttons.push(Button::new("Approve", json!({"do": "approve"})));
         }
@@ -304,8 +350,9 @@ fn pull_request(pr: &PrDetail, merge: Option<&str>, rules: Option<&Archiving>) -
         });
         views.push(View::rows(rows.collect()));
         if open && pr.checks_state() == Checks::Failing {
-            let fix = Button::new("Ask the agent to fix", json!({"do": "fix_checks"}));
-            views.push(View::Buttons { buttons: vec![fix] });
+            views.push(View::Buttons {
+                buttons: vec![to_fix_checks()],
+            });
         }
     }
 
@@ -426,6 +473,48 @@ mod tests {
     }
 
     #[test]
+    fn the_next_step_is_the_one_thing_left_to_do() {
+        let label = |pr: &PrDetail, is_running| next(pr, is_running).map(|it| it.label);
+        let failing = open();
+        let expected = Some("Ask the agent to fix".to_owned());
+        assert_eq!(label(&failing, false), expected);
+        assert_eq!(label(&failing, true), None, "it may be on it already");
+        let passes = |state| PrDetail {
+            checks: vec![Check {
+                name: "test".into(),
+                state,
+                url: None,
+            }],
+            ..open()
+        };
+        let passed = passes(CheckState::Passed);
+        assert_eq!(label(&passed, false).as_deref(), Some("Merge"));
+        assert_eq!(label(&passes(CheckState::Running), false), None);
+        let draft = PrDetail {
+            state: PrState::Draft,
+            ..passed.clone()
+        };
+        let ready = Some("Mark ready for review".to_owned());
+        assert_eq!(label(&draft, false), ready);
+        for waits in [
+            PrDetail {
+                changes_requested: true,
+                ..passed.clone()
+            },
+            PrDetail {
+                mergeable: Mergeable::Conflicts,
+                ..passed.clone()
+            },
+            PrDetail {
+                state: PrState::Merged,
+                ..failing
+            },
+        ] {
+            assert_eq!(label(&waits, false), None, "{waits:?}");
+        }
+    }
+
+    #[test]
     fn at_a_glance_it_says_which_check_failed() {
         let check = |name: &str, state| Check {
             name: name.into(),
@@ -446,6 +535,9 @@ mod tests {
         assert_eq!(glance(&pr).more, "2 checks failed");
         pr.state = PrState::Merged;
         assert_eq!(glance(&pr), Glance::new("#1", "Merged"));
+        pr.state = PrState::Open;
+        pr.checks = vec![check("linux", CheckState::Running)];
+        assert_eq!(glance(&pr), Glance::new("#1", "Checks are running"));
     }
 
     #[test]

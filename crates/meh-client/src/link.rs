@@ -880,6 +880,11 @@ impl Link {
         })
     }
 
+    pub fn used_by(&self, thread: ThreadId) -> Asked<usage::ThreadUsed> {
+        let client = self.client.clone();
+        self.ask(async move { client.get(&usage::path_of(thread)).await })
+    }
+
     pub fn load_of(&self, worker: DeviceId) -> Asked<LoadReport> {
         let client = self.client.clone();
         self.ask(async move { client.get(&load::path(worker)).await })

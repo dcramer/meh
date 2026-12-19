@@ -341,6 +341,22 @@ impl Shell {
         cx.notify();
     }
 
+    pub fn copy_icon(
+        &self,
+        id: impl Into<SharedString>,
+        name: impl Into<SharedString>,
+        text: String,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let id = id.into();
+        let copied = self.toasts.copied.as_ref();
+        let is_copied = copied.is_some_and(|(button, _)| *button == id);
+        let icon = if is_copied { "check" } else { "copy" };
+        ui::icon_button(id.clone(), icon, name, &self.holes, cx)
+            .size(px(24.))
+            .on_click(cx.listener(move |shell, _, _, cx| shell.copy(id.clone(), text.clone(), cx)))
+    }
+
     pub fn copy_button(
         &self,
         id: impl Into<SharedString>,

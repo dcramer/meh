@@ -26,6 +26,8 @@ struct Look: Sendable {
     let failed: Color
     let added: Color
     let removed: Color
+    let open: Color
+    let merged: Color
     let addedRow: Color
     let removedRow: Color
     let focus: Color
@@ -56,6 +58,8 @@ struct Look: Sendable {
         failed: Color(hex: 0xef7b62),
         added: Color(hex: 0x7fb2ee),
         removed: Color(hex: 0xefa06a),
+        open: Color(hex: 0x7fc08a),
+        merged: Color(hex: 0xb69cf2),
         addedRow: Color(hex: 0x15253a),
         removedRow: Color(hex: 0x2c1e12),
         focus: Color(hex: 0xbfd8ea)
@@ -87,6 +91,8 @@ struct Look: Sendable {
         failed: Color(hex: 0xc4412a),
         added: Color(hex: 0x1c5fa8),
         removed: Color(hex: 0xa04e0c),
+        open: Color(hex: 0x1f7a3f),
+        merged: Color(hex: 0x7446c2),
         addedRow: Color(hex: 0xe2eefb),
         removedRow: Color(hex: 0xfbebdc),
         focus: Color(hex: 0x1b5e80)

@@ -163,9 +163,9 @@ Each step has one job, and knows nothing of the others.
 | **`Statistics`** | `meh-client/src/usage.rs` | What the gateway last said, on a `Shelf` |
 
 To count something new, add it to the ledger's row. To ask something new, ask the `Book`. Nobody else adds up: apps ask
-`GET /v1/usage`, and a thread's **Usage** panel asks with `Ask::ThreadUsed`. What a thread's tab says comes from its own
-summary. Whether money shows is up to `Account::pays_per_use`, and `billed` in `meh-client/src/usage.rs` is where apps
-ask that.
+`GET /v1/usage`, and `GET /v1/threads/{thread}/usage` for the bottom of a thread's overview. Whether money shows is up to
+`Account::pays_per_use`, and `billed` in `meh-client/src/usage.rs` is where apps ask that. Only a thread's details also
+say what it would cost at API prices, and that it isn't billed.
 
 ## How busy each device was
 
@@ -178,7 +178,7 @@ ask that.
 
 How busy a device is right now is a `Report::Load`, which everyone hears as `News` and forgets once the device is off. An
 app that shows a device's page asks `GET /v1/workers/{worker}/load` for the rest. The worker still has what it measured
-last, for a thread's **Info** panel.
+last, for the memory on a thread's overview.
 
 The moment under way is sent again each minute. The gateway has each moment once, takes its latest CPU and keeps the most
 memory, so sending one twice changes nothing.

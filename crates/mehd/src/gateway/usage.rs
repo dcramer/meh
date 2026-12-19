@@ -86,6 +86,17 @@ pub(super) const EACH_TURN_ONCE: &str = "CREATE TABLE each_used (
      CREATE INDEX used_by_turn ON used (thread, seq);
      CREATE INDEX used_by_parent ON used (parent) WHERE parent IS NOT NULL;";
 
+macro_rules! below {
+    () => {
+        "WITH RECURSIVE below (id) AS (
+             SELECT thread FROM used WHERE parent = ?1
+             UNION
+             SELECT used.thread FROM used JOIN below ON used.parent = below.id
+         )
+         "
+    };
+}
+
 pub(super) struct Book {
     writes: Aside<Connection>,
     reads: Aside<Connection>,
@@ -169,18 +180,32 @@ impl Book {
         })
     }
 
+    pub fn by_profile(&self, thread: ThreadId) -> Kept<BTreeMap<ProfileId, Usage>> {
+        self.reads.with(|db| {
+            let mut query = db.prepare_cached(concat!(
+                below!(),
+                "SELECT sum(input), sum(output), sum(cache_read), sum(cache_write),
+                     sum(cost_micros), profile
+                 FROM used WHERE thread = ?1 OR thread IN (SELECT id FROM below)
+                 GROUP BY profile"
+            ))?;
+            let mut rows = query.query([thread.to_string()])?;
+            let mut found = BTreeMap::new();
+            while let Some(row) = rows.next()? {
+                found.insert(id(row, 5)?, usage(row)?);
+            }
+            Ok(found)
+        })
+    }
+
     pub fn below(&self, thread: ThreadId) -> Kept<Vec<(ThreadId, Usage)>> {
         self.reads.with(|db| {
-            let mut query = db.prepare_cached(
-                "WITH RECURSIVE below (id) AS (
-                     SELECT thread FROM used WHERE parent = ?1
-                     UNION
-                     SELECT used.thread FROM used JOIN below ON used.parent = below.id
-                 )
-                 SELECT sum(input), sum(output), sum(cache_read), sum(cache_write),
+            let mut query = db.prepare_cached(concat!(
+                below!(),
+                "SELECT sum(input), sum(output), sum(cache_read), sum(cache_write),
                      sum(cost_micros), thread
-                 FROM used WHERE thread IN (SELECT id FROM below) GROUP BY thread",
-            )?;
+                 FROM used WHERE thread IN (SELECT id FROM below) GROUP BY thread"
+            ))?;
             let mut rows = query.query([thread.to_string()])?;
             let mut found = vec![];
             while let Some(row) = rows.next()? {
@@ -326,9 +351,10 @@ fn id<T: FromStr>(row: &Row, at: usize) -> Kept<T> {
 }
 
 impl Gateway {
-    pub(super) fn used_by(&self, thread: ThreadId) -> Result<ThreadUsed> {
+    pub fn used_by(&self, thread: ThreadId) -> Result<ThreadUsed> {
         let book = &self.0.usage;
         let (turns, below) = (book.turns(thread)?, book.below(thread)?);
+        let by_profile = book.by_profile(thread)?;
         let threads = &self.core().index.threads;
         let named = |(thread, usage)| Below {
             thread,
@@ -340,6 +366,7 @@ impl Gateway {
         Ok(ThreadUsed {
             turns,
             below: below.into_iter().map(named).collect(),
+            by_profile,
         })
     }
 

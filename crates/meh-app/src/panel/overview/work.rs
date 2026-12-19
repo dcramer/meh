@@ -1,0 +1,278 @@
+use super::{PULL_REQUEST, added_and_removed, line, name, note, quietly, section};
+use crate::{
+    look::look,
+    over::then,
+    shell::Shell,
+    ui::{self, Weight},
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use meh_client::{
+    now_ms,
+    sidebar::State,
+    tabs::{Key, Tab, address, local_port},
+    words,
+};
+use meh_proto::{
+    event::PrState,
+    pr::PrId,
+    ui::{Button, Does},
+};
+use serde_json::{Value, json};
+
+const INFO: &str = "info";
+const STOPS: &str = "Stop everything it left running?";
+
+pub struct Up {
+    pub name: String,
+    pub about: String,
+    pub since_ms: Option<u64>,
+    pub opens: Option<Tab>,
+}
+
+fn state_of(state: PrState) -> (&'static str, &'static str) {
+    match state {
+        PrState::Draft => ("Draft", "git-pull-request-draft"),
+        PrState::Open => ("Open", "git-pull-request"),
+        PrState::Merged => ("Merged", "git-merge"),
+        PrState::Closed => ("Closed", "git-pull-request-closed"),
+    }
+}
+
+impl Shell {
+    pub(super) fn what_is_up(&self, cx: &App) -> Vec<Up> {
+        let threads = &self.hub.read(cx).index.threads;
+        let listed = self.side.thread.and_then(|thread| threads.get(&thread));
+        let background = listed.map(|listed| listed.summary.background.as_slice());
+        let background = background.unwrap_or_default().iter().map(|task| Up {
+            name: task.subject.clone(),
+            about: String::new(),
+            since_ms: task.since_ms,
+            opens: None,
+        });
+        let servers = self.side.plugins.iter().filter_map(|plugin| {
+            let url = plugin.url.as_deref()?;
+            let port = local_port(url);
+            let is_it = |key: &Key| matches!(key, Key::Page(page) if local_port(page) == port);
+            let mut things = self.side.things.newest_first();
+            let shown = things.find(|thing| is_it(&thing.tab.key));
+            let tab = shown.map_or_else(|| Tab::page(url), |thing| thing.tab.clone());
+            Some(Up {
+                name: shown.map_or_else(|| plugin.name.clone(), |thing| thing.tab.name.clone()),
+                about: address(url).to_owned(),
+                since_ms: None,
+                opens: Some(tab),
+            })
+        });
+        background.chain(servers).collect()
+    }
+
+    pub(super) fn memory(&self) -> Option<String> {
+        let info = self.side.plugin(INFO)?;
+        Some(info.glance.as_ref()?.says.clone())
+    }
+
+    pub(super) fn render_stop_all(&self, cx: &mut Context<Self>) -> AnyElement {
+        let does = Button::new("Stop", json!({"do": "stop"})).confirm(STOPS);
+        self.render_does(INFO, "Stop what it's running", does, Weight::Quiet, cx)
+    }
+
+    pub(super) fn render_running(&self, up: &[Up], cx: &mut Context<Self>) -> Option<AnyElement> {
+        if up.is_empty() {
+            return None;
+        }
+        let look = look(cx);
+        let now = now_ms();
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .h(px(24.))
+            .child(ui::label("Running", cx).flex_1())
+            .children(self.memory().map(|memory| note(memory, &look)))
+            .child(self.render_stop_all(cx));
+        let rows = up.iter().enumerate().map(|(at, up)| {
+            let since = up.since_ms.map(|since| words::ago(since, now));
+            let since = since.unwrap_or_default();
+            if let Some(tab) = &up.opens {
+                let mut tab = tab.clone();
+                tab.name.clone_from(&up.name);
+                return self.render_opens(("up", at), tab, up.about.clone(), since, cx);
+            }
+            let mark = ui::mark(State::Working, false, &look, cx);
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .h(px(32.))
+                .px(px(8.))
+                .text_size(px(13.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .w(px(16.))
+                        .justify_center()
+                        .child(mark),
+                )
+                .child(div().flex_1().min_w_0().truncate().child(up.name.clone()))
+                .child(note(since, &look))
+                .into_any_element()
+        });
+        Some(section(head, rows.collect()))
+    }
+
+    pub(super) fn render_work(
+        &self,
+        changes: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let look = look(cx);
+        let pr = self.render_pull_request(cx);
+        let changed = changes.and_then(|id| self.side.plugin(id));
+        let changed = changed.filter(|plugin| plugin.glance.is_some());
+        if pr.is_none() && changed.is_none() {
+            return None;
+        }
+        let changed = changed.map(|plugin| {
+            let id = plugin.id.clone();
+            let glance = plugin.glance.clone().unwrap_or_default();
+            line("changes", plugin.name.clone(), cx)
+                .items_center()
+                .h(px(36.))
+                .child(ui::icon(super::icon_of(plugin)).text_color(look.quiet))
+                .child(name(plugin.name.clone()))
+                .child(quietly(glance.more, &look))
+                .children(glance.counts.map(|counts| added_and_removed(counts, &look)))
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.open_tool(&id, Value::Null, window, cx);
+                }))
+        });
+        let next = self.side.plugin(PULL_REQUEST);
+        let next = next.and_then(|plugin| plugin.next.clone()).map(|next| {
+            let weight = if next.primary {
+                Weight::Main
+            } else {
+                Weight::Plain
+            };
+            let label = next.label.clone();
+            let next = self.render_does(PULL_REQUEST, label, next, weight, cx);
+            div().flex().pl(px(36.)).pt(px(6.)).pb(px(8.)).child(next)
+        });
+        let card = div()
+            .flex()
+            .flex_col()
+            .p(px(6.))
+            .rounded(px(8.))
+            .bg(look.raise)
+            .children(pr)
+            .children(changed)
+            .children(next);
+        Some(card.into_any_element())
+    }
+
+    fn render_pull_request(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let look = look(cx);
+        let index = &self.hub.read(cx).index;
+        let pr = index.threads.get(&self.side.thread?)?.summary.pr.clone()?;
+        let card = PrId::of_url(&pr.url).and_then(|id| index.prs.get(&id));
+        let title = card.map(|card| card.title.clone());
+        let title = title.unwrap_or_else(|| format!("Pull request #{}", pr.number));
+        let glance = self.side.plugin(PULL_REQUEST);
+        let glance = glance.and_then(|plugin| plugin.glance.clone());
+        let glance = glance.unwrap_or_default();
+        let (word, icon) = state_of(pr.state);
+        let colour = match pr.state {
+            PrState::Draft => look.quiet,
+            PrState::Open => look.open,
+            PrState::Merged => look.merged,
+            PrState::Closed => look.failed,
+        };
+        let says_more = pr.state == PrState::Open || glance.failed;
+        let about = match glance.more {
+            more if says_more && !more.is_empty() => format!(" · #{} · {more}", pr.number),
+            _ => format!(" · #{}", pr.number),
+        };
+        let url = pr.url.clone();
+        let on_github = ui::icon_button(
+            "on-github",
+            "square-arrow-out-up-right",
+            "Open on GitHub",
+            &self.holes,
+            cx,
+        )
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            cx.stop_propagation();
+            shell.open_link(&url, window, cx);
+        }));
+        let row = line("pull-request", title.clone(), cx)
+            .items_start()
+            .py(px(7.))
+            .child(ui::icon(icon).mt(px(2.)).text_color(look.quiet))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .text_color(look.quiet)
+                            .child(div().flex_none().text_color(colour).child(word))
+                            .child(div().min_w_0().truncate().child(about)),
+                    ),
+            )
+            .when(glance.failed, |row| {
+                row.child(ui::dot(look.failed).flex_none().mt(px(6.)))
+            })
+            .child(on_github)
+            .on_click(cx.listener(|shell, _, window, cx| {
+                shell.open_tool(PULL_REQUEST, Value::Null, window, cx);
+            }));
+        Some(row.into_any_element())
+    }
+
+    fn render_does(
+        &self,
+        tool: &'static str,
+        name: impl Into<SharedString>,
+        button: Button,
+        weight: Weight,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = look(cx);
+        let is_it = |doing: &Button| doing.does == button.does;
+        let is_doing = self.side.doing.as_ref().is_some_and(is_it);
+        ui::button_named(
+            SharedString::from(format!("does-{tool}")),
+            name,
+            button.label.clone(),
+            weight,
+            cx,
+        )
+        .when(weight == Weight::Quiet, |it| it.text_color(look.quiet))
+        .children(ui::working(is_doing, weight, cx))
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            cx.stop_propagation();
+            let Some(question) = button.confirm.clone() else {
+                return match &button.does {
+                    Does::Link(url) => shell.open_link(url, window, cx),
+                    Does::Action(_) => shell.tell_tool(tool, button.clone(), window, cx),
+                };
+            };
+            let (label, button) = (button.label.clone(), button.clone());
+            let run = then(
+                move |shell: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    shell.tell_tool(tool, button.clone(), window, cx);
+                },
+            );
+            shell.confirm(question, "", &label, run, window, cx);
+        }))
+        .into_any_element()
+    }
+}

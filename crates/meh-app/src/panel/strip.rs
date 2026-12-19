@@ -13,7 +13,7 @@ const WIDEST: f32 = 136.;
 const ONLY_AN_ICON: f32 = 34.;
 const ROOM_FOR_WORDS: f32 = 88.;
 const BETWEEN: f32 = 2.;
-const AROUND: f32 = 124.;
+const AROUND: f32 = 156.;
 
 #[derive(Default)]
 pub struct Strip {
@@ -46,6 +46,10 @@ impl Shell {
             .occlude()
             .when(at_home, |home| home.bg(look.raise_3).aria_selected(true))
             .on_click(cx.listener(|shell, _, window, cx| shell.open_overview(window, cx)));
+        let another = "Open a port or a URL";
+        let another = ui::icon_button("open-page", "plus", another, &self.holes, cx)
+            .occlude()
+            .on_click(cx.listener(|shell, _, window, cx| shell.ask_for_a_page(window, cx)));
         let tabs = &self.side.tabs;
         let at = tabs
             .open
@@ -88,6 +92,7 @@ impl Shell {
                     .track_scroll(&self.side.strip.scroll)
                     .children(tabs),
             )
+            .child(another)
             .child(div().flex_1())
             .child(wide)
             .child(hide)
@@ -210,9 +215,9 @@ mod tests {
     fn tabs_shrink_to_icons_before_any_is_cut_off() {
         assert_eq!(width_of_each(440., 1), WIDEST);
         assert_eq!(width_of_each(440., 2), WIDEST);
-        let widths = [3, 4, 5, 8].map(|tabs| width_of_each(440., tabs));
+        let widths = [3, 4, 5, 7].map(|tabs| width_of_each(440., tabs));
         assert!(widths.is_sorted_by(|a, b| a > b), "{widths:?}");
-        for tabs in 1..=8 {
+        for tabs in 1..=7 {
             let each = width_of_each(440., tabs);
             let all = each * tabs as f32 + BETWEEN * (tabs as f32 - 1.);
             assert!(all <= 440. - AROUND, "{tabs} tabs take {all}");

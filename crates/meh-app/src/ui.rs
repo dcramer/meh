@@ -270,12 +270,23 @@ pub fn button(
     weight: Weight,
     cx: &App,
 ) -> Stateful<Div> {
+    let label = label.into();
+    button_named(id, label.clone(), label, weight, cx)
+}
+
+pub fn button_named(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    weight: Weight,
+    cx: &App,
+) -> Stateful<Div> {
     let look = look(cx);
     let label = label.into();
     let base = div()
         .id(id.into())
         .role(Role::Button)
-        .named(label.clone())
+        .named(name.into())
         .tab_index(0)
         .flex()
         .flex_none()

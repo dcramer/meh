@@ -21,6 +21,8 @@ pub enum View {
     },
     Facts {
         rows: Vec<(String, String)>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        code: Vec<String>,
     },
     Rows {
         rows: Vec<Row>,
@@ -97,7 +99,7 @@ pub struct Row {
     pub buttons: Vec<Button>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Button {
     pub label: String,
     #[serde(flatten)]
@@ -108,7 +110,7 @@ pub struct Button {
     pub confirm: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Does {
     Action(Value),
@@ -169,6 +171,8 @@ pub struct Tab {
     pub below: bool,
     #[serde(default)]
     pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<Button>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -226,6 +230,7 @@ mod tests {
             serde_json::from_str(r#"{"id":"changes","name":"Changes","badge":3}"#).unwrap();
         assert_eq!((tab.name.as_str(), tab.badge), ("Changes", Some(3)));
         assert_eq!((tab.glance, tab.url, tab.below), (None, None, false));
+        assert_eq!(tab.next, None);
     }
 
     #[test]
@@ -246,6 +251,7 @@ mod tests {
                 View::rows(vec![row]),
                 View::Facts {
                     rows: vec![("Branch".into(), "main".into())],
+                    code: vec!["Branch".into()],
                 },
             ],
         };

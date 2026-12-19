@@ -45,6 +45,7 @@ use gpui_kit::{
 use meh_client::{
     connectors::{self, NoGitHub},
     conversation::Waiting,
+    link::Link,
     opening::Opening,
     outbox::is_starting,
     said::{BlockRef, Opens},
@@ -53,7 +54,7 @@ use meh_client::{
 };
 use meh_extensions::{Call, Extension, Say, ours};
 use meh_link::{
-    api::{OnScreen, ThreadCommand},
+    api::{OnScreen, ThreadCommand, usage::ThreadUsed},
     shared::Op,
 };
 use meh_proto::{
@@ -75,6 +76,7 @@ use std::{
 
 const TERMINAL: &str = "terminal";
 const ASKS_AGAIN_AFTER: Duration = Duration::from_secs(60);
+const WAITS_TO_HEAR: Duration = Duration::from_millis(600);
 
 pub type Region = Rc<Cell<Option<Bounds<Pixels>>>>;
 
@@ -83,6 +85,19 @@ struct DrawnFor {
     thread: extensions::Known,
     on: Vec<String>,
     no_github: Option<NoGitHub>,
+}
+
+#[derive(Default)]
+struct Heard {
+    device: bool,
+    extensions: bool,
+    waited: bool,
+}
+
+impl Heard {
+    fn is_enough(&self) -> bool {
+        self.waited || self.device && self.extensions
+    }
 }
 
 #[derive(Default)]
@@ -114,6 +129,12 @@ pub struct Side {
     asking_again: Option<Task<()>>,
     fields: BTreeMap<String, Entity<InputState>>,
     address: Option<Entity<InputState>>,
+    asks_for_a_page: bool,
+    used: BTreeMap<ThreadId, ThreadUsed>,
+    shows_details: bool,
+    details_scroll: ScrollHandle,
+    doing: Option<Button>,
+    heard: Heard,
     terminal: Option<Entity<Terminal>>,
     screen: Option<Entity<Screen>>,
     on_screen: Vec<OnScreen>,
@@ -215,6 +236,7 @@ impl Shell {
             thread,
             tabs: thread.and_then(kept).unwrap_or_default(),
             quiet: true,
+            used: std::mem::take(&mut self.side.used),
             ..Side::default()
         };
         self.follow_trial(window, cx);
@@ -321,16 +343,65 @@ impl Shell {
         let (Some(thread), Some(link)) = (self.side.thread, self.link(cx)) else {
             return;
         };
+        self.ask_what_was_used(thread, &link, window, cx);
+        self.wait_to_hear(thread, window, cx);
         let asked = link.tabs(thread);
         self.ask_either(asked, window, cx, move |shell, plugins, window, cx| {
+            if shell.side.thread == Some(thread) {
+                shell.side.heard.device = true;
+                shell.side.doing = None;
+            }
             if let (Ok(plugins), true) = (plugins, shell.side.thread == Some(thread)) {
                 let is_first = shell.side.plugins.iter().all(|it| !it.below);
                 shell.arrange(plugins, is_an_extension);
+                shell.shut_what_the_device_lacks(window, cx);
                 if is_first && shell.side.tabs.at.is_none() {
                     shell.show_tab(window, cx);
                 }
             }
         });
+    }
+
+    fn wait_to_hear(&self, thread: ThreadId, window: &Window, cx: &mut Context<Self>) {
+        if self.side.heard.is_enough() {
+            return;
+        }
+        let waited = cx.background_executor().timer(WAITS_TO_HEAR);
+        cx.spawn_in(window, async move |shell, cx| {
+            waited.await;
+            let _ = shell.update_in(cx, |shell, _, cx| {
+                if shell.side.thread == Some(thread) {
+                    shell.side.heard.waited = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn ask_what_was_used(
+        &self,
+        thread: ThreadId,
+        link: &Link,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let asked = link.used_by(thread);
+        self.ask_either(asked, window, cx, move |shell, used, _, _| match used {
+            Ok(used) => drop(shell.side.used.insert(thread, used)),
+            Err(why) => tracing::warn!("couldn't ask what a thread used: {why}"),
+        });
+    }
+
+    fn shut_what_the_device_lacks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tabs = self.side.tabs.open.iter().map(|tab| tab.key.clone());
+        let lacks = |key: &Key| match key {
+            Key::Tool(id) => !is_an_extension(id) && self.side.plugin(id).is_none(),
+            _ => false,
+        };
+        for key in tabs.filter(lacks).collect::<Vec<_>>() {
+            self.shut_tab(&key, window, cx);
+        }
     }
 
     fn arrange(&mut self, new: Vec<Plugin>, stays: impl Fn(&str) -> bool) {
@@ -357,6 +428,7 @@ impl Shell {
         let asked = link.run(async move { Ok(glances(host, shown, known).await) });
         self.ask_either(asked, window, cx, move |shell, glanced, window, cx| {
             let is_wanted = shell.side.thread == Some(thread) && shell.is_side_open() == for_open;
+            shell.side.heard.extensions |= is_wanted && for_open;
             if let (Ok((plugins, watched)), true) = (glanced, is_wanted) {
                 let new: Vec<_> = plugins.iter().map(|it| it.id.clone()).collect();
                 shell.arrange(plugins, |id| {
@@ -713,8 +785,41 @@ impl Shell {
         if self.side.tabs.at.is_some() {
             self.side.leave();
             self.side.tabs.at = None;
+            self.ask_plugins(window, cx);
         }
         self.show_side(window, cx);
+    }
+
+    fn tell_tool(
+        &mut self,
+        tool: &str,
+        button: Button,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(thread), Some(link), Does::Action(action)) =
+            (self.side.thread, self.link(cx), button.does.clone())
+        else {
+            return;
+        };
+        if self.side.doing.is_some() {
+            return;
+        }
+        self.side.doing = Some(button);
+        let asked = link.panel(thread, tool.to_owned(), action);
+        self.ask_either(asked, window, cx, move |shell, done, window, cx| {
+            if let Err(why) = &done {
+                shell.failed("Couldn't do that", why, cx);
+            }
+            if shell.side.thread != Some(thread) {
+                return;
+            }
+            if done.is_err() || !shell.is_side_open() {
+                shell.side.doing = None;
+            }
+            shell.ask_plugins(window, cx);
+        });
+        cx.notify();
     }
 
     fn show_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1179,11 +1284,6 @@ impl Shell {
             )
         });
         let view = self.side.view.clone();
-        let is_usage = self.side.tabs.at == Some(Key::Tool("usage".to_owned()));
-        let profile = self.profile(cx).filter(|_| is_usage).and_then(|id| {
-            let profiles = &self.hub.read(cx).index.state.profiles;
-            Some((id, format!("Everything {} used", profiles.get(&id)?.name)))
-        });
         let at = self.side.tabs.at.clone();
         let key = self.side.tool().unwrap_or_default();
         let is_said_above = self.has_trial_trouble();
@@ -1216,29 +1316,6 @@ impl Shell {
                 .pb(px(20.))
                 .child(self.render_view(&view, key, window, cx))
                 .children(self.render_sign_in(cx))
-                .when_some(profile, |body, (profile, words)| {
-                    body.child(
-                        div().flex().pt(px(18.)).ml(px(-4.)).child(
-                            div()
-                                .id("all-usage")
-                                .role(Role::Link)
-                                .named(words.clone())
-                                .tab_index(0)
-                                .px(px(3.))
-                                .rounded(px(6.))
-                                .ring(look.focus)
-                                .text_size(px(13.))
-                                .text_color(look.quiet)
-                                .underline()
-                                .cursor_pointer()
-                                .hover(|style| style.text_color(look.text))
-                                .child(words)
-                                .on_click(cx.listener(move |shell, _, window, cx| {
-                                    shell.go(At::Profile(profile), window, cx);
-                                })),
-                        ),
-                    )
-                })
                 .into_any_element(),
             (None, _) => div().into_any_element(),
         };
@@ -1334,14 +1411,13 @@ impl Shell {
             View::Quiet { text } => ui::quiet(text.clone(), cx)
                 .line_height(relative(1.5))
                 .into_any_element(),
-            View::Facts { rows } => div()
+            View::Facts { rows, code } => div()
                 .flex()
                 .flex_col()
                 .gap(px(8.))
                 .text_size(px(13.))
                 .children(rows.iter().map(|(name, value)| {
-                    let is_code = name == "Branch" || name == "Folder";
-                    let value = if is_code {
+                    let value = if code.contains(name) {
                         mono(value.clone())
                     } else {
                         div().child(value.clone())

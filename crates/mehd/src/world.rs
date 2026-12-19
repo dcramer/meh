@@ -141,6 +141,8 @@ impl Agent for Member {
         Box::pin(async { Ok(()) })
     }
     fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
+        let tasks = vec![];
+        self.crowd.say(self.thread, EventKind::Background { tasks });
         Box::pin(async { Ok(()) })
     }
     fn answer(&self, _: QuestionId, _: &str) -> Result<(), String> {

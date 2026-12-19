@@ -14,8 +14,6 @@ const show = async (thread: Thread, path: string, line?: number) => {
 const order = (a: Entry, b: Entry) => Number(b.folder) - Number(a.folder) || (a.name < b.name ? -1 : 1);
 
 export default extension<At>({
-  glance: () => ({ more: "Everything in its folder" }),
-
   async panel(thread, at) {
     const path = at?.file ?? "";
     const up = { file: above(path) };

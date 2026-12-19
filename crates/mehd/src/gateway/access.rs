@@ -43,6 +43,7 @@ impl Access {
                     | ("GET", "/v1/threads/{thread}/log")
                     | ("GET", "/v1/threads/{thread}/events")
                     | ("GET", "/v1/threads/{thread}/turns")
+                    | ("GET", "/v1/threads/{thread}/usage")
                     | ("GET", "/v1/threads/{thread}/turns/{at}")
                     | ("GET", "/v1/threads/{thread}/blobs/{blob}")
             ),

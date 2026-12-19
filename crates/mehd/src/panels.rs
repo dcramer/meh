@@ -2,7 +2,6 @@ mod info;
 pub mod preview;
 pub mod pull_request;
 mod terminal;
-mod usage;
 
 use crate::{adapter::Reply, desk::Desk};
 use meh_link::answer::Failure;
@@ -28,11 +27,10 @@ pub trait Panel: Sync {
     fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown, Failure>;
 }
 
-const ALL: [&dyn Panel; 5] = [
+const ALL: [&dyn Panel; 4] = [
     &pull_request::PullRequest,
     &terminal::Terminal,
     &preview::Preview,
-    &usage::Usage,
     &info::Info,
 ];
 

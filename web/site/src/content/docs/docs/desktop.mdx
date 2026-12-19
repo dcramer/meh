@@ -15,8 +15,16 @@ computers as you like: they all show the same.
 
 ## The panel
 
-The button at the top right of a thread opens it. It starts on the overview: what the agent showed you, a line on
-each tool, and the thread's branch, folder, worker and model. Click one and it gets a tab.
+The button at the top right of a thread opens it. It starts on the overview:
+
+- **Its work:** the pull request and what changed, with a button for what's next, such as **Ask the agent to fix** when a
+  check failed.
+- **Running:** its dev server and what else it left running, with the memory that takes. **Stop** ends all of it.
+- **What the agent showed you.**
+- **Details,** at the bottom: how many tokens it used, with its subthreads. Click it for each turn, each subthread, what it
+  cost if the agent said so, and its branch, worktree, profile and port.
+
+A part with nothing in it isn't there. Click something and it gets a tab.
 
 | | |
 | --- | --- |
@@ -24,8 +32,7 @@ each tool, and the thread's branch, folder, worker and model. Click one and it g
 | **Pull request** | Its [pull request](/docs/pull-requests/): checks, reviews and comments |
 | **Terminal** | A shell in the thread's folder. Every client sees the same screen |
 | **Files** | The thread's folder. A link to a file in a message opens it here, at its line if it has one |
-| **Usage** | What the thread and its subthreads have used |
-| **A web page** | Such as the thread's dev server. Type a port or a URL. [Not every page works yet](/docs/localhost/) |
+| **A web page** | Such as the thread's dev server. For another, click **+** and type a port or a URL. [Not every page works yet](/docs/localhost/) |
 
 Changes and Files are [extensions](/docs/extensions/), so you can turn them off.
 

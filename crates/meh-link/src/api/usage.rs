@@ -89,6 +89,7 @@ pub struct Used {
 pub struct ThreadUsed {
     pub turns: Vec<Usage>,
     pub below: Vec<Below>,
+    pub by_profile: BTreeMap<ProfileId, Usage>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -97,6 +98,10 @@ pub struct Below {
     #[serde(default)]
     pub title: Option<String>,
     pub usage: Usage,
+}
+
+pub fn path_of(thread: ThreadId) -> String {
+    format!("/v1/threads/{thread}/usage")
 }
 
 pub fn path(starts: &[u64]) -> String {

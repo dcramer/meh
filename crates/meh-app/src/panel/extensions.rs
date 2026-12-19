@@ -346,14 +346,7 @@ impl Loaded {
 }
 
 pub fn in_order(plugins: impl IntoIterator<Item = Plugin>) -> Vec<Plugin> {
-    const ORDER: [&str; 6] = [
-        "changes",
-        "pull_request",
-        "terminal",
-        "preview",
-        "files",
-        "usage",
-    ];
+    const ORDER: [&str; 5] = ["changes", "pull_request", "terminal", "preview", "files"];
     let mut all: Vec<_> = plugins.into_iter().collect();
     all.sort_by_key(|plugin| {
         let at = ORDER.iter().position(|id| *id == plugin.id);
@@ -506,9 +499,9 @@ mod tests {
             id: id.into(),
             ..Plugin::default()
         };
-        let all = ["info", "usage", "files", "terminal", "changes"].map(plugin);
+        let all = ["info", "files", "terminal", "changes"].map(plugin);
         let all: Vec<_> = in_order(all).into_iter().map(|it| it.id).collect();
-        assert_eq!(all, ["changes", "terminal", "files", "usage", "info"]);
+        assert_eq!(all, ["changes", "terminal", "files", "info"]);
     }
     #[test]
     fn without_its_folder_a_thread_says_so_whatever_the_extension_made_of_it() {

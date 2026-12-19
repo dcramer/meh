@@ -6,7 +6,10 @@ use meh_link::api::{
     Index,
     usage::{self, UsageKept},
 };
-use meh_proto::id::{DeviceId, ProfileId, ThreadId};
+use meh_proto::{
+    event::Usage,
+    id::{DeviceId, ProfileId, ThreadId},
+};
 use std::{cmp::Reverse, collections::BTreeMap};
 
 pub const DAYS_SHOWN: u64 = 14;
@@ -177,6 +180,89 @@ pub fn used(index: &Index, kept: &[usage::Used], id: ProfileId, most: u64, now: 
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct OfThread {
+    pub tokens: u64,
+    pub about: String,
+    pub cost: Option<String>,
+    pub turns: Vec<u64>,
+    pub below: Vec<OneBelow>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct OneBelow {
+    pub thread: Option<ThreadId>,
+    pub title: String,
+    pub tokens: u64,
+}
+
+pub fn of_thread(index: &Index, kept: &usage::ThreadUsed) -> Option<OfThread> {
+    const NAMED: usize = 5;
+    let turns: Vec<_> = kept.turns.iter().map(Usage::total).collect();
+    let count = kept.below.len() as u64;
+    let in_below = kept.below.iter().map(|it| it.usage.total()).sum::<u64>();
+    let tokens = turns.iter().sum::<u64>() + in_below;
+    if tokens == 0 {
+        return None;
+    }
+    let mut named: Vec<_> = kept
+        .below
+        .iter()
+        .filter_map(|it| {
+            Some(OneBelow {
+                thread: Some(it.thread),
+                title: it.title.clone()?,
+                tokens: it.usage.total(),
+            })
+        })
+        .collect();
+    named.sort_by_key(|it| Reverse(it.tokens));
+    let is_only_one_left = named.len() == NAMED + 1 && named.len() == kept.below.len();
+    named.truncate(if is_only_one_left { NAMED + 1 } else { NAMED });
+    let others = count - named.len() as u64;
+    let shown: u64 = named.iter().map(|it| it.tokens).sum();
+    let rest = (others > 0).then(|| OneBelow {
+        thread: None,
+        title: words::count(others, "other"),
+        tokens: in_below - shown,
+    });
+    Some(OfThread {
+        tokens,
+        about: match count {
+            0 => words::count(turns.len() as u64, "turn"),
+            _ => format!(
+                "{} in {}",
+                words::tokens(in_below),
+                words::count(count, "subthread")
+            ),
+        },
+        cost: costs(index, &kept.by_profile),
+        turns,
+        below: named.into_iter().chain(rest).collect(),
+    })
+}
+
+fn costs(index: &Index, by_profile: &BTreeMap<ProfileId, Usage>) -> Option<String> {
+    let (mut billed, mut not_billed) = (0, 0);
+    for (id, used) in by_profile {
+        let Some(profile) = index.state.profiles.get(id) else {
+            continue;
+        };
+        let to = match profile.account.pays_per_use() {
+            true => &mut billed,
+            false => &mut not_billed,
+        };
+        *to += used.cost_micros.unwrap_or(0);
+    }
+    let billed = (billed > 0).then(|| format!("{} billed", words::dollars(billed)));
+    let not_billed = (not_billed > 0)
+        .then(|| format!("{} at API prices, not billed", words::dollars(not_billed)));
+    match (billed, not_billed) {
+        (Some(billed), Some(not_billed)) => Some(format!("{billed}. {not_billed}")),
+        (billed, not_billed) => billed.or(not_billed),
+    }
+}
+
 pub fn uncounted(index: &Index, kept: &UsageKept, id: ProfileId) -> Vec<DeviceId> {
     let workers = index.workers.iter();
     let its = workers.filter(|(_, info)| info.profiles.contains(&id));
@@ -189,10 +275,7 @@ mod tests {
     use super::*;
     use crate::{cache::tests::Folder, sidebar::tests::Bench};
     use meh_link::shared::Profile;
-    use meh_proto::{
-        event::Usage,
-        profile::{Account, Harness},
-    };
+    use meh_proto::profile::{Account, Harness};
 
     const NOW: u64 = 1_797_300_000_000;
 
@@ -252,6 +335,89 @@ mod tests {
         assert_eq!(used.heaviest[0].project, "api-server");
         let days: Vec<_> = used.days.iter().map(|day| day.tokens).collect();
         assert_eq!(days, [0, 0, 0, 0, 0, 20, 600]);
+    }
+
+    fn tokens(input: u64) -> Usage {
+        Usage {
+            input,
+            cost_micros: Some(input * 10_000),
+            ..Usage::default()
+        }
+    }
+
+    fn below(at: u64, title: Option<&str>, input: u64) -> usage::Below {
+        usage::Below {
+            thread: ThreadId::made_at(at),
+            title: title.map(str::to_owned),
+            usage: tokens(input),
+        }
+    }
+
+    #[test]
+    fn a_thread_counts_its_subthreads_and_names_the_heaviest() {
+        let bench = Bench::new();
+        let mut kept = usage::ThreadUsed {
+            turns: vec![tokens(10), tokens(30)],
+            ..usage::ThreadUsed::default()
+        };
+        let used = |kept: &_| of_thread(&bench.index, kept).unwrap();
+        let alone = used(&kept);
+        assert_eq!((alone.tokens, alone.about.as_str()), (40, "2 turns"));
+        assert_eq!((alone.turns, alone.below), (vec![10, 30], vec![]));
+
+        kept.below = (1..=6).map(|at| below(at, Some("It"), at)).collect();
+        assert_eq!(
+            used(&kept).below.len(),
+            6,
+            "one more is as short as its name"
+        );
+
+        kept.below.push(below(7, None, 100));
+        let all = used(&kept);
+        assert_eq!(
+            (all.tokens, all.about.as_str()),
+            (161, "121 in 7 subthreads")
+        );
+        let rows = all.below.iter().map(|it| (it.title.as_str(), it.tokens));
+        let expected = [
+            ("It", 6),
+            ("It", 5),
+            ("It", 4),
+            ("It", 3),
+            ("It", 2),
+            ("2 others", 101),
+        ];
+        assert_eq!(rows.collect::<Vec<_>>(), expected);
+        assert_eq!(of_thread(&bench.index, &usage::ThreadUsed::default()), None);
+    }
+
+    #[test]
+    fn a_threads_cost_says_what_is_billed_and_what_isnt() {
+        let key = Account::ApiKey {
+            organization: None,
+            ends: "7Q2f".into(),
+        };
+        let plan = Account::Subscription {
+            email: None,
+            plan: None,
+        };
+        let (mut bench, id) = bench(key);
+        let other = ProfileId::made_at(2);
+        let shared = Profile {
+            account: plan,
+            ..bench.index.state.profiles[&id].clone()
+        };
+        bench.index.state.profiles.insert(other, shared);
+        let says = |all: &[(ProfileId, u64)]| {
+            let all = all.iter().map(|(id, input)| (*id, tokens(*input)));
+            costs(&bench.index, &all.collect())
+        };
+        assert_eq!(says(&[(id, 150)]).as_deref(), Some("$1.50 billed"));
+        let not_billed = Some("$2.00 at API prices, not billed");
+        assert_eq!(says(&[(other, 200)]).as_deref(), not_billed);
+        let both = Some("$1.50 billed. $2.00 at API prices, not billed");
+        assert_eq!(says(&[(id, 150), (other, 200)]).as_deref(), both);
+        assert_eq!(says(&[(ProfileId::made_at(3), 9)]), None, "nobody knows");
     }
 
     #[test]

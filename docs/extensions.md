@@ -179,8 +179,8 @@ redrawn 2 seconds after the thread's log grows, which is a guess, and sometimes 
 | **Files changed,** or the folder went away | Changes, Files, and any coverage panel | Here |
 | **Open this** | Files for a file somebody clicked, Changes for a change | Here |
 | **The thread changed:** its name or its pull request | Changes, which offers to open one | Here |
-| **Tokens changed,** also a subthread's | Usage, if it moves | The app hears it |
-| **What runs in the background changed** | Terminal, for its line on the overview | The app hears it |
+| **Tokens changed,** also a subthread's | The overview | The app hears it |
+| **What runs in the background changed** | The overview | The app hears it |
 | **The dev server started or stopped,** or an agent showed a page | Dev server | mehd tries the port each time it's asked. Nothing says so when it opens |
 
 **None needs a handler.** An extension hears about what it read: one that called `thread.changes()` is drawn again when
@@ -715,7 +715,6 @@ writing it in the composer first, for you to send. That's one more press each ti
 
 | | | What it needs |
 | --- | --- | --- |
-| **Usage** | It could | `threads`. It stays part of meh, since what a thread costs is meh's to say |
 | **Files** | It is one | `read` and `changes` |
 | **Changes** | It is one | `changes`, and `say` to ask for a pull request. Comments on a line would need more from `View` |
 | **Pull request** | Yes | `threads`, `change_pull_request` and `say` |
@@ -822,7 +821,7 @@ setting and gone. All of them are `is_for_apps`, so an agent can write an extens
 - **Its page** has what it adds, what it may do, its settings and its group. The version and where it's from are at the
   bottom, small.
 - **Ours are in the same list:** Changes and Files. Turned off, one is gone from every thread's panel, and its tab closes.
-  The overview, Usage, Terminal and web pages aren't extensions.
+  The overview, Terminal and web pages aren't extensions.
 - **Connectors stay a page.** They're for agents, and extensions are for you.
 
 Today it's that list, with the switches. The menu of one you added has **Permissions…** and **Remove…**. Below it,

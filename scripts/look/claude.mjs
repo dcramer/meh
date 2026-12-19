@@ -116,7 +116,7 @@ async function turn(run, words) {
   };
   const end = (more) => {
     turns += 1;
-    const modelUsage = { 'claude-pretend': { inputTokens: 1200 * turns, outputTokens: 340 * turns, cacheReadInputTokens: 41_000 * turns } };
+    const modelUsage = { 'claude-pretend': { inputTokens: 1200 * turns, outputTokens: 340 * turns, cacheReadInputTokens: 41_000 * turns, costUSD: 0.04 * turns } };
     const usage = { input_tokens: 1200, output_tokens: 340 };
     message({ type: 'result', subtype: 'success', is_error: false, result: 'ok', usage, modelUsage, total_cost_usd: 0.04 * turns, ...more });
   };

@@ -92,6 +92,9 @@ impl Shell {
             page.dismiss();
             return true;
         }
+        if self.stops_asking_for_a_page(window, cx) {
+            return true;
+        }
         if self.is_side_brief() {
             self.close_side(window, cx);
             return true;

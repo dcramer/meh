@@ -89,7 +89,7 @@ export default extension<At>({
 | You write | It's called | It returns |
 | --- | --- | --- |
 | `panel(thread, at)` | To draw the panel. `at` is the `open` of the row that was clicked, and nothing at first | [What to draw](#what-it-draws) |
-| `glance(thread)` | For its line on the overview. Optional | `says`, `more`, `counts`, `badge` and `failed`, each optional, or nothing |
+| `glance(thread)` | For its line on the overview. One that says nothing is a button there. Optional | `says`, `more`, `counts`, `badge` and `failed`, each optional, or nothing |
 | `actions` | When a button with that name is clicked, with the button's `about`. The panel is drawn again after it | Nothing |
 
 - **It's drawn again when something it read is different,** or what it knows about the thread. There's nothing to subscribe
