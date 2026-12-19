@@ -65,6 +65,28 @@ test('only what is being committed counts', (context) => {
   assert.equal(commit().status, 1);
 });
 
+test('a commit that adds to a doc says why, by itself or with code', (context) => {
+  const { git, write, commit } = repository(context);
+  write('docs/its parts.md', 'It has one part.\n\nThat is all.\n');
+  git('add', '.');
+  const added = commit();
+  assert.equal(added.status, 1);
+  assert.match(added.stderr, /This adds to:\n {2}docs\/its parts\.md\n/);
+  assert.equal(commit('-m', 'Doc-reason: Nobody would find the part').status, 0);
+
+  write('src/lib.rs', 'pub fn three() {}\n');
+  write('docs/its parts.md', 'It has two parts now, and the second one is new.\n\nThat is all.\n');
+  git('add', '.');
+  assert.equal(commit().status, 0, 'a correction');
+
+  git('mv', 'docs/its parts.md', 'docs/parts.md');
+  assert.equal(commit().status, 0, 'a new name');
+
+  write('docs/parts.md', 'It has two parts now, and the second one is new.\n\nThat is all.\n\nThe second has a part too.\n');
+  git('add', '.');
+  assert.equal(commit('--amend').status, 1, 'added to the last commit');
+});
+
 test('a worktree without packages gets them, and is checked', (context) => {
   const { folder, git } = repository(context);
   git('worktree', 'add', '--quiet', 'tree');

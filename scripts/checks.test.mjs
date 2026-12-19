@@ -28,7 +28,7 @@ test('a crate has its folder\'s name, the shared lints, and is never published',
 });
 
 test('words build nothing', () => {
-  assert.deepEqual(tested('README.md', 'docs/design.md', 'web/site/src/content/docs/docs/pairing.mdx', 'scripts/look/look.mjs', 'ios/Meh/MehApp.swift'), []);
+  assert.deepEqual(tested('README.md', 'docs/architecture.md', 'web/site/src/content/docs/docs/pairing.mdx', 'scripts/look/look.mjs', 'ios/Meh/MehApp.swift'), []);
 });
 
 test('mehd is linked for a Mac when what that needs may have changed, or nobody says what did', () => {

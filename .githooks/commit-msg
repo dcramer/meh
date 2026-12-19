@@ -1,0 +1,20 @@
+#!/bin/sh
+
+set -eu
+for going in MERGE_HEAD REVERT_HEAD CHERRY_PICK_HEAD; do
+  ! git rev-parse -q --verify "$going" >/dev/null || exit 0
+done
+! grep -q '^Doc-reason: ..*' "$1" || exit 0
+added=$(git diff --cached -M -U0 --no-color --no-ext-diff -- '*.md' '*.mdx' | awk '
+  /^\+\+\+ / { file = substr($0, 5); gsub(/^"?b\/|"?\t?$/, "", file) }
+  /^@@ -[0-9]+,0 / && !told[file]++ { print "  " file }
+')
+[ -z "$added" ] || {
+  echo "not committed. This adds to:" >&2
+  echo "$added" >&2
+  echo 'Most changes need no doc. Take it out, and let a test or this message say it.' >&2
+  echo 'Keep it if someone asked for it, or if a reader has to act to not lose work, expose a key or break something,' >&2
+  echo 'and the program cannot tell them. Then say who that is in the message, on a line of its own:' >&2
+  echo '  Doc-reason: what goes wrong, and for whom, without it' >&2
+  exit 1
+}
