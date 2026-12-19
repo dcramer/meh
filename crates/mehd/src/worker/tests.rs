@@ -3226,6 +3226,37 @@ async fn a_folder_that_comes_back_is_set_up_again() {
 }
 
 #[tokio::test]
+async fn an_archived_thread_keeps_its_port_until_its_worktree_goes() {
+    let mut bench = Bench::new();
+    bench.setup.script =
+        Some("echo $PORT > port; printf 'port\\n.gitignore\\n' > .gitignore".into());
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.started().await;
+    let worker = bench.worker.clone();
+    let port = || worker.local(thread).unwrap().port;
+    let told = || {
+        let folder = worker.local(thread).unwrap().worktree.path;
+        let told = std::fs::read_to_string(folder.join("port")).unwrap();
+        told.trim().parse::<u16>().ok()
+    };
+    let first = port();
+    assert!(first.is_some());
+    assert_eq!(told(), first);
+    worker.archive(thread, Archived::ByHand).await.unwrap();
+    assert_eq!(port(), first);
+    let clean = worker.clean(thread, None, None, OnUnsaved::Keep);
+    assert_eq!(clean.await.unwrap(), Cleanup::Removed);
+    assert_eq!(port(), None);
+
+    bench.tell(thread, "two").await;
+    bench.started().await;
+    bench.started().await;
+    assert!(port().is_some());
+    assert_eq!(told(), port(), "it's there before the setup script runs");
+}
+
+#[tokio::test]
 async fn a_setup_script_can_be_stopped() {
     let mut bench = Bench::new();
     bench.setup.script = Some("[ -e go ] || sleep 600".into());

@@ -619,13 +619,11 @@ impl Worker {
             parent,
         };
         let setup = Some(new.setup).filter(|setup| *setup != Setup::default());
-        let (repo, port) = (new.repo, free_port());
         let local = Local {
-            repo,
+            repo: new.repo,
             is_chat: new.is_chat,
             worktree: tree,
             setup,
-            port,
             titled,
             ..Local::default()
         };
@@ -1046,12 +1044,6 @@ impl Worker {
 fn noted(notes: Notes) -> impl Iterator<Item = EventKind> {
     let notes = notes.into_iter();
     notes.map(|(by, note)| EventKind::Noted { by, note })
-}
-
-fn free_port() -> Option<u16> {
-    (0..50)
-        .map(|_| rand::random_range(20_000..30_000))
-        .find(|port| std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok())
 }
 
 #[cfg(test)]

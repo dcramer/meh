@@ -2,6 +2,7 @@ mod counted;
 pub mod inbox;
 mod ledger;
 pub mod news;
+mod ports;
 mod repaired;
 mod search;
 mod turns;
@@ -81,7 +82,7 @@ impl StoreError {
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 13] = [
+const STEPS: [Step; 14] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -118,6 +119,7 @@ const STEPS: [Step; 13] = [
     Step::Sql(ledger::PARENTS),
     Step::Sql(inbox::everything::STEP),
     Step::Sql("DELETE FROM settings WHERE key = 'load-of-day'"),
+    Step::Sql(ports::STEP),
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -219,6 +221,7 @@ impl Change {
 pub struct Written {
     pub events: Vec<Event>,
     pub summary: Summary,
+    pub local: Option<Local>,
     pub told: Option<Told>,
     pub has_handed: bool,
 }
@@ -256,6 +259,9 @@ impl Store {
         db.pragma_update(None, "foreign_keys", true)?;
         migrate(&mut db, path, &STEPS)?;
         ledger::renew_after_a_change(&db)?;
+        if let Err(error) = ports::give_missing(&mut db) {
+            meh_telemetry::report!(error, "couldn't give every thread a port");
+        }
         let spare = path.map(Spare::beside);
         Ok(Self {
             db,
@@ -330,13 +336,14 @@ impl Store {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let local = ports::with_its_port(&tx, thread, local)?;
         tx.execute(
             "INSERT INTO threads (id, project, summary, local) VALUES (?1, ?2, ?3, ?4)",
             params![
                 thread.to_string(),
                 project.to_string(),
                 serde_json::to_string(&summary)?,
-                serde_json::to_string(local)?
+                serde_json::to_string(&local)?
             ],
         )?;
         insert_event(&tx, thread, &created)?;
@@ -613,9 +620,9 @@ fn write(db: &Connection, thread: ThreadId, at_ms: u64, change: &Change) -> Resu
     for kind in &change.events {
         events.push(add(db, thread, &mut summary, at_ms, kind.clone())?);
     }
-    if let Some(local) = &change.local {
-        write_local(db, thread, local)?;
-    }
+    let local = change.local.as_ref();
+    let local = local.map(|local| write_local(db, thread, local));
+    let local = local.transpose()?;
     let lines: Vec<_> = events.iter().map(|event| event.seq).collect();
     for item in &change.items {
         inbox::change(db, thread, item, &lines)?;
@@ -638,6 +645,7 @@ fn write(db: &Connection, thread: ThreadId, at_ms: u64, change: &Change) -> Resu
     Ok(Written {
         events,
         summary,
+        local,
         told,
         has_handed: inbox::has_handed(db, thread)?,
     })
@@ -798,12 +806,13 @@ fn read_local(db: &Connection, thread: ThreadId) -> Result<Local> {
     Ok(serde_json::from_str(&body.ok_or(StoreError::NoThread)?)?)
 }
 
-fn write_local(db: &Connection, thread: ThreadId, local: &Local) -> Result<()> {
+fn write_local(db: &Connection, thread: ThreadId, local: &Local) -> Result<Local> {
+    let local = ports::with_its_port(db, thread, local)?;
     db.execute(
         "UPDATE threads SET local = ?2 WHERE id = ?1",
-        params![thread.to_string(), serde_json::to_string(local)?],
+        params![thread.to_string(), serde_json::to_string(&local)?],
     )?;
-    Ok(())
+    Ok(local)
 }
 
 fn last_message(db: &Connection, thread: ThreadId) -> Result<Option<String>> {
@@ -882,7 +891,8 @@ pub mod tests {
         store
             .create(thread, project, 1, vec![created()], &local)
             .unwrap();
-        assert_eq!(store.local(thread).unwrap(), local);
+        let port = store.local(thread).unwrap().port;
+        assert_eq!(store.local(thread).unwrap(), Local { port, ..local });
         (thread, project)
     }
 
@@ -912,7 +922,7 @@ pub mod tests {
             crate::migrate::tests::shapes(&STEPS),
             [
                 "3d826390", "3d826390", "d9e10c28", "d9e10c28", "3a166ab7", "3a166ab7", "3a166ab7",
-                "1d2cacb0", "1d2cacb0", "51b5b416", "a74232b4", "a74232b4", "a74232b4"
+                "1d2cacb0", "1d2cacb0", "51b5b416", "a74232b4", "a74232b4", "a74232b4", "efb79cac"
             ],
             "add a step instead of changing one, and its shape here"
         );

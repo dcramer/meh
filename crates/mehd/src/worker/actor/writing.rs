@@ -60,7 +60,7 @@ impl Actor {
         let (thread, at_ms) = (self.thread, now_ms());
         let store = &self.shared.store;
         let written = store.with(|store| store.commit(thread, at_ms, &change))?;
-        self.is_written(change, written);
+        self.is_written(written);
         Ok(())
     }
 
@@ -120,7 +120,7 @@ impl Actor {
             written = self.at_all_costs(|store| store.commit(thread, at_ms, &change));
         }
         match written {
-            Ok(written) => self.is_written(change, written),
+            Ok(written) => self.is_written(written),
             Err(error) if error.may_pass() => {
                 self.unsaved = Some(Unsaved { at_ms, change });
                 return Err(error);
@@ -175,8 +175,8 @@ impl Actor {
         self.out_of_room = false;
     }
 
-    fn is_written(&mut self, change: Change, written: Written) {
-        if let Some(local) = change.local {
+    fn is_written(&mut self, written: Written) {
+        if let Some(local) = written.local {
             self.local = local;
         }
         self.has_handed = written.has_handed;
