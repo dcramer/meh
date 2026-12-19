@@ -74,6 +74,8 @@ struct Sidebar: View {
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.immediately)
             trouble
+            Line(icon: "gauge", words: "Usage", isOn: place == .usage) { go(.usage) }
+                .padding(.horizontal, 8)
             Line(icon: "settings", words: "Settings", isOn: place == .settings) { go(.settings) }
                 .padding(.horizontal, 8)
                 .padding(.bottom, 4)
@@ -119,6 +121,7 @@ struct Sidebar: View {
             let goes: Place? =
                 if let thread = place["thread"] as? String { .thread(thread) }
                 else if place["new_thread"] != nil { .newThread }
+                else if place["usage"] != nil { .usage }
                 else if place["settings"] != nil { .settings }
                 else { nil }
             return Found(

@@ -61,8 +61,16 @@ async fn a_question_about_usage_needs_periods_in_order() {
         };
         assert_eq!(code, ErrorCode::Unreadable, "{since}");
     }
-    let phone = remote.net.join("phone", DeviceKind::Phone).await;
-    assert!(phone.get::<UsageKept>(&usage::path(&[1])).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_may_see_what_was_used_and_a_worker_may_not() {
+    let net = Net::new().await;
+    let path = usage::path(&[1]);
+    let phone = net.join("phone", DeviceKind::Phone).await;
+    phone.get::<UsageKept>(&path).await.unwrap();
+    let worker = net.join("worker", DeviceKind::Computer).await;
+    assert!(worker.get::<UsageKept>(&path).await.is_err());
 }
 
 async fn usage_of(remote: &Remote, thread: ThreadId) -> View {

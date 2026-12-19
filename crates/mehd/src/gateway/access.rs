@@ -32,6 +32,7 @@ impl Access {
                 ("GET", "/v1/index")
                     | ("GET", "/v1/news")
                     | ("GET", "/v1/search")
+                    | ("GET", "/v1/usage")
                     | ("GET" | "POST", "/v1/notifications")
                     | ("POST", "/v1/here")
                     | ("POST", "/v1/changes")

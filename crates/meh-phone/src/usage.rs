@@ -1,0 +1,222 @@
+use meh_client::{
+    compose,
+    limits::{self, LOW},
+    usage::{self, DAYS_SHOWN, Statistics, Used},
+    words,
+};
+use meh_link::{api::Index, shared::Profile};
+use meh_proto::id::{DeviceId, ProfileId};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+pub fn said(index: &Index, statistics: &Statistics, now: u64) -> Value {
+    let known = statistics.known();
+    let mut profiles: Vec<_> = index.state.profiles.iter().collect();
+    profiles.sort_by_key(|(_, profile)| profile.name.to_lowercase());
+    let used: Vec<_> = profiles
+        .iter()
+        .filter_map(|(id, _)| Some(usage::used(index, &known?.used, **id, DAYS_SHOWN, now)))
+        .collect();
+    let cards: Vec<_> = profiles
+        .iter()
+        .enumerate()
+        .map(|(at, (id, profile))| card(index, statistics, **id, profile, used.get(at), now))
+        .collect();
+    let uncounted: BTreeSet<DeviceId> = profiles
+        .iter()
+        .filter_map(|(id, _)| Some(usage::uncounted(index, known?, **id)))
+        .flatten()
+        .collect();
+    let uncounted: Vec<_> = uncounted
+        .iter()
+        .filter_map(|id| Some(index.state.devices.get(id)?.name.clone()))
+        .collect();
+    json!({
+        "heard": "usage",
+        "period": format!("Last {DAYS_SHOWN} days"),
+        "profiles": cards,
+        "total": known.map(|_| total(used.iter().map(|its| its.tokens).sum())),
+        "days": days(&used),
+        "without": (!uncounted.is_empty()).then(|| words::all(&uncounted)),
+        "asking": statistics.is_asked(),
+        "problem": statistics.problem(),
+    })
+}
+
+fn card(
+    index: &Index,
+    statistics: &Statistics,
+    id: ProfileId,
+    profile: &Profile,
+    used: Option<&Used>,
+    now: u64,
+) -> Value {
+    let past = statistics.known().and_then(|known| known.readings.get(&id));
+    let limits = limits::limits(index, id, past.map_or(&[], Vec::as_slice), now);
+    let waits = compose::needs_sign_in(index, id);
+    let windows: Vec<_> = limits
+        .windows
+        .iter()
+        .filter(|_| !waits)
+        .map(|window| {
+            json!({
+                "name": window.name,
+                "left": window.left,
+                "low": window.left.is_some_and(|left| left < LOW),
+                "resets": window.resets,
+            })
+        })
+        .collect();
+    let note = if waits {
+        Some("Not signed in. Sign in from your computer.".to_owned())
+    } else if windows.is_empty() {
+        Some(limits.about)
+    } else {
+        limits.pace
+    };
+    let used = used.filter(|used| used.tokens > 0).map(|used| {
+        let tokens = total(used.tokens);
+        match &used.billed {
+            Some(cost) => format!("{cost}, {tokens} in {DAYS_SHOWN} days"),
+            None => format!("{tokens} in {DAYS_SHOWN} days"),
+        }
+    });
+    json!({
+        "id": id,
+        "name": profile.name,
+        "account": words::account(profile.harness, &profile.account),
+        "icon": logo(profile.harness.slug()),
+        "windows": windows,
+        "note": note,
+        "used": used,
+    })
+}
+
+fn logo(agent: &str) -> String {
+    format!("agent-{agent}")
+}
+
+fn total(tokens: u64) -> String {
+    if tokens == 0 {
+        "Nothing used".to_owned()
+    } else {
+        format!("{} tokens", words::tokens(tokens))
+    }
+}
+
+fn days(used: &[Used]) -> Vec<Value> {
+    let Some(first) = used.first() else {
+        return vec![];
+    };
+    let days = first.days.iter().enumerate();
+    days.map(|(at, day)| {
+        let tokens: u64 = used.iter().map(|its| its.days[at].tokens).sum();
+        json!({"name": day.name, "tokens": tokens, "said": words::tokens(tokens)})
+    })
+    .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_link::api::usage::{self as kept, UsageKept};
+    use meh_proto::{
+        event,
+        id::{ProjectId, ThreadId},
+        profile::{Account, Harness},
+        quota::Reading,
+    };
+    use std::path::Path;
+
+    const NOW: u64 = 1_797_300_000_000;
+
+    fn profile(name: &str, account: Account) -> Profile {
+        Profile {
+            name: name.into(),
+            harness: Harness::ClaudeCode,
+            account,
+            group: None,
+        }
+    }
+
+    fn subscription() -> Account {
+        Account::Subscription {
+            email: None,
+            plan: None,
+        }
+    }
+
+    fn reading(window: &str, used_percent: f64) -> Reading {
+        Reading {
+            limit: String::new(),
+            window: window.into(),
+            used_percent,
+            resets_at_ms: Some(NOW + 3_600_000),
+            as_of_ms: NOW,
+        }
+    }
+
+    fn used(profile: ProfileId, tokens: u64) -> kept::Used {
+        kept::Used {
+            since_ms: NOW,
+            thread: ThreadId::made_at(1),
+            project: ProjectId::made_at(1),
+            profile,
+            usage: event::Usage {
+                input: tokens,
+                ..event::Usage::default()
+            },
+        }
+    }
+
+    #[test]
+    fn every_profile_is_there_with_whats_left_and_what_it_used() {
+        let mut index = Index::default();
+        let (home, work) = (ProfileId::made_at(1), ProfileId::made_at(2));
+        let profiles = &mut index.state.profiles;
+        profiles.insert(work, profile("work", subscription()));
+        profiles.insert(home, profile("Home", subscription()));
+        let readings = vec![reading("5-hour", 90.0), reading("weekly", 10.0)];
+        index.quotas.insert(work, readings);
+        let mut statistics = Statistics::default();
+
+        let before = said(&index, &statistics, NOW);
+        assert_eq!(before["total"], Value::Null);
+        assert_eq!(before["profiles"][0]["name"], "Home");
+        assert!(before["profiles"][0]["note"].is_string());
+        let windows = &before["profiles"][1]["windows"];
+        assert_eq!(
+            (&windows[0]["left"], &windows[0]["low"]),
+            (&json!(10.0), &json!(true))
+        );
+        assert_eq!(
+            (&windows[1]["left"], &windows[1]["low"]),
+            (&json!(90.0), &json!(false))
+        );
+
+        let asked = statistics.ask().unwrap();
+        assert_eq!(said(&index, &statistics, NOW)["asking"], true);
+        let kept = UsageKept {
+            used: vec![used(home, 1000), used(work, 2000)],
+            ..UsageKept::default()
+        };
+        statistics.answered(asked, Ok(kept));
+        let after = said(&index, &statistics, NOW);
+        assert_eq!(after["total"], total(3000));
+        let of_work = format!("{} in {DAYS_SHOWN} days", total(2000));
+        assert_eq!(after["profiles"][1]["used"], of_work);
+        let days = after["days"].as_array().unwrap();
+        assert_eq!(days.len() as u64, DAYS_SHOWN);
+        assert_eq!(days.last().unwrap()["tokens"], 3000);
+    }
+
+    #[test]
+    fn the_phone_has_every_agents_logo() {
+        for agent in Harness::ALL {
+            let icon = logo(agent.slug());
+            let at = format!("../../ios/Meh/Assets.xcassets/Icons/{icon}.imageset/{icon}.svg");
+            let at = Path::new(env!("CARGO_MANIFEST_DIR")).join(at);
+            assert!(at.exists(), "{icon} isn't in the phone's icons");
+        }
+    }
+}

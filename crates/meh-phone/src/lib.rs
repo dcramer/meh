@@ -4,6 +4,7 @@ mod phone;
 mod skills;
 mod speech;
 mod starting;
+mod usage;
 mod view;
 
 pub use phone::{Ear, Phone};

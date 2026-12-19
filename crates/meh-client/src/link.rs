@@ -65,6 +65,16 @@ fn name_an_older_gateway(error: ClientError, at: &Paired) -> ClientError {
     }
 }
 
+fn didnt_count(error: ClientError, at: &Paired) -> ClientError {
+    match error {
+        ClientError::Refused {
+            code: ErrorCode::Refused,
+            ..
+        } => ClientError::GaveUp(needs_a_newer_mehd(&at.gateway_name)),
+        error => name_an_older_gateway(error, at),
+    }
+}
+
 pub async fn forget_this_app(there: Paired, key: DeviceKey) -> Result<()> {
     let own = there.device;
     let client = Client::new(there, key)?;
@@ -865,7 +875,7 @@ impl Link {
         self.ask(async move {
             let path = usage::path(&days_kept(now_ms()));
             let kept = client.get(&path).await;
-            kept.map_err(|error| name_an_older_gateway(error, client.paired()))
+            kept.map_err(|error| didnt_count(error, client.paired()))
         })
     }
 
@@ -979,6 +989,18 @@ mod tests {
             "maximus needs a newer mehd for this"
         );
         assert_eq!(said(ErrorCode::Refused), "no");
+    }
+
+    #[test]
+    fn an_older_gateway_that_keeps_usage_from_phones_is_named() {
+        let said = |code| {
+            let message = "a phone can only use threads".into();
+            didnt_count(ClientError::Refused { code, message }, &maximus()).to_string()
+        };
+        let older = "maximus needs a newer mehd for this";
+        assert_eq!(said(ErrorCode::Refused), older);
+        assert_eq!(said(ErrorCode::UnknownRequest), older);
+        assert_eq!(said(ErrorCode::Failed), "a phone can only use threads");
     }
 
     #[test]

@@ -39,6 +39,9 @@ The first design was made as screenshots in December 2026. These are its decisio
   does on the desktop. It goes only to threads with a question or a sign-in, as `sidebar::waiting` does.
 - **No panel.** The desktop's right-hand panel isn't on the phone or iPad. Its tools come from plugins,
   and none of them suits a small screen, so the thread keeps the whole width.
+- **Usage** is above Settings, at the bottom of the sidebar. The desktop has it on each profile's page. A phone is for a
+  glance, so it has every profile on one screen, with its limits first. `meh_client::limits` and `meh_client::usage` say
+  it, as on the desktop. An older gateway still says the limits, and the total says it needs a newer `mehd`.
 - **A thread's menu** is the … at the top right, or a long press on its row: Pin, Rename and Archive, or Restore. It
   has the desktop's words, and asks before it archives what's running. A change shows at once, through
   `meh_client::changes`, and is taken back with a word of why if the gateway refuses it. The phone never asks about

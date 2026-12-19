@@ -3,6 +3,7 @@ import SwiftUI
 enum Place: Hashable {
     case thread(String)
     case newThread
+    case usage
     case settings
     case nothing
 }
@@ -136,6 +137,8 @@ struct Shell: View {
                     go: { place = .thread($0) })
             case .newThread:
                 NewThreadScreen(showSidebar: showSidebar) { place = .thread($0) }
+            case .usage:
+                UsageScreen(showSidebar: showSidebar)
             case .settings:
                 SettingsScreen(showSidebar: showSidebar)
             case .nothing:

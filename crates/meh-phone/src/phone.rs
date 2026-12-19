@@ -4,7 +4,7 @@ use crate::{
     skills,
     speech::Speech,
     starting::Starting,
-    view,
+    usage, view,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_client::{
@@ -23,10 +23,11 @@ use meh_client::{
     said::{self, BlockRef},
     sidebar,
     tells::{Host, Platform, Theme},
+    usage::{Asked as AskedUsage, Statistics},
     words::sentence,
 };
 use meh_link::{
-    api::{News, StartThread, ThreadCommand, Why},
+    api::{News, StartThread, ThreadCommand, Why, usage::UsageKept},
     client::{self, ClientError, Paired},
     keys::{DeviceKey, replace_private},
     pairing::{Code, DeviceKind, Introduction},
@@ -164,6 +165,9 @@ enum Ask {
         text: String,
         cursor: usize,
     },
+    Usage {
+        on: bool,
+    },
     NewCode,
     RemoveDevice {
         device: DeviceId,
@@ -173,6 +177,7 @@ enum Ask {
 enum Done {
     Paired(Result<Box<(Paired, DeviceKey)>, String>, Option<u64>),
     Forgot(Option<u64>),
+    Used(AskedUsage, Result<UsageKept, String>),
 }
 
 #[derive(Clone, PartialEq)]
@@ -212,6 +217,8 @@ impl Phone {
             runtime: network.handle(),
             board,
             starting: Starting::default(),
+            usage: Statistics::default(),
+            shows_usage: false,
             standing: Standing::Unpaired,
             news: None,
             page,
@@ -324,6 +331,8 @@ struct Actor {
     runtime: Handle,
     board: Board,
     starting: Starting,
+    usage: Statistics,
+    shows_usage: bool,
     standing: Standing,
     news: Option<Following<Told>>,
     page: Conversation<ToSwift>,
@@ -628,6 +637,9 @@ impl Actor {
         if let Some(said) = self.starting.news(&self.board.index) {
             self.tell(said);
         }
+        if self.shows_usage {
+            self.tell(usage::said(&self.board.index, &self.usage, now_ms()));
+        }
         self.page.set_up(&self.board, around(self.theme));
         self.page.shows(&self.board);
     }
@@ -644,6 +656,21 @@ impl Actor {
         if let Some(link) = &self.board.link {
             link.say_its_used();
         }
+    }
+
+    fn ask_usage(&mut self) {
+        let Some(link) = self.board.link.clone().filter(|_| self.shows_usage) else {
+            return;
+        };
+        let Some(asked) = self.usage.ask() else {
+            return;
+        };
+        self.dirty = true;
+        let done = self.done.clone();
+        self.runtime.spawn(async move {
+            let answer = link.usage().await.map_err(|error| words(&error));
+            let _ = done.send(Done::Used(asked, answer));
+        });
     }
 
     fn resume(&mut self) {
@@ -774,15 +801,21 @@ impl Actor {
                 }
                 self.save(&paired);
                 self.board.starts_over();
+                self.usage.forget();
                 self.starting = Starting::default();
                 self.copies.forget();
                 self.connect(paired.clone());
                 self.reply(id, Ok(json!({"gateway": paired.gateway_name})));
             }
             Done::Paired(Err(error), id) => self.reply(id, Err(error)),
+            Done::Used(asked, answer) => {
+                self.usage.answered(asked, answer);
+                self.dirty = true;
+            }
             Done::Forgot(id) => {
                 self.news = None;
                 self.board.forgets();
+                self.usage.forget();
                 self.starting = Starting::default();
                 self.page.close();
                 self.copies.forget();
@@ -862,6 +895,7 @@ impl Actor {
                 self.news.get_or_insert_with(|| link.follow());
             }
             (self.in_front, self.dirty) = (true, true);
+            self.ask_usage();
             self.say_its_used();
             return self.reply(id, Ok(Value::Null));
         }
@@ -969,6 +1003,7 @@ impl Actor {
                             sidebar::Place::Project(project) => json!({"project": project}),
                             sidebar::Place::NewThread => json!({"new_thread": true}),
                             sidebar::Place::Settings(page) => json!({"settings": page.name()}),
+                            sidebar::Place::Profile(_) => json!({"usage": true}),
                             _ => json!({"elsewhere": true}),
                         };
                         let summary = match found.place {
@@ -996,6 +1031,11 @@ impl Actor {
             } => {
                 let menu = skills::read(&self.board.index, project, &text, cursor);
                 self.reply(id, Ok(menu));
+            }
+            Ask::Usage { on } => {
+                (self.shows_usage, self.dirty) = (on, true);
+                self.ask_usage();
+                self.reply(id, Ok(Value::Null));
             }
             Ask::NewCode => {
                 let asked = link.new_code();
@@ -1447,6 +1487,8 @@ mod tests {
             runtime: runtime.handle().clone(),
             board,
             starting: Starting::default(),
+            usage: Statistics::default(),
+            shows_usage: false,
             standing: Standing::Online,
             news: None,
             page,

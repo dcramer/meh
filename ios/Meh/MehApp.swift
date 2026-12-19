@@ -143,6 +143,7 @@ struct Root: View {
         let first = named?.thread ?? gateway.needsYou.first ?? rows.first?.thread
         switch shot?.screen {
         case .new: place = .newThread
+        case .usage: place = .usage
         case .settings, .devices: place = .settings
         default: place = first.map(Place.thread) ?? .nothing
         }
@@ -162,6 +163,8 @@ struct Root: View {
             if shot.say != nil, !ShotMarks.answered { return false }
             if case .thread(let thread) = place { return gateway.pageWaiting[thread] == "no" }
             return true
+        case .usage:
+            return gateway.usage.map { !$0.asking } ?? false
         case .new, .settings, .devices:
             return gateway.standing == .online && placed
         }

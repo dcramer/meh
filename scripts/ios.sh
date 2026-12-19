@@ -33,7 +33,7 @@ usage() {
 ./dev ios look start             start a throwaway gateway with pretend agents and threads, for shots.
                                  It never touches your own meh. ./dev ios look stop ends it
 ./dev ios shot <screen> <look>   build it, render one screen to target/ios-shots and quit. The screen is
-                                 pair, sidebar, jump, thread, new, settings or devices, the look
+                                 pair, sidebar, jump, thread, new, usage, settings or devices, the look
                                  dark or light. All but pair need ./dev ios look start first
   --thread words                 the thread whose title has these words, for thread
   --typed words                  what's typed in Jump to anything, or in a new thread
