@@ -227,7 +227,7 @@ impl Shell {
         };
         let about = mono(it.address.clone()).text_color(look(cx).quiet);
         let way_in = self.way_in_rows(&it, cx);
-        let on_devices = self.render_on_devices(&it, cx);
+        let how_it_goes = self.how_it_goes(&it, cx);
         let called = self.recent_calls(&it, cx);
         let brings = self.what_it_brings(&it, cx);
         let group_row = self.group_row(Grouped::Connector(id), cx);
@@ -238,7 +238,7 @@ impl Shell {
             .action(more)
             .render();
         let mut content = vec![head, group(way_in)];
-        content.extend(on_devices);
+        content.extend(how_it_goes);
         content.extend(called);
         content.extend(brings);
         content.push(group([group_row]));
@@ -498,13 +498,10 @@ impl Shell {
         let Some(connector) = index.state.connectors.get(&id).cloned() else {
             return;
         };
-        let mut lines = vec![];
+        let mut lines = vec![Line::new("Check again", move |shell, _, cx| {
+            shell.check_again(id, cx)
+        })];
         let it = connectors::row(index, id, &connector);
-        if !devices::are_shown(&it) {
-            lines.push(Line::new("Check again", move |shell, _, cx| {
-                shell.check_again(id, cx)
-            }));
-        }
         for act in it.in_the_menu {
             lines.extend(match act {
                 Act::SignIn => Some(Line::new("Sign in", move |shell, window, cx| {

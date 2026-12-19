@@ -1,76 +1,42 @@
 use crate::{
-    logos,
     look::look,
-    rows::{Row, failed, panel, section_with},
+    rows::{Row, failed, group, panel, section_with},
     shell::Shell,
     ui::{self, mono},
 };
 use gpui_kit::*;
 use meh_client::{
-    connectors::{self, How, OnADevice, Row as Connector},
+    connectors::{self, FailedOn, Row as Connector},
     now_ms,
 };
-use meh_proto::id::ConnectorId;
 
 const BESIDE_THE_MARK: Pixels = px(36.);
 
-pub(super) fn are_shown(it: &Connector) -> bool {
-    it.wants_sign_in.is_none() && !it.way_in.needs_you
-}
-
 impl Shell {
-    pub(super) fn render_on_devices(
-        &self,
-        it: &Connector,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if !are_shown(it) {
+    pub(super) fn how_it_goes(&self, it: &Connector, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if it.wants_sign_in.is_some() || it.way_in.needs_you {
             return None;
         }
         let its = &self.fields.connectors;
-        let page = its.page.of(it.id)?;
         let is_tried = its.is_tried(it);
+        let page = its.page.of(it.id);
         let index = &self.hub.read(cx).index;
-        let all = connectors::devices(index, &page, now_ms());
-        let is_said_below = all.iter().any(|one| one.how == How::Failed);
-        let nobody = it.why_nobody_tried.as_ref();
-        let nobody = nobody.filter(|_| !is_said_below && !is_tried);
-        let nobody = nobody.map(|why| failed(why.clone(), cx).render(cx));
-        let rows = all.into_iter().map(|one| self.on_a_device(one, cx));
-        let rows: Vec<_> = nobody.into_iter().chain(rows).collect();
-        if rows.is_empty() {
-            return None;
+        let all = page.map(|page| connectors::failed_on(index, &page, now_ms()));
+        let all = all.unwrap_or_default();
+        if !all.is_empty() {
+            let rows: Vec<_> = all.into_iter().map(|one| self.failed_on(one, cx)).collect();
+            let checking = is_tried.then(|| ui::busy("Checking", cx));
+            return Some(section_with("Devices", div().children(checking), rows));
         }
-        let check = self.check_button(it.id, is_tried, cx);
-        Some(section_with("Devices", check, rows))
-    }
-
-    fn check_button(
-        &self,
-        id: ConnectorId,
-        is_checking: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        if is_checking {
-            return ui::busy("Checking", cx);
-        }
-        ui::icon_button("check-again", "refresh-cw", "Check again", &self.holes, cx)
-            .on_click(cx.listener(move |shell, _, _, cx| shell.check_again(id, cx)))
-            .into_any_element()
-    }
-
-    fn on_a_device(&self, it: OnADevice, cx: &mut Context<Self>) -> Stateful<Div> {
-        let row = match it.how {
-            How::Failed => failed(it.name.clone(), cx),
-            How::Checking => {
-                let spinner = ui::spinner(key("checking", &it), &look(cx));
-                Row::new(it.name.clone()).lead(spinner)
-            }
-            How::Works | How::NotTried => {
-                let icon = logos::device(self.hub.read(cx), it.worker);
-                Row::new(it.name.clone()).icon(icon, cx)
-            }
+        let row = match is_tried {
+            true => Row::new("Checking").lead(ui::spinner("checking", &look(cx))),
+            false => failed(it.problem_everywhere.clone()?, cx),
         };
+        Some(group([row.render(cx)]))
+    }
+
+    fn failed_on(&self, it: FailedOn, cx: &mut Context<Self>) -> Stateful<Div> {
+        let row = failed(it.name.clone(), cx);
         let row = row.detail(it.says.clone()).state(it.when.clone(), cx);
         let row = row.on_one_line();
         let row = row.render(cx);
@@ -86,7 +52,7 @@ impl Shell {
         }
     }
 
-    fn what_it_printed(&self, it: &OnADevice, cx: &mut Context<Self>) -> Div {
+    fn what_it_printed(&self, it: &FailedOn, cx: &mut Context<Self>) -> Div {
         let text = it.printed.clone();
         let copy = self.copy_icon(key("copy", it), "Copy", text.clone(), cx);
         let text = mono(text).line_height(relative(1.5)).flex_1().min_w_0();
@@ -107,6 +73,6 @@ impl Shell {
     }
 }
 
-fn key(what: &str, it: &OnADevice) -> SharedString {
+fn key(what: &str, it: &FailedOn) -> SharedString {
     format!("{what}-{}", it.worker).into()
 }

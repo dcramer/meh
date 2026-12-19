@@ -7,24 +7,14 @@ use meh_link::{
     seen,
 };
 use meh_proto::id::DeviceId;
-use std::cmp::Reverse;
 
 const NOT_LET_IN: &str = "It says you aren't allowed in";
 const LONGEST_SCOPE: usize = 60;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum How {
-    Works,
-    Failed,
-    NotTried,
-    Checking,
-}
-
 #[derive(Clone, Debug, PartialEq)]
-pub struct OnADevice {
+pub struct FailedOn {
     pub worker: DeviceId,
     pub name: String,
-    pub how: How,
     pub says: String,
     pub when: String,
     pub printed: String,
@@ -50,24 +40,20 @@ fn scope(said: &str) -> String {
     }
 }
 
-pub fn devices(index: &Index, page: &ConnectorPage, now: u64) -> Vec<OnADevice> {
+pub fn failed_on(index: &Index, page: &ConnectorPage, now: u64) -> Vec<FailedOn> {
     let devices = page.devices.iter();
-    let mut all: Vec<_> = devices.map(|it| on_a_device(index, it, now)).collect();
+    let mut all: Vec<_> = devices
+        .filter_map(|it| failed_there(index, it, now))
+        .collect();
     all.sort_by_cached_key(|it| {
-        let has_failed = it.how == How::Failed;
-        let alike = has_failed.then(|| (it.says.clone(), it.printed.clone()));
-        (
-            Reverse(has_failed),
-            alike,
-            it.name.to_lowercase(),
-            it.worker,
-        )
+        let (says, printed) = (it.says.clone(), it.printed.clone());
+        (says, printed, it.name.to_lowercase(), it.worker)
     });
     say_once_what_several_printed(&mut all);
     all
 }
 
-fn say_once_what_several_printed(all: &mut [OnADevice]) {
+fn say_once_what_several_printed(all: &mut [FailedOn]) {
     for at in 1..all.len() {
         if all[at - 1].printed == all[at].printed {
             all[at - 1].printed.clear();
@@ -75,46 +61,23 @@ fn say_once_what_several_printed(all: &mut [OnADevice]) {
     }
 }
 
-fn on_a_device(index: &Index, its: &api::OnADevice, now: u64) -> OnADevice {
+fn failed_there(index: &Index, its: &api::OnADevice, now: u64) -> Option<FailedOn> {
+    let api::How::Failed(failed) = &its.how else {
+        return None;
+    };
     let device = index.state.devices.get(&its.worker);
-    let blank = OnADevice {
+    let why = what_failed(failed);
+    let when = failed.at_ms.map(|ms| words::ago(ms, now));
+    Some(FailedOn {
         worker: its.worker,
         name: servers::readable(device.map_or("", |device| &device.name)),
-        how: How::NotTried,
-        says: "Not tried yet".to_owned(),
-        when: String::new(),
-        printed: String::new(),
-    };
-    let ago = |ms: Option<u64>| ms.map(|ms| words::ago(ms, now)).unwrap_or_default();
-    let last = match &its.how {
-        api::How::Checking => OnADevice {
-            how: How::Checking,
-            says: "Checking".to_owned(),
-            ..blank
+        says: match its.is_online {
+            true => why,
+            false => format!("Offline. {why}"),
         },
-        api::How::Failed(failed) => OnADevice {
-            how: How::Failed,
-            says: what_failed(failed),
-            when: ago(failed.at_ms),
-            printed: failed.printed.clone(),
-            ..blank
-        },
-        api::How::Works { at_ms } => OnADevice {
-            how: How::Works,
-            says: "Works".to_owned(),
-            when: ago(Some(*at_ms)),
-            ..blank
-        },
-        api::How::NotTried => blank,
-    };
-    if its.is_online {
-        return last;
-    }
-    let says = match last.how {
-        How::Works => "Offline. It worked".to_owned(),
-        _ => format!("Offline. {}", last.says),
-    };
-    OnADevice { says, ..last }
+        when: when.unwrap_or_default(),
+        printed: failed.printed.clone(),
+    })
 }
 
 fn what_failed(its: &Failed) -> String {
@@ -162,7 +125,7 @@ mod tests {
         }
 
         fn shown(&self) -> Vec<[String; 3]> {
-            let all = devices(&self.index, &self.page, NOW).into_iter();
+            let all = failed_on(&self.index, &self.page, NOW).into_iter();
             all.map(|it| [it.name, it.says, it.when]).collect()
         }
     }
@@ -181,7 +144,7 @@ mod tests {
     }
 
     #[test]
-    fn each_device_says_how_it_goes_there_and_those_that_failed_come_first() {
+    fn only_devices_where_it_failed_are_shown_and_say_why() {
         let mut bench = Bench::default();
         let unreachable = failed("couldn't reach mcp.linear.app", "");
         bench.add("atlas", true, worked(4 * MINUTE));
@@ -193,10 +156,6 @@ mod tests {
         let expected = [
             ["forge", "Couldn't reach mcp.linear.app", "2 minutes ago"],
             ["mini", "Offline. It stopped", "2 minutes ago"],
-            ["atlas", "Works", "4 minutes ago"],
-            ["macbook", "Offline. It worked", "3 hours ago"],
-            ["new", "Not tried yet", ""],
-            ["spare", "Checking", ""],
         ];
         assert_eq!(bench.shown(), expected);
     }
@@ -209,7 +168,7 @@ mod tests {
         bench.add("forge", true, api::How::Failed(crashed));
         let killed = failed("it stopped", "Killed");
         bench.add("mini", true, api::How::Failed(killed));
-        let all = devices(&bench.index, &bench.page, NOW);
+        let all = failed_on(&bench.index, &bench.page, NOW);
         let printed: Vec<_> = all.iter().map(|it| it.printed.as_str()).collect();
         assert_eq!(printed, ["", "Error: nope\n    at main", "Killed"]);
         assert!(all.iter().all(|it| it.says == "It stopped"));

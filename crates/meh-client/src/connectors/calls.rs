@@ -28,7 +28,10 @@ impl Call {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Called(Vec<(DeviceId, Option<u64>, bool)>);
+pub struct Called {
+    by_the_gateway: Option<u64>,
+    on: Vec<(DeviceId, Option<u64>, bool)>,
+}
 
 impl Called {
     pub fn so_far(index: &Index, id: ConnectorId) -> Self {
@@ -38,11 +41,15 @@ impl Called {
                 .is_some()
                 .then_some((*worker, its.called_ms, info.online))
         });
-        Self(all.collect())
+        let kept = index.connectors.get(&id);
+        Self {
+            by_the_gateway: kept.and_then(|its| its.called_ms),
+            on: all.collect(),
+        }
     }
 
     pub fn is_nothing(&self) -> bool {
-        self.0.is_empty()
+        self.by_the_gateway.is_none() && self.on.is_empty()
     }
 }
 

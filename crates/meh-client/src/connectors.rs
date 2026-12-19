@@ -21,7 +21,7 @@ use meh_proto::{
     id::{ConnectorId, DeviceId, ProjectId},
     pr::github_repository,
 };
-pub use page::{How, OnADevice, devices, scopes, used};
+pub use page::{FailedOn, failed_on, scopes, used};
 pub use source::{Source, by_source};
 pub use way_in::{Act, WayIn};
 use way_in::{in_the_menu, way_in};
@@ -43,7 +43,7 @@ pub struct Row {
     pub takes_a_token: bool,
     pub token_made_at: Option<String>,
     pub problems: Vec<String>,
-    pub why_nobody_tried: Option<String>,
+    pub problem_everywhere: Option<String>,
     pub has_answered: bool,
     pub is_being_tried: bool,
     pub page: String,
@@ -100,7 +100,7 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
         takes_a_token: way_in::takes_a_token(&state),
         token_made_at: way_in::token_made_at(&state),
         problems: problems(index, &state.trouble),
-        why_nobody_tried: nobody.map(|its| capital(&its.what)),
+        problem_everywhere: nobody.map(|its| capital(&its.what)),
         has_answered: state.has_answered,
         is_being_tried: state.is_being_tried,
         leads_to: state.leads_to,
@@ -246,7 +246,7 @@ impl JustAdded {
             takes_a_token: offer.known_as.as_deref() == Some(GITHUB),
             token_made_at: None,
             problems: vec![],
-            why_nobody_tried: None,
+            problem_everywhere: None,
             has_answered: false,
             is_being_tried: true,
             page: String::new(),
@@ -507,7 +507,7 @@ mod tests {
         };
         let row = says(&mut index, &all);
         assert_eq!(row.problems, ["It stopped", "npx isn't installed"]);
-        assert_eq!(row.why_nobody_tried, None);
+        assert_eq!(row.problem_everywhere, None);
         index.workers.insert(forge, WorkerInfo::default());
         for (id, name) in [(atlas, "atlas"), (forge, "forge")] {
             let device = Introduction {
@@ -523,7 +523,7 @@ mod tests {
         assert_eq!(row.problems, ["On atlas and forge, npx isn't installed"]);
         let row = says(&mut index, &[trouble("none are online", &[], false)]);
         assert_eq!(row.problems, ["None are online"]);
-        assert_eq!(row.why_nobody_tried.as_deref(), Some("None are online"));
+        assert_eq!(row.problem_everywhere.as_deref(), Some("None are online"));
     }
 
     fn known(name: &str) -> api::Offer {
