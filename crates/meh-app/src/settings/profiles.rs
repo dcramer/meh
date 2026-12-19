@@ -6,10 +6,7 @@ use crate::{
     names::Named as _,
     over::{Line, then},
     rows::{Head, Row, chevron, group, needs_you, panel, section},
-    settings::{
-        search::Search,
-        usage::{DAYS, meters},
-    },
+    settings::{meters::meters, search::Search, usage::DAYS},
     shell::{At, Shell},
     ui::{self, Ring as _, Weight},
 };

@@ -81,6 +81,9 @@ impl Gateway {
                 let had = self.0.usage.take(worker, &its.ledger, &its.turns);
                 had.map_err(|error| Failure::from(GatewayError::from(error)))
             }),
+            Ask::ThreadUsed(its) => {
+                answer_now(its, |its| self.used_by(its.thread).map_err(Failure::from))
+            }
         }
     }
 

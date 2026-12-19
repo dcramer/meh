@@ -143,13 +143,15 @@ Each step has one job, and knows nothing of the others.
 | | Where | Does |
 | --- | --- | --- |
 | **`Tally`** | `meh-proto/src/tally.rs` | What was used, in all and by model. An adapter puts one on each `TurnFinished` |
-| **Ledger** | `store/ledger.rs` | A numbered row for each finished turn, written with it. Rows never change, and outlive their thread |
-| **Handing over** | `desk/usage.rs` | Asks the gateway which number it has, and sends what came after. A new gateway gets everything |
-| **`Book`** | `gateway/usage.rs` | Takes each number once, and adds up. It has its own connection, so a long question holds up nothing else |
+| **Ledger** | `store/ledger.rs` | A numbered row for each finished turn, written with it. Rows outlive their thread. It gets a new ID whenever its database changes shape, so one that's put back after a failed update is told apart |
+| **Handing over** | `desk/usage.rs` | Asks the gateway which number of its ledger it has, and sends what came after. A new gateway, ledger or device ID gets everything |
+| **`Book`** | `gateway/usage.rs` | Has each turn once, by its thread and `seq`, so one that's sent again replaces what it was. It adds up over a connection of its own, so a long question doesn't hold up what comes in |
 | **`Statistics`** | `meh-client/src/usage.rs` | What the gateway last said, on a `Shelf` |
 
-To count something new, add it to the ledger's row. To ask something new, ask the `Book`. An app never adds up what
-devices say themselves.
+To count something new, add it to the ledger's row. To ask something new, ask the `Book`. Nobody else adds up: apps ask
+`GET /v1/usage`, and a thread's **Usage** panel asks with `Ask::ThreadUsed`. What a thread's tab says comes from its own
+summary. Whether money shows is up to `Account::pays_per_use`, and `billed` in `meh-client/src/usage.rs` is where apps
+ask that.
 
 ## When a turn has to wait
 

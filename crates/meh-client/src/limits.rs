@@ -2,12 +2,12 @@ use crate::{
     harness,
     words::{self, Room, ago, clock, when},
 };
-use meh_link::api::{Index, usage::Used};
+use meh_link::api::Index;
 use meh_proto::{id::ProfileId, profile::Account, quota::Reading};
 
 const MINUTE: u64 = 60_000;
 const HOUR: u64 = 60 * MINUTE;
-const LOW: f64 = 25.0;
+pub const LOW: f64 = 25.0;
 const TREND: u64 = 10 * MINUTE;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -190,17 +190,6 @@ pub fn meters(readings: &[Reading], now: u64) -> Vec<(String, f64, bool)> {
         general.drain(1..general.len() - 1);
     }
     general
-}
-
-pub fn spent(past: &[Used], id: ProfileId, now: u64) -> Option<String> {
-    let month = words::local(now).strftime("%Y-%m").to_string();
-    let micros: u64 = past
-        .iter()
-        .filter(|used| used.profile == id)
-        .filter(|used| words::local(used.since_ms).strftime("%Y-%m").to_string() == month)
-        .filter_map(|used| used.usage.cost_micros)
-        .sum();
-    (micros > 0).then(|| format!("{} this month", words::dollars(micros)))
 }
 
 pub fn notice(name: &str, room: &Room, others: bool, now: u64) -> Option<String> {

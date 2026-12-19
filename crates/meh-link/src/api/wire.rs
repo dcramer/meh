@@ -28,6 +28,17 @@ fn finished() -> Value {
     json!({"thread": T, "parent": OTHER, "title": "a", "summary": "b", "end": "stopped"})
 }
 
+fn turn_used() -> Value {
+    json!({
+        "number": 1, "thread": T, "parent": OTHER, "seq": 3, "project": T, "profile": T,
+        "choice": {"model": "opus"}, "began_ms": 1, "ended_ms": 2, "end": "finished",
+        "usage": {
+            "input": 1, "output": 2, "cache_read": 3, "cache_write": 4,
+            "by_model": {"big": {"input": 1, "output": 2, "cache_read": 3, "cache_write": 4}}
+        }
+    })
+}
+
 fn pr() -> Value {
     json!({
         "is": {
@@ -109,7 +120,6 @@ fn worker_commands() -> Vec<Value> {
         json!({"do": "set_key", "harness": "codex", "key": "k"}),
         json!({"do": "sign_in", "harness": "codex", "profile": null}),
         json!({"do": "use_agent_platform", "project": "p", "location": "l"}),
-        json!({"do": "usage", "since_ms": 1}),
         json!({"do": "load"}),
         json!({"do": "debug_report"}),
         json!({"do": "look_for_update"}),
@@ -139,6 +149,8 @@ fn asks() -> Vec<Value> {
         json!({"ask": "open_pr", "new": {"repository": "a/b", "from": "a/b", "branch": "c", "title": "t", "body": "", "draft": true}}),
         json!({"ask": "change_pr", "pr": "a/b#1", "change": {"do": "merge"}}),
         json!({"ask": "github_token"}),
+        json!({"ask": "turns_used", "ledger": "a", "turns": [turn_used()]}),
+        json!({"ask": "thread_used", "thread": T}),
     ]
 }
 

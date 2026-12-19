@@ -3,10 +3,10 @@ use super::{
     store::{self, StoreError},
 };
 use crate::aside::Aside;
-use meh_link::api::usage::{TurnUsed, UsageKept, Used};
+use meh_link::api::usage::{Below, ThreadUsed, TurnUsed, UsageKept, Used};
 use meh_proto::{
     event::Usage,
-    id::{DeviceId, ProfileId},
+    id::{DeviceId, ProfileId, ThreadId},
     quota::Reading,
 };
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
@@ -57,17 +57,52 @@ pub(super) const TABLES: &str = "CREATE TABLE used_from (
          PRIMARY KEY (profile, \"limit\", \"window\", as_of_ms)
      ) STRICT, WITHOUT ROWID;";
 
-pub(super) struct Book(Aside<Connection>);
+pub(super) const EACH_TURN_ONCE: &str = "CREATE TABLE each_used (
+         ended_ms INTEGER NOT NULL,
+         thread TEXT NOT NULL,
+         seq INTEGER NOT NULL,
+         model TEXT NOT NULL,
+         chose TEXT NOT NULL,
+         effort TEXT,
+         parent TEXT,
+         source INTEGER NOT NULL REFERENCES used_from (id),
+         project TEXT NOT NULL,
+         profile TEXT NOT NULL,
+         began_ms INTEGER NOT NULL,
+         ended TEXT NOT NULL,
+         input INTEGER NOT NULL,
+         output INTEGER NOT NULL,
+         cache_read INTEGER NOT NULL,
+         cache_write INTEGER NOT NULL,
+         cost_micros INTEGER,
+         PRIMARY KEY (ended_ms, thread, seq, model)
+     ) STRICT, WITHOUT ROWID;
+     INSERT OR REPLACE INTO each_used
+         SELECT ended_ms, thread, seq, model, model, effort, NULL, source, project, profile,
+             began_ms, ended, input, output, cache_read, cache_write, cost_micros
+         FROM used ORDER BY source, number;
+     DROP TABLE used;
+     ALTER TABLE each_used RENAME TO used;
+     CREATE INDEX used_by_turn ON used (thread, seq);
+     CREATE INDEX used_by_parent ON used (parent) WHERE parent IS NOT NULL;";
+
+pub(super) struct Book {
+    writes: Aside<Connection>,
+    reads: Aside<Connection>,
+}
 
 type Kept<T> = std::result::Result<T, StoreError>;
 
 impl Book {
     pub fn open(path: &Path) -> Kept<Self> {
-        Ok(Self(Aside::new(store::open(path, "NORMAL")?)))
+        Ok(Self {
+            writes: Aside::new(store::open(path, "NORMAL")?),
+            reads: Aside::new(store::open(path, "NORMAL")?),
+        })
     }
 
     pub fn take(&self, worker: DeviceId, ledger: &str, turns: &[TurnUsed]) -> Kept<u64> {
-        self.0.with(|db| {
+        self.writes.with(|db| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let its = params![worker.to_string(), ledger];
             tx.execute(
@@ -82,7 +117,7 @@ impl Book {
             let mut had = had as u64;
             for turn in turns {
                 if turn.number > had {
-                    write(&tx, source, turn)?;
+                    replace(&tx, source, turn)?;
                     had = turn.number;
                 }
             }
@@ -96,10 +131,10 @@ impl Book {
     }
 
     pub fn used(&self, starts: &[u64]) -> Kept<Vec<Used>> {
-        self.0.with(|db| {
+        self.reads.with(|db| {
             let mut query = db.prepare_cached(
-                "SELECT thread, project, profile, sum(input), sum(output), sum(cache_read),
-                     sum(cache_write), sum(cost_micros)
+                "SELECT sum(input), sum(output), sum(cache_read), sum(cache_write),
+                     sum(cost_micros), thread, project, profile
                  FROM used WHERE ended_ms >= ?1 AND ended_ms < ?2
                  GROUP BY thread, project, profile",
             )?;
@@ -111,16 +146,10 @@ impl Book {
                 while let Some(row) = rows.next()? {
                     found.push(Used {
                         since_ms: *start,
-                        thread: id(row, 0)?,
-                        project: id(row, 1)?,
-                        profile: id(row, 2)?,
-                        usage: Usage {
-                            input: count(row, 3)?,
-                            output: count(row, 4)?,
-                            cache_read: count(row, 5)?,
-                            cache_write: count(row, 6)?,
-                            cost_micros: row.get::<_, Option<i64>>(7)?.map(|it| it as u64),
-                        },
+                        thread: id(row, 5)?,
+                        project: id(row, 6)?,
+                        profile: id(row, 7)?,
+                        usage: usage(row)?,
                     });
                 }
             }
@@ -128,8 +157,41 @@ impl Book {
         })
     }
 
+    pub fn turns(&self, thread: ThreadId) -> Kept<Vec<Usage>> {
+        self.reads.with(|db| {
+            let mut query = db.prepare_cached(
+                "SELECT sum(input), sum(output), sum(cache_read), sum(cache_write),
+                     sum(cost_micros)
+                 FROM used WHERE thread = ?1 GROUP BY seq ORDER BY seq",
+            )?;
+            let turns = query.query_map([thread.to_string()], usage)?;
+            Ok(turns.collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
+    pub fn below(&self, thread: ThreadId) -> Kept<Vec<(ThreadId, Usage)>> {
+        self.reads.with(|db| {
+            let mut query = db.prepare_cached(
+                "WITH RECURSIVE below (id) AS (
+                     SELECT thread FROM used WHERE parent = ?1
+                     UNION
+                     SELECT used.thread FROM used JOIN below ON used.parent = below.id
+                 )
+                 SELECT sum(input), sum(output), sum(cache_read), sum(cache_write),
+                     sum(cost_micros), thread
+                 FROM used WHERE thread IN (SELECT id FROM below) GROUP BY thread",
+            )?;
+            let mut rows = query.query([thread.to_string()])?;
+            let mut found = vec![];
+            while let Some(row) = rows.next()? {
+                found.push((id(row, 5)?, usage(row)?));
+            }
+            Ok(found)
+        })
+    }
+
     pub fn devices(&self) -> Kept<BTreeSet<DeviceId>> {
-        self.0.with(|db| {
+        self.reads.with(|db| {
             let mut query = db.prepare_cached("SELECT DISTINCT worker FROM used_from")?;
             let mut rows = query.query([])?;
             let mut found = BTreeSet::new();
@@ -141,7 +203,7 @@ impl Book {
     }
 
     pub fn read(&self, profile: ProfileId, readings: &[Reading]) -> Kept<()> {
-        self.0.with(|db| {
+        self.writes.with(|db| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let profile = profile.to_string();
             for reading in readings {
@@ -186,7 +248,7 @@ impl Book {
     }
 
     pub fn readings(&self, since_ms: u64) -> Kept<BTreeMap<ProfileId, Vec<Reading>>> {
-        self.0.with(|db| {
+        self.reads.with(|db| {
             let mut query = db.prepare_cached(
                 "SELECT profile, \"limit\", \"window\", as_of_ms, used_percent, resets_at_ms
                  FROM readings WHERE as_of_ms >= ?1 ORDER BY as_of_ms",
@@ -207,21 +269,25 @@ impl Book {
     }
 }
 
-fn write(db: &Connection, source: i64, turn: &TurnUsed) -> rusqlite::Result<()> {
+fn replace(db: &Connection, source: i64, turn: &TurnUsed) -> rusqlite::Result<()> {
+    let thread = turn.thread.to_string();
+    db.prepare_cached("DELETE FROM used WHERE thread = ?1 AND seq = ?2")?
+        .execute(params![thread, capped(turn.seq)])?;
     let mut insert = db.prepare_cached(
-        "INSERT INTO used (ended_ms, source, number, model, effort, thread, seq, project, profile,
-             began_ms, ended, input, output, cache_read, cache_write, cost_micros)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+        "INSERT INTO used (ended_ms, thread, seq, model, chose, effort, parent, source, project,
+             profile, began_ms, ended, input, output, cache_read, cache_write, cost_micros)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
     )?;
     for (model, usage) in turn.by_model() {
         insert.execute(params![
             capped(turn.ended_ms),
-            source,
-            capped(turn.number),
-            model,
-            turn.choice.effort,
-            turn.thread.to_string(),
+            thread,
             capped(turn.seq),
+            model.unwrap_or_default(),
+            turn.choice.model,
+            turn.choice.effort,
+            turn.parent.map(|parent| parent.to_string()),
+            source,
             turn.project.to_string(),
             turn.profile.to_string(),
             capped(turn.began_ms),
@@ -240,6 +306,16 @@ fn capped(count: u64) -> i64 {
     count.min(MOST_AT_ONCE) as i64
 }
 
+fn usage(row: &Row) -> rusqlite::Result<Usage> {
+    Ok(Usage {
+        input: count(row, 0)?,
+        output: count(row, 1)?,
+        cache_read: count(row, 2)?,
+        cache_write: count(row, 3)?,
+        cost_micros: row.get::<_, Option<i64>>(4)?.map(|it| it as u64),
+    })
+}
+
 fn count(row: &Row, at: usize) -> rusqlite::Result<u64> {
     row.get::<_, i64>(at).map(|count| count as u64)
 }
@@ -249,6 +325,23 @@ fn id<T: FromStr>(row: &Row, at: usize) -> Kept<T> {
 }
 
 impl Gateway {
+    pub(super) fn used_by(&self, thread: ThreadId) -> Result<ThreadUsed> {
+        let book = &self.0.usage;
+        let (turns, below) = (book.turns(thread)?, book.below(thread)?);
+        let threads = &self.core().index.threads;
+        let named = |(thread, usage)| Below {
+            thread,
+            title: threads
+                .get(&thread)
+                .map(|listed| listed.summary.title.clone()),
+            usage,
+        };
+        Ok(ThreadUsed {
+            turns,
+            below: below.into_iter().map(named).collect(),
+        })
+    }
+
     pub fn usage(&self, starts: &[u64]) -> Result<UsageKept> {
         let is_in_order = starts.is_sorted_by(|one, next| one < next);
         let Some(first) = starts.first().filter(|_| is_in_order) else {
@@ -305,6 +398,7 @@ mod tests {
             TurnUsed {
                 number,
                 thread: self.its.0,
+                parent: None,
                 seq: number * 10,
                 project: self.its.1,
                 profile: self.its.2,
@@ -351,15 +445,73 @@ mod tests {
         assert_eq!(bench.book.take(one, "a", &[]).unwrap(), 2);
         assert_eq!(bench.outputs(&[0]), [(0, 12)]);
 
-        let again = "its database began again";
-        assert_eq!(
-            bench.book.take(one, "b", &turns[..1]).unwrap(),
-            1,
-            "{again}"
-        );
-        assert_eq!(bench.book.take(other, "a", &turns[..1]).unwrap(), 1);
-        assert_eq!(bench.outputs(&[0]), [(0, 22)]);
+        for (worker, ledger) in [(one, "its database changed"), (other, "a")] {
+            assert_eq!(bench.book.take(worker, ledger, &[]).unwrap(), 0);
+            assert_eq!(bench.book.take(worker, ledger, &turns).unwrap(), 2);
+            assert_eq!(bench.outputs(&[0]), [(0, 12)], "{ledger}");
+        }
         assert_eq!(bench.book.devices().unwrap(), [one, other].into());
+    }
+
+    #[test]
+    fn a_turn_sent_again_replaces_what_it_was() {
+        let bench = Bench::new();
+        let one = DeviceId::made_at(1);
+        let by_model = |models: &[(&str, u64)]| {
+            let by_model: BTreeMap<_, _> = models
+                .iter()
+                .map(|(model, used)| ((*model).to_owned(), output(*used)))
+                .collect();
+            Tally {
+                all: by_model.values().copied().sum(),
+                by_model,
+            }
+        };
+        let before = bench.turn(1, 10, by_model(&[("big", 50), ("small", 3)]));
+        bench.book.take(one, "a", &[before]).unwrap();
+        let after = bench.turn(1, 30, by_model(&[("big", 5)]));
+        bench.book.take(one, "b", &[after]).unwrap();
+        assert_eq!(bench.outputs(&[0, 20]), [(20, 5)]);
+    }
+
+    #[test]
+    fn a_thread_knows_its_turns_and_all_that_ran_below_it() {
+        let bench = Bench::new();
+        let [top, child, grandchild, other] = [1, 2, 3, 4].map(ThreadId::made_at);
+        let turn = |number, thread, parent, used| TurnUsed {
+            thread,
+            parent,
+            ..bench.turn(number, 10 * number, output(used))
+        };
+        let turns = [
+            turn(1, top, None, 1),
+            turn(2, child, Some(top), 2),
+            turn(3, grandchild, Some(child), 4),
+            turn(4, other, None, 8),
+            turn(5, top, None, 16),
+            turn(6, child, Some(top), 32),
+        ];
+        bench.book.take(DeviceId::made_at(1), "a", &turns).unwrap();
+        let used = |all: Vec<Usage>| all.iter().map(|it| it.output).collect::<Vec<_>>();
+        assert_eq!(used(bench.book.turns(top).unwrap()), [1, 16]);
+        let below = |thread| bench.book.below(thread).unwrap();
+        assert_eq!(below(top), [(child, output(34)), (grandchild, output(4))]);
+        assert_eq!(below(child), [(grandchild, output(4))]);
+        assert_eq!(below(other), []);
+    }
+
+    #[test]
+    fn a_long_question_doesnt_hold_up_what_comes_in() {
+        let bench = Bench::new();
+        let turns = [bench.turn(1, 10, output(5))];
+        bench.book.reads.with(|db| {
+            db.execute_batch("BEGIN; SELECT count(*) FROM used;")
+                .unwrap();
+            let had = bench.book.take(DeviceId::made_at(1), "a", &turns);
+            assert_eq!(had.unwrap(), 1);
+            db.execute_batch("COMMIT").unwrap();
+        });
+        assert_eq!(bench.outputs(&[0]), [(0, 5)]);
     }
 
     #[test]
@@ -403,15 +555,16 @@ mod tests {
             (used[0].usage.output, used[0].usage.cost_micros),
             (15, Some(30))
         );
-        let models: Vec<(String, i64)> = bench.book.0.with(|db| {
-            let mut query = db.prepare("SELECT model, output FROM used").unwrap();
-            let rows = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)));
+        let models: Vec<(String, String, i64)> = bench.book.reads.with(|db| {
+            let mut query = db.prepare("SELECT model, chose, output FROM used").unwrap();
+            let rows = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)));
             rows.unwrap().map(std::result::Result::unwrap).collect()
         });
-        let expected = [("big", 10), ("small", 2), ("opus", 3)];
+        let expected = [("big", 10), ("small", 2), ("", 3)];
         assert_eq!(
             models,
-            expected.map(|(model, used)| (model.to_owned(), used))
+            expected.map(|(model, used)| (model.to_owned(), "opus".to_owned(), used)),
+            "what it chose is never taken for what the agent said"
         );
     }
 

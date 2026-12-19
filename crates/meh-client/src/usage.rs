@@ -99,6 +99,24 @@ pub struct Used {
     pub heaviest: Vec<Heavy>,
 }
 
+fn billed<'a>(
+    index: &Index,
+    id: ProfileId,
+    used: impl IntoIterator<Item = &'a usage::Used>,
+) -> Option<String> {
+    let profile = index.state.profiles.get(&id)?;
+    let costs = used.into_iter().filter_map(|used| used.usage.cost_micros);
+    let micros: u64 = costs.sum();
+    (profile.account.pays_per_use() && micros > 0).then(|| words::dollars(micros))
+}
+
+pub fn spent(index: &Index, kept: &[usage::Used], id: ProfileId, now: u64) -> Option<String> {
+    let month = |at_ms| words::local(at_ms).strftime("%Y-%m").to_string();
+    let its = kept.iter().filter(|used| used.profile == id);
+    let its = its.filter(|used| month(used.since_ms) == month(now));
+    billed(index, id, its).map(|dollars| format!("{dollars} this month"))
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Day {
     pub name: String,
@@ -118,7 +136,7 @@ pub fn used(index: &Index, kept: &[usage::Used], id: ProfileId, most: u64, now: 
     let mut by_thread: BTreeMap<ThreadId, (u64, String)> = BTreeMap::new();
     let days = days(now, most).into_iter();
     let mut by_day: BTreeMap<u64, u64> = days.map(|day| (day, 0)).collect();
-    let (mut all, mut cost) = (0, None);
+    let (mut all, mut counted) = (0, vec![]);
     for its in kept.iter().filter(|its| its.profile == id) {
         let Some(day) = by_day.get_mut(&words::start_of_day(its.since_ms)) else {
             continue;
@@ -126,15 +144,11 @@ pub fn used(index: &Index, kept: &[usage::Used], id: ProfileId, most: u64, now: 
         let tokens = its.usage.total();
         *day += tokens;
         all += tokens;
-        if let Some(micros) = its.usage.cost_micros {
-            *cost.get_or_insert(0) += micros;
-        }
+        counted.push(its);
         let project = || project_name(index, its.project);
         let thread = by_thread.entry(its.thread);
         thread.or_insert_with(|| (0, project())).0 += tokens;
     }
-    let its = index.state.profiles.get(&id);
-    let is_billed = its.is_some_and(|profile| profile.account.pays_per_use());
     let mut heaviest: Vec<_> = by_thread
         .into_iter()
         .filter_map(|(thread, (tokens, project))| {
@@ -155,7 +169,7 @@ pub fn used(index: &Index, kept: &[usage::Used], id: ProfileId, most: u64, now: 
     };
     Used {
         tokens: all,
-        billed: cost.filter(|_| is_billed).map(words::dollars),
+        billed: billed(index, id, counted),
         days: by_day.into_iter().map(named).collect(),
         heaviest,
     }
@@ -255,6 +269,31 @@ mod tests {
         ];
         let used = used(&bench.index, &kept, id, 7, NOW);
         assert_eq!(used.billed.as_deref(), Some("$2.00"));
+    }
+
+    #[test]
+    fn what_was_spent_is_this_months_and_only_where_its_billed() {
+        let spent_by = |account| {
+            let (mut bench, id) = bench(account);
+            let thread = bench.thread("One", |_| {});
+            let kept = [
+                on_a_day(&bench, id, thread, NOW, 1),
+                on_a_day(&bench, id, thread, NOW - words::DAY_MS, 1),
+                on_a_day(&bench, id, thread, NOW - 31 * words::DAY_MS, 1),
+                on_a_day(&bench, ProfileId::made_at(2), thread, NOW, 1),
+            ];
+            spent(&bench.index, &kept, id, NOW)
+        };
+        let key = Account::ApiKey {
+            organization: None,
+            ends: "7Q2f".into(),
+        };
+        assert_eq!(spent_by(key).as_deref(), Some("$2.00 this month"));
+        let plan = Account::Subscription {
+            email: None,
+            plan: None,
+        };
+        assert_eq!(spent_by(plan), None);
     }
 
     #[test]

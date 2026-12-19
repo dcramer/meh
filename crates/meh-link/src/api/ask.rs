@@ -1,7 +1,7 @@
 use super::{
     Listed, StartThread, ThreadCommand, UsableProfile,
     order::{Commits, Describe, Finished},
-    usage::TurnUsed,
+    usage::{self, TurnUsed},
 };
 use crate::{
     answer::{Request, requests},
@@ -54,6 +54,7 @@ requests! {
             ledger: String,
             turns: Vec<TurnUsed>,
         } => u64;
+        ThreadUsed { thread: ThreadId } => usage::ThreadUsed;
         Describe;
         Commits;
         Finished;

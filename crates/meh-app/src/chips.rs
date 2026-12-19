@@ -11,7 +11,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     compose::{self, Fit},
-    limits,
+    limits, usage,
     words::{self, Room},
 };
 use meh_proto::{id::ProfileId, profile::Harness};
@@ -413,7 +413,7 @@ impl Shell {
         let past = hub.usage.known();
         let readings = past.and_then(|past| past.readings.get(&id));
         let limits = limits::limits(index, id, readings.map_or(&[], Vec::as_slice), now);
-        let spent = past.and_then(|past| limits::spent(&past.used, id, now));
+        let spent = past.and_then(|past| usage::spent(index, &past.used, id, now));
         let rows = limits.windows.into_iter().map(|window| {
             div()
                 .flex()

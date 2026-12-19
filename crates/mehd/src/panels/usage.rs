@@ -1,7 +1,7 @@
 use super::{Context, Panel, show};
 use crate::adapter::Reply;
 use crate::words::{say, tokens};
-use meh_link::{answer::Failure, api::family};
+use meh_link::answer::Failure;
 use meh_proto::{
     event::Usage as Used,
     profile::Account,
@@ -43,7 +43,8 @@ async fn view(context: &Context<'_>) -> Result<View, Failure> {
     let Context { desk, thread, .. } = *context;
     let worker = desk.worker();
     let summary = worker.summary(thread).map_err(say)?;
-    let used = summary.usage;
+    let kept = desk.thread_used(thread).await?;
+    let used: Used = kept.turns.iter().copied().sum();
     if used.total() == 0 {
         let (title, text) = ("Nothing used yet", "Tokens show up after the first turn.");
         return Ok(View::Nothing {
@@ -62,9 +63,8 @@ async fn view(context: &Context<'_>) -> Result<View, Failure> {
             tokens(used.cache_read)
         ),
     });
-    let turns = worker.turns(thread).map_err(say)?;
-    if turns.len() > 1 {
-        let values: Vec<_> = turns.iter().map(|(_, used)| used.total() as f64).collect();
+    if kept.turns.len() > 1 {
+        let values: Vec<_> = kept.turns.iter().map(|used| used.total() as f64).collect();
         let peak = tokens(values.iter().copied().fold(0.0, f64::max) as u64);
         let label = format!("Tokens per turn, peaking at {peak}");
         let (first, last) = ("First turn".to_owned(), "Latest".to_owned());
@@ -75,11 +75,7 @@ async fn view(context: &Context<'_>) -> Result<View, Failure> {
             last,
         });
     }
-    let all = desk
-        .project_threads(worker.project(thread).map_err(say)?)
-        .await?;
-    let family = family(&all, thread);
-    if !family.is_empty() {
+    if !kept.below.is_empty() {
         children.push(View::Heading {
             text: "By thread".to_owned(),
         });
@@ -88,10 +84,15 @@ async fn view(context: &Context<'_>) -> Result<View, Failure> {
             detail: tokens(used.total()),
             ..Row::default()
         };
+        let (there, deleted): (Vec<_>, Vec<_>) =
+            kept.below.iter().partition(|below| below.title.is_some());
         let mut rows = vec![row(summary.title.clone(), &used)];
-        for child in family {
-            let child = &all[&child].summary;
-            rows.push(row(child.title.clone(), &child.usage));
+        for below in there {
+            rows.push(row(below.title.clone().unwrap_or_default(), &below.usage));
+        }
+        if !deleted.is_empty() {
+            let all: Used = deleted.iter().map(|below| below.usage).sum();
+            rows.push(row("Deleted threads".to_owned(), &all));
         }
         children.push(View::rows(rows));
     }

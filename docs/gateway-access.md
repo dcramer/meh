@@ -47,6 +47,7 @@ An agent's tools ask through its worker, so a worker's key can ask the same with
 | --- | --- |
 | **Threads, devices, profiles, search, commits** | Of projects its [group](../web/site/src/content/docs/docs/profiles.mdx) lets it have. For the rest, there's no such thread |
 | **Start a thread** | Below one of its own, in the same project |
+| **What a thread used** | Its own threads, and what ran below them |
 | **Write to a thread** | As one of its own threads. It can interrupt one too, and nothing else |
 | **Fetch and push** | Repositories of its projects, and branches that start with `meh/` |
 | **Pull requests** | That go into or come from a repository of its projects. A repository renamed on GitHub counts under both names |

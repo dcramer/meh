@@ -30,7 +30,7 @@ pub enum StoreError {
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 8] = [
+const STEPS: [Step; 9] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -83,6 +83,7 @@ const STEPS: [Step; 8] = [
              WHERE slot LIKE 'extension/%/kept' AND json_extract(change, '$.package') IS NULL;",
     ),
     Step::Sql(usage::TABLES),
+    Step::Sql(usage::EACH_TURN_ONCE),
 ];
 const STRETCH_MS: i64 = 5 * 60 * 1000;
 const AUDIT_ROWS: i64 = 50_000;
@@ -517,7 +518,7 @@ mod tests {
             crate::migrate::tests::shapes(&STEPS),
             [
                 "819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d", "8afb712b", "6ec1e2f3", "6ec1e2f3",
-                "5d7af68a"
+                "5d7af68a", "dd5f20e6"
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -567,6 +568,27 @@ mod tests {
             ["own:one"]
         );
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_turn_that_was_counted_twice_counts_once() {
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&mut db, None, &STEPS[..8]).unwrap();
+        db.execute_batch(
+            "INSERT INTO used_from VALUES (1, 'w', 'a', 2), (2, 'again', 'a', 1);
+             INSERT INTO used (ended_ms, source, number, model, thread, seq, project, profile,
+                 began_ms, ended, input, output, cache_read, cache_write)
+             VALUES (10, 1, 1, 'big', 't', 5, 'p', 'x', 1, 'finished', 1, 0, 0, 0),
+                 (10, 1, 1, 'small', 't', 5, 'p', 'x', 1, 'finished', 2, 0, 0, 0),
+                 (20, 1, 2, 'big', 't', 9, 'p', 'x', 11, 'finished', 4, 0, 0, 0),
+                 (10, 2, 1, 'big', 't', 5, 'p', 'x', 1, 'finished', 1, 0, 0, 0),
+                 (10, 2, 1, 'small', 't', 5, 'p', 'x', 1, 'finished', 2, 0, 0, 0);",
+        )
+        .unwrap();
+        migrate(&mut db, None, &STEPS).unwrap();
+        let all = "SELECT count(*), sum(input), min(source), max(source) FROM used";
+        let all: (i64, i64, i64, i64) = db.query_row(all, [], |row| row.try_into()).unwrap();
+        assert_eq!(all, (3, 7, 1, 2));
     }
 
     #[test]

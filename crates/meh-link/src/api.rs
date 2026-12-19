@@ -836,22 +836,6 @@ pub struct TerminalChunk {
     pub bytes: Bytes,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct UsageReport {
-    pub turns: Vec<UsedTurn>,
-    pub readings: BTreeMap<ProfileId, Vec<Reading>>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct UsedTurn {
-    pub at_ms: u64,
-    pub thread: ThreadId,
-    pub project: ProjectId,
-    pub profile: ProfileId,
-    pub usage: meh_proto::event::Usage,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Fetch {
     pub port: u16,

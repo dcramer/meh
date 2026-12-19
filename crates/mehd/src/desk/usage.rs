@@ -1,6 +1,10 @@
 use super::Desk;
 use crate::{store::ends_a_turn, words::say, worker::Update};
-use meh_link::api::{Report, ask};
+use meh_link::{
+    answer::Failure,
+    api::{Report, ask, usage::ThreadUsed},
+};
+use meh_proto::id::ThreadId;
 use std::time::Duration;
 use tokio::sync::{
     broadcast::{Receiver, error::RecvError},
@@ -30,6 +34,11 @@ impl Desk {
             () = handing_over => {}
             () = gateway.closed() => {}
         }
+    }
+
+    pub async fn thread_used(&self, thread: ThreadId) -> Result<ThreadUsed, Failure> {
+        self.hand_over_after(&mut None).await?;
+        self.ask(ask::ThreadUsed { thread }).await
     }
 
     async fn hand_over_after(&self, had: &mut Option<u64>) -> Result<(), String> {

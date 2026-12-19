@@ -2,6 +2,8 @@ use crate::migrate::Failure;
 use meh_proto::event::{Event, EventKind, Usage};
 use rusqlite::{Transaction, params};
 
+const FIXED_MS: u64 = 1_797_613_894_000;
+
 pub fn count_each_turn_once(tx: &Transaction) -> std::result::Result<(), Failure> {
     let threads = {
         let mut query = tx.prepare("SELECT id FROM threads")?;
@@ -34,7 +36,11 @@ fn repair(tx: &Transaction, thread: &str) -> std::result::Result<(), Failure> {
         let EventKind::TurnFinished { usage, .. } = &mut event.kind else {
             continue;
         };
-        let its_own = its_own(&usage.all, &so_far);
+        let its_own = if event.at_ms < FIXED_MS {
+            its_own(&usage.all, &so_far)
+        } else {
+            usage.all
+        };
         so_far.add(&its_own);
         if its_own == usage.all {
             continue;
@@ -90,6 +96,10 @@ mod tests {
     }
 
     fn repaired(turns: &[Usage]) -> (Store, ThreadId) {
+        repaired_at(1, turns)
+    }
+
+    fn repaired_at(at_ms: u64, turns: &[Usage]) -> (Store, ThreadId) {
         let mut db = Connection::open_in_memory().unwrap();
         migrate(&mut db, None, &STEPS).unwrap();
         let mut store = Store { db, spare: None };
@@ -100,7 +110,7 @@ mod tests {
                 usage: (*usage).into(),
             };
             for kind in [EventKind::TurnStarted, end] {
-                store.append(thread, 1, kind).unwrap();
+                store.append(thread, at_ms, kind).unwrap();
             }
         }
         let tx = store.db.transaction().unwrap();
@@ -128,6 +138,18 @@ mod tests {
             other => panic!("{other:?}"),
         });
         assert_eq!(ends.collect::<Vec<_>>(), [100, 20, 7, 3, 1]);
+    }
+
+    #[test]
+    fn a_turn_since_it_was_fixed_may_be_bigger_than_all_before_it() {
+        let turns = [100, 900].map(|output| used(output, Some(output * 10)));
+        assert_eq!(
+            [1, FIXED_MS].map(|at_ms| {
+                let (store, thread) = repaired_at(at_ms, &turns);
+                outputs(&store, thread)
+            }),
+            [[100, 800], [100, 900]]
+        );
     }
 
     #[test]

@@ -9,7 +9,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     compose::{self, Place},
-    limits, models,
+    limits, models, usage,
     words::{self, Room},
 };
 use meh_link::{api::ThreadCommand, shared::Where};
@@ -126,7 +126,7 @@ impl Shell {
         let (candidates, hidden) = compose::candidates(&hub.index, project, on, now);
         let now_on = self.composer.start.profile;
         let past = hub.usage.known();
-        let spent = |id| past.and_then(|past| limits::spent(&past.used, id, now));
+        let spent = |id| past.and_then(|past| usage::spent(&hub.index, &past.used, id, now));
         let mut lines = vec![];
         for candidate in candidates {
             let (id, harness) = (candidate.profile, candidate.harness);

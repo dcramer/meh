@@ -1,7 +1,7 @@
 use crate::{
     look::look,
     rows::{needs_you, panel, section_with},
-    settings::usage::bar,
+    settings::meters::bar,
     shell::Shell,
     ui,
 };

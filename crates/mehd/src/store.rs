@@ -79,7 +79,7 @@ impl StoreError {
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 10] = [
+const STEPS: [Step; 11] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -113,6 +113,7 @@ const STEPS: [Step; 10] = [
     Step::Sql(inbox::begin::STEP),
     Step::Code(repaired::count_each_turn_once),
     Step::Code(ledger::begin),
+    Step::Sql(ledger::PARENTS),
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -233,6 +234,7 @@ impl Store {
         db.pragma_update(None, "synchronous", "FULL")?;
         db.pragma_update(None, "foreign_keys", true)?;
         migrate(&mut db, path, &STEPS)?;
+        ledger::renew_after_a_change(&db)?;
         let spare = path.map(Spare::beside);
         Ok(Self { db, spare })
     }
@@ -857,7 +859,7 @@ pub mod tests {
             crate::migrate::tests::shapes(&STEPS),
             [
                 "3d826390", "3d826390", "d9e10c28", "d9e10c28", "3a166ab7", "3a166ab7", "3a166ab7",
-                "1d2cacb0", "1d2cacb0", "51b5b416"
+                "1d2cacb0", "1d2cacb0", "51b5b416", "a74232b4"
             ],
             "add a step instead of changing one, and its shape here"
         );

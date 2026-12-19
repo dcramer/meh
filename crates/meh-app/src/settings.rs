@@ -4,6 +4,8 @@ mod devices;
 mod extensions;
 mod general;
 mod licenses;
+mod meters;
+mod page;
 mod profiles;
 mod projects;
 mod search;
@@ -27,12 +29,12 @@ use gpui_kit::{
 use meh_client::sidebar::Page;
 use meh_link::{load::LoadReport, shared::Op};
 use meh_proto::{id::DeviceId, profile::Harness};
+use page::page;
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
 };
-use usage::page;
 
 #[derive(Default)]
 pub struct Fields {

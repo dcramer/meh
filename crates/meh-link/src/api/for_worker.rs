@@ -1,6 +1,6 @@
 use super::{
     CloneFolders, Diagnosis, FoundAccount, FoundRepository, FoundServer, Hidden, Moved,
-    TerminalAction, TerminalChunk, Unstarted, UsageReport,
+    TerminalAction, TerminalChunk, Unstarted,
 };
 use crate::{answer::requests, build::Build, load::LoadReport, pairing::Bytes, release::name};
 use meh_proto::{
@@ -37,7 +37,6 @@ requests! {
             profile: Option<ProfileId>,
         } => String;
         UseAgentPlatform { project: String, location: String } => FoundAccount;
-        Usage { since_ms: u64 } => UsageReport;
         Load {} => LoadReport;
         DebugReport {} => String;
         Diagnose {} => Diagnosis;
@@ -114,8 +113,7 @@ impl WorkerCommand {
             | Self::TakePart(_)
             | Self::CouldHost(_)
             | Self::CanReach(_)
-            | Self::Load(_)
-            | Self::Usage(_) => return None,
+            | Self::Load(_) => return None,
         })
     }
 

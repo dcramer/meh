@@ -24,7 +24,7 @@ use crate::{
     doctor,
     harness::on_device,
     home::Home,
-    log_error, machine, moving, now_ms,
+    log_error, machine, moving,
     panels::{self, preview},
     passage::Way,
     pc,
@@ -52,8 +52,7 @@ use meh_link::{
     api::{
         BlobReply, CloneFolders, Commits, ConnectorUse, ErrorCode, FoundRepository, KnownProject,
         Lent, Order, PutAway, Report, SeenFolder, Sight, StartThread, TerminalAction,
-        TerminalChunk, ThreadCommand, UnsavedFolder, UsageReport, UsedTurn, What, Why,
-        WorkerCommand, WorkerInfo,
+        TerminalChunk, ThreadCommand, UnsavedFolder, What, Why, WorkerCommand, WorkerInfo,
         for_thread::{self, ForThread},
         order,
     },
@@ -69,7 +68,6 @@ use meh_proto::{
     extension::{Notes, fits, has_room},
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     profile::Harness,
-    quota::Reading,
     thread::{Doing, Summary},
 };
 use serde::{Deserialize, Serialize};
@@ -580,10 +578,6 @@ impl Desk {
             }
             Update::Live { .. } => vec![],
             Update::Quota { profile, readings } => {
-                log_error(
-                    "couldn't save a usage reading",
-                    self.remember(profile, &readings),
-                );
                 vec![Report::Quota { profile, readings }]
             }
             Update::SignIn { .. } | Update::NeedsTitle { .. } => vec![],
@@ -1223,7 +1217,6 @@ impl Desk {
             WorkerCommand::SignIn(sign_in) => {
                 answer(sign_in, |its| self.begin_sign_in(its.harness, its.profile)).await
             }
-            WorkerCommand::Usage(usage) => answer_now(usage, |its| self.usage(its.since_ms)),
             WorkerCommand::Load(load) => answer_now(load, |_| fine(self.load_report())),
             WorkerCommand::CouldHost(could) => {
                 answer_now(could, |_| moving::could_host(self.home(), self.0.own))
@@ -1447,53 +1440,6 @@ impl Desk {
         }
         Ok(None)
     }
-
-    fn usage(&self, since_ms: u64) -> Result<UsageReport, WorkerError> {
-        let mut report = UsageReport::default();
-        for (thread, (project, summary)) in self.0.worker.all()? {
-            if summary.last_active_ms < since_ms {
-                continue;
-            }
-            for (at_ms, usage) in self.0.worker.turns(thread)? {
-                if at_ms >= since_ms {
-                    let profile = summary.profile;
-                    report.turns.push(UsedTurn {
-                        at_ms,
-                        thread,
-                        project,
-                        profile,
-                        usage,
-                    });
-                }
-            }
-        }
-        for profile in self.state().profiles.into_keys() {
-            let mut readings: Vec<Reading> = self.0.worker.setting(&readings_name(profile))?;
-            readings.retain(|reading| reading.as_of_ms >= since_ms);
-            report.readings.insert(profile, readings);
-        }
-        Ok(report)
-    }
-
-    fn remember(&self, profile: ProfileId, new: &[Reading]) -> Result<(), WorkerError> {
-        const APART_MS: u64 = 15 * 60 * 1000;
-        const KEPT_MS: u64 = 30 * 24 * 60 * 60 * 1000;
-        let name = readings_name(profile);
-        let mut held: Vec<Reading> = self.0.worker.setting(&name)?;
-        let before = held.len();
-        for reading in new {
-            let same = |r: &&Reading| r.limit == reading.limit && r.window == reading.window;
-            let last = held.iter().rev().find(same).map_or(0, |r| r.as_of_ms);
-            if reading.as_of_ms >= last + APART_MS {
-                held.push(reading.clone());
-            }
-        }
-        if held.len() > before {
-            held.retain(|reading| reading.as_of_ms + KEPT_MS > now_ms());
-            self.0.worker.set_setting(&name, &held)?;
-        }
-        Ok(())
-    }
 }
 
 fn repository_at(path: &str, user: &Path) -> Result<PathBuf, Failure> {
@@ -1505,10 +1451,6 @@ fn repository_at(path: &str, user: &Path) -> Result<PathBuf, Failure> {
         let why = format!("{} isn't a git repository", path.display());
         Failure::new(FailureKind::NotARepository, why)
     })
-}
-
-fn readings_name(profile: ProfileId) -> String {
-    format!("readings/{profile}")
 }
 
 fn alert(kind: &EventKind, summary: &Summary) -> Option<(Why, String)> {

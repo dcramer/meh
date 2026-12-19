@@ -15,6 +15,8 @@ pub struct TurnUsed {
     #[serde(default)]
     pub number: u64,
     pub thread: ThreadId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<ThreadId>,
     pub seq: u64,
     pub project: ProjectId,
     pub profile: ProfileId,
@@ -26,13 +28,13 @@ pub struct TurnUsed {
 }
 
 impl TurnUsed {
-    pub fn by_model(&self) -> Vec<(&str, Usage)> {
+    pub fn by_model(&self) -> Vec<(Option<&str>, Usage)> {
         if self.usage.by_model.is_empty() || !self.usage.knows_the_models() {
-            return vec![(&self.choice.model, self.usage.all)];
+            return vec![(None, self.usage.all)];
         }
         let models = self.usage.by_model.iter();
         models
-            .map(|(model, usage)| (model.as_str(), *usage))
+            .map(|(model, usage)| (Some(model.as_str()), *usage))
             .collect()
     }
 }
@@ -79,6 +81,21 @@ pub struct Used {
     pub thread: ThreadId,
     pub project: ProjectId,
     pub profile: ProfileId,
+    pub usage: Usage,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThreadUsed {
+    pub turns: Vec<Usage>,
+    pub below: Vec<Below>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Below {
+    pub thread: ThreadId,
+    #[serde(default)]
+    pub title: Option<String>,
     pub usage: Usage,
 }
 
