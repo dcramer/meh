@@ -32,6 +32,7 @@ const PAGE: usize = 200;
 
 const KIND: &str = "notifications";
 const SEEN: &str = "seen";
+const CLEARED: &str = "cleared";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Row {
@@ -60,10 +61,11 @@ impl Rows {
         now_ms: u64,
     ) -> Result<meh_link::notification::Notifications> {
         let came = self.unread.values().filter(|row| row.is.came_ms <= now_ms);
-        let seen = store.kept::<String, u64>(KIND)?.remove(SEEN);
+        let mut kept = store.kept::<String, u64>(KIND)?;
         Ok(meh_link::notification::Notifications {
             unread: came.map(|row| (row.is.thread, row.is.clone())).collect(),
-            seen_ms: seen.unwrap_or_default(),
+            seen_ms: kept.remove(SEEN).unwrap_or_default(),
+            cleared_ms: kept.remove(CLEARED).unwrap_or_default(),
         })
     }
 }
@@ -419,9 +421,7 @@ impl Gateway {
             }
             asked
         };
-        for answer in asked.into_iter().flatten() {
-            let _ = tokio::time::timeout(ORDER_LIMIT, answer).await;
-        }
+        hear_back(asked.into_iter().flatten()).await;
         Ok(())
     }
 
@@ -453,26 +453,48 @@ impl Gateway {
                 Ok(())
             }
             ForNotifications::Read { ids } => {
-                let mut asked = vec![];
-                {
+                let asked = self.read_these(&mut *self.changing()?, device, &ids)?;
+                hear_back(asked).await;
+                Ok(())
+            }
+            ForNotifications::Clear { ids } => {
+                let asked = {
                     let mut core = self.changing()?;
-                    let rows = core.rows.unread.values();
-                    let its = rows
-                        .filter(|row| !row.is.what.needs_you() && ids.contains(&row.is.id))
-                        .map(|row| row.is.thread);
-                    for thread in its.collect::<Vec<_>>() {
-                        let listed = core.index.threads.get(&thread);
-                        let upto = listed.and_then(|its| its.summary.unread);
-                        let upto = upto.unwrap_or_default();
-                        asked.push(self.read_here(&mut core, device, thread, upto)?);
-                    }
-                }
-                for answer in asked.into_iter().flatten() {
-                    let _ = tokio::time::timeout(ORDER_LIMIT, answer).await;
-                }
+                    let asked = self.read_these(&mut core, device, &ids)?;
+                    self.clear(&mut core)?;
+                    asked
+                };
+                hear_back(asked).await;
                 Ok(())
             }
         }
+    }
+
+    fn read_these(
+        &self,
+        core: &mut Core,
+        device: DeviceId,
+        ids: &[String],
+    ) -> Result<Vec<oneshot::Receiver<Answer>>> {
+        let rows = core.rows.unread.values();
+        let its = rows
+            .filter(|row| !row.is.what.needs_you() && ids.contains(&row.is.id))
+            .map(|row| row.is.thread);
+        let mut asked = vec![];
+        for thread in its.collect::<Vec<_>>() {
+            let listed = core.index.threads.get(&thread);
+            let upto = listed.and_then(|its| its.summary.unread);
+            asked.extend(self.read_here(core, device, thread, upto.unwrap_or_default())?);
+        }
+        Ok(asked)
+    }
+
+    fn clear(&self, core: &mut Core) -> Result<()> {
+        let at_ms = now_ms().max(core.index.notifications.cleared_ms + 1);
+        core.store.keep(KIND, &CLEARED, Some(&at_ms))?;
+        core.index.notifications.cleared_ms = at_ms;
+        self.tell(News::NotificationsCleared { at_ms });
+        Ok(())
     }
 
     pub fn notifications(&self, before: Option<&str>, limit: usize) -> Result<Vec<Notification>> {
@@ -480,7 +502,10 @@ impl Gateway {
         let limit = limit.clamp(1, PAGE);
         let unread = &core.rows.unread;
         let hidden = unread.keys().filter(|id| !core.is_shown(**id)).count();
-        let rows = core.store.notifications(before, limit + hidden)?;
+        let cleared_ms = core.index.notifications.cleared_ms;
+        let rows = core
+            .store
+            .notifications(before, limit + hidden, cleared_ms)?;
         let came = rows
             .into_iter()
             .map(|row| row.is)
@@ -606,6 +631,12 @@ impl Gateway {
             core.rows.unread.remove(&thread);
             self.show(&mut core, thread, now_ms);
         }
+    }
+}
+
+async fn hear_back(asked: impl IntoIterator<Item = oneshot::Receiver<Answer>>) {
+    for answer in asked {
+        let _ = tokio::time::timeout(ORDER_LIMIT, answer).await;
     }
 }
 

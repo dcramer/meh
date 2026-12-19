@@ -268,12 +268,18 @@ impl Store {
         Ok(found.into_iter().next())
     }
 
-    pub fn notifications(&self, before: Option<&str>, limit: usize) -> Result<Vec<Row>> {
+    pub fn notifications(
+        &self,
+        before: Option<&str>,
+        limit: usize,
+        cleared_ms: u64,
+    ) -> Result<Vec<Row>> {
         let sql = "SELECT row FROM notifications
-                   WHERE ?1 IS NULL OR (at_ms, id) < (
-                       SELECT at_ms, id FROM notifications WHERE id = ?1)
+                   WHERE (?1 IS NULL OR (at_ms, id) < (
+                       SELECT at_ms, id FROM notifications WHERE id = ?1))
+                   AND (is_read = 0 OR json_extract(row, '$.is.read_ms') > ?3)
                    ORDER BY at_ms DESC, id DESC LIMIT ?2";
-        self.rows(sql, params![before, limit as i64])
+        self.rows(sql, params![before, limit as i64, cleared_ms as i64])
     }
 
     fn rows(&self, sql: &str, params: impl Params) -> Result<Vec<Row>> {
@@ -588,7 +594,7 @@ mod tests {
             store.put_notification(&row(id, at_ms)).unwrap();
         }
         let ids = |before| {
-            let rows = store.notifications(before, 2).unwrap();
+            let rows = store.notifications(before, 2, 0).unwrap();
             rows.into_iter().map(|row| row.is.id).collect::<Vec<_>>()
         };
         assert_eq!(

@@ -29,6 +29,15 @@ struct Waiting {
     change: Change,
 }
 
+impl Waiting {
+    fn was_cleared(&mut self) {
+        if let Change::Notifications(ForNotifications::Clear { ids }) = &mut self.change {
+            let ids = std::mem::take(ids);
+            self.change = Change::Notifications(ForNotifications::Read { ids });
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Shown {
     index: Index,
@@ -78,7 +87,11 @@ impl Shown {
     pub fn beneath<T>(&mut self, learn: impl FnOnce(&mut Index) -> T) -> T {
         let (index, real) = (&mut self.index, &mut self.real);
         real.lift(index);
+        let cleared_ms = index.notifications.cleared_ms;
         let learned = learn(index);
+        if index.notifications.cleared_ms > cleared_ms {
+            self.waiting.iter_mut().for_each(Waiting::was_cleared);
+        }
         self.waiting
             .retain(|waiting| real.lay(index, &waiting.change, waiting.at_ms));
         learned
@@ -126,15 +139,14 @@ impl Real {
             Change::Settings(ops) => self.set(index, ops),
             Change::Notifications(ForNotifications::Seen) => self.see(index, at_ms),
             Change::Notifications(ForNotifications::Read { ids }) => {
-                let its = index.notifications.unread.values();
-                let its = its.filter(|is| ids.contains(&is.id) && !is.what.needs_you());
-                let threads: Vec<_> = its.map(|is| is.thread).collect();
-                let read = ThreadCommand::Read { upto: u64::MAX };
-                let mut changed = false;
-                for thread in threads {
-                    changed |= self.tell(index, thread, &read, at_ms);
-                }
-                changed
+                self.read_these(index, ids, at_ms)
+            }
+            Change::Notifications(ForNotifications::Clear { ids }) => {
+                self.read_these(index, ids, at_ms);
+                self.notifications
+                    .get_or_insert_with(|| index.notifications.clone());
+                index.notifications.cleared_ms += 1;
+                true
             }
             Change::Thread { thread, command } => self.tell(index, *thread, command, at_ms),
         }
@@ -235,6 +247,18 @@ impl Real {
                 means(command, summary).into_iter().collect()
             }),
         }
+    }
+
+    fn read_these(&mut self, index: &mut Index, ids: &[String], at_ms: u64) -> bool {
+        let its = index.notifications.unread.values();
+        let its = its.filter(|is| ids.contains(&is.id) && !is.what.needs_you());
+        let threads: Vec<_> = its.map(|is| is.thread).collect();
+        let read = ThreadCommand::Read { upto: u64::MAX };
+        let mut changed = false;
+        for thread in threads {
+            changed |= self.tell(index, thread, &read, at_ms);
+        }
+        changed
     }
 
     fn see(&mut self, index: &mut Index, at_ms: u64) -> bool {
@@ -393,6 +417,9 @@ impl Change {
         let (thread, command) = match self {
             Self::Thread { thread, command } => (thread, command),
             Self::Settings(_) => return "Couldn't change that".into(),
+            Self::Notifications(ForNotifications::Clear { .. }) => {
+                return "Couldn't clear your notifications".into();
+            }
             Self::Notifications(_) => return "Couldn't mark those as read".into(),
         };
         let listed = index.threads.get(thread);
@@ -634,6 +661,43 @@ mod tests {
         assert_eq!(left(&app), [asks]);
         app.shown.forget(number);
         assert_eq!((app.sees(child).unread, left(&app).len()), (Some(1), 3));
+    }
+
+    #[test]
+    fn clearing_shows_right_away_and_only_once() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("a", |s| s.unread = Some(1));
+        let is = Notification {
+            id: "1".into(),
+            thread,
+            at_ms: 1,
+            came_ms: 1,
+            read_ms: None,
+            what: Happened::Finished,
+        };
+        bench.index.notifications.unread.insert(thread, is);
+        bench.index.notifications.cleared_ms = 10;
+        let mut app = App::new(bench);
+        let clear = || {
+            let ids = vec!["1".into()];
+            Change::Notifications(ForNotifications::Clear { ids })
+        };
+        let left = |app: &App| {
+            let its = &app.shown.notifications;
+            let is_unread = app.sees(thread).unread.is_some();
+            (its.cleared_ms, its.unread.len(), is_unread)
+        };
+        let number = app.shown.add(clear(), 5).unwrap();
+        assert_eq!(left(&app), (11, 0, false));
+        app.shown.forget(number);
+        assert_eq!(left(&app), (10, 1, true), "it was refused");
+
+        let number = app.shown.add(clear(), 5).unwrap();
+        app.shown
+            .beneath(|index| index.notifications.cleared_ms = 500);
+        assert_eq!(left(&app), (500, 0, false), "its worker hasn't said so yet");
+        app.shown.forget(number);
+        assert_eq!(left(&app), (500, 1, true));
     }
 
     #[test]

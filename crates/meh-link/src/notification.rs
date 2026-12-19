@@ -47,12 +47,19 @@ impl Happened {
 pub struct Notifications {
     pub unread: BTreeMap<ThreadId, Notification>,
     pub seen_ms: u64,
+    pub cleared_ms: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum ForNotifications {
-    Read { ids: Vec<String> },
+    Read {
+        ids: Vec<String>,
+    },
+    Clear {
+        #[serde(default)]
+        ids: Vec<String>,
+    },
     Seen,
 }
 

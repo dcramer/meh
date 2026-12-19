@@ -118,6 +118,78 @@ async fn all_of_them_are_read_at_once_but_not_a_question() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn clearing_leaves_what_needs_you_and_what_you_havent_seen() {
+    let remote = remote().await;
+    let (mut news, mut index) = remote.ready().await;
+    let (read, seen) = (remote.finished("one").await, remote.finished("two").await);
+    let (unseen, asks) = (
+        remote.finished("three").await,
+        remote.finished("four").await,
+    );
+    let worker = remote.desk.worker();
+    let asked = worker.ask_user(asks, "Which?".into(), vec![], None);
+    asked.await.unwrap();
+    remote
+        .unread_when(|unread| unread.get(&asks).is_some_and(|it| it.what.needs_you()))
+        .await;
+    remote.after_minutes(6);
+    let unread = remote.unread_when(|unread| unread.len() == 4).await;
+    let upto = 1_000;
+    remote.tell(read, ThreadCommand::Read { upto }).await;
+
+    let ids = [seen, asks].map(|thread| unread[&thread].id.clone()).into();
+    let clear = ForNotifications::Clear { ids };
+    let path = "/v1/notifications";
+    remote.app.post::<()>(path, &clear).await.unwrap();
+    let mut left: Vec<_> = remote.all("").await.iter().map(|it| it.thread).collect();
+    left.sort_unstable();
+    let mut wanted = vec![unseen, asks];
+    wanted.sort_unstable();
+    assert_eq!(left, wanted);
+    assert_eq!(worker.summary(seen).unwrap().unread, None);
+    let is_cleared = |index: &Index| index.notifications.cleared_ms > 0;
+    until(&mut news, &mut index, is_cleared).await;
+
+    remote.tell(seen, ThreadCommand::Unread).await;
+    remote
+        .unread_when(|unread| unread.contains_key(&seen))
+        .await;
+    remote.tell(seen, ThreadCommand::Read { upto }).await;
+    let all = remote.all("").await;
+    assert!(all.iter().any(|it| it.thread == seen), "it's new again");
+
+    let gateway = &remote.net.gateway;
+    let folder = remote.net.dir.join("atlas");
+    let again = Gateway::open(&folder, gateway.id(), gateway.key().clone(), "atlas").unwrap();
+    let kept = again.index().notifications.cleared_ms;
+    assert_eq!(kept, gateway.index().notifications.cleared_ms);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_cleared_doesnt_come_back_with_its_device() {
+    let remote = remote().await;
+    remote.ready().await;
+    let thread = remote.finished("one").await;
+    remote.after_minutes(6);
+    remote.link.abort();
+    let is_offline = async || !remote.net.gateway.index().workers[&remote.worker].online;
+    meh_testing::until(is_offline, |is| *is).await;
+    let ids = remote.unread().into_values().map(|it| it.id).collect();
+    let clear = ForNotifications::Clear { ids };
+    let path = "/v1/notifications";
+    remote.app.post::<()>(path, &clear).await.unwrap();
+
+    let worker = remote.desk.worker();
+    assert!(worker.summary(thread).unwrap().unread.is_some());
+    let _link = link_to(&remote.client, &remote.desk);
+    let unread = async || worker.summary(thread).unwrap().unread;
+    meh_testing::until(unread, Option::is_none).await;
+    remote.after_minutes(12);
+    assert!(remote.unread().is_empty());
+    assert_eq!(remote.all("").await, []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_thread_that_archived_itself_is_read_and_unread_without_its_device() {
     let remote = remote().await;
     remote.ready().await;

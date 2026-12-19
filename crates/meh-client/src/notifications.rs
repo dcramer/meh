@@ -62,6 +62,10 @@ pub fn can_be_read(lines: &[Line]) -> Vec<String> {
     can.map(|line| line.id.clone()).collect()
 }
 
+pub fn can_be_cleared(lines: &[Line]) -> bool {
+    lines.iter().any(|line| line.can_read || !line.is_unread())
+}
+
 pub fn news(index: &Index) -> Option<State> {
     let all = &index.notifications;
     let new = all.unread.values().filter(|is| is.came_ms > all.seen_ms);
@@ -154,11 +158,18 @@ fn short(at_ms: u64, now: u64) -> String {
 pub struct History {
     all: Vec<Notification>,
     is_complete: bool,
+    cleared_ms: Option<u64>,
+    was_cleared_after_ms: Option<u64>,
 }
 
 impl History {
     pub fn learn(&mut self, now: &Notifications, now_ms: u64) {
         let unread = &now.unread;
+        let had = self.cleared_ms.replace(now.cleared_ms);
+        let had = had.unwrap_or(now.cleared_ms);
+        if now.cleared_ms > had {
+            self.was_cleared_after_ms = Some(had);
+        }
         let is_current =
             |is: &Notification| unread.get(&is.thread).is_some_and(|its| its.id == is.id);
         self.all.retain_mut(|is| {
@@ -167,7 +178,10 @@ impl History {
                 return true;
             }
             let was_replaced = is.read_ms.is_none() && unread.contains_key(&is.thread);
-            is.read_ms.get_or_insert(now_ms);
+            let read_ms = is.read_ms.get_or_insert(now_ms.max(had + 1));
+            if now.cleared_ms > had {
+                *read_ms = (*read_ms).min(had + 1);
+            }
             !was_replaced
         });
         let known: BTreeSet<_> = self.all.iter().map(|is| is.id.clone()).collect();
@@ -192,15 +206,19 @@ impl History {
 
     pub fn older_than(&self) -> Option<Option<String>> {
         let last = self.all.last().map(|is| is.id.clone());
-        (!self.is_complete).then_some(last)
+        (!self.is_complete()).then_some(last)
     }
 
     pub fn is_complete(&self) -> bool {
-        self.is_complete
+        let is_cleared = self
+            .was_cleared_after_ms
+            .is_some_and(|had| self.cleared_ms > Some(had));
+        self.is_complete || is_cleared
     }
 
     pub fn days(&self, index: &Index, now: u64) -> Vec<Day> {
         let today = words::start_of_day(now);
+        let cleared_ms = self.cleared_ms.unwrap_or_default();
         let mut days: Vec<(u64, Day)> = vec![];
         let mut had = BTreeSet::new();
         for is in &self.all {
@@ -213,6 +231,9 @@ impl History {
                 continue;
             };
             let is_its_newest = had.insert(is.thread);
+            if is.read_ms.is_some_and(|at| at <= cleared_ms) {
+                continue;
+            }
             line.can_put_back &= is_its_newest;
             line.can_restore &= is_its_newest;
             match days.last_mut().filter(|(at, _)| *at == day) {
@@ -350,6 +371,67 @@ mod tests {
         history.learn(&bench.index.notifications, NOW);
         let days = history.days(&bench.index, NOW);
         assert!(!days[0].lines[0].is_unread(), "it's still there");
+    }
+
+    #[test]
+    fn clearing_empties_the_list_but_for_what_needs_you() {
+        let mut bench = Bench::new();
+        let threads = ["a", "b", "c"].map(|title| bench.thread(title, |_| {}));
+        let [asked, finished, old] = threads;
+        let is_read = |is: Notification| Notification {
+            read_ms: Some(is.at_ms),
+            ..is
+        };
+        let page = vec![is_read(note(old, NOW - 2 * HOUR, Happened::Finished))];
+        is_told(&mut bench, &note(asked, NOW - HOUR, asks()));
+        is_told(&mut bench, &note(finished, NOW - HOUR, Happened::Finished));
+        bench.index.notifications.cleared_ms = NOW - 3 * HOUR;
+        let mut history = History::default();
+        history.learn(&bench.index.notifications, NOW);
+        history.add(page, 1);
+        let shown = |history: &mut History, bench: &Bench, now| -> Vec<_> {
+            history.learn(&bench.index.notifications, now);
+            let days = history.days(&bench.index, now);
+            let lines = days.into_iter().flat_map(|day| day.lines);
+            lines.map(|line| line.title).collect()
+        };
+        assert_eq!(shown(&mut history, &bench, NOW).len(), 3);
+        assert!(!history.is_complete());
+
+        let before = bench.index.notifications.clone();
+        bench.index.notifications.unread.remove(&finished);
+        bench.index.notifications.cleared_ms += 1;
+        assert_eq!(shown(&mut history, &bench, NOW), ["a"]);
+        assert!(history.is_complete(), "nothing older is left either");
+
+        let early = std::mem::replace(&mut bench.index.notifications, before);
+        assert_eq!(shown(&mut history, &bench, NOW).len(), 3, "it was refused");
+        assert!(!history.is_complete());
+
+        bench.index.notifications = early;
+        shown(&mut history, &bench, NOW);
+        bench.index.notifications.cleared_ms = NOW + HOUR;
+        assert_eq!(shown(&mut history, &bench, NOW), ["a"]);
+
+        bench.index.notifications.unread.clear();
+        let after = shown(&mut history, &bench, NOW);
+        assert_eq!(after, ["a"], "answered later, on a clock that's behind");
+        is_told(&mut bench, &note(old, NOW - 2 * HOUR, Happened::Finished));
+        assert_eq!(
+            shown(&mut history, &bench, NOW).len(),
+            2,
+            "marked as unread"
+        );
+    }
+
+    #[test]
+    fn only_a_question_leaves_nothing_to_clear() {
+        let mut bench = Bench::new();
+        let (one, two) = (bench.thread("a", |_| {}), bench.thread("b", |_| {}));
+        is_told(&mut bench, &note(one, NOW, asks()));
+        assert!(!can_be_cleared(&unread(&bench.index, NOW)));
+        is_told(&mut bench, &note(two, NOW, Happened::Finished));
+        assert!(can_be_cleared(&unread(&bench.index, NOW)));
     }
 
     #[test]

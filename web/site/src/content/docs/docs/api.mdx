@@ -137,7 +137,7 @@ Send the token as `Authorization: Bearer …` with everything below. It lasts 10
 A device of the kind `phone` gets threads and new projects, and nothing else:
 
 - **Read:** the index, the news, notifications, search, and a thread's log, events, turns and files.
-- **Do:** say that it's used, mark notifications as read, start a thread, and send one anything except to delete it, let
+- **Do:** say that it's used, mark notifications as read or clear them, start a thread, and send one anything except to delete it, let
   go of its worktree, archive it with unsaved work, or use its panel, folder or extensions.
 - **Projects:** [start a new one](/docs/projects/#starting-a-new-one), and send a device the command `look_for_new` for it.
   Not add a repository you already have.
@@ -179,6 +179,7 @@ nothing for 40. After it:
 | `newest_agents` | `newest_agents`: the newest version of [each agent](#updating-agents), and when the gateway last checked |
 | `notified` | `thread`, `notification`: its unread [notification](#notifications). Without one, it's read |
 | `notifications_seen` | `at_ms`: when someone last looked at the list |
+| `notifications_cleared` | `at_ms`: when someone cleared the list. What was read by then is off it |
 | `alert` | `thread`, `why`, `text`: show it to them now. `why` is `needs_you`, `failed` or `finished`. With several in one, all of them are in `threads`, and `text` has their titles. Only one client gets it |
 | `moved` | `to`: another device is the gateway now. It's the last news from this one |
 
@@ -346,8 +347,10 @@ The gateway keeps one unread notification for each thread, and newer news takes 
 
 - Opening the thread reads it, so there's nothing here to do for that. `POST /v1/notifications`
   `{"do": "read", "ids": […]}` reads several, with their threads, but never one that needs you.
+- `{"do": "clear", "ids": […]}` does the same, and then takes everything that's read off the list. Without `ids`, only what
+  was read already goes. The threads stay.
 - `{"do": "seen"}` says that someone looked at the list. The unread ones stay.
-- `GET /v1/notifications?limit=50` has all of the last 30 days, read or not, the newest first. For older ones, send the
+- `GET /v1/notifications?limit=50` has all of the last 30 days since it was cleared, read or not, the newest first. For older ones, send the
   last one's `id` as `before`.
 - `POST /v1/here` says that someone uses your client. Send it at most once a minute. After 5 minutes without one, the
   gateway takes them to be away.

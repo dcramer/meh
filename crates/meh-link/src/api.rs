@@ -651,6 +651,7 @@ impl Index {
             } => drop(self.notifications.unread.insert(thread, *is)),
             News::Notified { thread, .. } => drop(self.notifications.unread.remove(&thread)),
             News::NotificationsSeen { at_ms } => self.notifications.seen_ms = at_ms,
+            News::NotificationsCleared { at_ms } => self.notifications.cleared_ms = at_ms,
             News::Alert { .. } | News::Moved { .. } => {}
         }
     }
@@ -721,6 +722,9 @@ pub enum News {
         notification: Option<Box<Notification>>,
     },
     NotificationsSeen {
+        at_ms: u64,
+    },
+    NotificationsCleared {
         at_ms: u64,
     },
     Moved {

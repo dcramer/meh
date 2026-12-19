@@ -22,7 +22,7 @@ const BEYOND_THE_EDGES: Pixels = px(400.);
 const LOADS_BEFORE_THE_END: usize = 12;
 const SEVERAL: &str = "several ";
 const NOTHING: &str = "Nothing new.";
-const NOTHING_AT_ALL: &str = "Nothing in the last 30 days.";
+const NOTHING_AT_ALL: &str = "No notifications.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Tag {
@@ -297,6 +297,23 @@ impl Shell {
         })
     }
 
+    fn render_clear(
+        &self,
+        lines: &[Line],
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let ids = notifications::can_be_read(lines);
+        let button = ui::icon_button("clear-all", "brush-cleaning", "Clear all", &self.holes, cx);
+        notifications::can_be_cleared(lines).then(|| {
+            button.on_click(cx.listener(move |shell, _, _, cx| {
+                let clear = ForNotifications::Clear { ids: ids.clone() };
+                shell
+                    .hub
+                    .update(cx, |hub, cx| hub.change_notifications(clear, cx));
+            }))
+        })
+    }
+
     fn render_notification(
         &self,
         line: &Line,
@@ -520,7 +537,13 @@ impl Shell {
                         .h(px(76.))
                         .pt(px(20.))
                         .child(heading("Notifications"))
-                        .children(self.render_read_all("read-all-here", readable, cx)),
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(2.))
+                                .children(self.render_read_all("read-all-here", readable, cx))
+                                .children(self.render_clear(&lines, cx)),
+                        ),
                 )
                 .flex_none(),
             )
