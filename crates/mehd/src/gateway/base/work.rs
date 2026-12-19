@@ -28,9 +28,12 @@ fn most(of: Kind) -> Option<usize> {
         Kind::Skills | Kind::SignIns => Some(4),
         Kind::Icons => Some(6),
         Kind::SkillPacks | Kind::ExtensionUpdates | Kind::Unknown => Some(2),
-        Kind::AgentSkills | Kind::FinishedSignIns | Kind::EndingSignIns | Kind::TriedConnectors => {
-            None
-        }
+        Kind::AgentSkills
+        | Kind::FinishedSignIns
+        | Kind::EndingSignIns
+        | Kind::TriedConnectors
+        | Kind::PullRequests
+        | Kind::Repositories => None,
     }
 }
 

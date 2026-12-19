@@ -13,6 +13,8 @@ pub enum Kind {
     TriedConnectors,
     Icons,
     ExtensionUpdates,
+    PullRequests,
+    Repositories,
     Unknown,
 }
 
@@ -28,6 +30,8 @@ impl Kind {
             Self::TriedConnectors => "tried_connectors",
             Self::Icons => "icons",
             Self::ExtensionUpdates => "extension_updates",
+            Self::PullRequests => "pull_requests",
+            Self::Repositories => "repositories",
             Self::Unknown => "",
         }
     }

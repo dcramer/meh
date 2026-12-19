@@ -8,6 +8,7 @@ pub mod error;
 pub mod extensions;
 pub mod for_thread;
 pub mod for_worker;
+pub mod github;
 pub mod icons;
 pub mod members;
 pub mod order;
@@ -31,6 +32,7 @@ pub use endpoint::Endpoint;
 pub use error::{ErrorCode, Problem};
 pub use for_thread::{ForThread, ThreadCommand};
 pub use for_worker::WorkerCommand;
+pub use github::{GitHub, GitHubRepository};
 pub use order::{Order, What};
 pub use projects::ProjectsThere;
 pub use scope::Scope;
@@ -350,20 +352,6 @@ pub struct AskedUpdate {
     pub now: bool,
     pub after: Option<DeviceId>,
     pub problem: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct GitHub {
-    pub who: Option<String>,
-    pub is_over: bool,
-    pub cannot_sign_in: bool,
-}
-
-impl GitHub {
-    pub fn is_signed_in(&self) -> bool {
-        self.who.is_some() && !self.is_over
-    }
 }
 
 pub type Threads = BTreeMap<ThreadId, Listed>;
@@ -791,14 +779,6 @@ pub struct LooseFiles {
 pub struct LooseFile {
     pub path: String,
     pub bytes: u64,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GitHubRepository {
-    pub name: String,
-    pub remote: String,
-    #[serde(default)]
-    pub pushed_ms: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
