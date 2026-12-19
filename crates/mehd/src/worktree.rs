@@ -3,7 +3,7 @@ mod first_commit;
 mod off_branch;
 mod submodules;
 
-use crate::{git, passage::Passage, search_path};
+use crate::{git, passage::Passage, scratch::Scratch, search_path};
 use meh_link::{api::Commits, pairing::Bytes};
 use meh_proto::{event::FileChange, pr::github_repository};
 use std::{
@@ -677,7 +677,8 @@ pub fn receive(
         let _ = git_with(repo, ["fetch", "--quiet", "origin"], passage);
     }
     if !known() && !bundle.0.is_empty() {
-        let file = std::env::temp_dir().join(format!("meh-{commit}-{}.bundle", std::process::id()));
+        let scratch = Scratch::new()?;
+        let file = scratch.join("commits.bundle");
         std::fs::write(&file, &bundle.0)?;
         let from = format!("refs/heads/{branch}");
         let path = file.to_string_lossy();
@@ -689,9 +690,7 @@ pub fn receive(
             &*path,
             &from,
         ];
-        let fetched = git(repo, args);
-        let _ = std::fs::remove_file(&file);
-        fetched?;
+        git(repo, args)?;
     }
     if !known() {
         let error = format!(

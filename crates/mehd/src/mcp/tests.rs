@@ -6,21 +6,20 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 const NEWEST: &str = "2026-07-28";
 const PRETEND: &str = include_str!("../../tests/data/mcp.sh");
 const META: &str = "io.modelcontextprotocol";
 
 struct Program {
-    folder: PathBuf,
+    folder: meh_testing::Folder,
     place: Place,
 }
 
 impl Program {
     fn that(speaks: &str) -> Self {
-        let folder = std::env::temp_dir().join(format!("meh-mcp-{:x}", rand::random::<u64>()));
-        std::fs::create_dir_all(&folder).unwrap();
+        let folder = meh_testing::Folder::new();
         let heard = folder.join("heard").display().to_string();
         let place = Place::Program(Start {
             name: "pretend".into(),
@@ -32,7 +31,7 @@ impl Program {
                 speaks.into(),
                 heard,
             ],
-            folder: folder.clone(),
+            folder: folder.to_path_buf(),
             run: Default::default(),
             environment: Default::default(),
         });
@@ -76,12 +75,6 @@ impl Program {
         let heard = std::fs::read_to_string(self.folder.join("heard")).unwrap_or_default();
         let heard = heard.lines().map(serde_json::from_str);
         heard.collect::<Result<_, _>>().unwrap()
-    }
-}
-
-impl Drop for Program {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.folder);
     }
 }
 

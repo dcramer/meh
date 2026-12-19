@@ -27,7 +27,6 @@ use rusqlite::Connection;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    process::Command as Process,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -231,6 +230,7 @@ struct World {
     devices: Vec<Desk>,
     stops: Arc<Mutex<Vec<Stop>>>,
     running: JoinSet<()>,
+    _whole: Option<meh_testing::Folder>,
 }
 
 fn copy_databases(from: &[PathBuf], to: &Path) {
@@ -268,21 +268,15 @@ impl World {
     }
 
     fn not_started(devices: usize) -> Self {
-        let dir = std::env::temp_dir().join(format!("meh-crashes-{}", ThreadId::made_at(1)));
-        let repo = dir.join("repo");
-        std::fs::create_dir_all(&repo).unwrap();
-        let git = "git init -q -b main && git -c user.name=T -c user.email=t@example.com \
-                   -c commit.gpgsign=false commit -q --allow-empty -m first";
-        let status = Process::new("sh")
-            .args(["-c", git])
-            .current_dir(&repo)
-            .status();
-        assert!(status.unwrap().success());
+        let whole = meh_testing::Folder::that_stays_if_it_fails();
+        whole.repository("repo");
+        let dir = whole.to_path_buf();
         let folder = dir.join("live");
         for device in 0..devices {
             std::fs::create_dir_all(folder.join(device.to_string())).unwrap();
         }
         Self {
+            _whole: Some(whole),
             dir,
             folder,
             setup: Setup::default(),
@@ -299,6 +293,7 @@ impl World {
         let so_far = self.crowd.0.lock().unwrap().heard[..stop.heard_so_far].to_vec();
         crowd.0.lock().unwrap().heard = so_far;
         let mut world = Self {
+            _whole: None,
             dir: stop.folder.clone(),
             folder: stop.folder.clone(),
             setup: Setup::default(),
@@ -548,14 +543,6 @@ impl World {
         for stop in &stops {
             let world = self.after(stop);
             world.finds_everything_told(parent).await;
-        }
-    }
-}
-
-impl Drop for World {
-    fn drop(&mut self) {
-        if !std::thread::panicking() {
-            let _ = std::fs::remove_dir_all(&self.dir);
         }
     }
 }

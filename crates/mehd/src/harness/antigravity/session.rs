@@ -1255,8 +1255,7 @@ mod tests {
 
     #[test]
     fn mehs_hooks_do_nothing_outside_a_thread_and_leave_no_trace() {
-        let settings = format!("meh-hooks-{:x}", rand::random::<u64>());
-        let settings = std::env::temp_dir().join(settings);
+        let settings = meh_testing::Folder::new();
         install_hooks(&settings).unwrap();
         let hooks = std::fs::read_to_string(settings.join(PLUGIN).join("hooks.json")).unwrap();
         let hooks: Value = serde_json::from_str(&hooks).unwrap();
@@ -1276,6 +1275,5 @@ mod tests {
         remove_hooks(&settings).unwrap();
         remove_hooks(&settings).unwrap();
         assert!(!settings.join(PLUGIN).exists());
-        std::fs::remove_dir_all(settings).unwrap();
     }
 }

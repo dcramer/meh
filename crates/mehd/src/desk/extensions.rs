@@ -179,10 +179,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn folder() -> PathBuf {
-        std::env::temp_dir().join(format!("meh-extensions-{:x}", rand::random::<u64>()))
-    }
-
     #[test]
     fn only_the_files_it_names_are_written() {
         let server = json!({"command": "node", "args": ["${PLUGIN_ROOT}/a/server.mjs"]});
@@ -196,14 +192,13 @@ mod tests {
             .into(),
             ..Package::new("{}", "")
         };
-        let all = folder();
+        let all = meh_testing::Folder::new();
         let root = all.join("toy/0f");
         unpack(&package, &root).unwrap();
         unpack(&package, &root).unwrap();
         assert_eq!(fs::read_to_string(root.join("a/server.mjs")).unwrap(), "1");
         assert!(!all.join("elsewhere").exists());
         assert_eq!(fs::read_dir(all.join("toy")).unwrap().count(), 1);
-        fs::remove_dir_all(all).unwrap();
     }
 
     #[test]
@@ -218,7 +213,7 @@ mod tests {
             .into(),
             ..Package::new("{}", "")
         };
-        let all = folder();
+        let all = meh_testing::Folder::new();
         for mark in 0..50 {
             let root = all.join(format!("toy/{mark}"));
             let together = std::sync::Barrier::new(8);
@@ -235,12 +230,11 @@ mod tests {
             let its = fs::read_to_string(root.join("server.mjs")).unwrap();
             assert_eq!(its.len(), 1 << 16);
         }
-        fs::remove_dir_all(all).unwrap();
     }
 
     #[test]
     fn what_nobody_uses_any_more_goes() {
-        let all = folder();
+        let all = meh_testing::Folder::new();
         for path in ["toy/new", "toy/old", "gone/new"] {
             fs::create_dir_all(all.join(path)).unwrap();
         }

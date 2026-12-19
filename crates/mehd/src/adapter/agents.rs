@@ -445,13 +445,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_thread_that_cant_start_says_whether_its_agent_is_missing_or_too_old() {
-        let folder = std::env::temp_dir().join(format!("meh-behind-{:x}", rand::random::<u64>()));
+        let folder = meh_testing::Folder::new();
         let mut sources = Sources::default();
         sources.npm.at = "http://127.0.0.1:1".to_owned();
         let node = folder.join("node");
         let programs = Programs {
             openai: String::new(),
-            installer: Arc::new(Installer::new(folder.clone(), node, sources)),
+            installer: Arc::new(Installer::new(folder.to_path_buf(), node, sources)),
         };
         let why = async || programs.need(Harness::Codex).await.unwrap_err();
         assert_eq!(
@@ -464,7 +464,6 @@ mod tests {
             why().await,
             "couldn't update Codex: couldn't reach 127.0.0.1"
         );
-        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

@@ -701,8 +701,7 @@ mod tests {
 
     #[test]
     fn an_older_gateway_keeps_its_data_and_learns_new_things() {
-        let folder = std::env::temp_dir().join(format!("meh-older-{:x}", rand::random::<u64>()));
-        std::fs::create_dir_all(&folder).unwrap();
+        let folder = meh_testing::Folder::new();
         let path = folder.join("gateway.db");
         let mut old = open(&path, "FULL").unwrap();
         migrate(&mut old, None, &STEPS[..1]).unwrap();
@@ -776,13 +775,11 @@ mod tests {
             Store::open(&path),
             Err(StoreError::Migrate(MigrateError::TooNew(_)))
         ));
-        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
     fn typing_for_a_while_is_one_line_in_the_audit_log() {
-        let folder = std::env::temp_dir().join(format!("meh-audit-{:x}", rand::random::<u64>()));
-        std::fs::create_dir_all(&folder).unwrap();
+        let folder = meh_testing::Folder::new();
         let (store, device) = (
             Store::open(&folder.join("gateway.db")).unwrap(),
             DeviceId::made_at(1),
@@ -813,7 +810,6 @@ mod tests {
             lines,
             [(1, "typed"), (7, "typed"), sent, sent, (9, "typed")]
         );
-        std::fs::remove_dir_all(folder).unwrap();
     }
 
     fn has(path: &Path, value: &str) -> bool {

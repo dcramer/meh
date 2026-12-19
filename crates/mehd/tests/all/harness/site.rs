@@ -2,7 +2,6 @@ use std::{
     fmt::Display,
     fs,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 const LOOK: &str = "---\nname: look\ndescription: Looks\n---\nLook.";
@@ -33,13 +32,7 @@ impl Site {
     }
 
     pub fn is_a_repository(&self) {
-        let git = "git init -q -b main && git add -f . && git -c user.name=T -c user.email=t@example.com \
-                   -c commit.gpgsign=false commit -q -m first";
-        let made = Command::new("sh")
-            .args(["-c", git])
-            .current_dir(self.path("repo"))
-            .status();
-        assert!(made.unwrap().success());
+        self.0.repository("repo");
     }
 }
 

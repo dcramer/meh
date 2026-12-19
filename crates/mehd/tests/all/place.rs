@@ -374,19 +374,7 @@ impl Place {
     pub async fn with_a_project_set_up_by(mut self, script: Option<&str>) -> Self {
         let (client, index) = self.client("furnisher").await;
         self.person = Some(client.clone());
-        let repo = self.folder.join("home/api");
-        std::fs::create_dir_all(&repo).unwrap();
-        for line in [
-            "git init -q",
-            "git -c user.name=T -c user.email=t@example.com commit -q --allow-empty -m one",
-        ] {
-            let status = Command::new("sh")
-                .args(["-c", line])
-                .current_dir(&repo)
-                .env("HOME", self.folder.join("home"))
-                .status();
-            assert!(status.unwrap().success());
-        }
+        let repo = self.folder.repository("home/api");
         let now = now_ms();
         let (project, profile) = (ProjectId::made_at(now), ProfileId::made_at(now));
         let ops = [

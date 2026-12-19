@@ -4,10 +4,18 @@ use std::{
     fs,
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
+    process::Command,
 };
 
+const ONE_COMMIT: &str = "git init -q -b main && git add -f . \
+     && git -c user.name=T -c user.email=t@example.com -c commit.gpgsign=false \
+     commit -q --allow-empty -m first";
+
 #[derive(Debug)]
-pub struct Folder(PathBuf);
+pub struct Folder {
+    at: PathBuf,
+    stays_if_it_fails: bool,
+}
 
 #[derive(Debug)]
 pub struct Within<T> {
@@ -19,29 +27,58 @@ impl Folder {
     #[expect(clippy::new_without_default, reason = "it makes a folder")]
     pub fn new() -> Self {
         let short_enough_for_a_socket = &ThreadId::made_at(1).to_string()[18..];
-        let folder = std::env::temp_dir().join(format!("meh-{short_enough_for_a_socket}"));
-        fs::create_dir(&folder).unwrap();
-        Self(folder)
+        let at = std::env::temp_dir().join(format!("meh-{short_enough_for_a_socket}"));
+        fs::create_dir(&at).unwrap();
+        Self {
+            at,
+            stays_if_it_fails: false,
+        }
+    }
+
+    pub fn that_stays_if_it_fails() -> Self {
+        let mut folder = Self::new();
+        folder.stays_if_it_fails = true;
+        folder
     }
 
     pub fn holds<T>(self, make: impl FnOnce(PathBuf) -> T) -> Within<T> {
         Within {
-            is: make(self.0.clone()),
+            is: make(self.at.clone()),
             _folder: self,
         }
     }
 
     pub fn write(&self, file: impl AsRef<Path>, content: impl AsRef<[u8]>) -> PathBuf {
-        let file = self.0.join(file);
+        let file = self.at.join(file);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(&file, content).unwrap();
         file
+    }
+
+    pub fn repository(&self, name: impl AsRef<Path>) -> PathBuf {
+        let repository = self.at.join(name);
+        fs::create_dir_all(&repository).unwrap();
+        let mut git = Command::new("sh");
+        let made = git.args(["-c", ONE_COMMIT]).current_dir(&repository);
+        assert!(made.status().unwrap().success());
+        repository
+    }
+}
+
+fn remove_also_what_is_locked(folder: &Path) {
+    if fs::remove_dir_all(folder).is_err() {
+        let mut unlock = Command::new("chmod");
+        let _ = unlock.args(["-R", "u+rwx"]).arg(folder).output();
+        let _ = fs::remove_dir_all(folder);
     }
 }
 
 impl Drop for Folder {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        let is_wanted = self.stays_if_it_fails && std::thread::panicking();
+        if !is_wanted && std::env::var_os("KEEP").is_none() {
+            remove_also_what_is_locked(&self.at);
+        }
     }
 }
 
@@ -49,19 +86,19 @@ impl Deref for Folder {
     type Target = PathBuf;
 
     fn deref(&self) -> &PathBuf {
-        &self.0
+        &self.at
     }
 }
 
 impl AsRef<Path> for Folder {
     fn as_ref(&self) -> &Path {
-        &self.0
+        &self.at
     }
 }
 
 impl AsRef<OsStr> for Folder {
     fn as_ref(&self) -> &OsStr {
-        self.0.as_ref()
+        self.at.as_ref()
     }
 }
 
@@ -88,6 +125,7 @@ impl<T> DerefMut for Within<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn a_folder_is_there_until_nothing_needs_it() {
@@ -99,5 +137,27 @@ mod tests {
         assert!(holds.is_dir());
         drop(holds);
         assert!(!note.exists() && other.is_dir());
+    }
+
+    #[test]
+    fn it_goes_also_when_something_in_it_is_locked() {
+        let folder = Folder::new();
+        let note = folder.write("locked/note", "hi");
+        let nobody = fs::Permissions::from_mode(0o000);
+        fs::set_permissions(note.parent().unwrap(), nobody).unwrap();
+        let at = folder.to_path_buf();
+        drop(folder);
+        assert!(!at.exists());
+    }
+
+    #[test]
+    fn a_repository_has_one_commit_with_what_was_there() {
+        let folder = Folder::new();
+        folder.write("repo/note", "hi");
+        let repository = folder.repository("repo");
+        let mut git = Command::new("git");
+        let git = git.args(["ls-tree", "--name-only", "main"]);
+        let has = git.current_dir(repository).output().unwrap().stdout;
+        assert_eq!(String::from_utf8(has).unwrap(), "note\n");
     }
 }

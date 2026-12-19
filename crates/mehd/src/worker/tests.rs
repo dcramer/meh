@@ -558,7 +558,7 @@ impl Worker {
 }
 
 struct Bench {
-    dir: PathBuf,
+    dir: meh_testing::Folder,
     fake: Fake,
     worker: Worker,
     updates: broadcast::Receiver<Update>,
@@ -573,16 +573,9 @@ impl Bench {
     }
 
     fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!("meh-worker-{}", ThreadId::made_at(1)));
-        std::fs::create_dir_all(dir.join("repo")).unwrap();
-        std::fs::create_dir_all(dir.join("trees")).unwrap();
-        let git = "git init -q -b main && git -c user.name=T -c user.email=t@example.com \
-                   -c commit.gpgsign=false commit -q --allow-empty -m first";
-        let status = Process::new("sh")
-            .args(["-c", git])
-            .current_dir(dir.join("repo"))
-            .status();
-        assert!(status.unwrap().success());
+        let dir = meh_testing::Folder::new();
+        dir.repository("repo");
+        std::fs::create_dir(dir.join("trees")).unwrap();
         let fake = Fake::default();
         let store = Store::open(&dir.join("threads.db")).unwrap();
         let worker = Worker::start(store, Arc::new(fake.clone())).unwrap();
@@ -707,12 +700,6 @@ impl Bench {
     #[track_caller]
     fn is_settled(&self) -> impl Future<Output = ()> {
         meh_testing::soon(self.worker.settled())
-    }
-}
-
-impl Drop for Bench {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

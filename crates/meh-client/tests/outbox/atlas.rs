@@ -36,8 +36,7 @@ use mehd::{
 };
 use serde_json::{Value, json};
 use std::{
-    path::{Path, PathBuf},
-    process::Command,
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -168,7 +167,7 @@ struct Line {
 }
 
 pub struct Atlas {
-    pub dir: PathBuf,
+    pub dir: meh_testing::Folder,
     time: Timeline,
     gateway: Gateway,
     line: watch::Sender<Line>,
@@ -229,17 +228,6 @@ async fn stand_between(gateway: String, line: watch::Receiver<Line>) -> String {
     address
 }
 
-fn repository(dir: &Path) -> PathBuf {
-    let repo = dir.join("repo");
-    std::fs::create_dir_all(&repo).unwrap();
-    let git = "git init -q -b main && git -c user.name=T -c user.email=t@example.com \
-               -c commit.gpgsign=false commit -q --allow-empty -m first";
-    let mut make = Command::new("sh");
-    let made = make.args(["-c", git]).current_dir(&repo).status();
-    assert!(made.unwrap().success());
-    repo
-}
-
 async fn change(app: &Client, ops: impl IntoIterator<Item = Op>) {
     let index: Index = app.ask(GetIndex {}).await.unwrap();
     let changes = Signed::all(ops, index.newest, app.paired().device, app.key());
@@ -248,7 +236,7 @@ async fn change(app: &Client, ops: impl IntoIterator<Item = Op>) {
 
 impl Atlas {
     pub fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!("meh-atlas-{}", ThreadId::made_at(1)));
+        let dir = meh_testing::Folder::new();
         std::fs::create_dir_all(dir.join("gateway")).unwrap();
         let time = Timeline::default();
         let (line, seen) = watch::channel(Line {
@@ -295,7 +283,7 @@ impl Atlas {
             let to_worker = format!("/v1/workers/{own}");
             for asked in [
                 json!({"do": "find_accounts"}),
-                json!({"do": "checkout", "project": project, "path": repository(&dir)}),
+                json!({"do": "checkout", "project": project, "path": dir.repository("repo")}),
             ] {
                 app.post::<Value>(&to_worker, &asked).await.unwrap();
             }
@@ -459,11 +447,5 @@ impl Atlas {
                 _ => None,
             })
             .collect()
-    }
-}
-
-impl Drop for Atlas {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }

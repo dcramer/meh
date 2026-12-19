@@ -977,8 +977,7 @@ pub mod tests {
 
     #[test]
     fn numbering_and_state_continue_after_a_restart() {
-        let dir = std::env::temp_dir().join(format!("meh-store-{}", ThreadId::made_at(1)));
-        std::fs::create_dir(&dir).unwrap();
+        let dir = meh_testing::Folder::new();
         let path = dir.join("threads.db");
         let mut store = Store::open(&path).unwrap();
         let (thread, _) = with_thread(&mut store);
@@ -993,14 +992,11 @@ pub mod tests {
         };
         let (event, summary) = store.append(thread, 3, end).unwrap();
         assert_eq!((event.seq, summary.mark()), (3, Mark::Idle));
-        drop(store);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn two_connections_never_share_a_number() {
-        let dir = std::env::temp_dir().join(format!("meh-store-{:x}", rand::random::<u64>()));
-        std::fs::create_dir(&dir).unwrap();
+        let dir = meh_testing::Folder::new();
         let path = dir.join("threads.db");
         let mut first = Store::open(&path).unwrap();
         let mut second = Store::open(&path).unwrap();
@@ -1016,9 +1012,6 @@ pub mod tests {
         let (event, summary) = second.append(thread, 3, note()).unwrap();
         assert_eq!((event.seq, summary.seq), (3, 3));
         assert_eq!(seqs(&second.after(thread, 0, 10).unwrap()), [1, 2, 3]);
-
-        drop(second);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn seen(picture: &[u8]) -> EventKind {
@@ -1160,7 +1153,8 @@ pub mod tests {
 
     #[test]
     fn old_threads_get_lighter_too() {
-        let path = std::env::temp_dir().join(format!("meh-store-{:x}.db", rand::random::<u64>()));
+        let folder = meh_testing::Folder::new();
+        let path = folder.join("threads.db");
         let mut db = Connection::open(&path).unwrap();
         migrate(&mut db, None, &STEPS[..1]).unwrap();
         let store = Store {
@@ -1183,10 +1177,6 @@ pub mod tests {
         drop(store);
         let store = Store::open(&path).unwrap();
         assert_eq!(store.after(thread, 1, 10).unwrap(), [event]);
-        drop(store);
-        for ending in ["", "-wal", "-shm"] {
-            let _ = std::fs::remove_file(format!("{}{ending}", path.display()));
-        }
     }
 
     #[test]

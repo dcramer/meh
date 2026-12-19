@@ -1,12 +1,12 @@
 use super::{Result, git};
-use crate::{git as program, search_path};
+use crate::{git as program, scratch::Scratch, search_path};
 use meh_link::{
     api::{LooseFile, LooseFiles},
     build::hex,
 };
 use sha2::{Digest, Sha256};
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     time::{Duration, UNIX_EPOCH},
 };
 
@@ -59,23 +59,10 @@ pub fn make_the_first_commit(repo: &Path, with_files: bool) -> Result<()> {
     git(repo, ["update-ref", "HEAD", &commit, ""]).map(drop)
 }
 
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Result<Self> {
-        let name = format!("meh-files-{:x}", rand::random::<u64>());
-        let folder = std::env::temp_dir().join(name);
-        std::fs::create_dir(&folder)?;
-        let scratch = Self(folder);
-        git(&scratch.0, ["init", "--quiet"])?;
-        Ok(scratch)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+fn empty_repository() -> Result<Scratch> {
+    let scratch = Scratch::new()?;
+    git(&scratch, ["init", "--quiet"])?;
+    Ok(scratch)
 }
 
 pub async fn loose_files(
@@ -83,13 +70,13 @@ pub async fn loose_files(
     is_a_repository: bool,
 ) -> std::result::Result<Option<LooseFiles>, LooseFilesError> {
     let unreadable = |error: &dyn std::fmt::Display| LooseFilesError::Unreadable(error.to_string());
-    let scratch = move || (!is_a_repository).then(Scratch::new).transpose();
+    let scratch = move || (!is_a_repository).then(empty_repository).transpose();
     let scratch = meh_telemetry::blocking(scratch).await;
     let scratch = scratch.map_err(|error| unreadable(&error))?;
     let scratch = scratch.map_err(|error| unreadable(&error))?;
     let mut git = program::command();
     git.envs(search_path::latest()).arg("-C").arg(folder);
-    if let Some(Scratch(at)) = &scratch {
+    if let Some(at) = &scratch {
         git.arg("--git-dir").arg(at.join(".git"));
         git.arg("--work-tree").arg(folder);
     }

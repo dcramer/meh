@@ -808,7 +808,7 @@ pub(crate) mod tests {
         }
 
         fn archive(&self, version: &str) -> Vec<u8> {
-            let folder = scratch("npm");
+            let folder = meh_testing::Folder::new();
             let version = version.split('-').next().unwrap();
             let says = self.says.lock().unwrap().map(|says| says.to_string());
             let says = says.unwrap_or_else(|| version.to_owned());
@@ -881,7 +881,7 @@ pub(crate) mod tests {
     }
 
     fn antigravity(version: &str) -> Vec<u8> {
-        let folder = scratch("google");
+        let folder = meh_testing::Folder::new();
         pretend(&folder, "antigravity", &format!("echo {version}"));
         packed(&folder)
     }
@@ -891,20 +891,11 @@ pub(crate) mod tests {
         let mut archive = tar::Builder::new(packer);
         archive.mode(tar::HeaderMode::Deterministic);
         archive.append_dir_all("", folder).unwrap();
-        let archive = archive.into_inner().unwrap().finish().unwrap();
-        std::fs::remove_dir_all(folder).unwrap();
-        archive
-    }
-
-    fn scratch(name: &str) -> PathBuf {
-        let folder = format!("meh-{name}-{:x}", rand::random::<u64>());
-        let folder = std::env::temp_dir().join(folder);
-        std::fs::create_dir_all(&folder).unwrap();
-        folder
+        archive.into_inner().unwrap().finish().unwrap()
     }
 
     struct Bench {
-        home: PathBuf,
+        _home: meh_testing::Folder,
         npm: Arc<Npm>,
         installer: Installer,
     }
@@ -913,13 +904,13 @@ pub(crate) mod tests {
 
     impl Bench {
         async fn new() -> Self {
-            let (home, npm) = (scratch("installer"), Npm::start().await);
+            let (home, npm) = (meh_testing::Folder::new(), Npm::start().await);
             let all = home.join("agents");
             std::fs::create_dir_all(&all).unwrap();
             let sources = npm.sources();
             let installer = Installer::new(all, home.join("node"), sources);
             Self {
-                home,
+                _home: home,
                 npm,
                 installer,
             }
@@ -935,12 +926,6 @@ pub(crate) mod tests {
 
         async fn need(&self) -> Program {
             self.installer.need(CODEX).await.unwrap()
-        }
-    }
-
-    impl Drop for Bench {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.home);
         }
     }
 
@@ -1195,14 +1180,14 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_folder_of_your_own_says_what_it_lacks() {
-        let folder = scratch("given");
+        let folder = meh_testing::Folder::new();
         let codex = folder.join("node_modules/@openai/codex");
         let has = |version: &str| {
             pretend(&codex.join("vendor/here/bin"), "codex", "exit 1");
             let about = json!({ "version": version }).to_string();
             std::fs::write(codex.join("package.json"), about).unwrap();
         };
-        let installer = Installer::given(folder.clone(), folder.join("node"));
+        let installer = Installer::given(folder.to_path_buf(), folder.join("node"));
         let needs = async || installer.need(CODEX).await.map(drop);
         let said = needs().await.unwrap_err().to_string();
         assert_eq!(said, "it isn't in the folder MEH_AGENTS points at");
@@ -1215,7 +1200,6 @@ pub(crate) mod tests {
         has("0.150.0");
         needs().await.unwrap();
         assert!(installer.now().failed.is_empty());
-        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[tokio::test]

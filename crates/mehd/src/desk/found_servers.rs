@@ -126,9 +126,8 @@ fn id(name: &str, server: &McpServer, project: Option<ProjectId>) -> String {
 mod tests {
     use super::*;
 
-    fn folder() -> PathBuf {
-        let name = format!("meh-found-{:x}", rand::random::<u64>());
-        let folder = std::env::temp_dir().join(name);
+    fn folder() -> meh_testing::Folder {
+        let folder = meh_testing::Folder::new();
         std::fs::create_dir_all(folder.join(".codex")).unwrap();
         std::fs::create_dir_all(folder.join("api")).unwrap();
         folder
@@ -198,7 +197,6 @@ mod tests {
         };
         assert_eq!(secrets["Authorization"], "SEARCH_KEY");
         assert_eq!(places.look(), found, "the same ones have the same IDs");
-        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]
@@ -208,6 +206,5 @@ mod tests {
         std::fs::write(home.join(".codex/config.toml"), "= no").unwrap();
         let places = Places::of_the_agents(&home, vec![], &BTreeMap::new());
         assert_eq!(places.look(), []);
-        let _ = std::fs::remove_dir_all(home);
     }
 }

@@ -689,7 +689,7 @@ pub(crate) mod tests {
     }
 
     pub fn board(bench: Bench) -> (Board, UnboundedReceiver<Happened>) {
-        let nowhere = std::env::temp_dir().join("meh-board-writes-nothing-here");
+        let nowhere = std::path::PathBuf::from("/nowhere");
         let answers = Answers::open(nowhere.join("answers.json"), now_ms());
         let (mut board, happened) = Board::new(Outbox::open(nowhere), answers);
         board.index.beneath(|index| *index = bench.index);

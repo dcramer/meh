@@ -309,15 +309,14 @@ impl Launcher for Stocked {
 
 #[tokio::test]
 async fn a_computer_has_only_the_agents_you_use() {
-    let dir = std::env::temp_dir().join(format!("meh-agents-{}", ThreadId::made_at(1)));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = meh_testing::Folder::new();
     let launcher = Arc::new(Stocked::default());
     let open = || {
         let store = Store::open(&dir.join("threads.db")).unwrap();
         let worker = Worker::start(store, launcher.clone()).unwrap();
         Desk::new(
             DeviceId::made_at(1),
-            Home(dir.clone()),
+            Home(dir.to_path_buf()),
             dir.join("user"),
             worker,
             launcher.clone(),
@@ -385,7 +384,6 @@ async fn a_computer_has_only_the_agents_you_use() {
     desk.use_agent(Harness::Codex, false);
     drop(desk);
     assert_eq!(open().used_agents(), [Harness::ClaudeCode].into());
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 const NOWHERE: &str = "http://127.0.0.1:1";
@@ -409,7 +407,7 @@ fn github_at(at: &str) -> Places {
 }
 
 struct Net {
-    dir: PathBuf,
+    dir: meh_testing::Folder,
     gateway: Gateway,
     address: String,
     echoes: Arc<Echoes>,
@@ -433,7 +431,7 @@ impl Net {
     }
 
     async fn with(openai: String, github: &str, icons: Web) -> Self {
-        let dir = std::env::temp_dir().join(format!("meh-net-{}", ThreadId::made_at(1)));
+        let dir = meh_testing::Folder::new();
         std::fs::create_dir_all(dir.join("atlas")).unwrap();
         let (own, key) = (DeviceId::made_at(1), DeviceKey::generate());
         let gateway = Gateway::open_with(
@@ -508,25 +506,7 @@ impl Net {
     }
 
     fn repository(&self) -> PathBuf {
-        let repo = self.dir.join("repo");
-        std::fs::create_dir_all(&repo).unwrap();
-        let git = "git init -q -b main && git -c user.name=T -c user.email=t@example.com \
-                   -c commit.gpgsign=false commit -q --allow-empty -m first";
-        assert!(
-            Command::new("sh")
-                .args(["-c", git])
-                .current_dir(&repo)
-                .status()
-                .unwrap()
-                .success()
-        );
-        repo
-    }
-}
-
-impl Drop for Net {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        self.dir.repository("repo")
     }
 }
 

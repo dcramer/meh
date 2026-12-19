@@ -434,14 +434,11 @@ fn starting_with(name: &str) -> Value {
 mod tests {
     use super::*;
 
-    fn tree() -> Worktree {
-        let name = format!("meh-trying-{}", rand::random::<u64>());
-        let path = std::env::temp_dir().join(name);
-        fs::create_dir_all(&path).unwrap();
-        Worktree {
+    fn tree() -> meh_testing::Within<Worktree> {
+        meh_testing::Folder::new().holds(|path| Worktree {
             path,
             ..Worktree::default()
-        }
+        })
     }
 
     #[test]
@@ -458,7 +455,6 @@ mod tests {
         fs::write(tree.path.join("ui/test-coverage").join(CODE), "mine").unwrap();
         assert_eq!(make(), Ok(Made::Already));
         assert_eq!(at(CODE).unwrap(), "mine");
-        fs::remove_dir_all(&tree.path).unwrap();
     }
 
     #[test]
@@ -469,7 +465,6 @@ mod tests {
         assert_eq!(made, Ok(Made::FromKept));
         let code = fs::read_to_string(tree.path.join("coverage").join(CODE));
         assert_eq!(code.unwrap(), "kept");
-        fs::remove_dir_all(&tree.path).unwrap();
     }
 
     #[test]
@@ -479,7 +474,6 @@ mod tests {
             let why = make(&tree, folder, "coverage", None).unwrap_err();
             assert!(why.starts_with("that's outside"), "{folder}: {why}");
         }
-        fs::remove_dir_all(&tree.path).unwrap();
     }
 
     fn tried(folder: &str) -> Tried {

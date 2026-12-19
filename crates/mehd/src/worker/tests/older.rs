@@ -1,16 +1,14 @@
 use super::*;
 
-fn old_rows(
-    name: &str,
-    summary: &str,
-    local: &str,
-    log: &[&str],
-    inbox: &str,
-) -> (PathBuf, ThreadId) {
+struct Kept {
+    folder: meh_testing::Folder,
+    thread: ThreadId,
+}
+
+fn old_rows(summary: &str, local: &str, log: &[&str], inbox: &str) -> Kept {
     let t = ThreadId::made_at(now_ms());
-    let dir = std::env::temp_dir().join(format!("meh-step-{name}-{t}"));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("threads.db");
+    let folder = meh_testing::Folder::new();
+    let path = folder.join("threads.db");
     drop(Store::open(&path).unwrap());
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute(
@@ -41,7 +39,7 @@ fn old_rows(
          PRAGMA user_version = 11",
     )
     .unwrap();
-    (path, t)
+    Kept { folder, thread: t }
 }
 
 const SUMMARY: &str = r#"{"seq":4,"title":"t","profile":"00000000010000000000000000","choice":{"model":"m","effort":null},"running":false,"auto_resume":false,"question":null,"failed":false,"usage":{"input":0,"output":0,"cache_read":0,"cache_write":0},"last_active_ms":1,"MORE":0}"#;
@@ -51,9 +49,12 @@ const SAID: &str = r#"{"seq":SEQ,"at_ms":1,"kind":"user_message","id":"000000000
 const BEGAN: &str = r#"{"seq":SEQ,"at_ms":1,"kind":"turn_started"}"#;
 const QUIT: &str = r#"{"seq":SEQ,"at_ms":1,"kind":"paused","window":"","until_ms":5,"auto_resume":true,"cut_off":"meh"}"#;
 
-async fn opened(at: &(PathBuf, ThreadId)) -> (Fake, Worker) {
+async fn opened(kept: Kept) -> (Fake, meh_testing::Within<Worker>) {
     let fake = Fake::default();
-    let worker = Worker::start(Store::open(&at.0).unwrap(), Arc::new(fake.clone())).unwrap();
+    let worker = kept.folder.holds(|folder| {
+        let store = Store::open(&folder.join("threads.db")).unwrap();
+        Worker::start(store, Arc::new(fake.clone())).unwrap()
+    });
     worker.settled().await;
     (fake, worker)
 }
@@ -61,8 +62,7 @@ async fn opened(at: &(PathBuf, ThreadId)) -> (Fake, Worker) {
 #[tokio::test]
 async fn a_turn_an_older_mehd_paused_as_it_quit_carries_on() {
     let more = r#""paused_until_ms":5,"cut_off":"meh""#;
-    let at = old_rows(
-        "a2",
+    let kept = old_rows(
         &SUMMARY
             .replace(r#""auto_resume":false"#, r#""auto_resume":true"#)
             .replace(r#""MORE":0"#, more),
@@ -70,7 +70,7 @@ async fn a_turn_an_older_mehd_paused_as_it_quit_carries_on() {
         &[MADE, SAID, BEGAN, QUIT],
         "",
     );
-    let (fake, _worker) = opened(&at).await;
+    let (fake, _worker) = opened(kept).await;
     assert!(
         fake.heard()
             .iter()
@@ -84,8 +84,7 @@ async fn a_turn_an_older_mehd_paused_as_it_quit_carries_on() {
 async fn news_an_older_mehd_had_handed_over_as_it_quit_is_heard() {
     let more = r#""paused_until_ms":5,"cut_off":"meh""#;
     let item = r#"INSERT INTO inbox (thread, id, place, body, state, starts, doubtful, handover, event) VALUES (?1, 'wait:w', 1, '{"is":"wait_over","note":"n","detail":"CHILD ENDED"}', 'handed', 1, 0, 'h', 3)"#;
-    let at = old_rows(
-        "i3",
+    let kept = old_rows(
         &SUMMARY
             .replace(r#""auto_resume":false"#, r#""auto_resume":true"#)
             .replace(r#""MORE":0"#, more),
@@ -93,10 +92,11 @@ async fn news_an_older_mehd_had_handed_over_as_it_quit_is_heard() {
         &[MADE, SAID, BEGAN, QUIT],
         item,
     );
-    let (fake, worker) = opened(&at).await;
-    let says = worker.summary(at.1).unwrap().now().doing;
+    let thread = kept.thread;
+    let (fake, worker) = opened(kept).await;
+    let says = worker.summary(thread).unwrap().now().doing;
     worker
-        .send(at.1, vec![Block::text("hi")], Some(DeviceId::made_at(1)))
+        .send(thread, vec![Block::text("hi")], Some(DeviceId::made_at(1)))
         .await
         .unwrap();
     worker.settled().await;
@@ -109,8 +109,7 @@ async fn news_an_older_mehd_had_handed_over_as_it_quit_is_heard() {
 
 #[tokio::test]
 async fn what_you_were_stopping_as_an_older_mehd_was_killed_stays_stopped() {
-    let at = old_rows(
-        "h1",
+    let kept = old_rows(
         &SUMMARY
             .replace(r#""running":false"#, r#""running":true"#)
             .replace(r#""MORE":0"#, r#""failed_":0"#)
@@ -122,15 +121,14 @@ async fn what_you_were_stopping_as_an_older_mehd_was_killed_stays_stopped() {
         &[MADE, SAID, BEGAN],
         "",
     );
-    let (fake, _worker) = opened(&at).await;
+    let (fake, _worker) = opened(kept).await;
     assert!(fake.heard().is_empty(), "{:?}", fake.heard());
 }
 
 const SAID_AFTER: &str = r#"{"seq":SEQ,"at_ms":1,"kind":"user_message","id":"00000000030000000000000000","content":[{"type":"text","text":"INSTEAD"}],"device":"00000000030000000000000000","queued":true}"#;
 
-async fn opened_while_stopping(local: &str, log: &[&str]) -> (Fake, Worker) {
-    let at = old_rows(
-        "stopping",
+async fn opened_while_stopping(local: &str, log: &[&str]) -> (Fake, meh_testing::Within<Worker>) {
+    let kept = old_rows(
         &SUMMARY
             .replace(r#""running":false"#, r#""running":true"#)
             .replace(r#""seq":4"#, &format!(r#""seq":{}"#, log.len())),
@@ -138,7 +136,7 @@ async fn opened_while_stopping(local: &str, log: &[&str]) -> (Fake, Worker) {
         log,
         "",
     );
-    opened(&at).await
+    opened(kept).await
 }
 
 #[tokio::test]

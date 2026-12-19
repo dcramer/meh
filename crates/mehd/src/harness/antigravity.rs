@@ -238,7 +238,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_session_nobody_asked_for_is_gone_even_when_the_answer_never_came() {
-        let settings = std::env::temp_dir().join(format!("meh-agy-{:x}", rand::random::<u64>()));
+        let settings = meh_testing::Folder::new();
         let kept = settings.join("antigravity-cli/conversations");
         std::fs::create_dir_all(&kept).unwrap();
         let file = kept.join(format!("{SESSION}.db"));
@@ -249,11 +249,10 @@ mod tests {
         let spare = Spare {
             process: Some(Process::new(process.unwrap())),
             peer: rpc::connect(reader, writer, Some(terms::RULES)).0,
-            settings: settings.clone(),
+            settings: settings.to_path_buf(),
             session: SESSION.to_owned().into(),
         };
         drop(spare);
         meh_testing::until(async || file.exists(), |is_there| !is_there).await;
-        std::fs::remove_dir_all(settings).unwrap();
     }
 }

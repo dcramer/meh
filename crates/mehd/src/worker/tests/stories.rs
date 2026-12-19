@@ -172,7 +172,6 @@ impl Faults {
 }
 
 struct Story {
-    dir: PathBuf,
     history: History,
     told: Told,
     taken: Vec<Taken>,
@@ -181,6 +180,7 @@ struct Story {
     dice: StdRng,
     words: usize,
     heard_when_held: usize,
+    _folder: meh_testing::Folder,
 }
 
 type Checked = std::result::Result<(), String>;
@@ -292,8 +292,8 @@ impl Told {
 impl Story {
     fn new(seed: u64, fault: Option<(Fault, usize, usize)>) -> Self {
         let thread = ThreadId::made_at(1);
-        let dir = std::env::temp_dir().join(format!("meh-story-{thread}"));
-        std::fs::create_dir_all(&dir).unwrap();
+        let holds_all = meh_testing::Folder::new();
+        let dir = holds_all.to_path_buf();
         let database = dir.join("threads.db");
         let (kind, first, length) = match fault {
             Some((kind, first, length)) => (Some(kind), first, length),
@@ -333,7 +333,7 @@ impl Story {
         let history = History::kept_in(thread, database, Arc::new(prepare));
         *fake.lock().unwrap() = Some(history.fake.clone());
         Self {
-            dir,
+            _folder: holds_all,
             history,
             told: Told::default(),
             taken: vec![],
@@ -654,15 +654,6 @@ impl Story {
             }
         }
         Ok(())
-    }
-}
-
-impl Drop for Story {
-    fn drop(&mut self) {
-        if std::env::var("KEEP").is_ok() {
-            return;
-        }
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

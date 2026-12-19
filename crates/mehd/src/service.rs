@@ -472,7 +472,7 @@ mod tests {
 
     #[test]
     fn a_mehd_that_hangs_is_stopped_too() {
-        let home = std::env::temp_dir().join(format!("meh-hangs-{:x}", rand::random::<u64>()));
+        let home = meh_testing::Folder::new();
         fs::create_dir_all(home.join("run")).unwrap();
         let hears_nothing = "trap '' TERM; echo ready; exec sleep 600";
         let mut hung = Command::new("sh");
@@ -489,10 +489,9 @@ mod tests {
             drop(listens);
             end
         });
-        stop_within(Duration::from_secs(2), &Home(home.clone()));
+        stop_within(Duration::from_secs(2), &Home(home.to_path_buf()));
         assert!(!is_running(&pid));
         assert_eq!(ends.join().unwrap().signal(), Some(9));
-        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
@@ -511,8 +510,7 @@ mod tests {
 
     #[test]
     fn launchd_runs_mehd_as_fast_as_apps_also_where_it_was_set_up_before() {
-        let folder = std::env::temp_dir().join(format!("meh-plist-{:x}", rand::random::<u64>()));
-        fs::create_dir_all(&folder).unwrap();
+        let folder = meh_testing::Folder::new();
         let file = folder.join("tools.meh.mehd.plist");
         let (program, home) = (Path::new("/opt/a&b/mehd"), Home("/home/sam/.meh".into()));
         let new = plist(program, &home);
@@ -536,7 +534,6 @@ mod tests {
         assert_eq!(after(&old, own, "/tmp/meh"), (false, old.clone()));
         fs::remove_file(&file).unwrap();
         assert!(!make_as_fast_as_apps(&file, program, &home).unwrap());
-        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

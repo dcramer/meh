@@ -1456,24 +1456,16 @@ mod tests {
     use meh_link::{api::Why, tls::GatewayCertificate};
     use meh_proto::id::QuestionId;
     use meh_telemetry::Uuid;
-    use rand::RngExt as _;
     use std::sync::mpsc::{Receiver, channel};
 
     struct Trial {
         phone: Phone,
         heard: Receiver<String>,
-        home: PathBuf,
-    }
-
-    impl Drop for Trial {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.home);
-        }
+        home: meh_testing::Folder,
     }
 
     fn trial() -> Trial {
-        let home =
-            std::env::temp_dir().join(format!("meh-phone-{:032x}", rand::rng().random::<u128>()));
+        let home = meh_testing::Folder::new();
         let (ear, heard) = channel();
         let ear = std::sync::Mutex::new(ear);
         let phone = Phone::start(
@@ -1589,22 +1581,14 @@ mod tests {
         _came: UnboundedReceiver<Came>,
         heard: Receiver<String>,
         token: String,
-        home: PathBuf,
+        home: meh_testing::Folder,
         _runtime: tokio::runtime::Runtime,
-    }
-
-    impl Drop for Bench {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.home);
-        }
     }
 
     const NOBODY_LISTENS: &str = "https://127.0.0.1:9/";
 
     fn bench() -> Bench {
-        let name = format!("meh-bench-{:032x}", rand::rng().random::<u128>());
-        let home = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&home).expect("a home");
+        let home = meh_testing::Folder::new();
         let runtime = tokio::runtime::Runtime::new().expect("a runtime");
         let (ear, heard) = channel();
         let ear = std::sync::Mutex::new(ear);

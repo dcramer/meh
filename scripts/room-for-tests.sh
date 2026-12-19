@@ -8,6 +8,7 @@ mkdir -p -m 700 "$all"
 
 for room in "$all"/*; do
   if [ -n "$(find "$room" -prune -mmin +60 2> /dev/null)" ] && ! kill -0 "${room##*/}" 2> /dev/null; then
+    chmod -R u+rwx "$room" 2> /dev/null || true
     rm -rf "$room" || true
   fi
 done

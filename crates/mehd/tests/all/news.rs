@@ -15,7 +15,7 @@ use mehd::{
     store::Store,
     worker::{NewThread, Worker},
 };
-use std::{collections::HashMap, path::Path, process::Command, sync::Mutex};
+use std::{collections::HashMap, path::Path, sync::Mutex};
 use tokio::sync::{Notify, mpsc};
 
 const MORE_THAN_THE_BROADCAST_HOLDS: usize = 1500;
@@ -125,20 +125,12 @@ fn heard_of(worker: &Worker, parent: ThreadId) -> Vec<ThreadId> {
 
 #[tokio::test]
 async fn a_slow_thread_hears_of_every_subthread_however_much_others_say() {
-    let dir = std::env::temp_dir().join(format!("meh-news-{}", ThreadId::made_at(1)));
-    let repo = dir.join("repo");
-    std::fs::create_dir_all(&repo).unwrap();
-    let git = "git init -q -b main && git -c user.name=T -c user.email=t@example.com \
-               -c commit.gpgsign=false commit -q --allow-empty -m first";
-    let made = Command::new("sh")
-        .args(["-c", git])
-        .current_dir(&repo)
-        .status();
-    assert!(made.unwrap().success());
+    let dir = meh_testing::Folder::new();
+    let repo = dir.repository("repo");
     let office = std::sync::Arc::new(Office::default());
     let store = Store::open(&dir.join("threads.db")).unwrap();
     let worker = Worker::start(store, office.clone()).unwrap();
-    let home = Home(dir.clone());
+    let home = Home(dir.to_path_buf());
     let desk = Desk::new(
         DeviceId::made_at(1),
         home,
@@ -201,5 +193,4 @@ async fn a_slow_thread_hears_of_every_subthread_however_much_others_say() {
     let heard = meh_testing::until(heard, |heard| heard.len() == 2).await;
     assert_eq!(heard, [first, second]);
     following.abort();
-    let _ = std::fs::remove_dir_all(dir);
 }

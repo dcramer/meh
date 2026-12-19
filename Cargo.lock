@@ -5812,7 +5812,6 @@ dependencies = [
  "meh-speech",
  "meh-telemetry",
  "meh-testing",
- "rand 0.10.5",
  "serde",
  "serde_json",
  "tokio",
