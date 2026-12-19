@@ -68,9 +68,15 @@ impl Known {
         for secret in self.secrets.iter().chain(&self.tokens) {
             let seen = seen::lines(secret);
             for whole in [secret.trim(), seen.trim()] {
-                let parts = whole.split_whitespace();
+                let parts: Vec<_> = whole.split_whitespace().collect();
+                let after_a_word_like_bearer = match parts[..] {
+                    [_, key] => Some(key),
+                    _ => None,
+                };
+                let parts = parts.into_iter();
                 let parts = parts.filter(|part| part.len() >= LONG_ENOUGH_ALONE);
-                all.extend(std::iter::once(whole).chain(parts).map(str::to_owned));
+                let all_parts = parts.chain(after_a_word_like_bearer).chain([whole]);
+                all.extend(all_parts.map(str::to_owned));
             }
         }
         all.retain(|it| !it.is_empty());
@@ -208,12 +214,21 @@ mod tests {
             "cannot read ••• database, is_a=•••, untrue"
         );
         assert_eq!(without(&["abcdefgh"], "xabcdefghx"), "x•••x");
+        assert_eq!(
+            without(
+                &["Bearer abc1234"],
+                "Bearer: bad token abc1234, not abc12345"
+            ),
+            "Bearer: bad token •••, not abc12345"
+        );
     }
 
     #[test]
     fn nothing_is_hidden_without_a_secret() {
         assert_eq!(without(&["", " "], "a b"), "a b");
         assert_eq!(without(&["Bearer x"], "Bearer of news"), "Bearer of news");
+        let phrase = ["open the door"];
+        assert_eq!(without(&phrase, "the door"), "the door");
     }
 
     #[test]

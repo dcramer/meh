@@ -3,7 +3,7 @@ use super::{
     last_words::{LastWords, Words},
 };
 use crate::{
-    process::Process,
+    process::{Process, Programs},
     processes::{self, Environment},
     rpc::{self, Incoming, Peer, RpcError},
 };
@@ -25,7 +25,13 @@ pub struct Start {
     pub args: Vec<String>,
     pub folder: PathBuf,
     pub environment: Environment,
+    pub run: Run,
+}
+
+#[derive(Clone, Default)]
+pub struct Run {
     pub words: Words,
+    pub programs: Programs,
 }
 
 pub const LISTENING_AGAIN: Duration = Duration::from_secs(60);
@@ -77,7 +83,7 @@ impl Program {
         let pipes = child.stdout.take().zip(child.stdin.take());
         let (stdout, stdin) = pipes.ok_or("it has no pipes")?;
         let errors = child.stderr.take().ok_or("it has no pipes")?;
-        let last_words = LastWords::of(&start.name, &start.words, errors);
+        let last_words = LastWords::of(&start.name, &start.run.words, errors);
         let (peer, mut incoming) = rpc::connect_within(LARGEST_ANSWER as u64, stdout, stdin, None);
         let answering = peer.clone();
         let changed = peer.news();
@@ -113,7 +119,7 @@ impl Program {
             listening,
             last_words,
             was_ended: AtomicBool::new(false),
-            process: Process::new(child),
+            process: Process::one_of(&start.run.programs, child),
         })
     }
 

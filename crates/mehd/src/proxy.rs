@@ -2,7 +2,7 @@ use crate::{
     connectors::{Learned, Serving, Source},
     desk::Desk,
     log_error,
-    mcp::{self, Answer, Cause, Client, Hidden, Place, Refusal, Words},
+    mcp::{self, Answer, Cause, Client, Hidden, Place, Refusal, Run, Words},
     processes, rpc,
     screens::Listening,
     search_path,
@@ -54,7 +54,7 @@ impl Setup {
         &self,
         desk: &Desk,
         thread: ThreadId,
-        words: &Words,
+        run: &Run,
     ) -> Result<(Place, Option<Listening>), String> {
         Ok(match &self.serving.server {
             McpServer::Command { command, args, .. } => {
@@ -68,7 +68,7 @@ impl Setup {
                     args: args.clone(),
                     folder: self.folder.clone(),
                     environment,
-                    words: words.clone(),
+                    run: run.clone(),
                 };
                 let screen = match &self.serving.source {
                     Source::Extension { id, mark } => {
@@ -93,8 +93,12 @@ impl Setup {
         })
     }
 
-    fn hidden(&self) -> Hidden {
-        Hidden::new(self.secrets.values(), self.token.as_ref())
+    fn run(&self) -> Run {
+        let hidden = Hidden::new(self.secrets.values(), self.token.as_ref());
+        Run {
+            words: Words::without(hidden),
+            ..Run::default()
+        }
     }
 
     fn still_fits(&self, new: &Self) -> bool {
@@ -235,8 +239,8 @@ impl Proxy {
                 before.client.end().await;
             }
         }
-        let words = Words::without(setup.hidden());
-        let server = Arc::new(Server::start(desk, thread, &setup, &words).await?);
+        let run = setup.run();
+        let server = Arc::new(Server::start(desk, thread, &setup, &run).await?);
         *slot = Some((setup, server.clone()));
         Ok(server)
     }
@@ -653,13 +657,14 @@ impl Server {
         desk: &Desk,
         thread: ThreadId,
         setup: &Setup,
-        words: &Words,
+        run: &Run,
     ) -> Result<Self, Refusal> {
         let known = desk.connectors().era(&setup.serving);
         let started = async {
-            let place = setup.place(desk, thread, words).await;
-            let (place, screen) = place.map_err(|why| words.hidden().out_of(&why))?;
-            let client = Client::connect(&place, words.hidden().clone(), known).await?;
+            let hidden = run.words.hidden();
+            let place = setup.place(desk, thread, run).await;
+            let (place, screen) = place.map_err(|why| hidden.out_of(&why))?;
+            let client = Client::connect(&place, hidden.clone(), known).await?;
             Ok((client, screen))
         };
         let started = started.await;
@@ -668,7 +673,7 @@ impl Server {
         Ok(Self {
             serving: setup.serving.clone(),
             client,
-            words: words.clone(),
+            words: run.words.clone(),
             pages: Default::default(),
             was_used: AtomicBool::new(false),
             _screen: screen,

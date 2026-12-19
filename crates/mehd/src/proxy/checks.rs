@@ -1,78 +1,122 @@
 use super::{Server, Setup, didnt_work};
 use crate::{
     desk::Desk,
-    mcp::{Refusal, Words},
+    mcp::{Refusal, Run},
+    process::Programs,
 };
 use meh_link::api::ConnectorUse;
-use std::{collections::HashMap, sync::Mutex, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::{sync::watch, task::JoinHandle, time::timeout};
 use tracing::Instrument;
 
 pub const LONGEST: Duration = Duration::from_secs(2 * 60);
 
 type Checked = Result<ConnectorUse, String>;
+type Answer = watch::Receiver<Option<Checked>>;
+type Turn = Arc<tokio::sync::Mutex<Programs>>;
 
 #[derive(Default)]
 pub struct Checks(Mutex<HashMap<String, Check>>);
 
 struct Check {
     setup: Setup,
-    checked: watch::Receiver<Option<Checked>>,
+    answer: Answer,
     task: JoinHandle<()>,
+    turn: Turn,
 }
 
 impl Checks {
     pub async fn check(&self, desk: &Desk, setup: &Setup) -> Checked {
-        let mut checked = self.start_or_join(desk, setup);
-        let checked = checked.wait_for(Option::is_some).await;
-        let checked = checked.ok().and_then(|checked| checked.clone());
-        checked.unwrap_or_else(|| Err("it was changed or stopped meanwhile".to_owned()))
+        let mut answer = self.start_or_join(desk, setup);
+        loop {
+            let checked = answer.wait_for(Option::is_some).await;
+            if let Some(checked) = checked.ok().and_then(|checked| checked.clone()) {
+                return checked;
+            }
+            answer = self.instead_of(&answer, setup).ok_or("it was stopped")?;
+        }
     }
 
-    fn start_or_join(&self, desk: &Desk, setup: &Setup) -> watch::Receiver<Option<Checked>> {
+    fn instead_of(&self, replaced: &Answer, setup: &Setup) -> Option<Answer> {
+        let running = self.0.lock().unwrap();
+        let newer = &running.get(&setup.serving.key())?.answer;
+        (!newer.same_channel(replaced)).then(|| newer.clone())
+    }
+
+    fn start_or_join(&self, desk: &Desk, setup: &Setup) -> Answer {
         let mut running = self.0.lock().unwrap();
-        running.retain(|_, check| !check.task.is_finished());
+        running.retain(|_, check| !check.is_over());
         let key = setup.serving.key();
-        if let Some(check) = running.get(&key)
-            && check.setup.still_fits(setup)
-            && check.setup.token == setup.token
-        {
-            return check.checked.clone();
+        let before = running.get(&key);
+        if let Some(same) = before.filter(|check| check.also_answers(setup)) {
+            return same.answer.clone();
         }
-        let (tell, checked) = watch::channel(None);
-        let checks = check(desk.clone(), setup.clone());
-        let outlasts_who_asked = async move { drop(tell.send(Some(checks.await))) };
-        let task = tokio::spawn(outlasts_who_asked.in_current_span());
-        let check = Check {
-            setup: setup.clone(),
-            checked: checked.clone(),
-            task,
-        };
-        if let Some(outdated) = running.insert(key, check) {
+        let turn = before.map(|check| check.turn.clone()).unwrap_or_default();
+        let new = Check::start(desk.clone(), setup.clone(), turn);
+        let answer = new.answer.clone();
+        if let Some(outdated) = running.insert(key, new) {
             outdated.task.abort();
         }
-        checked
+        answer
     }
 
     pub async fn stop(&self) {
         let running = std::mem::take(&mut *self.0.lock().unwrap());
-        for check in running.into_values() {
+        for check in running.values() {
             check.task.abort();
+        }
+        for check in running.into_values() {
             let _ = check.task.await;
+            check.turn.lock().await.have_ended().await;
         }
     }
 }
 
-async fn check(desk: Desk, setup: Setup) -> Checked {
-    let words = Words::without(setup.hidden());
+impl Check {
+    fn start(desk: Desk, setup: Setup, turn: Turn) -> Self {
+        let (tell, answer) = watch::channel(None);
+        let (its, waits) = (setup.clone(), turn.clone());
+        let outlasts_who_asked = async move {
+            let programs = waits.lock().await;
+            programs.have_ended().await;
+            let run = Run {
+                programs: programs.clone(),
+                ..its.run()
+            };
+            let _ = tell.send(Some(look(&desk, &its, &run).await));
+        };
+        Self {
+            setup,
+            answer,
+            task: tokio::spawn(outlasts_who_asked.in_current_span()),
+            turn,
+        }
+    }
+
+    fn also_answers(&self, setup: &Setup) -> bool {
+        let is_the_same = self.setup.still_fits(setup) && self.setup.token == setup.token;
+        is_the_same && !self.task.is_finished()
+    }
+
+    fn is_over(&self) -> bool {
+        let none_is_left = |turn: &Turn| turn.try_lock().is_ok_and(|its| !its.are_there());
+        self.task.is_finished() && none_is_left(&self.turn)
+    }
+}
+
+async fn look(desk: &Desk, setup: &Setup, run: &Run) -> Checked {
     let looking = async {
-        let server = Server::start(&desk, crate::new_thread(), &setup, &words).await?;
-        server.learn(&desk).await
+        let server = Server::start(desk, crate::new_thread(), setup, run).await?;
+        server.learn(desk).await
     };
     let looked = timeout(LONGEST, looking).await;
     let looked = looked.unwrap_or_else(|_| {
-        let why = Refusal::took_too_long(words.so_far());
-        Err(didnt_work(&desk, &setup.serving, why))
+        let why = Refusal::took_too_long(run.words.so_far());
+        Err(didnt_work(desk, &setup.serving, why))
     });
     Ok(looked?.into())
 }
@@ -87,7 +131,6 @@ mod tests {
     };
     use meh_link::shared::McpServer;
     use meh_proto::id::ConnectorId;
-    use std::sync::Arc;
 
     const PRETEND: &str = include_str!("../../tests/data/mcp.sh");
     const TOO_LONG: &str = "it took too long";
@@ -101,16 +144,23 @@ mod tests {
 
     impl Bench {
         fn with_a_server_that_never_lists_its_tools() -> Self {
+            Self::with_a_server_that("unlisted", |_| {})
+        }
+
+        fn with_a_server_that(speaks: &str, wraps: impl FnOnce(&mut Vec<String>)) -> Self {
             let folder = meh_testing::Folder::new();
             let desk = no_agents::desk(&folder);
             let heard = folder.join("heard").display().to_string();
-            let args = ["-c", PRETEND, "sh", "unlisted", &heard];
+            let mut args = ["-c", PRETEND, "sh", speaks, &heard]
+                .map(str::to_owned)
+                .into();
+            wraps(&mut args);
             let serving = Serving {
                 name: "notes".into(),
                 source: Source::Connector(ConnectorId::made_at(1)),
                 server: McpServer::Command {
                     command: "sh".into(),
-                    args: args.map(str::to_owned).into(),
+                    args,
                     secrets: vec![],
                 },
             };
@@ -152,18 +202,25 @@ mod tests {
             meh_testing::until(asked, |asked| *asked == times).await;
         }
 
+        fn left(&self) -> Vec<String> {
+            let mut all = self.started();
+            all.retain(|pid| {
+                let found = std::process::Command::new("kill")
+                    .args(["-0", pid])
+                    .output();
+                found.unwrap().status.success()
+            });
+            all
+        }
+
         async fn until_none_is_left(&self) {
-            let left = async || {
-                let mut all = self.started();
-                all.retain(|pid| {
-                    let found = std::process::Command::new("kill")
-                        .args(["-0", pid])
-                        .output();
-                    found.unwrap().status.success()
-                });
-                all
-            };
-            meh_testing::until(left, Vec::is_empty).await;
+            meh_testing::until(async || self.left(), Vec::is_empty).await;
+        }
+
+        fn with_another_key(&self) -> Setup {
+            let mut setup = self.setup.clone();
+            setup.secrets.insert("NOTES_KEY".into(), "new".into());
+            setup
         }
 
         fn known(&self) -> ConnectorUse {
@@ -207,27 +264,51 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_check_with_an_older_key_makes_way_and_all_end_with_mehd() {
-        let bench = Bench::with_a_server_that_never_lists_its_tools();
+    async fn whoever_asked_with_an_older_key_hears_how_the_newer_one_does() {
+        let only_with_a_key = "[ -n \"$NOTES_KEY\" ] && set -- new \"$2\"\n";
+        let bench = Bench::with_a_server_that("unlisted", |args| {
+            args[1] = args[1].replacen('\n', &format!("\n{only_with_a_key}"), 1);
+        });
         let older = bench.check();
         bench.until_asked_for_tools(1).await;
-        let mut setup = bench.setup.clone();
-        setup.secrets.insert("NOTES_KEY".into(), "new".into());
-        let newer = bench.check_with(setup);
-        assert!(older.await.unwrap().is_err());
-        bench.until_asked_for_tools(2).await;
-        bench.checks.stop().await;
-        assert!(newer.await.unwrap().is_err());
-        bench.until_none_is_left().await;
+        let newer = bench.check_with(bench.with_another_key());
+        let tools = newer.await.unwrap().unwrap().tools;
+        assert!(!tools.is_empty());
+        assert_eq!(older.await.unwrap().unwrap().tools, tools);
+        assert_eq!(bench.known().problem, None);
+    }
+
+    #[tokio::test]
+    async fn a_program_that_wont_stop_is_gone_before_the_next_starts_and_once_mehd_stops() {
+        let bench = Bench::with_a_server_that("unlisted", |args| {
+            let wrapper = "trap '' TERM; env -u MEH_THREAD sh -c \"$0\" \"$@\"; echo done >&2";
+            args.insert(1, wrapper.into());
+        });
+        let older = bench.check();
+        bench.until_asked_for_tools(1).await;
+        let first = bench.left();
+        assert!(!first.is_empty());
+        let newer = bench.check_with(bench.with_another_key());
+        meh_testing::quickly(bench.until_asked_for_tools(2)).await;
+        let left = bench.left();
+        assert!(!left.is_empty() && first.iter().all(|pid| !left.contains(pid)));
+
+        let newest = bench.check();
+        tokio::task::yield_now().await;
+        meh_testing::quickly(bench.checks.stop()).await;
+        assert_eq!(bench.left(), [""; 0]);
+        for asked in [older, newer, newest] {
+            assert_eq!(asked.await.unwrap().unwrap_err(), "it was stopped");
+        }
         assert_eq!(bench.known().problem, None, "none of it is its fault");
     }
 
     #[tokio::test]
     async fn one_we_ended_ourselves_hasnt_failed() {
         let bench = Bench::with_a_server_that_never_lists_its_tools();
-        let words = Words::default();
+        let run = Run::default();
         let thread = crate::new_thread();
-        let server = Server::start(&bench.desk, thread, &bench.setup, &words);
+        let server = Server::start(&bench.desk, thread, &bench.setup, &run);
         let server = Arc::new(server.await.unwrap());
         let learning = tokio::spawn({
             let (server, desk) = (server.clone(), bench.desk.clone());

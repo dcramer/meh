@@ -33,7 +33,7 @@ impl Program {
                 heard,
             ],
             folder: folder.clone(),
-            words: Default::default(),
+            run: Default::default(),
             environment: Default::default(),
         });
         Self { folder, place }

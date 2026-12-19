@@ -4,6 +4,7 @@ use rustix::process::{
 use std::{sync::Mutex, time::Duration};
 use tokio::{
     process::{Child, ChildStdin, ChildStdout},
+    sync::watch,
     time::{sleep, timeout},
 };
 
@@ -16,20 +17,59 @@ pub struct Process(Mutex<Option<Group>>);
 struct Group {
     first: Child,
     id: Pid,
+    _is_there: Option<IsThere>,
+}
+
+#[derive(Clone, Default)]
+pub struct Programs(watch::Sender<usize>);
+
+struct IsThere(watch::Sender<usize>);
+
+impl Programs {
+    fn one_more(&self) -> IsThere {
+        self.0.send_modify(|there| *there += 1);
+        IsThere(self.0.clone())
+    }
+
+    pub fn are_there(&self) -> bool {
+        *self.0.borrow() > 0
+    }
+
+    pub async fn have_ended(&self) {
+        let _ = self.0.subscribe().wait_for(|there| *there == 0).await;
+    }
+}
+
+impl Drop for IsThere {
+    fn drop(&mut self) {
+        self.0.send_modify(|there| *there -= 1);
+    }
 }
 
 impl Process {
     pub fn new(leads_a_group: Child) -> Self {
-        let first = leads_a_group;
+        Self::counted(leads_a_group, None)
+    }
+
+    pub fn one_of(programs: &Programs, leads_a_group: Child) -> Self {
+        Self::counted(leads_a_group, Some(programs.one_more()))
+    }
+
+    fn counted(first: Child, is_there: Option<IsThere>) -> Self {
         let id = first.id().and_then(|id| Pid::from_raw(id.cast_signed()));
-        Self(Mutex::new(id.map(|id| Group { first, id })))
+        Self(Mutex::new(id.map(|id| Group {
+            first,
+            id,
+            _is_there: is_there,
+        })))
     }
 
     pub async fn end(&self) {
         let group = self.0.lock().unwrap().take();
         if let Some(group) = group {
             group.signal(Signal::TERM);
-            group.insist().await;
+            let goes_on_without_us = tokio::spawn(group.insist());
+            let _ = goes_on_without_us.await;
         }
     }
 
