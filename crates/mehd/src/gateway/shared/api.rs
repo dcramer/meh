@@ -7,18 +7,18 @@ pub use relay::{Relay, ThreadRelay, Words, relayed, words_for};
 use crate::gateway::{Gateway, GatewayError, Result, shared::access::Caller};
 use axum::{
     Router,
-    body::Bytes,
+    body::{Body, Bytes},
     extract::{
         ConnectInfo, DefaultBodyLimit, FromRequest, FromRequestParts, RawPathParams, Request, State,
     },
-    http::{Method, StatusCode, header, request::Parts},
+    http::{HeaderMap, Method, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
     routing::{MethodFilter, on},
 };
 use meh_link::{
     api::{
         Endpoint, Scope,
-        endpoint::{self, Means},
+        endpoint::{self, File, Means},
         error::{Detailed, PROBLEM},
     },
     listen::Guest,
@@ -42,7 +42,16 @@ pub struct Routes {
 }
 
 impl Routes {
-    pub fn on<E, F, A>(mut self, does: F) -> Self
+    pub fn on<E, F, A>(self, does: F) -> Self
+    where
+        E: Endpoint,
+        F: Fn(Gateway, Caller, E) -> A + Clone + Send + Sync + 'static,
+        A: Future<Output = Result<E::Answer>> + Send + 'static,
+    {
+        self.adds(does, |answer| said::<E>(&answer))
+    }
+
+    fn adds<E, F, A>(mut self, does: F, says: fn(E::Answer) -> Response) -> Self
     where
         E: Endpoint,
         F: Fn(Gateway, Caller, E) -> A + Clone + Send + Sync + 'static,
@@ -59,7 +68,7 @@ impl Routes {
             let does = does.clone();
             async move {
                 let answer = answered(gateway, request, does).await;
-                answer.unwrap_or_else(|error| problem(&error))
+                answer.map_or_else(|error| problem(&error), says)
             }
         };
         let route = on(method, answers).layer(DefaultBodyLimit::max(E::MOST));
@@ -71,6 +80,15 @@ impl Routes {
             name: E::NAME,
         });
         self
+    }
+
+    pub fn file<E, F, A>(self, does: F) -> Self
+    where
+        E: Endpoint<Answer = File>,
+        F: Fn(Gateway, Caller, E) -> A + Clone + Send + Sync + 'static,
+        A: Future<Output = Result<File>> + Send + 'static,
+    {
+        self.adds::<E, _, _>(does, |File { mime, bytes }| kept_forever(&mime, bytes.0))
     }
 
     pub fn relay<R: Relay>(self) -> Self {
@@ -112,7 +130,7 @@ pub fn let_in(gateway: &Gateway, parts: &Parts, scopes: &[Scope]) -> Result<Admi
     Ok(Admitted { caller, until_out })
 }
 
-async fn answered<E, F, A>(gateway: Gateway, request: Request, does: F) -> Result<Response>
+async fn answered<E, F, A>(gateway: Gateway, request: Request, does: F) -> Result<E::Answer>
 where
     E: Endpoint,
     F: Fn(Gateway, Caller, E) -> A,
@@ -133,8 +151,7 @@ where
     let asked = unless(&mut is_out, read(Request::from_parts(parts, body))).await?;
     let work = does(gateway.clone(), caller, asked);
     let work = tokio::spawn(work.in_current_span());
-    let answer = heard(is_out, work).await?;
-    Ok(said::<E>(&answer))
+    heard(is_out, work).await
 }
 
 async fn unless<T>(
@@ -178,6 +195,21 @@ async fn read<E: Endpoint>(request: Request) -> Result<E> {
         _ => unreadable(error.body_text()),
     })?;
     endpoint::read(&in_path, &query, &body).map_err(unreadable)
+}
+
+pub fn kept_forever(mime: &str, bytes: Vec<u8>) -> Response {
+    let mut headers = HeaderMap::new();
+    let mime = mime
+        .parse()
+        .unwrap_or(header::HeaderValue::from_static("application/octet-stream"));
+    headers.insert(header::CONTENT_TYPE, mime);
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        header::HeaderValue::from_static("nosniff"),
+    );
+    let forever = header::HeaderValue::from_static("private, max-age=31536000, immutable");
+    headers.insert(header::CACHE_CONTROL, forever);
+    (headers, Body::from(bytes)).into_response()
 }
 
 fn said<E: Endpoint>(answer: &E::Answer) -> Response {

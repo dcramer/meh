@@ -2,7 +2,7 @@ use crate::{
     api::{
         Challenge, DEFAULT_PORT, Endpoint, ErrorCode, ForThread, Moved, PairFinish, PairFinished,
         PairStart, PairStarted, Problem, SignIn, TakeIn, Token, WorkerCommand,
-        endpoint::{self, BeforeV2, Written},
+        endpoint::{self, BeforeV2, File, Written},
         proof_of_key,
     },
     keys::{DeviceKey, PublicKey, Purpose},
@@ -15,7 +15,7 @@ use crate::{
 use meh_proto::id::{DeviceId, ThreadId};
 use reqwest::{
     Method, Response, StatusCode,
-    header::{HeaderMap, HeaderName, HeaderValue},
+    header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
@@ -255,6 +255,12 @@ async fn check(answer: Answer) -> Result<Answer> {
     let guess = ErrorCode::guessed(status.as_u16(), &answer.route);
     let body = answer.body().await.unwrap_or_default();
     Err(refusal(status, guess, &body))
+}
+
+fn mime_of(answer: &Answer) -> String {
+    let said = answer.response.headers().get(CONTENT_TYPE);
+    let said = said.and_then(|said| said.to_str().ok());
+    said.unwrap_or("application/octet-stream").to_owned()
 }
 
 fn refusal(status: StatusCode, guess: ErrorCode, body: &[u8]) -> ClientError {
@@ -601,8 +607,8 @@ impl Client {
         self.post_to(path, None, body).await
     }
 
-    pub async fn ask<E: Endpoint>(&self, asked: E) -> Result<E::Answer> {
-        let Written { path, body } = endpoint::write(&asked).map_err(|message| {
+    async fn asks<E: Endpoint>(&self, asked: &E) -> Result<Answer> {
+        let Written { path, body } = endpoint::write(asked).map_err(|message| {
             let code = ErrorCode::Unreadable;
             ClientError::Refused { code, message }
         })?;
@@ -618,7 +624,18 @@ impl Client {
             route: E::PATH.to_owned(),
             does: Some(E::NAME),
         };
-        let answer = read(self.request(&asks, body).await?.0).await;
+        Ok(self.request(&asks, body).await?.0)
+    }
+
+    pub async fn file<E: Endpoint<Answer = File>>(&self, asked: E) -> Result<File> {
+        let answer = check(self.asks(&asked).await?).await?;
+        let mime = mime_of(&answer);
+        let bytes = Bytes(answer.body().await?);
+        Ok(File { mime, bytes })
+    }
+
+    pub async fn ask<E: Endpoint>(&self, asked: E) -> Result<E::Answer> {
+        let answer = read(self.asks(&asked).await?).await;
         let Err(ClientError::Refused {
             code: ErrorCode::UnknownRequest,
             ..
@@ -683,13 +700,7 @@ impl Client {
 
     pub async fn bytes(&self, path: &str) -> Result<(String, Vec<u8>)> {
         let answer = check(self.request(&Asks::new(Method::GET, path), None).await?.0).await?;
-        let kind = answer
-            .response
-            .headers()
-            .get("content-type")
-            .and_then(|v| v.to_str().ok());
-        let kind = kind.unwrap_or("application/octet-stream").to_owned();
-        Ok((kind, answer.body().await?))
+        Ok((mime_of(&answer), answer.body().await?))
     }
 
     pub async fn carry(

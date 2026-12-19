@@ -7,6 +7,7 @@ use axum::{
 };
 use meh_link::{listen::encrypt, tls::GatewayCertificate};
 use std::{
+    collections::BTreeMap,
     convert::Infallible,
     sync::{
         Mutex as Lock,
@@ -115,7 +116,7 @@ fn png(side: u32, colour: [u8; 4]) -> Vec<u8> {
 const RED: [u8; 4] = [220, 40, 30, 255];
 const BLUE: [u8; 4] = [30, 40, 220, 255];
 
-fn colour_of(found: &kept::Result<Option<Drawn>>) -> Option<[u8; 4]> {
+fn colour_of(found: &trouble::Result<Option<Drawn>>) -> Option<[u8; 4]> {
     let png = &found.as_ref().ok()?.as_ref()?.png.0;
     let picture = image::load_from_memory(png).unwrap().into_rgba8();
     Some(
@@ -286,7 +287,7 @@ async fn no_other_site_gets_a_known_services_icon_by_leading_there() {
 #[test]
 fn the_real_one_keeps_away_from_home_and_checks_certificates_itself() {
     const ALONE: &str = "MEH_TEST_HAS_NO_ROOTS";
-    let own = "gateway::icons::web::tests::the_real_one_keeps_away_from_home_and_checks_certificates_itself";
+    let own = "gateway::components::connectors::icons::web::tests::the_real_one_keeps_away_from_home_and_checks_certificates_itself";
     if std::env::var_os(ALONE).is_none() {
         let folder = meh_testing::Folder::new();
         let none = folder.write("none.pem", "");

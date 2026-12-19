@@ -1,5 +1,6 @@
 use super::{
     adding::add_connector,
+    icons::{get_icon, look_for_icons},
     keys::{remove_connector_key, set_connector_key},
     offers::get_offers,
     sign_ins::{finish, sign_out, start},
@@ -46,6 +47,8 @@ pub fn routes() -> Routes {
         .on(finish)
         .on(sign_out)
         .on(try_connector)
+        .on(look_for_icons)
+        .file(get_icon)
         .on(set::<ChangeConnector>)
         .on(set::<RemoveConnector>)
 }

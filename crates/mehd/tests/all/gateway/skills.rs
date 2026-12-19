@@ -167,9 +167,15 @@ fn known(index: &Index) -> Option<&KnownSkills> {
     index.skills.get("acme/skills")
 }
 
-async fn look_again(app: &Client) {
+async fn look_again(remote: &Remote, once_it_rests: &str) {
+    let key = Key::new(Kind::Skills, once_it_rests);
+    let since_ms = async || {
+        let index = remote.net.gateway.index();
+        index.work.get(&key).and_then(|doing| doing.since_ms)
+    };
+    meh_testing::until(since_ms, Option::is_none).await;
     let all = CheckSkills { repository: None };
-    app.ask(all).await.unwrap();
+    remote.app.ask(all).await.unwrap();
 }
 
 async fn has(desk: &Desk, thread: ThreadId, skill: &str) -> Option<String> {
@@ -220,7 +226,7 @@ async fn a_thread_anywhere_has_the_skills_you_picked_and_others_changes_wait() {
     assert_eq!(repository.archives(), 1);
 
     repository.push('2', SHIP_CHANGED);
-    look_again(app).await;
+    look_again(&remote, "acme/skills").await;
     let has_changed = |index: &Index| known(index).is_some_and(|its| its.changed == ["ship"]);
     until(&mut news, &mut index, has_changed).await;
     assert!(
@@ -249,7 +255,7 @@ async fn a_thread_anywhere_has_the_skills_you_picked_and_others_changes_wait() {
     .await;
 
     repository.0.lock().unwrap().is_gone = true;
-    look_again(app).await;
+    look_again(&remote, "acme/skills").await;
     let has_trouble = |index: &Index| known(index).is_some_and(|its| its.trouble.is_some());
     until(&mut news, &mut index, has_trouble).await;
     assert_eq!(known(&index).unwrap().skills.len(), 2);
@@ -437,7 +443,7 @@ async fn yours_follow_by_themselves_and_a_gateway_fetches_what_it_damaged() {
     change(&remote.app, [skills("acme/skills", Some(Picked::All))]).await;
     has_in_time(&remote.desk, thread, "test", |test| test.is_some()).await;
     repository.push('2', SHIP_CHANGED);
-    look_again(&remote.app).await;
+    look_again(&remote, "acme/skills").await;
     let packs = remote.net.dir.join("atlas/skills/packs");
     meh_testing::until(
         async || gateway.index().skills["acme/skills"].commit.clone(),
@@ -552,12 +558,12 @@ async fn whose_repository_it_is_can_change_without_a_download() {
     change(&remote.app, [skills("acme/skills", Some(Picked::All))]).await;
     has_in_time(&remote.desk, thread, "ship", |ship| ship.is_some()).await;
     repository.push('2', SHIP_CHANGED);
-    look_again(&remote.app).await;
+    look_again(&remote, "acme/skills").await;
     let known = async || gateway.index().skills["acme/skills"].clone();
     meh_testing::until(known, |its| its.changed == ["ship"]).await;
 
     repository.0.lock().unwrap().is_yours = true;
-    look_again(&remote.app).await;
+    look_again(&remote, "acme/skills").await;
     meh_testing::until(known, |its| its.changed.is_empty()).await;
     has_in_time(&remote.desk, thread, "ship", |ship| {
         ship.is_some_and(|ship| ship.ends_with('2'))
@@ -613,12 +619,9 @@ async fn a_slow_repository_holds_up_only_itself() {
     until(&mut news, &mut index, |index| is_known(index, "acme/small")).await;
     assert!(!is_known(&index, "acme/skills"));
     for _ in 0..3 {
-        let small = Key::new(Kind::Skills, "acme/small");
-        let since_ms = async || gateway.index().work[&small].since_ms;
-        meh_testing::until(since_ms, Option::is_none).await;
         let looks = || repository.0.lock().unwrap().looks_at_small;
         let before = looks();
-        look_again(app).await;
+        look_again(&remote, "acme/small").await;
         meh_testing::until(async || looks(), |looks| *looks > before).await;
     }
     assert!(is_coming(&packs(&remote)));

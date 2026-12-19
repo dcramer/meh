@@ -276,6 +276,7 @@ The gateway answers it in `requests.rs` in its component's folder, with one of t
 | | For | To write |
 | --- | --- | --- |
 | **`on`** | What the gateway does or knows | `async fn get_usage(gateway: Gateway, caller: Caller, asked: GetUsage) -> Result<UsageKept>` |
+| **`file`** | A picture or another file, which can be kept forever under that address | The same, with `File` as the answer. A client gets it with `Client::file` |
 | **`relay`** | What it only passes on to a device | `Relay`: which device, the order, and words for the audit log. About a thread, `ThreadRelay`: the thread and the command, whose reply has to fit the answer |
 
 `on` does the rest, in `shared/api.rs`. It lets the device in before it reads anything, stays in the caller's trace, and
@@ -342,6 +343,9 @@ together, or none of it. A code works only once, so the gateway remembers for 10
 - **`to_lend` compares addresses.** A sign-in is only lent to the address it was made for.
 - **For a move they hold still first,** then the gate closes, then the database is copied. The other way around, one that was
   just renewed couldn't be saved.
+
+`icons.rs` has a job for each website whose icon is missing or old: when a connector is added, and when someone looks at
+the page with connectors. An icon is good for a month, and none for a day.
 
 `trying.rs` tries a connector once it's added, signed in to or given a key, and when someone asks.
 

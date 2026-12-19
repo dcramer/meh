@@ -1,7 +1,8 @@
 use super::Scope;
+use crate::pairing::Bytes;
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::Method;
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use std::{fmt::Display, str::FromStr};
 
@@ -16,6 +17,12 @@ pub enum Means {
     Done,
     Made,
     Begun,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct File {
+    pub mime: String,
+    pub bytes: Bytes,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -9,6 +9,7 @@ use meh_link::{
         SignInStarted, SkillsThere, StartChatGpt, StartSignIn, StartThread, TerminalChunk,
         ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, WantCode, WantSkills,
         WhichAgent, Whose, WorkerCommand, for_thread, for_worker,
+        icons::GetIcon,
         members::Leave,
         order,
         skills::{CheckSkills, GetProjectSkills, GetThreadSkills, On, UpdateSkills},
@@ -858,14 +859,11 @@ impl Link {
         })
     }
 
-    pub fn look_for_icons(&self) -> Asked<()> {
-        self.post("/v1/icons".into(), ())
-    }
-
     pub fn icon(&self, sum: String) -> Asked<Vec<u8>> {
         let client = self.client.clone();
         self.run(async move {
-            let (_, picture) = client.bytes(&format!("/v1/icons/{sum}")).await?;
+            let asked = GetIcon { sum: sum.clone() };
+            let picture = client.file(asked).await?.bytes.0;
             match sum_of(&picture) == sum {
                 true => Ok(picture),
                 false => Err(ClientError::Unreadable("another icon".into())),

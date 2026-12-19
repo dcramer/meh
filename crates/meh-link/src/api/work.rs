@@ -11,6 +11,7 @@ pub enum Kind {
     FinishedSignIns,
     EndingSignIns,
     TriedConnectors,
+    Icons,
     Unknown,
 }
 
@@ -24,6 +25,7 @@ impl Kind {
             Self::FinishedSignIns => "finished_sign_ins",
             Self::EndingSignIns => "ending_sign_ins",
             Self::TriedConnectors => "tried_connectors",
+            Self::Icons => "icons",
             Self::Unknown => "",
         }
     }

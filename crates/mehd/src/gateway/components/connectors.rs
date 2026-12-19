@@ -1,4 +1,5 @@
 mod adding;
+pub mod icons;
 mod keys;
 mod known;
 mod offers;
@@ -17,7 +18,6 @@ use meh_proto::id::{ConnectorId, DeviceId};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in crate::gateway) use keys::KEY;
-pub use known::{popular_sites, site_of, whose};
 pub use requests::routes;
 pub use servers::as_sent;
 pub use sign_ins::{
@@ -37,6 +37,7 @@ pub struct State {
     found: offers::FoundThere,
     pub(in crate::gateway) keys: keys::Keys,
     sign_ins: sign_ins::SignIns,
+    icons: icons::Icons,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -49,12 +50,13 @@ fn was_removed() -> GatewayError {
     GatewayError::Worker("that connector was removed".into())
 }
 
-pub fn load(tx: &Tx) -> Result<State> {
+pub fn load(tx: &Tx, web: icons::Web) -> Result<State> {
     let tools = store::described(tx)?;
     Ok(State {
         tools,
         keys: keys::load(tx)?,
         sign_ins: sign_ins::SignIns::load(tx)?,
+        icons: icons::Icons::load(tx, web)?,
         ..State::default()
     })
 }
@@ -92,6 +94,7 @@ pub fn follow(view: &mut View) {
     state::show_each(view);
     sign_ins::renew(view);
     sign_ins::end(view);
+    icons::follow(view);
 }
 
 pub fn tools_described(
@@ -127,7 +130,8 @@ pub fn forget(step: &mut Step) -> Result<()> {
         step.change(move |state: &mut State| drop(state.tools.remove(&connector)));
     }
     keys::forget(step)?;
-    sign_ins::forget(step)
+    sign_ins::forget(step)?;
+    icons::forget(step)
 }
 
 pub fn forget_device(step: &mut Step, gone: DeviceId) {

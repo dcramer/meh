@@ -1,14 +1,14 @@
 use crate::gateway::{
     Components, Result, View,
     base::Tx,
-    components::{agents, connectors, skills, usage},
+    components::{agents, connectors, connectors::icons::Web, skills, usage},
 };
 use std::path::Path;
 
-pub fn load(tx: &Tx, usage: usage::Book, home: &Path) -> Result<Components> {
+pub fn load(tx: &Tx, usage: usage::Book, home: &Path, icons: Web) -> Result<Components> {
     Ok(Components {
         agents: agents::load(tx)?,
-        connectors: connectors::load(tx)?,
+        connectors: connectors::load(tx, icons)?,
         skills: skills::load(tx, home)?,
         usage,
     })

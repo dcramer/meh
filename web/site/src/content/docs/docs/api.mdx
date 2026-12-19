@@ -65,7 +65,7 @@ part of this API.
 | `refused` | 409 | The device said no. `error` says why |
 | `device_too_old` | 409 | The device needs a newer `mehd` for this |
 | `already_set_up` | 409 | That computer is paired already, as another device |
-| `gone` | 410 | What you want to change was removed |
+| `gone` | 410 | What you asked for, or want to change, was removed |
 | `code_over` | 410 | The pairing code was used, or has run out |
 | `too_large` | 413 | The request is bigger than the gateway takes |
 | `moved` | 421 | Another device is the gateway now. `moved` says which |
@@ -99,6 +99,8 @@ These are there so far:
 | `DELETE /v2/connectors/{connector}/secrets/{name}` | | 204. Forgets it |
 | `POST /v2/connectors/{connector}/try` | | [Tries it](#a-connectors-sign-in-and-keys), and says how it is then |
 | `GET /v2/connectors/{connector}/calls?most=…` | | [What agents did with a connector](#a-connectors-calls) |
+| `POST /v2/icons/look` | | 202. [Looks for icons](#icons) that are missing or old |
+| `GET /v2/icons/{sum}` | | [An icon](#icons), as a PNG |
 | `GET /v2/threads/{thread}/skills?wait=…` | | [The skills a thread has](#which-skills-there-are) |
 | `GET /v2/projects/{project}/skills?profile=…&on=…&wait=…` | | [Those a new thread would have](#which-skills-there-are) |
 | `POST /v2/skills/check` | `repository` | 202. It looks for changes in that one, or in all without it. [How it goes](#what-the-gateway-is-doing) comes as news |
@@ -776,12 +778,12 @@ looks. In `worker` news, `called_ms` under `connectors` is when that device made
 A popular one is under the service's own site, such as `github.com`, and any other under the host in its address. One
 that `fades_on_dark` can't be seen on a dark background, so put something light behind it.
 
-- `POST /v1/icons` asks for icons that are missing or old, and answers right away. They come as news. It takes no
+- `POST /v2/icons/look` asks for icons that are missing or old. They come as news. It takes no
   address: the gateway only looks for the [popular ones](/docs/mcp/) and for connectors you've added.
-- `GET /v1/icons/{sum}` is one, as a square PNG of at most 64 pixels. `sum` is its SHA-256, so you can keep it for as
+- `GET /v2/icons/{sum}` is one, as a square PNG of at most 64 pixels. `sum` is its SHA-256, so you can keep it for as
   long as that's in the index.
 
-A host that isn't there has no icon, or none yet. Both are for clients only.
+A host that isn't there has no icon, or none yet. Both are for clients only, and looking is for those that manage things.
 
 ## Keys and secrets
 

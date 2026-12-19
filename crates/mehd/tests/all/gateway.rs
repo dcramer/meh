@@ -1951,15 +1951,10 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         name: "Work, Claude".into(),
     };
     change(&remote.app, [add, name]).await;
-    meh_testing::until(
-        async || gateway.index().workers[&remote.worker].profiles.clone(),
-        |profiles| profiles.contains(&only_there),
-    )
-    .await;
-    let profiles = use_tool("profile_list", json!({})).await.unwrap();
     let models = "Models:\n  big-1 \"Big\" (default). Efforts: low, high (default)";
     let theirs = format!("\"Work, Claude\": Claude Code, on gpu-01. {models}");
-    assert!(profiles.contains(&theirs), "{profiles}");
+    let listed = async || use_tool("profile_list", json!({})).await.unwrap();
+    let profiles = meh_testing::until(listed, |all| all.contains(&theirs)).await;
     assert!(
         profiles.contains("\"Codex\" (yours): Codex, on "),
         "{profiles}"

@@ -1,7 +1,12 @@
 use super::*;
 use axum::{Router, body::Body, extract::Request, http::Response};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use meh_link::{icons::sum_of, listen::encrypt, tls};
+use meh_link::{
+    api::icons::{GetIcon, LookForIcons},
+    icons::sum_of,
+    listen::encrypt,
+    tls,
+};
 use mehd::gateway::icons::popular_sites;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -99,7 +104,7 @@ async fn news_of(app: &Client) -> (Stream<News>, Index) {
 }
 
 async fn look(app: &Client) {
-    app.post::<()>("/v1/icons", &()).await.unwrap();
+    app.ask(LookForIcons {}).await.unwrap();
 }
 
 fn ours() -> BTreeSet<String> {
@@ -110,6 +115,7 @@ fn ours() -> BTreeSet<String> {
 async fn icons_are_asked_for_when_someone_looks_and_then_kept() {
     let sites = Sites::serve().await;
     let net = Net::with_icons(sites.web()).await;
+    net.works();
     let app = net.join("laptop", DeviceKind::App).await;
     let (mut news, mut index) = news_of(&app).await;
     popular_sites().for_each(|site| sites.put(site));
@@ -125,12 +131,17 @@ async fn icons_are_asked_for_when_someone_looks_and_then_kept() {
     assert_eq!(sites.asked(), ours());
 
     let icon = &index.icons["mcp.acme.dev"];
-    let (mime, picture) = app.bytes(&format!("/v1/icons/{}", icon.sum)).await.unwrap();
-    assert_eq!(
-        (mime.as_str(), sum_of(&picture)),
-        ("image/png", icon.sum.clone())
-    );
-    assert!(app.bytes("/v1/icons/abc").await.is_err());
+    let get = |sum: &str| app.file(GetIcon { sum: sum.into() });
+    let picture = get(&icon.sum).await.unwrap();
+    assert_eq!(picture.mime, "image/png");
+    assert_eq!(sum_of(&picture.bytes.0), icon.sum);
+    let Err(ClientError::Refused { code, .. }) = get("abc").await else {
+        panic!("there's no such icon");
+    };
+    assert_eq!(code, ErrorCode::Gone);
+    let older = app.bytes(&format!("/v1/icons/{}", icon.sum)).await;
+    assert_eq!(older.unwrap(), (picture.mime, picture.bytes.0));
+    app.post::<()>("/v1/icons", &()).await.unwrap();
 
     let (own, key) = (net.gateway.id(), net.gateway.key().clone());
     let there = Elsewhere {
@@ -140,8 +151,6 @@ async fn icons_are_asked_for_when_someone_looks_and_then_kept() {
     let again = Gateway::open_with(&net.dir.join("atlas"), own, key, "atlas", there);
     let again = again.unwrap();
     assert_eq!(again.index().icons, index.icons);
-    assert_eq!(again.icon(&icon.sum).unwrap(), picture);
-    again.look_for_icons(app.paired().device).unwrap();
     look(&app).await;
     assert!(sites.asked().is_empty(), "they're good for a month");
 }
@@ -150,6 +159,7 @@ async fn icons_are_asked_for_when_someone_looks_and_then_kept() {
 async fn only_what_was_added_is_asked_for() {
     let sites = Sites::serve().await;
     let remote = remote_in(Net::with_icons(sites.web()).await).await;
+    remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     let app = &remote.app;
     let project = remote.project;
@@ -178,7 +188,7 @@ async fn only_what_was_added_is_asked_for() {
     let names: Vec<_> = index.icons.keys().collect();
     assert_eq!(names, ["mcp.acme.dev"], "it's still known by its own host");
 
-    let worker = remote.client.post::<()>("/v1/icons", &()).await;
+    let worker = remote.client.ask(LookForIcons {}).await;
     assert!(worker.is_err(), "a device that runs threads can't ask");
     assert!(sites.asked().is_empty());
 }
@@ -187,6 +197,7 @@ async fn only_what_was_added_is_asked_for() {
 async fn a_removed_connector_takes_its_icon_with_it() {
     let sites = Sites::serve().await;
     let net = Net::with_icons(sites.web()).await;
+    net.works();
     let app = net.join("laptop", DeviceKind::App).await;
     let (mut news, mut index) = news_of(&app).await;
     for host in ["mcp.acme.dev", "linear.app", "mcp.slow.dev"] {
@@ -233,6 +244,7 @@ async fn a_removed_connector_takes_its_icon_with_it() {
 async fn a_connector_that_goes_while_it_waits_its_turn_is_never_asked() {
     let sites = Sites::serve().await;
     let net = Net::with_icons(sites.web()).await;
+    net.works();
     let app = net.join("laptop", DeviceKind::App).await;
     let (mut news, mut index) = news_of(&app).await;
     popular_sites().for_each(|site| sites.put(site));
@@ -254,9 +266,10 @@ async fn a_connector_that_goes_while_it_waits_its_turn_is_never_asked() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_connector_that_comes_back_meanwhile_is_asked_once() {
+async fn a_connector_that_comes_back_meanwhile_gets_its_icon() {
     let sites = Sites::serve().await;
     let net = Net::with_icons(sites.web()).await;
+    net.works();
     let app = net.join("laptop", DeviceKind::App).await;
     let (mut news, mut index) = news_of(&app).await;
     sites.put("mcp.slow.dev");
@@ -269,13 +282,18 @@ async fn a_connector_that_comes_back_meanwhile_is_asked_once() {
     change(&app, [add().1]).await;
     sites.is_open.send_replace(true);
     until(&mut news, &mut index, |index| !index.icons.is_empty()).await;
-    assert_eq!(*sites.asked.lock().unwrap(), ["mcp.slow.dev"]);
+    let asked = sites.asked.lock().unwrap().clone();
+    assert!(
+        asked.len() <= 2,
+        "the first was given up when it went: {asked:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_copy_of_a_known_services_icon_goes_even_when_it_was_found_first() {
     let sites = Sites::serve().await;
     let net = Net::with_icons(sites.web()).await;
+    net.works();
     let app = net.join("laptop", DeviceKind::App).await;
     let (mut news, mut index) = news_of(&app).await;
     sites.put("linear.app");

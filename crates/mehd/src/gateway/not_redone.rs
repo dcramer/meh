@@ -16,10 +16,7 @@ use super::{
     suspending::suspended,
 };
 use crate::{log_error, secrets::is_chatgpt};
-use meh_link::{
-    api::{Index, Listed, News},
-    shared::State,
-};
+use meh_link::api::{Index, Listed, News};
 use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     profile::Harness,
@@ -201,15 +198,8 @@ fn is_out_for_good(step: &mut Step, device: DeviceId) -> Result<()> {
     Ok(())
 }
 
-fn has_new_connectors(before: &State, now: &State) -> bool {
-    let its = |state: &State, id| state.connectors.get(id).map(|it| it.server.clone());
-    let mut all = now.connectors.keys();
-    all.any(|id| its(before, id) != its(now, id))
-}
-
 pub(super) struct Went {
     are_new_settings: bool,
-    has_new_connectors: bool,
     profiles: Vec<ProfileId>,
     had_agents: Vec<(DeviceId, Harness)>,
     forgotten: Vec<(String, secrets::Secret)>,
@@ -226,7 +216,6 @@ impl Went {
         let profiles = went(&before.profiles, &next.profiles);
         Self {
             are_new_settings: settings.is_some(),
-            has_new_connectors: has_new_connectors(before, next),
             had_agents: core.agents_of(&profiles),
             profiles,
             forgotten,
@@ -254,9 +243,6 @@ impl Gateway {
             self.0.builds_changed.notify_one();
             self.0.agents_wanted.notify_one();
         }
-        if went.has_new_connectors {
-            self.look_for_added_icons(core);
-        }
         core.lend();
         for (name, kept) in went.forgotten {
             if is_chatgpt(&name)
@@ -265,6 +251,5 @@ impl Gateway {
                 self.revoke(session);
             }
         }
-        self.show_icons(core);
     }
 }

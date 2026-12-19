@@ -1,7 +1,7 @@
 use crate::{hub::Hub, motion};
 use gpui_kit::*;
 use meh_client::link::Link;
-use meh_link::{client::ClientError, icons::Icon};
+use meh_link::{api::icons::LookForIcons, client::ClientError, icons::Icon};
 use std::{
     collections::{BTreeSet, HashMap},
     sync::Arc,
@@ -42,7 +42,7 @@ impl Hub {
 
     pub fn look_for_icons(&mut self, cx: &mut Context<Self>) {
         let Some(link) = &self.link else { return };
-        drop(link.look_for_icons());
+        drop(link.ask(LookForIcons {}));
         self.bring_icons(cx);
     }
 

@@ -3,11 +3,9 @@ mod nat64;
 use super::{
     drawing::{Drawn, Found, draw},
     page::{HEAD_ENDS, icons_named, is_short},
+    whose,
 };
-use crate::gateway::{
-    components::connectors::whose,
-    kept::{self, Source, Trouble},
-};
+use crate::gateway::shared::trouble::{self, Trouble};
 use meh_link::{
     listen::{is_nearby, is_public},
     pretend, tls,
@@ -19,9 +17,8 @@ use reqwest::{
     redirect::Policy,
 };
 use std::{
-    collections::BTreeMap,
     ffi::OsString,
-    io,
+    fmt, io,
     net::{IpAddr, SocketAddr},
     pin::Pin,
     sync::Arc,
@@ -42,7 +39,7 @@ const ENCRYPTED: u16 = 443;
 const PROXIES: [&str; 4] = ["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"];
 const FOR_A_SERVICE: [&str; 3] = ["mcp.", "api.", "www."];
 
-pub const REFUSED: Trouble = Trouble::Limited("the site");
+const REFUSED: Trouble = Trouble::Limited("the site");
 const UNREACHABLE: Trouble = Trouble::Unreachable("the site");
 
 type Looking = Pin<Box<dyn Future<Output = io::Result<Vec<IpAddr>>> + Send>>;
@@ -131,7 +128,13 @@ impl Internet {
     }
 }
 
-#[derive(Clone)]
+impl fmt::Debug for Internet {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the internet")
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct Web {
     internet: Option<Arc<Internet>>,
     working: Arc<Mutex<()>>,
@@ -145,6 +148,18 @@ fn is_behind_a_proxy(env: impl Fn(&str) -> Option<OsString>) -> bool {
 async fn addresses_of(name: String) -> io::Result<Vec<IpAddr>> {
     let found = tokio::net::lookup_host((name, ENCRYPTED)).await?;
     Ok(found.map(|address| address.ip()).collect())
+}
+
+impl PartialEq for Web {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Default for Web {
+    fn default() -> Self {
+        Self::nowhere()
+    }
 }
 
 impl Web {
@@ -198,7 +213,7 @@ impl Web {
     }
 
     #[tracing::instrument(name = "icon.find", skip_all, fields(meh.found = Empty, meh.requests = Empty))]
-    async fn icon_of(&self, site: &str) -> kept::Result<Option<Drawn>> {
+    pub async fn icon_of(&self, site: &str) -> trouble::Result<Option<Drawn>> {
         let internet = self.internet.as_ref().ok_or(UNREACHABLE)?;
         let mut look = Look {
             internet,
@@ -220,28 +235,6 @@ impl Web {
             None if look.has_answered => Ok(None),
             None => Err(UNREACHABLE),
         }
-    }
-}
-
-impl Source for Web {
-    type Key = String;
-    type Value = Option<Drawn>;
-
-    async fn peek(&self, sites: &[String]) -> kept::Result<BTreeMap<String, kept::Result<String>>> {
-        let now = format!("at {}", crate::now_ms());
-        let marks = sites.iter().map(|site| (site.clone(), Ok(now.clone())));
-        Ok(marks.collect())
-    }
-
-    async fn read(
-        &self,
-        sites: &[String],
-    ) -> kept::Result<BTreeMap<String, kept::Result<Option<Drawn>>>> {
-        let mut found = BTreeMap::new();
-        for site in sites {
-            found.insert(site.clone(), self.icon_of(site).await);
-        }
-        Ok(found)
     }
 }
 

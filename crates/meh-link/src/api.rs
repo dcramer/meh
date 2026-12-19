@@ -7,6 +7,7 @@ pub mod error;
 pub mod extensions;
 pub mod for_thread;
 pub mod for_worker;
+pub mod icons;
 pub mod members;
 pub mod order;
 pub mod profiles;

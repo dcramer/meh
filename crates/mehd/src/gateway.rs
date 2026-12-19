@@ -24,7 +24,6 @@ mod git;
 pub mod github;
 mod handing;
 pub mod http;
-pub mod icons;
 mod its_projects;
 pub mod kept;
 mod lending;
@@ -49,6 +48,7 @@ mod together;
 mod tokens;
 
 pub use builds::folder as builds_folder;
+pub use components::connectors::icons;
 pub use store::{Audited, StoreError, empty_secrets, has_secrets};
 
 use crate::{
@@ -179,7 +179,6 @@ struct Inner {
     repositories: repositories::Repositories,
     newest_agents: agents::Newest,
     agents_wanted: Notify,
-    icons: icons::Icons,
     renewing: tokio::sync::Mutex<()>,
 }
 
@@ -300,11 +299,10 @@ impl Gateway {
             .iter()
             .map(|(id, held)| (id.clone(), held.known.is.card()));
         let prs = cards.collect();
-        let held_icons = store.kept_or_dropped(icons::KIND)?;
         let rows = notifications::Rows::open(&store)?;
         let parts = {
             let tx = store.begin(Keep::Soon)?;
-            let parts = together::start::load(&tx, book, dir)?;
+            let parts = together::start::load(&tx, book, dir, icons)?;
             tx.commit().map_err(StoreError::from)?;
             parts
         };
@@ -409,7 +407,6 @@ impl Gateway {
             repositories: repositories::OfAccount::on(github.clone()),
             newest_agents: agents::Makers::at(agents),
             agents_wanted: Notify::new(),
-            icons: icons::Icons::new(icons, held_icons, gateway),
             github,
             renewing: Default::default(),
         });
@@ -425,7 +422,6 @@ impl Gateway {
                 })?;
         }
         together::start::show(&mut gateway.core().view());
-        gateway.show_icons(&mut gateway.core());
         Ok(gateway)
     }
 
@@ -435,7 +431,6 @@ impl Gateway {
             || self.0.github.is_broken()
             || self.0.repositories.is_broken()
             || self.0.newest_agents.is_broken()
-            || self.0.icons.is_broken()
     }
 
     fn core(&self) -> MutexGuard<'_, Core> {

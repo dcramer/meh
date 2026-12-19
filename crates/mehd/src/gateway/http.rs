@@ -4,13 +4,14 @@ use super::{
     access::scopes_of,
     changes::Signed,
     components::{
+        connectors::icons,
         skills,
         usage::{get_thread_usage, get_usage},
     },
     following::Asked,
     shared::{
         access,
-        api::{Admitted, bearer, let_in, problem},
+        api::{Admitted, bearer, kept_forever, let_in, problem},
     },
     together,
 };
@@ -37,9 +38,12 @@ use meh_link::{
         AddProfiles, AddProject, AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ChatGptStarted,
         ConnectorUse, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
         GitHubRepository, Index, Linked, MoveGateway, Moved, NewestAgent, News, OLDEST_API,
-        OfferBuilds, Offered, PairFinish, PairStart, Problem, Report, SetSecret, Settle, SignIn,
-        SignInStarted, SignedOut, SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeIn,
-        TakeSecrets, TurnPage, UpdateDevices, WantCode, WantSkills, WhichAgent, WorkerCommand,
+        OfferBuilds, Offered, PairFinish, PairStart, Problem, Report, Scope, SetSecret, Settle,
+        SignIn, SignInStarted, SignedOut, SkillsThere, StartChatGpt, StartSignIn, StartThread,
+        TakeIn, TakeSecrets, TurnPage, UpdateDevices, WantCode, WantSkills, WhichAgent,
+        WorkerCommand,
+        endpoint::File,
+        icons::{GetIcon, LookForIcons},
         skills::{CheckSkills, UpdateSkills},
         tools::ConnectorTools,
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
@@ -932,31 +936,24 @@ async fn blob(
     Ok(kept_forever(&blob.mime, blob.bytes.0))
 }
 
-fn kept_forever(mime: &str, bytes: Vec<u8>) -> Response {
-    let mut headers = HeaderMap::new();
-    let mime = mime
-        .parse()
-        .unwrap_or(header::HeaderValue::from_static("application/octet-stream"));
-    headers.insert(header::CONTENT_TYPE, mime);
-    headers.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        header::HeaderValue::from_static("nosniff"),
-    );
-    let forever = header::HeaderValue::from_static("private, max-age=31536000, immutable");
-    headers.insert(header::CACHE_CONTROL, forever);
-    (headers, Body::from(bytes)).into_response()
-}
-
 async fn look_for_icons(
     State(gateway): State<Gateway>,
     Caller(device): Caller,
-) -> Result<Response> {
-    gateway.look_for_icons(device)?;
-    Ok(Json(()).into_response())
+) -> Result<Json<()>> {
+    let caller = gateway.lets_in(device, &[Scope::Admin])?;
+    icons::look_for_icons(gateway, caller, LookForIcons {})
+        .await
+        .map(Json)
 }
 
-async fn icon(State(gateway): State<Gateway>, Path(sum): Path<String>) -> Result<Response> {
-    Ok(kept_forever("image/png", gateway.icon(&sum)?))
+async fn icon(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path(sum): Path<String>,
+) -> Result<Response> {
+    let caller = gateway.lets_in(device, &[Scope::Read])?;
+    let File { mime, bytes } = icons::get_icon(gateway, caller, GetIcon { sum }).await?;
+    Ok(kept_forever(&mime, bytes.0))
 }
 
 struct Received(mpsc::Receiver<Sent>);
