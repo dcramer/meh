@@ -1,6 +1,8 @@
 ---
 title: Desktop app
-description: A window on your threads. Everything it shows lives somewhere else.
+description: A full client. It shows your threads, and manages everything.
+sidebar:
+  label: Desktop
 ---
 
 import Plate from "../../../drawings/Plate.astro";
@@ -8,42 +10,32 @@ import Window from "../../../drawings/Window.astro";
 
 <Plate name="window" alt="A moon looks in through a window." />
 
-The desktop app is a [client](/docs/#the-words): it shows threads and sends what you type. Have it on as many computers as
-you like. They all show the same.
+The desktop app is a [client](/docs/#the-words): it shows what the gateway says, and sends what you want. Have it on as many
+computers as you like. They all show the same. It manages everything, your devices, keys, connectors and settings, which the
+[mobile app](/docs/mobile/) doesn't.
 
 <Window />
 
+It runs no threads itself. [mehd](/docs/mehd/) does, also on the same computer, so closing or quitting the app stops no
+work. A closed app stays in the tray or the Dock by default, so notifications keep coming.
+
 ## The panel
 
-The button at the top right of a thread opens it. It starts on an overview: the pull request and what changed, what's
-running, what the agent showed you, and what it all used. Click something and it gets a tab.
+Beside a thread, the panel has the work itself: what changed, the [pull request](/docs/pull-requests/), a terminal, the
+worktree's files, and web pages such as the thread's dev server, [though not every one yet](/docs/localhost/). They come from
+the thread's worker, so they're there while it's on. A terminal is shared: every client that opens it sees the same screen.
 
-| | |
-| --- | --- |
-| **Changes** | What the thread changed |
-| **Pull request** | Its [pull request](/docs/pull-requests/): checks, reviews and comments |
-| **Terminal** | A shell in the thread's folder. Every client sees the same screen |
-| **Files** | The thread's folder |
-| **A web page** | Such as the thread's dev server, also when it runs on another computer. [Not every page works yet](/docs/localhost/) |
-
-A page the agent shows gets a tab by itself, with a dot until you look. Changes and Files are
-[extensions](/docs/extensions/), so you can turn them off.
+Changes and Files are [extensions](/docs/extensions/).
 
 ## The bell
 
-The bell beside **Settings** has what came of your threads: what needs you, what failed, what finished and what was
-merged or closed. It's the same list on every device, and opening a thread anywhere takes it off. **Show all** has the last 30 days.
+The gateway keeps what came of your threads: what needs you, what failed, what finished and what was merged or closed. It's
+one list for every client, and opening a thread anywhere takes it off.
 
 ## Notifications
 
-You get one when a thread needs you or fails. When one finishes, you only get one if you've been away for 5 minutes, and you
-can turn that off in **Settings > General**. It goes to the app you used last.
-
-## Closing the window
-
-meh keeps running, so notifications keep coming. It's in the tray on Windows and Linux, and in the Dock on a Mac. To quit by
-closing the window, turn off **Settings > General > Close to the tray**. Threads carry on either way: they run in
-[mehd](/docs/mehd/), not in the app.
+You hear when a thread needs you or fails, and about one that finished only if you've been away. One app rings, the one you
+used last.
 
 ## Without your gateway
 
@@ -57,19 +49,3 @@ Your threads are safe on your other [workers](/docs/worker/). Drafts and message
 threads that ran on the laptop itself.
 [Remove it](/docs/pairing/#removing-a-device) right away: its key can do all you can. The app then erases its copies the next
 time it reaches the gateway. Someone who keeps it offline can still read them, so turn on your disk's encryption.
-
-## Keys
-
-**Mod** is **⌘** on a Mac and **Ctrl** elsewhere. **Mod+/** shows all of them in the app.
-
-| | |
-| --- | --- |
-| **Mod+N** | New thread |
-| **Mod+K** | Jump to anything, or [find what was said](/docs/search/) |
-| **Mod+Shift+N** | Next thread that needs you, or is unread |
-| **Mod+I** | [Talk](/docs/speech/) |
-| **Esc** twice | [Stop the agent](/docs/conversation/#while-it-works) |
-| **Ctrl+`** | Show or hide the terminal |
-| **Mod+B** | Show or hide the sidebar |
-
-Right-click a thread to pin, rename, archive or delete it. Its menu shows a key for each.

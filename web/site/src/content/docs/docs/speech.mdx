@@ -1,6 +1,6 @@
 ---
 title: Speech to text
-description: Hold a key and mumble at the composer.
+description: Talk instead of typing. Your voice never leaves the device you're at.
 ---
 
 import Plate from "../../../drawings/Plate.astro";
@@ -8,55 +8,38 @@ import Steps from "../../../drawings/Steps.astro";
 
 <Plate name="microphone" alt="A moon with a bored face, in front of an old microphone." />
 
-Both apps can write down what you say. The device you're at does the work, so your voice never leaves it, even when the thread runs
-somewhere else. It's only kept in memory, and never saved.
-
-It's off until you pick an engine in **Settings > General > Speech to text**. meh then downloads it.
+Speech to text is part of the [desktop](/docs/desktop/) and [mobile](/docs/mobile/) apps, not of the gateway or a worker.
+The device you're at turns what you say into text, even when the thread runs somewhere else. The audio is only kept in
+memory, and never saved. Only the text you send goes anywhere.
 
 <Steps
   steps={[
-    ["You hold a key", "And talk"],
-    ["You let go", "A model on your device turns it into text"],
+    ["You talk", "To the device in front of you"],
+    ["A model there", "Turns it into text"],
     ["It's in the composer", "To read, change and send"],
   ]}
 />
 
-## Talk
+## The engines
 
-Hold **⌘I**, or **Ctrl+I** on Windows and Linux. Or hold the microphone beside **Send**. Press it once instead to start, and again to
-stop. **Esc** throws away what you said, and nothing is sent by itself.
-
-## Pick an engine
+On a computer it's off until you pick an engine, and meh then downloads its model. It doesn't need a graphics card, and on
+Linux it needs `libasound2`.
 
 | | |
 | --- | --- |
 | **Parakeet Ultra** | The most accurate. Writes when you stop. It knows 25 European languages |
 | **Nemotron Unified** | Writes while you talk. It knows the same languages, but it's best at English |
 
-Each is about half a gigabyte on disk, on every computer you want to talk to, and uses about a gigabyte of memory while you talk. It
-doesn't need a graphics card.
-
-## On a phone
-
-Tap or hold the microphone beside **Send**. Both engines write while you talk. Pick one in **Settings > Speech to text**:
-
-| | |
-| --- | --- |
-| **Apple** | What you start with, because it's quicker. It's part of iOS |
-| **Nemotron** | Gets fewer words wrong, above all the ones programmers use. A download of 485 MB |
-
-## It can't hear you?
-
-meh needs to be allowed to use the microphone. That's under **Privacy & Security > Microphone** in the settings of macOS, Windows and
-iOS. Linux uses the input that's chosen in your sound settings, and needs `libasound2`.
-
-## How it works
-
 The engine is [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp), and comes with the app. The models are open:
-Moondream made Parakeet Ultra from NVIDIA's Parakeet v3, and Nemotron Unified is NVIDIA's. They come from Hugging Face, and meh checks
-that it got the right file.
+Moondream made Parakeet Ultra from NVIDIA's Parakeet v3, and Nemotron Unified is NVIDIA's. They come from Hugging Face, and meh
+checks that it got the right file.
 
-We didn't use an agent's own dictation, because Claude Code's
-[sends what you say to Anthropic](https://code.claude.com/docs/en/voice-dictation). This works the same for every agent.
+## On mobile
 
-Names of projects, branches and functions often come out wrong, since they aren't in any dictionary.
+You start with Apple's engine, which is part of iOS, because it's quicker. Nemotron is a download that gets fewer words wrong,
+above all the ones programmers use.
+
+## Why not the agent's own
+
+Claude Code's dictation [sends what you say to Anthropic](https://code.claude.com/docs/en/voice-dictation). Ours stays with
+you, and works the same for every agent.
