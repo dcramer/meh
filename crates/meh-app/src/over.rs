@@ -1,5 +1,4 @@
 use crate::{
-    chips,
     hub::Hub,
     jump::{self, Search},
     keys,
@@ -198,6 +197,7 @@ pub enum Kind {
     Keys,
     Projects,
     Computers,
+    Device,
     Profiles,
     Models,
     Choices,
@@ -831,6 +831,7 @@ impl Shell {
             Kind::Keys => key_lines(),
             Kind::Projects => self.project_lines(cx),
             Kind::Computers => self.computer_lines(cx),
+            Kind::Device => vec![],
             Kind::Profiles => self.profile_lines(cx),
             Kind::Models => self.model_lines(cx),
             Kind::Choices => self.choice_lines(cx),
@@ -1043,7 +1044,8 @@ impl Shell {
             Kind::Jump if has_preview => (px(760.), jump::ALL_BEFORE_YOU_TYPE),
             Kind::Jump => (px(560.), jump::ALL_BEFORE_YOU_TYPE),
             Kind::Keys => (px(400.), px(560.)),
-            Kind::Profiles => (px(400.), px(420.)),
+            Kind::Profiles if !lines.is_empty() => (px(400.), px(420.)),
+            Kind::Profiles | Kind::Device => (px(320.), px(420.)),
             Kind::Projects | Kind::Computers => (px(340.), px(420.)),
             Kind::Choices => (px(300.), px(420.)),
             Kind::Listeners => (px(380.), px(420.)),
@@ -1078,10 +1080,12 @@ impl Shell {
             Kind::Jump => size.height - AROUND_SEARCH,
             _ => size.height * 0.65,
         };
-        let limits = matches!(list.kind, Kind::Profiles)
-            .then(|| self.render_limits(lines.is_empty(), cx))
-            .flatten();
-        let only_limits = limits.is_some() && lines.is_empty() && list.field.is_none();
+        let glance = match list.kind {
+            Kind::Device => self.render_device_glance(cx),
+            Kind::Profiles => self.render_profile_glance(!lines.is_empty(), cx),
+            _ => None,
+        };
+        let only_a_glance = glance.is_some() && lines.is_empty() && list.field.is_none();
         let mut rows: Vec<_> = lines
             .iter()
             .enumerate()
@@ -1112,12 +1116,12 @@ impl Shell {
             })
             .track_focus(&self.list_focus)
             .w(width.min(size.width - px(24.)))
-            .children(limits.map(|limits| {
+            .children(glance.map(|glance| {
                 div()
-                    .when(!only_limits, |above| {
+                    .when(!only_a_glance, |above| {
                         above.border_b_1().border_color(look(cx).line).mb(px(4.))
                     })
-                    .child(limits)
+                    .child(glance)
             }))
             .when_some(list.field.as_ref(), |popup, field| {
                 popup.child(div().px(px(5.)).py(px(3.)).child(match boxed {
@@ -1167,7 +1171,7 @@ impl Shell {
             kind => {
                 let chip = match kind {
                     Kind::Projects => "project",
-                    Kind::Computers => "where",
+                    Kind::Computers | Kind::Device => "where",
                     Kind::Profiles => "profile",
                     Kind::Models => "model",
                     Kind::Skills => "composer",
@@ -1384,7 +1388,7 @@ impl Shell {
                         .text_size(px(12.))
                         .text_color(look.beside(chosen))
                         .child(div().flex_1().text_right().child(window.clone()))
-                        .child(chips::meter(*left, 36., *old, &look))
+                        .child(ui::meter(*left, 36., *old, &look))
                         .child(
                             div()
                                 .w(px(30.))
@@ -1647,7 +1651,12 @@ impl Kind {
             Self::Computers => "devices",
             Self::Profiles => "profiles",
             Self::Menu { of, .. } => (*of)?,
-            Self::Models | Self::Keys | Self::Choices | Self::Listeners | Self::Skills => {
+            Self::Device
+            | Self::Models
+            | Self::Keys
+            | Self::Choices
+            | Self::Listeners
+            | Self::Skills => {
                 return None;
             }
         };

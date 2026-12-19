@@ -6,6 +6,7 @@ use crate::{
     ui,
 };
 use gpui_kit::*;
+use meh_client::load::agents_running;
 use meh_link::{
     api::WorkerInfo,
     load::{Load, Short, disk_size},
@@ -64,9 +65,7 @@ impl Shell {
         if !is_now {
             return Some(section("Load", [day?]));
         }
-        let threads = self.hub.read(cx).index.threads.values();
-        let turns = threads.filter(|it| it.worker == id && it.summary.now().is_in_a_turn());
-        let turns = format!("{} of {} agents running", turns.count(), load.most_turns);
+        let turns = agents_running(&self.hub.read(cx).index, id, &load);
         let meters = meters(&load, info, cx);
         let rows: Vec<_> = std::iter::once(meters).chain(day).collect();
         Some(section_with("Load", ui::quiet(turns, cx), rows))

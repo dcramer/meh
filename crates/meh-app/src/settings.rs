@@ -5,7 +5,7 @@ mod extensions;
 mod general;
 mod licenses;
 mod long_list;
-mod meters;
+pub mod meters;
 mod page;
 mod profiles;
 mod projects;

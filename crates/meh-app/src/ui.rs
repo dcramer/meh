@@ -208,6 +208,14 @@ pub fn agent(harness: Harness, look: &Look) -> Svg {
         .text_color(look.code)
 }
 
+pub fn meter(left: f64, width: f32, old: bool, look: &Look) -> Div {
+    let level = if old { look.faint } else { look.quiet };
+    let share = (left / 100.).clamp(0., 1.) as f32;
+    let level = div().h_full().w(relative(share)).rounded_full().bg(level);
+    let track = div().flex_none().w(px(width)).h(px(4.)).rounded_full();
+    track.bg(look.raise_3).child(level)
+}
+
 pub trait Ring: StatefulInteractiveElement + Styled + Sized {
     fn ring(self, color: impl Into<Hsla>) -> Self {
         let color = color.into();

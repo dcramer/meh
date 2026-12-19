@@ -10,40 +10,6 @@ const HOUR: u64 = 60 * MINUTE;
 pub const LOW: f64 = 25.0;
 const TREND: u64 = 10 * MINUTE;
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Chip {
-    pub is_known: bool,
-    pub meter: Option<f64>,
-    pub words: Option<String>,
-    pub old: bool,
-}
-
-pub fn chip(room: &Room, now: u64) -> Chip {
-    match room {
-        Room::Left {
-            percent,
-            window,
-            as_of_ms,
-        } if *percent < LOW => Chip {
-            is_known: true,
-            meter: Some(*percent),
-            words: Some(format!("{percent:.0}% of {window} left")),
-            old: is_old(*as_of_ms, now),
-        },
-        Room::Left { .. } => Chip {
-            is_known: true,
-            ..Chip::default()
-        },
-        Room::Out { until_ms } => Chip {
-            is_known: true,
-            meter: Some(0.0),
-            words: Some(format!("out until {}", when(*until_ms, now))),
-            old: false,
-        },
-        Room::PerUse | Room::Unknown => Chip::default(),
-    }
-}
-
 fn is_old(as_of_ms: u64, now: u64) -> bool {
     now.saturating_sub(as_of_ms) >= HOUR
 }
@@ -52,9 +18,7 @@ fn is_old(as_of_ms: u64, now: u64) -> bool {
 pub struct Window {
     pub name: String,
     pub left: Option<f64>,
-    pub words: String,
     pub resets: String,
-    pub old: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -100,29 +64,18 @@ fn window(reading: &Reading, now: u64) -> Window {
     };
     let left = reading.left_percent(now);
     let old = left.is_some() && is_old(reading.as_of_ms, now);
-    let words = match (left, reading.resets_at_ms) {
-        (None, Some(at)) => format!("Reset at {}", clock(at)),
-        (Some(left), Some(at)) => format!("{left:.0}% left, resets {}", when(at, now)),
-        (left, None) => format!("{:.0}% left", left.unwrap_or_default()),
-    };
     let resets = match (left, reading.resets_at_ms) {
         (_, None) => String::new(),
         (None, Some(at)) => format!("Reset {}", at_or_on(at, now)),
         (Some(_), Some(at)) => format!("Resets {}", at_or_on(at, now)),
     };
     let read = ago(reading.as_of_ms, now);
-    let (words, resets) = match (old, resets.is_empty()) {
-        (false, _) => (words, resets),
-        (true, true) => (format!("{words}, {read}"), format!("Read {read}")),
-        (true, false) => (format!("{words}, {read}"), format!("{resets}. Read {read}")),
+    let resets = match (old, resets.is_empty()) {
+        (false, _) => resets,
+        (true, true) => format!("Read {read}"),
+        (true, false) => format!("{resets}. Read {read}"),
     };
-    Window {
-        name,
-        left,
-        words,
-        resets,
-        old,
-    }
+    Window { name, left, resets }
 }
 
 fn at_or_on(at: u64, now: u64) -> String {
@@ -225,40 +178,6 @@ mod tests {
         }
     }
 
-    fn left(percent: f64, as_of_ms: u64) -> Room {
-        Room::Left {
-            percent,
-            window: "5-hour".into(),
-            as_of_ms,
-        }
-    }
-
-    #[test]
-    fn the_chip_only_shows_whats_left_when_thats_little() {
-        assert_eq!(
-            chip(&left(71.0, NOW), NOW),
-            Chip {
-                is_known: true,
-                ..Chip::default()
-            }
-        );
-        let low = chip(&left(9.2, NOW), NOW);
-        assert_eq!(low.meter, Some(9.2));
-        assert_eq!(low.words.unwrap(), "9% of 5-hour left");
-        assert!(chip(&left(9.2, NOW - 2 * HOUR), NOW).old);
-        let out = Room::Out {
-            until_ms: NOW + HOUR,
-        };
-        let shown = chip(&out, NOW);
-        assert_eq!(shown.meter, Some(0.0));
-        assert_eq!(
-            shown.words.unwrap(),
-            format!("out until {}", when(NOW + HOUR, NOW))
-        );
-        assert_eq!(chip(&Room::PerUse, NOW), Chip::default());
-        assert_eq!(chip(&Room::Unknown, NOW), Chip::default(), "never a guess");
-    }
-
     #[test]
     fn says_when_a_window_will_run_out_only_if_thats_before_it_resets() {
         let resets = NOW + 2 * HOUR;
@@ -300,23 +219,28 @@ mod tests {
     fn a_window_says_what_it_knows_and_how_old_that_is() {
         let words = |r: &Reading| {
             let shown = window(r, NOW);
-            format!("{}: {}", shown.name, shown.words)
+            let left = shown.left.map(|left| format!("{left:.0}% left"));
+            [Some(shown.name), left, Some(shown.resets)]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(", ")
         };
         let soon = NOW + HOUR;
         assert_eq!(
             words(&reading("claude", "5-hour", 91.0, NOW, soon)),
-            format!("5-hour: 9% left, resets {}", when(soon, NOW))
+            format!("5-hour, 9% left, Resets {}", at_or_on(soon, NOW))
         );
         assert_eq!(
             words(&reading("opus", "week", 80.0, NOW - 2 * HOUR, soon)),
             format!(
-                "Opus, week: 20% left, resets {}, 2 hours ago",
-                when(soon, NOW)
+                "Opus, week, 20% left, Resets {}. Read 2 hours ago",
+                at_or_on(soon, NOW)
             )
         );
         assert_eq!(
             words(&reading("claude", "week", 80.0, NOW - 2 * HOUR, NOW - HOUR)),
-            format!("Week: Reset at {}", clock(NOW - HOUR))
+            format!("Week, Reset {}", at_or_on(NOW - HOUR, NOW))
         );
     }
 
@@ -376,6 +300,11 @@ mod tests {
             notice("Work", &out, false, NOW).unwrap(),
             format!("Work is out of usage until {until}. Send it anyway and it'll wait.")
         );
-        assert_eq!(notice("Work", &left(3.0, NOW), true, NOW), None);
+        let little = Room::Left {
+            percent: 3.0,
+            window: "5-hour".into(),
+            as_of_ms: NOW,
+        };
+        assert_eq!(notice("Work", &little, true, NOW), None);
     }
 }

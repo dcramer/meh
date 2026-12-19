@@ -2,8 +2,8 @@
 const chips = [
   ["api", "Project", "The last one you used"],
   ["atlas", "Where it runs", "A device, a tag or anywhere"],
-  ["Work Claude", "Profile", "Who pays, and what's left", 71],
-  ["Opus", "Model", "From the agent's own list", null, "High"],
+  ["Work Claude", "Profile", "Who pays"],
+  ["Opus", "Model", "From the agent's own list", "High"],
 ];
 ---
 
@@ -11,7 +11,7 @@ const chips = [
   <div class="main">
     <p class="typed">Bump sqlx to 0.9, and fix what breaks.</p>
     <div class="chips" aria-hidden="true">
-      {chips.map(([name, , , left, aside]) => <span class="chip">{name}{aside && <em>{aside}</em>}{left && <i><u style={`width:${left}%`} /></i>}</span>)}
+      {chips.map(([name, , , aside]) => <span class="chip">{name}{aside && <em>{aside}</em>}</span>)}
       <span class="send"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7" /></svg></span>
     </div>
   </div>
@@ -26,8 +26,6 @@ const chips = [
   .chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .chip { display: inline-flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 7px; background: var(--part); color: var(--sl-color-white); }
   .chip em { font-style: normal; color: var(--sl-color-gray-3); }
-  .chip i { width: 24px; height: 4px; border-radius: 2px; background: var(--sl-color-gray-5); }
-  .chip u { display: block; height: 100%; border-radius: 2px; background: var(--sl-color-gray-3); }
   .send { display: grid; place-items: center; width: 28px; height: 28px; margin-left: auto; border-radius: 7px; background: var(--sl-color-white); }
   .send svg { width: 14px; fill: none; stroke: var(--sl-color-bg); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
   dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 14px 0 0; padding: 0 14px; }

@@ -1,6 +1,5 @@
 use super::shortcut;
 use crate::{
-    chips,
     look::{Look, MONO, look},
     shell::Shell,
     ui,
@@ -100,7 +99,7 @@ fn render_preview(about: Preview, cx: &App) -> Div {
     });
     let left = about.left.into_iter().map(|(window, left, is_old)| {
         fact(window, &look)
-            .child(chips::meter(left, 120., is_old, &look))
+            .child(ui::meter(left, 120., is_old, &look))
             .child(note(format!("{left:.0}% left"), &look))
     });
     let near = about

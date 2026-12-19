@@ -1,7 +1,6 @@
 mod skills;
 
 use crate::{
-    chips::CHIP_PADDING,
     look::{SLAB, look},
     names::{self, Named as _},
     over::{Kind, then},
@@ -852,8 +851,6 @@ impl Shell {
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
-                    .ml(-CHIP_PADDING)
-                    .pl(CHIP_PADDING)
                     .items_center()
                     .gap(px(4.))
                     .child(
@@ -866,8 +863,7 @@ impl Shell {
                             |_, (), _, _| {},
                         )
                         .absolute()
-                        .inset_0()
-                        .left(CHIP_PADDING),
+                        .inset_0(),
                     )
                     .children(self.render_chips(window, cx)),
             )

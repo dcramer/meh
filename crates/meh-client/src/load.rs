@@ -91,6 +91,12 @@ pub fn day(report: &LoadReport, now_ms: u64) -> Vec<Step> {
     steps.map(step).collect()
 }
 
+pub fn agents_running(index: &Index, id: DeviceId, load: &Load) -> String {
+    let its = index.threads.values().filter(|it| it.worker == id);
+    let running = its.filter(|it| it.summary.now().is_in_a_turn()).count();
+    format!("{running} of {} agents running", load.most_turns)
+}
+
 pub fn heaviest(index: &Index, load: &Load, report: &LoadReport) -> Vec<Heavy> {
     let share = |bytes: u64, all: u64| bytes.saturating_mul(1_000) / all.max(1);
     let mut all: Vec<_> = report

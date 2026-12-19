@@ -1,7 +1,9 @@
+mod glance;
+
 use crate::{
     hub::Hub,
     logos,
-    look::{Look, look},
+    look::look,
     names::Named as _,
     over::{Kind, Line},
     shell::{At, Shell},
@@ -11,14 +13,13 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     compose::{self, Fit},
-    limits, usage,
     words::{self, Room},
 };
 use meh_proto::{event::ModelChoice, id::ProfileId, profile::Harness};
 
 const GAP: f32 = 4.;
-const METER: f32 = 22.;
-pub const CHIP_PADDING: Pixels = px(8.);
+const SQUARE: f32 = 28.;
+const PADDING: f32 = 8.;
 const GETTING_READY: &str = "Getting your agents ready";
 
 #[derive(Clone, Copy)]
@@ -33,7 +34,6 @@ struct Chip {
     lead: Lead,
     words: String,
     aside: Option<String>,
-    limit: limits::Chip,
     name: String,
     opens: Option<Kind>,
     open_ended: bool,
@@ -48,7 +48,6 @@ impl Chip {
             name: words.clone(),
             words,
             aside: None,
-            limit: limits::Chip::default(),
             opens: None,
             open_ended: false,
             signs_in: false,
@@ -63,7 +62,22 @@ impl Chip {
         }
     }
 
+    fn only_icon(id: &'static str, lead: Lead, name: String, kind: Kind) -> Self {
+        Self {
+            name,
+            opens: Some(kind),
+            ..Self::new(id, lead, String::new())
+        }
+    }
+
+    fn is_only_an_icon(&self) -> bool {
+        self.words.is_empty() && !self.open_ended
+    }
+
     fn width(&self, window: &Window) -> f32 {
+        if self.is_only_an_icon() {
+            return SQUARE;
+        }
         let gap = 7.;
         let mut parts = vec![];
         match self.lead {
@@ -77,16 +91,10 @@ impl Chip {
         if let Some(aside) = &self.aside {
             parts.push(text_width(aside, window));
         }
-        if self.limit.meter.is_some() {
-            parts.push(METER);
-        }
-        if let Some(words) = &self.limit.words {
-            parts.push(text_width(words, window));
-        }
         if self.open_ended {
             parts.push(12.);
         }
-        let edges = 18.;
+        let edges = 2. * PADDING + 2.;
         parts.iter().sum::<f32>() + gap * parts.len().saturating_sub(1) as f32 + edges
     }
 }
@@ -112,11 +120,6 @@ impl Shell {
         let profile = self
             .profile(cx)
             .and_then(|id| Some((id, hub.index.state.profiles.get(&id)?)));
-        let limit = self
-            .room_left(cx)
-            .map_or_else(limits::Chip::default, |(_, room)| {
-                limits::chip(&room, meh_client::now_ms())
-            });
         let choice = self.choice(cx).zip(self.profile(cx));
         let of = |(choice, profile): &(ModelChoice, ProfileId)| {
             let model = words::model(&hub.index, *profile, &choice.model);
@@ -153,14 +156,9 @@ impl Shell {
             let known = [
                 project,
                 profile.map(|(_, profile)| profile.name.clone()),
-                limit.words.clone(),
                 model,
             ];
             chip.name = known.into_iter().flatten().collect::<Vec<_>>().join(", ");
-            chip.limit = limits::Chip {
-                words: None,
-                ..limit
-            };
             return vec![chip];
         }
 
@@ -187,22 +185,24 @@ impl Shell {
             }
             chips.push(chip.opens(Kind::Computers));
         }
+        if let Some(device) = self.device(cx) {
+            let lead = Lead::Icon(logos::device(hub, device));
+            let name = compose::name(&hub.index, device);
+            chips.push(Chip::only_icon("where", lead, name, Kind::Device));
+        }
         match profile {
-            Some(_) if started && !limit.is_known => {}
+            Some((_, profile)) if started => {
+                let lead = Lead::Agent(profile.harness);
+                let name = profile.name.clone();
+                chips.push(Chip::only_icon("profile", lead, name, Kind::Profiles));
+            }
             Some((_, profile)) => {
                 let lead = Lead::Agent(profile.harness);
                 let mut chip = Chip::new("profile", lead, profile.name.clone());
-                chip.limit = limit;
-                if let Some(words) = &chip.limit.words {
-                    chip.name = format!("{}, {words}", chip.words);
-                }
                 if shorter(Fit::LogoForProfile) {
                     chip.words.clear();
-                    chip.limit.words = None;
                 }
-                chip.opens = Some(Kind::Profiles);
-                chip.open_ended = !started;
-                chips.push(chip);
+                chips.push(chip.opens(Kind::Profiles));
             }
             None if started => {}
             None if self.is_getting_agents_ready(cx) => {
@@ -249,21 +249,19 @@ impl Shell {
         self.spots.forget(&gone);
         chips
             .into_iter()
-            .enumerate()
-            .map(|(at, chip)| {
-                let has_ground = chip.open_ended || chip.signs_in;
-                let hangs = at == 0 && !has_ground;
-                self.render_chip(chip, cx)
-                    .when(hangs, |chip| chip.ml(-CHIP_PADDING))
-                    .into_any_element()
-            })
+            .map(|chip| self.render_chip(chip, cx).into_any_element())
             .collect()
     }
 
     fn render_chip(&self, chip: Chip, cx: &mut Context<Self>) -> Stateful<Div> {
         let look = look(cx);
+        let is_only_an_icon = chip.is_only_an_icon();
         let lead = match chip.lead {
             Lead::None => None,
+            Lead::Icon(name) if is_only_an_icon => {
+                let icon = ui::icon(name).size(ui::AGENT).text_color(look.code);
+                Some(icon.into_any_element())
+            }
             Lead::Icon(name) => Some(
                 ui::icon(name)
                     .size(px(13.))
@@ -275,6 +273,7 @@ impl Shell {
         let shortened = chip.name != chip.words;
         let tip = ui::tip(chip.name.clone(), &self.holes);
         let (open_ended, signs_in) = (chip.open_ended, chip.signs_in);
+        let has_ground = chip.opens.is_some() && !signs_in;
         let row = div()
             .id(chip.id)
             .relative()
@@ -282,13 +281,16 @@ impl Shell {
             .min_w_0()
             .items_center()
             .gap(px(7.))
-            .h(px(28.))
-            .px(CHIP_PADDING)
+            .h(px(SQUARE))
+            .map(|row| match is_only_an_icon {
+                true => row.flex_none().w(px(SQUARE)).justify_center(),
+                false => row.px(px(PADDING)),
+            })
             .rounded(px(6.))
             .text_size(px(13.))
             .ring(look.focus)
-            .when(open_ended, |row| row.bg(look.raise_2))
-            .when(!open_ended && !signs_in, |row| row.text_color(look.quiet))
+            .when(has_ground, |row| row.bg(look.raise_2))
+            .when(!has_ground && !signs_in, |row| row.text_color(look.quiet))
             .when(signs_in, |row| {
                 row.bg(look.text)
                     .text_color(look.ink)
@@ -302,21 +304,6 @@ impl Shell {
                 chip.aside
                     .map(|aside| div().flex_none().text_color(look.quiet).child(aside)),
             )
-            .children(
-                chip.limit
-                    .meter
-                    .map(|left| meter(left, METER, chip.limit.old, &look)),
-            )
-            .children(chip.limit.words.map(|words| {
-                div()
-                    .flex_none()
-                    .text_color(if chip.limit.old {
-                        look.faint
-                    } else {
-                        look.quiet
-                    })
-                    .child(words)
-            }))
             .when(open_ended, |row| {
                 row.child(
                     ui::icon("chevron-down")
@@ -368,7 +355,12 @@ impl Shell {
                     Lead::Agent(harness) => (None, Some(harness)),
                     Lead::None => (Some("cpu"), None),
                 };
-                let words = [Some(chip.words), chip.aside, chip.limit.words];
+                let words = if chip.words.is_empty() {
+                    chip.name
+                } else {
+                    chip.words
+                };
+                let words = [Some(words), chip.aside];
                 let line = Line {
                     icon,
                     harness,
@@ -392,110 +384,4 @@ impl Shell {
             })
             .collect()
     }
-
-    pub fn render_limits(&self, alone: bool, cx: &App) -> Option<AnyElement> {
-        let look = look(cx);
-        let id: ProfileId = self.profile(cx)?;
-        let hub = self.hub.read(cx);
-        let index = &hub.index;
-        let profile = index.state.profiles.get(&id)?;
-        if let (At::New(Some(project)), Some(on)) = (self.at, &self.composer.start.on)
-            && !compose::is_signed_in_at(index, project, id, on)
-        {
-            return None;
-        }
-        let now = meh_client::now_ms();
-        let past = hub.usage.known();
-        let readings = past.and_then(|past| past.readings.get(&id));
-        let limits = limits::limits(index, id, readings.map_or(&[], Vec::as_slice), now);
-        let spent = past.and_then(|past| usage::spent(index, &past.used, id, now));
-        let rows = limits.windows.into_iter().map(|window| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .text_size(px(12.))
-                .child(div().flex_none().w(px(86.)).truncate().child(window.name))
-                .child(meter(window.left.unwrap_or(0.), 64., window.old, &look))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_color(if window.old { look.faint } else { look.quiet })
-                        .child(window.words),
-                )
-        });
-        let small = |words: String| {
-            div()
-                .text_size(px(12.))
-                .line_height(relative(1.45))
-                .text_color(look.faint)
-                .child(words)
-        };
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(7.))
-                .px(px(9.))
-                .pt(px(8.))
-                .pb(px(9.))
-                .child(match alone {
-                    true => div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(ui::agent(profile.harness, &look))
-                        .child(
-                            div()
-                                .flex_none()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(profile.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(12.))
-                                .text_color(look.quiet)
-                                .child(words::account(profile.harness, &profile.account)),
-                        ),
-                    false => div()
-                        .truncate()
-                        .text_size(px(12.))
-                        .text_color(look.quiet)
-                        .child(format!("{}'s limits", profile.name)),
-                })
-                .children(rows)
-                .children(limits.pace.map(|pace| {
-                    div()
-                        .text_size(px(12.))
-                        .line_height(relative(1.45))
-                        .child(pace)
-                }))
-                .children(spent.map(|spent| {
-                    div()
-                        .text_size(px(12.))
-                        .text_color(look.quiet)
-                        .child(format!("{spent}."))
-                }))
-                .child(small(limits.about))
-                .into_any_element(),
-        )
-    }
-}
-
-pub fn meter(left: f64, width: f32, old: bool, look: &Look) -> Div {
-    let share = (left / 100.).clamp(0., 1.) as f32;
-    div()
-        .flex_none()
-        .w(px(width))
-        .h(px(4.))
-        .rounded_full()
-        .bg(look.raise_3)
-        .child(div().h_full().w(relative(share)).rounded_full().bg(if old {
-            look.faint
-        } else {
-            look.quiet
-        }))
 }
