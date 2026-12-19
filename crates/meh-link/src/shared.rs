@@ -174,6 +174,52 @@ impl State {
         self.share_connectors();
     }
 
+    pub fn apply_at(&mut self, op: Op, stamp: Stamp) {
+        if let Op::ExtensionKept { id, package: None } = &op {
+            self.extensions_gone.insert(id.clone(), stamp);
+        }
+        self.apply(op);
+    }
+
+    pub fn went_with_its_extension(&self, op: &Op, stamp: Stamp) -> bool {
+        let extension = match op {
+            Op::ExtensionKept { id, .. } => id,
+            Op::ProjectChoice { by, .. } => by,
+            _ => return false,
+        };
+        let gone = self.extensions_gone.get(extension);
+        gone.is_some_and(|gone| *gone >= stamp)
+    }
+
+    pub fn settle(&mut self, now_ms: u64) {
+        for device in self.devices.values_mut() {
+            if device.suspended.is_some() {
+                device.concerns.clear();
+            }
+        }
+        self.make_room_for_chats(now_ms);
+        self.share_connectors();
+    }
+
+    fn make_room_for_chats(&mut self, now_ms: u64) {
+        let groups: BTreeSet<_> = self.profiles.values().map(|it| it.group.clone()).collect();
+        let chats = self.chats().map(|id| self.projects[&id].group.clone());
+        let have_one: BTreeSet<_> = chats.collect();
+        for group in groups.difference(&have_one).cloned() {
+            let name = match &group {
+                Some(group) => format!("Chats in {group}"),
+                None => "Chats".to_owned(),
+            };
+            let room = Project {
+                name,
+                is_for_chats: true,
+                group,
+                ..Project::default()
+            };
+            self.projects.insert(ProjectId::made_at(now_ms), room);
+        }
+    }
+
     pub fn has(&self, op: &Op) -> bool {
         match op {
             Op::Device { device } => self.devices.contains_key(&device.id),
@@ -246,7 +292,7 @@ impl State {
         profiles.find(|(_, it)| is_of(it)).map(|(id, _)| *id)
     }
 
-    fn share_connectors(&mut self) {
+    pub fn share_connectors(&mut self) {
         let connectors = &self.connectors;
         for project in self.projects.values_mut() {
             let has = |connector: &Connector| shares(&project.group, &connector.group);
@@ -620,6 +666,34 @@ impl Signed {
         let signature = Bytes(key.sign(Purpose::Change, change.as_bytes()));
         Self { change, signature }
     }
+
+    pub fn by_a_member(
+        &self,
+        state: &State,
+        is_gone: impl Fn(DeviceId) -> bool,
+    ) -> Result<Change, Refused> {
+        let change = self.read()?;
+        let author = change.stamp.device;
+        let device = state.devices.get(&author);
+        if change.op.is_for_apps() && device.is_some_and(|it| it.kind == DeviceKind::Computer) {
+            return Err(Refused::OnlyApps);
+        }
+        match device {
+            Some(device) => self.is_by(device.key)?,
+            None if is_gone(author) => return Err(Refused::Removed),
+            None => return Err(Refused::NotAMember),
+        }
+        Ok(change)
+    }
+
+    fn read(&self) -> Result<Change, Refused> {
+        serde_json::from_str(&self.change).map_err(|_| Refused::Unreadable)
+    }
+
+    fn is_by(&self, key: PublicKey) -> Result<(), Refused> {
+        let its = key.verify(Purpose::Change, self.change.as_bytes(), &self.signature.0);
+        its.map_err(|_| Refused::BadSignature)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -872,8 +946,7 @@ impl Shared {
         now_ms: u64,
         a_computer_may: fn(&Op) -> bool,
     ) -> Result<Option<Change>, Refused> {
-        let change: Change =
-            serde_json::from_str(&signed.change).map_err(|_| Refused::Unreadable)?;
+        let change = signed.read()?;
         let author = change.stamp.device;
         let is_computer = |device: &Device| device.kind == DeviceKind::Computer;
         if !a_computer_may(&change.op) && self.state.devices.get(&author).is_some_and(is_computer) {
@@ -887,12 +960,7 @@ impl Shared {
             _ if self.is_gone(author) => return Err(Refused::Removed),
             _ => return Err(Refused::NotAMember),
         };
-        key.verify(
-            Purpose::Change,
-            signed.change.as_bytes(),
-            &signed.signature.0,
-        )
-        .map_err(|_| Refused::BadSignature)?;
+        signed.is_by(key)?;
         if let Op::Device { device } = &change.op
             && (self.is_gone(device.id) || self.state.devices.contains_key(&device.id))
         {
@@ -1808,5 +1876,59 @@ mod tests {
         assert!(!same_owner(api, "https://gitlab.com/acme/web"));
         assert!(!same_owner("/srv/api", "/srv/web"));
         assert!(!same_owner("github.com/api", "github.com/web"));
+    }
+
+    #[test]
+    fn each_group_a_profile_is_in_gets_one_place_for_chats() {
+        let mut state = State::default();
+        for (at, group) in [None, None, Some("Work")].into_iter().enumerate() {
+            let profile = Profile {
+                name: "Codex".to_owned(),
+                harness: Harness::Codex,
+                account: Account::key("sk-1234"),
+                group: group.map(str::to_owned),
+            };
+            let id = ProfileId::made_at(at as u64);
+            state.profiles.insert(id, profile);
+        }
+        state.settle(1);
+        let chats = state.chats().map(|id| &state.projects[&id]);
+        let chats: BTreeSet<_> = chats.map(|it| (&*it.name, it.group.as_deref())).collect();
+        let both = [("Chats", None), ("Chats in Work", Some("Work"))];
+        assert_eq!(chats, BTreeSet::from(both));
+        assert_eq!(state.real_projects().count(), 0);
+        for (id, profile) in &state.profiles {
+            let chats = state.chats_of(*id).unwrap();
+            assert_eq!(state.projects[&chats].group, profile.group);
+        }
+        let settled = state.clone();
+        state.settle(2);
+        assert_eq!(state, settled, "there's nothing left to settle");
+        let mut none = State::default();
+        none.settle(1);
+        assert_eq!(none, State::default());
+    }
+
+    #[test]
+    fn suspending_a_device_answers_what_was_asked_about_it() {
+        let id = DeviceId::made_at(1);
+        let mut state = State::default();
+        let device = Introduction {
+            id,
+            key: DeviceKey::generate().public(),
+            name: "gpu-01".into(),
+            kind: DeviceKind::Computer,
+        };
+        state.apply(Op::Device { device });
+        let its = |state: &State| state.devices[&id].concerns.len();
+        state.devices.get_mut(&id).unwrap().concerns = [(Concern::CopiedKey, 1)].into();
+        state.settle(1);
+        assert_eq!(its(&state), 1);
+        let suspended = state.devices[&id].suspended_at(2);
+        state.devices.get_mut(&id).unwrap().suspended = Some(suspended);
+        state.settle(3);
+        assert_eq!(its(&state), 0);
+        let why = state.devices[&id].suspended.unwrap().why;
+        assert_eq!(why, Some(Concern::CopiedKey), "that's still told");
     }
 }
