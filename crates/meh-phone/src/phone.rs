@@ -1109,35 +1109,8 @@ impl Actor {
             Ask::Blob { blob } => self.blob(id, blob),
             Ask::Frame { path } => self.frame(id, &path),
             Ask::Jump { typed } => {
-                let found: Vec<Value> = sidebar::jump(&self.board.index, &typed, now_ms())
-                    .into_iter()
-                    .map(|found| {
-                        let place = match found.place {
-                            sidebar::Place::Thread(thread) => json!({"thread": thread}),
-                            sidebar::Place::Project(project) => json!({"project": project}),
-                            sidebar::Place::NewThread => json!({"new_thread": true}),
-                            sidebar::Place::Settings(page) => json!({"settings": page.name()}),
-                            sidebar::Place::Profile(_) => json!({"usage": true}),
-                            sidebar::Place::Notifications => json!({"notifications": true}),
-                            _ => json!({"elsewhere": true}),
-                        };
-                        let summary = match found.place {
-                            sidebar::Place::Thread(thread) => {
-                                self.board.index.threads.get(&thread).map(|it| &it.summary)
-                            }
-                            _ => None,
-                        };
-                        json!({
-                            "place": place,
-                            "title": found.title,
-                            "detail": found.detail,
-                            "icon": found.place.icon(&self.board.index),
-                            "state": summary.map(|it| view::state(sidebar::State::of(it))),
-                            "working": summary.is_some_and(sidebar::State::is_working),
-                        })
-                    })
-                    .collect();
-                self.reply(id, Ok(Value::Array(found)));
+                let found = view::found(&self.board.index, &typed, now_ms());
+                self.reply(id, Ok(found));
             }
             Ask::Skills {
                 thread,

@@ -1,8 +1,6 @@
 use crate::{
-    find::{is_many, score},
-    project_name,
-    search::Typed,
-    skills,
+    find::is_many,
+    project_name, skills,
     system::{System, device_icon},
     words,
 };
@@ -437,13 +435,6 @@ pub fn archiving_stops(index: &Index, thread: ThreadId) -> Option<String> {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Found {
-    pub place: Place,
-    pub title: String,
-    pub detail: String,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     Thread(ThreadId),
@@ -517,100 +508,6 @@ impl Page {
             Self::Extensions => "Extensions",
         }
     }
-}
-
-pub fn jump(index: &Index, typed: &str, now: u64) -> Vec<Found> {
-    const MOST: usize = 50;
-    let read = Typed::read(index, typed);
-    let mut all: Vec<(u64, Found)> = vec![];
-    for (&id, listed) in &index.threads {
-        let summary = &listed.summary;
-        let project = project_name(index, listed.project);
-        let detail = match summary.archived {
-            Some(_) => format!("{project}, archived"),
-            None => format!("{project}, {}", words::ago(summary.last_active_ms, now)),
-        };
-        let found = Found {
-            place: Place::Thread(id),
-            title: summary.title.clone(),
-            detail,
-        };
-        all.push((
-            summary.last_active_ms / if summary.archived.is_some() { 1000 } else { 1 },
-            found,
-        ));
-    }
-    let mut add = |place, title: String, detail: &str| {
-        all.push((
-            0,
-            Found {
-                place,
-                title,
-                detail: detail.into(),
-            },
-        ));
-    };
-    if index.state.chats().next().is_some() {
-        add(Place::NewChat, "New chat".into(), "");
-    }
-    for (&id, project) in index.state.real_projects() {
-        add(
-            Place::Project(id),
-            format!("New thread in {}", project.name),
-            "",
-        );
-        add(
-            Place::ProjectSettings(id),
-            format!("{} settings", project.name),
-            "",
-        );
-    }
-    add(Place::NewThread, "New thread".into(), "");
-    add(Place::Notifications, "Notifications".into(), "");
-    add(Place::AddProject, "Add a project".into(), "");
-    add(Place::NewProject, "New project".into(), "");
-    add(Place::AddComputer, "Add a device".into(), "");
-    add(Place::Keys, "Keyboard shortcuts".into(), "");
-    for &id in index.workers.keys() {
-        if let Some(device) = index.state.devices.get(&id) {
-            add(Place::Device(id), device.name.clone(), "Device");
-        }
-    }
-    for (&id, connector) in &index.state.connectors {
-        add(Place::Connector(id), connector.name.clone(), "Connector");
-    }
-    for it in skills::repositories(index) {
-        add(Place::Skills(it.id), it.name, "Skills");
-    }
-    for (&id, profile) in &index.state.profiles {
-        let detail = "Profile, limits and usage";
-        add(Place::Profile(id), profile.name.clone(), detail);
-    }
-    for page in Page::ALL {
-        add(
-            Place::Settings(page),
-            format!("{} settings", page.name()),
-            "",
-        );
-    }
-
-    let mut matches: Vec<_> = all
-        .into_iter()
-        .filter(|(_, found)| read.can_list(index, found.place))
-        .filter_map(|(recent, found)| {
-            Some((
-                score(&read.words, &found.title, &found.detail)?,
-                recent,
-                found,
-            ))
-        })
-        .collect();
-    matches.sort_by_key(|found| std::cmp::Reverse((found.0, found.1)));
-    matches
-        .into_iter()
-        .map(|(_, _, found)| found)
-        .take(MOST)
-        .collect()
 }
 
 #[cfg(test)]
@@ -1435,32 +1332,5 @@ pub(crate) mod tests {
         let say = |besides| need_you(&bench.index, besides);
         assert_eq!(say(None).unwrap(), "1 needs you");
         assert_eq!(say(Some(late)), None);
-    }
-
-    #[test]
-    fn jump_finds_threads_projects_and_settings() {
-        let mut bench = Bench::new();
-        let race = bench.thread("Fix token refresh race", |s| s.last_active_ms = 5);
-        bench.thread("Refactor", |s| s.last_active_ms = 9);
-        let places = |typed: &str| -> Vec<Place> {
-            jump(&bench.index, typed, 10)
-                .into_iter()
-                .map(|found| found.place)
-                .collect()
-        };
-        assert_eq!(places("race tok"), [Place::Thread(race)]);
-        assert_eq!(places("devices")[0], Place::Settings(Page::Devices));
-        assert_eq!(
-            places("api-server settings")[0],
-            Place::ProjectSettings(bench.project)
-        );
-        assert_eq!(places("usage"), []);
-        assert_eq!(places("zebra"), []);
-        assert_eq!(places("in:api race"), [Place::Thread(race)]);
-        assert_eq!(
-            jump(&bench.index, "", 10)[0].title,
-            "Refactor",
-            "most recent first"
-        );
     }
 }

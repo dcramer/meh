@@ -1,7 +1,7 @@
 use crate::{
     chips,
     hub::Hub,
-    jump::Search,
+    jump::{self, Search},
     keys,
     look::look,
     names::{self, Named as _},
@@ -13,20 +13,19 @@ use crate::{
 };
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    component::input::{Input, InputState},
-    *,
-};
+use gpui_kit::{component::input::InputState, *};
 use meh_client::find::{is_many, score};
 use meh_client::link::Asked;
 use meh_client::pleasantries::{Moment, say};
-use meh_client::sidebar::State;
+use meh_client::{
+    search::Quoted,
+    sidebar::{Place, State},
+};
 use meh_extensions::Extension;
 use meh_proto::{id::ThreadId, profile::Harness};
 use std::{
     cell::Cell,
     cmp::Reverse,
-    ops::Range,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -70,10 +69,11 @@ pub enum Sits {
     Below,
 }
 
-#[derive(Clone)]
-pub struct Quote {
-    pub line: String,
-    pub found: Vec<Range<usize>>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    Short,
+    Tall,
+    BesidePreview,
 }
 
 #[derive(Clone, Default)]
@@ -83,8 +83,11 @@ pub struct Line {
     pub mark: Option<(State, bool)>,
     pub title: String,
     pub detail: String,
-    pub quote: Option<Quote>,
+    pub said: Option<Quoted>,
     pub right: String,
+    pub age: String,
+    pub is_over: bool,
+    pub place: Option<Place>,
     pub meters: Vec<(String, f64, bool)>,
     pub off: bool,
     pub danger: bool,
@@ -176,9 +179,7 @@ impl Line {
     }
 
     pub fn is_same(&self, other: &Self) -> bool {
-        self.title == other.title
-            && self.detail == other.detail
-            && self.quote.is_some() == other.quote.is_some()
+        self.title == other.title && self.detail == other.detail && self.place == other.place
     }
 
     fn can_be_chosen(&self) -> bool {
@@ -409,8 +410,8 @@ impl Shell {
             list.chosen = at;
             list.inside = None;
             list.pointed = None;
-            list.scroll
-                .scroll_to_item(if at == NOTHING { 0 } else { at });
+            let is_first = at <= 1 || at == NOTHING;
+            list.scroll.scroll_to_item(if is_first { 0 } else { at });
         }
     }
 
@@ -1002,7 +1003,7 @@ impl Shell {
         let size = window.viewport_size();
         let rows = line.inside.iter().enumerate().map(|(at, line)| {
             let chosen = inside.chosen == Some(at);
-            self.render_line(Level::Inside, at, line, chosen, false, cx)
+            self.render_line(Level::Inside, at, line, chosen, Shape::Short, cx)
         });
         let rows = scrolling(
             "lines-inside",
@@ -1034,9 +1035,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let size = window.viewport_size();
+        let has_preview = matches!(list.kind, Kind::Jump) && jump::has_room_beside(size.width);
         let (width, most) = match list.kind {
             Kind::Menu { .. } => (ui::MENU, px(420.)),
-            Kind::Jump => (px(560.), px(400.)),
+            Kind::Jump if has_preview => (px(760.), px(440.)),
+            Kind::Jump => (px(560.), px(420.)),
             Kind::Keys => (px(400.), px(560.)),
             Kind::Profiles => (px(400.), px(420.)),
             Kind::Projects | Kind::Computers => (px(340.), px(420.)),
@@ -1054,6 +1057,11 @@ impl Shell {
             }
         };
         let tall = matches!(list.kind, Kind::Profiles | Kind::Listeners);
+        let shape = match tall {
+            true => Shape::Tall,
+            false if has_preview => Shape::BesidePreview,
+            false => Shape::Short,
+        };
         let typed = list.field.as_ref().map(|field| field.read(cx).value());
         let is_searching = typed.is_some_and(|typed| !typed.trim().is_empty());
         let most = match list.kind {
@@ -1076,19 +1084,20 @@ impl Shell {
             .enumerate()
             .map(|(at, line)| {
                 let chosen = at == list.chosen;
-                self.render_line(Level::List, at, line, chosen, tall, cx)
+                self.render_line(Level::List, at, line, chosen, shape, cx)
             })
             .collect();
         let above = lines.iter().take_while(|line| line.sits == Sits::InTheList);
         let below = rows.split_off(above.count());
         let nothing_found = rows.is_empty() && list.field.is_some();
-        let rows = scrolling(
-            "lines",
-            rows,
-            &list.scroll,
-            most.min(size.height * share),
-            px(0.),
-        );
+        let most = most.min(size.height * share);
+        let rows = scrolling("lines", rows, &list.scroll, most, px(0.));
+        let preview = lines.get(list.chosen).filter(|_| has_preview);
+        let preview = preview.and_then(|line| line.place);
+        let rows = match preview {
+            Some(place) => self.render_beside_preview(rows, place, most, cx),
+            None => rows,
+        };
         let box_ = ui::popup(cx)
             .key_context(if list.field.is_some() {
                 "List Searched"
@@ -1107,17 +1116,19 @@ impl Shell {
             .when_some(list.field.as_ref(), |popup, field| {
                 popup.child(div().px(px(5.)).py(px(3.)).child(match boxed {
                     true => ui::input(field).into_any_element(),
-                    false => Input::new(field).appearance(false).into_any_element(),
+                    false => jump::render_field(field, cx),
                 }))
             })
             .child(rows)
             .when(nothing_found, |popup| {
+                let is_searching = list.search.as_ref().is_some_and(|its| !its.is_done());
                 let words = match &list.search {
-                    Some(search) if !search.is_done() => "Searching…",
+                    Some(_) if is_searching => "Searching…",
                     Some(_) => "No matches.",
                     None => say(Moment::NothingFound, meh_client::now_ms()),
                 };
-                popup.child(ui::quiet(words, cx).p(px(9.)))
+                let words = ui::quiet(words, cx).p(px(9.));
+                popup.child(words.when(has_preview && is_searching, |words| words.h(most)))
             })
             .children(below)
             .when(matches!(list.kind, Kind::Models), |popup| {
@@ -1173,9 +1184,12 @@ impl Shell {
         at: usize,
         line: &Line,
         chosen: bool,
-        tall: bool,
+        shape: Shape,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let tall = shape == Shape::Tall;
+        let said = line.said.as_ref();
+        let said = said.filter(|_| shape != Shape::BesidePreview);
         let look = look(cx);
         if !line.can_be_chosen() {
             if line.note {
@@ -1219,6 +1233,8 @@ impl Shell {
             look.failed
         } else if line.off {
             look.faint
+        } else if line.is_over && !chosen {
+            look.quiet
         } else {
             look.text
         };
@@ -1248,7 +1264,7 @@ impl Shell {
                 .h(px(22.))
                 .child(lead)
         });
-        let two = line.quote.is_some() || tall && !line.detail.is_empty();
+        let two = said.is_some() || tall && !line.detail.is_empty();
         let words = if line.note {
             div()
                 .flex_1()
@@ -1257,26 +1273,19 @@ impl Shell {
                 .text_size(px(12.))
                 .line_height(relative(1.45))
                 .child(line.title.clone())
-        } else if let Some(quote) = &line.quote {
-            let found = HighlightStyle {
-                color: Some(look.text.into()),
-                font_weight: Some(FontWeight::MEDIUM),
-                ..HighlightStyle::default()
-            };
-            let found = quote.found.iter().map(|at| (at.clone(), found));
-            let quoted = StyledText::new(quote.line.clone()).with_highlights(found);
+        } else if let Some(said) = said {
             div()
                 .flex_1()
                 .min_w_0()
                 .child(div().truncate().text_color(title).child(line.title.clone()))
-                .child(
-                    div()
-                        .truncate()
-                        .text_color(look.quiet)
-                        .text_size(px(12.))
-                        .line_height(relative(1.4))
-                        .child(quoted),
-                )
+                .child(jump::render_said_in_a_row(said, &look))
+        } else if line.detail.is_empty() && !tall {
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(title)
+                .child(line.title.clone())
         } else if tall {
             div()
                 .flex_1()
@@ -1336,6 +1345,8 @@ impl Shell {
                 hint.child(shown).into_any_element()
             })
         };
+        let has_room = shape != Shape::BesidePreview || line.age.is_empty();
+        let has_right = has_room && !line.right.is_empty();
         let run = line.then.clone();
         let id = match level {
             Level::List => ("line", at),
@@ -1378,7 +1389,7 @@ impl Shell {
                 });
                 row.child(div().flex_none().flex().flex_col().children(each))
             })
-            .when(!line.right.is_empty(), |row| {
+            .when(has_right, |row| {
                 row.child(
                     div()
                         .flex_none()
@@ -1387,6 +1398,17 @@ impl Shell {
                         .text_color(if line.off { look.faint } else { look.quiet })
                         .text_size(px(12.))
                         .child(line.right.clone()),
+                )
+            })
+            .when(!line.age.is_empty(), |row| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .min_w(px(46.))
+                        .text_right()
+                        .text_color(look.quiet)
+                        .text_size(px(12.))
+                        .child(line.age.clone()),
                 )
             })
             .children(tail.map(|tail| {

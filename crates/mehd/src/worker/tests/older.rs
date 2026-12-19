@@ -32,7 +32,8 @@ fn old_rows(summary: &str, local: &str, log: &[&str], inbox: &str) -> Kept {
         db.execute(inbox, [t.to_string()]).unwrap();
     }
     db.execute_batch(
-        "DROP INDEX one_thread_to_a_port;
+        "ALTER TABLE said DROP COLUMN by;
+         DROP INDEX one_thread_to_a_port;
          DROP TABLE pull_requests;
          DROP TABLE connector_calls;
          DROP TABLE connector_days;

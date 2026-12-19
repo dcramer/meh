@@ -1,0 +1,252 @@
+use super::{Looking, Quoted, Typed};
+use crate::{
+    find::score,
+    project_name,
+    sidebar::{Page, Place, State},
+    skills, words,
+};
+use meh_link::api::{Index, Listed};
+use meh_proto::id::ThreadId;
+use std::{cmp::Reverse, collections::BTreeSet};
+
+const MOST_THREADS: usize = 8;
+const MOST_PLACES: usize = 5;
+const MOST_IN_A_PROJECT: usize = 50;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    pub name: &'static str,
+    pub found: Vec<Found>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Found {
+    pub place: Place,
+    pub title: String,
+    pub icon: Option<&'static str>,
+    pub is: Is,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Is {
+    Thread(Thread),
+    Elsewhere { kind: &'static str },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Thread {
+    pub project: String,
+    pub age: String,
+    pub is_archived: bool,
+    pub mark: (State, bool),
+    pub said: Option<Quoted>,
+}
+
+struct Match {
+    score: u32,
+    recent: (bool, u64),
+    found: Found,
+}
+
+pub fn groups(index: &Index, typed: &str, looking: &Looking, now: u64) -> Vec<Group> {
+    if typed.trim().is_empty() {
+        return before_you_type(index, now);
+    }
+    let read = Typed::read(index, typed);
+    let most = match read.words.is_empty() {
+        true => MOST_IN_A_PROJECT,
+        false => MOST_THREADS,
+    };
+    let threads = best(threads_named(index, &read, now), most);
+    let places = best(places_named(index, &read), MOST_PLACES);
+    let listed: BTreeSet<_> = threads
+        .iter()
+        .filter_map(|its| thread(&its.found))
+        .collect();
+    let said = looking.said(index, &listed, now);
+    let score = |of: &[Match]| of.first().map(|its| its.score);
+    let mut groups = [("Threads", threads), ("Go to", places)];
+    if score(&groups[1].1) > score(&groups[0].1) {
+        groups.reverse();
+    }
+    let named = groups.map(|(name, matches)| Group {
+        name,
+        found: matches.into_iter().map(|its| its.found).collect(),
+    });
+    let said = Group {
+        name: "In the conversation",
+        found: said,
+    };
+    let all = named.into_iter().chain([said]);
+    all.filter(|group| !group.found.is_empty()).collect()
+}
+
+fn before_you_type(index: &Index, now: u64) -> Vec<Group> {
+    let open = index.threads.iter();
+    let mut open: Vec<_> = open
+        .filter(|(_, listed)| listed.summary.archived.is_none())
+        .collect();
+    open.sort_unstable_by_key(|(id, listed)| Reverse((listed.summary.last_active_ms, **id)));
+    let recent = open.into_iter().take(MOST_THREADS);
+    let recent = recent.map(|(id, listed)| found_thread(index, *id, listed, None, now));
+    let has_chats = index.state.chats().next().is_some();
+    let places = [
+        Some(Place::NewThread),
+        has_chats.then_some(Place::NewChat),
+        Some(Place::Notifications),
+        Some(Place::AddComputer),
+        Some(Place::Keys),
+    ];
+    let places = places.into_iter().flatten();
+    let groups = [
+        Group {
+            name: "Recent",
+            found: recent.collect(),
+        },
+        Group {
+            name: "Go to",
+            found: places.map(|place| elsewhere(index, place, "")).collect(),
+        },
+    ];
+    let groups = groups.into_iter();
+    groups.filter(|group| !group.found.is_empty()).collect()
+}
+
+fn best(mut matches: Vec<Match>, most: usize) -> Vec<Match> {
+    matches.sort_by_key(|its| Reverse((its.score, its.recent)));
+    matches.truncate(most);
+    matches
+}
+
+fn threads_named(index: &Index, read: &Typed, now: u64) -> Vec<Match> {
+    let matches = index.threads.iter().filter_map(|(&id, listed)| {
+        if !read.can_list(index, Place::Thread(id)) {
+            return None;
+        }
+        let summary = &listed.summary;
+        let is_open = summary.archived.is_none();
+        let state = if is_open { "" } else { "archived" };
+        let mut words = read.words.split_whitespace();
+        let names_it = |word| score(word, &summary.title, state).is_some();
+        if !read.words.is_empty() && !words.any(names_it) {
+            return None;
+        }
+        let also = format!("{} {state}", project_name(index, listed.project));
+        Some(Match {
+            score: score(&read.words, &summary.title, &also)?,
+            recent: (is_open, summary.last_active_ms),
+            found: found_thread(index, id, listed, None, now),
+        })
+    });
+    matches.collect()
+}
+
+pub(super) fn found_thread(
+    index: &Index,
+    id: ThreadId,
+    listed: &Listed,
+    said: Option<Quoted>,
+    now: u64,
+) -> Found {
+    let summary = &listed.summary;
+    let is_archived = summary.archived.is_some();
+    Found {
+        place: Place::Thread(id),
+        title: summary.title.clone(),
+        icon: is_archived.then_some("archive"),
+        is: Is::Thread(Thread {
+            project: project_name(index, listed.project),
+            age: words::age(summary.last_active_ms, now),
+            is_archived,
+            mark: (State::of(summary), State::is_working(summary)),
+            said,
+        }),
+    }
+}
+
+fn thread(found: &Found) -> Option<ThreadId> {
+    match found.place {
+        Place::Thread(thread) => Some(thread),
+        _ => None,
+    }
+}
+
+fn elsewhere(index: &Index, place: Place, kind: &'static str) -> Found {
+    Found {
+        place,
+        title: name(index, place),
+        icon: place.icon(index),
+        is: Is::Elsewhere { kind },
+    }
+}
+
+fn places_named(index: &Index, read: &Typed) -> Vec<Match> {
+    let state = &index.state;
+    let plain = |place| (place, "", "");
+    let chat = state.chats().next().map(|_| Place::NewChat);
+    let projects = state.real_projects();
+    let projects = projects.flat_map(|(&id, _)| [Place::Project(id), Place::ProjectSettings(id)]);
+    let doing = [
+        Place::NewThread,
+        Place::Notifications,
+        Place::AddProject,
+        Place::NewProject,
+        Place::AddComputer,
+        Place::Keys,
+    ];
+    let devices = index.workers.keys().copied();
+    let devices = devices.filter(|id| state.devices.contains_key(id));
+    let devices = devices.map(|id| (Place::Device(id), "Device", ""));
+    let connectors = state.connectors.keys().copied();
+    let connectors = connectors.map(|id| (Place::Connector(id), "Connector", ""));
+    let skills = skills::repositories(index).into_iter();
+    let skills = skills.map(|it| (Place::Skills(it.id), "Skills", ""));
+    let profiles = state.profiles.keys().copied();
+    let profiles = profiles.map(|id| (Place::Profile(id), "Profile", "limits usage"));
+    let all = chat.into_iter().chain(projects).chain(doing).map(plain);
+    let all = all.chain(devices).chain(connectors).chain(skills);
+    let all = all
+        .chain(profiles)
+        .chain(Page::ALL.map(Place::Settings).map(plain));
+    let listed = all.filter(|(place, ..)| read.can_list(index, *place));
+    let matches = listed.filter_map(|(place, kind, also)| {
+        let found = elsewhere(index, place, kind);
+        Some(Match {
+            score: score(&read.words, &found.title, &format!("{kind} {also}"))?,
+            recent: (false, 0),
+            found,
+        })
+    });
+    matches.collect()
+}
+
+pub(super) fn name(index: &Index, place: Place) -> String {
+    let state = &index.state;
+    match place {
+        Place::Thread(id) => {
+            let listed = index.threads.get(&id);
+            listed.map_or_else(String::new, |its| its.summary.title.clone())
+        }
+        Place::Project(id) => format!("New thread in {}", project_name(index, id)),
+        Place::ProjectSettings(id) => format!("{} settings", project_name(index, id)),
+        Place::NewThread => "New thread".into(),
+        Place::NewChat => "New chat".into(),
+        Place::Notifications => "Notifications".into(),
+        Place::AddProject => "Add a project".into(),
+        Place::NewProject => "New project".into(),
+        Place::AddComputer => "Add a device".into(),
+        Place::Keys => "Keyboard shortcuts".into(),
+        Place::Settings(page) => format!("{} settings", page.name()),
+        Place::Device(id) => named(state.devices.get(&id).map(|its| &its.name)),
+        Place::Connector(id) => named(state.connectors.get(&id).map(|its| &its.name)),
+        Place::Profile(id) => named(state.profiles.get(&id).map(|its| &its.name)),
+        Place::Skills(id) => named(skills::repository(index, id).map(|its| its.name).as_ref()),
+    }
+}
+
+fn named(name: Option<&String>) -> String {
+    name.cloned().unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests;

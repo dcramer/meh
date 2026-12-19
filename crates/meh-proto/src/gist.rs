@@ -124,7 +124,7 @@ pub fn unmarked(line: &str) -> &str {
     numbered.or(bullet).unwrap_or(line).trim_start()
 }
 
-fn plain(text: &str) -> String {
+pub fn plain(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
     while let Some(at) = rest.find('[') {

@@ -1,21 +1,28 @@
+mod preview;
+
+pub use preview::{has_room_beside, render_said_in_a_row};
+
 use crate::{
-    logos,
-    over::{Kind, Line, Over, Quote, Sits, next},
+    NewThread, ShowKeys, keys, logos,
+    look::look,
+    over::{Kind, Line, Over, Sits, next, then},
     shell::{At, Shell},
-    ui::sentence,
+    ui::{self, sentence},
 };
-use gpui_kit::{App, Context, Task, Window};
+use gpui_kit::{
+    component::input::{Input, InputState},
+    *,
+};
 use meh_client::{
     opening::{Opening, Screen},
-    search::{Looking, Said, Typed},
-    sidebar::{self, Place, State},
+    search::{Found, Is, Looking, Quoted, Typed, groups},
+    sidebar::Place,
 };
 use meh_link::{client::ClientError, search::Results};
 use meh_proto::id::ThreadId;
 use std::time::Duration;
 
 const TYPING_RESTS: Duration = Duration::from_millis(120);
-const MOST_TITLES: usize = 8;
 
 pub struct Search {
     looking: Looking,
@@ -110,94 +117,120 @@ impl Shell {
         cx.notify();
     }
 
-    fn go_to_said(&mut self, said: &Said, window: &mut Window, cx: &mut Context<Self>) {
-        self.go(At::Thread(said.thread), window, cx);
+    fn go_to_said(
+        &mut self,
+        thread: ThreadId,
+        said: &Quoted,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.go(At::Thread(thread), window, cx);
         self.page.update(cx, |page, _| {
-            page.find(said.thread, said.seq, said.words());
+            page.find(thread, said.seq, said.words());
         });
     }
 
-    fn said_lines(&self, titles: &[ThreadId], cx: &App) -> Vec<Line> {
-        let Some(Over::List(list)) = &self.over else {
-            return vec![];
-        };
-        let Some(search) = &list.search else {
-            return vec![];
-        };
-        let index = &self.hub.read(cx).index;
-        let mut lines: Vec<_> = search
-            .looking
-            .said(index, titles, meh_client::now_ms())
-            .into_iter()
-            .map(|said| Line {
-                mark: Some(said.mark),
-                right: said.about.clone(),
-                quote: Some(Quote {
-                    line: said.line.clone(),
-                    found: said.found.clone(),
-                }),
-                ..Line::new(said.title.clone(), move |shell, window, cx| {
-                    shell.go_to_said(&said, window, cx);
-                })
-            })
-            .collect();
-        if !lines.is_empty() {
-            lines.insert(0, Line::heading("In your threads"));
+    fn go_to_found(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
+        match place {
+            Place::Thread(thread) => self.go(At::Thread(thread), window, cx),
+            Place::Project(project) => self.go(At::New(Some(project)), window, cx),
+            Place::NewThread => self.new_thread(window, cx),
+            Place::NewChat => self.new_chat(window, cx),
+            Place::Notifications => self.go(At::Notifications, window, cx),
+            Place::AddProject => self.add_project(window, cx),
+            Place::NewProject => self.new_project(window, cx),
+            Place::AddComputer => self.add_computer(window, cx),
+            Place::Keys => self.show_keys(window, cx),
+            Place::Profile(id) => self.go(At::Profile(id), window, cx),
+            Place::Connector(id) => self.go(At::Connector(id), window, cx),
+            Place::Skills(id) => self.go(At::Skills(id), window, cx),
+            Place::Device(id) => self.go(At::Device(id), window, cx),
+            Place::Settings(page) => self.go(At::Settings(page), window, cx),
+            Place::ProjectSettings(project) => self.go(At::Project(project), window, cx),
         }
-        let note = search.trouble.clone();
-        let note = note.or_else(|| search.looking.not_searched(index));
+    }
+
+    fn looking(&self) -> Option<&Search> {
+        match &self.over {
+            Some(Over::List(list)) => list.search.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub fn jump_lines(&self, typed: &str, cx: &App) -> Vec<Line> {
+        let index = &self.hub.read(cx).index;
+        let search = self.looking();
+        let nothing = Looking::default();
+        let looking = search.map_or(&nothing, |search| &search.looking);
+        let groups = groups(index, typed, looking, meh_client::now_ms());
+        let lines = groups.into_iter().flat_map(|group| {
+            let found = group.found.into_iter();
+            let found = found.map(|found| self.found_line(found, cx));
+            [Line::heading(group.name)].into_iter().chain(found)
+        });
+        let mut lines: Vec<_> = lines.collect();
+        let trouble = search.and_then(|search| search.trouble.clone());
+        let note = trouble.or_else(|| looking.not_searched(index));
         lines.extend(note.map(|note| Line::note(note).sits(Sits::Below)));
         lines
     }
 
-    pub fn jump_lines(&self, typed: &str, cx: &App) -> Vec<Line> {
-        let hub = self.hub.read(cx);
-        let index = &hub.index;
-        let mut found = sidebar::jump(index, typed, meh_client::now_ms());
-        if Typed::read(index, typed).search().is_some() {
-            found.truncate(MOST_TITLES);
-        }
-        let threads = found.iter().filter_map(|found| match found.place {
-            Place::Thread(thread) => Some(thread),
-            _ => None,
-        });
-        let threads: Vec<_> = threads.collect();
-        let titles = found.into_iter().map(|found| {
-            let place = found.place;
-            let mark = match place {
-                Place::Thread(thread) => index.threads.get(&thread).map(|listed| {
-                    let summary = &listed.summary;
-                    (State::of(summary), State::is_working(summary))
-                }),
-                _ => None,
-            };
-            let icon = match place {
-                Place::Device(id) => Some(logos::device(hub, id)),
-                _ => place.icon(index),
-            };
-            Line {
-                icon,
-                mark,
-                detail: found.detail,
-                ..Line::new(found.title, move |shell, window, cx| match place {
-                    Place::Thread(thread) => shell.go(At::Thread(thread), window, cx),
-                    Place::Project(project) => shell.go(At::New(Some(project)), window, cx),
-                    Place::NewThread => shell.new_thread(window, cx),
-                    Place::NewChat => shell.new_chat(window, cx),
-                    Place::Notifications => shell.go(At::Notifications, window, cx),
-                    Place::AddProject => shell.add_project(window, cx),
-                    Place::NewProject => shell.new_project(window, cx),
-                    Place::AddComputer => shell.add_computer(window, cx),
-                    Place::Keys => shell.show_keys(window, cx),
-                    Place::Profile(id) => shell.go(At::Profile(id), window, cx),
-                    Place::Connector(id) => shell.go(At::Connector(id), window, cx),
-                    Place::Skills(id) => shell.go(At::Skills(id), window, cx),
-                    Place::Device(id) => shell.go(At::Device(id), window, cx),
-                    Place::Settings(page) => shell.go(At::Settings(page), window, cx),
-                    Place::ProjectSettings(project) => shell.go(At::Project(project), window, cx),
-                })
+    fn found_line(&self, found: Found, cx: &App) -> Line {
+        let place = found.place;
+        let icon = match place {
+            Place::Device(id) => Some(logos::device(self.hub.read(cx), id)),
+            _ => found.icon,
+        };
+        let line = Line {
+            icon,
+            place: Some(place),
+            ..Line::new(found.title, move |shell, window, cx| {
+                shell.go_to_found(place, window, cx);
+            })
+        };
+        let its = match found.is {
+            Is::Elsewhere { kind } => {
+                let right = shortcut(place).unwrap_or_else(|| kind.to_owned());
+                return Line { right, ..line };
             }
-        });
-        titles.chain(self.said_lines(&threads, cx)).collect()
+            Is::Thread(its) => its,
+        };
+        let line = Line {
+            mark: Some(its.mark),
+            right: its.project,
+            age: its.age,
+            is_over: its.is_archived,
+            said: its.said.clone(),
+            ..line
+        };
+        match (place, its.said) {
+            (Place::Thread(thread), Some(said)) => Line {
+                then: Some(then(move |shell, window, cx| {
+                    shell.go_to_said(thread, &said, window, cx);
+                })),
+                ..line
+            },
+            _ => line,
+        }
+    }
+}
+
+pub fn render_field(field: &Entity<InputState>, cx: &App) -> AnyElement {
+    let icon = ui::icon("search").size(px(15.));
+    let icon = icon.text_color(look(cx).quiet);
+    div()
+        .flex()
+        .items_center()
+        .pl(px(5.))
+        .child(icon)
+        .child(Input::new(field).appearance(false))
+        .into_any_element()
+}
+
+fn shortcut(place: Place) -> Option<String> {
+    match place {
+        Place::NewThread => Some(keys::that(&NewThread)),
+        Place::Keys => Some(keys::that(&ShowKeys)),
+        _ => None,
     }
 }

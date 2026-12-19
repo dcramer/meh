@@ -2,7 +2,7 @@ use meh_client::{
     notifications::{self, History},
     now_ms,
     pleasantries::{Moment, say},
-    project_name, sidebar,
+    project_name, search, sidebar,
     system::{System, device_icon},
 };
 use meh_link::{api::Index, shared::Where};
@@ -36,6 +36,43 @@ pub fn place_icon(index: &Index, on: &Where) -> &'static str {
     match on {
         Where::Computer { id } => icon(index, *id),
         Where::Anywhere | Where::Tag { .. } => "globe",
+    }
+}
+
+pub fn found(index: &Index, typed: &str, now: u64) -> Value {
+    let groups = search::groups(index, typed, &search::Looking::default(), now);
+    let groups = groups.into_iter().map(|group| {
+        let found = group.found.into_iter().map(one_found);
+        json!({"name": group.name, "found": found.collect::<Vec<_>>()})
+    });
+    groups.collect()
+}
+
+fn one_found(found: search::Found) -> Value {
+    let place = match found.place {
+        sidebar::Place::Thread(thread) => json!({"thread": thread}),
+        sidebar::Place::Project(project) => json!({"project": project}),
+        sidebar::Place::NewThread => json!({"new_thread": true}),
+        sidebar::Place::Settings(page) => json!({"settings": page.name()}),
+        sidebar::Place::Profile(_) => json!({"usage": true}),
+        sidebar::Place::Notifications => json!({"notifications": true}),
+        _ => json!({"elsewhere": true}),
+    };
+    let (title, icon) = (found.title, found.icon);
+    match found.is {
+        search::Is::Elsewhere { kind } => {
+            json!({"place": place, "title": title, "icon": icon, "detail": kind})
+        }
+        search::Is::Thread(its) => json!({
+            "place": place,
+            "title": title,
+            "icon": icon,
+            "detail": its.project,
+            "age": its.age,
+            "archived": its.is_archived,
+            "state": state(its.mark.0),
+            "working": its.mark.1,
+        }),
     }
 }
 
@@ -249,10 +286,32 @@ mod tests {
     }
 
     #[test]
+    fn an_archived_thread_that_was_found_has_its_icon_and_its_age() {
+        let project = ProjectId::made_at(1);
+        let mut index = Index::default();
+        let mut old = thread(project, "Fix the token", None, false);
+        old.summary.archived = Some(meh_proto::event::Archived::ByHand);
+        old.summary.last_active_ms = 0;
+        let id = ThreadId::made_at(1);
+        index.threads.insert(id, old);
+        let day = 24 * 60 * 60 * 1000;
+        let view = found(&index, "token", 3 * day);
+        assert_eq!(view[0]["name"], "Threads");
+        let its = &view[0]["found"][0];
+        assert_eq!(its["place"]["thread"], json!(id));
+        assert_eq!(
+            (&its["icon"], &its["age"]),
+            (&json!("archive"), &json!("3d"))
+        );
+        assert_eq!(its["archived"], true);
+    }
+
+    #[test]
     fn the_phone_has_every_icon_it_is_told_to_draw() {
         let index = Index::default();
-        let found = sidebar::jump(&index, "e", 0);
-        let places = found.iter().filter_map(|found| found.place.icon(&index));
+        let groups = search::groups(&index, "e", &search::Looking::default(), 0);
+        let found = groups.iter().flat_map(|group| &group.found);
+        let places = found.filter_map(|found| found.icon);
         let systems = System::ALL.map(System::icon);
         let devices = [
             "smartphone",
@@ -264,6 +323,7 @@ mod tests {
             "bell",
             "check",
             "check-check",
+            "archive",
             "archive-restore",
             "circle-dot",
             "chevron-left",

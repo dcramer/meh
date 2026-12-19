@@ -1,14 +1,16 @@
-use crate::{
-    project_name,
-    sidebar::{Place, State},
-    words,
-};
+mod preview;
+mod results;
+
+use crate::{sidebar::Place, words};
 use meh_link::{
-    api::Index,
-    search::{Hit, Results, Search, Searched},
+    api::{Index, Listed},
+    search::{By, Hit, Results, Search, Searched, Words},
 };
 use meh_proto::id::{ProjectId, ThreadId};
-use std::{collections::BTreeSet, ops::Range};
+pub use preview::{Near, Preview, preview};
+use results::found_thread;
+pub use results::{Found, Group, Is, groups};
+use std::{cmp::Reverse, collections::BTreeSet, ops::Range};
 
 const FEWEST_LETTERS: usize = 2;
 const MOST: usize = 30;
@@ -79,22 +81,61 @@ pub struct Looking {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Said {
-    pub thread: ThreadId,
+pub struct Quoted {
     pub seq: u64,
-    pub title: String,
-    pub mark: (State, bool),
-    pub about: String,
+    pub by: String,
+    pub icon: Option<&'static str>,
+    pub age: String,
     pub line: String,
     pub found: Vec<Range<usize>>,
 }
 
-impl Said {
+impl Quoted {
+    fn of(index: &Index, listed: &Listed, its: &Words, now: u64) -> Self {
+        Self {
+            seq: its.seq,
+            by: whose(index, listed, its.by),
+            icon: what_it_did(its.by),
+            age: words::age(its.at_ms, now),
+            line: its.line.clone(),
+            found: its.found.clone(),
+        }
+    }
+
     pub fn words(&self) -> Vec<String> {
         let words = self.found.iter().filter_map(|at| self.line.get(at.clone()));
         let words: BTreeSet<_> = words.map(str::to_owned).collect();
         words.into_iter().collect()
     }
+}
+
+fn what_it_did(by: By) -> Option<&'static str> {
+    match by {
+        By::Read | By::Changed => Some("file"),
+        By::Searched => Some("search"),
+        By::Ran | By::Used => Some("square-terminal"),
+        By::You | By::Agent | By::Thread | By::PullRequest | By::Unknown => None,
+    }
+}
+
+fn whose(index: &Index, listed: &Listed, by: By) -> String {
+    let agent = || {
+        let profile = index.state.profiles.get(&listed.summary.profile);
+        profile.map_or("Agent", |profile| profile.harness.short_name())
+    };
+    let words = match by {
+        By::You => "You",
+        By::Agent => agent(),
+        By::Thread => "Another thread",
+        By::PullRequest => "Pull request",
+        By::Read => "Read",
+        By::Changed => "Changed",
+        By::Ran => "Command",
+        By::Searched => "Searched",
+        By::Used => "Used",
+        By::Unknown => "",
+    };
+    words.to_owned()
 }
 
 impl Looking {
@@ -126,26 +167,30 @@ impl Looking {
         self.shown.is_done
     }
 
-    pub fn said(&self, index: &Index, titles: &[ThreadId], now: u64) -> Vec<Said> {
-        let said = self.shown.hits.iter().filter_map(|hit| {
-            let listed = index.threads.get(&hit.thread)?;
-            let summary = &listed.summary;
-            let title = &summary.title;
-            if titles.contains(&hit.thread) && says_no_more_than(title, hit) {
-                return None;
-            }
-            let project = project_name(index, listed.project);
-            Some(Said {
-                thread: hit.thread,
-                seq: hit.seq,
-                title: title.clone(),
-                mark: (State::of(summary), State::is_working(summary)),
-                about: format!("{project}, {}", words::ago(hit.at_ms, now)),
-                line: hit.line.clone(),
-                found: hit.found.clone(),
+    fn said(&self, index: &Index, listed_already: &BTreeSet<ThreadId>, now: u64) -> Vec<Found> {
+        let hits = self.shown.hits.iter();
+        let hits = hits.filter(|hit| !listed_already.contains(&hit.thread));
+        let mut said: Vec<_> = hits
+            .filter_map(|hit| {
+                let listed = index.threads.get(&hit.thread)?;
+                let line = Quoted::of(index, listed, &hit.best, now);
+                let found = found_thread(index, hit.thread, listed, Some(line), now);
+                Some((listed.summary.last_active_ms, found))
             })
-        });
-        said.take(MOST).collect()
+            .collect();
+        said.sort_by_key(|(active, _)| Reverse(*active));
+        said.into_iter()
+            .map(|(_, found)| found)
+            .take(MOST)
+            .collect()
+    }
+
+    fn hit(&self, thread: ThreadId) -> Option<&Hit> {
+        self.shown.hits.iter().find(|hit| hit.thread == thread)
+    }
+
+    fn is_waiting(&self) -> bool {
+        !self.words.is_empty() && !self.shown.is_done
     }
 
     pub fn not_searched(&self, index: &Index) -> Option<String> {
@@ -158,35 +203,45 @@ impl Looking {
     }
 }
 
-fn says_no_more_than(title: &str, hit: &Hit) -> bool {
-    let start = hit.line.get(..title.len());
-    start.is_some_and(|start| start.eq_ignore_ascii_case(title))
-        && hit.found.iter().all(|at| at.end <= title.len())
-}
-
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::sidebar::tests::Bench;
     use meh_proto::id::DeviceId;
 
+    pub fn hit(thread: ThreadId, by: By, line: &str) -> Hit {
+        Hit {
+            thread,
+            best: Words {
+                seq: 7,
+                at_ms: 1,
+                line: line.into(),
+                found: vec![],
+                by,
+            },
+            more: vec![],
+        }
+    }
+
+    pub fn found(hits: Vec<Hit>) -> Looking {
+        let worker = DeviceId::made_at(1);
+        let mut looking = Looking::default();
+        looking.start("words");
+        looking.take(Results::Hits { worker, hits });
+        looking.take(Results::Done);
+        looking
+    }
+
     fn hits(line: &str) -> Results {
-        let hit = Hit {
-            thread: ThreadId::made_at(1),
-            seq: 7,
-            at_ms: 1,
-            line: line.into(),
-            found: vec![4..11, 12..17, 24..31],
-        };
         Results::Hits {
             worker: DeviceId::made_at(1),
-            hits: vec![hit],
+            hits: vec![hit(ThreadId::made_at(1), By::You, line)],
         }
     }
 
     fn lines(looking: &Looking) -> Vec<&str> {
         let hits = looking.shown.hits.iter();
-        hits.map(|hit| hit.line.as_str()).collect()
+        hits.map(|hit| hit.best.line.as_str()).collect()
     }
 
     #[test]
@@ -213,39 +268,12 @@ mod tests {
     }
 
     #[test]
-    fn a_line_that_only_repeats_the_title_above_isnt_shown() {
-        let mut bench = Bench::new();
-        let thread = bench.thread("Fix the refresh token", |_| {});
-        let said = |line: &str, titles: &[ThreadId]| {
-            let found = line.match_indices("token");
-            let found = found.map(|(at, word)| at..at + word.len());
-            let hit = Hit {
-                thread,
-                seq: 7,
-                at_ms: 1,
-                line: line.into(),
-                found: found.collect(),
-            };
-            let mut looking = Looking::default();
-            let (worker, hits) = (bench.worker, vec![hit]);
-            looking.take(Results::Hits { worker, hits });
-            looking.said(&bench.index, titles, 1).len()
-        };
-        let message = "fix the refresh token. Then test it.";
-        assert_eq!(said(message, &[thread]), 0);
-        assert_eq!(said(message, &[]), 1, "nothing else shows it");
-        assert_eq!(said("The token is shared", &[thread]), 1);
-        assert_eq!(said("Fix the refresh, not the token", &[thread]), 1);
-    }
-
-    #[test]
     fn the_page_marks_each_word_once() {
-        let said = Said {
-            thread: ThreadId::made_at(1),
+        let said = Quoted {
             seq: 7,
-            title: String::new(),
-            mark: (State::Quiet, false),
-            about: String::new(),
+            by: String::new(),
+            icon: None,
+            age: String::new(),
             line: "The refresh token, then refresh".into(),
             found: vec![4..11, 12..17, 24..31, 90..99],
         };

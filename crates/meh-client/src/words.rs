@@ -35,6 +35,19 @@ pub fn ago(ms: u64, now: u64) -> String {
     }
 }
 
+pub fn age(ms: u64, now: u64) -> String {
+    let past = now.saturating_sub(ms);
+    let (at, today) = (local(ms), local(now));
+    match past {
+        _ if past < MINUTE => "now".into(),
+        _ if past < HOUR => format!("{}m", past / MINUTE),
+        _ if past < DAY => format!("{}h", past / HOUR),
+        _ if past < 7 * DAY => format!("{}d", past / DAY),
+        _ if at.year() == today.year() => at.strftime("%-d %b").to_string(),
+        _ => at.strftime("%b %Y").to_string(),
+    }
+}
+
 pub fn day(ms: u64, now: u64) -> String {
     let (then, now) = (local(ms).date(), local(now).date());
     match (now - then).get_days() {
@@ -297,6 +310,21 @@ mod tests {
             account,
             group: None,
         }
+    }
+
+    #[test]
+    fn an_age_is_short_enough_for_a_column() {
+        for (past, expected) in [
+            (MINUTE - 1, "now"),
+            (59 * MINUTE, "59m"),
+            (DAY - 1, "23h"),
+            (7 * DAY - 1, "6d"),
+        ] {
+            assert_eq!(age(NOW - past, NOW), expected);
+        }
+        let at = local(NOW - 7 * DAY);
+        assert_eq!(age(NOW - 7 * DAY, NOW), at.strftime("%-d %b").to_string());
+        assert_eq!(age(NOW - 400 * DAY, NOW), "Nov 2025");
     }
 
     #[test]

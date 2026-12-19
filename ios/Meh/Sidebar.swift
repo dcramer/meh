@@ -1,13 +1,25 @@
 import SwiftUI
 
+struct FoundGroup: Identifiable, Sendable {
+    let name: String
+    let found: [Found]
+    var id: String { name }
+}
+
 struct Found: Identifiable, Sendable {
     let id: Int
     let title: String
     let detail: String
+    let age: String
     let icon: String?
+    let isArchived: Bool
     let state: RowState
     let working: Bool
     let place: Place?
+
+    var said: String {
+        [title, isArchived ? "Archived" : "", detail, age].filter { !$0.isEmpty }.joined(separator: ", ")
+    }
 }
 
 struct Sidebar: View {
@@ -20,7 +32,7 @@ struct Sidebar: View {
     @State private var looking = ""
     @State private var isLooking = false
     @FocusState private var searching: Bool
-    @State private var found: [Found] = []
+    @State private var found: [FoundGroup] = []
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
@@ -44,13 +56,7 @@ struct Sidebar: View {
                                 .padding(Self.toWords)
                         }
                     } else {
-                        VStack(spacing: Size.betweenThreads) {
-                            ForEach(found) { found in
-                                FoundRow(found: found) {
-                                    if let place = found.place { go(place) }
-                                }
-                            }
-                        }
+                        ForEach(found) { rows(of: $0) }
                         if found.isEmpty {
                             Text("No matches.")
                                 .font(.control)
@@ -88,13 +94,7 @@ struct Sidebar: View {
         let isPinned = section.project == nil
         return VStack(alignment: .leading, spacing: Size.betweenThreads) {
             if !isPinned {
-                Text(section.name)
-                    .font(.sans(Size.note, .semibold))
-                    .foregroundStyle(look.quiet)
-                    .lineLimit(1)
-                    .padding(.horizontal, Self.toWords)
-                    .frame(height: Size.project)
-                    .accessibilityAddTraits(.isHeader)
+                heading(section.name)
             }
             ForEach(section.rows) { row in
                 RowView(row: row, isPin: isPinned && row.depth == 0, isOpen: place == .thread(row.thread)) {
@@ -103,6 +103,28 @@ struct Sidebar: View {
             }
         }
         .padding(.top, isPinned ? Size.abovePins : Size.aboveProject)
+    }
+
+    private func rows(of group: FoundGroup) -> some View {
+        VStack(alignment: .leading, spacing: Size.betweenThreads) {
+            heading(group.name)
+            ForEach(group.found) { found in
+                FoundRow(found: found) {
+                    if let place = found.place { go(place) }
+                }
+            }
+        }
+        .padding(.top, Size.aboveProject)
+    }
+
+    private func heading(_ name: String) -> some View {
+        Text(name)
+            .font(.sans(Size.note, .semibold))
+            .foregroundStyle(look.quiet)
+            .lineLimit(1)
+            .padding(.horizontal, Self.toWords)
+            .frame(height: Size.project)
+            .accessibilityAddTraits(.isHeader)
     }
 
     @ViewBuilder
@@ -142,25 +164,32 @@ struct Sidebar: View {
             let data = try? await gateway.ask(["ask": "jump", "typed": typed]),
             let all = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]]
         else { return }
-        found = all.enumerated().map { at, one in
-            let place = one["place"] as? [String: Any] ?? [:]
-            let goes: Place? =
-                if let thread = place["thread"] as? String { .thread(thread) }
-                else if place["new_thread"] != nil { .newThread }
-                else if place["usage"] != nil { .usage }
-                else if place["settings"] != nil { .settings }
-                else if place["notifications"] != nil { .notifications }
-                else { nil }
-            return Found(
-                id: at,
-                title: one["title"] as? String ?? "",
-                detail: one["detail"] as? String ?? "",
-                icon: one["icon"] as? String,
-                state: (one["state"] as? String).flatMap(RowState.init(rawValue:)) ?? .quiet,
-                working: one["working"] as? Bool ?? false,
-                place: goes
-            )
+        found = all.map { group in
+            let its = group["found"] as? [[String: Any]] ?? []
+            return FoundGroup(name: group["name"] as? String ?? "", found: its.enumerated().map(Self.read))
         }
+    }
+
+    private static func read(_ at: Int, _ one: [String: Any]) -> Found {
+        let place = one["place"] as? [String: Any] ?? [:]
+        let goes: Place? =
+            if let thread = place["thread"] as? String { .thread(thread) }
+            else if place["new_thread"] != nil { .newThread }
+            else if place["usage"] != nil { .usage }
+            else if place["settings"] != nil { .settings }
+            else if place["notifications"] != nil { .notifications }
+            else { nil }
+        return Found(
+            id: at,
+            title: one["title"] as? String ?? "",
+            detail: one["detail"] as? String ?? "",
+            age: one["age"] as? String ?? "",
+            icon: one["icon"] as? String,
+            isArchived: one["archived"] as? Bool ?? false,
+            state: (one["state"] as? String).flatMap(RowState.init(rawValue:)) ?? .quiet,
+            working: one["working"] as? Bool ?? false,
+            place: goes
+        )
     }
 
     private var head: some View {
@@ -194,7 +223,7 @@ struct Sidebar: View {
                 .autocorrectionDisabled()
                 .submitLabel(.go)
                 .onSubmit {
-                    if let first = found.first?.place { go(first) }
+                    if let first = found.first?.found.first?.place { go(first) }
                 }
                 .focused($searching)
                 .named("Jump to anything")
@@ -371,13 +400,15 @@ private struct FoundRow: View {
                 }
                 Text(found.title)
                     .font(.control)
-                    .foregroundStyle(look.text)
+                    .foregroundStyle(found.isArchived ? look.quiet : look.text)
                     .lineLimit(1)
-                Spacer(minLength: 0)
-                Text(found.detail)
-                    .font(.note)
-                    .foregroundStyle(look.faint)
-                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !found.detail.isEmpty {
+                    Beside(words: found.detail)
+                        .frame(maxWidth: 96, alignment: .trailing)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                if !found.age.isEmpty { Beside(words: found.age).frame(minWidth: 28, alignment: .trailing) }
             }
             .padding(.horizontal, 7)
             .frame(height: Size.thread)
@@ -385,6 +416,7 @@ private struct FoundRow: View {
         }
         .buttonStyle(.plain)
         .disabled(found.place == nil)
+        .accessibilityLabel(found.said)
         .named(found.title)
     }
 }

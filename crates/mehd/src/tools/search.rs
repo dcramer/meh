@@ -26,7 +26,8 @@ pub async fn search(desk: &Desk, own: ThreadId, words: String, file: Option<Stri
         .filter_map(|hit| {
             let thread = all.iter().find(|thread| thread.id == hit.thread)?;
             let (name, title) = (names::name(&all, thread), &thread.summary().title);
-            let (when, at, line) = (when(hit.at_ms, now_ms()), hit.seq, &hit.line);
+            let (best, now) = (&hit.best, now_ms());
+            let (when, at, line) = (when(best.at_ms, now), best.seq, &best.line);
             Some(format!("{name} \"{title}\", {when}, at {at}: {line}"))
         })
         .collect();
