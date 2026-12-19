@@ -6,6 +6,7 @@ mod kind;
 mod outbox;
 mod receiver;
 mod shape;
+mod starting;
 #[cfg(any(test, feature = "test"))]
 pub mod testing;
 mod trace;
@@ -29,6 +30,7 @@ use sentry::{
     ClientOptions, SessionMode,
     integrations::tracing::{BreadcrumbLayer, ErrorLayer, LogLayer, SpanLayer},
 };
+use starting::Starting;
 use std::{io::IsTerminal, sync::Arc, time::Duration};
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::{
@@ -86,10 +88,13 @@ fn begin(
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let home = std::env::var("MEH_HOME").ok();
     let home = home.filter(|_| cfg!(debug_assertions));
-    let guard = sentry::init(options(Outbox::open()).before_send_log({
+    let options = options(Outbox::open()).before_send_log({
         let home = home.clone();
         move |log| Some(said_by(log, service, home.as_deref()))
-    }));
+    });
+    let starting = Starting::default();
+    let guard = sentry::init(starting.without_a_stack(options));
+    starting.is_over();
     sentry::configure_scope(|scope| {
         scope.set_tag("service.name", service);
         scope.set_tag("service.version", VERSION);
