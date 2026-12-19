@@ -1,7 +1,7 @@
 use crate::{
     api::{
         Challenge, DEFAULT_PORT, Endpoint, ErrorCode, ForThread, Moved, PairFinish, PairFinished,
-        PairStart, PairStarted, Problem, SignIn, TakeIn, Token, WorkerCommand,
+        PairStart, PairStarted, Problem, Scope, SignIn, TakeIn, Token, WorkerCommand,
         endpoint::{self, BeforeV2, File, Live, Written},
         proof_of_key,
     },
@@ -648,7 +648,7 @@ impl Client {
                 Err(ClientError::Refused {
                     code: ErrorCode::Refused,
                     ..
-                }) => answer,
+                }) if E::SCOPE == Scope::Read => answer,
                 known => known,
             },
             Some(BeforeV2 { path, body }) => self.post(&path, &body).await,
