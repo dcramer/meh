@@ -1,4 +1,4 @@
-use super::{PULL_REQUEST, added_and_removed, line, name, note, quietly, section};
+use super::{PULL_REQUEST, added_and_removed, line, name, note, quietly, row, section};
 use crate::{
     look::{MONO, look},
     over::then,
@@ -153,26 +153,24 @@ impl Shell {
             .child(div().min_w_0().truncate().child(up.name.clone()))
             .children(arrow);
         let words = div().flex_1().min_w_0().child(title).children(latest);
-        let row = line(("up", at), up.name.clone(), cx)
+        let id = ("up", at);
+        let base = match task {
+            Some(task) => line(id, up.name.clone(), cx)
+                .aria_expanded(is_open)
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    if !shell.side.prints.remove(&task) {
+                        shell.side.prints.insert(task.clone());
+                    }
+                    cx.notify();
+                })),
+            None => row(id),
+        };
+        let row = base
             .items_start()
             .py(px(6.))
             .child(mark)
             .child(words)
             .child(note(since, &look));
-        let row = match task {
-            Some(task) => {
-                row.aria_expanded(is_open)
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        if !shell.side.prints.remove(&task) {
-                            shell.side.prints.insert(task.clone());
-                        }
-                        cx.notify();
-                    }))
-            }
-            None => row
-                .cursor_default()
-                .hover(|style| style.bg(transparent_black())),
-        };
         div().child(row).children(whole).into_any_element()
     }
 

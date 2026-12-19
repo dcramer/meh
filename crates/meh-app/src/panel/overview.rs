@@ -314,19 +314,23 @@ fn added_and_removed((added, removed): (u32, u32), look: &Look) -> Div {
         .child(div().text_color(look.removed).child(format!("−{removed}")))
 }
 
-fn line(id: impl Into<ElementId>, name: String, cx: &App) -> Stateful<Div> {
-    let look = look(cx);
+fn row(id: impl Into<ElementId>) -> Stateful<Div> {
     div()
         .id(id.into())
-        .role(Role::Button)
-        .named(name)
-        .tab_index(0)
         .flex()
         .gap(px(12.))
         .px(px(7.))
         .rounded(px(6.))
         .text_size(px(13.))
         .line_height(px(20.))
+}
+
+fn line(id: impl Into<ElementId>, name: String, cx: &App) -> Stateful<Div> {
+    let look = look(cx);
+    row(id)
+        .role(Role::Button)
+        .named(name)
+        .tab_index(0)
         .cursor_pointer()
         .hover(|style| style.bg(look.raise_2))
         .ring(look.focus)
