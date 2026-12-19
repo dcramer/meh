@@ -3,7 +3,6 @@ use super::{
     permissions::Permissions,
 };
 use crate::{
-    logos::Assets,
     look::look,
     over::then,
     shell::Shell,
@@ -109,9 +108,8 @@ async fn go(
 
 fn load(package: &Package, may_ask: BTreeSet<String>) -> Result<Extension, String> {
     let it = Extension::tried(package, may_ask)?;
-    let icon = &it.is.panel.icon;
-    let has_icon = Assets.load(&format!("icons/{icon}.svg"));
-    if !matches!(has_icon, Ok(Some(_))) {
+    let icon = &it.is.shown_as().icon;
+    if !ui::has_icon(icon) {
         return Err(format!("plugin.json: Lucide has no icon called {icon}"));
     }
     Ok(it)
@@ -193,8 +191,8 @@ impl Shell {
             if let Some(it) = &trial.it {
                 let tab = Tab {
                     key: Key::Tool(it.id.clone()),
-                    name: it.is.panel.name.clone(),
-                    icon: it.is.panel.icon.clone(),
+                    name: it.is.shown_as().name.clone(),
+                    icon: it.is.shown_as().icon.clone(),
                     news: true,
                 };
                 shell.side.tabs.tries(tab, of.since);
@@ -251,7 +249,7 @@ impl Shell {
                 }
             })
         };
-        let title = format!("Let {} run its program?", it.is.panel.name);
+        let title = format!("Let {} run its program?", it.is.shown_as().name);
         let (text, commands) = to_let_run(&it);
         self.confirm_with(title, text, commands, "Let it", agree, window, cx);
         self.shows_permissions(vec![Permissions::of(&it)]);
@@ -355,7 +353,7 @@ impl Shell {
         let (Some(it), Some(package)) = (trial.it.clone(), trial.package.clone()) else {
             return;
         };
-        let name = it.is.panel.name.clone();
+        let name = it.is.shown_as().name.clone();
         if !package.fits() {
             let most = format!("It can be {} KB at most.", Package::LARGEST / 1024);
             return self.failed(format!("{name} is too big to keep"), &most, cx);

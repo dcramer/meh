@@ -40,7 +40,7 @@ This page says why. What an extension can do changes there first, and a test run
 | **Trying one in a thread:** the `extension_try` tool, `EventKind::Trying`, and what the app says back | `mehd/src/desk/trying.rs`, `meh-app/src/panel/trial.rs`. A new one starts as `crates/meh-extensions/starter` |
 | **Keeping one,** for every app | `Op::ExtensionKept`, with all its files in the shared settings: 64 KB at most, signed, and never from an agent |
 | **Tools for agents:** a server that an extension brings, in `mcp.json` | `Program` in `meh-proto/src/extension/program.rs` reads the command. `connectors::extensions` adds it to a thread's servers, and `mehd/src/desk/extensions.rs` unpacks its files and clears them away. `mehd/src/desk/trying.rs` does it for one you're trying, after `ThreadCommand::LetRun` |
-| **A live screen,** from the server to the panel | `mehd/src/screens.rs` listens to the server, and apps ask with `ForThread::SeeScreen` and `UseScreen`. `meh-app/src/screen.rs` draws it |
+| **A live screen,** from the server to the panel | `mehd/src/screens.rs` listens to the server, and apps ask with `ForThread::SeeScreens`, `SeeScreen` and `UseScreen`. `meh-app/src/screen.rs` draws it |
 | **Asking GitHub:** `thread.ask`, checked against what was agreed to | `mehd/src/gateway/outside.rs`, over `POST /v1/threads/{thread}/ask`. `May` and the hash are in `meh-proto/src/extension.rs` |
 | **Other services:** `thread.call`, for tools of a connector that only read | `mehd/src/gateway/services.rs`, over `POST /v1/threads/{thread}/call`. `mehd/src/mcp.rs` talks to the service, for this and for the proxy |
 | **Signing in from the panel** | `meh-client/src/connectors.rs` says what's missing. What's popular under Settings > Connectors is one click here too: `ALL` in `meh-link/src/popular.rs`, which the gateway takes names from as well |
@@ -533,7 +533,10 @@ window, 101 to 126 MB, could be downloaded then. On Ubuntu 23.10 and later it ca
 
 #### The tab
 
+- **Each thing that's open has its own,** with its title and icon. Two pages are two tabs, and there's none called
+  "Browser". One simulator is one tab, named after its phone. The server lists what's open, and the app follows that list.
 - **It appears when there's something to see,** and on the overview. It never comes to the front by itself.
+- **Closing it puts it away.** What's in it stays open, since an agent may be using it, and the overview still has it.
 - **You can use it too.** Click and type, and the agent sees that the next time it looks. That's how you sign in to
   something for it.
 - **It costs nothing when it's hidden,** since pictures are only sent while somebody looks. The next is sent only once
@@ -560,7 +563,6 @@ people mix them up, one has to go.
 - **Drop-downs are the extension's own.** Chrome draws the choices outside the page, where no picture has them. So
   `server.mjs` draws the list inside the page, in a world of its own that the page's code can't reach. It goes away before
   an agent's next step, so it's never in its way.
-- **It follows the agent.** After each tool, the picture goes to the tab Chrome used last.
 - **Only you copy to your clipboard.** The app asks for what's selected when you press the keys, and only that app gets the
   answer. A page or an agent can't put anything there.
 
@@ -568,7 +570,7 @@ people mix them up, one has to go.
 
 - **Show a calendar, a colour picker or the menu of a right-click.** Chrome draws those outside the page too.
 - **Copy with a page's own Copy button.** That stays in the browser. Selecting the text and copying it works.
-- **Go to another tab yourself.** You see the one the agent is in.
+- **Show a page's own icon.** Every page has the same one.
 - **Keep others on that computer out.** Playwright reaches Chrome over a port on `127.0.0.1`, which any user of the
   device can open. A pipe would close that, but Playwright's server can't take one.
 

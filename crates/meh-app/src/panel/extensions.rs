@@ -67,12 +67,6 @@ impl Host {
         Box::pin(async move {
             match ask {
                 Ask::Look(look) => {
-                    let look = match look {
-                        Look::Screen { .. } => Look::Screen {
-                            by: host.by.id.clone(),
-                        },
-                        look => look,
-                    };
                     let seen = host.link.look(host.thread, look.clone()).await;
                     let seen = seen.map_err(|error| error.to_string())?;
                     let mut trail = host.trail.lock().unwrap();
@@ -224,7 +218,8 @@ pub async fn glances(
 ) -> (Vec<Plugin>, Vec<Watched>) {
     let mut plugins = vec![];
     let mut watched = vec![];
-    for it in all {
+    let has_tab = |it: &Arc<Extension>| it.is.panel.is_some() || it.trial.is_some();
+    for it in all.into_iter().filter(has_tab) {
         let host = Host::new(link.clone(), thread.id, &it);
         let glance = it.glance(&thread, |ask| host.answer(ask)).await;
         let glance = glance.unwrap_or_else(|why| {
@@ -233,8 +228,8 @@ pub async fn glances(
         });
         plugins.push(Plugin {
             id: it.id.clone(),
-            name: it.is.panel.name.clone(),
-            icon: it.is.panel.icon.clone(),
+            name: it.is.shown_as().name.clone(),
+            icon: it.is.shown_as().icon.clone(),
             badge: glance.as_ref().and_then(|glance| glance.badge),
             glance: glance.map(|it| Glance {
                 says: it.says,
@@ -444,7 +439,7 @@ mod tests {
         assert_eq!(first[0].id, "own:toy");
         assert!(Arc::ptr_eq(&first[0], &loaded.all(&kept)[0]));
         kept.insert("own:toy".into(), package("Two"));
-        assert_eq!(loaded.all(&kept)[0].is.panel.name, "Two");
+        assert_eq!(loaded.all(&kept)[0].is.shown_as().name, "Two");
         kept.insert(
             "own:bad".into(),
             Package {

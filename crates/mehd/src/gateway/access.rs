@@ -90,6 +90,7 @@ impl Access {
                 | ForThread::Fetch(_)
                 | ForThread::LookInFolder(_)
                 | ForThread::WatchFolder(_)
+                | ForThread::SeeScreens(_)
                 | ForThread::SeeScreen(_)
                 | ForThread::UseScreen(_)
                 | ForThread::UnsavedFolders(_)

@@ -50,6 +50,7 @@ The code is one TypeScript file that can only import `"meh"`. There's nothing to
 | `api` | `1`. A meh that's older than the number says so, and doesn't load it |
 | `panel.name` | What its tab says |
 | `panel.icon` | A name from [Lucide](https://lucide.dev/icons/) |
+| `screens` | A `name` and `icon`, for one whose program [opens panels](#a-live-screen) |
 | `may` | Its [scopes](#scopes). Leave it out if it needs none |
 | `opens` | `"file"` or `"change"`, if it should open when one is clicked elsewhere in the app. `at` is then `{ file: "src/a.ts" }` or `{ change: "src/a.ts" }`. A file also has the `line` of the link that was clicked, if there is one: `{ file: "src/a.ts", line: 41 }`. Files and Changes come first while they're on |
 
@@ -119,7 +120,6 @@ What it can call. Each returns a promise. When one that reads fails, its error s
 | `thread.diff(path)` | `changes` | One file's diff |
 | `thread.list(path)` | `read` | What's in a folder, each with `name` and `folder`. `null` for a file |
 | `thread.read(path)` | `read` | `{ text }`, or `{ too_big: true }` over 512 KB, or `{ not_text: true }`. Fails if it isn't there |
-| `thread.screen()` | | What its own server [shows](#a-live-screen): `{ says }`, or `null` |
 | `thread.ask(url)` | `ask` | Gets JSON from [GitHub](#services-and-sign-ins) |
 | `thread.call(service, tool, input)` | `ask` | Calls a tool of [another service](#other-services) that only reads |
 | `thread.send(text)` | `say`, and a click | Sends a message to this thread |
@@ -239,8 +239,6 @@ It gets these as environment variables:
 **A server isn't held back like `main.ts` is.** It runs as the person who installs it, and can do anything they can. They
 see that and the exact command before they agree.
 
-**Next:** an extension without a panel.
-
 ### While you're trying it
 
 Its panel runs right away, and its server doesn't. Above the panel it says "Let it run its program?". **Let it** shows the
@@ -258,33 +256,37 @@ Only you can agree, in the desktop app. The agent hears from `extension_try` whe
 
 ### A live screen
 
-For a server that uses something you'd want to see, such as a browser. It sends pictures, and meh shows them in the
-panel, where you can click and type too. In `main.ts`:
+For a server that uses something you'd want to see, such as a browser. Each thing it has open gets a panel of its own,
+with its title and icon, where you can watch, click and type too. In `plugin.json`:
 
-```ts
-async panel(thread) {
-  if (await thread.screen()) return ui.screen();
-  return ui.nothing("No page open", "When an agent opens one, you can watch and use it here.");
-}
+```json
+"screens": { "name": "Browser", "icon": "app-window" }
 ```
+
+With `screens` an extension needs no `panel` and no `main.ts`. It has no panel of its own then, only those of what's
+open. It can have both.
 
 The server connects to the Unix socket at `MEH_SCREEN`. Both sides send JSON, one message on each line.
 
 | It sends | |
 | --- | --- |
-| `{"says": "localhost:3000"}` | There's something to see, and what it is in a few words. `null` when there no longer is |
-| `{"copied": "…"}` | The answer to `copy`, and `""` if nothing was selected. Without one within 2 seconds, nothing is copied |
-| `{"picture": "…", "width": 1280, "height": 800}` | A JPEG as base64. The size is the one that clicks are counted in, so the picture itself can be sharper. 8 MB at most |
+| `{"open": [{"id": "a", "title": "To-dos", "icon": "globe", "about": "localhost:3000"}]}` | All it has open, each time something opens, closes or has a new title. `id` is yours, and stays the same for as long as it's open. Without an `icon`, or with one meh doesn't have, it gets the one from `plugin.json`. `about` is a few words for the overview. 32 at most |
+| `{"screen": "a", "picture": "…", "width": 1280, "height": 800}` | A JPEG as base64, of the one with that `id`. The size is the one that clicks are counted in, so the picture itself can be sharper. 8 MB at most |
+| `{"screen": "a", "copied": "…"}` | The answer to `copy`, and `""` if nothing was selected. Without one within 2 seconds, nothing is copied |
+
+What it gets has `screen` too, with the `id` of the one it's about:
 
 | It gets | |
 | --- | --- |
-| `{"do": "watch"}`, `{"do": "unwatch"}` | Somebody looks, or nobody does anymore. Send pictures only in between |
+| `{"do": "watch"}`, `{"do": "unwatch"}` | Somebody looks at it, or nobody does anymore. Send pictures only in between |
 | `{"do": "next"}` | The last picture arrived, so send the next once something is different. That keeps a slow connection from falling behind |
 | `{"do": "mouse"}` | `is`, which is `down`, `up` or `moved`, with `x`, `y`, `button`, `clicks` and `held` |
 | `{"do": "wheel"}` | `x`, `y`, `dx`, `dy` and `held` |
 | `{"do": "key"}` | `key`, named as in [a browser](https://developer.mozilla.org/en-US/docs/Web/API/UI_Events/Keyboard_event_key_values), the `text` it types if any, and `held` |
 | `{"do": "text"}` | `text` that was pasted |
 | `{"do": "copy"}` | Somebody pressed Ctrl+C or ⌘C, or X with `cut`. Send what's selected. meh puts it on the clipboard of whoever asked, and drops any it didn't ask for |
+
+A new panel never comes to the front by itself. Closing it only puts it away: it's still open, and still on the overview.
 
 `held` has `alt`, `ctrl`, `meta` and `shift`. [The browser](https://github.com/dcramer/meh/tree/main/crates/meh-extensions/examples/browser)
 is a whole example.
@@ -303,7 +305,6 @@ With meh's own parts, so it looks like the rest and works by keyboard:
 | `ui.diff(path, text)`, `ui.code(path, text, { line })` | A diff or a file, in colour. With `line`, the file opens at that line and marks it. An older meh opens it at the start |
 | `ui.meter(label, percent)` | A bar, from 0 to 100 |
 | `ui.buttons(…)` | `ui.button(label, action, { about, primary, confirm })` or `ui.link(label, url)`. `confirm` is a question to ask first |
-| `ui.screen()` | [The live screen](#a-live-screen) of its own server. Return it by itself, not in a column |
 | `ui.nothing(title, text)` | For when there's nothing to show. Say why |
 | `ui.under(at, view)` | The same view, where **Back** goes to `at`. Without it, **Back** goes to the start |
 

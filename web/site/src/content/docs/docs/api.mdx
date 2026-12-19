@@ -318,8 +318,9 @@ A blob never changes. Agents make them, so never trust one as a page of your own
 | `say_tried` | `tried`: what the extension `read`, and what it `drew` or the `problem` | Tell the agent how [the panel it's making](/docs/extensions/#making-one) went. The app does this |
 | `let_run` | `mark`: the SHA-256 of the extension's files, as you saw them | Let [the one being tried](/docs/extension-spec/#while-youre-trying-it) run its program, in this thread only. Refused if its files are different by now. Only for the desktop app |
 | `stop_trying` | | Take that panel away, and stop its program. Its files stay |
-| `see_screen` | `by`, the extension, and `after`, the `at` of the last answer or 0 | Waits up to 25 seconds for the next picture of [its live screen](/docs/extension-spec/#a-live-screen). Answers with `at`, `is_open` and `picture`: a `jpeg` as base64, with its `width` and `height`. Only for the desktop app |
-| `use_screen` | `by`, `inputs` | Click and type there. Each input is one that the extension's server gets. Only for the desktop app |
+| `see_screens` | `after`, the `at` of the last answer or 0 | Waits up to 25 seconds until something else is open. Answers with `at` and `all`: each [live screen](/docs/extension-spec/#a-live-screen) with `by`, the extension it's from, `id`, `title`, `icon` and `about`. Only for the desktop app |
+| `see_screen` | `by`, `id` and `after` | Waits up to 25 seconds for its next picture. Answers with `at`, `is_open` and `picture`: a `jpeg` as base64, with its `width` and `height`. Only for the desktop app |
+| `use_screen` | `by`, `id`, `inputs` | Click and type there. Each input is one that the extension's server gets. Only for the desktop app |
 | `note` | `by`, `note` | What [an extension](/docs/extensions/) keeps about the thread: JSON of at most 1 KB. Without `note`, forget it |
 
 `POST /v1/threads/{thread}/ask` is how the app asks something of GitHub for an extension:

@@ -1,4 +1,5 @@
 use crate::frames;
+use meh_link::api::OnScreen;
 use meh_proto::{
     content::Block,
     event::{Event, EventKind},
@@ -14,6 +15,7 @@ pub enum Key {
     Tool(String),
     Page(String),
     Block { seq: u64, index: usize },
+    Screen { by: String, id: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -26,6 +28,18 @@ pub struct Tab {
 }
 
 impl Tab {
+    pub fn screen(its: &OnScreen) -> Self {
+        Self {
+            key: Key::Screen {
+                by: its.by.clone(),
+                id: its.id.clone(),
+            },
+            name: its.title.clone(),
+            icon: its.icon.clone(),
+            news: false,
+        }
+    }
+
     pub fn page(url: &str) -> Self {
         Self {
             key: Key::Page(url.to_owned()),
@@ -195,6 +209,7 @@ pub struct Tabs {
     pub at: Option<Key>,
     looked: u64,
     tried: u64,
+    met: Vec<Key>,
 }
 
 impl Tabs {
@@ -281,6 +296,25 @@ impl Tabs {
             self.open.push(Tab { news: true, ..tab });
         }
         self.tried = self.tried.max(since);
+    }
+
+    pub fn shows(&mut self, screens: &[OnScreen]) -> Vec<Key> {
+        let screens: Vec<_> = screens.iter().map(Tab::screen).collect();
+        for tab in &screens {
+            if let Some(open) = self.open.iter_mut().find(|open| open.key == tab.key) {
+                (open.name, open.icon) = (tab.name.clone(), tab.icon.clone());
+            } else if !self.met.contains(&tab.key) {
+                self.open.push(Tab {
+                    news: true,
+                    ..tab.clone()
+                });
+            }
+        }
+        self.met = screens.into_iter().map(|tab| tab.key).collect();
+        let keys = self.open.iter().map(|tab| &tab.key);
+        let closed =
+            keys.filter(|key| matches!(key, Key::Screen { .. }) && !self.met.contains(key));
+        closed.cloned().collect()
     }
 
     pub fn news(&self) -> Option<&Tab> {
@@ -382,6 +416,35 @@ mod tests {
         assert!(tabs.open.is_empty());
         tabs.tries(called("Coverage"), 9);
         assert_eq!(names(&tabs), ["Coverage"]);
+    }
+
+    #[test]
+    fn each_thing_on_screen_has_a_tab_until_it_closes_and_one_you_shut_stays_shut() {
+        let on = |id: &str, title: &str| OnScreen {
+            by: "own:browser".into(),
+            id: id.into(),
+            title: title.into(),
+            icon: "globe".into(),
+            about: String::new(),
+        };
+        let key = |id: &str| Tab::screen(&on(id, "")).key;
+        let mut tabs = Tabs::default();
+        tabs.open(tool("changes"));
+        assert!(tabs.shows(&[on("a", "To-dos"), on("b", "Docs")]).is_empty());
+        assert_eq!(names(&tabs), ["changes", "To-dos", "Docs"]);
+        assert_eq!(tabs.at, Some(Key::Tool("changes".into())));
+        assert_eq!(tabs.news().unwrap().name, "Docs");
+        tabs.shut(&key("b"));
+        assert!(
+            tabs.shows(&[on("a", "2 to-dos"), on("b", "Docs")])
+                .is_empty()
+        );
+        assert_eq!(names(&tabs), ["changes", "2 to-dos"]);
+        assert_eq!(tabs.shows(&[on("b", "Docs")]), [key("a")]);
+        assert!(tabs.shut(&key("a")));
+        tabs.shows(&[]);
+        tabs.shows(&[on("b", "Docs")]);
+        assert_eq!(names(&tabs), ["changes", "Docs"]);
     }
 
     #[test]

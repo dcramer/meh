@@ -4,7 +4,7 @@ mod wall;
 
 use meh_proto::{
     event::PullRequest,
-    extension::{self, GITHUB, May, Notes, Package, Program},
+    extension::{self, CODE, GITHUB, May, Notes, Package, Program},
     folder::Look,
     id::ThreadId,
     ui::View,
@@ -19,7 +19,7 @@ use std::{
 use wall::{Now, Wall};
 
 pub const API: u32 = 1;
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Panel {
     pub name: String,
     pub icon: String,
@@ -28,11 +28,22 @@ pub struct Panel {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Ours {
     pub api: u32,
-    pub panel: Panel,
+    #[serde(default)]
+    pub panel: Option<Panel>,
+    #[serde(default)]
+    pub screens: Option<Panel>,
     #[serde(default)]
     pub opens: Option<String>,
     #[serde(default)]
     pub may: May,
+}
+
+impl Ours {
+    pub fn shown_as(&self) -> &Panel {
+        static NEITHER: LazyLock<Panel> = LazyLock::new(Panel::default);
+        let either = self.panel.as_ref().or(self.screens.as_ref());
+        either.unwrap_or(&NEITHER)
+    }
 }
 
 #[derive(Deserialize)]
@@ -224,8 +235,18 @@ impl Extension {
                 "plugin.json: name can only have lowercase letters, digits and hyphens".to_owned(),
             );
         }
-        if it.is.panel.name.trim().is_empty() {
-            return Err("plugin.json: the panel needs a name".to_owned());
+        let both = [("panel", &it.is.panel), ("screens", &it.is.screens)];
+        if let Some((what, _)) = both
+            .iter()
+            .find(|(_, its)| its.as_ref().is_some_and(|its| its.name.trim().is_empty()))
+        {
+            return Err(format!("plugin.json: {what} needs a name"));
+        }
+        if it.is.panel.is_none() && it.is.screens.is_none() {
+            return Err("plugin.json: it needs a panel, or screens".to_owned());
+        }
+        if it.is.screens.is_some() && it.program.is_none() {
+            return Err("plugin.json: screens needs a server in mcp.json".to_owned());
         }
         if let Some(host) = it.is.may.ask.iter().find(|host| !extension::is_host(host)) {
             return Err(format!(
@@ -258,6 +279,9 @@ impl Extension {
     where
         F: Future<Output = Result<Value, String>>,
     {
+        if self.is.panel.is_none() {
+            return Ok(None);
+        }
         self.run(thread, &Call::Glance, host).await
     }
 
@@ -270,6 +294,15 @@ impl Extension {
     where
         F: Future<Output = Result<Value, String>>,
     {
+        if self.is.panel.is_none() {
+            return Ok(Drawn {
+                view: View::Nothing {
+                    title: "Nothing open yet".to_owned(),
+                    text: "What it opens gets a panel of its own.".to_owned(),
+                },
+                up: Value::Null,
+            });
+        }
         self.run(thread, call, host).await
     }
 
@@ -359,17 +392,16 @@ impl Extension {
 macro_rules! packages {
     ($($folder:literal $([$($file:literal),*])?),*) => {
         [$({
-            let package = Package::new(
+            let mut package = Package::new(
                 include_str!(concat!("../", $folder, "/plugin.json")),
-                include_str!(concat!("../", $folder, "/tools.meh/main.ts")),
+                "",
             );
-            Package {
-                files: [$($((
-                    $file.to_owned(),
-                    include_str!(concat!("../", $folder, "/", $file)).into(),
-                )),*)?].into(),
-                ..package
-            }
+            $($(
+                let text = include_str!(concat!("../", $folder, "/", $file)).into();
+                package.files.insert($file.to_owned(), text);
+            )*)?
+            package.code = package.files.remove(CODE).unwrap_or_default();
+            package
         }),*]
     };
 }
@@ -377,7 +409,10 @@ macro_rules! packages {
 pub fn ours() -> &'static [Arc<Extension>] {
     static OURS: LazyLock<Vec<Arc<Extension>>> = LazyLock::new(|| {
         let read = |package: Package| Extension::read(&package).map(Arc::new);
-        let all = packages!["extensions/changes", "extensions/files"];
+        let all = packages![
+            "extensions/changes"["tools.meh/main.ts"],
+            "extensions/files"["tools.meh/main.ts"]
+        ];
         let all = all.into_iter().map(read);
         all.collect::<Result<_, _>>().expect("a test reads ours")
     });
@@ -397,8 +432,8 @@ pub fn offered() -> &'static [Offer] {
         };
         let all = packages![
             "examples/browser" ["mcp.json", "server.mjs"],
-            "examples/issues",
-            "examples/errors"
+            "examples/issues" ["tools.meh/main.ts"],
+            "examples/errors" ["tools.meh/main.ts"]
         ];
         let all = all.into_iter().map(read);
         all.collect::<Result<_, String>>()

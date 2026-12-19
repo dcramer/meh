@@ -21,15 +21,15 @@ impl Shell {
         let rows = self.all_extensions(cx).into_iter().map(|it| {
             let state = &self.hub.read(cx).index.state;
             let on = !state.extensions_off.contains(&it.id);
-            let name = it.is.panel.name.clone();
+            let name = it.is.shown_as().name.clone();
             let id = it.id.clone();
             let flip = cx.listener(move |shell, _, _, cx| {
                 let id = id.clone();
                 shell.change(Op::Extension { id, on: !on }, cx);
             });
             let switch = ui::switch(SharedString::from(&it.id), name.clone(), on, cx);
-            let row =
-                Row::new(name.clone()).lead(ui::icon(&it.is.panel.icon).text_color(look(cx).quiet));
+            let row = Row::new(name.clone())
+                .lead(ui::icon(&it.is.shown_as().icon).text_color(look(cx).quiet));
             let row = if is_own(&it.id) {
                 let (id, key) = (it.id.clone(), SharedString::from(format!("more-{}", it.id)));
                 let more = ui::more(key.clone(), &self.spots, &self.holes, cx).on_click(
@@ -60,8 +60,8 @@ impl Shell {
                         shell.ask_to_add(offer, window, cx);
                     },
                 ));
-                Row::new(offer.it.is.panel.name.clone())
-                    .lead(ui::icon(&offer.it.is.panel.icon).text_color(look(cx).quiet))
+                Row::new(offer.it.is.shown_as().name.clone())
+                    .lead(ui::icon(&offer.it.is.shown_as().icon).text_color(look(cx).quiet))
                     .detail(offer.it.about.clone())
                     .control(add)
                     .render(cx)
@@ -83,7 +83,7 @@ impl Shell {
     }
 
     fn ask_to_add(&mut self, offer: &'static Offer, window: &mut Window, cx: &mut Context<Self>) {
-        let name = &offer.it.is.panel.name;
+        let name = &offer.it.is.shown_as().name;
         let add = then(move |shell: &mut Self, _, cx| {
             let package = from_this_app(&offer.package);
             shell.keep_extension(offer.it.id.clone(), package, cx);
@@ -110,7 +110,7 @@ impl Shell {
         hub.newer_extension(offer)?;
         let ring = ring(Shows::Ready, Along::default(), cx);
         let key = SharedString::from(format!("update-{id}"));
-        let words = format!("Update {}", offer.it.is.panel.name);
+        let words = format!("Update {}", offer.it.is.shown_as().name);
         let update = cx.listener(move |shell, _, window, cx| {
             shell.update_extensions(vec![offer], window, cx);
         });
@@ -154,7 +154,7 @@ impl Shell {
             };
             match is_one {
                 true => asks,
-                false => asks.titled(offer.it.is.panel.name.clone()),
+                false => asks.titled(offer.it.is.shown_as().name.clone()),
             }
         });
         let permissions = permissions.collect();

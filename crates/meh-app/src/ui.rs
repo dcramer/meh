@@ -122,6 +122,16 @@ pub fn even_digits() -> FontFeatures {
     FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]))
 }
 
+pub fn has_icon(name: &str) -> bool {
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    let is_name = !name.is_empty() && name.chars().all(is_plain);
+    is_name
+        && matches!(
+            logos::Assets.load(&format!("icons/{name}.svg")),
+            Ok(Some(_))
+        )
+}
+
 pub fn icon(name: &str) -> Svg {
     svg()
         .path(SharedString::from(format!("icons/{name}.svg")))

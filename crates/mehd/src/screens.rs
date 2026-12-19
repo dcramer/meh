@@ -1,16 +1,17 @@
+use crate::now_ms;
 use meh_link::{
-    api::{Input, Picture, Sight},
+    api::{Input, OnScreen, Open, Picture, Sight},
     pairing::Bytes,
 };
 use meh_proto::id::ThreadId;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io,
     os::unix::fs::PermissionsExt,
     path::PathBuf,
     sync::{
-        Arc, Mutex, Weak,
+        Arc, LazyLock, Mutex, MutexGuard,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
@@ -25,33 +26,57 @@ use tokio::{
 pub const SCREEN: &str = "MEH_SCREEN";
 const LARGEST: u64 = 8 * 1024 * 1024;
 const LONGEST_WORDS: usize = 200;
+const MOST_OPEN: usize = 32;
 const MOST_WAITING: usize = 256;
 const ANSWERS_WITHIN: Duration = Duration::from_secs(25);
 const COPIES_WITHIN: Duration = Duration::from_secs(2);
 const STILL_WATCHED: Duration = Duration::from_secs(3);
 const ENDS_WITH: &str = ".screen";
 
-static LAST: AtomicU64 = AtomicU64::new(0);
+static LAST: LazyLock<AtomicU64> = LazyLock::new(|| AtomicU64::new(now_ms()));
+
+fn next() -> u64 {
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
+}
 
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum FromProgram {
+    Open {
+        open: Vec<About>,
+    },
     Picture {
+        screen: String,
         picture: Bytes,
         width: u32,
         height: u32,
     },
     Copied {
+        screen: String,
         copied: String,
     },
-    Says {
-        says: Option<String>,
-    },
+}
+
+#[derive(Clone, Deserialize)]
+struct About {
+    id: String,
+    title: String,
+    #[serde(default)]
+    icon: String,
+    #[serde(default)]
+    about: String,
+}
+
+#[derive(Debug, Serialize)]
+struct ToProgram {
+    screen: Arc<str>,
+    #[serde(flatten)]
+    does: Does,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
-enum ToProgram {
+enum Does {
     Input(Input),
     Ours(Ours),
 }
@@ -68,10 +93,11 @@ enum Ours {
 struct Shows {
     at: u64,
     picture: Option<Arc<Picture>>,
-    says: Option<String>,
+    is_closed: bool,
 }
 
-struct Screen {
+pub struct Screen {
+    id: Arc<str>,
     shows: watch::Sender<Shows>,
     to: mpsc::Sender<ToProgram>,
     copied: watch::Sender<String>,
@@ -87,10 +113,25 @@ struct Watchers {
 
 type Key = (ThreadId, String);
 
-type All = Arc<Mutex<HashMap<Key, Arc<Screen>>>>;
+struct Program {
+    open: Vec<(OnScreen, Arc<Screen>)>,
+    to: mpsc::Sender<ToProgram>,
+}
+
+#[derive(Default)]
+struct Known {
+    programs: HashMap<Key, Program>,
+    at: HashMap<ThreadId, u64>,
+}
+
+#[derive(Default)]
+struct All {
+    known: Mutex<Known>,
+    news: watch::Sender<()>,
+}
 
 pub struct Screens {
-    all: All,
+    all: Arc<All>,
     folder: PathBuf,
 }
 
@@ -106,18 +147,90 @@ impl Drop for Listening {
     }
 }
 
-struct Leaves {
-    all: All,
-    key: Key,
-    screen: Weak<Screen>,
+struct Leaves<'a> {
+    all: &'a All,
+    key: &'a Key,
+    to: mpsc::Sender<ToProgram>,
 }
 
-impl Drop for Leaves {
+impl Drop for Leaves<'_> {
     fn drop(&mut self) {
-        let mut all = self.all.lock().unwrap();
-        let is_it = |held: &Arc<Screen>| self.screen.ptr_eq(&Arc::downgrade(held));
-        if all.get(&self.key).is_some_and(is_it) {
-            all.remove(&self.key);
+        let mut known = self.all.known.lock().unwrap();
+        let its = known.programs.get(self.key);
+        if its.is_none_or(|its| !its.to.same_channel(&self.to)) {
+            return;
+        }
+        for (_, screen) in known
+            .programs
+            .remove(self.key)
+            .into_iter()
+            .flat_map(|its| its.open)
+        {
+            screen.closes();
+        }
+        self.all.changed(known, self.key.0);
+    }
+}
+
+impl All {
+    fn changed(&self, mut known: MutexGuard<'_, Known>, thread: ThreadId) {
+        let has_any = known.programs.keys().any(|(its, _)| *its == thread);
+        if has_any {
+            known.at.insert(thread, next());
+        } else {
+            known.at.remove(&thread);
+        }
+        drop(known);
+        self.news.send_replace(());
+    }
+
+    fn opens(&self, key: &Key, to: &mpsc::Sender<ToProgram>, listed: Vec<About>) {
+        let mut known = self.known.lock().unwrap();
+        let Some(program) = known.programs.get_mut(key) else {
+            return;
+        };
+        let mut before = std::mem::take(&mut program.open);
+        let was: Vec<_> = before.iter().map(|(about, _)| about.clone()).collect();
+        let mut seen = HashSet::new();
+        let short = |words: String| words.chars().take(LONGEST_WORDS).collect::<String>();
+        for it in listed.into_iter().take(MOST_OPEN) {
+            if it.id.is_empty() || it.id.len() > LONGEST_WORDS || !seen.insert(it.id.clone()) {
+                continue;
+            }
+            let at = before.iter().position(|(about, _)| about.id == it.id);
+            let screen = at.map(|at| before.remove(at).1);
+            let screen = screen.unwrap_or_else(|| Arc::new(Screen::new(&it.id, to.clone())));
+            let about = OnScreen {
+                by: key.1.clone(),
+                id: it.id,
+                title: short(it.title),
+                icon: short(it.icon),
+                about: short(it.about),
+            };
+            program.open.push((about, screen));
+        }
+        before.iter().for_each(|(_, closed)| closed.closes());
+        if program.open.iter().map(|(about, _)| about).ne(&was) {
+            self.changed(known, key.0);
+        }
+    }
+
+    fn of(&self, (thread, by): &Key, id: &str) -> Option<Arc<Screen>> {
+        let known = self.known.lock().unwrap();
+        let program = known.programs.get(&(*thread, by.clone()))?;
+        let mut open = program.open.iter();
+        open.find_map(|(about, screen)| (about.id == id).then(|| screen.clone()))
+    }
+
+    fn open(&self, thread: ThreadId) -> Open {
+        let known = self.known.lock().unwrap();
+        let programs = known.programs.iter().filter(|((its, _), _)| *its == thread);
+        let mut programs: Vec<_> = programs.collect();
+        programs.sort_by(|((_, a), _), ((_, b), _)| a.cmp(b));
+        let all = programs.into_iter().flat_map(|(_, its)| &its.open);
+        Open {
+            at: known.at.get(&thread).copied().unwrap_or_default(),
+            all: all.map(|(about, _)| about.clone()).collect(),
         }
     }
 }
@@ -130,7 +243,7 @@ impl Screens {
             }
         }
         Self {
-            all: All::default(),
+            all: Arc::default(),
             folder,
         }
     }
@@ -151,38 +264,57 @@ impl Screens {
         Ok(Listening { at, accepting })
     }
 
-    fn of(&self, thread: ThreadId, by: &str) -> Option<Arc<Screen>> {
-        let all = self.all.lock().unwrap();
-        all.get(&(thread, by.to_owned())).cloned()
+    pub fn of(&self, thread: ThreadId, by: &str, id: &str) -> Option<Arc<Screen>> {
+        self.all.of(&(thread, by.to_owned()), id)
     }
 
-    pub fn says(&self, thread: ThreadId, by: &str) -> Option<String> {
-        let screen = self.of(thread, by)?;
-        let shows = screen.shows.borrow();
-        shows.says.clone()
+    pub async fn open(&self, thread: ThreadId, after: u64) -> Open {
+        let mut news = self.all.news.subscribe();
+        let is_new = |_: &()| self.all.open(thread).at != after;
+        let _ = tokio::time::timeout(ANSWERS_WITHIN, news.wait_for(is_new)).await;
+        self.all.open(thread)
+    }
+}
+
+impl Screen {
+    fn new(id: &str, to: mpsc::Sender<ToProgram>) -> Self {
+        Self {
+            id: id.into(),
+            shows: watch::Sender::default(),
+            to,
+            copied: watch::Sender::default(),
+            watchers: Mutex::default(),
+        }
     }
 
-    pub async fn see(&self, thread: ThreadId, by: &str, after: u64) -> Sight {
-        let Some(screen) = self.of(thread, by) else {
-            return Sight::default();
-        };
-        let mut news = screen.shows.subscribe();
-        let (gone, watching) = (screen.to.clone(), Watching::start(screen));
+    fn closes(&self) {
+        self.shows.send_modify(|shows| shows.is_closed = true);
+    }
+
+    fn tell(&self, ours: Ours) {
+        let _ = self.send(Does::Ours(ours));
+    }
+
+    fn send(&self, does: Does) -> Result<(), String> {
+        let screen = self.id.clone();
+        let sent = self.to.try_send(ToProgram { screen, does });
+        sent.map_err(|_| "it's too busy to take that".to_owned())
+    }
+
+    pub async fn see(self: Arc<Self>, after: u64) -> Sight {
+        let mut news = self.shows.subscribe();
+        let watching = Watching::start(self);
         let is_new =
-            |shows: &Shows| shows.says.is_none() || shows.at != after && shows.picture.is_some();
-        let shows = tokio::select! {
-            shows = news.wait_for(is_new) => shows.ok().map(|shows| shows.clone()),
-            () = gone.closed() => return Sight::default(),
-            () = tokio::time::sleep(ANSWERS_WITHIN) => None,
-        };
-        let Some(shows) = shows else {
+            |shows: &Shows| shows.is_closed || shows.at != after && shows.picture.is_some();
+        let shows = tokio::time::timeout(ANSWERS_WITHIN, news.wait_for(is_new)).await;
+        let Ok(Ok(shows)) = shows.map(|shows| shows.map(|shows| shows.clone())) else {
             return Sight {
                 at: after,
                 is_open: true,
                 picture: None,
             };
         };
-        if shows.says.is_none() {
+        if shows.is_closed {
             return Sight::default();
         }
         watching.0.tell(Ours::Next);
@@ -193,18 +325,11 @@ impl Screens {
         }
     }
 
-    pub async fn use_it(
-        &self,
-        thread: ThreadId,
-        by: &str,
-        inputs: Vec<Input>,
-    ) -> Result<Option<String>, String> {
-        let screen = self.of(thread, by).ok_or("that closed")?;
+    pub async fn use_it(&self, inputs: Vec<Input>) -> Result<Option<String>, String> {
         let copies = |input: &Input| matches!(input, Input::Copy { .. });
-        let mut copied = inputs.iter().any(copies).then(|| screen.copied.subscribe());
+        let mut copied = inputs.iter().any(copies).then(|| self.copied.subscribe());
         for input in inputs {
-            let sent = screen.to.try_send(ToProgram::Input(input));
-            sent.map_err(|_| "it's too busy to take that")?;
+            self.send(Does::Input(input))?;
         }
         let Some(copied) = &mut copied else {
             return Ok(None);
@@ -212,12 +337,6 @@ impl Screens {
         let answered = tokio::time::timeout(COPIES_WITHIN, copied.changed()).await;
         let text = matches!(answered, Ok(Ok(()))).then(|| copied.borrow().clone());
         Ok(text.filter(|text| !text.is_empty()))
-    }
-}
-
-impl Screen {
-    fn tell(&self, ours: Ours) {
-        let _ = self.to.try_send(ToProgram::Ours(ours));
     }
 }
 
@@ -261,18 +380,24 @@ impl Drop for Watching {
 async fn serve(stream: UnixStream, all: &All, key: &Key) {
     let (reader, mut writer) = stream.into_split();
     let (to, mut telling) = mpsc::channel::<ToProgram>(MOST_WAITING);
-    let screen = Arc::new(Screen {
-        shows: watch::Sender::default(),
-        to,
-        copied: watch::Sender::default(),
-        watchers: Mutex::default(),
-    });
-    let _leaves = Leaves {
-        all: all.clone(),
-        key: key.clone(),
-        screen: Arc::downgrade(&screen),
+    let program = Program {
+        open: vec![],
+        to: to.clone(),
     };
-    all.lock().unwrap().insert(key.clone(), screen.clone());
+    let before = all
+        .known
+        .lock()
+        .unwrap()
+        .programs
+        .insert(key.clone(), program);
+    for (_, screen) in before.into_iter().flat_map(|its| its.open) {
+        screen.closes();
+    }
+    let _leaves = Leaves {
+        all,
+        key,
+        to: to.clone(),
+    };
     let writing = async {
         while let Some(message) = telling.recv().await {
             let mut line = serde_json::to_vec(&message).expect("a message is always valid JSON");
@@ -284,11 +409,16 @@ async fn serve(stream: UnixStream, all: &All, key: &Key) {
     };
     tokio::select! {
         () = writing => {}
-        () = read(reader, &screen) => {}
+        () = read(reader, all, key, &to) => {}
     }
 }
 
-async fn read(reader: impl tokio::io::AsyncRead + Unpin, screen: &Screen) {
+async fn read(
+    reader: impl tokio::io::AsyncRead + Unpin,
+    all: &All,
+    key: &Key,
+    to: &mpsc::Sender<ToProgram>,
+) {
     let mut reader = BufReader::new(reader);
     let mut line = vec![];
     loop {
@@ -302,6 +432,7 @@ async fn read(reader: impl tokio::io::AsyncRead + Unpin, screen: &Screen) {
         }
         match serde_json::from_slice(&line) {
             Ok(FromProgram::Picture {
+                screen,
                 picture,
                 width,
                 height,
@@ -311,23 +442,19 @@ async fn read(reader: impl tokio::io::AsyncRead + Unpin, screen: &Screen) {
                     width,
                     height,
                 };
-                screen.shows.send_modify(|shows| {
-                    shows.at = LAST.fetch_add(1, Ordering::Relaxed) + 1;
-                    shows.picture = Some(Arc::new(picture));
-                });
+                if let Some(screen) = all.of(key, &screen) {
+                    screen.shows.send_modify(|shows| {
+                        shows.at = next();
+                        shows.picture = Some(Arc::new(picture));
+                    });
+                }
             }
-            Ok(FromProgram::Copied { copied }) => {
-                screen.copied.send_replace(copied);
+            Ok(FromProgram::Copied { screen, copied }) => {
+                if let Some(screen) = all.of(key, &screen) {
+                    screen.copied.send_replace(copied);
+                }
             }
-            Ok(FromProgram::Says { says }) => {
-                let says = says.map(|says| says.chars().take(LONGEST_WORDS).collect());
-                screen.shows.send_modify(|shows| {
-                    if says.is_none() {
-                        shows.picture = None;
-                    }
-                    shows.says = says;
-                });
-            }
+            Ok(FromProgram::Open { open }) => all.opens(key, to, open),
             Err(error) => {
                 tracing::warn!("a screen sent something meh can't read: {error}");
                 return;

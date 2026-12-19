@@ -676,7 +676,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = it.is.panel.name.clone();
+        let name = it.is.shown_as().name.clone();
         self.confirm(name, "", "Close", then(|_, _, _| {}), window, cx);
         self.shows_permissions(vec![Permissions::of(it)]);
         if let Some(Over::Dialog(dialog)) = &mut self.over {

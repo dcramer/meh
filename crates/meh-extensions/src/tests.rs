@@ -863,6 +863,31 @@ fn the_spec_has_all_that_an_extension_can_use() {
     assert!(missing.is_empty(), "{missing:?}");
 }
 
+#[tokio::test]
+async fn one_that_only_opens_screens_needs_no_code_but_a_server() {
+    let with = |about: Value| {
+        let about =
+            json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": about}});
+        Package::new(about.to_string(), "")
+    };
+    let named = json!({"name": "Toy", "icon": "box"});
+    let why = |package: &Package| Extension::own(package).err().unwrap();
+    let mut only_screens = with(json!({"api": 1, "screens": named}));
+    assert!(why(&only_screens).contains("mcp.json"));
+    assert!(why(&with(json!({"api": 1}))).contains("a panel, or screens"));
+
+    let servers = r#"{"mcpServers": {"toy": {"command": "toy"}}}"#;
+    only_screens
+        .files
+        .insert("mcp.json".to_owned(), servers.into());
+    let it = Extension::own(&only_screens).unwrap();
+    assert_eq!(it.is.shown_as().name, "Toy");
+    assert_eq!(it.glance(&thread(), nothing).await, Ok(None));
+    let call = Call::Panel { at: Value::Null };
+    let drawn = it.panel(&thread(), &call, nothing).await.unwrap();
+    assert!(matches!(drawn.view, View::Nothing { .. }));
+}
+
 #[test]
 fn the_specs_server_is_the_one_our_browser_brings() {
     let its = SPEC.split("```json\n").skip(1);

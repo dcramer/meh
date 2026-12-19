@@ -336,7 +336,16 @@ async function turn(run, words) {
       return end();
     }
     if (what === 'browser') {
+      if (/\bshut\b/.test(words)) {
+        await connector(run, 'browser', 'browser_tabs', { action: 'close', index: 0 });
+        await say('I closed the first page.');
+        return end();
+      }
       await connector(run, 'browser', 'browser_navigate', { url: `${await site()}sign-in` });
+      if (/\btwo\b/.test(words)) {
+        await connector(run, 'browser', 'browser_tabs', { action: 'new' });
+        await connector(run, 'browser', 'browser_navigate', { url: await site() });
+      }
       await say('The page is open. Sign in there, and I will carry on.');
       return end();
     }

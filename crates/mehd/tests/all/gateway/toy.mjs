@@ -8,11 +8,12 @@ appendFileSync(join(process.env.PLUGIN_DATA, "started"), `${process.pid}\n`);
 const screen = connect(process.env.MEH_SCREEN);
 const send = (message) => screen.write(`${JSON.stringify(message)}\n`);
 const heard = [];
+const open = new Map();
 let waiting = () => {};
 createInterface({ input: screen }).on("line", (line) => {
   const said = JSON.parse(line);
   heard.push(said);
-  if (said.do === "copy") send({ copied: said.cut ? "" : "words" });
+  if (said.do === "copy") send({ screen: said.screen, copied: said.cut ? "" : "words" });
   waiting();
 });
 
@@ -22,15 +23,17 @@ const has = async (what) => {
 };
 
 const tools = {
-  show: ({ jpeg, says }) => {
-    send({ says });
-    send({ picture: Buffer.from(jpeg).toString("base64"), width: 1280, height: 800 });
+  show: ({ jpeg, title, id = "a" }) => {
+    open.set(id, { id, title });
+    send({ open: [...open.values()] });
+    send({ screen: id, picture: Buffer.from(jpeg).toString("base64"), width: 1280, height: 800 });
     return process.env.PLUGIN_DATA;
   },
   heard: async ({ what }) => JSON.stringify(await has(what)),
   who: () => String(process.pid),
-  hide: () => {
-    send({ says: null });
+  hide: ({ id = "a" }) => {
+    open.delete(id);
+    send({ open: [...open.values()] });
     return "";
   },
   leave: () => {

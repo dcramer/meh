@@ -49,8 +49,9 @@ use meh_link::{
     answer::{Answer, Failure, FailureKind, answer, answer_now, fine},
     api::{
         BlobReply, CloneFolders, Commits, ConnectorUse, ErrorCode, FoundRepository, KnownProject,
-        Lent, Order, PutAway, Report, SeenFolder, StartThread, TerminalAction, TerminalChunk,
-        ThreadCommand, UnsavedFolder, UsageReport, UsedTurn, What, Why, WorkerCommand, WorkerInfo,
+        Lent, Order, PutAway, Report, SeenFolder, Sight, StartThread, TerminalAction,
+        TerminalChunk, ThreadCommand, UnsavedFolder, UsageReport, UsedTurn, What, Why,
+        WorkerCommand, WorkerInfo,
         for_thread::{self, ForThread},
         order,
     },
@@ -978,15 +979,27 @@ impl Desk {
             ForThread::WatchFolder(watch) => {
                 answer(watch, |its| self.watch_folder(thread, its.watched)).await
             }
+            ForThread::SeeScreens(see) => {
+                answer(see, async |see| {
+                    fine(self.screens().open(thread, see.after).await)
+                })
+                .await
+            }
             ForThread::SeeScreen(see) => {
                 answer(see, async |see| {
-                    fine(self.screens().see(thread, &see.by, see.after).await)
+                    let screen = self.screens().of(thread, &see.by, &see.id);
+                    fine(match screen {
+                        Some(screen) => screen.see(see.after).await,
+                        None => Sight::default(),
+                    })
                 })
                 .await
             }
             ForThread::UseScreen(used) => {
                 answer(used, async |used| {
-                    self.screens().use_it(thread, &used.by, used.inputs).await
+                    let screen = self.screens().of(thread, &used.by, &used.id);
+                    let screen = screen.ok_or("that closed")?;
+                    screen.use_it(used.inputs).await
                 })
                 .await
             }

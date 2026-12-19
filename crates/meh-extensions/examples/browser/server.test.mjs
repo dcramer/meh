@@ -21,7 +21,7 @@ const pretendTools = (endpoint) => {
   const ask = async (path, method) => (await fetch(`${endpoint}/json/${path}`, { method })).text();
   const does = {
     open: ({ url }) => ask(`new?${url}`, "PUT"),
-    select: ({ id }) => ask(`activate/${id}`),
+    shut: ({ id }) => ask(`close/${id}`),
     list: () => ask("list"),
     browser_close: () => "closed",
   };
@@ -59,10 +59,9 @@ const tests = () => {
     listening.close();
     createInterface({ input: screen }).on("line", (line) => {
       const it = JSON.parse(line);
-      if (it.picture) use({ do: "next" });
+      if (it.picture) tell({ screen: it.screen, do: "next" });
       said.push(it);
     });
-    use({ do: "watch" });
   });
 
   after(async () => {
@@ -73,7 +72,9 @@ const tests = () => {
     rmSync(folder, { recursive: true, force: true, maxRetries: 10 });
   });
 
-  const use = (...inputs) => inputs.forEach((input) => screen.write(`${JSON.stringify(input)}\n`));
+  let looksAt;
+  const tell = (what) => screen.write(`${JSON.stringify(what)}\n`);
+  const use = (...inputs) => inputs.forEach((input) => tell({ screen: looksAt, ...input }));
   const call = async (name, its = {}) => {
     last += 1;
     const answered = new Promise((done) => answers.set(last, done));
@@ -94,13 +95,20 @@ const tests = () => {
     const its = async () => JSON.parse(await call("list")).find((page) => page.id === id)?.title;
     return until(its, (now) => now === title);
   };
-  const shows = (path) => until(() => said.findLast((it) => "says" in it)?.says, (now) => (path === null ? now === null : now?.endsWith(path)));
+  const onScreen = () => said.findLast((it) => it.open)?.open ?? [];
+  const lists = (is) => until(onScreen, is);
+  const look = async (id) => {
+    if (looksAt) use({ do: "unwatch" });
+    looksAt = id;
+    const before = said.length;
+    use({ do: "watch" });
+    await until(() => said.slice(before).some((it) => it.picture && it.screen === id), Boolean);
+  };
   const open = async (path) => {
     const { id } = JSON.parse(await call("open", { url: `http://127.0.0.1:${site.address().port}/${path}` }));
     await titled(id, "ready");
-    const isAbout = (it) => it.says?.endsWith(`/${path}`);
-    await until(() => said.findLastIndex((it) => it.picture) > said.findIndex(isAbout), Boolean);
-    await shows(`/${path}`);
+    await lists((all) => all.some((it) => it.id === id && it.title === "ready" && it.about.endsWith(`/${path}`)));
+    await look(id);
     return id;
   };
   const mouse = (is, y) => ({ do: "mouse", is, x: 20, y, button: "left", clicks: 1, held: {} });
@@ -132,11 +140,20 @@ const tests = () => {
     await until(pages, (title) => title === "two closed");
   });
 
-  test("you see the tab an agent goes back to", async () => {
+  test("each page is on its own, also one that isn't in front", async () => {
     const first = await open("first");
-    await open("second");
-    await call("select", { id: first });
-    await shows("/first");
+    const second = await open("second");
+    assert.deepEqual(onScreen().filter(({ id }) => [first, second].includes(id)).map(({ id }) => id), [first, second]);
+    await look(first);
+    const before = said.length;
+    click(15);
+    click(46);
+    await titled(first, "one closed");
+    await lists((all) => all.find(({ id }) => id === first).title === "one closed");
+    assert.equal(onScreen().find(({ id }) => id === second).title, "ready");
+    assert.ok(said.slice(before).every((it) => !it.picture || it.screen === first));
+    await call("shut", { id: first });
+    await lists((all) => all.every(({ id }) => id !== first));
   });
 
   test("you get what you copy, and nothing a page copies by itself", async () => {
@@ -151,7 +168,8 @@ const tests = () => {
 
   test("closing it ends the browser, and the next page starts one", async () => {
     await call("browser_close");
-    await shows(null);
+    await lists((all) => all.length === 0);
+    looksAt = undefined;
     await open("again");
   });
 };

@@ -18,6 +18,7 @@ pub struct Screen {
     link: Link,
     pub thread: ThreadId,
     pub by: String,
+    pub id: String,
     name: SharedString,
     at: u64,
     shown: Option<Shown>,
@@ -147,6 +148,7 @@ impl Screen {
         link: Link,
         thread: ThreadId,
         by: String,
+        id: String,
         name: String,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -160,6 +162,7 @@ impl Screen {
             link,
             thread,
             by,
+            id,
             name: name.into(),
             at: 0,
             shown: None,
@@ -174,7 +177,8 @@ impl Screen {
     }
 
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (link, thread, by) = (self.link.clone(), self.thread, self.by.clone());
+        let (link, thread) = (self.link.clone(), self.thread);
+        let (by, id) = (self.by.clone(), self.id.clone());
         self.following = Some(cx.spawn_in(window, async move |screen, cx| {
             loop {
                 let next = screen.update(cx, |screen, cx| {
@@ -187,7 +191,7 @@ impl Screen {
                     }
                 });
                 let Ok(Some(after)) = next else { return };
-                match link.see_screen(thread, by.clone(), after).await {
+                match link.see_screen(thread, by.clone(), id.clone(), after).await {
                     Ok(Sight {
                         at,
                         is_open: true,
@@ -230,7 +234,8 @@ impl Screen {
         }
         self.is_sending = true;
         let inputs = std::mem::take(&mut self.waiting);
-        let sent = self.link.use_screen(self.thread, self.by.clone(), inputs);
+        let (by, id) = (self.by.clone(), self.id.clone());
+        let sent = self.link.use_screen(self.thread, by, id, inputs);
         cx.spawn(async move |screen, cx| {
             let sent = sent.await;
             let _ = screen.update(cx, |screen, cx| {

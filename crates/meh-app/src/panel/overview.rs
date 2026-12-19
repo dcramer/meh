@@ -12,9 +12,10 @@ use gpui_kit::{
 };
 use meh_client::{
     now_ms,
-    tabs::{Key, Kind, Thing, address, local_port},
+    tabs::{Key, Kind, Tab, Thing, address, local_port},
     words,
 };
+use meh_link::api::OnScreen;
 use meh_proto::ui::{Glance, Tab as Plugin};
 use serde_json::Value;
 
@@ -74,6 +75,13 @@ impl Shell {
             .newest_first()
             .enumerate()
             .map(|(at, thing)| self.render_thing(at, thing, running, now, cx))
+            .collect();
+        let screens = self.side.on_screen.clone().into_iter().enumerate();
+        let screens = screens.map(|(at, it)| self.render_on_screen(at, &it, cx));
+        let things: Vec<_> = screens
+            .collect::<Vec<_>>()
+            .into_iter()
+            .chain(things)
             .collect();
         let is_shown = |plugin: &Plugin| {
             let mut shown = self.side.things.newest_first();
@@ -210,10 +218,31 @@ impl Shell {
         now: u64,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let look = look(cx);
         let (more, when) = says(thing, running, now);
-        let tab = thing.tab.clone();
-        line(("thing", at), tab.name.clone(), cx)
+        self.render_opens(("thing", at), thing.tab.clone(), more, when, cx)
+    }
+
+    fn render_on_screen(&self, at: usize, it: &OnScreen, cx: &mut Context<Self>) -> AnyElement {
+        let when = "Open".to_owned();
+        self.render_opens(
+            ("on-screen", at),
+            Tab::screen(it),
+            it.about.clone(),
+            when,
+            cx,
+        )
+    }
+
+    fn render_opens(
+        &self,
+        id: impl Into<ElementId>,
+        tab: Tab,
+        more: String,
+        when: String,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = look(cx);
+        line(id, tab.name.clone(), cx)
             .items_center()
             .h(px(32.))
             .child(ui::icon(&tab.icon).text_color(look.quiet))

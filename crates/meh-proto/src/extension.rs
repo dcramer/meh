@@ -103,7 +103,7 @@ impl May {
         match look {
             Look::Changes | Look::Diff { .. } => self.changes,
             Look::List { path } | Look::Read { path } => self.read.has(path),
-            Look::Branch | Look::Screen { .. } => true,
+            Look::Branch => true,
             Look::Find { .. } => false,
         }
     }
@@ -212,6 +212,14 @@ impl Package {
     }
 }
 
+fn has_panel(manifest: &str) -> bool {
+    let read: Result<Value, _> = serde_json::from_str(manifest);
+    read.is_ok_and(|it| {
+        let its = &it["extensions"]["tools.meh"];
+        !its["panel"].is_null() || its["screens"].is_null()
+    })
+}
+
 pub struct InFolder {
     pub read: Vec<Watched>,
     pub files: BTreeMap<String, Arc<str>>,
@@ -267,10 +275,17 @@ impl InFolder {
             }
             files.insert(SERVERS.to_owned(), servers);
         }
+        let main = manifest.and_then(|manifest| {
+            let code = match code {
+                Err(_) if !has_panel(&manifest) => Arc::default(),
+                code => code?,
+            };
+            Ok((manifest, code))
+        });
         Ok(Self {
             read: looking.read,
             files,
-            main: manifest.and_then(|manifest| Ok((manifest, code?))),
+            main,
         })
     }
 

@@ -149,7 +149,7 @@ impl Permissions {
 }
 
 pub fn names(all: &[&Extension]) -> String {
-    let names = all.iter().map(|it| it.is.panel.name.clone());
+    let names = all.iter().map(|it| it.is.shown_as().name.clone());
     in_words(&names.collect::<Vec<_>>())
 }
 

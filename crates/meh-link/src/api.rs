@@ -10,7 +10,7 @@ pub use error::{ErrorCode, Problem};
 pub use for_thread::{ForThread, ThreadCommand};
 pub use for_worker::WorkerCommand;
 pub use order::{Order, What};
-pub use screen::{Held, Input, MouseButton, MouseIs, Picture, Sight};
+pub use screen::{Held, Input, MouseButton, MouseIs, OnScreen, Open, Picture, Sight};
 
 use crate::{
     answer::{Answer, sent},

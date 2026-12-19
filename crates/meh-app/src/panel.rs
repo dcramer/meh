@@ -53,7 +53,7 @@ use meh_client::{
 };
 use meh_extensions::{Call, Extension, Say, ours};
 use meh_link::{
-    api::ThreadCommand,
+    api::{OnScreen, ThreadCommand},
     popular::{Needs, service_name},
     shared::Op,
 };
@@ -117,6 +117,8 @@ pub struct Side {
     address: Option<Entity<InputState>>,
     terminal: Option<Entity<Terminal>>,
     screen: Option<Entity<Screen>>,
+    on_screen: Vec<OnScreen>,
+    following: Option<Task<()>>,
     pub pages: BTreeMap<Key, Preview>,
     larges: BTreeMap<Key, Large>,
     pub wide: bool,
@@ -185,7 +187,7 @@ impl Side {
         self.missing = None;
         self.watched.clear();
         if let (Some(tool), Some(view)) = (tool, self.view.take())
-            && !matches!(view, View::Terminal { .. } | View::Screen)
+            && !matches!(view, View::Terminal { .. })
         {
             self.left.insert(tool, (looking, view));
         }
@@ -234,6 +236,7 @@ impl Shell {
 
     pub fn side_started(&mut self, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
         if self.side.thread == Some(thread) {
+            self.follow_screens(window, cx);
             self.ask_plugins(window, cx);
             self.ask_glances(window, cx);
             self.show_tab(window, cx);
@@ -250,7 +253,65 @@ impl Shell {
         self.load_trial(window, cx);
         self.ask_plugins(window, cx);
         self.ask_glances(window, cx);
+        self.side.following = None;
+        self.follow_screens(window, cx);
         self.show_tool(self.side.looking.clone(), window, cx);
+    }
+
+    fn follow_screens(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let all = self.extensions(cx);
+        if all.iter().all(|it| it.is.screens.is_none()) || !self.has_started(cx) {
+            self.side.following = None;
+            return self.see_screens(&[], window, cx);
+        }
+        let (Some(thread), Some(link)) = (self.side.thread, self.link(cx)) else {
+            return;
+        };
+        if self.side.following.is_some() {
+            return;
+        }
+        self.side.following = Some(cx.spawn_in(window, async move |shell, cx| {
+            let mut after = 0;
+            loop {
+                let Ok(open) = link.see_screens(thread, after).await else {
+                    let timer = cx.background_executor().timer(ASKS_AGAIN_AFTER);
+                    timer.await;
+                    continue;
+                };
+                if after == open.at {
+                    continue;
+                }
+                after = open.at;
+                let seen = shell.update_in(cx, |shell, window, cx| {
+                    shell.see_screens(&open.all, window, cx);
+                });
+                if seen.is_err() {
+                    return;
+                }
+            }
+        }));
+    }
+
+    fn see_screens(&mut self, all: &[OnScreen], window: &mut Window, cx: &mut Context<Self>) {
+        let on = self.extensions(cx);
+        let icon_of = |by: &str| {
+            let its = on.iter().find(|it| it.id == by)?;
+            Some(its.is.screens.as_ref()?.icon.clone())
+        };
+        let all = all.iter().filter_map(|it| {
+            let usual = icon_of(&it.by)?;
+            let icon = Some(it.icon.clone()).filter(|icon| ui::has_icon(icon));
+            Some(OnScreen {
+                icon: icon.unwrap_or(usual),
+                ..it.clone()
+            })
+        });
+        self.side.on_screen = all.collect();
+        for closed in self.side.tabs.shows(&self.side.on_screen) {
+            self.shut_tab(&closed, window, cx);
+        }
+        self.keep_tabs(cx);
+        cx.notify();
     }
 
     fn ask_plugins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -391,12 +452,16 @@ impl Shell {
     }
 
     fn shut_those_turned_off(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_screens(window, cx);
         let on = self.extensions(cx);
+        let has_tab = |it: &Extension| it.is.panel.is_some() || it.trial.is_some();
         let may_still_load = |id: &str| is_own(id) && self.side.trial.is_loading();
         let tabs = self.side.tabs.open.iter().map(|tab| tab.key.clone());
         let off = tabs.filter(|key| match key {
             Key::Tool(id) => {
-                is_an_extension(id) && !may_still_load(id) && on.iter().all(|on| on.id != *id)
+                is_an_extension(id)
+                    && !may_still_load(id)
+                    && on.iter().all(|on| on.id != *id || !has_tab(on))
             }
             _ => false,
         });
@@ -426,7 +491,7 @@ impl Shell {
                 .iter()
                 .filter(|it| it.is.opens.as_deref() == Some(what));
             for it in off {
-                self.failed(format!("{} is off", it.is.panel.name), how, cx);
+                self.failed(format!("{} is off", it.is.shown_as().name), how, cx);
             }
             return;
         };
@@ -578,7 +643,8 @@ impl Shell {
 
     fn not_heard_of_yet(&self, id: &str, cx: &App) -> Plugin {
         let all = self.extensions(cx);
-        let its = all.iter().find(|it| it.id == id).map(|it| &it.is.panel);
+        let its = all.iter().find(|it| it.id == id);
+        let its = its.map(|it| it.is.shown_as());
         let (name, icon) = match its {
             Some(its) => (its.name.clone(), its.icon.clone()),
             None if id == TERMINAL => ("Terminal".to_owned(), "terminal".to_owned()),
@@ -711,6 +777,14 @@ impl Shell {
         };
         match &at {
             Key::Tool(_) => return,
+            Key::Screen { .. } if self.side.screen.is_some() => return,
+            Key::Screen { by, id } => {
+                let (by, id) = (by.clone(), id.clone());
+                let name = self.side.tabs.current().map(|tab| tab.name.clone());
+                let name = name.unwrap_or_default();
+                let screen = cx.new(|cx| Screen::new(link, thread, by, id, name, cx));
+                self.side.screen = Some(screen);
+            }
             Key::Page(_) if self.side.pages.contains_key(&at) => return,
             Key::Block { .. } if self.side.larges.contains_key(&at) => return,
             Key::Page(url) => {
@@ -1013,16 +1087,6 @@ impl Shell {
             self.open_page(url, window, cx);
             return self.shut_tab(&at, window, cx);
         }
-        if view != View::Screen {
-            self.side.screen = None;
-        } else if self.side.screen.is_none()
-            && let (Some(thread), Some(by)) = (self.side.thread, self.side.tool())
-        {
-            let name = self.side.plugin(&by).map(|it| it.name.clone());
-            let name = name.unwrap_or_default();
-            let open = cx.new(|cx| Screen::new(link.clone(), thread, by, name, cx));
-            self.side.screen = Some(open);
-        }
         if let View::Terminal { terminal } = &view {
             let open = self.side.terminal.as_ref();
             let same = open.is_some_and(|open| open.read(cx).id == *terminal);
@@ -1148,13 +1212,13 @@ impl Shell {
                 let large = at.as_ref().and_then(|at| self.side.larges.get(at));
                 large.map_or_else(|| div().into_any_element(), Large::render)
             }
-            (Some(View::Terminal { .. }), _) => self.render_terminal(cx),
-            (Some(View::Screen), _) => div()
+            _ if let Some(Key::Screen { .. }) = &at => div()
                 .size_full()
                 .px(px(12.))
                 .pb(px(12.))
                 .children(self.side.screen.clone())
                 .into_any_element(),
+            (Some(View::Terminal { .. }), _) => self.render_terminal(cx),
             (Some(view), _) => div()
                 .id("tool")
                 .size_full()
@@ -1398,7 +1462,7 @@ impl Shell {
                 .child(ui::quiet(text.clone(), cx).text_center())
                 .into_any_element(),
             View::Page { .. } => ui::quiet("Nothing is running.", cx).into_any_element(),
-            View::Terminal { .. } | View::Screen => div().into_any_element(),
+            View::Terminal { .. } => div().into_any_element(),
             View::Unknown => ui::quiet("Update meh to see this.", cx).into_any_element(),
         }
     }

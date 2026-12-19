@@ -5,7 +5,7 @@
   "extensions": {
     "tools.meh": {
       "api": 1,
-      "panel": { "name": "Browser", "icon": "app-window" }
+      "screens": { "name": "Browser", "icon": "app-window" }
     }
   }
 }

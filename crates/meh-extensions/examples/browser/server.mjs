@@ -237,6 +237,20 @@ const inPage = () => {
   };
   addEventListener("copy", copied);
   addEventListener("cut", copied);
+
+  let title;
+  const titled = () => {
+    if (document.title === title) return;
+    title = document.title;
+    tell({ title });
+  };
+  const follow = () => {
+    titled();
+    if (document.head) new MutationObserver(titled).observe(document.head, { childList: true, characterData: true, subtree: true });
+  };
+  if (window !== top) return;
+  if (document.readyState === "loading") addEventListener("DOMContentLoaded", follow);
+  else follow();
 };
 
 const data = process.env.PLUGIN_DATA;
@@ -269,12 +283,10 @@ const show = (message) => screen.write(`${JSON.stringify(message)}\n`);
 screen.on("error", () => {});
 
 let chrome;
-let page;
-let isWatched = false;
-let wantsNext = true;
-let unanswered;
-let list;
-let isCopying = false;
+const pages = new Map();
+const lists = new Map();
+let shown = "[]";
+let copying;
 let lastUsed = Date.now();
 
 const devtools = (url) =>
@@ -284,7 +296,6 @@ const devtools = (url) =>
     let last = 0;
     const link = {
       hears: () => {},
-      sessions: new Map(),
       close: () => socket.close(),
       ask: (method, params = {}, sessionId) =>
         new Promise((done, failed) => {
@@ -316,11 +327,20 @@ const words = (url) => {
   return `${its.host}${its.pathname === "/" ? "" : its.pathname}`;
 };
 
-const cast = (link) => {
-  unanswered = undefined;
-  wantsNext = true;
+const tell = () => {
+  const open = [...pages.values()].filter(({ url }) => url !== "about:blank");
+  const all = open.map(({ id, title, url }) => ({ id, title: title || words(url), icon: "globe", about: words(url) }));
+  const now = JSON.stringify(all);
+  if (now === shown) return;
+  shown = now;
+  show({ open: all });
+};
+
+const cast = (link, page) => {
+  page.unanswered = undefined;
+  page.wantsNext = true;
   const how = { format: "jpeg", quality: 75, maxWidth: SIZE.width * 2, maxHeight: SIZE.height * 2 };
-  return quietly(link.ask("Page.startScreencast", how, page?.session));
+  return quietly(link.ask("Page.startScreencast", how, page.session));
 };
 
 const isOurs = async (link, session) => {
@@ -338,85 +358,75 @@ const isOurs = async (link, session) => {
   ]);
 };
 
-const attached = async (link, target) => {
-  const { sessionId } = await link.ask("Target.attachToTarget", { targetId: target, flatten: true });
-  await isOurs(link, sessionId);
-  return sessionId;
-};
-
-const follow = async (link, target) => {
-  if (page?.target === target) return;
-  const before = page?.session;
-  page = { target, session: undefined };
-  const its = page;
-  if (before && isWatched) quietly(link.ask("Page.stopScreencast", {}, before));
-  if (!link.sessions.has(target)) link.sessions.set(target, attached(link, target));
-  const session = await link.sessions.get(target);
-  if (page !== its) return;
-  page.session = session;
-  if (isWatched) await cast(link);
-};
-
-const followFront = async (link) => {
-  const all = await fetch(`${at}/json/list`).then((known) => known.json());
-  const front = all.find(({ type }) => type === "page");
-  if (!front || page?.target === front.id) return;
-  show({ says: words(front.url) });
-  await follow(link, front.id);
+const opened = async (link, page) => {
+  const { sessionId } = await link.ask("Target.attachToTarget", { targetId: page.id, flatten: true });
+  page.session = sessionId;
+  await Promise.all([
+    isOurs(link, sessionId),
+    link.ask("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId),
+  ]);
+  page.isReady = true;
+  if (page.isWatched) await cast(link, page);
 };
 
 const hasCopied = (text) => {
-  if (!isCopying) return;
-  isCopying = false;
-  show({ copied: text });
+  if (!copying) return;
+  show({ screen: copying, copied: text });
+  copying = undefined;
 };
 
-const closeList = () => {
-  if (!list) return;
-  const { session, contextId } = list;
-  list = undefined;
-  return quietly(chrome?.link.ask("Runtime.evaluate", { expression: "close()", contextId }, session));
+const closeLists = () => {
+  const open = [...lists];
+  lists.clear();
+  const close = ([session, contextId]) =>
+    quietly(chrome?.link.ask("Runtime.evaluate", { expression: "close()", contextId }, session));
+  return Promise.all(open.map(close));
 };
 
-const hears = (link) => {
-  const pages = new Map();
-  return (method, params, session) => {
-    const its = params.targetInfo;
-    if (method === "Page.screencastFrame" && session === page?.session) {
-      const { deviceWidth: width, deviceHeight: height } = params.metadata;
-      unanswered = params.sessionId;
-      show({ picture: params.data, width: Math.round(width), height: Math.round(height) });
-      if (wantsNext) next(link);
-    } else if (method === "Runtime.bindingCalled") {
-      const told = JSON.parse(params.payload);
-      if (told.list !== undefined) list = told.list ? { session, contextId: params.executionContextId } : undefined;
-      if (told.copied !== undefined) hasCopied(told.copied);
-    } else if (method === "Target.targetDestroyed") {
-      pages.delete(params.targetId);
-      link.sessions.delete(params.targetId);
-      if (page?.target !== params.targetId) return;
-      page = undefined;
-      if (pages.size) quietly(followFront(link));
-    } else if (its?.type === "iframe" && method === "Target.attachedToTarget") {
-      quietly(isOurs(link, params.sessionId));
-    } else if (its?.type === "page") {
-      const isMoved = pages.get(its.targetId) !== its.url;
-      pages.set(its.targetId, its.url);
-      if (!isMoved) return;
-      show({ says: words(its.url) });
-      quietly(follow(link, its.targetId));
+const pageOf = (session) => [...pages.values()].find((page) => page.session === session);
+
+const hears = (link) => (method, params, session) => {
+  const its = params.targetInfo;
+  if (method === "Page.screencastFrame") {
+    const page = pageOf(session);
+    if (!page) return;
+    const { deviceWidth: width, deviceHeight: height } = params.metadata;
+    page.unanswered = params.sessionId;
+    show({ screen: page.id, picture: params.data, width: Math.round(width), height: Math.round(height) });
+    if (page.wantsNext) next(link, page);
+  } else if (method === "Runtime.bindingCalled") {
+    const told = JSON.parse(params.payload);
+    if (told.list) lists.set(session, params.executionContextId);
+    else if (told.list === false) lists.delete(session);
+    if (told.copied !== undefined) hasCopied(told.copied);
+    const page = told.title === undefined ? undefined : pageOf(session);
+    if (page) {
+      page.title = told.title.slice(0, 200);
+      tell();
     }
-  };
+  } else if (method === "Target.targetDestroyed") {
+    if (pages.delete(params.targetId)) tell();
+  } else if (its?.type === "iframe" && method === "Target.attachedToTarget") {
+    quietly(isOurs(link, params.sessionId));
+  } else if (its?.type === "page" && method !== "Target.attachedToTarget") {
+    const known = pages.get(its.targetId);
+    const page = known ?? { id: its.targetId, isWatched: false, wantsNext: true };
+    if (page.url !== its.url) page.title = its.title;
+    page.url = its.url;
+    pages.set(page.id, page);
+    tell();
+    if (!known) quietly(opened(link, page));
+  }
 };
 
-const next = (link) => {
-  if (unanswered === undefined) {
-    wantsNext = true;
+const next = (link, page) => {
+  if (page.unanswered === undefined) {
+    page.wantsNext = true;
     return;
   }
-  wantsNext = false;
-  quietly(link.ask("Page.screencastFrameAck", { sessionId: unanswered }, page?.session));
-  unanswered = undefined;
+  page.wantsNext = false;
+  quietly(link.ask("Page.screencastFrameAck", { sessionId: page.unanswered }, page.session));
+  page.unanswered = undefined;
 };
 
 const start = async () => {
@@ -450,9 +460,9 @@ const start = async () => {
     isOver = true;
     if (chrome?.its !== its) return;
     chrome = undefined;
-    page = undefined;
-    list = undefined;
-    show({ says: null });
+    pages.clear();
+    lists.clear();
+    tell();
   });
   const by = Date.now() + STARTS_WITHIN_MS;
   while (!isOver && Date.now() < by) {
@@ -507,8 +517,8 @@ const inputs = {
     ];
   },
   text: ({ text }) => [["Input.insertText", { text }]],
-  copy: ({ cut }) => {
-    isCopying = true;
+  copy: ({ cut, screen }) => {
+    copying = screen;
     setTimeout(hasCopied, COPIES_WITHIN_MS, "");
     return inputs.key({ key: cut ? "x" : "c", held: { [IS_MAC ? "meta" : "ctrl"]: true } });
   },
@@ -517,15 +527,17 @@ const inputs = {
 createInterface({ input: screen }).on("line", (line) => {
   const { do: what, ...about } = JSON.parse(line);
   const link = chrome?.link;
+  const page = pages.get(about.screen);
   lastUsed = Date.now();
+  if (!link || !page) return;
   if (what === "watch" || what === "unwatch") {
-    isWatched = what === "watch";
-    if (!link || !page?.session) return;
-    if (isWatched) cast(link);
+    page.isWatched = what === "watch";
+    if (!page.isReady) return;
+    if (page.isWatched) cast(link, page);
     else quietly(link.ask("Page.stopScreencast", {}, page.session));
   } else if (what === "next") {
-    if (link) next(link);
-  } else if (link && page?.session) {
+    next(link, page);
+  } else if (page.isReady) {
     for (const [method, params] of inputs[what]?.(about) ?? []) quietly(link.ask(method, params, page.session));
   }
 });
@@ -550,7 +562,6 @@ createInterface({ input: tools.stdout }).on("line", async (line) => {
     calls.delete(id);
     lastUsed = Date.now();
     if (tool === "browser_close") await closeChrome();
-    else if (chrome) await quietly(followFront(chrome.link));
   }
   process.stdout.write(`${line}\n`);
 });
@@ -574,7 +585,7 @@ createInterface({ input: process.stdin })
       lastUsed = Date.now();
       try {
         await ready();
-        await closeList();
+        await closeLists();
       } catch ({ message }) {
         const result = { content: [{ type: "text", text: message }], isError: true };
         return process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`);
@@ -586,5 +597,6 @@ createInterface({ input: process.stdin })
   .on("close", end);
 
 setInterval(() => {
+  const isWatched = [...pages.values()].some((page) => page.isWatched);
   if (!isWatched && !calls.size && Date.now() - lastUsed > IDLE_MS) end();
 }, 30_000);
