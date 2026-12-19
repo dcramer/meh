@@ -2,6 +2,7 @@ use super::{super::render_bars, note, work::Up};
 use crate::{
     look::look,
     names::Named as _,
+    rows::chevron,
     shell::{At, Shell},
     ui::{self, Ring as _, mono},
 };
@@ -157,27 +158,12 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let look = look(cx);
         let (rows, code) = match self.side.view.clone()? {
             View::Facts { rows, code } => (rows, code),
             other => return Some(self.render_view(&other, "info".to_owned(), window, cx)),
         };
-        let row = |name: String| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .min_h(px(26.))
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(64.))
-                        .text_color(look.quiet)
-                        .child(name),
-                )
-        };
         let memory = self.memory().filter(|_| up.is_empty()).map(|memory| {
-            row("Memory".to_owned())
+            fact("Memory", cx)
                 .child(div().flex_1().child(memory))
                 .child(self.render_stop_all(cx))
         });
@@ -200,17 +186,77 @@ impl Shell {
                 let id = format!("copy-{name}");
                 self.copy_icon(id, format!("Copy {}", name.to_lowercase()), value, cx)
             });
-            row(name).child(words).children(copy)
+            fact(name, cx).child(words).children(copy)
         });
         let rows: Vec<_> = rows.collect();
+        let places = self.render_places(cx);
         let facts = div()
             .text_size(px(13.))
             .line_height(px(20.))
             .child(ui::label("This thread", cx).pb(px(2.)))
             .children(rows)
+            .children(places)
             .children(memory);
         Some(facts.into_any_element())
     }
+
+    fn render_places(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let index = &self.hub.read(cx).index;
+        let listed = self.side.thread.and_then(|it| index.threads.get(&it));
+        let Some(listed) = listed else {
+            return vec![];
+        };
+        let (profile, device) = (listed.summary.profile, listed.worker);
+        let state = &index.state;
+        let profile_name = state.profiles.get(&profile).map(|it| it.name.clone());
+        let device_name = state.devices.get(&device).map(|it| it.name.clone());
+        vec![
+            render_place("Profile", profile_name, At::Profile(profile), cx),
+            render_place("Device", device_name, At::Device(device), cx),
+        ]
+    }
+}
+
+fn fact(name: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .min_h(px(26.))
+        .child(
+            div()
+                .flex_none()
+                .w(px(64.))
+                .text_color(look(cx).quiet)
+                .child(name.into()),
+        )
+}
+
+fn render_place(
+    what: &'static str,
+    name: Option<String>,
+    at: At,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let look = look(cx);
+    let Some(name) = name else {
+        return fact(what, cx).child("Removed").into_any_element();
+    };
+    fact(what, cx)
+        .id(what)
+        .role(Role::Link)
+        .named(format!("{what}: {name}"))
+        .tab_index(0)
+        .mx(px(-8.))
+        .px(px(7.))
+        .rounded(px(6.))
+        .cursor_pointer()
+        .hover(|style| style.bg(look.raise_2))
+        .ring(look.focus)
+        .child(div().flex_1().min_w_0().truncate().child(name))
+        .child(chevron(cx).flex_none())
+        .on_click(cx.listener(move |shell, _, window, cx| shell.go(at, window, cx)))
+        .into_any_element()
 }
 
 fn render_brief(turns: &[u64], cx: &App) -> AnyElement {

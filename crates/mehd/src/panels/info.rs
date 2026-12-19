@@ -42,11 +42,7 @@ impl Panel for Info {
                 crate::processes::stop_soon(thread).await;
                 desk.has_stopped_all_of(thread);
             }
-            let summary = desk.worker().summary(thread).map_err(say)?;
             let local = desk.worker().local(thread).map_err(say)?;
-            let state = desk.state();
-            let profile = state.profiles.get(&summary.profile);
-            let profile = profile.map_or_else(|| "Removed".to_owned(), |it| it.name.clone());
             let mut code = vec!["Branch".to_owned()];
             let folder = if local.removed {
                 "Cleaned up. Send a message to bring it back.".to_owned()
@@ -61,7 +57,6 @@ impl Panel for Info {
                 rows.push(("Branch".to_owned(), local.worktree.branch));
                 rows.push(("Worktree".to_owned(), folder));
             }
-            rows.push(("Profile".to_owned(), profile));
             rows.extend(local.port.map(|port| ("Port".to_owned(), port.to_string())));
             Ok(show(View::Facts { rows, code }))
         })
