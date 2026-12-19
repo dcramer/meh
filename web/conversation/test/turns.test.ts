@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Item, type ItemOf, type Turn, lead, stateOf, stillIn, stretches } from "../src/items.ts";
-import type { Block, Event, EventKind, PrCard, Sending, SubthreadEnd, SubthreadNow } from "../src/proto.ts";
+import type { Archived, Block, Event, EventKind, PrCard, Sending, SubthreadEnd, SubthreadNow } from "../src/proto.ts";
 import { Turns } from "../src/turns.ts";
 import { Log } from "../src/log.ts";
 import { made, worked } from "../src/words.ts";
@@ -288,6 +288,8 @@ test("once a thread goes on, nothing says that it waited for you", () => {
   const before = [you("a"), started, said("m"), finished, yourTurn];
   assert.deepEqual(turnsOf(...before, you("b"), started, said("n"), finished).all.map((turn) => is(turn.items)), [["message", "said"], ["message", "said"]]);
   assert.deepEqual(is(turnsOf(...before, { kind: "archived", why: "merged" }).last!.items), ["note"]);
+  const isDone = (why: Archived) => turnsOf(...before, { kind: "archived", why }).last!.items.some((item) => item.is === "note" && item.isDone);
+  assert.deepEqual([isDone("merged"), isDone("closed"), isDone("by_hand")], [true, false, false]);
 });
 
 test("a card whose subthreads all moved on isn't there", () => {

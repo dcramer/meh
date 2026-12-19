@@ -112,7 +112,7 @@ export class LineView implements ItemView {
         return ["model", words.modelChanged(item.choice, profile, names)];
       case "note":
       case "quiet":
-        return ["note", ...drawSaid(item.text, send)];
+        return [item.isDone ? "done" : "note", ...drawSaid(item.text, send)];
       case "yourTurn":
         return ["paused", ...drawSaid(item.text, send), " ", this.#resume()];
       case "contact": {

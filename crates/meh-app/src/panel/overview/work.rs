@@ -10,7 +10,7 @@ use gpui_kit::*;
 use meh_client::{
     now_ms,
     printed::Latest,
-    pull_request::{self, Drawn},
+    pull_request::Drawn,
     sidebar::State,
     tabs::{Key, Tab, address, local_port},
     words,
@@ -236,10 +236,10 @@ impl Shell {
         let glance = glance.and_then(|plugin| plugin.glance.clone());
         let glance = glance.unwrap_or_default();
         let says_more = pr.state == PrState::Open || glance.failed;
-        let word = pull_request::word(pr.state);
+        let drawn = Drawn::from(&pr);
         let about = match glance.more {
-            more if says_more && !more.is_empty() => format!("{word} · #{} · {more}", pr.number),
-            _ => format!("{word} · #{}", pr.number),
+            more if says_more && !more.is_empty() => format!("#{} · {more}", pr.number),
+            _ => format!("#{}", pr.number),
         };
         let url = pr.url.clone();
         let on_github = ui::icon_button(
@@ -253,10 +253,17 @@ impl Shell {
             cx.stop_propagation();
             shell.open_link(&url, window, cx);
         }));
-        let row = line("pull-request", title.clone(), cx)
+        let row = line("pull-request", format!("{title}, {}", drawn.says), cx)
             .items_start()
             .py(px(7.))
-            .child(ui::pr(&Drawn::from(&pr), &look).mt(px(2.)))
+            .child(
+                div()
+                    .id("how-it-is")
+                    .flex_none()
+                    .mt(px(2.))
+                    .tooltip(ui::tip(drawn.says.clone(), &self.holes))
+                    .child(ui::pr(&drawn, &look)),
+            )
             .child(
                 div()
                     .flex_1()

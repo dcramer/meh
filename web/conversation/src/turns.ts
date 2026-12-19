@@ -354,7 +354,7 @@ export class Turns {
         this.#takeBack();
         this.#stopWaiting(() => true);
         this.wakeUps = [];
-        this.#say({ key, is: "note", text: `Archived${ARCHIVED[event.why] ?? ""}.` }, at, this.#between(seq));
+        this.#say({ key, is: "note", text: `Archived${ARCHIVED[event.why] ?? ""}.`, isDone: event.why === "merged" }, at, this.#between(seq));
         break;
       case "restored":
         this.#say({ key, is: "note", text: "Restored from the archive." }, at, this.#between(seq));

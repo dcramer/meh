@@ -22,8 +22,8 @@ export type Item = { key: string; at: number; rev: number } & (
   | { is: "pause"; window: string; until: number; auto: boolean; tries?: boolean; cutOff?: CutOff; signIn?: string; resumed: number | null; over: boolean }
   | { is: "pr"; pr: PullRequest; note: string; seq: number; canAct: boolean }
   | { is: "model"; choice: ModelChoice }
-  | { is: "note"; text: string }
-  | { is: "quiet"; text: string }
+  | { is: "note"; text: string; isDone?: boolean }
+  | { is: "quiet"; text: string; isDone?: boolean }
   | { is: "yourTurn"; text: string }
   | { is: "contact"; did: "told" | "read" | "stopped" | "started"; thread: Id; title: string; message: string }
   | { is: "away"; seq: number; failed: number }

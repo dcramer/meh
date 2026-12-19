@@ -39,7 +39,7 @@ pub fn icon(state: PrState) -> &'static str {
     }
 }
 
-pub fn word(state: PrState) -> &'static str {
+fn word(state: PrState) -> &'static str {
     match state {
         PrState::Draft => "Draft",
         PrState::Open => "Open",

@@ -554,9 +554,9 @@ test("a pull request's card follows what's known about it, and opens it", async 
   const { tab, scene } = await host.open("finished");
   const cards = () => tab.run<string[]>("return [...document.querySelectorAll('.pr')].map((card) => card.innerText.replace(/\\s+/g, ' '))");
   const hear = (card: object | null, thread = scene.thread) => tab.run(`meh.hear({ tell: "pullRequest", thread: ${JSON.stringify(thread)}, card: ${JSON.stringify(card)} }); ${frame}`);
-  assert.deepEqual(await cards(), ["fix(auth): Refresh each token once acme/api-server#482 +182 −40 4 files Draft"]);
+  assert.deepEqual(await cards(), ["fix(auth): Refresh each token once acme/api-server#482 +182 −40 4 files"]);
   await hear({ ...scene.card, title: "<b>Bold</b>", size: null, state: "merged" });
-  assert.deepEqual(await cards(), ["<b>Bold</b> acme/api-server#482 Merged"]);
+  assert.deepEqual(await cards(), ["<b>Bold</b> acme/api-server#482"]);
   await tab.run("document.querySelector('.pr').click()");
   assert.deepEqual((await calls(tab)).map((call) => call.call === "openLink" && call.url), [scene.card!.url]);
   await hear(null, "another");
@@ -570,12 +570,12 @@ test("a pull request's card is two lines at any width", async () => {
     const { tab, scene } = await host.open("finished", { width });
     const long = { ...scene.card, title: "Long ".repeat(40), size: { files: 1200, added: 104_233, removed: 98_120 } };
     await tab.run(`meh.hear({ tell: "pullRequest", thread: ${JSON.stringify(scene.thread)}, card: ${JSON.stringify(long)} }); ${frame}`);
-    const found = await tab.run<{ overflows: boolean; apart: number; height: number }>(`
+    const found = await tab.run<{ overflows: boolean; fits: boolean; height: number }>(`
       const card = document.querySelector(".pr"), right = (node) => node.getBoundingClientRect().right;
       const facts = [...card.querySelectorAll(".facts > *")].filter((one) => one.checkVisibility());
-      const apart = card.querySelector(".status").getBoundingClientRect().left - Math.max(...facts.map(right));
-      return { overflows: card.scrollWidth > card.clientWidth, apart, height: card.offsetHeight };`);
-    assert.deepEqual([found.overflows, found.apart > 0, found.height], [false, true, 54], `${width}: ${found.apart}`);
+      const fits = Math.max(...facts.map(right)) <= right(card);
+      return { overflows: card.scrollWidth > card.clientWidth, fits, height: card.offsetHeight };`);
+    assert.deepEqual([found.overflows, found.fits, found.height], [false, true, 54], String(width));
   }
 });
 
