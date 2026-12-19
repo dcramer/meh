@@ -1,3 +1,4 @@
+mod requests;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -10,6 +11,7 @@ use meh_link::{
 use meh_proto::id::ConnectorId;
 use std::collections::BTreeMap;
 
+pub use requests::routes;
 pub use store::TOOLS;
 
 const MOST_BYTES: usize = 2 * 1024 * 1024;

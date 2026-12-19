@@ -8,6 +8,7 @@ use crate::{
     search_path,
     words::say,
 };
+use calls::{Calling, LOOK_IN_SETTINGS};
 use checks::Checks;
 use meh_link::{api::ConnectorUse, seen, shared::McpServer};
 use meh_proto::{
@@ -33,6 +34,7 @@ use tracing::Instrument;
 
 mod agents_side;
 mod as_objects;
+mod calls;
 mod checks;
 
 pub use crate::mcp::same_place_only;
@@ -464,14 +466,33 @@ impl Proxy {
     }
 
     async fn call_tool(&self, desk: &Desk, thread: ThreadId, name: &str, params: Value) -> Answer {
+        let mut calling = Calling::begins(desk, thread, name, &params);
+        let answer = self
+            .calls_tool(desk, thread, name, params, calling.as_mut())
+            .await;
+        if let Some(calling) = calling {
+            calling.ends(&answer);
+        }
+        answer
+    }
+
+    async fn calls_tool(
+        &self,
+        desk: &Desk,
+        thread: ThreadId,
+        name: &str,
+        params: Value,
+        calling: Option<&mut Calling<'_>>,
+    ) -> Answer {
         let server = self.server(desk, thread, name).await?;
+        if let Some(calling) = calling {
+            calling.its_server_hides = Some(server.words.hidden().clone());
+        }
         let tool = server.tool(desk, &params, "model").await;
         let tool = tool.map_err(|refusal| Refusal {
             code: rpc::INTERNAL,
             ..refusal
         })?;
-        desk.connectors().count(&server.serving.source);
-        desk.tell_connectors();
         let result = self
             .request(desk, thread, name, "tools/call", params.clone())
             .await?;
@@ -755,11 +776,11 @@ fn didnt_work(desk: &Desk, serving: &Serving, why: Refusal) -> Refusal {
         return why;
     }
     let look_there = match serving.source {
-        Source::Connector(_) => "What it printed is in Settings, under Connectors",
-        _ => "What it printed is in mehd's log",
+        Source::Connector(_) => LOOK_IN_SETTINGS,
+        _ => ". What it printed is in mehd's log",
     };
     Refusal {
-        message: format!("{}. {look_there}", why.message),
+        message: format!("{}{look_there}", why.message),
         ..why
     }
 }

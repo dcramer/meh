@@ -356,7 +356,14 @@ async function turn(run, words, handover) {
       return end();
     }
     if (what === 'connector') {
-      await connector(run, 'tickets', 'show_ticket', { number: '12' });
+      const times = Number(words.match(/\d+/)?.[0] ?? 0);
+      if (!times) await connector(run, 'tickets', 'show_ticket', { number: '12' });
+      for (let at = 1; at <= times; at++) {
+        if (at % 6 === 2) await connector(run, 'tickets', 'close_ticket', { number: `${at}`, reason: 'No' });
+        else if (at % 6 === 5) await connector(run, 'tickets', 'make_ticket', { title: 'Safari', body: 'It fails' });
+        else await connector(run, 'tickets', 'find_tickets', { text: 'Safari' });
+      }
+      if (times) await say(`I called tickets ${times} times.`);
       return end();
     }
     if (what === 'escape') {

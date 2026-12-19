@@ -1,5 +1,6 @@
 use super::{
     Ask, ForThread, Index, News, Order, Report, TakeSecrets, What, WorkerCommand,
+    calls::ConnectorCalls,
     tools::{Claim, ConnectorTools, Kind},
 };
 use crate::answer::Failure;
@@ -176,6 +177,7 @@ fn orders() -> Vec<Value> {
         json!({"what": "try_chat_gpt", "account": {"type": "chat_gpt", "id": "a", "email": null}, "lent": {}}),
         json!({"what": "look_at_connector", "connector": T, "lent": {}}),
         json!({"what": "describe_connector", "connector": T}),
+        json!({"what": "calls_of_connector", "connector": T, "most": 5}),
         json!({"what": "look_at_folder", "path": "/a"}),
         json!({"what": "secrets_of_found", "found": "f"}),
         json!({"what": "take_over", "to": moved(), "database": "aGk=", "secrets": {}}),
@@ -344,6 +346,14 @@ fn a_connectors_tools_are_sent_as_other_releases_read_them() {
     its["tools"][0]["claims"] = json!("destructive");
     its["left_out"] = json!(7);
     same::<ConnectorTools>(&its);
+}
+
+#[test]
+fn a_connectors_calls_are_sent_as_other_releases_read_them() {
+    let call = json!({"worker": T, "thread": T, "tool": "find", "at_ms": 1, "took_ms": 2});
+    let mut failed = call.clone();
+    failed["error"] = json!("Not found");
+    same::<ConnectorCalls>(&json!({"calls": [call, failed], "silent": [T]}));
 }
 
 #[test]

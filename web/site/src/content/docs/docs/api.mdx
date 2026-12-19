@@ -87,6 +87,7 @@ These are there so far:
 | `PUT /v2/threads/{thread}/pinned` | `pinned` | 204 |
 | `GET /v2/usage?since=…` | | [What was used](#usage) |
 | `GET /v2/threads/{thread}/usage` | | [What one thread used](#usage) |
+| `GET /v2/connectors/{connector}/calls?most=…` | | [What agents did with a connector](#a-connectors-calls) |
 
 A gateway that doesn't have one yet says `unknown_request`. What's different from `/v1`:
 
@@ -600,6 +601,17 @@ clones.
 All of it is the server's own text, so show it as plain text. In `worker` news, `described` is the `sum` of what that device was
 told last, under `connectors`. The gateway may not have that one yet, or have it from another device: the one that looked last, out of
 those that get the connector.
+
+## A connector's calls
+
+`GET /v2/connectors/{connector}/calls?most=5` is what agents did with a connector, the newest first: `{"calls": [{"worker", "thread",
+"tool", "at_ms", "took_ms", "error"}], "silent"}`. `most` is at most 200. For clients only.
+
+- `error` is why it failed, as at most 300 characters of plain text. Without one, it worked.
+- `silent` has the devices whose calls are missing, as they're offline or didn't answer within 10 seconds.
+
+What was asked and answered isn't there. The gateway keeps none of this: it asks each device that made calls, so ask only while someone
+looks. In `worker` news, `called_ms` under `connectors` is when that device made its last one, so ask again when it changes.
 
 ## Icons
 

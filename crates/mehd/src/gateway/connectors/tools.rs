@@ -136,37 +136,19 @@ impl Gateway {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gateway::bench::{Bench, Laptop};
+    use crate::gateway::bench::{Bench, Laptop, Worker, connector};
     use meh_link::{
-        api::{ConnectorUse, Order, Report, What, WorkerInfo, tools::ConnectorTool},
-        keys::DeviceKey,
-        pairing::{DeviceKind, Introduction},
+        api::{ConnectorUse, Report, What, WorkerInfo, tools::ConnectorTool},
         shared::{McpServer, Op},
     };
     use meh_proto::id::ProjectId;
-    use std::sync::LazyLock;
-    use tokio::sync::mpsc::UnboundedReceiver;
 
-    struct Worker {
-        id: DeviceId,
-        link: u64,
-        orders: UnboundedReceiver<Order>,
+    trait Describes {
+        fn has(&self, gateway: &Gateway, described: &str, looked_ms: u64);
+        fn has_from(&self, server: &str, gateway: &Gateway, described: &str, looked_ms: u64);
     }
 
-    impl Worker {
-        fn joins(gateway: &Gateway, at: u64) -> Self {
-            let id = DeviceId::made_at(at);
-            let device = Introduction {
-                id,
-                key: DeviceKey::generate().public(),
-                name: format!("gpu-{at}"),
-                kind: DeviceKind::Computer,
-            };
-            gateway.set(Op::Device { device }).unwrap();
-            let (link, orders) = gateway.link(id);
-            Self { id, link, orders }
-        }
-
+    impl Describes for Worker {
         fn has(&self, gateway: &Gateway, described: &str, looked_ms: u64) {
             self.has_from("", gateway, described, looked_ms);
         }
@@ -184,37 +166,10 @@ mod tests {
             };
             self.reports(gateway, Report::Info { info });
         }
-
-        fn reports(&self, gateway: &Gateway, report: Report) {
-            gateway.report(self.id, self.link, vec![report]).unwrap();
-        }
-
-        async fn is_asked(&mut self) -> u64 {
-            let asked = async {
-                loop {
-                    let order = self.orders.recv().await.unwrap();
-                    if matches!(order.what, What::DescribeConnector(_)) {
-                        return order.id;
-                    }
-                }
-            };
-            meh_testing::soon(asked).await
-        }
-
-        fn wasnt_asked(&mut self) -> bool {
-            let mut orders = std::iter::from_fn(|| self.orders.try_recv().ok());
-            orders.all(|order| !matches!(order.what, What::DescribeConnector(_)))
-        }
-
-        fn answers(&self, gateway: &Gateway, order: u64, its: &ConnectorTools) {
-            let result = Ok(serde_json::to_value(its).unwrap());
-            self.reports(gateway, Report::Answer { order, result });
-        }
     }
 
-    fn connector() -> ConnectorId {
-        static ONE: LazyLock<ConnectorId> = LazyLock::new(|| ConnectorId::made_at(1));
-        *ONE
+    fn to_describe(what: &What) -> bool {
+        matches!(what, What::DescribeConnector(_))
     }
 
     fn has_it_at(laptop: &mut Laptop, gateway: &Gateway, command: &str) {
@@ -276,18 +231,18 @@ mod tests {
         one.has(gateway, "a", 5);
         one.has(gateway, "a", 6);
         other.has(gateway, "a", 5);
-        let order = one.is_asked().await;
+        let order = one.is_asked(to_describe).await;
         one.answers(gateway, order, &tools("a"));
         until_known(gateway, "a").await;
         until_nobody_is_asked(gateway).await;
         other.has(gateway, "a", 7);
-        assert!(one.wasnt_asked() && other.wasnt_asked());
+        assert!(one.wasnt_asked(to_describe) && other.wasnt_asked(to_describe));
 
         other.has(gateway, "b", 8);
-        let order = other.is_asked().await;
+        let order = other.is_asked(to_describe).await;
         one.has(gateway, "c", 9);
         other.answers(gateway, order, &tools("b"));
-        let order = one.is_asked().await;
+        let order = one.is_asked(to_describe).await;
         one.answers(gateway, order, &tools("c"));
         until_known(gateway, "c").await;
 
@@ -308,27 +263,30 @@ mod tests {
         let mut worker = Worker::joins(gateway, 2);
         has_a_connector(gateway);
         worker.has(gateway, "a", 5);
-        worker.is_asked().await;
+        worker.is_asked(to_describe).await;
         gateway.unlink(worker.id, worker.link);
         until_nobody_is_asked(gateway).await;
 
-        (worker.link, worker.orders) = gateway.link(worker.id);
+        worker.comes_back(gateway);
         let mut huge = tools("a");
         huge.tools[0].about = "a".repeat(2 * 1024 * 1024);
         for (sum, answer) in [("a", huge), ("b", tools("z"))] {
             worker.has(gateway, sum, 5);
-            let order = worker.is_asked().await;
+            let order = worker.is_asked(to_describe).await;
             worker.answers(gateway, order, &answer);
             until_nobody_is_asked(gateway).await;
             assert!(gateway.index().connector_tools.is_empty());
             worker.has(gateway, sum, 6);
-            assert!(gateway.core().asking_for_tools.under_way.is_empty() && worker.wasnt_asked());
+            assert!(
+                gateway.core().asking_for_tools.under_way.is_empty()
+                    && worker.wasnt_asked(to_describe)
+            );
         }
 
         gateway.unlink(worker.id, worker.link);
-        (worker.link, worker.orders) = gateway.link(worker.id);
+        worker.comes_back(gateway);
         worker.has(gateway, "b", 6);
-        let order = worker.is_asked().await;
+        let order = worker.is_asked(to_describe).await;
         worker.answers(gateway, order, &tools("b"));
         until_known(gateway, "b").await;
     }
@@ -343,10 +301,10 @@ mod tests {
         let (id, on) = (other.id, false);
         laptop.changes(gateway, Op::DeviceThreads { id, on });
         other.has(gateway, "strange", u64::MAX);
-        let strange = other.is_asked().await;
+        let strange = other.is_asked(to_describe).await;
         one.has(gateway, "a", crate::now_ms());
         other.answers(gateway, strange, &tools("strange"));
-        let order = one.is_asked().await;
+        let order = one.is_asked(to_describe).await;
         assert!(
             gateway.index().connector_tools.is_empty(),
             "it has no reason now"
@@ -355,7 +313,9 @@ mod tests {
         until_known(gateway, "a").await;
         until_nobody_is_asked(gateway).await;
         other.has(gateway, "stranger", u64::MAX);
-        assert!(gateway.core().asking_for_tools.under_way.is_empty() && other.wasnt_asked());
+        assert!(
+            gateway.core().asking_for_tools.under_way.is_empty() && other.wasnt_asked(to_describe)
+        );
         until_known(gateway, "a").await;
     }
 
@@ -395,24 +355,24 @@ mod tests {
         let mut laptop = has_a_connector(gateway);
         let (before, now) = (at("notes").mark(), at("notes-2").mark());
         worker.has_from(&before, gateway, "a", 5);
-        let order = worker.is_asked().await;
+        let order = worker.is_asked(to_describe).await;
         worker.answers(gateway, order, &tools("a"));
         until_known(gateway, "a").await;
         until_nobody_is_asked(gateway).await;
 
         worker.has_from(&before, gateway, "b", 6);
-        let order = worker.is_asked().await;
+        let order = worker.is_asked(to_describe).await;
         has_it_at(&mut laptop, gateway, "notes-2");
         assert!(gateway.tools_of(connector()).is_err());
         assert!(gateway.index().connector_tools.is_empty());
         worker.answers(gateway, order, &tools("b"));
         until_nobody_is_asked(gateway).await;
         worker.has_from(&before, gateway, "b", 7);
-        assert!(gateway.tools_of(connector()).is_err() && worker.wasnt_asked());
+        assert!(gateway.tools_of(connector()).is_err() && worker.wasnt_asked(to_describe));
         assert!(bench.opened_again().tools_of(connector()).is_err());
 
         worker.has_from(&now, gateway, "c", 8);
-        let order = worker.is_asked().await;
+        let order = worker.is_asked(to_describe).await;
         worker.answers(gateway, order, &tools("c"));
         until_known(gateway, "c").await;
     }
@@ -424,11 +384,11 @@ mod tests {
         let (mut worker, mut older) = (Worker::joins(gateway, 2), Worker::joins(gateway, 3));
         has_a_connector(gateway);
         older.has(gateway, "", 9);
-        assert!(older.wasnt_asked());
+        assert!(older.wasnt_asked(to_describe));
         worker.has(gateway, "a", 5);
-        let order = worker.is_asked().await;
+        let order = worker.is_asked(to_describe).await;
         worker.answers(gateway, order, &tools("a"));
         until_known(gateway, "a").await;
-        assert!(older.wasnt_asked());
+        assert!(older.wasnt_asked(to_describe));
     }
 }

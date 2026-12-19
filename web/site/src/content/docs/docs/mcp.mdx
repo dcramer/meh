@@ -102,6 +102,18 @@ In an error, and in what a command prints, meh shows `•••` instead of the 
 in an address or in JSON. It can't spot one that was changed in another way, such as in base64 or split over two lines. A command
 can print other private things too, so read it before you share it. What a tool answers goes to the agent as it is.
 
+## What agents did with it
+
+**Calls** on a connector's page has the last five times an agent used one of its tools: which tool, when, how long it took and from
+which thread. If one failed, it says why. Click a call to open its thread. **All calls** has up to 200, and can show only those that
+failed.
+
+meh doesn't keep what the agent asked or what it got back. Those are in the thread. It does keep the words of an error, up to 300
+characters and with `•••` for the connector's keys, and a server may repeat in them what it was asked.
+
+Each device keeps the last 200 calls of its own threads. While one is off, its calls aren't in the list, and the page says so. Deleting
+a thread or removing the connector deletes its calls too. What a connector's own app calls isn't listed.
+
 ## What its tools do
 
 A connector's page has its tools. If there are more than 8, they open on a page of their own, where you can search their names and

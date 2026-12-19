@@ -36,6 +36,8 @@ fn old_rows(
     db.execute_batch(
         "DROP INDEX one_thread_to_a_port;
          DROP TABLE pull_requests;
+         DROP TABLE connector_calls;
+         DROP TABLE connector_days;
          PRAGMA user_version = 11",
     )
     .unwrap();

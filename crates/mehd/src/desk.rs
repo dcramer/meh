@@ -1116,7 +1116,11 @@ impl Desk {
                     self.report(Report::ThreadGone { thread });
                     Ok(())
                 }
-                result => result,
+                Ok(()) => {
+                    self.tell_connectors();
+                    Ok(())
+                }
+                failed => failed,
             },
         };
         done?;
@@ -1367,6 +1371,17 @@ impl Desk {
             return vec![];
         };
         connectors::serving(&self.state(), project, self.tried(thread))
+    }
+
+    pub fn serves_as(&self, thread: ThreadId, name: &str) -> Option<Serving> {
+        let mut servers = self.servers(thread).into_iter();
+        servers.find(|serving| serving.name == name)
+    }
+
+    pub fn hidden_for(&self, serving: &Serving) -> Hidden {
+        let secrets = secrets_for(serving, &self.0.lent.lock().unwrap());
+        let (secrets, token) = secrets.unwrap_or_default();
+        Hidden::new(secrets.values(), token.as_ref())
     }
 
     pub fn serves(&self, thread: ThreadId, serving: &Serving) -> bool {
@@ -1646,6 +1661,9 @@ impl Session {
             What::LookAtConnector(look) => {
                 answer(look, |its| desk.look_at_connector(its.connector, its.lent)).await
             }
+            What::CallsOfConnector(calls) => answer_now(calls, |its| {
+                worker.calls_of(its.connector, its.most).map_err(say)
+            }),
             What::DescribeConnector(describe) => {
                 answer_now(describe, |its| desk.describe_connector(its.connector))
             }

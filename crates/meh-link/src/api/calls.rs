@@ -1,0 +1,39 @@
+use super::endpoint::endpoint;
+use meh_proto::id::{ConnectorId, DeviceId, ThreadId};
+use serde::{Deserialize, Serialize};
+
+pub const MOST: usize = 200;
+pub const LONGEST_ERROR: usize = 300;
+pub const LONGEST_TOOL: usize = 200;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Call {
+    pub thread: ThreadId,
+    pub tool: String,
+    pub at_ms: u64,
+    pub took_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OnADevice {
+    pub worker: DeviceId,
+    #[serde(flatten)]
+    pub call: Call,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectorCalls {
+    pub calls: Vec<OnADevice>,
+    pub silent: Vec<DeviceId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetConnectorCalls {
+    pub connector: ConnectorId,
+    pub most: usize,
+}
+
+endpoint!(GetConnectorCalls: GET "/v2/connectors/{connector}/calls" (connector), Admin => ConnectorCalls);

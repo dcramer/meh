@@ -1,7 +1,11 @@
 use crate::place::{Place, until_heard};
 use axum::{Json, Router, routing::post};
 use meh_link::{
-    api::{ForThread, for_thread},
+    api::{
+        ForThread, ThreadCommand,
+        calls::{Call, ConnectorCalls, GetConnectorCalls, MOST},
+        for_thread,
+    },
     client::Client,
     shared::{McpServer, Op},
 };
@@ -170,6 +174,21 @@ impl Place {
 
     fn what_it_heard(&self) -> PathBuf {
         self.folder.join("heard-by-notes")
+    }
+
+    async fn notes(&self) -> ConnectorId {
+        *self.index().await.state.connectors.keys().next().unwrap()
+    }
+
+    async fn calls(&self) -> ConnectorCalls {
+        let (connector, most) = (self.notes().await, MOST);
+        let asked = GetConnectorCalls { connector, most };
+        self.person().ask(asked).await.unwrap()
+    }
+
+    async fn until_called(&self, times: usize) -> Vec<Call> {
+        let all = meh_testing::until(async || self.calls().await, |all| all.calls.len() == times);
+        all.await.calls.into_iter().map(|its| its.call).collect()
     }
 
     fn heard_by_the_server(&self) -> Vec<Value> {
@@ -484,4 +503,83 @@ async fn a_tool_an_agent_gives_up_on_is_stopped() {
         let found = agent.ask("tools/call", json!({"name": "find", "arguments": {}}));
         assert_eq!(found["id"], "tools/call", "nothing answers the one it left");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn how_each_call_went_is_known_without_what_was_said() {
+    const KEY: &str = "ntn-secret-1";
+    let mut place = Place::with_a_thread_and_server(|place| {
+        let heard = place.what_it_heard().display().to_string();
+        McpServer::Command {
+            command: "sh".into(),
+            args: ["-c", PRETEND, "sh", "blabs", &heard]
+                .map(str::to_owned)
+                .into(),
+            secrets: vec!["NOTES_KEY".into()],
+        }
+    })
+    .await;
+    let mut agent = Agent::start(&place, "Notes");
+    let call = |name: &str| json!({"name": name, "arguments": {"about": "a-private-matter"}});
+    let notes = place.notes().await;
+    let keyless = agent.ask("tools/call", call("find"));
+    assert!(keyless["error"].is_object(), "{keyless}");
+
+    let key = json!({"name": "NOTES_KEY", "value": KEY});
+    let path = format!("/v1/connectors/{}/secrets", notes);
+    place.person().post::<Value>(&path, &key).await.unwrap();
+    let lent = async || agent.ask("tools/call", call("close"));
+    meh_testing::until(lent, |closed| closed["result"]["isError"] == true).await;
+    let tried = place.calls().await.calls.len();
+    for name in ["find", "ask", "grow", "nothing"] {
+        agent.ask("tools/call", call(name));
+    }
+    agent.send("7", "tools/call", call("slow"));
+    let is_heard = async || {
+        let all = place.heard_by_the_server();
+        all.iter().any(|it| it["params"]["name"] == "slow")
+    };
+    meh_testing::until(is_heard, |is_heard| *is_heard).await;
+    let gives_up = json!({"requestId": "7"});
+    agent.say(&json!({"method": "notifications/cancelled", "params": gives_up}));
+
+    let all = place.until_called(tried + 5).await;
+    let went: BTreeMap<_, _> = all
+        .iter()
+        .rev()
+        .map(|it| (&*it.tool, it.error.as_deref()))
+        .collect();
+    assert_eq!(went["close"], Some("Not allowed with •••"));
+    assert!(went["find"].is_some_and(|why| why.ends_with("bad key •••")));
+    assert_eq!(went["grow"], None);
+    assert_eq!(went["nothing"], Some("there's no tool called nothing"));
+    assert_eq!(went["slow"], Some("It was stopped before it answered"));
+    let first = all.last().unwrap().error.as_deref().unwrap();
+    assert!(first.contains("NOTES_KEY isn't set"), "{first}");
+    let sent = serde_json::to_string(&all).unwrap();
+    assert!(
+        !sent.contains(KEY) && !sent.contains("a-private-matter"),
+        "{sent}"
+    );
+
+    drop(agent);
+    place.stop();
+    place.start();
+    let thread = all[0].thread;
+    let (connector, most) = (notes, 3);
+    let asked = GetConnectorCalls { connector, most };
+    let again = async || place.person().ask(asked).await;
+    let is_back =
+        |its: &Result<ConnectorCalls, _>| its.as_ref().is_ok_and(|its| its.calls.len() == 3);
+    let again = meh_testing::until(again, is_back).await.unwrap();
+    assert_eq!(again.calls[0].call, all[0]);
+    let path = format!("/v1/threads/{thread}");
+    let deleted = ThreadCommand::Delete;
+    place.person().post::<Value>(&path, &deleted).await.unwrap();
+    assert_eq!(place.until_called(0).await, []);
+    let index = place.index().await;
+    let used = index.workers.values().next().unwrap();
+    let used = &used.connectors[&notes];
+    assert_eq!(used.called_ms, None);
+    assert_eq!(used.calls_this_week, tried as u64 + 5);
 }

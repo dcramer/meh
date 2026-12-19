@@ -1,15 +1,11 @@
 use crate::{
     Confirm, Down, Up,
-    rows::{CORNER, Head, Row, group, scrolls_by_page, segment, segments},
-    settings::{page::centred, search::Search},
+    rows::{CORNER, Head, Row, group, segment, segments},
+    settings::{long_list::LongList, page::centred, search::Search},
     shell::{At, Shell},
     ui,
 };
-use gpui_kit::{
-    component::{input::InputState, scroll::ScrollableElement as _},
-    prelude::FluentBuilder as _,
-    *,
-};
+use gpui_kit::{component::input::InputState, prelude::FluentBuilder as _, *};
 use meh_client::{
     connectors::{
         self,
@@ -22,15 +18,13 @@ use std::rc::Rc;
 
 const SEARCH: &str = "tools";
 const WORDS: &str = "Search tools";
-const DRAWN_BEYOND_THE_EDGES: Pixels = px(400.);
 
 pub(super) struct Listed {
     tools: Rc<Tools>,
     typed: String,
     only: Only,
     found: Vec<usize>,
-    chosen: Option<usize>,
-    drawn: ListState,
+    lines: LongList,
 }
 
 impl Listed {
@@ -40,14 +34,13 @@ impl Listed {
             tool.is(only) && search.finds(&tool.name, &[about])
         });
         let found: Vec<_> = found.map(|(at, _)| at).collect();
-        let lines = found.len() + usize::from(tools.left_out > 0);
+        let lines = LongList::new(found.len(), usize::from(tools.left_out > 0));
         Self {
             tools,
             typed: search.typed.clone(),
             only,
             found,
-            chosen: None,
-            drawn: ListState::new(lines, ListAlignment::Top, DRAWN_BEYOND_THE_EDGES),
+            lines,
         }
     }
 
@@ -58,18 +51,7 @@ impl Listed {
 
     pub(super) fn is_another_height(&self, tool: usize) {
         if let Ok(row) = self.found.binary_search(&tool) {
-            self.drawn.remeasure_items(row..row + 1);
-        }
-    }
-
-    fn step(&mut self, by: isize) {
-        let next = match self.chosen {
-            None => usize::try_from(by - 1).ok(),
-            Some(at) => at.checked_add_signed(by),
-        };
-        if let Some(next) = next.filter(|at| *at < self.found.len()) {
-            self.chosen = Some(next);
-            self.drawn.scroll_to_reveal_item(next);
+            self.lines.is_another_height(row);
         }
     }
 }
@@ -107,9 +89,11 @@ impl Shell {
         if !seen.listed.as_ref().is_some_and(is_still) {
             seen.listed = Some(Listed::of(tools.clone(), only, &search));
         }
-        let listed = seen.listed.as_ref().map(|its| (&its.found, &its.drawn));
-        let drawn = listed.filter(|(found, _)| !found.is_empty());
-        let drawn = drawn.map(|(_, drawn)| drawn.clone());
+        let listed = seen.listed.as_ref().filter(|its| !its.found.is_empty());
+        let rows = listed.map(|its| {
+            let row = cx.processor(|shell: &mut Self, at, _, cx| shell.render_listed(at, cx));
+            its.lines.render(row)
+        });
 
         let about = match tools.are_of(&it) {
             true => format!("As {} describes them. {}", it.name, it.used),
@@ -143,7 +127,7 @@ impl Shell {
                 .children(field)
                 .children(kinds)
         });
-        let nothing = drawn.is_none().then(|| match tools.all.is_empty() {
+        let nothing = rows.is_none().then(|| match tools.all.is_empty() {
             true => group([Row::new("No tools").render(cx)]),
             false => Search::nothing(cx),
         });
@@ -157,26 +141,19 @@ impl Shell {
             .child(head)
             .children(above)
             .children(nothing);
-        let rows = drawn.map(|drawn| {
-            let row = cx.processor(|shell: &mut Self, at, _, cx| shell.render_listed(at, cx));
-            div()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .child(list(drawn.clone(), row).size_full())
-                .vertical_scrollbar(&drawn)
-        });
         div()
             .key_context("List")
             .size_full()
             .flex()
             .flex_col()
-            .on_action(cx.listener(|shell, _: &Up, _, cx| shell.step_in_tools(-1, cx)))
-            .on_action(cx.listener(|shell, _: &Down, _, cx| shell.step_in_tools(1, cx)))
+            .on_action(cx.listener(|shell, _: &Up, window, cx| shell.step_in_tools(-1, window, cx)))
+            .on_action(
+                cx.listener(|shell, _: &Down, window, cx| shell.step_in_tools(1, window, cx)),
+            )
             .on_action(cx.listener(|shell, _: &Confirm, _, cx| {
                 let seen = &mut shell.fields.connectors.tools;
                 let listed = seen.listed.as_ref();
-                let chosen = listed.and_then(|its| its.found.get(its.chosen?).copied());
+                let chosen = listed.and_then(|its| its.found.get(its.lines.chosen()?).copied());
                 if let Some(at) = chosen {
                     seen.turn(at);
                     cx.notify();
@@ -184,7 +161,7 @@ impl Shell {
             }))
             .capture_key_down(cx.listener(|shell, event, _, cx| {
                 let listed = shell.fields.connectors.tools.listed.as_ref();
-                if listed.is_some_and(|its| scrolls_by_page(&its.drawn, event)) {
+                if listed.is_some_and(|its| its.lines.scrolls_by_page(event)) {
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -194,9 +171,10 @@ impl Shell {
             .into_any_element()
     }
 
-    fn step_in_tools(&mut self, by: isize, cx: &mut Context<Self>) {
+    fn step_in_tools(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        self.point_top(window, cx);
         if let Some(listed) = &mut self.fields.connectors.tools.listed {
-            listed.step(by);
+            listed.lines.step(by);
             cx.notify();
         }
     }
@@ -214,7 +192,7 @@ impl Shell {
                 };
                 let connectors = &self.hub.read(cx).index.state.connectors;
                 let server = connectors.get(&id).map(|its| its.name.clone());
-                let is_chosen = Some(listed.chosen == Some(row));
+                let is_chosen = Some(listed.lines.chosen() == Some(row));
                 let server = server.unwrap_or_default();
                 let tool = self.a_tool_row(*at, &tools.all[*at], &server, is_chosen, cx);
                 tool.when(row == 0, |tool| tool.rounded_t(CORNER))

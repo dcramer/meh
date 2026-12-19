@@ -63,6 +63,7 @@ pub enum At {
     Profile(ProfileId),
     Connector(ConnectorId),
     ConnectorTools(ConnectorId),
+    ConnectorCalls(ConnectorId),
     GitHub,
     Skills(skills::Id),
     Device(DeviceId),
@@ -85,7 +86,10 @@ impl At {
             Self::Settings(page) => Some(page),
             Self::Profile(_) => Some(Page::Profiles),
             Self::Project(_) => Some(Page::Projects),
-            Self::Connector(_) | Self::ConnectorTools(_) | Self::GitHub => Some(Page::Connectors),
+            Self::Connector(_)
+            | Self::ConnectorTools(_)
+            | Self::ConnectorCalls(_)
+            | Self::GitHub => Some(Page::Connectors),
             Self::Skills(_) => Some(Page::Skills),
             Self::Device(_) => Some(Page::Devices),
             Self::Credits | Self::Licenses => Some(Page::General),
@@ -99,7 +103,9 @@ impl At {
             Self::Thread(thread) => index.threads.contains_key(&thread),
             Self::New(Some(id)) | Self::Project(id) => state.projects.contains_key(&id),
             Self::Profile(id) => state.profiles.contains_key(&id),
-            Self::Connector(id) | Self::ConnectorTools(id) => state.connectors.contains_key(&id),
+            Self::Connector(id) | Self::ConnectorTools(id) | Self::ConnectorCalls(id) => {
+                state.connectors.contains_key(&id)
+            }
             Self::Skills(id) => id.find(state).is_some(),
             Self::Device(id) => state.devices.contains_key(&id),
             _ => true,
@@ -575,6 +581,7 @@ impl Shell {
         self.read_open(window, cx);
         self.learn_notifications(cx);
         self.learn_tools(cx);
+        self.learn_calls(cx);
         self.settle(window, cx);
         self.show_leaving(window, cx);
         self.complete_start(cx);
@@ -816,6 +823,10 @@ impl Shell {
                 Some(field) => field.update(cx, |field, cx| field.focus(window, cx)),
                 None => self.focus.focus(window, cx),
             },
+            At::ConnectorCalls(_) => {
+                let list = self.list_of_calls();
+                list.as_ref().unwrap_or(&self.focus).focus(window, cx)
+            }
             _ => self.focus.focus(window, cx),
         }
     }

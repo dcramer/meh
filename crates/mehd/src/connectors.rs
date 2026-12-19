@@ -7,11 +7,12 @@ use crate::{
     mcp::{Era, Hidden, Listed, Refusal},
     now_ms,
     proxy::plain_name,
+    store::connector_calls::Called,
     worker::Worker,
 };
 use described::Described;
 use meh_link::{
-    api::{ConnectorUse, tools::ConnectorTools},
+    api::{ConnectorUse, calls::Call, tools::ConnectorTools},
     shared::{Connector, McpServer, State},
 };
 use meh_proto::{
@@ -23,12 +24,11 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
 use tried::AllTried;
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
-const DAYS_COUNTED: u64 = 7;
 const BYTES_IN_A_TOKEN: usize = 4;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -149,6 +149,8 @@ pub struct Learned {
     looked_ms: u64,
     #[serde(default)]
     fresh_for_ms: Option<u64>,
+    #[serde(skip)]
+    tokens: OnceLock<u64>,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -167,8 +169,10 @@ impl Learned {
     }
 
     fn tokens(&self) -> u64 {
-        let definitions = self.tools.iter().map(|tool| tool.to_string().len());
-        (definitions.sum::<usize>() / BYTES_IN_A_TOKEN) as u64
+        *self.tokens.get_or_init(|| {
+            let definitions = self.tools.iter().map(|tool| tool.to_string().len());
+            (definitions.sum::<usize>() / BYTES_IN_A_TOKEN) as u64
+        })
     }
 
     fn names(&self) -> Vec<String> {
@@ -183,20 +187,6 @@ struct Kept {
     learned: BTreeMap<String, Learned>,
     described: BTreeMap<String, Described>,
     spoke: BTreeMap<String, Spoke>,
-    calls: BTreeMap<ConnectorId, BTreeMap<u64, u64>>,
-}
-
-impl Kept {
-    fn calls_this_week(&self, id: ConnectorId) -> u64 {
-        let days = self.calls.get(&id).into_iter().flatten();
-        days.filter(|(day, _)| is_this_week(**day))
-            .map(|(_, calls)| calls)
-            .sum()
-    }
-}
-
-fn is_this_week(day: u64) -> bool {
-    day + DAYS_COUNTED > now_ms() / DAY_MS
 }
 
 pub struct Connectors {
@@ -304,6 +294,7 @@ impl Connectors {
             tools: listed.tools,
             looked_ms: now_ms(),
             fresh_for_ms: listed.fresh_for_ms.filter(|_| serving.is_remote()),
+            tokens: OnceLock::new(),
         };
         kept.learned.insert(serving.key(), learned.clone());
         if let Some(described) = described {
@@ -321,52 +312,62 @@ impl Connectors {
         self.tried.failed(serving, why)
     }
 
-    pub fn count(&self, source: &Source) {
-        let Source::Connector(id) = *source else {
-            return;
-        };
-        let today = now_ms() / DAY_MS;
-        let mut kept = self.kept.lock().unwrap();
-        let days = kept.calls.entry(id).or_default();
-        *days.entry(today).or_default() += 1;
-        days.retain(|day, _| is_this_week(*day));
-        self.save(&kept);
+    pub fn called(&self, id: ConnectorId, call: &Call) {
+        let kept = self.worker.put_call(id, call);
+        log_error("couldn't save a call of a connector", kept);
     }
 
     pub fn keep_only(&self, there: &[Serving]) {
         let keys: BTreeSet<_> = there.iter().map(Serving::key).collect();
         let mut kept = self.kept.lock().unwrap();
-        let ids: BTreeSet<_> = there.iter().map(|serving| serving.source.clone()).collect();
-        let is_there = |id: &ConnectorId| ids.contains(&Source::Connector(*id));
-        let sizes = |kept: &Kept| (kept.learned.len(), kept.spoke.len(), kept.calls.len());
+        let sizes = |kept: &Kept| (kept.learned.len(), kept.spoke.len());
         let before = sizes(&kept);
         kept.learned.retain(|key, _| keys.contains(key));
         kept.described.retain(|key, _| keys.contains(key));
         kept.spoke.retain(|key, _| keys.contains(key));
-        kept.calls.retain(|id, _| is_there(id));
         if sizes(&kept) != before {
             self.save(&kept);
         }
+        drop(kept);
         self.tried.keep_only(&keys);
+        let ids = there.iter().filter_map(|serving| match serving.source {
+            Source::Connector(id) => Some(id),
+            _ => None,
+        });
+        let kept = self.worker.keep_calls_only_of(&ids.collect());
+        log_error("couldn't forget the calls of a connector", kept);
     }
 
     pub fn used(&self, there: &[Serving]) -> BTreeMap<ConnectorId, ConnectorUse> {
+        let called = self.how_theyre_called();
         let one = |serving: &Serving| {
             let Source::Connector(id) = serving.source else {
                 return None;
             };
-            let used = self.use_of(serving);
+            let used = self.use_when(serving, called.get(&id));
             (used != ConnectorUse::default()).then_some((id, used))
         };
         there.iter().filter_map(one).collect()
     }
 
     pub fn use_of(&self, serving: &Serving) -> ConnectorUse {
+        let its = self.used(std::slice::from_ref(serving));
+        its.into_values().next().unwrap_or_default()
+    }
+
+    fn how_theyre_called(&self) -> BTreeMap<ConnectorId, Called> {
+        let called = self.worker.how_connectors_are_called();
+        log_error("couldn't read how connectors are called", called).unwrap_or_default()
+    }
+
+    fn use_when(&self, serving: &Serving, called: Option<&Called>) -> ConnectorUse {
         let kept = self.kept.lock().unwrap();
-        let mut used = ConnectorUse::default();
-        if let Source::Connector(id) = serving.source {
-            used.calls_this_week = kept.calls_this_week(id);
-        }
+        let called = called.copied().unwrap_or_default();
+        let mut used = ConnectorUse {
+            calls_this_week: called.this_week,
+            called_ms: called.last_ms,
+            ..ConnectorUse::default()
+        };
         if let Some(learned) = kept.learned.get(&serving.key()) {
             used.tools = learned.names();
             used.tokens = learned.tokens();

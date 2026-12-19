@@ -4,6 +4,7 @@ mod devices;
 mod extensions;
 mod general;
 mod licenses;
+mod long_list;
 mod meters;
 mod page;
 mod profiles;
@@ -100,7 +101,11 @@ impl Shell {
                 self.arrive_at_connectors(window, cx);
             }
             At::Skills(_) => drop(self.fields.searches.remove(skills::SEARCH)),
-            At::Connector(_) => self.learn_tools(cx),
+            At::Connector(_) => {
+                self.learn_tools(cx);
+                self.learn_calls(cx);
+            }
+            At::ConnectorCalls(_) => self.arrive_at_calls(cx),
             At::ConnectorTools(_) => {
                 self.start_searching_tools(window, cx);
                 self.learn_tools(cx);
@@ -205,6 +210,9 @@ impl Shell {
         });
         if let At::ConnectorTools(id) = at {
             return self.render_tools_of(id, tabs, window, cx);
+        }
+        if let At::ConnectorCalls(id) = at {
+            return self.render_calls_of(id, tabs, cx);
         }
         let mut content: Vec<_> = tabs.into_iter().collect();
         content.extend(match at {

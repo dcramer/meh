@@ -1,5 +1,6 @@
 pub mod agents;
 pub mod ask;
+pub mod calls;
 pub mod endpoint;
 pub mod error;
 pub mod for_thread;
@@ -611,6 +612,8 @@ pub struct ConnectorUse {
     pub described: String,
     #[serde(default)]
     pub server: String,
+    #[serde(default)]
+    pub called_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -53,7 +53,10 @@ export const answers = {
   }),
   'tools/list': () => ({ tools }),
   'resources/read': ({ uri }) => ({ contents: [{ uri, mimeType: 'text/html;profile=mcp-app', text: board }] }),
-  'tools/call': ({ name }) => ({ content: [{ type: 'text', text: `${name} worked, for pretend.` }] }),
+  'tools/call': ({ name, arguments: { number, reason } = {} }) => {
+    if (reason !== 'No') return { content: [{ type: 'text', text: `${name} worked, for pretend.` }] };
+    return { isError: true, content: [{ type: 'text', text: `You don't have permission to close ticket ${number}. Ask an admin of the project` }] };
+  },
 };
 
 if (process.argv[1] === import.meta.filename) {

@@ -1,3 +1,4 @@
+mod calls;
 mod devices;
 mod fit;
 mod github;
@@ -67,6 +68,7 @@ pub struct State {
     still: Still,
     adds_to: Option<String>,
     tools: tools::Seen,
+    calls: calls::Seen,
     shows_scopes: bool,
 }
 
@@ -74,6 +76,7 @@ impl State {
     pub fn start_over(self) -> Self {
         Self {
             tools: self.tools.start_over(),
+            calls: self.calls.start_over(),
             shows_scopes: false,
             refused: BTreeMap::new(),
             just_added: vec![],
@@ -254,6 +257,7 @@ impl Shell {
         let about = mono(it.address.clone()).text_color(look(cx).quiet);
         let way_in = self.way_in_rows(&it, cx);
         let on_devices = self.render_on_devices(&it, cx);
+        let called = self.recent_calls(&it, cx);
         let brings = self.what_it_brings(&it, cx);
         let group_row = self.group_row(Grouped::Connector(id), cx);
         let head = Head::new(it.name)
@@ -264,6 +268,7 @@ impl Shell {
             .render();
         let mut content = vec![head, group(way_in)];
         content.extend(on_devices);
+        content.extend(called);
         content.extend(brings);
         content.push(group([group_row]));
         content
@@ -271,7 +276,9 @@ impl Shell {
 
     fn check_again(&mut self, id: ConnectorId, window: &mut Window, cx: &mut Context<Self>) {
         self.fields.connectors.tools.may_ask_again();
+        self.fields.connectors.calls.may_ask_again();
         self.learn_tools(cx);
+        self.learn_calls(cx);
         if !self.fields.connectors.is_busy_with(id) {
             self.try_connector_after(id, std::future::ready(Ok(())), window, cx);
         }

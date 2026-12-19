@@ -5,7 +5,7 @@ use super::{
     store::Store,
 };
 use meh_link::{
-    api::{Index, Listed, Report, WorkerInfo},
+    api::{Index, Listed, Order, Report, What, WorkerInfo},
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
     shared::{Change, Op, Shared, Signed, State},
@@ -13,14 +13,17 @@ use meh_link::{
 use meh_proto::{
     event::{Event, EventKind, ModelChoice},
     hlc::Clock,
-    id::{DeviceId, ProfileId, ProjectId, ThreadId},
+    id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     thread::Summary,
 };
 use rusqlite::{Connection, types::Value};
+use serde::Serialize;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
+use tokio::sync::mpsc::UnboundedReceiver;
 
 pub(super) struct Bench {
     _folder: meh_testing::Folder,
@@ -183,6 +186,62 @@ impl Laptop {
         let signed = self.signs(op);
         gateway.change(self.id, &[signed]).unwrap();
     }
+}
+
+pub(super) struct Worker {
+    pub(super) id: DeviceId,
+    pub(super) link: u64,
+    orders: UnboundedReceiver<Order>,
+}
+
+impl Worker {
+    pub(super) fn joins(gateway: &Gateway, at: u64) -> Self {
+        let id = DeviceId::made_at(at);
+        let device = Introduction {
+            id,
+            key: DeviceKey::generate().public(),
+            name: format!("gpu-{at}"),
+            kind: DeviceKind::Computer,
+        };
+        gateway.set(Op::Device { device }).unwrap();
+        let (link, orders) = gateway.link(id);
+        Self { id, link, orders }
+    }
+
+    pub(super) fn comes_back(&mut self, gateway: &Gateway) {
+        (self.link, self.orders) = gateway.link(self.id);
+    }
+
+    pub(super) fn reports(&self, gateway: &Gateway, report: Report) {
+        gateway.report(self.id, self.link, vec![report]).unwrap();
+    }
+
+    pub(super) async fn is_asked(&mut self, asks: impl Fn(&What) -> bool) -> u64 {
+        let asked = async {
+            loop {
+                let order = self.orders.recv().await.unwrap();
+                if asks(&order.what) {
+                    return order.id;
+                }
+            }
+        };
+        meh_testing::soon(asked).await
+    }
+
+    pub(super) fn wasnt_asked(&mut self, asks: impl Fn(&What) -> bool) -> bool {
+        let mut orders = std::iter::from_fn(|| self.orders.try_recv().ok());
+        orders.all(|order| !asks(&order.what))
+    }
+
+    pub(super) fn answers(&self, gateway: &Gateway, order: u64, its: &(impl Serialize + ?Sized)) {
+        let result = Ok(serde_json::to_value(its).unwrap());
+        self.reports(gateway, Report::Answer { order, result });
+    }
+}
+
+pub(super) fn connector() -> ConnectorId {
+    static ONE: LazyLock<ConnectorId> = LazyLock::new(|| ConnectorId::made_at(1));
+    *ONE
 }
 
 pub(super) fn allow(database: &Connection) {

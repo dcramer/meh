@@ -62,7 +62,7 @@ that device can do it, right then:
 | Passed on | Such as |
 | --- | --- |
 | **What someone does to a thread** | Send, stop, answer, archive |
-| **What someone looks at, while they look** | A file, a panel, a live screen, a terminal |
+| **What someone looks at, while they look** | A file, a panel, a live screen, a terminal, a connector's calls |
 | **Setting up that device or its accounts** | Finding its repositories, signing in, adding a key |
 
 Anything else a device knows, it reports. The gateway keeps it, and clients hear it as `News` or ask the gateway. Then
@@ -209,6 +209,13 @@ reports only a `sum` of that. After an update it describes the ones it had saved
 a server. The gateway asks for the rest once, from the device that `place::looked_at_its_tools` names,
 and keeps it until the connector goes or its address changes. `gateway/connectors/tools.rs` asks, and
 `components/connectors.rs` keeps. An app shows it with the same `looked_at_its_tools`.
+
+### What agents did with a connector
+
+The device that made a call keeps it, in `store/connector_calls.rs` beside its threads: the last `calls::MOST` of each
+connector, with an error's text but never what was asked or answered. It goes with its thread or its connector. A device
+reports only when it made the last one. `GetConnectorCalls` asks the devices when someone looks, says which didn't
+answer, and keeps nothing. Phones and workers can't ask.
 
 ## What's true of one agent
 

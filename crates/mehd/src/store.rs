@@ -1,3 +1,4 @@
+pub mod connector_calls;
 mod counted;
 pub mod inbox;
 mod ledger;
@@ -84,7 +85,7 @@ impl StoreError {
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 15] = [
+const STEPS: [Step; 16] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -123,6 +124,7 @@ const STEPS: [Step; 15] = [
     Step::Sql("DELETE FROM settings WHERE key = 'load-of-day'"),
     Step::Sql(ports::STEP),
     Step::Sql(pull_requests::STEP),
+    Step::Sql(connector_calls::STEP),
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -926,7 +928,7 @@ pub mod tests {
             [
                 "3d826390", "3d826390", "d9e10c28", "d9e10c28", "3a166ab7", "3a166ab7", "3a166ab7",
                 "1d2cacb0", "1d2cacb0", "51b5b416", "a74232b4", "a74232b4", "a74232b4", "efb79cac",
-                "147ab009"
+                "147ab009", "e8fe2721"
             ],
             "add a step instead of changing one, and its shape here"
         );

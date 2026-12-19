@@ -1,3 +1,4 @@
+pub mod calls;
 mod devices;
 pub mod tools;
 mod way_in;
@@ -482,7 +483,7 @@ mod tests {
     };
     use meh_proto::id::ProjectId;
 
-    fn remote(sign_in: bool) -> McpServer {
+    pub(super) fn remote(sign_in: bool) -> McpServer {
         McpServer::Http {
             url: "https://mcp.linear.app/mcp".into(),
             secrets: BTreeMap::new(),
@@ -490,7 +491,7 @@ mod tests {
         }
     }
 
-    fn with(server: McpServer) -> (Index, ConnectorId) {
+    pub(super) fn with(server: McpServer) -> (Index, ConnectorId) {
         let (mut index, id) = (Index::default(), ConnectorId::made_at(1));
         let name = "Linear".to_owned();
         let group = None;
@@ -543,7 +544,7 @@ mod tests {
         assert!(row.tools.is_empty() && !row.has_answered);
     }
 
-    fn on_a_computer(index: &mut Index, id: ConnectorId, its: ConnectorUse) {
+    pub(super) fn on_a_computer(index: &mut Index, id: ConnectorId, its: ConnectorUse) {
         let connectors = [(id, its)].into();
         let info = WorkerInfo {
             connectors,

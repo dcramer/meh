@@ -1,3 +1,4 @@
+GET    /v2/connectors/{connector}/calls admin    GetConnectorCalls
 PUT    /v2/threads/{thread}/model       operate  ChooseModel
 PUT    /v2/threads/{thread}/pinned      operate  PinThread
 PUT    /v2/threads/{thread}/title       operate  RenameThread

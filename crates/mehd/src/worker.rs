@@ -10,6 +10,7 @@ use crate::{
     log_error, now_ms,
     store::{
         Local, Store, StoreError,
+        connector_calls::Called,
         inbox::{Body, Id, Letter, Letters, NewItem, Seen, Told},
         pull_requests::ItsPullRequest,
     },
@@ -17,7 +18,7 @@ use crate::{
 };
 use actor::{Actor, folder::nothing_lost};
 use meh_link::{
-    api::{Finished, TurnPage, UnsavedFolder, usage::TurnUsed},
+    api::{Finished, TurnPage, UnsavedFolder, calls::Call, usage::TurnUsed},
     load::usual_turns,
     search::{Hit, Search},
     shared::Setup,
@@ -31,8 +32,8 @@ use meh_proto::{
     extension::Notes,
     gist,
     id::{
-        BlobId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, SuggestionId, ThreadId,
-        WaitId,
+        BlobId, ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, SuggestionId,
+        ThreadId, WaitId,
     },
     outline::Turn,
     pr::PrDetail,
@@ -598,6 +599,26 @@ impl Worker {
             .shared
             .store
             .with(|store| store.set_setting(key, value))?)
+    }
+
+    pub fn put_call(&self, connector: ConnectorId, call: &Call) -> Result<()> {
+        let put = |store: &mut Store| store.put_call(connector, call);
+        Ok(self.shared.store.with(put)?)
+    }
+
+    pub fn calls_of(&self, connector: ConnectorId, most: usize) -> Result<Vec<Call>> {
+        let calls = |store: &mut Store| store.calls_of(connector, most);
+        Ok(self.shared.store.with(calls)?)
+    }
+
+    pub fn how_connectors_are_called(&self) -> Result<BTreeMap<ConnectorId, Called>> {
+        let how = |store: &mut Store| store.how_connectors_are_called(now_ms());
+        Ok(self.shared.store.with(how)?)
+    }
+
+    pub fn keep_calls_only_of(&self, there: &BTreeSet<ConnectorId>) -> Result<()> {
+        let keep = |store: &mut Store| store.keep_calls_only_of(there);
+        Ok(self.shared.store.with(keep)?)
     }
 
     pub async fn create(&self, new: NewThread) -> Result<ThreadId> {

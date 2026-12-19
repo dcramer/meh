@@ -84,6 +84,7 @@ What you type decides what the pretend agents do:
 | `links` | Links to files: with a line, with a full path, and some that shouldn't open. From Claude only |
 | `show` | A table, a drawing and a page, for the side panel's tabs. From Claude only |
 | `connector` | A connector's app, which calls its tool and asks to open a link. Only with `./dev ios look`. From Claude only |
+| `connector 40` | 40 calls of the tickets connector's tools, and every sixth fails. Add it first, as **Add your own** with `tickets`. From Claude only |
 | `wide` | A page wider than a phone, with a button that makes it taller. From Claude only |
 | `escape` | A page that tries every way out of its frame and says which worked. `escape 8000 9000` sends to those TCP and UDP ports. From Claude only |
 | `browser` | A page open in the browser extension, with a form. Needs `--browser`, and `@playwright/mcp` in npm's cache. Add the extension first. From Claude only |

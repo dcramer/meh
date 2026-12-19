@@ -47,6 +47,7 @@ requests! {
         TryChatGpt { account: Account, lent: Lent } => FoundAccount;
         LookAtConnector { connector: ConnectorId, lent: Lent } => ConnectorUse;
         DescribeConnector { connector: ConnectorId } => super::tools::ConnectorTools;
+        CallsOfConnector { connector: ConnectorId, most: usize } => Vec<super::calls::Call>;
         LookAtFolder { path: String } => super::SeenFolder;
         MakeProject {
             project: ProjectId,
