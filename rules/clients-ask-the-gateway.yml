@@ -1,0 +1,34 @@
+id: clients-ask-the-gateway
+language: rust
+severity: error
+message: >-
+  A client doesn't ask a device for what it shows. Have the worker report it, keep it on the gateway, and ask that:
+  "Clients and devices" in docs/architecture.md. Only what sets one device up, or is live while someone looks, is passed
+  on, and then its name goes in this rule.
+files:
+  - 'crates/meh-app/src/**'
+  - 'crates/meh-client/src/**'
+  - 'crates/meh-desktop/src/**'
+  - 'crates/meh-phone/src/**'
+  - 'crates/mehd/src/cli/**'
+ignores: ['crates/meh-phone/src/bin/**']
+utils:
+  sets-up-one-device:
+    regex: '::(KnownRepositories|KnownCloneFolders|CloneTo|LookForNew|FindAccounts|SignIn|SetKey|UseAgentPlatform|CouldHost)$'
+  updates-or-repairs-one-device:
+    regex: '::(LookForUpdate|Update|TakeBuild|TakePart|Diagnose)$'
+  is-live-while-someone-looks:
+    regex: '::Terminal$'
+  is-still-to-move-to-the-gateway:
+    regex: '::(Models|Skills|Load|FindServers|DebugReport|UseAgent)$'
+rule:
+  any:
+    - kind: scoped_type_identifier
+    - kind: scoped_identifier
+  regex: '^([a-z_]+::)*for_worker::[A-Z]'
+  not:
+    any:
+      - matches: sets-up-one-device
+      - matches: updates-or-repairs-one-device
+      - matches: is-live-while-someone-looks
+      - matches: is-still-to-move-to-the-gateway

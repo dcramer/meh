@@ -1,5 +1,16 @@
 # Agent Instructions
 
+## Who does what
+Settle this before you design anything. `docs/architecture.md` says where code goes, and has the few exceptions.
+- **The gateway has everything shared:** settings, history, statistics, notifications, what other services say, and what's
+  known of each device, also while it's off. All communication goes through it.
+- **A worker runs its threads and keeps their conversations.** What else it knows or measures, it reports to the gateway.
+- **A client shows what the gateway says, and sends what someone wants.** It never talks to a device. If it would ask a
+  device for something to show, go through several devices, or keep or work out what another client needs too, build that
+  in the gateway first.
+- **A full client manages everything:** the desktop app. **A thin client manages nothing:** the iPhone app reads, answers
+  and starts threads. Never give it controls for devices, accounts, connectors or shared settings.
+
 ## Commands
 | Task | Command |
 | --- | --- |
@@ -79,22 +90,15 @@
   through it. Never change or remove a step that's on `main`. `crates/mehd/src/migrate.rs` runs them.
 - Run agents as their makers ship them: it keeps us within their terms, and their cache working. Never change a
   system prompt or tool list. meh's own tools and instructions come only from its MCP server. Read `docs/terms.md`
-  before adding an option.
-- Only add an agent that looks a connector's tools up when it needs them, so a thread never starts with all of their
-  definitions. Measure it on the real program first: "Connectors' tools" in `docs/terms.md` says how.
-- What's true of one agent goes in its file in `mehd/src/harness` or its record in `meh-client/src/harness.rs`, never in a
-  `match` elsewhere. `docs/architecture.md` has the traits, and how to add one.
+  before adding an option or an agent.
 - Little to set up: meh makes the right choice for people, and a setting has to earn its place.
-- Clients show and ask. The gateway decides what's shared, and a worker decides about its threads. Before adding a rule
-  to `meh-app`, `meh-client`, `meh-desktop`, `meh-phone`, `ios`, `web/conversation` or `mehd/src/cli`, read
-  `docs/architecture.md`.
-- What meh needs from another service, only the gateway asks for. Write a `Source` and hold it in a `Kept`, as
-  `gateway/github.rs` and `gateway/prs.rs` do. Workers ask with an `Ask`, clients hear `News`.
+- To ask another service something, write a `Source` in the gateway and hold it in a `Kept`, as `gateway/github.rs` and
+  `gateway/prs.rs` do. Workers ask with an `Ask`, clients hear `News`.
 - The desktop and iPhone apps look the same, and only their layout differs. A change to a mark, icon, size, colour or
   word in one goes in the other too. `DESIGN.md` says what's shared.
 - What the app should still have after a restart or without its gateway goes on a `Shelf` of `meh-client/src/cache.rs`,
-  with a name and a limit in bytes. It writes in the background, makes room, and is erased when access is removed.
-  Anything on it may be gone, so always be able to ask again. Never put a key or a secret there.
+  with a name and a limit in bytes. Anything on it may be gone, so always be able to ask again. Never put a key or a
+  secret there.
 - Anything clickable in the app gets a name: `.named("Remove")`.
 - What someone changes shows right away. A toast is only for what the screen can't show. `docs/motion.md` says
   where the rest goes.
@@ -110,7 +114,7 @@
 | --- | --- |
 | Setup, Windows from WSL, releases | `README.md` |
 | Design: why, what's next, how each part works | `web/site/src/content/docs/docs`, from `design.mdx` and `roadmap.mdx` |
-| Who decides what: gateway, worker or client | `docs/architecture.md` |
+| Where code goes: gateway, worker or client. Adding an agent | `docs/architecture.md` |
 | Who the gateway lets in and cuts off, and the way back, before changing either | `docs/gateway-access.md` |
 | Colours, type, voice, drawings and logo | `DESIGN.md` |
 | The first design, a record | `docs/design.md` |

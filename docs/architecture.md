@@ -1,13 +1,14 @@
 # Who decides what
 
-meh has a gateway, workers and clients. Each decision has one owner, and clients own very few. How each part works is
+meh has a gateway, workers and clients. The gateway has what's shared and carries everything between the others. Each
+decision has one owner, and clients own very few. How each part works is
 in [the docs](../web/site/src/content/docs/docs/index.mdx). This is about where new code goes.
 
 ## The owners
 
 | | Decides | Such as |
 | --- | --- | --- |
-| **Gateway** | What's shared, or takes more than one device to know | Who's let in, settings, which worker gets a thread, sign-ins, what other services say, statistics, notifications, which device rings |
+| **Gateway** | What's shared, or takes more than one device to know | Who's let in, settings, which worker gets a thread, sign-ins, what other services say, what's known of each device, statistics, notifications, which device rings |
 | **Worker** | Everything about its own threads | What a message does, when a turn starts and ends, folders, when a thread is archived |
 | **Client** | What this person sees on this screen, and what belongs to this device | Layout, order, words, drafts, showing the notifications it was sent, its microphone, its window |
 
@@ -18,7 +19,17 @@ Who the gateway lets in, and what it does about a device it isn't sure of, is in
 
 ## Clients
 
-Each is made for one job, and leaves out what that job doesn't need.
+There are two kinds, and which one it is settles what it may have:
+
+| | Is | May |
+| --- | --- | --- |
+| **Full client** | The desktop app | Manage everything: devices, accounts, connectors, settings, the gateway itself |
+| **Thin client** | The iPhone app | Read, answer and start threads, and start a new project. It has no controls that manage anything, and says that those are on your computer |
+
+The gateway holds each to it, in [`access.rs`](gateway-access.md#what-a-device-may-do). A thin client doesn't show what it
+would be refused. What it needs to show comes from the gateway, since it can't ask a device.
+
+Each client is made for one job, and leaves out what that job doesn't need.
 
 | | For | Only it has |
 | --- | --- | --- |
@@ -42,6 +53,30 @@ Two things in `meh-client` own what an app does with threads, and each app has o
 An app doesn't keep any of this itself. Where the iPhone differs on purpose is in [ios.md](ios.md#where-it-differs-from-the-desktop).
 
 Slim is about decisions, not lines. Drawing a window takes a lot of code, and that's fine.
+
+## Clients and devices
+
+A client talks to the gateway and nothing else. The gateway passes some of what it's asked on to a device, because only
+that device can do it, right then:
+
+| Passed on | Such as |
+| --- | --- |
+| **What someone does to a thread** | Send, stop, answer, archive |
+| **What someone looks at, while they look** | A file, a panel, a live screen, a terminal |
+| **Setting up that device or its accounts** | Finding its repositories, signing in, adding a key |
+
+Anything else a device knows, it reports. The gateway keeps it, and clients hear it as `News` or ask the gateway. Then
+it's there while the device is off, it's the same in every client, and a thin client has it too.
+[What was used](#what-was-used) works like this.
+
+- **What's for several devices is one request to the gateway,** as `/v1/agents/update` is. A client never goes through them.
+- **What should also hold for a device that's off is in the shared settings.** It hears those when it's back. An order it
+  missed is gone.
+- **What a client fetched is a copy.** It may keep one to open quickly, and never has what another client can't get.
+
+[`clients-ask-the-gateway.yml`](../rules/clients-ask-the-gateway.yml) lists what a client may have passed on to a worker.
+Anything new is refused by the checks. It also names what's still to move to the gateway: take a name out with its move,
+and never add one.
 
 ## Where a rule goes
 

@@ -276,8 +276,8 @@ Those are still casual, just plain:
 - **A button says what it does.** “Restart to update”, not “OK”.
 - **An error says what to do next.**
 
-**A client** is anything that connects to a gateway to follow threads: the app, a script, one day a
-phone. **The app** is only the desktop program. An MCP app is a page in a conversation.
+**A client** is anything that connects to a gateway to follow threads: the desktop app, the
+iPhone app or a script. **The app** is only the desktop program. An MCP app is a page in a conversation.
 
 The name is always lowercase, except when it's a word: “Nothing needs you. Meh.” Everything else is in sentence case.
 
