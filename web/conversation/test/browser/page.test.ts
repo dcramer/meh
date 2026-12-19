@@ -326,6 +326,13 @@ test("a page an agent made wears the app's theme, and changes with it", async ()
   assert.deepEqual(await tab.inFrame(wears), ["rgb(222, 220, 215)", "Geist", "dark"]);
 });
 
+test("a heading in a page an agent made has the page's own colour", async () => {
+  const { tab } = await host.open("shownPages", { theme: "dark" });
+  await tab.until(`return ${stageHeight} !== 240`);
+  const heading = "document.body.style.color = 'rgb(1, 2, 3)'; const heading = document.body.appendChild(document.createElement('h3')); return getComputedStyle(heading).color";
+  assert.equal(await tab.inFrame(heading), "rgb(1, 2, 3)");
+});
+
 test("a phone runs a page in the thread's width, and offers no panel it doesn't have", async () => {
   const opens = "return document.querySelectorAll('figure button[aria-label^=\"Open \"]').length";
   const { tab } = await host.open("shownPages", { width: 390, platform: "mobile" });
