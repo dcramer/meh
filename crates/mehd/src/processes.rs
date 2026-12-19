@@ -219,7 +219,9 @@ mod tests {
     async fn a_threads_memory_is_that_of_everything_it_started() {
         const MANY: u64 = 60_000_000;
         let thread = ThreadId::made_at(1);
-        let program = "import time; held = bytearray(b'x' * 60_000_000); time.sleep(60)";
+        let program = "import time; held = memoryview(bytearray(60_000_000))\n\
+                       for at in range(0, 60_000_000, 4096): held[at] = 1\n\
+                       time.sleep(60)";
         if Command::new("python3").arg("-V").output().is_err() {
             return;
         }

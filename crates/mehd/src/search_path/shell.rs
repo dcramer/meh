@@ -53,7 +53,7 @@ pub fn answer() -> io::Result<()> {
         folder: home_folder(),
         environment: std::env::vars_os().collect(),
         limit: LIMIT,
-        began,
+        took: Box::new(move || began.elapsed()),
         given,
         shell,
     };
@@ -116,7 +116,7 @@ struct Question {
     folder: PathBuf,
     environment: Vec<(OsString, OsString)>,
     given: Given,
-    began: Instant,
+    took: Box<dyn Fn() -> Duration>,
     limit: Duration,
 }
 
@@ -191,7 +191,7 @@ impl Question {
                 Ok(_) | Err(RecvTimeoutError::Disconnected) => break Err(Silence::Ended),
                 Err(RecvTimeoutError::Timeout) => {}
             }
-            if self.began.elapsed() >= self.limit {
+            if (self.took)() >= self.limit {
                 break Err(Silence::TookTooLong(self.limit));
             }
             if ended.is_none() && matches!(shell.try_wait(), Ok(Some(_))) {

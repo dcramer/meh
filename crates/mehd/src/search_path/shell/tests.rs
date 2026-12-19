@@ -2,7 +2,6 @@ use super::*;
 use std::{fs, os::unix::fs::PermissionsExt};
 
 const GIVEN: &str = "/usr/bin:/bin";
-const PATIENT: Duration = Duration::from_secs(60);
 const SAYS_ITS_PATH: &str = "#!/bin/sh\nprintf '%s[%s]%s\\n' \"$2\" \"$PATH\" \"$2\"\n";
 
 struct Person(PathBuf);
@@ -27,7 +26,7 @@ impl Person {
         fs::read_to_string(self.0.join(file)).ok()
     }
 
-    fn within(&self, limit: Duration, shell: &Path) -> Answer {
+    fn asks_for(&self, took: impl Fn() -> Duration + 'static, shell: &Path) -> Answer {
         let home = ("HOME".into(), self.0.clone().into());
         let question = Question {
             shell: shell.to_owned(),
@@ -35,8 +34,8 @@ impl Person {
             folder: self.0.clone(),
             environment: vec![home, ("SECRET".into(), "given".into())],
             given: Given::all_stays(GIVEN.to_owned()),
-            began: Instant::now(),
-            limit,
+            took: Box::new(took),
+            limit: LIMIT,
         };
         let (answer, left) = question.ask();
         left.into_iter().for_each(Left::stop);
@@ -44,7 +43,7 @@ impl Person {
     }
 
     fn asks(&self, shell: &Path) -> Answer {
-        self.within(PATIENT, shell)
+        self.asks_for(|| Duration::ZERO, shell)
     }
 
     fn finds(&self, shell: &Path) -> Vec<String> {
@@ -178,12 +177,15 @@ fn a_startup_file_that_never_ends_is_stopped_with_all_it_started() {
     for (shell, file) in each_installed() {
         let person = Person::new();
         let hangs = "sleep 600 &\necho $! > ~/left\nsleep 600\nexport PATH=/new:$PATH\n";
-        let limit = Duration::from_secs(1);
-        let started = Instant::now();
-        let answer = person.writes(file, hangs).within(limit, &shell);
-        assert!(started.elapsed() < Duration::from_secs(20));
+        let left = person.0.join("left");
+        let has_left_it = move || fs::read_to_string(&left).is_ok_and(|pid| pid.ends_with('\n'));
+        let took = move || match has_left_it() {
+            true => LIMIT,
+            false => Duration::ZERO,
+        };
+        let answer = person.writes(file, hangs).asks_for(took, &shell);
         let name = &answer.shell;
-        let problem = format!("{name} didn't start within 1 s. Agents may miss programs");
+        let problem = format!("{name} didn't start within 10 s. Agents may miss programs");
         assert_eq!(answer.problem.as_deref(), Some(&*problem));
         assert_eq!(answer.path, GIVEN);
         assert!(!runs(&person.has("left").unwrap()), "{file}");
