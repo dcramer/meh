@@ -159,7 +159,7 @@ const KNOWN: Record<string, string> = { github: "GitHub", gitlab: "GitLab" };
 function server(subject: string): string | null {
   const dot = subject.indexOf(".");
   if (dot <= 0 || /\s/.test(subject)) return null;
-  const name = subject.slice(0, dot).replace(/^claude_ai_/, "");
+  const name = subject.slice(0, dot);
   return KNOWN[name.toLowerCase()] ?? initial(name.replace(/[-_]+/g, " ").trim());
 }
 

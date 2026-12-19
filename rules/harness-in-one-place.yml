@@ -22,3 +22,34 @@ rule:
       has:
         field: name
         regex: '^tests$'
+---
+id: harness-words-in-one-place
+language: rust
+severity: error
+message: >-
+  Words, files and settings that name an agent go in its file in mehd/src/harness, or in its record in
+  meh-proto/src/profile.rs or meh-client/src/harness.rs. Ask through those, so a new agent only has to be described there.
+files: ['crates/*/src/**']
+ignores:
+  - 'crates/meh-proto/src/profile.rs'
+  - 'crates/meh-client/src/harness.rs'
+  - 'crates/mehd/src/harness/**'
+  - 'crates/mehd/src/install/{google,sidecar}.rs'
+  - 'crates/meh-app/src/{logos,tips}.rs'
+  - 'crates/meh-desktop/src/licenses.rs'
+  - 'crates/meh-link/src/api/wire.rs'
+  - 'crates/meh-client/src/page_types.rs'
+  - 'crates/**/tests.rs'
+  - 'crates/**/tests/**'
+rule:
+  kind: string_content
+  regex: '(?i)claude|codex|antigravity'
+  not:
+    any:
+      - regex: '^\.claude-plugin/|, such as Claude with your work account\.$'
+      - inside:
+          kind: mod_item
+          stopBy: end
+          has:
+            field: name
+            regex: '^tests$'

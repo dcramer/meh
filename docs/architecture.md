@@ -116,19 +116,23 @@ Then:
 ## What's true of one agent
 
 Claude Code, Codex and Antigravity differ in where they come from, how you sign in, what they call things and how they
-run. Each says so in one place on each side, and everything else asks. Nothing else names an agent: `rules/harness-in-one-place.yml`
-checks that.
+run. Each says so in one place on each side, and everything else asks. Nothing else names an agent:
+`rules/harness-in-one-place.yml` checks that, for code and for words. What's in an agent's own folder in `mehd/src/harness`
+is private, so nothing else can use it.
 
 | | Where | Says |
 | --- | --- | --- |
-| **`Harness`** | `meh-proto/src/profile.rs` | Its names, and who makes it |
-| **`OnDevice`** | `mehd/src/harness/`, a file for each | What's true without running it: where it comes from, the oldest version meh can use, its settings, how to sign in and out, which files a session leaves |
+| **`Harness`** | `meh-proto/src/profile.rs` | Its names, who makes it, what it calls its main limit, and other ways to pay it |
+| **`OnDevice`** | `mehd/src/harness/`, a file for each | What's true without running it: where it comes from, the oldest version meh can use, its settings, how to sign in and out, which files a session leaves, and what it already has set up |
 | **`Runs`** | The same file | What running it takes: starting a thread, its account and models, which of those are older, its skills, checking a key |
-| **`Agent`** | `mehd/src/adapter/`, its session | What a running one does with a message, a question or an interruption, and what it can't do, in `Capabilities` |
+| **`Agent`** | `session.rs` in its folder. `translator.rs` turns what it says into events | What a running one does with a message, a question or an interruption, and what it can't do, in `Capabilities` |
 | **`About`** | `meh-client/src/harness.rs`, a record for each | What the apps show: ways to sign in, the page it opens, words for its accounts and limits |
 
 To add one, add it to `Harness` and `Harness::ALL`, and the compiler asks for the rest. It also needs a logo in
-`meh-app/logos`, a list of what meh may ask of it in `adapter/terms.rs`, and its maker's terms in [terms.md](terms.md).
+`meh-app/logos`, a list of what meh may ask of it in `terms.rs` in its folder, and its maker's terms in [terms.md](terms.md).
+
+An account that only one agent takes, such as a ChatGPT plan or a Google Cloud project, is in its `also_takes`. What several
+agents share stays in `mehd/src/adapter`.
 
 A default in a trait is what most agents do. When one can tell better, such as which of its models are older, it answers
 for itself in its own file.

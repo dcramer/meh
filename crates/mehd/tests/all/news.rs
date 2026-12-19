@@ -38,11 +38,6 @@ impl Agent for Quiet {
             steers_at_once: false,
             steer: false,
             names_threads: false,
-            fork: false,
-            switch_model: true,
-            subthreads: false,
-            quotas: false,
-            inline_apps: false,
         }
     }
     fn send<'a>(&'a mut self, _: &'a [Block], _: &'a ModelChoice) -> Reply<'a, (), NotSent> {

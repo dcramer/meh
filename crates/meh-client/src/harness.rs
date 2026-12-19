@@ -28,6 +28,28 @@ impl By {
     }
 }
 
+pub struct SeenElsewhere {
+    pub on: &'static str,
+    pub page: &'static str,
+    pub about: &'static str,
+}
+
+pub const CHATGPT: SeenElsewhere = SeenElsewhere {
+    on: "ChatGPT",
+    page: "https://chatgpt.com/settings/usage",
+    about: "OpenAI doesn't say how much is left of a plan your gateway is signed in to.",
+};
+
+pub fn limits_seen_elsewhere(account: &Account) -> Option<&'static SeenElsewhere> {
+    match account {
+        Account::ChatGpt { .. } => Some(&CHATGPT),
+        Account::Subscription { .. }
+        | Account::ApiKey { .. }
+        | Account::AgentPlatform { .. }
+        | Account::OnDevice { .. } => None,
+    }
+}
+
 pub struct Way {
     pub by: By,
     pub name: &'static str,
@@ -53,6 +75,7 @@ pub enum Ends {
 }
 
 pub struct Accounts {
+    pub plan_starts: &'static str,
     pub plan_of: &'static str,
     pub nameless: &'static str,
     pub signed_in_nameless: Option<&'static str>,
@@ -91,6 +114,7 @@ const CLAUDE_CODE: About = About {
         refuses_with: &["Couldn't log in: "],
     },
     accounts: Accounts {
+        plan_starts: "Claude ",
         plan_of: "",
         nameless: "Subscription",
         signed_in_nameless: None,
@@ -124,6 +148,7 @@ const CODEX: About = About {
         refuses_with: &["Error logging in"],
     },
     accounts: Accounts {
+        plan_starts: "",
         plan_of: "ChatGPT ",
         nameless: "Subscription",
         signed_in_nameless: None,
@@ -164,6 +189,7 @@ const ANTIGRAVITY: About = About {
         refuses_with: &[],
     },
     accounts: Accounts {
+        plan_starts: "",
         plan_of: "",
         nameless: "Google account",
         signed_in_nameless: Some("Signed in with Google"),

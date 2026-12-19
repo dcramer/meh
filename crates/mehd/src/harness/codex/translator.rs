@@ -1,4 +1,5 @@
-use super::{Capabilities, Output, codex_session};
+use super::session;
+use crate::adapter::{Capabilities, Output, retrying};
 use meh_proto::{
     content::Block,
     event::{
@@ -6,6 +7,7 @@ use meh_proto::{
         Usage,
     },
     id::MessageId,
+    profile::Harness,
     quota::{Reading, window_name},
     tally::Tally,
 };
@@ -18,17 +20,12 @@ use std::{
 pub const CAPABILITIES: Capabilities = Capabilities {
     steer: true,
     steers_at_once: false,
-    fork: true,
-    switch_model: true,
-    subthreads: true,
-    quotas: true,
-    inline_apps: true,
     names_threads: false,
 };
 
 fn server_name(call: &Value) -> &str {
     let name = call["server"].as_str().unwrap_or_default();
-    codex_session::server_name(name)
+    session::server_name(name)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -132,9 +129,9 @@ impl Translator {
                 let (error, info) = (&params["error"], &params["error"]["codexErrorInfo"]);
                 let connection = info.as_object().and_then(|info| info.values().next());
                 let text = match (info.as_str(), connection) {
-                    (Some("serverOverloaded"), _) => super::retrying("OpenAI", Some(503)),
+                    (Some("serverOverloaded"), _) => retrying("OpenAI", Some(503)),
                     (_, Some(connection)) => {
-                        super::retrying("OpenAI", connection["httpStatusCode"].as_u64())
+                        retrying("OpenAI", connection["httpStatusCode"].as_u64())
                     }
                     _ => format!(
                         "{}. Trying again.",
@@ -189,7 +186,8 @@ impl Translator {
     }
 
     pub fn limits(&mut self, snapshot: &Value, now_ms: u64) -> Vec<Output> {
-        let limit = snapshot["limitId"].as_str().unwrap_or("codex").to_owned();
+        let limit = snapshot["limitId"].as_str();
+        let limit = limit.unwrap_or(Harness::Codex.main_limit()).to_owned();
         for window in [&snapshot["primary"], &snapshot["secondary"]] {
             let (Some(used_percent), Some(minutes)) = (
                 window["usedPercent"].as_f64(),

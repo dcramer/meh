@@ -314,7 +314,6 @@ impl Launcher for Agents {
         let (program, socket) = (&self.shop.door.program, self.shop.door.socket());
         let [program, socket] = [program, socket].map(|path| path.display().to_string());
         Plan {
-            api: self.shop.programs.openai.clone(),
             token: vec![program, "token".to_owned(), socket, name.to_owned()],
         }
     }

@@ -34,6 +34,34 @@ async fn goes_on_after_its_idle_agent_exits(harness: Harness) {
     worker.delete(thread).await.unwrap();
 }
 
+async fn moves_to_a_new_version_between_turns() {
+    let bench = Bench::pretend(Harness::Antigravity, false).await;
+    let (_agents, worker) = bench.start();
+    let mut updates = worker.updates();
+    let thread = bench.thread(&worker, "What colour is the shed?").await;
+    assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
+    let session = worker.local(thread).unwrap().session;
+    let before = processes_of(thread);
+    assert_eq!(before.len(), 1);
+    bench.say(&worker, thread, "Is it dry?").await;
+    assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
+    assert_eq!(processes_of(thread), before, "nothing's newer");
+
+    bench.site.write("agents/antigravity/version", "1.6.1");
+    bench.say(&worker, thread, "Is it dry now?").await;
+    assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
+    let after = processes_of(thread);
+    assert_eq!(after.len(), 1);
+    assert_ne!(after, before, "the old one still runs");
+    assert_eq!(worker.local(thread).unwrap().session, session);
+    let heard = bench.last_heard("Is it dry now?");
+    for once in ["What colour is the shed?", "Is it dry?", "Is it dry now?"] {
+        assert_eq!(heard.matches(once).count(), 1, "{once}: {heard}");
+    }
+    worker.delete(thread).await.unwrap();
+    assert!(processes_of(thread).is_empty());
+}
+
 const SOON: Duration = Duration::from_secs(1);
 
 fn names_of(thread: ThreadId) -> Vec<String> {
@@ -205,4 +233,16 @@ fn codex_stops_while_idle_and_comes_back() {
 #[ignore = "needs scripts/agents-for-tests.sh"]
 fn claude_keeps_what_was_said_since_it_was_cleared() {
     without_the_internet(keeps_what_was_said_since_it_was_cleared());
+}
+
+#[test]
+#[ignore = "needs scripts/agents-for-tests.sh"]
+fn antigravity_goes_on_after_it_exits_while_idle() {
+    without_the_internet(goes_on_after_its_idle_agent_exits(Harness::Antigravity));
+}
+
+#[test]
+#[ignore = "needs scripts/agents-for-tests.sh"]
+fn antigravity_moves_to_a_new_version_between_turns() {
+    without_the_internet(moves_to_a_new_version_between_turns());
 }

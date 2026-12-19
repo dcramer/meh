@@ -206,24 +206,24 @@ impl Shell {
             row.child(meters(id, windows, cx)).id("limits")
         } else {
             let row = panel(cx).min_h(px(52.)).justify_between().id("limits");
-            match &profile.account {
-                account if account.pays_per_use() => return None,
-                Account::ChatGpt { .. } => {
-                    let see = ui::button("chatgpt", "See in ChatGPT", Weight::Plain, cx)
-                        .on_click(|_, _, cx| cx.open_url(words::CHATGPT_USAGE));
-                    let words = "ChatGPT doesn't tell meh what's left.";
-                    row.child(ui::quiet(words, cx)).child(see)
-                }
-                _ => {
-                    let words = match harness::about(profile.harness).limits {
-                        Limits::Reported { .. } => "Shown after its first reply.".to_owned(),
-                        Limits::OnlyOnceHit { .. } => {
-                            let agent = profile.harness.name();
-                            format!("{agent} only tells you once you've hit a limit.")
-                        }
-                    };
-                    row.child(ui::quiet(words, cx))
-                }
+            if profile.account.pays_per_use() {
+                return None;
+            }
+            if let Some(elsewhere) = harness::limits_seen_elsewhere(&profile.account) {
+                let on = elsewhere.on;
+                let see = ui::button("elsewhere", format!("See in {on}"), Weight::Plain, cx)
+                    .on_click(|_, _, cx| cx.open_url(elsewhere.page));
+                let words = format!("{on} doesn't tell meh what's left.");
+                row.child(ui::quiet(words, cx)).child(see)
+            } else {
+                let words = match harness::about(profile.harness).limits {
+                    Limits::Reported { .. } => "Shown after its first reply.".to_owned(),
+                    Limits::OnlyOnceHit { .. } => {
+                        let agent = profile.harness.name();
+                        format!("{agent} only tells you once you've hit a limit.")
+                    }
+                };
+                row.child(ui::quiet(words, cx))
             }
         };
         Some(section("Limits", [row]))

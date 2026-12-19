@@ -1,4 +1,4 @@
-use super::{Capabilities, Output};
+use crate::adapter::{Capabilities, Output};
 use crate::rpc::RpcError;
 use meh_proto::{
     content::Block,
@@ -17,11 +17,6 @@ use std::{
 pub const CAPABILITIES: Capabilities = Capabilities {
     steer: true,
     steers_at_once: true,
-    fork: true,
-    switch_model: true,
-    subthreads: true,
-    quotas: false,
-    inline_apps: true,
     names_threads: false,
 };
 

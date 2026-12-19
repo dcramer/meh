@@ -1,9 +1,10 @@
 use super::{
-    Agent, Capabilities, Host, ItsSkills, NotSent, NotStarted, Output, Reply, SignIn,
     background::{LOOKS_EVERY, Watching},
-    claude::{CAPABILITIES, Translator},
-    skills::as_it_reads_them,
-    title,
+    translator::{CAPABILITIES, Translator},
+};
+use crate::adapter::{
+    self, Agent, Capabilities, Host, ItsSkills, NotSent, NotStarted, Output, Reply, SignIn,
+    skills::as_it_reads_them, title,
 };
 use crate::notes::noted;
 use crate::rpc::{self, Incoming, NOT_FOUND, Peer, RpcError};
@@ -12,7 +13,7 @@ use meh_proto::{
     content::{Block, Data},
     event::ModelChoice,
     id::{QuestionId, ThreadId},
-    profile::{Account, Model},
+    profile::{Account, Harness, Model},
     skills::Skill,
 };
 use serde_json::{Value, json};
@@ -162,7 +163,7 @@ impl Sidecar {
     pub async fn start(
         &self,
         claude: &Program,
-        launch: super::Launch,
+        launch: adapter::Launch,
         sign_in: &SignIn,
         environment: &BTreeMap<String, String>,
         instructions: &str,
@@ -420,7 +421,7 @@ fn pays_instead(account: &Value, sign_in: &SignIn) -> Option<String> {
         SignIn {
             api_key: Some(_), ..
         } => KEY,
-        SignIn { as_it_is: true, .. } => Account::PLAN_TOKEN,
+        SignIn { as_it_is: true, .. } => Harness::ClaudeCode.plan_token().unwrap_or_default(),
         _ => "",
     };
     let is_plan = account["subscriptionType"].is_string();
@@ -669,7 +670,10 @@ mod tests {
         let plan = json!({"tokenSource": "claude.ai", "apiProvider": direct});
         assert_eq!(way(plan), None, "that's the usual sign-in");
         let token = json!({"tokenSource": "CLAUDE_CODE_OAUTH_TOKEN", "apiProvider": direct});
-        assert_eq!(way(token), on_device(Account::PLAN_TOKEN));
+        assert_eq!(
+            way(token),
+            on_device(Harness::ClaudeCode.plan_token().unwrap())
+        );
         let key_beside_a_token = json!({"tokenSource": "CLAUDE_CODE_OAUTH_TOKEN",
             "apiKeySource": "ANTHROPIC_API_KEY", "apiProvider": direct});
         assert_eq!(way(key_beside_a_token), on_device("ANTHROPIC_API_KEY"));

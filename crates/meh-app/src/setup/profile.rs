@@ -9,7 +9,7 @@ use crate::{
 use gpui_kit::{component::input::InputState, *};
 use meh_client::{
     compose,
-    harness::{By, about},
+    harness::{By, CHATGPT, about},
     link::Asked,
     words,
 };
@@ -601,7 +601,7 @@ impl Shell {
             "You're using your ChatGPT plan",
             "Threads with this profile use it. In ChatGPT's settings, you can see how much meh \
              has used and limit it.",
-            ("Manage usage", words::CHATGPT_USAGE),
+            ("Manage usage", CHATGPT.page),
             window,
             cx,
         );

@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::broadcast::Receiver;
 
+const ANTIGRAVITY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/antigravity.mjs");
 const A_CHATGPT_PLAN: &str = "codex-chatgpt-one";
 
 pub async fn ends(updates: &mut Receiver<Update>) -> TurnEnd {
@@ -70,6 +71,9 @@ impl Bench {
         }
         site.write("account/settings.json", settings);
         site.is_a_repository();
+        site.write("agents/antigravity/version", "1.6.0");
+        let program = site.path("agents/antigravity/antigravity");
+        std::os::unix::fs::symlink(ANTIGRAVITY, program).unwrap();
         let mut bench = Self::at(site, harness, Meh::default(), anthropic).await;
         bench.sign_in.as_it_is = as_it_is;
         bench.sign_in.api_key = (!as_it_is).then(|| "made-up".to_owned());
@@ -97,7 +101,8 @@ impl Bench {
             choice: ModelChoice {
                 model: match harness {
                     Harness::ClaudeCode => "sonnet",
-                    _ => "fake-model",
+                    Harness::Codex => "fake-model",
+                    Harness::Antigravity => "",
                 }
                 .into(),
                 effort: None,
@@ -135,7 +140,12 @@ impl Bench {
     }
 
     fn installer(&self) -> Installer {
-        let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../agents");
+        let folder = match self.harness {
+            Harness::ClaudeCode | Harness::Codex => {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../agents")
+            }
+            Harness::Antigravity => self.site.path("agents"),
+        };
         Installer::given(folder, self.node.clone())
     }
 
@@ -196,7 +206,11 @@ impl Bench {
             .map(|asked| asked.request["messages"].to_string());
         let by_codex = self.openai.heard().into_iter();
         let by_codex = by_codex.map(|asked| asked.request["input"].to_string());
-        let mut all: Vec<_> = by_claude.chain(by_codex).collect();
+        let by_antigravity = std::fs::read_to_string(self.account.join("heard.jsonl"));
+        let by_antigravity = by_antigravity.unwrap_or_default();
+        let by_antigravity = by_antigravity.lines().map(str::to_owned);
+        let all = by_claude.chain(by_codex).chain(by_antigravity);
+        let mut all: Vec<_> = all.collect();
         all.retain(|heard| heard.contains(said));
         all.pop().unwrap()
     }

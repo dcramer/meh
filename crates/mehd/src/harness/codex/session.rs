@@ -1,8 +1,10 @@
 use super::{
-    Agent, Capabilities, ItsSkills, NotSent, NotStarted, Output, Reply, SignIn,
-    codex::{CAPABILITIES, Translator},
-    skills::as_it_reads_them,
     terms,
+    translator::{CAPABILITIES, Translator},
+};
+use crate::adapter::{
+    self, Agent, Capabilities, ItsSkills, NotSent, NotStarted, Output, Reply, SignIn,
+    skills::as_it_reads_them, terms::unlisted_setting,
 };
 use crate::{
     now_ms,
@@ -201,7 +203,7 @@ pub async fn vouch(program: &Path, sign_in: &SignIn, meh: &Meh<'_>) -> Result<Ve
     let pipes = child.stdout.take().zip(child.stdin.take());
     let (stdout, stdin) = pipes.ok_or(SessionError::Unexpected("no pipes"))?;
     let _process = Process::new(child);
-    let (peer, _incoming) = rpc::connect(stdout, stdin, Some(terms::CODEX));
+    let (peer, _incoming) = rpc::connect(stdout, stdin, Some(terms::RULES));
     initialize(&peer, None).await?;
     let reply = peer.request("hooks/list", json!({"cwds": [here]})).await?;
     Ok(vec![
@@ -231,7 +233,7 @@ pub fn spawn(
         let forgets_the_key = ["-c", "cli_auth_credentials_store=\"ephemeral\""];
         settings.extend(forgets_the_key.map(str::to_owned));
     }
-    if let Some(setting) = terms::unlisted_setting(&settings) {
+    if let Some(setting) = unlisted_setting(&terms::SETTINGS, &settings) {
         let why = RpcError::Unlisted(setting.to_owned());
         return Err(std::io::Error::other(why));
     }
@@ -455,7 +457,7 @@ impl Session {
         writer: impl AsyncWrite + Unpin + Send + 'static,
         options: Options,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Output>)> {
-        let (peer, incoming) = rpc::connect(reader, writer, Some(terms::CODEX));
+        let (peer, incoming) = rpc::connect(reader, writer, Some(terms::RULES));
         initialize(&peer, options.api_key.as_deref()).await?;
         let theirs = own_servers(&peer, &options.folder).await?;
 
@@ -652,7 +654,7 @@ impl Agent for Codex {
     }
 
     fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
-        super::runs_nothing_in_the_background()
+        adapter::runs_nothing_in_the_background()
     }
 
     fn answer(&self, question: QuestionId, answer: &str) -> std::result::Result<(), String> {

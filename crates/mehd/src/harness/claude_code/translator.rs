@@ -1,4 +1,5 @@
-use super::{Capabilities, Output, background::Job};
+use super::background::Job;
+use crate::adapter::{Capabilities, Output, retrying};
 use meh_proto::{
     content::{Block, Data},
     event::{
@@ -7,6 +8,7 @@ use meh_proto::{
     },
     gist,
     id::MessageId,
+    profile::Harness,
     quota::Reading,
     tally::Tally,
 };
@@ -19,11 +21,6 @@ use std::{
 pub const CAPABILITIES: Capabilities = Capabilities {
     steer: true,
     steers_at_once: false,
-    fork: true,
-    switch_model: true,
-    subthreads: true,
-    quotas: true,
-    inline_apps: true,
     names_threads: true,
 };
 
@@ -208,7 +205,7 @@ impl Translator {
                 self.background(&message["tasks"])
             }
             Some("system") if message["subtype"] == "api_retry" => {
-                let text = super::retrying("Anthropic", message["error_status"].as_u64());
+                let text = retrying("Anthropic", message["error_status"].as_u64());
                 vec![Output::Live(Live::Trouble { text })]
             }
             Some("rate_limit_event") => self.limits(&message["rate_limit_info"], now_ms),
@@ -513,6 +510,7 @@ impl Translator {
             _ if name.starts_with("mcp__meh__") => return None,
             _ => {
                 let name = name.strip_prefix("mcp__").unwrap_or(name);
+                let name = name.strip_prefix("claude_ai_").unwrap_or(name);
                 (StepKind::Other, name.replacen("__", ".", 1))
             }
         };
@@ -684,7 +682,11 @@ fn window_name(name: &str) -> (String, String) {
         None if name == "five_hour" => ("5-hour", ""),
         None => (name, ""),
     };
-    let limit = if model.is_empty() { "claude" } else { model };
+    let limit = if model.is_empty() {
+        Harness::ClaudeCode.main_limit()
+    } else {
+        model
+    };
     (limit.to_owned(), window.replace('_', " "))
 }
 
@@ -770,7 +772,7 @@ mod tests {
     use serde_json::json;
 
     const NOW: u64 = 1_797_310_000_000;
-    const RECORDING: &str = include_str!("../../tests/data/claude.jsonl");
+    const RECORDING: &str = include_str!("../../../tests/data/claude.jsonl");
 
     fn replay(claude: &mut Translator) -> Vec<Output> {
         let messages = RECORDING

@@ -1,4 +1,8 @@
-use crate::{adapter::Cloud, aside::aside};
+use crate::{
+    adapter::Cloud,
+    aside::aside,
+    harness::{AlsoTakes, one_that_takes},
+};
 use meh_link::{
     keys::replace_private,
     shared::{Connector, McpServer, Profile, Project, State},
@@ -15,7 +19,10 @@ use std::{
 };
 
 pub const GITHUB: &str = "github";
-const CHATGPT: &str = "codex-chatgpt-";
+
+fn chatgpt() -> String {
+    format!("{}-chatgpt-", one_that_takes(AlsoTakes::ChatGptPlan).slug())
+}
 
 pub fn key_name(harness: Harness, ends: &str) -> String {
     let ends: String = ends.chars().filter(char::is_ascii_alphanumeric).collect();
@@ -26,7 +33,8 @@ pub fn cloud_name(cloud: &Cloud) -> String {
     let safe = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
     let part = |text: &str| text.replace(|c| !safe(c), "_");
     format!(
-        "antigravity-cloud-{}-in-{}",
+        "{}-cloud-{}-in-{}",
+        one_that_takes(AlsoTakes::CloudProject).slug(),
         part(&cloud.project),
         part(&cloud.location)
     )
@@ -34,11 +42,15 @@ pub fn cloud_name(cloud: &Cloud) -> String {
 
 pub fn chatgpt_name(id: &str) -> String {
     let safe = |c: &char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
-    format!("{CHATGPT}{}", id.chars().filter(safe).collect::<String>())
+    format!(
+        "{}{}",
+        chatgpt(),
+        id.chars().filter(safe).collect::<String>()
+    )
 }
 
 pub fn is_chatgpt(name: &str) -> bool {
-    name.starts_with(CHATGPT)
+    name.starts_with(&chatgpt())
 }
 
 pub fn secret_name(project: ProjectId, name: &str) -> String {
@@ -187,6 +199,18 @@ pub fn used(state: &State) -> BTreeSet<String> {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn whats_kept_for_an_account_is_never_called_something_else() {
+        assert_eq!(key_name(Harness::ClaudeCode, "4f2a"), "claude-key-4f2a");
+        assert_eq!(chatgpt_name("oaiapp_1"), "codex-chatgpt-oaiapp_1");
+        assert!(is_chatgpt("codex-chatgpt-oaiapp_1") && !is_chatgpt("codex-key-4f2a"));
+        let cloud = Cloud {
+            project: "acme-1".into(),
+            location: "global".into(),
+        };
+        assert_eq!(cloud_name(&cloud), "antigravity-cloud-acme-1-in-global");
+    }
 
     #[test]
     fn kept_privately_and_removed_when_emptied() {

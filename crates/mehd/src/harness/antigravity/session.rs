@@ -1,8 +1,10 @@
 use super::{
-    Agent, Capabilities, Cloud, ItsSkills, NotSent, NotStarted, Output, Reply, SignIn,
-    acp::{CAPABILITIES, SIGN_IN_NEEDED, Translator},
-    skills::{in_packs, spelled_in},
     terms,
+    translator::{CAPABILITIES, SIGN_IN_NEEDED, Translator},
+};
+use crate::adapter::{
+    self, Agent, Capabilities, Cloud, ItsSkills, NotSent, NotStarted, Output, Reply, SignIn,
+    skills::{in_packs, spelled_in},
 };
 use crate::{
     install::Program,
@@ -377,7 +379,7 @@ impl Session {
         writer: impl AsyncWrite + Unpin + Send + 'static,
         options: Options,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Output>)> {
-        let (peer, incoming) = rpc::connect(reader, writer, Some(terms::ANTIGRAVITY));
+        let (peer, incoming) = rpc::connect(reader, writer, Some(terms::RULES));
         let about = initialize(&peer, &options.sign_in).await?;
         let mut asked = json!({
             "cwd": options.folder,
@@ -624,7 +626,7 @@ impl Agent for Antigravity {
     }
 
     fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
-        super::runs_nothing_in_the_background()
+        adapter::runs_nothing_in_the_background()
     }
 
     fn answer(&self, _: QuestionId, _: &str) -> std::result::Result<(), String> {
@@ -1091,7 +1093,7 @@ mod tests {
     #[tokio::test]
     async fn models_come_with_the_efforts_each_one_has() {
         let (mut agy, reader, writer) = wires();
-        let (peer, _incoming) = rpc::connect(reader, writer, Some(terms::ANTIGRAVITY));
+        let (peer, _incoming) = rpc::connect(reader, writer, Some(terms::RULES));
         let agys = async {
             let new = agy.hears("session/new").await;
             agy.answer(
@@ -1134,7 +1136,7 @@ mod tests {
     async fn nobody_signed_in_is_no_account_and_a_cloud_that_refuses_says_why() {
         let look = async |sign_in: SignIn| {
             let (mut agy, reader, writer) = wires();
-            let (peer, _incoming) = rpc::connect(reader, writer, Some(terms::ANTIGRAVITY));
+            let (peer, _incoming) = rpc::connect(reader, writer, Some(terms::RULES));
             let agys = async {
                 let new = agy.hears("session/new").await;
                 agy.refuse(&new, SIGN_IN_NEEDED, "Authentication required")

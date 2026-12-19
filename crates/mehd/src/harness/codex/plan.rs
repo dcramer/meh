@@ -1,4 +1,4 @@
-use super::{Plan, SignIn};
+use crate::adapter::{Plan, SignIn};
 use crate::search_path;
 use serde_json::{Value, json};
 use std::{
@@ -9,8 +9,8 @@ use tokio::process::Command;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
-pub fn settings(plan: &Plan, models: Option<&Path>) -> Vec<String> {
-    let api = json!(plan.api);
+pub fn settings(api: &str, plan: &Plan, models: Option<&Path>) -> Vec<String> {
+    let api = json!(api);
     let (command, args) = (json!(plan.token.first()), json!(plan.token.get(1..)));
     let auth =
         format!("{{command={command},args={args},timeout_ms=15000,refresh_interval_ms=300000}}");
@@ -35,6 +35,7 @@ pub fn models_file(home: &Path, version: &str) -> PathBuf {
 
 pub async fn prepare(
     codex: &Path,
+    api: &str,
     version: &str,
     sign_in: &SignIn,
     checking: bool,
@@ -48,7 +49,7 @@ pub async fn prepare(
     if !checking && age.is_some_and(|age| age < DAY) {
         return Ok(());
     }
-    let mut listed = match list(plan, version).await {
+    let mut listed = match list(api, plan, version).await {
         Ok(listed) => listed,
         Err(error) if checking => return Err(error),
         Err(_) if age.is_some() => return Ok(()),
@@ -92,7 +93,7 @@ fn looks_tools_up_in_its_own_code(model: &Value) -> bool {
     model["tool_mode"] == "code_mode_only" && model["deferred_message_user_tools"] != true
 }
 
-async fn list(plan: &Plan, version: &str) -> Result<Value, String> {
+async fn list(api: &str, plan: &Plan, version: &str) -> Result<Value, String> {
     let [program, args @ ..] = &plan.token[..] else {
         return Err("this device has no ChatGPT sign-in".to_owned());
     };
@@ -106,7 +107,7 @@ async fn list(plan: &Plan, version: &str) -> Result<Value, String> {
         .build()
         .map_err(|e| e.to_string())?;
     let asked = http
-        .get(format!("{}/models?client_version={version}", plan.api))
+        .get(format!("{api}/models?client_version={version}"))
         .bearer_auth(String::from_utf8_lossy(&token.stdout).trim());
     let reply = asked.send().await;
     let reply = reply.map_err(|_| "couldn't reach OpenAI to see your plan's models".to_owned())?;

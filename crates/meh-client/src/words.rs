@@ -81,6 +81,7 @@ pub fn account(of: Harness, account: &Account) -> String {
         Account::Subscription { email, plan } => {
             let its = &harness::about(of).accounts;
             let plan = plan.as_ref();
+            let plan = plan.map(|plan| plan.strip_prefix(its.plan_starts).unwrap_or(plan));
             let plan = plan.map(|plan| format!("{}{}", its.plan_of, plan_name(plan)));
             let parts: Vec<_> = plan.into_iter().chain(email.clone()).collect();
             if parts.is_empty() {
@@ -126,10 +127,7 @@ pub fn signed_in(of: Harness, found: &Account) -> String {
 }
 
 fn plan_name(plan: &str) -> String {
-    let plan = plan
-        .strip_prefix("Claude ")
-        .unwrap_or(plan)
-        .replace('_', " ");
+    let plan = plan.replace('_', " ");
     let mut letters = plan.chars();
     letters.next().map_or_else(String::new, |first| {
         first.to_uppercase().collect::<String>() + letters.as_str()
@@ -178,8 +176,6 @@ pub enum Room {
     PerUse,
     Unknown,
 }
-
-pub const CHATGPT_USAGE: &str = "https://chatgpt.com/settings/usage";
 
 impl Room {
     pub fn of(profile: &Profile, readings: &[Reading], now: u64) -> Self {
@@ -250,7 +246,8 @@ impl Room {
 }
 
 pub fn is_general(reading: &Reading) -> bool {
-    matches!(reading.limit.as_str(), "" | "all" | "codex" | "claude")
+    let limit = reading.limit.as_str();
+    matches!(limit, "" | "all") || Harness::ALL.iter().any(|of| of.main_limit() == limit)
 }
 
 pub fn same_day(a: u64, b: u64) -> bool {

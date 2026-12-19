@@ -26,8 +26,17 @@ use std::{
     sync::Arc,
 };
 
-pub const TAKES_A_CHATGPT_PLAN: Harness = Harness::Codex;
-pub const TAKES_A_CLOUD_PROJECT: Harness = Harness::Antigravity;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlsoTakes {
+    ChatGptPlan,
+    CloudProject,
+}
+
+pub fn one_that_takes(what: AlsoTakes) -> Harness {
+    let takes = |of: &Harness| on_device(*of).also_takes() == Some(what);
+    let one = Harness::ALL.into_iter().find(takes);
+    one.expect("each of these is for one harness")
+}
 
 pub trait OnDevice: Sync {
     fn oldest(&self) -> Version;
@@ -51,6 +60,9 @@ pub trait OnDevice: Sync {
     fn seems_signed_in(&self) -> bool;
     fn sign_of_a_sign_in(&self, own: Option<&Path>) -> SignOfASignIn;
     fn can_run_as_it_is(&self) -> bool;
+    fn also_takes(&self) -> Option<AlsoTakes> {
+        None
+    }
     fn has_one_account_a_device(&self) -> bool {
         false
     }
@@ -150,4 +162,16 @@ fn folder_from(variable: &str, usual: &str) -> PathBuf {
 
 fn given_in(variable: &str) -> Option<PathBuf> {
     std::env::var_os(variable).map(PathBuf::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_other_kind_of_account_is_for_one_harness() {
+        assert_eq!(one_that_takes(AlsoTakes::ChatGptPlan), Harness::Codex);
+        let cloud = one_that_takes(AlsoTakes::CloudProject);
+        assert_eq!(cloud, Harness::Antigravity);
+    }
 }

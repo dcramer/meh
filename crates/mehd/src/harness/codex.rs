@@ -1,14 +1,16 @@
+mod plan;
+mod session;
+mod terms;
+mod translator;
+
 use super::{
-    KeyCheck, Runs, Shop, SignOfASignIn, Source, Starting, folder_from, given_in,
+    AlsoTakes, KeyCheck, Runs, Shop, SignOfASignIn, Source, Starting, folder_from, given_in,
     servers::{self, Known, OwnSettings, address, command, text, texts},
 };
 use crate::{
     adapter::{
         Inspected, Looks, NotStarted, Reply, Running, SignIn,
-        codex_session::{self, Codex, Meh, Options, Session, SessionError},
-        plan,
         sessions::{Search, name},
-        terms,
     },
     install::{
         Program,
@@ -21,6 +23,7 @@ use meh_link::{release::Version, shared::McpServer};
 use meh_proto::{profile::Harness, skills::Skill};
 use reqwest::Client;
 use serde_json::Value;
+use session::{Codex, Meh, Options, Session, SessionError};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -90,6 +93,10 @@ impl super::OnDevice for OnDevice {
             is_kept: folder.join("auth.json").is_file(),
             account: None,
         }
+    }
+
+    fn also_takes(&self) -> Option<AlsoTakes> {
+        Some(AlsoTakes::ChatGptPlan)
     }
 
     fn can_run_as_it_is(&self) -> bool {
@@ -165,15 +172,16 @@ type Spare = (Process, Peer, mpsc::UnboundedReceiver<Incoming>);
 async fn spare(shop: &Shop, sign_in: &SignIn, checking: bool) -> Result<Spare, String> {
     let here = std::env::temp_dir();
     let codex = shop.programs.ready(Harness::Codex)?;
-    let settings = plan_settings(&codex, sign_in, checking).await?;
-    let mut process = codex_session::spawn(&codex.path, sign_in, &here, None, &settings)
+    let settings = plan_settings(shop, &codex, sign_in, checking).await?;
+    let mut process = session::spawn(&codex.path, sign_in, &here, None, &settings)
         .map_err(|e| format!("couldn't start Codex: {e}"))?;
     let (stdout, stdin) = pipes(&mut process)?;
-    let (peer, incoming) = rpc::connect(stdout, stdin, Some(terms::CODEX));
+    let (peer, incoming) = rpc::connect(stdout, stdin, Some(terms::RULES));
     Ok((Process::new(process), peer, incoming))
 }
 
 async fn plan_settings(
+    shop: &Shop,
     codex: &Program,
     sign_in: &SignIn,
     checking: bool,
@@ -183,8 +191,13 @@ async fn plan_settings(
     };
     let version = codex.version.map(|version| version.to_string());
     let version = version.unwrap_or_else(|| "0.0.0".to_owned());
-    plan::prepare(&codex.path, &version, sign_in, checking).await?;
-    Ok(plan::settings(of, Some(&plan::models_file(home, &version))))
+    let api = &shop.programs.openai;
+    plan::prepare(&codex.path, api, &version, sign_in, checking).await?;
+    Ok(plan::settings(
+        api,
+        of,
+        Some(&plan::models_file(home, &version)),
+    ))
 }
 
 impl Runner {
@@ -199,7 +212,7 @@ impl Runner {
         if let Some(vouched) = vouched.as_ref().filter(|vouched| vouched.by == by) {
             return Ok(vouched.settings.clone());
         }
-        let settings = codex_session::vouch(&codex.path, sign_in, meh).await;
+        let settings = session::vouch(&codex.path, sign_in, meh).await;
         let settings = settings.map_err(|e| format!("couldn't start Codex: {e}"))?;
         *vouched = Some(Vouched {
             by,
@@ -225,10 +238,9 @@ impl Runs for Runner {
             };
             let codex = &program.path;
             let mut more = self.vouch(&program, &sign_in, &meh).await?;
-            more.extend(plan_settings(&program, &sign_in, false).await?);
-            let mut process =
-                codex_session::spawn(codex, &sign_in, &launch.folder, Some(&meh), &more)
-                    .map_err(|e| format!("couldn't start Codex: {e}"))?;
+            more.extend(plan_settings(shop, &program, &sign_in, false).await?);
+            let mut process = session::spawn(codex, &sign_in, &launch.folder, Some(&meh), &more)
+                .map_err(|e| format!("couldn't start Codex: {e}"))?;
             let (stdout, stdin) = pipes(&mut process)?;
             let process = Process::new(process);
             let options = Options {
@@ -249,9 +261,9 @@ impl Runs for Runner {
         Box::pin(async move {
             let (_process, peer, _incoming) = spare(shop, sign_in, true).await?;
             let read = async {
-                codex_session::initialize(&peer, sign_in.api_key.as_deref()).await?;
-                let account = codex_session::account(&peer, sign_in).await?;
-                Ok::<_, SessionError>((account, codex_session::models(&peer).await?))
+                session::initialize(&peer, sign_in.api_key.as_deref()).await?;
+                let account = session::account(&peer, sign_in).await?;
+                Ok::<_, SessionError>((account, session::models(&peer).await?))
             };
             read.await.map_err(|error| error.to_string())
         })
@@ -266,8 +278,8 @@ impl Runs for Runner {
         Box::pin(async move {
             let (_process, peer, _incoming) = spare(shop, sign_in, true).await?;
             let read = async {
-                codex_session::initialize(&peer, sign_in.api_key.as_deref()).await?;
-                codex_session::skills_in(&peer, &looks.folder, &looks.packs).await
+                session::initialize(&peer, sign_in.api_key.as_deref()).await?;
+                session::skills_in(&peer, &looks.folder, &looks.packs).await
             };
             read.await.map_err(|error| error.to_string())
         })
@@ -282,8 +294,8 @@ impl Runs for Runner {
         Box::pin(async move {
             let (_process, peer, incoming) = spare(shop, sign_in, false).await?;
             let asking = async {
-                codex_session::initialize(&peer, sign_in.api_key.as_deref()).await?;
-                codex_session::ask_once(&peer, incoming, asked).await
+                session::initialize(&peer, sign_in.api_key.as_deref()).await?;
+                session::ask_once(&peer, incoming, asked).await
             };
             asking.await.map_err(|error| error.to_string())
         })

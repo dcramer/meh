@@ -504,7 +504,7 @@ export function scenes(now: number): Record<string, Scene> {
       [3.5, { kind: "step", id: "s4", action: "search", subject: "useSearchParams", status: "done", result: text("app/orders/page.tsx:12\napp/users/page.tsx:9") }],
       [2, { kind: "agent_message", id: "m3", content: text("`useSearchParams` is what the orders page does this with, so I'll do it the same way.") }],
       [1.6, { kind: "user_message", id: "m4", device: DESK, content: text("The placeholder should say “Find a setting”.") }],
-      [1.2, { kind: "step", id: "s5", action: "other", subject: "claude_ai_Linear.get_issue", status: "done", result: text("MEH-142 Search in settings") }],
+      [1.2, { kind: "step", id: "s5", action: "other", subject: "Linear.get_issue", status: "done", result: text("MEH-142 Search in settings") }],
       [0.1, { kind: "step", id: "s6", action: "edit", subject: "/home/you/src/app/settings/Settings.tsx", status: "running" }],
       [0.08, { kind: "user_message", id: "q1", device: DESK, queued: true, content: text("Also make it work on a phone.") }],
       [0.05, { kind: "user_message", id: "q2", device: null, queued: true, content: text("The **billing** thread renames “Plan” to “Subscription”. Use the new name.") }],

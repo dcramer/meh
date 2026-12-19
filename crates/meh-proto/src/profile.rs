@@ -13,6 +13,9 @@ struct Named {
     short: &'static str,
     slug: &'static str,
     provider: &'static str,
+    main_limit: &'static str,
+    other_ways: &'static [(&'static str, &'static str)],
+    plan_token: Option<&'static str>,
 }
 
 const CLAUDE_CODE: Named = Named {
@@ -20,6 +23,16 @@ const CLAUDE_CODE: Named = Named {
     short: "Claude",
     slug: "claude",
     provider: "anthropic",
+    main_limit: "claude",
+    other_ways: &[
+        ("bedrock", "Amazon Bedrock"),
+        ("vertex", "Google Cloud"),
+        ("foundry", "Microsoft Foundry"),
+        ("anthropicAws", "Claude Platform on AWS"),
+        ("gateway", "your organization's gateway"),
+        ("/login managed key", "Anthropic Console"),
+    ],
+    plan_token: Some("CLAUDE_CODE_OAUTH_TOKEN"),
 };
 
 const CODEX: Named = Named {
@@ -27,6 +40,9 @@ const CODEX: Named = Named {
     short: "Codex",
     slug: "codex",
     provider: "openai",
+    main_limit: "codex",
+    other_ways: &[("apiKey", "Codex's own API key")],
+    plan_token: None,
 };
 
 const ANTIGRAVITY: Named = Named {
@@ -34,6 +50,9 @@ const ANTIGRAVITY: Named = Named {
     short: "Antigravity",
     slug: "antigravity",
     provider: "gcp.gen_ai",
+    main_limit: "",
+    other_ways: &[],
+    plan_token: None,
 };
 
 impl Harness {
@@ -61,6 +80,14 @@ impl Harness {
 
     pub fn provider(self) -> &'static str {
         self.named().provider
+    }
+
+    pub fn main_limit(self) -> &'static str {
+        self.named().main_limit
+    }
+
+    pub fn plan_token(self) -> Option<&'static str> {
+        self.named().plan_token
     }
 }
 
@@ -103,8 +130,6 @@ pub struct Model {
 }
 
 impl Account {
-    pub const PLAN_TOKEN: &str = "CLAUDE_CODE_OAUTH_TOKEN";
-
     pub fn on_device(way: &str) -> Self {
         Self::OnDevice {
             way: way.to_owned(),
@@ -112,23 +137,20 @@ impl Account {
     }
 
     pub fn way_name(way: &str) -> String {
-        let name = match way {
-            "bedrock" => "Amazon Bedrock",
-            "vertex" => "Google Cloud",
-            "foundry" => "Microsoft Foundry",
-            "anthropicAws" => "Claude Platform on AWS",
-            "gateway" => "your organization's gateway",
-            "/login managed key" => "Anthropic Console",
-            "apiKey" => "Codex's own API key",
-            variable => return format!("{variable} on the device"),
-        };
-        name.to_owned()
+        let mut named = Harness::ALL.iter().flat_map(|of| of.named().other_ways);
+        match named.find(|(id, _)| *id == way) {
+            Some((_, name)) => (*name).to_owned(),
+            None => format!("{way} on the device"),
+        }
     }
 
     pub fn pays_per_use(&self) -> bool {
         match self {
             Self::ApiKey { .. } | Self::AgentPlatform { .. } => true,
-            Self::OnDevice { way } => way != Self::PLAN_TOKEN,
+            Self::OnDevice { way } => {
+                let mut tokens = Harness::ALL.iter().filter_map(|of| of.plan_token());
+                tokens.all(|token| token != way)
+            }
             Self::Subscription { .. } | Self::ChatGpt { .. } => false,
         }
     }
@@ -235,7 +257,16 @@ mod tests {
     fn a_plans_token_is_the_only_way_on_a_device_that_isnt_billed() {
         assert!(Account::on_device("ANTHROPIC_API_KEY").pays_per_use());
         assert!(Account::on_device("bedrock").pays_per_use());
-        assert!(!Account::on_device(Account::PLAN_TOKEN).pays_per_use());
+        let token = Harness::ClaudeCode.plan_token().unwrap();
+        assert!(!Account::on_device(token).pays_per_use());
+    }
+
+    #[test]
+    fn a_way_to_pay_has_its_name_or_its_variables() {
+        let said = Account::way_name;
+        assert_eq!(said("bedrock"), "Amazon Bedrock");
+        assert_eq!(said("apiKey"), "Codex's own API key");
+        assert_eq!(said("ANTHROPIC_API_KEY"), "ANTHROPIC_API_KEY on the device");
     }
 
     #[test]

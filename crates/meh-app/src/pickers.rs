@@ -9,14 +9,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     compose::{self, Place},
-    limits, models, usage,
+    harness, limits, models, usage,
     words::{self, Room},
 };
 use meh_link::{api::ThreadCommand, shared::Where};
-use meh_proto::{
-    event::ModelChoice,
-    profile::{Account, Model},
-};
+use meh_proto::{event::ModelChoice, profile::Model};
 
 impl Shell {
     pub fn project_lines(&self, cx: &App) -> Vec<Line> {
@@ -251,10 +248,10 @@ impl Shell {
     pub fn render_model_notes(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let hub = self.hub.read(cx);
         let profile = hub.index.state.profiles.get(&self.profile(cx)?)?;
-        let on_plan = matches!(profile.account, Account::ChatGpt { .. });
+        let elsewhere = harness::limits_seen_elsewhere(&profile.account);
         let running = matches!(self.at, At::Thread(thread)
             if hub.index.threads.get(&thread).is_some_and(|l| l.summary.now().is_in_a_turn()));
-        if !on_plan && !running {
+        if elsewhere.is_none() && !running {
             return None;
         }
         let notes = div()
@@ -269,15 +266,15 @@ impl Shell {
             .gap(px(4.))
             .text_size(px(12.))
             .text_color(look(cx).faint)
-            .when(on_plan, |notes| {
+            .when_some(elsewhere, |notes, elsewhere| {
                 let manage = ui::button("manage-usage", "Manage usage", ui::Weight::Quiet, cx);
-                let manage = manage.on_click(|_, _, cx| cx.open_url(words::CHATGPT_USAGE));
+                let manage = manage.on_click(|_, _, cx| cx.open_url(elsewhere.page));
                 notes.child(
                     div()
                         .flex()
                         .items_center()
                         .justify_between()
-                        .child("Using ChatGPT plan")
+                        .child(format!("Using {} plan", elsewhere.on))
                         .child(manage.text_size(px(12.))),
                 )
             })

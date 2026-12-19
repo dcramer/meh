@@ -1,7 +1,7 @@
 use super::{Desk, Held};
 use crate::{
     adapter::{Cloud, SignIn},
-    harness::{SignOfASignIn, TAKES_A_CHATGPT_PLAN, TAKES_A_CLOUD_PROJECT, on_device},
+    harness::{AlsoTakes, SignOfASignIn, on_device, one_that_takes},
     log_error, now_ms, search_path,
     secrets::{chatgpt_name, cloud_name, is_chatgpt, key_name, key_of},
     terminal::Start,
@@ -417,6 +417,16 @@ impl Desk {
         self.0.agents.notify_one();
     }
 
+    async fn sign_in_of_its_own(&self, harness: Harness, name: &str) -> Result<SignIn, String> {
+        self.need_agent(harness).await?;
+        let home = self.0.home.accounts().join(name);
+        std::fs::create_dir_all(&home).map_err(say)?;
+        Ok(SignIn {
+            home: Some(home),
+            ..SignIn::default()
+        })
+    }
+
     pub(super) async fn try_key(
         &self,
         harness: Harness,
@@ -429,13 +439,11 @@ impl Desk {
             return Err("that isn't an API key".to_owned());
         }
         self.0.launcher.check_key(harness, key).await?;
-        self.need_agent(harness).await?;
-        let home = self.0.home.accounts().join(key_name(harness, &ends));
-        std::fs::create_dir_all(&home).map_err(say)?;
         let sign_in = SignIn {
-            home: Some(home),
             api_key: Some(key.to_owned()),
-            ..SignIn::default()
+            ..self
+                .sign_in_of_its_own(harness, &key_name(harness, &ends))
+                .await?
         };
         let (_, models) = self.0.launcher.inspect(harness, &sign_in).await?;
         Ok(FoundAccount {
@@ -446,14 +454,13 @@ impl Desk {
     }
 
     pub(super) async fn try_agent_platform(&self, cloud: Cloud) -> Result<FoundAccount, String> {
-        let harness = TAKES_A_CLOUD_PROJECT;
-        self.need_agent(harness).await?;
-        let folder = self.0.home.accounts().join(cloud_name(&cloud));
-        std::fs::create_dir_all(&folder).map_err(say)?;
+        let harness = one_that_takes(AlsoTakes::CloudProject);
+        let own = self
+            .sign_in_of_its_own(harness, &cloud_name(&cloud))
+            .await?;
         let sign_in = SignIn {
-            home: Some(folder.clone()),
             cloud: Some(cloud),
-            ..SignIn::default()
+            ..own
         };
         let asked = self.0.launcher.inspect(harness, &sign_in).await;
         let refused = |error: String| {
@@ -465,11 +472,10 @@ impl Desk {
         let (account, models) = asked.map_err(refused)?;
         let account = account.ok_or_else(|| refused("it isn't signed in".to_owned()))?;
         let mut held = self.0.held.lock().unwrap();
-        held.places
-            .retain(|place| place.folder.as_ref() != Some(&folder));
+        held.places.retain(|place| place.folder != sign_in.home);
         held.places.push(Place {
             harness,
-            folder: Some(folder),
+            folder: sign_in.home,
             account: Some(account.clone()),
             models: models.clone(),
             ..Place::new(harness, None)
@@ -494,15 +500,11 @@ impl Desk {
         };
         let name = chatgpt_name(id);
         self.0.lent.lock().unwrap().0.extend(lent.0);
-        let home = self.0.home.accounts().join(&name);
-        std::fs::create_dir_all(&home).map_err(say)?;
+        let harness = one_that_takes(AlsoTakes::ChatGptPlan);
         let sign_in = SignIn {
-            home: Some(home),
             plan: Some(self.0.launcher.plan(&name)),
-            ..SignIn::default()
+            ..self.sign_in_of_its_own(harness, &name).await?
         };
-        let harness = TAKES_A_CHATGPT_PLAN;
-        self.need_agent(harness).await?;
         let (_, models) = self.0.launcher.inspect(harness, &sign_in).await?;
         Ok(FoundAccount {
             harness,

@@ -40,7 +40,7 @@ test('mehd is linked for a Mac when what that needs may have changed, or nobody 
 });
 
 test('Claude Code and Codex run when what meh does with them changes, or nobody says what did', () => {
-  for (const file of ['agents/claude.mjs', 'crates/mehd/src/adapter.rs', 'crates/mehd/src/adapter/codex.rs', 'crates/mehd/src/harness/codex.rs', 'crates/mehd/src/worker/actor/resting.rs', 'crates/mehd/tests/all/harness/mind.rs']) {
+  for (const file of ['agents/claude.mjs', 'crates/mehd/src/adapter.rs', 'crates/mehd/src/adapter/agents.rs', 'crates/mehd/src/harness/codex.rs', 'crates/mehd/src/worker/actor/resting.rs', 'crates/mehd/tests/all/harness/mind.rs']) {
     assert.ok(existsSync(join(root, file)) && touchesAHarness(['README.md', file]), file);
   }
   assert.ok(touchesAHarness(undefined));

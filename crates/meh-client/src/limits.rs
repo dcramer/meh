@@ -3,7 +3,7 @@ use crate::{
     words::{self, Room, ago, clock, when},
 };
 use meh_link::api::Index;
-use meh_proto::{id::ProfileId, profile::Account, quota::Reading};
+use meh_proto::{id::ProfileId, quota::Reading};
 
 const MINUTE: u64 = 60_000;
 const HOUR: u64 = 60 * MINUTE;
@@ -69,14 +69,12 @@ pub fn limits(index: &Index, id: ProfileId, past: &[Reading], now: u64) -> Limit
         return Limits::default();
     };
     let latest = index.quotas.get(&id).map_or(&[][..], |readings| readings);
-    let about = match &profile.account {
-        account if account.pays_per_use() => {
-            "Billed for what you use, with no limit of its own.".to_owned()
-        }
-        Account::ChatGpt { .. } => {
-            "OpenAI doesn't say how much is left of a plan your gateway is signed in to.".to_owned()
-        }
-        _ => match &harness::about(profile.harness).limits {
+    let about = if profile.account.pays_per_use() {
+        "Billed for what you use, with no limit of its own.".to_owned()
+    } else if let Some(elsewhere) = harness::limits_seen_elsewhere(&profile.account) {
+        elsewhere.about.to_owned()
+    } else {
+        match &harness::about(profile.harness).limits {
             harness::Limits::OnlyOnceHit { about } => (*about).to_owned(),
             harness::Limits::Reported { elsewhere } => {
                 match latest.iter().map(|r| r.as_of_ms).max() {
@@ -84,7 +82,7 @@ pub fn limits(index: &Index, id: ProfileId, past: &[Reading], now: u64) -> Limit
                     Some(as_of) => format!("As of {}. {elsewhere}", ago(as_of, now)),
                 }
             }
-        },
+        }
     };
     Limits {
         windows: latest.iter().map(|reading| window(reading, now)).collect(),
@@ -211,6 +209,7 @@ mod tests {
     use super::*;
     use crate::sidebar::tests::Bench;
     use meh_link::shared::Profile;
+    use meh_proto::profile::Account;
     use meh_proto::profile::Harness;
 
     const NOW: u64 = 1_797_300_000_000;

@@ -78,7 +78,7 @@ impl WorkerCommand {
                 format!("started signing in to {}", harness.name())
             }
             Self::UseAgentPlatform(UseAgentPlatform { project, .. }) => {
-                format!("used Google Cloud's {project} for Antigravity")
+                format!("used Google Cloud's {project}")
             }
             Self::UseAgent(UseAgent { harness, on: true }) => format!("added {}", harness.name()),
             Self::UseAgent(UseAgent { harness, on: false }) => {

@@ -1,7 +1,7 @@
 # Staying within the makers' terms
 
 meh runs other companies' agents with people's own accounts. This is what their terms ask, how meh keeps to
-it, and what makes sure. Read it before changing anything in `crates/mehd/src/adapter`, `crates/mehd/src/harness`,
+it, and what makes sure. Read it before changing anything in `crates/mehd/src/harness`, `crates/mehd/src/adapter`,
 `crates/mehd/src/install` or `agents/claude.mjs`. It's our reading, not legal advice. Checked on 17 December 2026.
 
 ## The short answer
@@ -27,7 +27,7 @@ Some are stricter than the terms, so nobody has to argue about where the line is
 | **Only supported ways in.** The Agent SDK, `codex app-server` and `agy acp`, with options on a list | The lists below. Environment variables aren't on them |
 | **Signing in is the maker's own flow.** meh runs their command, or OpenAI's "Sign in with ChatGPT". It never reads Claude's or Google's tokens | `Agents::sign_in`. Nothing at runtime |
 | **One person's account does that person's work.** No sharing, and no switching accounts to get past a limit. A thread keeps its profile and pauses | A thread's profile can't change |
-| **The agent says it's run by meh.** Codex and Antigravity get `clientInfo`, and Claude Code says it's run through the Agent SDK | `initialize` in both adapters |
+| **The agent says it's run by meh.** Codex and Antigravity get `clientInfo`, and Claude Code says it's run through the Agent SDK | `initialize` in both sessions |
 
 ### The lists
 
@@ -36,8 +36,8 @@ here, not something that slips in.
 
 | | List | Refuses |
 | --- | --- | --- |
-| **Codex** | `CODEX` and `CODEX_SETTINGS` in `adapter/terms.rs` | Any other method, field or `-c` setting, such as `developerInstructions`, `baseInstructions`, `dynamicTools` or `model_instructions_file` |
-| **Antigravity** | `ANTIGRAVITY` in `adapter/terms.rs` | Any other method or field, such as `_meta`, which can change its prompt and which tools it lists |
+| **Codex** | `RULES` and `SETTINGS` in `harness/codex/terms.rs` | Any other method, field or `-c` setting, such as `developerInstructions`, `baseInstructions`, `dynamicTools` or `model_instructions_file` |
+| **Antigravity** | `RULES` in `harness/antigravity/terms.rs` | Any other method or field, such as `_meta`, which can change its prompt and which tools it lists |
 | **Claude Code** | `MAY_SET` in `agents/claude.mjs` | Any other option. `claudeCode()` is the only way to start it, and always asks for its own prompt |
 
 Before adding to a list: find the option in the maker's documentation, and check it against the terms below.
@@ -51,9 +51,12 @@ scripts/agents-for-tests.sh
 cargo nextest run --locked -p mehd --test all --run-ignored only -E 'test(/^harness::/) - test(/real::/)'
 ```
 
+None runs the real Antigravity. A pretend one, `tests/data/antigravity.mjs`, stands in for it, so those check meh and not
+Antigravity.
+
 `claude` and `codex` check the prompt, the tools and which account pays. `gone` checks that a thread goes on after
 its session's files are deleted. `work` checks that an agent fixes a bug, gets its port, uses meh's tools and remembers
-it all after a restart. `idle` checks that it goes on after its agent exits between two turns, that meh knows
+it all after a restart. `idle` checks that it goes on after its agent exits between two turns, that Antigravity moves to a new version there, that meh knows
 what Claude planned to carry on with by itself, and that an idle agent stops, comes back in the same session and leaves
 a dev server running.
 

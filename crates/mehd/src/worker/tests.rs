@@ -126,7 +126,6 @@ impl Agent for Fake {
             steer: script.steerable,
             steers_at_once: script.steers_at_once,
             names_threads: script.names_threads,
-            ..crate::adapter::codex::CAPABILITIES
         }
     }
     fn send<'a>(&'a mut self, content: &'a [Block], _: &'a ModelChoice) -> Reply<'a, (), NotSent> {

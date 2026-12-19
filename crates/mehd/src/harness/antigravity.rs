@@ -1,12 +1,13 @@
-use super::{KeyCheck, Runs, Shop, SignOfASignIn, Source, Starting};
+mod session;
+mod terms;
+mod translator;
+
+use super::{AlsoTakes, KeyCheck, Runs, Shop, SignOfASignIn, Source, Starting};
 use crate::{
     adapter::{
         Inspected, Looks, NotSignedIn, NotStarted, Reply, Running, SignIn,
-        acp::SIGN_IN_NEEDED,
-        acp_session::{self, Antigravity, Made, Meh, Options, Session, SessionError},
         sessions::{self, Search, starts_with},
         skills::in_packs,
-        terms,
     },
     process::{Process, pipes},
     rpc::{self, Incoming, Peer, RpcError},
@@ -14,11 +15,13 @@ use crate::{
 use meh_link::release::Version;
 use meh_proto::{profile::Harness, skills::Skill};
 use reqwest::Client;
+use session::{Antigravity, Made, Meh, Options, Session, SessionError};
 use std::{
     io,
     path::{Path, PathBuf},
 };
 use tokio::sync::mpsc;
+use translator::SIGN_IN_NEEDED;
 
 const HARNESS: Harness = Harness::Antigravity;
 const ONE_PROCESS_LEAVES_ANOTHERS_THREADS_ALONE: Version = Version::new(1, 5, 28);
@@ -43,7 +46,7 @@ impl super::OnDevice for OnDevice {
     }
 
     fn clean_settings(&self) -> io::Result<()> {
-        acp_session::remove_hooks(&self.settings_folder())
+        session::remove_hooks(&self.settings_folder())
     }
 
     fn sign_in(&self) -> &'static [&'static str] {
@@ -60,6 +63,10 @@ impl super::OnDevice for OnDevice {
 
     fn sign_of_a_sign_in(&self, _: Option<&Path>) -> SignOfASignIn {
         SignOfASignIn::default()
+    }
+
+    fn also_takes(&self) -> Option<AlsoTakes> {
+        Some(AlsoTakes::CloudProject)
     }
 
     fn can_run_as_it_is(&self) -> bool {
@@ -95,10 +102,10 @@ impl Spare {
     ) -> Result<(Self, mpsc::UnboundedReceiver<Incoming>), String> {
         let here = std::env::temp_dir();
         let program = shop.programs.ready(HARNESS)?;
-        let mut process = acp_session::spawn(&program, sign_in, &here, None)
+        let mut process = session::spawn(&program, sign_in, &here, None)
             .map_err(|e| format!("couldn't start Antigravity: {e}"))?;
         let (stdout, stdin) = pipes(&mut process)?;
-        let (peer, incoming) = rpc::connect(stdout, stdin, Some(terms::ANTIGRAVITY));
+        let (peer, incoming) = rpc::connect(stdout, stdin, Some(terms::RULES));
         let spare = Self {
             process: Some(Process::new(process)),
             peer,
@@ -141,14 +148,14 @@ impl Runs for Runner {
                 program,
                 environment,
             } = starting;
-            let hooked = acp_session::install_hooks(&sign_in.settings_folder(HARNESS));
+            let hooked = session::install_hooks(&sign_in.settings_folder(HARNESS));
             hooked.map_err(|e| format!("couldn't add meh's hooks to Antigravity: {e}"))?;
             let meh = Meh {
                 program: &shop.door.program,
                 environment,
                 servers: shop.host.servers(launch.thread),
             };
-            let mut process = acp_session::spawn(&program, &sign_in, &launch.folder, Some(&meh))
+            let mut process = session::spawn(&program, &sign_in, &launch.folder, Some(&meh))
                 .map_err(|e| format!("couldn't start Antigravity: {e}"))?;
             let (stdout, stdin) = pipes(&mut process)?;
             let process = Process::new(process);
@@ -176,8 +183,8 @@ impl Runs for Runner {
         Box::pin(async move {
             let (mut spare, _incoming) = Spare::start(shop, sign_in)?;
             let read = async {
-                acp_session::initialize(&spare.peer, sign_in).await?;
-                acp_session::inspect(&spare.peer, sign_in, &spare.session).await
+                session::initialize(&spare.peer, sign_in).await?;
+                session::inspect(&spare.peer, sign_in, &spare.session).await
             };
             let found = read.await.map_err(|error| error.to_string());
             spare.leaves_nothing().await;
@@ -198,8 +205,8 @@ impl Runs for Runner {
         Box::pin(async move {
             let (mut spare, incoming) = Spare::start(shop, sign_in)?;
             let asking = async {
-                acp_session::initialize(&spare.peer, sign_in).await?;
-                acp_session::ask_once(&spare.peer, incoming, asked, &spare.session).await
+                session::initialize(&spare.peer, sign_in).await?;
+                session::ask_once(&spare.peer, incoming, asked, &spare.session).await
             };
             let said = asking.await.map_err(|error| error.to_string());
             spare.leaves_nothing().await;
@@ -237,7 +244,7 @@ mod tests {
         let (reader, writer) = tokio::io::split(ours);
         let spare = Spare {
             process: Some(Process::new(process.unwrap())),
-            peer: rpc::connect(reader, writer, Some(terms::ANTIGRAVITY)).0,
+            peer: rpc::connect(reader, writer, Some(terms::RULES)).0,
             settings: settings.clone(),
             session: SESSION.to_owned().into(),
         };

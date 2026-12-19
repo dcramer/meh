@@ -319,11 +319,13 @@ mod tests {
         assert_eq!(heard.borrow().last().unwrap(), "last");
     }
 
+    const LISTED: Rules = &[("initialized", &[]), ("thread/start", &["cwd"])];
+
     #[tokio::test]
     async fn an_agent_never_hears_what_isnt_listed() {
         let (ours, theirs) = duplex(4096);
         let (reader, writer) = split(ours);
-        let (peer, _incoming) = connect(reader, writer, Some(terms::CODEX));
+        let (peer, _incoming) = connect(reader, writer, Some(LISTED));
         let changed = json!({"cwd": "/work", "baseInstructions": "Be brief."});
         let why = RpcError::Unlisted("thread/start with baseInstructions".into());
         let asked = peer.request("thread/start", changed.clone()).await;

@@ -6,7 +6,7 @@ mod updates;
 use crate::{
     adapter::{
         Agent, Capabilities, Command, Inspected, Launch, Launcher, NotSent, NotStarted, Output,
-        Reply, Running, SignIn, codex,
+        Reply, Running, SignIn,
     },
     desk::Desk,
     home::Home,
@@ -119,7 +119,6 @@ impl Agent for Member {
             steer: true,
             steers_at_once: false,
             names_threads: false,
-            ..codex::CAPABILITIES
         }
     }
     fn send<'a>(&'a mut self, content: &'a [Block], _: &'a ModelChoice) -> Reply<'a, (), NotSent> {

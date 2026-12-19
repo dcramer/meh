@@ -1,16 +1,8 @@
-pub mod acp;
-pub mod acp_session;
 pub mod agents;
-mod background;
-pub mod claude;
-pub mod claude_session;
-pub mod codex;
-pub mod codex_session;
-pub mod plan;
 pub mod sessions;
 pub mod skills;
 pub mod terms;
-mod title;
+pub mod title;
 
 pub use crate::mcp::Refusal;
 use crate::{
@@ -50,7 +42,7 @@ pub enum Output {
     CutOff(String),
 }
 
-fn retrying(company: &str, status: Option<u64>) -> String {
+pub fn retrying(company: &str, status: Option<u64>) -> String {
     match status {
         None => format!("Can't reach {company}. Trying again."),
         Some(429) => format!("{company} is getting too many requests. Trying again."),
@@ -59,15 +51,10 @@ fn retrying(company: &str, status: Option<u64>) -> String {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Capabilities {
     pub steer: bool,
     pub steers_at_once: bool,
-    pub fork: bool,
-    pub switch_model: bool,
-    pub subthreads: bool,
-    pub quotas: bool,
-    pub inline_apps: bool,
     pub names_threads: bool,
 }
 
@@ -127,7 +114,7 @@ impl From<RpcError> for NotSent {
     }
 }
 
-fn runs_nothing_in_the_background<'a>() -> Reply<'a, ()> {
+pub fn runs_nothing_in_the_background<'a>() -> Reply<'a, ()> {
     Box::pin(async { Err("this agent runs nothing in the background".to_owned()) })
 }
 
@@ -154,7 +141,7 @@ impl Agent for NotSignedIn {
         String::new()
     }
     fn capabilities(&self) -> Capabilities {
-        acp::CAPABILITIES
+        Capabilities::default()
     }
     fn send<'a>(&'a mut self, _: &'a [Block], _: &'a ModelChoice) -> Reply<'a, (), NotSent> {
         Self::takes_nothing()
@@ -244,7 +231,6 @@ impl Cloud {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Plan {
-    pub api: String,
     pub token: Vec<String>,
 }
 

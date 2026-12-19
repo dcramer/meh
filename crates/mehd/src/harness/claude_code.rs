@@ -1,3 +1,8 @@
+mod background;
+mod session;
+mod translator;
+
+use self::session::Sidecar;
 use super::{
     KeyCheck, Runs, Shop, SignOfASignIn, Source, Starting, folder_from, given_in,
     servers::{self, Known, OwnSettings},
@@ -5,7 +10,6 @@ use super::{
 use crate::{
     adapter::{
         Inspected, Looks, NotStarted, Reply, Running, SignIn,
-        claude_session::Sidecar,
         sessions::{Search, starts_with},
     },
     install::npm::{Package, Setup},
@@ -237,8 +241,21 @@ impl Runs for Runner {
 
 #[cfg(test)]
 mod tests {
-    use super::{has_another_way_in, settings_file};
-    use std::path::Path;
+    use super::{OTHER_WAYS_IN, has_another_way_in, settings_file};
+    use meh_proto::profile::Harness;
+    use std::{collections::BTreeSet, path::Path};
+
+    #[test]
+    fn the_sidecar_keeps_every_other_way_in_out() {
+        let sidecar = include_str!("../../../../agents/claude.mjs");
+        let list = sidecar.split_once("const OTHER_WAYS_TO_PAY = [").unwrap().1;
+        let list = list.split_once(']').unwrap().0;
+        let kept_out: BTreeSet<_> = list.split('\'').skip(1).step_by(2).collect();
+        let token = Harness::ClaudeCode.plan_token().unwrap();
+        assert!(sidecar.contains(&format!("env.{token} = ''")));
+        let ways = OTHER_WAYS_IN.into_iter().filter(|way| *way != token);
+        assert_eq!(kept_out, ways.collect());
+    }
 
     #[test]
     fn its_settings_are_where_its_variable_says() {

@@ -89,7 +89,7 @@ test("a helper's steps are said to be its own", () => {
 
 test("a step's own line names files and tools the way people do", () => {
   assert.equal(line("other", "linear.get_issue"), "Linear: get issue");
-  assert.equal(line("other", "claude_ai_Linear.getIssue"), "Linear: get issue");
+  assert.equal(line("other", "Linear.getIssue"), "Linear: get issue");
   assert.equal(line("edit", "/home/you/src/Settings.tsx", { status: "running" }), "Editing `Settings.tsx`");
   assert.equal(line("run", "npm test", { brief: { tests: { passed: 48, failed: 0 } } }), "Ran `npm test`. All 48 tests pass.");
   assert.equal(line("search", "x", { status: "failed" }), "Searched for `x`. It failed.");

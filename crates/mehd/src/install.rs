@@ -1,6 +1,7 @@
 pub(crate) mod agent_versions;
 mod google;
 pub(crate) mod npm;
+mod sidecar;
 
 use crate::{
     adapter::agents::Programs,
@@ -17,7 +18,6 @@ use meh_link::{
 use meh_proto::profile::Harness;
 use npm::{NpmError, Registry};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
@@ -30,9 +30,6 @@ use tokio::{
     sync::{Mutex, MutexGuard, Notify, watch},
 };
 
-const PACKAGE: &str = include_str!("../../../agents/package.json");
-const LOCK: &str = include_str!("../../../agents/package-lock.json");
-const SIDECAR: &str = include_str!("../../../agents/claude.mjs");
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 const NODE: &str = "26.15.0";
@@ -97,31 +94,6 @@ fn system() -> Result<&'static str> {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-fn sidecar_packages() -> (String, String) {
-    let is_codex = |name: &str| name.starts_with("@openai/");
-    let without_codex = |list: &mut Value| {
-        if let Some(list) = list.as_object_mut() {
-            list.retain(|name, _| !is_codex(name.trim_start_matches("node_modules/")));
-        }
-    };
-    let read = |text| serde_json::from_str::<Value>(text).unwrap_or_default();
-    let (mut package, mut lock) = (read(PACKAGE), read(LOCK));
-    without_codex(&mut package["dependencies"]);
-    without_codex(&mut lock["packages"][""]["dependencies"]);
-    without_codex(&mut lock["packages"]);
-    (package.to_string(), lock.to_string())
-}
-
-fn sidecar_name() -> String {
-    let (package, lock) = sidecar_packages();
-    let mut hash = Sha256::new();
-    for part in [NODE, &package, &lock, SIDECAR] {
-        hash.update(part);
-        hash.update([0]);
-    }
-    format!("claude-sdk-{}", &hex(&hash.finalize())[..12])
 }
 
 fn node_name() -> String {
@@ -279,12 +251,12 @@ impl Installer {
         if self.given {
             self.all.clone()
         } else {
-            self.all.join(sidecar_name())
+            self.all.join(sidecar::name())
         }
     }
 
     pub fn sidecar(&self) -> PathBuf {
-        self.sidecar_folder().join("claude.mjs")
+        self.sidecar_folder().join(sidecar::PROGRAM)
     }
 
     fn turn(&self, of: Harness) -> &Mutex<()> {
@@ -569,8 +541,8 @@ impl Installer {
             return Ok(());
         }
         let node = self.node.clone();
-        self.put(&sidecar_name(), async |folder| {
-            packages(folder, &node).await
+        self.put(&sidecar::name(), async |folder| {
+            sidecar::install(folder, &node).await
         })
         .await
     }
@@ -674,7 +646,7 @@ impl Installer {
             let copies = self.newest_copy(*of).into_iter().chain(self.waiting(*of));
             names.extend(copies.map(|(_, name)| name));
             if on_device(*of).needs_sidecar() {
-                names.extend([sidecar_name(), node_name()]);
+                names.extend([sidecar::name(), node_name()]);
             }
         }
         {
@@ -754,39 +726,6 @@ async fn unpack(archive: &Path, folder: &Path, above: u8, doing: &str) -> Result
     Ok(tokio::fs::remove_file(archive).await?)
 }
 
-async fn packages(folder: &Path, node: &Path) -> Result<()> {
-    let (package, lock) = sidecar_packages();
-    for (name, text) in [
-        ("package.json", &*package),
-        ("package-lock.json", &*lock),
-        ("claude.mjs", SIDECAR),
-    ] {
-        tokio::fs::write(folder.join(name), text).await?;
-    }
-    let bin = node.parent().unwrap_or(node);
-    let npm = bin.join("../lib/node_modules/npm/bin/npm-cli.js");
-    let path = search_path::latest().map(|(_, path)| path);
-    let path = path.or_else(|| std::env::var("PATH").ok());
-    let path = path.unwrap_or_default();
-    let mut command = Command::new(node);
-    command
-        .arg(npm)
-        .args([
-            "ci",
-            "--ignore-scripts",
-            "--no-audit",
-            "--no-fund",
-            "--omit=dev",
-            "--omit=optional",
-        ])
-        .arg("--cache")
-        .arg(folder.join("cache"))
-        .current_dir(folder)
-        .env("PATH", format!("{}:{path}", bin.display()));
-    finish(command, "installing its packages").await?;
-    Ok(tokio::fs::remove_dir_all(folder.join("cache")).await?)
-}
-
 async fn finish(mut command: Command, doing: &str) -> Result<()> {
     let output = command.kill_on_drop(true).output().await?;
     if output.status.success() {
@@ -814,43 +753,6 @@ pub(crate) mod tests {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use flate2::{Compression, write::GzEncoder};
     use serde_json::json;
-
-    #[test]
-    fn the_lockfile_checks_every_download() {
-        let lock: Value = serde_json::from_str(LOCK).unwrap();
-        for (path, package) in lock["packages"].as_object().unwrap() {
-            assert!(
-                path.is_empty() || package["integrity"].is_string(),
-                "{path} has no checksum"
-            );
-        }
-    }
-
-    #[test]
-    fn the_way_to_claude_comes_with_all_it_needs() {
-        let (package, lock) = sidecar_packages();
-        let [package, lock] = [package, lock].map(|t| serde_json::from_str::<Value>(&t).unwrap());
-        let packages = lock["packages"].as_object().unwrap();
-        assert_eq!(package["dependencies"], packages[""]["dependencies"]);
-        assert!(packages.keys().all(|path| !path.contains("@openai/")));
-        for (path, about) in packages {
-            let needs = about["dependencies"].as_object().into_iter().flatten();
-            for (name, _) in needs {
-                let mut under = path.as_str();
-                let found = loop {
-                    let slash = if under.is_empty() { "" } else { "/" };
-                    if packages.contains_key(&format!("{under}{slash}node_modules/{name}")) {
-                        break true;
-                    }
-                    match under.rfind("node_modules/") {
-                        Some(at) => under = under[..at].trim_end_matches('/'),
-                        None => break false,
-                    }
-                };
-                assert!(found, "{path} needs {name}");
-            }
-        }
-    }
 
     const GOOGLES: &str = "1.5.99";
     const NEW: Version = Version::new(0, 200, 0);
@@ -1220,7 +1122,7 @@ pub(crate) mod tests {
             "claude",
             "exit 1",
         );
-        pretend(&folder.join(sidecar_name()), "claude.mjs", "exit 1");
+        pretend(&folder.join(sidecar::name()), "claude.mjs", "exit 1");
     }
 
     #[tokio::test]
@@ -1310,7 +1212,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn only_agents_in_use_stay() {
         let bench = Bench::new().await;
-        let [sidecar, node] = [sidecar_name(), node_name()];
+        let [sidecar, node] = [sidecar::name(), node_name()];
         let old = [
             "claude-2.1.340",
             "claude-2.1.347",

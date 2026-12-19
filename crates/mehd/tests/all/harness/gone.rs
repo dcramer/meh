@@ -25,7 +25,8 @@ async fn goes_on_without_its_session(harness: Harness, as_it_is: bool) {
 
     let records = bench.account.join(match harness {
         Harness::ClaudeCode => "projects",
-        _ => "sessions",
+        Harness::Codex => "sessions",
+        Harness::Antigravity => "antigravity-cli/conversations",
     });
     let (agents, worker) = bench.start();
     let mut updates = worker.updates();
@@ -85,4 +86,10 @@ fn claude_goes_on_when_its_session_is_gone() {
 #[ignore = "needs scripts/agents-for-tests.sh"]
 fn codex_goes_on_when_its_session_is_gone() {
     without_the_internet(goes_on_without_its_session(Harness::Codex, false));
+}
+
+#[test]
+#[ignore = "needs scripts/agents-for-tests.sh"]
+fn antigravity_goes_on_when_its_session_is_gone() {
+    without_the_internet(goes_on_without_its_session(Harness::Antigravity, false));
 }
