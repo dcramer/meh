@@ -1,10 +1,11 @@
 # Agent Instructions
 
 ## Who does what
-- **The gateway has everything shared,** also what's known of a device that's off. All communication goes through it.
+- **The gateway is the system.** It has everything shared, also what's known of a device that's off, and all
+  communication goes through it.
 - **A worker runs its threads and keeps their conversations.** Whatever else it knows, it reports to the gateway.
-- **A client shows what the gateway says, and sends what someone wants.** It never asks a device, goes through several, or
-  works out what another client needs too. Design the gateway's API for that first.
+- **A client is an interface to it.** It shows what the gateway says, and sends what someone wants. It never asks a
+  device, goes through several, or works out what another client needs too. Design the gateway's API for that first.
 - **The desktop app is a full client:** it manages everything. **The iPhone app is a thin one:** it reads, answers and
   starts threads, and manages nothing.
 

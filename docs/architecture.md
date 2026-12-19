@@ -72,6 +72,8 @@ it's there while the device is off, it's the same in every client, and a thin cl
 - **What's for several devices is one request to the gateway,** as `/v1/agents/update` is. A client never goes through them.
 - **What should also hold for a device that's off is in the shared settings.** It hears those when it's back. An order it
   missed is gone.
+- **A list that meh ships with comes from the gateway too,** such as the connectors it knows. In a client it would be as
+  old as that client.
 - **What a client fetched is a copy.** It may keep one to open quickly, and never has what another client can't get.
 
 - **What the app should have after a restart or without its gateway goes on a `Shelf`** of `meh-client/src/cache.rs`, with a
