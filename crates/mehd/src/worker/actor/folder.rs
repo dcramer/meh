@@ -300,17 +300,19 @@ async fn run_script(
     port: Option<u16>,
     limit: Duration,
 ) -> std::result::Result<(), String> {
+    let environment = processes::environment(thread, port);
     let mut command = tokio::process::Command::new("sh");
     command
         .args(["-c", &format!("exec 2>&1\n{script}")])
         .current_dir(folder)
         .envs(search_path::to_start(thread).await)
-        .envs(processes::environment(thread, port))
+        .envs(&environment)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .process_group(0)
         .kill_on_drop(true);
     let mut running = command.spawn().map_err(|e| e.to_string())?;
+    processes::started(running.id(), &environment);
     let said = Arc::<Mutex<Vec<u8>>>::default();
     let listening = running
         .stdout

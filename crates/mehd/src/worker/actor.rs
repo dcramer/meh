@@ -825,6 +825,9 @@ impl Actor {
     }
 
     async fn let_go(&mut self, was_running: bool) {
+        if self.agent.is_some() {
+            processes::remember_whose_is_what().await;
+        }
         if let Some((agent, _)) = self.agent.take()
             && was_running
         {

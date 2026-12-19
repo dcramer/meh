@@ -1,4 +1,5 @@
 use super::{Actor, CLOSES_WITHIN};
+use crate::processes;
 use tokio::time::Instant;
 
 impl Actor {
@@ -52,6 +53,7 @@ impl Actor {
         let Some((agent, _)) = &mut self.agent else {
             return;
         };
+        processes::remember_whose_is_what().await;
         let closed = tokio::time::timeout(CLOSES_WITHIN, agent.close()).await;
         if matches!(closed, Ok(Ok(()))) {
             self.counted_at_its_start = None;

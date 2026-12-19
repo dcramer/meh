@@ -1,3 +1,6 @@
+#[cfg(not(target_os = "linux"))]
+mod mac;
+
 use meh_proto::id::ThreadId;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -5,6 +8,9 @@ use std::{
     thread::sleep,
     time::{Duration, Instant},
 };
+
+#[cfg(not(target_os = "linux"))]
+use mac::{all, memory_of, under};
 
 const MARK: &str = "MEH_THREAD";
 const GRACE: Duration = Duration::from_secs(5);
@@ -16,6 +22,20 @@ pub fn environment(thread: ThreadId, port: Option<u16>) -> Environment {
     let mut vars = Environment::from([(MARK.to_owned(), thread.to_string())]);
     vars.extend(port.map(|port| ("PORT".to_owned(), port.to_string())));
     vars
+}
+
+#[cfg(target_os = "linux")]
+pub fn started(_leads_a_group: Option<u32>, _environment: &Environment) {}
+
+#[cfg(target_os = "linux")]
+pub async fn remember_whose_is_what() {}
+
+#[cfg(not(target_os = "linux"))]
+pub use mac::started;
+
+#[cfg(not(target_os = "linux"))]
+pub async fn remember_whose_is_what() {
+    let _ = meh_telemetry::blocking(mac::remember_whose_is_what).await;
 }
 
 pub fn stop(thread: ThreadId) {
@@ -70,11 +90,6 @@ fn with_its_parent(stat: &str) -> Option<(u32, u32)> {
     let has_ended = fields.next()? == "Z";
     let parent = fields.next()?.parse().ok()?;
     (!has_ended).then_some((pid.parse().ok()?, parent))
-}
-
-#[cfg(not(target_os = "linux"))]
-fn under(_: u32) -> Vec<String> {
-    vec![]
 }
 
 fn of(threads: &[ThreadId]) -> impl Fn(&str) -> bool {
@@ -171,49 +186,20 @@ fn all<T>(read: impl Fn(&str) -> Option<T>) -> Vec<(Pid, T)> {
         .collect()
 }
 
-#[cfg(not(target_os = "linux"))]
-struct Pid {
-    number: String,
-    kilobytes: u64,
-}
-
-#[cfg(not(target_os = "linux"))]
-impl std::fmt::Display for Pid {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.number)
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn memory_of(pid: &Pid) -> u64 {
-    pid.kilobytes * 1024
-}
-
-#[cfg(not(target_os = "linux"))]
-fn all<T>(read: impl Fn(&str) -> Option<T>) -> Vec<(Pid, T)> {
-    let own = std::process::id().to_string();
-    let Ok(output) = Command::new("ps")
-        .args(["-Eww", "-o", "pid=,rss=,command="])
-        .output()
-    else {
-        return vec![];
-    };
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| {
-            let mut words = line.split_whitespace();
-            let number = words.next().filter(|pid| *pid != own)?.to_owned();
-            let kilobytes = words.next()?.parse().ok()?;
-            let found = words.find_map(&read)?;
-            Some((Pid { number, kilobytes }, found))
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use meh_testing::until;
+    use std::{os::unix::process::CommandExt, process::Child};
+
+    fn start(thread: ThreadId, script: &str) -> Child {
+        let environment = environment(thread, Some(1));
+        let mut command = Command::new("sh");
+        command.args(["-c", script]).envs(&environment);
+        let child = command.process_group(0).spawn().unwrap();
+        started(Some(child.id()), &environment);
+        child
+    }
 
     fn memory(thread: ThreadId) -> u64 {
         memory_of_each().remove(&thread).unwrap_or(0)
@@ -264,9 +250,7 @@ mod tests {
     #[tokio::test]
     async fn asks_what_starts_meanwhile_to_stop_too() {
         let thread = ThreadId::made_at(1);
-        let mut command = Command::new("sh");
-        command.args(["-c", "trap 'sleep 600 & exit' TERM; sleep 600 & wait"]);
-        let mut late = command.envs(environment(thread, None)).spawn().unwrap();
+        let mut late = start(thread, "trap 'sleep 600 & exit' TERM; sleep 600 & wait");
         has_two(thread).await;
         let reaper = std::thread::spawn(move || late.wait());
         let never_long_enough_to_kill = || Duration::ZERO;
@@ -277,14 +261,10 @@ mod tests {
 
     #[tokio::test]
     async fn stops_what_the_thread_started_and_nothing_else() {
-        let start = |thread| {
-            let mut command = Command::new("sh");
-            command.args(["-c", "trap '' TERM; sleep 60 & wait; sleep 60"]);
-            command.envs(environment(thread, Some(1))).spawn().unwrap()
-        };
+        let insists = "trap '' TERM; sleep 60 & wait; sleep 60";
         let grace = Duration::from_millis(500);
         let (ours, other) = (ThreadId::made_at(1), ThreadId::made_at(1));
-        let (mut stubborn, mut untouched) = (start(ours), start(other));
+        let (mut stubborn, mut untouched) = (start(ours, insists), start(other, insists));
         has_two(ours).await;
         has_two(other).await;
         let reaper = std::thread::spawn(move || stubborn.wait());

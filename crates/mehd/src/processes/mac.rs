@@ -1,0 +1,242 @@
+use super::Environment;
+use rustix::process::{Pid as Id, getpgid, getpgrp, getuid};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    sync::{Arc, Mutex},
+};
+use sysinfo::{Process, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind};
+
+const LAUNCHD: u32 = 1;
+const OURS: &str = "MEH_";
+
+type Marks = Arc<[String]>;
+type Groups = BTreeMap<u32, Marks>;
+type Everything = BTreeMap<u32, Seen>;
+
+static GROUPS: Mutex<Groups> = Mutex::new(Groups::new());
+
+#[derive(Clone)]
+enum Tells {
+    Marks(Marks),
+    Nothing,
+}
+
+#[derive(Clone)]
+struct Seen {
+    parent: u32,
+    group: u32,
+    tells: Tells,
+    memory: u64,
+}
+
+#[derive(Clone, Copy)]
+struct Own {
+    id: u32,
+    group: u32,
+}
+
+pub struct Pid {
+    number: u32,
+    memory: u64,
+}
+
+impl fmt::Display for Pid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.number.fmt(f)
+    }
+}
+
+pub fn memory_of(pid: &Pid) -> u64 {
+    pid.memory
+}
+
+pub fn started(leads_a_group: Option<u32>, environment: &Environment) {
+    let variables = environment.iter().map(|(name, is)| format!("{name}={is}"));
+    if let Some(group) = leads_a_group {
+        GROUPS.lock().unwrap().insert(group, marks(variables));
+    }
+}
+
+pub fn remember_whose_is_what() {
+    marks_of_each();
+}
+
+pub fn all<T>(read: impl Fn(&str) -> Option<T>) -> Vec<(Pid, T)> {
+    let each = marks_of_each().into_iter();
+    each.filter_map(|(pid, marks)| Some((pid, marks.iter().find_map(|mark| read(mark))?)))
+        .collect()
+}
+
+pub fn under(top: u32) -> Vec<String> {
+    let everything = everything();
+    let is_under = |id: &&u32| ancestors(&everything, **id).any(|its| its.parent == top);
+    let found = everything.keys().filter(is_under);
+    found.map(u32::to_string).collect()
+}
+
+fn marks_of_each() -> Vec<(Pid, Marks)> {
+    let own = Own {
+        id: std::process::id(),
+        group: getpgrp().as_raw_pid().cast_unsigned(),
+    };
+    let mut groups = GROUPS.lock().unwrap();
+    let everything = everything();
+    let found = whose_is_what(&everything, &mut groups, own).into_iter();
+    found
+        .map(|(number, marks)| {
+            let memory = everything[&number].memory;
+            (Pid { number, memory }, marks)
+        })
+        .collect()
+}
+
+fn whose_is_what(everything: &Everything, groups: &mut Groups, own: Own) -> BTreeMap<u32, Marks> {
+    groups.retain(|group, _| everything.values().any(|its| its.group == *group));
+    let telling = everything.iter().filter_map(|(id, its)| match &its.tells {
+        Tells::Marks(marks) if its.group != own.group => Some((*id, its.group, marks)),
+        _ => None,
+    });
+    let (leaders, others): (Vec<_>, Vec<_>) = telling.partition(|(id, group, _)| id == group);
+    for (_, group, marks) in leaders {
+        groups.insert(group, marks.clone());
+    }
+    for (_, group, marks) in others.into_iter().filter(|(.., marks)| !marks.is_empty()) {
+        groups.entry(group).or_insert_with(|| marks.clone());
+    }
+    let mut found = BTreeMap::new();
+    for id in everything.keys().filter(|id| **id != own.id) {
+        if let Some(marks) = marks_of(*id, everything, groups, own) {
+            found.insert(*id, marks);
+        }
+    }
+    for (id, marks) in &found {
+        let group = everything[id].group;
+        if group != own.group && !marks.is_empty() {
+            groups.entry(group).or_insert_with(|| marks.clone());
+        }
+    }
+    found
+}
+
+fn marks_of(id: u32, everything: &Everything, groups: &Groups, own: Own) -> Option<Marks> {
+    for its in ancestors(everything, id) {
+        if let Tells::Marks(marks) = &its.tells {
+            return Some(marks.clone());
+        }
+        if [LAUNCHD, own.id].contains(&its.parent) {
+            return groups.get(&its.group).cloned();
+        }
+    }
+    None
+}
+
+fn ancestors(everything: &Everything, id: u32) -> impl Iterator<Item = &Seen> {
+    let and_up = std::iter::successors(everything.get(&id), |its| everything.get(&its.parent));
+    and_up.take(everything.len())
+}
+
+fn marks(variables: impl Iterator<Item = String>) -> Marks {
+    variables.filter(|its| its.starts_with(OURS)).collect()
+}
+
+fn everything() -> Everything {
+    let Ok(mut system) = System::new() else {
+        return Everything::new();
+    };
+    let what = ProcessRefreshKind::nothing()
+        .with_memory()
+        .with_environ(UpdateKind::Always);
+    system.refresh_processes_specifics(ProcessesToUpdate::All, true, what);
+    let own = getuid().as_raw();
+    let all = system.processes().iter();
+    all.filter(|(_, process)| process.user_id().is_some_and(|user| **user == own))
+        .filter(|(_, process)| process.status() != ProcessStatus::Zombie)
+        .filter_map(|(id, process)| Some((id.as_u32(), seen(id.as_u32(), process)?)))
+        .collect()
+}
+
+fn seen(id: u32, process: &Process) -> Option<Seen> {
+    let group = getpgid(Id::from_raw(id.cast_signed())).ok()?;
+    let environment = process.environ();
+    let variables = environment
+        .iter()
+        .map(|its| its.to_string_lossy().into_owned());
+    Some(Seen {
+        parent: process.parent()?.as_u32(),
+        group: group.as_raw_pid().cast_unsigned(),
+        tells: match environment {
+            [] => Tells::Nothing,
+            _ => Tells::Marks(marks(variables)),
+        },
+        memory: process.memory(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OWN: Own = Own { id: 10, group: 10 };
+
+    fn seen(id: u32, parent: u32, group: u32, tells: Option<&str>) -> (u32, Seen) {
+        let tells = tells.map_or(Tells::Nothing, |mark| {
+            Tells::Marks(marks([mark.to_owned()].into_iter()))
+        });
+        let memory = 0;
+        let its = Seen {
+            parent,
+            group,
+            tells,
+            memory,
+        };
+        (id, its)
+    }
+
+    fn of_a(found: &BTreeMap<u32, Marks>) -> Vec<u32> {
+        let is_a = |(_, marks): &(&u32, &Marks)| marks.iter().any(|mark| mark == "MEH_THREAD=a");
+        found.iter().filter(is_a).map(|(id, _)| *id).collect()
+    }
+
+    #[test]
+    fn what_doesnt_say_whose_it_is_belongs_to_what_started_it() {
+        let mut groups = Groups::new();
+        let mut now = Everything::from([
+            seen(10, 1, 10, Some("MEH_HOME=/")),
+            seen(11, 10, 10, None),
+            seen(20, 10, 20, Some("MEH_THREAD=a")),
+            seen(21, 20, 21, None),
+            seen(22, 21, 21, None),
+            seen(23, 21, 21, Some("PATH=/")),
+            seen(24, 23, 21, None),
+            seen(30, 1, 30, None),
+            seen(31, 30, 30, None),
+        ]);
+        let found = whose_is_what(&now, &mut groups, OWN);
+        assert_eq!(of_a(&found), [20, 21, 22]);
+
+        now.remove(&20);
+        now.remove(&21);
+        now.extend([seen(22, 1, 21, None), seen(25, 1, 21, None)]);
+        let found = whose_is_what(&now, &mut groups, OWN);
+        assert_eq!(of_a(&found), [22, 25], "once what started it has ended");
+
+        now.retain(|_, its| its.group != 21);
+        whose_is_what(&now, &mut groups, OWN);
+        now.extend([seen(21, 1, 21, None)]);
+        let found = whose_is_what(&now, &mut groups, OWN);
+        assert_eq!(of_a(&found), [0; 0], "another one can get its number");
+    }
+
+    #[test]
+    fn what_was_started_for_a_thread_is_its_own_even_if_nothing_says_so() {
+        let mut groups = Groups::from([(20, marks(["MEH_THREAD=a".to_owned()].into_iter()))]);
+        let now = Everything::from([
+            seen(10, 1, 10, Some("MEH_HOME=/")),
+            seen(20, 10, 20, None),
+            seen(21, 20, 20, None),
+            seen(22, 10, 22, None),
+        ]);
+        assert_eq!(of_a(&whose_is_what(&now, &mut groups, OWN)), [20, 21]);
+    }
+}

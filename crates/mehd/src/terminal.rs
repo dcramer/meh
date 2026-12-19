@@ -1,4 +1,4 @@
-use crate::processes::Environment;
+use crate::processes::{self, Environment};
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -82,6 +82,7 @@ impl Terminals {
             command.env(name, value);
         }
         let mut child = pair.slave.spawn_command(command).map_err(say)?;
+        processes::started(child.process_id(), start.environment);
         drop(pair.slave);
         let mut reader = pair.master.try_clone_reader().map_err(say)?;
         let mut writer = pair.master.take_writer().map_err(say)?;

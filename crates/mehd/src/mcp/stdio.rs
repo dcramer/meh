@@ -1,7 +1,7 @@
 use super::{Cause, LARGEST_ANSWER, Refusal, STOPPED, TOO_LARGE, Trouble};
 use crate::{
     process::Process,
-    processes::Environment,
+    processes::{self, Environment},
     rpc::{self, Incoming, Peer, RpcError},
 };
 use serde_json::{Value, json};
@@ -67,6 +67,7 @@ impl Program {
                 ),
                 _ => error.to_string().into(),
             })?;
+        processes::started(child.id(), &start.environment);
         let pipes = child.stdout.take().zip(child.stdin.take());
         let (stdout, stdin) = pipes.ok_or("it has no pipes")?;
         rpc::log_errors(&start.name, &mut child);

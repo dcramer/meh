@@ -95,7 +95,7 @@ async fn a_turn_carries_on_after_mehd_was_killed_and_what_it_left_is_gone() {
     let kept = place.folder.join("home/.meh/run/failure");
     assert!(!kept.exists(), "it isn't why this one would ever stop");
 
-    let mut left = Command::new("sleep")
+    let mut left = Command::new(meh_testing::lasting_program(&place.folder))
         .arg("600")
         .env("MEH_THREAD", login.to_string())
         .spawn()
