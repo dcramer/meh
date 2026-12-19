@@ -9,13 +9,14 @@ use std::{
     collections::BTreeSet,
     fs, io,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 pub const REACHES_WITHIN: Duration = Duration::from_secs(5 * 60);
 const STARTS: u32 = 3;
 const GATEWAY: &str = "gateway.db";
 const SECRETS: &str = "secrets.json";
+const THREADS: &str = "threads.db";
 const PARTIAL: &str = "partial";
 const TO_FORGET: &str = "forget-the-gateway";
 const DOWNLOADED: &str = "mehd-";
@@ -153,6 +154,9 @@ fn whole(file: &Path, write: impl FnOnce(&Path) -> io::Result<()>) -> io::Result
     if let Err(error) = &written {
         tracing::warn!("exception.message" = %error, file = %file.display(), "couldn't write a file");
         let _ = fs::remove_file(&beside);
+    } else {
+        let safe = private::bring_folder_to_disk(file);
+        log_error("couldn't bring a folder to disk", safe);
     }
     written
 }
@@ -180,10 +184,7 @@ pub fn put_in_place(
 pub fn begin(home: &Home, own: &Path, to: Version, sent: Option<&str>) -> io::Result<()> {
     let folder = folder(home);
     fs::create_dir_all(&folder)?;
-    match fs::remove_dir_all(before(home, &to.to_string())) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
-    }
+    set_aside(home, to)?;
     replace(own, &folder.join("previous"))?;
     let agents = fs::read_dir(home.0.join("agents"));
     let agents = agents.into_iter().flatten().flatten();
@@ -199,6 +200,23 @@ pub fn begin(home: &Home, own: &Path, to: Version, sent: Option<&str>) -> io::Re
         goes_back: None,
     };
     save(&folder.join("trial.json"), &trial)
+}
+
+fn set_aside(home: &Home, version: Version) -> io::Result<()> {
+    let kept = before(home, &version.to_string());
+    forget_secrets(&kept);
+    let aside = before(home, &format!("{version}-{}", now_ms()));
+    match fs::rename(&kept, aside) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+        Ok(()) => private::bring_folder_to_disk(&kept),
+    }
+}
+
+fn end(home: &Home) -> io::Result<()> {
+    let trial = folder(home).join("trial.json");
+    private::remove(&trial)?;
+    private::bring_folder_to_disk(&trial)
 }
 
 pub fn is_on(home: &Home) -> bool {
@@ -250,9 +268,11 @@ impl Trial {
 
     pub fn pass(&self, home: &Home) {
         tracing::info!("{} works, so {} isn't needed", self.to, self.from);
-        let _ = fs::remove_file(folder(home).join("trial.json"));
+        let ended = end(home);
         let _ = fs::remove_file(folder(home).join("failed.json"));
-        forget_what_waited(home);
+        if log_error("couldn't save that an update works", ended).is_some() {
+            forget_old(home);
+        }
     }
 
     pub fn give_up(&self, home: &Home, own: &Path, did: &str) -> io::Result<()> {
@@ -272,11 +292,11 @@ impl Trial {
             ..self.clone()
         };
         let _ = save(&folder.join("trial.json"), &going_back);
+        forget_half_made(home);
         restore(home, &self.to)?;
         replace(&folder.join("previous"), own)?;
         forget_gateway(home);
-        forget_half_made(home);
-        fs::remove_file(folder.join("trial.json"))
+        end(home)
     }
 }
 
@@ -310,15 +330,35 @@ pub fn back_up(db: &Connection, path: &Path) -> rusqlite::Result<()> {
     let folder = updates.join(format!("before-{}", Version::own()));
     let cannot = |error: io::Error| rusqlite::Error::ToSqlConversionFailure(error.into());
     fs::create_dir_all(&folder).map_err(cannot)?;
-    let partial = updates.join(name).with_extension(PARTIAL);
-    private::make_empty(&partial).map_err(cannot)?;
-    db.execute("VACUUM INTO ?1", [partial.to_string_lossy()])?;
-    put_whole(&partial, &folder.join(name)).map_err(cannot)?;
-    if name == GATEWAY {
+    let its = Home(home.to_owned());
+    let is_on = is_on(&its);
+    let goes_back_to = |name: &Path| is_on && folder.join(name).is_file();
+    if !goes_back_to(Path::new(name)) {
+        let partial = updates.join(name).with_extension(PARTIAL);
+        private::make_empty(&partial).map_err(cannot)?;
+        db.execute("VACUUM INTO ?1", [partial.to_string_lossy()])?;
+        let dated = date_after_the_others(&its, &partial, Path::new(name));
+        log_error("couldn't date a copy of a database", dated);
+        put_whole(&partial, &folder.join(name)).map_err(cannot)?;
+    }
+    if name == GATEWAY && !goes_back_to(Path::new(SECRETS)) {
         back_up_secrets(home, &folder).map_err(cannot)?;
     }
     tracing::info!("kept {} as it was", name.to_string_lossy());
     Ok(())
+}
+
+fn date_after_the_others(home: &Home, copy: &Path, name: &Path) -> io::Result<()> {
+    let now = SystemTime::now();
+    let others = each_before(home).filter_map(|kept| kept.join(name).metadata().ok());
+    let dates = others.filter_map(|about| about.modified().ok());
+    match dates.filter(|at| *at < now + BACKUP).max() {
+        Some(last) if last >= now => fs::File::options()
+            .write(true)
+            .open(copy)?
+            .set_modified(last + Duration::from_millis(1)),
+        _ => Ok(()),
+    }
 }
 
 fn back_up_secrets(home: &Path, folder: &Path) -> io::Result<()> {
@@ -336,7 +376,8 @@ fn back_up_secrets(home: &Path, folder: &Path) -> io::Result<()> {
 fn put_whole(partial: &Path, whole: &Path) -> io::Result<()> {
     private::bring_to_disk(partial)?;
     fs::rename(partial, whole)?;
-    private::bring_folder_to_disk(whole)
+    private::bring_folder_to_disk(whole)?;
+    whole.parent().map_or(Ok(()), private::bring_folder_to_disk)
 }
 
 fn restore(home: &Home, version: &str) -> io::Result<()> {
@@ -403,17 +444,19 @@ fn forget_what_waited(home: &Home) {
 }
 
 pub fn forget_gateway_with_secrets(home: &Home) {
-    for kept in each_before(home) {
-        moving::remove(&kept.join(SECRETS));
-        let database = kept.join(GATEWAY);
-        if has_secrets(&database) {
-            moving::remove(&database);
-        }
+    each_before(home).for_each(|kept| forget_secrets(&kept));
+}
+
+fn forget_secrets(kept: &Path) {
+    moving::remove(&kept.join(SECRETS));
+    let database = kept.join(GATEWAY);
+    if has_secrets(&database) {
+        moving::remove(&database);
     }
 }
 
 pub fn forget_half_made(home: &Home) {
-    for name in [GATEWAY, SECRETS] {
+    for name in [GATEWAY, SECRETS, THREADS] {
         moving::remove(&folder(home).join(name).with_extension(PARTIAL));
     }
 }
@@ -429,7 +472,7 @@ pub fn tidy(home: &Home) {
     forget_old(home);
 }
 
-pub async fn keep_only_a_week(home: Home) {
+pub async fn keep_only_whats_needed(home: Home) {
     loop {
         tokio::time::sleep(REST).await;
         let its = home.clone();
@@ -437,19 +480,62 @@ pub async fn keep_only_a_week(home: Home) {
     }
 }
 
+struct Kept {
+    file: PathBuf,
+    at: SystemTime,
+    size: u64,
+}
+
+impl Kept {
+    fn found(entry: &fs::DirEntry) -> Option<Self> {
+        let about = entry.metadata().ok()?;
+        Some(Self {
+            file: entry.path(),
+            at: about.modified().ok()?,
+            size: about.len(),
+        })
+    }
+
+    fn is(&self, name: &str) -> bool {
+        self.file.ends_with(name)
+    }
+
+    fn replaces(&self, older: &Self) -> bool {
+        let is_the_same = self.file.file_name() == older.file.file_name();
+        is_the_same && !self.is(SECRETS) && self.size > 0 && self.at > older.at
+    }
+
+    fn forget(&self) {
+        if self.is(GATEWAY) {
+            moving::remove(&self.file.with_file_name(SECRETS));
+        }
+        moving::remove(&self.file);
+    }
+}
+
 fn forget_old(home: &Home) {
     let needed = is_on(home).then(|| before(home, &Version::own().to_string()));
-    if needed.is_none() {
+    let has_settled = needed.is_none();
+    if has_settled {
         forget_what_waited(home);
     }
-    for kept in each_before(home).filter(|kept| Some(kept) != needed.as_ref()) {
-        let is_old = kept
-            .metadata()
-            .and_then(|about| about.modified())
-            .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > BACKUP));
-        if is_old {
-            let _ = fs::remove_dir_all(kept);
+    let folders = each_before(home).filter(|folder| Some(folder) != needed.as_ref());
+    let folders: Vec<_> = folders.collect();
+    let now = SystemTime::now();
+    let files = folders
+        .iter()
+        .filter_map(|folder| fs::read_dir(folder).ok());
+    let kept = files.flatten().flatten();
+    let kept = kept.filter_map(|entry| Kept::found(&entry));
+    let kept: Vec<_> = kept.filter(|it| it.at <= now).collect();
+    for older in &kept {
+        let is_old = now.duration_since(older.at).is_ok_and(|age| age > BACKUP);
+        if is_old || has_settled && kept.iter().any(|newer| newer.replaces(older)) {
+            older.forget();
         }
+    }
+    for folder in folders {
+        let _ = fs::remove_dir(folder);
     }
 }
 
@@ -568,13 +654,9 @@ pub mod tests {
     fn whichever_step_fails_the_old_one_stays_and_nothing_is_on_trial() {
         let newer: Version = "99.0.0".parse().unwrap();
         type Spoil = fn(&Home, &Path);
-        let steps: [(&str, Spoil); 6] = [
+        let steps: [(&str, Spoil); 5] = [
             ("its folder", |home, _| {
                 fs::write(folder(home), "a file").unwrap();
-            }),
-            ("what was kept before", |home, _| {
-                fs::create_dir_all(folder(home)).unwrap();
-                fs::write(before(home, "99.0.0"), "a file").unwrap();
             }),
             ("a copy of the old one", |home, _| {
                 fs::create_dir_all(folder(home).join("previous")).unwrap();
@@ -601,8 +683,8 @@ pub mod tests {
             assert_eq!(fs::read_to_string(&own).unwrap(), "the old one", "{step}");
             assert_eq!(Trial::resume(&home), None, "{step}");
             let left = fs::read_dir(folder(&home)).into_iter().flatten();
-            let is_a_file = |path: &PathBuf| path.is_file() && *path != before(&home, "99.0.0");
-            let left = left.flatten().map(|entry| entry.path()).find(is_a_file);
+            let left = left.flatten().map(|entry| entry.path());
+            let left = left.into_iter().find(|path| path.is_file());
             assert_eq!(left, None, "{step}");
             assert!(!own.with_extension("new").is_file(), "{step}");
         }
@@ -637,11 +719,245 @@ pub mod tests {
         }
     }
 
+    const HOUR: Duration = Duration::from_secs(60 * 60);
+    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+    fn keeps(home: &Home, version: &str, name: &str, age: Duration) -> PathBuf {
+        let kept = before(home, version);
+        fs::create_dir_all(&kept).unwrap();
+        let file = kept.join(name);
+        fs::write(&file, version).unwrap();
+        let at = SystemTime::now() - age;
+        let its = fs::File::options().write(true).open(&file).unwrap();
+        its.set_modified(at).unwrap();
+        file
+    }
+
+    fn all_kept(home: &Home) -> Vec<String> {
+        let files = each_before(home).flat_map(|kept| fs::read_dir(kept).unwrap());
+        let files = files.map(|entry| entry.unwrap().path());
+        let within = folder(home);
+        let mut names: Vec<_> = files
+            .map(|file| file.strip_prefix(&within).unwrap().display().to_string())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn on_trial(home: &Home) -> (PathBuf, Trial) {
+        let own = home.0.join("mehd");
+        fs::write(&own, "the old one").unwrap();
+        begin(home, &own, Version::own(), None).unwrap();
+        fs::write(&own, "the new one").unwrap();
+        (own, Trial::resume(home).unwrap())
+    }
+
+    fn database(home: &Home, says: &str) -> (PathBuf, Connection) {
+        let path = home.0.join(THREADS);
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("CREATE TABLE notes (said TEXT)").unwrap();
+        db.execute("INSERT INTO notes VALUES (?1)", [says]).unwrap();
+        (path, db)
+    }
+
+    #[test]
+    fn once_an_update_settled_only_the_newest_copy_of_each_database_stays() {
+        let home = home();
+        for (version, days) in [("0.1.0", 4), ("0.2.0", 3), ("0.3.0", 2)] {
+            keeps(&home, version, THREADS, days * DAY);
+        }
+        for (version, days) in [("0.1.0", 4), ("0.2.0", 3)] {
+            keeps(&home, version, GATEWAY, days * DAY);
+            keeps(&home, version, SECRETS, days * DAY);
+        }
+        let before_it = all_kept(&home);
+        let (_, trial) = on_trial(&home);
+        let own = Version::own().to_string();
+        keeps(&home, &own, THREADS, HOUR);
+        tidy(&home);
+        assert_eq!(all_kept(&home).len(), before_it.len() + 1, "on trial");
+
+        trial.pass(&home);
+        let mut newest = [
+            "before-0.2.0/gateway.db".to_owned(),
+            "before-0.2.0/secrets.json".to_owned(),
+            format!("before-{own}/threads.db"),
+        ];
+        newest.sort();
+        assert_eq!(all_kept(&home), newest);
+        assert_eq!(each_before(&home).count(), 2, "empty folders go too");
+        tidy(&home);
+        assert_eq!(all_kept(&home), newest);
+    }
+
+    #[test]
+    fn stopping_before_older_copies_are_gone_only_delays_that() {
+        let home = home();
+        for name in [GATEWAY, SECRETS, THREADS] {
+            keeps(&home, "0.1.0", name, 3 * DAY);
+            keeps(&home, "0.2.0", name, 2 * DAY);
+        }
+        on_trial(&home);
+        fs::remove_file(folder(&home).join("trial.json")).unwrap();
+        fs::remove_file(before(&home, "0.1.0").join(SECRETS)).unwrap();
+        tidy(&home);
+        let newest = ["gateway.db", "secrets.json", "threads.db"];
+        assert_eq!(
+            all_kept(&home),
+            newest.map(|name| format!("before-0.2.0/{name}"))
+        );
+    }
+
+    #[test]
+    fn the_newest_copy_goes_after_a_week_whenever_its_folder_changed() {
+        let home = home();
+        keeps(&home, "0.1.0", THREADS, 8 * DAY);
+        keeps(&home, "0.1.0", SECRETS, 8 * DAY);
+        keeps(&home, "0.2.0", GATEWAY, 6 * DAY);
+        tidy(&home);
+        assert_eq!(all_kept(&home), ["before-0.2.0/gateway.db"]);
+    }
+
+    #[test]
+    fn neither_an_empty_copy_nor_one_from_the_future_pushes_out_another() {
+        let home = home();
+        keeps(&home, "0.1.0", GATEWAY, 2 * DAY);
+        keeps(&home, "0.1.0", SECRETS, 2 * DAY);
+        fs::write(keeps(&home, "0.2.0", GATEWAY, DAY), "").unwrap();
+        keeps(&home, "0.2.0", SECRETS, DAY);
+        keeps(&home, "0.1.0", THREADS, 2 * DAY);
+        let later = keeps(&home, "0.2.0", THREADS, DAY);
+        let its = fs::File::options().write(true).open(later).unwrap();
+        its.set_modified(SystemTime::now() + DAY).unwrap();
+        let all = all_kept(&home);
+        assert_eq!(all.len(), 6);
+        tidy(&home);
+        assert_eq!(all_kept(&home), all);
+    }
+
+    #[test]
+    fn stopping_while_it_copies_leaves_the_last_copy_and_a_way_back() {
+        let home = home();
+        keeps(&home, "0.1.0", THREADS, DAY);
+        let (store, db) = database(&home, "old");
+        let (own, _) = on_trial(&home);
+        let partial = folder(&home).join(THREADS).with_extension(PARTIAL);
+        fs::write(&partial, "half of").unwrap();
+        tidy(&home);
+        assert_eq!(all_kept(&home), ["before-0.1.0/threads.db"]);
+        drop(db);
+        let trial = Trial::resume(&home).unwrap();
+        trial.give_up(&home, &own, "crashed").unwrap();
+        assert_eq!(says(&store), "old");
+        assert!(!partial.exists());
+        tidy(&home);
+        assert_eq!(all_kept(&home), ["before-0.1.0/threads.db"]);
+    }
+
+    #[test]
+    fn going_back_from_a_second_update_needs_only_its_own_copies() {
+        for changes_it in [true, false] {
+            let home = home();
+            let (store, db) = database(&home, "of the first");
+            let own = home.0.join("mehd");
+            fs::write(&own, "the one before both").unwrap();
+            begin(&home, &own, "0.1.0".parse().unwrap(), None).unwrap();
+            let first = keeps(&home, "0.1.0", THREADS, HOUR);
+            let (own, _) = on_trial(&home);
+            if changes_it {
+                back_up(&db, &store).unwrap();
+                db.execute_batch("UPDATE notes SET said = 'of the second'")
+                    .unwrap();
+            }
+            drop(db);
+            tidy(&home);
+            assert!(first.exists());
+            let trial = Trial::resume(&home).unwrap();
+            trial.give_up(&home, &own, "crashed").unwrap();
+            assert_eq!(says(&store), "of the first");
+            assert_eq!(fs::read_to_string(&own).unwrap(), "the old one");
+            tidy(&home);
+            let newest = match changes_it {
+                true => format!("before-{}/threads.db", Version::own()),
+                false => "before-0.1.0/threads.db".to_owned(),
+            };
+            assert_eq!(all_kept(&home), [newest]);
+        }
+    }
+
+    #[test]
+    fn another_build_of_a_number_leaves_the_last_copy_until_theres_a_newer_one() {
+        let home = home();
+        let own = Version::own().to_string();
+        keeps(&home, &own, THREADS, DAY);
+        keeps(&home, &own, SECRETS, DAY);
+        let (store, db) = database(&home, "old");
+        let (_, trial) = on_trial(&home);
+        assert!(!before(&home, &own).exists(), "it isn't what to go back to");
+        let kept = all_kept(&home);
+        assert_eq!(kept.len(), 1, "keys go right away: {kept:?}");
+        trial.pass(&home);
+        assert_eq!(all_kept(&home), kept, "nothing newer was made");
+
+        let (_, trial) = on_trial(&home);
+        back_up(&db, &store).unwrap();
+        assert_eq!(all_kept(&home).len(), 2);
+        trial.pass(&home);
+        assert_eq!(all_kept(&home), [format!("before-{own}/threads.db")]);
+    }
+
+    #[test]
+    fn a_copy_made_while_the_clock_was_behind_is_still_the_newest() {
+        let home = home();
+        let earlier = keeps(&home, "0.1.0", THREADS, Duration::ZERO);
+        let dated = |at| {
+            let its = fs::File::options().write(true).open(&earlier).unwrap();
+            its.set_modified(at).unwrap();
+        };
+        dated(SystemTime::now() + HOUR);
+        let (store, db) = database(&home, "old");
+        let (_, trial) = on_trial(&home);
+        back_up(&db, &store).unwrap();
+        let date = |file: &Path| file.metadata().unwrap().modified().unwrap();
+        assert!(date(&kept(&home.0, THREADS)) > date(&earlier));
+        trial.pass(&home);
+        assert_eq!(all_kept(&home).len(), 2, "until the clock is right");
+
+        fs::remove_file(kept(&home.0, THREADS)).unwrap();
+        dated(SystemTime::now() + 30 * DAY);
+        back_up(&db, &store).unwrap();
+        assert!(date(&kept(&home.0, THREADS)) <= SystemTime::now());
+    }
+
+    #[test]
+    fn a_build_put_there_by_hand_on_trial_leaves_what_to_go_back_to() {
+        let home = home();
+        let (store, db) = database(&home, "old");
+        let gateway = home.0.join(GATEWAY);
+        let its = Connection::open(&gateway).unwrap();
+        its.execute_batch("CREATE TABLE notes (said TEXT); INSERT INTO notes VALUES ('old')")
+            .unwrap();
+        let secrets = home.0.join(SECRETS);
+        fs::write(&secrets, "keys").unwrap();
+        let (own, trial) = on_trial(&home);
+        for (db, path) in [(&db, &store), (&its, &gateway)] {
+            back_up(db, path).unwrap();
+            db.execute_batch("UPDATE notes SET said = 'new'").unwrap();
+        }
+        fs::remove_file(&secrets).unwrap();
+        for (db, path) in [(&db, &store), (&its, &gateway)] {
+            back_up(db, path).unwrap();
+        }
+        drop((db, its));
+        trial.give_up(&home, &own, "crashed").unwrap();
+        assert_eq!([says(&store), says(&gateway)], ["old", "old"]);
+        assert_eq!(fs::read_to_string(&secrets).unwrap(), "keys");
+    }
+
     #[test]
     fn a_start_clears_downloads_that_were_cut_off_and_keeps_the_rest() {
         let home = home();
-        let kept = before(&home, "0.1.0");
-        fs::create_dir_all(&kept).unwrap();
+        let kept = keeps(&home, "0.1.0", THREADS, HOUR);
         let cut_off = downloaded(&home, "99.0.0".parse().unwrap());
         for file in [&cut_off, &folder(&home).join("previous")] {
             fs::write(file, "mehd").unwrap();

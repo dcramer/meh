@@ -275,7 +275,7 @@ impl Daemon {
         keep("tidying up", move || its.clone().tidy());
         let its_home = home.clone();
         keep("forgetting what was before updates", move || {
-            trial::keep_only_a_week(its_home.clone())
+            trial::keep_only_whats_needed(its_home.clone())
         });
         let its = desk.clone();
         keep("watching extensions being tried", move || {

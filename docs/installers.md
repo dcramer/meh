@@ -93,9 +93,14 @@ A new mehd is on trial until `Updates::prove` is sure of it. Before it changes a
 gateway's. If it goes back, all of them are put back together, and what was changed since is lost. So until then it
 renews no sign-in, because the old one would be left with a token that's used up, and it takes over from no other gateway.
 
-The copies go after a week, but never while the new one is on trial. Those of the gateway's data go sooner when it goes
-back, when the gateway moves away, and when one that moved here has settled. A `secrets.json` without its database is put
-there too, so it's also gone after a week.
+While it's on trial, all of those stay, and another build of the same number put there by hand doesn't replace them.
+Once it works, only the newest copy of each database does, which can be in the folder of an earlier version, and it
+goes after a week. A `secrets.json` goes with the `gateway.db` beside it. An empty `gateway.db` is no copy, so it never
+replaces one.
+
+Those of the gateway's data go sooner when it goes back, when the gateway moves away, and when one that moved here has
+settled. A `secrets.json` without its database is put there too, so it's also gone after a week. Another build of the
+same number starts with a folder of its own: what the last one kept is put aside, without its keys.
 
 The app's part is in [`updater.rs`](../crates/meh-desktop/src/updater.rs), and mehd's in
 [`update.rs`](../crates/mehd/src/update.rs) and [`trial.rs`](../crates/mehd/src/update/trial.rs).
