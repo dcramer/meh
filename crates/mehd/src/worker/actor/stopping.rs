@@ -3,6 +3,7 @@ use super::{
     writing::{ends_the_turn, stopped},
 };
 use crate::{
+    runner::{CloseWhen, InterruptOutcome},
     store::{
         Change, Local, Store,
         inbox::{GO_ON, Item, ItemChange},
@@ -17,7 +18,7 @@ use meh_thread::{Hold, now_waits_for_you};
 
 impl Actor {
     pub(super) async fn interrupt(&mut self, why: WaitsForYou) -> Result<()> {
-        if self.is_running() && self.would_begin_what_it_hasnt_read() {
+        if self.is_running() && self.unread().is_some() {
             self.catch_up().await;
         }
         let (is_running, is_in_use) = (self.is_running(), self.process.is_in_use());
@@ -34,18 +35,22 @@ impl Actor {
             local.hold.stop(why, had_begun, &self.known_items());
             self.keep(local);
         }
-        if is_running && is_in_use && !self.would_begin_what_it_hasnt_read() {
-            let interrupted = match self.process.agent() {
-                Some(agent) => agent.interrupt().await.map_err(WorkerError::Agent),
-                None => Err(WorkerError::NotRunning),
-            };
-            if interrupted.is_err() {
-                self.keep(before);
+        if is_running && is_in_use {
+            match self.process.interrupt(self.unread().is_some()).await {
+                InterruptOutcome::Interrupted => return Ok(()),
+                InterruptOutcome::MustEnd => {}
+                InterruptOutcome::NotRunning => {
+                    self.keep(before);
+                    return Err(WorkerError::NotRunning);
+                }
+                InterruptOutcome::Failed(error) => {
+                    self.keep(before);
+                    return Err(WorkerError::Agent(error));
+                }
             }
-            return interrupted;
         }
         if !is_running {
-            self.close_agent().await;
+            self.close_agent(CloseWhen::Always).await;
             self.catch_up().await;
         }
         let is_about_to = is_starting || self.summary.as_stored().due || self.is_running();
@@ -66,11 +71,6 @@ impl Actor {
 
     pub(super) fn was_told(&self) -> bool {
         !self.handed.is_empty() || self.next_local().just_heard.is_some()
-    }
-
-    fn would_begin_what_it_hasnt_read(&self) -> bool {
-        let agent = self.process.agent();
-        self.unread().is_some() && agent.is_some_and(|agent| agent.may_begin_what_it_hasnt_read())
     }
 
     pub(super) fn ends_with(&self, hold: &Hold) -> Change {
@@ -115,12 +115,20 @@ impl Actor {
     }
 
     async fn end(&mut self, all: bool) {
-        let would_begin = self.would_begin_what_it_hasnt_read();
-        let interrupts = self.summary.as_stored().running && !would_begin;
+        let has_unread = self.unread().is_some();
+        let interrupt_if_read = self.summary.as_stored().running;
         self.setup = None;
         self.native = None;
         (self.waiting, self.starts_anyway) = (None, false);
-        self.process.end(self.thread, interrupts, all).await;
+        self.process
+            .end(
+                &*self.shared.runtime,
+                self.thread,
+                interrupt_if_read,
+                has_unread,
+                all,
+            )
+            .await;
         self.slot = None;
     }
 

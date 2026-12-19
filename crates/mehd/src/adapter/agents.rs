@@ -1,18 +1,18 @@
 use super::{
-    Agent, Asks, Capabilities, Command, Host, Inspected, ItsSkills, Known, Launch, Launcher, Looks,
-    NotSent, NotSignedIn, NotStarted, Plan, Reply, Running, SignIn, sessions, title,
+    Asks, Catalog, Command, Inspected, Known, Launch, Looks, NotStarted, Prepared, Reply, sessions,
+    settings_folder, title,
 };
 use crate::{
     door::Door,
-    harness::{KeyCheck, Runners, Runs, Shop, Starting, on_device},
+    harness::{KeyCheck, OneShotShop, Probes, ProbesSet, on_device},
     install::{self, Installer, Program},
-    processes::{self, Environment},
+    processes::Environment,
+    runner::{PlanSpec, ProgramSpec, Runtime, SessionSetup, SidecarSpec, SignInSpec, StartSession},
     search_path,
 };
+use meh_link::release::Version;
 use meh_proto::{
-    content::Block,
-    event::ModelChoice,
-    id::{ProfileId, QuestionId, ThreadId},
+    id::{ProfileId, ThreadId},
     profile::Harness,
     skills::Skill,
 };
@@ -45,109 +45,29 @@ impl Programs {
     }
 }
 
-struct Started {
-    agent: Box<dyn Agent>,
-    thread: ThreadId,
-    harness: Harness,
-    program: Program,
-    installer: Arc<Installer>,
-}
-
-impl Agent for Started {
-    fn session(&self) -> String {
-        self.agent.session()
-    }
-
-    fn capabilities(&self) -> Capabilities {
-        self.agent.capabilities()
-    }
-
-    fn send<'a>(
-        &'a mut self,
-        handover: &'a str,
-        content: &'a [Block],
-        choice: &'a ModelChoice,
-    ) -> Reply<'a, (), NotSent> {
-        self.agent.send(handover, content, choice)
-    }
-
-    fn steer<'a>(&'a self, handover: &'a str, content: &'a [Block]) -> Reply<'a, (), NotSent> {
-        self.agent.steer(handover, content)
-    }
-
-    fn may_begin_what_it_hasnt_read(&self) -> bool {
-        self.agent.may_begin_what_it_hasnt_read()
-    }
-
-    fn interrupt(&self) -> Reply<'_, ()> {
-        self.agent.interrupt()
-    }
-
-    fn close(&self) -> Reply<'_, ()> {
-        self.agent.close()
-    }
-
-    fn end(&self) -> Reply<'_, ()> {
-        Box::pin(end(&self.installer, self.thread, self.harness))
-    }
-
-    fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()> {
-        self.agent.stop_task(task)
-    }
-
-    fn answer(&self, question: QuestionId, answer: &str) -> Result<(), String> {
-        self.agent.answer(question, answer)
-    }
-
-    fn skills(&self) -> Option<ItsSkills> {
-        self.agent.skills()
-    }
-
-    fn is_signed_in(&self) -> bool {
-        self.agent.is_signed_in()
-    }
-
-    fn can_rest(&self) -> bool {
-        self.agent.can_rest()
-    }
-
-    fn can_make_way(&self) -> bool {
-        self.agent.can_make_way()
-    }
-
-    fn is_outdated(&self) -> bool {
-        let now = self.installer.ready(self.harness);
-        now.is_some_and(|now| now.version > self.program.version)
-    }
-}
-
-async fn end(installer: &Arc<Installer>, thread: ThreadId, harness: Harness) -> Result<(), String> {
-    let installer = installer.clone();
-    let end = move || {
-        processes::stop_program(thread, |program| installer.is_copy_of(harness, program));
-    };
-    let ended = meh_telemetry::blocking(end).await;
-    ended.map_err(|error| error.to_string())
-}
-
 const ANSWERS_WITHIN: Duration = Duration::from_secs(120);
 
 pub struct Agents {
-    shop: Shop,
-    runners: Runners,
-    profiles: Mutex<HashMap<ProfileId, (Harness, SignIn)>>,
+    shop: OneShotShop,
+    setup: Arc<dyn SessionSetup>,
+    runtime: Arc<dyn Runtime>,
+    probes: ProbesSet,
+    profiles: Mutex<HashMap<ProfileId, (Harness, SignInSpec)>>,
     signed_out: Mutex<HashMap<ProfileId, Harness>>,
 }
 
 impl Agents {
-    pub fn new(programs: Programs, host: Arc<dyn Host>, door: Arc<Door>) -> Self {
+    pub fn new(
+        programs: Programs,
+        setup: Arc<dyn SessionSetup>,
+        door: Arc<Door>,
+        runtime: Arc<dyn Runtime>,
+    ) -> Self {
         Self {
-            shop: Shop {
-                programs,
-                host,
-                door,
-            },
-            runners: Runners::default(),
+            shop: OneShotShop { programs, door },
+            setup,
+            runtime,
+            probes: ProbesSet::default(),
             profiles: Mutex::default(),
             signed_out: Mutex::default(),
         }
@@ -157,7 +77,7 @@ impl Agents {
         self.signed_out.lock().unwrap().get(&id).copied()
     }
 
-    fn profile(&self, id: ProfileId) -> Result<(Harness, SignIn), String> {
+    fn profile(&self, id: ProfileId) -> Result<(Harness, SignInSpec), String> {
         let profile = self.profiles.lock().unwrap().get(&id).cloned();
         profile.ok_or_else(|| "this profile isn't signed in on this device".to_owned())
     }
@@ -166,7 +86,7 @@ impl Agents {
         let (harness, sign_in) = self.profile(profile)?;
         let asked = title::ask(asked);
         let asking = self
-            .runners
+            .probes
             .of(harness)
             .answer_once(&self.shop, &sign_in, &asked);
         let answer = tokio::time::timeout(title::WAIT, asking).await;
@@ -174,20 +94,21 @@ impl Agents {
         title::read(&said).ok_or_else(|| format!("the model answered {said:?}"))
     }
 
-    async fn look_at(&self, harness: Harness, sign_in: &SignIn) -> Result<Inspected, String> {
+    async fn look_at(&self, harness: Harness, sign_in: &SignInSpec) -> Result<Inspected, String> {
         self.shop.programs.need(harness).await?;
-        let runner = self.runners.of(harness);
-        let (account, mut models) = runner.inspect(&self.shop, sign_in).await?;
-        runner.mark_older(&mut models);
+        let probe = self.probes.of(harness);
+        let (account, mut models) = probe.inspect(&self.shop, sign_in).await?;
+        probe.mark_older(&mut models);
         Ok((account, models))
     }
 
     async fn ask_its_session(&self, asks: &Asks) -> Result<Known, String> {
         let (harness, sign_in) = self.profile(asks.profile)?;
-        end(&self.shop.programs.installer, asks.thread, harness).await?;
+        let matcher = self.shop.programs.installer.program_match(harness);
+        self.runtime.stop_processes(&[asks.thread], matcher).await?;
         self.shop.programs.need(harness).await?;
-        let runner = self.runners.of(harness);
-        let known = runner.what_it_heard(&self.shop, &sign_in, asks).await?;
+        let probe = self.probes.of(harness);
+        let known = probe.what_it_heard(&self.shop, &sign_in, asks).await?;
         let has_all = matches!(&known, Known::Has { handovers, .. }
             if handovers.len() == asks.handovers.len());
         if !has_all && let Some(why) = self.why_unreadable(asks.profile, &asks.session).await? {
@@ -202,7 +123,7 @@ impl Agents {
         session: &str,
     ) -> Result<Option<String>, String> {
         let (harness, sign_in) = self.profile(profile)?;
-        let (folder, session) = (sign_in.settings_folder(harness), session.to_owned());
+        let (folder, session) = (settings_folder(harness, &sign_in), session.to_owned());
         let looked =
             meh_telemetry::blocking(move || sessions::why_unreadable(harness, &folder, &session));
         looked.await.map_err(|error| error.to_string())
@@ -211,40 +132,57 @@ impl Agents {
     async fn list_skills(&self, looks: &Looks) -> Result<Vec<Skill>, String> {
         let (harness, sign_in) = self.profile(looks.profile)?;
         self.shop.programs.need(harness).await?;
-        let runner = self.runners.of(harness);
-        runner.skills(&self.shop, &sign_in, looks).await
+        let probe = self.probes.of(harness);
+        probe.skills(&self.shop, &sign_in, looks).await
     }
 
-    async fn start(&self, launch: Launch) -> Result<Running, NotStarted> {
+    async fn prepare_launch(&self, launch: Launch) -> Result<Prepared, NotStarted> {
         if self.waits_for_a_sign_in(launch.profile).is_some() {
-            return Ok(NotSignedIn::running());
+            return Ok(Prepared::NotSignedIn);
         }
         let (harness, sign_in) = self.profile(launch.profile)?;
-        let (program, path) = tokio::join!(
+        let (program, path, skills) = tokio::join!(
             self.shop.programs.need(harness),
-            search_path::to_start(launch.thread)
+            search_path::to_start(launch.thread),
+            self.setup.skills(launch.thread),
         );
         let program = program?;
-        let thread = launch.thread;
-        end(&self.shop.programs.installer, thread, harness).await?;
-        let mut environment = self.shop.door.environment(launch.thread, launch.port);
-        environment.extend(path);
-        let starting = Starting {
-            launch,
-            sign_in,
-            program: program.clone(),
-            environment,
-        };
-        let runner = self.runners.of(harness);
-        let (agent, outputs) = runner.start(&self.shop, starting).await?;
-        let started = Started {
-            agent,
-            thread,
+        let installer = &self.shop.programs.installer;
+        let sidecar = on_device(harness).needs_sidecar().then(|| SidecarSpec {
+            node: installer.node().to_path_buf(),
+            script: installer.sidecar(),
+        });
+        let path = path.map(|(_, value)| value);
+        let tools = self.setup.tools();
+        let instructions = self.setup.instructions(launch.thread).to_owned();
+        let servers = self.setup.servers(launch.thread);
+        let spec = StartSession {
+            thread: launch.thread,
             harness,
-            program,
-            installer: self.shop.programs.installer.clone(),
+            program: ProgramSpec {
+                path: program.path.clone(),
+                version: program.version,
+            },
+            sidecar,
+            sign_in,
+            folder: launch.folder,
+            title: launch.title,
+            resume: launch.resume,
+            counted: launch.counted,
+            has_no_plans: launch.has_no_plans,
+            choice: launch.choice,
+            port: launch.port,
+            path,
+            instructions,
+            tools,
+            servers,
+            skills,
         };
-        Ok((Box::new(started), outputs))
+        Ok(Prepared::Ready {
+            spec: Box::new(spec),
+            program_match: installer.program_match(harness),
+            hold: Some(program),
+        })
     }
 
     async fn is_really_gone(
@@ -261,7 +199,7 @@ impl Agents {
     }
 }
 
-async fn check_key(asks: &dyn Runs, key: &str) -> Result<(), String> {
+async fn check_key(asks: &dyn Probes, key: &str) -> Result<(), String> {
     let http = meh_link::tls::internet()
         .timeout(Duration::from_secs(20))
         .build()
@@ -285,17 +223,18 @@ async fn check_key(asks: &dyn Runs, key: &str) -> Result<(), String> {
     }
 }
 
-impl Launcher for Agents {
-    fn launch(&self, launch: Launch) -> Reply<'_, Running, NotStarted> {
-        Box::pin(async move {
-            let (profile, session) = (launch.profile, launch.resume.clone());
-            match (self.start(launch).await, session) {
-                (Err(NotStarted::SessionGone), Some(session)) => {
-                    Err(self.is_really_gone(profile, session).await?)
-                }
-                (started, _) => started,
-            }
-        })
+impl Catalog for Agents {
+    fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted> {
+        Box::pin(self.prepare_launch(launch))
+    }
+
+    fn why_session_gone(&self, profile: ProfileId, session: String) -> Reply<'_, NotStarted> {
+        Box::pin(self.is_really_gone(profile, session))
+    }
+
+    fn is_outdated(&self, harness: Harness, running: Option<Version>) -> bool {
+        let now = self.shop.programs.installer.ready(harness);
+        now.is_some_and(|now| now.version > running)
     }
 
     fn ask<'a>(&'a self, asks: &'a Asks) -> Reply<'a, Known> {
@@ -309,7 +248,7 @@ impl Launcher for Agents {
         Box::pin(self.list_skills(looks))
     }
 
-    fn set_profile(&self, id: ProfileId, harness: Harness, sign_in: SignIn) {
+    fn set_profile(&self, id: ProfileId, harness: Harness, sign_in: SignInSpec) {
         self.signed_out.lock().unwrap().remove(&id);
         self.profiles.lock().unwrap().insert(id, (harness, sign_in));
     }
@@ -343,14 +282,14 @@ impl Launcher for Agents {
         };
         let agent = harness.short_name();
         match sign_in {
-            SignIn { cloud: Some(_), .. } => {
+            SignInSpec { cloud: Some(_), .. } => {
                 format!("Sign in to Google Cloud on {device} again")
             }
-            SignIn { plan: Some(_), .. } => "Sign in to ChatGPT again".to_owned(),
-            SignIn {
+            SignInSpec { plan: Some(_), .. } => "Sign in to ChatGPT again".to_owned(),
+            SignInSpec {
                 api_key: Some(_), ..
             } => format!("Enter a new API key for {agent}"),
-            SignIn { as_it_is: true, .. } => {
+            SignInSpec { as_it_is: true, .. } => {
                 format!("{agent} couldn't sign in the way {device} is set up. Fix that there")
             }
             _ => format!("Sign in to {agent} on {device} again"),
@@ -359,15 +298,14 @@ impl Launcher for Agents {
 
     fn forget(&self, profile: ProfileId, session: &str) {
         if let Ok((harness, sign_in)) = self.profile(profile) {
-            sessions::forget(harness, &sign_in.settings_folder(harness), session);
+            sessions::forget(harness, &settings_folder(harness, &sign_in), session);
         }
     }
 
-    fn plan(&self, name: &str) -> Plan {
-        let (program, socket) = (&self.shop.door.program, self.shop.door.socket());
-        let [program, socket] = [program, socket].map(|path| path.display().to_string());
-        Plan {
-            token: vec![program, "token".to_owned(), socket, name.to_owned()],
+    fn plan(&self, name: &str) -> PlanSpec {
+        PlanSpec {
+            name: name.to_owned(),
+            api: self.shop.programs.openai.clone(),
         }
     }
 
@@ -415,12 +353,12 @@ impl Launcher for Agents {
         })
     }
 
-    fn inspect<'a>(&'a self, harness: Harness, sign_in: &'a SignIn) -> Reply<'a, Inspected> {
+    fn inspect<'a>(&'a self, harness: Harness, sign_in: &'a SignInSpec) -> Reply<'a, Inspected> {
         Box::pin(self.look_at(harness, sign_in))
     }
 
     fn check_key<'a>(&'a self, harness: Harness, key: &'a str) -> Reply<'a, ()> {
-        Box::pin(check_key(self.runners.of(harness), key))
+        Box::pin(check_key(self.probes.of(harness), key))
     }
 }
 

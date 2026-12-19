@@ -1,6 +1,7 @@
 use super::Actor;
 use crate::{
     now_ms,
+    runner::CloseWhen,
     store::{Change, Local, Store, StoreError, Written, ends_a_turn},
     worker::{Result, Update},
 };
@@ -150,7 +151,7 @@ impl Actor {
             return;
         }
         if !self.summary.as_stored().running && !self.handed.is_empty() {
-            self.close_agent().await;
+            self.close_agent(CloseWhen::Always).await;
             self.catch_up().await;
         }
         let is_running = self.summary.as_stored().running;

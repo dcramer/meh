@@ -64,7 +64,8 @@ impl History {
     fn start(database: &Path, fake: &Fake, prepare: &Prepare) -> Worker {
         let mut store = Store::open(database).unwrap();
         prepare(&mut store);
-        Worker::start(store, Arc::new(fake.clone())).unwrap()
+        let fake = Arc::new(fake.clone());
+        Worker::start(store, fake.clone(), fake).unwrap()
     }
 
     pub(super) fn runs(&self) -> bool {
@@ -152,7 +153,10 @@ impl History {
                 self.agent_is_gone();
                 self.worker = Self::start(&self.database, &self.fake, &self.prepare);
             }
-            "queue" => script().steers_at_once = false,
+            "queue" => {
+                script().steers_at_once = false;
+                self.fake.sync_capabilities();
+            }
             _ => panic!("there's no step called {step}"),
         }
     }

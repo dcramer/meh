@@ -110,8 +110,6 @@ pub async fn owner(home: &Home, method: &'static str, params: Value) -> Result<V
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adapter::Work;
-    use meh_proto::id::ThreadId;
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -125,20 +123,6 @@ mod tests {
         assert!(!is_worth_keeping(&status("0.0.1", 0)));
         let deaf = json!({"gateway": [], "release": VERSION, "running": 0});
         assert!(!is_worth_keeping(&deaf));
-    }
-
-    struct NoTools;
-
-    impl crate::adapter::Host for NoTools {
-        fn tools(&self) -> Value {
-            json!([])
-        }
-        fn call(&self, _: ThreadId, _: String, _: Value) -> Work<Value> {
-            Box::pin(async { Value::Null })
-        }
-        fn tool_done(&self, _: ThreadId) -> Work<()> {
-            Box::pin(async {})
-        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -167,7 +151,7 @@ mod tests {
             };
             Box::pin(async move { Ok(json!({"gateway": listening})) })
         });
-        door.open(Arc::new(NoTools), owner).await.unwrap();
+        door.open(None, owner).await.unwrap();
         let status = wait_for(&Home(dir.clone())).await.unwrap();
         assert_eq!(status["gateway"], json!(["127.0.0.1:7433"]));
         assert!(is_up(&json!({"gateway": null})));

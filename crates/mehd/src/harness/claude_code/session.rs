@@ -2,13 +2,18 @@ use super::{
     background::{LOOKS_EVERY, Watching},
     translator::{CAPABILITIES, Translator},
 };
-use crate::adapter::{
-    self, Agent, Asks, Capabilities, Host, ItsSkills, Known, NotSent, NotStarted, Output, Reply,
-    SignIn, new_uuid, skills::as_it_reads_them, title,
+use crate::{
+    adapter::{
+        Asks, ItsSkills, Known, NotStarted, Output, Reply, new_uuid, skills::as_it_reads_them,
+        title,
+    },
+    harness::LiveAgent,
+    notes::noted,
+    now_ms,
+    rpc::{self, Incoming, NOT_FOUND, Peer, RpcError},
+    runner::{Capabilities, HostCall, NotSent, SignInSpec, StartSession},
+    search_path,
 };
-use crate::notes::noted;
-use crate::rpc::{self, Incoming, NOT_FOUND, Peer, RpcError};
-use crate::{install::Program, now_ms, search_path};
 use meh_proto::{
     content::{Block, Data},
     event::ModelChoice,
@@ -52,6 +57,7 @@ enum Note {
     Title(String),
     WakeUps(Value),
     OnDisk(Value),
+    ToolDone,
     Reached(oneshot::Sender<()>),
     Closed(Option<String>),
 }
@@ -60,16 +66,20 @@ pub struct Sidecar {
     peer: Peer,
     routes: Routes,
     runs: AtomicU64,
-    host: Arc<dyn Host>,
     routing: JoinHandle<()>,
     _process: Option<Child>,
 }
 
 impl Sidecar {
-    pub fn launch(node: &Path, script: &Path, host: Arc<dyn Host>) -> std::io::Result<Self> {
+    pub fn launch(
+        node: &Path,
+        script: &Path,
+        host: Option<Arc<dyn HostCall>>,
+        path: Option<&str>,
+    ) -> std::io::Result<Self> {
         let mut process = Command::new(node)
             .arg(script)
-            .envs(search_path::latest())
+            .envs(path.map(|path| ("PATH", path)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -90,16 +100,15 @@ impl Sidecar {
     pub fn connect(
         reader: impl AsyncRead + Unpin + Send + 'static,
         writer: impl AsyncWrite + Unpin + Send + 'static,
-        host: Arc<dyn Host>,
+        host: Option<Arc<dyn HostCall>>,
     ) -> Self {
         let (peer, incoming) = rpc::connect(reader, writer, None);
         let routes = Routes::default();
-        let routing = route(incoming, peer.clone(), routes.clone(), host.clone());
+        let routing = route(incoming, peer.clone(), routes.clone(), host);
         Self {
             peer,
             routes,
             runs: AtomicU64::default(),
-            host,
             routing: tokio::spawn(routing),
             _process: None,
         }
@@ -111,8 +120,8 @@ impl Sidecar {
 
     pub async fn inspect(
         &self,
-        claude: &Program,
-        sign_in: &SignIn,
+        claude: &Path,
+        sign_in: &SignInSpec,
     ) -> Result<(Option<Account>, Vec<Model>), RpcError> {
         let params = who_asks(claude, sign_in);
         let reply = self.peer.request("inspect", params).await?;
@@ -130,7 +139,11 @@ impl Sidecar {
         Ok((account, models.collect()))
     }
 
-    pub async fn what_it_heard(&self, sign_in: &SignIn, asks: &Asks) -> Result<Known, RpcError> {
+    pub async fn what_it_heard(
+        &self,
+        sign_in: &SignInSpec,
+        asks: &Asks,
+    ) -> Result<Known, RpcError> {
         let (session, last_known) = (&asks.session, asks.last_known.as_ref());
         looks_into(
             &self.peer,
@@ -144,8 +157,8 @@ impl Sidecar {
 
     pub async fn skills(
         &self,
-        claude: &Program,
-        sign_in: &SignIn,
+        claude: &Path,
+        sign_in: &SignInSpec,
         folder: &Path,
         packs: &[PathBuf],
     ) -> Result<Vec<Skill>, RpcError> {
@@ -160,41 +173,39 @@ impl Sidecar {
 
     pub async fn start(
         &self,
-        claude: &Program,
-        launch: adapter::Launch,
-        sign_in: &SignIn,
+        spec: StartSession,
         environment: &BTreeMap<String, String>,
-        instructions: &str,
-        program: &std::path::Path,
+        program: &Path,
     ) -> Result<(Claude, mpsc::UnboundedReceiver<Output>), NotStarted> {
         let (notes, inbox) = mpsc::unbounded_channel();
         let run = self.runs.fetch_add(1, Ordering::Relaxed);
-        let thread = launch.thread;
+        let thread = spec.thread;
         let route = Route { thread, notes };
         self.routes.lock().unwrap().insert(run, route);
         let mut given_up = StopsIfGivenUp(Some((self, run)));
-        let session = launch.resume.clone().unwrap_or_else(new_uuid);
-        let fresh = launch.resume.is_none().then_some(&session);
+        let session = spec.resume.clone().unwrap_or_else(new_uuid);
+        let fresh = spec.resume.is_none().then_some(&session);
+        let sign_in = &spec.sign_in;
         let params = json!({
-            "claude_code": claude.path,
+            "claude_code": spec.program.path,
             "run": run,
             "thread": thread,
-            "title": launch.title,
-            "folder": launch.folder,
+            "title": spec.title,
+            "folder": spec.folder,
             "session": fresh,
-            "resume": launch.resume,
-            "model": launch.choice.model,
-            "effort": launch.choice.effort,
+            "resume": spec.resume,
+            "model": spec.choice.model,
+            "effort": spec.choice.effort,
             "config_dir": sign_in.home,
             "as_it_is": sign_in.as_it_is,
             "on_plan": sign_in.on_plan,
             "api_key": sign_in.api_key,
             "env": environment,
-            "instructions": instructions,
-            "tools": self.host.tools(),
+            "instructions": spec.instructions,
+            "tools": spec.tools,
             "program": program,
-            "servers": self.host.servers(thread),
-            "skills": self.host.skills(thread).await,
+            "servers": spec.servers,
+            "skills": spec.skills,
         });
         let started = self.peer.request("start", params).await;
         given_up.0 = None;
@@ -209,9 +220,9 @@ impl Sidecar {
             }
         };
         let (outputs, receiver) = mpsc::unbounded_channel();
-        let mut translator = match launch.resume {
-            Some(_) => Translator::going_on(launch.folder, launch.counted, launch.has_no_plans),
-            None => Translator::new(launch.folder),
+        let mut translator = match spec.resume {
+            Some(_) => Translator::going_on(spec.folder, spec.counted, spec.has_no_plans),
+            None => Translator::new(spec.folder),
         };
         translator.session.clone_from(&session);
         let translator = Arc::new(Mutex::new(translator));
@@ -322,7 +333,7 @@ async fn route(
     mut incoming: mpsc::UnboundedReceiver<Incoming>,
     peer: Peer,
     routes: Routes,
-    host: Arc<dyn Host>,
+    host: Option<Arc<dyn HostCall>>,
 ) {
     let _ends = EndsWithRouting(routes.clone());
     while let Some(message) = incoming.recv().await {
@@ -360,34 +371,30 @@ async fn route(
                     let _ = peer.refuse(id, &method);
                     continue;
                 };
-                let mut reached = None;
-                let work = match method.as_str() {
+                match method.as_str() {
                     "tool" => {
+                        let Some(host) = host.as_ref() else {
+                            let _ = peer.refuse(id, &method);
+                            continue;
+                        };
                         let (tell, told) = oneshot::channel();
                         let _ = notes.send(Note::Reached(tell));
-                        reached = Some(told);
                         let name = params["name"].as_str().unwrap_or_default().to_owned();
-                        host.call(thread, name, params["arguments"].take())
+                        let work = host.call(thread, name, params["arguments"].take());
+                        let peer = peer.clone();
+                        tokio::spawn(async move {
+                            let _ = told.await;
+                            let _ = peer.respond(id, work.await);
+                        });
                     }
                     "tool_done" => {
-                        let told = host.tool_done(thread);
-                        Box::pin(async move {
-                            told.await;
-                            Value::Null
-                        })
+                        let _ = notes.send(Note::ToolDone);
+                        let _ = peer.respond(id, Value::Null);
                     }
                     _ => {
                         let _ = peer.refuse(id, &method);
-                        continue;
                     }
-                };
-                let peer = peer.clone();
-                tokio::spawn(async move {
-                    if let Some(reached) = reached {
-                        let _ = reached.await;
-                    }
-                    let _ = peer.respond(id, work.await);
-                });
+                }
             }
         }
     }
@@ -456,6 +463,9 @@ async fn pump(
                     let _ = outputs.send(Output::Title(title));
                 }
             }
+            Note::ToolDone => {
+                let _ = outputs.send(Output::ToolDone);
+            }
             Note::Reached(tell) => {
                 let _ = tell.send(());
             }
@@ -503,12 +513,12 @@ fn read_way(account: &Value) -> Option<Account> {
     way_it_pays(account).map(Account::on_device)
 }
 
-fn pays_instead(account: &Value, sign_in: &SignIn) -> Option<String> {
+fn pays_instead(account: &Value, sign_in: &SignInSpec) -> Option<String> {
     let expected = match sign_in {
-        SignIn {
+        SignInSpec {
             api_key: Some(_), ..
         } => KEY,
-        SignIn { as_it_is: true, .. } => Harness::ClaudeCode.plan_token().unwrap_or_default(),
+        SignInSpec { as_it_is: true, .. } => Harness::ClaudeCode.plan_token().unwrap_or_default(),
         _ => "",
     };
     let is_plan = account["subscriptionType"].is_string();
@@ -560,8 +570,8 @@ impl Drop for Claude {
     }
 }
 
-fn who_asks(claude: &Program, sign_in: &SignIn) -> Value {
-    json!({"claude_code": claude.path, "config_dir": sign_in.home,
+fn who_asks(claude: &Path, sign_in: &SignInSpec) -> Value {
+    json!({"claude_code": claude, "config_dir": sign_in.home,
         "as_it_is": sign_in.as_it_is, "api_key": sign_in.api_key,
         "env": search_path::latest().into_iter().collect::<BTreeMap<_, _>>()})
 }
@@ -661,7 +671,7 @@ fn not_sent(error: RpcError) -> NotSent {
     }
 }
 
-impl Agent for Claude {
+impl LiveAgent for Claude {
     fn session(&self) -> String {
         self.session.clone()
     }
@@ -671,7 +681,7 @@ impl Agent for Claude {
     }
 
     fn send<'a>(
-        &'a mut self,
+        &'a self,
         handover: &'a str,
         content: &'a [Block],
         choice: &'a ModelChoice,
@@ -805,7 +815,7 @@ mod tests {
         let token = json!({"tokenSource": "CLAUDE_CODE_OAUTH_TOKEN", "apiProvider": direct});
         let bedrock = json!({"apiProvider": "bedrock"});
 
-        let instead = |sign_in: SignIn| {
+        let instead = |sign_in: SignInSpec| {
             let all = [
                 &plan,
                 &through_work,
@@ -824,9 +834,9 @@ mod tests {
             some("CLAUDE_CODE_OAUTH_TOKEN"),
             some("bedrock"),
         );
-        let picked_plan = SignIn {
+        let picked_plan = SignInSpec {
             on_plan: true,
-            ..SignIn::default()
+            ..SignInSpec::default()
         };
         assert_eq!(
             instead(picked_plan.clone()),
@@ -840,7 +850,7 @@ mod tests {
                 bedrock.clone()
             ]
         );
-        let token_on_the_device = SignIn {
+        let token_on_the_device = SignInSpec {
             as_it_is: true,
             ..picked_plan
         };
@@ -848,12 +858,12 @@ mod tests {
             instead(token_on_the_device),
             [None, None, None, key, helper.clone(), None, bedrock.clone()]
         );
-        let picked_key = SignIn {
+        let picked_key = SignInSpec {
             api_key: some("sk-ant"),
-            ..SignIn::default()
+            ..SignInSpec::default()
         };
         assert_eq!(instead(picked_key)[3..5], [None, helper]);
-        assert_eq!(pays_instead(&Value::Null, &SignIn::default()), None);
+        assert_eq!(pays_instead(&Value::Null, &SignInSpec::default()), None);
         assert!(paid_by_another("bedrock").contains("paid with Amazon Bedrock, not"));
         const SHOWN_AS_WORDS: usize = 200;
         assert!(paid_by_another(KEY).len() < SHOWN_AS_WORDS);
@@ -872,10 +882,7 @@ mod tests {
 
     struct Told(mpsc::UnboundedSender<String>);
 
-    impl Host for Told {
-        fn tools(&self) -> Value {
-            json!([])
-        }
+    impl HostCall for Told {
         fn call(&self, _: ThreadId, name: String, _: Value) -> crate::adapter::Work<Value> {
             let tell = self.0.clone();
             Box::pin(async move {
@@ -883,21 +890,12 @@ mod tests {
                 json!({})
             })
         }
-        fn tool_done(&self, _: ThreadId) -> crate::adapter::Work<()> {
-            Box::pin(async {})
-        }
     }
 
     struct Panics;
 
-    impl Host for Panics {
-        fn tools(&self) -> Value {
-            json!([])
-        }
+    impl HostCall for Panics {
         fn call(&self, _: ThreadId, _: String, _: Value) -> crate::adapter::Work<Value> {
-            panic!("on purpose")
-        }
-        fn tool_done(&self, _: ThreadId) -> crate::adapter::Work<()> {
             panic!("on purpose")
         }
     }
@@ -906,7 +904,7 @@ mod tests {
     async fn a_panic_ends_every_claude_thread_instead_of_leaving_them_waiting() {
         let (ours, mut theirs) = tokio::io::duplex(4096);
         let (reader, writer) = tokio::io::split(ours);
-        let sidecar = Sidecar::connect(reader, writer, Arc::new(Panics));
+        let sidecar = Sidecar::connect(reader, writer, Some(Arc::new(Panics)));
         let mut inboxes = [1, 2].map(|run| {
             let (notes, inbox) = mpsc::unbounded_channel();
             let thread = ThreadId::made_at(run);
@@ -951,7 +949,11 @@ mod tests {
         let (reader, writer) = tokio::io::split(ours);
         let (heard, says) = tokio::io::split(theirs);
         let heard = BufReader::new(heard).lines();
-        let sidecar = Sidecar::connect(reader, writer, Arc::new(Told(mpsc::unbounded_channel().0)));
+        let sidecar = Sidecar::connect(
+            reader,
+            writer,
+            Some(Arc::new(Told(mpsc::unbounded_channel().0))),
+        );
         (Node { heard, says }, sidecar)
     }
 
@@ -959,12 +961,14 @@ mod tests {
         node: &mut Node,
         sidecar: &Sidecar,
     ) -> (Claude, mpsc::UnboundedReceiver<Output>) {
-        let claude = Program::default();
-        let launch = crate::adapter::Launch {
+        let spec = StartSession {
             thread: ThreadId::made_at(1),
-            title: None,
-            profile: meh_proto::id::ProfileId::made_at(1),
+            harness: Harness::ClaudeCode,
+            program: crate::runner::ProgramSpec::default(),
+            sidecar: None,
+            sign_in: SignInSpec::default(),
             folder: "/work".into(),
+            title: None,
             resume: None,
             counted: meh_proto::tally::Tally::default(),
             has_no_plans: false,
@@ -973,16 +977,14 @@ mod tests {
                 effort: None,
             },
             port: None,
+            path: None,
+            instructions: String::new(),
+            tools: json!([]),
+            servers: vec![],
+            skills: vec![],
         };
-        let (sign_in, environment) = (SignIn::default(), BTreeMap::new());
-        let start = sidecar.start(
-            &claude,
-            launch,
-            &sign_in,
-            &environment,
-            "",
-            Path::new("meh"),
-        );
+        let environment = BTreeMap::new();
+        let start = sidecar.start(spec, &environment, Path::new("meh"));
         let answers = async {
             let start = node.hears("start").await;
             node.says(json!({"id": start["id"], "result": {}})).await;
@@ -1259,7 +1261,7 @@ mod tests {
         let (peer, _) = rpc::connect(reader, writer, None);
         let (call, mut called) = mpsc::unbounded_channel();
         let (send, incoming) = mpsc::unbounded_channel();
-        tokio::spawn(route(incoming, peer, routes, Arc::new(Told(call))));
+        tokio::spawn(route(incoming, peer, routes, Some(Arc::new(Told(call)))));
 
         let said = json!({"type": "assistant", "message": {"id": "m",
             "content": [{"type": "text", "text": "Two ways to do it."}]}});

@@ -2,17 +2,17 @@ use super::{
     terms,
     translator::{CAPABILITIES, SIGN_IN_NEEDED, Translator},
 };
-use crate::adapter::{
-    self, Agent, Capabilities, Cloud, ItsSkills, NotSent, NotStarted, Output, Reply, SignIn,
-    skills::{in_packs, spelled_in},
-};
 use crate::{
-    install::Program,
+    adapter::{
+        self, ItsSkills, NotStarted, Output, Reply,
+        skills::{in_packs, spelled_in},
+    },
+    harness::LiveAgent,
     now_ms,
     process::Process,
     processes::Environment,
     rpc::{self, INTERNAL, Incoming, NOT_FOUND, Peer, RpcError},
-    search_path,
+    runner::{Capabilities, Cloud, NotSent, SignInSpec},
 };
 use meh_proto::{
     content::{Block, Data},
@@ -92,16 +92,17 @@ impl Meh<'_> {
 }
 
 pub fn spawn(
-    program: &Program,
-    sign_in: &SignIn,
+    program: &Path,
+    sign_in: &SignInSpec,
     folder: &Path,
     meh: Option<&Meh>,
+    path: Option<&str>,
 ) -> std::io::Result<Child> {
-    let mut command = Command::new(&program.path);
+    let mut command = Command::new(program);
     command
         .arg("acp")
         .env_remove("GEMINI_API_KEY")
-        .envs(search_path::latest())
+        .envs(path.map(|path| ("PATH", path)))
         .current_dir(folder)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -135,16 +136,16 @@ pub fn spawn(
     Ok(child)
 }
 
-pub async fn initialize(peer: &Peer, sign_in: &SignIn) -> Result<Value> {
+pub async fn initialize(peer: &Peer, sign_in: &SignInSpec) -> Result<Value> {
     let client = json!({"name": "meh", "title": "meh", "version": meh_link::release::VERSION});
     let can_do = json!({"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false});
     let hello = json!({"protocolVersion": 1, "clientInfo": client, "clientCapabilities": can_do});
     let about = peer.request("initialize", hello).await?;
     let way_in = match sign_in {
-        SignIn {
+        SignInSpec {
             api_key: Some(_), ..
         } => Some("gemini-api-key"),
-        SignIn { cloud: Some(_), .. } => Some("agent-platform"),
+        SignInSpec { cloud: Some(_), .. } => Some("agent-platform"),
         _ => None,
     };
     if let Some(way_in) = way_in {
@@ -212,7 +213,7 @@ fn made(opened: &Value, made: &Made) -> Result<String> {
 
 pub async fn inspect(
     peer: &Peer,
-    sign_in: &SignIn,
+    sign_in: &SignInSpec,
     session: &Made,
 ) -> Result<(Option<Account>, Vec<Model>)> {
     let folder = std::env::temp_dir();
@@ -348,7 +349,7 @@ pub struct Options {
     pub choice: ModelChoice,
     pub servers: Vec<Value>,
     pub skills: Vec<PathBuf>,
-    pub sign_in: SignIn,
+    pub sign_in: SignInSpec,
 }
 
 struct Asked {
@@ -574,7 +575,14 @@ impl Pump {
         }
         let is_busy = matches!(result, Err(RpcError::Refused(INTERNAL, ..)));
         let is_dropped = is_busy && !asked.is_first && !asked.is_heard;
+        let before = state.takes_no_more;
         state.takes_no_more |= is_dropped;
+        if state.takes_no_more != before {
+            self.tell(vec![Output::Capabilities(Capabilities {
+                steer: CAPABILITIES.steer && !state.takes_no_more,
+                ..CAPABILITIES
+            })]);
+        }
         if is_dropped {
             self.tell(vec![Output::Dropped(asked.handover)]);
         } else if !asked.is_heard {
@@ -583,7 +591,11 @@ impl Pump {
         if !state.asked.is_empty() {
             return;
         }
+        let was_capped = state.takes_no_more;
         state.takes_no_more = false;
+        if was_capped {
+            self.tell(vec![Output::Capabilities(CAPABILITIES)]);
+        }
         let outputs = self.translator.finish(result, state.was_stopped, now_ms());
         self.tell(outputs);
     }
@@ -610,7 +622,7 @@ pub struct Antigravity {
     pub process: Process,
 }
 
-impl Agent for Antigravity {
+impl LiveAgent for Antigravity {
     fn skills(&self) -> Option<ItsSkills> {
         let all = self.session.skills.clone();
         Some(Box::pin(async { Ok(all) }))
@@ -634,7 +646,7 @@ impl Agent for Antigravity {
     }
 
     fn send<'a>(
-        &'a mut self,
+        &'a self,
         handover: &'a str,
         content: &'a [Block],
         choice: &'a ModelChoice,
@@ -818,7 +830,7 @@ mod tests {
             resume: resume.map(str::to_owned),
             choice,
             servers: vec![json!({"name": "meh"})],
-            sign_in: SignIn::default(),
+            sign_in: SignInSpec::default(),
         }
     }
 
@@ -1061,14 +1073,37 @@ mod tests {
         session.steer(LATER, &says("And test it.")).unwrap();
         let second = agy.hears("session/prompt").await;
         agy.refuse(&second, INTERNAL, "waiting for an answer").await;
-        assert_eq!(
-            hears_next(&mut outputs).await,
-            Output::Dropped(LATER.to_owned())
-        );
+        let mut saw_no_steer = false;
+        loop {
+            match meh_testing::soon(outputs.recv()).await.unwrap() {
+                Output::Capabilities(caps)
+                    if caps
+                        == Capabilities {
+                            steer: false,
+                            ..CAPABILITIES
+                        } =>
+                {
+                    saw_no_steer = true;
+                }
+                Output::Dropped(handover) => {
+                    assert_eq!(handover, LATER);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert!(saw_no_steer);
         assert!(session.state.lock().unwrap().takes_no_more);
         agy.answer(&first, json!({"stopReason": "end_turn"})).await;
-        let is_over = |kind: &EventKind| matches!(kind, EventKind::TurnFinished { .. });
-        while !is_over(&next(&mut outputs).await) {}
+        let mut saw_restored = false;
+        loop {
+            match meh_testing::soon(outputs.recv()).await.unwrap() {
+                Output::Capabilities(caps) if caps == CAPABILITIES => saw_restored = true,
+                Output::Event(EventKind::TurnFinished { .. }) => break,
+                _ => {}
+            }
+        }
+        assert!(saw_restored);
         assert!(!session.state.lock().unwrap().takes_no_more);
     }
 
@@ -1146,7 +1181,7 @@ mod tests {
         let child = Command::new("sleep").arg("60").process_group(0).spawn();
         let child = child.unwrap();
         let pid = child.id().unwrap().to_string();
-        let mut antigravity = Antigravity {
+        let antigravity = Antigravity {
             session,
             process: Process::new(child),
         };
@@ -1203,7 +1238,7 @@ mod tests {
             let close = agy.hears("session/close").await;
             agy.answer(&close, json!({})).await;
         };
-        let signed_in = SignIn::default();
+        let signed_in = SignInSpec::default();
         let session = Made::new();
         let (found, ()) = tokio::join!(inspect(&peer, &signed_in, &session), agys);
         let (account, models) = found.unwrap();
@@ -1228,7 +1263,7 @@ mod tests {
 
     #[tokio::test]
     async fn nobody_signed_in_is_no_account_and_a_cloud_that_refuses_says_why() {
-        let look = async |sign_in: SignIn| {
+        let look = async |sign_in: SignInSpec| {
             let (mut agy, reader, writer) = wires();
             let (peer, _incoming) = rpc::connect(reader, writer, Some(terms::RULES));
             let agys = async {
@@ -1239,15 +1274,15 @@ mod tests {
             let session = Made::new();
             tokio::join!(inspect(&peer, &sign_in, &session), agys).0
         };
-        let nobody = look(SignIn::default()).await.unwrap();
+        let nobody = look(SignInSpec::default()).await.unwrap();
         assert_eq!(nobody, (None, vec![]));
         let cloud = Cloud {
             project: "acme-1".into(),
             location: "global".into(),
         };
-        let cloud = look(SignIn {
+        let cloud = look(SignInSpec {
             cloud: Some(cloud),
-            ..SignIn::default()
+            ..SignInSpec::default()
         });
         let refused = cloud.await.unwrap_err().to_string();
         assert!(refused.contains("Authentication required"), "{refused}");

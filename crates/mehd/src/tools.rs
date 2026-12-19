@@ -4,13 +4,13 @@ mod profiles;
 mod search;
 
 use crate::{
-    adapter::{Host, Work},
+    adapter::Work,
     desk::Desk,
-    log_error,
     mcp::Refusal,
     names::{self, Named},
     new_thread, now_ms,
     problem::{self, Exit, Problem},
+    runner::{HostCall, SessionSetup},
     traced,
     words::{self, say},
     worktree,
@@ -374,37 +374,7 @@ impl Tools {
     }
 }
 
-impl Host for Arc<Tools> {
-    fn tools(&self) -> Value {
-        definitions()
-    }
-
-    fn instructions(&self, thread: ThreadId) -> &'static str {
-        let is_chat = self.desk().is_ok_and(|desk| desk.worker().is_chat(thread));
-        match is_chat {
-            true => CHAT_INSTRUCTIONS,
-            false => INSTRUCTIONS,
-        }
-    }
-
-    fn servers(&self, thread: ThreadId) -> Vec<String> {
-        let Ok(desk) = self.desk() else {
-            return vec![];
-        };
-        desk.proxy().agent_starts(thread);
-        desk.mcp_servers(thread)
-    }
-
-    fn skills(&self, thread: ThreadId) -> Work<Vec<PathBuf>> {
-        let desk = self.desk().cloned();
-        Box::pin(async move {
-            match desk {
-                Ok(desk) => desk.skills(thread).await,
-                Err(_) => vec![],
-            }
-        })
-    }
-
+impl HostCall for Arc<Tools> {
     fn ask_server(
         &self,
         thread: ThreadId,
@@ -441,13 +411,35 @@ impl Host for Arc<Tools> {
             json!({"content": [{"type": "text", "text": text}], "isError": failed})
         })
     }
+}
 
-    fn tool_done(&self, thread: ThreadId) -> Work<()> {
-        let tools = self.clone();
+impl SessionSetup for Arc<Tools> {
+    fn tools(&self) -> Value {
+        definitions()
+    }
+
+    fn instructions(&self, thread: ThreadId) -> &'static str {
+        let is_chat = self.desk().is_ok_and(|desk| desk.worker().is_chat(thread));
+        match is_chat {
+            true => CHAT_INSTRUCTIONS,
+            false => INSTRUCTIONS,
+        }
+    }
+
+    fn servers(&self, thread: ThreadId) -> Vec<String> {
+        let Ok(desk) = self.desk() else {
+            return vec![];
+        };
+        desk.proxy().agent_starts(thread);
+        desk.mcp_servers(thread)
+    }
+
+    fn skills(&self, thread: ThreadId) -> Work<Vec<PathBuf>> {
+        let desk = self.desk().cloned();
         Box::pin(async move {
-            if let Ok(desk) = tools.desk() {
-                let done = desk.worker().tool_done(thread).await;
-                log_error("couldn't pass on what was said", done);
+            match desk {
+                Ok(desk) => desk.skills(thread).await,
+                Err(_) => vec![],
             }
         })
     }

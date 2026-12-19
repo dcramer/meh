@@ -4,20 +4,21 @@ mod terms;
 mod translator;
 
 use super::{
-    AlsoTakes, KeyCheck, Runs, Shop, SignOfASignIn, Source, Starting, folder_from, given_in,
+    AlsoTakes, KeyCheck, LiveEnv, LiveHarness, LiveStart, OneShotShop, Probes as ProbesTrait,
+    SignOfASignIn, Source, folder_from, given_in,
     servers::{self, Known, OwnSettings, address, command, text, texts},
 };
 use crate::{
     adapter::{
-        self, Asks, Inspected, Looks, NotStarted, Reply, Running, SignIn,
+        self, Asks, Inspected, Looks, NotStarted, Reply,
         sessions::{Search, name},
     },
-    install::{
-        Program,
-        npm::{Package, Setup},
-    },
+    install::npm::{Package, Setup},
     process::{Process, pipes},
+    processes::Environment,
     rpc::{self, Incoming, Peer},
+    runner::{ProgramSpec, SignInSpec, StartSession},
+    search_path,
 };
 use meh_link::{release::Version, shared::McpServer};
 use meh_proto::{profile::Harness, skills::Skill};
@@ -157,33 +158,14 @@ fn has_another_way_in(config: &str) -> bool {
     names.any(|name| OTHER_WAYS_IN.contains(&name))
 }
 
-struct Vouched {
-    by: (PathBuf, Option<Version>),
-    settings: Vec<String>,
-}
-
-#[derive(Default)]
-pub struct Runner {
-    vouched: tokio::sync::Mutex<Option<Vouched>>,
-}
-
 type Spare = (Process, Peer, mpsc::UnboundedReceiver<Incoming>);
 
-async fn spare(shop: &Shop, sign_in: &SignIn, checking: bool) -> Result<Spare, String> {
-    let here = std::env::temp_dir();
-    let codex = shop.programs.ready(Harness::Codex)?;
-    let settings = plan_settings(shop, &codex, sign_in, checking).await?;
-    let mut process = session::spawn(&codex.path, sign_in, &here, None, &settings)
-        .map_err(|e| format!("couldn't start Codex: {e}"))?;
-    let (stdout, stdin) = pipes(&mut process)?;
-    let (peer, incoming) = rpc::connect(stdout, stdin, Some(terms::RULES));
-    Ok((Process::new(process), peer, incoming))
-}
-
 async fn plan_settings(
-    shop: &Shop,
-    codex: &Program,
-    sign_in: &SignIn,
+    codex: &ProgramSpec,
+    sign_in: &SignInSpec,
+    program: &Path,
+    socket: &Path,
+    path: Option<&str>,
     checking: bool,
 ) -> Result<Vec<String>, String> {
     let (Some(of), Some(home)) = (&sign_in.plan, &sign_in.home) else {
@@ -191,73 +173,55 @@ async fn plan_settings(
     };
     let version = codex.version.map(|version| version.to_string());
     let version = version.unwrap_or_else(|| "0.0.0".to_owned());
-    let api = &shop.programs.openai;
-    plan::prepare(&codex.path, api, &version, sign_in, checking).await?;
+    let token = plan::token_command(program, socket, &of.name);
+    plan::prepare(&codex.path, &of.api, &token, home, &version, path, checking).await?;
     Ok(plan::settings(
-        api,
-        of,
+        &of.api,
+        &token,
         Some(&plan::models_file(home, &version)),
     ))
 }
 
-impl Runner {
-    async fn vouch(
-        &self,
-        codex: &Program,
-        sign_in: &SignIn,
-        meh: &Meh<'_>,
-    ) -> Result<Vec<String>, String> {
-        let mut vouched = self.vouched.lock().await;
-        let by = (codex.path.clone(), codex.version);
-        if let Some(vouched) = vouched.as_ref().filter(|vouched| vouched.by == by) {
-            return Ok(vouched.settings.clone());
-        }
-        let settings = session::vouch(&codex.path, sign_in, meh).await;
-        let settings = settings.map_err(|e| format!("couldn't start Codex: {e}"))?;
-        *vouched = Some(Vouched {
-            by,
-            settings: settings.clone(),
-        });
-        Ok(settings)
-    }
+async fn spare(shop: &OneShotShop, sign_in: &SignInSpec, checking: bool) -> Result<Spare, String> {
+    let here = std::env::temp_dir();
+    let codex = shop.programs.ready(Harness::Codex)?;
+    let codex = ProgramSpec {
+        path: codex.path,
+        version: codex.version,
+    };
+    let path = search_path::latest().map(|(_, value)| value);
+    let settings = plan_settings(
+        &codex,
+        sign_in,
+        &shop.door.program,
+        shop.door.socket(),
+        path.as_deref(),
+        checking,
+    )
+    .await?;
+    let mut process = session::spawn(
+        &codex.path,
+        sign_in,
+        &here,
+        None,
+        &settings,
+        path.as_deref(),
+    )
+    .map_err(|e| format!("couldn't start Codex: {e}"))?;
+    let (stdout, stdin) = pipes(&mut process)?;
+    let (peer, incoming) = rpc::connect(stdout, stdin, Some(terms::RULES));
+    Ok((Process::new(process), peer, incoming))
 }
 
-impl Runs for Runner {
-    fn start<'a>(&'a self, shop: &'a Shop, starting: Starting) -> Reply<'a, Running, NotStarted> {
-        Box::pin(async move {
-            let Starting {
-                launch,
-                sign_in,
-                program,
-                environment,
-            } = starting;
-            let meh = Meh {
-                program: &shop.door.program,
-                environment,
-                servers: shop.host.servers(launch.thread),
-            };
-            let codex = &program.path;
-            let mut more = self.vouch(&program, &sign_in, &meh).await?;
-            more.extend(plan_settings(shop, &program, &sign_in, false).await?);
-            let mut process = session::spawn(codex, &sign_in, &launch.folder, Some(&meh), &more)
-                .map_err(|e| format!("couldn't start Codex: {e}"))?;
-            let (stdout, stdin) = pipes(&mut process)?;
-            let process = Process::new(process);
-            let options = Options {
-                folder: launch.folder,
-                resume: launch.resume,
-                choice: launch.choice,
-                config: meh.config(),
-                skills: shop.host.skills(launch.thread).await,
-                on_plan: sign_in.plan.is_some(),
-                api_key: sign_in.api_key,
-            };
-            let (session, outputs) = Session::start(stdout, stdin, options).await?;
-            Ok((Box::new(Codex { session, process }) as _, outputs))
-        })
-    }
+#[derive(Default)]
+pub struct Probes;
 
-    fn inspect<'a>(&'a self, shop: &'a Shop, sign_in: &'a SignIn) -> Reply<'a, Inspected> {
+impl ProbesTrait for Probes {
+    fn inspect<'a>(
+        &'a self,
+        shop: &'a OneShotShop,
+        sign_in: &'a SignInSpec,
+    ) -> Reply<'a, Inspected> {
         Box::pin(async move {
             let (_process, peer, _incoming) = spare(shop, sign_in, true).await?;
             let read = async {
@@ -271,8 +235,8 @@ impl Runs for Runner {
 
     fn skills<'a>(
         &'a self,
-        shop: &'a Shop,
-        sign_in: &'a SignIn,
+        shop: &'a OneShotShop,
+        sign_in: &'a SignInSpec,
         looks: &'a Looks,
     ) -> Reply<'a, Vec<Skill>> {
         Box::pin(async move {
@@ -287,8 +251,8 @@ impl Runs for Runner {
 
     fn answer_once<'a>(
         &'a self,
-        shop: &'a Shop,
-        sign_in: &'a SignIn,
+        shop: &'a OneShotShop,
+        sign_in: &'a SignInSpec,
         asked: &'a str,
     ) -> Reply<'a, String> {
         Box::pin(async move {
@@ -303,8 +267,8 @@ impl Runs for Runner {
 
     fn what_it_heard<'a>(
         &'a self,
-        shop: &'a Shop,
-        sign_in: &'a SignIn,
+        shop: &'a OneShotShop,
+        sign_in: &'a SignInSpec,
         asks: &'a Asks,
     ) -> Reply<'a, adapter::Known> {
         Box::pin(async move {
@@ -327,6 +291,99 @@ impl Runs for Runner {
                 .bearer_auth(key),
             refused_with: &[401],
         }
+    }
+}
+
+struct Vouched {
+    by: (PathBuf, Option<Version>),
+    settings: Vec<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct Live {
+    vouched: tokio::sync::Mutex<Option<Vouched>>,
+}
+
+impl Live {
+    async fn vouch(
+        &self,
+        codex: &ProgramSpec,
+        sign_in: &SignInSpec,
+        meh: &Meh<'_>,
+        path: Option<&str>,
+    ) -> Result<Vec<String>, String> {
+        let mut vouched = self.vouched.lock().await;
+        let by = (codex.path.clone(), codex.version);
+        if let Some(vouched) = vouched.as_ref().filter(|vouched| vouched.by == by) {
+            return Ok(vouched.settings.clone());
+        }
+        let settings = session::vouch(&codex.path, sign_in, meh, path).await;
+        let settings = settings.map_err(|e| format!("couldn't start Codex: {e}"))?;
+        *vouched = Some(Vouched {
+            by,
+            settings: settings.clone(),
+        });
+        Ok(settings)
+    }
+}
+
+impl LiveHarness for Live {
+    fn start<'a>(
+        &'a self,
+        env: &'a LiveEnv,
+        spec: StartSession,
+        environment: Environment,
+    ) -> Reply<'a, LiveStart> {
+        Box::pin(async move {
+            let meh = Meh {
+                program: &env.program,
+                environment,
+                servers: spec.servers,
+            };
+            let path = spec.path.as_deref();
+            let mut more = self.vouch(&spec.program, &spec.sign_in, &meh, path).await?;
+            more.extend(
+                plan_settings(
+                    &spec.program,
+                    &spec.sign_in,
+                    &env.program,
+                    &env.agent_socket,
+                    path,
+                    false,
+                )
+                .await?,
+            );
+            let mut process = session::spawn(
+                &spec.program.path,
+                &spec.sign_in,
+                &spec.folder,
+                Some(&meh),
+                &more,
+                path,
+            )
+            .map_err(|e| format!("couldn't start Codex: {e}"))?;
+            let (stdout, stdin) = pipes(&mut process)?;
+            let process = Process::new(process);
+            let options = Options {
+                folder: spec.folder,
+                resume: spec.resume,
+                choice: spec.choice,
+                config: meh.config(),
+                skills: spec.skills,
+                on_plan: spec.sign_in.plan.is_some(),
+                api_key: spec.sign_in.api_key,
+            };
+            match Session::start(stdout, stdin, options).await {
+                Ok((session, outputs)) => Ok(LiveStart::Started {
+                    agent: Box::new(Codex { session, process }),
+                    outputs,
+                }),
+                Err(error) => match NotStarted::from(error) {
+                    NotStarted::SessionGone => Ok(LiveStart::SessionGone),
+                    NotStarted::Because(why) => Ok(LiveStart::Failed(why)),
+                },
+            }
+        })
     }
 }
 

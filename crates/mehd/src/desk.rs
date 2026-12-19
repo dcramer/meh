@@ -20,7 +20,7 @@ mod usage;
 mod waits;
 
 use crate::{
-    adapter::{Cloud, Launcher},
+    adapter::Catalog,
     connectors::{self, Connectors, Serving, Source},
     doctor,
     harness::on_device,
@@ -33,6 +33,7 @@ use crate::{
     pc,
     processes::Environment,
     proxy::{self, Proxy},
+    runner::{Cloud, Runtime},
     screens::Screens,
     search_path,
     secrets::{connector_secret, connector_sign_in, secret_name, server_secrets},
@@ -104,7 +105,8 @@ struct Inner {
     screens: Screens,
     connectors: Connectors,
     worker: Worker,
-    launcher: Arc<dyn Launcher>,
+    catalog: Arc<dyn Catalog>,
+    runtime: Arc<dyn Runtime>,
     updates: Updates,
     lent: Mutex<Lent>,
     held: Mutex<Held>,
@@ -208,7 +210,8 @@ impl Desk {
         home: Home,
         user: PathBuf,
         worker: Worker,
-        launcher: Arc<dyn Launcher>,
+        catalog: Arc<dyn Catalog>,
+        runtime: Arc<dyn Runtime>,
     ) -> Result<Self, WorkerError> {
         for folder in [
             home.worktrees(),
@@ -289,7 +292,8 @@ impl Desk {
             screens,
             connectors: Connectors::new(worker.clone()),
             worker,
-            launcher,
+            catalog,
+            runtime,
             updates,
             lent: Mutex::default(),
             held,
@@ -342,8 +346,12 @@ impl Desk {
         &self.0.updates
     }
 
-    pub fn launcher(&self) -> &dyn Launcher {
-        &*self.0.launcher
+    pub fn catalog(&self) -> &dyn Catalog {
+        &*self.0.catalog
+    }
+
+    pub fn runtime(&self) -> &dyn Runtime {
+        &*self.0.runtime
     }
 
     pub fn state(&self) -> State {
@@ -813,8 +821,8 @@ impl Desk {
             return Err(format!("{} is only for {group} projects", profile.name));
         }
         self.may_run(project)?;
-        if let Some(harness) = self.0.launcher.harness(start.profile)
-            && self.0.launcher.agents().is_some()
+        if let Some(harness) = self.0.catalog.harness(start.profile)
+            && self.0.catalog.agents().is_some()
         {
             self.use_agent(harness, true);
         }
@@ -1242,14 +1250,14 @@ impl Desk {
                 if its.on {
                     self.use_agent(its.harness, true);
                     let desk = self.clone();
-                    tokio::spawn(async move { desk.0.launcher.install(its.harness).await });
+                    tokio::spawn(async move { desk.0.catalog.install(its.harness).await });
                 } else {
                     self.lets_go_of(its.harness);
                 }
                 fine(())
             }),
             WorkerCommand::UpdateAgent(update) => {
-                answer_now(update, |its| self.0.launcher.update(its.harness))
+                answer_now(update, |its| self.0.catalog.update(its.harness))
             }
             WorkerCommand::Models(models) => answer(models, |its| self.models(its.profile)).await,
             WorkerCommand::Skills(skills) => answer(skills, |its| self.list_skills(its)).await,
@@ -1514,7 +1522,7 @@ impl Desk {
     }
 
     pub fn environment(&self, thread: ThreadId, port: Option<u16>) -> Environment {
-        let mut environment = self.0.launcher.environment(thread, port);
+        let mut environment = self.0.catalog.environment(thread, port);
         environment.extend(search_path::latest());
         environment
     }
@@ -1652,7 +1660,7 @@ impl Session {
                 desk.updates().take_notice(&its.notice).map_err(say)
             }),
             What::NewestAgents(agents) => answer_now(agents, |its| {
-                desk.launcher().hear_newest(its.newest);
+                desk.catalog().hear_newest(its.newest);
                 fine(())
             }),
             What::Lend(lend) => answer_now(lend, |its| {

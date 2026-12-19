@@ -1,8 +1,9 @@
 use super::{Desk, Held};
 use crate::{
-    adapter::{Cloud, SignIn},
     harness::{AlsoTakes, SignOfASignIn, on_device, one_that_takes},
-    log_error, now_ms, search_path,
+    log_error, now_ms,
+    runner::{Cloud, SignInSpec},
+    search_path,
     secrets::{
         account_name, chatgpt_name, cloud_name, is_chatgpt, is_profile_key, key_name, key_of,
     },
@@ -68,13 +69,13 @@ impl Place {
         self.harness == profile.harness && account.is_some_and(|found| found.is(&profile.account))
     }
 
-    fn sign_in(&self) -> SignIn {
-        SignIn {
+    fn sign_in(&self) -> SignInSpec {
+        SignInSpec {
             home: self.folder.clone(),
             cloud: self.account.as_ref().and_then(Cloud::of),
             as_it_is: self.as_it_is,
             on_plan: self.account.as_ref().is_some_and(|its| !its.pays_per_use()),
-            ..SignIn::default()
+            ..SignInSpec::default()
         }
     }
 }
@@ -122,7 +123,7 @@ impl Desk {
     }
 
     pub(super) fn may_ask(&self, held: &Held, of: Harness) -> bool {
-        let agents = self.0.launcher.agents();
+        let agents = self.0.catalog.agents();
         agents.is_none_or(|agents| agents.installed.contains(&of))
             && held.chosen.get(&of) != Some(&false)
     }
@@ -142,7 +143,7 @@ impl Desk {
         for place in &mut places {
             match self
                 .0
-                .launcher
+                .catalog
                 .inspect(place.harness, &place.sign_in())
                 .await
             {
@@ -263,7 +264,7 @@ impl Desk {
 
     async fn need_agent(&self, harness: Harness) -> Result<(), String> {
         self.use_agent(harness, true);
-        self.0.launcher.install(harness).await
+        self.0.catalog.install(harness).await
     }
 
     pub async fn agents_changed(&self) {
@@ -273,7 +274,7 @@ impl Desk {
     pub fn is_working(&self, harness: Harness) -> bool {
         let all = self.0.worker.all().unwrap_or_default();
         all.values().any(|(_, summary)| {
-            summary.now().is_running() && self.0.launcher.harness(summary.profile) == Some(harness)
+            summary.now().is_running() && self.0.catalog.harness(summary.profile) == Some(harness)
         })
     }
 
@@ -305,19 +306,19 @@ impl Desk {
         places: &[Place],
         id: ProfileId,
         profile: &Profile,
-    ) -> Option<SignIn> {
+    ) -> Option<SignInSpec> {
         if let Some(name) = account_name(profile) {
             let lent = self.lent_to(id, profile)?;
             let (api_key, plan) = if is_chatgpt(&name) {
-                (None, Some(self.0.launcher.plan(&name)))
+                (None, Some(self.0.catalog.plan(&name)))
             } else {
                 (Some(lent), None)
             };
-            return Some(SignIn {
+            return Some(SignInSpec {
                 home: Some(self.0.home.accounts().join(name)),
                 api_key,
                 plan,
-                ..SignIn::default()
+                ..SignInSpec::default()
             });
         }
         let place = places.iter().find(|place| place.is_for(profile))?;
@@ -382,7 +383,7 @@ impl Desk {
                     !profile.account.is_shared() && sign_in.cloud.is_none() && !sign_in.as_it_is;
                 if is_its_own {
                     let folder = sign_in.home.as_deref();
-                    let command = self.0.launcher.sign_out(profile.harness, folder);
+                    let command = self.0.catalog.sign_out(profile.harness, folder);
                     sign_outs.extend(command.map(|command| (*id, command)));
                 }
                 if let Some(folder) = &sign_in.home
@@ -391,12 +392,12 @@ impl Desk {
                     meh_telemetry::report!(error, "couldn't make a profile's folder");
                     continue;
                 }
-                self.0.launcher.set_profile(*id, profile.harness, sign_in);
+                self.0.catalog.set_profile(*id, profile.harness, sign_in);
                 if !self.is_refused(held, *id, profile) {
                     profiles.insert(*id);
                 }
             } else if profile.account.is_signed_in_on_each_device() {
-                self.0.launcher.expect_sign_in(*id, profile.harness);
+                self.0.catalog.expect_sign_in(*id, profile.harness);
             }
         }
         let here = |id: &&ProjectId| held.checkouts.get(id).is_some_and(|path| path.is_dir());
@@ -422,7 +423,7 @@ impl Desk {
             },
             ..held.info.clone()
         };
-        if let Some(agents) = self.0.launcher.agents() {
+        if let Some(agents) = self.0.catalog.agents() {
             let used = self.used(held);
             let names = |some: &BTreeSet<Harness>| {
                 some.intersection(&used)
@@ -476,13 +477,13 @@ impl Desk {
         self.0.agents.notify_one();
     }
 
-    async fn sign_in_of_its_own(&self, harness: Harness, name: &str) -> Result<SignIn, String> {
+    async fn sign_in_of_its_own(&self, harness: Harness, name: &str) -> Result<SignInSpec, String> {
         self.need_agent(harness).await?;
         let home = self.0.home.accounts().join(name);
         std::fs::create_dir_all(&home).map_err(say)?;
-        Ok(SignIn {
+        Ok(SignInSpec {
             home: Some(home),
-            ..SignIn::default()
+            ..SignInSpec::default()
         })
     }
 
@@ -497,14 +498,14 @@ impl Desk {
         if ends.len() < 4 {
             return Err("that isn't an API key".to_owned());
         }
-        self.0.launcher.check_key(harness, key).await?;
-        let sign_in = SignIn {
+        self.0.catalog.check_key(harness, key).await?;
+        let sign_in = SignInSpec {
             api_key: Some(key.to_owned()),
             ..self
                 .sign_in_of_its_own(harness, &key_name(harness, &ends))
                 .await?
         };
-        let (_, models) = self.0.launcher.inspect(harness, &sign_in).await?;
+        let (_, models) = self.0.catalog.inspect(harness, &sign_in).await?;
         let mut held = self.0.held.lock().unwrap();
         held.refused_keys.remove(key);
         self.match_up(&mut held);
@@ -520,11 +521,11 @@ impl Desk {
         let own = self
             .sign_in_of_its_own(harness, &cloud_name(&cloud))
             .await?;
-        let sign_in = SignIn {
+        let sign_in = SignInSpec {
             cloud: Some(cloud),
             ..own
         };
-        let asked = self.0.launcher.inspect(harness, &sign_in).await;
+        let asked = self.0.catalog.inspect(harness, &sign_in).await;
         let refused = |error: String| {
             format!(
                 "Google Cloud didn't let this device in: {error}. Run gcloud auth \
@@ -564,11 +565,11 @@ impl Desk {
         let name = chatgpt_name(id);
         self.0.lent.lock().unwrap().0.extend(lent.0);
         let harness = one_that_takes(AlsoTakes::ChatGptPlan);
-        let sign_in = SignIn {
-            plan: Some(self.0.launcher.plan(&name)),
+        let sign_in = SignInSpec {
+            plan: Some(self.0.catalog.plan(&name)),
             ..self.sign_in_of_its_own(harness, &name).await?
         };
-        let (_, models) = self.0.launcher.inspect(harness, &sign_in).await?;
+        let (_, models) = self.0.catalog.inspect(harness, &sign_in).await?;
         Ok(FoundAccount {
             harness,
             account,
@@ -586,7 +587,7 @@ impl Desk {
         harness: Harness,
         profile: Option<ProfileId>,
     ) -> Result<String, String> {
-        let agents = self.0.launcher.agents();
+        let agents = self.0.catalog.agents();
         let is_new = agents.is_some_and(|agents| !agents.installed.contains(&harness));
         self.need_agent(harness).await?;
         if is_new {
@@ -630,7 +631,7 @@ impl Desk {
         held.signing_in
             .push((id.to_owned(), harness, folder.clone()));
         drop(held);
-        let (command, mut environment) = self.0.launcher.sign_in(harness, folder.as_deref())?;
+        let (command, mut environment) = self.0.catalog.sign_in(harness, folder.as_deref())?;
         environment.extend(search_path::latest());
         let at = self.0.user.clone();
         let start = Start {
@@ -663,7 +664,7 @@ impl Desk {
                 sign_in.ok_or("this profile isn't signed in on this device")?,
             )
         };
-        let (_, models) = self.0.launcher.inspect(profile.harness, &sign_in).await?;
+        let (_, models) = self.0.catalog.inspect(profile.harness, &sign_in).await?;
         Ok(models)
     }
 }

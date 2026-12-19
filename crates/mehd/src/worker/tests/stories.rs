@@ -700,7 +700,8 @@ async fn after_a_stop(
     let before_it = fake.heard().len();
     let store = Store::open(&folder.join("threads.db")).unwrap();
     let was_held_by = store.local(thread).unwrap().hold.why();
-    let worker = Worker::start(store, Arc::new(fake.clone())).unwrap();
+    let runtime = Arc::new(fake.clone());
+    let worker = Worker::start(store, runtime.clone(), runtime).unwrap();
     worker.settled().await;
     if let Some((after, what)) = during.filter(|_| before.holds.is_none()) {
         finishes_what_began(

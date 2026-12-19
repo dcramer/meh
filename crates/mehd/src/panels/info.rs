@@ -39,7 +39,7 @@ impl Panel for Info {
             let Context { desk, thread, .. } = context;
             if action["do"] == "stop" {
                 stop_its_tasks(desk, thread).await;
-                crate::processes::stop_soon(thread).await;
+                let _ = desk.runtime().stop_processes(&[thread], None).await;
                 desk.has_stopped_all_of(thread);
             }
             let local = desk.worker().local(thread).map_err(say)?;

@@ -12,7 +12,8 @@ use meh_proto::{
 };
 use meh_testing::soon;
 use mehd::{
-    adapter::{Launcher, Looks, SignIn},
+    adapter::{Catalog, Looks},
+    runner::SignInSpec,
     tools::definitions::INSTRUCTIONS,
 };
 use serde_json::{Value, json};
@@ -170,7 +171,7 @@ async fn run(way: Way, given: Given, network: Network) -> (Vec<Asked>, Vec<Asked
     let meh = Meh::with_a_skill(&skills);
     let mut bench = Bench::at(site, Harness::ClaudeCode, meh, network.anthropic).await;
     bench.node = node;
-    bench.sign_in = SignIn {
+    bench.sign_in = SignInSpec {
         api_key: match way {
             Way::Key(key) => Some(key.to_owned()),
             _ => None,

@@ -10,7 +10,7 @@ use meh_proto::{
 };
 use meh_testing::{pretend_it_takes, soon_or_say, until};
 use mehd::{
-    adapter::{Launcher, agents::Agents},
+    adapter::{Catalog, agents::Agents},
     worker::{Update, Worker},
 };
 use rusqlite::Connection;

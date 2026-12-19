@@ -105,7 +105,7 @@ impl Desk {
         let kept = kept.filter(|package| package.mark() == mark);
         let package = kept.or_else(|| self.0.trials.package(thread, mark));
         let package = package.ok_or("that extension was replaced")?;
-        let node = self.0.launcher.node().await?;
+        let node = self.0.catalog.node().await?;
         let (all, name) = (self.home().extensions(), name_of(id));
         let root = all.join(CODE).join(name).join(mark);
         let data = all.join(DATA).join(thread.to_string()).join(name);
@@ -187,7 +187,7 @@ impl Desk {
             root: root.ok_or("its files are gone")?,
             data: all.join(DATA).join(thread).join(name),
             cache: all.join(CACHE).join(name),
-            node: self.0.launcher.node().await?,
+            node: self.0.catalog.node().await?,
         };
         let marked = processes::environment(thread.parse().map_err(say)?, None);
         ready.run_for("MEH_CLEAN_UP", name, marked).await
@@ -231,7 +231,7 @@ impl Desk {
             root: all.join(CODE).join(name).join(mark),
             data: cache.clone(),
             cache,
-            node: self.0.launcher.node().await?,
+            node: self.0.catalog.node().await?,
         };
         ready.unpack(package).await?;
         ready.run_for("MEH_CHECK", name, Environment::new()).await

@@ -1,4 +1,5 @@
 use super::Actor;
+use crate::runner::{CloseOutcome, CloseWhen};
 use tokio::time::Instant;
 
 impl Actor {
@@ -25,13 +26,12 @@ impl Actor {
 
     pub(super) async fn rest(&mut self) {
         self.rests_at = None;
-        let Some(agent) = self.process.agent() else {
-            return;
-        };
-        if self.process.has_said_more() || !agent.can_rest() {
+        if !self.process.is_running() || self.process.has_said_more() {
             return;
         }
-        self.close_agent().await;
+        if self.close_agent(CloseWhen::Idle).await == CloseOutcome::Busy {
+            return;
+        }
         self.catch_up().await;
         if self.process.is_running() {
             self.agent_was_cut_off(None);
@@ -42,12 +42,14 @@ impl Actor {
 
     pub(super) fn agent_is_outdated(&self) -> bool {
         let has_more = !self.summary.background.is_empty() || !self.summary.wake_ups.is_empty();
-        !has_more && self.process.is_outdated()
+        !has_more && self.process.wants_replacement(&*self.shared.catalog)
     }
 
-    pub(super) async fn close_agent(&mut self) {
-        if !self.process.close().await {
+    pub(super) async fn close_agent(&mut self, when: CloseWhen) -> CloseOutcome {
+        let (outcome, ok) = self.process.close(when).await;
+        if !ok {
             tracing::warn!("gen_ai.conversation.id" = %self.thread, "an agent didn't close");
         }
+        outcome
     }
 }

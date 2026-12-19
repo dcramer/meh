@@ -13,16 +13,20 @@ use meh_proto::{
 };
 use mehd::{
     adapter::{
-        Launcher, SignIn, Work,
+        Catalog, Work,
         agents::{Agents, Programs},
     },
-    door::Door,
+    door::{AgentDoor, Door},
     install::Installer,
+    runner::{SignInSpec, local::LocalRunner},
     store::Store,
     worker::{Limits, NewThread, Update, Worker},
 };
 use serde_json::{Value, json};
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 use tokio::sync::broadcast::Receiver;
 
 const ANTIGRAVITY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/antigravity.mjs");
@@ -49,13 +53,14 @@ pub struct Bench {
     pub profile: ProfileId,
     pub harness: Harness,
     pub choice: ModelChoice,
-    pub sign_in: SignIn,
+    pub sign_in: SignInSpec,
     pub on_a_chatgpt_plan: bool,
     pub node: PathBuf,
     pub meh: Arc<Meh>,
     pub anthropic: PretendAnthropic,
     pub openai: PretendOpenai,
     door: Arc<Door>,
+    agent_door: Arc<Mutex<Option<AgentDoor>>>,
 }
 
 impl Bench {
@@ -91,12 +96,21 @@ impl Bench {
             let token = is_known.then(|| json!(plan.lock().unwrap().key));
             Box::pin(async move { token.ok_or_else(|| "no".to_owned()) }) as Work<_>
         });
-        door.clone().open(meh.clone(), owner).await.unwrap();
+        let agent_door: Arc<Mutex<Option<AgentDoor>>> = Arc::default();
+        let door_slot = agent_door.clone();
+        let forward: AgentDoor = Arc::new(move |thread, method, params| {
+            let current = door_slot.lock().unwrap().clone();
+            Box::pin(async move {
+                let current = current.ok_or_else(|| "no runner".to_owned())?;
+                current(thread, method, params).await
+            })
+        });
+        door.clone().open(Some(forward), owner).await.unwrap();
         let account = site.path("account");
         Self {
-            sign_in: SignIn {
+            sign_in: SignInSpec {
                 home: Some(account.clone()),
-                ..SignIn::default()
+                ..SignInSpec::default()
             },
             choice: ModelChoice {
                 model: match harness {
@@ -117,6 +131,7 @@ impl Bench {
             anthropic,
             openai,
             door,
+            agent_door,
         }
     }
 
@@ -131,7 +146,7 @@ impl Bench {
 
     pub async fn on_your_account(harness: Harness) -> Self {
         let mut bench = Self::pretend(harness, false).await;
-        bench.sign_in = SignIn::default();
+        bench.sign_in = SignInSpec::default();
         bench
     }
 
@@ -163,12 +178,19 @@ impl Bench {
             openai: openai.unwrap_or_default(),
             installer: Arc::new(self.installer()),
         };
-        let agents = Arc::new(Agents::new(programs, self.meh.clone(), self.door.clone()));
+        let runner = Arc::new(LocalRunner::new(self.meh.clone(), self.door.clone()));
+        *self.agent_door.lock().unwrap() = Some(runner.agent_door());
+        let agents = Arc::new(Agents::new(
+            programs,
+            self.meh.clone(),
+            self.door.clone(),
+            runner.clone(),
+        ));
         let mut sign_in = self.sign_in.clone();
         sign_in.plan = self.on_a_chatgpt_plan.then(|| agents.plan(A_CHATGPT_PLAN));
         agents.set_profile(self.profile, self.harness, sign_in);
         let store = Store::open(&self.site.path("threads.db")).unwrap();
-        let worker = Worker::start_with(store, agents.clone(), limits).unwrap();
+        let worker = Worker::start_with(store, agents.clone(), runner, limits).unwrap();
         (agents, worker)
     }
 

@@ -6,84 +6,99 @@ use meh_proto::{
     profile::Harness,
 };
 use mehd::{
-    adapter::{
-        Agent, Capabilities, Inspected, Launch, Launcher, NotSent, NotStarted, Output, Reply,
-        Running, SignIn,
-    },
+    adapter::{Catalog, Inspected, Launch, NotStarted, Prepared, Reply},
     desk::Desk,
     home::Home,
+    runner::{
+        Capabilities, CloseOutcome, CloseWhen, DurableOutput, InterruptOutcome, NotSent,
+        ProgramMatch, ProgramSpec, RunningScript, Runtime, Session, SessionOutput, SignInSpec,
+        StartResult, StartScript, StartSession, StartedSession, local,
+    },
     store::Store,
     worker::{NewThread, Worker},
 };
-use std::{collections::HashMap, path::Path, sync::Mutex};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+    sync::Mutex,
+};
 use tokio::sync::{Notify, mpsc};
 
 const MORE_THAN_THE_BROADCAST_HOLDS: usize = 1500;
 
 #[derive(Default)]
 struct Office {
-    says: Mutex<HashMap<ThreadId, mpsc::UnboundedSender<Output>>>,
+    says: Mutex<HashMap<ThreadId, mpsc::UnboundedSender<SessionOutput>>>,
     slow: Mutex<Option<ThreadId>>,
     is_free: Notify,
 }
 
-struct Quiet(mpsc::UnboundedSender<Output>);
+struct Quiet(mpsc::UnboundedSender<SessionOutput>);
 
-impl Agent for Quiet {
-    fn session(&self) -> String {
-        "session".into()
-    }
-    fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            steers_at_once: false,
-            steer: false,
-            names_threads: false,
-        }
-    }
+impl Session for Quiet {
     fn send<'a>(
-        &'a mut self,
+        &'a self,
         handover: &'a str,
         _: &'a [Block],
         _: &'a ModelChoice,
     ) -> Reply<'a, (), NotSent> {
-        let _ = self.0.send(Output::Heard {
+        let _ = self.0.send(SessionOutput::Durable(DurableOutput::Heard {
             handover: handover.to_owned(),
             is_saved: true,
-        });
+        }));
         Box::pin(async { Ok(()) })
     }
     fn steer<'a>(&'a self, _: &'a str, _: &'a [Block]) -> Reply<'a, (), NotSent> {
         Box::pin(async { Err(NotSent::Refused("no".into())) })
     }
-    fn interrupt(&self) -> Reply<'_, ()> {
-        Box::pin(async { Ok(()) })
+    fn interrupt(&self, _: bool) -> Reply<'_, InterruptOutcome> {
+        Box::pin(async { Ok(InterruptOutcome::Interrupted) })
     }
-    fn close(&self) -> Reply<'_, ()> {
+    fn close(&self, _: CloseWhen) -> Reply<'_, CloseOutcome> {
+        Box::pin(async { Ok(CloseOutcome::Closed) })
+    }
+    fn end(&self, _: bool, _: bool, _: bool, _: Option<ProgramMatch>) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })
     }
     fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
         Box::pin(async { Ok(()) })
     }
-    fn answer(&self, _: QuestionId, _: &str) -> Result<(), String> {
-        Ok(())
+    fn answer<'a>(&'a self, _: QuestionId, _: &'a str) -> Reply<'a, ()> {
+        Box::pin(async { Ok(()) })
     }
 }
 
-impl Launcher for Office {
-    fn launch(&self, launch: Launch) -> Reply<'_, Running, NotStarted> {
-        let (say, outputs) = mpsc::unbounded_channel();
-        let _ = say.send(Output::Event(EventKind::TurnStarted));
-        self.says.lock().unwrap().insert(launch.thread, say.clone());
-        let is_slow = *self.slow.lock().unwrap() == Some(launch.thread);
+impl Catalog for Office {
+    fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted> {
+        let spec = StartSession {
+            thread: launch.thread,
+            harness: Harness::ClaudeCode,
+            program: ProgramSpec::default(),
+            sidecar: None,
+            sign_in: SignInSpec::default(),
+            folder: launch.folder,
+            title: launch.title,
+            resume: launch.resume,
+            counted: launch.counted,
+            has_no_plans: launch.has_no_plans,
+            choice: launch.choice,
+            port: launch.port,
+            path: None,
+            instructions: String::new(),
+            tools: serde_json::Value::Null,
+            servers: vec![],
+            skills: vec![],
+        };
         Box::pin(async move {
-            if is_slow {
-                self.is_free.notified().await;
-            }
-            Ok((Box::new(Quiet(say)) as Box<dyn Agent>, outputs))
+            Ok(Prepared::Ready {
+                spec: Box::new(spec),
+                program_match: None,
+                hold: None,
+            })
         })
     }
-    fn set_profile(&self, _: ProfileId, _: Harness, _: SignIn) {}
-    fn inspect<'a>(&'a self, _: Harness, _: &'a SignIn) -> Reply<'a, Inspected> {
+    fn set_profile(&self, _: ProfileId, _: Harness, _: SignInSpec) {}
+    fn inspect<'a>(&'a self, _: Harness, _: &'a SignInSpec) -> Reply<'a, Inspected> {
         Box::pin(async { Ok((None, vec![])) })
     }
     fn sign_in(&self, _: Harness, _: Option<&Path>) -> Result<mehd::adapter::Command, String> {
@@ -91,11 +106,43 @@ impl Launcher for Office {
     }
 }
 
+impl Runtime for Office {
+    fn start_session(&self, spec: StartSession) -> Reply<'_, StartResult> {
+        let (say, outputs) = mpsc::unbounded_channel();
+        let _ = say.send(SessionOutput::Durable(DurableOutput::Event(
+            EventKind::TurnStarted,
+        )));
+        self.says.lock().unwrap().insert(spec.thread, say.clone());
+        let is_slow = *self.slow.lock().unwrap() == Some(spec.thread);
+        Box::pin(async move {
+            if is_slow {
+                self.is_free.notified().await;
+            }
+            Ok(StartResult::Started(StartedSession {
+                session: Box::new(Quiet(say)),
+                id: "session".into(),
+                capabilities: Capabilities::default(),
+                outputs,
+            }))
+        })
+    }
+    fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript> {
+        Box::pin(async move { Ok(local::start_script(spec)) })
+    }
+    fn stop_processes<'a>(&'a self, _: &'a [ThreadId], _: Option<ProgramMatch>) -> Reply<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn memory(&self) -> Reply<'_, BTreeMap<ThreadId, u64>> {
+        Box::pin(async { Ok(BTreeMap::new()) })
+    }
+}
+
 impl Office {
     async fn says(&self, thread: ThreadId, kind: EventKind) {
         let has_agent = async || self.says.lock().unwrap().contains_key(&thread);
         meh_testing::until(has_agent, |has| *has).await;
-        let _ = self.says.lock().unwrap()[&thread].send(Output::Event(kind));
+        let _ = self.says.lock().unwrap()[&thread]
+            .send(SessionOutput::Durable(DurableOutput::Event(kind)));
     }
 
     async fn finishes(&self, thread: ThreadId) {
@@ -129,13 +176,14 @@ async fn a_slow_thread_hears_of_every_subthread_however_much_others_say() {
     let repo = dir.repository("repo");
     let office = std::sync::Arc::new(Office::default());
     let store = Store::open(&dir.join("threads.db")).unwrap();
-    let worker = Worker::start(store, office.clone()).unwrap();
+    let worker = Worker::start(store, office.clone(), office.clone()).unwrap();
     let home = Home(dir.to_path_buf());
     let desk = Desk::new(
         DeviceId::made_at(1),
         home,
         dir.join("user"),
         worker.clone(),
+        office.clone(),
         office.clone(),
     )
     .unwrap();

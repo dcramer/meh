@@ -1,5 +1,5 @@
 use super::{Desk, Held, accounts::Place};
-use crate::{adapter::SignIn, log_error};
+use crate::{log_error, runner::SignInSpec};
 use meh_link::{
     api::{Report, agents::ModelsSaid},
     place,
@@ -20,7 +20,7 @@ pub type Models = BTreeMap<ProfileId, ModelsSaid>;
 
 impl Desk {
     pub(super) fn version_of(&self, harness: Harness) -> String {
-        let agents = self.0.launcher.agents().unwrap_or_default();
+        let agents = self.0.catalog.agents().unwrap_or_default();
         let version = agents.versions.get(&harness);
         version.map_or_else(String::new, |its| its.version.clone())
     }
@@ -56,7 +56,7 @@ impl Desk {
     fn askable<'a>(
         &self,
         held: &'a Held,
-    ) -> impl Iterator<Item = (ProfileId, &'a Profile, SignIn)> {
+    ) -> impl Iterator<Item = (ProfileId, &'a Profile, SignInSpec)> {
         self.its_profiles(held).filter_map(|(id, profile)| {
             let sign_in = self.sign_in(&held.places, id, profile)?;
             let may_ask =
@@ -97,7 +97,7 @@ impl Desk {
                 .collect()
         };
         for (id, harness, sign_in) in asked {
-            match self.0.launcher.inspect(harness, &sign_in).await {
+            match self.0.catalog.inspect(harness, &sign_in).await {
                 Ok((_, models)) => self.has_lent_models(id, harness, models),
                 Err(error) => tracing::warn!(
                     "exception.message" = %error,

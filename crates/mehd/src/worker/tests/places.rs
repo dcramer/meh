@@ -10,7 +10,7 @@ impl Bench {
             ..Limits::default()
         };
         let fake = Arc::new(bench.fake.clone());
-        bench.worker = Worker::start_with(store, fake, limits).unwrap();
+        bench.worker = Worker::start_with(store, fake.clone(), fake, limits).unwrap();
         bench.updates = bench.worker.updates();
         bench
     }
@@ -89,7 +89,9 @@ async fn a_lower_limit_takes_the_place_of_a_thread_with_more_to_do() {
     bench.say_as_a_person(one, "one again").await;
     bench.worker.shared.slots.set_most(1);
     agent_of_one
-        .send(Output::Event(finished(TurnEnd::Finished)))
+        .send(SessionOutput::Durable(DurableOutput::Event(finished(
+            TurnEnd::Finished,
+        ))))
         .unwrap();
     bench.line(|room| room.put_off().contains(&one)).await;
     bench.is_settled().await;
@@ -159,6 +161,8 @@ async fn a_stopped_turn_keeps_its_place_until_it_ends() {
         let mut script = bench.fake.0.lock().unwrap();
         (script.steerable, script.reads_late, script.wont_stop) = (true, true, true);
     }
+    bench.fake.sync_capabilities();
+    bench.is_settled().await;
     bench.tell(one, "not read yet").await;
     bench.worker.tool_done(one).await.unwrap();
     bench.is_settled().await;
@@ -204,7 +208,9 @@ async fn a_thread_that_begins_by_itself_is_counted_even_at_the_limit() {
     bench.line(|room| room.put_off().contains(&three)).await;
 
     agent_of_one
-        .send(Output::Event(EventKind::TurnStarted))
+        .send(SessionOutput::Durable(DurableOutput::Event(
+            EventKind::TurnStarted,
+        )))
         .unwrap();
     meh_testing::until(
         async || bench.worker.summary(one).unwrap().as_stored().running,
@@ -214,7 +220,9 @@ async fn a_thread_that_begins_by_itself_is_counted_even_at_the_limit() {
     assert!(!bench.worker.hold_turns());
 
     agent_of_two
-        .send(Output::Event(finished(TurnEnd::Finished)))
+        .send(SessionOutput::Durable(DurableOutput::Event(finished(
+            TurnEnd::Finished,
+        ))))
         .unwrap();
     bench.is_settled().await;
     assert_eq!(bench.running(), 1);
@@ -223,7 +231,9 @@ async fn a_thread_that_begins_by_itself_is_counted_even_at_the_limit() {
     assert_eq!(bench.fake.heard(), ["send one", "send two"]);
 
     agent_of_one
-        .send(Output::Event(finished(TurnEnd::Finished)))
+        .send(SessionOutput::Durable(DurableOutput::Event(finished(
+            TurnEnd::Finished,
+        ))))
         .unwrap();
     assert_eq!(bench.hears_next().await, "send three");
 }
@@ -257,11 +267,13 @@ async fn an_agent_that_drops_what_it_was_told_after_its_turn_gives_up_its_place(
         script.is_slow = false;
         script.unnamed.pop().unwrap()
     };
-    bench.fake.outputs(Output::Event(EventKind::TurnStarted));
+    bench
+        .fake
+        .durable(DurableOutput::Event(EventKind::TurnStarted));
     let ends = finished(TurnEnd::Finished);
-    bench.fake.outputs(Output::Event(ends));
+    bench.fake.durable(DurableOutput::Event(ends));
     bench.is_settled().await;
-    bench.fake.outputs(Output::Dropped(handover));
+    bench.fake.durable(DurableOutput::Dropped(handover));
     assert_eq!(bench.hears_next().await, "send two");
 }
 

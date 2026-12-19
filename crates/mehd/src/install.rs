@@ -7,6 +7,7 @@ use crate::{
     adapter::agents::Programs,
     harness::{Source, on_device},
     home::Home,
+    runner::ProgramMatch,
     search_path,
     update::trial,
 };
@@ -297,13 +298,18 @@ impl Installer {
         })
     }
 
-    pub fn is_copy_of(&self, of: Harness, program: &str) -> bool {
+    pub fn program_match(&self, of: Harness) -> Option<ProgramMatch> {
         if self.given {
-            let own = self.own(of).map(|own| own.path);
-            return own.is_some_and(|own| own == Path::new(program));
+            return self.own(of).map(|own| ProgramMatch::Exact(own.path));
         }
-        let copies = self.all.join(format!("{}-", of.slug()));
-        program.starts_with(&*copies.to_string_lossy())
+        Some(ProgramMatch::Prefix(
+            self.all.join(format!("{}-", of.slug())),
+        ))
+    }
+
+    pub fn is_copy_of(&self, of: Harness, program: &str) -> bool {
+        self.program_match(of)
+            .is_some_and(|matcher| matcher.matches(program))
     }
 
     fn own(&self, of: Harness) -> Option<Program> {

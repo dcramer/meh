@@ -3,7 +3,9 @@ use super::{
     Actor,
 };
 use crate::{
-    now_ms, processes, search_path,
+    now_ms,
+    runner::{ScriptKind, StartScript},
+    search_path,
     store::{
         Change,
         inbox::{Body, Id, ItemChange, NewItem},
@@ -14,26 +16,14 @@ use crate::{
 use meh_proto::{
     content::Block,
     event::{EventKind, PrState, SETUP_STEP, Step, StepKind, StepStatus},
-    id::ThreadId,
 };
 use meh_thread::may_let_go;
-use std::{
-    future::Future,
-    path::Path,
-    pin::Pin,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
-use tokio::{
-    io::{AsyncRead, AsyncReadExt},
-    sync::oneshot,
-};
+use std::{future::Future, pin::Pin, time::Duration};
+use tokio::sync::oneshot;
 
 pub(in crate::worker) const SETUP_LIMIT: Duration = Duration::from_secs(30 * 60);
 pub(in crate::worker) const CLEANUP_LIMIT: Duration = Duration::from_secs(5 * 60);
 const CLEAN_AGAIN_MS: u64 = 24 * 60 * 60 * 1000;
-const LAST_WORDS: Duration = Duration::from_secs(1);
-const MOST_SAID: usize = 64 * 1024;
 
 type Beside<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 pub(super) type SettingUp = Beside<std::result::Result<(), String>>;
@@ -104,10 +94,23 @@ impl Actor {
             self.local.port,
         );
         let runs = script.clone();
+        let runtime = self.shared.runtime.clone();
         self.cleaning = Some(Cleaning {
             script,
             running: Box::pin(async move {
-                run_script(&runs, &folder, thread, port, CLEANUP_LIMIT).await
+                let path = search_path::to_start(thread).await.map(|(_, value)| value);
+                let mut running = runtime
+                    .start_script(StartScript {
+                        thread,
+                        kind: ScriptKind::Cleanup,
+                        script: runs,
+                        folder,
+                        port,
+                        path,
+                        limit_ms: CLEANUP_LIMIT.as_millis() as u64,
+                    })
+                    .await?;
+                (&mut running.done).await
             }),
             merged_at,
             on_unsaved,
@@ -149,7 +152,11 @@ impl Actor {
         let Some(cleaning) = self.cleaning.take() else {
             return;
         };
-        processes::stop_soon(self.thread).await;
+        let _ = self
+            .shared
+            .runtime
+            .stop_processes(&[self.thread], None)
+            .await;
         let Err(error) = result else {
             let mut local = self.next_local();
             local.cleanup_failed = None;
@@ -177,7 +184,11 @@ impl Actor {
     pub(super) async fn stop_cleaning(&mut self) {
         if let Some(cleaning) = self.cleaning.take() {
             drop(cleaning.running);
-            processes::stop_soon(self.thread).await;
+            let _ = self
+                .shared
+                .runtime
+                .stop_processes(&[self.thread], None)
+                .await;
             let _ = cleaning.done.send(Ok(Cleanup::Kept));
         }
     }
@@ -338,6 +349,7 @@ impl Actor {
         }
         let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
         let (thread, port) = (self.thread, self.local.port);
+        let runtime = self.shared.runtime.clone();
         self.setup = Some(Box::pin(async move {
             let (folder, files) = (tree.path.clone(), setup.copy);
             meh_telemetry::blocking(move || worktree::copy(&repo, &tree, &files))
@@ -346,7 +358,19 @@ impl Actor {
                 .map_err(|e| format!("couldn't copy the project's files: {e}"))?;
             match setup.script {
                 Some(script) => {
-                    let done = run_script(&script, &folder, thread, port, SETUP_LIMIT).await;
+                    let path = search_path::to_start(thread).await.map(|(_, value)| value);
+                    let mut running = runtime
+                        .start_script(StartScript {
+                            thread,
+                            kind: ScriptKind::Setup,
+                            script,
+                            folder,
+                            port,
+                            path,
+                            limit_ms: SETUP_LIMIT.as_millis() as u64,
+                        })
+                        .await?;
+                    let done = (&mut running.done).await;
                     search_path::may_have_changed(thread);
                     done
                 }
@@ -408,69 +432,4 @@ fn setup_step(script: &str, status: StepStatus, error: Option<String>) -> EventK
         tool: Some("setup".to_owned()),
         brief: None,
     })
-}
-
-async fn run_script(
-    script: &str,
-    folder: &Path,
-    thread: ThreadId,
-    port: Option<u16>,
-    limit: Duration,
-) -> std::result::Result<(), String> {
-    let environment = processes::environment(thread, port);
-    let mut command = tokio::process::Command::new("sh");
-    command
-        .args(["-c", &format!("exec 2>&1\n{script}")])
-        .current_dir(folder)
-        .envs(search_path::to_start(thread).await)
-        .envs(&environment)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .process_group(0)
-        .kill_on_drop(true);
-    let mut running = command.spawn().map_err(|e| e.to_string())?;
-    processes::started(running.id(), &environment);
-    let said = Arc::<Mutex<Vec<u8>>>::default();
-    let listening = running
-        .stdout
-        .take()
-        .map(|output| tokio::spawn(listen(output, said.clone())));
-    let ended = tokio::time::timeout(limit, running.wait()).await;
-    let (why, was_stopped) = match ended {
-        Ok(Ok(status)) if status.success() => return Ok(()),
-        Ok(Ok(status)) => {
-            if let Some(listening) = listening {
-                let _ = tokio::time::timeout(LAST_WORDS, listening).await;
-            }
-            (status.to_string(), false)
-        }
-        Ok(Err(error)) => return Err(error.to_string()),
-        Err(_) => {
-            processes::stop_soon(thread).await;
-            let minutes = limit.as_secs() / 60;
-            let why = format!("It wasn't done after {minutes} minutes, so meh stopped it.");
-            (why, true)
-        }
-    };
-    let said = said.lock().unwrap().clone();
-    let text = String::from_utf8_lossy(&said);
-    let lines = text.lines().collect::<Vec<_>>();
-    let end = lines[lines.len().saturating_sub(40)..].join("\n");
-    Err(if end.trim().is_empty() {
-        why
-    } else if was_stopped {
-        format!("{why} The end of what it said:\n{end}")
-    } else {
-        end
-    })
-}
-
-async fn listen(mut output: impl AsyncRead + Unpin, said: Arc<Mutex<Vec<u8>>>) {
-    let mut heard = [0; 8 * 1024];
-    while let Ok(read @ 1..) = output.read(&mut heard).await {
-        let mut said = said.lock().unwrap();
-        said.extend_from_slice(&heard[..read]);
-        let extra = said.len().saturating_sub(MOST_SAID);
-        said.drain(..extra);
-    }
 }

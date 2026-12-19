@@ -42,7 +42,8 @@ async fn once_a_worker_is_settled_nothing_is_left_to_happen() {
         turns: 1,
         ..Limits::default()
     };
-    let worker = Worker::start_with(store, net.echoes.clone(), one_turn).unwrap();
+    let worker =
+        Worker::start_with(store, net.echoes.clone(), net.echoes.clone(), one_turn).unwrap();
     let mut threads = vec![];
     for n in (1..10).rev() {
         let script = (n == 9).then_some("sleep 0.3");
@@ -59,7 +60,7 @@ async fn once_a_worker_is_settled_nothing_is_left_to_happen() {
 async fn a_pause_that_is_over_already_isnt_rest() {
     let net = Net::new().await;
     let store = Store::open(&net.dir.join("threads.db")).unwrap();
-    let worker = Worker::start(store, net.echoes.clone()).unwrap();
+    let worker = Worker::start(store, net.echoes.clone(), net.echoes.clone()).unwrap();
     for n in 1..5 {
         let thread = worker.create(new(&net, n, USED_UP, None)).await.unwrap();
         settled(&worker).await;

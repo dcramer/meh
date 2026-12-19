@@ -32,10 +32,7 @@ use meh_proto::{
 };
 use meh_testing::soon;
 use mehd::{
-    adapter::{
-        Agent, Capabilities, Cloud, Inspected, Launch, Launcher, Looks, NotSent, NotStarted,
-        Output, Reply, Running, SignIn,
-    },
+    adapter::{Catalog, Inspected, Launch, Looks, NotStarted, Prepared, Reply},
     config::{Config, Role},
     desk::Desk,
     gateway::{
@@ -48,6 +45,11 @@ use mehd::{
     home::Home,
     install, link,
     problem::{Exit, Problem},
+    runner::{
+        Capabilities, CloseOutcome, CloseWhen, Cloud, DurableOutput, InterruptOutcome, NotSent,
+        ProgramMatch, ProgramSpec, RunningScript, Runtime, Session, SessionOutput, SignInSpec,
+        StartResult, StartScript, StartSession, StartedSession, local,
+    },
     store::Store,
     tools::Tools,
     worker::Worker,
@@ -90,7 +92,7 @@ mod trying;
 mod usage;
 mod work;
 
-struct Echo(mpsc::UnboundedSender<Output>);
+struct Echo(mpsc::UnboundedSender<SessionOutput>);
 
 const EACH_TURN_USES: u64 = 7;
 const USED_UP: &str = "use up what's left until a moment ago";
@@ -111,27 +113,17 @@ fn ran(command: &str) -> EventKind {
     })
 }
 
-impl Agent for Echo {
-    fn session(&self) -> String {
-        "echo".into()
-    }
-    fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            steers_at_once: false,
-            steer: false,
-            names_threads: false,
-        }
-    }
+impl Session for Echo {
     fn send<'a>(
-        &'a mut self,
+        &'a self,
         handover: &'a str,
         content: &'a [Block],
         _: &'a ModelChoice,
     ) -> Reply<'a, (), NotSent> {
-        let heard = Output::Heard {
+        let heard = SessionOutput::Durable(DurableOutput::Heard {
             handover: handover.to_owned(),
             is_saved: true,
-        };
+        });
         let content = content.to_vec();
         let runs = content.iter().find_map(|block| match block {
             Block::Text { text } => text.strip_prefix("run "),
@@ -161,34 +153,77 @@ impl Agent for Echo {
                 .into(),
             }
         };
-        let _ = self.0.send(Output::Event(EventKind::TurnStarted));
+        let _ = self.0.send(SessionOutput::Durable(DurableOutput::Event(
+            EventKind::TurnStarted,
+        )));
         let _ = self.0.send(heard);
         let all = [ran, Some(said), Some(end)];
         for kind in all.into_iter().flatten() {
-            let _ = self.0.send(Output::Event(kind));
+            let _ = self
+                .0
+                .send(SessionOutput::Durable(DurableOutput::Event(kind)));
         }
         Box::pin(async { Ok(()) })
     }
     fn steer<'a>(&'a self, _: &'a str, _: &'a [Block]) -> Reply<'a, (), NotSent> {
         Box::pin(async { Err(NotSent::Refused("no".into())) })
     }
-    fn interrupt(&self) -> Reply<'_, ()> {
-        Box::pin(async { Ok(()) })
+    fn interrupt(&self, _: bool) -> Reply<'_, InterruptOutcome> {
+        Box::pin(async { Ok(InterruptOutcome::Interrupted) })
     }
-    fn close(&self) -> Reply<'_, ()> {
+    fn close(&self, _: CloseWhen) -> Reply<'_, CloseOutcome> {
+        Box::pin(async { Ok(CloseOutcome::Closed) })
+    }
+    fn end(&self, _: bool, _: bool, _: bool, _: Option<ProgramMatch>) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })
     }
     fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
         Box::pin(async { Ok(()) })
     }
-    fn answer(&self, _: QuestionId, _: &str) -> Result<(), String> {
-        Ok(())
+    fn answer<'a>(&'a self, _: QuestionId, _: &'a str) -> Reply<'a, ()> {
+        Box::pin(async { Ok(()) })
     }
 }
 
-fn echo() -> Reply<'static, Running, NotStarted> {
+fn prepare_echo(launch: Launch) -> Reply<'static, Prepared, NotStarted> {
+    let spec = StartSession {
+        thread: launch.thread,
+        harness: Harness::Codex,
+        program: ProgramSpec::default(),
+        sidecar: None,
+        sign_in: SignInSpec::default(),
+        folder: launch.folder,
+        title: launch.title,
+        resume: launch.resume,
+        counted: launch.counted,
+        has_no_plans: launch.has_no_plans,
+        choice: launch.choice,
+        port: launch.port,
+        path: None,
+        instructions: String::new(),
+        tools: serde_json::Value::Null,
+        servers: vec![],
+        skills: vec![],
+    };
+    Box::pin(async move {
+        Ok(Prepared::Ready {
+            spec: Box::new(spec),
+            program_match: None,
+            hold: None,
+        })
+    })
+}
+
+fn echo() -> Reply<'static, StartResult> {
     let (say, outputs) = mpsc::unbounded_channel();
-    Box::pin(async { Ok((Box::new(Echo(say)) as Box<dyn Agent>, outputs)) })
+    Box::pin(async {
+        Ok(StartResult::Started(StartedSession {
+            session: Box::new(Echo(say)),
+            id: "echo".into(),
+            capabilities: Capabilities::default(),
+            outputs,
+        }))
+    })
 }
 
 #[derive(Default)]
@@ -200,9 +235,9 @@ struct Echoes {
     sign_in: Mutex<Option<&'static str>>,
 }
 
-impl Launcher for Echoes {
-    fn launch(&self, _: Launch) -> Reply<'_, Running, NotStarted> {
-        echo()
+impl Catalog for Echoes {
+    fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted> {
+        prepare_echo(launch)
     }
     fn title<'a>(&'a self, _: ProfileId, asked: &'a str) -> Reply<'a, String> {
         self.asked_for_names.lock().unwrap().push(asked.to_owned());
@@ -215,8 +250,8 @@ impl Launcher for Echoes {
     fn harness(&self, _: ProfileId) -> Option<Harness> {
         self.agents().map(|_| Harness::Codex)
     }
-    fn set_profile(&self, _: ProfileId, _: Harness, _: SignIn) {}
-    fn inspect<'a>(&'a self, harness: Harness, sign_in: &'a SignIn) -> Reply<'a, Inspected> {
+    fn set_profile(&self, _: ProfileId, _: Harness, _: SignInSpec) {}
+    fn inspect<'a>(&'a self, harness: Harness, sign_in: &'a SignInSpec) -> Reply<'a, Inspected> {
         let model = Model {
             id: "big-1".into(),
             name: "Big".into(),
@@ -274,14 +309,29 @@ impl Launcher for Echoes {
     }
 }
 
+impl Runtime for Echoes {
+    fn start_session(&self, _: StartSession) -> Reply<'_, StartResult> {
+        echo()
+    }
+    fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript> {
+        Box::pin(async move { Ok(local::start_script(spec)) })
+    }
+    fn stop_processes<'a>(&'a self, _: &'a [ThreadId], _: Option<ProgramMatch>) -> Reply<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn memory(&self) -> Reply<'_, BTreeMap<ThreadId, u64>> {
+        Box::pin(async { Ok(BTreeMap::new()) })
+    }
+}
+
 #[derive(Default)]
 struct Stocked(Mutex<install::Agents>);
 
-impl Launcher for Stocked {
-    fn launch(&self, _: Launch) -> Reply<'_, Running, NotStarted> {
-        echo()
+impl Catalog for Stocked {
+    fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted> {
+        prepare_echo(launch)
     }
-    fn set_profile(&self, _: ProfileId, _: Harness, _: SignIn) {}
+    fn set_profile(&self, _: ProfileId, _: Harness, _: SignInSpec) {}
     fn agents(&self) -> Option<install::Agents> {
         Some(self.0.lock().unwrap().clone())
     }
@@ -289,7 +339,7 @@ impl Launcher for Stocked {
         self.0.lock().unwrap().installed.insert(harness);
         Box::pin(async { Ok(()) })
     }
-    fn inspect<'a>(&'a self, harness: Harness, sign_in: &'a SignIn) -> Reply<'a, Inspected> {
+    fn inspect<'a>(&'a self, harness: Harness, sign_in: &'a SignInSpec) -> Reply<'a, Inspected> {
         assert!(self.0.lock().unwrap().installed.contains(&harness));
         if sign_in.as_it_is {
             return Box::pin(async { Ok((None, vec![])) });
@@ -309,18 +359,34 @@ impl Launcher for Stocked {
     }
 }
 
+impl Runtime for Stocked {
+    fn start_session(&self, _: StartSession) -> Reply<'_, StartResult> {
+        echo()
+    }
+    fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript> {
+        Box::pin(async move { Ok(local::start_script(spec)) })
+    }
+    fn stop_processes<'a>(&'a self, _: &'a [ThreadId], _: Option<ProgramMatch>) -> Reply<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn memory(&self) -> Reply<'_, BTreeMap<ThreadId, u64>> {
+        Box::pin(async { Ok(BTreeMap::new()) })
+    }
+}
+
 #[tokio::test]
 async fn a_computer_has_only_the_agents_you_use() {
     let dir = meh_testing::Folder::new();
     let launcher = Arc::new(Stocked::default());
     let open = || {
         let store = Store::open(&dir.join("threads.db")).unwrap();
-        let worker = Worker::start(store, launcher.clone()).unwrap();
+        let worker = Worker::start(store, launcher.clone(), launcher.clone()).unwrap();
         Desk::new(
             DeviceId::made_at(1),
             Home(dir.to_path_buf()),
             dir.join("user"),
             worker,
+            launcher.clone(),
             launcher.clone(),
         )
         .unwrap()
@@ -496,8 +562,8 @@ impl Net {
         std::fs::create_dir_all(&user).unwrap();
         let store = Store::open(&home.join("threads.db")).unwrap();
         let launcher = self.echoes.clone();
-        let worker = Worker::start(store, launcher.clone()).unwrap();
-        Desk::new(own, Home(home), user, worker, launcher).unwrap()
+        let worker = Worker::start(store, launcher.clone(), launcher.clone()).unwrap();
+        Desk::new(own, Home(home), user, worker, launcher.clone(), launcher).unwrap()
     }
 
     fn own_desk(&self) -> Desk {

@@ -35,7 +35,7 @@ impl Actor {
         let shared = &self.shared;
         shared.without_account.lock().unwrap().insert(self.thread);
         let is_ready = shared.knows_accounts.load(Ordering::SeqCst)
-            || shared.launcher.is_ready(self.summary.profile);
+            || shared.catalog.is_ready(self.summary.profile);
         if is_ready {
             shared.without_account.lock().unwrap().remove(&self.thread);
         }

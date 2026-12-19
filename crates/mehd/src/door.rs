@@ -1,6 +1,5 @@
 use crate::{
-    adapter::{Host, Work},
-    mcp::Refusal,
+    adapter::Work,
     problem::{self, Problem},
     processes::{self, Environment},
 };
@@ -48,6 +47,8 @@ pub struct Door {
 }
 
 pub type Owner = Arc<dyn Fn(String, Value) -> Work<Result<Value, String>> + Send + Sync>;
+pub type AgentDoor =
+    Arc<dyn Fn(ThreadId, String, Value) -> Work<Result<Value, String>> + Send + Sync>;
 
 impl Door {
     pub fn new(dir: &Path, program: PathBuf) -> Arc<Self> {
@@ -79,7 +80,7 @@ impl Door {
         all
     }
 
-    pub async fn open(self: Arc<Self>, host: Arc<dyn Host>, owner: Owner) -> io::Result<()> {
+    pub async fn open(self: Arc<Self>, agent: Option<AgentDoor>, owner: Owner) -> io::Result<()> {
         if let Some(dir) = self.socket.parent() {
             std::fs::create_dir_all(dir)?;
             std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
@@ -106,8 +107,8 @@ impl Door {
             loop {
                 match listener.accept().await {
                     Ok((stream, _)) => {
-                        let (door, host, owner) = (self.clone(), host.clone(), owner.clone());
-                        tokio::spawn(async move { door.serve(stream, host, owner).await });
+                        let (door, agent, owner) = (self.clone(), agent.clone(), owner.clone());
+                        tokio::spawn(async move { door.serve(stream, agent, owner).await });
                     }
                     Err(_) => tokio::time::sleep(Duration::from_millis(200)).await,
                 }
@@ -116,14 +117,14 @@ impl Door {
         Ok(())
     }
 
-    async fn serve(&self, stream: UnixStream, host: Arc<dyn Host>, owner: Owner) {
+    async fn serve(&self, stream: UnixStream, agent: Option<AgentDoor>, owner: Owner) {
         let (reader, mut writer) = stream.into_split();
         let mut reader = BufReader::new(reader).take(LARGEST);
         let mut line = String::new();
         if !matches!(reader.read_line(&mut line).await, Ok(n) if n > 0) {
             return;
         }
-        let work = self.answer(&line, host, owner);
+        let work = self.answer(&line, agent, owner);
         let mut rest = String::new();
         let reply = tokio::select! {
             reply = work => reply,
@@ -134,11 +135,11 @@ impl Door {
         let _ = writer.write_all(&reply).await;
     }
 
-    async fn answer(&self, line: &str, host: Arc<dyn Host>, owner: Owner) -> Reply {
+    async fn answer(&self, line: &str, agent: Option<AgentDoor>, owner: Owner) -> Reply {
         let Ask {
             key,
             method,
-            mut params,
+            params,
         } = match serde_json::from_str(line) {
             Ok(ask) => ask,
             Err(error) => return Reply::Error(error.to_string()),
@@ -151,30 +152,12 @@ impl Door {
         let Some(thread) = self.keys.lock().unwrap().get(&key).copied() else {
             return Reply::Error("that thread's key isn't valid any more".to_owned());
         };
-        match method.as_str() {
-            "tools" => Reply::Ok(host.tools()),
-            "instructions" => Reply::Ok(host.instructions(thread).into()),
-            "call" => {
-                let name = params["name"].as_str().unwrap_or_default().to_owned();
-                Reply::Ok(host.call(thread, name, params["arguments"].take()).await)
-            }
-            "server" => {
-                let [name, method] = ["name", "method"]
-                    .map(|key| params[key].as_str().unwrap_or_default().to_owned());
-                let asked = host.ask_server(thread, name, method, params["params"].take());
-                Reply::Ok(match asked.await {
-                    Ok(result) => json!({"result": result}),
-                    Err(Refusal { code, message, .. }) => {
-                        json!({"error": {"code": code, "message": message}})
-                    }
-                })
-            }
-            "tool_done" => {
-                host.tool_done(thread).await;
-                Reply::Ok(Value::Null)
-            }
-            _ => Reply::Error(format!("mehd has no method called {method}")),
-        }
+        let Some(agent) = agent else {
+            return Reply::Error(format!("mehd has no method called {method}"));
+        };
+        agent(thread, method, params)
+            .await
+            .map_or_else(Reply::Error, Reply::Ok)
     }
 }
 
@@ -235,27 +218,21 @@ pub fn not_running() -> Problem {
 mod tests {
     use super::*;
 
-    struct Which;
-
-    impl Host for Which {
-        fn tools(&self) -> Value {
-            json!([])
-        }
-        fn call(&self, thread: ThreadId, name: String, _: Value) -> Work<Value> {
-            Box::pin(async move { json!([thread, name]) })
-        }
-        fn tool_done(&self, _: ThreadId) -> Work<()> {
-            Box::pin(async {})
-        }
-    }
-
     #[tokio::test]
     async fn a_key_speaks_for_its_own_thread_only() {
         let dir = meh_testing::Folder::new();
         let door = Door::new(&dir, "/opt/meh/meh".into());
+        let agent: AgentDoor = Arc::new(|thread, method, params| {
+            Box::pin(async move {
+                match method.as_str() {
+                    "call" => Ok(json!([thread, params["name"]])),
+                    _ => Err(format!("unknown {method}")),
+                }
+            })
+        });
         let owner: Owner = Arc::new(|method, _| Box::pin(async move { Ok(json!(method)) }));
         door.clone()
-            .open(Arc::new(Which), owner.clone())
+            .open(Some(agent.clone()), owner.clone())
             .await
             .unwrap();
         let mode = std::fs::metadata(door.socket())
@@ -281,9 +258,7 @@ mod tests {
         assert!(stranger.is_err());
         assert_eq!(person.unwrap(), "status");
 
-        let second = Door::new(&dir, "meh".into())
-            .open(Arc::new(Which), owner)
-            .await;
+        let second = Door::new(&dir, "meh".into()).open(Some(agent), owner).await;
         assert!(second.is_err(), "two can't run at once");
     }
 

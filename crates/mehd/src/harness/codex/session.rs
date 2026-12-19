@@ -2,16 +2,17 @@ use super::{
     terms,
     translator::{CAPABILITIES, Translator},
 };
-use crate::adapter::{
-    self, Agent, Asks, Capabilities, ItsSkills, Known, NotSent, NotStarted, Output, Reply, SignIn,
-    skills::as_it_reads_them, terms::unlisted_setting,
-};
 use crate::{
+    adapter::{
+        self, Asks, ItsSkills, Known, NotStarted, Output, Reply, skills::as_it_reads_them,
+        terms::unlisted_setting,
+    },
+    harness::LiveAgent,
     now_ms,
     process::Process,
     processes::Environment,
     rpc::{self, INVALID, INVALID_PARAMS, Incoming, Peer, RpcError},
-    search_path,
+    runner::{Capabilities, NotSent, SignInSpec},
 };
 use meh_proto::{
     content::{Block, Data},
@@ -193,7 +194,6 @@ pub struct Session {
     peer: Peer,
     thread: String,
     folder: PathBuf,
-    choice: ModelChoice,
     state: Arc<Mutex<State>>,
     outputs: mpsc::WeakUnboundedSender<Output>,
 }
@@ -237,9 +237,14 @@ impl Meh<'_> {
     }
 }
 
-pub async fn vouch(program: &Path, sign_in: &SignIn, meh: &Meh<'_>) -> Result<Vec<String>> {
+pub async fn vouch(
+    program: &Path,
+    sign_in: &SignInSpec,
+    meh: &Meh<'_>,
+    path: Option<&str>,
+) -> Result<Vec<String>> {
     let here = std::env::temp_dir();
-    let mut child = spawn(program, sign_in, &here, Some(meh), &[])?;
+    let mut child = spawn(program, sign_in, &here, Some(meh), &[], path)?;
     let pipes = child.stdout.take().zip(child.stdin.take());
     let (stdout, stdin) = pipes.ok_or(SessionError::Unexpected("no pipes"))?;
     let _process = Process::new(child);
@@ -262,10 +267,11 @@ fn trusted(listed: &Value) -> String {
 
 pub fn spawn(
     program: &Path,
-    sign_in: &SignIn,
+    sign_in: &SignInSpec,
     folder: &Path,
     meh: Option<&Meh<'_>>,
     more: &[String],
+    path: Option<&str>,
 ) -> std::io::Result<Child> {
     let mut settings = meh.map(Meh::hooks).unwrap_or_default();
     settings.extend_from_slice(more);
@@ -281,7 +287,7 @@ pub fn spawn(
     command
         .arg("app-server")
         .args(settings)
-        .envs(search_path::latest())
+        .envs(path.map(|path| ("PATH", path)))
         .envs(meh.map(|meh| &meh.environment).into_iter().flatten())
         .current_dir(folder)
         .stdin(Stdio::piped())
@@ -355,7 +361,7 @@ pub fn server_name(as_codex_knows_it: &str) -> &str {
     name.unwrap_or(as_codex_knows_it)
 }
 
-pub async fn account(peer: &Peer, sign_in: &SignIn) -> Result<Option<Account>> {
+pub async fn account(peer: &Peer, sign_in: &SignInSpec) -> Result<Option<Account>> {
     let reply = peer.request("account/read", json!({})).await?;
     Ok(read_account(&reply["account"], sign_in.as_it_is))
 }
@@ -602,7 +608,6 @@ impl Session {
             peer,
             thread: thread.to_owned(),
             folder: options.folder,
-            choice: options.choice,
             state,
             outputs: pump.outputs.downgrade(),
         };
@@ -612,10 +617,6 @@ impl Session {
 
     pub fn id(&self) -> &str {
         &self.thread
-    }
-
-    pub fn choose(&mut self, choice: ModelChoice) {
-        self.choice = choice;
     }
 
     pub fn its_skills(&self) -> ItsSkills {
@@ -632,12 +633,17 @@ impl Session {
         input(&content.await)
     }
 
-    pub async fn send(&self, handover: &str, content: &[Block]) -> Result<()> {
+    pub async fn send(
+        &self,
+        handover: &str,
+        content: &[Block],
+        choice: &ModelChoice,
+    ) -> Result<()> {
         let params = json!({
             "threadId": self.thread,
             "input": self.input(content).await,
-            "model": self.choice.model,
-            "effort": self.choice.effort,
+            "model": choice.model,
+            "effort": choice.effort,
             "clientUserMessageId": handover,
         });
         let reply = self.hands(handover, None, "turn/start", params).await?;
@@ -739,7 +745,7 @@ pub struct Codex {
     pub process: Process,
 }
 
-impl Agent for Codex {
+impl LiveAgent for Codex {
     fn skills(&self) -> Option<ItsSkills> {
         Some(self.session.its_skills())
     }
@@ -753,13 +759,12 @@ impl Agent for Codex {
     }
 
     fn send<'a>(
-        &'a mut self,
+        &'a self,
         handover: &'a str,
         content: &'a [Block],
         choice: &'a ModelChoice,
     ) -> Reply<'a, (), NotSent> {
-        self.session.choose(choice.clone());
-        Box::pin(async { Ok(self.session.send(handover, content).await?) })
+        Box::pin(async { Ok(self.session.send(handover, content, choice).await?) })
     }
 
     fn steer<'a>(&'a self, handover: &'a str, content: &'a [Block]) -> Reply<'a, (), NotSent> {
@@ -1058,6 +1063,13 @@ mod tests {
         );
     }
 
+    fn default_choice() -> ModelChoice {
+        ModelChoice {
+            model: "gpt-5.5".into(),
+            effort: Some("high".into()),
+        }
+    }
+
     #[tokio::test]
     async fn sends_steers_and_interrupts_the_running_turn() {
         let (session, mut outputs, mut fake, _) = start(Some("main")).await;
@@ -1067,8 +1079,9 @@ mod tests {
         ));
 
         let hello = [Block::text("hello")];
+        let choice = default_choice();
         let (sent, params) = tokio::join!(
-            session.send("h-1", &hello),
+            session.send("h-1", &hello, &choice),
             fake.serve("turn/start", json!({"turn": {"id": "t1"}}))
         );
         sent.unwrap();
@@ -1112,9 +1125,10 @@ mod tests {
     async fn codex_names_what_it_read_and_hands_back_what_it_didnt() {
         let (session, mut outputs, mut fake, _) = start(None).await;
         let hello = [Block::text("hello")];
+        let choice = default_choice();
         let begins = json!({"turn": {"id": "t1"}});
         let (sent, params) = tokio::join!(
-            session.send("h-1", &hello),
+            session.send("h-1", &hello, &choice),
             fake.serve("turn/start", begins)
         );
         sent.unwrap();
@@ -1225,6 +1239,7 @@ mod tests {
     async fn a_turn_that_ends_before_its_reply_is_not_left_running() {
         let (session, mut outputs, mut fake, _) = start(None).await;
         let hello = [Block::text("hello")];
+        let choice = default_choice();
         let serve = async {
             let request = fake.next().await;
             fake.say(turn("turn/started", "inProgress")).await;
@@ -1234,7 +1249,7 @@ mod tests {
             fake.say(json!({"id": request["id"], "result": {"turn": {"id": "t1"}}}))
                 .await;
         };
-        let (sent, ()) = tokio::join!(session.send("h-1", &hello), serve);
+        let (sent, ()) = tokio::join!(session.send("h-1", &hello, &choice), serve);
         sent.unwrap();
         assert!(matches!(
             session.interrupt().await,
@@ -1298,6 +1313,7 @@ mod tests {
         let failed = async |reply: Option<(i64, &str)>| {
             let (session, _outputs, mut fake, _) = start(None).await;
             let hello = [Block::text("hello")];
+            let choice = default_choice();
             let serve = async {
                 let request = fake.next().await;
                 if let Some((code, message)) = reply {
@@ -1308,7 +1324,7 @@ mod tests {
                 drop(fake);
                 None
             };
-            let (sent, _still_there) = tokio::join!(session.send("h-1", &hello), serve);
+            let (sent, _still_there) = tokio::join!(session.send("h-1", &hello, &choice), serve);
             NotSent::from(sent.unwrap_err())
         };
         let refused = failed(Some((INVALID, "no such model"))).await;
@@ -1320,7 +1336,9 @@ mod tests {
         let (session, mut outputs, fake, _) = start(None).await;
         drop(fake);
         assert_eq!(outputs.recv().await, None);
-        let sent = session.send("h-1", &[Block::text("hello")]).await;
+        let sent = session
+            .send("h-1", &[Block::text("hello")], &default_choice())
+            .await;
         assert_eq!(NotSent::from(sent.unwrap_err()), NotSent::Stopped);
     }
 
@@ -1372,7 +1390,12 @@ mod tests {
         let (session, mut outputs, fake, _) = start(None).await;
         drop(fake);
         assert_eq!(meh_testing::soon(outputs.recv()).await, None);
-        assert!(session.send("h-1", &[Block::text("hello")]).await.is_err());
+        assert!(
+            session
+                .send("h-1", &[Block::text("hello")], &default_choice())
+                .await
+                .is_err()
+        );
     }
 
     #[test]

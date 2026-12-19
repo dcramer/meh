@@ -73,7 +73,7 @@ impl Desk {
             return Ok(());
         };
         let profile = worker.summary(thread).map_err(say)?.profile;
-        let title = self.launcher().title(profile, &asked).await?;
+        let title = self.catalog().title(profile, &asked).await?;
         worker.suggest_title(thread, title).await.map_err(say)
     }
 }

@@ -1,7 +1,7 @@
 use super::*;
 use meh_proto::ui::Tab;
 use mehd::{
-    adapter::Host as _,
+    runner::SessionSetup as _,
     worker::{Cleanup, OnUnsaved},
 };
 use std::{fs, time::SystemTime};

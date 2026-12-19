@@ -6,9 +6,10 @@ pub mod pull_requests;
 mod slots;
 
 use crate::{
-    adapter::{ItsSkills, Launcher},
+    adapter::{Catalog, ItsSkills},
     aside::Aside,
     log_error, now_ms,
+    runner::Runtime,
     store::{
         Local, Store, StoreError,
         connector_calls::Called,
@@ -285,9 +286,11 @@ struct Shared {
     slots: Slots,
     rests_after: Duration,
     name: Mutex<String>,
-    launcher: Arc<dyn Launcher>,
+    catalog: Arc<dyn Catalog>,
+    runtime: Arc<dyn Runtime>,
     updates: broadcast::Sender<Update>,
     traces: Mutex<HashMap<ThreadId, String>>,
+    tool_dones: Mutex<HashMap<ThreadId, u64>>,
     signed_out: Mutex<HashSet<ProfileId>>,
     sign_ins: Mutex<HashMap<ProfileId, u64>>,
     starting: Mutex<HashMap<ThreadId, Weak<tokio::sync::Mutex<()>>>>,
@@ -299,6 +302,9 @@ struct Shared {
 }
 
 impl Shared {
+    fn tool_done_counted(&self, thread: ThreadId) {
+        *self.tool_dones.lock().unwrap().entry(thread).or_default() += 1;
+    }
     fn tell(&self, told: Option<Told>) {
         match told {
             Some(Told::Here { parent, .. }) => self.look_again(parent),
@@ -370,16 +376,25 @@ pub struct Worker {
 }
 
 impl Worker {
-    pub fn start(store: Store, launcher: Arc<dyn Launcher>) -> Result<Self> {
+    pub fn start(
+        store: Store,
+        catalog: Arc<dyn Catalog>,
+        runtime: Arc<dyn Runtime>,
+    ) -> Result<Self> {
         let most = store.setting(MOST_TURNS)?;
         let limits = Limits {
             turns: turns_here(most),
             ..Limits::default()
         };
-        Self::start_with(store, launcher, limits)
+        Self::start_with(store, catalog, runtime, limits)
     }
 
-    pub fn start_with(store: Store, launcher: Arc<dyn Launcher>, limits: Limits) -> Result<Self> {
+    pub fn start_with(
+        store: Store,
+        catalog: Arc<dyn Catalog>,
+        runtime: Arc<dyn Runtime>,
+        limits: Limits,
+    ) -> Result<Self> {
         let (updates, _) = broadcast::channel(1024);
         let threads = store.all()?;
         let running = Arc::<Threads>::default();
@@ -388,9 +403,11 @@ impl Worker {
             slots: Slots::new(limits.turns),
             rests_after: limits.rests_after,
             name: Mutex::new("this device".to_owned()),
-            launcher,
+            catalog,
+            runtime,
             updates,
             traces: Mutex::default(),
+            tool_dones: Mutex::default(),
             signed_out: Mutex::default(),
             sign_ins: Mutex::default(),
             starting: Mutex::default(),
@@ -504,6 +521,16 @@ impl Worker {
 
     pub fn traceparent(&self, thread: ThreadId) -> Option<String> {
         self.shared.traces.lock().unwrap().get(&thread).cloned()
+    }
+
+    pub fn tool_done_count(&self, thread: ThreadId) -> u64 {
+        self.shared
+            .tool_dones
+            .lock()
+            .unwrap()
+            .get(&thread)
+            .copied()
+            .unwrap_or_default()
     }
 
     pub fn updates(&self) -> broadcast::Receiver<Update> {

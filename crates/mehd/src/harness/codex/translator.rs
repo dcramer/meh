@@ -1,5 +1,8 @@
 use super::session;
-use crate::adapter::{Capabilities, Output, retrying};
+use crate::{
+    adapter::{Output, retrying},
+    runner::Capabilities,
+};
 use meh_proto::{
     content::Block,
     event::{

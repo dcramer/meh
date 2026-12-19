@@ -1,6 +1,6 @@
 use crate::{
-    adapter::Cloud,
     harness::{AlsoTakes, one_that_takes},
+    runner::Cloud,
 };
 use meh_link::shared::{Connector, McpServer, Profile, Project};
 use meh_proto::{

@@ -9,7 +9,7 @@ use meh_proto::{
     id::ThreadId,
     profile::Harness,
 };
-use mehd::{adapter::Launcher, worker::Worker};
+use mehd::{adapter::Catalog, worker::Worker};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 

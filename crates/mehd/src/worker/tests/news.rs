@@ -133,7 +133,8 @@ async fn news_owed_when_mehd_starts_on_a_full_disk_is_told_once_theres_room() {
     drop(db);
     let store = Store::open(&path).unwrap();
     store.fill();
-    bench.worker = Worker::start(store, Arc::new(bench.fake.clone())).unwrap();
+    let fake = Arc::new(bench.fake.clone());
+    bench.worker = Worker::start(store, fake.clone(), fake).unwrap();
     bench.worker.settled().await;
     assert_eq!(bench.times(parent, is_news), 1, "there's no room");
     let store = &bench.worker.shared.store;
@@ -149,18 +150,18 @@ struct LocksUp {
     lock: Mutex<Option<Connection>>,
 }
 
-impl Launcher for LocksUp {
-    fn launch(&self, launch: Launch) -> Reply<'_, Running, NotStarted> {
+impl Catalog for LocksUp {
+    fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted> {
         if !self.is_on.load(Ordering::SeqCst) {
-            return self.fake.launch(launch);
+            return self.fake.prepare(launch);
         }
         let db = Connection::open(&self.path).unwrap();
         db.execute_batch("BEGIN IMMEDIATE").unwrap();
         *self.lock.lock().unwrap() = Some(db);
         Box::pin(async { Err("It can't start".to_owned().into()) })
     }
-    fn set_profile(&self, _: ProfileId, _: Harness, _: SignIn) {}
-    fn inspect<'a>(&'a self, _: Harness, _: &'a SignIn) -> Reply<'a, Inspected> {
+    fn set_profile(&self, _: ProfileId, _: Harness, _: SignInSpec) {}
+    fn inspect<'a>(&'a self, _: Harness, _: &'a SignInSpec) -> Reply<'a, Inspected> {
         Box::pin(async { Ok((None, vec![])) })
     }
     fn sign_in(
@@ -169,6 +170,25 @@ impl Launcher for LocksUp {
         _: Option<&Path>,
     ) -> std::result::Result<crate::adapter::Command, String> {
         Err("nothing to sign in to".into())
+    }
+}
+
+impl Runtime for LocksUp {
+    fn start_session(&self, spec: StartSession) -> Reply<'_, StartResult> {
+        self.fake.start_session(spec)
+    }
+    fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript> {
+        self.fake.start_script(spec)
+    }
+    fn stop_processes<'a>(
+        &'a self,
+        threads: &'a [ThreadId],
+        program_match: Option<ProgramMatch>,
+    ) -> Reply<'a, ()> {
+        self.fake.stop_processes(threads, program_match)
+    }
+    fn memory(&self) -> Reply<'_, BTreeMap<ThreadId, u64>> {
+        self.fake.memory()
     }
 }
 
@@ -185,7 +205,7 @@ async fn news_an_agent_never_got_comes_back_when_the_database_was_locked() {
     });
     let store = Store::open(&path).unwrap();
     store.gives_up_on_locks();
-    bench.worker = Worker::start(store, launcher.clone()).unwrap();
+    bench.worker = Worker::start(store, launcher.clone(), launcher.clone()).unwrap();
     bench.updates = bench.worker.updates();
     bench.worker.put_news(far_news(thread), None).unwrap();
     bench.until(is_news).await;
@@ -404,7 +424,8 @@ async fn what_an_agent_heard_while_the_database_was_locked_is_noted_later() {
     let path = bench.dir.join("threads.db");
     let store = Store::open(&path).unwrap();
     store.gives_up_on_locks();
-    bench.worker = Worker::start(store, Arc::new(bench.fake.clone())).unwrap();
+    let fake = Arc::new(bench.fake.clone());
+    bench.worker = Worker::start(store, fake.clone(), fake).unwrap();
     bench.updates = bench.worker.updates();
     bench.worker.put_news(far_news(thread), None).unwrap();
     bench.until(is_news).await;
@@ -498,7 +519,8 @@ async fn news_an_agent_refused_isnt_heard_because_more_happened_while_it_couldnt
     let path = bench.dir.join("threads.db");
     let store = Store::open(&path).unwrap();
     store.gives_up_on_locks();
-    bench.worker = Worker::start(store, Arc::new(bench.fake.clone())).unwrap();
+    let fake = Arc::new(bench.fake.clone());
+    bench.worker = Worker::start(store, fake.clone(), fake).unwrap();
     bench.updates = bench.worker.updates();
     bench.say_as_a_person(thread, "two").await;
     bench.started().await;

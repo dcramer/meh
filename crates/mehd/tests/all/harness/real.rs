@@ -1,6 +1,6 @@
 use super::{bench::Bench, work::does_its_work};
 use meh_proto::profile::{Harness, Model};
-use mehd::adapter::{Launcher, SignIn};
+use mehd::{adapter::Catalog, runner::SignInSpec};
 
 fn small(model: &&Model) -> bool {
     let sizes = ["haiku", "luna", "mini"];
@@ -10,7 +10,7 @@ fn small(model: &&Model) -> bool {
 async fn works_on_your_account(harness: Harness) {
     let mut bench = Bench::on_your_account(harness).await;
     let (agents, worker) = bench.start();
-    let found = agents.inspect(harness, &SignIn::default()).await;
+    let found = agents.inspect(harness, &SignInSpec::default()).await;
     drop((worker, agents));
     let (account, models) = found.unwrap();
     assert!(account.is_some(), "not signed in");

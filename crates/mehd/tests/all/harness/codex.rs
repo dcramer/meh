@@ -10,7 +10,7 @@ use meh_proto::{
     profile::Harness,
 };
 use mehd::{
-    adapter::{Launcher, Looks},
+    adapter::{Catalog, Looks},
     tools::definitions::INSTRUCTIONS,
     worker::Update,
 };
@@ -104,8 +104,11 @@ async fn try_with(plan: bool) {
         last.contains(&format!("port {port}")),
         "the thread's port reached its commands"
     );
-    let done = calls.iter().filter(|(_, name, _)| name == "tool_done");
-    assert_eq!(done.count(), 3, "the hook says when a tool is done");
+    assert_eq!(
+        worker.tool_done_count(thread),
+        3,
+        "the hook says when a tool is done"
+    );
     assert!(
         last.contains("Noted for the person."),
         "the tool's answer came back"

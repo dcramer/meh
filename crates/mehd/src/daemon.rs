@@ -12,7 +12,9 @@ use crate::{
     moving::{self, moving_out, stepping_in},
     now_ms,
     panics::{self, keep},
-    pc, ports, processes, search_path,
+    pc, ports,
+    runner::{Runtime, local::LocalRunner},
+    search_path,
     store::Store,
     tools::Tools,
     update::{
@@ -70,12 +72,25 @@ impl Daemon {
         let tools = Tools::new();
         let programs = install::programs(&home);
         let installer = programs.installer.clone();
-        let agents = Arc::new(Agents::new(programs, Arc::new(tools.clone()), door.clone()));
+        let runtime = Arc::new(LocalRunner::new(Arc::new(tools.clone()), door.clone()));
+        let agents = Arc::new(Agents::new(
+            programs,
+            Arc::new(tools.clone()),
+            door.clone(),
+            runtime.clone(),
+        ));
         let store = Store::open(&home.0.join("threads.db"))?;
         let threads: Vec<_> = store.all()?.into_keys().collect();
-        meh_telemetry::blocking(move || processes::stop_all(&threads)).await?;
-        let worker = Worker::start(store, agents.clone())?;
-        let desk = Desk::new(config.device, home.clone(), home_folder(), worker, agents)?;
+        let _ = runtime.stop_processes(&threads, None).await;
+        let worker = Worker::start(store, agents.clone(), runtime.clone())?;
+        let desk = Desk::new(
+            config.device,
+            home.clone(),
+            home_folder(),
+            worker,
+            agents,
+            runtime.clone(),
+        )?;
         tools.connect(desk.clone());
 
         let hosts = matches!(config.role, Role::Gateway { .. });
@@ -108,7 +123,7 @@ impl Daemon {
             gateway.clone(),
             listening.clone(),
         );
-        door.open(Arc::new(tools), owner).await?;
+        door.open(Some(runtime.agent_door()), owner).await?;
         std::fs::write(home.0.join("run/mehd.pid"), std::process::id().to_string())?;
 
         let updates = desk.updates().clone();
@@ -359,7 +374,7 @@ impl Daemon {
         self.desk.worker().stop().await;
         self.desk.proxy().stop().await;
         let threads = self.desk.worker().threads();
-        let _ = meh_telemetry::blocking(move || processes::stop_all(&threads)).await;
+        let _ = self.desk.runtime().stop_processes(&threads, None).await;
     }
 }
 

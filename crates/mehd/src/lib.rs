@@ -38,6 +38,7 @@ mod process;
 mod processes;
 mod proxy;
 mod rpc;
+pub mod runner;
 mod scratch;
 mod screens;
 pub mod search_path;

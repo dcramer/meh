@@ -224,7 +224,7 @@ impl Desk {
             folder: folder.unwrap_or_else(|| self.0.home.0.clone()),
             packs: self.packs(of.project).await,
         };
-        self.0.launcher.skills(&looks).await
+        self.0.catalog.skills(&looks).await
     }
 
     pub(super) async fn list_skills(&self, of: for_worker::Skills) -> Result<Vec<Skill>, String> {

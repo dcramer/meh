@@ -127,7 +127,8 @@ async fn only_what_may_start_a_held_thread_does_and_the_rest_is_heard_after_it()
 async fn a_thread_in_line_can_be_stopped_and_what_would_start_it_waits() {
     let mut bench = Bench::new();
     let store = Store::open(&bench.dir.join("threads.db")).unwrap();
-    bench.worker = Worker::start_with(store, Arc::new(bench.fake.clone()), one_turn()).unwrap();
+    let fake = Arc::new(bench.fake.clone());
+    bench.worker = Worker::start_with(store, fake.clone(), fake, one_turn()).unwrap();
     bench.updates = bench.worker.updates();
     bench.thread("one").await;
     bench.started().await;
@@ -160,7 +161,8 @@ async fn a_thread_in_line_can_be_stopped_and_what_would_start_it_waits() {
 async fn stopping_a_thread_thats_about_to_start_tells_its_parent_once() {
     let mut bench = Bench::new();
     let store = Store::open(&bench.dir.join("threads.db")).unwrap();
-    bench.worker = Worker::start_with(store, Arc::new(bench.fake.clone()), one_turn()).unwrap();
+    let fake = Arc::new(bench.fake.clone());
+    bench.worker = Worker::start_with(store, fake.clone(), fake, one_turn()).unwrap();
     bench.updates = bench.worker.updates();
     let parent = bench.idle_thread().await;
     bench.thread("another").await;
@@ -191,7 +193,8 @@ async fn stopping_a_thread_thats_about_to_start_tells_its_parent_once() {
 async fn stopping_ends_the_background_and_holds_what_was_about_to_start() {
     let mut bench = Bench::new();
     let store = Store::open(&bench.dir.join("threads.db")).unwrap();
-    bench.worker = Worker::start_with(store, Arc::new(bench.fake.clone()), one_turn()).unwrap();
+    let fake = Arc::new(bench.fake.clone());
+    bench.worker = Worker::start_with(store, fake.clone(), fake, one_turn()).unwrap();
     bench.updates = bench.worker.updates();
     let thread = leaves_tests_running(&mut bench).await;
     let hold = Hold::new(&bench.worker, 100);
@@ -488,7 +491,8 @@ async fn a_message_past_the_limit_doesnt_keep_the_last_turn_from_going_on() {
 async fn a_stop_before_a_turn_doesnt_keep_a_later_one_from_carrying_on() {
     let mut bench = Bench::new();
     let store = Store::open(&bench.dir.join("threads.db")).unwrap();
-    bench.worker = Worker::start_with(store, Arc::new(bench.fake.clone()), one_turn()).unwrap();
+    let fake = Arc::new(bench.fake.clone());
+    bench.worker = Worker::start_with(store, fake.clone(), fake, one_turn()).unwrap();
     bench.updates = bench.worker.updates();
     bench.thread("one").await;
     bench.started().await;

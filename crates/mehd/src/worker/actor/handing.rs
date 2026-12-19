@@ -4,8 +4,9 @@ use super::{
     writing::{didnt_get, failed},
 };
 use crate::{
-    adapter::{NotSent, new_uuid},
+    adapter::new_uuid,
     notes::note,
+    runner::{CloseOutcome, CloseWhen, NotSent},
     store::{
         Change, Local, StoreError,
         inbox::{Body, Id, Item, ItemChange, NewItem, PAST, past},
@@ -141,12 +142,16 @@ impl Actor {
             return;
         }
         if !self.summary.as_stored().running && self.agent_is_outdated() {
-            self.close_agent().await;
-            self.catch_up().await;
-            if !self.summary.as_stored().running && self.unsaved.is_none() {
-                self.leave_agent(Change::default());
+            match self.close_agent(CloseWhen::MakeWay).await {
+                CloseOutcome::Busy => {}
+                CloseOutcome::Closed | CloseOutcome::NotFound => {
+                    self.catch_up().await;
+                    if !self.summary.as_stored().running && self.unsaved.is_none() {
+                        self.leave_agent(Change::default());
+                    }
+                    return self.look_soon(false);
+                }
             }
-            return self.look_soon(false);
         }
         let going = Going::new(items, false);
         if self.process.is_gone() {
@@ -176,11 +181,11 @@ impl Actor {
             return;
         }
         let content = self.content_of(&going, 0);
-        let Some(agent) = self.process.agent() else {
+        let Some(session) = self.process.session() else {
             return;
         };
         let sent = match &content {
-            Ok(content) => agent.steer(&handover, content).await,
+            Ok(content) => session.steer(&handover, content).await,
             Err(error) => Err(NotSent::Refused(error.to_string())),
         };
         let change = match sent {
@@ -252,10 +257,10 @@ impl Actor {
                 Err(error) => break Err(NotSent::Refused(error.to_string())),
             };
             content.splice(0..0, so_far.as_deref().map(note));
-            let Some(agent) = self.process.agent_mut() else {
+            let Some(session) = self.process.session() else {
                 return;
             };
-            match agent.send(&handover, &content, &choice).await {
+            match session.send(&handover, &content, &choice).await {
                 Err(NotSent::Never(why)) if going.make_smaller(&why) => {
                     self.happened(Change {
                         items: going.back().into_iter().collect(),
@@ -320,7 +325,7 @@ impl Actor {
         has_a_past: bool,
         handover: &str,
     ) -> bool {
-        let session = self.process.agent().map(|agent| agent.session());
+        let session = self.process.session_id();
         let mut change = Change::default();
         let mut ids = going.ids();
         if local.session.is_none() {
@@ -358,10 +363,11 @@ impl Actor {
             first.leave_session();
         }
         let (first, anew) = (self.how_to_launch(&first), self.how_to_launch(&anew));
-        let launcher = self.shared.launcher.clone();
+        let catalog = self.shared.catalog.clone();
+        let runtime = self.shared.runtime.clone();
         let _in_its_turn = self.traced.span().entered();
         self.tried_sign_in = self.newest_sign_in();
-        self.process.launch(launcher, first, anew);
+        self.process.launch(catalog, runtime, first, anew);
     }
 
     pub(super) fn died_before_it_was_told(&mut self, error: Option<String>) {
@@ -425,7 +431,7 @@ impl Actor {
     }
 
     fn words_of(&self, items: &[Item], going: &Going) -> Vec<String> {
-        let harness = self.shared.launcher.harness(self.summary.profile);
+        let harness = self.shared.catalog.harness(self.summary.profile);
         let words = items.iter().map(|item| {
             let mut words = item.words(harness);
             if matches!(item.body, Body::GoOn { .. }) {
@@ -462,7 +468,7 @@ impl Actor {
     }
 
     pub(super) fn begin_trace(&mut self, content: &[Block]) {
-        let harness = self.shared.launcher.harness(self.summary.profile);
+        let harness = self.shared.catalog.harness(self.summary.profile);
         let choice = &self.summary.choice;
         self.traced.begin(self.thread, harness, choice, content);
         self.shared.trace(self.thread, self.traced.here());

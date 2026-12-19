@@ -29,7 +29,7 @@ impl Actor {
     pub(super) fn signed_out(&self) -> EventKind {
         let profile = self.summary.profile;
         let name = self.shared.name.lock().unwrap().clone();
-        let text = self.shared.launcher.sign_in_words(profile, &name);
+        let text = self.shared.catalog.sign_in_words(profile, &name);
         let told = self.shared.signed_out.lock().unwrap().contains(&profile);
         EventKind::SignInNeeded { text, told }
     }

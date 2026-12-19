@@ -5,13 +5,15 @@ mod starts;
 mod updates;
 
 use crate::{
-    adapter::{
-        Agent, Asks, Capabilities, Command, Inspected, Known, Launch, Launcher, NotSent,
-        NotStarted, Output, Reply, Running, SignIn,
-    },
+    adapter::{Asks, Catalog, Command, Inspected, Known, Launch, NotStarted, Prepared, Reply},
     desk::Desk,
     home::Home,
     now_ms,
+    runner::{
+        Capabilities, CloseOutcome, CloseWhen, DurableOutput, InterruptOutcome, NotSent,
+        ProgramMatch, ProgramSpec, RunningScript, Runtime, Session, SessionOutput, SignInSpec,
+        StartResult, StartScript, StartSession, StartedSession, local,
+    },
     store::{Store, inbox::Body},
     worker::{NewThread, Worker},
 };
@@ -47,7 +49,7 @@ struct Heard {
 #[derive(Default)]
 struct Room {
     heard: Vec<Heard>,
-    outputs: HashMap<ThreadId, mpsc::UnboundedSender<Output>>,
+    outputs: HashMap<ThreadId, mpsc::UnboundedSender<SessionOutput>>,
     is_led: bool,
     cant_start: bool,
 }
@@ -77,15 +79,15 @@ impl Crowd {
 
     fn say(&self, thread: ThreadId, kind: EventKind) {
         let room = self.0.lock().unwrap();
-        let _ = room.outputs[&thread].send(Output::Event(kind));
+        let _ = room.outputs[&thread].send(SessionOutput::Durable(DurableOutput::Event(kind)));
     }
 
     fn names(&self, thread: ThreadId, handover: &str) {
         let room = self.0.lock().unwrap();
-        let _ = room.outputs[&thread].send(Output::Heard {
+        let _ = room.outputs[&thread].send(SessionOutput::Durable(DurableOutput::Heard {
             handover: handover.to_owned(),
             is_saved: true,
-        });
+        }));
     }
 
     fn finish(&self, thread: ThreadId, title: &str) {
@@ -129,19 +131,9 @@ impl Crowd {
     }
 }
 
-impl Agent for Member {
-    fn session(&self) -> String {
-        format!("session of {}", self.title)
-    }
-    fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            steer: true,
-            steers_at_once: false,
-            names_threads: false,
-        }
-    }
+impl Session for Member {
     fn send<'a>(
-        &'a mut self,
+        &'a self,
         handover: &'a str,
         content: &'a [Block],
         _: &'a ModelChoice,
@@ -159,11 +151,18 @@ impl Agent for Member {
         self.crowd.names(self.thread, handover);
         Box::pin(async { Ok(()) })
     }
-    fn interrupt(&self) -> Reply<'_, ()> {
+    fn interrupt(&self, _: bool) -> Reply<'_, InterruptOutcome> {
         self.crowd.say(self.thread, turn_ends(TurnEnd::Interrupted));
-        Box::pin(async { Ok(()) })
+        Box::pin(async { Ok(InterruptOutcome::Interrupted) })
     }
-    fn close(&self) -> Reply<'_, ()> {
+    fn close(&self, when: CloseWhen) -> Reply<'_, CloseOutcome> {
+        let outcome = match when {
+            CloseWhen::Idle | CloseWhen::MakeWay => CloseOutcome::Busy,
+            CloseWhen::Always => CloseOutcome::Closed,
+        };
+        Box::pin(async move { Ok(outcome) })
+    }
+    fn end(&self, _: bool, _: bool, _: bool, _: Option<ProgramMatch>) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })
     }
     fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
@@ -171,27 +170,39 @@ impl Agent for Member {
         self.crowd.say(self.thread, EventKind::Background { tasks });
         Box::pin(async { Ok(()) })
     }
-    fn answer(&self, _: QuestionId, _: &str) -> Result<(), String> {
-        Ok(())
+    fn answer<'a>(&'a self, _: QuestionId, _: &'a str) -> Reply<'a, ()> {
+        Box::pin(async { Ok(()) })
     }
 }
 
-impl Launcher for Crowd {
-    fn launch(&self, launch: Launch) -> Reply<'_, Running, NotStarted> {
-        if self.0.lock().unwrap().cant_start {
-            return Box::pin(async { Err("It can't start".to_owned().into()) });
-        }
-        let (say, outputs) = mpsc::unbounded_channel();
-        let thread = launch.thread;
-        self.0.lock().unwrap().outputs.insert(thread, say);
-        let title = launch.title.unwrap_or_default();
-        let crowd = self.clone();
-        let member = Member {
-            thread,
-            title,
-            crowd,
+impl Catalog for Crowd {
+    fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted> {
+        let spec = StartSession {
+            thread: launch.thread,
+            harness: Harness::ALL[0],
+            program: ProgramSpec::default(),
+            sidecar: None,
+            sign_in: SignInSpec::default(),
+            folder: launch.folder,
+            title: launch.title,
+            resume: launch.resume,
+            counted: launch.counted,
+            has_no_plans: launch.has_no_plans,
+            choice: launch.choice,
+            port: launch.port,
+            path: None,
+            instructions: String::new(),
+            tools: serde_json::Value::Null,
+            servers: vec![],
+            skills: vec![],
         };
-        Box::pin(async { Ok((Box::new(member) as Box<dyn Agent>, outputs)) })
+        Box::pin(async move {
+            Ok(Prepared::Ready {
+                spec: Box::new(spec),
+                program_match: None,
+                hold: None,
+            })
+        })
     }
     fn ask<'a>(&'a self, asks: &'a Asks) -> Reply<'a, Known> {
         let heard = self.0.lock().unwrap().heard.clone();
@@ -205,12 +216,60 @@ impl Launcher for Crowd {
             })
         })
     }
-    fn set_profile(&self, _: ProfileId, _: Harness, _: SignIn) {}
-    fn inspect<'a>(&'a self, _: Harness, _: &'a SignIn) -> Reply<'a, Inspected> {
+    fn set_profile(&self, _: ProfileId, _: Harness, _: SignInSpec) {}
+    fn inspect<'a>(&'a self, _: Harness, _: &'a SignInSpec) -> Reply<'a, Inspected> {
         Box::pin(async { Ok((None, vec![])) })
     }
     fn sign_in(&self, _: Harness, _: Option<&Path>) -> Result<Command, String> {
         Err("nothing to sign in to".into())
+    }
+}
+
+impl Runtime for Crowd {
+    fn start_session(&self, spec: StartSession) -> Reply<'_, StartResult> {
+        if self.0.lock().unwrap().cant_start {
+            return Box::pin(async { Ok(StartResult::Failed("It can't start".to_owned())) });
+        }
+        let (say, outputs) = mpsc::unbounded_channel();
+        let thread = spec.thread;
+        self.0.lock().unwrap().outputs.insert(thread, say);
+        let title = spec.title.unwrap_or_default();
+        let id = format!("session of {title}");
+        let crowd = self.clone();
+        let member = Member {
+            thread,
+            title,
+            crowd,
+        };
+        let capabilities = Capabilities {
+            steer: true,
+            steers_at_once: false,
+            names_threads: false,
+        };
+        Box::pin(async move {
+            Ok(StartResult::Started(StartedSession {
+                session: Box::new(member),
+                id,
+                capabilities,
+                outputs,
+            }))
+        })
+    }
+    fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript> {
+        Box::pin(async move { Ok(local::start_script(spec)) })
+    }
+    fn stop_processes<'a>(
+        &'a self,
+        threads: &'a [ThreadId],
+        program_match: Option<ProgramMatch>,
+    ) -> Reply<'a, ()> {
+        Box::pin(async move {
+            local::stop_processes(threads, program_match).await;
+            Ok(())
+        })
+    }
+    fn memory(&self) -> Reply<'_, std::collections::BTreeMap<ThreadId, u64>> {
+        Box::pin(async { Ok(std::collections::BTreeMap::new()) })
     }
 }
 
@@ -327,10 +386,18 @@ impl World {
                     });
                 });
             }
-            let launcher = Arc::new(self.crowd.clone());
-            let worker = Worker::start(store, launcher.clone()).unwrap();
+            let crowd = Arc::new(self.crowd.clone());
+            let worker = Worker::start(store, crowd.clone(), crowd.clone()).unwrap();
             let own = DeviceId::made_at(at as u64 + 1);
-            let desk = Desk::new(own, Home(home), self.dir.join("user"), worker, launcher).unwrap();
+            let desk = Desk::new(
+                own,
+                Home(home),
+                self.dir.join("user"),
+                worker,
+                crowd.clone(),
+                crowd,
+            )
+            .unwrap();
             self.running.spawn(desk.clone().watch_waits());
             self.devices.push(desk);
         }

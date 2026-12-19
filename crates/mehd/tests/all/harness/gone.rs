@@ -6,7 +6,7 @@ use meh_proto::{
     event::{EventKind, TurnEnd},
     profile::Harness,
 };
-use mehd::adapter::Launcher;
+use mehd::adapter::Catalog;
 use std::{os::unix::fs::PermissionsExt, path::Path};
 
 fn allow(folder: &Path, mode: u32) {

@@ -1,5 +1,3 @@
-use crate::adapter::{Plan, SignIn};
-use crate::search_path;
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -9,9 +7,18 @@ use tokio::process::Command;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
-pub fn settings(api: &str, plan: &Plan, models: Option<&Path>) -> Vec<String> {
+pub fn token_command(program: &Path, socket: &Path, name: &str) -> Vec<String> {
+    vec![
+        program.display().to_string(),
+        "token".to_owned(),
+        socket.display().to_string(),
+        name.to_owned(),
+    ]
+}
+
+pub fn settings(api: &str, token: &[String], models: Option<&Path>) -> Vec<String> {
     let api = json!(api);
-    let (command, args) = (json!(plan.token.first()), json!(plan.token.get(1..)));
+    let (command, args) = (json!(token.first()), json!(token.get(1..)));
     let auth =
         format!("{{command={command},args={args},timeout_ms=15000,refresh_interval_ms=300000}}");
     let provider = format!(
@@ -36,20 +43,19 @@ pub fn models_file(home: &Path, version: &str) -> PathBuf {
 pub async fn prepare(
     codex: &Path,
     api: &str,
+    token: &[String],
+    home: &Path,
     version: &str,
-    sign_in: &SignIn,
+    path: Option<&str>,
     checking: bool,
 ) -> Result<(), String> {
-    let (Some(plan), Some(home)) = (&sign_in.plan, &sign_in.home) else {
-        return Ok(());
-    };
     let file = models_file(home, version);
     let written = std::fs::metadata(&file).and_then(|about| about.modified());
     let age = written.ok().and_then(|at| at.elapsed().ok());
     if !checking && age.is_some_and(|age| age < DAY) {
         return Ok(());
     }
-    let mut listed = match list(api, plan, version).await {
+    let mut listed = match list(api, token, version).await {
         Ok(listed) => listed,
         Err(error) if checking => return Err(error),
         Err(_) if age.is_some() => return Ok(()),
@@ -63,7 +69,7 @@ pub async fn prepare(
     if !known(&listed) {
         let own = Command::new(codex)
             .args(["debug", "models", "--bundled"])
-            .envs(search_path::latest())
+            .envs(path.map(|path| ("PATH", path)))
             .env("CODEX_HOME", home)
             .output();
         let own = own
@@ -93,8 +99,8 @@ fn looks_tools_up_in_its_own_code(model: &Value) -> bool {
     model["tool_mode"] == "code_mode_only" && model["deferred_message_user_tools"] != true
 }
 
-async fn list(api: &str, plan: &Plan, version: &str) -> Result<Value, String> {
-    let [program, args @ ..] = &plan.token[..] else {
+async fn list(api: &str, token: &[String], version: &str) -> Result<Value, String> {
+    let [program, args @ ..] = token else {
         return Err("this device has no ChatGPT sign-in".to_owned());
     };
     let token = Command::new(program).args(args).output().await;

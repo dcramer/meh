@@ -15,10 +15,9 @@ mod writing;
 
 use super::{Ask, Command, Result, Shared, Update, WorkerError, plans, slots::Slot};
 use crate::{
-    adapter::Output,
     now_ms,
     panics::{Panics, panicked},
-    processes,
+    runner::{DurableOutput, EphemeralOutput, SessionOutput},
     store::{
         Change, Local, Store, StoreError,
         inbox::{self as items, Body, GoesOn, Id, ItemChange, NewItem},
@@ -49,7 +48,6 @@ use tokio::{
 use writing::{Unsaved, stopped};
 
 const CLOSES_WITHIN: Duration = Duration::from_secs(10);
-const INTERRUPTS_WITHIN: Duration = Duration::from_secs(5);
 pub(super) const WRITE_AGAIN: Duration = Duration::from_secs(5);
 
 impl Shared {
@@ -100,7 +98,7 @@ impl Shared {
     }
 
     async fn after_a_panic(self: &Arc<Self>, thread: ThreadId, goes_on: bool) -> Result<Actor> {
-        processes::stop_soon(thread).await;
+        let _ = self.runtime.stop_processes(&[thread], None).await;
         self.trace(thread, None);
         let mut actor = self.actor(thread)?;
         if goes_on {
@@ -329,7 +327,7 @@ impl Actor {
                 question,
                 answer,
                 device,
-            } => self.hear_the_answer(question, answer, device)?,
+            } => self.hear_the_answer(question, answer, device).await?,
             Command::Choose(choice) if choice != self.summary.choice => {
                 self.log(EventKind::ModelChanged { choice })?;
             }
@@ -359,10 +357,10 @@ impl Actor {
             Command::StopTask(id) => {
                 let found = self.summary.background.iter().find(|task| task.id == id);
                 let subject = found.map(|task| task.subject.clone());
-                let (Some(subject), Some(agent)) = (subject, self.process.agent()) else {
+                let (Some(subject), Some(session)) = (subject, self.process.session()) else {
                     return Err(WorkerError::NotRunning);
                 };
-                agent.stop_task(&id).await.map_err(WorkerError::Agent)?;
+                session.stop_task(&id).await.map_err(WorkerError::Agent)?;
                 let text = format!("Stopped this in the background: {subject}.");
                 self.record(EventKind::note(text));
             }
@@ -417,8 +415,8 @@ impl Actor {
             }
             Command::Record(kind) => self.log(kind)?,
             Command::Skills(reply) => {
-                let agent = self.process.agent();
-                let _ = reply.send(agent.and_then(|agent| agent.skills()));
+                let session = self.process.session();
+                let _ = reply.send(session.and_then(|session| session.skills()));
             }
             Command::Pin(pinned) if pinned != self.summary.pinned => {
                 self.log(EventKind::Pinned { pinned })?;
@@ -503,7 +501,7 @@ impl Actor {
         Ok(())
     }
 
-    fn hear_the_answer(
+    async fn hear_the_answer(
         &mut self,
         question: QuestionId,
         answer: String,
@@ -558,10 +556,10 @@ impl Actor {
             });
         }
         self.commit(change)?;
-        let Some(agent) = self.process.agent().filter(|_| is_native) else {
+        let Some(session) = self.process.session().filter(|_| is_native) else {
             return Ok(());
         };
-        let answered = agent.answer(question, &answer);
+        let answered = session.answer(question, &answer).await;
         self.native = None;
         if let Err(error) = answered {
             tracing::warn!(
@@ -610,8 +608,8 @@ impl Actor {
         let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
         meh_telemetry::blocking(move || worktree::discard(&repo, &tree)).await??;
         if let Some(session) = self.local.session.clone() {
-            let (launcher, profile) = (self.shared.launcher.clone(), self.summary.profile);
-            meh_telemetry::blocking(move || launcher.forget(profile, &session)).await?;
+            let (catalog, profile) = (self.shared.catalog.clone(), self.summary.profile);
+            meh_telemetry::blocking(move || catalog.forget(profile, &session)).await?;
         }
         let delete = |store: &mut Store| store.delete(self.thread, now_ms());
         let told = self.shared.store.with(delete)?;
@@ -654,45 +652,57 @@ impl Actor {
         }
     }
 
-    fn output(&mut self, output: Option<Output>) {
+    fn output(&mut self, output: Option<SessionOutput>) {
         match output {
-            Some(Output::Event(kind)) => self.agent_did(kind),
-            Some(Output::Live(live)) => {
-                let _ = self.shared.updates.send(Update::Live {
-                    thread: self.thread,
-                    live,
-                });
-            }
-            Some(Output::Quota(readings)) => {
-                let profile = self.summary.profile;
-                let _ = self
-                    .shared
-                    .updates
-                    .send(Update::Quota { profile, readings });
-            }
-            Some(Output::Session(session)) => {
-                let mut local = self.next_local();
-                local.leave_session();
-                local.session = Some(session);
-                self.process.counts_from(local.counted.clone());
-                self.keep(local);
-            }
-            Some(Output::HasNoPlans(has_none)) => {
-                let mut local = self.next_local();
-                local.has_no_plans = has_none;
-                self.keep(local);
-            }
-            Some(Output::Title(title)) => {
-                let named = self.named(title);
-                self.happened(named);
-            }
-            Some(Output::SignedOut) => {
-                let signed_out = self.signed_out();
-                self.record(signed_out);
-            }
-            Some(Output::Heard { handover, is_saved }) => self.heard(handover, is_saved),
-            Some(Output::Dropped(handover)) => self.dropped(handover),
-            Some(Output::CutOff(error)) => self.agent_died(Some(error)),
+            Some(SessionOutput::Durable(output)) => match output {
+                DurableOutput::Event(kind) => self.agent_did(kind),
+                DurableOutput::Session(session) => {
+                    let mut local = self.next_local();
+                    local.leave_session();
+                    local.session = Some(session.clone());
+                    self.process.set_session_id(session);
+                    self.process.counts_from(local.counted.clone());
+                    self.keep(local);
+                }
+                DurableOutput::HasNoPlans(has_none) => {
+                    let mut local = self.next_local();
+                    local.has_no_plans = has_none;
+                    self.keep(local);
+                }
+                DurableOutput::Title(title) => {
+                    let named = self.named(title);
+                    self.happened(named);
+                }
+                DurableOutput::SignedOut => {
+                    let signed_out = self.signed_out();
+                    self.record(signed_out);
+                }
+                DurableOutput::Heard { handover, is_saved } => self.heard(handover, is_saved),
+                DurableOutput::Dropped(handover) => self.dropped(handover),
+                DurableOutput::Ended { error } => self.agent_died(error),
+            },
+            Some(SessionOutput::Ephemeral(output)) => match output {
+                EphemeralOutput::Live(live) => {
+                    let _ = self.shared.updates.send(Update::Live {
+                        thread: self.thread,
+                        live,
+                    });
+                }
+                EphemeralOutput::Quota(readings) => {
+                    let profile = self.summary.profile;
+                    let _ = self
+                        .shared
+                        .updates
+                        .send(Update::Quota { profile, readings });
+                }
+                EphemeralOutput::Capabilities(capabilities) => {
+                    self.process.set_capabilities(capabilities);
+                }
+                EphemeralOutput::ToolDone => {
+                    self.shared.tool_done_counted(self.thread);
+                    self.look_soon(true);
+                }
+            },
             None => self.agent_died(None),
         }
     }

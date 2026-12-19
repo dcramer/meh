@@ -181,7 +181,8 @@ async fn an_agent_with_nothing_left_to_hear_stops_starting_and_gives_its_place_b
     for script in [None, Some("true".to_owned())] {
         let mut bench = Bench::new();
         let store = Store::open(&bench.dir.join("threads.db")).unwrap();
-        bench.worker = Worker::start_with(store, Arc::new(bench.fake.clone()), one_turn()).unwrap();
+        let fake = Arc::new(bench.fake.clone());
+        bench.worker = Worker::start_with(store, fake.clone(), fake, one_turn()).unwrap();
         bench.updates = bench.worker.updates();
         bench.setup.script = script;
         let thread = bench.thread_that_starts().await;

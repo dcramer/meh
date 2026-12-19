@@ -97,7 +97,7 @@ impl Actor {
             let nothing_to_ask = Err("it has no session".to_owned());
             return self.its_session_said(handovers, &nothing_to_ask);
         };
-        let launcher = self.shared.launcher.clone();
+        let catalog = self.shared.catalog.clone();
         let store = &self.shared.store;
         let last_known = store.with(|store| store.last_heard(self.thread, &handovers));
         let asks = Asks {
@@ -107,7 +107,7 @@ impl Actor {
             handovers: asked,
             last_known: last_known.unwrap_or_default(),
         };
-        let answer = Box::pin(async move { launcher.ask(&asks).await });
+        let answer = Box::pin(async move { catalog.ask(&asks).await });
         self.asking = Some(Asking { handovers, answer });
     }
 

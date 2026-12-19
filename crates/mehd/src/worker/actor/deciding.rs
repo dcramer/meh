@@ -168,7 +168,7 @@ impl Actor {
         if !self.account_is_ready() {
             return Account::Unknown;
         }
-        if self.shared.launcher.is_ready(self.summary.profile) {
+        if self.shared.catalog.is_ready(self.summary.profile) {
             Account::Ready
         } else {
             Account::SignedOut

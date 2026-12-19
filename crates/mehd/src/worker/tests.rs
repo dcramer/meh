@@ -11,11 +11,13 @@ use super::{
     },
     *,
 };
-use crate::adapter::{
-    Agent, Asks, Capabilities, Inspected, Known, Launch, NotSent, NotSignedIn, NotStarted, Output,
-    Reply, Running, SignIn,
-};
+use crate::adapter::{Asks, Catalog, Inspected, Known, Launch, NotStarted, Prepared, Reply};
 use crate::aside::tests::goes_on_while_locked;
+use crate::runner::{
+    Capabilities, CloseOutcome, CloseWhen, DurableOutput, EphemeralOutput, InterruptOutcome,
+    NotSent, ProgramMatch, ProgramSpec, RunningScript, Runtime, Session as RunnerSession,
+    SessionOutput, SignInSpec, StartResult, StartScript, StartSession, StartedSession, local,
+};
 use crate::spare::Spare;
 use crate::update::hold::Hold;
 use meh_link::api::{Line, UnsavedFolder};
@@ -61,7 +63,7 @@ struct Script {
     heard: Vec<String>,
     launches: Vec<Option<String>>,
     counted: Vec<u64>,
-    say: Option<mpsc::UnboundedSender<Output>>,
+    say: Option<mpsc::UnboundedSender<SessionOutput>>,
     steerable: bool,
     steers_at_once: bool,
     signed_out: bool,
@@ -98,6 +100,7 @@ struct Script {
     is_deaf: bool,
     saves_nothing: bool,
     couldnt_say: bool,
+    thread: Option<ThreadId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,7 +136,7 @@ struct Read {
 #[derive(Clone, Default)]
 struct Fake(Arc<Mutex<Script>>);
 
-struct FakeAgent {
+struct FakeSession {
     fake: Fake,
     session: String,
 }
@@ -154,7 +157,7 @@ impl Drop for Starting {
     }
 }
 
-impl std::ops::Deref for FakeAgent {
+impl std::ops::Deref for FakeSession {
     type Target = Fake;
     fn deref(&self) -> &Fake {
         &self.fake
@@ -174,9 +177,27 @@ fn text_of(verb: &str, content: &[Block]) -> String {
 }
 
 impl Fake {
-    fn outputs(&self, output: Output) {
+    fn outputs(&self, output: SessionOutput) {
         let script = self.0.lock().unwrap();
         script.say.as_ref().unwrap().send(output).unwrap();
+    }
+
+    fn durable(&self, output: DurableOutput) {
+        self.outputs(SessionOutput::Durable(output));
+    }
+
+    fn sync_capabilities(&self) {
+        let script = self.0.lock().unwrap();
+        let caps = Capabilities {
+            steer: script.steerable,
+            steers_at_once: script.steers_at_once,
+            names_threads: script.names_threads,
+        };
+        if let Some(say) = &script.say {
+            let _ = say.send(SessionOutput::Ephemeral(EphemeralOutput::Capabilities(
+                caps,
+            )));
+        }
     }
 
     fn say(&self, kind: EventKind) {
@@ -186,10 +207,10 @@ impl Fake {
         if ends && !begins_by_itself {
             let unread = std::mem::take(&mut self.0.lock().unwrap().unread);
             for read in unread {
-                self.outputs(Output::Dropped(read.handover));
+                self.durable(DurableOutput::Dropped(read.handover));
             }
         }
-        self.outputs(Output::Event(kind));
+        self.durable(DurableOutput::Event(kind));
         if ends {
             self.0.lock().unwrap().just_read = None;
         }
@@ -200,14 +221,14 @@ impl Fake {
             }
         }
         if ends && !self.0.lock().unwrap().unread.is_empty() {
-            self.outputs(Output::Event(EventKind::TurnStarted));
+            self.durable(DurableOutput::Event(EventKind::TurnStarted));
             self.reads_whats_unread();
         }
     }
 
     fn names(&self, handover: String) {
         let is_saved = false;
-        self.outputs(Output::Heard { handover, is_saved });
+        self.durable(DurableOutput::Heard { handover, is_saved });
     }
 
     fn reads(&self, read: Read) {
@@ -295,20 +316,16 @@ impl Fake {
     }
 }
 
-impl Agent for FakeAgent {
-    fn session(&self) -> String {
-        self.session.clone()
-    }
-    fn capabilities(&self) -> Capabilities {
+impl FakeSession {
+    fn may_begin_what_it_hasnt_read(&self) -> bool {
         let script = self.0.lock().unwrap();
-        Capabilities {
-            steer: script.steerable,
-            steers_at_once: script.steers_at_once,
-            names_threads: script.names_threads,
-        }
+        script.begins_by_itself && !script.unread.is_empty()
     }
+}
+
+impl RunnerSession for FakeSession {
     fn send<'a>(
-        &'a mut self,
+        &'a self,
         handover: &'a str,
         content: &'a [Block],
         _: &'a ModelChoice,
@@ -375,32 +392,49 @@ impl Agent for FakeAgent {
         }
         Box::pin(async { wont_steer.map_or(Ok(()), Err) })
     }
-    fn may_begin_what_it_hasnt_read(&self) -> bool {
-        let script = self.0.lock().unwrap();
-        script.begins_by_itself && !script.unread.is_empty()
-    }
-    fn interrupt(&self) -> Reply<'_, ()> {
+    fn interrupt(&self, has_unread: bool) -> Reply<'_, InterruptOutcome> {
+        if has_unread && self.may_begin_what_it_hasnt_read() {
+            return Box::pin(async { Ok(InterruptOutcome::MustEnd) });
+        }
         self.panic_if_told_to();
         if self.0.lock().unwrap().say.is_none() {
-            return Box::pin(async { Err("it's gone".into()) });
+            return Box::pin(async { Ok(InterruptOutcome::Failed("it's gone".into())) });
         }
         if !self.0.lock().unwrap().wont_stop {
             self.say(finished(TurnEnd::Interrupted));
         }
-        Box::pin(async { Ok(()) })
+        Box::pin(async { Ok(InterruptOutcome::Interrupted) })
     }
-    fn close(&self) -> Reply<'_, ()> {
+    fn close(&self, when: CloseWhen) -> Reply<'_, CloseOutcome> {
+        if matches!(when, CloseWhen::Idle | CloseWhen::MakeWay) && self.0.lock().unwrap().is_busy {
+            return Box::pin(async { Ok(CloseOutcome::Busy) });
+        }
         self.hear("close", &[]);
         let closes_after = self.0.lock().unwrap().closes_after.clone();
         Box::pin(async move {
             if let Some(closes_after) = closes_after {
                 closes_after.notified().await;
             }
-            Ok(())
+            Ok(CloseOutcome::Closed)
         })
     }
-    fn can_rest(&self) -> bool {
-        !self.0.lock().unwrap().is_busy
+    fn end(
+        &self,
+        interrupt_if_read: bool,
+        has_unread: bool,
+        stop_all: bool,
+        _: Option<ProgramMatch>,
+    ) -> Reply<'_, ()> {
+        let thread = self.0.lock().unwrap().thread;
+        Box::pin(async move {
+            if interrupt_if_read && !(has_unread && self.may_begin_what_it_hasnt_read()) {
+                let _ = self.interrupt(false).await;
+            }
+            if stop_all && let Some(thread) = thread {
+                local::stop_processes(&[thread], None).await;
+            }
+            Ok(())
+        })
     }
     fn skills(&self) -> Option<ItsSkills> {
         let ship = Skill {
@@ -409,14 +443,11 @@ impl Agent for FakeAgent {
         };
         Some(Box::pin(async { Ok(vec![ship]) }))
     }
-    fn is_outdated(&self) -> bool {
-        self.0.lock().unwrap().is_outdated
-    }
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()> {
         self.hear("stop_task", &[Block::text(task)]);
         Box::pin(async { Ok(()) })
     }
-    fn answer(&self, question: QuestionId, answer: &str) -> std::result::Result<(), String> {
+    fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, ()> {
         let content = [Block::text(answer)];
         self.hear("answer", &content);
         let read = Read {
@@ -427,55 +458,41 @@ impl Agent for FakeAgent {
         let mut script = self.0.lock().unwrap();
         let session = script.sessions.entry(read.session.clone()).or_default();
         session.saved.push(read);
-        Ok(())
+        Box::pin(async { Ok(()) })
     }
 }
 
-impl Launcher for Fake {
-    fn launch(&self, launch: Launch) -> Reply<'_, Running, NotStarted> {
-        let mut script = self.0.lock().unwrap();
-        script.launches.push(launch.resume.clone());
-        script.is_outdated = false;
-        script.titles.push(launch.title);
-        script.counted.push(launch.counted.all.output);
-        script.has_no_plans.push(launch.has_no_plans);
-        if launch
-            .resume
-            .as_ref()
-            .is_some_and(|session| script.gone.contains(session))
-        {
-            return Box::pin(async { Err(NotStarted::SessionGone) });
-        }
-        let starts_after = script.starts_after.clone();
-        drop(script);
+impl Catalog for Fake {
+    fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted> {
+        let spec = StartSession {
+            thread: launch.thread,
+            harness: Harness::ClaudeCode,
+            program: ProgramSpec::default(),
+            sidecar: None,
+            sign_in: SignInSpec::default(),
+            folder: launch.folder,
+            title: launch.title,
+            resume: launch.resume,
+            counted: launch.counted,
+            has_no_plans: launch.has_no_plans,
+            choice: launch.choice,
+            port: launch.port,
+            path: None,
+            instructions: String::new(),
+            tools: serde_json::Value::Null,
+            servers: vec![],
+            skills: vec![],
+        };
         Box::pin(async move {
-            let _starting = Starting::new(self);
-            if let Some(starts_after) = starts_after {
-                starts_after.notified().await;
-            }
-            if self.0.lock().unwrap().broken {
-                return Err("Codex isn't signed in here".to_owned().into());
-            }
-            if self.0.lock().unwrap().signed_out {
-                return Ok(NotSignedIn::running());
-            }
-            let (say, outputs) = mpsc::unbounded_channel();
-            let session = {
-                let mut script = self.0.lock().unwrap();
-                script.sessions_made += usize::from(launch.resume.is_none());
-                let new = format!("session-{}", script.sessions_made);
-                script.session = launch.resume.unwrap_or(new);
-                script.say = Some(say);
-                (script.just_read, script.unread) = (None, vec![]);
-                if std::mem::take(&mut script.dies_at_once) {
-                    script.say = None;
-                }
-                script.session.clone()
-            };
-            let fake = self.clone();
-            let agent: Box<dyn Agent> = Box::new(FakeAgent { fake, session });
-            Ok((agent, outputs))
+            Ok(Prepared::Ready {
+                spec: Box::new(spec),
+                program_match: None,
+                hold: None,
+            })
         })
+    }
+    fn is_outdated(&self, _: Harness, _: Option<meh_link::release::Version>) -> bool {
+        self.0.lock().unwrap().is_outdated
     }
     fn ask<'a>(&'a self, asks: &'a Asks) -> Reply<'a, Known> {
         let answers_after = {
@@ -519,8 +536,8 @@ impl Launcher for Fake {
     fn is_ready(&self, _: ProfileId) -> bool {
         !self.0.lock().unwrap().has_no_accounts
     }
-    fn set_profile(&self, _: ProfileId, _: Harness, _: SignIn) {}
-    fn inspect<'a>(&'a self, _: Harness, _: &'a SignIn) -> Reply<'a, Inspected> {
+    fn set_profile(&self, _: ProfileId, _: Harness, _: SignInSpec) {}
+    fn inspect<'a>(&'a self, _: Harness, _: &'a SignInSpec) -> Reply<'a, Inspected> {
         Box::pin(async { Ok((None, vec![])) })
     }
     fn sign_in(
@@ -529,6 +546,85 @@ impl Launcher for Fake {
         _: Option<&Path>,
     ) -> std::result::Result<crate::adapter::Command, String> {
         Err("nothing to sign in to".into())
+    }
+}
+
+impl Runtime for Fake {
+    fn start_session(&self, spec: StartSession) -> Reply<'_, StartResult> {
+        let mut script = self.0.lock().unwrap();
+        script.launches.push(spec.resume.clone());
+        script.is_outdated = false;
+        script.titles.push(spec.title);
+        script.counted.push(spec.counted.all.output);
+        script.has_no_plans.push(spec.has_no_plans);
+        script.thread = Some(spec.thread);
+        if spec
+            .resume
+            .as_ref()
+            .is_some_and(|session| script.gone.contains(session))
+        {
+            return Box::pin(async { Ok(StartResult::SessionGone) });
+        }
+        let starts_after = script.starts_after.clone();
+        drop(script);
+        Box::pin(async move {
+            let _starting = Starting::new(self);
+            if let Some(starts_after) = starts_after {
+                starts_after.notified().await;
+            }
+            if self.0.lock().unwrap().broken {
+                return Ok(StartResult::Failed("Codex isn't signed in here".to_owned()));
+            }
+            if self.0.lock().unwrap().signed_out {
+                return Ok(StartResult::NotSignedIn);
+            }
+            let (say, outputs) = mpsc::unbounded_channel();
+            let (session, capabilities) = {
+                let mut script = self.0.lock().unwrap();
+                script.sessions_made += usize::from(spec.resume.is_none());
+                let new = format!("session-{}", script.sessions_made);
+                script.session = spec.resume.unwrap_or(new);
+                script.say = Some(say);
+                (script.just_read, script.unread) = (None, vec![]);
+                if std::mem::take(&mut script.dies_at_once) {
+                    script.say = None;
+                }
+                let capabilities = Capabilities {
+                    steer: script.steerable,
+                    steers_at_once: script.steers_at_once,
+                    names_threads: script.names_threads,
+                };
+                (script.session.clone(), capabilities)
+            };
+            let fake = self.clone();
+            Ok(StartResult::Started(StartedSession {
+                session: Box::new(FakeSession {
+                    fake,
+                    session: session.clone(),
+                }),
+                id: session,
+                capabilities,
+                outputs,
+            }))
+        })
+    }
+    fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript> {
+        Box::pin(async move { Ok(local::start_script(spec)) })
+    }
+    fn stop_processes<'a>(
+        &'a self,
+        threads: &'a [ThreadId],
+        program_match: Option<ProgramMatch>,
+    ) -> Reply<'a, ()> {
+        Box::pin(async move {
+            if program_match.is_none() {
+                local::stop_processes(threads, None).await;
+            }
+            Ok(())
+        })
+    }
+    fn memory(&self) -> Reply<'_, BTreeMap<ThreadId, u64>> {
+        Box::pin(async { local::memory().await })
     }
 }
 
@@ -591,7 +687,8 @@ impl Bench {
         std::fs::create_dir(dir.join("trees")).unwrap();
         let fake = Fake::default();
         let store = Store::open(&dir.join("threads.db")).unwrap();
-        let worker = Worker::start(store, Arc::new(fake.clone())).unwrap();
+        let both = Arc::new(fake.clone());
+        let worker = Worker::start(store, both.clone(), both).unwrap();
         let updates = worker.updates();
         Self {
             dir,
@@ -605,7 +702,8 @@ impl Bench {
 
     fn restart(&mut self) {
         let store = Store::open(&self.dir.join("threads.db")).unwrap();
-        self.worker = Worker::start(store, Arc::new(self.fake.clone())).unwrap();
+        let both = Arc::new(self.fake.clone());
+        self.worker = Worker::start(store, both.clone(), both).unwrap();
         self.updates = self.worker.updates();
     }
 
@@ -887,7 +985,8 @@ async fn one_thing_in_the_background_can_be_stopped_by_itself() {
 async fn an_update_puts_off_new_turns_and_lets_the_others_finish() {
     let mut bench = Bench::new();
     let store = Store::open(&bench.dir.join("threads.db")).unwrap();
-    bench.worker = Worker::start_with(store, Arc::new(bench.fake.clone()), one_turn()).unwrap();
+    let both = Arc::new(bench.fake.clone());
+    bench.worker = Worker::start_with(store, both.clone(), both, one_turn()).unwrap();
     bench.updates = bench.worker.updates();
     let is_over = |kind: &EventKind| matches!(kind, EventKind::TurnFinished { .. });
     bench.thread("one").await;
@@ -946,7 +1045,8 @@ async fn a_turn_can_start_anyway_while_an_update_holds_the_others() {
 async fn one_that_starts_anyway_still_waits_for_a_free_place() {
     let mut bench = Bench::new();
     let store = Store::open(&bench.dir.join("threads.db")).unwrap();
-    bench.worker = Worker::start_with(store, Arc::new(bench.fake.clone()), one_turn()).unwrap();
+    let both = Arc::new(bench.fake.clone());
+    bench.worker = Worker::start_with(store, both.clone(), both, one_turn()).unwrap();
     bench.updates = bench.worker.updates();
     bench.thread("one").await;
     bench.started().await;
@@ -1277,7 +1377,8 @@ async fn a_slow_database_holds_up_nothing_else() {
 async fn a_busy_computer_runs_threads_in_turn() {
     let mut bench = Bench::new();
     let store = Store::open(&bench.dir.join("threads.db")).unwrap();
-    bench.worker = Worker::start_with(store, Arc::new(bench.fake.clone()), one_turn()).unwrap();
+    let both = Arc::new(bench.fake.clone());
+    bench.worker = Worker::start_with(store, both.clone(), both, one_turn()).unwrap();
     bench.updates = bench.worker.updates();
     bench.thread("one").await;
     bench.started().await;
@@ -1599,7 +1700,8 @@ async fn an_agent_names_a_thread_unless_it_has_a_name() {
     let mut bench = Bench::new();
     let named = |bench: &Bench, title: &str| {
         let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
-        say.send(Output::Title(title.into())).unwrap();
+        say.send(SessionOutput::Durable(DurableOutput::Title(title.into())))
+            .unwrap();
     };
     bench.thread("one").await;
     bench.started().await;
@@ -1961,9 +2063,11 @@ fn needs_sign_in(kind: &EventKind) -> bool {
 
 fn sign_in_dies(bench: &Bench) {
     let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
-    say.send(Output::SignedOut).unwrap();
+    say.send(SessionOutput::Durable(DurableOutput::SignedOut))
+        .unwrap();
     let over = finished(TurnEnd::Interrupted);
-    say.send(Output::Event(over)).unwrap();
+    say.send(SessionOutput::Durable(DurableOutput::Event(over)))
+        .unwrap();
 }
 
 #[tokio::test]
@@ -2359,7 +2463,10 @@ async fn a_turn_whose_agent_died_carries_on_with_a_new_one() {
     bench.runs("make").await;
     let say = bench.fake.0.lock().unwrap().say.take().unwrap();
     let error = "Claude Code stopped unexpectedly".to_owned();
-    say.send(Output::CutOff(error)).unwrap();
+    say.send(SessionOutput::Durable(DurableOutput::Ended {
+        error: Some(error),
+    }))
+    .unwrap();
     drop(say);
     bench.started().await;
     let heard = bench.fake.heard().pop().unwrap();
@@ -2701,7 +2808,10 @@ async fn a_conversation_you_cleared_goes_on_in_its_new_session() {
     let mut bench = Bench::new();
     let thread = bench.idle_thread().await;
     let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
-    say.send(Output::Session("session-7".into())).unwrap();
+    say.send(SessionOutput::Durable(DurableOutput::Session(
+        "session-7".into(),
+    )))
+    .unwrap();
     drop(say);
     bench.is_settled().await;
     bench.say_as_a_person(thread, "two").await;
@@ -2719,7 +2829,8 @@ async fn an_agent_that_starts_again_is_told_if_its_session_has_no_plans() {
     let mut bench = Bench::new();
     let thread = bench.idle_thread().await;
     let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
-    say.send(Output::HasNoPlans(false)).unwrap();
+    say.send(SessionOutput::Durable(DurableOutput::HasNoPlans(false)))
+        .unwrap();
     drop(say);
     bench.is_settled().await;
     bench.restart();
@@ -2761,7 +2872,10 @@ async fn an_agent_that_died_goes_on_from_the_total_it_started_with() {
     bench.fake.0.lock().unwrap().say = None;
     uses(&mut bench, "four", 5).await;
     let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
-    say.send(Output::Session("session-7".into())).unwrap();
+    say.send(SessionOutput::Durable(DurableOutput::Session(
+        "session-7".into(),
+    )))
+    .unwrap();
     drop(say);
     uses(&mut bench, "five", 3).await;
     bench.restart();
@@ -3785,7 +3899,8 @@ async fn mehd_starts_with_a_full_disk() {
     bench.started().await;
     let store = Store::open(&bench.dir.join("threads.db")).unwrap();
     store.fill();
-    bench.worker = Worker::start(store, Arc::new(bench.fake.clone())).unwrap();
+    let both = Arc::new(bench.fake.clone());
+    bench.worker = Worker::start(store, both.clone(), both).unwrap();
     bench.updates = bench.worker.updates();
     make_room(&bench).await;
     let heard = bench.fake.heard();

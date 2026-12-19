@@ -1,5 +1,8 @@
 use super::background::Job;
-use crate::adapter::{Capabilities, Output, retrying};
+use crate::{
+    adapter::{Output, retrying},
+    runner::Capabilities,
+};
 use meh_proto::{
     content::{Block, Data},
     event::{

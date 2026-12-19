@@ -168,7 +168,7 @@ impl Actor {
     }
 
     pub(super) fn why_it_started_over(&self) -> EventKind {
-        let harness = self.shared.launcher.harness(self.summary.profile);
+        let harness = self.shared.catalog.harness(self.summary.profile);
         let agent = harness.map_or("The agent", |harness| harness.name());
         EventKind::note(format!(
             "{agent}'s own record of this thread is gone, so it started over from meh's."

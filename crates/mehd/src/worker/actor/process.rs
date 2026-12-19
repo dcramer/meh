@@ -1,9 +1,14 @@
-use super::{Actor, CLOSES_WITHIN, INTERRUPTS_WITHIN};
+use super::{Actor, CLOSES_WITHIN};
 use crate::{
-    adapter::{Agent, Capabilities, Launch, Launcher, NotStarted, Output, Running},
-    processes,
+    adapter::{Catalog, Launch, NotStarted, Prepared},
+    install::Program,
+    runner::{
+        Capabilities, CloseOutcome, CloseWhen, InterruptOutcome, ProgramMatch, Runtime, Session,
+        SessionOutput, StartResult, StartedSession,
+    },
 };
-use meh_proto::{id::ThreadId, tally::Tally};
+use meh_link::release::Version;
+use meh_proto::{id::ThreadId, profile::Harness, tally::Tally};
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tracing::Instrument;
@@ -15,8 +20,19 @@ type Starting = Pin<Box<dyn Future<Output = Start> + Send>>;
 pub(super) type Start = Result<Started, String>;
 
 pub(super) struct Started {
-    running: Running,
+    outcome: PreparedStart,
     starts_over: bool,
+}
+
+enum PreparedStart {
+    Started {
+        started: StartedSession,
+        harness: Harness,
+        program_version: Option<Version>,
+        program_match: Option<ProgramMatch>,
+        hold: Option<Program>,
+    },
+    NotSignedIn,
 }
 
 #[derive(Default)]
@@ -30,12 +46,18 @@ enum State {
     #[default]
     Gone,
     Starting(Starting),
-    Runs(Runs),
+    Runs(Box<Runs>),
 }
 
 struct Runs {
-    agent: Box<dyn Agent>,
-    outputs: UnboundedReceiver<Output>,
+    session: Box<dyn Session>,
+    session_id: String,
+    capabilities: Capabilities,
+    harness: Harness,
+    program_version: Option<Version>,
+    program_match: Option<ProgramMatch>,
+    _hold: Option<Program>,
+    outputs: UnboundedReceiver<SessionOutput>,
     fresh: Option<Fresh>,
     counted: Option<Tally>,
 }
@@ -47,7 +69,45 @@ pub(super) struct Fresh {
 
 pub(super) enum Next {
     Started(Start),
-    Said(Option<Output>),
+    Said(Option<SessionOutput>),
+}
+
+async fn start_one(
+    catalog: &dyn Catalog,
+    runtime: &dyn Runtime,
+    launch: Launch,
+) -> Result<PreparedStart, NotStarted> {
+    let (profile, resume) = (launch.profile, launch.resume.clone());
+    let Prepared::Ready {
+        spec,
+        program_match,
+        hold,
+    } = catalog.prepare(launch).await?
+    else {
+        return Ok(PreparedStart::NotSignedIn);
+    };
+    let (thread, harness, program_version) = (spec.thread, spec.harness, spec.program.version);
+    if program_match.is_some() {
+        let _ = runtime
+            .stop_processes(&[thread], program_match.clone())
+            .await;
+    }
+    match runtime.start_session(*spec).await {
+        Ok(StartResult::Started(started)) => Ok(PreparedStart::Started {
+            started,
+            harness,
+            program_version,
+            program_match,
+            hold,
+        }),
+        Ok(StartResult::NotSignedIn) => Ok(PreparedStart::NotSignedIn),
+        Ok(StartResult::SessionGone) => match resume {
+            Some(session) => Err(catalog.why_session_gone(profile, session).await?),
+            None => Err(NotStarted::SessionGone),
+        },
+        Ok(StartResult::Failed(error)) => Err(NotStarted::Because(error)),
+        Err(error) => Err(NotStarted::Because(error)),
+    }
 }
 
 impl Process {
@@ -65,16 +125,28 @@ impl Process {
         }
     }
 
-    pub(super) fn agent(&self) -> Option<&dyn Agent> {
-        self.runs().map(|runs| &*runs.agent)
+    pub(super) fn session(&self) -> Option<&dyn Session> {
+        self.runs().map(|runs| &*runs.session)
     }
 
-    pub(super) fn agent_mut(&mut self) -> Option<&mut Box<dyn Agent>> {
-        self.runs_mut().map(|runs| &mut runs.agent)
+    pub(super) fn session_id(&self) -> Option<String> {
+        self.runs().map(|runs| runs.session_id.clone())
+    }
+
+    pub(super) fn set_session_id(&mut self, session_id: String) {
+        if let Some(runs) = self.runs_mut() {
+            runs.session_id = session_id;
+        }
     }
 
     pub(super) fn can(&self) -> Option<Capabilities> {
-        self.agent().map(Agent::capabilities)
+        self.runs().map(|runs| runs.capabilities)
+    }
+
+    pub(super) fn set_capabilities(&mut self, capabilities: Capabilities) {
+        if let Some(runs) = self.runs_mut() {
+            runs.capabilities = capabilities;
+        }
     }
 
     pub(super) fn is_gone(&self) -> bool {
@@ -105,18 +177,25 @@ impl Process {
         self.runs().is_some_and(|runs| !runs.outputs.is_empty())
     }
 
-    pub(super) fn launch(&mut self, launcher: Arc<dyn Launcher>, first: Launch, anew: Launch) {
+    pub(super) fn launch(
+        &mut self,
+        catalog: Arc<dyn Catalog>,
+        runtime: Arc<dyn Runtime>,
+        first: Launch,
+        anew: Launch,
+    ) {
         let thread = first.thread;
+        let stop_runtime = runtime.clone();
         let launching = async move {
             let has_session = first.resume.is_some();
-            let mut started = launcher.launch(first).await;
+            let mut started = start_one(&*catalog, &*runtime, first).await;
             let starts_over = has_session && matches!(started, Err(NotStarted::SessionGone));
             if starts_over {
-                started = launcher.launch(anew).await;
+                started = start_one(&*catalog, &*runtime, anew).await;
             }
-            let running = started.map_err(|error| error.to_string())?;
+            let outcome = started.map_err(|error| error.to_string())?;
             Ok(Started {
-                running,
+                outcome,
                 starts_over,
             })
         };
@@ -125,7 +204,7 @@ impl Process {
             if let Ok(started) = started {
                 return started;
             }
-            processes::stop_soon(thread).await;
+            let _ = stop_runtime.stop_processes(&[thread], None).await;
             let minutes = STARTS_WITHIN.as_secs() / 60;
             Err(format!(
                 "The agent hadn't started after {minutes} minutes, so meh stopped it"
@@ -135,17 +214,33 @@ impl Process {
         self.state = State::Starting(Box::pin(starting.in_current_span()));
     }
 
-    pub(super) fn is_there(&mut self, started: Started) {
-        let Started {
-            running: (agent, outputs),
-            starts_over,
+    fn is_there(
+        &mut self,
+        started: StartedSession,
+        harness: Harness,
+        program_version: Option<Version>,
+        program_match: Option<ProgramMatch>,
+        hold: Option<Program>,
+        starts_over: bool,
+    ) {
+        let StartedSession {
+            session,
+            id,
+            capabilities,
+            outputs,
         } = started;
-        self.state = State::Runs(Runs {
-            agent,
+        self.state = State::Runs(Box::new(Runs {
+            session,
+            session_id: id,
+            capabilities,
+            harness,
+            program_version,
+            program_match,
+            _hold: hold,
             outputs,
             fresh: Some(Fresh { starts_over }),
             counted: None,
-        });
+        }));
     }
 
     pub(super) fn is_told_the_first(&mut self, counted: Tally) {
@@ -164,14 +259,15 @@ impl Process {
         self.has_new_tools = !self.is_gone();
     }
 
-    pub(super) fn is_outdated(&self) -> bool {
+    pub(super) fn wants_replacement(&self, catalog: &dyn Catalog) -> bool {
         self.runs().is_some_and(|runs| {
-            let is_old = self.has_new_tools || runs.agent.is_outdated();
-            is_old && runs.fresh.is_none() && runs.outputs.is_empty() && runs.agent.can_make_way()
+            let is_old =
+                self.has_new_tools || catalog.is_outdated(runs.harness, runs.program_version);
+            is_old && runs.fresh.is_none() && runs.outputs.is_empty()
         })
     }
 
-    pub(super) fn already_said(&mut self) -> Option<Output> {
+    pub(super) fn already_said(&mut self) -> Option<SessionOutput> {
         self.runs_mut()?.outputs.try_recv().ok()
     }
 
@@ -194,46 +290,82 @@ impl Process {
         }
     }
 
-    pub(super) async fn close(&mut self) -> bool {
+    pub(super) async fn close(&mut self, when: CloseWhen) -> (CloseOutcome, bool) {
         let Some(runs) = self.runs_mut() else {
-            return true;
+            return (CloseOutcome::NotFound, true);
         };
-        processes::remember_whose_is_what().await;
-        let closed = tokio::time::timeout(CLOSES_WITHIN, runs.agent.close()).await;
-        let has_closed = matches!(closed, Ok(Ok(())));
-        if has_closed {
-            runs.counted = None;
+        let closed = tokio::time::timeout(CLOSES_WITHIN, runs.session.close(when)).await;
+        match closed {
+            Ok(Ok(CloseOutcome::Busy)) => (CloseOutcome::Busy, true),
+            Ok(Ok(outcome)) => {
+                runs.counted = None;
+                (outcome, true)
+            }
+            Ok(Err(_)) | Err(_) => (CloseOutcome::Closed, false),
         }
-        has_closed
     }
 
-    pub(super) async fn end(&mut self, thread: ThreadId, interrupts: bool, all: bool) {
-        if !self.is_gone() {
-            processes::remember_whose_is_what().await;
+    pub(super) async fn interrupt(&mut self, has_unread: bool) -> InterruptOutcome {
+        let Some(session) = self.session() else {
+            return InterruptOutcome::NotRunning;
+        };
+        match session.interrupt(has_unread).await {
+            Ok(outcome) => outcome,
+            Err(error) => InterruptOutcome::Failed(error),
         }
-        let interrupts = interrupts && self.is_in_use();
+    }
+
+    pub(super) async fn end(
+        &mut self,
+        runtime: &dyn Runtime,
+        thread: ThreadId,
+        interrupt_if_read: bool,
+        has_unread: bool,
+        all: bool,
+    ) {
+        let interrupt_if_read = interrupt_if_read && self.is_in_use();
         if let State::Runs(runs) = std::mem::take(&mut self.state) {
-            if interrupts {
-                let _ = tokio::time::timeout(INTERRUPTS_WITHIN, runs.agent.interrupt()).await;
-            }
-            if !all {
-                let _ = runs.agent.end().await;
-                return;
-            }
+            let _ = runs
+                .session
+                .end(interrupt_if_read, has_unread, all, runs.program_match)
+                .await;
+            return;
         }
-        processes::stop_soon(thread).await;
+        if all {
+            let _ = runtime.stop_processes(&[thread], None).await;
+        }
     }
 }
 
 impl Actor {
     pub(super) fn has_started(&mut self, start: Start) {
         match start {
-            Ok(started) if !started.running.0.is_signed_in() => {
+            Ok(Started {
+                outcome: PreparedStart::NotSignedIn,
+                ..
+            }) => {
                 if !self.has_a_newer_sign_in() {
                     self.start_unheard();
                 }
             }
-            Ok(started) => self.process.is_there(started),
+            Ok(Started {
+                outcome:
+                    PreparedStart::Started {
+                        started,
+                        harness,
+                        program_version,
+                        program_match,
+                        hold,
+                    },
+                starts_over,
+            }) => self.process.is_there(
+                started,
+                harness,
+                program_version,
+                program_match,
+                hold,
+                starts_over,
+            ),
             Err(error) => {
                 meh_telemetry::report!(
                     error,

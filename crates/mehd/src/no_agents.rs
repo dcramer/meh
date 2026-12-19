@@ -1,24 +1,27 @@
 use crate::{
-    adapter::{Command, Inspected, Launch, Launcher, NotStarted, Reply, Running, SignIn},
+    adapter::{Catalog, Command, Inspected, Launch, NotStarted, Prepared, Reply},
     desk::Desk,
     home::Home,
+    runner::{
+        ProgramMatch, RunningScript, Runtime, SignInSpec, StartResult, StartScript, StartSession,
+    },
     store::Store,
     worker::Worker,
 };
 use meh_proto::{
-    id::{DeviceId, ProfileId},
+    id::{DeviceId, ProfileId, ThreadId},
     profile::Harness,
 };
-use std::{path::Path, sync::Arc};
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 struct NoAgents;
 
-impl Launcher for NoAgents {
-    fn launch(&self, _: Launch) -> Reply<'_, Running, NotStarted> {
+impl Catalog for NoAgents {
+    fn prepare(&self, _: Launch) -> Reply<'_, Prepared, NotStarted> {
         unreachable!()
     }
-    fn set_profile(&self, _: ProfileId, _: Harness, _: SignIn) {}
-    fn inspect<'a>(&'a self, _: Harness, _: &'a SignIn) -> Reply<'a, Inspected> {
+    fn set_profile(&self, _: ProfileId, _: Harness, _: SignInSpec) {}
+    fn inspect<'a>(&'a self, _: Harness, _: &'a SignInSpec) -> Reply<'a, Inspected> {
         unreachable!()
     }
     fn sign_in(&self, _: Harness, _: Option<&Path>) -> Result<Command, String> {
@@ -26,19 +29,37 @@ impl Launcher for NoAgents {
     }
 }
 
+impl Runtime for NoAgents {
+    fn start_session(&self, _: StartSession) -> Reply<'_, StartResult> {
+        unreachable!()
+    }
+    fn start_script(&self, _: StartScript) -> Reply<'_, RunningScript> {
+        unreachable!()
+    }
+    fn stop_processes<'a>(&'a self, _: &'a [ThreadId], _: Option<ProgramMatch>) -> Reply<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn memory(&self) -> Reply<'_, BTreeMap<ThreadId, u64>> {
+        Box::pin(async { Ok(BTreeMap::new()) })
+    }
+}
+
 pub fn worker() -> Worker {
-    Worker::start(Store::in_memory().unwrap(), Arc::new(NoAgents)).unwrap()
+    let none = Arc::new(NoAgents);
+    Worker::start(Store::in_memory().unwrap(), none.clone(), none).unwrap()
 }
 
 pub fn desk(folder: &Path) -> Desk {
     let (home, user) = (Home(folder.join("home")), folder.join("user"));
     std::fs::create_dir_all(&user).unwrap();
+    let none = Arc::new(NoAgents);
     Desk::new(
         DeviceId::made_at(1),
         home,
         user,
         worker(),
-        Arc::new(NoAgents),
+        none.clone(),
+        none,
     )
     .unwrap()
 }

@@ -175,7 +175,10 @@ async fn an_agent_that_dies_after_it_was_cleared_goes_on_from_the_new_session() 
     bench.say_as_a_person(thread, "two").await;
     bench.started().await;
     let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
-    say.send(Output::Session("session-7".into())).unwrap();
+    say.send(SessionOutput::Durable(DurableOutput::Session(
+        "session-7".into(),
+    )))
+    .unwrap();
     drop(say);
     bench.fake.say(ends(7));
     bench.fake.0.lock().unwrap().say = None;
@@ -224,7 +227,8 @@ async fn whatever_an_agent_says_starts_its_time_again() {
     for _ in 0..8 {
         passes(bench.rests_after() / 2).await;
         let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
-        say.send(Output::Quota(vec![])).unwrap();
+        say.send(SessionOutput::Ephemeral(EphemeralOutput::Quota(vec![])))
+            .unwrap();
         drop(say);
         bench.is_settled().await;
         assert_eq!(bench.closed(), 0);

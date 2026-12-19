@@ -1,5 +1,5 @@
-use crate::adapter::{Capabilities, Output};
 use crate::rpc::RpcError;
+use crate::{adapter::Output, runner::Capabilities};
 use meh_proto::{
     content::Block,
     event::{

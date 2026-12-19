@@ -4,27 +4,35 @@ mod translator;
 
 use self::session::Sidecar;
 use super::{
-    KeyCheck, Runs, Shop, SignOfASignIn, Source, Starting, folder_from, given_in,
+    KeyCheck, LiveEnv, LiveHarness, LiveStart, OneShotShop, Probes as ProbesTrait, SignOfASignIn,
+    Source, folder_from, given_in,
     servers::{self, Known, OwnSettings},
 };
 use crate::{
     adapter::{
-        self, Asks, Inspected, Looks, NotStarted, Reply, Running, SignIn,
+        self, Asks, Inspected, Looks, NotStarted, Reply,
         sessions::{Search, starts_with},
     },
     install::npm::{Package, Setup},
+    processes::Environment,
+    runner::{SignInSpec, StartSession},
+    search_path,
 };
 use meh_link::release::Version;
 use meh_proto::{profile::Harness, skills::Skill};
 use reqwest::Client;
 use serde_json::Value;
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Weak},
+    time::Duration,
 };
+use tokio::sync::Mutex;
 
 const KEEPS_TO_ONE_ACCOUNT_AND_SAYS_A_SESSION_IS_GONE: Version = Version::new(2, 1, 334);
 const HOME: &str = "CLAUDE_CONFIG_DIR";
+const ONE_SHOT_IDLE: Duration = Duration::from_secs(15);
 const BY_SESSION: [&str; 5] = ["file-history", "session-env", "tasks", "todos", "debug"];
 const OTHER_WAYS_IN: [&str; 12] = [
     "ANTHROPIC_API_KEY",
@@ -162,84 +170,127 @@ fn has_another_way_in(settings: &[u8], shell: impl Fn(&str) -> Option<String>) -
 }
 
 #[derive(Default)]
-pub struct Runner {
-    sidecar: tokio::sync::Mutex<Option<Arc<Sidecar>>>,
+struct IdleSidecar {
+    sidecar: Option<Arc<Sidecar>>,
+    active: usize,
+    generation: u64,
 }
 
-impl Runner {
-    async fn sidecar(&self, shop: &Shop) -> Result<Arc<Sidecar>, String> {
-        let mut slot = self.sidecar.lock().await;
-        if let Some(sidecar) = slot.as_ref().filter(|s| !s.is_closed()) {
-            return Ok(sidecar.clone());
+struct SidecarLease {
+    sidecar: Arc<Sidecar>,
+    slot: Weak<Mutex<IdleSidecar>>,
+}
+
+impl Drop for SidecarLease {
+    fn drop(&mut self) {
+        let Some(slot) = self.slot.upgrade() else {
+            return;
+        };
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                let generation = {
+                    let mut idle = slot.lock().await;
+                    idle.active = idle.active.saturating_sub(1);
+                    if idle.active > 0 {
+                        return;
+                    }
+                    idle.generation
+                };
+                let weak = Arc::downgrade(&slot);
+                drop(slot);
+                tokio::time::sleep(ONE_SHOT_IDLE).await;
+                let Some(slot) = weak.upgrade() else {
+                    return;
+                };
+                let mut idle = slot.lock().await;
+                if idle.active == 0 && idle.generation == generation {
+                    idle.sidecar = None;
+                }
+            });
         }
-        let installer = &shop.programs.installer;
-        let sidecar = Sidecar::launch(installer.node(), &installer.sidecar(), shop.host.clone())
-            .map_err(|e| format!("couldn't start Claude Code: {e}"))?;
-        Ok(slot.insert(Arc::new(sidecar)).clone())
     }
 }
 
-impl Runs for Runner {
-    fn start<'a>(&'a self, shop: &'a Shop, starting: Starting) -> Reply<'a, Running, NotStarted> {
-        Box::pin(async move {
-            let Starting {
-                launch,
-                sign_in,
-                program,
-                environment,
-            } = starting;
-            let sidecar = self.sidecar(shop).await?;
-            let instructions = shop.host.instructions(launch.thread);
-            let (claude, outputs) = sidecar
-                .start(
-                    &program,
-                    launch,
-                    &sign_in,
-                    &environment,
-                    instructions,
-                    &shop.door.program,
+#[derive(Default)]
+pub struct Probes {
+    sidecar: Arc<Mutex<IdleSidecar>>,
+}
+
+impl Probes {
+    async fn lease(&self, shop: &OneShotShop) -> Result<SidecarLease, String> {
+        let mut idle = self.sidecar.lock().await;
+        let sidecar = match idle.sidecar.as_ref().filter(|s| !s.is_closed()) {
+            Some(sidecar) => sidecar.clone(),
+            None => {
+                let installer = &shop.programs.installer;
+                let path = search_path::latest().map(|(_, value)| value);
+                let sidecar = Sidecar::launch(
+                    installer.node(),
+                    &installer.sidecar(),
+                    None,
+                    path.as_deref(),
                 )
-                .await?;
-            Ok((Box::new(claude) as _, outputs))
+                .map_err(|e| format!("couldn't start Claude Code: {e}"))?;
+                idle.sidecar.insert(Arc::new(sidecar)).clone()
+            }
+        };
+        idle.active += 1;
+        idle.generation += 1;
+        Ok(SidecarLease {
+            sidecar,
+            slot: Arc::downgrade(&self.sidecar),
         })
     }
+}
 
-    fn inspect<'a>(&'a self, shop: &'a Shop, sign_in: &'a SignIn) -> Reply<'a, Inspected> {
+impl ProbesTrait for Probes {
+    fn inspect<'a>(
+        &'a self,
+        shop: &'a OneShotShop,
+        sign_in: &'a SignInSpec,
+    ) -> Reply<'a, Inspected> {
         Box::pin(async move {
-            let sidecar = self.sidecar(shop).await?;
+            let lease = self.lease(shop).await?;
             let claude = shop.programs.ready(Harness::ClaudeCode)?;
-            let asked = sidecar.inspect(&claude, sign_in).await;
+            let asked = lease.sidecar.inspect(&claude.path, sign_in).await;
             asked.map_err(|error| error.to_string())
         })
     }
 
     fn skills<'a>(
         &'a self,
-        shop: &'a Shop,
-        sign_in: &'a SignIn,
+        shop: &'a OneShotShop,
+        sign_in: &'a SignInSpec,
         looks: &'a Looks,
     ) -> Reply<'a, Vec<Skill>> {
         Box::pin(async move {
-            let sidecar = self.sidecar(shop).await?;
+            let lease = self.lease(shop).await?;
             let claude = shop.programs.ready(Harness::ClaudeCode)?;
-            let asked = sidecar.skills(&claude, sign_in, &looks.folder, &looks.packs);
+            let asked = lease
+                .sidecar
+                .skills(&claude.path, sign_in, &looks.folder, &looks.packs);
             asked.await.map_err(|error| error.to_string())
         })
     }
 
-    fn answer_once<'a>(&'a self, _: &'a Shop, _: &'a SignIn, _: &'a str) -> Reply<'a, String> {
+    fn answer_once<'a>(
+        &'a self,
+        _: &'a OneShotShop,
+        _: &'a SignInSpec,
+        _: &'a str,
+    ) -> Reply<'a, String> {
         Box::pin(async { Err("Claude Code names its own threads".to_owned()) })
     }
 
     fn what_it_heard<'a>(
         &'a self,
-        shop: &'a Shop,
-        sign_in: &'a SignIn,
+        shop: &'a OneShotShop,
+        sign_in: &'a SignInSpec,
         asks: &'a Asks,
     ) -> Reply<'a, adapter::Known> {
         Box::pin(async move {
-            let sidecar = self.sidecar(shop).await?;
-            let asked = sidecar.what_it_heard(sign_in, asks).await;
+            let lease = self.lease(shop).await?;
+            let asked = lease.sidecar.what_it_heard(sign_in, asks).await;
             asked.map_err(|error| error.to_string())
         })
     }
@@ -253,6 +304,66 @@ impl Runs for Runner {
                 .header("anthropic-version", "2023-06-01"),
             refused_with: &[401],
         }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Live {
+    sidecars: Mutex<HashMap<(PathBuf, PathBuf), Arc<Sidecar>>>,
+}
+
+impl Live {
+    async fn sidecar(
+        &self,
+        node: &Path,
+        script: &Path,
+        env: &LiveEnv,
+        path: Option<&str>,
+    ) -> Result<Arc<Sidecar>, String> {
+        let mut slots = self.sidecars.lock().await;
+        slots.retain(|_, sidecar| !sidecar.is_closed());
+        let key = (node.to_path_buf(), script.to_path_buf());
+        if let Some(sidecar) = slots.get(&key) {
+            return Ok(sidecar.clone());
+        }
+        let sidecar = Sidecar::launch(node, script, Some(env.host.clone()), path)
+            .map_err(|e| format!("couldn't start Claude Code: {e}"))?;
+        let sidecar = Arc::new(sidecar);
+        slots.insert(key, sidecar.clone());
+        Ok(sidecar)
+    }
+}
+
+impl LiveHarness for Live {
+    fn start<'a>(
+        &'a self,
+        env: &'a LiveEnv,
+        spec: StartSession,
+        environment: Environment,
+    ) -> Reply<'a, LiveStart> {
+        Box::pin(async move {
+            let Some(sidecar_spec) = &spec.sidecar else {
+                return Ok(LiveStart::Failed(
+                    "Claude Code needs its sidecar".to_owned(),
+                ));
+            };
+            let sidecar = self
+                .sidecar(
+                    &sidecar_spec.node,
+                    &sidecar_spec.script,
+                    env,
+                    spec.path.as_deref(),
+                )
+                .await?;
+            match sidecar.start(spec, &environment, &env.program).await {
+                Ok((claude, outputs)) => Ok(LiveStart::Started {
+                    agent: Box::new(claude),
+                    outputs,
+                }),
+                Err(NotStarted::SessionGone) => Ok(LiveStart::SessionGone),
+                Err(NotStarted::Because(error)) => Ok(LiveStart::Failed(error)),
+            }
+        })
     }
 }
 

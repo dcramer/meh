@@ -1,5 +1,8 @@
 use meh_proto::id::ThreadId;
-use mehd::adapter::{Host, Refusal, Work};
+use mehd::{
+    adapter::{Refusal, Work},
+    runner::{HostCall, SessionSetup},
+};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -32,7 +35,7 @@ impl Meh {
     }
 }
 
-impl Host for Meh {
+impl SessionSetup for Meh {
     fn tools(&self) -> Value {
         json!([{"name": "notify", "description": "Leave a note",
             "inputSchema": {"type": "object", "properties": {"message": {"type": "string"}}}}])
@@ -40,6 +43,13 @@ impl Host for Meh {
     fn servers(&self, _: ThreadId) -> Vec<String> {
         vec!["library".to_owned()]
     }
+    fn skills(&self, _: ThreadId) -> Work<Vec<PathBuf>> {
+        let skills = self.1.lock().unwrap().clone();
+        Box::pin(async { skills })
+    }
+}
+
+impl HostCall for Meh {
     fn ask_server(
         &self,
         _: ThreadId,
@@ -62,17 +72,8 @@ impl Host for Meh {
         };
         Box::pin(async { Ok(answer) })
     }
-    fn skills(&self, _: ThreadId) -> Work<Vec<PathBuf>> {
-        let skills = self.1.lock().unwrap().clone();
-        Box::pin(async { skills })
-    }
     fn call(&self, thread: ThreadId, name: String, arguments: Value) -> Work<Value> {
         self.0.lock().unwrap().push((thread, name, arguments));
         Box::pin(async { json!({"content": [{"type": "text", "text": "Noted for the person."}]}) })
-    }
-    fn tool_done(&self, thread: ThreadId) -> Work<()> {
-        let done = (thread, "tool_done".into(), Value::Null);
-        self.0.lock().unwrap().push(done);
-        Box::pin(async {})
     }
 }

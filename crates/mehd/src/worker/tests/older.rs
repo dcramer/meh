@@ -54,7 +54,8 @@ async fn opened(kept: Kept) -> (Fake, meh_testing::Within<Worker>) {
     let fake = Fake::default();
     let worker = kept.folder.holds(|folder| {
         let store = Store::open(&folder.join("threads.db")).unwrap();
-        Worker::start(store, Arc::new(fake.clone())).unwrap()
+        let fake = Arc::new(fake.clone());
+        Worker::start(store, fake.clone(), fake).unwrap()
     });
     worker.settled().await;
     (fake, worker)

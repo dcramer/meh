@@ -2,7 +2,7 @@ mod day;
 
 pub use day::Day;
 
-use crate::{desk::Desk, log_error, now_ms, pc::is_wsl, processes};
+use crate::{desk::Desk, log_error, now_ms, pc::is_wsl};
 use meh_link::{
     load::{Load, Room},
     pretend,
@@ -29,11 +29,14 @@ pub async fn measure(desk: Desk) {
         let is_a_minute_on = readings.next() == Some(0);
         let measured = meh_telemetry::blocking(move || {
             let load = meter.read();
-            let memory = is_a_minute_on.then(processes::memory_of_each);
-            (meter, load, memory)
+            (meter, load)
         });
-        let (back, load, memory) = measured.await.expect("measuring doesn't panic");
+        let (back, load) = measured.await.expect("measuring doesn't panic");
         meter = back;
+        let memory = match is_a_minute_on {
+            true => desk.runtime().memory().await.ok(),
+            false => None,
+        };
         let load = Load {
             most_turns: desk.worker().most_turns(),
             ..pretend::load().unwrap_or(load)

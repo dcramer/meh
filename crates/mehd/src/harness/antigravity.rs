@@ -2,15 +2,22 @@ mod session;
 mod terms;
 mod translator;
 
-use super::{AlsoTakes, KeyCheck, Runs, Shop, SignOfASignIn, Source, Starting};
+use super::{
+    AlsoTakes, KeyCheck, LiveEnv, LiveHarness, LiveStart, OneShotShop, Probes as ProbesTrait,
+    SignOfASignIn, Source,
+};
 use crate::{
     adapter::{
-        Asks, Inspected, Known, Looks, NotSignedIn, NotStarted, Reply, Running, SignIn,
+        Asks, Inspected, Known, Looks, NotStarted, Reply,
         sessions::{self, Search, starts_with},
+        settings_folder,
         skills::in_packs,
     },
     process::{Process, pipes},
+    processes::Environment,
     rpc::{self, Incoming, Peer, RpcError},
+    runner::{SignInSpec, StartSession},
+    search_path,
 };
 use meh_link::release::Version;
 use meh_proto::{profile::Harness, skills::Skill};
@@ -85,9 +92,6 @@ impl super::OnDevice for OnDevice {
     }
 }
 
-#[derive(Default)]
-pub struct Runner;
-
 struct Spare {
     process: Option<Process>,
     peer: Peer,
@@ -97,19 +101,20 @@ struct Spare {
 
 impl Spare {
     fn start(
-        shop: &Shop,
-        sign_in: &SignIn,
+        shop: &OneShotShop,
+        sign_in: &SignInSpec,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Incoming>), String> {
         let here = std::env::temp_dir();
         let program = shop.programs.ready(HARNESS)?;
-        let mut process = session::spawn(&program, sign_in, &here, None)
+        let path = search_path::latest().map(|(_, value)| value);
+        let mut process = session::spawn(&program.path, sign_in, &here, None, path.as_deref())
             .map_err(|e| format!("couldn't start Antigravity: {e}"))?;
         let (stdout, stdin) = pipes(&mut process)?;
         let (peer, incoming) = rpc::connect(stdout, stdin, Some(terms::RULES));
         let spare = Self {
             process: Some(Process::new(process)),
             peer,
-            settings: sign_in.settings_folder(HARNESS),
+            settings: settings_folder(HARNESS, sign_in),
             session: Made::new(),
         };
         Ok((spare, incoming))
@@ -139,47 +144,15 @@ impl Drop for Spare {
     }
 }
 
-impl Runs for Runner {
-    fn start<'a>(&'a self, shop: &'a Shop, starting: Starting) -> Reply<'a, Running, NotStarted> {
-        Box::pin(async move {
-            let Starting {
-                launch,
-                sign_in,
-                program,
-                environment,
-            } = starting;
-            let hooked = session::install_hooks(&sign_in.settings_folder(HARNESS));
-            hooked.map_err(|e| format!("couldn't add meh's hooks to Antigravity: {e}"))?;
-            let meh = Meh {
-                program: &shop.door.program,
-                environment,
-                servers: shop.host.servers(launch.thread),
-            };
-            let mut process = session::spawn(&program, &sign_in, &launch.folder, Some(&meh))
-                .map_err(|e| format!("couldn't start Antigravity: {e}"))?;
-            let (stdout, stdin) = pipes(&mut process)?;
-            let process = Process::new(process);
-            let options = Options {
-                folder: launch.folder,
-                resume: launch.resume,
-                choice: launch.choice,
-                servers: meh.mcp_servers(),
-                skills: shop.host.skills(launch.thread).await,
-                sign_in,
-            };
-            match Session::start(stdout, stdin, options).await {
-                Ok((session, outputs)) => {
-                    Ok((Box::new(Antigravity { session, process }) as _, outputs))
-                }
-                Err(SessionError::Rpc(RpcError::Refused(SIGN_IN_NEEDED, ..))) => {
-                    Ok(NotSignedIn::running())
-                }
-                Err(error) => Err(error.into()),
-            }
-        })
-    }
+#[derive(Default)]
+pub struct Probes;
 
-    fn inspect<'a>(&'a self, shop: &'a Shop, sign_in: &'a SignIn) -> Reply<'a, Inspected> {
+impl ProbesTrait for Probes {
+    fn inspect<'a>(
+        &'a self,
+        shop: &'a OneShotShop,
+        sign_in: &'a SignInSpec,
+    ) -> Reply<'a, Inspected> {
         Box::pin(async move {
             let (mut spare, _incoming) = Spare::start(shop, sign_in)?;
             let read = async {
@@ -192,14 +165,19 @@ impl Runs for Runner {
         })
     }
 
-    fn skills<'a>(&'a self, _: &'a Shop, _: &'a SignIn, looks: &'a Looks) -> Reply<'a, Vec<Skill>> {
+    fn skills<'a>(
+        &'a self,
+        _: &'a OneShotShop,
+        _: &'a SignInSpec,
+        looks: &'a Looks,
+    ) -> Reply<'a, Vec<Skill>> {
         Box::pin(async { Ok(in_packs(&looks.packs)) })
     }
 
     fn answer_once<'a>(
         &'a self,
-        shop: &'a Shop,
-        sign_in: &'a SignIn,
+        shop: &'a OneShotShop,
+        sign_in: &'a SignInSpec,
         asked: &'a str,
     ) -> Reply<'a, String> {
         Box::pin(async move {
@@ -214,7 +192,12 @@ impl Runs for Runner {
         })
     }
 
-    fn what_it_heard<'a>(&'a self, _: &'a Shop, _: &'a SignIn, _: &'a Asks) -> Reply<'a, Known> {
+    fn what_it_heard<'a>(
+        &'a self,
+        _: &'a OneShotShop,
+        _: &'a SignInSpec,
+        _: &'a Asks,
+    ) -> Reply<'a, Known> {
         Box::pin(async { Err("Antigravity can't say what it heard".to_owned()) })
     }
 
@@ -226,6 +209,59 @@ impl Runs for Runner {
                 .header("x-goog-api-key", key),
             refused_with: &[400, 401, 403],
         }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Live;
+
+impl LiveHarness for Live {
+    fn start<'a>(
+        &'a self,
+        env: &'a LiveEnv,
+        spec: StartSession,
+        environment: Environment,
+    ) -> Reply<'a, LiveStart> {
+        Box::pin(async move {
+            let hooked = session::install_hooks(&settings_folder(HARNESS, &spec.sign_in));
+            hooked.map_err(|e| format!("couldn't add meh's hooks to Antigravity: {e}"))?;
+            let meh = Meh {
+                program: &env.program,
+                environment,
+                servers: spec.servers,
+            };
+            let mut process = session::spawn(
+                &spec.program.path,
+                &spec.sign_in,
+                &spec.folder,
+                Some(&meh),
+                spec.path.as_deref(),
+            )
+            .map_err(|e| format!("couldn't start Antigravity: {e}"))?;
+            let (stdout, stdin) = pipes(&mut process)?;
+            let process = Process::new(process);
+            let options = Options {
+                folder: spec.folder,
+                resume: spec.resume,
+                choice: spec.choice,
+                servers: meh.mcp_servers(),
+                skills: spec.skills,
+                sign_in: spec.sign_in,
+            };
+            match Session::start(stdout, stdin, options).await {
+                Ok((session, outputs)) => Ok(LiveStart::Started {
+                    agent: Box::new(Antigravity { session, process }),
+                    outputs,
+                }),
+                Err(SessionError::Rpc(RpcError::Refused(SIGN_IN_NEEDED, ..))) => {
+                    Ok(LiveStart::NotSignedIn)
+                }
+                Err(error) => match NotStarted::from(error) {
+                    NotStarted::SessionGone => Ok(LiveStart::SessionGone),
+                    NotStarted::Because(why) => Ok(LiveStart::Failed(why)),
+                },
+            }
+        })
     }
 }
 

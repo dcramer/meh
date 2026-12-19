@@ -6,15 +6,18 @@ pub mod servers;
 
 use crate::{
     adapter::{
-        Asks, Host, Inspected, Known, Launch, Looks, NotStarted, Reply, Running, SignIn,
-        agents::Programs, sessions::Search,
+        Asks, Inspected, ItsSkills, Known, Looks, Output, Reply, agents::Programs, sessions::Search,
     },
     door::Door,
-    install::{Program, npm::Package},
+    install::npm::Package,
     processes::Environment,
+    runner::{Capabilities, HostCall, NotSent, SignInSpec, StartSession},
 };
 use meh_link::release::Version;
 use meh_proto::{
+    content::Block,
+    event::ModelChoice,
+    id::QuestionId,
     profile::{Harness, Model},
     skills::Skill,
 };
@@ -25,6 +28,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+use tokio::sync::mpsc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AlsoTakes {
@@ -103,42 +107,45 @@ pub struct SignOfASignIn {
     account: Option<String>,
 }
 
-pub trait Runs: Send + Sync {
-    fn start<'a>(&'a self, shop: &'a Shop, starting: Starting) -> Reply<'a, Running, NotStarted>;
-    fn inspect<'a>(&'a self, shop: &'a Shop, sign_in: &'a SignIn) -> Reply<'a, Inspected>;
+pub trait Probes: Send + Sync {
+    fn inspect<'a>(
+        &'a self,
+        shop: &'a OneShotShop,
+        sign_in: &'a SignInSpec,
+    ) -> Reply<'a, Inspected>;
     fn mark_older(&self, models: &mut [Model]) {
         models::mark_older_by_name(models);
     }
     fn skills<'a>(
         &'a self,
-        shop: &'a Shop,
-        sign_in: &'a SignIn,
+        shop: &'a OneShotShop,
+        sign_in: &'a SignInSpec,
         looks: &'a Looks,
     ) -> Reply<'a, Vec<Skill>>;
     fn answer_once<'a>(
         &'a self,
-        shop: &'a Shop,
-        sign_in: &'a SignIn,
+        shop: &'a OneShotShop,
+        sign_in: &'a SignInSpec,
         asked: &'a str,
     ) -> Reply<'a, String>;
     fn what_it_heard<'a>(
         &'a self,
-        shop: &'a Shop,
-        sign_in: &'a SignIn,
+        shop: &'a OneShotShop,
+        sign_in: &'a SignInSpec,
         asks: &'a Asks,
     ) -> Reply<'a, Known>;
     fn key_check(&self, http: &Client, key: &str) -> KeyCheck;
 }
 
 #[derive(Default)]
-pub struct Runners {
-    claude_code: claude_code::Runner,
-    codex: codex::Runner,
-    antigravity: antigravity::Runner,
+pub struct ProbesSet {
+    claude_code: claude_code::Probes,
+    codex: codex::Probes,
+    antigravity: antigravity::Probes,
 }
 
-impl Runners {
-    pub fn of(&self, harness: Harness) -> &dyn Runs {
+impl ProbesSet {
+    pub fn of(&self, harness: Harness) -> &dyn Probes {
         match harness {
             Harness::ClaudeCode => &self.claude_code,
             Harness::Codex => &self.codex,
@@ -147,17 +154,79 @@ impl Runners {
     }
 }
 
-pub struct Shop {
+pub struct OneShotShop {
     pub programs: Programs,
-    pub host: Arc<dyn Host>,
     pub door: Arc<Door>,
 }
 
-pub struct Starting {
-    pub launch: Launch,
-    pub sign_in: SignIn,
-    pub program: Program,
-    pub environment: Environment,
+pub(crate) trait LiveAgent: Send + Sync {
+    fn session(&self) -> String;
+    fn capabilities(&self) -> Capabilities;
+    fn send<'a>(
+        &'a self,
+        handover: &'a str,
+        content: &'a [Block],
+        choice: &'a ModelChoice,
+    ) -> Reply<'a, (), NotSent>;
+    fn steer<'a>(&'a self, handover: &'a str, content: &'a [Block]) -> Reply<'a, (), NotSent>;
+    fn interrupt(&self) -> Reply<'_, ()>;
+    fn close(&self) -> Reply<'_, ()>;
+    fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()>;
+    fn answer(&self, question: QuestionId, answer: &str) -> Result<(), String>;
+    fn skills(&self) -> Option<ItsSkills> {
+        None
+    }
+    fn may_begin_what_it_hasnt_read(&self) -> bool {
+        false
+    }
+    fn can_rest(&self) -> bool {
+        false
+    }
+    fn can_make_way(&self) -> bool {
+        self.can_rest()
+    }
+}
+
+pub(crate) enum LiveStart {
+    Started {
+        agent: Box<dyn LiveAgent>,
+        outputs: mpsc::UnboundedReceiver<Output>,
+    },
+    NotSignedIn,
+    SessionGone,
+    Failed(String),
+}
+
+pub(crate) struct LiveEnv {
+    pub program: PathBuf,
+    pub agent_socket: PathBuf,
+    pub host: Arc<dyn HostCall>,
+}
+
+pub(crate) trait LiveHarness: Send + Sync {
+    fn start<'a>(
+        &'a self,
+        env: &'a LiveEnv,
+        spec: StartSession,
+        environment: Environment,
+    ) -> Reply<'a, LiveStart>;
+}
+
+#[derive(Default)]
+pub(crate) struct LiveHarnesses {
+    claude_code: claude_code::Live,
+    codex: codex::Live,
+    antigravity: antigravity::Live,
+}
+
+impl LiveHarnesses {
+    pub fn of(&self, harness: Harness) -> &dyn LiveHarness {
+        match harness {
+            Harness::ClaudeCode => &self.claude_code,
+            Harness::Codex => &self.codex,
+            Harness::Antigravity => &self.antigravity,
+        }
+    }
 }
 
 pub struct KeyCheck {
