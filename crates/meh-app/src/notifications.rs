@@ -365,7 +365,7 @@ impl Shell {
             .child(
                 div()
                     .text_size(px(12.))
-                    .text_color(look.faint)
+                    .text_color(look.beside(is_chosen))
                     .child(line.when.clone()),
             )
             .child(

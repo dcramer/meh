@@ -1304,7 +1304,7 @@ impl Shell {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_color(look.faint)
+                        .text_color(look.beside(chosen))
                         .text_size(px(12.))
                         .child(line.detail.clone()),
                 )
@@ -1318,7 +1318,7 @@ impl Shell {
             Some(icon.text_color(look.quiet).into_any_element())
         } else {
             line.key.map(|key| {
-                let hint = div().text_size(px(12.)).text_color(look.faint);
+                let hint = div().text_size(px(12.)).text_color(look.beside(chosen));
                 let shown = key.to_ascii_uppercase().to_string();
                 hint.child(shown).into_any_element()
             })
@@ -1352,7 +1352,7 @@ impl Shell {
                         .gap(px(7.))
                         .h(px(18.))
                         .text_size(px(12.))
-                        .text_color(look.faint)
+                        .text_color(look.beside(chosen))
                         .child(div().flex_1().text_right().child(window.clone()))
                         .child(chips::meter(*left, 36., *old, &look))
                         .child(

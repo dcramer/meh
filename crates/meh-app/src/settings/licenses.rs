@@ -202,7 +202,7 @@ impl LicenseList {
                         div()
                             .flex_1()
                             .text_size(px(12.))
-                            .text_color(look.faint)
+                            .text_color(look.beside(chosen))
                             .child(package.version.as_str()),
                     )
                     .child(

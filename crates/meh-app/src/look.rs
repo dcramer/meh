@@ -58,7 +58,7 @@ const DARK: Look = Look {
     thread: hex(0xdedcd7),
     quiet: hex(0xadaba6),
     faint: hex(0xa3a19c),
-    ring: hex(0x85837e),
+    ring: hex(0x908e89),
     code: hex(0xcfcdc8),
     needs_you: hex(0xf0b341),
     news: hex(0x7cc4dc),
@@ -89,7 +89,7 @@ const LIGHT: Look = Look {
     thread: hex(0x2a2b2e),
     quiet: hex(0x585651),
     faint: hex(0x5a5853),
-    ring: hex(0x7b7871),
+    ring: hex(0x737069),
     code: hex(0x333438),
     needs_you: hex(0xb87503),
     news: hex(0x1b7a99),
@@ -102,6 +102,10 @@ const LIGHT: Look = Look {
 };
 
 impl Look {
+    pub fn beside(&self, is_chosen: bool) -> Rgba {
+        if is_chosen { self.quiet } else { self.faint }
+    }
+
     pub fn other_way_round(&self) -> Self {
         if self.dark { LIGHT } else { DARK }
     }
@@ -241,7 +245,7 @@ mod tests {
                     assert!(found >= 4.5, "{found} on {ground:?}, dark: {}", look.dark);
                 }
             }
-            assert!(contrast(look.quiet, look.raise_3) >= 4.5);
+            assert!(contrast(look.beside(true), look.raise_3) >= 4.5);
         }
     }
 
@@ -258,8 +262,11 @@ mod tests {
     #[test]
     fn a_ring_can_be_seen_but_is_dimmer_than_the_words() {
         for look in [DARK, LIGHT] {
-            let ring = contrast(look.ring, look.rail);
-            assert!(ring >= 3. && ring < contrast(look.faint, look.rail));
+            for ground in [look.rail, look.pick, look.raise, look.raise_3] {
+                let ring = contrast(look.ring, ground);
+                assert!(ring >= 3., "{ring} on {ground:?}, dark: {}", look.dark);
+                assert!(ring < contrast(look.faint, ground));
+            }
         }
     }
 }
