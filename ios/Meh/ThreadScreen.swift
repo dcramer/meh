@@ -160,7 +160,7 @@ struct ThreadScreen: View {
                 .named("Message")
             HStack(spacing: 0) {
                 if !gateway.speech.talks(in: thread) { AttachButton(draft: thread) }
-                TalkButton(draft: thread)
+                TalkButton(draft: thread, selection: $skills.selection) { typing = true }
                 SendButton(isOff: !gateway.canSend(thread) || sending) {
                     gateway.speech.send(thread, send)
                 }

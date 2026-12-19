@@ -142,6 +142,8 @@ whatever rate they come in, so a headset that takes over halfway changes nothing
 - **An empty `.part` file says the model is wanted.** `Remove` deletes it, and so does picking Apple's halfway.
 - **The simulator has no Metal for this engine,** so it's built without and runs on the processor. That's fast enough there. The
   Mac build has Metal.
+- **A touch under 0.7 seconds is a tap,** by the time of the touch itself. The keyboard opens on the same touch and can hold
+  up the app, so measuring when the app hears of it took slow taps for holds, and stopped listening at once.
 - **To try it without a microphone,** start a debug build with `-MehHears <recording.wav>`. It hears that each time you talk.
   With `MEH_SPEECH_MODELS=http://127.0.0.1:<port>` in its environment, the model comes from there instead of Hugging Face.
   `simctl` passes on what's called `SIMCTL_CHILD_MEH_SPEECH_MODELS`.
@@ -155,6 +157,7 @@ Only these differ, on purpose:
 | --- | --- | --- |
 | **A typed answer while the gateway or the worker can't be reached** | It stays in the composer, which says why | It's tried, and comes back if it failed. The app has often only just been opened, and connects while you type |
 | **Send while you dictate** | Stops listening, and you press it again to send | Stops, waits for the last words and sends. A thumb shouldn't have to tap twice |
+| **An agent is working** | A grey outline flashes | Light runs through the thread's title and the last line. A small empty circle looks like something to tick |
 | **Open changes, a file or a large block** | In the panel | Says that it's on your computer |
 | **Sign in, Update now and Change limit** | Goes there | Says that it's on your computer |
 | **Skills after `$` or `/`** | What the agent has in that project | What you picked in meh |

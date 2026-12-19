@@ -21,6 +21,11 @@ final class Speech {
         case failed(String)
     }
 
+    struct Spot: Equatable {
+        let draft: String
+        let at: Int
+    }
+
     struct Talk {
         let number: Int
         let draft: String
@@ -40,6 +45,7 @@ final class Speech {
     private var ours = Model.off
     private(set) var size = ""
     private(set) var talk: Talk?
+    private(set) var cursor: Spot?
     private(set) var levels = Speech.silence
     private(set) var networkCosts = false
     var trouble: String?
@@ -49,12 +55,12 @@ final class Speech {
     @ObservationIgnored private var microphone: Microphone?
     @ObservationIgnored private var appleTalk: AppleTalk?
     @ObservationIgnored private var getsApple: Task<Void, Never>?
-    @ObservationIgnored private var heldSince: ContinuousClock.Instant?
+    @ObservationIgnored private var isHeld = false
     @ObservationIgnored private var talks = 0
     @ObservationIgnored private let network = NWPathMonitor()
 
     static let silence: [Double] = [0, 0, 0, 0]
-    private static let aTap = Duration.milliseconds(300)
+    private static let aTap: TimeInterval = 0.7
     private static let longest = Duration.seconds(5 * 60)
     private static let lastWord = Duration.milliseconds(200)
 
@@ -190,10 +196,10 @@ final class Speech {
         }
     }
 
-    func letGo() {
-        guard let since = heldSince else { return }
-        heldSince = nil
-        if ContinuousClock.now - since >= Self.aTap { stop() }
+    func letGo(after held: TimeInterval) {
+        guard isHeld else { return }
+        isHeld = false
+        if held >= Self.aTap { stop() }
     }
 
     func stop() {
@@ -243,7 +249,11 @@ final class Speech {
         } else if let text = said["text"] as? String {
             if !text.isEmpty || talk.written != nil { write(text) }
             finish()
-            if let sends = talk.sends, gateway?.isEmpty(talk.draft) == false { sends() }
+            if let sends = talk.sends, gateway?.isEmpty(talk.draft) == false {
+                sends()
+            } else if text.isEmpty {
+                trouble = "meh didn't hear any words."
+            }
         } else if let why = said["failed"] as? String {
             trouble = why
             finish()
@@ -254,11 +264,12 @@ final class Speech {
         guard talk == nil, let microphone, let gateway, let phone else { return }
         talks += 1
         let number = talks
-        heldSince = isHeld ? .now : nil
+        self.isHeld = isHeld
         levels = Self.silence
-        talk = Talk(
-            number: number, draft: draft,
-            selected: Cursor.selected(in: gateway.drafts[draft, default: ""]))
+        let typed = gateway.drafts[draft, default: ""]
+        let selected = Cursor.selected(in: typed)
+        talk = Talk(number: number, draft: draft, selected: selected)
+        cursor = Spot(draft: draft, at: selected?.upperBound ?? typed.utf8.count)
         UIApplication.shared.isIdleTimerDisabled = true
         let hears: Microphone.Hears
         if engine == .apple, let apple {
@@ -307,7 +318,7 @@ final class Speech {
     private func end() -> Bool {
         guard let talk, !talk.isOver else { return false }
         self.talk?.isOver = true
-        heldSince = nil
+        isHeld = false
         UIApplication.shared.isIdleTimerDisabled = false
         return true
     }
@@ -328,12 +339,15 @@ final class Speech {
 
     private func write(_ said: String) {
         guard let talk, let gateway else { return }
-        var asked: [String: Any] = ["said": said, "field": gateway.drafts[talk.draft, default: ""]]
+        let typed = gateway.drafts[talk.draft, default: ""]
+        let told = { (range: Range<Int>) in ["start": range.lowerBound, "end": range.upperBound] }
+        var asked: [String: Any] = ["said": said, "field": typed]
         if let written = talk.written {
             asked["written"] = written
         } else if let selected = talk.selected {
-            asked["selected"] = ["start": selected.lowerBound, "end": selected.upperBound]
+            asked["selected"] = told(selected)
         }
+        if let now = Cursor.selected(in: typed) { asked["cursor"] = told(now) }
         guard let asked = Self.json(asked) else { return }
         var wrote = ""
         withUnsafeMutablePointer(to: &wrote) { wrote in
@@ -349,6 +363,7 @@ final class Speech {
         else { return }
         self.talk?.written = wrote["written"]
         gateway.type(field, in: talk.draft)
+        if let at = wrote["cursor"] as? Int { cursor = Spot(draft: talk.draft, at: at) }
     }
 
     private func does(_ what: [String: Any]) {

@@ -88,6 +88,7 @@ struct Shell: View {
             .frame(width: width)
             .background(look.rail.ignoresSafeArea())
             .offset(x: shown - width)
+            .environment(\.isOutOfSight, shown == 0)
             .accessibilityHidden(shown == 0)
             .simultaneousGesture(drag(width: width))
             pullStrip(width: width)
