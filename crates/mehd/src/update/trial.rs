@@ -1,17 +1,20 @@
-use crate::{home::Home, moving, now_ms, spare::has_room};
+use crate::{home::Home, moving, now_ms, private, spare::has_room};
 pub use meh_link::release::STAYS_UP;
 use meh_link::{api::NewVersion, release::Version};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::BTreeSet,
-    io,
+    fs, io,
     path::{Path, PathBuf},
     time::Duration,
 };
 
 pub const REACHES_WITHIN: Duration = Duration::from_secs(5 * 60);
 const STARTS: u32 = 3;
+const GATEWAY: &str = "gateway.db";
+const SECRETS: &str = "secrets.json";
+const PARTIAL: &str = "partial";
 const DOWNLOADED: &str = "mehd-";
 const REST: Duration = Duration::from_secs(24 * 60 * 60);
 const BACKUP: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -26,6 +29,8 @@ pub struct Trial {
     was_sent: bool,
     #[serde(default)]
     sum: String,
+    #[serde(default)]
+    goes_back: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -129,22 +134,22 @@ pub fn downloaded(home: &Home, version: Version) -> PathBuf {
 }
 
 fn load<T: DeserializeOwned>(file: &Path) -> Option<T> {
-    serde_json::from_slice(&std::fs::read(file).ok()?).ok()
+    serde_json::from_slice(&fs::read(file).ok()?).ok()
 }
 
 fn save(file: &Path, what: &impl Serialize) -> io::Result<()> {
     let text = serde_json::to_vec(what)?;
-    whole(file, |beside| std::fs::write(beside, &text))
+    whole(file, |beside| fs::write(beside, &text))
 }
 
 fn whole(file: &Path, write: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
     let beside = file.with_extension("new");
     let written = write(&beside)
-        .and_then(|()| std::fs::File::open(&beside)?.sync_all())
-        .and_then(|()| std::fs::rename(&beside, file));
+        .and_then(|()| fs::File::open(&beside)?.sync_all())
+        .and_then(|()| fs::rename(&beside, file));
     if let Err(error) = &written {
         tracing::warn!("exception.message" = %error, file = %file.display(), "couldn't write a file");
-        let _ = std::fs::remove_file(&beside);
+        let _ = fs::remove_file(&beside);
     }
     written
 }
@@ -163,7 +168,7 @@ pub fn put_in_place(
     let placed = begin(home, own, to, sent).and_then(|()| replace(program, own));
     if placed.is_err() {
         for file in ["trial.json", "previous"] {
-            let _ = std::fs::remove_file(folder(home).join(file));
+            let _ = fs::remove_file(folder(home).join(file));
         }
     }
     placed
@@ -171,13 +176,13 @@ pub fn put_in_place(
 
 pub fn begin(home: &Home, own: &Path, to: Version, sent: Option<&str>) -> io::Result<()> {
     let folder = folder(home);
-    std::fs::create_dir_all(&folder)?;
-    match std::fs::remove_dir_all(before(home, &to.to_string())) {
+    fs::create_dir_all(&folder)?;
+    match fs::remove_dir_all(before(home, &to.to_string())) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}
     }
     replace(own, &folder.join("previous"))?;
-    let agents = std::fs::read_dir(home.0.join("agents"));
+    let agents = fs::read_dir(home.0.join("agents"));
     let agents = agents.into_iter().flatten().flatten();
     let trial = Trial {
         from: Version::own().to_string(),
@@ -188,8 +193,14 @@ pub fn begin(home: &Home, own: &Path, to: Version, sent: Option<&str>) -> io::Re
             .collect(),
         was_sent: sent.is_some(),
         sum: sent.unwrap_or_default().to_owned(),
+        goes_back: None,
     };
     save(&folder.join("trial.json"), &trial)
+}
+
+pub fn is_on(home: &Home) -> bool {
+    let trial: Option<Trial> = load(&folder(home).join("trial.json"));
+    trial.is_some_and(|trial| trial.to == Version::own().to_string())
 }
 
 pub fn agents(home: &Path) -> BTreeSet<String> {
@@ -206,7 +217,7 @@ impl Trial {
         let file = folder(home).join("trial.json");
         let mut trial: Self = load(&file)?;
         if trial.to != Version::own().to_string() {
-            let _ = std::fs::remove_file(file);
+            let _ = fs::remove_file(file);
             return None;
         }
         trial.starts += 1;
@@ -215,7 +226,8 @@ impl Trial {
     }
 
     pub fn is_hopeless(&self) -> Option<String> {
-        (self.starts > STARTS).then(|| format!("stopped {STARTS} times"))
+        let stops = || (self.starts > STARTS).then(|| format!("stopped {STARTS} times"));
+        self.goes_back.clone().or_else(stops)
     }
 
     pub fn was_stopped(&self, home: &Home) {
@@ -235,8 +247,8 @@ impl Trial {
 
     pub fn pass(&self, home: &Home) {
         tracing::info!("{} works, so {} isn't needed", self.to, self.from);
-        let _ = std::fs::remove_file(folder(home).join("trial.json"));
-        let _ = std::fs::remove_file(folder(home).join("failed.json"));
+        let _ = fs::remove_file(folder(home).join("trial.json"));
+        let _ = fs::remove_file(folder(home).join("failed.json"));
     }
 
     pub fn give_up(&self, home: &Home, own: &Path, did: &str) -> io::Result<()> {
@@ -251,75 +263,121 @@ impl Trial {
             never_ran: false,
         };
         LastFailure::of(home).note(failed);
+        let going_back = Self {
+            goes_back: Some(did.to_owned()),
+            ..self.clone()
+        };
+        let _ = save(&folder.join("trial.json"), &going_back);
         restore(home, &self.to)?;
         replace(&folder.join("previous"), own)?;
-        std::fs::remove_file(folder.join("trial.json"))
+        fs::remove_file(folder.join("trial.json"))
     }
 }
 
 pub fn replace(new: &Path, own: &Path) -> io::Result<()> {
-    whole(own, |beside| std::fs::copy(new, beside).map(drop))
+    whole(own, |beside| fs::copy(new, beside).map(drop))
 }
 
 pub fn back_up(db: &Connection, path: &Path) -> rusqlite::Result<()> {
     let (Some(home), Some(name)) = (path.parent(), path.file_name()) else {
         return Ok(());
     };
-    let folder = home.join(format!("updates/before-{}", Version::own()));
-    let partial = home.join("updates").join(name).with_extension("partial");
+    let updates = home.join("updates");
+    let folder = updates.join(format!("before-{}", Version::own()));
     let cannot = |error: io::Error| rusqlite::Error::ToSqlConversionFailure(error.into());
-    std::fs::create_dir_all(&folder).map_err(cannot)?;
-    let _ = std::fs::remove_file(&partial);
+    fs::create_dir_all(&folder).map_err(cannot)?;
+    let partial = updates.join(name).with_extension(PARTIAL);
+    private::make_empty(&partial).map_err(cannot)?;
     db.execute("VACUUM INTO ?1", [partial.to_string_lossy()])?;
-    std::fs::File::options()
-        .write(true)
-        .open(&partial)
-        .and_then(|file| file.sync_all())
-        .and_then(|()| std::fs::rename(&partial, folder.join(name)))
-        .map_err(cannot)?;
+    put_whole(&partial, &folder.join(name)).map_err(cannot)?;
+    if name == GATEWAY {
+        back_up_secrets(home, &folder).map_err(cannot)?;
+    }
     tracing::info!("kept {} as it was", name.to_string_lossy());
     Ok(())
 }
 
+fn back_up_secrets(home: &Path, folder: &Path) -> io::Result<()> {
+    let (own, kept) = (home.join(SECRETS), folder.join(SECRETS));
+    if !own.exists() {
+        private::remove(&kept)?;
+        return private::bring_folder_to_disk(&kept);
+    }
+    let partial = home.join("updates").join(SECRETS).with_extension(PARTIAL);
+    private::make_empty(&partial)?;
+    fs::write(&partial, fs::read(&own)?)?;
+    put_whole(&partial, &kept)
+}
+
+fn put_whole(partial: &Path, whole: &Path) -> io::Result<()> {
+    private::bring_to_disk(partial)?;
+    fs::rename(partial, whole)?;
+    private::bring_folder_to_disk(whole)
+}
+
 fn restore(home: &Home, version: &str) -> io::Result<()> {
-    let Ok(kept) = std::fs::read_dir(before(home, version)) else {
-        return Ok(());
+    let mut kept = match fs::read_dir(before(home, version)) {
+        Ok(kept) => kept.collect::<io::Result<Vec<_>>>()?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
     };
-    for store in kept {
-        let store = store?;
+    kept.sort_by_key(|store| store.file_name() != SECRETS);
+    let both = |store: &fs::DirEntry| {
         let own = home.0.join(store.file_name());
-        for more in ["-wal", "-shm"] {
-            let mut beside = own.clone().into_os_string();
-            beside.push(more);
-            let _ = std::fs::remove_file(beside);
+        (own.with_extension("new"), own)
+    };
+    let copy = |store: &fs::DirEntry| {
+        let (new, _) = both(store);
+        private::make_empty(&new)?;
+        fs::write(&new, fs::read(store.path())?)?;
+        private::bring_to_disk(&new)
+    };
+    if let Err(error) = kept.iter().try_for_each(copy) {
+        for store in &kept {
+            let _ = private::remove(&both(store).0);
         }
-        replace(&store.path(), &own)?;
+        return Err(error);
+    }
+    for store in &kept {
+        let (new, own) = both(store);
+        private::beside(&own).try_for_each(|file| private::remove(&file))?;
+        fs::rename(new, &own)?;
+        private::bring_folder_to_disk(&own)?;
     }
     Ok(())
 }
 
+fn each_before(home: &Home) -> impl Iterator<Item = PathBuf> {
+    let kept = fs::read_dir(folder(home)).into_iter().flatten().flatten();
+    let kept = kept.filter(|it| it.file_name().to_string_lossy().starts_with("before-"));
+    kept.map(|it| it.path())
+}
+
 pub fn forget_store(home: &Home, name: &str) {
-    let kept = std::fs::read_dir(folder(home)).into_iter().flatten();
-    for entry in kept.flatten() {
-        if entry.file_name().to_string_lossy().starts_with("before-") {
-            moving::remove(&entry.path().join(name));
-        }
+    for kept in each_before(home) {
+        moving::remove(&kept.join(name));
+    }
+}
+
+pub fn forget_half_made(home: &Home) {
+    for name in [GATEWAY, SECRETS] {
+        moving::remove(&folder(home).join(name).with_extension(PARTIAL));
     }
 }
 
 pub fn tidy(home: &Home) {
-    let kept = std::fs::read_dir(folder(home)).into_iter().flatten();
+    let kept = fs::read_dir(folder(home)).into_iter().flatten();
     for entry in kept.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with(DOWNLOADED) {
-            let _ = std::fs::remove_file(entry.path());
+            let _ = fs::remove_file(entry.path());
         }
         let old = entry
             .metadata()
             .and_then(|about| about.modified())
             .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > BACKUP));
         if old && name.starts_with("before-") {
-            let _ = std::fs::remove_dir_all(entry.path());
+            let _ = fs::remove_dir_all(entry.path());
         }
     }
 }
@@ -346,9 +404,9 @@ pub mod tests {
     fn what_a_gateway_kept_before_an_update_is_forgotten_with_the_rest() {
         let home = home();
         let kept = before(&home, "0.1.0");
-        std::fs::create_dir_all(&kept).unwrap();
+        fs::create_dir_all(&kept).unwrap();
         for name in ["gateway.db", "threads.db"] {
-            std::fs::write(kept.join(name), "kept").unwrap();
+            fs::write(kept.join(name), "kept").unwrap();
         }
         moving::forget(&home, true);
         assert!(kept.join("gateway.db").exists());
@@ -361,11 +419,11 @@ pub mod tests {
     fn one_that_doesnt_work_makes_way_with_the_stores_as_they_were() {
         let home = home();
         let (own, store) = (home.0.join("mehd"), home.0.join("threads.db"));
-        std::fs::write(&own, "the old one").unwrap();
-        std::fs::create_dir_all(home.0.join("agents/codex-1")).unwrap();
+        fs::write(&own, "the old one").unwrap();
+        fs::create_dir_all(home.0.join("agents/codex-1")).unwrap();
         begin(&home, &own, Version::own(), None).unwrap();
         assert_eq!(agents(&home.0), ["codex-1".to_owned()].into());
-        std::fs::write(&own, "the new one").unwrap();
+        fs::write(&own, "the new one").unwrap();
 
         let trial = Trial::resume(&home).unwrap();
         let db = Connection::open(&store).unwrap();
@@ -379,7 +437,7 @@ pub mod tests {
             .give_up(&home, &own, "can't reach the gateway")
             .unwrap();
 
-        assert_eq!(std::fs::read_to_string(&own).unwrap(), "the old one");
+        assert_eq!(fs::read_to_string(&own).unwrap(), "the old one");
         assert_eq!(says(&store), "old");
         let last = LastFailure::of(&home);
         let failed = last.keeps_back(Version::own(), None).unwrap();
@@ -400,16 +458,16 @@ pub mod tests {
     fn going_back_never_restores_what_an_earlier_build_of_that_number_kept() {
         let home = home();
         let (own, store) = (home.0.join("mehd"), home.0.join("threads.db"));
-        std::fs::write(&own, "the old one").unwrap();
+        fs::write(&own, "the old one").unwrap();
         let kept = before(&home, &Version::own().to_string());
-        std::fs::create_dir_all(&kept).unwrap();
-        std::fs::write(kept.join("threads.db"), "from last week").unwrap();
-        std::fs::write(&store, "from today").unwrap();
+        fs::create_dir_all(&kept).unwrap();
+        fs::write(kept.join("threads.db"), "from last week").unwrap();
+        fs::write(&store, "from today").unwrap();
 
         begin(&home, &own, Version::own(), Some("its sum")).unwrap();
         let trial = Trial::resume(&home).unwrap();
         trial.give_up(&home, &own, "crashed").unwrap();
-        assert_eq!(std::fs::read_to_string(&store).unwrap(), "from today");
+        assert_eq!(fs::read_to_string(&store).unwrap(), "from today");
         let last = LastFailure::of(&home);
         let failed = last.sent_one_that_went_back().unwrap();
         assert_eq!(failed.did.as_deref(), Some("crashed"));
@@ -422,41 +480,37 @@ pub mod tests {
         type Spoil = fn(&Home, &Path);
         let steps: [(&str, Spoil); 6] = [
             ("its folder", |home, _| {
-                std::fs::write(folder(home), "a file").unwrap();
+                fs::write(folder(home), "a file").unwrap();
             }),
             ("what was kept before", |home, _| {
-                std::fs::create_dir_all(folder(home)).unwrap();
-                std::fs::write(before(home, "99.0.0"), "a file").unwrap();
+                fs::create_dir_all(folder(home)).unwrap();
+                fs::write(before(home, "99.0.0"), "a file").unwrap();
             }),
             ("a copy of the old one", |home, _| {
-                std::fs::create_dir_all(folder(home).join("previous")).unwrap();
+                fs::create_dir_all(folder(home).join("previous")).unwrap();
             }),
             ("the trial", |home, _| {
-                std::fs::create_dir_all(folder(home).join("trial.json")).unwrap();
+                fs::create_dir_all(folder(home).join("trial.json")).unwrap();
             }),
             ("reading the new one", |_, program| {
-                std::fs::remove_file(program).unwrap();
-                std::fs::create_dir(program).unwrap();
+                fs::remove_file(program).unwrap();
+                fs::create_dir(program).unwrap();
             }),
             ("writing the new one", |home, _| {
-                std::fs::create_dir_all(home.0.join("mehd.new")).unwrap();
+                fs::create_dir_all(home.0.join("mehd.new")).unwrap();
             }),
         ];
         for (step, spoil) in steps {
             let home = home();
             let (own, program) = (home.0.join("mehd"), home.0.join("newer"));
-            std::fs::write(&own, "the old one").unwrap();
-            std::fs::write(&program, "the new one").unwrap();
+            fs::write(&own, "the old one").unwrap();
+            fs::write(&program, "the new one").unwrap();
             spoil(&home, &program);
             put_in_place(&home, &own, &program, newer, None).unwrap_err();
 
-            assert_eq!(
-                std::fs::read_to_string(&own).unwrap(),
-                "the old one",
-                "{step}"
-            );
+            assert_eq!(fs::read_to_string(&own).unwrap(), "the old one", "{step}");
             assert_eq!(Trial::resume(&home), None, "{step}");
-            let left = std::fs::read_dir(folder(&home)).into_iter().flatten();
+            let left = fs::read_dir(folder(&home)).into_iter().flatten();
             let is_a_file = |path: &PathBuf| path.is_file() && *path != before(&home, "99.0.0");
             let left = left.flatten().map(|entry| entry.path()).find(is_a_file);
             assert_eq!(left, None, "{step}");
@@ -471,9 +525,9 @@ pub mod tests {
             for can_save in [true, false] {
                 let home = home();
                 if !can_save {
-                    std::fs::create_dir_all(folder(&home).join("failed.json")).unwrap();
+                    fs::create_dir_all(folder(&home).join("failed.json")).unwrap();
                 }
-                std::fs::create_dir_all(folder(&home)).unwrap();
+                fs::create_dir_all(folder(&home)).unwrap();
                 let mut last = LastFailure::of(&home);
                 let full = Failed::to_install(newer, sent, "the disk is full".into());
                 last.note(full.clone());
@@ -497,10 +551,10 @@ pub mod tests {
     fn a_start_clears_downloads_that_were_cut_off_and_keeps_the_rest() {
         let home = home();
         let kept = before(&home, "0.1.0");
-        std::fs::create_dir_all(&kept).unwrap();
+        fs::create_dir_all(&kept).unwrap();
         let cut_off = downloaded(&home, "99.0.0".parse().unwrap());
         for file in [&cut_off, &folder(&home).join("previous")] {
-            std::fs::write(file, "mehd").unwrap();
+            fs::write(file, "mehd").unwrap();
         }
         tidy(&home);
         assert!(!cut_off.exists());
@@ -511,7 +565,7 @@ pub mod tests {
     fn one_that_passed_leaves_the_next_ones_trial_alone() {
         let home = home();
         let own = home.0.join("mehd");
-        std::fs::write(&own, "the old one").unwrap();
+        fs::write(&own, "the old one").unwrap();
         begin(&home, &own, Version::own(), None).unwrap();
         let passed = Trial::resume(&home).unwrap();
         passed.pass(&home);
@@ -525,7 +579,7 @@ pub mod tests {
     fn stopping_it_yourself_isnt_held_against_it() {
         let home = home();
         let own = home.0.join("mehd");
-        std::fs::write(&own, "the old one").unwrap();
+        fs::write(&own, "the old one").unwrap();
         begin(&home, &own, Version::own(), None).unwrap();
         for _ in 0..STARTS * 2 {
             let trial = Trial::resume(&home).unwrap();
@@ -538,7 +592,7 @@ pub mod tests {
     fn one_that_keeps_stopping_is_noticed_and_one_that_works_isnt() {
         let home = home();
         let own = home.0.join("mehd");
-        std::fs::write(&own, "the old one").unwrap();
+        fs::write(&own, "the old one").unwrap();
         begin(&home, &own, Version::own(), None).unwrap();
         for _ in 0..STARTS {
             assert_eq!(Trial::resume(&home).unwrap().is_hopeless(), None);

@@ -33,6 +33,7 @@ mod post;
 pub use meh_link::problem;
 #[cfg(test)]
 mod no_agents;
+mod private;
 mod process;
 mod processes;
 mod proxy;
