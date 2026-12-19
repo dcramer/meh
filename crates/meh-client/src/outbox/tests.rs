@@ -418,18 +418,67 @@ fn it_reads_what_happened_since_before_going() {
 }
 
 #[test]
-fn it_goes_by_itself_for_ten_minutes() {
+fn it_goes_by_itself_however_long_it_waited() {
     let mut trial = Trial::new();
     let thread = trial.thread();
     let id = trial.say(thread, "Go on");
-    let soon = trial.only(WRITTEN + 9 * MINUTE);
-    assert_eq!(judge(&soon, &[]), None);
     trial.reopen();
-    let late = trial.only(WRITTEN + 11 * MINUTE);
-    let too_late = Outcome::NotSent(NotSent::TooLate);
-    assert_eq!(judge(&late, &[]), Some(too_late));
+    let month = 30 * 24 * 60 * MINUTE;
+    let (gateway, later) = (trial.gateway(), WRITTEN + month);
+    assert_eq!(trial.outbox.tidy(&trial.bench.index, gateway, later), []);
+    let errand = trial.only(later);
+    assert_eq!(judge(&errand, &[]), None);
     let ours = message(5, id, Some(trial.here), "Go on");
-    assert_eq!(judge(&late, &[ours]), Some(as_written()), "it had arrived");
+    assert_eq!(judge(&errand, &[ours]), Some(as_written()));
+}
+
+#[test]
+fn what_an_older_version_gave_up_on_stays_yours_to_send() {
+    let mut trial = Trial::new();
+    let thread = trial.thread();
+    let id = trial.say(thread, "Go on");
+    let file = folder(&trial.home).join(format!("{id}.json"));
+    let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    old["not_sent"] = "too_late".into();
+    old.as_object_mut().unwrap().remove("is_left_over").unwrap();
+    fs::write(&file, old.to_string()).unwrap();
+    trial.reopen();
+    assert!(trial.next(WRITTEN + MINUTE).is_empty());
+    assert_eq!(
+        trial.row(thread).not_sent.as_deref(),
+        Some("An older version of meh didn't send it.")
+    );
+    trial.outbox.send_now(id, &trial.bench.index, WRITTEN);
+    assert_eq!(judge(&trial.only(WRITTEN), &[]), None);
+}
+
+#[test]
+fn what_was_taken_over_as_yours_goes_only_once_you_send_it() {
+    let mut trial = Trial::new();
+    let (thread, id) = (trial.thread(), MessageId::made_at(WRITTEN));
+    let before = Before {
+        gateway: trial.gateway(),
+        id,
+        at_ms: WRITTEN,
+        to: To::Thread {
+            thread,
+            after: 4,
+            seen: 4,
+        },
+        content: said("Go on"),
+        is_yours_to_send: true,
+    };
+    trial.outbox.take_over(before).unwrap();
+    trial.reopen();
+    let errand = trial.only(WRITTEN);
+    let ours = message(5, id, Some(trial.here), "Go on");
+    assert_eq!(judge(&errand, &[ours]), Some(as_written()));
+    let outcome = judge(&errand, &[]).unwrap();
+    assert_eq!(outcome, Outcome::NotSent(NotSent::LeftOver));
+    trial.outbox.went(id, outcome, WRITTEN);
+    trial.outbox.send_now(id, &trial.bench.index, WRITTEN);
+    trial.reopen();
+    assert_eq!(judge(&trial.only(WRITTEN), &[]), None);
 }
 
 #[test]
@@ -472,10 +521,9 @@ fn what_wasnt_sent_stays_until_you_say_what_to_do() {
             seen: 7
         }
     );
-    assert!(!errand.is_late);
 
-    let late = Outcome::NotSent(NotSent::TooLate);
-    trial.outbox.went(id, late, much_later);
+    let archived = Outcome::NotSent(NotSent::Archived);
+    trial.outbox.went(id, archived, much_later);
     trial.outbox.remove(id, much_later);
     assert_eq!(trial.files(), [""; 0]);
     assert!(trial.next(much_later + MINUTE).is_empty());
@@ -887,8 +935,8 @@ fn what_follows_a_message_that_wasnt_sent_waits_for_you_too() {
     let content = said("Now delete it");
     let second = trial.outbox.say(gateway, thread, &summary, content, later);
     let elsewhere = trial.say(other, "Go on");
-    let late = Outcome::NotSent(NotSent::TooLate);
-    trial.outbox.went(first, late, WRITTEN);
+    let archived = Outcome::NotSent(NotSent::Archived);
+    trial.outbox.went(first, archived, WRITTEN);
     trial.reopen();
     let rows = trial.outbox.rows(thread, &trial.bench.index, "atlas", true);
     let why: Vec<_> = rows
@@ -898,7 +946,7 @@ fn what_follows_a_message_that_wasnt_sent_waits_for_you_too() {
     assert_eq!(
         why,
         [
-            "It waited over 10 minutes.",
+            "This thread was archived.",
             "The one before it wasn't sent."
         ]
     );
@@ -912,8 +960,8 @@ fn what_was_held_goes_once_the_one_before_it_did() {
     let mut trial = Trial::new();
     let thread = trial.thread();
     let ids = ["One", "Two", "Three"].map(|text| trial.say(thread, text));
-    let late = Outcome::NotSent(NotSent::TooLate);
-    trial.outbox.went(ids[0], late, WRITTEN);
+    let archived = Outcome::NotSent(NotSent::Archived);
+    trial.outbox.went(ids[0], archived, WRITTEN);
     trial.outbox.send_now(ids[0], &trial.bench.index, WRITTEN);
     for id in ids {
         assert_eq!(trial.only(WRITTEN).id, id);
@@ -963,8 +1011,8 @@ fn what_was_held_stays_when_you_remove_the_one_before_it() {
     let thread = trial.thread();
     let ids = [(1, "One"), (2, "Two"), (3, "Three")];
     let ids = ids.map(|(after, text)| trial.say_at(WRITTEN + after, thread, text));
-    let late = Outcome::NotSent(NotSent::TooLate);
-    trial.outbox.went(ids[0], late, WRITTEN);
+    let archived = Outcome::NotSent(NotSent::Archived);
+    trial.outbox.went(ids[0], archived, WRITTEN);
     trial.outbox.remove(ids[0], WRITTEN);
     trial.reopen();
     let rows = trial.outbox.rows(thread, &trial.bench.index, "atlas", true);
@@ -1041,26 +1089,14 @@ fn a_device_that_was_away_gets_its_half_minute_again() {
 }
 
 #[test]
-fn a_new_thread_its_device_can_never_take_is_yours_after_ten_minutes() {
-    let mut trial = Trial::new();
-    trial.start("Fix the race");
-    let gateway = trial.gateway();
-    let info = trial.bench.index.workers.get_mut(&gateway).unwrap();
-    info.projects.has.clear();
-    let errand = trial.only(WRITTEN + 11 * MINUTE);
-    let late = Outcome::NotSent(NotSent::TooLate);
-    assert_eq!(judge(&errand, &[]), Some(late));
-}
-
-#[test]
 fn it_says_when_what_shows_changed() {
     let mut trial = Trial::new();
     let (_, id) = trial.start("Fix the race");
     let show = |trial: &mut Trial| trial.outbox.show(&mut trial.bench.index);
     assert!(show(&mut trial));
     assert!(!show(&mut trial));
-    let late = Outcome::NotSent(NotSent::TooLate);
-    trial.outbox.went(id, late, WRITTEN);
+    let archived = Outcome::NotSent(NotSent::Archived);
+    trial.outbox.went(id, archived, WRITTEN);
     assert!(show(&mut trial));
     trial.outbox.remove(id, WRITTEN);
     assert!(show(&mut trial));
@@ -1154,12 +1190,12 @@ fn a_row_says_whom_it_waits_for() {
     let atlas = Some("Waiting for atlas".to_owned());
     assert_eq!(waits(&trial, true), atlas);
     assert_eq!(waits(&trial, false), atlas);
-    let late = NotSent::TooLate;
-    trial.outbox.went(id, Outcome::NotSent(late), WRITTEN);
+    let archived = NotSent::Archived;
+    trial.outbox.went(id, Outcome::NotSent(archived), WRITTEN);
     assert_eq!(waits(&trial, false), None);
 }
 
-fn slow_start() -> (Trial, ThreadId, MessageId, Listed) {
+fn slow_start(outcome: Outcome) -> (Trial, ThreadId, MessageId, Listed) {
     let mut trial = Trial::new();
     let (thread, id) = trial.start("Fix the race");
     let mut real = trial.outbox.all[0].listed().unwrap();
@@ -1167,57 +1203,47 @@ fn slow_start() -> (Trial, ThreadId, MessageId, Listed) {
     trial.only(WRITTEN);
     trial.outbox.went(id, Outcome::Unsure, WRITTEN + MINUTE);
     let late = WRITTEN + 11 * MINUTE;
-    let errand = trial.only(late);
-    let outcome = judge(&errand, &[]).unwrap();
+    trial.only(late);
     trial.outbox.went(id, outcome, late);
     (trial, thread, id, real)
 }
 
 #[test]
-fn a_thread_that_took_eleven_minutes_to_start_isnt_marked_not_sent() {
-    let (mut trial, thread, _, real) = slow_start();
-    trial.bench.index.threads.insert(thread, real);
-    for minute in 12..40 {
-        let now = WRITTEN + minute * MINUTE;
-        trial.next(now);
-        let here = trial.gateway();
-        trial.outbox.tidy(&trial.bench.index, here, now);
-    }
-    assert!(
-        !trial.outbox.not_sent().contains(&thread),
-        "{:?}",
-        trial.row(thread)
-    );
+fn a_new_thread_that_takes_long_to_start_still_waits() {
+    let (mut trial, thread, id, _) = slow_start(Outcome::Unsure);
+    assert_eq!(trial.row(thread).not_sent, None);
+    let errand = trial.only(WRITTEN + 40 * MINUTE);
+    assert_eq!((errand.id, judge(&errand, &[])), (id, None));
 }
 
 #[test]
 fn a_thread_that_started_late_has_arrived_whatever_its_log_says() {
-    let (mut trial, thread, id, real) = slow_start();
-    trial.bench.index.threads.insert(thread, real);
-    let errand = trial.only(WRITTEN + 12 * MINUTE);
-    let outcome = judge(&errand, &[]);
-    assert_eq!(outcome, Some(Outcome::Arrived { as_written: true }));
-    trial
-        .outbox
-        .went(id, outcome.unwrap(), WRITTEN + 12 * MINUTE);
-    assert_eq!(trial.files(), [""; 0]);
+    for outcome in [Outcome::Unsure, Outcome::NotSent(NotSent::LeftOver)] {
+        let (mut trial, thread, id, real) = slow_start(outcome);
+        trial.bench.index.threads.insert(thread, real);
+        let later = WRITTEN + 12 * MINUTE;
+        let errand = trial.only(later);
+        assert!(trial.outbox.not_sent().is_empty());
+        let outcome = judge(&errand, &[]);
+        assert_eq!(outcome, Some(as_written()));
+        trial.outbox.went(id, outcome.unwrap(), later);
+        assert_eq!(trial.files(), [""; 0]);
+    }
 }
 
 #[test]
-fn removing_a_start_that_was_too_late_still_counts_if_it_starts() {
-    let (mut trial, thread, id, real) = slow_start();
-    trial.outbox.remove(id, WRITTEN + 11 * MINUTE);
-    trial.bench.index.threads.insert(thread, real);
-    let owed: Vec<_> = trial
-        .next(WRITTEN + 12 * MINUTE)
-        .iter()
-        .map(|it| it.owed)
-        .collect();
-    assert_eq!(
-        owed,
-        [Some(Owed::Archive)],
-        "it runs although it was removed"
-    );
+fn removing_a_start_that_takes_long_still_counts_if_it_starts() {
+    for outcome in [Outcome::Unsure, Outcome::NotSent(NotSent::LeftOver)] {
+        let (mut trial, thread, id, real) = slow_start(outcome);
+        trial.outbox.remove(id, WRITTEN + 11 * MINUTE);
+        trial.bench.index.threads.insert(thread, real);
+        let errand = trial.only(WRITTEN + 12 * MINUTE);
+        assert_eq!(
+            errand.owed,
+            Some(Owed::Archive),
+            "it runs although it was removed"
+        );
+    }
 }
 
 #[test]

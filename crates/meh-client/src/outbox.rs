@@ -25,7 +25,6 @@ mod tests;
 
 pub use errand::{Errand, Outcome};
 
-const GOES_BY_ITSELF_FOR_MS: u64 = 10 * 60 * 1000;
 const MAY_STILL_START_FOR_MS: u64 = 60 * 60 * 1000;
 const SENT_AT_ONCE_MS: u64 = 10 * 1000;
 const SHOWN_ONCE_ARRIVED_MS: u64 = 10 * 1000;
@@ -51,7 +50,8 @@ pub enum To {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NotSent {
-    TooLate,
+    #[serde(rename = "too_late")]
+    LeftOver,
     Archived,
     Asked,
     MovedOn,
@@ -63,7 +63,7 @@ pub enum NotSent {
 impl NotSent {
     pub fn why(&self) -> String {
         match self {
-            Self::TooLate => "It waited over 10 minutes.".into(),
+            Self::LeftOver => "An older version of meh didn't send it.".into(),
             Self::Archived => "This thread was archived.".into(),
             Self::Asked => "There's a question first.".into(),
             Self::MovedOn => "There's a newer message.".into(),
@@ -112,6 +112,8 @@ pub struct Unsent {
     not_sent: Option<NotSent>,
     #[serde(default)]
     owed: Option<Owed>,
+    #[serde(default)]
+    is_left_over: bool,
     #[serde(skip)]
     now: Now,
 }
@@ -304,21 +306,17 @@ impl Outbox {
         self.add(gateway, to, Some(chosen), content, false, now_ms)
     }
 
-    pub fn take_over(&mut self, before: Before, now_ms: u64) -> Result<(), String> {
-        let too_late = now_ms.saturating_sub(GOES_BY_ITSELF_FOR_MS + 1);
-        let at_ms = match before.is_yours_to_send {
-            true => before.at_ms.min(too_late),
-            false => before.at_ms,
-        };
+    pub fn take_over(&mut self, before: Before) -> Result<(), String> {
         let mut unsent = Unsent {
             id: before.id,
             gateway: before.gateway,
-            at_ms,
+            at_ms: before.at_ms,
             to: before.to,
             content: before.content,
             chosen: None,
             not_sent: None,
             owed: None,
+            is_left_over: before.is_yours_to_send,
             now: Now {
                 may_be_there: true,
                 ..Now::default()
@@ -358,6 +356,7 @@ impl Outbox {
             chosen,
             not_sent: None,
             owed: None,
+            is_left_over: false,
             now: Now {
                 is_new: true,
                 queued,
@@ -486,6 +485,7 @@ impl Outbox {
         let shelf = self.shelf.clone();
         let Some(unsent) = self.find(id) else { return };
         (unsent.at_ms, unsent.not_sent) = (now_ms, None);
+        unsent.is_left_over = false;
         unsent.goes_at_once();
         let may_be_there = unsent.now.may_be_there;
         if let To::Thread {
@@ -551,14 +551,11 @@ impl Outbox {
         for unsent in self.all.iter_mut().filter(|unsent| unsent.is_waiting()) {
             let is_its_turn = unsent.owed.is_some() || before.insert(unsent.thread());
             let age = now_ms.saturating_sub(unsent.at_ms);
-            let is_late = age > GOES_BY_ITSELF_FOR_MS;
             let can_go = if unsent.owed.is_some() {
                 is_there(index, unsent.thread()) && unsent.is_reachable(index)
             } else {
                 let will_be_answered = unsent.will_be_answered(index, now_ms);
-                unsent.belongs_in(index)
-                    && unsent.is_reachable(index)
-                    && (is_late || will_be_answered)
+                unsent.belongs_in(index) && unsent.is_reachable(index) && will_be_answered
             };
             let is_free = !unsent.now.is_going && unsent.now.next_ms <= now_ms;
             if !(is_its_turn && is_free && can_go) {
@@ -576,7 +573,7 @@ impl Outbox {
                 written_ms: unsent.at_ms,
                 looks_first: !unsent.now.is_new || age > SENT_AT_ONCE_MS,
                 owed: unsent.owed,
-                is_late,
+                is_left_over: unsent.is_left_over,
                 is_there: real.is_some(),
                 question: real.and_then(|listed| listed.summary.question),
             });

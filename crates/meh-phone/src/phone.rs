@@ -402,7 +402,7 @@ fn drafts_of(home: &Path, outbox: &mut Outbox) -> (Drafts, Result<(), String>) {
         return (drafts, Ok(()));
     };
     let before = drafts.clone();
-    let moved = drafts.hand_over(outbox, paired.gateway, now_ms());
+    let moved = drafts.hand_over(outbox, paired.gateway);
     if let Err(error) = &moved {
         meh_telemetry::report!(error, "couldn't move what waited to the outbox");
     }

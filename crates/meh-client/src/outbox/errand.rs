@@ -32,7 +32,7 @@ pub struct Errand {
     pub(super) written_ms: u64,
     pub(super) looks_first: bool,
     pub(super) owed: Option<Owed>,
-    pub(super) is_late: bool,
+    pub(super) is_left_over: bool,
     pub(super) is_there: bool,
     pub(super) question: Option<QuestionId>,
 }
@@ -192,7 +192,7 @@ impl Errand {
             Since { archived: true, .. } => Some(NotSent::Archived),
             Since { moved_on: true, .. } => Some(NotSent::MovedOn),
             Since { asked: true, .. } => Some(NotSent::Asked),
-            _ => self.is_late.then_some(NotSent::TooLate),
+            _ => self.is_left_over.then_some(NotSent::LeftOver),
         }
     }
 
