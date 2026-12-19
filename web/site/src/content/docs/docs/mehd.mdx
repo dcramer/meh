@@ -56,6 +56,27 @@ There's no terminal to type in, so a startup file that ends in `exec tmux` leave
 
 If yours ends in `exec zsh`, make zsh your shell with `chsh` instead. mehd then asks that one.
 
+## Variables for its service
+
+`MEH_LOG` says [how much it logs](/docs/logs/#the-log-on-your-device), and `MEH_RELEASES` [where updates come
+from](/docs/updates/#by-hand). systemd or launchd starts mehd, not your shell, so setting them in a terminal or in
+`.zshrc` does nothing for it.
+
+On Linux, run `systemctl --user edit mehd` and add this. It stays until you take it out, also when mehd updates:
+
+```ini
+[Service]
+Environment=MEH_LOG=debug
+```
+
+On a Mac, run this. It lasts until you log out, and also goes for the app if you open it afterwards:
+
+```sh
+launchctl setenv MEH_LOG debug
+```
+
+Then run `meh restart`. Without systemd, `MEH_LOG=debug meh restart` is all it takes, each time you start it.
+
 ## What it keeps
 
 ```text

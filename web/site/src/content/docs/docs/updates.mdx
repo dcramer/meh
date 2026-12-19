@@ -119,8 +119,9 @@ automatically** to decide each time, or use [`meh update`](/docs/command/#when-s
 - **A device that can't reach meh.tools** gets the mehd that came with your app. If you turned off **Update
   automatically**, it has the same arrow. If several need it, **Update all** does the gateway first, then the others.
   Updating one that needs a newer gateway updates the gateway too, once nothing's running there.
-- **A closed network** can have a mirror. Put its address in `MEH_RELEASES`, for the app and for mehd's service: on
-  Linux with `systemctl --user edit mehd`. Agents still come from their makers.
+- **A closed network** can have a mirror. Put its address in `MEH_RELEASES`, for the app and for
+  [mehd's service](/docs/mehd/#variables-for-its-service). A Mac forgets it when you log out, so set it again after each
+  login. Agents still come from their makers.
 - **A build of your own** doesn't look for updates, but takes any newer one from an app you built, or
   from a file with `meh update --from mehd`. That goes through your gateway too, so it can't make a device newer than the
   gateway. Another build of the same number is taken once. One that was rolled back isn't sent there again.

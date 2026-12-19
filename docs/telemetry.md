@@ -67,7 +67,8 @@ environment is `production` only for a release, and `development` for every othe
 [notice](../README.md#changing-something-without-a-release) on meh.tools can move meh's own address or
 take it away, but can't give one to a copy that was built without.
 
-`MEH_LOG` is how much goes in the log: `error`, `warn`, `info`, `debug` or `trace`.
+`MEH_LOG` is how much goes in the log: `error`, `warn`, `info`, `debug` or `trace`. A shell's doesn't reach
+mehd's service. [How to give it one](https://meh.tools/docs/mehd/#variables-for-its-service) is in the docs.
 
 meh ignores `SENTRY_DSN` and `SENTRY_SPOTLIGHT`, which belong to whatever project your terminal is
 in. Nothing is sampled: what a script says in `traceparent` about its own trace doesn't change whether

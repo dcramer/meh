@@ -79,8 +79,8 @@ its model and tokens, and what the agent did. It's for you, so it's separate fro
 ## The log on your device
 
 mehd writes what it does to `~/.meh/mehd.log`, and never sends that file. `meh logs` shows it. `MEH_LOG` sets how
-much goes in: `error`, `warn`, `info`, `debug` or `trace`. mehd's service has to be given it, as with
-[`MEH_RELEASES`](/docs/updates/#by-hand).
+much goes in: `error`, `warn`, `info`, `debug` or `trace`. Your shell's doesn't reach mehd, so
+[give it to its service](/docs/mehd/#variables-for-its-service).
 
 At 10 MB it becomes `mehd.log.1`, in place of the one before, and a new one starts. So the two stay around 20 MB
 together, and `meh logs` reads both.

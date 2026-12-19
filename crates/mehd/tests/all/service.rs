@@ -153,3 +153,23 @@ fn doctor_doesnt_say_to_start_a_device_that_isnt_set_up() {
     assert!(said.contains("✗ this device isn't set up"), "{said}");
     assert!(!said.contains("start by itself"), "{said}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_service_keeps_the_variables_it_was_given_and_takes_none_from_a_shell() {
+    let place = Place::with_a_gateway().await;
+    pretend(&place, "systemctl", "exit 0");
+    let given = unit(&place).with_file_name("mehd.service.d/override.conf");
+    let says = "[Service]\nEnvironment=MEH_LOG=debug\n";
+    std::fs::create_dir_all(given.parent().unwrap()).unwrap();
+    std::fs::write(&given, says).unwrap();
+    let shell = [("MEH_LOG", "trace"), ("MEH_RELEASES", "https://mirror")];
+    let restarted = place.run_with("meh restart", &shell);
+    assert_eq!(restarted.code, 0, "{}", restarted.problem);
+    assert_eq!(std::fs::read_to_string(given).unwrap(), says);
+    let unit = std::fs::read_to_string(unit(&place)).unwrap();
+    assert!(unit.contains("MEH_HOME="), "{unit}");
+    assert!(
+        !unit.contains("MEH_LOG") && !unit.contains("MEH_RELEASES"),
+        "{unit}"
+    );
+}
