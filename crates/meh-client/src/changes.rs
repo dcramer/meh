@@ -94,6 +94,11 @@ impl Shown {
         Some(self.last)
     }
 
+    pub fn saved(&self) -> &State {
+        let beneath = self.real.settings.as_ref();
+        beneath.map_or(&self.index.state, |its| &its.state)
+    }
+
     pub fn beneath<T>(&mut self, learn: impl FnOnce(&mut Index) -> T) -> T {
         let (index, real) = (&mut self.index, &mut self.real);
         real.lift(index);
@@ -488,6 +493,7 @@ mod tests {
     use crate::sidebar::tests::Bench;
     use meh_link::api::{
         members::{RemoveDevice, SettleQuestion, SuspendDevice},
+        projects::RemoveProject,
         settings::{self, Named},
     };
     use meh_link::notification::{Happened, Notification};
@@ -844,6 +850,23 @@ mod tests {
         app.shown.forget(number.unwrap());
         assert_eq!(app.shown.state.projects[&project].name, "api-server");
         assert!(app.shown.state.no_updates, "only the one that failed");
+    }
+
+    #[test]
+    fn whats_saved_only_changes_once_the_gateway_says_so() {
+        let bench = Bench::new();
+        let project = bench.project;
+        let mut app = App::new(bench);
+        let gone = RemoveProject { project };
+        app.shown.add(Change::Settings(gone.into()), NOW).unwrap();
+        assert!(!app.shown.state.projects.contains_key(&project));
+        app.shown.beneath(|index| index.state.no_updates = true);
+        assert!(app.shown.saved().no_updates);
+        assert!(app.shown.saved().projects.contains_key(&project));
+        let hears = |index: &mut Index| drop(index.state.projects.remove(&project));
+        app.shown.beneath(hears);
+        assert!(!app.shown.saved().projects.contains_key(&project));
+        assert_eq!(app.shown.saved(), &app.shown.state);
     }
 
     #[test]

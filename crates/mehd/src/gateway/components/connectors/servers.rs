@@ -1,9 +1,9 @@
 use super::known::{self, ALL, Needs, Popular};
 use meh_link::{
-    servers::{AUTHORIZATION, LeadsTo, host_in_sight, package, runs},
+    servers::{AUTHORIZATION, LeadsTo, after_its_host, host_in_sight, package, runs},
     shared::McpServer,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub fn read(typed: &str) -> Option<(String, McpServer)> {
     let typed = typed.trim();
@@ -207,7 +207,9 @@ pub fn is_same(one: &McpServer, other: &McpServer) -> bool {
 pub fn already_serves(yours: &McpServer, found: &McpServer) -> bool {
     match (yours, found) {
         (McpServer::Http { url, .. }, McpServer::Http { url: its, .. }) => {
-            origin(url).is_some_and(|here| origin(its) == Some(here))
+            let is_on_its_host = origin(url).is_some_and(|here| origin(its) == Some(here));
+            let is_the_whole_service = || as_listed(yours).is_some();
+            is_on_its_host && (is_the_whole_service() || which_there(url) == which_there(its))
         }
         (
             McpServer::Command {
@@ -221,18 +223,11 @@ pub fn already_serves(yours: &McpServer, found: &McpServer) -> bool {
                 secrets: its_secrets,
             },
         ) => {
-            let is_called_the_same = match (package(command, args), package(its, its_args)) {
-                (Some(package), Some(its)) => package == its,
-                (None, None) => {
-                    let runs_by_itself = args.is_empty() || its_args.is_empty();
-                    let is_a_name = !command.contains(['/', '\\']);
-                    let is_a_runner = RUNNERS.contains(&&**command);
-                    command == its && runs_by_itself && is_a_name && !is_a_runner
-                }
-                _ => false,
-            };
-            let changes_nothing_else = secrets.iter().all(|it| its_secrets.contains(it));
-            is_called_the_same && changes_nothing_else
+            let its_package = package(its, its_args);
+            let sets = |secrets: &[String]| secrets.iter().cloned().collect::<BTreeSet<_>>();
+            its_package.is_some()
+                && package(command, args) == its_package
+                && sets(secrets) == sets(its_secrets)
         }
         _ => false,
     }
@@ -242,6 +237,15 @@ fn origin(url: &str) -> Option<(String, String)> {
     let (scheme, _) = url.split_once(':')?;
     let host = Some(host_in_sight(url)).filter(|host| !host.is_empty())?;
     Some((scheme.to_ascii_lowercase(), host))
+}
+
+fn which_there(url: &str) -> (&str, &str) {
+    let rest = after_its_host(url);
+    let (path, asks) = rest.split_at(rest.find(['?', '#']).unwrap_or(rest.len()));
+    let path = path.trim_end_matches('/');
+    let ends = ["/mcp", "/sse"];
+    let without = ends.iter().find_map(|end| path.strip_suffix(end));
+    (without.unwrap_or(path), asks)
 }
 
 fn normal(url: &str) -> String {

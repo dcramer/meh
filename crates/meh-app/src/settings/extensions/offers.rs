@@ -63,7 +63,7 @@ impl Shell {
         let Some(link) = hub.link.clone().filter(|_| hub.status == Status::Online) else {
             return;
         };
-        self.fields.extensions.of = Some(hub.index.state.extensions.clone());
+        self.fields.extensions.of = Some(hub.index.saved().extensions.clone());
         let asked = link.ask(GetOfferedExtensions {});
         self.fields.extensions.asking = Some(cx.spawn(async move |shell, cx| {
             let offers = asked.await;
@@ -91,7 +91,7 @@ impl Shell {
     }
 
     pub fn learn_offered_extensions(&mut self, cx: &mut Context<Self>) {
-        let kept = &self.hub.read(cx).index.state.extensions;
+        let kept = &self.hub.read(cx).index.saved().extensions;
         if self.shows_extensions() && self.fields.extensions.of.as_ref() != Some(kept) {
             self.look_at_offered_extensions(cx);
         }

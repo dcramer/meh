@@ -21,7 +21,7 @@ use meh_link::{
     },
     seen,
     servers::{quoted, readable, runs, secrets},
-    shared::{McpServer, State as Settings},
+    shared::{Connector, McpServer, State as Settings, shares},
 };
 use meh_proto::id::{DeviceId, ProjectId};
 use std::{collections::BTreeMap, time::Duration};
@@ -290,7 +290,7 @@ fn offers(index: &Index, there: &FoundThere) -> Vec<Offer> {
     let left: Vec<_> = ALL.iter().map(|it| (it, is_left(it))).collect();
     let all = own.into_iter().chain(theirs);
     let (mut found, listed): (Vec<_>, Vec<_>) = all.partition(|it| it.offer.is_found());
-    found.retain(|it| !is_served(&index.state, &it.server));
+    found.retain(|it| !is_served(&index.state, it));
     found.sort_by_cached_key(|it| in_order(index, &it.offer));
     let known = left.into_iter().flat_map(|(it, is_left)| {
         let its = listed.iter().map(|one| &one.offer);
@@ -302,9 +302,10 @@ fn offers(index: &Index, there: &FoundThere) -> Vec<Offer> {
     known.into_iter().chain(found).collect()
 }
 
-fn is_served(settings: &Settings, found: &McpServer) -> bool {
-    let mut yours = settings.connectors.values();
-    yours.any(|its| already_serves(&its.server, found))
+fn is_served(settings: &Settings, found: &Found) -> bool {
+    let reaches_it = |its: &&Connector| shares(&found.offer.group, &its.group);
+    let mut yours = settings.connectors.values().filter(reaches_it);
+    yours.any(|its| already_serves(&its.server, &found.server))
 }
 
 fn in_order(index: &Index, offer: &Offer) -> (bool, String, Option<ProjectId>, String) {

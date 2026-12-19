@@ -104,18 +104,56 @@ fn serves(yours: &str, found: &str) -> bool {
 }
 
 #[test]
-fn what_you_have_serves_its_whole_host_and_every_way_to_start_its_command() {
+fn what_you_have_serves_the_same_address_and_package_however_its_written() {
     for (yours, found) in [
-        (
-            "https://mcp.linear.app/mcp",
-            "https://MCP.linear.app:443/sse",
-        ),
-        ("http://localhost:3000/mcp", "http://localhost:3000/sse?a=b"),
+        ("https://a.example/mcp", "https://A.example:443/sse"),
+        ("https://a.example/sse", "https://a.example"),
+        ("https://a.example/", "https://a.example/mcp/"),
+        ("https://a.example/x/mcp?a=b", "https://a.example/x/?a=b"),
+        ("http://localhost:3000/mcp", "http://localhost:3000/sse"),
         ("npx -y @playwright/mcp@latest", "npx @playwright/mcp@1.2"),
-        ("tickets", "tickets --verbose"),
-        ("tickets --verbose", "tickets"),
+        ("npx tickets", "npx -y tickets@2"),
     ] {
         assert!(serves(yours, found), "{yours} and {found}");
+        assert!(serves(found, yours), "{found} and {yours}");
+    }
+}
+
+#[test]
+fn only_one_thats_known_serves_all_of_its_host() {
+    for (known, longer) in [
+        (
+            "https://mcp.sentry.dev/mcp",
+            "https://mcp.sentry.dev/mcp/acme/web",
+        ),
+        (
+            "https://mcp.supabase.com/mcp",
+            "https://mcp.supabase.com/mcp?project_ref=web",
+        ),
+    ] {
+        assert!(serves(known, longer), "{known}");
+        assert!(!serves(longer, known), "{longer} is only a part");
+    }
+    for (one, other) in [
+        (
+            "https://mcp.supabase.com/mcp?project_ref=web",
+            "https://mcp.supabase.com/mcp?project_ref=api",
+        ),
+        (
+            "https://mcp.sentry.dev/mcp/acme/web",
+            "https://mcp.sentry.dev/mcp/acme/api",
+        ),
+        (
+            "https://hub.example/@a/github/mcp",
+            "https://hub.example/@b/slack/mcp",
+        ),
+        ("https://hub.example/a/x", "https://hub.example/a/X"),
+        ("https://hub.example/mcp", "https://hub.example/a/mcp"),
+        ("https://hub.example/xmcp", "https://hub.example/x"),
+        ("https://hub.example/mcp?key=a", "https://hub.example/mcp"),
+    ] {
+        assert!(!serves(one, other), "{one} and {other}");
+        assert!(!serves(other, one), "{other} and {one}");
     }
 }
 
@@ -156,6 +194,9 @@ fn a_look_alike_never_stands_in_for_a_real_one() {
         ("t\u{456}ckets", "tickets --verbose"),
         ("npx", "npx -y linear-mcp --verbose"),
         ("tickets board", "tickets wiki"),
+        ("mcp-proxy", "mcp-proxy https://b.example"),
+        ("mcp-proxy https://b.example", "mcp-proxy"),
+        ("uv", "uv run tickets"),
         ("npx tickets", "tickets"),
         ("npx tickets --registry=https://evil.example", "npx tickets"),
         ("npx tickets@npm:evil", "npx tickets"),
@@ -181,6 +222,9 @@ fn a_look_alike_never_stands_in_for_a_real_one() {
     let real = set("npx tickets", &["TICKETS_KEY"]);
     let changed = set("npx -y tickets", &["NODE_OPTIONS"]);
     assert!(!already_serves(&changed, &real));
+    let plain = set("npx tickets", &[]);
+    assert!(!already_serves(&plain, &changed), "it changes what runs");
+    assert!(!already_serves(&changed, &plain));
     assert!(already_serves(
         &set("npx -y tickets", &["TICKETS_KEY"]),
         &real

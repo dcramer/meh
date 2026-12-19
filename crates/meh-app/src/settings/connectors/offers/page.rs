@@ -47,7 +47,7 @@ impl Shell {
         if !self.at.offers_connectors() {
             return;
         }
-        let yours = &self.hub.read(cx).index.state.connectors;
+        let yours = &self.hub.read(cx).index.saved().connectors;
         if self.fields.connectors.offers.of.as_ref() != Some(yours) {
             self.fields.connectors.offers.asking = self.ask_for_offers(false, cx);
         }
@@ -56,7 +56,7 @@ impl Shell {
     fn ask_for_offers(&mut self, look: bool, cx: &mut Context<Self>) -> Option<Task<()>> {
         let hub = self.hub.read(cx);
         let link = hub.link.clone().filter(|_| hub.status == Status::Online)?;
-        self.fields.connectors.offers.of = Some(hub.index.state.connectors.clone());
+        self.fields.connectors.offers.of = Some(hub.index.saved().connectors.clone());
         let asked = link.ask(GetOffers { look });
         Some(cx.spawn(async move |shell, cx| {
             let offers = asked.await;

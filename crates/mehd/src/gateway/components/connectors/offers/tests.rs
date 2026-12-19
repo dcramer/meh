@@ -405,13 +405,13 @@ fn what_was_found_is_in_order_of_where_it_is_from() {
 
 #[test]
 fn what_you_have_is_only_left_out_of_what_was_found() {
-    let team = "https://mcp.linear.app/mcp?team=web";
+    let team = "https://mcp.linear.app/mcp/?team=web";
     let its = [
         own("team", typed(team)),
         own("linear", with_a_key(typed(LINEAR))),
         own("board", typed("https://mcp.linear.app.evil.example/mcp")),
     ];
-    let all = see(&with(typed("https://mcp.linear.app/sse")), &its);
+    let all = see(&with(typed("https://mcp.linear.app/sse?team=web")), &its);
     assert_eq!(names(found(&all)), ["board"]);
     assert_eq!(named(&all, "Linear").len(), 1, "it's known");
     let all = see(
@@ -423,15 +423,55 @@ fn what_you_have_is_only_left_out_of_what_was_found() {
 }
 
 #[test]
-fn two_on_one_host_are_both_listed_until_one_is_yours() {
-    let its = ["web", "api"].map(|name| {
-        let url = format!("https://tools.acme.example/{name}");
-        own(name, typed(&url))
-    });
-    let all = see(&Index::default(), &its);
-    assert_eq!(names(found(&all)), ["api", "web"]);
-    let all = see(&with(typed("https://tools.acme.example/api")), &its);
-    assert!(found(&all).is_empty());
+fn adding_one_leaves_the_others_on_a_host_with_many() {
+    let at = |path: &str| typed(&format!("https://hub.example/{path}/mcp"));
+    let its = ["github", "slack", "postgres"].map(|name| own(name, with_a_key(at(name))));
+    let all = see(&with(at("github")), &its);
+    assert_eq!(names(found(&all)), ["postgres", "slack"]);
+
+    let of = |project: &str| {
+        let url = format!("https://mcp.supabase.com/mcp?project_ref={project}");
+        typed(&url)
+    };
+    let its = ["web", "api"].map(|name| own(name, of(name)));
+    let all = see(&with(of("web")), &its);
+    assert_eq!(names(found(&all)), ["api"]);
+    assert_eq!(named(&all, "Supabase").len(), 1);
+    let all = see(&with(typed("https://mcp.supabase.com/mcp")), &its);
+    assert!(found(&all).is_empty(), "it has every project");
+}
+
+#[test]
+fn one_only_hides_what_it_reaches() {
+    let (mut index, calc) = with_a_work_project();
+    let site = ProjectId::made_at(2);
+    let home = Project {
+        name: "site".into(),
+        group: Some("Home".into()),
+        ..Project::default()
+    };
+    index.state.projects.insert(site, home);
+    let sse = || typed("https://board.example/sse");
+    let its = [
+        in_repository(calc, "work", sse()),
+        in_repository(site, "home", sse()),
+    ];
+    let for_all = [own("mine", sse())];
+    let id = ConnectorId::made_at(1);
+    let mut see_with = |group: Option<&str>| {
+        let yours = Connector {
+            name: "Board".into(),
+            server: typed("https://board.example/mcp"),
+            group: group.map(str::to_owned),
+        };
+        index.state.connectors.insert(id, yours);
+        let all = [see(&index, &its), see(&index, &for_all)].map(|all| found(&all).to_vec());
+        let names = all.iter().flatten().map(|it| it.name.clone());
+        names.collect::<Vec<_>>()
+    };
+    assert_eq!(see_with(Some("Work")), ["home", "mine"]);
+    assert_eq!(see_with(Some("Home")), ["work", "mine"]);
+    assert!(see_with(None).is_empty());
 }
 
 #[test]

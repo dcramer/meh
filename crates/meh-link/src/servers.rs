@@ -76,6 +76,10 @@ pub fn host_in_sight(url: &str) -> String {
     in_sight(it.host.strip_suffix(usual_port).unwrap_or(&it.host))
 }
 
+pub fn after_its_host(url: &str) -> &str {
+    parts_of(url).map_or("", |it| it.path)
+}
+
 static PACKAGE: LazyLock<Regex> = LazyLock::new(|| {
     let name = r"[a-z0-9][a-z0-9._-]*";
     let version = r"[A-Za-z0-9.^~+-]+";
