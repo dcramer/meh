@@ -1,7 +1,7 @@
 use super::{Desk, Held};
 use crate::{
     adapter::{Cloud, SignIn},
-    install::{self, SignOfASignIn},
+    harness::{SignOfASignIn, on_device},
     log_error, now_ms, search_path,
     secrets::{chatgpt_name, cloud_name, is_chatgpt, key_name, key_of},
     terminal::Start,
@@ -83,7 +83,7 @@ impl Desk {
                 .collect()
         };
         let signs = places.into_iter().map(|(harness, folder)| {
-            let sign = install::sign_of_a_sign_in(harness, folder.as_deref());
+            let sign = on_device(harness).sign_of_a_sign_in(folder.as_deref());
             (harness, folder, sign)
         });
         signs.collect()
@@ -204,7 +204,7 @@ impl Desk {
             };
             held.places.iter().any(place)
                 || held.state.profiles.values().any(lent)
-                || install::seems_signed_in(of)
+                || on_device(of).seems_signed_in()
         };
         let used = |of: &Harness| {
             held.chosen
@@ -543,7 +543,7 @@ impl Desk {
         let own = again.and_then(|profile| held.places.iter().find(|place| place.is_for(profile)));
         let is_free = |place: &&Place| place.is_usual(harness) && place.account.is_none();
         let known = own.or_else(|| held.places.iter().find(is_free));
-        let has_one_account_a_device = harness == Harness::Antigravity;
+        let has_one_account_a_device = on_device(harness).has_one_account_a_device();
         let usual = |place: &&Place| place.is_usual(harness);
         let known = known.or_else(|| {
             let mut places = held.places.iter();
@@ -552,11 +552,7 @@ impl Desk {
         let folder = if let Some(place) = known {
             place.folder.clone()
         } else {
-            let name = format!(
-                "{}-{}",
-                key_name(harness, "").trim_end_matches("-key-"),
-                now_ms()
-            );
+            let name = format!("{}-{}", harness.slug(), now_ms());
             let folder = self.0.home.accounts().join(name);
             std::fs::create_dir_all(&folder).map_err(say)?;
             held.places.push(Place::new(harness, Some(folder.clone())));

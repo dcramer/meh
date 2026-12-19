@@ -1,3 +1,4 @@
+use crate::harness::on_device;
 use meh_proto::profile::Harness;
 use std::{
     cell::RefCell,
@@ -6,15 +7,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const BY_SESSION: [&str; 5] = ["file-history", "session-env", "tasks", "todos", "debug"];
-
 #[derive(Default)]
-struct Search {
+pub struct Search {
     trouble: RefCell<Option<(PathBuf, io::Error)>>,
 }
 
 impl Search {
-    fn inside(&self, folder: &Path) -> Vec<PathBuf> {
+    pub fn inside(&self, folder: &Path) -> Vec<PathBuf> {
         let entries = fs::read_dir(folder).and_then(Iterator::collect::<io::Result<Vec<_>>>);
         let entries = self.note(folder, entries).unwrap_or_default();
         entries.iter().map(fs::DirEntry::path).collect()
@@ -32,39 +31,6 @@ impl Search {
         }
         None
     }
-
-    fn records(&self, harness: Harness, folder: &Path, session: &str) -> Vec<PathBuf> {
-        let starts = |path: &PathBuf| name(path).starts_with(session);
-        match harness {
-            Harness::ClaudeCode => {
-                let projects = self.inside(&folder.join("projects"));
-                let all = projects.iter().flat_map(|project| self.inside(project));
-                all.filter(starts).collect()
-            }
-            Harness::Codex => {
-                let its = |path: &PathBuf| {
-                    let name = name(path);
-                    name.starts_with("rollout-") && name.contains(session)
-                };
-                let years = self.inside(&folder.join("sessions"));
-                let days = years
-                    .iter()
-                    .flat_map(|year| self.inside(year))
-                    .flat_map(|month| self.inside(&month));
-                let archived = folder.join("archived_sessions");
-                days.chain([archived])
-                    .flat_map(|day| self.inside(&day))
-                    .filter(its)
-                    .collect()
-            }
-            Harness::Antigravity => {
-                let kinds = ["conversations", "brain"];
-                let kinds = kinds.map(|kind| folder.join("antigravity-cli").join(kind));
-                let all = kinds.iter().flat_map(|kind| self.inside(kind));
-                all.filter(starts).collect()
-            }
-        }
-    }
 }
 
 pub fn forget(harness: Harness, folder: &Path, session: &str) {
@@ -72,12 +38,10 @@ pub fn forget(harness: Harness, folder: &Path, session: &str) {
         return;
     }
     let search = Search::default();
-    let mut files = search.records(harness, folder, session);
-    if harness == Harness::ClaudeCode {
-        let own = BY_SESSION.map(|kind| search.inside(&folder.join(kind)));
-        let own = own.into_iter().flatten();
-        files.extend(own.filter(|path| name(path).starts_with(session)));
-    }
+    let its = on_device(harness);
+    let files = its.records(&search, folder, session);
+    let files = files.into_iter();
+    let files = files.chain(its.leftovers(&search, folder, session));
     for path in files {
         let gone = if path.is_dir() {
             fs::remove_dir_all(&path)
@@ -92,7 +56,7 @@ pub fn forget(harness: Harness, folder: &Path, session: &str) {
 
 pub fn why_unreadable(harness: Harness, folder: &Path, session: &str) -> Option<String> {
     let search = Search::default();
-    for path in search.records(harness, folder, session) {
+    for path in on_device(harness).records(&search, folder, session) {
         if path.is_dir() {
             search.inside(&path);
         } else {
@@ -109,7 +73,11 @@ fn is_whole(session: &str) -> bool {
     session.len() == 36 && session.chars().all(is_plain)
 }
 
-fn name(path: &Path) -> String {
+pub fn starts_with(path: &Path, session: &str) -> bool {
+    name(path).starts_with(session)
+}
+
+pub fn name(path: &Path) -> String {
     let name = path.file_name().unwrap_or_default();
     name.to_string_lossy().into_owned()
 }

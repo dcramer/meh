@@ -1,6 +1,5 @@
 use crate::search_path;
 use meh_link::release::Version;
-use meh_proto::profile::Harness;
 use std::{
     io::ErrorKind,
     path::Path,
@@ -11,17 +10,6 @@ use tokio::process::Command;
 
 const PATIENCE: Duration = Duration::from_secs(20);
 const A_MOMENT: Duration = Duration::from_millis(20);
-
-const KEEPS_TO_ONE_ACCOUNT_AND_SAYS_A_SESSION_IS_GONE: Version = Version::new(2, 1, 334);
-const ONE_PROCESS_LEAVES_ANOTHERS_THREADS_ALONE: Version = Version::new(1, 5, 28);
-
-pub fn oldest(of: Harness) -> Version {
-    match of {
-        Harness::ClaudeCode => KEEPS_TO_ONE_ACCOUNT_AND_SAYS_A_SESSION_IS_GONE,
-        Harness::Codex => Version::new(0, 150, 0),
-        Harness::Antigravity => ONE_PROCESS_LEAVES_ANOTHERS_THREADS_ALONE,
-    }
-}
 
 pub fn read(said: &str) -> Option<Version> {
     said.split_whitespace().find_map(|word| {

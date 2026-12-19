@@ -1,10 +1,11 @@
 use crate::{
-    adapter::{acp_session, agents::Agents},
+    adapter::agents::Agents,
     config::{Config, Hosted, Role},
     desk::Desk,
     doctor,
     door::{Door, Owner},
     gateway::{Gateway, http},
+    harness::on_device,
     home::{Home, home_folder},
     install::{self, Installer},
     link, load, log_error,
@@ -421,10 +422,9 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
         let mut keep = desk.used_agents();
         keep.extend(Harness::ALL.into_iter().filter(|of| desk.is_working(*of)));
         installer.keep_only(&keep, desk.runs_extensions()).await;
-        if !keep.contains(&Harness::Antigravity) {
-            let settings = install::settings_folder(Harness::Antigravity);
-            let removed = acp_session::remove_hooks(&settings);
-            log_error("couldn't take meh's hooks out of Antigravity", removed);
+        for of in Harness::ALL.into_iter().filter(|of| !keep.contains(of)) {
+            let cleaned = on_device(of).clean_settings();
+            log_error("couldn't take meh out of an agent's settings", cleaned);
         }
         for of in used.iter().copied() {
             let is_automatic = !desk.state().no_updates;

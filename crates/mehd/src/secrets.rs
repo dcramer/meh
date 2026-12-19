@@ -18,13 +18,8 @@ pub const GITHUB: &str = "github";
 const CHATGPT: &str = "codex-chatgpt-";
 
 pub fn key_name(harness: Harness, ends: &str) -> String {
-    let harness = match harness {
-        Harness::ClaudeCode => "claude",
-        Harness::Codex => "codex",
-        Harness::Antigravity => "antigravity",
-    };
     let ends: String = ends.chars().filter(char::is_ascii_alphanumeric).collect();
-    format!("{harness}-key-{ends}")
+    format!("{}-key-{ends}", harness.slug())
 }
 
 pub fn cloud_name(cloud: &Cloud) -> String {

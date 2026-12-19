@@ -10,6 +10,7 @@ mod doctor;
 pub mod door;
 pub mod gateway;
 pub mod git;
+pub mod harness;
 pub mod home;
 pub mod install;
 pub mod link;

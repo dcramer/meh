@@ -6,14 +6,15 @@ pub mod claude;
 pub mod claude_session;
 pub mod codex;
 pub mod codex_session;
-mod plan;
-mod sessions;
-mod skills;
+pub mod plan;
+pub mod sessions;
+pub mod skills;
 pub mod terms;
 mod title;
 
 pub use crate::mcp::Refusal;
 use crate::{
+    harness::on_device,
     install,
     processes::{self, Environment},
     rpc::RpcError,
@@ -211,6 +212,13 @@ pub struct SignIn {
     pub cloud: Option<Cloud>,
     pub as_it_is: bool,
     pub on_plan: bool,
+}
+
+impl SignIn {
+    pub fn settings_folder(&self, of: Harness) -> PathBuf {
+        let own = self.home.clone();
+        own.unwrap_or_else(|| on_device(of).settings_folder())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

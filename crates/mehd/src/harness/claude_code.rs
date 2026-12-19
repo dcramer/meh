@@ -1,0 +1,231 @@
+use super::{KeyCheck, Runs, Shop, SignOfASignIn, Source, Starting, folder_from};
+use crate::{
+    adapter::{
+        Inspected, Looks, NotStarted, Reply, Running, SignIn,
+        claude_session::Sidecar,
+        sessions::{Search, starts_with},
+    },
+    install::npm::{Package, Setup},
+};
+use meh_link::release::Version;
+use meh_proto::{profile::Harness, skills::Skill};
+use reqwest::Client;
+use serde_json::Value;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+const KEEPS_TO_ONE_ACCOUNT_AND_SAYS_A_SESSION_IS_GONE: Version = Version::new(2, 1, 334);
+const HOME: &str = "CLAUDE_CONFIG_DIR";
+const BY_SESSION: [&str; 5] = ["file-history", "session-env", "tasks", "todos", "debug"];
+const OTHER_WAYS_IN: [&str; 12] = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_PROFILE",
+    "ANTHROPIC_FEDERATION_RULE_ID",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+    "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+    "CLAUDE_CODE_USE_MANTLE",
+    "CLAUDE_CODE_USE_GATEWAY",
+];
+
+static PACKAGE: Package = Package {
+    name: "@anthropic-ai/claude-code",
+    for_system: |name, version, system| (format!("{name}-{system}"), version.to_string()),
+    program: |folder| Some(folder.join("claude")),
+    setup: Setup {
+        scope: "@anthropic-ai",
+        about: "claude-agent-sdk/package.json",
+        version: "claudeCodeVersion",
+    },
+};
+
+pub struct OnDevice;
+
+impl super::OnDevice for OnDevice {
+    fn oldest(&self) -> Version {
+        KEEPS_TO_ONE_ACCOUNT_AND_SAYS_A_SESSION_IS_GONE
+    }
+
+    fn source(&self) -> Source {
+        Source::Npm(&PACKAGE)
+    }
+
+    fn needs_sidecar(&self) -> bool {
+        true
+    }
+
+    fn home_variable(&self) -> Option<&'static str> {
+        Some(HOME)
+    }
+
+    fn settings_folder(&self) -> PathBuf {
+        folder_from(HOME, ".claude")
+    }
+
+    fn sign_in(&self) -> &'static [&'static str] {
+        &["auth", "login"]
+    }
+
+    fn sign_out(&self) -> &'static str {
+        "auth logout"
+    }
+
+    fn seems_signed_in(&self) -> bool {
+        let folder = self.settings_folder();
+        let kept = if cfg!(target_os = "macos") {
+            folder_from(HOME, "").join(".claude.json")
+        } else {
+            folder.join(".credentials.json")
+        };
+        let settings = std::fs::read(folder.join("settings.json")).unwrap_or_default();
+        kept.is_file() || has_another_way_in(&settings, |name| std::env::var(name).ok())
+    }
+
+    fn sign_of_a_sign_in(&self, own: Option<&Path>) -> SignOfASignIn {
+        let folder = own.map_or_else(|| self.settings_folder(), Path::to_owned);
+        let about = own.map_or_else(|| folder_from(HOME, ""), Path::to_owned);
+        let about = std::fs::read(about.join(".claude.json")).unwrap_or_default();
+        let about: Value = serde_json::from_slice(&about).unwrap_or_default();
+        let account = about["oauthAccount"]["accountUuid"].as_str();
+        SignOfASignIn {
+            is_kept: folder.join(".credentials.json").is_file(),
+            account: account.map(str::to_owned),
+        }
+    }
+
+    fn can_run_as_it_is(&self) -> bool {
+        true
+    }
+
+    fn records(&self, search: &Search, folder: &Path, session: &str) -> Vec<PathBuf> {
+        let projects = search.inside(&folder.join("projects"));
+        let all = projects.iter().flat_map(|project| search.inside(project));
+        all.filter(|path| starts_with(path, session)).collect()
+    }
+
+    fn leftovers(&self, search: &Search, folder: &Path, session: &str) -> Vec<PathBuf> {
+        let own = BY_SESSION.map(|kind| search.inside(&folder.join(kind)));
+        let own = own.into_iter().flatten();
+        own.filter(|path| starts_with(path, session)).collect()
+    }
+}
+
+fn has_another_way_in(settings: &[u8], shell: impl Fn(&str) -> Option<String>) -> bool {
+    let settings: Value = serde_json::from_slice(settings).unwrap_or_default();
+    let is_set = |name: &str| {
+        let in_settings = settings["env"][name].as_str().map(str::to_owned);
+        in_settings
+            .or_else(|| shell(name))
+            .is_some_and(|value| !["", "0", "false"].contains(&value.as_str()))
+    };
+    settings["apiKeyHelper"].is_string() || OTHER_WAYS_IN.iter().any(|name| is_set(name))
+}
+
+#[derive(Default)]
+pub struct Runner {
+    sidecar: tokio::sync::Mutex<Option<Arc<Sidecar>>>,
+}
+
+impl Runner {
+    async fn sidecar(&self, shop: &Shop) -> Result<Arc<Sidecar>, String> {
+        let mut slot = self.sidecar.lock().await;
+        if let Some(sidecar) = slot.as_ref().filter(|s| !s.is_closed()) {
+            return Ok(sidecar.clone());
+        }
+        let installer = &shop.programs.installer;
+        let sidecar = Sidecar::launch(installer.node(), &installer.sidecar(), shop.host.clone())
+            .map_err(|e| format!("couldn't start Claude Code: {e}"))?;
+        Ok(slot.insert(Arc::new(sidecar)).clone())
+    }
+}
+
+impl Runs for Runner {
+    fn start<'a>(&'a self, shop: &'a Shop, starting: Starting) -> Reply<'a, Running, NotStarted> {
+        Box::pin(async move {
+            let Starting {
+                launch,
+                sign_in,
+                program,
+                environment,
+            } = starting;
+            let sidecar = self.sidecar(shop).await?;
+            let instructions = shop.host.instructions(launch.thread);
+            let (claude, outputs) = sidecar
+                .start(
+                    &program,
+                    launch,
+                    &sign_in,
+                    &environment,
+                    instructions,
+                    &shop.door.program,
+                )
+                .await?;
+            Ok((Box::new(claude) as _, outputs))
+        })
+    }
+
+    fn inspect<'a>(&'a self, shop: &'a Shop, sign_in: &'a SignIn) -> Reply<'a, Inspected> {
+        Box::pin(async move {
+            let sidecar = self.sidecar(shop).await?;
+            let claude = shop.programs.ready(Harness::ClaudeCode)?;
+            let asked = sidecar.inspect(&claude, sign_in).await;
+            asked.map_err(|error| error.to_string())
+        })
+    }
+
+    fn skills<'a>(
+        &'a self,
+        shop: &'a Shop,
+        sign_in: &'a SignIn,
+        looks: &'a Looks,
+    ) -> Reply<'a, Vec<Skill>> {
+        Box::pin(async move {
+            let sidecar = self.sidecar(shop).await?;
+            let claude = shop.programs.ready(Harness::ClaudeCode)?;
+            let asked = sidecar.skills(&claude, sign_in, &looks.folder, &looks.packs);
+            asked.await.map_err(|error| error.to_string())
+        })
+    }
+
+    fn answer_once<'a>(&'a self, _: &'a Shop, _: &'a SignIn, _: &'a str) -> Reply<'a, String> {
+        Box::pin(async { Err("Claude Code names its own threads".to_owned()) })
+    }
+
+    fn key_check(&self, http: &Client, key: &str) -> KeyCheck {
+        let asked = http.get("https://api.anthropic.com/v1/models");
+        KeyCheck {
+            company: "Anthropic",
+            asked: asked
+                .header("x-api-key", key)
+                .header("anthropic-version", "2023-06-01"),
+            refused_with: &[401],
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_another_way_in;
+
+    #[test]
+    fn one_thats_set_up_without_its_own_sign_in_is_noticed() {
+        let claude = |settings: &str, shell: Option<(&str, &str)>| {
+            has_another_way_in(settings.as_bytes(), |name| {
+                shell
+                    .filter(|(set, _)| *set == name)
+                    .map(|(_, value)| value.to_owned())
+            })
+        };
+        assert!(claude(r#"{"env": {"CLAUDE_CODE_USE_BEDROCK": "1"}}"#, None));
+        assert!(claude(r#"{"apiKeyHelper": "vault read claude"}"#, None));
+        assert!(claude("", Some(("CLAUDE_CODE_USE_VERTEX", "1"))));
+        assert!(!claude("", Some(("CLAUDE_CODE_USE_VERTEX", "0"))));
+        assert!(!claude(r#"{"env": {"EDITOR": "vim"}}"#, None));
+    }
+}

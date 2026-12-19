@@ -53,25 +53,17 @@ impl Default for Registry {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Agent {
-    Claude,
-    Codex,
+pub struct Package {
+    pub name: &'static str,
+    pub for_system: fn(&str, Version, &str) -> (String, String),
+    pub program: fn(&Path) -> Option<PathBuf>,
+    pub setup: Setup,
 }
 
-fn package(of: Agent) -> &'static str {
-    match of {
-        Agent::Claude => "@anthropic-ai/claude-code",
-        Agent::Codex => "@openai/codex",
-    }
-}
-
-fn package_for(of: Agent, version: Version, system: &str) -> (String, String) {
-    let name = package(of);
-    match of {
-        Agent::Claude => (format!("{name}-{system}"), version.to_string()),
-        Agent::Codex => (name.to_owned(), format!("{version}-{system}")),
-    }
+pub struct Setup {
+    pub scope: &'static str,
+    pub about: &'static str,
+    pub version: &'static str,
 }
 
 impl Registry {
@@ -95,20 +87,20 @@ impl Registry {
             .ok_or_else(|| NpmError::Signature(name.to_owned()))
     }
 
-    pub async fn newest(&self, of: Agent) -> Result<Version, NpmError> {
-        let listing = self.listing(package(of), "latest").await?;
+    pub async fn newest(&self, of: &Package) -> Result<Version, NpmError> {
+        let listing = self.listing(of.name, "latest").await?;
         let version = listing.version.parse();
         version.map_err(|()| NpmError::Unreadable(listing.name))
     }
 
     pub async fn get(
         &self,
-        of: Agent,
+        of: &Package,
         version: Version,
         system: &str,
         to: &Path,
     ) -> Result<(), NpmError> {
-        let (name, version) = package_for(of, version, system);
+        let (name, version) = (of.for_system)(of.name, version, system);
         let listing = self.listing(&name, &version).await?;
         if listing.version != version {
             return Err(NpmError::Unreadable(name));
@@ -117,13 +109,6 @@ impl Registry {
     }
 }
 
-pub fn program(of: Agent, folder: &Path) -> Option<PathBuf> {
-    let program = match of {
-        Agent::Claude => folder.join("claude"),
-        Agent::Codex => {
-            let mut systems = std::fs::read_dir(folder.join("vendor")).ok()?.flatten();
-            systems.next()?.path().join("bin/codex")
-        }
-    };
-    program.is_file().then_some(program)
+pub fn program(of: &Package, folder: &Path) -> Option<PathBuf> {
+    (of.program)(folder).filter(|program| program.is_file())
 }

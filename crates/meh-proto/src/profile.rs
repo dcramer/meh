@@ -8,30 +8,59 @@ pub enum Harness {
     Antigravity,
 }
 
+struct Named {
+    name: &'static str,
+    short: &'static str,
+    slug: &'static str,
+    provider: &'static str,
+}
+
+const CLAUDE_CODE: Named = Named {
+    name: "Claude Code",
+    short: "Claude",
+    slug: "claude",
+    provider: "anthropic",
+};
+
+const CODEX: Named = Named {
+    name: "Codex",
+    short: "Codex",
+    slug: "codex",
+    provider: "openai",
+};
+
+const ANTIGRAVITY: Named = Named {
+    name: "Antigravity",
+    short: "Antigravity",
+    slug: "antigravity",
+    provider: "gcp.gen_ai",
+};
+
 impl Harness {
     pub const ALL: [Self; 3] = [Self::ClaudeCode, Self::Codex, Self::Antigravity];
 
-    pub fn name(self) -> &'static str {
+    fn named(self) -> &'static Named {
         match self {
-            Self::ClaudeCode => "Claude Code",
-            Self::Codex => "Codex",
-            Self::Antigravity => "Antigravity",
+            Self::ClaudeCode => &CLAUDE_CODE,
+            Self::Codex => &CODEX,
+            Self::Antigravity => &ANTIGRAVITY,
         }
+    }
+
+    pub fn name(self) -> &'static str {
+        self.named().name
     }
 
     pub fn short_name(self) -> &'static str {
-        match self {
-            Self::ClaudeCode => "Claude",
-            Self::Codex | Self::Antigravity => self.name(),
-        }
+        self.named().short
+    }
+
+    pub fn slug(self) -> &'static str {
+        self.named().slug
     }
 
     pub fn provider(self) -> &'static str {
-        match self {
-            Self::ClaudeCode => "anthropic",
-            Self::Codex => "openai",
-            Self::Antigravity => "gcp.gen_ai",
-        }
+        self.named().provider
     }
 }
 

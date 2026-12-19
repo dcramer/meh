@@ -1,9 +1,14 @@
 pub(crate) mod agent_versions;
 mod google;
-mod npm;
+pub(crate) mod npm;
 
-use crate::{adapter::agents::Programs, home::Home, search_path, update::trial};
-use agent_versions::oldest;
+use crate::{
+    adapter::agents::Programs,
+    harness::{Source, on_device},
+    home::Home,
+    search_path,
+    update::trial,
+};
 use google::{Downloads, GoogleError};
 use meh_link::{
     api::{AgentVersion, NextAgent},
@@ -123,26 +128,14 @@ fn node_name() -> String {
     format!("node-{NODE}")
 }
 
-fn short_name(of: Harness) -> &'static str {
-    match of {
-        Harness::ClaudeCode => "claude",
-        Harness::Codex => "codex",
-        Harness::Antigravity => "antigravity",
-    }
-}
-
-fn on_npm(of: Harness) -> Option<npm::Agent> {
-    match of {
-        Harness::ClaudeCode => Some(npm::Agent::Claude),
-        Harness::Codex => Some(npm::Agent::Codex),
-        Harness::Antigravity => None,
-    }
+fn oldest(of: Harness) -> Version {
+    on_device(of).oldest()
 }
 
 fn program_in(of: Harness, folder: &Path) -> Option<PathBuf> {
-    match on_npm(of) {
-        Some(agent) => npm::program(agent, folder),
-        None => google::program(folder),
+    match on_device(of).source() {
+        Source::Npm(package) => npm::program(package, folder),
+        Source::Google => google::program(folder),
     }
 }
 
@@ -154,20 +147,20 @@ pub struct Sources {
 
 impl Sources {
     pub async fn newest(&self, of: Harness) -> Result<Version> {
-        Ok(match on_npm(of) {
-            Some(agent) => self.npm.newest(agent).await?,
-            None => self.google.newest(system()?).await?,
+        Ok(match on_device(of).source() {
+            Source::Npm(package) => self.npm.newest(package).await?,
+            Source::Google => self.google.newest(system()?).await?,
         })
     }
 
     async fn unpack(&self, of: Harness, version: Version, folder: &Path) -> Result<()> {
         let (system, archive) = (system()?, folder.join("package.tgz"));
-        let folders_around_it = match on_npm(of) {
-            Some(agent) => {
-                self.npm.get(agent, version, system, &archive).await?;
+        let folders_around_it = match on_device(of).source() {
+            Source::Npm(package) => {
+                self.npm.get(package, version, system, &archive).await?;
                 1
             }
-            None => {
+            Source::Google => {
                 self.google.get(version, system, &archive).await?;
                 0
             }
@@ -177,7 +170,7 @@ impl Sources {
 }
 
 fn copy_name(of: Harness, version: Version) -> String {
-    format!("{}-{version}", short_name(of))
+    format!("{}-{version}", of.slug())
 }
 
 fn next_name(of: Harness, version: Version) -> String {
@@ -233,9 +226,7 @@ pub struct Installer {
     updating: std::sync::Mutex<BTreeMap<Harness, Updating>>,
     has_news: Notify,
     sidecar_turn: Mutex<()>,
-    claude_turn: Mutex<()>,
-    codex_turn: Mutex<()>,
-    antigravity_turn: Mutex<()>,
+    turns: BTreeMap<Harness, Mutex<()>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -259,9 +250,7 @@ impl Installer {
             updating: std::sync::Mutex::default(),
             has_news: Notify::new(),
             sidecar_turn: Mutex::default(),
-            claude_turn: Mutex::default(),
-            codex_turn: Mutex::default(),
-            antigravity_turn: Mutex::default(),
+            turns: Harness::ALL.map(|of| (of, Mutex::default())).into(),
         };
         installer.settle();
         installer
@@ -299,11 +288,7 @@ impl Installer {
     }
 
     fn turn(&self, of: Harness) -> &Mutex<()> {
-        match of {
-            Harness::ClaudeCode => &self.claude_turn,
-            Harness::Codex => &self.codex_turn,
-            Harness::Antigravity => &self.antigravity_turn,
-        }
+        &self.turns[&of]
     }
 
     fn folders(&self, prefix: &str) -> Vec<(Version, String)> {
@@ -319,11 +304,11 @@ impl Installer {
     }
 
     fn newest_copy(&self, of: Harness) -> Option<(Version, String)> {
-        self.folders(&format!("{}-", short_name(of))).pop()
+        self.folders(&format!("{}-", of.slug())).pop()
     }
 
     fn waiting(&self, of: Harness) -> Vec<(Version, String)> {
-        self.folders(&format!("next-{}-", short_name(of)))
+        self.folders(&format!("next-{}-", of.slug()))
     }
 
     fn copy(&self, of: Harness) -> Option<Program> {
@@ -351,7 +336,7 @@ impl Installer {
     pub fn ready(&self, of: Harness) -> Option<Program> {
         self.own(of)
             .filter(|program| program.too_old_for_meh(of).is_none())
-            .filter(|_| of != Harness::ClaudeCode || self.sidecar().is_file())
+            .filter(|_| !on_device(of).needs_sidecar() || self.sidecar().is_file())
     }
 
     fn too_old(&self, of: Harness) -> Option<Version> {
@@ -472,7 +457,7 @@ impl Installer {
     async fn newest(&self, of: Harness) -> Result<Version> {
         let newest = self.sources.newest(of).await?;
         let most = self.most(of).unwrap_or(newest);
-        if newest > most && on_npm(of).is_none() {
+        if newest > most && !on_device(of).source().keeps_older_ones() {
             return Err(InstallError::Held);
         }
         Ok(newest.min(most))
@@ -520,7 +505,7 @@ impl Installer {
     }
 
     async fn bring(&self, of: Harness) -> Result<Program> {
-        if of == Harness::ClaudeCode {
+        if on_device(of).needs_sidecar() {
             self.install_sidecar().await?;
         }
         if let Some(program) = self.ready(of) {
@@ -637,7 +622,9 @@ impl Installer {
     fn newest_told(&self, of: Harness) -> Option<Version> {
         let newest = self.updating(of).newest?;
         match self.most(of) {
-            Some(most) if newest > most => on_npm(of).map(|_| most),
+            Some(most) if newest > most => {
+                on_device(of).source().keeps_older_ones().then_some(most)
+            }
             _ => Some(newest),
         }
     }
@@ -686,7 +673,7 @@ impl Installer {
         for of in used {
             let copies = self.newest_copy(*of).into_iter().chain(self.waiting(*of));
             names.extend(copies.map(|(_, name)| name));
-            if *of == Harness::ClaudeCode {
+            if on_device(*of).needs_sidecar() {
                 names.extend([sidecar_name(), node_name()]);
             }
         }
@@ -711,8 +698,8 @@ impl Installer {
 type Turns<'a> = (MutexGuard<'a, ()>, Vec<MutexGuard<'a, ()>>);
 
 fn given(folder: &Path, of: Harness) -> Option<Program> {
-    let Some(agent) = on_npm(of) else {
-        let folder = folder.join(short_name(of));
+    let Source::Npm(its) = on_device(of).source() else {
+        let folder = folder.join(of.slug());
         let version = std::fs::read_to_string(folder.join("version")).unwrap_or_default();
         return Some(Program {
             path: program_in(of, &folder)?,
@@ -721,121 +708,23 @@ fn given(folder: &Path, of: Harness) -> Option<Program> {
         });
     };
     let modules = folder.join("node_modules");
-    let (scope, about, field) = match agent {
-        npm::Agent::Claude => (
-            "@anthropic-ai",
-            "claude-agent-sdk/package.json",
-            "claudeCodeVersion",
-        ),
-        npm::Agent::Codex => ("@openai", "codex/package.json", "version"),
-    };
+    let npm::Setup {
+        scope,
+        about,
+        version,
+    } = its.setup;
     let scope = modules.join(scope);
     let packages = std::fs::read_dir(&scope).ok()?.flatten();
     let packages = packages.map(|entry| entry.path());
     let mut packages = packages.filter(|path| !path.to_string_lossy().ends_with("-musl"));
-    let path = packages.find_map(|package| npm::program(agent, &package))?;
+    let path = packages.find_map(|package| npm::program(its, &package))?;
     let about = std::fs::read(scope.join(about)).unwrap_or_default();
     let about: Value = serde_json::from_slice(&about).unwrap_or_default();
     Some(Program {
         path,
-        version: about[field].as_str().and_then(|text| text.parse().ok()),
+        version: about[version].as_str().and_then(|text| text.parse().ok()),
         _in_use: Arc::default(),
     })
-}
-
-fn folder_from(variable: &str, usual: &str) -> PathBuf {
-    let own = std::env::var_os(variable).map(PathBuf::from);
-    own.unwrap_or_else(|| crate::home::home_folder().join(usual))
-}
-
-pub fn settings_folder(of: Harness) -> PathBuf {
-    match of {
-        Harness::ClaudeCode => folder_from("CLAUDE_CONFIG_DIR", ".claude"),
-        Harness::Codex => folder_from("CODEX_HOME", ".codex"),
-        Harness::Antigravity => crate::home::home_folder().join(".gemini"),
-    }
-}
-
-const OTHER_WAYS_INTO_CLAUDE: [&str; 12] = [
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "ANTHROPIC_PROFILE",
-    "ANTHROPIC_FEDERATION_RULE_ID",
-    "CLAUDE_CODE_OAUTH_TOKEN",
-    "CLAUDE_CODE_USE_BEDROCK",
-    "CLAUDE_CODE_USE_VERTEX",
-    "CLAUDE_CODE_USE_FOUNDRY",
-    "CLAUDE_CODE_USE_ANTHROPIC_AWS",
-    "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
-    "CLAUDE_CODE_USE_MANTLE",
-    "CLAUDE_CODE_USE_GATEWAY",
-];
-
-const OTHER_WAYS_INTO_CODEX: [&str; 2] = ["model_provider", "cli_auth_credentials_store"];
-
-pub fn seems_signed_in(of: Harness) -> bool {
-    let folder = settings_folder(of);
-    match of {
-        Harness::ClaudeCode => {
-            let kept = if cfg!(target_os = "macos") {
-                folder_from("CLAUDE_CONFIG_DIR", "").join(".claude.json")
-            } else {
-                folder.join(".credentials.json")
-            };
-            let settings = std::fs::read(folder.join("settings.json")).unwrap_or_default();
-            kept.is_file()
-                || has_another_way_into_claude(&settings, |name| std::env::var(name).ok())
-        }
-        Harness::Codex => {
-            let config = std::fs::read_to_string(folder.join("config.toml")).unwrap_or_default();
-            folder.join("auth.json").is_file() || has_another_way_into_codex(&config)
-        }
-        Harness::Antigravity => folder.join("antigravity-cli").is_dir(),
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SignOfASignIn {
-    is_kept: bool,
-    account: Option<String>,
-}
-
-pub fn sign_of_a_sign_in(of: Harness, own: Option<&Path>) -> SignOfASignIn {
-    let folder = own.map_or_else(|| settings_folder(of), Path::to_owned);
-    match of {
-        Harness::ClaudeCode => {
-            let about = own.map_or_else(|| folder_from("CLAUDE_CONFIG_DIR", ""), Path::to_owned);
-            let about = std::fs::read(about.join(".claude.json")).unwrap_or_default();
-            let about: Value = serde_json::from_slice(&about).unwrap_or_default();
-            let account = about["oauthAccount"]["accountUuid"].as_str();
-            SignOfASignIn {
-                is_kept: folder.join(".credentials.json").is_file(),
-                account: account.map(str::to_owned),
-            }
-        }
-        Harness::Codex => SignOfASignIn {
-            is_kept: folder.join("auth.json").is_file(),
-            account: None,
-        },
-        Harness::Antigravity => SignOfASignIn::default(),
-    }
-}
-
-fn has_another_way_into_claude(settings: &[u8], shell: impl Fn(&str) -> Option<String>) -> bool {
-    let settings: Value = serde_json::from_slice(settings).unwrap_or_default();
-    let is_set = |name: &str| {
-        let in_settings = settings["env"][name].as_str().map(str::to_owned);
-        in_settings
-            .or_else(|| shell(name))
-            .is_some_and(|value| !["", "0", "false"].contains(&value.as_str()))
-    };
-    settings["apiKeyHelper"].is_string() || OTHER_WAYS_INTO_CLAUDE.iter().any(|name| is_set(name))
-}
-
-fn has_another_way_into_codex(config: &str) -> bool {
-    let top = config.lines().take_while(|line| !line.starts_with('['));
-    let mut names = top.filter_map(|line| Some(line.split_once('=')?.0.trim()));
-    names.any(|name| OTHER_WAYS_INTO_CODEX.contains(&name))
 }
 
 async fn unpack_node(node: &Path) -> Result<()> {
@@ -960,30 +849,6 @@ pub(crate) mod tests {
                 assert!(found, "{path} needs {name}");
             }
         }
-    }
-
-    #[test]
-    fn an_agent_thats_set_up_without_its_own_sign_in_is_noticed() {
-        let claude = |settings: &str, shell: Option<(&str, &str)>| {
-            has_another_way_into_claude(settings.as_bytes(), |name| {
-                shell
-                    .filter(|(set, _)| *set == name)
-                    .map(|(_, value)| value.to_owned())
-            })
-        };
-        assert!(claude(r#"{"env": {"CLAUDE_CODE_USE_BEDROCK": "1"}}"#, None));
-        assert!(claude(r#"{"apiKeyHelper": "vault read claude"}"#, None));
-        assert!(claude("", Some(("CLAUDE_CODE_USE_VERTEX", "1"))));
-        assert!(!claude("", Some(("CLAUDE_CODE_USE_VERTEX", "0"))));
-        assert!(!claude(r#"{"env": {"EDITOR": "vim"}}"#, None));
-
-        let codex = has_another_way_into_codex;
-        assert!(codex("model = \"gpt\"\nmodel_provider = \"azure\"\n"));
-        assert!(codex("cli_auth_credentials_store = \"keyring\"\n"));
-        assert!(!codex(
-            "model = \"gpt\"\n[profiles.work]\nmodel_provider = \"azure\"\n"
-        ));
-        assert!(!codex(""));
     }
 
     const GOOGLES: &str = "1.5.99";

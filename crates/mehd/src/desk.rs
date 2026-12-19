@@ -22,6 +22,7 @@ use crate::{
     adapter::{Cloud, Launcher},
     connectors::{self, Connectors, Serving, Source},
     doctor,
+    harness::on_device,
     home::Home,
     log_error, machine, moving, now_ms,
     panels::{self, preview},
@@ -212,7 +213,8 @@ impl Desk {
             std::fs::create_dir_all(folder)?;
         }
         let mut places: Vec<Place> = worker.setting("places")?;
-        let as_it_is = [Harness::ClaudeCode, Harness::Codex].map(|of| Place {
+        let can = |of: &Harness| on_device(*of).can_run_as_it_is();
+        let as_it_is = Harness::ALL.into_iter().filter(can).map(|of| Place {
             as_it_is: true,
             ..Place::new(of, None)
         });
