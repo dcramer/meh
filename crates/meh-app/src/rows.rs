@@ -398,7 +398,7 @@ impl Head {
     }
 
     pub fn trail(mut self, trail: impl IntoIterator<Item = AnyElement>) -> Self {
-        self.trail = trail.into_iter().collect();
+        self.trail.extend(trail);
         self
     }
 

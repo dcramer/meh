@@ -1,4 +1,5 @@
 mod devices;
+pub mod tools;
 mod way_in;
 
 use crate::{
@@ -36,6 +37,8 @@ pub struct Row {
     pub takes_a_token: bool,
     pub problems: Vec<String>,
     pub tools: Vec<String>,
+    pub described: String,
+    pub has_answered: bool,
     pub used: String,
 }
 
@@ -79,7 +82,7 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
     let newest = uses
         .iter()
         .map(|(_, its)| *its)
-        .filter(|its| !its.tools.is_empty())
+        .filter(|its| its.looked_ms > 0)
         .max_by_key(|its| its.looked_ms);
     let calls: u64 = uses.iter().map(|(_, its)| its.calls_this_week).sum();
     let is_refused = uses.iter().any(|(_, its)| its.was_refused);
@@ -116,6 +119,8 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
         takes_a_token: servers::takes_a_token(&connector.server),
         problems,
         tools: newest.map(|its| its.tools.clone()).unwrap_or_default(),
+        described: newest.map(|its| its.described.clone()).unwrap_or_default(),
+        has_answered: newest.is_some(),
         used: used.unwrap_or_default(),
     }
 }

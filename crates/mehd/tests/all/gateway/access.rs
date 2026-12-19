@@ -1,6 +1,6 @@
 use super::*;
 use meh_link::{
-    api::{TurnPage, UnsavedFolder, WantCode},
+    api::{TurnPage, UnsavedFolder, WantCode, tools},
     concern::{Concern, Suspended},
     search::{Results, Search},
 };
@@ -89,9 +89,11 @@ async fn a_phone_cant_manage_the_gateway() {
         let path = format!("/v1/workers/{worker}");
         is_refused(&what.to_string(), phone.post(&path, &what).await);
     }
+    let tools = tools::path(connector);
     for path in [
         "/v1/audit",
         "/v1/repositories",
+        &tools,
         "/v1/icons/abc",
         "/v1/pulls/acme/api/1",
         "/v1/terminals/one",

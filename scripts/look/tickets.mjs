@@ -1,4 +1,5 @@
 import { createInterface } from 'node:readline';
+import { MODES } from './tools.mjs';
 
 const tool = (name, description, ...fields) => ({
   name,
@@ -10,7 +11,8 @@ const tool = (name, description, ...fields) => ({
   },
 });
 const APP = 'ui://tickets/board';
-const tools = [
+const mode = process.argv[1] === import.meta.filename && process.argv.find((it) => it in MODES);
+const tools = mode ? MODES[mode] : [
   { ...tool('show_ticket', 'Show a ticket, with a button that closes it.', 'number'), _meta: { ui: { resourceUri: APP } } },
   tool('find_tickets', 'Find tickets by what they say, newest first.', 'text'),
   tool('make_ticket', 'Make a ticket, and give back its number.', 'title', 'body'),

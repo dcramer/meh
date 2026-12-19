@@ -26,6 +26,7 @@ use meh_link::{
         SignInStarted, SignedOut, SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeIn,
         TakeSecrets, TurnPage, UpdateDevices, UpdateSkills, WantCode, WantSkills, WhichAgent,
         WorkerCommand,
+        tools::ConnectorTools,
         usage::{ThreadUsed, UsageKept},
     },
     client::{SYSTEM, USER_AGENT},
@@ -254,6 +255,7 @@ pub fn router(gateway: Gateway) -> Router {
             post(sign_out_of_connector),
         )
         .route("/v1/connectors/{connector}/look", post(look_at_connector))
+        .route("/v1/connectors/{connector}/tools", get(connector_tools))
         .route("/v1/gateway", post(move_gateway))
         .route("/v1/gateway/out", post(move_out))
         .route("/v1/gateway/expect", post(expect))
@@ -716,6 +718,14 @@ async fn look_at_connector(
 ) -> Result<Json<Value>> {
     let looked = gateway.look_at_connector(device, connector).await;
     looked.map(Json)
+}
+
+async fn connector_tools(
+    State(gateway): State<Gateway>,
+    _: Caller,
+    Path(connector): Path<ConnectorId>,
+) -> Result<Json<ConnectorTools>> {
+    gateway.tools_of(connector).map(Json)
 }
 
 async fn begin_chatgpt(

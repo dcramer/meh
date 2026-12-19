@@ -1,4 +1,7 @@
-use super::{Ask, ForThread, Index, News, Order, Report, TakeSecrets, What, WorkerCommand};
+use super::{
+    Ask, ForThread, Index, News, Order, Report, TakeSecrets, What, WorkerCommand,
+    tools::{Claim, ConnectorTools, Kind},
+};
 use crate::answer::Failure;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -172,6 +175,7 @@ fn orders() -> Vec<Value> {
         json!({"what": "lend", "lent": {"a": "b"}}),
         json!({"what": "try_chat_gpt", "account": {"type": "chat_gpt", "id": "a", "email": null}, "lent": {}}),
         json!({"what": "look_at_connector", "connector": T, "lent": {}}),
+        json!({"what": "describe_connector", "connector": T}),
         json!({"what": "look_at_folder", "path": "/a"}),
         json!({"what": "secrets_of_found", "found": "f"}),
         json!({"what": "take_over", "to": moved(), "database": "aGk=", "secrets": {}}),
@@ -327,4 +331,16 @@ fn an_index_from_an_older_gateway_has_no_models() {
         serde_json::from_value::<Index>(older).unwrap(),
         Index::default()
     );
+}
+
+#[test]
+fn a_connectors_tools_are_read_from_a_newer_meh() {
+    let sent = json!({"sum": "a", "later": 1, "tools": [{
+        "name": "find",
+        "claims": "asks_first",
+        "takes": [{"name": "at", "kind": "date"}],
+    }]});
+    let its: ConnectorTools = serde_json::from_value(sent).unwrap();
+    assert_eq!(its.tools[0].claims, Claim::Nothing);
+    assert_eq!(its.tools[0].takes[0].kind, Kind::Unsaid);
 }

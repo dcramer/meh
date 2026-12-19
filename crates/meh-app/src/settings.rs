@@ -100,6 +100,11 @@ impl Shell {
                 self.arrive_at_connectors(window, cx);
             }
             At::Skills(_) => drop(self.fields.searches.remove(skills::SEARCH)),
+            At::Connector(_) => self.learn_tools(cx),
+            At::ConnectorTools(_) => {
+                self.fields.searches.remove(connectors::tools::SEARCH);
+                self.learn_tools(cx);
+            }
             At::Notifications => self.arrive_at_notifications(window, cx),
             At::Licenses => {
                 let shell = cx.weak_entity();
@@ -207,6 +212,7 @@ impl Shell {
             At::Settings(Page::Projects) => self.render_projects(window, cx),
             At::Settings(Page::Connectors) => self.render_connectors(window, cx),
             At::Connector(id) => self.render_connector(id, cx),
+            At::ConnectorTools(id) => self.render_tools_of(id, window, cx),
             At::GitHub => self.render_github_page(window, cx),
             At::Settings(Page::Skills) => self.render_skills(window, cx),
             At::Skills(id) => self.render_skills_of(id, window, cx),

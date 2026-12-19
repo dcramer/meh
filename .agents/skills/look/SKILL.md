@@ -54,6 +54,7 @@ pictures. Do it before saying a change to a screen is done.
   Atlassian's sign-in expires within minutes, and Supabase can't end one when you sign out.
 - `tickets` is a command you can add as a connector. `tickets --broken` stops as it starts and prints why, with its
   `TICKETS_KEY`, and `tickets --broken forge` only does on the device called forge.
+  `tickets --many` has 86 tools, `tickets --none` has none, and `tickets --long` has very long and odd ones.
 - With `--connectors`, the services' websites have made-up icons: Supabase's takes 3 seconds, Atlassian, Neon and DeepWiki
   have none to show, and Context7's and Playwright's would vanish in light and in dark. `LOOK_ICONS=<folder>` uses your own
   pictures instead, named by host, such as `linear.app.png`. To see many connectors, add one and start with `--many 20`.

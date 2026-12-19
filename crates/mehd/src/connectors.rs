@@ -1,3 +1,4 @@
+pub mod described;
 mod tried;
 
 use crate::{
@@ -8,8 +9,9 @@ use crate::{
     proxy::plain_name,
     worker::Worker,
 };
+use described::described;
 use meh_link::{
-    api::ConnectorUse,
+    api::{ConnectorUse, tools::ConnectorTools},
     shared::{Connector, McpServer, State},
 };
 use meh_proto::{
@@ -147,6 +149,8 @@ pub struct Learned {
     looked_ms: u64,
     #[serde(default)]
     fresh_for_ms: Option<u64>,
+    #[serde(skip)]
+    described: String,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -181,6 +185,7 @@ impl From<Learned> for ConnectorUse {
             tools: learned.names(),
             tokens: learned.tokens(),
             looked_ms: learned.looked_ms,
+            described: learned.described,
             ..Self::default()
         }
     }
@@ -216,16 +221,25 @@ pub struct Connectors {
 impl Connectors {
     pub fn new(worker: Worker) -> Self {
         let kept = log_error("couldn't read what connectors can do", worker.setting(KEPT));
+        let mut kept: Kept = kept.unwrap_or_default();
+        for learned in kept.learned.values_mut() {
+            learned.described = described(&learned.tools).sum;
+        }
         Self {
             tried: AllTried::new(worker.clone()),
             worker,
-            kept: Mutex::new(kept.unwrap_or_default()),
+            kept: Mutex::new(kept),
         }
     }
 
     pub fn learned(&self, serving: &Serving) -> Option<Learned> {
         let kept = self.kept.lock().unwrap();
         kept.learned.get(&serving.key()).cloned()
+    }
+
+    pub fn described(&self, serving: &Serving) -> Option<ConnectorTools> {
+        let kept = self.kept.lock().unwrap();
+        Some(described(&kept.learned.get(&serving.key())?.tools))
     }
 
     pub fn era(&self, serving: &Serving) -> Option<Era> {
@@ -246,12 +260,14 @@ impl Connectors {
 
     pub fn learn(&self, serving: &Serving, hello: &Value, listed: Listed) -> Learned {
         self.tried.listed_its_tools(serving);
+        let described = described(&listed.tools).sum;
         let mut kept = self.kept.lock().unwrap();
         let learned = Learned {
             hello: hello.clone(),
             tools: listed.tools,
             looked_ms: now_ms(),
             fresh_for_ms: listed.fresh_for_ms.filter(|_| serving.is_remote()),
+            described,
         };
         kept.learned.insert(serving.key(), learned.clone());
         self.save(&kept);
@@ -306,6 +322,7 @@ impl Connectors {
                 tokens: learned.map(Learned::tokens).unwrap_or_default(),
                 looked_ms: learned.map(|it| it.looked_ms).unwrap_or_default(),
                 calls_this_week: kept.calls_this_week(id),
+                described: learned.map(|it| it.described.clone()).unwrap_or_default(),
                 ..ConnectorUse::default()
             };
             self.tried.tell(serving, &mut used);
@@ -447,6 +464,7 @@ mod tests {
         };
         let learned = saved(now_ms());
         assert_eq!(learned.names(), ["find"]);
+        assert_eq!(learned.described, described(&listed().tools).sum);
         assert!(!learned.is_old());
         assert!(saved(now_ms() - DAY_MS).is_old());
     }

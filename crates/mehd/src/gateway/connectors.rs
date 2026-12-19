@@ -1,6 +1,7 @@
 pub(super) mod keys;
 pub(super) mod signed_out;
 pub(super) mod still_open;
+pub(super) mod tools;
 
 use super::{
     Core, Gateway, GatewayError, Result,

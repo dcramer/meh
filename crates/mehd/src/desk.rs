@@ -21,11 +21,13 @@ mod waits;
 
 use crate::{
     adapter::{Cloud, Launcher},
-    connectors::{self, Connectors, Serving, Source},
+    connectors::{self, Connectors, Serving, Source, described},
     doctor,
     harness::on_device,
     home::Home,
-    log_error, machine, moving,
+    log_error, machine,
+    mcp::Hidden,
+    moving,
     panels::{self, preview},
     passage::Way,
     pc,
@@ -56,6 +58,7 @@ use meh_link::{
         TerminalChunk, ThreadCommand, UnsavedFolder, What, Why, WorkerCommand, WorkerInfo,
         for_thread::{self, ForThread},
         order,
+        tools::ConnectorTools,
     },
     build::unpack,
     load::Load,
@@ -1420,6 +1423,18 @@ impl Desk {
         used
     }
 
+    fn describe_connector(&self, id: ConnectorId) -> Result<ConnectorTools, String> {
+        let found = self.state().connectors.get(&id).cloned();
+        let connector = found.ok_or("that connector was removed")?;
+        let serving = Serving::connector(id, &connector);
+        let described = self.connectors().described(&serving);
+        let mut described = described.ok_or("nobody has looked at its tools here")?;
+        let (secrets, token) = secrets_for(&serving, &self.0.lent.lock().unwrap())?;
+        let hidden = Hidden::new(secrets.values(), token.as_ref());
+        described::hide(&mut described, &hidden);
+        Ok(described)
+    }
+
     pub fn mcp_servers(&self, thread: ThreadId) -> Vec<String> {
         self.servers(thread)
             .into_iter()
@@ -1604,6 +1619,9 @@ impl Session {
             }
             What::LookAtConnector(look) => {
                 answer(look, |its| desk.look_at_connector(its.connector, its.lent)).await
+            }
+            What::DescribeConnector(describe) => {
+                answer_now(describe, |its| desk.describe_connector(its.connector))
             }
             What::TakeOver(take) => answer_now(take, |its| {
                 moving::take_over(desk, &its.to, &its.database, &its.secrets)

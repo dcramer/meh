@@ -108,6 +108,7 @@ impl Gateway {
         }
         self.show_sign_ins(core);
         self.show_icons(core);
+        self.forget_unused_tools(core);
     }
 }
 

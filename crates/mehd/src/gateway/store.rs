@@ -25,7 +25,7 @@ use meh_proto::{
     quota::Reading,
 };
 use meh_telemetry::Uuid;
-use rusqlite::{Connection, Params, Statement, params};
+use rusqlite::{Connection, OptionalExtension, Params, Statement, params};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{collections::BTreeMap, path::Path, str::FromStr, time::Duration};
 
@@ -403,6 +403,19 @@ impl Store {
             }
         }
         Ok(found)
+    }
+
+    pub fn kept_one<V: DeserializeOwned>(
+        &self,
+        kind: &str,
+        id: &impl ToString,
+    ) -> Result<Option<V>> {
+        let mut query = self
+            .fast
+            .prepare("SELECT held FROM kept WHERE kind = ?1 AND id = ?2")?;
+        let id = id.to_string();
+        let held = query.query_row([kind, &id], |row| row.get::<_, String>(0));
+        held.optional()?.map(|held| parse(&held)).transpose()
     }
 
     pub fn keep(

@@ -1,6 +1,9 @@
 use super::{Net, Remote, change, remote_in, sign_in_to, tracker::Tracker, until};
 use meh_link::{
-    api::{ConnectorUse, Index, News},
+    api::{
+        ConnectorUse, Index, News,
+        tools::{self, ConnectorTools},
+    },
     client::{ClientError, Stream},
     shared::{McpServer, Op},
 };
@@ -93,6 +96,14 @@ async fn every_device_that_gets_a_connector_is_asked_and_says_what_happened_ther
     change(&bench.remote.app, [only_for(Some("Work"))]).await;
     bench.check().await.unwrap();
     bench.until_it(there, works).await;
+    let described = bench.on(there).described.clone();
+    let is_told = |index: &Index| index.connector_tools.get(&bench.id) == Some(&described);
+    until(&mut bench.news, &mut bench.index, is_told).await;
+    let path = tools::path(bench.id);
+    let its: ConnectorTools = bench.remote.app.get(&path).await.unwrap();
+    let names: Vec<_> = its.tools.iter().map(|tool| &tool.name).collect();
+    assert_eq!(names, ["find", "ask", "slow", "grow"]);
+    assert_eq!(its.sum, described);
     let on_the_other = bench.index.workers[&here].connectors.get(&bench.id);
     assert_eq!(on_the_other, None, "it's only for other projects");
 
@@ -197,7 +208,7 @@ async fn a_token_that_was_renewed_meanwhile_is_still_kept_from_an_agent() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn what_a_server_refuses_keeps_its_lines_for_the_agent_and_never_holds_a_key() {
-    let bench = Bench::with(McpServer::Command {
+    let mut bench = Bench::with(McpServer::Command {
         command: "sh".into(),
         args: ["-c", PRETEND, "sh", "blabs", "heard"]
             .map(str::to_owned)
@@ -230,4 +241,10 @@ async fn what_a_server_refuses_keeps_its_lines_for_the_agent_and_never_holds_a_k
     });
     let said = "Couldn't show Notes's app: Invalid arguments: expected a string bad key •••";
     assert_eq!(notes.collect::<Vec<_>>(), [said]);
+
+    let is_told = |index: &Index| index.connector_tools.contains_key(&bench.id);
+    until(&mut bench.news, &mut bench.index, is_told).await;
+    let path = tools::path(bench.id);
+    let its: ConnectorTools = bench.remote.app.get(&path).await.unwrap();
+    assert_eq!(its.tools.last().unwrap().about, "Draws as •••");
 }

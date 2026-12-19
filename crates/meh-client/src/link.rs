@@ -11,7 +11,9 @@ use meh_link::{
         SignInStarted, SignedOut, SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeSecrets,
         TerminalChunk, ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices,
         UpdateSkills, WantCode, WantSkills, WhichAgent, WorkerCommand, for_thread, for_worker,
-        order, usage,
+        order,
+        tools::{self, ConnectorTools},
+        usage,
     },
     client::{Client, ClientError, Paired},
     icons::sum_of,
@@ -842,6 +844,11 @@ impl Link {
         connector: ConnectorId,
     ) -> Asked<<order::LookAtConnector as Request>::Reply> {
         self.post(format!("/v1/connectors/{connector}/look"), ())
+    }
+
+    pub fn tools_of(&self, connector: ConnectorId) -> Asked<ConnectorTools> {
+        let client = self.client.clone();
+        self.ask(async move { client.get(&tools::path(connector)).await })
     }
 
     pub fn begin_sign_in(&self, connector: ConnectorId, redirect: String) -> Asked<SignInStarted> {

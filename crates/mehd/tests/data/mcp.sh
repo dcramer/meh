@@ -14,7 +14,7 @@ if [ "$speaks" = odd ]; then
 fi
 
 if [ "$speaks" = blabs ]; then
-  tools=$tools',{"name":"chart","inputSchema":{"type":"object"},"_meta":{"ui":{"resourceUri":"ui://chart"}}}'
+  tools=$tools',{"name":"chart","description":"Draws as '$NOTES_KEY'","inputSchema":{"type":"object"},"_meta":{"ui":{"resourceUri":"ui://chart"}}}'
 fi
 
 echo "$$" >> "$heard.starts"

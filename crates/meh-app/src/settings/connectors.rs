@@ -4,6 +4,7 @@ mod github;
 mod lines;
 mod offers;
 mod still;
+pub mod tools;
 mod way_in;
 
 use crate::{
@@ -11,7 +12,7 @@ use crate::{
     groups::Grouped,
     look::look,
     over::{Answer, Line, Wait, then},
-    rows::{Head, Row, group, panel},
+    rows::{Head, group},
     settings::search::Search,
     setup::Setup,
     shell::{At, Shell},
@@ -25,7 +26,6 @@ use meh_client::{
     link::Link,
     servers,
     sidebar::Page,
-    words,
 };
 use meh_desktop::browser::Door;
 use meh_link::{
@@ -66,14 +66,14 @@ pub struct State {
     pointed: Option<Pointed>,
     still: Still,
     adds_to: Option<String>,
-    open: bool,
+    tools: tools::Seen,
     shows_scopes: bool,
 }
 
 impl State {
     pub fn start_over(self) -> Self {
         Self {
-            open: false,
+            tools: self.tools.start_over(),
             shows_scopes: false,
             refused: BTreeMap::new(),
             just_added: vec![],
@@ -254,24 +254,8 @@ impl Shell {
         let about = mono(it.address.clone()).text_color(look(cx).quiet);
         let way_in = self.way_in_rows(&it, cx);
         let on_devices = self.render_on_devices(&it, cx);
-        let mut rows = vec![self.group_row(Grouped::Connector(id), cx)];
-        let is_open = self.fields.connectors.open;
-        if !it.tools.is_empty() {
-            let words = if is_open { "Hide" } else { "Show" };
-            let see = ui::button("tools", words, Weight::Plain, cx).on_click(cx.listener(
-                move |shell, _, _, cx| {
-                    shell.fields.connectors.open = !is_open;
-                    cx.notify();
-                },
-            ));
-            let count = words::count(it.tools.len() as u64, "tool");
-            let row = Row::new(count).detail(it.used).control(see);
-            rows.push(row.render(cx));
-            if is_open {
-                let names = mono(it.tools.join(", ")).text_color(look(cx).quiet);
-                rows.push(panel(cx).id("names").child(names.min_w_0()));
-            }
-        }
+        let brings = self.what_it_brings(&it, cx);
+        let group_row = self.group_row(Grouped::Connector(id), cx);
         let head = Head::new(it.name)
             .lead(icon)
             .below(self.at, &cx.weak_entity(), cx)
@@ -280,7 +264,8 @@ impl Shell {
             .render();
         let mut content = vec![head, group(way_in)];
         content.extend(on_devices);
-        content.push(group(rows));
+        content.extend(brings);
+        content.push(group([group_row]));
         content
     }
 

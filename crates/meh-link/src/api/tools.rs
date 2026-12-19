@@ -1,0 +1,63 @@
+use meh_proto::id::ConnectorId;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectorTools {
+    pub sum: String,
+    pub tools: Vec<ConnectorTool>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectorTool {
+    pub name: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub about: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub takes: Vec<Parameter>,
+    pub claims: Claim,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_shortened: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Claim {
+    OnlyReads,
+    CanChange,
+    CanDelete,
+    #[default]
+    #[serde(other)]
+    Nothing,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Parameter {
+    pub name: String,
+    pub kind: Kind,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub about: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_optional: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Text,
+    Number,
+    YesOrNo,
+    List,
+    Object,
+    #[default]
+    #[serde(other)]
+    Unsaid,
+}
+
+pub fn path(connector: ConnectorId) -> String {
+    format!("/v1/connectors/{connector}/tools")
+}

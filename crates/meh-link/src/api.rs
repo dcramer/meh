@@ -5,6 +5,7 @@ pub mod for_thread;
 pub mod for_worker;
 pub mod order;
 pub mod screen;
+pub mod tools;
 pub mod usage;
 
 pub use ask::Ask;
@@ -193,6 +194,8 @@ pub struct Index {
     pub icons: BTreeMap<String, Icon>,
     #[serde(default)]
     pub models: agents::Models,
+    #[serde(default)]
+    pub connector_tools: BTreeMap<ConnectorId, String>,
 }
 
 pub type NewestAgents = BTreeMap<String, NewestAgent>;
@@ -599,6 +602,8 @@ pub struct ConnectorUse {
     pub failed_ms: Option<u64>,
     #[serde(default)]
     pub printed: String,
+    #[serde(default)]
+    pub described: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -735,6 +740,7 @@ impl Index {
                 None => drop(self.models.remove(&profile)),
             },
             News::Icons { icons } => self.icons = icons,
+            News::ConnectorTools { connector_tools } => self.connector_tools = connector_tools,
             News::Pr { pr, card } => match card {
                 Some(card) => drop(self.prs.insert(pr, *card)),
                 None => drop(self.prs.remove(&pr)),
@@ -810,6 +816,9 @@ pub enum News {
     },
     Icons {
         icons: BTreeMap<String, Icon>,
+    },
+    ConnectorTools {
+        connector_tools: BTreeMap<ConnectorId, String>,
     },
     Pr {
         pr: PrId,

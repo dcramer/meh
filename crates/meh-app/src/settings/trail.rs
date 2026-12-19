@@ -10,6 +10,7 @@ use gpui_kit::*;
 use meh_client::sidebar::Page;
 
 const RING_AND_ROOM: f32 = 4.;
+const LONGEST_NAME: Pixels = px(240.);
 
 impl At {
     fn above(self) -> Vec<(&'static str, Self)> {
@@ -34,17 +35,29 @@ impl Head {
             [crumb, chevron(cx).flex_none().into_any_element()]
         }))
     }
+
+    pub fn within(self, name: &str, to: At, shell: &WeakEntity<Shell>, cx: &App) -> Self {
+        let crumb = crumb(name.to_owned(), to, shell.clone(), cx);
+        let crumb = crumb.max_w(LONGEST_NAME).truncate().into_any_element();
+        self.trail([crumb, chevron(cx).flex_none().into_any_element()])
+    }
 }
 
-fn crumb(name: &'static str, to: At, shell: WeakEntity<Shell>, cx: &App) -> Stateful<Div> {
-    let look = look(cx);
+fn crumb(
+    name: impl Into<SharedString>,
+    to: At,
+    shell: WeakEntity<Shell>,
+    cx: &App,
+) -> Stateful<Div> {
+    let (look, name) = (look(cx), name.into());
     let go = move |window: &mut Window, cx: &mut App| {
         let _ = shell.update(cx, |shell, cx| shell.go(to, window, cx));
     };
+    let label = format!("Back to {name}");
     heading(name)
         .id(("above", to.above().len()))
         .role(Role::Link)
-        .named(format!("Back to {name}"))
+        .named(label)
         .tab_index(0)
         .flex_none()
         .px(px(RING_AND_ROOM - 1.))
@@ -65,7 +78,7 @@ fn crumb(name: &'static str, to: At, shell: WeakEntity<Shell>, cx: &App) -> Stat
 #[cfg(test)]
 mod tests {
     use super::{At, Page};
-    use meh_proto::id::DeviceId;
+    use meh_proto::id::{ConnectorId, DeviceId};
 
     fn names(at: At) -> Vec<&'static str> {
         at.above().into_iter().map(|(name, _)| name).collect()
@@ -75,6 +88,8 @@ mod tests {
     fn a_page_inside_another_leads_back_to_it() {
         let device = At::Device(DeviceId::made_at(1));
         assert_eq!(device.above(), [("Devices", At::Settings(Page::Devices))]);
+        let tools = At::ConnectorTools(ConnectorId::made_at(1));
+        assert_eq!(names(tools), ["Connectors"]);
         assert_eq!(names(At::Credits), ["General"]);
         assert_eq!(names(At::Licenses), ["General", "Credits"]);
     }

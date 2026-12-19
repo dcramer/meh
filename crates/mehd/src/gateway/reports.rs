@@ -172,6 +172,7 @@ impl Gateway {
             worker,
             info: Box::new(info),
         });
+        self.ask_for_new_tools(core);
         for (id, remote) in remotes {
             let remote = Some(remote);
             self.decide(core, vec![Op::ProjectRemote { id, remote }])?;
