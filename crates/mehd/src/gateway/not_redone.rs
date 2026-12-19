@@ -1,12 +1,11 @@
 use super::{
-    Core, Gateway, Result, adding,
+    Core, Gateway, Result,
     ages::Ages,
     base::{db::keep, secrets},
     builds::{self, Builds},
     chatgpt,
     connectors::tools::Asking,
     copies::Copies,
-    new_projects,
     restarting::show_if_held,
     save::{Replaced, Step},
     shared::{
@@ -18,17 +17,12 @@ use super::{
 };
 use crate::{log_error, secrets::is_chatgpt};
 use meh_link::api::{Index, Listed, News};
-use meh_proto::id::{DeviceId, ProfileId, ProjectId, ThreadId};
-use std::collections::BTreeMap;
+use meh_proto::id::{DeviceId, ProfileId, ThreadId};
 
 pub(super) type After = Box<dyn FnOnce(&Gateway, &mut Core)>;
 
-type By = BTreeMap<ProjectId, DeviceId>;
-
 #[derive(Clone, Copy)]
 pub(super) struct NotRedone<'a> {
-    pub(super) made_on: &'a By,
-    pub(super) brought_by: &'a By,
     pub(super) copies: &'a Copies,
     pub(super) builds: &'a Builds,
     pub(super) ages: &'a Ages,
@@ -59,15 +53,8 @@ fn threads_of(index: &Index, worker: DeviceId) -> Vec<(ThreadId, Listed)> {
     its.map(|(id, listed)| (*id, listed.clone())).collect()
 }
 
-fn projects_of(all: &By, device: DeviceId) -> Vec<ProjectId> {
-    let its = all.iter().filter(|(_, by)| **by == device);
-    its.map(|(project, _)| *project).collect()
-}
-
 fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {
-    let NotRedone {
-        made_on, copies, ..
-    } = step.not_redone();
+    let NotRedone { copies, .. } = step.not_redone();
     let (mut moved, mut gone) = (vec![], vec![]);
     for (thread, mut listed) in threads_of(step.index(), device) {
         let settings = step.settings();
@@ -82,12 +69,8 @@ fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {
         moved.push((thread, listed, copy));
     }
     store::forget_deletions(step.tx(), device)?;
-    for project in projects_of(made_on, device) {
-        keep(step.tx(), new_projects::MADE_ON, &project, None::<&()>)?;
-    }
     is_out_for_good(step, device)?;
     step.after(move |gateway, core| {
-        core.made_on.retain(|_, on| *on != device);
         core.placed.retain(|_, on| *on != device);
         for thread in gone {
             gateway.unlist(core, thread);
@@ -104,11 +87,6 @@ fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {
 }
 
 fn replace_device(step: &mut Step, Replaced { old, new }: Replaced) -> Result<()> {
-    let NotRedone {
-        made_on,
-        brought_by,
-        ..
-    } = step.not_redone();
     let mut moved = vec![];
     for (thread, mut listed) in threads_of(step.index(), old) {
         listed.worker = new;
@@ -119,24 +97,14 @@ fn replace_device(step: &mut Step, Replaced { old, new }: Replaced) -> Result<()
         moved.push(thread);
     }
     store::hand_over_deletions(step.tx(), old, new)?;
-    for (kind, all) in [
-        (new_projects::MADE_ON, made_on),
-        (adding::BROUGHT_BY, brought_by),
-    ] {
-        for project in projects_of(all, old) {
-            keep(step.tx(), kind, &project, Some(&new))?;
-        }
-    }
     keep(step.tx(), REPLACED, &old, Some(&new))?;
     is_out_for_good(step, old)?;
     step.after(move |_, core| {
         for thread in moved {
             core.copies.isnt_there(thread, new);
         }
-        let made_on = core.made_on.values_mut();
-        let all = made_on.chain(core.brought_by.values_mut());
-        let all = all.chain(core.placed.values_mut());
-        all.filter(|on| **on == old).for_each(|on| *on = new);
+        let placed = core.placed.values_mut();
+        placed.filter(|on| **on == old).for_each(|on| *on = new);
     });
     Ok(())
 }
@@ -146,7 +114,6 @@ fn is_out_for_good(step: &mut Step, device: DeviceId) -> Result<()> {
     let beside = others_on_its_computer(step.index(), device);
     step.after(move |gateway, core| {
         core.used.remove(&device);
-        core.adding.remove(&device);
         core.copies.went(device);
         core.builds.went(device);
         core.ages.went(device);

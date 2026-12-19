@@ -1,6 +1,6 @@
 use crate::gateway::{
     Components, Result, Step,
-    components::{agents, connectors, devices::measured, github, skills},
+    components::{agents, connectors, devices::measured, github, projects, skills},
     shared::devices,
 };
 use meh_proto::id::{DeviceId, ProfileId};
@@ -12,6 +12,7 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
         extensions: _,
         github: _,
         members: _,
+        projects: _,
         skills: _,
         usage: _,
     } = step.parts();
@@ -20,6 +21,7 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
     skills::forget_devices(step, devices);
     for device in devices {
         connectors::forget_device(step, *device);
+        projects::forget_device(step, *device)?;
         measured::forget(step, *device)?;
         devices::forget(step, *device)?;
     }
@@ -33,12 +35,14 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
         extensions: _,
         github: _,
         members: _,
+        projects: _,
         skills: _,
         usage: _,
     } = step.parts();
     agents::replace_device(step, old, new)?;
     github::forget_devices(step, &[old]);
     skills::forget_devices(step, &[old]);
+    projects::replace_device(step, old, new)?;
     measured::forget(step, old)?;
     devices::forget(step, old)?;
     connectors::replace_device(step, old, new)

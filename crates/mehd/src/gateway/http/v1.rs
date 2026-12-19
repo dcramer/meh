@@ -10,7 +10,7 @@ use crate::gateway::{
         devices::get_load,
         extensions, github,
         members::{finish_pairing, make_challenge, make_code, sign_in, start_pairing, type_code},
-        skills,
+        projects, skills,
         usage::{get_thread_usage, get_usage},
     },
     shared::api::{Listener, kept_forever, listens},
@@ -26,7 +26,8 @@ use axum::{
 use meh_link::{
     answer::Failure,
     api::{
-        AddProfiles, GitHubRepository, Hidden, Index, News, SkillsThere, WantSkills,
+        AddProfiles, GitHubRepository, Hidden, Index, News, Scope, SetSecret, SkillsThere,
+        WantSkills,
         devices::{FollowNews, GetIndex, GetLoad},
         endpoint::File,
         github::{
@@ -37,6 +38,7 @@ use meh_link::{
         members::{
             FinishPairing, MakeChallenge, MakeCode, PairingStarted, SignIn, StartPairing, TypeCode,
         },
+        projects::{AddProject, AddProjectFrom, AddedProject, StartProject},
         skills::{CheckSkills, UpdateSkills},
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
     },
@@ -44,13 +46,14 @@ use meh_link::{
     pairing::DeviceKind,
 };
 use meh_proto::{
-    id::{DeviceId, ProfileId, ThreadId},
+    id::{DeviceId, ProfileId, ProjectId, ThreadId},
     known::Known,
     pr::{PrDetail, PrId},
 };
 use serde::Deserialize;
 use serde_json::json;
-use std::time::Duration;
+use std::{io, time::Duration};
+use tracing::Instrument;
 
 const STILL_ALLOWED: &str = "you're signed out here, but GitHub couldn't be told. To end meh's access, \
                              revoke it on GitHub, under Settings, Applications";
@@ -83,6 +86,8 @@ pub fn for_members() -> Router<Gateway> {
         .route("/v1/repositories", get(repositories))
         .route("/v1/profiles", post(add_profiles))
         .route("/v1/pulls/{owner}/{repository}/{number}", get(pull_request))
+        .route("/v1/projects", post(add_project))
+        .route("/v1/projects/{project}/secrets", post(set_secret))
 }
 
 async fn pair_start(
@@ -326,4 +331,79 @@ async fn pull_request(
         .pr(&id, Duration::from_secs(at_most))
         .await
         .map(Json)
+}
+
+#[derive(Deserialize)]
+struct AddedByV1 {
+    id: ProjectId,
+    from: ProjectSource,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ProjectSource {
+    Remote {
+        remote: String,
+    },
+    New {
+        worker: DeviceId,
+        name: String,
+        #[serde(default)]
+        path: Option<String>,
+        #[serde(default)]
+        commit: Option<String>,
+    },
+    Folder {
+        worker: DeviceId,
+        path: String,
+    },
+}
+
+async fn add_project(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    Json(AddedByV1 { id: project, from }): Json<AddedByV1>,
+) -> Result<Json<ProjectId>> {
+    let from = match from {
+        ProjectSource::New {
+            worker: device,
+            name,
+            path,
+            commit,
+        } => {
+            let asked = StartProject {
+                project,
+                device,
+                name,
+                path,
+                commit,
+            };
+            return goes_on(projects::start_project(gateway, caller, asked)).await;
+        }
+        ProjectSource::Remote { remote } => AddProjectFrom::Remote { remote },
+        ProjectSource::Folder {
+            worker: device,
+            path,
+        } => AddProjectFrom::Folder { device, path },
+    };
+    let caller = gateway.lets_in(caller.device(), &[Scope::Admin])?;
+    let asked = AddProject { project, from };
+    goes_on(projects::add_project(gateway, caller, asked)).await
+}
+
+async fn goes_on(
+    adding: impl Future<Output = Result<AddedProject>> + Send + 'static,
+) -> Result<Json<ProjectId>> {
+    let added = tokio::spawn(adding.in_current_span()).await;
+    let AddedProject { project, .. } = added.map_err(io::Error::other)??;
+    Ok(Json(project))
+}
+
+async fn set_secret(
+    State(gateway): State<Gateway>,
+    Admits(caller): Admits,
+    Path(project): Path<ProjectId>,
+    Json(SetSecret { name, value }): Json<SetSecret>,
+) -> Result<Json<()>> {
+    projects::set_by_name(&gateway, &caller, project, name, value).map(Json)
 }

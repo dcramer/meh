@@ -24,6 +24,7 @@ pub fn connected(view: &mut View, worker: DeviceId) {
         extensions: _,
         github: _,
         members: _,
+        projects: _,
         skills: _,
         usage: _,
     } = view.parts();
@@ -73,6 +74,7 @@ pub fn disconnected(core: &mut Core, worker: DeviceId) {
         extensions: _,
         github: _,
         members: _,
+        projects: _,
         skills: _,
         usage: _,
     } = view.parts();

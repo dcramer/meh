@@ -3,7 +3,7 @@ use super::{
     shared::access::{Caller, not_suspended},
 };
 use axum::http::Method;
-use meh_link::api::{ForThread, ProjectSource, Scope, ThreadCommand, for_worker::WorkerCommand};
+use meh_link::api::{ForThread, Scope, ThreadCommand, for_worker::WorkerCommand};
 use meh_proto::id::DeviceId;
 use tokio::sync::watch;
 
@@ -104,12 +104,6 @@ impl Gateway {
 
     pub(super) fn may_command(&self, device: DeviceId, command: &ForThread) -> Result<Caller> {
         self.core().may(device, scope_of_command(command))
-    }
-
-    pub(super) fn may_add(&self, device: DeviceId, from: &ProjectSource) -> Result<Caller> {
-        let is_new = matches!(from, ProjectSource::New(_));
-        let scope = if is_new { Scope::Operate } else { Scope::Admin };
-        self.core().may(device, scope)
     }
 
     pub(super) fn may_tell_worker(

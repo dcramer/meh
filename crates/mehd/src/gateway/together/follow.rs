@@ -50,6 +50,7 @@ pub fn follow(view: &mut View) {
         extensions: _,
         github: _,
         members: _,
+        projects: _,
         skills: _,
         usage: _,
     } = view.parts();

@@ -2,12 +2,12 @@ use crate::{copies::TURNS_AT_FIRST, notifications::PAGE, now_ms};
 use meh_link::{
     answer::Request,
     api::{
-        AddProfiles, AddProject, AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ChatGptStarted,
-        Endpoint, ErrorCode, Expect, Expected, FinishChatGpt, ForThread, FoundAccount,
-        GitHubRepository, Hidden, Index, Input, MoveGateway, Moved, NewAccount, NewestAgent, News,
-        OfferBuilds, Offered, Open, ProjectSource, PutAway, SetSecret, Sight, SkillsThere,
-        StartChatGpt, StartThread, TerminalChunk, ThreadCommand, ThreadNews, TurnPage,
-        UnsavedFolder, UpdateDevices, WantSkills, WhichAgent, Whose, WorkerCommand,
+        AddProfiles, AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ChatGptStarted, Endpoint,
+        ErrorCode, Expect, Expected, FinishChatGpt, ForThread, FoundAccount, GitHubRepository,
+        Hidden, Index, Input, MoveGateway, Moved, NewAccount, NewestAgent, News, OfferBuilds,
+        Offered, Open, PutAway, Sight, SkillsThere, StartChatGpt, StartThread, TerminalChunk,
+        ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, WantSkills, WhichAgent,
+        Whose, WorkerCommand,
         devices::{FollowNews, GetIndex},
         extensions::GetExtensionPackage,
         for_thread, for_worker,
@@ -34,7 +34,7 @@ use meh_proto::{
     event::{Event, EventKind, Step},
     extension::{Package, Tried},
     folder::{Look, Seen, Watched},
-    id::{BlobId, ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
+    id::{BlobId, ConnectorId, DeviceId, ProfileId, ThreadId},
     known::Known,
     outline::Turn,
     profile::Harness,
@@ -563,11 +563,6 @@ impl Link {
         self.ask_again(asked)
     }
 
-    pub fn add_project(&self, from: ProjectSource) -> Asked<ProjectId> {
-        let id = ProjectId::made_at(now_ms());
-        self.post_or_name_it("/v1/projects", AddProject { id, from })
-    }
-
     pub fn add_profiles(
         &self,
         accounts: &[FoundAccount],
@@ -807,11 +802,6 @@ impl Link {
 
     pub fn update_agent(&self, harness: Harness) -> Asked<BTreeMap<DeviceId, String>> {
         self.post_or_name_it("/v1/agents/update", WhichAgent { harness })
-    }
-
-    pub fn set_secret(&self, project: ProjectId, name: String, value: String) -> Asked<()> {
-        let path = format!("/v1/projects/{project}/secrets");
-        self.post(path, SetSecret { name, value })
     }
 
     pub fn ask_again<E: Endpoint + Clone>(&self, asked: E) -> Asked<E::Answer> {

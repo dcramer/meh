@@ -14,7 +14,7 @@ files:
 ignores: ['crates/meh-phone/src/bin/**']
 utils:
   sets-up-one-device:
-    regex: '::(KnownRepositories|LookForNew|FindAccounts|SignIn|SetKey|UseAgent|UseAgentPlatform|CouldHost)$'
+    regex: '::(KnownRepositories|FindAccounts|SignIn|SetKey|UseAgent|UseAgentPlatform|CouldHost)$'
   updates-or-repairs-one-device:
     regex: '::(LookForUpdate|Update|TakeBuild|TakePart)$'
   is-live-while-someone-looks:

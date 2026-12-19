@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::{State, adding::with_key, servers::as_sent, trying, was_removed};
+use super::{State, servers::as_sent, trying, was_removed};
 use crate::{
     gateway::{
         Gateway, GatewayError, Keep, Result, Step, View,
@@ -9,7 +9,7 @@ use crate::{
             Tx, db,
             secrets::{Given, SecretId, Secrets},
         },
-        shared::access::Caller,
+        shared::{access::Caller, servers::with_key},
     },
     secrets::{connector_secret, server_secrets},
 };

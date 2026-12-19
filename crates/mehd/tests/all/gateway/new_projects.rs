@@ -2,10 +2,16 @@ use super::{
     adding::{ByHand, uses},
     *,
 };
-use meh_link::api::{
-    FoundRepository, NewProject, ProjectsThere, Report, Unstarted, What, WorkerInfo,
-};
+use meh_link::api::{FoundRepository, ProjectsThere, Report, Unstarted, What, WorkerInfo};
 use std::{collections::BTreeMap, fs, path::PathBuf};
+
+#[derive(Clone, serde::Serialize)]
+struct NewProject {
+    worker: DeviceId,
+    name: String,
+    path: Option<String>,
+    commit: Option<String>,
+}
 
 fn new(worker: DeviceId, name: &str) -> NewProject {
     NewProject {

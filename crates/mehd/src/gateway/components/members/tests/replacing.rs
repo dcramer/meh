@@ -248,8 +248,18 @@ async fn a_stop_at_any_write_leaves_all_of_the_old_one_or_all_of_the_new_one() {
     assert_eq!(named_in, ["gone", "kept"].map(str::to_owned).into());
     let core = gateway.core();
     assert_eq!(have_some_leftover(&core.parts.agents), [home.new.id]);
-    assert_eq!(core.made_on.values().collect::<Vec<_>>(), [&home.new.id]);
-    assert_eq!(core.brought_by.values().collect::<Vec<_>>(), [&home.new.id]);
+    assert_eq!(
+        core.parts.projects.made_on().values().collect::<Vec<_>>(),
+        [&home.new.id]
+    );
+    assert_eq!(
+        core.parts
+            .projects
+            .brought_by()
+            .values()
+            .collect::<Vec<_>>(),
+        [&home.new.id]
+    );
 }
 
 #[tokio::test]

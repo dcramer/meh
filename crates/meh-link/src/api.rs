@@ -798,47 +798,6 @@ pub struct SeenFolder {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct AddProject {
-    pub id: ProjectId,
-    pub from: ProjectSource,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum ProjectSource {
-    Remote { remote: String },
-    New(NewProject),
-    Folder { worker: DeviceId, path: String },
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct NewProject {
-    pub worker: DeviceId,
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub commit: Option<String>,
-}
-
-impl NewProject {
-    pub fn read_name(typed: &str) -> Result<String, String> {
-        const LONGEST: usize = 80;
-        let name = typed.trim();
-        if name.is_empty() {
-            return Err("Give it a name.".to_owned());
-        }
-        if name.contains(['/', '\\']) || name.contains(char::is_control) {
-            return Err("A name can't have slashes.".to_owned());
-        }
-        if name.chars().count() > LONGEST {
-            return Err(format!("A name can have {LONGEST} letters at most."));
-        }
-        Ok(name.to_owned())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AddProfiles {
     pub accounts: Vec<NewAccount>,
     #[serde(default)]

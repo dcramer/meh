@@ -11,12 +11,15 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::words;
+use meh_client::{now_ms, words};
 use meh_link::{
-    api::{LooseFile, LooseFiles, NewProject, ProjectSource, Unstarted, for_worker},
+    api::{
+        LooseFile, LooseFiles, Unstarted,
+        projects::{AddedProject, GetUnstarted, StartProject},
+    },
     shared::Where,
 };
-use meh_proto::id::DeviceId;
+use meh_proto::id::{DeviceId, ProjectId};
 
 const MOST_NAMED: usize = 5;
 
@@ -81,7 +84,8 @@ impl Shell {
     ) {
         let Some(link) = self.link(cx) else { return };
         let id = self.setup.as_ref().map(|setup| setup.id);
-        let asked = link.ask_worker(worker, for_worker::LookForNew { path });
+        let device = worker;
+        let asked = link.ask(GetUnstarted { device, path });
         self.ask_either(asked, window, cx, move |shell, seen, window, cx| {
             if shell.setup.as_ref().map(|setup| setup.id) != id {
                 return;
@@ -130,7 +134,7 @@ impl Shell {
             return;
         };
         let Some(worker) = making.worker else { return };
-        let name = match NewProject::read_name(&setup.field.read(cx).value()) {
+        let name = match StartProject::read_name(&setup.field.read(cx).value()) {
             Ok(name) => name,
             Err(why) => return self.setup_failed(why, cx),
         };
@@ -138,18 +142,19 @@ impl Shell {
         let path = making.at.as_ref().map(|at| at.path.clone());
         (setup.waiting, setup.trouble) = (true, None);
         let id = setup.id;
-        let asked = link.add_project(ProjectSource::New(NewProject {
-            worker,
+        let asked = link.ask_again(StartProject {
+            project: ProjectId::made_at(now_ms()),
+            device: worker,
             name,
             path: path.clone(),
             commit,
-        }));
+        });
         self.ask_either(asked, window, cx, move |shell, made, window, cx| {
             if shell.setup.as_ref().map(|setup| setup.id) != Some(id) {
                 return;
             }
             match (made, path) {
-                (Ok(project), _) => {
+                (Ok(AddedProject { project, .. }), _) => {
                     shell.setup = None;
                     shell.go(At::New(Some(project)), window, cx);
                 }
@@ -254,7 +259,7 @@ impl Shell {
         if typed.starts_with(['/', '~']) {
             return None;
         }
-        let name = NewProject::read_name(typed).ok();
+        let name = StartProject::read_name(typed).ok();
         let title = match &name {
             Some(name) => format!("New project called {name}"),
             None => "New project".to_owned(),

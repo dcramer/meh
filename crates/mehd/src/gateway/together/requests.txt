@@ -39,9 +39,13 @@ GET    /v2/news                         read     FollowNews
 POST   /v2/pairings                     anyone   StartPairing
 POST   /v2/pairings/{pairing}/finish    anyone   FinishPairing
 DELETE /v2/profiles/{profile}           admin    RemoveProfile
+POST   /v2/projects                     admin    AddProject
+GET    /v2/projects/new                 operate  GetUnstarted
+POST   /v2/projects/new                 operate  StartProject
 DELETE /v2/projects/{project}           admin    RemoveProject
 DELETE /v2/projects/{project}/servers/{name} admin    RemoveProjectServer
-PUT    /v2/projects/{project}/servers/{name} admin    SetProjectServer
+DELETE /v2/projects/{project}/servers/{server}/secrets/{name} admin    RemoveProjectKey
+PUT    /v2/projects/{project}/servers/{server}/secrets/{name} admin    SetProjectKey
 GET    /v2/projects/{project}/skills    read     GetProjectSkills
 GET    /v2/pulls/{owner}/{repository}/{number} admin    GetPullRequest
 POST   /v2/settings                     admin    ChangeSettings

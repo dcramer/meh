@@ -1,10 +1,10 @@
 use super::{
     super::requests::{leave, remove_device, suspend_device},
-    home::{Home, OURS, at_once, has, on, with_all_there_is},
+    home::{Home, OURS, has, on, with_all_there_is},
 };
 use crate::gateway::{
     Gateway, GatewayError, Result,
-    bench::{Bench, Worker},
+    bench::{Bench, Worker, at_once},
     changes::Op,
     components::agents::have_some_leftover,
     shared::access::Caller,
@@ -54,8 +54,11 @@ async fn a_stop_at_any_write_leaves_all_of_a_device_or_nothing() {
         named_in.remove("audit");
         assert_eq!(named_in, ["gone", "kept"].map(str::to_owned).into());
         let core = home.gateway().core();
-        assert!(have_some_leftover(&core.parts.agents).is_empty() && core.made_on.is_empty());
-        assert_eq!(core.brought_by.len(), 1);
+        assert!(
+            have_some_leftover(&core.parts.agents).is_empty()
+                && core.parts.projects.made_on().is_empty()
+        );
+        assert_eq!(core.parts.projects.brought_by().len(), 1);
         assert!(!core.used.contains_key(&old));
     }
 }

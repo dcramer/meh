@@ -5,7 +5,7 @@ use super::{
         secrets::{SecretId, Secrets},
     },
     changes::{Change, Op, Signed, after},
-    components::{agents, connectors, extensions, github, skills},
+    components::{agents, connectors, extensions, github, projects, skills},
     handing::Handed,
     icons::Web,
     save::While,
@@ -34,7 +34,9 @@ use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
+    pin::pin,
     sync::LazyLock,
+    task::{Context, Poll, Waker},
 };
 use tokio::sync::{broadcast::Receiver, mpsc::UnboundedReceiver};
 
@@ -144,6 +146,7 @@ impl Bench {
             extensions,
             github,
             members,
+            projects,
             skills,
             usage: _,
         } = &core.parts;
@@ -166,9 +169,8 @@ impl Bench {
             extensions: extensions.clone(),
             github: github.clone(),
             members: members.holds(),
+            projects: projects.clone(),
             skills: skills.clone(),
-            made_on: core.made_on.clone(),
-            brought_by: core.brought_by.clone(),
             handed: core.builds.handed(),
             saved: tables(&database).into_iter().map(rows).collect(),
         }
@@ -264,9 +266,8 @@ pub(super) struct Everything {
     extensions: extensions::State,
     github: github::State,
     members: (bool, BTreeMap<DeviceId, String>),
+    projects: projects::State,
     skills: skills::State,
-    made_on: BTreeMap<ProjectId, DeviceId>,
-    brought_by: BTreeMap<ProjectId, DeviceId>,
     handed: BTreeMap<DeviceId, Handed>,
     saved: BTreeMap<String, Vec<Vec<Value>>>,
 }
@@ -299,8 +300,8 @@ impl Kept {
             settings: core.settings.clone(),
             secrets: core.secrets.clone(),
             leftover: agents::have_some_leftover(&core.parts.agents),
-            made_on: core.made_on.clone(),
-            brought_by: core.brought_by.clone(),
+            made_on: core.parts.projects.made_on().clone(),
+            brought_by: core.parts.projects.brought_by().clone(),
             receipts: core.parts.members.holds().1,
         }
     }
@@ -403,6 +404,15 @@ impl Worker {
     pub(super) fn answers(&self, gateway: &Gateway, order: u64, its: &(impl Serialize + ?Sized)) {
         let result = Ok(serde_json::to_value(its).unwrap());
         self.reports(gateway, Report::Answer { order, result });
+    }
+}
+
+pub(super) fn at_once<T>(asked: impl Future<Output = T>) -> T {
+    let mut asked = pin!(asked);
+    let mut nothing_wakes = Context::from_waker(Waker::noop());
+    match asked.as_mut().poll(&mut nothing_wakes) {
+        Poll::Ready(answer) => answer,
+        Poll::Pending => panic!("it's one save, so it never waits"),
     }
 }
 

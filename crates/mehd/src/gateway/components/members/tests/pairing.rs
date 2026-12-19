@@ -1,8 +1,7 @@
 use super::super::requests::{finish_pairing, start_pairing};
-use super::home::at_once;
 use crate::gateway::{
     Gateway, GatewayError, Result,
-    bench::{Bench, Laptop, Worker, allow, allow_writes},
+    bench::{Bench, Laptop, Worker, allow, allow_writes, at_once},
 };
 use meh_link::{
     api::{

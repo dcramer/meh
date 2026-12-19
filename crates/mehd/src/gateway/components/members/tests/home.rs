@@ -1,13 +1,14 @@
 use super::super::{State, requests::replace_device};
 use crate::gateway::{
     Gateway, Keep, Result, While,
-    bench::{Bench, Laptop, Worker, summary},
-    components::agents,
+    bench::{Bench, Laptop, Worker, at_once, summary},
+    components::{agents, projects},
     shared::access::Caller,
 };
 use meh_link::{
     api::{ForThread, Listed, Report, Scope, ThreadCommand, WorkerInfo, members::ReplaceDevice},
     concern::Concern,
+    shared::Project,
 };
 use meh_proto::{
     event::{Event, EventKind},
@@ -18,9 +19,7 @@ use meh_proto::{
 use rusqlite::Connection;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    pin::pin,
     sync::LazyLock,
-    task::{Context, Poll, Waker},
 };
 
 pub static API: LazyLock<ProjectId> = LazyLock::new(|| ProjectId::made_at(1));
@@ -197,32 +196,21 @@ pub fn on(gateway: &Gateway, worker: DeviceId) -> BTreeSet<ThreadId> {
     its.map(|(id, _)| *id).collect()
 }
 
-pub fn at_once<T>(asked: impl Future<Output = T>) -> T {
-    let mut asked = pin!(asked);
-    let mut nothing_wakes = Context::from_waker(Waker::noop());
-    match asked.as_mut().poll(&mut nothing_wakes) {
-        Poll::Ready(answer) => answer,
-        Poll::Pending => panic!("it's one save, so it never waits"),
-    }
-}
-
 pub fn with_all_there_is() -> Home {
     let home = Home::new();
     at_once(home.is_deleted(OURS[2]));
     home.new.reports(home.gateway(), has("tower", &OURS[..1]));
+    let [made, brought] = [5, 6].map(ProjectId::made_at);
+    let both = [made, brought].map(|id| (id, Project::default()));
+    home.bench
+        .edits(|state| state.projects.extend(both))
+        .unwrap();
     let mut core = home.gateway().core();
     core.save(While::ItMoves, Keep::Soon, |step| {
-        agents::is_leftover(step, home.old.id, Harness::Codex)
+        agents::is_leftover(step, home.old.id, Harness::Codex)?;
+        projects::came_from(step, home.old.id, made, brought)
     })
     .unwrap();
-    for (kind, project) in [("made_on", 5), ("brought_by", 6)] {
-        let project = ProjectId::made_at(project);
-        core.store.keep(kind, &project, Some(&home.old.id)).unwrap();
-        match kind {
-            "made_on" => core.made_on.insert(project, home.old.id),
-            _ => core.brought_by.insert(project, home.old.id),
-        };
-    }
     let handed = serde_json::json!({});
     core.store
         .keep("handed", &home.old.id, Some(&handed))

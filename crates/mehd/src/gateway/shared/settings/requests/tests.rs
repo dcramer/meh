@@ -7,10 +7,10 @@ use crate::gateway::{
 use meh_link::{
     api::{
         Scope,
-        projects::{RemoveProject, SetProjectServer},
+        projects::{RemoveProject, RemoveProjectServer},
         settings::{Change, Named},
     },
-    shared::{McpServer, setting::CantSet},
+    shared::{McpServer, State, setting::CantSet},
 };
 use meh_proto::id::ProjectId;
 use std::collections::BTreeMap;
@@ -98,19 +98,22 @@ async fn changes_happen_all_or_none_with_a_line_for_each() {
 #[tokio::test]
 async fn what_is_sent_again_changes_nothing_and_isnt_in_the_log_twice() {
     let its = Office::new();
-    let before = its.bench.audited().len();
-    let serves = SetProjectServer {
-        project: its.project,
-        name: "docs".into(),
-        server: McpServer::Http {
-            url: "https://docs.dev".into(),
-            secrets: BTreeMap::new(),
-            sign_in: false,
-        },
+    let (project, name) = (its.project, "docs".to_owned());
+    let docs = McpServer::Http {
+        url: "https://docs.dev".into(),
+        secrets: BTreeMap::new(),
+        sign_in: false,
     };
+    let has_docs = |state: &mut State| {
+        let its = state.projects.get_mut(&project).unwrap();
+        its.servers.insert(name.clone(), docs);
+    };
+    its.bench.edits(has_docs).unwrap();
+    let before = its.bench.audited().len();
+    let removes = RemoveProjectServer { project, name };
     for _ in 0..2 {
         its.changes([its.renamed("web")]).await.unwrap();
-        its.asks(serves.clone()).await.unwrap();
+        its.asks(removes.clone()).await.unwrap();
     }
     assert_eq!(its.told_since(before).len(), 2);
     let shown = its.bench.shown();

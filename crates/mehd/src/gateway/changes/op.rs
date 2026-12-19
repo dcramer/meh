@@ -4,7 +4,7 @@ use meh_link::{
         extensions::KeepExtension,
         members::{RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
         profiles::RemoveProfile,
-        projects::{RemoveProject, RemoveProjectServer, SetProjectServer},
+        projects::{RemoveProject, RemoveProjectServer},
         settings::{Change, Grouped, Named},
     },
     concern::{Concern, Suspended},
@@ -293,15 +293,6 @@ impl Op {
             Self::ProjectServer {
                 id,
                 name,
-                server: Some(server),
-            } => Box::new(SetProjectServer {
-                project: id,
-                name,
-                server,
-            }),
-            Self::ProjectServer {
-                id,
-                name,
                 server: None,
             } => Box::new(RemoveProjectServer { project: id, name }),
             Self::ProfileGone { id } => Box::new(RemoveProfile { profile: id }),
@@ -368,6 +359,15 @@ impl Op {
                     project.remote = remote;
                 }
             }
+            Self::ProjectServer {
+                id,
+                name,
+                server: Some(server),
+            } => {
+                if let Some(project) = state.projects.get_mut(&id) {
+                    project.servers.insert(name, server);
+                }
+            }
             Self::ProjectLimits { id, limits } => {
                 if let Some(project) = state.projects.get_mut(&id) {
                     project.limits = limits;
@@ -410,6 +410,9 @@ impl Setting for Op {
             Self::Project { name, .. } => format!("added project {name}"),
             Self::ProjectRemote { id, .. } => {
                 format!("set where {} is cloned from", state.project_name(*id))
+            }
+            Self::ProjectServer { id, name, .. } => {
+                format!("set the MCP server {name} of {}", state.project_name(*id))
             }
             Self::ProjectLimits { id, .. } => {
                 format!(

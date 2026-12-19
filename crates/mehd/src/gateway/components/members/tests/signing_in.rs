@@ -1,7 +1,7 @@
-use super::{super::sign_in, home::at_once};
+use super::super::sign_in;
 use crate::gateway::{
     Gateway, GatewayError, Result,
-    bench::{Bench, allow_writes},
+    bench::{Bench, allow_writes, at_once},
     changes::Op,
     shared::access::Moving,
 };

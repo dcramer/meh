@@ -11,7 +11,8 @@ use gpui_kit::*;
 use meh_client::{sidebar::Page, words};
 use meh_link::{
     api::{
-        projects::{RemoveProject, RemoveProjectServer, SetProjectServer},
+        Hidden,
+        projects::{RemoveProject, RemoveProjectServer, SetProjectKey},
         settings::{Change, Named},
     },
     shared::{McpServer, Project, Setup},
@@ -280,14 +281,17 @@ impl Shell {
         };
         let mut lines = vec![];
         for secret in secrets {
+            let server = name.clone();
             lines.push(Line::new(
                 format!("Set {secret}…"),
-                move |shell, window, cx| shell.set_secret(id, secret.clone(), window, cx),
+                move |shell, window, cx| {
+                    shell.set_key(id, server.clone(), secret.clone(), window, cx)
+                },
             ));
         }
         let own = name.clone();
         lines.push(Line::new("Add a secret…", move |shell, window, cx| {
-            let (name, server) = (own.clone(), server.clone());
+            let name = own.clone();
             let title = match &server {
                 McpServer::Command { .. } => {
                     "Which environment variable? Something like LINEAR_API_KEY."
@@ -299,27 +303,7 @@ impl Shell {
                 "",
                 "Continue",
                 move |shell, secret, window, cx| {
-                    let mut server = server.clone();
-                    let secret = match &mut server {
-                        McpServer::Command { secrets, .. } => {
-                            secrets.push(secret.clone());
-                            secret
-                        }
-                        McpServer::Http { secrets, .. } => {
-                            let held = format!("{name} {secret}");
-                            secrets.insert(secret, held.clone());
-                            held
-                        }
-                    };
-                    shell.change(
-                        SetProjectServer {
-                            project: id,
-                            name: name.clone(),
-                            server,
-                        },
-                        cx,
-                    );
-                    shell.set_secret(id, secret, window, cx);
+                    shell.set_key(id, name.clone(), secret, window, cx);
                 },
                 window,
                 cx,
@@ -346,9 +330,10 @@ impl Shell {
         self.show_menu(at, lines, window, cx);
     }
 
-    fn set_secret(
+    fn set_key(
         &mut self,
         project: ProjectId,
+        server: String,
         name: String,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -363,7 +348,12 @@ impl Shell {
                     return Answer::Done;
                 };
                 Answer::Waits(Wait {
-                    on: link.set_secret(project, name.clone(), value),
+                    on: link.ask(SetProjectKey {
+                        project,
+                        server: server.clone(),
+                        name: name.clone(),
+                        value: Hidden(value),
+                    }),
                     to: format!("save {name}"),
                     then: then(|_, _, _| {}),
                 })

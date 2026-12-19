@@ -1,8 +1,11 @@
 use super::{
     super::requests::remove_device,
-    home::{Home, ITS_OWN, OURS, at_once, has, on},
+    home::{Home, ITS_OWN, OURS, has, on},
 };
-use crate::gateway::{bench::Worker, store::Store};
+use crate::gateway::{
+    bench::{Worker, at_once},
+    store::Store,
+};
 use meh_link::api::{Report, UpdateThere, WorkerInfo, members::RemoveDevice};
 use meh_proto::id::{DeviceId, ThreadId};
 

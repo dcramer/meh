@@ -6,9 +6,10 @@
 use meh_client::{compose, link::Link, now_ms};
 use meh_link::{
     api::{
-        FoundAccount, FoundRepository, Index, ProjectSource, StartThread,
+        FoundAccount, FoundRepository, Index, StartThread,
         connectors::{AddConnector, AddFrom},
         for_worker,
+        projects::{AddProject, AddProjectFrom, AddedProject},
         settings::{Change, ChangeSettings},
     },
     client,
@@ -109,11 +110,12 @@ async fn add_calc(link: &Link, gateway: DeviceId) -> Result<ProjectId> {
         .iter()
         .find(|repository| repository.name == "calc")
         .ok_or("the gateway found no calc repository")?;
-    let from = ProjectSource::Folder {
-        worker: gateway,
+    let from = AddProjectFrom::Folder {
+        device: gateway,
         path: calc.path.clone(),
     };
-    let project = link.add_project(from).await?;
+    let project = ProjectId::made_at(now_ms());
+    let AddedProject { project, .. } = link.ask(AddProject { project, from }).await?;
     let has_it = |index: &Index| {
         let gateway = index.workers.get(&gateway);
         gateway.is_some_and(|worker| worker.projects.has.contains(&project))

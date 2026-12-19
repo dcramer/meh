@@ -8,7 +8,7 @@ use super::{
         secrets::{self, Secrets, StagedSecrets},
     },
     changes,
-    components::{agents, connectors, extensions, github, members, skills, usage},
+    components::{agents, connectors, extensions, github, members, projects, skills, usage},
     links::Links,
     not_redone::{self, After, NotRedone, Went},
     shared::{
@@ -40,6 +40,7 @@ pub struct Components {
     pub(super) extensions: extensions::State,
     pub(super) github: github::State,
     pub(super) members: members::State,
+    pub(super) projects: projects::State,
     pub(super) skills: skills::State,
     pub(super) usage: usage::Book,
 }
@@ -96,6 +97,16 @@ impl Part for members::State {
 
     fn of_mut(all: &mut Components) -> &mut Self {
         &mut all.members
+    }
+}
+
+impl Part for projects::State {
+    fn of(all: &Components) -> &Self {
+        &all.projects
+    }
+
+    fn of_mut(all: &mut Components) -> &mut Self {
+        &mut all.projects
     }
 }
 
@@ -475,8 +486,6 @@ impl Core {
             secrets,
             access,
             links,
-            made_on,
-            brought_by,
             copies,
             builds,
             ages,
@@ -497,8 +506,6 @@ impl Core {
                 access,
                 links,
                 not_redone: NotRedone {
-                    made_on,
-                    brought_by,
                     copies,
                     builds,
                     ages,

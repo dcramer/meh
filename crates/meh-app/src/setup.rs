@@ -30,7 +30,7 @@ use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
 };
-use meh_client::{compose, words};
+use meh_client::{compose, now_ms, words};
 use meh_desktop::{
     installer::Installer,
     setup::{self, Offer},
@@ -41,7 +41,10 @@ use meh_desktop::{
 use meh_link::{
     api::{
         CloneFolders, ErrorCode, FoundAccount, FoundRepository, GitHub, GitHubRepository, Index,
-        NewProject, ProjectSource, WorkerInfo, devices::GetIndex, for_worker,
+        WorkerInfo,
+        devices::GetIndex,
+        for_worker,
+        projects::{AddProject, AddProjectFrom, AddedProject, StartProject},
     },
     client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
@@ -49,7 +52,11 @@ use meh_link::{
     place::{self, Presence},
     problem::Reason,
 };
-use meh_proto::{id::DeviceId, known::Known, profile::Harness};
+use meh_proto::{
+    id::{DeviceId, ProjectId},
+    known::Known,
+    profile::Harness,
+};
 use std::{
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
@@ -780,7 +787,7 @@ impl Shell {
                 let mut offers = self.project_offers(cx);
                 if !offers.is_empty() && (!typed.is_empty() || offers.len() == 1) {
                     self.take_offer(offers.remove(0), window, cx);
-                } else if offers.is_empty() && NewProject::read_name(&typed).is_ok() {
+                } else if offers.is_empty() && StartProject::read_name(&typed).is_ok() {
                     self.ask_about_new(worker, &typed, None, window, cx);
                 }
             }
@@ -1075,11 +1082,13 @@ impl Shell {
         let worker = *worker;
         setup.trouble = None;
         let from = match (offer, worker) {
-            (Offer::Clone { remote, .. }, _) => ProjectSource::Remote { remote },
-            (Offer::GitHub(GitHubRepository { remote, .. }), _) => ProjectSource::Remote { remote },
-            (Offer::Folder { path, .. }, Some(worker)) => ProjectSource::Folder { worker, path },
-            (Offer::Found(FoundRepository { path, .. }), Some(worker)) => {
-                ProjectSource::Folder { worker, path }
+            (Offer::Clone { remote, .. }, _) => AddProjectFrom::Remote { remote },
+            (Offer::GitHub(GitHubRepository { remote, .. }), _) => {
+                AddProjectFrom::Remote { remote }
+            }
+            (Offer::Folder { path, .. }, Some(device)) => AddProjectFrom::Folder { device, path },
+            (Offer::Found(FoundRepository { path, .. }), Some(device)) => {
+                AddProjectFrom::Folder { device, path }
             }
             (Offer::Folder { .. } | Offer::Found(_), None) => {
                 setup.trouble = Some("No device is online.".into());
@@ -1111,16 +1120,22 @@ impl Shell {
         cx.notify();
     }
 
-    fn finish_project(&mut self, from: ProjectSource, window: &mut Window, cx: &mut Context<Self>) {
+    fn finish_project(
+        &mut self,
+        from: AddProjectFrom,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(link) = self.link(cx) else { return };
         if let Some(setup) = &mut self.setup {
             setup.waiting = true;
         }
         let folder = match &from {
-            ProjectSource::Folder { worker, path } => Some((*worker, path.clone())),
+            AddProjectFrom::Folder { device, path } => Some((*device, path.clone())),
             _ => None,
         };
-        let asked = link.add_project(from);
+        let project = ProjectId::made_at(now_ms());
+        let asked = link.ask_again(AddProject { project, from });
         let asked = async move {
             match (asked.await, folder) {
                 (
@@ -1134,7 +1149,7 @@ impl Shell {
             }
         };
         self.ask_either(asked, window, cx, |shell, added, window, cx| match added {
-            Ok(Ok(project)) => {
+            Ok(Ok(AddedProject { project, .. })) => {
                 shell.setup = None;
                 shell.go(At::New(Some(project)), window, cx);
             }

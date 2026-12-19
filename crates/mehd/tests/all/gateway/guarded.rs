@@ -437,8 +437,8 @@ async fn whoever_is_at_the_gateway_answers_questions_and_sets_keys() {
     let changes = Signed::all([mine(&desktop)], newest, own, net.gateway.key());
     net.gateway.change(own, &changes).unwrap();
     assert!(!net.is_new(&desktop));
-    let project = ProjectId::made_at(1);
+    let connector = ConnectorId::made_at(1);
     net.gateway
-        .set_secret(own, project, "TOKEN", "its-own")
+        .set_connector_secret(own, connector, "TOKEN", "its-own")
         .unwrap();
 }

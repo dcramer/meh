@@ -1,5 +1,4 @@
 mod access;
-mod adding;
 mod agents;
 mod ages;
 mod base;
@@ -24,7 +23,6 @@ pub mod kept;
 mod lending;
 mod links;
 mod moving;
-mod new_projects;
 mod not_redone;
 mod notifications;
 mod reports;
@@ -61,7 +59,7 @@ use meh_link::{
     tls::GatewayCertificate,
 };
 use meh_proto::{
-    id::{DeviceId, ProjectId, ThreadId},
+    id::{DeviceId, ThreadId},
     profile::Harness,
 };
 use moving::Expecting;
@@ -182,9 +180,6 @@ struct Core {
     used: HashMap<DeviceId, u64>,
     rows: notifications::Rows,
     placed: HashMap<ThreadId, DeviceId>,
-    adding: HashMap<DeviceId, Arc<tokio::sync::Mutex<()>>>,
-    made_on: BTreeMap<ProjectId, DeviceId>,
-    brought_by: BTreeMap<ProjectId, DeviceId>,
     copies: copies::Copies,
     secrets: Secrets,
     new_keys: BTreeMap<String, ConnectorKey>,
@@ -221,11 +216,6 @@ impl Core {
     fn device_name(&self, id: DeviceId) -> String {
         let device = self.settings.state().devices.get(&id);
         device.map_or_else(|| "that device".to_owned(), |d| d.name.clone())
-    }
-
-    fn is_worker(&self, id: DeviceId) -> bool {
-        let device = self.settings.state().devices.get(&id);
-        device.is_some_and(|device| device.kind == DeviceKind::Computer)
     }
 }
 
@@ -289,8 +279,6 @@ impl Gateway {
             questions: members::questions(settings.state()),
             may_answer: members::may_answer(settings.state()),
         };
-        let made_on = store.kept(new_projects::MADE_ON)?;
-        let brought_by = store.kept(adding::BROUGHT_BY)?;
         let builds = Builds::open(dir, &store)?;
         let ages = Ages::open(&store, &Version::own(), now_ms())?;
         let identity = Identity {
@@ -316,9 +304,6 @@ impl Gateway {
             used: HashMap::new(),
             rows,
             placed: HashMap::new(),
-            adding: HashMap::new(),
-            made_on,
-            brought_by,
             copies: copies::Copies::default(),
             secrets,
             new_keys: BTreeMap::new(),

@@ -5,7 +5,7 @@ use crate::{
         extensions::KeepExtension,
         members::{RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
         profiles::RemoveProfile,
-        projects::{RemoveProject, RemoveProjectServer, SetProjectServer},
+        projects::{RemoveProject, RemoveProjectServer},
         settings::{Change, ChangeSettings, Grouped, Named},
     },
     concern::Concern,
@@ -266,12 +266,9 @@ fn each_other_request_does_the_same_the_second_time() {
     assert_eq!(all.does(&resume(None)), "resumed gpu-01");
 
     let name = || "board".to_owned();
-    let board = SetProjectServer {
-        project,
-        name: name(),
-        server: server("https://example.com?key=secret"),
-    };
-    assert_eq!(all.does(&board), "set the MCP server board of api");
+    let board = server("https://example.com?key=secret");
+    let its = all.state.projects.get_mut(&project).unwrap();
+    its.servers.insert(name(), board);
     let gone = RemoveProjectServer {
         project,
         name: name(),

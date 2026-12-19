@@ -4,11 +4,10 @@ use super::{
         requests::{get_log, make_code, start_pairing, type_code},
     },
     Members,
-    home::at_once,
     pairing::{code, is_over},
     why,
 };
-use crate::now_ms;
+use crate::{gateway::bench::at_once, now_ms};
 use meh_link::{
     api::{
         Hidden,

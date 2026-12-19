@@ -31,9 +31,9 @@ use axum::{
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        AddProject, AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ChatGptStarted, ConnectorUse,
-        ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread, Linked, MoveGateway,
-        Moved, NewestAgent, OLDEST_API, OfferBuilds, Offered, Problem, Report, SetSecret, Settle,
+        AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ChatGptStarted, ConnectorUse, ErrorCode,
+        Expect, Expected, FinishChatGpt, FinishSignIn, ForThread, Linked, MoveGateway, Moved,
+        NewestAgent, OLDEST_API, OfferBuilds, Offered, Problem, Report, SetSecret, Settle,
         SignInStarted, SignedOut, StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets,
         TurnPage, UpdateDevices, WhichAgent, WorkerCommand, tools::ConnectorTools,
     },
@@ -45,7 +45,7 @@ use meh_link::{
 };
 use meh_proto::{
     event::Event,
-    id::{BlobId, ConnectorId, DeviceId, ProjectId, ThreadId},
+    id::{BlobId, ConnectorId, DeviceId, ThreadId},
     outline::Turn,
 };
 use serde::Deserialize;
@@ -216,8 +216,6 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/updates", post(update_devices))
         .route("/v1/agents/check", post(check_agent))
         .route("/v1/agents/update", post(update_agent))
-        .route("/v1/projects", post(add_project))
-        .route("/v1/projects/{project}/secrets", post(set_secret))
         .route(
             "/v1/connectors/{connector}/secrets",
             post(set_connector_secret),
@@ -458,17 +456,6 @@ async fn update_agent(
     updated.map_err(io::Error::other)?.map(Json)
 }
 
-async fn add_project(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Json(add): Json<AddProject>,
-) -> Result<Json<ProjectId>> {
-    gateway.may_add(device, &add.from)?;
-    let adding = async move { gateway.add_project(device, add).await };
-    let added = tokio::spawn(adding.in_current_span()).await;
-    added.map_err(io::Error::other)?.map(Json)
-}
-
 async fn move_gateway(
     State(gateway): State<Gateway>,
     Caller(device): Caller,
@@ -539,17 +526,6 @@ async fn settle(
     Json(Settle { stays }): Json<Settle>,
 ) -> Result<Json<()>> {
     moving_out::settle(&gateway, device, stays).map(Json)
-}
-
-async fn set_secret(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Path(project): Path<ProjectId>,
-    Json(secret): Json<SetSecret>,
-) -> Result<Json<()>> {
-    gateway
-        .set_secret(device, project, &secret.name, &secret.value)
-        .map(Json)
 }
 
 async fn set_connector_secret(

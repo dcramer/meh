@@ -277,9 +277,7 @@ async fn a_folder_is_added_whole_or_not_at_all() {
     meh_testing::until(async || net.projects(), |all| all.contains_key(&id)).await;
 
     let device = app.paired().device;
-    let gateway = net.gateway.clone();
-    let add = serde_json::from_value(at(worker.worker, "/srv/api")).unwrap();
-    let asked = tokio::spawn(async move { gateway.add_project(device, add).await });
+    let asked = adding(&at(worker.worker, "/srv/api"));
     worker.sees("https://github.com/acme/web").await;
     let (order, id) = worker.told_to_use().await;
     net.gateway.set(Op::DeviceGone { id: device }).unwrap();
@@ -423,31 +421,6 @@ async fn only_a_client_adds_projects_and_profiles() {
     }
     let id = add(&app, &from(&format!(" {API} "))).await;
     assert_eq!(net.projects()[&id].remote.as_deref(), Some(API));
-}
-
-#[tokio::test]
-async fn a_device_that_doesnt_answer_holds_up_the_next_folder_for_a_minute() {
-    let net = Net::new().await;
-    let app = net.join("laptop", DeviceKind::App).await;
-    let mut worker = ByHand::new(&net).await;
-    let adding = |path: &str| {
-        let add = serde_json::from_value(at(worker.worker, path)).unwrap();
-        let (gateway, device) = (net.gateway.clone(), app.paired().device);
-        tokio::spawn(async move { gateway.add_project(device, add).await })
-    };
-    let (stuck, next) = (adding("/guarded"), adding("/srv/api"));
-    tokio::time::pause();
-    let began = tokio::time::Instant::now();
-    let first = worker.asked().await;
-    let error = stuck.await.unwrap().unwrap_err();
-    assert_eq!(error.to_string(), "gpu-01 took too long to answer");
-    assert!(began.elapsed() < Duration::from_secs(70));
-    tokio::time::resume();
-    worker.sees(API).await;
-    let (order, id) = worker.told_to_use().await;
-    worker.answers(&first, Ok(Value::Null));
-    worker.answers(&order, Ok(Value::Null));
-    assert_eq!(next.await.unwrap().unwrap(), id);
 }
 
 #[tokio::test(flavor = "multi_thread")]

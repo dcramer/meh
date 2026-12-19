@@ -1,9 +1,8 @@
 use super::{
-    Core, Gateway, GatewayError, Keep, Result, adding, ages, builds,
-    components::github,
+    Core, Gateway, GatewayError, Keep, Result, ages, builds,
+    components::{github, projects},
     connectors::tools,
     following::Wake,
-    new_projects::may_say_the_remote_of,
     restarting::hold_whats_held,
     save::{Step, While},
     shared::devices::others_on_its_computer,
@@ -257,7 +256,7 @@ impl Gateway {
         let devices = &step.settings().devices;
         let has_no_group = devices.get(&worker).is_none_or(|its| its.group.is_none());
         let brings_its_history = (is_new && has_no_group) || worker == self.0.own;
-        let brought_later = adding::take_in(step, worker, brings_its_history, brought.projects)?;
+        let brought_later = projects::take_in(step, worker, brings_its_history, brought.projects)?;
         reports::cleaned(step, &mut info);
         tools::nobody_looked_in_the_future(step, worker, &mut info);
         hold_whats_held(step, worker, &info)?;
@@ -268,7 +267,7 @@ impl Gateway {
             let has_none = project.is_some_and(|its| its.remote.is_none() && !its.is_for_chats);
             if has_none
                 && !brought_later.contains(id)
-                && may_say_the_remote_of(step, worker, *id)
+                && projects::may_say_the_remote_of(step, worker, *id)
                 && !self.is_only_for_others(step.settings(), worker, remote)
             {
                 step.edit(|state| {

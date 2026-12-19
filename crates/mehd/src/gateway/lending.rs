@@ -1,17 +1,12 @@
-use super::{
-    Core, Gateway, Keep, Result,
-    base::secrets::{Given, SecretId},
-    chatgpt::Session,
-    save::While,
-};
+use super::{Core, Keep, Result, base::secrets::Given, chatgpt::Session, save::While};
 use crate::secrets::{account_name, is_chatgpt, key_of, profile_key, project_secrets};
 use meh_link::{
-    api::{Lent, Scope, order},
+    api::{Lent, order},
     place,
     shared::Profile,
 };
 use meh_proto::{
-    id::{DeviceId, ProfileId, ProjectId},
+    id::{DeviceId, ProfileId},
     profile::Account,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -91,41 +86,15 @@ impl Core {
     }
 }
 
-impl Gateway {
-    pub fn set_secret(
-        &self,
-        device: DeviceId,
-        project: ProjectId,
-        name: &str,
-        value: &str,
-    ) -> Result<()> {
-        let mut core = self.changing()?;
-        let caller = core.may(device, Scope::Admin)?;
-        let id = SecretId::Project {
-            project,
-            name: name.to_owned(),
-        };
-        let place = core.index.state.projects.get(&project);
-        let place = place.map_or("a project", |project| &project.name);
-        let what = format!("set {name} for {place}");
-        core.act(&caller, Keep::ForSure, |step| {
-            match value {
-                "" => drop(step.secrets().remove(&id)),
-                new => step
-                    .secrets()
-                    .set_once_its_named(&id, new.to_owned(), BY_YOU)?,
-            }
-            step.log(what);
-            Ok(())
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gateway::bench::{Bench, Laptop, allow, project, summary};
-    use crate::gateway::changes::{Op, Signed};
+    use crate::gateway::{
+        Gateway,
+        base::secrets::SecretId,
+        bench::{Bench, allow, summary},
+        changes::{Op, Signed},
+    };
     use meh_link::{
         api::{Report, WorkerInfo},
         keys::DeviceKey,
@@ -133,7 +102,7 @@ mod tests {
         shared::{Connector, McpServer},
     };
     use meh_proto::{
-        id::{ConnectorId, ThreadId},
+        id::{ConnectorId, ProjectId, ThreadId},
         profile::Harness,
     };
 
@@ -187,42 +156,6 @@ mod tests {
         assert_eq!(since(gateway), None);
         assert!(gateway.core().parts.connectors.keys.is_empty());
         assert!(bench.opened_again().core().parts.connectors.keys.is_empty());
-    }
-
-    #[test]
-    fn a_secret_that_couldnt_be_kept_doesnt_turn_up_later() {
-        let bench = Bench::new();
-        let gateway = &bench.gateway;
-        let id = ProjectId::made_at(1);
-        gateway.set(project(id, "api")).unwrap();
-        let server = |name: &str| {
-            let secrets = vec!["TOKEN".to_owned()];
-            let (command, args) = ("docs".to_owned(), vec![]);
-            let server = Some(McpServer::Command {
-                command,
-                args,
-                secrets,
-            });
-            let name = name.to_owned();
-            gateway.set(Op::ProjectServer { id, name, server }).unwrap();
-        };
-        let app = Laptop::joins(gateway).id;
-        server("docs");
-        let set = |value| gateway.set_secret(app, id, "TOKEN", value);
-        let name = SecretId::Project {
-            project: id,
-            name: "TOKEN".into(),
-        };
-        set("old").unwrap();
-        let database = bench.refuse("INSERT ON secrets");
-        set("new").unwrap_err();
-        allow(&database);
-        server("more docs");
-        assert_eq!(bench.holds(&name).as_deref(), Some("old"));
-        set("").unwrap();
-        assert_eq!(bench.holds(&name), None);
-        let said = "set TOKEN for api";
-        assert_eq!(bench.audited(), [said, said], "only what happened is told");
     }
 
     #[test]
