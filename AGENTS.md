@@ -23,6 +23,7 @@
 | See what it did, and why it's slow, stuck or flaky | `./dev trace` |
 
 ## Ask first
+- New UI, or feedback on UI: show mocks first, then build what they pick. A fix that keeps the design needs none.
 - The user's own meh runs on this computer: `~/.meh`, `~/.local/bin/mehd`, port 7433. Don't test against it, stop it or
   replace it. `./dev install` does, and `./dev run` opens a window on their screen.
 - Ignored tests with `real` in their name use their accounts and cost money.
