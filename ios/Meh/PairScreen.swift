@@ -168,7 +168,7 @@ struct Field: View {
             Text(words)
                 .font(.sans(Size.note, .semibold))
                 .foregroundStyle(look.quiet)
-            TextField(words, text: $text, prompt: Text(prompt).foregroundStyle(look.faint))
+            TextField(words, text: $text, prompt: Text(prompt).foregroundStyle(look.quiet))
                 .font(.control)
                 .foregroundStyle(look.text)
                 .textInputAutocapitalization(.never)
