@@ -6,7 +6,7 @@ use crate::{
     },
     load::Load,
     pairing::DeviceKind,
-    shared::{Device, Project, State, Where, shares},
+    shared::{Connector, Device, Project, State, Where, shares},
 };
 use meh_proto::{
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
@@ -153,11 +153,8 @@ pub fn gets_connector(index: &Index, id: DeviceId, connector: ConnectorId) -> bo
     })
 }
 
-pub fn could_get_connector(index: &Index, id: DeviceId, connector: ConnectorId) -> bool {
-    let device = index.state.devices.get(&id);
-    let connector = index.state.connectors.get(&connector);
-    let both = device.zip(connector);
-    both.is_some_and(|(device, connector)| shares(&connector.group, &device.group))
+pub fn could_get_connector(device: &Device, connector: &Connector) -> bool {
+    device.may_have_keys() && !device.is_outdated() && shares(&connector.group, &device.group)
 }
 
 pub fn connectors_of(index: &Index, id: DeviceId) -> BTreeSet<ConnectorId> {

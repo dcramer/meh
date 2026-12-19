@@ -313,7 +313,22 @@ async fn it_is_only_tried_on_a_device_that_could_use_it() {
     assert!(office.atlas.wasnt_asked(tries));
 
     office.bench.gateway.set(is_for("Work")).unwrap();
-    office.adds(adds(2)).await.unwrap();
+    let runs_threads = |bench: &Bench, runs: bool| {
+        let edited = bench.edits(|state| {
+            state.devices.get_mut(&atlas).unwrap().no_threads = !runs;
+        });
+        edited.unwrap();
+    };
+    runs_threads(&office.bench, false);
+    let second = adds(2);
+    let id = second.connector;
+    office.adds(second).await.unwrap();
+    let trouble = async || gateway.index().connectors[&id].trouble.clone();
+    meh_testing::until(trouble, |all| !all.is_empty()).await;
+    assert!(office.atlas.wasnt_asked(tries));
+
+    runs_threads(&office.bench, true);
+    office.adds(adds(3)).await.unwrap();
     office.atlas.is_asked(tries).await;
 }
 

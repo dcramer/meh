@@ -388,6 +388,91 @@ async fn a_new_one_that_can_be_neither_saved_nor_ended_is_ended_later() {
 }
 
 #[tokio::test]
+async fn one_that_was_ended_isnt_said_to_be_live_after_a_failed_save() {
+    let office = Office::new().await;
+    let _works = office.works();
+    let back = office.starts().await;
+    let database = office.bench.refuse("INSERT ON secrets");
+    let also = "CREATE TRIGGER also BEFORE INSERT ON ending
+                BEGIN SELECT RAISE(ABORT, 'disk full'); END";
+    database.execute_batch(also).unwrap();
+    office.finishes(&back).await.unwrap().unwrap_err();
+    office.service.until_revoked(&["refresh-1"]).await;
+    assert!(!office.may_still_be_live());
+    database.execute_batch("DROP TRIGGER also").unwrap();
+    allow(&database);
+    office.signs_in().await;
+    assert!(!office.signs_out().await);
+    assert!(!office.may_still_be_live());
+    let unsaved = &office
+        .bench
+        .gateway
+        .core()
+        .parts
+        .connectors
+        .sign_ins
+        .unsaved;
+    assert!(unsaved.is_empty());
+}
+
+#[tokio::test]
+async fn several_that_couldnt_be_saved_are_all_ended() {
+    let office = Office::new().await;
+    office.holds(office.service.session(0, in_an_hour(), true));
+    let connector = connector();
+    let was = office.bench.gateway.core().secrets.get(&its()).cloned();
+    office.bench.gateway.with(|core| {
+        let mut view = core.view();
+        let mine = &mut view.mine_mut::<State>().sign_ins;
+        let sessions = [(was, 1), (None, 2)];
+        let all = sessions.map(|(was, number)| Unsaved {
+            was,
+            is: Some(Secret::new(office.service.session(
+                number,
+                in_an_hour(),
+                true,
+            ))),
+            exchange: mine.exchanges.begins(connector),
+        });
+        mine.unsaved.insert(connector, all.into());
+    });
+    let database = office.bench.refuse("INSERT ON ending");
+    let left = keep_unsaved(&office.bench.gateway);
+    left.unwrap_err();
+    assert_eq!(office.lent().as_deref(), Some("access-1"), "one is saved");
+    allow(&database);
+    let _works = office.works();
+    office.signs_out().await;
+    keep_unsaved(&office.bench.gateway).unwrap();
+    meh_testing::until(async || office.may_still_be_live(), |live| !live).await;
+    assert_eq!(office.to_end(), 0);
+}
+
+#[tokio::test]
+async fn stopping_saves_what_it_has_though_another_takes_too_long() {
+    let office = Office::new().await;
+    office.holds(office.service.session(0, now_ms() + 60_000, true));
+    let held = office.service.may_answer.clone();
+    held.forget_permits(held.available_permits());
+    let _works = office.works();
+    meh_testing::until(async || office.renewals(), |all| !all.is_empty()).await;
+    let gateway = &office.bench.gateway;
+    let another = ConnectorId::made_at(2);
+    gateway.with(|core| {
+        let mut view = core.view();
+        let mine = &mut view.mine_mut::<State>().sign_ins;
+        let unsaved = Unsaved {
+            was: None,
+            is: Some(Secret::new(office.service.session(5, in_an_hour(), true))),
+            exchange: mine.exchanges.begins(another),
+        };
+        mine.unsaved.insert(another, vec![unsaved]);
+    });
+    let _begins_nothing = gateway.stops_within(Duration::from_millis(50)).await;
+    assert_eq!(office.bench.opened_again().core().secrets.to_end().len(), 1);
+}
+
+#[tokio::test]
 async fn one_that_was_renewed_but_not_saved_is_ended_once_you_sign_in_again() {
     let office = Office::new().await;
     office.holds(office.service.session(0, now_ms() + 60_000, true));

@@ -393,7 +393,7 @@ async fn got_too_late(
 ) {
     let to_end = Unsaved {
         was: None,
-        is: Secret::new(session.kept()),
+        is: Some(Secret::new(session.kept())),
         exchange,
     };
     let Err(error) = unsaved::save(gateway, connector, Some(to_end)) else {

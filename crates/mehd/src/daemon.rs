@@ -339,11 +339,14 @@ impl Daemon {
         .await;
     }
 
-    pub async fn lets_sign_ins_finish(&self) -> Option<impl Sized + use<'_>> {
-        let gateway = self.gateway.as_ref()?;
-        let stands = tokio::time::timeout(SIGN_INS, gateway.stands_still()).await;
-        let stands = log_error("sign-ins took too long to finish", stands)?;
-        log_error("couldn't save sign-ins before stopping", stands)
+    pub async fn stop_once_signed_in(&self) -> impl Sized + use<> {
+        let sign_ins = async {
+            match &self.gateway {
+                Some(gateway) => Some(gateway.stops_within(SIGN_INS).await),
+                None => None,
+            }
+        };
+        tokio::join!(sign_ins, self.stop()).0
     }
 
     pub async fn stop(&self) {

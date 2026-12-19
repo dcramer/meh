@@ -8,7 +8,7 @@ use super::{
     shared::{access::Moving, settings::StagedSettings},
     store,
 };
-use crate::{home::Home, update::trial};
+use crate::{home::Home, log_error, update::trial};
 use meh_link::{
     api::{Expected, Lent, Moved, News, Scope, order, work::Kind},
     pairing::{Bytes, DeviceKind, Introduction},
@@ -212,11 +212,28 @@ impl Gateway {
         core.view().work(|work| work.wakes().notify_one());
     }
 
+    fn begins_nothing(&self) -> Still {
+        let finish = [Kind::SignIns, Kind::FinishedSignIns];
+        self.core().view().work(|work| work.hold_still(&finish))
+    }
+
+    pub async fn stops_within(&self, limit: Duration) -> Still {
+        let mut still = self.begins_nothing();
+        let finishes = async {
+            still.waits().await;
+            drop(self.0.renewing.lock().await);
+        };
+        let finished = tokio::time::timeout(limit, finishes).await;
+        log_error("sign-ins took too long to finish", finished);
+        log_error(
+            "couldn't save sign-ins before stopping",
+            connectors::keep_unsaved(self),
+        );
+        still
+    }
+
     pub async fn stands_still(&self) -> Result<(tokio::sync::MutexGuard<'_, ()>, Still)> {
-        let still = self
-            .core()
-            .view()
-            .work(|work| work.hold_still(&[Kind::SignIns, Kind::FinishedSignIns]));
+        let still = self.begins_nothing();
         let stands = (self.0.renewing.lock().await, still.stands().await);
         connectors::keep_unsaved(self)?;
         Ok(stands)

@@ -568,7 +568,10 @@ impl Services {
     }
 
     async fn exchange(&self, client: &ClientAt, fields: &[(&str, &str)]) -> Result<Granted> {
-        let away = || Error::Unreachable(client.token_endpoint.clone());
+        let away = || match Url::parse(&client.token_endpoint) {
+            Ok(at) => unreachable(&at),
+            Err(_) => Error::Unreachable("it".to_owned()),
+        };
         let reply = self.post(client, &client.token_endpoint, fields).await?;
         let status = reply.status();
         if status.is_success() {

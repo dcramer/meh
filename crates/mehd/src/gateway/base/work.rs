@@ -227,10 +227,14 @@ pub struct Still {
 
 impl Still {
     pub async fn stands(mut self) -> Self {
+        self.waits().await;
+        self
+    }
+
+    pub async fn waits(&mut self) {
         for running in std::mem::take(&mut self.waits_for) {
             let _ = running.ends().await;
         }
-        self
     }
 }
 

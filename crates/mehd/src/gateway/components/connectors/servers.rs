@@ -45,7 +45,7 @@ pub fn read(typed: &str) -> Option<(String, McpServer)> {
     }
     let program = command.rsplit(['/', '\\']).next()?.trim_end_matches(".exe");
     let named = match RUNNERS.contains(&program) {
-        true => what_it_runs(args).unwrap_or(program),
+        true => what_it_runs(program, args).unwrap_or(program),
         false => program,
     };
     let mut parts = named.rsplit('/');
@@ -71,9 +71,14 @@ pub fn read(typed: &str) -> Option<(String, McpServer)> {
 const RUNNERS: [&str; 9] = [
     "npx", "uvx", "node", "python", "python3", "bun", "bunx", "deno", "docker",
 ];
-const TAKE_NOTHING: [&str; 13] = [
+const TAKE_NOTHING: [&str; 21] = [
+    "--",
     "-y",
     "--yes",
+    "-q",
+    "--quiet",
+    "-s",
+    "--silent",
     "-i",
     "--interactive",
     "-t",
@@ -81,10 +86,40 @@ const TAKE_NOTHING: [&str; 13] = [
     "-it",
     "--rm",
     "--init",
+    "--privileged",
     "-m",
     "-u",
     "-A",
     "--allow-all",
+    "--inspect",
+    "--isolated",
+];
+const TAKE_A_VALUE: [&str; 25] = [
+    "-e",
+    "--env",
+    "--env-file",
+    "-v",
+    "--volume",
+    "--mount",
+    "-p",
+    "--publish",
+    "--package",
+    "--name",
+    "--network",
+    "-w",
+    "--workdir",
+    "--user",
+    "--entrypoint",
+    "--platform",
+    "--registry",
+    "--from",
+    "--with",
+    "--python",
+    "--index-url",
+    "-r",
+    "--require",
+    "--import",
+    "--config",
 ];
 const SUBCOMMANDS: [&str; 3] = ["run", "x", "exec"];
 
@@ -98,18 +133,36 @@ fn sets_a_variable(word: &str) -> bool {
     name.is_some_and(|name| !name.is_empty() && name.chars().all(is_fine))
 }
 
-fn what_it_runs(args: &[String]) -> Option<&str> {
-    let mut is_a_value = false;
-    for arg in args {
-        if arg.starts_with('-') {
-            is_a_value = !arg.contains('=') && !TAKE_NOTHING.contains(&&**arg);
-        } else if std::mem::take(&mut is_a_value) || SUBCOMMANDS.contains(&&**arg) {
-            continue;
-        } else {
-            return Some(arg);
+fn what_it_runs<'a>(runner: &str, args: &'a [String]) -> Option<&'a str> {
+    let is_dockers = |flag: &str| runner == "docker" && ["-u", "-m"].contains(&flag);
+    let takes_a_value = |flag: &str| TAKE_A_VALUE.contains(&flag) || is_dockers(flag);
+    let takes_nothing = |flag: &str| {
+        let is_said = flag.contains('=') || TAKE_NOTHING.contains(&flag);
+        is_said || flag.starts_with("--allow-") || flag.starts_with("--no-")
+    };
+    let mut args = args.iter().map(String::as_str);
+    while let Some(arg) = args.next() {
+        match arg {
+            flag if takes_a_value(flag) => drop(args.next()),
+            flag if flag.starts_with('-') && !takes_nothing(flag) => return None,
+            flag if flag.starts_with('-') => {}
+            word if SUBCOMMANDS.contains(&word) => {}
+            word => return Some(without_what_opens_it(word)),
         }
     }
     None
+}
+
+fn without_what_opens_it(word: &str) -> &str {
+    let word = word.split(['?', '#']).next().unwrap_or_default();
+    let Some((_, rest)) = word.split_once("://") else {
+        return word;
+    };
+    let (site, path) = rest.split_once('/').unwrap_or((rest, ""));
+    match path.trim_end_matches('/') {
+        "" => site.rsplit('@').next().unwrap_or_default(),
+        path => path,
+    }
 }
 
 fn split_words(text: &str) -> Option<Vec<String>> {

@@ -20,6 +20,7 @@ use meh_link::{
         work::{Key, Kind},
     },
     place,
+    shared::{McpServer, shares},
 };
 use meh_proto::id::{ConnectorId, DeviceId};
 use std::time::Duration;
@@ -69,7 +70,19 @@ fn who_can(view: &View, connector: ConnectorId, needs_a_secret: bool) -> Vec<Dev
     if !all.is_empty() {
         return all;
     }
-    let could_get_it = |id: &&DeviceId| place::could_get_connector(view.index(), **id, connector);
+    let state = &view.index().state;
+    let Some(its) = state.connectors.get(&connector) else {
+        return vec![];
+    };
+    let is_an_address = matches!(its.server, McpServer::Http { .. });
+    let could_get_it = |id: &&DeviceId| {
+        let device = state.devices.get(*id);
+        device.is_some_and(|device| {
+            let only_connects = is_an_address && **id == view.own();
+            place::could_get_connector(device, its)
+                || (only_connects && shares(&its.group, &device.group))
+        })
+    };
     let mut others = online.iter().filter(could_get_it);
     let own = others.clone().find(|id| **id == view.own());
     let other = || others.next().filter(|_| !needs_a_secret);

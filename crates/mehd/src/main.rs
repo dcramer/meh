@@ -130,11 +130,13 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         matches!(next, Next::Broken).then_some("crashed"),
     )
     .tell();
-    let _sign_ins = match next {
-        Next::Broken | Next::Again => None,
-        _ => daemon.lets_sign_ins_finish().await,
+    let _begins_nothing = match next {
+        Next::Broken | Next::Again => {
+            daemon.stop().await;
+            None
+        }
+        _ => Some(daemon.stop_once_signed_in().await),
     };
-    daemon.stop().await;
     if let (Next::Stop | Next::Again, Some(trial)) = (&next, &trial) {
         trial.was_stopped(&home);
     }

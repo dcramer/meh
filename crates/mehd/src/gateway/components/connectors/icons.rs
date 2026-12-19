@@ -14,7 +14,7 @@ use crate::{
         Gateway, Keep, Result, Step, View, While,
         base::{
             Tx, db,
-            work::{Did, Every, Job, Next},
+            work::{Did, Every, Failed, Job, Next},
         },
         shared::{access::Caller, trouble::Trouble},
     },
@@ -207,7 +207,7 @@ async fn looks(gateway: Gateway, site: String) -> Did {
                 is,
                 as_of_ms: asked_ms,
             };
-            gateway.with(|core| {
+            let saved = gateway.with(|core| {
                 core.save(While::ItsTheGateway, Keep::Soon, |step| {
                     found(step, &site, held)
                 })?;
@@ -215,6 +215,10 @@ async fn looks(gateway: Gateway, site: String) -> Did {
                 let wanted = wanted(&view.index().state);
                 show(&mut view, &wanted);
                 Result::Ok(())
+            });
+            saved.map_err(|error| Failed {
+                why: error.into(),
+                next: Some(Next::Never),
             })?;
         }
         Err(Trouble::Limited(_)) => gateway.with(|core| {

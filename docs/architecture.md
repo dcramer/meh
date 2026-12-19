@@ -337,7 +337,8 @@ Only a client can open a browser, so signing in is two requests, in `components/
 `once` job: it saves the sign-in, that the connector uses it, and that it takes the place of a key in `Authorization`
 together, or none of it. A code works only once, so the gateway remembers for 10 minutes that it was used.
 
-- **`renewing.rs` has a job for each sign-in,** which runs when it's due. Before `mehd` restarts, one that's under way may finish.
+- **`renewing.rs` has a job for each sign-in,** which runs when it's due. Before `mehd` restarts, one that's under way has 10 seconds
+  to finish.
 - **`unsaved.rs` keeps what couldn't be saved in memory,** and tries again each minute. A renewed one is saved before
   anything else is asked, since the old one is worth nothing by then. One that has no place any more is ended.
 - **`ending.rs` has one for each in `ending`,** for at most a day. `still_open.rs` remembers what the service didn't confirm.
@@ -350,7 +351,7 @@ together, or none of it. A code works only once, so the gateway remembers for 10
 the page with connectors. An icon is good for a month, and none for a day.
 
 `trying.rs` tries a connector once it's added, signed in to or given a key, and when someone asks. If no project has it yet,
-that's on the gateway's own device or another one, but only one that its group allows.
+that's on the gateway's own device or another one, but only one that its group allows. A command only runs where threads do.
 
 ### What agents did with a connector
 

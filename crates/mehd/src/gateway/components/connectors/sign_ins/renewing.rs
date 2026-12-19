@@ -150,7 +150,7 @@ async fn renews(
     }
     let renewed = Unsaved {
         was: Some(was),
-        is: Secret::new(session.kept()),
+        is: Some(Secret::new(session.kept())),
         exchange,
     };
     Ok(save(gateway, connector, Some(renewed))?)
