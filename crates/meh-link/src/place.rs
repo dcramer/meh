@@ -153,9 +153,30 @@ pub fn gets_connector(index: &Index, id: DeviceId, connector: ConnectorId) -> bo
     })
 }
 
+pub fn connectors_of(index: &Index, id: DeviceId) -> BTreeSet<ConnectorId> {
+    let projects = index.state.projects.iter();
+    let its = projects.filter(|(project, its)| {
+        !its.connectors.is_empty()
+            && runs(index, id, **project).is_ok()
+            && can_have(index, id, **project).is_ok()
+    });
+    its.flat_map(|(_, its)| its.connectors.iter().copied())
+        .collect()
+}
+
 pub fn looked_at_its_tools(
     index: &Index,
     connector: ConnectorId,
+) -> Vec<(DeviceId, &ConnectorUse)> {
+    looked_at_the_tools(index, connector, |worker| {
+        gets_connector(index, worker, connector)
+    })
+}
+
+pub fn looked_at_the_tools(
+    index: &Index,
+    connector: ConnectorId,
+    gets_it: impl Fn(DeviceId) -> bool,
 ) -> Vec<(DeviceId, &ConnectorUse)> {
     let Some(its) = index.state.connectors.get(&connector) else {
         return vec![];
@@ -166,8 +187,7 @@ pub fn looked_at_its_tools(
         let is_of_this_server = its.server.is_empty() || its.server == server;
         (its.looked_ms > 0 && is_of_this_server).then_some((*worker, its))
     });
-    let (get_it, others): (Vec<_>, Vec<_>) =
-        uses.partition(|(worker, _)| gets_connector(index, *worker, connector));
+    let (get_it, others): (Vec<_>, Vec<_>) = uses.partition(|(worker, _)| gets_it(*worker));
     let mut looked = if get_it.is_empty() { others } else { get_it };
     looked.sort_by_key(|(worker, its)| (Reverse(its.looked_ms), *worker));
     looked

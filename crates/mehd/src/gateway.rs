@@ -332,6 +332,7 @@ impl Gateway {
             icons: BTreeMap::new(),
             models: BTreeMap::new(),
             connector_tools: BTreeMap::new(),
+            connectors: BTreeMap::new(),
             work: BTreeMap::new(),
         };
         let made_on = store.kept(new_projects::MADE_ON)?;

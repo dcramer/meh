@@ -1,4 +1,6 @@
-use super::{Core, Gateway, GatewayError, Result, following::Wake, together::devices};
+use super::{
+    Core, Gateway, GatewayError, Result, components::connectors, following::Wake, together::devices,
+};
 use crate::now_ms;
 use meh_link::{
     answer::{Answer, Request, read},
@@ -157,6 +159,7 @@ impl Gateway {
                 worker,
                 info: Box::new(info),
             });
+            connectors::follow(&mut core.view());
             self.0.builds_changed.notify_one();
         }
         self.wake(core, worker, &Wake::News(ThreadNews::Offline));

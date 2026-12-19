@@ -1,5 +1,5 @@
 pub mod calls;
-mod devices;
+mod page;
 pub mod tools;
 mod way_in;
 
@@ -9,10 +9,11 @@ use crate::{
     servers::{self, LeadsTo},
     words,
 };
-pub use devices::{How, OnADevice, Tries, devices};
 use meh_link::{
-    api::{ConnectorUse, FoundServer, Index},
-    place,
+    api::{
+        FoundServer, Index,
+        connectors::{self as api, ConnectorState, Trouble},
+    },
     popular::{self, GITHUB, Needs, Popular, Site},
     shared::{Connector, McpServer},
 };
@@ -20,9 +21,10 @@ use meh_proto::{
     id::{ConnectorId, DeviceId},
     pr::github_repository,
 };
+pub use page::{How, OnADevice, devices, scopes, used};
 use std::collections::{BTreeMap, BTreeSet};
 pub use way_in::{Act, WayIn};
-use way_in::{Known, way_in};
+use way_in::{in_the_menu, way_in};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
@@ -34,17 +36,17 @@ pub struct Row {
     pub site: Option<String>,
     pub group: Option<String>,
     pub way_in: WayIn,
+    pub in_the_menu: Vec<Act>,
     pub wants_sign_in: Option<&'static str>,
     pub was_never_signed_in: bool,
     pub takes_a_token: bool,
     pub problems: Vec<String>,
-    pub tools: Vec<String>,
-    pub described: String,
+    pub why_nobody_tried: Option<String>,
     pub has_answered: bool,
-    pub used: String,
+    pub is_being_tried: bool,
+    pub page: String,
 }
 
-const SIGNED_OUT: &str = "Signed out";
 const EXPIRED: &str = "Expired";
 
 impl Row {
@@ -76,51 +78,38 @@ pub fn rows(index: &Index) -> Vec<Row> {
 }
 
 pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
-    let uses: Vec<(DeviceId, &ConnectorUse)> = index
-        .workers
-        .iter()
-        .filter_map(|(worker, info)| Some((*worker, info.connectors.get(&id)?)))
-        .collect();
-    let looked = place::looked_at_its_tools(index, id);
-    let newest = looked.first().map(|(_, its)| *its);
-    let calls: u64 = uses.iter().map(|(_, its)| its.calls_this_week).sum();
-    let is_refused = uses.iter().any(|(_, its)| its.was_refused);
-    let wants_sign_in = wants_sign_in(index, id, connector, is_refused);
-    let known = Known {
-        wants_sign_in,
-        is_refused,
-        has_answered: newest.is_some(),
-    };
-    let problems = match wants_sign_in {
-        Some(_) => vec![],
-        None => problems(index, &uses),
-    };
-    let called = match calls {
-        0 => "Not called this week".to_owned(),
-        1 => "Called once this week".to_owned(),
-        _ => format!("Called {calls} times this week"),
-    };
-    let used = newest.map(|_| called);
+    let state = index.connectors.get(&id).cloned();
+    let state = state.unwrap_or_else(|| unheard_of(connector));
+    let way_in = way_in(index, connector, &state, now_ms());
+    let was_never_signed_in =
+        matches!(state.way_in, api::WayIn::NotSignedIn) && !state.has_answered;
+    let nobody = state.trouble.iter().find(|its| its.on.is_empty());
     Row {
         id,
         name: connector.name.clone(),
         address: servers::runs(&connector.server),
-        leads_to: servers::leads_to(&connector.server),
         host: servers::host_alone(&connector.server),
-        site: servers::site_of(&connector.server),
         group: connector.group.clone(),
-        way_in: way_in(index, id, connector, &known, now_ms()),
-        wants_sign_in,
-        was_never_signed_in: is_signed_in_to(&connector.server)
-            && !index.sign_ins.contains_key(&id)
-            && !index.signed_out.contains(&id)
-            && newest.is_none(),
-        takes_a_token: servers::takes_a_token(&connector.server),
-        problems,
-        tools: newest.map(|its| its.tools.clone()).unwrap_or_default(),
-        described: newest.map(|its| its.described.clone()).unwrap_or_default(),
-        has_answered: newest.is_some(),
-        used: used.unwrap_or_default(),
+        in_the_menu: in_the_menu(&state, &way_in),
+        wants_sign_in: wants_sign_in(&state),
+        was_never_signed_in,
+        takes_a_token: way_in::takes_a_token(&state),
+        problems: problems(index, &state.trouble),
+        why_nobody_tried: nobody.map(|its| capital(&its.what)),
+        has_answered: state.has_answered,
+        is_being_tried: state.is_being_tried,
+        leads_to: state.leads_to,
+        site: state.site,
+        page: state.page,
+        way_in,
+    }
+}
+
+fn unheard_of(connector: &Connector) -> ConnectorState {
+    ConnectorState {
+        leads_to: servers::leads_to(&connector.server),
+        site: servers::site_of(&connector.server),
+        ..ConnectorState::default()
     }
 }
 
@@ -128,49 +117,34 @@ fn is_signed_in_to(server: &McpServer) -> bool {
     matches!(server, McpServer::Http { sign_in: true, .. })
 }
 
-fn wants_sign_in(
-    index: &Index,
-    id: ConnectorId,
-    connector: &Connector,
-    is_refused: bool,
-) -> Option<&'static str> {
-    match &connector.server {
-        McpServer::Http { sign_in: true, .. } => match index.sign_ins.get(&id) {
-            None if index.signed_out.contains(&id) => Some(SIGNED_OUT),
-            None => Some("Not signed in"),
-            Some(its) => its.is_over.then_some(EXPIRED),
-        },
-        McpServer::Http { secrets, .. } if secrets.is_empty() && is_refused => {
-            Some(match servers::takes_a_token(&connector.server) {
-                true => "Needs a token",
-                false => "Needs sign-in",
-            })
-        }
+fn wants_sign_in(state: &ConnectorState) -> Option<&'static str> {
+    match state.way_in {
+        api::WayIn::NotSignedIn => Some("Not signed in"),
+        api::WayIn::SignedOut => Some("Signed out"),
+        api::WayIn::Expired { .. } => Some(EXPIRED),
+        api::WayIn::TurnedAway => Some(match way_in::takes_a_token(state) {
+            true => "Needs a token",
+            false => "Needs sign-in",
+        }),
         _ => None,
     }
 }
 
-fn problems(index: &Index, uses: &[(DeviceId, &ConnectorUse)]) -> Vec<String> {
-    let mut said: BTreeMap<&str, (bool, Vec<String>)> = BTreeMap::new();
-    for (worker, its) in uses {
-        if let Some(problem) = &its.problem {
-            let device = index.state.devices.get(worker);
-            let name = device.map_or_else(String::new, |device| device.name.clone());
-            let (starts_with_a_name, names) = said.entry(problem).or_default();
-            *starts_with_a_name |= its.lacks_its_program;
-            names.push(name);
-        }
-    }
+fn problems(index: &Index, trouble: &[Trouble]) -> Vec<String> {
     let is_only_computer = index.workers.len() < 2;
-    said.into_iter()
-        .map(
-            |(problem, (starts_with_a_name, names))| match is_only_computer {
-                true if starts_with_a_name => problem.to_owned(),
-                true => capital(problem),
-                false => format!("On {}, {problem}", words::all(&names)),
-            },
-        )
-        .collect()
+    let name = |id: &DeviceId| {
+        let device = index.state.devices.get(id);
+        device.map_or_else(String::new, |device| device.name.clone())
+    };
+    let words = trouble.iter().map(|its| {
+        let names: Vec<_> = its.on.iter().map(name).collect();
+        match is_only_computer || names.is_empty() {
+            true if its.names_a_program => its.what.clone(),
+            true => capital(&its.what),
+            false => format!("On {}, {}", words::all(&names), its.what),
+        }
+    });
+    words.collect()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -478,7 +452,9 @@ pub fn free_name(index: &Index, just_added: &[(ConnectorId, Connector)], name: &
 mod tests {
     use super::*;
     use meh_link::{
-        api::{ConnectorSignIn, WorkerInfo, connectors::AddConnector},
+        api::{ConnectorUse, WorkerInfo, connectors::AddConnector},
+        keys::DeviceKey,
+        pairing::{DeviceKind, Introduction},
         shared::Project,
     };
     use meh_proto::id::ProjectId;
@@ -504,44 +480,13 @@ mod tests {
         (index, id)
     }
 
-    fn uses(tools: &[&str], calls_this_week: u64, problem: Option<&str>) -> ConnectorUse {
-        ConnectorUse {
-            tools: tools.iter().map(ToString::to_string).collect(),
-            tokens: 6_200,
-            looked_ms: tools.len() as u64,
-            calls_this_week,
-            problem: problem.map(str::to_owned),
-            ..ConnectorUse::default()
+    pub(super) fn is(way_in: api::WayIn) -> ConnectorState {
+        let has_answered = true;
+        ConnectorState {
+            way_in,
+            has_answered,
+            ..ConnectorState::default()
         }
-    }
-
-    pub(super) fn a_row_with(described: &str, tools: Vec<String>) -> Row {
-        let (index, id) = with(remote(false));
-        Row {
-            tools,
-            described: described.into(),
-            ..row(&index, id, &index.state.connectors[&id])
-        }
-    }
-
-    #[test]
-    fn a_connector_that_moved_doesnt_show_its_old_tools() {
-        let (mut index, id) = with(remote(false));
-        let mut its = uses(&["find"], 1, None);
-        its.server = remote(true).mark();
-        on_a_computer(&mut index, id, its.clone());
-        assert_eq!(rows(&index)[0].tools, ["find"], "signing in is no move");
-        let url = "https://mcp.linear.app/before".into();
-        its.server = McpServer::Http {
-            url,
-            secrets: BTreeMap::new(),
-            sign_in: false,
-        }
-        .mark();
-        index.workers.clear();
-        on_a_computer(&mut index, id, its);
-        let row = &rows(&index)[0];
-        assert!(row.tools.is_empty() && !row.has_answered);
     }
 
     pub(super) fn on_a_computer(index: &mut Index, id: ConnectorId, its: ConnectorUse) {
@@ -575,125 +520,82 @@ mod tests {
     }
 
     #[test]
-    fn a_connector_says_who_it_is_and_how_much_its_used() {
+    fn a_connector_shows_what_the_gateway_says_of_it() {
         let (mut index, id) = with(remote(true));
-        assert_eq!(rows(&index)[0].wants_sign_in, Some("Not signed in"));
-
-        let who = Some("dana@acme.dev".to_owned());
-        let sign_in = ConnectorSignIn {
-            who,
-            ..ConnectorSignIn::default()
+        let mut says = |state: ConnectorState| {
+            index.connectors.insert(id, state);
+            rows(&index).swap_remove(0)
         };
-        index.sign_ins.insert(id, sign_in);
-        on_a_computer(&mut index, id, uses(&["find", "make"], 20, None));
-        on_a_computer(&mut index, id, uses(&["find"], 21, None));
-        let row = &rows(&index)[0];
+        let never = ConnectorState {
+            has_answered: false,
+            ..is(api::WayIn::NotSignedIn)
+        };
+        let row = says(never);
         assert_eq!(row.address, "https://mcp.linear.app/mcp");
-        assert_eq!(row.way_in.words, "Signed in as dana@acme.dev");
-        assert_eq!(row.tools, ["find", "make"]);
-        assert_eq!(row.used, "Called 41 times this week");
-        assert_eq!(row.wants_sign_in, None);
-
-        let signed_in = index.sign_ins.remove(&id).unwrap();
-        let row = &rows(&index)[0];
-        assert_eq!(row.way_in.words, "Not signed in");
+        assert_eq!(row.wants_sign_in, Some("Not signed in"));
+        assert!(row.was_never_signed_in && row.waits_for_you());
+        let row = says(is(api::WayIn::NotSignedIn));
         assert!(!row.was_never_signed_in, "its tools were seen");
-        assert!(row.waits_for_you());
-        index.signed_out.insert(id);
-        let row = &rows(&index)[0];
+        let row = says(is(api::WayIn::SignedOut));
         assert_eq!(row.wants_sign_in, Some("Signed out"));
         assert!(!row.waits_for_you());
-        index.signed_out.clear();
-        index.sign_ins.insert(id, signed_in);
-        index.sign_ins.get_mut(&id).unwrap().is_over = true;
-        let row = &rows(&index)[0];
+        let row = says(is(api::WayIn::Expired { who: None }));
         assert_eq!(row.wants_sign_in, Some(EXPIRED));
-        assert_eq!(row.way_in.words, "Its sign-in expired");
-    }
-
-    #[test]
-    fn one_that_refuses_offers_a_sign_in_unless_it_has_a_key() {
-        let (mut index, id) = with(remote(false));
-        assert_eq!(rows(&index)[0].wants_sign_in, None);
-        on_a_computer(&mut index, id, uses(&[], 0, Some("couldn't reach it")));
-        assert_eq!(rows(&index)[0].problems, ["Couldn't reach it"]);
-        assert_eq!(rows(&index)[0].wants_sign_in, None);
-        let refused = ConnectorUse {
-            was_refused: true,
-            ..uses(&[], 0, Some("it says no"))
-        };
-        on_a_computer(&mut index, id, refused.clone());
-        let row = &rows(&index)[0];
+        let row = says(is(api::WayIn::TurnedAway));
         assert_eq!(row.wants_sign_in, Some("Needs sign-in"));
-        assert!(row.problems.is_empty() && row.used.is_empty());
-
-        let (mut index, id) = with(McpServer::Http {
-            url: "https://mcp.linear.app/mcp".into(),
-            secrets: [("Authorization".into(), "Linear Authorization".into())].into(),
-            sign_in: false,
-        });
-        on_a_computer(&mut index, id, refused);
-        assert_eq!(rows(&index)[0].wants_sign_in, None);
-        assert_eq!(rows(&index)[0].problems, ["It says no"]);
-    }
-
-    #[test]
-    fn github_without_a_token_asks_for_one_and_not_for_a_sign_in() {
-        let (mut index, id) = with(popular::github());
-        let refused = ConnectorUse {
-            was_refused: true,
-            ..uses(&[], 0, Some("it says no"))
+        let made_at = popular::GITHUB_TOKENS.to_owned();
+        let token = ConnectorState {
+            can: vec![api::Act::PasteToken { made_at }],
+            ..is(api::WayIn::TurnedAway)
         };
-        on_a_computer(&mut index, id, refused);
-        let row = &rows(&index)[0];
+        let row = says(token);
         assert_eq!(row.wants_sign_in, Some("Needs a token"));
         assert!(row.takes_a_token);
+        assert_eq!(says(is(api::WayIn::Nothing)).wants_sign_in, None);
     }
 
     #[test]
-    fn a_refusal_that_an_older_mehd_only_says_is_shown() {
+    fn trouble_names_the_devices_once_there_are_several() {
         let (mut index, id) = with(remote(false));
-        let sent = serde_json::json!({"problem": "it says you aren't allowed in"});
-        on_a_computer(&mut index, id, serde_json::from_value(sent).unwrap());
-        let row = &rows(&index)[0];
-        assert_eq!(row.problems, ["It says you aren't allowed in"]);
-        assert_eq!(row.wants_sign_in, None);
-    }
-
-    #[test]
-    fn a_problem_keeps_the_name_of_the_program_as_it_is() {
-        let (mut index, id) = with(McpServer::Command {
-            command: "npx".into(),
-            args: vec![],
-            secrets: vec![],
-        });
-        let missing = "npx isn't installed";
-        let lacks_it = ConnectorUse {
-            lacks_its_program: true,
-            ..uses(&[], 0, Some(missing))
+        let [atlas, forge] = [1, 2].map(DeviceId::made_at);
+        let trouble = |what: &str, on: &[DeviceId], names_a_program| Trouble {
+            what: what.into(),
+            on: on.to_vec(),
+            names_a_program,
         };
-        on_a_computer(&mut index, id, lacks_it);
-        assert_eq!(rows(&index)[0].problems, [missing]);
-        index.workers.clear();
-        on_a_computer(&mut index, id, uses(&[], 0, Some("it stopped")));
-        assert_eq!(rows(&index)[0].problems, ["It stopped"]);
-    }
-
-    #[test]
-    fn an_older_and_a_newer_mehd_that_say_the_same_share_a_line() {
-        let (mut index, id) = with(remote(false));
-        for (at, lacks_its_program) in [(1, false), (2, true)] {
-            let its = ConnectorUse {
-                lacks_its_program,
-                ..uses(&[], 0, Some("npx is missing"))
+        let mut all = vec![
+            trouble("it stopped", &[atlas], false),
+            trouble("npx isn't installed", &[atlas], true),
+        ];
+        index.workers.insert(atlas, WorkerInfo::default());
+        let says = |index: &mut Index, trouble: &[Trouble]| {
+            let trouble = trouble.to_vec();
+            let state = ConnectorState {
+                trouble,
+                ..is(api::WayIn::Nothing)
             };
-            let info = WorkerInfo {
-                connectors: [(id, its)].into(),
-                ..WorkerInfo::default()
+            index.connectors.insert(id, state);
+            rows(index).swap_remove(0)
+        };
+        let row = says(&mut index, &all);
+        assert_eq!(row.problems, ["It stopped", "npx isn't installed"]);
+        assert_eq!(row.why_nobody_tried, None);
+        index.workers.insert(forge, WorkerInfo::default());
+        for (id, name) in [(atlas, "atlas"), (forge, "forge")] {
+            let device = Introduction {
+                id,
+                key: DeviceKey::generate().public(),
+                name: name.into(),
+                kind: DeviceKind::Computer,
             };
-            index.workers.insert(DeviceId::made_at(at), info);
+            index.state.add_device(device);
         }
-        assert_eq!(rows(&index)[0].problems.len(), 1);
+        all[1].on.push(forge);
+        let row = says(&mut index, &all[1..]);
+        assert_eq!(row.problems, ["On atlas and forge, npx isn't installed"]);
+        let row = says(&mut index, &[trouble("none are online", &[], false)]);
+        assert_eq!(row.problems, ["None are online"]);
+        assert_eq!(row.why_nobody_tried.as_deref(), Some("None are online"));
     }
 
     fn found(name: &str, server: McpServer) -> FoundServer {
@@ -1220,6 +1122,10 @@ mod tests {
             .state
             .connectors
             .insert(ConnectorId::made_at(2), another);
+        index
+            .connectors
+            .insert(waiting, is(api::WayIn::NotSignedIn));
+        index.connectors.get_mut(&waiting).unwrap().has_answered = false;
         let shown = rows(&index);
         assert_eq!(shown[0].id, waiting);
         assert!(shown[0].was_never_signed_in && !shown[1].was_never_signed_in);

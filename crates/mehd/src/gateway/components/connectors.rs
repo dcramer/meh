@@ -1,14 +1,16 @@
 mod requests;
+mod state;
 mod store;
 #[cfg(test)]
 mod tests;
 
 use crate::gateway::{GatewayError, Result, Step, View, base::Tx};
 use meh_link::api::{News, tools::ConnectorTools};
-use meh_proto::id::ConnectorId;
+use meh_proto::id::{ConnectorId, DeviceId};
 use std::collections::BTreeMap;
 
 pub use requests::routes;
+pub use state::{cleaned, couldnt_try, follow, is_tried, was_tried};
 pub use store::TOOLS;
 
 const MOST_BYTES: usize = 2 * 1024 * 1024;
@@ -16,6 +18,8 @@ const MOST_BYTES: usize = 2 * 1024 * 1024;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     tools: BTreeMap<ConnectorId, Described>,
+    trying: BTreeMap<(ConnectorId, DeviceId), u32>,
+    couldnt_try: BTreeMap<ConnectorId, String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -26,7 +30,10 @@ struct Described {
 
 pub fn load(tx: &Tx) -> Result<State> {
     let tools = store::described(tx)?;
-    Ok(State { tools })
+    Ok(State {
+        tools,
+        ..State::default()
+    })
 }
 
 pub fn show(view: &mut View) {

@@ -4,6 +4,7 @@ mod fit;
 mod github;
 mod lines;
 mod offers;
+mod page;
 mod still;
 pub mod tools;
 mod way_in;
@@ -17,13 +18,13 @@ use crate::{
     settings::search::Search,
     setup::Setup,
     shell::{At, Shell},
-    ui::{self, Weight, field, mono, sentence},
+    ui::{self, Weight, field, mono},
 };
 use futures_channel::oneshot;
 use gpui_kit::*;
 use lines::{Mine, Pointed};
 use meh_client::{
-    connectors::{self, Found, GitHub, Row as Connector, Shown, Tries},
+    connectors::{self, Act, Found, GitHub, Row as Connector, Shown},
     link::Link,
     servers,
     sidebar::Page,
@@ -50,11 +51,6 @@ enum Key {
     Typed { secret: String, token: String },
 }
 
-struct Trying {
-    _work: Task<()>,
-    since: Tries,
-}
-
 struct SigningIn {
     _work: Task<()>,
     is_in_browser: bool,
@@ -63,7 +59,7 @@ struct SigningIn {
 #[derive(Default)]
 pub struct State {
     found: BTreeMap<DeviceId, Vec<FoundServer>>,
-    trying: BTreeMap<ConnectorId, Trying>,
+    trying: BTreeMap<ConnectorId, Task<()>>,
     signing_in: BTreeMap<ConnectorId, SigningIn>,
     refused: BTreeMap<ConnectorId, String>,
     signing_out: BTreeSet<ConnectorId>,
@@ -72,6 +68,7 @@ pub struct State {
     pointed: Option<Pointed>,
     still: Still,
     adds_to: Option<String>,
+    page: page::Seen,
     tools: tools::Seen,
     calls: calls::Seen,
     shows_scopes: bool,
@@ -80,6 +77,7 @@ pub struct State {
 impl State {
     pub fn start_over(self) -> Self {
         Self {
+            page: self.page.start_over(),
             tools: self.tools.start_over(),
             calls: self.calls.start_over(),
             shows_scopes: false,
@@ -93,11 +91,15 @@ impl State {
     }
 
     fn problems_of(&self, it: &Connector) -> Vec<String> {
-        if self.trying.contains_key(&it.id) || it.wants_sign_in.is_some() {
+        if self.is_tried(it) || it.wants_sign_in.is_some() {
             return vec![];
         }
         let refused = self.refused.get(&it.id).filter(|_| it.problems.is_empty());
         it.problems.iter().chain(refused).cloned().collect()
+    }
+
+    fn is_tried(&self, it: &Connector) -> bool {
+        it.is_being_tried || self.trying.contains_key(&it.id)
     }
 
     fn how_far_it_is(&self, id: ConnectorId) -> Option<&'static str> {
@@ -280,8 +282,10 @@ impl Shell {
     }
 
     fn check_again(&mut self, id: ConnectorId, window: &mut Window, cx: &mut Context<Self>) {
+        self.fields.connectors.page.may_ask_again();
         self.fields.connectors.tools.may_ask_again();
         self.fields.connectors.calls.may_ask_again();
+        self.learn_page(cx);
         self.learn_tools(cx);
         self.learn_calls(cx);
         if !self.fields.connectors.is_busy_with(id) {
@@ -409,12 +413,7 @@ impl Shell {
             let _ = shell.update(cx, |shell, cx| {
                 shell.fields.connectors.trying.remove(&id);
                 match tried {
-                    Ok(Ok(_)) => {}
-                    Ok(Err(refused)) => {
-                        let words = sentence(&refused.to_string());
-                        let words = words.trim_end_matches('.').to_owned();
-                        shell.fields.connectors.refused.insert(id, words);
-                    }
+                    Ok(_) => {}
                     Err(error) => {
                         let its = &mut shell.fields.connectors;
                         its.refused.insert(id, NOT_SET_UP.to_owned());
@@ -424,10 +423,8 @@ impl Shell {
                 cx.notify();
             });
         });
-        let since = Tries::so_far(&self.hub.read(cx).index, id);
-        let trying = Trying { _work: work, since };
         self.fields.connectors.refused.remove(&id);
-        self.fields.connectors.trying.insert(id, trying);
+        self.fields.connectors.trying.insert(id, work);
         cx.notify();
     }
 
@@ -516,25 +513,22 @@ impl Shell {
                 shell.check_again(id, window, cx)
             }));
         }
-        let could_sign_in =
-            matches!(&connector.server, McpServer::Http { secrets, .. } if secrets.is_empty());
-        if could_sign_in && !it.takes_a_token && !it.way_in.signs_in() {
-            lines.push(Line::new("Sign in", move |shell, window, cx| {
-                shell.sign_in_to_connector(id, window, cx)
-            }));
-        }
-        let secrets = servers::secrets(&connector.server);
-        let is_in_its_row = secrets.len() == 1 && it.way_in.sets_a_key();
-        for secret in secrets.into_iter().filter(|_| !is_in_its_row) {
-            lines.push(Line::new(
-                format!("Set {}…", servers::quoted(&secret)),
-                move |shell, window, cx| shell.set_connector_secret(id, secret.clone(), window, cx),
-            ));
-        }
-        if !it.way_in.takes_a_first_key() {
-            lines.push(Line::new("Add a key…", move |shell, window, cx| {
-                shell.add_connector_key(id, window, cx)
-            }));
+        for act in it.in_the_menu {
+            lines.extend(match act {
+                Act::SignIn => Some(Line::new("Sign in", move |shell, window, cx| {
+                    shell.sign_in_to_connector(id, window, cx)
+                })),
+                Act::SetKey(secret) => Some(Line::new(
+                    format!("Set {}…", servers::quoted(&secret)),
+                    move |shell, window, cx| {
+                        shell.set_connector_secret(id, secret.clone(), window, cx)
+                    },
+                )),
+                Act::AddKey => Some(Line::new("Add a key…", move |shell, window, cx| {
+                    shell.add_connector_key(id, window, cx)
+                })),
+                _ => None,
+            });
         }
         let name = connector.name.clone();
         lines.push(Line::new("Rename", move |shell, window, cx| {

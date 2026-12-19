@@ -19,6 +19,7 @@ use meh_client::{
     find::is_many,
     words,
 };
+use meh_link::api::connectors::ConnectorPage;
 use meh_proto::id::ConnectorId;
 use std::rc::Rc;
 
@@ -48,10 +49,10 @@ impl Seen {
         }
     }
 
-    fn of(&self, it: &Connector) -> Rc<Tools> {
+    fn of(&self, id: ConnectorId, page: &ConnectorPage) -> Rc<Tools> {
         let known = self.known.as_ref();
-        let known = known.filter(|(id, its)| *id == it.id && its.are_of(it));
-        known.map_or_else(|| Rc::new(Tools::named(it)), |(_, its)| its.clone())
+        let known = known.filter(|(its, tools)| *its == id && tools.are_of(page));
+        known.map_or_else(|| Rc::new(Tools::named(page)), |(_, its)| its.clone())
     }
 
     fn knows(&self, id: ConnectorId, sum: &str) -> bool {
@@ -133,13 +134,12 @@ impl Shell {
         it: &Connector,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !it.has_answered {
-            return None;
-        }
-        let tools = self.fields.connectors.tools.of(it);
+        let page = self.fields.connectors.page.of(it.id);
+        let page = page.filter(|_| it.has_answered)?;
+        let tools = self.fields.connectors.tools.of(it.id, &page);
         let index = &self.hub.read(cx).index;
         let is_said_above = calls::are_known(index, it.id);
-        let called = (!is_said_above).then(|| it.used.clone());
+        let called = (!is_said_above).then(|| connectors::used(&page));
         Some(match tools.count() {
             0 => section("What it brings", [Row::new("No tools").render(cx)]),
             count if is_many(count) => {

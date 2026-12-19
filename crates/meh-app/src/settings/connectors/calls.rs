@@ -13,7 +13,7 @@ use crate::{
 use gpui_kit::*;
 use meh_client::{
     connectors::{
-        Row as Connector,
+        self, Row as Connector,
         calls::{self, Call, Called, FEW},
     },
     now_ms,
@@ -146,6 +146,12 @@ impl Shell {
         });
     }
 
+    fn how_much_its_used(&self, it: &Connector) -> Option<String> {
+        let page = self.fields.connectors.page.of(it.id);
+        let page = page.filter(|_| it.has_answered)?;
+        Some(connectors::used(&page))
+    }
+
     pub(super) fn recent_calls(
         &self,
         it: &Connector,
@@ -160,7 +166,8 @@ impl Shell {
             return Some(section_with("Calls", div(), [never]));
         }
         let seen = &self.fields.connectors.calls;
-        let used = ui::quiet(it.used.clone(), cx).into_any_element();
+        let used = self.how_much_its_used(it).unwrap_or_default();
+        let used = ui::quiet(used, cx).into_any_element();
         let Some(its) = seen.of(it.id) else {
             return Some(match seen.has_failed() {
                 true => {

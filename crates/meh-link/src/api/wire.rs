@@ -1,6 +1,7 @@
 use super::{
     Ask, ForThread, Index, News, Order, Report, TakeSecrets, What, WorkerCommand,
     calls::ConnectorCalls,
+    connectors::{Act, ConnectorState, WayIn},
     tools::{Claim, ConnectorTools, Kind},
 };
 use crate::answer::Failure;
@@ -380,4 +381,24 @@ fn a_connectors_tools_are_read_from_a_newer_meh() {
     let its: ConnectorTools = serde_json::from_value(sent).unwrap();
     assert_eq!(its.tools[0].claims, Claim::Nothing);
     assert_eq!(its.tools[0].takes[0].kind, Kind::Unsaid);
+}
+
+#[test]
+fn how_a_connector_is_reads_the_same_and_what_a_newer_gateway_adds_is_skipped() {
+    let key = json!({"name": "KEY", "shown_as": "KEY", "since_ms": 7, "from": null, "on": T});
+    let trouble = json!({"what": "it stopped", "on": [T], "names_a_program": false});
+    let mut state = json!({
+        "way_in": {"type": "keys", "each": [key]},
+        "can": [{"type": "set_key", "name": "KEY"}, {"type": "add_key", "as_a": "variable"}],
+        "leads_to": {"type": "host", "is": "linear.app"},
+        "site": "linear.app", "known_as": "Linear", "trouble": [trouble],
+        "may_still_be_live": false, "has_answered": true, "is_being_tried": false, "page": "a"});
+    same::<ConnectorState>(&state);
+    same::<News>(&json!({"news": "connector", "connector": T, "state": state}));
+    same::<News>(&json!({"news": "connector", "connector": T, "state": null}));
+    state["way_in"] = json!({"type": "face", "shape": "oval"});
+    state["can"] = json!([{"type": "smile"}, {"type": "sign_out"}]);
+    let its: ConnectorState = serde_json::from_value(state).unwrap();
+    assert_eq!(its.way_in, WayIn::Unknown);
+    assert_eq!(its.can, [Act::Unknown, Act::SignOut]);
 }

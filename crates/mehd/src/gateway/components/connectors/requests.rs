@@ -1,3 +1,4 @@
+use super::state::Known;
 use crate::{
     gateway::{
         Gateway, GatewayError, Result, View,
@@ -12,7 +13,7 @@ use meh_link::{
         calls::{
             Call, ConnectorCalls, GetConnectorCalls, LONGEST_ERROR, LONGEST_TOOL, MOST, OnADevice,
         },
-        connectors::{AddConnector, ChangeConnector, RemoveConnector},
+        connectors::{AddConnector, ChangeConnector, ConnectorPage, GetConnector, RemoveConnector},
         order::CallsOfConnector,
     },
     seen,
@@ -27,16 +28,35 @@ const MOST_BYTES_IN_A_CHARACTER: usize = 4;
 
 pub fn routes() -> Routes {
     Routes::default()
+        .on(get_connector)
         .on(get_connector_calls)
         .on(set::<AddConnector>)
         .on(set::<ChangeConnector>)
         .on(set::<RemoveConnector>)
 }
 
-fn who_called(view: &View, connector: ConnectorId) -> Result<Vec<DeviceId>> {
-    if !view.index().state.connectors.contains_key(&connector) {
-        return Err(GatewayError::Worker("that connector was removed".into()));
+pub async fn get_connector(
+    gateway: Gateway,
+    _: Caller,
+    asked: GetConnector,
+) -> Result<ConnectorPage> {
+    let id = asked.connector;
+    gateway.with(|core| {
+        let view = core.view();
+        is_there(&view, id)?;
+        Ok(Known::of(view.index(), view.mine()).page(id))
+    })
+}
+
+fn is_there(view: &View, connector: ConnectorId) -> Result<()> {
+    match view.index().state.connectors.contains_key(&connector) {
+        true => Ok(()),
+        false => Err(GatewayError::Worker("that connector was removed".into())),
     }
+}
+
+fn who_called(view: &View, connector: ConnectorId) -> Result<Vec<DeviceId>> {
+    is_there(view, connector)?;
     let workers = view.index().workers.iter();
     let called = workers.filter(|(_, info)| {
         let its = info.connectors.get(&connector);

@@ -1,4 +1,7 @@
-use super::{Core, Gateway, Keep, Result, following::Wake, save::While, together::reports};
+use super::{
+    Core, Gateway, Keep, Result, components::connectors, following::Wake, save::While,
+    together::reports,
+};
 use crate::{log_error, now_ms};
 use meh_link::api::{Listed, News, Report, ThreadCommand, ThreadNews, WorkerInfo, order};
 use meh_proto::{
@@ -142,6 +145,7 @@ impl Gateway {
 
     fn set_info(&self, core: &mut Core, worker: DeviceId, mut info: WorkerInfo) -> Result<()> {
         (info.online, info.gone_ms) = (true, None);
+        connectors::cleaned(&mut info, core.settings.state());
         core.nobody_looked_in_the_future(worker, &mut info, now_ms());
         core.store.put_worker(worker, &info)?;
         core.follow_its_sign_ins(worker, &info);
@@ -170,6 +174,7 @@ impl Gateway {
             worker,
             info: Box::new(info),
         });
+        connectors::follow(&mut core.view());
         self.ask_for_new_tools(core);
         for (id, remote) in remotes {
             core.save(While::ItMoves, Keep::ForSure, |step| {

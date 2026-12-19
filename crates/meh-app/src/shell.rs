@@ -580,6 +580,7 @@ impl Shell {
         self.see_if_its_front(window, cx);
         self.read_open(window, cx);
         self.learn_notifications(cx);
+        self.learn_page(cx);
         self.learn_tools(cx);
         self.learn_calls(cx);
         self.settle(window, cx);

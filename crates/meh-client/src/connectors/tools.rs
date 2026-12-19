@@ -1,6 +1,8 @@
-use super::Row;
 use meh_link::{
-    api::tools::{Claim, ConnectorTool, ConnectorTools, Kind, Parameter},
+    api::{
+        connectors::ConnectorPage,
+        tools::{Claim, ConnectorTool, ConnectorTools, Kind, Parameter},
+    },
     seen,
 };
 
@@ -44,8 +46,8 @@ pub enum Only {
 }
 
 impl Tools {
-    pub fn named(row: &Row) -> Self {
-        let all = row.tools.iter().map(|name| Tool {
+    pub fn named(page: &ConnectorPage) -> Self {
+        let all = page.tools.iter().map(|name| Tool {
             name: seen::on_one_line(name),
             ..Tool::default()
         });
@@ -56,10 +58,10 @@ impl Tools {
         }
     }
 
-    pub fn are_of(&self, row: &Row) -> bool {
-        match row.described.is_empty() {
-            false => self.sum == row.described,
-            true => !self.sum.is_empty() && self.are_named_as(&row.tools),
+    pub fn are_of(&self, page: &ConnectorPage) -> bool {
+        match page.described.is_empty() {
+            false => self.sum == page.described,
+            true => !self.sum.is_empty() && self.are_named_as(&page.tools),
         }
     }
 
@@ -266,24 +268,26 @@ mod tests {
         assert!(named.is(Only::All) && !named.is(Only::Unsaid));
         assert_eq!(named.tag(), None);
     }
+
     #[test]
     fn an_older_meh_that_looked_last_doesnt_hide_what_the_gateway_knows() {
-        let row = |described: &str, names: &[&str]| {
-            let names = names.iter().map(ToString::to_string).collect();
-            super::super::tests::a_row_with(described, names)
+        let page = |described: &str, names: &[&str]| ConnectorPage {
+            described: described.into(),
+            tools: names.iter().map(ToString::to_string).collect(),
+            ..ConnectorPage::default()
         };
         let mut its = tools(vec![tool("a", Claim::OnlyReads), tool("b", Claim::Nothing)]);
-        assert!(its.are_of(&row("a", &["a", "b"])));
-        assert!(its.are_of(&row("", &["a", "b"])));
-        assert!(!its.are_of(&row("", &["a"])) && !its.are_of(&row("", &["a", "c"])));
+        assert!(its.are_of(&page("a", &["a", "b"])));
+        assert!(its.are_of(&page("", &["a", "b"])));
+        assert!(!its.are_of(&page("", &["a"])) && !its.are_of(&page("", &["a", "c"])));
         assert!(
-            !its.are_of(&row("b", &["a", "b"])),
+            !its.are_of(&page("b", &["a", "b"])),
             "it was told something else"
         );
-        let named = Tools::named(&row("", &["a"]));
-        assert!(!named.are_of(&row("", &["a"])));
+        let named = Tools::named(&page("", &["a"]));
+        assert!(!named.are_of(&page("", &["a"])));
         its.left_out = 3;
         assert_eq!(its.count(), 5);
-        assert!(!its.are_of(&row("", &["a", "b"])));
+        assert!(!its.are_of(&page("", &["a", "b"])));
     }
 }

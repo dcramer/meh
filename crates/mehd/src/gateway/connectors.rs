@@ -6,6 +6,7 @@ pub(super) mod tools;
 use super::{
     Core, Gateway, GatewayError, Keep, Result,
     base::secrets::{Given, SecretId},
+    components::connectors,
     shared::access::Caller,
     sign_in::{self, Attempt, Ended, NOT_OPEN, Session},
 };
@@ -25,7 +26,7 @@ use meh_proto::id::{ConnectorId, DeviceId};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use still_open::Left;
-use tokio::task::{JoinHandle, JoinSet};
+use tokio::task::{JoinError, JoinHandle, JoinSet};
 use tracing::Instrument;
 
 #[derive(Default)]
@@ -62,6 +63,10 @@ impl SigningIn {
     fn has_exchanged(&mut self, exchange: u64) -> Option<Left> {
         self.exchanges.remove(&exchange)?.left
     }
+}
+
+fn is_stopping(_: JoinError) -> GatewayError {
+    GatewayError::Worker("your gateway is stopping".into())
 }
 
 fn signed_out_meanwhile() -> GatewayError {
@@ -231,6 +236,7 @@ impl Gateway {
             };
             core.index.show(news);
         }
+        connectors::follow(&mut core.view());
     }
 
     pub(super) fn end_sign_in(&self, session: Session, left: Option<Left>) -> JoinHandle<()> {
@@ -375,7 +381,6 @@ impl Gateway {
         let gateway = self.clone();
         let finishing = async move { gateway.finish_or_end_it(device, connector, finish).await };
         let outlasts_who_asked = tokio::spawn(finishing.in_current_span());
-        let is_stopping = |_| GatewayError::Worker("your gateway is stopping".into());
         outlasts_who_asked.await.map_err(is_stopping)?
     }
 
@@ -440,19 +445,39 @@ impl Gateway {
             let workers = core.who_can_try(connector, self.0.own, !lent.0.is_empty());
             (workers, lent)
         };
+        let gateway = self.clone();
+        let looks = async move { gateway.look_on(device, connector, workers, lent).await };
+        let outlasts_who_asked = tokio::spawn(looks.in_current_span());
+        outlasts_who_asked.await.map_err(is_stopping)?
+    }
+
+    async fn look_on(
+        &self,
+        device: DeviceId,
+        connector: ConnectorId,
+        workers: Vec<DeviceId>,
+        lent: Lent,
+    ) -> Result<Value> {
+        connectors::is_tried(&mut self.core().view(), connector, &workers);
         let mut looking = JoinSet::new();
         for worker in workers {
             let (gateway, lent) = (self.clone(), lent.clone());
             let what = order::LookAtConnector { connector, lent };
-            let looks = async move { gateway.relay(worker, device, what).await };
+            let looks = async move {
+                let looked = gateway.relay(worker, device, what).await;
+                connectors::was_tried(&mut gateway.core().view(), connector, worker);
+                looked
+            };
             looking.spawn(looks.in_current_span());
         }
         let looked = looking.join_all().await;
         let nobody = GatewayError::Worker("none of your devices are online to try it".into());
+        let looked = looked.into_iter().reduce(|first, other| first.or(other));
+        let looked = looked.unwrap_or(Err(nobody));
+        if let Err(why) = &looked {
+            connectors::couldnt_try(&mut self.core().view(), connector, &why.to_string());
+        }
         looked
-            .into_iter()
-            .reduce(|first, other| first.or(other))
-            .unwrap_or(Err(nobody))
     }
 
     pub async fn renew_sign_ins(&self) {

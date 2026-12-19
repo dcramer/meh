@@ -89,6 +89,7 @@ These are there so far:
 | Everything under [Settings](#settings) | | 204 |
 | `GET /v2/usage?since=…` | | [What was used](#usage) |
 | `GET /v2/threads/{thread}/usage` | | [What one thread used](#usage) |
+| `GET /v2/connectors/{connector}` | | [What only a connector's own page shows](#how-a-connector-is) |
 | `GET /v2/connectors/{connector}/calls?most=…` | | [What agents did with a connector](#a-connectors-calls) |
 | `GET /v2/threads/{thread}/skills?wait=…` | | [The skills a thread has](#which-skills-there-are) |
 | `GET /v2/projects/{project}/skills?profile=…&on=…&wait=…` | | [Those a new thread would have](#which-skills-there-are) |
@@ -213,6 +214,7 @@ nothing for 40. After it:
 | `skills_checked` | `checked_ms`: for each repository that was checked again, when. It goes with `/v1` too |
 | `work` | `key`, `doing`: [what the gateway is doing](#what-the-gateway-is-doing) in the background. Without `doing`, forget it |
 | `icons` | `icons`: every [icon](#icons) there is now. It replaces the ones you had |
+| `connector` | `connector`, `state`: [how a connector is](#how-a-connector-is) now. Without `state`, forget it |
 | `connector_tools` | `connector`, and the `sum` of [what its tools do](#a-connectors-tools). Without a `sum`, the gateway no longer knows |
 | `pr` | `pr`, `card`: a pull request changed. `pr` is like `acme/api#482`, in lower case. `card` has `number`, `url`, `title`, `state`, `size` and `trouble`, which says why it may be old. Without a `card`, forget it |
 | `github` | `github`: `who` is signed in, `is_over` if they have to sign in again, and `cannot_sign_in` if the gateway was built without a GitHub app |
@@ -651,6 +653,28 @@ as for a pull request. It has the first 500. For clients only.
 
 The worker command `known_repositories` is what a device knows: where agents have worked there, and its folder for
 clones.
+
+## How a connector is
+
+`connectors` in the index says how each one is, and news of the kind `connector` says when that changes. The gateway works
+it out, so show it as it is.
+
+- `way_in` has a `type`: `nothing`, `not_signed_in`, `signed_out`, `signed_in` (`who`, `since_ms`), `expired` (`who`),
+  `turned_away` for one that says no and has no key or sign-in, `keys` (`each` with its `name`, what it's `shown_as`,
+  `since_ms`, `from` and `on` which device), or `wants_key` (`name`, `shown_as`).
+- `can` is what you can do about that: `sign_in`, `sign_out`, `set_key` (`name`), `add_key` (`as_a` `header` or
+  `variable`) or `paste_token` (`made_at`, where you make one).
+- `leads_to` is a `host` or a `command`, `site` is where its icon is from, and `known_as` is its name if meh knows it.
+- `trouble` is why it doesn't work: `what`, `on` which devices, and `names_a_program` if it starts with a program's name.
+  Without a device, none could try it.
+- `may_still_be_live` is set if the service hasn't confirmed that a session ended. `has_answered` is set once a device
+  listed its tools, and `is_being_tried` while one tries it.
+
+`GET /v2/connectors/{connector}` is the rest: `{"page", "devices": [{"worker", "is_online", "how"}], "tools", "described",
+"scopes", "calls_this_week"}`. `how` is `works` (`at_ms`), `failed` (`why`, `at_ms`, `printed`), `checking` or
+`not_tried`. Ask again when `page` in `connectors` is another one. For clients only.
+
+Skip a `type` you don't know. No key or sign-in is ever in any of this.
 
 ## A connector's tools
 

@@ -7,7 +7,7 @@ use crate::{
     ui::{self, Weight},
 };
 use gpui_kit::*;
-use meh_client::connectors::{Act, Row as Connector};
+use meh_client::connectors::{self, Act, Row as Connector};
 use meh_link::client::ClientError;
 use meh_proto::id::ConnectorId;
 
@@ -37,7 +37,9 @@ impl Shell {
             row.control(together(buttons.collect::<Vec<_>>()))
         };
         let mut rows = vec![row.render(cx)];
-        rows.extend(self.scopes_row(&way.scopes, cx));
+        let page = its.page.of(id);
+        let scopes = page.map(|page| connectors::scopes(&page));
+        rows.extend(self.scopes_row(&scopes.unwrap_or_default(), cx));
         rows
     }
 

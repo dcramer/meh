@@ -1,5 +1,6 @@
 POST   /v2/connectors                   admin    AddConnector
 DELETE /v2/connectors/{connector}       admin    RemoveConnector
+GET    /v2/connectors/{connector}       admin    GetConnector
 GET    /v2/connectors/{connector}/calls admin    GetConnectorCalls
 PUT    /v2/connectors/{connector}/server admin    ChangeConnector
 DELETE /v2/devices/{device}             admin    RemoveDevice

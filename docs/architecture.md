@@ -277,7 +277,16 @@ A worker describes the tools when a server lists them, without the connector's k
 reports only a `sum` of that. After an update it describes the ones it had saved, once it has their keys, without starting
 a server. The gateway asks for the rest once, from the device that `place::looked_at_its_tools` names,
 and keeps it until the connector goes or its address changes. `gateway/connectors/tools.rs` asks, and
-`components/connectors.rs` keeps. An app shows it with the same `looked_at_its_tools`.
+`components/connectors.rs` keeps.
+
+### How a connector is
+
+`components/connectors/state.rs` works out each connector's `ConnectorState` from the settings, the keys and sign-ins
+that are there, and what the devices said: how it gets in, what you can do about that, and its trouble. It's in
+`index.connectors`, and `News::Connector` says when it changes. An app turns it into words and buttons, and works none
+of it out. What only its own page shows, such as each device and the tools, comes from `GET /v2/connectors/{id}`. The
+state has a `page`, a mark that changes when that does, so an app asks again only then. What a device says of a
+connector is cut and cleaned as it arrives.
 
 ### What agents did with a connector
 

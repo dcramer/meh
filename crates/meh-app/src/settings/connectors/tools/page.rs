@@ -78,7 +78,12 @@ impl Shell {
             return Empty.into_any_element();
         };
         let it = connectors::row(index, id, connector);
-        let tools = self.fields.connectors.tools.of(&it);
+        let page = self.fields.connectors.page.of(id).unwrap_or_default();
+        let used = match it.has_answered {
+            true => connectors::used(&page),
+            false => String::new(),
+        };
+        let tools = self.fields.connectors.tools.of(id, &page);
         let kinds = tools.kinds();
         let only = Some(self.fields.connectors.tools.only);
         let only = only.filter(|only| kinds.contains(only)).unwrap_or_default();
@@ -95,9 +100,9 @@ impl Shell {
             its.lines.render(row)
         });
 
-        let about = match tools.are_of(&it) {
-            true => format!("As {} describes them. {}", it.name, it.used),
-            false => it.used.clone(),
+        let about = match tools.are_of(&page) {
+            true => format!("As {} describes them. {used}", it.name),
+            false => used,
         };
         let head = Head::new("Tools")
             .below(self.at, &cx.weak_entity(), cx)

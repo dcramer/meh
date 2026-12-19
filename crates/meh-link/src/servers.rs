@@ -1,9 +1,10 @@
-use meh_link::{
+use crate::{
     icons,
     popular::{ALL, Needs, Popular},
     shared::McpServer,
 };
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::LazyLock};
 
 pub const AUTHORIZATION: &str = "Authorization";
@@ -233,10 +234,17 @@ fn program(command: &str, args: &[String]) -> String {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "is", rename_all = "snake_case")]
 pub enum LeadsTo {
     Host(String),
     Command(String),
+}
+
+impl Default for LeadsTo {
+    fn default() -> Self {
+        Self::Host(String::new())
+    }
 }
 
 impl LeadsTo {

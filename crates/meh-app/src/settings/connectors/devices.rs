@@ -28,19 +28,20 @@ impl Shell {
             return None;
         }
         let its = &self.fields.connectors;
-        let trying = its.trying.get(&it.id);
+        let page = its.page.of(it.id)?;
+        let is_tried = its.is_tried(it);
         let index = &self.hub.read(cx).index;
-        let since = trying.map(|trying| &trying.since);
-        let all = connectors::devices(index, it.id, since, now_ms());
+        let all = connectors::devices(index, &page, now_ms());
         let is_said_below = all.iter().any(|one| one.how == How::Failed);
-        let refused = its.refused.get(&it.id).filter(|_| !is_said_below);
+        let refused = its.refused.get(&it.id).or(it.why_nobody_tried.as_ref());
+        let refused = refused.filter(|_| !is_said_below && !is_tried);
         let refused = refused.map(|why| failed(why.clone(), cx).render(cx));
         let rows = all.into_iter().map(|one| self.on_a_device(one, cx));
         let rows: Vec<_> = refused.into_iter().chain(rows).collect();
         if rows.is_empty() {
             return None;
         }
-        let check = self.check_button(it.id, trying.is_some(), cx);
+        let check = self.check_button(it.id, is_tried, cx);
         Some(section_with("Devices", check, rows))
     }
 

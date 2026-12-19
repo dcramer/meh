@@ -187,7 +187,7 @@ impl Shell {
         let problem = its.problems_of(it).into_iter().next();
         Some(match (it.wants_sign_in, problem) {
             _ if let Some(words) = its.how_far_it_is(it.id) => (spinner(), words.into()),
-            _ if its.is_busy_with(it.id) => (spinner(), "Checking".into()),
+            _ if its.is_busy_with(it.id) || it.is_being_tried => (spinner(), "Checking".into()),
             (Some(_), _) if !it.waits_for_you() => return None,
             (Some(why), _) => (needs_you(cx).into_any_element(), why.into()),
             (None, Some(problem)) => {
@@ -216,6 +216,7 @@ impl Shell {
         let its = &self.fields.connectors;
         let waits_or_failed = it.wants_sign_in.is_some() || !its.problems_of(it).is_empty();
         !its.is_busy_with(it.id)
+            && !it.is_being_tried
             && (it.was_never_signed_in || (self.is_new(it.id) && waits_or_failed))
     }
 

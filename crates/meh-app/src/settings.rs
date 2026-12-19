@@ -101,12 +101,14 @@ impl Shell {
             }
             At::Skills(_) => drop(self.fields.searches.remove(skills::SEARCH)),
             At::Connector(_) => {
+                self.learn_page(cx);
                 self.learn_tools(cx);
                 self.learn_calls(cx);
             }
             At::ConnectorCalls(_) => self.arrive_at_calls(cx),
             At::ConnectorTools(_) => {
                 self.start_searching_tools(window, cx);
+                self.learn_page(cx);
                 self.learn_tools(cx);
             }
             At::Notifications => self.arrive_at_notifications(window, cx),

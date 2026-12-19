@@ -21,6 +21,7 @@ impl Shell {
         let seen = &mut self.fields.connectors.calls;
         (seen.only_failed, seen.listed) = (false, None);
         seen.focus = Some(cx.focus_handle());
+        self.learn_page(cx);
         self.learn_calls(cx);
     }
 
@@ -39,6 +40,7 @@ impl Shell {
             return Empty.into_any_element();
         };
         let it = connectors::row(index, id, connector);
+        let used = self.how_much_its_used(&it);
         let its = self.fields.connectors.calls.of(id);
         let missing = its.and_then(|its| calls::whose_are_missing(index, its));
         let mut all = its.map(|its| calls::calls(index, its, now_ms()));
@@ -70,7 +72,7 @@ impl Shell {
         }
         let listed = seen.listed.as_ref().filter(|(all, _)| !all.is_empty());
 
-        let about = [Some(it.used.clone()), missing];
+        let about = [used, missing];
         let about: Vec<_> = about.into_iter().flatten().collect();
         let head = Head::new("Calls")
             .below(self.at, &cx.weak_entity(), cx)
