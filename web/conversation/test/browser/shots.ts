@@ -19,7 +19,8 @@ const pull = (change: Partial<typeof card>) => `meh.hear({ tell: "pullRequest", 
 
 const taken = ({ events, summary }: Scene) => {
   const seq = events.length + 1;
-  return `${JSON.stringify({ seq, at_ms: Date.now(), kind: "delivered", messages: ["q1", "q2", "q3"] })}, ${JSON.stringify({ ...summary, seq })}`;
+  const event = { seq, at_ms: Date.now(), kind: "delivered", messages: ["q1", "q2", "q3"] };
+  return JSON.stringify({ tell: "append", event, summary: { ...summary, seq } });
 };
 
 const TWELVE = Array.from({ length: 12 }, (_, i) => ({ text: `Move \`settings/part-${i + 1}.tsx\` to the new list`, status: i < 4 ? "done" : i === 4 ? "doing" : "pending" }));
@@ -79,7 +80,7 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "editing", scene: "queue", height: 900, inset: 96, joined: true, do: `[...document.querySelectorAll(".tray button")].find((b) => b.title === "Edit").click()` },
   { name: "editing-picture", scene: "queue", height: 900, inset: 96, joined: true, do: `[...document.querySelectorAll(".tray button")].findLast((b) => b.title === "Edit").click()` },
   { name: "queue-apart", scene: "queue", height: 900, inset: 130 },
-  { name: "taken", scene: "queue", height: 900, inset: 96, joined: true, do: `document.querySelector(".tray [title=Edit]").click(); meh.hear({ tell: "append", event: TAKEN, summary: SUMMARY })` },
+  { name: "taken", scene: "queue", height: 900, inset: 96, joined: true, do: `document.querySelector(".tray [title=Edit]").click(); meh.hear(TAKEN)` },
   { name: "plan-long", scene: "queue", height: 760, inset: 96, joined: true, do: "PLANNED" },
   { name: "plan-paused", scene: "queue", height: 900, inset: 96, joined: true, do: "PAUSED" },
   { name: "plan-background", scene: "queue", height: 900, inset: 96, joined: true, do: "BACKGROUND" },
@@ -117,7 +118,7 @@ try {
       const { tab, scene: open } = await host.open(scene, { theme, height: width === 360 ? Math.round(height * 1.15) : height, width });
       if (inset) await tab.run(`meh.hear({ tell: "inset", bottom: ${inset}, joined: ${joined} })`);
       await tab.run(atRest);
-      if (act) await tab.run(act in HAPPENS ? happens(open, act) : act.replace("THREAD", JSON.stringify(open.thread)).replace("TAKEN, SUMMARY", taken(open)));
+      if (act) await tab.run(act in HAPPENS ? happens(open, act) : act.replace("THREAD", JSON.stringify(open.thread)).replace("TAKEN", taken(open)));
       await tab.run(atRest);
       await shoot(tab, `${name}-${theme}-${width}`);
       await tab.close();
