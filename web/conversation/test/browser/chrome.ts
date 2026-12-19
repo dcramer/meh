@@ -1,13 +1,13 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import type { Socket } from "node:net";
+import { CHROME } from "./installed.ts";
 import { IS_STUCK_MS } from "./rest.ts";
 import { temporary } from "./temporary.ts";
 
 type Point = { x: number; y: number };
 
 const isOnAMac = process.platform === "darwin";
-const INSTALLED = isOnAMac ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" : "google-chrome";
 const HAS_A_MOUSE = "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4";
 const DRAWS_WITH_THE_SCREEN_OFF = "--disable-backgrounding-occluded-windows";
 const SCROLLBARS_TAKE_ROOM = "--disable-features=OverlayScrollbar";
@@ -209,7 +209,7 @@ async function until<T>(what: string, look: () => Promise<T>, isWanted: (seen: T
 export async function launch(): Promise<{ tab(): Promise<Tab>; closeTabs(): Promise<void>; close(): Promise<void> }> {
   const profile = await temporary("meh-chrome-");
   const chrome: ChildProcess = spawn(
-    process.env.CHROME ?? INSTALLED,
+    CHROME,
     ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile.path}`, "--no-first-run", "--password-store=basic", "--disable-gpu", HAS_A_MOUSE, DRAWS_WITH_THE_SCREEN_OFF, SCROLLBARS_TAKE_ROOM, LEAVES_THE_KEYCHAIN_ALONE, LEAVES_GOOGLES_UPDATER_ALONE, "--disable-background-networking", "--proxy-server=direct://", "about:blank"],
     { stdio: ["ignore", "ignore", "pipe"], detached: true, env: { ...process.env, TMPDIR: profile.path } },
   );
