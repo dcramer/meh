@@ -127,6 +127,7 @@ fn of_thread(index: &Index, id: ThreadId, looking: &Looking, now: u64) -> Previe
     let device = device.filter(|_| index.workers.len() > 1);
     let archived = summary.archived.and(summary.archived_at_ms);
     let facts = [
+        crate::parent(index, id).map(|(_, title)| ("Parent", title)),
         Some(("Project", project_name(index, listed.project))),
         device.map(|its| ("Device", its.name.clone())),
         Some(("Started", capital(&when(id.created_ms(), now)))),

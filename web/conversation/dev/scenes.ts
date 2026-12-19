@@ -351,7 +351,7 @@ export function scenes(now: number): Record<string, Scene> {
         [5, { kind: "turn_finished", outcome: "finished", usage }],
       ], now),
       subthreads: {
-        [INSTALLS.windows]: { state: "quiet", is_working: false, asks: null, device: "surface-07", pr: 491 },
+        [INSTALLS.windows]: { state: "quiet", is_working: false, asks: null, device: "surface-07", pr: { number: 491, url: "https://github.com/acme/api-server/pull/491", state: "open", checks: "failing", changes_requested: false } },
         [INSTALLS.linux]: { state: "later", is_working: false, asks: null, device: null, pr: null },
         [INSTALLS.macos]: { state: "needs_you", is_working: false, asks: "Which certificate should sign the installer?", device: "mac-mini", pr: null },
       },

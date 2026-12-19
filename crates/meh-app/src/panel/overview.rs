@@ -23,7 +23,7 @@ use meh_link::api::OnScreen;
 use meh_proto::ui::{Glance, Tab as Plugin};
 use serde_json::Value;
 
-const PULL_REQUEST: &str = "pull_request";
+pub const PULL_REQUEST: &str = "pull_request";
 
 pub fn icon_of(plugin: &Plugin) -> &str {
     if plugin.icon.is_empty() {

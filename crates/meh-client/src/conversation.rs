@@ -11,6 +11,7 @@ use crate::{
     on_page::OnPage,
     opening::{Opening, Screen},
     outbox::is_starting,
+    printed::Printed,
     read_link,
     said::{self, BlockRef, Heard, Opens, Place, Said},
     sending::Sending,
@@ -24,7 +25,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::{Block, Data},
-    event::{Event, EventKind, Step},
+    event::{Event, EventKind, Live, Step},
     id::{BlobId, DeviceId, MessageId, QuestionId, ThreadId},
     outline::Turn,
     pr::{PrCard, PrId},
@@ -112,7 +113,6 @@ pub enum Wants {
     Released(String),
     Closable,
     Queues(bool),
-    State,
     System {
         less_motion: bool,
     },
@@ -268,7 +268,6 @@ pub struct Conversation<V> {
     workers_here: BTreeSet<DeviceId>,
     inset: (f32, bool),
     number: Option<usize>,
-    state: String,
     closable: bool,
     queues: bool,
     computer: Option<String>,
@@ -282,6 +281,7 @@ pub struct Conversation<V> {
     starting_view: Option<Span>,
     drawing: Option<Span>,
     asking: Option<Asking>,
+    printed: BTreeMap<String, Printed>,
 }
 
 impl<V: View> Conversation<V> {
@@ -319,7 +319,6 @@ impl<V: View> Conversation<V> {
             workers_here: BTreeSet::new(),
             inset: (0., false),
             number: None,
-            state: String::new(),
             closable: false,
             queues: false,
             computer: None,
@@ -333,6 +332,7 @@ impl<V: View> Conversation<V> {
             starting_view: None,
             drawing: None,
             asking: None,
+            printed: BTreeMap::new(),
         };
         (conversation, came)
     }
@@ -359,10 +359,6 @@ impl<V: View> Conversation<V> {
 
     pub fn is_shown(&self) -> bool {
         self.ready && self.shown
-    }
-
-    pub fn state(&self) -> &str {
-        &self.state
     }
 
     pub fn has_something_open(&self) -> bool {
@@ -762,7 +758,7 @@ impl<V: View> Conversation<V> {
         (self.listed, self.told) = (None, None);
         self.shown = false;
         self.waiting = Waiting::No;
-        self.state.clear();
+        self.printed.clear();
         (self.closable, self.queues, self.starts) = (false, false, false);
         let (thread, copy) = {
             let mut open = self.lock();
@@ -859,7 +855,10 @@ impl<V: View> Conversation<V> {
                 }
             }
             ThreadNews::Event { event } => self.event(event),
-            ThreadNews::Live { live } => self.tell(&Tells::Live { live: &live }),
+            ThreadNews::Live { live } => {
+                self.tell(&Tells::Live { live: &live });
+                self.prints(live);
+            }
             ThreadNews::CaughtUp => {
                 self.waiting = Waiting::No;
                 self.asked_before = None;
@@ -885,6 +884,27 @@ impl<V: View> Conversation<V> {
         self.keep_at_rest();
     }
 
+    fn prints(&mut self, live: Live) {
+        if let Live::Background {
+            task,
+            command,
+            output,
+            last_output_ms: last_ms,
+        } = live
+        {
+            let printed = Printed {
+                command,
+                output,
+                last_ms,
+            };
+            self.printed.insert(task, printed);
+        }
+    }
+
+    pub fn printed(&self, task: &str) -> Option<&Printed> {
+        self.printed.get(task)
+    }
+
     fn keep_at_rest(&mut self) {
         let Some(thread) = self.thread().filter(|_| self.waiting == Waiting::No) else {
             return;
@@ -898,6 +918,10 @@ impl<V: View> Conversation<V> {
     }
 
     fn event(&mut self, event: Event) {
+        if let EventKind::Background { tasks } = &event.kind {
+            self.printed
+                .retain(|id, _| tasks.iter().any(|task| task.id == *id));
+        }
         let added = {
             let copy = &mut self.lock().copy;
             match copy {
@@ -1087,10 +1111,6 @@ impl<V: View> Conversation<V> {
             Said::Queues { on } => {
                 self.queues = on;
                 Wants::Queues(on)
-            }
-            Said::State { text } => {
-                self.state = text;
-                Wants::State
             }
             Said::OpenLink { url } => match read_link(&url) {
                 Some(thread) => Wants::Thread(thread),

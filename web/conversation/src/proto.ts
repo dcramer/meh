@@ -59,7 +59,6 @@ export type Call =
   | { "call": "released", key: string }
   | { "call": "closable", on: boolean }
   | { "call": "queues", on: boolean }
-  | { "call": "state", text: string }
   | { "call": "system", lessMotion: boolean }
   | { "call": "pressed" }
   | { "call": "entered" }
@@ -238,7 +237,7 @@ export type SubthreadNow = {
   is_working: boolean;
   asks: string | null;
   device: string | null;
-  pr: number | null;
+  pr: PullRequest | null;
 };
 
 export type SubthreadState = "needs_you" | "failed" | "unread" | "working" | "later" | "quiet";
@@ -286,6 +285,8 @@ export type Tell =
 export type Tests = { passed: number, failed: number };
 
 export type Theme = "light" | "dark";
+
+export type Tone = "quiet" | "open" | "failed" | "merged";
 
 export type Usage = { input: number, output: number, cache_read: number, cache_write: number, cost_micros?: number };
 

@@ -17,7 +17,8 @@ use std::fmt;
 
 const WIDTH: Pixels = px(380.);
 const TALLEST: Pixels = px(480.);
-const ROW: Pixels = px(48.);
+const ROW: Pixels = px(34.);
+const TWO_LINES: Pixels = px(48.);
 const BEYOND_THE_EDGES: Pixels = px(400.);
 const LOADS_BEFORE_THE_END: usize = 12;
 const SEVERAL: &str = "several ";
@@ -362,12 +363,10 @@ impl Shell {
             .flex_none()
             .items_center()
             .gap(px(8.))
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(look.beside(is_chosen))
-                    .child(line.when.clone()),
-            )
+            .text_size(px(12.))
+            .text_color(look.beside(is_chosen))
+            .children((!line.detail.is_empty()).then(|| line.detail.clone()))
+            .child(line.when.clone())
             .child(
                 div()
                     .flex()
@@ -375,6 +374,41 @@ impl Shell {
                     .w(px(10.))
                     .child(ui::mark(line.state, false, &look, cx)),
             );
+        let within = line.within.as_ref().map(|title| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .min_w_0()
+                .when(line.words.is_some(), |within| within.max_w(relative(0.45)))
+                .child(
+                    ui::icon("corner-left-up")
+                        .size(px(12.))
+                        .flex_none()
+                        .text_color(look.faint),
+                )
+                .child(div().min_w_0().truncate().child(title.clone()))
+        });
+        let words = line.words.as_ref();
+        let words = words.map(|words| div().flex_1().min_w_0().truncate().child(words.clone()));
+        let below = (within.is_some() || words.is_some()).then(|| {
+            div()
+                .flex()
+                .gap(px(10.))
+                .text_size(px(12.))
+                .text_color(look.quiet)
+                .children(within)
+                .children(words)
+        });
+        let icon = div()
+            .id("what")
+            .flex_none()
+            .tooltip(ui::tip_in_list(line.what.clone(), &self.holes))
+            .child(ui::icon(line.icon).text_color(match line.tone {
+                Some(tone) => look.tone(tone),
+                None if is_unread => look.text,
+                None => look.faint,
+            }));
         div()
             .id(group.clone())
             .role(Role::Link)
@@ -386,16 +420,13 @@ impl Shell {
             .flex_none()
             .items_center()
             .gap(px(10.))
-            .h(ROW)
+            .h(if below.is_some() { TWO_LINES } else { ROW })
             .px(px(9.))
             .rounded(px(6.))
             .cursor_pointer()
             .lit(is_chosen.then_some(look.raise_3), look.raise_2)
             .ring(look.focus)
-            .child(ui::icon(line.icon).text_color(match is_unread {
-                true => look.text,
-                false => look.faint,
-            }))
+            .child(icon)
             .child(
                 div()
                     .flex_1()
@@ -407,13 +438,7 @@ impl Shell {
                             .when(is_unread, |title| title.font_weight(FontWeight::SEMIBOLD))
                             .child(line.title.clone()),
                     )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(12.))
-                            .text_color(look.quiet)
-                            .child(line.says.clone()),
-                    ),
+                    .children(below),
             )
             .child(end.when(has_buttons, |end| {
                 end.when(is_chosen, Styled::invisible)

@@ -215,6 +215,33 @@ struct Shell: View {
     }
 }
 
+struct Within: View {
+    let title: String
+    @Environment(\.look) private var look
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Icon(name: "corner-left-up", size: 12)
+                .foregroundStyle(look.faint)
+            Text(title).lineLimit(1)
+        }
+    }
+}
+
+struct PullRequestIcon: View {
+    let pr: PullRequest
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Icon(name: pr.icon, size: 12).foregroundStyle(look.colour(of: pr.tone))
+    }
+}
+
+struct TopBarParent {
+    let title: String
+    let open: () -> Void
+}
+
 struct TopBarDevice {
     let icon: String
     let name: String
@@ -223,7 +250,10 @@ struct TopBarDevice {
 struct TopBar<Trailing: View>: View {
     let title: String
     var note: String?
+    var noteIcon: String?
+    var parent: TopBarParent?
     var device: TopBarDevice?
+    var pr: PullRequest?
     var back: (() -> Void)?
     let showSidebar: () -> Void
     @ViewBuilder var trailing: Trailing
@@ -238,33 +268,64 @@ struct TopBar<Trailing: View>: View {
             } else if !sidebarIsBeside {
                 IconButton(icon: "panel-left", name: "Show the sidebar", action: showSidebar)
             }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .font(.heading)
-                    .foregroundStyle(look.text)
-                    .lineLimit(1)
-                if let note {
-                    HStack(spacing: 10) {
-                        Text(note).lineLimit(1)
-                        if let device {
-                            HStack(spacing: 5) {
-                                Icon(name: device.icon, size: 12)
-                                Text(device.name).lineLimit(1)
-                            }
-                        }
-                    }
-                    .font(.note)
-                    .foregroundStyle(look.quiet)
+            if let parent {
+                Button(action: parent.open) {
+                    words.frame(minHeight: Size.bar).contentShape(Rectangle())
                 }
+                .buttonStyle(Press())
+                .accessibilityLabel([title, "in \(parent.title)", pr?.says].compactMap(\.self).joined(separator: ", "))
+                .accessibilityHint("Opens \(parent.title)")
+                .named("Back to \(parent.title)")
+            } else {
+                words
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             trailing
         }
         .padding(.leading, sidebarIsBeside ? column.margin : column.margin - IconButton.around)
         .padding(.trailing, column.margin - IconButton.around)
         .frame(height: Size.bar)
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title)
+                .font(.heading)
+                .foregroundStyle(look.text)
+                .lineLimit(1)
+            if note != nil || parent != nil {
+                HStack(spacing: 12) {
+                    if let parent {
+                        Within(title: parent.title)
+                    } else if let note {
+                        HStack(spacing: 5) {
+                            if let noteIcon { Icon(name: noteIcon, size: 12).foregroundStyle(look.faint) }
+                            Text(note).lineLimit(1)
+                        }
+                    }
+                    if let device {
+                        HStack(spacing: 5) {
+                            Icon(name: device.icon, size: 12).foregroundStyle(look.faint)
+                            Text(device.name).lineLimit(1)
+                        }
+                        .layoutPriority(1)
+                    }
+                    if let pr {
+                        HStack(spacing: 5) {
+                            PullRequestIcon(pr: pr)
+                            Text("#\(String(pr.number))").monospacedDigit()
+                        }
+                        .fixedSize()
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(pr.says)
+                    }
+                }
+                .font(.note)
+                .foregroundStyle(look.quiet)
+            }
+        }
     }
 }
 

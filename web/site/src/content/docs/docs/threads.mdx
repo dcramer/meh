@@ -40,7 +40,7 @@ A filled dot is for you, and an outline is the agent's. Either flashes while the
 | | | |
 | --- | --- | --- |
 | <Mark is="needs-you" /> | **Needs you** | The agent asked something, or its [sign-in stopped working](/docs/profiles/#when-a-sign-in-stops-working) |
-| <Mark is="failed" /> | **Failed** | The turn or a check failed, or a reviewer wants changes, and you haven't looked yet |
+| <Mark is="failed" /> | **Failed** | The turn failed, and you haven't looked yet |
 | <Mark is="unread" /> | **Unread** | It finished, and you haven't read what it said |
 | <Mark is="running" /> | **Working** | Nothing for you to do |
 | <Mark is="later" /> | **Goes on later** | It [waits for something](/docs/agent-tools/#waiting), such as checks, a limit, an [update](/docs/updates/) or a free place on its device |
@@ -90,7 +90,7 @@ by itself once it's back. The same goes for an agent that stops unexpectedly.
 | Changes, but no pull request | Never by itself. After a week, meh asks |
 
 Never while it works, waits for something or needs you, or if it's pinned or open. A subthread is archived with the thread at
-the top. When a thread archives itself, the [bell](/docs/desktop/#the-bell) says so.
+the top. When its pull request was merged or closed, the [bell](/docs/desktop/#the-bell) says so.
 
 Archive one yourself and it stops, with its subthreads. The app asks first if something is running, or if
 [work isn't committed or pushed](/docs/worktrees/#deleting-it-without-losing-work). To bring one back, find it with **Mod+K** and send

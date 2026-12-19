@@ -1,9 +1,16 @@
-use crate::{sidebar::State, words};
+use crate::{
+    pull_request::{self, Tone},
+    sidebar::State,
+    words,
+};
 use meh_link::{
     api::Index,
     notification::{Happened, Notification, Notifications},
 };
-use meh_proto::{event::Archived, id::ThreadId};
+use meh_proto::{
+    event::{Archived, PrState},
+    id::ThreadId,
+};
 use serde::Serialize;
 use std::{cmp::Reverse, collections::BTreeSet};
 
@@ -14,8 +21,12 @@ pub struct Line {
     pub id: String,
     pub thread: ThreadId,
     pub title: String,
-    pub says: String,
+    pub within: Option<String>,
+    pub what: String,
+    pub words: Option<String>,
+    pub detail: String,
     pub icon: &'static str,
+    pub tone: Option<Tone>,
     pub when: String,
     pub state: State,
     pub can_read: bool,
@@ -35,7 +46,11 @@ impl Line {
             State::Unread => ", unread",
             _ => "",
         };
-        format!("{}{state}, {}, {}", self.title, self.says, self.when)
+        let says = self.words.as_ref().unwrap_or(&self.what);
+        let within = self.within.as_ref();
+        let within = within.map(|title| format!(", in {title}"));
+        let within = within.unwrap_or_default();
+        format!("{}{state}, {says}{within}, {}", self.title, self.when)
     }
 }
 
@@ -95,8 +110,25 @@ fn line(index: &Index, is: &Notification, when: String) -> Option<Line> {
         id: is.id.clone(),
         thread: is.thread,
         title: summary.title.clone(),
-        says: says(&is.what, is_archived),
+        within: crate::parent(index, is.thread).map(|(_, title)| title),
+        what: what(&is.what, is_archived),
+        words: words_of(&is.what),
+        detail: match is.what {
+            Happened::Archived { pr: Some(pr), .. } => format!("#{pr}"),
+            _ => String::new(),
+        },
         icon: icon(&is.what),
+        tone: match is.what {
+            Happened::Archived {
+                why: Archived::Merged,
+                ..
+            } => Some(Tone::Merged),
+            Happened::Archived {
+                why: Archived::Closed,
+                ..
+            } => Some(Tone::Quiet),
+            _ => None,
+        },
         when,
         state,
         can_read: state != State::Quiet && !needs_you,
@@ -112,35 +144,40 @@ fn icon(what: &Happened) -> &'static str {
         Happened::Failed { .. } => "circle-alert",
         Happened::Finished => "circle-check",
         Happened::Archived { why, .. } => match why {
-            Archived::Merged => "git-merge",
-            Archived::Closed => "git-pull-request-closed",
+            Archived::Merged => pull_request::icon(PrState::Merged),
+            Archived::Closed => pull_request::icon(PrState::Closed),
             Archived::Empty | Archived::ByHand | Archived::WithParent => "archive",
         },
         Happened::Unknown => "bell",
     }
 }
 
-fn says(what: &Happened, is_archived: bool) -> String {
-    let text = |text: &str, without: &str| match text.trim() {
-        "" => without.to_owned(),
-        text => text.to_owned(),
-    };
+fn what(what: &Happened, is_archived: bool) -> String {
     match what {
-        Happened::NeedsYou { text: asks, .. } => text(asks, "Needs you"),
-        Happened::Failed { text: why } => text(why, "Failed"),
+        Happened::NeedsYou { sign_in: true, .. } => "Needs a sign-in".into(),
+        Happened::NeedsYou { .. } => "Needs you".into(),
+        Happened::Failed { .. } => "Failed".into(),
         Happened::Finished => "Finished".into(),
         Happened::Archived { why, pr } => {
             let of = pr.map(|pr| format!(" #{pr}")).unwrap_or_default();
-            let end = match why {
-                Archived::Merged => format!("Merged{of}"),
-                Archived::Closed => format!("Closed{of}"),
-                _ => "No changes".into(),
-            };
             let now = if is_archived { "archived" } else { "restored" };
-            format!("{end}, {now}")
+            match why {
+                Archived::Merged => format!("Merged{of}, {now}"),
+                Archived::Closed => format!("Closed{of}, {now}"),
+                _ if is_archived => "Archived".into(),
+                _ => "Restored".into(),
+            }
         }
         Happened::Unknown => "Something happened".into(),
     }
+}
+
+fn words_of(what: &Happened) -> Option<String> {
+    let (Happened::NeedsYou { text, .. } | Happened::Failed { text }) = what else {
+        return None;
+    };
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
 fn short(at_ms: u64, now: u64) -> String {
@@ -308,12 +345,12 @@ mod tests {
         let lines = unread(&bench.index, NOW);
         let said: Vec<_> = lines
             .iter()
-            .map(|line| format!("{}: {} ({})", line.title, line.says, line.when))
+            .map(|line| format!("{}: {} ({})", line.title, line.what, line.when))
             .collect();
         assert_eq!(
             said,
             [
-                "Limit the key: Which? (9h)",
+                "Limit the key: Needs you (9h)",
                 "Add breadcrumbs: Merged #65, archived (12m)",
                 "Fix the menus: Finished (1h)"
             ]
@@ -447,7 +484,6 @@ mod tests {
             Happened::Finished,
             merged(),
             archived(Archived::Closed),
-            archived(Archived::Empty),
         ];
         let many = kinds.len();
         for (at, what) in kinds.into_iter().enumerate() {
@@ -461,11 +497,44 @@ mod tests {
 
     #[test]
     fn one_you_restored_says_so() {
-        assert_eq!(says(&merged(), false), "Merged #65, restored");
-        let empty = Happened::Archived {
-            why: Archived::Empty,
-            pr: None,
+        assert_eq!(what(&merged(), true), "Merged #65, archived");
+        assert_eq!(what(&merged(), false), "Merged #65, restored");
+    }
+
+    #[test]
+    fn a_row_adds_only_what_its_icon_cant_say() {
+        let mut bench = Bench::new();
+        let top = bench.thread("Clear the backlog", |_| {});
+        let child = |s: &mut meh_proto::thread::Summary| s.parent = Some(top);
+        let landed = bench.thread("Fix the race", |s| {
+            child(s);
+            s.archived = Some(Archived::Merged);
+        });
+        let asked = bench.thread("Check it on a Mac", child);
+        for (thread, what) in [
+            (top, Happened::Finished),
+            (landed, merged()),
+            (asked, asks()),
+        ] {
+            is_told(&mut bench, &note(thread, NOW, what));
+        }
+        let lines = unread(&bench.index, NOW);
+        let of = |thread| lines.iter().find(|line| line.thread == thread).unwrap();
+        let adds = |thread| {
+            let line = of(thread);
+            (line.within.as_deref(), line.words.as_deref(), &*line.detail)
         };
-        assert_eq!(says(&empty, true), "No changes, archived");
+        let within = Some("Clear the backlog");
+        assert_eq!(adds(top), (None, None, ""));
+        assert_eq!(adds(landed), (within, None, "#65"));
+        assert_eq!(adds(asked), (within, Some("Which?"), ""));
+        assert_eq!(
+            of(landed).aloud(),
+            "Fix the race, unread, Merged #65, archived, in Clear the backlog, now"
+        );
+        assert_eq!(
+            of(asked).aloud(),
+            "Check it on a Mac, needs you, Which?, in Clear the backlog, now"
+        );
     }
 }

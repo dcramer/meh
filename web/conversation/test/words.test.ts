@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Block, EventKind, Names, Pause, PullRequest, Step, Summary } from "../src/proto.ts";
-import { type ItemOf, type Turn, needsFix, stretches } from "../src/items.ts";
+import type { Block, EventKind, Names, PullRequest, Step } from "../src/proto.ts";
+import { type ItemOf, type Turn, needsFix, stretches, toneOf } from "../src/items.ts";
 import { spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
-import { asks, gallery, goesOn, headline, latestLine, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, repository, stateLine, status, stepLine, stepsSentence, testResult, took, unanswered, waiting, worked } from "../src/words.ts";
+import { asks, gallery, goesOn, headline, latestLine, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, repository, status, stepLine, stepsSentence, testResult, took, unanswered, waiting, worked } from "../src/words.ts";
+import { tones } from "./from-rust.ts";
 import { MINUTE, finished, log, said, started, step, turnsOf, words, you } from "./log-of.ts";
 
 const names: Names = {
@@ -263,39 +264,9 @@ test("only a pull request that's open can need fixing", () => {
   assert.equal(pullRequest({ ...pr, state: "draft", checks: "passing" }), "Draft pull request #482, checks pass.");
 });
 
-test("the line under the title says what the thread needs, then what it does", () => {
-  const base: Summary = { seq: 9, title: "Fix race", profile: "p", now: { needs: null, doing: { is: "over" }, failed: false }, waiting_since_ms: null, background: 0, pr: null };
-  const now = at(14, 0);
-  const times = { created: at(13, 46), started: at(13, 46), background: at(13, 41) };
-  const line = (is: Partial<Summary["now"]>, more: Partial<Summary> = {}, since = times) => stateLine({ ...base, ...more, now: { ...base.now, ...is } }, since, now);
-  assert.equal(line({}), "Started at 13:46.");
-  assert.equal(line({ failed: true }), "The last turn failed. Started at 13:46.");
-  assert.equal(line({ doing: { is: "working", how: "turn" } }), "Running for 14 minutes.");
-  assert.equal(line({ doing: { is: "starting" }, failed: true }), "About to start.");
-  assert.equal(line({ doing: { is: "later", how: { held: "update" } }, failed: true }), "Queued until its device updates.");
-  assert.equal(line({ doing: { is: "later", how: { held: "limit" } } }), "Queued behind another thread.");
-
-  const since = { waiting_since_ms: at(13, 54) };
-  assert.equal(line({ needs: "answer", doing: { is: "working", how: "turn" } }, since), "Waiting for you since 13:54.");
-  assert.equal(line({ needs: "sign_in", doing: { is: "later", how: "after_you" } }, since), "Waiting for you to sign in.");
-
-  const paused = (why: Pause["why"], goes_on = true) => line({ doing: { is: "later", how: { paused: { until_ms: at(14, 30), why, goes_on } } } });
-  assert.equal(paused("limit"), "Paused until 14:30.");
-  assert.equal(paused("limit_without_a_time"), "Paused. It tries again at 14:30.");
-  assert.equal(paused("cut_off"), "Cut off. It'll pick up on its own.");
-  assert.equal(paused("cut_off", false), "Paused.");
-
-  const pr: PullRequest = { number: 482, url: "https://x.test/1", state: "merged", checks: "passing", changes_requested: false };
-  const waits: Summary["now"]["doing"] = { is: "later", how: { waiting: { first_ms: at(14, 30) } } };
-  assert.equal(line({ doing: waits }, { pr }), "Waiting until 14:30. Pull request #482 is merged. Started at 13:46.");
-  assert.equal(line({ doing: waits, failed: true }), "The last turn failed. Waiting until 14:30. Started at 13:46.");
-  assert.equal(line({ doing: { is: "later", how: { wake_up: { first_ms: null } } } }), "It goes on later. Started at 13:46.");
-  assert.equal(line({ failed: true }, { pr }), "Pull request #482 is merged. Started at 13:46.");
-
-  const behind = { doing: { is: "working", how: "background" } } as const;
-  assert.equal(line(behind, { background: 1 }), "Running something in the background for 19 minutes.");
-  assert.equal(line(behind, { background: 1 }, { ...times, background: null! }), "Running something in the background.");
-  assert.equal(line(behind, { background: 2 }), "Running 2 things in the background for 19 minutes.");
+test("a pull request has the same colour here as in the apps", () => {
+  for (const [pr, tone] of tones) assert.equal(toneOf(pr), tone, JSON.stringify(pr));
+  assert.deepEqual([...new Set(tones.map(([, tone]) => tone))].sort(), ["failed", "merged", "open", "quiet"]);
 });
 
 test("small sentences", () => {

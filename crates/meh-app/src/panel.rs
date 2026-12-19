@@ -6,6 +6,8 @@ mod permissions;
 mod strip;
 mod trial;
 
+pub use overview::PULL_REQUEST;
+
 pub use self::{
     extensions::{Listed, Loaded, Stands, in_words},
     permissions::{Permissions, Wants},
@@ -68,7 +70,7 @@ use meh_proto::{
 use serde_json::{Value, json};
 use std::{
     cell::Cell,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     rc::{Rc, Weak},
     sync::Arc,
     time::Duration,
@@ -128,7 +130,7 @@ pub struct Side {
     address: Option<Entity<InputState>>,
     asks_for_a_page: bool,
     used: BTreeMap<ThreadId, ThreadUsed>,
-    shows_details: bool,
+    prints: BTreeSet<String>,
     details_scroll: ScrollHandle,
     doing: Option<Button>,
     heard: Heard,

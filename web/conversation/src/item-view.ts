@@ -5,6 +5,7 @@ import { drawCard } from "./cards.ts";
 import { type IconName, el, patch, setIcon } from "./dom.ts";
 import { type Item, type ItemOf, type Picture, type Turn, needsFix } from "./items.ts";
 import { type Send, drawSaid } from "./markdown-view.ts";
+import { prIcon } from "./pr-view.ts";
 import { clockOn } from "./time.ts";
 import * as words from "./words.ts";
 
@@ -85,11 +86,12 @@ export class LineView implements ItemView {
 
   update(item: Item) {
     const [mark, ...said] = this.#say(item as ItemOf<Line>, Date.now());
-    setIcon(this.#mark, mark);
+    if (typeof mark === "string") setIcon(this.#mark, mark);
+    else patch(this.#mark, [mark]);
     patch(this.#body, said);
   }
 
-  #say(item: ItemOf<Line>, now: number): [IconName, ...(Node | string)[]] {
+  #say(item: ItemOf<Line>, now: number): [IconName | SVGSVGElement, ...(Node | string)[]] {
     const { send, names, profile, agent } = this.#context;
     switch (item.is) {
       case "question":
@@ -104,8 +106,7 @@ export class LineView implements ItemView {
       }
       case "pr": {
         const said = drawNumbered(item.note || words.pullRequest(item.pr), item.pr, send);
-        const mark = /^Checks failed/.test(item.note) ? "failed" : item.pr.state === "merged" ? "done" : "pull";
-        return [mark, ...said, ...(item.canAct && needsFix(item.pr) ? [" ", this.#fix(item.seq, agent)] : [])];
+        return [prIcon(item.pr), ...said, ...(item.canAct && needsFix(item.pr) ? [" ", this.#fix(item.seq, agent)] : [])];
       }
       case "model":
         return ["model", words.modelChanged(item.choice, profile, names)];

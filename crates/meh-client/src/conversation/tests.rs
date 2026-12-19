@@ -9,7 +9,7 @@ use meh_link::{
     api::{Hold, agents::ModelsOf},
     keys::DeviceKey,
 };
-use meh_proto::id::ProfileId;
+use meh_proto::{event::BackgroundTask, id::ProfileId};
 use meh_testing::Pretend as _;
 use serde_json::json;
 
@@ -449,6 +449,42 @@ async fn a_subthread_is_told_again_only_when_it_changed() {
     assert_eq!(told.len(), 1);
     bench.ready();
     assert_eq!(bench.told("subthreads"), told, "a new page hears it all");
+}
+
+#[tokio::test]
+async fn what_a_command_printed_is_there_until_its_over_or_you_leave() {
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |_| {});
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.page.open(&bench.board, thread, None);
+    let prints = |task: &str| {
+        let live = Live::Background {
+            task: task.into(),
+            command: "npm test".into(),
+            output: "ok".into(),
+            last_output_ms: Some(1),
+        };
+        What::News(ThreadNews::Live { live })
+    };
+    bench.comes(prints("one"));
+    bench.comes(prints("two"));
+    let event = Event {
+        seq: 2,
+        at_ms: 2,
+        kind: EventKind::Background {
+            tasks: vec![BackgroundTask {
+                id: "two".into(),
+                subject: "Run the tests".into(),
+                since_ms: None,
+            }],
+        },
+    };
+    bench.comes(What::News(ThreadNews::Event { event }));
+    assert!(bench.page.printed("one").is_none());
+    assert_eq!(bench.page.printed("two").unwrap().output, "ok");
+    bench.page.close();
+    assert!(bench.page.printed("two").is_none());
 }
 
 #[tokio::test]

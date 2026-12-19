@@ -21,7 +21,7 @@ import { type Spot, Turns } from "./turns.ts";
 import { Conversation } from "./view.ts";
 import { Viewer } from "./viewer.ts";
 import { Waits } from "./waits.ts";
-import { type Mood, agentName, stateLine } from "./words.ts";
+import { type Mood, agentName } from "./words.ts";
 
 declare global {
   interface Window {
@@ -42,7 +42,6 @@ let summary: Summary | null = null;
 let whole = false;
 let log = new Log();
 let turns = new Turns();
-let started: number | null = null;
 let sending: Sending[] = [];
 let pullRequest: { thread: Id; card: PrCard | null } | null = null;
 let subthreads: { of: Id; now: Record<Id, SubthreadNow> } | null = null;
@@ -190,7 +189,7 @@ function drawNow() {
   hasLanded = false;
   dock.update(turns.question?.item ?? null, agentName(names, summary.profile), !opening);
   drawAside();
-  tellState();
+  if (document.title !== summary.title) document.title = summary.title;
   askForMissing();
   scroll.settle();
   fill();
@@ -233,19 +232,6 @@ function drawAside() {
   background.update(turns.background);
 }
 
-let toldState = "";
-function tellState() {
-  if (!summary) return;
-  const now = Date.now();
-  const [begin] = log.events;
-  const times = { created: begin?.kind === "created" ? begin.at_ms : null, started, background: turns.background[0]?.since ?? null };
-  const said = saidHeld || stateLine(summary, times, now);
-  if (document.title !== summary.title) document.title = summary.title;
-  if (said === toldState) return;
-  toldState = said;
-  send({ call: "state", text: said });
-}
-
 function dismiss(): boolean {
   if (viewer.open) viewer.close();
   else if (dock.isWarning) dock.dontSend();
@@ -269,7 +255,6 @@ function keepTime() {
   if (document.hidden || (since === null && !turns.hasRunningSubthread && !saidHeld)) return;
   ticking = setTimeout(() => {
     tick();
-    tellState();
     keepTime();
   }, since === null ? MINUTES_CHANGE_MS : 1000 - ((Date.now() - since) % 1000));
 }
@@ -307,7 +292,6 @@ function add(events: Event[], next: Summary, news: boolean) {
 
 function apply(event: Event) {
   turns.apply(event);
-  if (event.kind === "turn_started") started = event.at_ms;
 }
 
 function replay() {
@@ -435,9 +419,9 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     thread = id;
     log = new Log(events);
     turns = new Turns();
-    drawnAside = toldState = "";
+    drawnAside = "";
     pointAtNothing();
-    summary = asked = started = wanted = null;
+    summary = asked = wanted = null;
     sending = unsent;
     summary = next;
     log.add([], next);

@@ -24,6 +24,7 @@ struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
     let project: String?
     let beside: String?
     let detail: String
+    let pr: PullRequest?
     var id: String { thread }
     var depth: Int { branchesGoOn.count }
 
@@ -42,10 +43,18 @@ struct SidebarSection: Codable, Identifiable, Sendable {
     let rows: [SidebarRow]
 }
 
+struct PullRequest: Codable, Hashable, Sendable {
+    let number: Int
+    let icon: String
+    let tone: Tone
+    let says: String
+}
+
 struct ThreadInfo: Codable, Sendable {
     let title: String
     let project: String
     let projectName: String
+    let projectIcon: String
     let worker: String
     let workerName: String
     let workerIcon: String
@@ -57,8 +66,9 @@ struct ThreadInfo: Codable, Sendable {
     let archived: Bool
     let question: Bool
     let goesOutAtMs: UInt64?
-    let pr: Int?
+    let pr: PullRequest?
     let parent: String?
+    let parentTitle: String?
     let lastActiveMs: UInt64
 
     var livesOnOffline: String? {

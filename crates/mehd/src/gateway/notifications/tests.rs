@@ -233,6 +233,16 @@ fn what_you_archived_is_read_and_what_went_along_by_itself_isnt() {
 }
 
 #[test]
+fn a_thread_that_went_with_nothing_in_it_isnt_news() {
+    let mut bench = Bench::new();
+    bench.at(MINUTE).turn(TurnEnd::Finished).hears(read());
+    bench.at(25 * 60 * MINUTE).hears(EventKind::Archived {
+        why: Archived::Empty,
+    });
+    assert!(bench.row.is_none(), "you read it a day ago");
+}
+
+#[test]
 fn only_what_changed_is_news() {
     let mut bench = Bench::new();
     bench.turn(TurnEnd::Finished);

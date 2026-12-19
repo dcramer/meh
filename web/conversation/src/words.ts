@@ -1,4 +1,4 @@
-import type { Held, ModelChoice, Names, Pause, PullRequest, Sender, Step, StepKind, Summary, Wait, WakeUp } from "./proto.ts";
+import type { Held, ModelChoice, Names, PullRequest, Sender, Step, StepKind, Wait, WakeUp } from "./proto.ts";
 import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Subthread, type Turn, canFold, elapsed, isRunning, stateOf } from "./items.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
 
@@ -387,7 +387,7 @@ export function took({ began, ended }: Subthread, now: number): string {
 export function facts(subthread: Subthread, now: number): string {
   const { device, pr } = subthread.now ?? {};
   const time = stateOf(subthread) === "needs-you" ? "" : took(subthread, now);
-  return [device, pr && `#${pr}`, time].filter(Boolean).join(", ");
+  return [device, pr && `#${pr.number}`, time].filter(Boolean).join(", ");
 }
 
 const SILENT_MS = 5 * 60_000;
@@ -428,39 +428,6 @@ export function pullRequest(pr: PullRequest): string {
   const checks = { none: "", pending: ", checks are running", passing: ", checks pass", failing: ", checks fail" }[pr.checks];
   const changes = pr.changes_requested ? ", changes requested" : "";
   return `${pr.state === "draft" ? "Draft p" : "P"}${name}${checks}${changes}.`;
-}
-
-export function stateLine(summary: Summary, times: { created: number | null; started: number | null; background: number | null }, now: number): string {
-  const { needs, doing, failed } = summary.now;
-  if (needs === "sign_in") return "Waiting for you to sign in.";
-  if (needs === "answer") return summary.waiting_since_ms === null ? "Waiting for you." : `Waiting for you since ${clockOn(summary.waiting_since_ms, now)}.`;
-  const said = summary.pr ? [pullRequest(summary.pr)] : [];
-  const isMerged = doing.is !== "later" && summary.pr?.state === "merged";
-  switch (doing.is) {
-    case "working":
-      if (doing.how !== "background") return times.started === null ? "Running." : `Running for ${duration(now - times.started)}.`;
-      return `Running ${summary.background === 1 ? "something" : `${summary.background} things`} in the background${times.background === null ? "" : ` for ${duration(now - times.background)}`}.`;
-    case "starting":
-      return "About to start.";
-    case "later":
-      if (doing.how === "after_you") return "Waiting for you.";
-      if ("held" in doing.how) return doing.how.held === "update" ? "Queued until its device updates." : "Queued behind another thread.";
-      if ("paused" in doing.how) return pauseLine(doing.how.paused, now);
-      said.unshift(later("waiting" in doing.how ? doing.how.waiting.first_ms : doing.how.wake_up.first_ms, now));
-  }
-  if (failed && !isMerged) said.unshift("The last turn failed.");
-  if (times.created !== null) said.push(`Started at ${clockOn(times.created, now)}.`);
-  return said.join(" ");
-}
-
-function later(at: number | null, now: number): string {
-  return at === null ? "It goes on later." : `Waiting until ${clockOn(at, now)}.`;
-}
-
-function pauseLine({ until_ms, why, goes_on }: Pause, now: number): string {
-  if (!goes_on) return "Paused.";
-  if (why === "cut_off") return "Cut off. It'll pick up on its own.";
-  return why === "limit" ? `Paused until ${clockOn(until_ms, now)}.` : `Paused. It tries again at ${clockOn(until_ms, now)}.`;
 }
 
 function capitalised(parts: Part[]): Part[] {

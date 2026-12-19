@@ -6,7 +6,7 @@ import { type Item, type ItemOf, type Stretch, type Subthread, type Turn, answer
 import { drawSaid } from "./markdown-view.ts";
 import { MessageView } from "./message-view.ts";
 import { arrive } from "./motion.ts";
-import { drawPr } from "./pr-view.ts";
+import { drawPr, prIcon } from "./pr-view.ts";
 import { StepsView } from "./step-view.ts";
 import { SubthreadList, SubthreadsView } from "./subthreads-view.ts";
 import { SuggestionsView } from "./suggestions-view.ts";
@@ -209,11 +209,11 @@ export class TurnView {
     if (!this.#made?.isConnected) this.#made = el("div", { class: `entry made${news ? " arrives" : ""}` });
     const buttons = all.map((one) => {
       const isList = one.opens === "subthread" && threads.length > 1;
-      const button = el("button", { title: one.about, onclick: () => open(one) }, el("span", {}, ...drawParts(one.said, send)), one.verb && el("span", { class: "verb" }, one.verb), isList && icon("opens"));
+      const button = el("button", { title: one.about, onclick: () => open(one) }, el("span", {}, one.opens === "pr" && prIcon(turn.pr!), ...drawParts(one.said, send)), one.verb && el("span", { class: "verb" }, one.verb), isList && icon("opens"));
       if (isList) button.setAttribute("aria-expanded", String(isOpen));
       return button;
     });
-    this.#made!.replaceChildren(...buttons, ...(isOpen ? [this.#list(threads)] : []), ...(card ? [drawPr(card, send)] : []));
+    this.#made!.replaceChildren(...buttons, ...(isOpen ? [this.#list(threads)] : []), ...(card ? [drawPr(card, turn.pr!, send)] : []));
     return [this.#made!];
   }
 

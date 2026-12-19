@@ -35,7 +35,7 @@ pub enum Is {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Thread {
-    pub project: String,
+    pub within: String,
     pub age: String,
     pub is_archived: bool,
     pub mark: (State, bool),
@@ -155,7 +155,8 @@ pub(super) fn found_thread(
         title: summary.title.clone(),
         icon: is_archived.then_some("archive"),
         is: Is::Thread(Thread {
-            project: project_name(index, listed.project),
+            within: crate::parent(index, id)
+                .map_or_else(|| project_name(index, listed.project), |(_, title)| title),
             age: words::age(summary.last_active_ms, now),
             is_archived,
             mark: (State::of(summary), State::is_working(summary)),

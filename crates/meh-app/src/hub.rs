@@ -688,10 +688,9 @@ impl Hub {
         if !wanted || looking {
             return;
         }
-        let Some((project, title)) = meh_client::path(&self.board.index, thread) else {
+        let Some(title) = meh_client::title_and_where(&self.board.index, thread) else {
             return;
         };
-        let title = format!("{title} ({project})");
         ring(Tag::Thread(thread), title, text, cx);
         if why == Why::NeedsYou || self.board.index.notifications.unread.contains_key(&thread) {
             self.notified.insert(Tag::Thread(thread), vec![thread]);

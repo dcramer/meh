@@ -139,9 +139,6 @@ pub enum Said {
     Queues {
         on: bool,
     },
-    State {
-        text: String,
-    },
     System {
         less_motion: bool,
     },

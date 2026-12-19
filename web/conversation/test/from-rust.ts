@@ -1,4 +1,4 @@
-import type { Event, Held, Host, Live, PrCard, SubthreadNow, Summary, Tell } from "../src/proto.ts";
+import type { Event, Held, Host, Live, PrCard, PullRequest, SubthreadNow, Summary, Tell, Tone } from "../src/proto.ts";
 
 export const events: Event[] = [
   {"seq":1,"at_ms":1,"kind":"created","title":"text","profile":"00000000000000000000000001","choice":{"model":"opus","effort":"high"},"parent":"00000000000000000000000001"},
@@ -146,8 +146,43 @@ export const cards: PrCard[] = [
   {"number":1,"url":"https://example.com/1","title":"Title","state":"open","size":null},
 ];
 
+export const tones: [PullRequest, Tone][] = [
+  [{"number":482,"url":"https://example.com/482","state":"draft","checks":"none","changes_requested":false},"quiet"],
+  [{"number":482,"url":"https://example.com/482","state":"draft","checks":"none","changes_requested":true},"failed"],
+  [{"number":482,"url":"https://example.com/482","state":"draft","checks":"pending","changes_requested":false},"quiet"],
+  [{"number":482,"url":"https://example.com/482","state":"draft","checks":"pending","changes_requested":true},"failed"],
+  [{"number":482,"url":"https://example.com/482","state":"draft","checks":"passing","changes_requested":false},"quiet"],
+  [{"number":482,"url":"https://example.com/482","state":"draft","checks":"passing","changes_requested":true},"failed"],
+  [{"number":482,"url":"https://example.com/482","state":"draft","checks":"failing","changes_requested":false},"failed"],
+  [{"number":482,"url":"https://example.com/482","state":"draft","checks":"failing","changes_requested":true},"failed"],
+  [{"number":482,"url":"https://example.com/482","state":"open","checks":"none","changes_requested":false},"open"],
+  [{"number":482,"url":"https://example.com/482","state":"open","checks":"none","changes_requested":true},"failed"],
+  [{"number":482,"url":"https://example.com/482","state":"open","checks":"pending","changes_requested":false},"open"],
+  [{"number":482,"url":"https://example.com/482","state":"open","checks":"pending","changes_requested":true},"failed"],
+  [{"number":482,"url":"https://example.com/482","state":"open","checks":"passing","changes_requested":false},"open"],
+  [{"number":482,"url":"https://example.com/482","state":"open","checks":"passing","changes_requested":true},"failed"],
+  [{"number":482,"url":"https://example.com/482","state":"open","checks":"failing","changes_requested":false},"failed"],
+  [{"number":482,"url":"https://example.com/482","state":"open","checks":"failing","changes_requested":true},"failed"],
+  [{"number":482,"url":"https://example.com/482","state":"merged","checks":"none","changes_requested":false},"merged"],
+  [{"number":482,"url":"https://example.com/482","state":"merged","checks":"none","changes_requested":true},"merged"],
+  [{"number":482,"url":"https://example.com/482","state":"merged","checks":"pending","changes_requested":false},"merged"],
+  [{"number":482,"url":"https://example.com/482","state":"merged","checks":"pending","changes_requested":true},"merged"],
+  [{"number":482,"url":"https://example.com/482","state":"merged","checks":"passing","changes_requested":false},"merged"],
+  [{"number":482,"url":"https://example.com/482","state":"merged","checks":"passing","changes_requested":true},"merged"],
+  [{"number":482,"url":"https://example.com/482","state":"merged","checks":"failing","changes_requested":false},"merged"],
+  [{"number":482,"url":"https://example.com/482","state":"merged","checks":"failing","changes_requested":true},"merged"],
+  [{"number":482,"url":"https://example.com/482","state":"closed","checks":"none","changes_requested":false},"quiet"],
+  [{"number":482,"url":"https://example.com/482","state":"closed","checks":"none","changes_requested":true},"quiet"],
+  [{"number":482,"url":"https://example.com/482","state":"closed","checks":"pending","changes_requested":false},"quiet"],
+  [{"number":482,"url":"https://example.com/482","state":"closed","checks":"pending","changes_requested":true},"quiet"],
+  [{"number":482,"url":"https://example.com/482","state":"closed","checks":"passing","changes_requested":false},"quiet"],
+  [{"number":482,"url":"https://example.com/482","state":"closed","checks":"passing","changes_requested":true},"quiet"],
+  [{"number":482,"url":"https://example.com/482","state":"closed","checks":"failing","changes_requested":false},"quiet"],
+  [{"number":482,"url":"https://example.com/482","state":"closed","checks":"failing","changes_requested":true},"quiet"],
+];
+
 export const subthreads: SubthreadNow[] = [
-  {"state":"needs_you","is_working":false,"asks":"text","device":"desk","pr":1},
+  {"state":"needs_you","is_working":false,"asks":"text","device":"desk","pr":{"number":1,"url":"https://example.com/1","state":"open","checks":"passing","changes_requested":true}},
   {"state":"working","is_working":true,"asks":null,"device":null,"pr":null},
 ];
 
@@ -175,7 +210,7 @@ export const tells: Tell[] = [
   {"tell":"summary","summary":{"seq":1,"title":"Paused","profile":"00000000000000000000000001","now":{"needs":null,"doing":{"is":"later","how":{"paused":{"until_ms":1,"why":"limit","goes_on":false}}},"failed":false},"waiting_since_ms":null,"background":0,"pr":null}},
   {"tell":"sending","messages":[{"id":"00000000000000000000000001","at_ms":1,"queued":false,"starts":false,"goes_back":true,"busy":false,"waits":null,"not_sent":"text","content":[{"type":"text","text":"text"}]}]},
   {"tell":"pullRequest","thread":"00000000000000000000000001","card":{"number":1,"url":"https://example.com/1","title":"Title","state":"open","size":{"files":1,"added":2,"removed":3},"trouble":"text"}},
-  {"tell":"subthreads","thread":"00000000000000000000000001","now":{"00000000000000000000000002":{"state":"needs_you","is_working":false,"asks":"text","device":"desk","pr":1}}},
+  {"tell":"subthreads","thread":"00000000000000000000000001","now":{"00000000000000000000000002":{"state":"needs_you","is_working":false,"asks":"text","device":"desk","pr":{"number":1,"url":"https://example.com/1","state":"open","checks":"passing","changes_requested":true}}}},
   {"tell":"held","thread":"00000000000000000000000001","held":{"by":"update","device":"desk","left":1,"of":2,"can_start_anyway":true}},
   {"tell":"theme","theme":"dark"},
   {"tell":"names","names":{"devices":{"00000000000000000000000001":"desk"},"profiles":{"00000000000000000000000001":{"agent":"Claude","name":"Work"}},"models":{"00000000000000000000000001":{"opus":"Opus"}}}},

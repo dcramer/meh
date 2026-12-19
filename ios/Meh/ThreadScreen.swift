@@ -15,7 +15,10 @@ struct ThreadScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TopBar(title: info?.title ?? "", note: info?.projectName, device: device, showSidebar: showSidebar) { menu }
+            TopBar(
+                title: info?.title ?? "", note: info?.projectName, noteIcon: info?.projectIcon, parent: parent,
+                device: device, pr: info?.pr, showSidebar: showSidebar
+            ) { menu }
             VStack(spacing: 0) {
                 ZStack {
                     PageView(host: host)
@@ -89,6 +92,11 @@ struct ThreadScreen: View {
             .accessibilityLabel("More")
             .named("More")
         }
+    }
+
+    private var parent: TopBarParent? {
+        guard let parent = info?.parent, let title = info?.parentTitle else { return nil }
+        return TopBarParent(title: title) { go(parent) }
     }
 
     private var device: TopBarDevice? {

@@ -1,6 +1,6 @@
 use super::{PULL_REQUEST, added_and_removed, line, name, note, quietly, section};
 use crate::{
-    look::look,
+    look::{MONO, look},
     over::then,
     shell::Shell,
     ui::{self, Weight},
@@ -9,6 +9,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     now_ms,
+    printed::Latest,
+    pull_request::{self, Drawn},
     sidebar::State,
     tabs::{Key, Tab, address, local_port},
     words,
@@ -28,15 +30,7 @@ pub struct Up {
     pub about: String,
     pub since_ms: Option<u64>,
     pub opens: Option<Tab>,
-}
-
-fn state_of(state: PrState) -> (&'static str, &'static str) {
-    match state {
-        PrState::Draft => ("Draft", "git-pull-request-draft"),
-        PrState::Open => ("Open", "git-pull-request"),
-        PrState::Merged => ("Merged", "git-merge"),
-        PrState::Closed => ("Closed", "git-pull-request-closed"),
-    }
+    pub task: Option<String>,
 }
 
 impl Shell {
@@ -49,6 +43,7 @@ impl Shell {
             about: String::new(),
             since_ms: task.since_ms,
             opens: None,
+            task: Some(task.id.clone()),
         });
         let servers = self.side.plugins.iter().filter_map(|plugin| {
             let url = plugin.url.as_deref()?;
@@ -62,6 +57,7 @@ impl Shell {
                 about: address(url).to_owned(),
                 since_ms: None,
                 opens: Some(tab),
+                task: None,
             })
         });
         background.chain(servers).collect()
@@ -99,27 +95,85 @@ impl Shell {
                 tab.name.clone_from(&up.name);
                 return self.render_opens(("up", at), tab, up.about.clone(), since, cx);
             }
-            let mark = ui::mark(State::Working, false, &look, cx);
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .h(px(32.))
-                .px(px(8.))
-                .text_size(px(13.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .w(px(16.))
-                        .justify_center()
-                        .child(mark),
-                )
-                .child(div().flex_1().min_w_0().truncate().child(up.name.clone()))
-                .child(note(since, &look))
-                .into_any_element()
+            self.render_task(at, up, since, cx)
         });
         Some(section(head, rows.collect()))
+    }
+
+    fn render_task(&self, at: usize, up: &Up, since: String, cx: &mut Context<Self>) -> AnyElement {
+        let look = look(cx);
+        let page = self.page.read(cx);
+        let printed = up.task.as_deref().and_then(|task| page.printed(task));
+        let task = up.task.clone().filter(|_| printed.is_some());
+        let is_open = task
+            .as_ref()
+            .is_some_and(|it| self.side.prints.contains(it));
+        let latest = printed.map(|printed| {
+            let words = div().truncate().text_size(px(12.)).text_color(look.quiet);
+            match printed.latest(is_open, now_ms()) {
+                Latest::Line(line) => words.font_family(MONO).child(line),
+                Latest::When(when) => words.child(when),
+            }
+        });
+        let whole = printed.filter(|_| is_open).map(|printed| {
+            let lines = printed.whole().into_iter();
+            let lines = lines.map(|line| div().min_h(px(18.)).child(line));
+            div()
+                .mt(px(4.))
+                .mb(px(8.))
+                .p(px(10.))
+                .rounded(px(8.))
+                .bg(look.raise)
+                .font_family(MONO)
+                .text_size(px(12.))
+                .line_height(px(18.))
+                .text_color(look.quiet)
+                .children(lines)
+        });
+        let mark = div()
+            .flex()
+            .flex_none()
+            .w(px(16.))
+            .h(px(20.))
+            .items_center()
+            .justify_center()
+            .child(ui::mark(State::Working, false, &look, cx));
+        let arrow = task.is_some().then(|| {
+            let icon = if is_open {
+                "chevron-down"
+            } else {
+                "chevron-right"
+            };
+            ui::icon(icon).size(px(12.)).text_color(look.faint)
+        });
+        let title = div()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .child(div().min_w_0().truncate().child(up.name.clone()))
+            .children(arrow);
+        let words = div().flex_1().min_w_0().child(title).children(latest);
+        let row = line(("up", at), up.name.clone(), cx)
+            .items_start()
+            .py(px(6.))
+            .child(mark)
+            .child(words)
+            .child(note(since, &look));
+        let row = match task {
+            Some(task) => {
+                row.aria_expanded(is_open)
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        if !shell.side.prints.remove(&task) {
+                            shell.side.prints.insert(task.clone());
+                        }
+                        cx.notify();
+                    }))
+            }
+            None => row
+                .cursor_default()
+                .hover(|style| style.bg(transparent_black())),
+        };
+        div().child(row).children(whole).into_any_element()
     }
 
     pub(super) fn render_work(
@@ -181,17 +235,11 @@ impl Shell {
         let glance = self.side.plugin(PULL_REQUEST);
         let glance = glance.and_then(|plugin| plugin.glance.clone());
         let glance = glance.unwrap_or_default();
-        let (word, icon) = state_of(pr.state);
-        let colour = match pr.state {
-            PrState::Draft => look.quiet,
-            PrState::Open => look.open,
-            PrState::Merged => look.merged,
-            PrState::Closed => look.failed,
-        };
         let says_more = pr.state == PrState::Open || glance.failed;
+        let word = pull_request::word(pr.state);
         let about = match glance.more {
-            more if says_more && !more.is_empty() => format!(" · #{} · {more}", pr.number),
-            _ => format!(" · #{}", pr.number),
+            more if says_more && !more.is_empty() => format!("{word} · #{} · {more}", pr.number),
+            _ => format!("{word} · #{}", pr.number),
         };
         let url = pr.url.clone();
         let on_github = ui::icon_button(
@@ -208,7 +256,7 @@ impl Shell {
         let row = line("pull-request", title.clone(), cx)
             .items_start()
             .py(px(7.))
-            .child(ui::icon(icon).mt(px(2.)).text_color(look.quiet))
+            .child(ui::pr(&Drawn::from(&pr), &look).mt(px(2.)))
             .child(
                 div()
                     .flex_1()
@@ -219,17 +267,8 @@ impl Shell {
                             .font_weight(FontWeight::MEDIUM)
                             .child(title),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .text_color(look.quiet)
-                            .child(div().flex_none().text_color(colour).child(word))
-                            .child(div().min_w_0().truncate().child(about)),
-                    ),
+                    .child(div().truncate().text_color(look.quiet).child(about)),
             )
-            .when(glance.failed, |row| {
-                row.child(ui::dot(look.failed).flex_none().mt(px(6.)))
-            })
             .child(on_github)
             .on_click(cx.listener(|shell, _, window, cx| {
                 shell.open_tool(PULL_REQUEST, Value::Null, window, cx);

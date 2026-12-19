@@ -1,4 +1,5 @@
 use gpui_kit::{component::Theme, *};
+use meh_client::pull_request::Tone;
 use meh_desktop::prefs;
 
 #[derive(Clone, Copy)]
@@ -110,6 +111,15 @@ const LIGHT: Look = Look {
 impl Look {
     pub fn beside(&self, is_chosen: bool) -> Rgba {
         if is_chosen { self.quiet } else { self.faint }
+    }
+
+    pub fn tone(&self, tone: Tone) -> Rgba {
+        match tone {
+            Tone::Quiet => self.quiet,
+            Tone::Open => self.open,
+            Tone::Failed => self.failed,
+            Tone::Merged => self.merged,
+        }
     }
 
     pub fn other_way_round(&self) -> Self {

@@ -1,4 +1,4 @@
-import type { Block, BlockRef, CutOff, Id, ModelChoice, PlanItem, PrCard, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion } from "./proto.ts";
+import type { Block, BlockRef, CutOff, Id, ModelChoice, PlanItem, PrCard, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion, Tone } from "./proto.ts";
 
 export type Placed = { block: Block; ref: BlockRef };
 export type PlacedStep = Step & { seq: number; began: number | null; took: number | null; cutOff?: boolean };
@@ -108,7 +108,12 @@ function isTalk(item: Item): boolean {
   }
 }
 
-export function needsFix(pr: PullRequest): boolean {
+export function toneOf(pr: Pick<PullRequest, "state" | "checks" | "changes_requested">): Tone {
+  if (needsFix(pr)) return "failed";
+  return pr.state === "open" || pr.state === "merged" ? pr.state : "quiet";
+}
+
+export function needsFix(pr: Pick<PullRequest, "state" | "checks" | "changes_requested">): boolean {
   const open = pr.state === "draft" || pr.state === "open";
   return open && (pr.checks === "failing" || pr.changes_requested);
 }

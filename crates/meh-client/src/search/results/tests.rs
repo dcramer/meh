@@ -132,3 +132,15 @@ fn what_was_said_is_by_the_thread_that_was_busy_last() {
     assert_eq!(command(0), ("Command".into(), Some("square-terminal")));
     assert_eq!(command(1), ("You".into(), None));
 }
+
+#[test]
+fn a_subthread_names_its_parent_and_is_still_found_by_its_project() {
+    let mut bench = Bench::new();
+    let top = bench.thread("Clear the backlog", |_| {});
+    bench.thread("Fix the token", |s| s.parent = Some(top));
+    let groups = groups(&bench.index, "api token", &Looking::default(), NOW);
+    let Is::Thread(its) = &groups[0].found[0].is else {
+        unreachable!()
+    };
+    assert_eq!(its.within, "Clear the backlog");
+}

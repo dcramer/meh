@@ -1,3 +1,5 @@
+mod place;
+
 use crate::{
     Back, CloseWindow, Complete, Confirm, Dismiss, Down, Forward, GoIn, GoOut, Jump, NewThread,
     NextThread, NextWaiting, OpenSettings, Pick, PreviousThread, ShowKeys, Talk as TalkAction,
@@ -8,7 +10,7 @@ use crate::{
     escape::Escape,
     hub::{Hub, HubEvent, Status, hub},
     launching::Launching,
-    leaving, logos,
+    leaving,
     look::{SLAB, look},
     motion::{News, pace},
     names,
@@ -924,7 +926,7 @@ impl Shell {
                 self.take_words(At::Thread(thread), typed, window, cx);
                 self.keep_now(cx);
             }
-            Wants::State | Wants::Queues(_) => cx.notify(),
+            Wants::Queues(_) => cx.notify(),
             Wants::Thread(thread) => self.go(At::Thread(*thread), window, cx),
             Wants::Link(url) => self.open_link(url, window, cx),
             Wants::Panel(name, detail) => self.open_from_page(*name, detail, window, cx),
@@ -1191,37 +1193,8 @@ impl Shell {
             return None;
         }
         let index = &self.hub.read(cx).index;
-        let (project, title) = thread
-            .and_then(|thread| meh_client::path(index, thread))
-            .unwrap_or_default();
-        let state = thread.map(|_| self.page.read(cx).state().to_owned());
-        let state = state.unwrap_or_default();
-        let hub = self.hub.read(cx);
-        let on = self
-            .worker(cx)
-            .filter(|_| index.workers.len() > 1 && thread.is_some())
-            .map(|worker| {
-                div()
-                    .flex()
-                    .items_center()
-                    .min_w_0()
-                    .gap(px(5.))
-                    .child(
-                        ui::icon(logos::device(hub, worker))
-                            .size(px(12.))
-                            .text_color(look.quiet),
-                    )
-                    .child(div().min_w_0().truncate().child(hub.device_name(worker)))
-            });
-        let state = (!state.is_empty()).then(|| {
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(10.))
-                .child(div().w(px(1.)).h(px(10.)).bg(look.faint))
-                .child(state)
-        });
+        let title = thread.and_then(|thread| index.threads.get(&thread));
+        let title = title.map(|listed| listed.summary.title.clone());
         let unread = || {
             let unread = sidebar::unread(index);
             let others = unread.iter().filter(|it| Some(**it) != thread).count();
@@ -1283,20 +1256,9 @@ impl Shell {
                                 .text_size(px(15.))
                                 .line_height(px(20.))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(title),
+                                .children(title),
                         )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(10.))
-                                .text_size(px(12.))
-                                .line_height(px(16.))
-                                .text_color(look.quiet)
-                                .child(div().min_w_0().truncate().child(project))
-                                .children(on)
-                                .children(state),
-                        ),
+                        .children(thread.and_then(|thread| self.render_place(thread, cx))),
                 )
                 .children(self.trouble(cx).filter(|_| hidden).map(|words| {
                     ui::button("trouble", words, Weight::Quiet, cx)

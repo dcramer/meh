@@ -1,6 +1,7 @@
 use crate::sidebar::State;
 use meh_link::api::{Index, Listed};
 use meh_proto::{
+    event::PullRequest,
     id::ThreadId,
     thread::{Need, Summary},
 };
@@ -14,7 +15,7 @@ pub struct Now {
     pub is_working: bool,
     pub asks: Option<String>,
     pub device: Option<String>,
-    pub pr: Option<u64>,
+    pub pr: Option<PullRequest>,
 }
 
 pub fn of(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Now> {
@@ -37,7 +38,7 @@ pub fn of(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Now> {
                 is_working: State::is_working(summary),
                 asks: asks(summary),
                 device: elsewhere(listed),
-                pr: summary.pr.as_ref().map(|pr| pr.number),
+                pr: summary.pr.clone(),
             };
             (*id, now)
         })

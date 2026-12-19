@@ -320,7 +320,13 @@ private struct RowView: View {
                 if let project = row.beside {
                     Beside(words: project).frame(maxWidth: 96, alignment: .trailing).fixedSize(horizontal: true, vertical: false)
                 }
-                if !row.detail.isEmpty { Beside(words: row.detail).fixedSize() }
+                if !row.detail.isEmpty {
+                    HStack(spacing: 4) {
+                        if let pr = row.pr { PullRequestIcon(pr: pr) }
+                        Beside(words: row.detail)
+                    }
+                    .fixedSize()
+                }
                 if isPin && row.state == .quiet {
                     Icon(name: "pin", size: 12)
                         .foregroundStyle(look.faint)

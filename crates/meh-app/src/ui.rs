@@ -12,8 +12,8 @@ use gpui_kit::{
     },
     *,
 };
-use meh_client::sidebar::State;
 pub use meh_client::words::sentence;
+use meh_client::{pull_request::Drawn, sidebar::State};
 use meh_proto::profile::Harness;
 use std::{
     cell::{Cell, RefCell},
@@ -144,6 +144,10 @@ pub fn icon(name: &str) -> Svg {
         .path(SharedString::from(format!("icons/{name}.svg")))
         .size(px(16.))
         .flex_none()
+}
+
+pub fn pr(pr: &Drawn, look: &Look) -> Svg {
+    icon(pr.icon).text_color(look.tone(pr.tone))
 }
 
 pub fn mark(state: State, is_working: bool, look: &Look, cx: &App) -> AnyElement {

@@ -2,7 +2,9 @@ use meh_client::{
     notifications::{self, History},
     now_ms,
     pleasantries::{Moment, say},
-    project_name, search, sidebar,
+    project_name,
+    pull_request::Drawn,
+    search, sidebar,
     system::{System, device_icon},
 };
 use meh_link::{api::Index, shared::Where};
@@ -67,7 +69,7 @@ fn one_found(found: search::Found) -> Value {
             "place": place,
             "title": title,
             "icon": icon,
-            "detail": its.project,
+            "detail": its.within,
             "age": its.age,
             "archived": its.is_archived,
             "state": state(its.mark.0),
@@ -106,6 +108,7 @@ pub fn build(
                         "branches_go_on": row.branches_go_on,
                         "project": row.project,
                         "detail": row.detail,
+                        "pr": row.pr,
                     })
                 })
                 .collect();
@@ -135,6 +138,7 @@ pub fn build(
                     "title": summary.title,
                     "project": listed.project,
                     "project_name": project_name(index, listed.project),
+                    "project_icon": meh_client::project_icon(index, listed.project),
                     "worker": listed.worker,
                     "worker_name": device_name(index, listed.worker),
                     "worker_icon": icon(index, listed.worker),
@@ -146,8 +150,9 @@ pub fn build(
                     "archived": summary.archived.is_some(),
                     "question": summary.question.is_some(),
                     "goes_out_at_ms": summary.your_message_goes_out_at_ms(),
-                    "pr": summary.pr.as_ref().map(|pr| pr.number),
+                    "pr": summary.pr.as_ref().map(Drawn::from),
                     "parent": summary.parent,
+                    "parent_title": meh_client::parent(index, *id).map(|(_, title)| title),
                     "last_active_ms": summary.last_active_ms,
                 }),
             )
@@ -209,7 +214,10 @@ pub fn build(
 mod tests {
     use super::*;
     use meh_link::api::Listed;
-    use meh_proto::id::{ProjectId, ThreadId};
+    use meh_proto::{
+        event::PrState,
+        id::{ProjectId, ThreadId},
+    };
     use meh_testing::Pretend as _;
     use std::path::Path;
 
@@ -328,18 +336,24 @@ mod tests {
             "circle-dot",
             "chevron-left",
             "brush-cleaning",
-            "git-merge",
-            "git-pull-request-closed",
             "log-in",
             "message-circle-question-mark",
             "circle-alert",
             "circle-check",
         ];
+        let states = [
+            PrState::Draft,
+            PrState::Open,
+            PrState::Merged,
+            PrState::Closed,
+        ];
+        let pull_requests = states.map(meh_client::pull_request::icon);
         let anywhere = [place_icon(&index, &Where::Anywhere)];
         let all: Vec<_> = places
             .chain(systems)
             .chain(devices)
             .chain(anywhere)
+            .chain(pull_requests)
             .collect();
         assert!(all.len() > systems.len() + devices.len());
         for icon in all {

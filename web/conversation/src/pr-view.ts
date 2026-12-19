@@ -1,14 +1,23 @@
 import { el, icon } from "./dom.ts";
+import { toneOf } from "./items.ts";
 import type { Send } from "./markdown-view.ts";
-import type { PrCard } from "./proto.ts";
+import type { PrCard, PullRequest } from "./proto.ts";
 import { count } from "./time.ts";
 import { initial, repository } from "./words.ts";
 
-export function drawPr({ number, url, title, state, size, trouble }: PrCard, send: Send): HTMLElement {
+const ICONS = { draft: "draft", open: "pull", merged: "merged", closed: "closed" } as const;
+
+export function prIcon(pr: Pick<PullRequest, "state" | "checks" | "changes_requested">): SVGSVGElement {
+  const drawn = icon(ICONS[pr.state]);
+  drawn.classList.add("of-pr", `tone-${toneOf(pr)}`);
+  return drawn;
+}
+
+export function drawPr({ number, url, title, state, size, trouble }: PrCard, pr: PullRequest, send: Send): HTMLElement {
   return el(
     "button",
-    { class: `pr is-${state}`, title: trouble ? `${url}\n${initial(trouble)}` : url, onclick: () => send({ call: "openLink", url }) },
-    icon(state === "open" ? "pull" : state),
+    { class: "pr", title: trouble ? `${url}\n${initial(trouble)}` : url, onclick: () => send({ call: "openLink", url }) },
+    prIcon({ ...pr, state }),
     el("span", { class: "title" }, title || `Pull request #${number}`),
     el(
       "span",

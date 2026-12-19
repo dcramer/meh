@@ -791,12 +791,7 @@ impl Actor {
                     News::Alert {
                         thread, why, text, ..
                     } => {
-                        let title = self
-                            .board
-                            .index
-                            .threads
-                            .get(thread)
-                            .map(|it| it.summary.title.clone());
+                        let title = meh_client::title_and_where(&self.board.index, *thread);
                         let mut said = json!({"heard": "alert", "threads": [thread], "why": why, "text": text, "title": title, "question": null, "choices": []});
                         let asked = self
                             .board
@@ -1234,7 +1229,6 @@ impl Actor {
             | Wants::Key { .. }
             | Wants::Released(_)
             | Wants::Closable
-            | Wants::State
             | Wants::System { .. }
             | Wants::Pressed
             | Wants::Entered => {}

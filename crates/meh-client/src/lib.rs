@@ -31,6 +31,8 @@ pub mod on_page;
 pub mod opening;
 pub mod outbox;
 pub mod pleasantries;
+pub mod printed;
+pub mod pull_request;
 pub mod reach;
 pub mod said;
 pub mod search;
@@ -68,6 +70,25 @@ pub fn path(index: &Index, thread: ThreadId) -> Option<(String, String)> {
         project_name(index, listed.project),
         listed.summary.title.clone(),
     ))
+}
+
+pub fn parent(index: &Index, thread: ThreadId) -> Option<(ThreadId, String)> {
+    let parent = index.threads.get(&thread)?.summary.parent?;
+    let title = index.threads.get(&parent)?.summary.title.clone();
+    Some((parent, title))
+}
+
+pub fn title_and_where(index: &Index, thread: ThreadId) -> Option<String> {
+    let (project, title) = path(index, thread)?;
+    let within = parent(index, thread).map_or(project, |(_, title)| title);
+    Some(format!("{title} ({within})"))
+}
+
+pub fn project_icon(index: &Index, project: ProjectId) -> &'static str {
+    match index.state.is_for_chats(project) {
+        true => "message-circle",
+        false => "folder",
+    }
 }
 
 pub fn project_name(index: &Index, project: ProjectId) -> String {

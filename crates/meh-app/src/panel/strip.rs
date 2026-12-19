@@ -1,3 +1,4 @@
+use super::PULL_REQUEST;
 use crate::{
     look::look,
     names::Named as _,
@@ -104,11 +105,15 @@ impl Shell {
         let on = self.side.tabs.at.as_ref() == Some(&tab.key);
         let has_words = width >= ROOM_FOR_WORDS;
         let id = SharedString::from(format!("tab-{:?}", tab.key));
-        let failed = match &tab.key {
+        let pr = match &tab.key {
+            Key::Tool(id) if id == PULL_REQUEST => self.pull_request(self.side.thread, cx),
+            _ => None,
+        };
+        let glance = match &tab.key {
             Key::Tool(id) => self.side.plugin(id).and_then(|it| it.glance.as_ref()),
             _ => None,
         };
-        let mark = if failed.is_some_and(|glance| glance.failed) {
+        let mark = if glance.is_some_and(|glance| glance.failed && pr.is_none()) {
             Some(look.failed)
         } else {
             tab.news.then_some(look.news)
@@ -125,7 +130,10 @@ impl Shell {
         let icon = div()
             .relative()
             .flex_none()
-            .child(ui::icon(&tab.icon).size(px(14.)).text_color(ink))
+            .child(match &pr {
+                Some(pr) => ui::pr(pr, &look).size(px(14.)),
+                None => ui::icon(&tab.icon).size(px(14.)).text_color(ink),
+            })
             .children(mark);
         let shut = {
             let (key, name) = (tab.key.clone(), format!("Close {}", tab.name));

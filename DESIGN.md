@@ -121,7 +121,8 @@ system's own menus and keyboard are up to each app.
 - **A filled mark is for you, and an outline is the agent's.** A dot is `needs-you`, `failed` or `news`. A grey ring is work
   that goes on without you, dashed when that's later. It flashes while the agent works. No mark: nothing to do.
 - **The colour goes on the mark, not the words,** and the row doesn't say it again. Beside it is at most one word or time
-  that the mark can't say. Only a pull request's card colours its status.
+  that the mark can't say. A pull request is one icon everywhere, in shape and colour as
+  [`pull_request.rs`](crates/meh-client/src/pull_request.rs) decides, and never has a dot.
 - **In the sidebar, marks are on the right,** in one column.
 
 ## Typography

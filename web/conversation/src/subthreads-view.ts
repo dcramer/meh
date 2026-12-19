@@ -1,7 +1,8 @@
 import { el, icon } from "./dom.ts";
 import { type ItemView, type ViewContext, row } from "./item-view.ts";
-import { type Item, type ItemOf, type Subthread, type SubthreadState, stateOf, stillIn } from "./items.ts";
+import { type Item, type ItemOf, type Subthread, type SubthreadState, stateOf, stillIn, toneOf } from "./items.ts";
 import { drawSaid } from "./markdown-view.ts";
+import { prIcon } from "./pr-view.ts";
 import type { Id } from "./proto.ts";
 import { facts } from "./words.ts";
 
@@ -64,6 +65,7 @@ class Row {
   #facts = el("span", { class: "facts" });
   #said = el("p");
   #drawn = "";
+  #known = "";
 
   constructor(thread: Subthread, context: ViewContext) {
     this.#thread = thread;
@@ -89,8 +91,13 @@ class Row {
   }
 
   tick(now: number) {
-    const known = facts(this.#thread, now);
-    if (this.#facts.textContent !== known) this.#facts.textContent = known;
+    const said = facts(this.#thread, now);
+    const pr = this.#thread.now?.pr;
+    const known = `${said} ${pr?.state} ${pr && toneOf(pr)}`;
+    if (known === this.#known) return;
+    this.#known = known;
+    const at = pr ? said.indexOf(`#${pr.number}`) : -1;
+    this.#facts.replaceChildren(...(pr ? [said.slice(0, at), prIcon(pr), said.slice(at)] : [said]));
   }
 }
 

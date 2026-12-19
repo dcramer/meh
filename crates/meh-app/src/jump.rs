@@ -198,7 +198,7 @@ impl Shell {
         };
         let line = Line {
             mark: Some(its.mark),
-            right: its.project,
+            right: its.within,
             age: its.age,
             is_over: its.is_archived,
             said: its.said.clone(),

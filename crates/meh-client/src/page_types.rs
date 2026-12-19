@@ -4,6 +4,7 @@ use crate::{
     names::{Names, ProfileName},
     on_page::OnPage,
     outbox::{Item, Row},
+    pull_request::{Tone, tests::every as every_pull_request, tone},
     said::{BlockRef, Place, Said},
     sidebar::{self, State},
     subthreads,
@@ -213,14 +214,27 @@ fn on_page() -> Vec<OnPage> {
     let mut asks = summary("Asks");
     asks.pretend("running", true);
     (asks.question, asks.waiting_since_ms) = (Some(id(1)), Some(1));
-    asks.pr = Some(PullRequest {
+    asks.pr = asked_for_changes();
+    [asks, paused, waits].iter().map(OnPage::from).collect()
+}
+
+fn asked_for_changes() -> Option<PullRequest> {
+    Some(PullRequest {
         number: 1,
         url: "https://example.com/1".into(),
         state: PrState::Open,
         checks: Checks::Passing,
         changes_requested: true,
+    })
+}
+
+fn tones() -> String {
+    let lines = every_pull_request().into_iter().map(|pr| {
+        let sample = serde_json::to_string(&(&pr, tone(&pr))).unwrap();
+        format!("  {sample},\n")
     });
-    [asks, paused, waits].iter().map(OnPage::from).collect()
+    let lines = lines.collect::<String>();
+    format!("\nexport const tones: [PullRequest, Tone][] = [\n{lines}];\n")
 }
 
 fn cards() -> Vec<PrCard> {
@@ -244,7 +258,7 @@ fn subthreads_now() -> Vec<subthreads::Now> {
         is_working: false,
         asks: Some("text".into()),
         device: Some("desk".into()),
-        pr: Some(1),
+        pr: asked_for_changes(),
     };
     let little = subthreads::Now {
         state: State::Working,
@@ -548,7 +562,7 @@ fn tells() -> String {
 fn samples() -> String {
     let told: Vec<_> = told().into_iter().flatten().map(Event::brief).collect();
     [
-        "import type { Event, Held, Host, Live, PrCard, SubthreadNow, Summary, Tell } from \"../src/proto.ts\";\n"
+        "import type { Event, Held, Host, Live, PrCard, PullRequest, SubthreadNow, Summary, Tell, Tone } from \"../src/proto.ts\";\n"
             .to_owned(),
         listed("events", &events()),
         listed("told", &told),
@@ -556,6 +570,7 @@ fn samples() -> String {
         listed("live", &full_and_not(every_live())),
         listed("summaries", &on_page()),
         listed("cards", &cards()),
+        tones(),
         listed("subthreads", &subthreads_now()),
         listed("hosts", &hosts()),
         listed("held", &held()),
@@ -572,6 +587,7 @@ fn types() -> String {
         .with::<OnPage>()
         .with::<PrCard>()
         .with::<subthreads::Now>()
+        .with::<Tone>()
         .with::<Said>()
         .with::<Tells<'static>>()
         .written()

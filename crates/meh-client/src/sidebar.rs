@@ -1,5 +1,7 @@
 use crate::{
-    project_name, skills,
+    project_name,
+    pull_request::Drawn,
+    skills,
     system::{System, device_icon},
     words,
 };
@@ -48,7 +50,7 @@ impl State {
             Mark::NeedsYou => Self::NeedsYou,
             Mark::Running => Self::Working,
             Mark::Paused | Mark::Waiting => Self::Later,
-            Mark::Failed if summary.is_unread() => Self::Failed,
+            Mark::Failed if summary.is_unread() && summary.now().failed => Self::Failed,
             _ if summary.is_unread() => Self::Unread,
             Mark::Failed | Mark::Done | Mark::Idle => Self::Quiet,
         }
@@ -85,6 +87,7 @@ pub struct Row {
     pub says: &'static str,
     pub project: Option<String>,
     pub detail: String,
+    pub pr: Option<Drawn>,
     pub branches_go_on: Vec<bool>,
     pub can_fold: bool,
     pub is_folded: bool,
@@ -277,6 +280,8 @@ fn family_rows(index: &Index, showing: &Showing, top: ThreadId, below: &[ThreadI
 fn row(index: &Index, showing: &Showing, thread: ThreadId) -> Row {
     let listed = &index.threads[&thread];
     let summary = &listed.summary;
+    let pr = summary.pr.as_ref();
+    let pr = pr.filter(|_| more_urgent_than_its_pr(index, listed).is_none());
     Row {
         thread,
         title: summary.title.clone(),
@@ -288,6 +293,7 @@ fn row(index: &Index, showing: &Showing, thread: ThreadId) -> Row {
         },
         project: None,
         detail: detail(index, listed),
+        pr: pr.map(Drawn::from),
         branches_go_on: vec![],
         can_fold: false,
         is_folded: false,
@@ -305,6 +311,8 @@ fn says(summary: &Summary) -> &'static str {
             _ => "running",
         },
         Mark::Paused => "paused",
+        Mark::Failed if !now.failed && summary.is_unread() => "pull request needs a fix, unread",
+        Mark::Failed if !now.failed => "pull request needs a fix",
         Mark::Failed if summary.is_unread() => "failed, unread",
         Mark::Failed => "failed",
         Mark::Waiting => match now.doing {
@@ -319,37 +327,40 @@ fn says(summary: &Summary) -> &'static str {
 }
 
 fn detail(index: &Index, listed: &Listed) -> String {
+    let pr = listed.summary.pr.as_ref();
+    more_urgent_than_its_pr(index, listed)
+        .or_else(|| pr.map(|pr| format!("#{}", pr.number)))
+        .unwrap_or_default()
+}
+
+fn more_urgent_than_its_pr(index: &Index, listed: &Listed) -> Option<String> {
     let summary = &listed.summary;
     if summary.archived.is_some() {
-        return "archived".into();
+        return Some("archived".into());
     }
     let is_held = matches!(summary.now().doing, Doing::Later(Later::Held(_)));
     let goes_on_there = is_held || State::of(summary) == State::Working;
     let info = index.workers.get(&listed.worker);
     let is_restarting = info.is_some_and(|info| info.update.is_restarting);
     if goes_on_there && !is_restarting && !is_online(index, listed) {
-        return "offline".into();
+        return Some("offline".into());
     }
     if is_held {
-        return "queued".into();
+        return Some("queued".into());
     }
     if let Some(pause) = summary.pause() {
         let at = words::clock(pause.until_ms);
-        return match pause.why {
+        return Some(match pause.why {
             _ if !pause.goes_on => "paused".into(),
             PausedBy::CutOff => String::new(),
             PausedBy::Limit | PausedBy::LimitWithoutATime => at,
-        };
+        });
     }
     if summary.mark() == Mark::Waiting {
         let first = summary.goes_on_at_ms();
-        return first.map(words::clock).unwrap_or_default();
+        return Some(first.map(words::clock).unwrap_or_default());
     }
-    summary
-        .pr
-        .as_ref()
-        .map(|pr| format!("#{}", pr.number))
-        .unwrap_or_default()
+    None
 }
 
 pub fn is_online(index: &Index, listed: &Listed) -> bool {
@@ -508,6 +519,7 @@ impl Page {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::pull_request::Tone;
     use meh_link::{api::WorkerInfo, shared::Project};
     use meh_proto::{
         event::{
@@ -1164,6 +1176,24 @@ pub(crate) mod tests {
         assert_eq!(says(Awaited::Time), words::clock(9));
         assert_eq!(says(Awaited::Checks), "");
         assert_eq!(says(Awaited::Threads { threads: vec![] }), "");
+    }
+
+    #[test]
+    fn a_pull_request_that_needs_a_fix_is_red_and_its_thread_didnt_fail() {
+        let mut bench = Bench::new();
+        let mut shown = |is_unread: bool| {
+            let red = bench.thread("Red", |s| {
+                let checks = Checks::Failing;
+                s.pr = Some(PullRequest { checks, ..pr(91) });
+                s.unread = is_unread.then_some(2);
+            });
+            let row = row(&bench.index, &Showing::default(), red);
+            (row.state, row.pr.unwrap().tone, row.says)
+        };
+        let (failed, says) = (Tone::Failed, "pull request needs a fix");
+        assert_eq!(shown(false), (State::Quiet, failed, says));
+        let says = "pull request needs a fix, unread";
+        assert_eq!(shown(true), (State::Unread, failed, says));
     }
 
     #[test]

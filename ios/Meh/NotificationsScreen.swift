@@ -4,8 +4,12 @@ struct NotificationLine: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let thread: String
     let title: String
-    let says: String
+    let within: String?
+    let what: String
+    let words: String?
+    let detail: String
     let icon: String
+    let tone: Tone?
     let when: String
     let state: RowState
     let canRead: Bool
@@ -22,7 +26,8 @@ struct NotificationLine: Codable, Identifiable, Hashable, Sendable {
             case .unread: ", unread"
             default: ""
             }
-        return "\(title)\(mark), \(says), \(when)"
+        let place = within.map { ", in \($0)" } ?? ""
+        return "\(title)\(mark), \(words ?? what)\(place), \(when)"
     }
 }
 
@@ -195,24 +200,25 @@ private struct NotificationRow: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Icon(name: line.icon)
-                    .foregroundStyle(line.isUnread ? look.text : look.faint)
+                    .foregroundStyle(line.tone.map(look.colour) ?? (line.isUnread ? look.text : look.faint))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(line.title)
                         .font(.sans(Size.control, line.isUnread ? .semibold : .regular))
                         .foregroundStyle(line.isUnread ? look.text : look.thread)
-                    Text(line.says)
-                        .font(.note)
-                        .foregroundStyle(look.quiet)
+                    if line.within != nil || line.words != nil { below }
                 }
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Text(line.when)
-                    .font(.note)
-                    .foregroundStyle(look.faint)
-                    .fixedSize()
+                HStack(spacing: 8) {
+                    if !line.detail.isEmpty { Text(line.detail) }
+                    Text(line.when)
+                }
+                .font(.note)
+                .foregroundStyle(look.faint)
+                .fixedSize()
                 StateMark(state: line.state)
             }
-            .frame(minHeight: 56)
+            .frame(minHeight: line.within != nil || line.words != nil ? 56 : 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(Press())
@@ -221,6 +227,19 @@ private struct NotificationRow: View {
         .swipeActions(edge: .trailing) { actions.tint(look.underWhite) }
         .contextMenu { actions }
         .modifier(InList())
+    }
+
+    private var below: some View {
+        HStack(spacing: 10) {
+            if let within = line.within {
+                Within(title: within)
+            }
+            if let words = line.words {
+                Text(words).frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .font(.note)
+        .foregroundStyle(look.quiet)
     }
 
     @ViewBuilder

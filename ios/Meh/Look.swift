@@ -1,5 +1,9 @@
 import SwiftUI
 
+enum Tone: String, Codable, Sendable {
+    case quiet, open, failed, merged
+}
+
 struct Look: Sendable {
     let isDark: Bool
     let ink: Color
@@ -113,5 +117,16 @@ extension Color {
             green: Double((hex >> 8) & 0xff) / 255,
             blue: Double(hex & 0xff) / 255
         )
+    }
+}
+
+extension Look {
+    func colour(of tone: Tone) -> Color {
+        switch tone {
+        case .quiet: quiet
+        case .open: open
+        case .failed: failed
+        case .merged: merged
+        }
     }
 }

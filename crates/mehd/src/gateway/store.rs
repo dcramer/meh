@@ -32,7 +32,7 @@ use std::{cell::Cell, collections::BTreeMap, fs, path::Path, str::FromStr};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 18] = [
+const STEPS: [Step; 19] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -104,6 +104,7 @@ const STEPS: [Step; 18] = [
     ),
     Step::Sql(secrets::ENDING),
     Step::Code(extensions::packages_of_their_own),
+    Step::Sql("DELETE FROM notifications WHERE json_extract(row, '$.is.what.why') = 'empty';"),
 ];
 const HOLD_SECRETS: [&str; 2] = ["secrets", "ending"];
 
@@ -519,7 +520,7 @@ mod tests {
             [
                 "819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d", "8afb712b", "6ec1e2f3", "6ec1e2f3",
                 "5d7af68a", "dd5f20e6", "004d88f1", "2f509fd0", "44a1bc95", "6a96d9ef", "981e08df",
-                "981e08df", "36ae1914", "e94281ae", "bcfebf7e"
+                "981e08df", "36ae1914", "e94281ae", "bcfebf7e", "bcfebf7e"
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -660,6 +661,36 @@ mod tests {
             let row = before.query_row(one, [id], |row| row.get::<_, String>(0));
             assert_eq!(row.unwrap(), was.to_string(), "to go back to");
         }
+    }
+
+    #[test]
+    fn notifications_of_threads_with_nothing_in_them_go() {
+        let folder = meh_testing::Folder::new();
+        let path = folder.join("gateway.db");
+        let mut old = open(&path, "FULL").unwrap();
+        migrate(&mut old, None, &STEPS[..18]).unwrap();
+        let thread = ThreadId::made_at(1).to_string();
+        for (id, what) in [
+            ("asked", json!({"is": "needs_you", "text": "Which?"})),
+            (
+                "empty",
+                json!({"is": "archived", "why": "empty", "pr": null}),
+            ),
+            (
+                "merged",
+                json!({"is": "archived", "why": "merged", "pr": 65}),
+            ),
+        ] {
+            let is = json!({"id": id, "thread": thread, "at_ms": 1, "came_ms": 1, "what": what});
+            let row = json!({"is": is, "rang": true}).to_string();
+            let add = "INSERT INTO notifications VALUES (?1, ?2, 1, 0, ?3)";
+            old.execute(add, params![id, thread, row]).unwrap();
+        }
+        drop(old);
+        let store = Store::open(&path).unwrap();
+        let left = store.unread_notifications().unwrap().into_iter();
+        let left: Vec<_> = left.map(|row| row.is.id).collect();
+        assert_eq!(left, ["asked", "merged"]);
     }
 
     #[test]

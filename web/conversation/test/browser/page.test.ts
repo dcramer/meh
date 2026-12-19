@@ -491,26 +491,13 @@ test("Esc closes what's open in the page, and the host hears whether something i
   assert.deepEqual((await heard()).slice(5), ["key", "released"]);
 });
 
-test("the thread's state is told once each time it changes", async () => {
-  const { tab, scene } = await host.open("question");
-  const states = () => tab.run<string[]>("return posted.filter((m) => m.call === 'state').map((m) => m.text)");
-  assert.equal((await states()).length, 1);
-  assert.match((await states())[0]!, /^Waiting for you since \d\d:\d\d\.$/);
-  const seq = scene.events.length + 1;
-  await append(tab, { seq, at_ms: Date.now(), kind: "answered", id: "q1", answer: "Keep", device: "phone" }, { ...scene.summary, seq, ...ANSWERED });
-  await append(tab, { seq: seq + 1, at_ms: Date.now(), kind: "step", id: "z", action: "read", subject: "a.rs", status: "done" }, { ...scene.summary, seq: seq + 1, ...ANSWERED });
-  await tab.until("return posted.filter((m) => m.call === 'state').length > 1");
-  await tab.run(atRest);
-  assert.deepEqual((await states()).slice(1).map((state) => state.split(" ")[0]), ["Running"]);
-});
-
 test("switching threads leaves nothing of the last one", async () => {
   const { tab } = await host.open("finished");
   await tab.until("return document.querySelectorAll('iframe').length === 1");
   const other = (await host.open("paused")).scene;
   await tab.run(`meh.hear({ tell: "load", thread: ${JSON.stringify(other.thread)}, summary: ${JSON.stringify(other.summary)}, events: ${JSON.stringify(other.events)}, place: null, sending: [] })`);
   assert.equal(await tab.run("return document.querySelectorAll('iframe').length"), 0);
-  assert.deepEqual(await tab.run("return [document.title, posted.findLast((m) => m.call === 'state').text.replace(/\\d\\d:\\d\\d( tomorrow)?/, 'soon')]"), ["Settings page redesign", "Paused until soon."]);
+  assert.equal(await tab.run("return document.title"), "Settings page redesign");
   assert.doesNotMatch(await tab.run(text(".log")), /single-flight/);
 });
 

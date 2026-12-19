@@ -524,6 +524,10 @@ impl Shell {
                 .font_weight(FontWeight::NORMAL)
                 .text_color(look.faint)
                 .font_features(ui::even_digits())
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .children(row.pr.as_ref().map(|pr| ui::pr(pr, &look).size(px(12.))))
                 .child(row.detail.clone())
         });
         let id = SharedString::from(format!("thread-{key}"));

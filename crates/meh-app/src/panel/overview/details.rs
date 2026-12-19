@@ -31,7 +31,7 @@ impl Shell {
         let look = look(cx);
         let used = self.side.used.get(&self.side.thread?);
         let used = used.and_then(|used| of_thread(&self.hub.read(cx).index, used));
-        let is_open = self.side.shows_details;
+        let is_open = self.kept.details_open;
         if used.is_none() && self.side.view.is_none() {
             return None;
         }
@@ -85,8 +85,7 @@ impl Shell {
             .children(turns)
             .child(ui::icon(icon).flex_none().text_color(look.quiet))
             .on_click(cx.listener(|shell, _, _, cx| {
-                shell.side.shows_details = !shell.side.shows_details;
-                cx.notify();
+                shell.keep(cx, |kept| kept.details_open = !kept.details_open);
             }));
         let more = is_open.then(|| self.render_more(used.as_ref(), up, window, cx));
         let card = div()
