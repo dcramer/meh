@@ -114,8 +114,10 @@ pub fn forget_devices(step: &mut Step, gone: &[DeviceId]) -> Result<()> {
         by.retain(|device, _| !gone.contains(device));
         was_said(step, project, by)?;
     }
+    let gone = gone.to_vec();
     step.change(move |state: &mut State| {
-        state.made_on.retain(|project, _| !made.contains(project))
+        state.made_on.retain(|project, _| !made.contains(project));
+        state.found.retain(|device, _| !gone.contains(device));
     });
     Ok(())
 }
@@ -134,6 +136,9 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
         }
         was_said(step, project, by)?;
     }
+    step.change(move |state: &mut State| {
+        state.found.remove(&old);
+    });
     Ok(())
 }
 

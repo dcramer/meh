@@ -2,6 +2,7 @@ pub mod devices;
 pub mod fit;
 pub mod follow;
 pub mod news;
+mod offers;
 pub mod removal;
 pub mod reports;
 pub mod requests;

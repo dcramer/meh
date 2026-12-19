@@ -1,5 +1,6 @@
 use super::{
-    ANSWERS_WITHIN, State, asks, group_beside, group_of, is_a_worker, is_there, put,
+    ANSWERS_WITHIN, State, asks, device_was_removed, group_beside, group_of, is_a_worker, is_there,
+    put,
     saying::{is_a_question, is_asked_later},
     was_removed,
 };
@@ -115,6 +116,9 @@ impl Folder {
             Some(there) if told == Some(there) => return Ok(Next::Done(added(id, there))),
             Some(there) => return Ok(Next::Tell(there)),
             None if step.is_gone(id) => return Err(was_removed()),
+            None if !step.settings().devices.contains_key(&self.device) => {
+                return Err(device_was_removed());
+            }
             None if told != Some(id) => return Ok(Next::Tell(id)),
             None => {}
         }

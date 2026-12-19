@@ -66,6 +66,11 @@ pub async fn get_repositories(
     found(&gateway, find).await
 }
 
+pub fn listed(view: &View) -> Option<Vec<GitHubRepository>> {
+    let its = view.mine::<State>().repositories.as_ref()?;
+    Some(its.known.is.clone())
+}
+
 fn whose(view: &View) -> Option<String> {
     let github = &view.index().github;
     github.who.clone().filter(|_| !github.is_over)

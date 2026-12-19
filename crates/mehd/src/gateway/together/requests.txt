@@ -49,6 +49,7 @@ DELETE /v2/profiles/{profile}           admin    RemoveProfile
 POST   /v2/projects                     admin    AddProject
 GET    /v2/projects/new                 operate  GetUnstarted
 POST   /v2/projects/new                 operate  StartProject
+GET    /v2/projects/offers              admin    GetProjectOffers
 DELETE /v2/projects/{project}           admin    RemoveProject
 PUT    /v2/projects/{project}/repository admin    ConfirmRepository
 POST   /v2/projects/{project}/repository/refuse admin    RefuseRepository

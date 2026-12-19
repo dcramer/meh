@@ -3,16 +3,16 @@ use meh_link::{
     answer::Request,
     api::{
         AskedUpdate, BecomeWorker, BuildPart, BuildTaken, Endpoint, ErrorCode, Expect, Expected,
-        ForThread, GitHubRepository, Hidden, Index, Input, MoveGateway, Moved, NewestAgent, News,
-        OfferBuilds, Offered, Open, PutAway, Sight, SkillsThere, StartThread, TerminalChunk,
-        ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, WantSkills, WhichAgent,
-        Whose, WorkerCommand,
+        ForThread, Hidden, Index, Input, MoveGateway, Moved, NewestAgent, News, OfferBuilds,
+        Offered, Open, PutAway, Sight, SkillsThere, StartThread, TerminalChunk, ThreadCommand,
+        ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, WantSkills, WhichAgent, Whose,
+        WorkerCommand,
         devices::{FollowNews, GetIndex},
         extensions::GetExtensionPackage,
         for_thread, for_worker,
         github::{
-            FinishGitHubSignIn, GetRepositories, GitHubSignInStarted, SignOutOfGitHub,
-            SignedOutOfGitHub, StartGitHubSignIn,
+            FinishGitHubSignIn, GitHubSignInStarted, SignOutOfGitHub, SignedOutOfGitHub,
+            StartGitHubSignIn,
         },
         icons::GetIcon,
         members::{Leave, MakeCode, NewCode, TypeCode},
@@ -33,7 +33,6 @@ use meh_proto::{
     extension::{Package, Tried},
     folder::{Look, Seen, Watched},
     id::{BlobId, ConnectorId, DeviceId, ThreadId},
-    known::Known,
     outline::Turn,
     profile::Harness,
     ui::{Shown, Tab},
@@ -851,10 +850,6 @@ impl Link {
     pub fn leave_github(&self) -> Asked<()> {
         let asked = self.ask(SignOutOfGitHub {});
         self.run(async move { has_ended(asked.await?) })
-    }
-
-    pub fn repositories(&self) -> Asked<Known<Vec<GitHubRepository>>> {
-        self.ask(GetRepositories::default())
     }
 
     pub fn icon(&self, sum: String) -> Asked<Vec<u8>> {

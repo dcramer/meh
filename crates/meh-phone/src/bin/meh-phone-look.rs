@@ -6,11 +6,10 @@
 use meh_client::{compose, link::Link, now_ms};
 use meh_link::{
     api::{
-        FoundRepository, Index, StartThread,
+        Index, StartThread,
         connectors::{AddConnector, AddFrom},
-        for_worker,
         profiles::{AddProfile, GetAccounts, ProfileSource, SignedInAccount},
-        projects::{AddProject, AddProjectFrom, AddedProject},
+        projects::{AddProject, AddProjectFrom, AddedProject, GetProjectOffers, LookIn},
         settings::{Change, ChangeSettings},
     },
     client,
@@ -113,16 +112,16 @@ async fn main() -> Result<()> {
 }
 
 async fn add_calc(link: &Link, gateway: DeviceId) -> Result<ProjectId> {
-    let found: Vec<FoundRepository> = link
-        .ask_worker(gateway, for_worker::KnownRepositories {})
-        .await?;
-    let calc = found
-        .iter()
-        .find(|repository| repository.name == "calc")
-        .ok_or("the gateway found no calc repository")?;
+    let look = GetProjectOffers {
+        device: Some(gateway),
+        look: Some(LookIn::Device),
+    };
+    let found = link.ask(look).await?.offers;
+    let calc = found.into_iter().find(|offer| offer.name == "calc");
+    let calc = calc.ok_or("the gateway found no calc repository")?;
     let from = AddProjectFrom::Folder {
         device: gateway,
-        path: calc.path.clone(),
+        path: calc.path.ok_or("calc isn't on the gateway")?,
     };
     let project = ProjectId::made_at(now_ms());
     let AddedProject { project, .. } = link.ask(AddProject { project, from }).await?;

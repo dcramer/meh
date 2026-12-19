@@ -32,7 +32,7 @@ pub use asking::{peek, read};
 pub use clicks::note_click;
 pub use git::{carries, carry};
 pub use pulls::{catch_up, change, for_device, get, open, plan, thread_changed};
-pub use repositories::get_repositories;
+pub use repositories::{get_repositories, listed};
 pub use requests::routes;
 pub use session::{finish, keep_unsaved, renew_now, sign_out, start};
 

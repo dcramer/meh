@@ -407,7 +407,7 @@ pub fn shares(project: &Option<String>, its: &Option<String>) -> bool {
     its.is_none() || its == project
 }
 
-fn plain_remote(remote: &str) -> String {
+pub fn plain_remote(remote: &str) -> String {
     let remote = remote.trim().trim_end_matches('/').trim_end_matches(".git");
     let remote = without_a_user(remote);
     remote.replacen(':', "/", 1).to_ascii_lowercase()

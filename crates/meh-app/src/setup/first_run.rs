@@ -7,7 +7,7 @@ use crate::{
     names::{self, Named as _},
     over::Line,
     setup::{
-        OnGitHub, Pick, Setup, Step,
+        Pick, Setup, Step,
         let_in::{ANOTHER_WAY_IN, LetIn, place_name},
         online,
         reach::NAME_OR_LINK,
@@ -27,7 +27,10 @@ use meh_desktop::{
     standing::Standing,
     wsl,
 };
-use meh_link::{api::WorkerInfo, client};
+use meh_link::{
+    api::{WorkerInfo, projects::LookIn},
+    client,
+};
 use meh_proto::id::DeviceId;
 
 const FACE_WIDTH: Pixels = px(440.);
@@ -552,8 +555,7 @@ impl Shell {
         };
         let Step::Project {
             worker,
-            found,
-            on_github,
+            listing,
             chosen,
         } = &setup.step
         else {
@@ -594,18 +596,19 @@ impl Shell {
         let mut offers = self.project_offers(cx);
         let more = offers.len().saturating_sub(MOST_OFFERS);
         offers.truncate(MOST_OFFERS);
-        let looking = match (worker, found) {
-            (None, _) => Some("Waiting for a device"),
-            (Some(_), None) => Some("Looking for git repos"),
-            _ if matches!(on_github, OnGitHub::Asked) => Some("Asking GitHub for your repos"),
-            _ => None,
+        let looking = match worker {
+            None => Some("Waiting for a device"),
+            Some(_) => listing.is_looking().map(|its| match its {
+                LookIn::Device => "Looking for git repos",
+                LookIn::GitHub => "Asking GitHub for your repos",
+            }),
         };
         let waiting = setup.waiting;
-        let trouble = on_github.trouble();
-        let is_sure = setup.trouble.is_none() && trouble.is_none();
+        let known = &listing.known;
+        let troubles = &listing.troubles;
+        let is_sure = setup.trouble.is_none() && troubles.is_empty();
         if offers.is_empty() && looking.is_none() && is_sure {
-            let has_some = found.as_ref().is_some_and(|found| !found.is_empty())
-                || !on_github.all().is_empty();
+            let has_some = known.some_are_projects || !known.offers.is_empty();
             let words = match (typed.trim().is_empty(), has_some) {
                 (true, true) => "Every repo here is a project already.",
                 (true, false) => "No repos here yet.",
@@ -632,8 +635,7 @@ impl Shell {
             );
         }
         content.extend(looking.map(|words| busy(words, cx)));
-        let trouble = trouble.filter(|why| setup.trouble.as_deref() != Some(*why));
-        content.extend(trouble.map(|why| trouble_line(why, cx)));
+        content.extend(troubles.iter().map(|why| trouble_line(why, cx)));
         content.extend(self.offer_new(*worker, typed.trim(), waiting, cx));
         content.extend(self.offer_to_sign_in(waiting, cx));
         content
@@ -653,7 +655,7 @@ impl Shell {
             let is_chosen = waiting && chosen.as_ref() == Some(&offer);
             let (title, detail) = described(&offer);
             let used_ms = offer.last_used_ms();
-            let used = (used_ms > 0).then(|| {
+            let used = used_ms.map(|used_ms| {
                 div()
                     .flex_none()
                     .text_color(look.quiet)
@@ -750,11 +752,13 @@ impl Shell {
 
 fn described(offer: &Offer) -> (String, String) {
     match offer {
-        Offer::Found(found) => (found.name.clone(), setup::folder_of(found)),
-        Offer::GitHub(there) => {
-            let from = format!("{} on GitHub", there.name);
-            (setup::name_of(&there.name), from)
-        }
+        Offer::Listed(it) => match &it.shown {
+            Some(shown) => (it.name.clone(), setup::folder_of(shown).to_owned()),
+            None => {
+                let from = format!("{} on GitHub", it.name);
+                (setup::name_of(&it.name), from)
+            }
+        },
         Offer::Clone { remote, .. } => {
             let from = if remote.contains("github.com") {
                 "From GitHub, when its first thread starts"

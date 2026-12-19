@@ -154,6 +154,21 @@ async fn a_folder_thats_removed_while_its_added_stays_away() {
 }
 
 #[tokio::test]
+async fn a_folder_of_a_device_thats_removed_meanwhile_isnt_added() {
+    let mut office = Office::new();
+    let adding = office.adds(ProjectId::made_at(1), DIR);
+    office.sees(None).await;
+    let order = office.worker.is_asked(is_told).await;
+    let device = office.worker.id;
+    office.worker.answers(office.gateway(), order, &());
+    let gone = |state: &mut Settings| drop(state.devices.remove(&device));
+    office.bench.edits(gone).unwrap();
+    let error = adding.await.unwrap().unwrap_err().to_string();
+    assert!(error.contains("that device was removed"), "{error}");
+    assert!(office.projects().is_empty());
+}
+
+#[tokio::test]
 async fn a_started_project_is_made_once_and_remembers_where() {
     let mut office = Office::new();
     office.is_in("Work");

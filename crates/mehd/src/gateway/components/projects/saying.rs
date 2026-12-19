@@ -9,7 +9,7 @@ use meh_link::{
         projects::{ConfirmRepository, RefuseRepository, RepositoryToConfirm},
     },
     seen::on_one_line,
-    shared::{State as Settings, same_remote, setting::CantSet},
+    shared::{State as Settings, plain_remote, same_remote, setting::CantSet},
 };
 use meh_proto::{
     id::{DeviceId, ProjectId},
@@ -56,17 +56,24 @@ impl Said {
     }
 }
 
-fn same_on_github(a: &str, b: &str, now_called: NowCalled) -> bool {
-    let name = |remote: &str| {
-        let name = github_repository(remote)?;
-        Some([now_called(&name), name].map(|name| name.to_ascii_lowercase()))
-    };
-    let both = name(a).zip(name(b));
-    both.is_some_and(|(a, b)| a.iter().any(|name| b.contains(name)))
+pub(super) fn known_as(remote: &str, now_called: NowCalled) -> Vec<String> {
+    let now = github_repository(remote).map(|name| now_called(&name));
+    let now = now.map(|name| plain_remote(&format!("github.com/{name}")));
+    [plain_remote(remote)].into_iter().chain(now).collect()
 }
 
 fn same_repository(a: &str, b: &str, now_called: NowCalled) -> bool {
-    same_remote(a, b) || same_on_github(a, b, now_called)
+    let its = known_as(a, now_called);
+    known_as(b, now_called)
+        .iter()
+        .any(|name| its.contains(name))
+}
+
+fn same_on_github(a: &str, b: &str, now_called: NowCalled) -> bool {
+    let are_there = [a, b]
+        .iter()
+        .all(|remote| github_repository(remote).is_some());
+    are_there && same_repository(a, b, now_called)
 }
 
 pub(super) fn who_has(
@@ -95,7 +102,7 @@ fn is_only_for_others(
     })
 }
 
-fn can_be_asked(remote: &str) -> bool {
+pub(super) fn can_be_asked(remote: &str) -> bool {
     remote.len() <= LONGEST && !remote.is_empty() && on_one_line(remote) == remote
 }
 

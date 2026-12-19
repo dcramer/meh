@@ -20,6 +20,45 @@ pub struct ProjectsThere {
     pub clones_to: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LookIn {
+    Device,
+    GitHub,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetProjectOffers {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<DeviceId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<LookIn>,
+}
+
+endpoint!(GetProjectOffers: GET "/v2/projects/offers" (), Admin => ProjectOffers);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectOffer {
+    pub name: String,
+    #[serde(default)]
+    pub remote: Option<String>,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub shown: Option<String>,
+    #[serde(default)]
+    pub last_used_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectOffers {
+    pub offers: Vec<ProjectOffer>,
+    pub some_are_projects: bool,
+    pub trouble: Option<String>,
+    pub as_of_ms: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AddProject {
     pub project: ProjectId,

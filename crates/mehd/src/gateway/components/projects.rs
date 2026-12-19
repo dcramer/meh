@@ -2,6 +2,7 @@ mod adding;
 mod answering;
 mod brought;
 mod keys;
+mod offers;
 mod requests;
 mod saying;
 mod starting;
@@ -9,6 +10,7 @@ mod store;
 
 pub use adding::add_project;
 pub use keys::set_by_name;
+pub use offers::{found_on, looks_on, offers};
 pub use requests::routes;
 pub use saying::{Reported, asks_from_now_on, follow, heard};
 pub use starting::start_project;
@@ -40,6 +42,7 @@ pub struct State {
     brought_by: BTreeMap<ProjectId, DeviceId>,
     said: BTreeMap<ProjectId, saying::By>,
     an_app_asks: bool,
+    found: BTreeMap<DeviceId, offers::Listed>,
     just_added: BTreeMap<(DeviceId, String), adding::Just>,
 }
 
@@ -64,6 +67,11 @@ impl State {
 
 fn was_removed() -> GatewayError {
     Failure::from("that project was removed. Add it again").into()
+}
+
+fn device_was_removed() -> GatewayError {
+    let why = "that device was removed, so its new project wasn't added";
+    GatewayError::Worker(why.into())
 }
 
 fn is_a_worker(settings: &Settings, device: DeviceId) -> Result<String> {

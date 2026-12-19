@@ -1,4 +1,4 @@
-use super::news;
+use super::{news, offers};
 use crate::gateway::{
     components::{
         agents, connectors, devices, extensions, github, members, projects, skills, threads, usage,
@@ -15,6 +15,7 @@ pub fn routes() -> Routes {
         .and(github::routes())
         .and(members::routes())
         .and(news::routes())
+        .and(offers::routes())
         .and(projects::routes())
         .and(settings::routes())
         .and(skills::routes())

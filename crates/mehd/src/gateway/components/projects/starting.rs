@@ -1,6 +1,8 @@
-use super::{asks, group_of, is_a_worker, put, store::was_made_on, was_removed};
+use super::{
+    asks, device_was_removed, group_of, is_a_worker, put, store::was_made_on, was_removed,
+};
 use crate::gateway::{
-    Gateway, GatewayError, Keep, Result, Step,
+    Gateway, Keep, Result, Step,
     shared::{access::Caller, api::DeviceRelay},
 };
 use meh_link::{
@@ -90,8 +92,7 @@ fn start(step: &mut Step, project: ProjectId, device: DeviceId, name: String) ->
     }
     is_still_wanted(step, project)?;
     if !step.settings().devices.contains_key(&device) {
-        let why = "that device was removed, so its new project wasn't added";
-        return Err(GatewayError::Worker(why.into()));
+        return Err(device_was_removed());
     }
     let repository = KnownProject {
         name,
