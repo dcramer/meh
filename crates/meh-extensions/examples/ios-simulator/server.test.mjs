@@ -70,7 +70,9 @@ const decode = (from) => {
 };
 const place = (from) => Object.values(decode(from)).map(Math.round).join();
 const eventOf = (from) => {
-  const { 1: press, 2: swipe, 3: delay, 4: pinch, 9: text } = decode(from);
+  const { 1: press, 2: swipe, 3: delay, 4: pinch, 5: turn, 6: shake, 9: text } = decode(from);
+  if (turn) return `turn ${decode(turn)[1]}`;
+  if (shake) return "shake";
   if (press) {
     const { 1: action, 2: direction = 0 } = decode(press);
     const { 1: touch, 2: button, 3: key } = decode(action);
@@ -317,7 +319,9 @@ const tests = () => {
     const text = await works("open");
     assert.match(text, /^iPhone 17 Pro with iOS 27.3 is on. Its screen is 402 by 874 points.*\nIts ID is ID-0/s);
     assert.deepEqual(states(), ["iPhone 17 Pro (meh, fix-login): Booted"]);
-    assert.deepEqual(said, [{ open: [{ id: "ID-0", title: "iPhone 17 Pro", about: "iOS 27.3" }] }]);
+    const seen = said.map(({ open: [{ buttons, ...its }] }) => ({ ...its, buttons: buttons.map(({ id }) => id).join() }));
+    const its = { id: "ID-0", title: "iPhone 17 Pro", about: "iOS 27.3" };
+    assert.deepEqual(seen, [{ ...its, buttons: "" }, { ...its, buttons: "home,lock,rotate,more" }]);
     assert.ok(existsSync(join(folder, "data/clean-up")));
     await works("open");
     assert.equal(states().length, 1);
@@ -370,6 +374,10 @@ const tests = () => {
   test("it waits for the screen to change before it says what's on it", async () => {
     assert.equal(await works("press", { button: "home" }), 'Button "Safari" at 130,810');
     assert.deepEqual(events().slice(-2), ["down button 1", "up button 1"]);
+    assert.match(await works("press", { button: "rotate" }), /^Its screen is 402 by 874 points now/);
+    assert.equal(events().at(-1), "turn 3");
+    await works("press", { button: "rotate" });
+    assert.equal(events().at(-1), "turn 0");
   });
 
   test("it runs an app and opens a link", async () => {
@@ -491,11 +499,33 @@ const tests = () => {
     assert.match((await call("open", { model: "iPhone 3" })).text, /no iPhone 3. There is: iPhone 16 Pro/);
   });
 
+  test("an agent hears that somebody turned the phone off while it used it", async () => {
+    await works("open");
+    const running = call("run", { url: "toy://off" });
+    await until(() => log().some(({ openurl }) => openurl?.[1] === "toy://off"));
+    tell({ do: "press", button: "more", choice: "off" });
+    const { text, isError } = await running;
+    assert.ok(isError);
+    assert.match(text, /^The phone went off meanwhile/);
+    await until(() => states().every((state) => state.endsWith("Shutdown")));
+  });
+
   test("a phone that a crash left on doesn't count, and is turned off first", async () => {
     changes(folder, "ID-0", "Booted");
     await works("open");
     assert.ok(log().some(({ shutdown }) => shutdown?.[0] === "ID-0"));
     await works("close");
+  });
+
+  test("somebody presses its buttons and turns it off", async () => {
+    await works("open");
+    const presses = await sees(() => tell({ do: "press", button: "lock" }));
+    tell({ do: "press", button: "more", choice: "volume_up" });
+    tell({ do: "press", button: "more", choice: "shake" });
+    await presses("down button 2", "up button 2", "down button 6", "up button 6", "shake");
+    tell({ do: "press", button: "more", choice: "off" });
+    await until(() => said.at(-1).open?.length === 0);
+    await until(() => states().every((state) => state.endsWith("Shutdown")));
   });
 
   test("the same phone comes back, and another model is one more", async () => {

@@ -1,5 +1,6 @@
 mod extensions;
 mod line;
+mod live;
 mod overview;
 mod permissions;
 mod strip;
@@ -326,6 +327,7 @@ impl Shell {
         for closed in self.side.tabs.shows(&self.side.on_screen) {
             self.shut_tab(&closed, window, cx);
         }
+        self.sync_screen(window, cx);
         self.keep_tabs(cx);
         cx.notify();
     }
@@ -844,6 +846,7 @@ impl Shell {
                 let name = name.unwrap_or_default();
                 let screen = cx.new(|cx| Screen::new(link, thread, by, id, name, cx));
                 self.side.screen = Some(screen);
+                self.sync_screen(window, cx);
             }
             Key::Page(_) if self.side.pages.contains_key(&at) => return,
             Key::Block { .. } if self.side.larges.contains_key(&at) => return,
@@ -1262,12 +1265,7 @@ impl Shell {
                 let large = at.as_ref().and_then(|at| self.side.larges.get(at));
                 large.map_or_else(|| div().into_any_element(), Large::render)
             }
-            _ if let Some(Key::Screen { .. }) = &at => div()
-                .size_full()
-                .px(px(12.))
-                .pb(px(12.))
-                .children(self.side.screen.clone())
-                .into_any_element(),
+            _ if let Some(Key::Screen { by, id }) = &at => self.render_screen(by, id, cx),
             (Some(View::Terminal { .. }), _) => self.render_terminal(cx),
             (Some(view), _) => div()
                 .id("tool")

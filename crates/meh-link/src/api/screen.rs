@@ -1,7 +1,7 @@
 use crate::pairing::Bytes;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OnScreen {
     pub by: String,
     pub id: String,
@@ -10,6 +10,26 @@ pub struct OnScreen {
     pub icon: String,
     #[serde(default)]
     pub about: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buttons: Vec<Button>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Button {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub icon: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<Choice>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,5 +117,13 @@ pub enum Input {
     Copy {
         #[serde(default)]
         cut: bool,
+    },
+    Go {
+        to: String,
+    },
+    Press {
+        button: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        choice: Option<String>,
     },
 }

@@ -29,6 +29,8 @@ Agents can open pages with it, click, fill in forms and take screenshots, also o
 page gets a panel beside the conversation, with its title, and you can click and type there too. Use that to sign in to
 something for the agent.
 
+Above the page you can change its address, go back, or reload it. The camera adds a picture of what you see to your message.
+
 - **It runs on the thread's device,** without a window, and goes on with the app closed. It uses the Chrome, Edge, Brave or
   Chromium that's there. Without one, the agent hears that it has to be installed.
 - **Each thread has its own,** signed in to nothing. It has none of your own browser's cookies or passwords, and it's
@@ -52,6 +54,9 @@ only in the desktop app, not on your phone.
 Agents can run your app on a simulated iPhone or iPad with it, tap, type, swipe, and see what's on the screen. The phone
 gets a panel beside the conversation, and you can use it there too: click to tap, drag to swipe.
 
+Above the phone you can go home, lock it or turn it. **More** has volume, a shake and **Turn off**. The camera adds a
+picture of the phone to your message.
+
 - **It needs a Mac with Xcode,** and an iOS to simulate. If one is missing, the agent says which. The Mac doesn't have to be
   the one you're at.
 - **A thread anywhere can use that Mac.** It's tagged `ios-simulator:ready`, so an agent on Linux can start a subthread there.
@@ -65,8 +70,6 @@ gets a panel beside the conversation, and you can use it there too: click to tap
 - **It's a program that runs as you,** outside [the sandbox](#how-one-works) that panels have. What the phone shows can try to
   trick your agent, as a web page can.
 
-The phone doesn't turn on its side yet.
-
 ## Making one
 
 Ask an agent for what you'd like to see beside the conversation, such as:
@@ -74,7 +77,7 @@ Ask an agent for what you'd like to see beside the conversation, such as:
 - "Make me a panel that shows how much of what you changed is tested, from the coverage report."
 - "Make me a panel with the to-dos, debugging and skipped tests you left in your changes, and a button to clean them up."
 
-1. It writes the panel in the thread's folder, and it shows up beside that thread.
+1. It writes the panel in the thread's worktree, and it shows up beside that thread.
 2. It's drawn again with each save. When something breaks, the last one that worked stays up, with what's wrong and the
    line it's on. The agent is told too, and what the panel drew, so it can fix it.
 3. If it brings [tools for agents](/docs/extension-spec/#tools-for-agents), it asks before its program runs. **Let it** shows

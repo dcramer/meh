@@ -625,6 +625,19 @@ impl Shell {
         taken
     }
 
+    pub fn attach_picture(
+        &mut self,
+        picture: &gpui_kit::Image,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = format!("screen.{}", picture.format.extension());
+        let attached = attach_image(name, picture.format, picture.bytes.clone());
+        self.composer.attached.push(attached);
+        self.composer.focus(window, cx);
+        cx.notify();
+    }
+
     fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let options = PathPromptOptions {
             files: true,

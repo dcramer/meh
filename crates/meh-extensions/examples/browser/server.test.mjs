@@ -166,6 +166,27 @@ const tests = () => {
     assert.deepEqual(said.slice(before).filter((it) => "copied" in it), []);
   });
 
+  test("somebody goes places from a page, back, and reloads it", async () => {
+    await call("browser_close");
+    await lists((all) => all.length === 0);
+    looksAt = undefined;
+    const id = await open("zero");
+    const place = (path) => `http://127.0.0.1:${site.address().port}/${path}`;
+    const isAt = (path) => lists((all) => all.length === 1 && all[0].address === place(path) && all[0].title === "ready");
+    for (const path of ["one", "two"]) {
+      use({ do: "go", to: place(path) });
+      const [{ buttons }] = await isAt(path);
+      assert.deepEqual(buttons.map(({ id }) => id), ["back", "reload"]);
+    }
+    use({ do: "go", to: "file:///etc/hosts" }, { do: "press", button: "back" });
+    await isAt("one");
+    click(15);
+    click(46);
+    await titled(id, "one closed");
+    use({ do: "press", button: "reload" });
+    await isAt("one");
+  });
+
   test("closing it ends the browser, and the next page starts one", async () => {
     await call("browser_close");
     await lists((all) => all.length === 0);

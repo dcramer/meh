@@ -1,6 +1,6 @@
 use crate::now_ms;
 use meh_link::{
-    api::{Input, OnScreen, Open, Picture, Sight},
+    api::{Button, Input, OnScreen, Open, Picture, Sight},
     pairing::Bytes,
 };
 use meh_proto::id::ThreadId;
@@ -28,6 +28,9 @@ const LARGEST: u64 = 8 * 1024 * 1024;
 const LONGEST_WORDS: usize = 200;
 const MOST_OPEN: usize = 32;
 const MOST_WAITING: usize = 256;
+const MOST_BUTTONS: usize = 8;
+const MOST_CHOICES: usize = 100;
+const LONGEST_ADDRESS: usize = 4000;
 const ANSWERS_WITHIN: Duration = Duration::from_secs(25);
 const COPIES_WITHIN: Duration = Duration::from_secs(2);
 const STILL_WATCHED: Duration = Duration::from_secs(3);
@@ -65,6 +68,32 @@ struct About {
     icon: String,
     #[serde(default)]
     about: String,
+    #[serde(default)]
+    address: Option<String>,
+    #[serde(default)]
+    buttons: Vec<Button>,
+}
+
+impl About {
+    fn on_screen(self, by: &str) -> OnScreen {
+        let short = |words: String| words.chars().take(LONGEST_WORDS).collect::<String>();
+        let buttons = self.buttons.into_iter().take(MOST_BUTTONS);
+        let buttons = buttons.map(|button| Button {
+            name: short(button.name),
+            icon: short(button.icon),
+            choices: button.choices.into_iter().take(MOST_CHOICES).collect(),
+            ..button
+        });
+        OnScreen {
+            by: by.to_owned(),
+            id: self.id,
+            title: short(self.title),
+            icon: short(self.icon),
+            about: short(self.about),
+            address: self.address.filter(|at| at.len() <= LONGEST_ADDRESS),
+            buttons: buttons.collect(),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -192,7 +221,6 @@ impl All {
         let mut before = std::mem::take(&mut program.open);
         let was: Vec<_> = before.iter().map(|(about, _)| about.clone()).collect();
         let mut seen = HashSet::new();
-        let short = |words: String| words.chars().take(LONGEST_WORDS).collect::<String>();
         for it in listed.into_iter().take(MOST_OPEN) {
             if it.id.is_empty() || it.id.len() > LONGEST_WORDS || !seen.insert(it.id.clone()) {
                 continue;
@@ -200,14 +228,7 @@ impl All {
             let at = before.iter().position(|(about, _)| about.id == it.id);
             let screen = at.map(|at| before.remove(at).1);
             let screen = screen.unwrap_or_else(|| Arc::new(Screen::new(&it.id, to.clone())));
-            let about = OnScreen {
-                by: key.1.clone(),
-                id: it.id,
-                title: short(it.title),
-                icon: short(it.icon),
-                about: short(it.about),
-            };
-            program.open.push((about, screen));
+            program.open.push((it.on_screen(&key.1), screen));
         }
         before.iter().for_each(|(_, closed)| closed.closes());
         if program.open.iter().map(|(about, _)| about).ne(&was) {

@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "files",
-  "description": "Everything in a thread's folder",
+  "description": "Everything in a thread's worktree",
   "extensions": {
     "tools.meh": {
       "api": 1,

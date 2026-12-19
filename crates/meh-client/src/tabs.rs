@@ -425,7 +425,7 @@ mod tests {
             id: id.into(),
             title: title.into(),
             icon: "globe".into(),
-            about: String::new(),
+            ..OnScreen::default()
         };
         let key = |id: &str| Tab::screen(&on(id, "")).key;
         let mut tabs = Tabs::default();

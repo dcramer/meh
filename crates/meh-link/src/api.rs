@@ -36,7 +36,9 @@ pub use github::{GitHub, GitHubRepository};
 pub use order::{Order, What};
 pub use projects::ProjectsThere;
 pub use scope::Scope;
-pub use screen::{Held, Input, MouseButton, MouseIs, OnScreen, Open, Picture, Sight};
+pub use screen::{
+    Button, Choice, Held, Input, MouseButton, MouseIs, OnScreen, Open, Picture, Sight,
+};
 pub use threads::{Hold, Line, ThreadsThere, UnsavedFolder};
 pub use updates::{NewVersion, UpdateThere};
 

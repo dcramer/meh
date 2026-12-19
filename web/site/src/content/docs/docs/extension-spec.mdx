@@ -129,7 +129,7 @@ What it can call. Each returns a promise. When one that reads fails, its error s
 
 Removing the extension removes what it kept and chose, everywhere. Replacing it or turning it off doesn't.
 
-Paths start at the thread's folder. Anything outside it is refused, also through a link, and so is `.git`.
+Paths start at the thread's worktree. Anything outside it is refused, also through a link, and so is `.git`.
 
 **"A click" means it only works in `actions`.** An extension never sends or starts anything by itself. These four happen
 after the action, once the panel is drawn again. If either fails, none of them happens.
@@ -174,7 +174,7 @@ on, and lose them when it's turned off or removed. It never shows up under [Conn
 | `type` | `"stdio"`, for a command. An address goes under Connectors, where people add it themselves |
 | `command`, `args` | 200 characters at most, together. `npx`, `bunx`, `pnpx` and `uvx` need an exact version |
 | **Its own files** | Name each in the command, as `${PLUGIN_ROOT}/server.mjs`. Only those come along, and they count for the 64 KB |
-| **Where it runs** | On the thread's device, in the thread's folder, once for each thread. It starts when an agent first uses one of its tools |
+| **Where it runs** | On the thread's device, in the thread's worktree, once for each thread. It starts when an agent first uses one of its tools |
 | **What its tools are** | meh starts it once to ask, stops it, and remembers them until the extension's files change |
 | **When it stops** | When it ends by itself, and then it starts again with the next tool. Also when the thread is archived, or the extension is turned off, replaced or removed |
 | **When agents get them** | When they start. One that's running has them once it's started again |
@@ -249,10 +249,19 @@ The server connects to the Unix socket at `MEH_SCREEN`. Both sides send JSON, on
 | `{"screen": "a", "picture": "…", "width": 1280, "height": 800}` | A JPEG as base64, of the one with that `id`. The size is the one that clicks are counted in, so the picture itself can be sharper. 8 MB at most |
 | `{"screen": "a", "copied": "…"}` | The answer to `copy`, and `""` if nothing was selected. Without one within 2 seconds, nothing is copied |
 
+Each in `open` can have more:
+
+| | |
+| --- | --- |
+| `address` | For something with an address. The panel gets a field to change it |
+| `buttons` | 8 at most, each with an `id`, a `name` and an `icon`. With `choices`, a list of `id` and `name`, it opens a menu |
+
 What it gets has `screen` too, with the `id` of the one it's about:
 
 | It gets | |
 | --- | --- |
+| `{"do": "press"}` | The `button`, and the `choice` if it has those |
+| `{"do": "go"}` | `to`, an address somebody typed. A port alone arrives as `http://localhost:3000/` |
 | `{"do": "watch"}`, `{"do": "unwatch"}` | Somebody looks at it, or nobody does anymore. Send pictures only in between |
 | `{"do": "next"}` | The last picture arrived, so send the next once something is different. That keeps a slow connection from falling behind |
 | `{"do": "mouse"}` | `is`, which is `down`, `up` or `moved`, with `x`, `y`, `button`, `clicks` and `held` |

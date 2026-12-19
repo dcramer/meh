@@ -319,6 +319,12 @@ const devtools = (url) =>
     };
   });
 
+const BLANK = "about:blank";
+const PRESSES = [
+  { id: "back", name: "Back", icon: "arrow-left" },
+  { id: "reload", name: "Reload", icon: "rotate-cw" },
+];
+
 const quietly = (asked) => asked?.catch(() => {});
 
 const words = (url) => {
@@ -328,8 +334,15 @@ const words = (url) => {
 };
 
 const tell = () => {
-  const open = [...pages.values()].filter(({ url }) => url !== "about:blank");
-  const all = open.map(({ id, title, url }) => ({ id, title: title || words(url), icon: "globe", about: words(url) }));
+  const open = [...pages.values()].filter(({ url }) => url !== BLANK);
+  const all = open.map(({ id, title, url }) => ({
+    id,
+    title: title || words(url),
+    icon: "globe",
+    about: words(url),
+    address: url,
+    buttons: PRESSES,
+  }));
   const now = JSON.stringify(all);
   if (now === shown) return;
   shown = now;
@@ -445,7 +458,7 @@ const start = async () => {
       "--no-default-browser-check",
       "--password-store=basic",
       "--use-mock-keychain",
-      "about:blank",
+      BLANK,
     ],
     { stdio: ["ignore", "ignore", "pipe"] },
   );
@@ -498,6 +511,17 @@ const bits = (held) => {
 const MOUSE = { down: "mousePressed", up: "mouseReleased", moved: "mouseMoved" };
 const BUTTONS = { left: 1, right: 2, middle: 4 };
 
+const goesBack = async (link, page) => {
+  const { currentIndex, entries } = await link.ask("Page.getNavigationHistory", {}, page.session);
+  const to = entries[currentIndex - 1];
+  if (to && to.url !== BLANK) await link.ask("Page.navigateToHistoryEntry", { entryId: to.id }, page.session);
+};
+const presses = {
+  back: goesBack,
+  reload: (link, page) => link.ask("Page.reload", {}, page.session),
+};
+const isWeb = (url) => ["http:", "https:"].includes(URL.parse(url)?.protocol);
+
 const inputs = {
   mouse: ({ is, x, y, button, clicks, held }) => {
     const buttons = is === "up" ? 0 : (BUTTONS[button] ?? 0);
@@ -537,6 +561,10 @@ createInterface({ input: screen }).on("line", (line) => {
     else quietly(link.ask("Page.stopScreencast", {}, page.session));
   } else if (what === "next") {
     next(link, page);
+  } else if (page.isReady && what === "press") {
+    quietly(presses[about.button]?.(link, page));
+  } else if (page.isReady && what === "go") {
+    if (isWeb(about.to)) quietly(link.ask("Page.navigate", { url: about.to }, page.session));
   } else if (page.isReady) {
     for (const [method, params] of inputs[what]?.(about) ?? []) quietly(link.ask(method, params, page.session));
   }
@@ -544,6 +572,7 @@ createInterface({ input: screen }).on("line", (line) => {
 
 const tools = spawn(command, [...args, "--cdp-endpoint", at, "--output-dir", join(data, "output")], {
   stdio: ["pipe", "pipe", "inherit"],
+  env: { npm_config_fetch_retry_mintimeout: "1000", npm_config_fetch_retry_maxtimeout: "5000", ...process.env },
 });
 
 const closeChrome = async () => {

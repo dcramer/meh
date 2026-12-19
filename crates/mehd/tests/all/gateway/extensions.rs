@@ -1,6 +1,6 @@
 use super::*;
 use meh_link::api::{
-    Input, Open, Sight,
+    Button, Input, Open, Sight,
     devices::{FollowNews, GetIndex},
 };
 use meh_proto::{
@@ -210,6 +210,34 @@ async fn each_thing_a_server_has_open_is_a_screen_of_its_own() {
     assert!(ended.all.is_empty());
     remote.calls(thread, "who", Value::Null).await.unwrap();
     assert_eq!(remote.opens(other, 1).await, Open::default());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_has_its_own_buttons_and_address_and_hears_when_they_are_used() {
+    let remote = remote().await;
+    remote.ready().await;
+    change(&remote.app, [kept(Some(package(include_str!("toy.mjs"))))]).await;
+    let thread = remote.start("One").await;
+    remote.serves(thread, true).await;
+    let at = "http://localhost:3000/";
+    let button = json!({"id": "more", "name": "More", "icon": "ellipsis", "choices": [{"id": "off", "name": "Turn off"}]});
+    let show = json!({"jpeg": "one", "title": "a", "address": at, "buttons": [button]});
+    remote.calls(thread, "show", show).await.unwrap();
+    let open = remote.opens(thread, 0).await;
+    let button: Button = serde_json::from_value(button).unwrap();
+    assert_eq!(open.all[0].address.as_deref(), Some(at));
+    assert_eq!(open.all[0].buttons, [button]);
+
+    let press = json!({"do": "press", "button": "more", "choice": "off"});
+    let go = json!({"do": "go", "to": "http://localhost:4000/"});
+    let used = json!({"do": "use_screen", "by": TOY, "id": "a", "inputs": [press, go]});
+    let path = format!("/v1/threads/{thread}");
+    let _: Option<String> = remote.app.post(&path, &used).await.unwrap();
+    let heard = remote.calls(thread, "heard", json!({"what": "go"})).await;
+    assert_eq!(
+        heard.unwrap(),
+        r#"[{"screen":"a","do":"press","button":"more","choice":"off"},{"screen":"a","do":"go","to":"http://localhost:4000/"}]"#
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

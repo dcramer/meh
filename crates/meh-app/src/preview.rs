@@ -159,8 +159,9 @@ pub fn read_url(typed: &str) -> Option<String> {
     if typed.is_empty() {
         return None;
     }
-    if typed.parse::<u16>().is_ok() {
-        return Some(format!("http://localhost:{typed}/"));
+    let (port, path) = typed.split_once('/').unwrap_or((typed, ""));
+    if port.parse::<u16>().is_ok() {
+        return Some(format!("http://localhost:{port}/{path}"));
     }
     if typed.starts_with("http://") || typed.starts_with("https://") {
         return Some(typed.to_owned());
@@ -290,10 +291,9 @@ mod tests {
     #[test]
     fn local_pages_come_through_the_gateway_and_others_do_not() {
         assert_eq!(read_url("5173").as_deref(), Some("http://localhost:5173/"));
-        assert_eq!(
-            read_url("localhost:5173/a").as_deref(),
-            Some("http://localhost:5173/a")
-        );
+        for typed in ["localhost:5173/a", "5173/a"] {
+            assert_eq!(read_url(typed).as_deref(), Some("http://localhost:5173/a"));
+        }
         assert_eq!(
             read_url("example.com").as_deref(),
             Some("https://example.com")

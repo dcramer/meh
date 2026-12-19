@@ -202,8 +202,20 @@ let shown = "[]";
 const screen = connect(MEH_SCREEN);
 const show = (its) => screen.write(`${JSON.stringify(its)}\n`);
 screen.on("error", () => {});
+const choices = (all) => Object.entries(all).map(([id, name]) => ({ id, name }));
+const PRESSES = [
+  { id: "home", name: "Home", icon: "house" },
+  { id: "lock", name: "Lock", icon: "lock" },
+  { id: "rotate", name: "Rotate", icon: "rotate-cw" },
+  {
+    id: "more",
+    name: "More",
+    icon: "ellipsis",
+    choices: choices({ volume_up: "Volume up", volume_down: "Volume down", shake: "Shake", off: "Turn off" }),
+  },
+];
 const tell = () => {
-  const open = phone ? [{ id: phone.id, title: phone.name, about: phone.system }] : [];
+  const open = phone ? [{ id: phone.id, title: phone.name, about: phone.system, buttons: phone.isReady ? PRESSES : [] }] : [];
   const now = JSON.stringify(open);
   if (now === shown) return;
   shown = now;
@@ -222,7 +234,11 @@ const UP = whole(2, 1);
 const touch = (at, which) => message(1, message(1, message(1, point(1, at))), which);
 const key = (code, which) => message(1, message(1, message(3, whole(1, code))), which);
 const button = (code, which) => message(1, message(1, message(2, whole(1, code))), which);
-const BUTTONS = { home: 1, lock: 2 };
+const BUTTONS = { home: 1, lock: 2, volume_up: 6, volume_down: 7 };
+const UPRIGHT = 0;
+const SIDEWAYS = 3;
+const turn = (which) => message(5, whole(1, which));
+const SHAKE = message(6);
 
 let finger;
 const lift = async () => {
@@ -252,7 +268,11 @@ const does = async (...events) => {
 };
 const pressed = (which) => [button(BUTTONS[which], DOWN), button(BUTTONS[which], UP)];
 const HOME = pressed("home");
-const press = (which) => does(...pressed(which));
+const press = async (which) => {
+  if (which !== "rotate") return does(...pressed(which));
+  phone.isTurned = !phone.isTurned;
+  return does(turn(phone.isTurned ? SIDEWAYS : UPRIGHT));
+};
 
 const CODES = {
   Enter: 40,
@@ -477,6 +497,8 @@ createInterface({ input: screen }).on("line", (told) => {
     if (!phone.isReady) return;
     if (phone.isWatched && !phone.stream) watches(phone);
     else if (!phone.isWatched) looksAway(phone);
+  } else if (what === "press") {
+    presses(about);
   } else if (what === "next") {
     phone.wantsNext = true;
     sends();
@@ -712,6 +734,7 @@ const starts = async (wanted) => {
     throw error;
   }
   its.isReady = true;
+  tell();
   if (its.isWatched) watches(its);
 };
 
@@ -736,6 +759,12 @@ const closes = async () => {
 };
 
 let starting;
+const presses = ({ button: which, choice }) => {
+  if (!phone.isReady) return;
+  if (choice === "off") quietly(closes());
+  else if (choice === "shake") quietly(inTurn(() => does(SHAKE)));
+  else if (which === "rotate" || BUTTONS[choice ?? which]) quietly(inTurn(() => press(choice ?? which)));
+};
 const isReady = async () => {
   if (!starting) {
     if (phone) return;
@@ -840,8 +869,11 @@ const tools = {
     },
   },
   press: {
-    ...its("Press a button of the phone. Says what's on the screen after", { button: { enum: Object.keys(BUTTONS) } }, ["button"]),
-    does: ({ button: which }) => acts(() => inTurn(() => press(which))),
+    ...its("Press a button of the phone, or turn it on its side and back. Says what's on the screen after", { button: { enum: [...Object.keys(BUTTONS), "rotate"] } }, ["button"]),
+    does: async ({ button: which }) => {
+      const now = await acts(() => inTurn(() => press(which)));
+      return which === "rotate" ? `Its screen is ${phone.width} by ${phone.height} points now.\n${now}` : now;
+    },
   },
   close: {
     ...its("Turn the phone off once you're done, since it takes gigabytes of memory. What's on it stays", {}),
@@ -865,13 +897,18 @@ const methods = {
   }),
   "tools/call": async ({ name, arguments: about = {} }) => {
     calls += 1;
+    let used;
     try {
       if (!Object.hasOwn(tools, name)) throw new Error(`There's no tool called ${name}.`);
-      if (needsOne(name)) await isReady();
+      if (needsOne(name)) {
+        await isReady();
+        used = phone;
+      }
       const answer = await tools[name].does(about);
       return { content: [typeof answer === "string" ? { type: "text", text: answer } : answer] };
-    } catch (error) {
-      return { content: [{ type: "text", text: error.message }], isError: true };
+    } catch ({ message }) {
+      const text = used && phone !== used ? "The phone went off meanwhile. Use open if you still need it." : message;
+      return { content: [{ type: "text", text }], isError: true };
     } finally {
       calls -= 1;
       lastUsed = Date.now();

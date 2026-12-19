@@ -133,6 +133,7 @@ window, 101 to 126 MB, could be downloaded then. On Ubuntu 23.10 and later it ca
 
 - **Each thing that's open has its own,** with its title and icon. Two pages are two tabs, and there's none called
   "Browser". One simulator is one tab, named after its phone. The server lists what's open, and the app follows that list.
+- **Only an agent opens one.** A person has a browser and a phone already, so a button to open another would be for nothing.
 - **It appears when there's something to see,** and on the overview. It never comes to the front by itself.
 - **Closing it puts it away.** What's in it stays open, since an agent may be using it, and the overview still has it.
 - **You can use it too.** Click and type, and the agent sees that the next time it looks. That's how you sign in to
@@ -279,7 +280,8 @@ is a mouse and keys, and the bridge makes fingers of it:
 | **Paste** | Its clipboard, and then paste |
 | **⌘⇧H, or drag up from the bottom edge** | Home. The keys are those of Apple's Simulator |
 
-Copying works too, over the phone's clipboard. A row of buttons for home and lock is for later.
+Copying works too, over the phone's clipboard. Above the phone are home, lock, turn and more. The bridge says
+which buttons there are, so meh knows none of them.
 
 #### What meh has for it
 

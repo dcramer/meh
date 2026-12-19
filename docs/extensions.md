@@ -516,7 +516,7 @@ Nothing here counts, and nothing asks for you: a device without an SDK isn't a p
 
 The engine and views, trying and keeping one, scopes, programs that bring tools, live screens, and
 [what the gateway keeps and offers](architecture.md#which-extensions-you-have-and-could-add). Browser is one of those, and so is an iOS
-simulator, with `needs` and tags.
+simulator, with `needs` and tags. Each has its own buttons above the picture.
 [extension-views.md](extension-views.md#whats-built) says where each is.
 
 | From here | Becomes |

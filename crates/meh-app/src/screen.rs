@@ -1,7 +1,10 @@
-use crate::{look::look, names::Named as _, ui};
-use gpui_kit::*;
+use crate::{look::look, names::Named as _, preview::read_url, ui};
+use gpui_kit::{
+    component::input::{InputEvent, InputState},
+    *,
+};
 use meh_client::link::Link;
-use meh_link::api::{self, Held, Input, MouseIs, Picture, Sight};
+use meh_link::api::{self, Held, Input, MouseIs, OnScreen, Picture, Sight};
 use meh_proto::id::ThreadId;
 use std::{sync::Arc, time::Duration};
 
@@ -11,6 +14,7 @@ const LINE: Pixels = px(20.);
 const MOST_WAITING: usize = 200;
 
 struct Shown {
+    picture: Arc<Image>,
     image: Arc<RenderImage>,
     size: Size<Pixels>,
 }
@@ -31,6 +35,8 @@ pub struct Screen {
     focus: FocusHandle,
     following: Option<Task<()>>,
     is_slow: bool,
+    address: String,
+    pub field: Option<Entity<InputState>>,
     _slow: Task<()>,
 }
 
@@ -177,6 +183,8 @@ impl Screen {
             focus: cx.focus_handle(),
             following: None,
             is_slow: false,
+            address: String::new(),
+            field: None,
             _slow: cx.spawn(async move |screen, cx| {
                 cx.background_executor().timer(SAYS_IT_STARTS_AFTER).await;
                 let _ = screen.update(cx, |screen, cx| {
@@ -184,6 +192,53 @@ impl Screen {
                     cx.notify();
                 });
             }),
+        }
+    }
+
+    pub fn press(&mut self, button: String, choice: Option<String>, cx: &mut Context<Self>) {
+        self.does(Input::Press { button, choice }, cx);
+    }
+
+    pub fn picture(&self) -> Option<Arc<Image>> {
+        self.shown.as_ref().map(|shown| shown.picture.clone())
+    }
+
+    pub fn is_now(&mut self, its: &OnScreen, window: &mut Window, cx: &mut Context<Self>) {
+        self.name = its.title.clone().into();
+        self.is_at(its.address.as_deref(), window, cx);
+        cx.notify();
+    }
+
+    fn is_at(&mut self, address: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(address) = address else {
+            self.field = None;
+            return;
+        };
+        let is_new = self.field.is_none();
+        let field = self.field.get_or_insert_with(|| {
+            let field =
+                cx.new(|cx| InputState::new(window, cx).placeholder("Open a port or a URL"));
+            let goes = |screen: &mut Self,
+                        field: &Entity<InputState>,
+                        event: &InputEvent,
+                        window: &mut Window,
+                        cx: &mut Context<Self>| {
+                let InputEvent::PressEnter { .. } = event else {
+                    return;
+                };
+                if let Some(to) = read_url(&field.read(cx).value()) {
+                    screen.does(Input::Go { to }, cx);
+                    screen.focus.focus(window, cx);
+                }
+            };
+            cx.subscribe_in(&field, window, goes).detach();
+            field
+        });
+        if is_new || self.address != address {
+            self.address = address.to_owned();
+            field.update(cx, |field, cx| {
+                field.set_value(address.to_owned(), window, cx);
+            });
         }
     }
 
@@ -348,12 +403,16 @@ fn decode(picture: Picture, cx: &App) -> Task<Option<Shown>> {
     let renderer = cx.svg_renderer();
     cx.background_spawn(async move {
         let size = size(px(picture.width as f32), px(picture.height as f32));
-        let image = Image::from_bytes(ImageFormat::Jpeg, picture.jpeg.0);
-        let image = image.to_image_data(renderer);
+        let picture = Arc::new(Image::from_bytes(ImageFormat::Jpeg, picture.jpeg.0));
+        let image = picture.to_image_data(renderer);
         let image = image.inspect_err(|why| tracing::warn!("couldn't draw a screen: {why}"));
         let is_there = size.width > px(0.) && size.height > px(0.);
         let image = image.ok().filter(|_| is_there)?;
-        Some(Shown { image, size })
+        Some(Shown {
+            picture,
+            image,
+            size,
+        })
     })
 }
 

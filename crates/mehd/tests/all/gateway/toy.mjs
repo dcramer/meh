@@ -35,8 +35,8 @@ const has = async (what) => {
 };
 
 const tools = {
-  show: ({ jpeg, title, id = "a" }) => {
-    open.set(id, { id, title });
+  show: ({ jpeg, title, id = "a", ...more }) => {
+    open.set(id, { id, title, ...more });
     send({ open: [...open.values()] });
     send({ screen: id, picture: Buffer.from(jpeg).toString("base64"), width: 1280, height: 800 });
     return process.env.PLUGIN_DATA;
