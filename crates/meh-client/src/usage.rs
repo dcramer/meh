@@ -1,94 +1,94 @@
 use crate::{
     cache::{Cache, Shelf, pack, unpack},
-    link::{Asked, Link},
     project_name, words,
 };
-use meh_link::api::{Index, UsageReport, UsedTurn, for_worker};
-use meh_proto::id::{DeviceId, ProfileId, ThreadId};
-use std::{
-    cmp::Reverse,
-    collections::{BTreeMap, BTreeSet},
+use meh_link::api::{
+    Index,
+    usage::{self, UsageKept},
 };
+use meh_proto::id::{ProfileId, ThreadId};
+use std::{cmp::Reverse, collections::BTreeMap};
 
-const KEPT_DAYS: u64 = 31;
+const DAYS_KEPT: u64 = 31;
 const KEPT_BYTES: u64 = 4 << 20;
 const KEPT: &str = "usage";
 
-pub struct Reports {
+pub struct Statistics {
     shelf: Shelf,
-    by_device: BTreeMap<DeviceId, UsageReport>,
-    asked: BTreeSet<DeviceId>,
+    known: Option<UsageKept>,
+    problem: Option<String>,
+    asked: Option<Asked>,
+    asks: u64,
 }
 
-impl Reports {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Asked(u64);
+
+impl Statistics {
     #[must_use]
     pub fn on_disk(cache: &Cache) -> Self {
         let shelf = cache.shelf(KEPT, KEPT_BYTES);
-        let kept = shelf.get(KEPT).and_then(|kept| unpack(&kept));
+        let known = shelf.get(KEPT).and_then(|kept| unpack(&kept));
         Self {
             shelf,
-            by_device: kept.unwrap_or_default(),
-            asked: BTreeSet::new(),
+            known,
+            problem: None,
+            asked: None,
+            asks: 0,
         }
     }
 
-    pub fn ask(&mut self, index: &Index) -> Vec<DeviceId> {
-        let online = index.workers.iter().filter(|(_, info)| info.online);
-        let online = online.map(|(device, _)| *device);
-        online.filter(|device| self.asked.insert(*device)).collect()
+    pub fn ask(&mut self) -> Option<Asked> {
+        if self.is_asked() {
+            return None;
+        }
+        self.asks += 1;
+        self.asked = Some(Asked(self.asks));
+        self.asked
     }
 
-    pub fn answered(&mut self, index: &Index, device: DeviceId, report: Option<UsageReport>) {
-        let was_asked = self.asked.remove(&device);
-        let Some(report) = report.filter(|_| was_asked) else {
+    pub fn answered(&mut self, asked: Asked, answer: Result<UsageKept, String>) {
+        if self.asked != Some(asked) {
             return;
-        };
-        self.by_device.insert(device, report);
-        self.by_device
-            .retain(|device, _| index.workers.contains_key(device));
-        if let Some(packed) = pack(&self.by_device) {
-            self.shelf.put(KEPT, packed);
+        }
+        self.asked = None;
+        match answer {
+            Ok(known) => {
+                if let Some(packed) = pack(&known) {
+                    self.shelf.put(KEPT, packed);
+                }
+                (self.known, self.problem) = (Some(known), None);
+            }
+            Err(why) => self.problem = Some(why),
         }
     }
 
-    pub fn known<'a>(&'a self, index: &Index) -> Vec<&'a UsageReport> {
-        let known = self.by_device.iter();
-        let known = known.filter(|(device, _)| index.workers.contains_key(device));
-        known.map(|(_, report)| report).collect()
+    pub fn known(&self) -> Option<&UsageKept> {
+        self.known.as_ref()
     }
 
-    pub fn has(&self, device: DeviceId) -> bool {
-        self.by_device.contains_key(&device)
+    pub fn is_asked(&self) -> bool {
+        self.asked.is_some()
     }
 
-    pub fn waits_for_a_first_answer(&self) -> bool {
-        self.asked.iter().any(|device| !self.has(*device))
+    pub fn problem(&self) -> Option<&str> {
+        self.problem.as_deref()
     }
 
     pub fn forget(&mut self) {
-        self.by_device.clear();
-        self.asked.clear();
+        (self.known, self.problem, self.asked) = (None, None, None);
     }
 }
 
-pub fn ask(link: &Link, device: DeviceId) -> Asked<UsageReport> {
-    let since_ms = words::start_of_day(crate::now_ms()).saturating_sub(KEPT_DAYS * words::DAY_MS);
-    let asked = link.ask_worker(device, for_worker::Usage { since_ms });
-    link.ask(async move { Ok(by_day(asked.await?)) })
+pub(crate) fn days_kept(now: u64) -> Vec<u64> {
+    days(now, DAYS_KEPT)
 }
 
-fn by_day(report: UsageReport) -> UsageReport {
-    let mut days: BTreeMap<_, UsedTurn> = BTreeMap::new();
-    for turn in report.turns {
-        let day = words::start_of_day(turn.at_ms);
-        days.entry((day, turn.thread, turn.profile))
-            .and_modify(|day| day.usage.add(&turn.usage))
-            .or_insert(turn);
-    }
-    UsageReport {
-        turns: days.into_values().collect(),
-        ..report
-    }
+fn days(now: u64, most: u64) -> Vec<u64> {
+    let noon = words::start_of_day(now) + words::DAY_MS / 2;
+    let back = (0..most).rev();
+    back.map(|back| words::start_of_day(noon - back * words::DAY_MS))
+        .collect()
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -113,33 +113,24 @@ pub struct Heavy {
     pub tokens: u64,
 }
 
-pub fn used<'a>(
-    index: &Index,
-    turns: impl IntoIterator<Item = &'a UsedTurn>,
-    id: ProfileId,
-    days: u64,
-    now: u64,
-) -> Used {
+pub fn used(index: &Index, kept: &[usage::Used], id: ProfileId, most: u64, now: u64) -> Used {
     const HEAVIEST: usize = 3;
     let mut by_thread: BTreeMap<ThreadId, (u64, String)> = BTreeMap::new();
-    let mut by_day: BTreeMap<u64, u64> = BTreeMap::new();
-    let noon = words::start_of_day(now) + words::DAY_MS / 2;
-    for back in 0..days {
-        by_day.insert(words::start_of_day(noon - back * words::DAY_MS), 0);
-    }
+    let days = days(now, most).into_iter();
+    let mut by_day: BTreeMap<u64, u64> = days.map(|day| (day, 0)).collect();
     let (mut all, mut cost) = (0, None);
-    for turn in turns.into_iter().filter(|turn| turn.profile == id) {
-        let Some(day) = by_day.get_mut(&words::start_of_day(turn.at_ms)) else {
+    for its in kept.iter().filter(|its| its.profile == id) {
+        let Some(day) = by_day.get_mut(&words::start_of_day(its.since_ms)) else {
             continue;
         };
-        let tokens = turn.usage.total();
+        let tokens = its.usage.total();
         *day += tokens;
         all += tokens;
-        if let Some(micros) = turn.usage.cost_micros {
+        if let Some(micros) = its.usage.cost_micros {
             *cost.get_or_insert(0) += micros;
         }
-        let project = || project_name(index, turn.project);
-        let thread = by_thread.entry(turn.thread);
+        let project = || project_name(index, its.project);
+        let thread = by_thread.entry(its.thread);
         thread.or_insert_with(|| (0, project())).0 += tokens;
     }
     let its = index.state.profiles.get(&id);
@@ -195,15 +186,15 @@ mod tests {
         (bench, id)
     }
 
-    fn turn(
+    fn on_a_day(
         bench: &Bench,
         profile: ProfileId,
         thread: ThreadId,
         at_ms: u64,
         input: u64,
-    ) -> UsedTurn {
-        UsedTurn {
-            at_ms,
+    ) -> usage::Used {
+        usage::Used {
+            since_ms: words::start_of_day(at_ms),
             thread,
             project: bench.project,
             profile,
@@ -216,21 +207,21 @@ mod tests {
     }
 
     #[test]
-    fn adds_up_only_its_own_turns() {
+    fn adds_up_only_its_own_and_only_these_days() {
         let (mut bench, id) = bench(Account::Subscription {
             email: None,
             plan: None,
         });
         let other = ProfileId::made_at(2);
         let (a, b) = (bench.thread("Small", |_| {}), bench.thread("Big", |_| {}));
-        let turns = [
-            turn(&bench, id, b, NOW, 500),
-            turn(&bench, id, a, NOW - words::DAY_MS, 20),
-            turn(&bench, id, b, NOW, 100),
-            turn(&bench, other, a, NOW, 9_000),
-            turn(&bench, id, a, NOW - 7 * words::DAY_MS, 70_000),
+        let kept = [
+            on_a_day(&bench, id, b, NOW, 500),
+            on_a_day(&bench, id, a, NOW - words::DAY_MS, 20),
+            on_a_day(&bench, id, b, NOW, 100),
+            on_a_day(&bench, other, a, NOW, 9_000),
+            on_a_day(&bench, id, a, NOW - 7 * words::DAY_MS, 70_000),
         ];
-        let used = used(&bench.index, &turns, id, 7, NOW);
+        let used = used(&bench.index, &kept, id, 7, NOW);
         assert_eq!((used.tokens, used.billed), (620, None));
         let heavy = used.heaviest.iter();
         let heavy: Vec<_> = heavy.map(|it| (it.title.as_str(), it.tokens)).collect();
@@ -241,85 +232,14 @@ mod tests {
     }
 
     #[test]
-    fn a_threads_turns_become_one_a_day_and_add_up_the_same() {
-        let (mut bench, id) = bench(Account::ApiKey {
-            organization: None,
-            ends: "7Q2f".into(),
-        });
-        let (a, b) = (bench.thread("Small", |_| {}), bench.thread("Big", |_| {}));
-        let turns = vec![
-            turn(&bench, id, a, NOW - words::DAY_MS, 20),
-            turn(&bench, id, b, NOW, 500),
-            turn(&bench, id, b, NOW, 100),
-            turn(&bench, id, a, NOW, 3),
-            turn(&bench, ProfileId::made_at(2), b, NOW, 9_000),
-        ];
-        let report = UsageReport {
-            turns: turns.clone(),
-            ..UsageReport::default()
-        };
-        let days = by_day(report).turns;
-        assert_eq!(days.len(), 4);
-        let used = |turns: &[UsedTurn]| used(&bench.index, turns, id, 7, NOW);
-        assert_eq!(used(&days), used(&turns));
-    }
-
-    #[test]
-    fn what_devices_said_is_there_after_a_restart_until_its_forgotten() {
-        let folder = Folder::new();
-        let cache = folder.cache();
-        let (mut bench, id) = bench(Account::Subscription {
+    fn a_deleted_threads_tokens_still_count() {
+        let (bench, id) = bench(Account::Subscription {
             email: None,
             plan: None,
         });
-        let thread = bench.thread("One", |_| {});
-        let device = *bench.index.workers.keys().next().unwrap();
-        bench.index.workers.get_mut(&device).unwrap().online = true;
-        let report = UsageReport {
-            turns: vec![turn(&bench, id, thread, NOW, 5)],
-            ..UsageReport::default()
-        };
-
-        let mut reports = Reports::on_disk(&cache);
-        assert!(reports.ask(&bench.index).contains(&device));
-        assert_eq!(reports.ask(&bench.index), [], "it's asked once at a time");
-        assert!(reports.waits_for_a_first_answer());
-        reports.answered(&bench.index, device, Some(report.clone()));
-        cache.flush();
-
-        let mut again = Reports::on_disk(&cache);
-        assert_eq!(again.known(&bench.index), [&report]);
-        assert!(again.ask(&bench.index).contains(&device));
-        again.answered(&bench.index, device, None);
-        assert_eq!(again.known(&bench.index), [&report], "it couldn't be asked");
-        bench.index.workers.get_mut(&device).unwrap().online = false;
-        assert_eq!(again.known(&bench.index), [&report], "it went offline");
-        bench.index.workers.get_mut(&device).unwrap().online = true;
-
-        assert!(again.ask(&bench.index).contains(&device));
-        again.forget();
-        cache.clear();
-        again.answered(&bench.index, device, Some(report));
-        cache.flush();
-        assert_eq!(again.known(&bench.index), [] as [&UsageReport; 0]);
-        assert_eq!(Reports::on_disk(&cache).known(&bench.index).len(), 0);
-    }
-
-    #[test]
-    fn a_device_that_was_removed_isnt_counted() {
-        let folder = Folder::new();
-        let (mut bench, _) = bench(Account::ApiKey {
-            organization: None,
-            ends: "7Q2f".into(),
-        });
-        let device = *bench.index.workers.keys().next().unwrap();
-        bench.index.workers.get_mut(&device).unwrap().online = true;
-        let mut reports = Reports::on_disk(&folder.cache());
-        reports.ask(&bench.index);
-        reports.answered(&bench.index, device, Some(UsageReport::default()));
-        assert_eq!(reports.known(&bench.index).len(), 1);
-        bench.index.workers.remove(&device);
-        assert_eq!(reports.known(&bench.index).len(), 0);
+        let kept = [on_a_day(&bench, id, ThreadId::made_at(9), NOW, 5)];
+        let used = used(&bench.index, &kept, id, 7, NOW);
+        assert_eq!((used.tokens, used.heaviest), (5, vec![]));
     }
 
     #[test]
@@ -329,11 +249,56 @@ mod tests {
             ends: "7Q2f".into(),
         });
         let thread = bench.thread("One", |_| {});
-        let turns = [
-            turn(&bench, id, thread, NOW, 1),
-            turn(&bench, id, thread, NOW, 1),
+        let kept = [
+            on_a_day(&bench, id, thread, NOW, 1),
+            on_a_day(&bench, id, thread, NOW, 1),
         ];
-        let used = used(&bench.index, &turns, id, 7, NOW);
+        let used = used(&bench.index, &kept, id, 7, NOW);
         assert_eq!(used.billed.as_deref(), Some("$2.00"));
+    }
+
+    #[test]
+    fn every_day_is_there_once_and_in_order() {
+        let days = days_kept(NOW);
+        assert_eq!(days.len() as u64, DAYS_KEPT);
+        assert!(days.is_sorted_by(|one, next| one < next));
+        assert_eq!(days.last(), Some(&words::start_of_day(NOW)));
+    }
+
+    #[test]
+    fn what_the_gateway_said_is_there_after_a_restart_until_its_forgotten() {
+        let folder = Folder::new();
+        let cache = folder.cache();
+        let (mut bench, id) = bench(Account::Subscription {
+            email: None,
+            plan: None,
+        });
+        let thread = bench.thread("One", |_| {});
+        let kept = UsageKept {
+            used: vec![on_a_day(&bench, id, thread, NOW, 5)],
+            ..UsageKept::default()
+        };
+
+        let mut statistics = Statistics::on_disk(&cache);
+        let asked = statistics.ask().unwrap();
+        assert_eq!(statistics.ask(), None, "once at a time");
+        statistics.answered(asked, Ok(kept.clone()));
+        cache.flush();
+
+        let mut again = Statistics::on_disk(&cache);
+        assert_eq!(again.known(), Some(&kept));
+        let asked = again.ask().unwrap();
+        again.answered(asked, Err("it's away".into()));
+        assert_eq!(again.known(), Some(&kept));
+        assert_eq!(again.problem(), Some("it's away"));
+
+        let before = again.ask().unwrap();
+        again.forget();
+        cache.clear();
+        again.ask().unwrap();
+        again.answered(before, Ok(kept));
+        cache.flush();
+        assert_eq!(again.known(), None, "that was another gateway's");
+        assert_eq!(Statistics::on_disk(&cache).known(), None);
     }
 }

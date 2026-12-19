@@ -1,4 +1,4 @@
-use super::notifications::Row;
+use super::{notifications::Row, usage};
 use crate::{
     aside::aside,
     migrate::{MigrateError, Step, migrate},
@@ -30,7 +30,7 @@ pub enum StoreError {
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 7] = [
+const STEPS: [Step; 8] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -82,6 +82,7 @@ const STEPS: [Step; 7] = [
         "UPDATE changes SET slot = substr(slot, 1, length(slot) - length('kept')) || 'gone'
              WHERE slot LIKE 'extension/%/kept' AND json_extract(change, '$.package') IS NULL;",
     ),
+    Step::Sql(usage::TABLES),
 ];
 const STRETCH_MS: i64 = 5 * 60 * 1000;
 const AUDIT_ROWS: i64 = 50_000;
@@ -129,7 +130,7 @@ impl Database {
     }
 }
 
-fn open(path: &Path, synchronous: &str) -> Result<Connection> {
+pub(super) fn open(path: &Path, synchronous: &str) -> Result<Connection> {
     let db = Connection::open(path)?;
     db.busy_timeout(Duration::from_secs(5))?;
     db.pragma_update(None, "journal_mode", "WAL")?;
@@ -137,7 +138,7 @@ fn open(path: &Path, synchronous: &str) -> Result<Connection> {
     Ok(db)
 }
 
-fn id<T: FromStr>(text: &str) -> Result<T> {
+pub(super) fn id<T: FromStr>(text: &str) -> Result<T> {
     text.parse()
         .map_err(|_| StoreError::Unreadable(format!("odd ID {text}")))
 }
@@ -515,7 +516,8 @@ mod tests {
         assert_eq!(
             crate::migrate::tests::shapes(&STEPS),
             [
-                "819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d", "8afb712b", "6ec1e2f3", "6ec1e2f3"
+                "819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d", "8afb712b", "6ec1e2f3", "6ec1e2f3",
+                "5d7af68a"
             ],
             "add a step instead of changing one, and its shape here"
         );

@@ -158,7 +158,10 @@ impl Translator {
                 }
             }
         };
-        outputs.push(Output::Event(EventKind::TurnFinished { end, usage }));
+        outputs.push(Output::Event(EventKind::TurnFinished {
+            end,
+            usage: usage.into(),
+        }));
         outputs
     }
 
@@ -504,7 +507,7 @@ mod tests {
             match last.last() {
                 Some(EventKind::TurnFinished { end, usage }) => {
                     assert_eq!(*end, TurnEnd::Finished);
-                    (usage.input, usage.output, usage.cache_read)
+                    (usage.all.input, usage.all.output, usage.all.cache_read)
                 }
                 other => panic!("{other:?}"),
             }

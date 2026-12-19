@@ -57,7 +57,7 @@ struct Member {
 fn turn_ends(end: TurnEnd) -> EventKind {
     EventKind::TurnFinished {
         end,
-        usage: Usage::default(),
+        usage: Usage::default().into(),
     }
 }
 

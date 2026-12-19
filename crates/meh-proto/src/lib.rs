@@ -13,6 +13,7 @@ pub mod profile;
 pub mod quota;
 pub mod skills;
 pub mod speech;
+pub mod tally;
 pub mod thread;
 pub mod ui;
 pub mod words;

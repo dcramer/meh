@@ -1,4 +1,4 @@
-use crate::{copies::TURNS_AT_FIRST, notifications::PAGE, now_ms};
+use crate::{copies::TURNS_AT_FIRST, notifications::PAGE, now_ms, usage::days_kept};
 use meh_link::{
     answer::Request,
     api::{
@@ -8,7 +8,7 @@ use meh_link::{
         NewestAgent, News, OfferBuilds, Offered, Open, ProjectSource, PutAway, SetSecret, Sight,
         SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeSecrets, TerminalChunk,
         ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, UpdateSkills, WantCode,
-        WhichAgent, WorkerCommand, for_thread, for_worker, order,
+        WhichAgent, WorkerCommand, for_thread, for_worker, order, usage,
     },
     client::{Client, ClientError, Paired},
     icons::sum_of,
@@ -858,6 +858,15 @@ impl Link {
 
     pub fn leave_github(&self) -> Asked<()> {
         self.post("/v1/github/leave".into(), ())
+    }
+
+    pub fn usage(&self) -> Asked<usage::UsageKept> {
+        let client = self.client.clone();
+        self.ask(async move {
+            let path = usage::path(&days_kept(now_ms()));
+            let kept = client.get(&path).await;
+            kept.map_err(|error| name_an_older_gateway(error, client.paired()))
+        })
     }
 
     pub fn repositories(&self) -> Asked<Known<Vec<GitHubRepository>>> {

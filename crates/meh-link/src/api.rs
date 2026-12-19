@@ -4,6 +4,7 @@ pub mod for_thread;
 pub mod for_worker;
 pub mod order;
 pub mod screen;
+pub mod usage;
 
 pub use ask::Ask;
 pub use error::{ErrorCode, Problem};

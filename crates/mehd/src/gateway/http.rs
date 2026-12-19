@@ -24,7 +24,7 @@ use meh_link::{
         GitHubRepository, Index, Linked, MoveGateway, Moved, NewestAgent, News, OLDEST_API,
         OfferBuilds, Offered, PairFinish, PairStart, Problem, Report, SetSecret, Settle, SignIn,
         SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets, TurnPage,
-        UpdateDevices, UpdateSkills, WantCode, WhichAgent, WorkerCommand,
+        UpdateDevices, UpdateSkills, WantCode, WhichAgent, WorkerCommand, usage::UsageKept,
     },
     client::{SYSTEM, USER_AGENT},
     listen::{Guest, Limits, Strangers, encrypt},
@@ -224,6 +224,7 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/threads/{thread}/turns/{at}", get(turn))
         .route("/v1/threads/{thread}/blobs/{blob}", get(blob))
         .route("/v1/search", get(search))
+        .route("/v1/usage", get(usage))
         .route("/v1/workers/{worker}", post(worker))
         .route("/v1/builds", post(offer_builds))
         .route("/v1/builds/{sum}", post(take_build_part))
@@ -392,6 +393,22 @@ async fn audit(
     Query(Limit { limit }): Query<Limit>,
 ) -> Result<Response> {
     Ok(Json(gateway.audited(limit)?).into_response())
+}
+
+#[derive(Deserialize)]
+struct Periods {
+    since: String,
+}
+
+async fn usage(
+    State(gateway): State<Gateway>,
+    _: Caller,
+    Query(Periods { since }): Query<Periods>,
+) -> Result<Json<UsageKept>> {
+    let starts = since.split(',').map(str::parse).collect();
+    let starts: std::result::Result<Vec<u64>, _> = starts;
+    let starts = starts.map_err(|error| GatewayError::Unreadable(error.to_string()))?;
+    gateway.usage(&starts).map(Json)
 }
 
 #[derive(Deserialize)]

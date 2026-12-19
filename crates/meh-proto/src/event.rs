@@ -3,6 +3,7 @@ use crate::{
     content::Block,
     id::{DeviceId, MessageId, ProfileId, QuestionId, SuggestionId, ThreadId, WaitId},
     outline::Skipped,
+    tally::Tally,
 };
 use serde::{Deserialize, Serialize};
 
@@ -109,12 +110,35 @@ impl Usage {
         };
     }
 
+    #[must_use]
+    pub fn since(&self, before: &Self) -> Self {
+        let cost_before = before.cost_micros.unwrap_or(0);
+        Self {
+            input: self.input.saturating_sub(before.input),
+            output: self.output.saturating_sub(before.output),
+            cache_read: self.cache_read.saturating_sub(before.cache_read),
+            cache_write: self.cache_write.saturating_sub(before.cache_write),
+            cost_micros: self
+                .cost_micros
+                .map(|cost| cost.saturating_sub(cost_before)),
+        }
+    }
+
     pub fn includes(&self, other: &Self) -> bool {
         self.input >= other.input
             && self.output >= other.output
             && self.cache_read >= other.cache_read
             && self.cache_write >= other.cache_write
             && self.cost_micros.unwrap_or(0) >= other.cost_micros.unwrap_or(0)
+    }
+}
+
+impl std::iter::Sum for Usage {
+    fn sum<I: Iterator<Item = Self>>(all: I) -> Self {
+        all.fold(Self::default(), |mut sum, usage| {
+            sum.add(&usage);
+            sum
+        })
     }
 }
 
@@ -455,7 +479,8 @@ pub enum EventKind {
     TurnFinished {
         #[serde(flatten)]
         end: TurnEnd,
-        usage: Usage,
+        #[cfg_attr(feature = "typescript", ts(as = "Usage"))]
+        usage: Tally,
     },
     PrChanged {
         pr: PullRequest,

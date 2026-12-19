@@ -15,7 +15,7 @@ use crate::{
 };
 use actor::{Actor, folder::nothing_lost};
 use meh_link::{
-    api::{Finished, TurnPage, UnsavedFolder},
+    api::{Finished, TurnPage, UnsavedFolder, usage::TurnUsed},
     load::usual_turns,
     search::{Hit, Search},
     shared::Setup,
@@ -538,6 +538,17 @@ impl Worker {
 
     pub fn turns(&self, thread: ThreadId) -> Result<Vec<(u64, Usage)>> {
         Ok(self.shared.store.with(|store| store.turns(thread))?)
+    }
+
+    pub fn ledger(&self) -> Result<String> {
+        Ok(self.shared.store.with(|store| store.ledger())?)
+    }
+
+    pub fn used_after(&self, number: u64, limit: usize) -> Result<Vec<TurnUsed>> {
+        Ok(self
+            .shared
+            .store
+            .with(|store| store.used_after(number, limit))?)
     }
 
     pub fn blob(&self, thread: ThreadId, blob: BlobId) -> Result<Option<(String, Vec<u8>)>> {

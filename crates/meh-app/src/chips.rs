@@ -410,9 +410,10 @@ impl Shell {
             return None;
         }
         let now = meh_client::now_ms();
-        let past = hub.usage.known(index);
-        let limits = limits::limits(index, id, &past, now);
-        let spent = limits::spent(&past, id, now);
+        let past = hub.usage.known();
+        let readings = past.and_then(|past| past.readings.get(&id));
+        let limits = limits::limits(index, id, readings.map_or(&[], Vec::as_slice), now);
+        let spent = past.and_then(|past| limits::spent(&past.used, id, now));
         let rows = limits.windows.into_iter().map(|window| {
             div()
                 .flex()

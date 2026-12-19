@@ -310,7 +310,7 @@ mod tests {
             end: TurnEnd::Failed {
                 error: "secret".to_owned(),
             },
-            usage: Usage::default(),
+            usage: Usage::default().into(),
         };
         let own = MessageId::made_at(2);
         let (spans, _) = after(own, vec![said(own, false), failed]);

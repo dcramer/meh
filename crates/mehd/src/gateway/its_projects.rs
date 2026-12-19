@@ -98,7 +98,11 @@ impl Gateway {
                 only_if(!is_known || core.runs_on(worker, news.thread), NOT_ITS_OWN)?;
                 core.may_reach(worker, news.parent)
             }
-            Ask::Pr(_) | Ask::OpenPr(_) | Ask::ChangePr(_) | Ask::GitHubToken(_) => Ok(()),
+            Ask::Pr(_)
+            | Ask::OpenPr(_)
+            | Ask::ChangePr(_)
+            | Ask::GitHubToken(_)
+            | Ask::TurnsUsed(_) => Ok(()),
         }
     }
     fn is_among(&self, its: &[String], names: &[&str]) -> bool {

@@ -21,11 +21,12 @@ use crate::{
 };
 use meh_proto::{
     content::Block,
-    event::{EventKind, Live, ModelChoice, Usage},
+    event::{EventKind, Live, ModelChoice},
     id::{ProfileId, QuestionId, ThreadId},
     profile::{Account, Harness, Model},
     quota::Reading,
     skills::Skill,
+    tally::Tally,
 };
 use serde_json::Value;
 use std::{
@@ -180,7 +181,7 @@ pub struct Launch {
     pub profile: ProfileId,
     pub folder: PathBuf,
     pub resume: Option<String>,
-    pub counted: Usage,
+    pub counted: Tally,
     pub has_no_plans: bool,
     pub choice: ModelChoice,
     pub port: Option<u16>,

@@ -180,7 +180,7 @@ impl Actor {
         if self.local.is_stopping {
             return self.record(EventKind::TurnFinished {
                 end: TurnEnd::Interrupted,
-                usage: Usage::default(),
+                usage: Usage::default().into(),
             });
         }
         self.outlived = self.summary.question.is_some();

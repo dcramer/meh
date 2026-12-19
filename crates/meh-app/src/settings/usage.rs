@@ -24,22 +24,20 @@ const SIDES: f32 = 24.;
 impl Shell {
     pub fn used(&self, id: ProfileId, cx: &App) -> Option<Used> {
         let hub = self.hub.read(cx);
-        let known = hub.usage.known(&hub.index);
-        let turns = known.iter().flat_map(|report| &report.turns);
-        let used = usage::used(&hub.index, turns, id, DAYS, meh_client::now_ms());
-        let may_be_more = used.tokens == 0 && hub.usage.waits_for_a_first_answer();
-        (!known.is_empty() && !may_be_more).then_some(used)
+        let kept = &hub.usage.known()?.used;
+        let now = meh_client::now_ms();
+        Some(usage::used(&hub.index, kept, id, DAYS, now))
     }
 
     pub fn render_used(&self, id: ProfileId, cx: &mut Context<Self>) -> AnyElement {
         let title = format!("Last {DAYS} days");
         let Some(used) = self.used(id, cx) else {
             let row = panel(cx).min_h(px(52.)).id("used");
-            let row = if self.hub.read(cx).usage.waits_for_a_first_answer() {
-                row.child(busy("Asking your devices", cx))
-            } else {
-                let words = "Your devices keep these numbers, and none of them are online.";
-                row.child(ui::quiet(words, cx))
+            let usage = &self.hub.read(cx).usage;
+            let row = match usage.problem() {
+                _ if usage.is_asked() => row.child(busy("Asking your gateway", cx)),
+                Some(why) => row.child(ui::quiet(why.to_owned(), cx)),
+                None => row.child(ui::quiet("Your gateway keeps these numbers.", cx)),
             };
             return section_with(title, div(), [row]);
         };
@@ -57,11 +55,11 @@ impl Shell {
             None => tokens,
         };
         let hub = self.hub.read(cx);
-        let uncounted = hub
-            .index
-            .workers
-            .iter()
-            .filter(|(worker, info)| info.profiles.contains(&id) && !hub.usage.has(**worker));
+        let counted = hub.usage.known().map(|kept| &kept.devices);
+        let is_counted = |worker| counted.is_some_and(|devices| devices.contains(worker));
+        let workers = hub.index.workers.iter();
+        let uncounted =
+            workers.filter(|(worker, info)| info.profiles.contains(&id) && !is_counted(*worker));
         let uncounted: Vec<_> = uncounted.map(|(it, _)| hub.device_name(*it)).collect();
         if !uncounted.is_empty() {
             all = format!("{all}, without {}", words::all(&uncounted));

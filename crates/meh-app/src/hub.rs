@@ -17,7 +17,7 @@ use meh_client::{
     notifications,
     outbox::{self, Outbox},
     reach::Reach,
-    usage::{self, Reports},
+    usage::Statistics,
 };
 use meh_desktop::{
     prefs::{Folder, Prefs},
@@ -83,7 +83,7 @@ pub struct Hub {
     kept_index: Shelf,
     keeping_index: Option<Task<()>>,
     pub copies: Copies,
-    pub usage: Reports,
+    pub usage: Statistics,
     pub(crate) icons: Icons,
     crowd: Option<Crowd>,
     pub status: Status,
@@ -165,7 +165,7 @@ impl Hub {
             board,
             hearing: None,
             copies: Copies::on_disk(COPIES, &cache),
-            usage: Reports::on_disk(&cache),
+            usage: Statistics::on_disk(&cache),
             icons: Icons::default(),
             kept_index: cache.shelf("index", INDEX_BYTES),
             keeping_index: None,
@@ -525,17 +525,18 @@ impl Hub {
         let Some(link) = self.link.clone() else {
             return;
         };
-        for device in self.usage.ask(&self.board.index) {
-            let asked = usage::ask(&link, device);
-            cx.spawn(async move |hub, cx| {
-                let report = asked.await.ok();
-                let _ = hub.update(cx, |hub, cx| {
-                    hub.usage.answered(&hub.board.index, device, report);
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
+        let Some(asked) = self.usage.ask() else {
+            return;
+        };
+        cx.spawn(async move |hub, cx| {
+            let answer = link.usage().await;
+            let _ = hub.update(cx, |hub, cx| {
+                let answer = answer.map_err(|error| hub.why(&error));
+                hub.usage.answered(asked, answer);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn show_kept_index(&mut self) {

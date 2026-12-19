@@ -37,6 +37,19 @@ Today that's [pull requests](/docs/pull-requests/). The rules are the same for w
 - **If the service can't be reached,** you get the last answer, when it's from, and what's wrong.
 - **It slows down before it runs into a limit,** and stops at one until it's over.
 
+## What you used
+
+The gateway keeps the statistics. For each turn it has the thread, project, profile and models, when it began and ended,
+its tokens, and its cost if the agent says one. Codex doesn't. A profile's page in **Settings > Profiles** shows the last
+14 days.
+
+- **It counts each turn once.** A worker writes a turn down as it ends, and sends it until the gateway has it. So turns
+  that ended while the gateway was off arrive later.
+- **It stays.** A thread you delete or a device you remove doesn't change what was used.
+- **It's small:** around 200 bytes for each turn. It moves along when you [change gateways](/docs/moving/).
+
+A turn counts when it ends, so one that's running isn't in there yet.
+
 ## Away from home
 
 Your gateway isn't on the internet, so from elsewhere you need a VPN. We suggest

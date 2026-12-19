@@ -43,6 +43,7 @@ mod skills;
 mod store;
 mod suspending;
 mod tokens;
+mod usage;
 
 pub use builds::folder as builds_folder;
 pub use store::{Audited, StoreError};
@@ -162,6 +163,7 @@ struct Inner {
     certificate: GatewayCertificate,
     challenges: Challenges,
     core: Aside<Core>,
+    usage: usage::Book,
     worker: OnceLock<Worker>,
     updates: OnceLock<Updates>,
     arriving: tokio::sync::Mutex<BTreeMap<String, Arriving>>,
@@ -293,6 +295,7 @@ impl Gateway {
             icons,
         } = elsewhere;
         let store = Store::open(&dir.join("gateway.db"))?;
+        let usage = usage::Book::open(&dir.join("gateway.db"))?;
         let shared = Shared::load(own, store.changes()?)?;
         let mut shared = shared.of_install(store.install()?);
         let certificate = GatewayCertificate::load_or_create(dir)?;
@@ -401,6 +404,7 @@ impl Gateway {
             certificate,
             challenges,
             core: Aside::new(core),
+            usage,
             worker: OnceLock::new(),
             updates: OnceLock::new(),
             arriving: tokio::sync::Mutex::default(),

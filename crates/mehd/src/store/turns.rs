@@ -173,7 +173,7 @@ mod tests {
         };
         let end = EventKind::TurnFinished {
             end: TurnEnd::Finished,
-            usage: Usage::default(),
+            usage: Usage::default().into(),
         };
         [EventKind::TurnStarted, EventKind::Step(step), says, end]
     }
@@ -231,7 +231,7 @@ mod tests {
             let [started, step, says, _] = turn("one");
             let end = EventKind::TurnFinished {
                 end: TurnEnd::Finished,
-                usage: used(output),
+                usage: used(output).into(),
             };
             for kind in [started, step, says, end] {
                 store.append(thread, at_ms, kind).unwrap();

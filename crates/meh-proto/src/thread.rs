@@ -252,7 +252,7 @@ impl Summary {
                     self.unread = Some(event.seq);
                     self.unread_because = None;
                 }
-                self.usage.add(usage);
+                self.usage.add(&usage.all);
             }
             EventKind::PrChanged { pr, .. } => {
                 self.pr = Some(pr.clone());
@@ -440,7 +440,8 @@ mod tests {
             usage: Usage {
                 input: 5,
                 ..Usage::default()
-            },
+            }
+            .into(),
         }
     }
 

@@ -69,7 +69,10 @@ impl Bench {
     fn turn(&mut self, end: TurnEnd) -> &mut Self {
         let usage = Usage::default();
         self.hears(EventKind::TurnStarted)
-            .hears(EventKind::TurnFinished { end, usage })
+            .hears(EventKind::TurnFinished {
+                end,
+                usage: usage.into(),
+            })
     }
 
     fn row(&self) -> &Row {
@@ -195,7 +198,10 @@ fn a_thread_that_works_again_keeps_what_you_havent_read_and_rings_once_for_it() 
     assert_eq!(bench.what(), &Happened::Finished);
     let usage = Usage::default();
     let end = TurnEnd::Finished;
-    bench.hears(EventKind::TurnFinished { end, usage });
+    bench.hears(EventKind::TurnFinished {
+        end,
+        usage: usage.into(),
+    });
     assert!(bench.row().rang);
     let error = "gone".into();
     bench.turn(TurnEnd::Failed { error });

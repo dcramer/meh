@@ -251,7 +251,7 @@ async fn try_with(plan: bool) {
         if let Update::Event { event, .. } = update.await.expect("Codex took too long").unwrap()
             && let EventKind::TurnFinished { end, usage } = event.kind
         {
-            assert!(usage.output > 0);
+            assert!(usage.all.output > 0);
             break end;
         }
     };

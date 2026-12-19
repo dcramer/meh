@@ -127,7 +127,7 @@ impl Traced {
     pub fn saw(&mut self, kind: &EventKind) {
         if let EventKind::TurnFinished { end, usage } = kind {
             if let Some(turn) = self.turn.take() {
-                turn.finish(end, usage);
+                turn.finish(end, &usage.all);
             }
             return;
         }
@@ -451,7 +451,8 @@ mod tests {
                     cache_read: 900,
                     output: 20,
                     ..Usage::default()
-                },
+                }
+                .into(),
             });
         })
     }
@@ -517,7 +518,7 @@ mod tests {
             traced.saw(&says("Done"));
             traced.saw(&EventKind::TurnFinished {
                 end: TurnEnd::Finished,
-                usage: Usage::default(),
+                usage: Usage::default().into(),
             });
         });
         let said = |span: &Recorded, key: &str| {
@@ -552,7 +553,7 @@ mod tests {
             }
             traced.saw(&EventKind::TurnFinished {
                 end: TurnEnd::Finished,
-                usage: Usage::default(),
+                usage: Usage::default().into(),
             });
         });
         let chats = spans.iter().filter(|span| span.op == "gen_ai.chat");
@@ -587,7 +588,7 @@ mod tests {
         };
         let stopped = EventKind::TurnFinished {
             end: TurnEnd::Interrupted,
-            usage: Usage::default(),
+            usage: Usage::default().into(),
         };
         for (kind, outcome) in [
             (cut_off(CutOff::Meh), "restarted"),

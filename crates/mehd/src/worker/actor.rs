@@ -28,6 +28,7 @@ use meh_proto::{
     event::{CutOff, Event, EventKind, Offer, StepStatus, TurnEnd, Usage, WaitEnd},
     gist,
     id::{MessageId, QuestionId, ThreadId},
+    tally::Tally,
     thread::Summary,
     words,
 };
@@ -204,7 +205,7 @@ pub(super) struct Actor {
     rests_at: Option<Instant>,
     has_new_tools: bool,
     writes_at: Option<Instant>,
-    counted_at_its_start: Option<Usage>,
+    counted_at_its_start: Option<Tally>,
 }
 
 impl Actor {
@@ -817,7 +818,7 @@ impl Actor {
         if self.summary.as_stored().running {
             self.record(EventKind::TurnFinished {
                 end,
-                usage: Usage::default(),
+                usage: Usage::default().into(),
             });
         }
         processes::stop_soon(self.thread).await;
@@ -1132,7 +1133,7 @@ impl Actor {
                         (is_new, so_far) = (self.local.session.is_none(), before);
                         self.local.session = Some(running.0.session());
                         self.local.has_no_plans |= is_new;
-                        self.counted_at_its_start = Some(self.local.counted);
+                        self.counted_at_its_start = Some(self.local.counted.clone());
                         self.agent = Some(running);
                         self.has_new_tools = false;
                         self.save();
@@ -1244,7 +1245,7 @@ impl Actor {
             profile: self.summary.profile,
             folder: self.local.worktree.path.clone(),
             resume: self.local.session.clone(),
-            counted: self.local.counted,
+            counted: self.local.counted.clone(),
             has_no_plans: self.local.has_no_plans,
             choice: self.summary.choice.clone(),
             port: self.local.port,
@@ -1258,7 +1259,7 @@ impl Actor {
         self.signed_out();
         self.record(EventKind::TurnFinished {
             end: TurnEnd::Interrupted,
-            usage: Usage::default(),
+            usage: Usage::default().into(),
         });
     }
 
@@ -1390,7 +1391,10 @@ impl Actor {
             error: sentence(&error),
         };
         let usage = Usage::default();
-        let failed = EventKind::TurnFinished { end, usage };
+        let failed = EventKind::TurnFinished {
+            end,
+            usage: usage.into(),
+        };
         self.record_all(first.into_iter().chain([failed]).collect());
     }
 
@@ -1455,7 +1459,7 @@ impl Actor {
                 let had_unread = self.summary.unread.is_some();
                 let has_started = kind == EventKind::TurnStarted;
                 let used = match &kind {
-                    EventKind::TurnFinished { usage, .. } => Some(*usage),
+                    EventKind::TurnFinished { usage, .. } => Some(usage.clone()),
                     _ => None,
                 };
                 if went_well {
@@ -1507,7 +1511,7 @@ impl Actor {
             Some(Output::Session(session)) => {
                 self.local.leave_session();
                 self.local.session = Some(session);
-                self.counted_at_its_start = Some(self.local.counted);
+                self.counted_at_its_start = Some(self.local.counted.clone());
                 self.save();
             }
             Some(Output::HasNoPlans(has_none)) => {

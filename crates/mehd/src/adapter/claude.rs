@@ -8,6 +8,7 @@ use meh_proto::{
     gist,
     id::MessageId,
     quota::Reading,
+    tally::Tally,
 };
 use serde_json::Value;
 use std::{
@@ -37,7 +38,7 @@ pub struct Translator {
     steps: HashMap<String, Step>,
     tasks: BTreeMap<u64, PlanItem>,
     planning: HashMap<String, Value>,
-    total: Usage,
+    total: Tally,
     readings: BTreeMap<String, Reading>,
     full: Option<(String, u64)>,
     signed_out: bool,
@@ -68,7 +69,7 @@ impl Translator {
             steps: HashMap::new(),
             tasks: BTreeMap::new(),
             planning: HashMap::new(),
-            total: Usage::default(),
+            total: Tally::default(),
             readings: BTreeMap::new(),
             full: None,
             signed_out: false,
@@ -89,7 +90,7 @@ impl Translator {
         }
     }
 
-    pub fn going_on(folder: impl Into<PathBuf>, counted: Usage, has_no_plans: bool) -> Self {
+    pub fn going_on(folder: impl Into<PathBuf>, counted: Tally, has_no_plans: bool) -> Self {
         Self {
             total: counted,
             knows_its_plans: has_no_plans,
@@ -225,7 +226,7 @@ impl Translator {
             return vec![];
         }
         session.clone_into(&mut self.session);
-        self.total = Usage::default();
+        self.total = Usage::default().into();
         vec![Output::Session(session.to_owned())]
     }
 
@@ -638,13 +639,13 @@ impl Translator {
         out
     }
 
-    fn count(&mut self, total: Usage) -> Usage {
-        if Usage::default().includes(&total) {
-            return Usage::default();
+    fn count(&mut self, total: Tally) -> Tally {
+        if Usage::default().includes(&total.all) {
+            return Tally::default();
         }
-        let before = std::mem::replace(&mut self.total, total);
-        if total.includes(&before) {
-            since(total, before)
+        let before = std::mem::replace(&mut self.total, total.clone());
+        if total.all.includes(&before.all) {
+            total.since(&before)
         } else {
             total
         }
@@ -700,30 +701,28 @@ fn error_text(result: &Value) -> String {
     }
 }
 
-fn read_total(result: &Value) -> Usage {
-    let mut total = Usage::default();
-    for (_, model) in result["modelUsage"].as_object().into_iter().flatten() {
-        let count = |key: &str| model[key].as_u64().unwrap_or(0);
-        total.input += count("inputTokens");
-        total.output += count("outputTokens");
-        total.cache_read += count("cacheReadInputTokens");
-        total.cache_write += count("cacheCreationInputTokens");
-    }
-    total.cost_micros = result["total_cost_usd"]
-        .as_f64()
-        .map(|usd| (usd * 1e6).round() as u64);
-    total
-}
-
-fn since(total: Usage, before: Usage) -> Usage {
-    Usage {
-        input: total.input.saturating_sub(before.input),
-        output: total.output.saturating_sub(before.output),
-        cache_read: total.cache_read.saturating_sub(before.cache_read),
-        cache_write: total.cache_write.saturating_sub(before.cache_write),
-        cost_micros: total
-            .cost_micros
-            .map(|c| c.saturating_sub(before.cost_micros.unwrap_or(0))),
+fn read_total(result: &Value) -> Tally {
+    let micros = |usd: &Value| usd.as_f64().map(|usd| (usd * 1e6).round() as u64);
+    let models = result["modelUsage"].as_object().into_iter().flatten();
+    let by_model: BTreeMap<_, _> = models
+        .map(|(name, model)| {
+            let count = |key: &str| model[key].as_u64().unwrap_or(0);
+            let usage = Usage {
+                input: count("inputTokens"),
+                output: count("outputTokens"),
+                cache_read: count("cacheReadInputTokens"),
+                cache_write: count("cacheCreationInputTokens"),
+                cost_micros: micros(&model["costUSD"]),
+            };
+            (name.clone(), usage)
+        })
+        .collect();
+    Tally {
+        all: Usage {
+            cost_micros: micros(&result["total_cost_usd"]),
+            ..by_model.values().copied().sum()
+        },
+        by_model,
     }
 }
 
@@ -824,7 +823,11 @@ mod tests {
                     other => format!("{other:?}"),
                 },
                 EventKind::TurnFinished { end, usage } => {
-                    format!("{end:?} {} {}", usage.output, usage.cost_micros.unwrap())
+                    format!(
+                        "{end:?} {} {}",
+                        usage.all.output,
+                        usage.all.cost_micros.unwrap()
+                    )
                 }
                 other => format!("{other:?}"),
             })
@@ -863,12 +866,48 @@ mod tests {
 
         let mut claude = Translator::going_on("/work", counted, true);
         let used = finishes(&mut claude, 137);
-        assert_eq!((used.output, used.cost_micros), (7, Some(70_000)));
+        assert_eq!((used.all.output, used.all.cost_micros), (7, Some(70_000)));
         let nothing = finishes(&mut claude, 0);
-        assert_eq!(nothing.output, 0, "it says nothing when it fails to start");
-        assert_eq!(finishes(&mut claude, 140).output, 3);
-        assert_eq!(finishes(&mut claude, 5).output, 5, "it began at zero again");
-        assert_eq!(finishes(&mut claude, 9).output, 4);
+        assert_eq!(
+            nothing.all.output, 0,
+            "it says nothing when it fails to start"
+        );
+        assert_eq!(finishes(&mut claude, 140).all.output, 3);
+        assert_eq!(
+            finishes(&mut claude, 5).all.output,
+            5,
+            "it began at zero again"
+        );
+        assert_eq!(finishes(&mut claude, 9).all.output, 4);
+        assert!(used.knows_the_models());
+    }
+
+    #[test]
+    fn a_turn_says_what_each_model_used_and_that_adds_up() {
+        let model = |input: u64, cost: f64| json!({"inputTokens": input, "costUSD": cost});
+        let result = |big: Value, small: Value, cost: f64| {
+            json!({"type": "result", "subtype": "success", "total_cost_usd": cost,
+                "modelUsage": {"big": big, "small": small}})
+        };
+        let finishes =
+            |claude: &mut Translator, result: Value| match events(claude.message(&result, NOW))
+                .pop()
+            {
+                Some(EventKind::TurnFinished { usage, .. }) => usage,
+                other => panic!("{other:?}"),
+            };
+        let mut claude = Translator::new("/work");
+        let first = result(model(100, 1.0), model(10, 0.5), 1.5);
+        finishes(&mut claude, first);
+        let second = result(model(103, 1.25), model(10, 0.5), 1.75);
+        let used = finishes(&mut claude, second);
+        let big = Usage {
+            input: 3,
+            cost_micros: Some(250_000),
+            ..Usage::default()
+        };
+        assert_eq!(used.all, big);
+        assert_eq!(used.by_model, BTreeMap::from([("big".to_owned(), big)]));
     }
 
     #[test]
@@ -1051,7 +1090,7 @@ mod tests {
             let result = json!({"type": "result", "subtype": "success",
                 "modelUsage": {"one": {"outputTokens": output}}});
             match events(claude.message(&result, NOW)).pop() {
-                Some(EventKind::TurnFinished { usage, .. }) => usage.output,
+                Some(EventKind::TurnFinished { usage, .. }) => usage.all.output,
                 other => panic!("{other:?}"),
             }
         };
@@ -1183,7 +1222,8 @@ mod tests {
             claude
         };
         assert!(stops(Translator::new("/work")).can_rest());
-        let goes_on = |has_no_plans| Translator::going_on("/work", Usage::default(), has_no_plans);
+        let goes_on =
+            |has_no_plans| Translator::going_on("/work", Usage::default().into(), has_no_plans);
         assert!(stops(goes_on(true)).can_rest());
 
         let mut unknown = goes_on(false);
@@ -1484,7 +1524,10 @@ mod tests {
             error: "Overloaded".into(),
         };
         let usage = Usage::default();
-        let end = |end| EventKind::TurnFinished { end, usage };
+        let end = |end| EventKind::TurnFinished {
+            end,
+            usage: usage.into(),
+        };
         assert_eq!(events(claude.message(&failed(), NOW)), [end(error)]);
 
         claude.begin();

@@ -73,10 +73,12 @@ mod restarting;
 mod search;
 mod settling;
 mod skills;
+mod usage;
 mod work;
 
 struct Echo(mpsc::UnboundedSender<Output>);
 
+const EACH_TURN_USES: u64 = 7;
 const USED_UP: &str = "use up what's left until a moment ago";
 
 const PRINTED: &str = "Exit code 101\ntest result: FAILED. 40 passed; 2 failed";
@@ -134,7 +136,11 @@ impl Agent for Echo {
         } else {
             EventKind::TurnFinished {
                 end: TurnEnd::Finished,
-                usage: Usage::default(),
+                usage: Usage {
+                    output: EACH_TURN_USES,
+                    ..Usage::default()
+                }
+                .into(),
             }
         };
         let all = [Some(EventKind::TurnStarted), ran, Some(said), Some(end)];

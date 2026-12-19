@@ -1,6 +1,7 @@
 use super::{
     Listed, StartThread, ThreadCommand, UsableProfile,
     order::{Commits, Describe, Finished},
+    usage::TurnUsed,
 };
 use crate::{
     answer::{Request, requests},
@@ -49,6 +50,10 @@ requests! {
         ChangePr { pr: PrId, change: PrChange } => Known<PrDetail>;
         #[serde(rename = "github_token")]
         GitHubToken {} => ();
+        TurnsUsed {
+            ledger: String,
+            turns: Vec<TurnUsed>,
+        } => u64;
         Describe;
         Commits;
         Finished;

@@ -7,6 +7,7 @@ use meh_proto::{
     },
     id::MessageId,
     quota::{Reading, window_name},
+    tally::Tally,
 };
 use serde_json::Value;
 use std::{
@@ -47,6 +48,14 @@ impl Tokens {
         }
     }
 
+    fn and(self, more: Self) -> Self {
+        Self {
+            input: self.input + more.input,
+            cached: self.cached + more.cached,
+            output: self.output + more.output,
+        }
+    }
+
     fn since(self, start: Self) -> Self {
         Self {
             input: self.input.saturating_sub(start.input),
@@ -62,6 +71,8 @@ pub struct Translator {
     messages: HashMap<String, MessageId>,
     total: Option<Tokens>,
     turn_start: Option<Tokens>,
+    helpers: HashMap<String, Tokens>,
+    helped: Tokens,
     readings: BTreeMap<(String, String), Reading>,
     pub on_plan: bool,
 }
@@ -84,6 +95,8 @@ impl Translator {
             messages: HashMap::new(),
             total: None,
             turn_start: None,
+            helpers: HashMap::new(),
+            helped: Tokens::default(),
             readings: BTreeMap::new(),
             on_plan: false,
         }
@@ -105,6 +118,14 @@ impl Translator {
                 self.turn_start
                     .get_or_insert(total.since(Tokens::read(&usage["last"])));
                 self.total = Some(total);
+                vec![]
+            }
+            ("thread/tokenUsage/updated", Some(helper)) => {
+                let usage = &params["tokenUsage"];
+                let total = Tokens::read(&usage["total"]);
+                let before = self.helpers.insert(helper.clone(), total);
+                let before = before.unwrap_or_else(|| total.since(Tokens::read(&usage["last"])));
+                self.helped = self.helped.and(total.since(before));
                 vec![]
             }
             ("error", None) if params["willRetry"] == true => {
@@ -201,12 +222,14 @@ impl Translator {
             (Some(total), Some(start)) => total.since(start),
             _ => Tokens::default(),
         };
+        let used = used.and(std::mem::take(&mut self.helped));
         let usage = Usage {
             input: used.input.saturating_sub(used.cached),
             output: used.output,
             cache_read: used.cached,
             ..Usage::default()
         };
+        let usage = Tally::from(usage);
         self.messages.clear();
 
         if turn["status"] == "failed" && is_signed_out(&turn["error"]["codexErrorInfo"]) {
@@ -604,7 +627,7 @@ mod tests {
     fn end_usage(codex: &mut Translator) -> Usage {
         let end = json!({"threadId": "main", "turn": {"status": "completed"}});
         match codex.notification("turn/completed", &end, NOW).remove(0) {
-            Output::Event(EventKind::TurnFinished { usage, .. }) => usage,
+            Output::Event(EventKind::TurnFinished { usage, .. }) => usage.all,
             other => panic!("{other:?}"),
         }
     }
@@ -659,6 +682,30 @@ mod tests {
         );
         let second = end_usage(&mut codex);
         assert_eq!((second.input, second.cache_read, second.output), (50, 0, 1));
+    }
+
+    #[test]
+    fn what_helpers_used_counts_for_the_turn_that_had_them() {
+        let mut codex = codex();
+        let main = json!({"threadId": "main"});
+        let says = |codex: &mut Translator, who: &str, total, last| {
+            let mut used = tokens(total, last);
+            used["threadId"] = who.into();
+            let told = codex.notification("thread/tokenUsage/updated", &used, NOW);
+            assert_eq!(told, []);
+        };
+        codex.notification("turn/started", &main, NOW);
+        says(&mut codex, "main", [100, 40, 10], [100, 40, 10]);
+        says(&mut codex, "helper", [50, 20, 5], [50, 20, 5]);
+        says(&mut codex, "helper", [80, 30, 6], [30, 10, 1]);
+        says(&mut codex, "another", [7, 0, 1], [7, 0, 1]);
+        let first = end_usage(&mut codex);
+        assert_eq!((first.input, first.cache_read, first.output), (117, 70, 17));
+
+        codex.notification("turn/started", &main, NOW);
+        says(&mut codex, "helper", [90, 30, 8], [10, 0, 2]);
+        let second = end_usage(&mut codex);
+        assert_eq!((second.input, second.cache_read, second.output), (10, 0, 2));
     }
 
     fn out_of_room(codex: &mut Translator) -> Vec<Output> {

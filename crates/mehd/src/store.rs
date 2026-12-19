@@ -1,6 +1,8 @@
 mod counted;
 pub mod inbox;
+mod ledger;
 pub mod news;
+mod repaired;
 mod search;
 mod turns;
 
@@ -16,6 +18,7 @@ use meh_proto::{
     content::{Block, Data, INLINE_LIMIT, Size},
     event::{self, Event, EventKind, StepStatus, Suggestion, Usage},
     id::{BlobId, MessageId, ProjectId, QuestionId, ThreadId},
+    tally::Tally,
     thread::{ApplyError, Summary},
 };
 use rusqlite::{
@@ -76,7 +79,7 @@ impl StoreError {
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 8] = [
+const STEPS: [Step; 10] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -108,6 +111,8 @@ const STEPS: [Step; 8] = [
     Step::Code(turns::outline_whats_there),
     Step::Code(counted::count_whats_there),
     Step::Sql(inbox::begin::STEP),
+    Step::Code(repaired::count_each_turn_once),
+    Step::Code(ledger::begin),
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -161,7 +166,7 @@ pub struct Local {
     #[serde(default)]
     pub starts_over: bool,
     #[serde(default)]
-    pub counted: Usage,
+    pub counted: Tally,
     #[serde(default)]
     pub has_no_plans: bool,
 }
@@ -169,7 +174,7 @@ pub struct Local {
 impl Local {
     pub fn leave_session(&mut self) {
         self.session = None;
-        self.counted = Usage::default();
+        self.counted = Tally::default();
     }
 
     pub fn is_dropped(&self, summary: &Summary) -> bool {
@@ -339,6 +344,9 @@ impl Store {
             insert_event(&tx, thread, &event)?;
             search::note(&tx, thread, &event)?;
             turns::note(&tx, thread, &event)?;
+            if matches!(event.kind, EventKind::TurnFinished { .. }) {
+                ledger::note(&tx, thread, &summary, &event)?;
+            }
             events.push(event);
         }
         if let Some(local) = &change.local {
@@ -483,7 +491,7 @@ impl Store {
         for body in rows {
             let event: Event = serde_json::from_str(&body?)?;
             if let EventKind::TurnFinished { usage, .. } = event.kind {
-                turns.push((event.at_ms, usage));
+                turns.push((event.at_ms, usage.all));
             }
         }
         Ok(turns)
@@ -849,7 +857,7 @@ pub mod tests {
             crate::migrate::tests::shapes(&STEPS),
             [
                 "3d826390", "3d826390", "d9e10c28", "d9e10c28", "3a166ab7", "3a166ab7", "3a166ab7",
-                "1d2cacb0"
+                "1d2cacb0", "1d2cacb0", "51b5b416"
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -910,7 +918,7 @@ pub mod tests {
         assert_eq!(store.all().unwrap()[&thread].1.mark(), Mark::Running);
         let end = EventKind::TurnFinished {
             end: TurnEnd::Interrupted,
-            usage: Usage::default(),
+            usage: Usage::default().into(),
         };
         let (event, summary) = store.append(thread, 3, end).unwrap();
         assert_eq!((event.seq, summary.mark()), (3, Mark::Idle));

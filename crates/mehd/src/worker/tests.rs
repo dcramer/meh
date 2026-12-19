@@ -210,7 +210,7 @@ impl Launcher for Fake {
             script.session_began_at = script.heard.len();
         }
         script.titles.push(launch.title);
-        script.counted.push(launch.counted.output);
+        script.counted.push(launch.counted.all.output);
         script.has_no_plans.push(launch.has_no_plans);
         if launch
             .resume
@@ -254,7 +254,7 @@ impl Launcher for Fake {
 fn finished(end: TurnEnd) -> EventKind {
     EventKind::TurnFinished {
         end,
-        usage: Usage::default(),
+        usage: Usage::default().into(),
     }
 }
 
@@ -848,7 +848,7 @@ async fn a_big_picture_reaches_the_agent() {
     bench.started().await;
     bench.fake.say(EventKind::TurnFinished {
         end: TurnEnd::Finished,
-        usage: Usage::default(),
+        usage: Usage::default().into(),
     });
     bench
         .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
@@ -1861,7 +1861,10 @@ async fn an_agent_is_told_what_was_counted_in_its_session_so_far() {
             ..Usage::default()
         };
         let end = TurnEnd::Finished;
-        bench.fake.say(EventKind::TurnFinished { end, usage });
+        bench.fake.say(EventKind::TurnFinished {
+            end,
+            usage: usage.into(),
+        });
         bench.until(is_over).await;
         bench.is_settled().await;
         bench.restart();
@@ -2387,7 +2390,10 @@ async fn an_agent_that_died_goes_on_from_the_total_it_started_with() {
             ..Usage::default()
         };
         let end = TurnEnd::Finished;
-        bench.fake.say(EventKind::TurnFinished { end, usage });
+        bench.fake.say(EventKind::TurnFinished {
+            end,
+            usage: usage.into(),
+        });
         bench.until(is_over).await;
     };
     uses(&mut bench, "two", 100).await;

@@ -7,7 +7,7 @@ in [the docs](../web/site/src/content/docs/docs/index.mdx). This is about where 
 
 | | Decides | Such as |
 | --- | --- | --- |
-| **Gateway** | What's shared, or takes more than one device to know | Who's let in, settings, which worker gets a thread, sign-ins, what other services say, notifications, which device rings |
+| **Gateway** | What's shared, or takes more than one device to know | Who's let in, settings, which worker gets a thread, sign-ins, what other services say, statistics, notifications, which device rings |
 | **Worker** | Everything about its own threads | What a message does, when a turn starts and ends, folders, when a thread is archived |
 | **Client** | What this person sees on this screen, and what belongs to this device | Layout, order, words, drafts, showing the notifications it was sent, its microphone, its window |
 
@@ -80,6 +80,21 @@ The worker says what happened in a thread, and the gateway makes a notification 
 
 There's no way to send one. What you should hear of is something the summary says, so it's right after a restart, and
 reading the thread takes it away. Clients say when they're used, and what was read.
+
+## What was used
+
+Each step has one job, and knows nothing of the others.
+
+| | Where | Does |
+| --- | --- | --- |
+| **`Tally`** | `meh-proto/src/tally.rs` | What was used, in all and by model. An adapter puts one on each `TurnFinished` |
+| **Ledger** | `store/ledger.rs` | A numbered row for each finished turn, written with it. Rows never change, and outlive their thread |
+| **Handing over** | `desk/usage.rs` | Asks the gateway which number it has, and sends what came after. A new gateway gets everything |
+| **`Book`** | `gateway/usage.rs` | Takes each number once, and adds up. It has its own connection, so a long question holds up nothing else |
+| **`Statistics`** | `meh-client/src/usage.rs` | What the gateway last said, on a `Shelf` |
+
+To count something new, add it to the ledger's row. To ask something new, ask the `Book`. An app never adds up what
+devices say themselves.
 
 ## When a turn has to wait
 

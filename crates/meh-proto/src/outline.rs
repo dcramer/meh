@@ -191,7 +191,7 @@ mod tests {
     fn over() -> EventKind {
         EventKind::TurnFinished {
             end: TurnEnd::Finished,
-            usage: Usage::default(),
+            usage: Usage::default().into(),
         }
     }
 

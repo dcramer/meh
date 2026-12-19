@@ -15,6 +15,7 @@ mod prs;
 mod skills;
 mod tags;
 mod trying;
+mod usage;
 mod waits;
 
 use crate::{
@@ -489,6 +490,8 @@ impl Desk {
             self.0.worker.updates(),
             self.0.reports.subscribe(),
         );
+        let (handing_over, gateway) = (self.clone(), out.clone());
+        tokio::spawn(async move { handing_over.hand_over_usage(gateway).await });
         tokio::spawn(async move {
             if let Err(error) = desk.forward(&out, &watched, updates, extra).await {
                 meh_telemetry::report!(error, "stopped reporting to a gateway");
@@ -1757,7 +1760,7 @@ mod tests {
             };
             let finished = EventKind::TurnFinished {
                 end: TurnEnd::Finished,
-                usage: Usage::default(),
+                usage: Usage::default().into(),
             };
             let message = queued.then_some(message);
             let turn = [EventKind::TurnStarted].into_iter().chain(message);

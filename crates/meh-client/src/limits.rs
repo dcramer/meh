@@ -1,5 +1,5 @@
 use crate::words::{self, Room, ago, clock, when};
-use meh_link::api::{Index, UsageReport};
+use meh_link::api::{Index, usage::Used};
 use meh_proto::{
     id::ProfileId,
     profile::{Account, Harness},
@@ -65,16 +65,11 @@ pub struct Limits {
     pub about: String,
 }
 
-pub fn limits(index: &Index, id: ProfileId, past: &[&UsageReport], now: u64) -> Limits {
+pub fn limits(index: &Index, id: ProfileId, past: &[Reading], now: u64) -> Limits {
     let Some(profile) = index.state.profiles.get(&id) else {
         return Limits::default();
     };
     let latest = index.quotas.get(&id).map_or(&[][..], |readings| readings);
-    let past: Vec<&Reading> = past
-        .iter()
-        .filter_map(|report| report.readings.get(&id))
-        .flatten()
-        .collect();
     let about = match &profile.account {
         account if account.pays_per_use() => {
             "Billed for what you use, with no limit of its own.".to_owned()
@@ -95,7 +90,7 @@ pub fn limits(index: &Index, id: ProfileId, past: &[&UsageReport], now: u64) -> 
     };
     Limits {
         windows: latest.iter().map(|reading| window(reading, now)).collect(),
-        pace: latest.iter().find_map(|reading| pace(reading, &past, now)),
+        pace: latest.iter().find_map(|reading| pace(reading, past, now)),
         about,
     }
 }
@@ -161,9 +156,9 @@ pub fn capital(text: &str) -> String {
     })
 }
 
-fn pace(latest: &Reading, past: &[&Reading], now: u64) -> Option<String> {
+fn pace(latest: &Reading, past: &[Reading], now: u64) -> Option<String> {
     let resets = latest.resets_at_ms.filter(|at| *at > now)?;
-    let same = |reading: &&&Reading| {
+    let same = |reading: &&Reading| {
         let near = reading
             .resets_at_ms
             .is_some_and(|at| at.abs_diff(resets) < 5 * MINUTE);
@@ -211,14 +206,13 @@ pub fn meters(readings: &[Reading], now: u64) -> Vec<(String, f64, bool)> {
     general
 }
 
-pub fn spent(past: &[&UsageReport], id: ProfileId, now: u64) -> Option<String> {
+pub fn spent(past: &[Used], id: ProfileId, now: u64) -> Option<String> {
     let month = words::local(now).strftime("%Y-%m").to_string();
     let micros: u64 = past
         .iter()
-        .flat_map(|report| &report.turns)
-        .filter(|turn| turn.profile == id)
-        .filter(|turn| words::local(turn.at_ms).strftime("%Y-%m").to_string() == month)
-        .filter_map(|turn| turn.usage.cost_micros)
+        .filter(|used| used.profile == id)
+        .filter(|used| words::local(used.since_ms).strftime("%Y-%m").to_string() == month)
+        .filter_map(|used| used.usage.cost_micros)
         .sum();
     (micros > 0).then(|| format!("{} this month", words::dollars(micros)))
 }
@@ -296,23 +290,31 @@ mod tests {
         let before = reading("claude", "5-hour", 95.0, NOW - 4 * HOUR, NOW - 3 * HOUR);
         let now = |used| reading("claude", "5-hour", used, NOW, resets);
         assert_eq!(
-            pace(&now(80.0), &[&before, &first], NOW).unwrap(),
+            pace(&now(80.0), &[before.clone(), first.clone()], NOW).unwrap(),
             format!(
                 "At this pace the 5-hour runs out around {}, 80 minutes before it resets.",
                 clock(NOW + 40 * MINUTE)
             )
         );
-        assert_eq!(pace(&now(40.0), &[&first], NOW), None, "on track");
-        assert_eq!(pace(&now(20.0), &[&first], NOW), None, "unused");
+        assert_eq!(
+            pace(&now(40.0), std::slice::from_ref(&first), NOW),
+            None,
+            "on track"
+        );
+        assert_eq!(
+            pace(&now(20.0), std::slice::from_ref(&first), NOW),
+            None,
+            "unused"
+        );
         assert_eq!(pace(&now(80.0), &[], NOW), None, "nothing to go by");
         assert_eq!(
-            pace(&now(80.0), &[&before], NOW),
+            pace(&now(80.0), std::slice::from_ref(&before), NOW),
             None,
             "that was another window"
         );
         let just = reading("claude", "5-hour", 78.0, NOW - MINUTE, resets);
         assert_eq!(
-            pace(&now(80.0), &[&just], NOW),
+            pace(&now(80.0), std::slice::from_ref(&just), NOW),
             None,
             "one turn isn't a pace"
         );

@@ -1,5 +1,5 @@
 use super::{Core, Gateway, Result, following::Wake};
-use crate::now_ms;
+use crate::{log_error, now_ms};
 use meh_link::{
     api::{Listed, News, Report, ThreadCommand, ThreadNews, WorkerInfo, order},
     shared::Op,
@@ -221,6 +221,10 @@ impl Gateway {
     }
 
     fn quota(&self, core: &mut Core, profile: ProfileId, readings: Vec<Reading>) {
+        log_error(
+            "couldn't keep a usage reading",
+            self.0.usage.read(profile, &readings),
+        );
         let held = core.index.quotas.entry(profile).or_default();
         for new in readings {
             match held

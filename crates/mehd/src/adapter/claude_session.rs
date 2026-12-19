@@ -855,7 +855,7 @@ mod tests {
             profile: meh_proto::id::ProfileId::made_at(1),
             folder: "/work".into(),
             resume: None,
-            counted: meh_proto::event::Usage::default(),
+            counted: meh_proto::tally::Tally::default(),
             has_no_plans: false,
             choice: ModelChoice {
                 model: "sonnet".into(),

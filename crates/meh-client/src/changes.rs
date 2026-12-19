@@ -325,7 +325,7 @@ fn archive(summary: &Summary, why: Archived) -> Vec<EventKind> {
         .is_in_a_turn()
         .then(|| EventKind::TurnFinished {
             end: TurnEnd::Interrupted,
-            usage: meh_proto::event::Usage::default(),
+            usage: meh_proto::event::Usage::default().into(),
         });
     stops
         .into_iter()

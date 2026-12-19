@@ -147,7 +147,10 @@ async fn an_agent_that_rested_goes_on_from_all_that_was_counted() {
         output: 100,
         ..Usage::default()
     };
-    bench.fake.say(EventKind::TurnFinished { end, usage });
+    bench.fake.say(EventKind::TurnFinished {
+        end,
+        usage: usage.into(),
+    });
     bench.closes(1).await;
     bench.say_as_a_person(thread, "two").await;
     bench.started().await;
@@ -164,7 +167,8 @@ async fn an_agent_that_dies_after_it_was_cleared_goes_on_from_the_new_session() 
         usage: Usage {
             output,
             ..Usage::default()
-        },
+        }
+        .into(),
     };
     bench.fake.say(ends(100));
     bench.closes(1).await;

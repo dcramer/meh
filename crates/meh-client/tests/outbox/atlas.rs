@@ -71,7 +71,7 @@ impl Agent for Echo {
         }
         let finished = EventKind::TurnFinished {
             end: TurnEnd::Finished,
-            usage: Usage::default(),
+            usage: Usage::default().into(),
         };
         let asked = EventKind::Asked {
             id: QuestionId::made_at(now_ms()),

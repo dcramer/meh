@@ -370,6 +370,21 @@ left out. It streams what each device finds, as it comes in:
 
 Each word has to be there, or be the start of a longer one.
 
+## Usage
+
+`GET /v1/usage?since=1797235200000,1797321600000` is [what was used](/docs/gateway/#what-you-used) in each period you
+name. `since` has the start of each, in order and at most 400. A period lasts until the next one starts, and the last has
+no end. So for days or months in your own time zone, send when they start there.
+
+| Field | |
+| --- | --- |
+| `used` | For each period, thread and profile with a turn that ended in it: `{"since_ms", "thread", "project", "profile", "usage"}`. A period without any isn't listed |
+| `devices` | The devices whose turns are counted. One with an older `mehd` isn't among them |
+| `readings` | How much of each profile's limits was used, at most every 15 minutes, for up to 31 days |
+
+`usage` has `input`, `output`, `cache_read` and `cache_write` in tokens, which don't overlap, and `cost_micros` in
+millionths of a dollar if the agent said what it costs.
+
 ## Settings
 
 `POST /v1/changes` takes a list of signed changes to the shared settings: projects, profiles
@@ -418,7 +433,7 @@ the same goes for the other kinds.
 ## Devices
 
 `POST /v1/workers/{worker}` asks a device for something that isn't about a thread: which
-repositories and accounts it knows, usage, a debug report, adding or removing an agent. The requests are
+repositories and accounts it knows, a debug report, adding or removing an agent. The requests are
 `WorkerCommand` in [`for_worker.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-link/src/api/for_worker.rs), each with what it
 answers.
 
