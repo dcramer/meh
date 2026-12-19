@@ -142,6 +142,7 @@ struct Asked {
 
 struct Held {
     state: State,
+    has_heard_the_state: bool,
     info: WorkerInfo,
     load: Option<Load>,
     checkouts: BTreeMap<ProjectId, PathBuf>,
@@ -237,6 +238,7 @@ impl Desk {
         let (state, checkouts) = (State::default(), worker.setting("checkouts")?);
         let held = Mutex::new(Held {
             state,
+            has_heard_the_state: false,
             info,
             load: None,
             checkouts,
@@ -330,6 +332,11 @@ impl Desk {
 
     pub fn state(&self) -> State {
         self.0.held.lock().unwrap().state.clone()
+    }
+
+    fn heard_state(&self) -> Option<State> {
+        let held = self.0.held.lock().unwrap();
+        held.has_heard_the_state.then(|| held.state.clone())
     }
 
     pub fn report(&self, report: Report) {
@@ -904,6 +911,7 @@ impl Desk {
         }
         self.follow_skills(&state);
         held.state = state;
+        held.has_heard_the_state = true;
         let moved = log_error(
             "couldn't follow where projects went",
             self.follow_projects(&mut held),

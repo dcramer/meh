@@ -85,7 +85,9 @@ impl Desk {
 
     pub(super) async fn tidy_extensions(&self) -> Result<(), WorkerError> {
         self.forget_trials_that_are_over()?;
-        let state = self.state();
+        let Some(state) = self.heard_state() else {
+            return Ok(());
+        };
         let tried = self.0.trials.all_serving();
         let ids = tried.iter().filter_map(|serving| match &serving.source {
             connectors::Source::Extension { id, .. } => Some(&**id),

@@ -608,3 +608,36 @@ async fn a_tried_server_only_runs_once_one_of_its_tools_is_used() {
     assert_eq!(started().len(), 3, "other files have to be asked again");
     assert!(!is_running(&started()[2]));
 }
+
+async fn cleans_up_once(desk: &Desk) {
+    let unused = desk.home().0.join("skills/ready/unused");
+    std::fs::create_dir_all(&unused).unwrap();
+    let tidying = tokio::spawn(desk.clone().tidy());
+    meh_testing::until(async || unused.exists(), |is_there| !is_there).await;
+    tidying.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_deletes_nothing_before_it_knows_which_extensions_there_are() {
+    let remote = remote().await;
+    remote.ready().await;
+    let code = include_str!("toy.mjs");
+    change(&remote.app, [kept(Some(package(code)))]).await;
+    let thread = remote.start("One").await;
+    remote.serves(thread, true).await;
+    let show = json!({"jpeg": "one", "title": "a"});
+    let data = PathBuf::from(remote.calls(thread, "show", show).await.unwrap());
+    let signed_in = data.join("cookies");
+    std::fs::write(&signed_in, "1").unwrap();
+
+    let again = remote.net.desk(remote.worker, "gpu-01");
+    cleans_up_once(&again).await;
+    assert!(signed_in.exists(), "it hasn't heard from the gateway yet");
+
+    cleans_up_once(&remote.desk).await;
+    assert!(signed_in.exists());
+    change(&remote.app, [kept(None)]).await;
+    remote.serves(thread, false).await;
+    cleans_up_once(&remote.desk).await;
+    assert!(!signed_in.exists());
+}
