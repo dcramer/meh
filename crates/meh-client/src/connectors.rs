@@ -11,7 +11,6 @@ use meh_link::{
 use meh_proto::{
     id::{ConnectorId, DeviceId},
     pr::github_repository,
-    profile::Account,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -80,13 +79,7 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
         1 => "Called once this week".to_owned(),
         _ => format!("Called {calls} times this week"),
     };
-    let used = newest.map(|its| match has_agents_that_get_every_definition(index) {
-        true => {
-            let tokens = words::tokens(its.tokens);
-            format!("{called}. About {tokens} tokens in each thread on a ChatGPT plan.")
-        }
-        false => called,
-    });
+    let used = newest.map(|_| called);
     Row {
         id,
         name: connector.name.clone(),
@@ -108,11 +101,6 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
         tools: newest.map(|its| its.tools.clone()).unwrap_or_default(),
         used: used.unwrap_or_default(),
     }
-}
-
-fn has_agents_that_get_every_definition(index: &Index) -> bool {
-    let mut profiles = index.state.profiles.values();
-    profiles.any(|profile| matches!(profile.account, Account::ChatGpt { .. }))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -481,12 +469,9 @@ mod tests {
     use super::*;
     use meh_link::{
         api::{ConnectorSignIn, WorkerInfo},
-        shared::{Op, Profile, Project},
+        shared::{Op, Project},
     };
-    use meh_proto::{
-        id::{ProfileId, ProjectId},
-        profile::Harness,
-    };
+    use meh_proto::id::ProjectId;
 
     fn remote(sign_in: bool) -> McpServer {
         McpServer::Http {
@@ -562,7 +547,7 @@ mod tests {
     }
 
     #[test]
-    fn a_connector_says_who_it_is_and_what_it_costs() {
+    fn a_connector_says_who_it_is_and_how_much_its_used() {
         let (mut index, id) = with(remote(true));
         assert_eq!(rows(&index)[0].wants_sign_in, Some("Not signed in"));
 
@@ -579,21 +564,6 @@ mod tests {
         assert_eq!(row.signed_in.as_deref(), Some("dana@acme.dev"));
         assert_eq!(row.tools, ["find", "make"]);
         assert_eq!(row.used, "Called 41 times this week");
-        let on_a_plan = Profile {
-            name: "Codex".into(),
-            harness: Harness::Codex,
-            account: Account::ChatGpt {
-                id: "a".into(),
-                email: None,
-            },
-            group: None,
-        };
-        let profile = ProfileId::made_at(1);
-        index.state.profiles.insert(profile, on_a_plan);
-        assert_eq!(
-            rows(&index)[0].used,
-            "Called 41 times this week. About 6k tokens in each thread on a ChatGPT plan."
-        );
         assert_eq!(row.wants_sign_in, None);
 
         index.sign_ins.get_mut(&id).unwrap().is_over = true;

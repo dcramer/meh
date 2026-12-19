@@ -73,13 +73,23 @@ pub async fn prepare(
             return Err("Codex didn't say which models it knows".to_owned());
         }
     }
-    for model in listed["models"].as_array_mut().into_iter().flatten() {
-        model["supports_search_tool"] = json!(false);
-    }
+    keep_to_what_a_plan_takes(&mut listed);
     let partial = file.with_extension(format!("{:x}", rand::random::<u32>()));
     std::fs::write(&partial, listed.to_string())
         .and_then(|()| std::fs::rename(&partial, &file))
         .map_err(|e| format!("couldn't save the plan's models: {e}"))
+}
+
+fn keep_to_what_a_plan_takes(listed: &mut Value) {
+    for model in listed["models"].as_array_mut().into_iter().flatten() {
+        if !looks_tools_up_in_its_own_code(model) {
+            model["supports_search_tool"] = json!(false);
+        }
+    }
+}
+
+fn looks_tools_up_in_its_own_code(model: &Value) -> bool {
+    model["tool_mode"] == "code_mode_only" && model["deferred_message_user_tools"] != true
 }
 
 async fn list(plan: &Plan, version: &str) -> Result<Value, String> {
@@ -108,4 +118,33 @@ async fn list(plan: &Plan, version: &str) -> Result<Value, String> {
     }
     let text = reply.text().await.unwrap_or_default();
     Ok(serde_json::from_str(&text).unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_model_that_would_ask_openai_to_search_gets_every_tool() {
+        let mut listed = json!({"models": [
+            {"slug": "in-code", "tool_mode": "code_mode_only", "supports_search_tool": true},
+            {"slug": "asks", "tool_mode": null, "supports_search_tool": true},
+            {"slug": "both", "tool_mode": "code_mode", "supports_search_tool": true},
+            {"slug": "unsaid", "supports_search_tool": true},
+            {"slug": "never", "tool_mode": "code_mode_only", "supports_search_tool": false},
+            {
+                "slug": "asks-to-message",
+                "tool_mode": "code_mode_only",
+                "deferred_message_user_tools": true,
+                "supports_search_tool": true
+            },
+        ]});
+        keep_to_what_a_plan_takes(&mut listed);
+        let models = listed["models"].as_array().unwrap().iter();
+        let looks_up: Vec<_> = models
+            .filter(|model| model["supports_search_tool"] == true)
+            .map(|model| model["slug"].as_str().unwrap())
+            .collect();
+        assert_eq!(looks_up, ["in-code"]);
+    }
 }

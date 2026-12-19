@@ -174,9 +174,9 @@ From the [Sign in with ChatGPT terms](https://openai.com/policies/sign-in-with-c
 | "Obtain express consent before background use" | You start every thread. **Open** for their names, below |
 
 meh starts it [the way OpenAI describes](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server).
-It also turns off `supports_search_tool` in the list of models, because
-[that fails on a plan](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations). The prompts in
-that list stay as they are.
+It also turns off `supports_search_tool` in the list of models for those that would send OpenAI a `tool_search`, because
+[that fails on a plan](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations). Models with
+`code_mode_only` look tools up inside Codex and send none, so they keep it. The prompts in that list stay as they are.
 
 ### Antigravity
 
