@@ -16,6 +16,8 @@ mod place;
 mod real;
 mod running;
 mod search_path;
+#[cfg(target_os = "linux")]
+mod service;
 mod signing_in;
 mod tools;
 

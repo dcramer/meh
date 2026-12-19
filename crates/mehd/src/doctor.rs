@@ -7,7 +7,7 @@ use crate::{
     install, log,
     problem::Exit,
     search_path::{self, Answer},
-    service,
+    service::{self, Starts},
 };
 use meh_link::api::{Diagnosis, OwnSignIn, WorkerInfo};
 use meh_proto::profile::Harness;
@@ -149,6 +149,38 @@ fn about(path: &Answer) -> Check {
     (true, text)
 }
 
+fn about_its_start(starts: Starts) -> Check {
+    let wrong = match starts {
+        Starts::ByItself => return (true, "it starts by itself".to_owned()),
+        Starts::UntilLogout { command } => {
+            format!("it stops when you log out. To keep it running, run: {command}")
+        }
+        Starts::TurnedOff { command } => {
+            format!("its service is turned off, so it won't start by itself. Run: {command}")
+        }
+        Starts::NotSetUp => "meh has no service here, so unless you made your own, it won't start \
+                             by itself. Run: meh start"
+            .to_owned(),
+        Starts::NoManager => {
+            "neither systemd nor launchd runs for this user, so it won't start by \
+                              itself. After each restart, run: meh start"
+                .to_owned()
+        }
+        Starts::Unknown => {
+            let manager = if cfg!(target_os = "macos") {
+                "launchd"
+            } else {
+                "systemd"
+            };
+            format!(
+                "{manager} doesn't answer, so meh can't tell if it starts by itself. Try again: \
+                 meh doctor"
+            )
+        }
+    };
+    (false, wrong)
+}
+
 pub async fn check(home: &Home) -> Vec<Check> {
     let mut checks = vec![];
     let config = match Config::load(home) {
@@ -233,16 +265,9 @@ pub async fn check(home: &Home) -> Vec<Check> {
         }
         _ => {}
     }
-    checks.push(if service::is_installed() {
-        (true, "it starts by itself".to_owned())
-    } else {
-        (
-            false,
-            "it won't start by itself after a restart: there's no systemd or launchd service"
-                .into(),
-        )
-    });
     if config.belongs_to().is_some() {
+        let starts = meh_telemetry::blocking(service::how_it_starts).await;
+        checks.push(about_its_start(starts.unwrap_or(Starts::Unknown)));
         checks.extend(path.iter().map(about));
         let path = path.as_ref().map(|answer| answer.path.as_str());
         checks.extend(tools(&install::programs(home), info, path).await);

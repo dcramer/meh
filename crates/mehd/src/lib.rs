@@ -25,6 +25,7 @@ mod packs;
 mod panels;
 mod panics;
 mod passage;
+mod patience;
 mod pc;
 pub mod ports;
 mod post;

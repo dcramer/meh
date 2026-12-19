@@ -1,5 +1,5 @@
 use super::{Answer, VARIABLE};
-use crate::{home::home_folder, pc, processes, service};
+use crate::{home::home_folder, patience, pc, processes, service};
 use portable_pty::CommandBuilder;
 use serde_json::json;
 use std::{
@@ -14,7 +14,6 @@ use std::{
 
 pub const LIMIT: Duration = Duration::from_secs(10);
 pub const ASKING: &str = "MEH_ASKS_FOR_PATH";
-const ANSWERS_WITHIN: Duration = Duration::from_secs(2);
 const LOOK: Duration = Duration::from_millis(20);
 const LAST_WORDS: Duration = Duration::from_millis(200);
 const ENDS_WITHIN: Duration = Duration::from_millis(500);
@@ -96,12 +95,12 @@ fn given(own: String) -> Given {
     if !is_old && !is_wsl {
         return Given::all_stays(own);
     }
-    let systemds = within(ANSWERS_WITHIN, service::path_from_systemd);
+    let systemds = patience::soon(service::path_from_systemd).flatten();
     if !is_old && systemds.as_ref() != Some(&own) {
         return Given::all_stays(own);
     }
     let systemds = systemds.unwrap_or_else(|| service::PATH_WITHOUT_A_SHELL.to_owned());
-    let windows_adds_its_folders = || within(ANSWERS_WITHIN, pc::path_of_a_new_session);
+    let windows_adds_its_folders = || patience::soon(pc::path_of_a_new_session).flatten();
     match is_wsl.then(windows_adds_its_folders).flatten() {
         Some(session) => Given {
             path: with_what_it_lacks(&session, &systemds),
@@ -109,15 +108,6 @@ fn given(own: String) -> Given {
         },
         None => Given::all_stays(systemds),
     }
-}
-
-fn within<T: Send + 'static>(
-    limit: Duration,
-    ask: impl FnOnce() -> Option<T> + Send + 'static,
-) -> Option<T> {
-    let (tell, told) = mpsc::channel();
-    std::thread::spawn(move || tell.send(ask()));
-    told.recv_timeout(limit).ok().flatten()
 }
 
 struct Question {

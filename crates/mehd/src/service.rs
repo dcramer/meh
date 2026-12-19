@@ -1,6 +1,6 @@
 use crate::{
     home::{Home, home_folder},
-    log, pc,
+    log, patience, pc,
 };
 use std::{
     fs, io,
@@ -12,13 +12,24 @@ use std::{
 };
 
 pub const LABEL: &str = "tools.meh.mehd";
+const TO_LINGER: &str = "sudo loginctl enable-linger $USER";
 const SECONDS_TO_STOP: u64 = 20;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Started {
     Service,
-    UntilLogout { command: String },
+    UntilLogout { command: &'static str },
     ByItself,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Starts {
+    ByItself,
+    UntilLogout { command: &'static str },
+    TurnedOff { command: String },
+    NotSetUp,
+    NoManager,
+    Unknown,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -35,12 +46,24 @@ fn manager() -> Manager {
         }
         return Manager::None;
     }
-    let running = ok(Command::new("systemctl").args(["--user", "show-environment"]));
+    let running = ok(users_systemctl().arg("show-environment"));
     if running {
         Manager::Systemd
     } else {
         Manager::None
     }
+}
+
+fn users_systemctl() -> Command {
+    let mut command = Command::new("systemctl");
+    command.arg("--user");
+    let its_own = user_id().map(|id| Path::new("/run/user").join(id));
+    if let Some(folder) = its_own.ok().filter(|folder| folder.is_dir()) {
+        command
+            .env("XDG_RUNTIME_DIR", folder)
+            .env_remove("DBUS_SESSION_BUS_ADDRESS");
+    }
+    command
 }
 
 fn ok(command: &mut Command) -> bool {
@@ -144,8 +167,8 @@ pub const PATH_WITHOUT_A_SHELL: &str = if cfg!(target_os = "macos") {
 };
 
 pub fn path_from_systemd() -> Option<String> {
-    let asked = Command::new("systemctl")
-        .args(["--user", "show-environment"])
+    let asked = users_systemctl()
+        .arg("show-environment")
         .stdin(Stdio::null())
         .output();
     path_in(&String::from_utf8_lossy(&asked.ok()?.stdout))
@@ -190,6 +213,8 @@ pub fn start(program: &Path, home: &Home) -> io::Result<Started> {
             let domain = launchd_domain()?;
             let file = file(manager).unwrap_or_default();
             unload(&domain)?;
+            let service = format!("{domain}/{LABEL}");
+            let _ = run(Command::new("launchctl").args(["enable", &service]));
             run(Command::new("launchctl")
                 .arg("bootstrap")
                 .arg(domain)
@@ -197,16 +222,14 @@ pub fn start(program: &Path, home: &Home) -> io::Result<Started> {
             Ok(Started::Service)
         }
         Manager::Systemd => {
-            let systemctl = |args: &[&str]| run(Command::new("systemctl").arg("--user").args(args));
+            let systemctl = |args: &[&str]| run(users_systemctl().args(args));
             systemctl(&["daemon-reload"])?;
             systemctl(&["enable", "mehd.service"])?;
             systemctl(&["restart", "mehd.service"])?;
-            if ok(Command::new("loginctl").arg("enable-linger")) {
+            if ok(Command::new("loginctl").arg("enable-linger")) || lingers() {
                 return Ok(Started::Service);
             }
-            Ok(Started::UntilLogout {
-                command: to_linger(),
-            })
+            Ok(Started::UntilLogout { command: TO_LINGER })
         }
         Manager::None => {
             stop_loose(home);
@@ -233,8 +256,7 @@ pub fn remove(home: &Home) -> io::Result<()> {
             unload(&launchd_domain()?)?;
         }
         Manager::Systemd => {
-            let _ =
-                run(Command::new("systemctl").args(["--user", "disable", "--now", "mehd.service"]));
+            let _ = run(users_systemctl().args(["disable", "--now", "mehd.service"]));
         }
         Manager::None => {}
     }
@@ -243,7 +265,7 @@ pub fn remove(home: &Home) -> io::Result<()> {
         fs::remove_file(file)?;
     }
     if manager == Manager::Systemd {
-        let _ = run(Command::new("systemctl").args(["--user", "daemon-reload"]));
+        let _ = run(users_systemctl().arg("daemon-reload"));
     }
     Ok(())
 }
@@ -252,36 +274,85 @@ pub fn to_stay_on() -> Option<String> {
     if cfg!(target_os = "macos") || pc::is_wsl() {
         return None;
     }
-    let lingers = || {
-        let asked = Command::new("loginctl")
-            .args(["show-user", &user_name(), "--property=Linger"])
-            .output();
-        asked.is_ok_and(|asked| asked.stdout.starts_with(b"Linger=yes"))
-    };
-    match manager() {
-        Manager::Launchd => None,
-        Manager::Systemd if !is_installed() || lingers() => None,
-        Manager::Systemd => Some(format!(
-            "It stops when you log out there. To keep it running, run: {}",
-            to_linger()
+    match how_it_starts() {
+        Starts::UntilLogout { command } => Some(format!(
+            "It stops when you log out there. To keep it running, run: {command}"
         )),
-        Manager::None => Some(
+        Starts::NoManager => Some(
             "There's no systemd, so mehd doesn't start by itself. After each restart, run this there: meh start"
                 .to_owned(),
         ),
+        Starts::TurnedOff { command } => Some(format!(
+            "Its service is turned off, so it doesn't start by itself. To turn it on, run this there: {command}"
+        )),
+        Starts::ByItself | Starts::NotSetUp | Starts::Unknown => None,
     }
 }
 
+pub fn how_it_starts() -> Starts {
+    ask_how_it_starts().unwrap_or(Starts::Unknown)
+}
+
+fn ask_how_it_starts() -> Option<Starts> {
+    let manager = patience::soon(manager)?;
+    let has_a_file = file(manager).is_some_and(|file| file.exists());
+    Some(match manager {
+        Manager::None => Starts::NoManager,
+        Manager::Launchd if !has_a_file => Starts::NotSetUp,
+        Manager::Launchd => {
+            let domain = launchd_domain().ok()?;
+            let command = format!("launchctl enable {domain}/{LABEL}");
+            let ask = move || said(Command::new("launchctl").args(["print-disabled", &domain]));
+            let says = patience::soon(ask).filter(|says| !says.is_empty())?;
+            if is_disabled_in(&says) {
+                Starts::TurnedOff { command }
+            } else {
+                Starts::ByItself
+            }
+        }
+        Manager::Systemd => {
+            let ask = || said(users_systemctl().args(["is-enabled", "mehd.service"]));
+            let turned_off = |command: &str| Starts::TurnedOff {
+                command: command.to_owned(),
+            };
+            match patience::soon(ask)?.trim() {
+                "enabled" if pc::is_wsl() || patience::soon(lingers)? => Starts::ByItself,
+                "enabled" => Starts::UntilLogout { command: TO_LINGER },
+                "disabled" | "enabled-runtime" | "linked" | "linked-runtime" => {
+                    turned_off("systemctl --user enable mehd.service")
+                }
+                "masked" => turned_off("systemctl --user unmask mehd.service && meh start"),
+                "" if has_a_file => return None,
+                _ => Starts::NotSetUp,
+            }
+        }
+    })
+}
+
+fn is_disabled_in(launchd_says: &str) -> bool {
+    let name = format!("\"{LABEL}\"");
+    let mut services = launchd_says
+        .lines()
+        .filter_map(|line| line.split_once("=>"));
+    services
+        .any(|(service, is)| service.trim() == name && ["disabled", "true"].contains(&is.trim()))
+}
+
+fn said(command: &mut Command) -> String {
+    let output = command.stdin(Stdio::null()).output();
+    output.map_or_else(
+        |_| String::new(),
+        |output| String::from_utf8_lossy(&output.stdout).into_owned(),
+    )
+}
+
+fn lingers() -> bool {
+    let asked = ["show-user", &user_name(), "--property=Linger"];
+    said(Command::new("loginctl").args(asked)).trim() == "Linger=yes"
+}
+
 fn user_name() -> String {
-    std::env::var("USER").unwrap_or_default()
-}
-
-fn to_linger() -> String {
-    format!("sudo loginctl enable-linger {}", user_name())
-}
-
-pub fn is_installed() -> bool {
-    file(manager()).is_some_and(|file| file.exists())
+    said(Command::new("id").arg("-un")).trim().to_owned()
 }
 
 fn unload(domain: &str) -> io::Result<()> {
@@ -396,6 +467,21 @@ mod tests {
             "{plist}"
         );
         assert!(!unit.contains("PATH=") && !plist.contains("PATH"));
+    }
+
+    #[test]
+    fn a_service_turned_off_in_launchd_is_noticed() {
+        let says = |is: &str| {
+            format!(
+                "disabled services = {{\n\t\"com.acme.sync\" => disabled\n\
+                 \t\"tools.meh.mehd\" => {is}\n}}\n"
+            )
+        };
+        assert!(is_disabled_in(&says("disabled")));
+        assert!(is_disabled_in(&says("true")));
+        assert!(!is_disabled_in(&says("enabled")));
+        assert!(!is_disabled_in(&says("false")));
+        assert!(!is_disabled_in("\t\"com.acme.sync\" => disabled\n"));
     }
 
     #[test]
