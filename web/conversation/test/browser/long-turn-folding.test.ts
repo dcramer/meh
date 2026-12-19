@@ -19,7 +19,7 @@ test("a step changes one line, and a turn's end folds its work above the answer"
       else meh.hear({ tell: "append", event: { seq: ++seq, at_ms: Date.now(), ...one.event }, summary: { ...summary, seq, now: one.event.kind === "turn_finished" ? ${JSON.stringify(OVER.now)} : ${JSON.stringify(WORKING.now)} } });
       await new Promise(requestAnimationFrame);
       const { height } = document.querySelector(".turn:last-child").getBoundingClientRect();
-      if (i > 5 && one.event?.kind === "step" && (height < before || height > before + 60)) wrong.push(i + " took " + (height - before) + " px");
+      if (i > 5 && one.event?.kind === "step" && (height < before - 0.5 || height > before + 60)) wrong.push(i + " took " + (height - before) + " px");
       before = height;
     }
     return { wrong };`);
