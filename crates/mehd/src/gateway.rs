@@ -444,6 +444,7 @@ impl Gateway {
         let gateway = Self(inner);
         gateway.settle_skills(&mut gateway.core());
         gateway.make_room_for_chats(&mut gateway.core())?;
+        gateway.show_sign_ins(&mut gateway.core());
         gateway.show_icons(&mut gateway.core());
         Ok(gateway)
     }

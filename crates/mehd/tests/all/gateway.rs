@@ -2899,6 +2899,28 @@ pub async fn sign_in_to(app: &Client, id: ConnectorId) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_connector_is_still_signed_in_to_after_the_gateway_restarts() {
+    let tracker = tracker::Tracker::start().await;
+    let remote = remote_in(Net::new().await).await;
+    let (gateway, app) = (&remote.net.gateway, &remote.app);
+    let id = ConnectorId::made_at(1);
+    let server = McpServer::Http {
+        url: format!("{}/mcp", tracker.at),
+        secrets: Default::default(),
+        sign_in: true,
+    };
+    let name = "Tracker".to_owned();
+    change(app, [Op::Connector { id, name, server }]).await;
+    sign_in_to(app, id).await;
+    let before = gateway.index().sign_ins;
+    assert!(before.get(&id).is_some_and(|its| !its.is_over));
+
+    let (own, key) = (gateway.id(), gateway.key().clone());
+    let again = Gateway::open(gateway.folder(), own, key, "atlas").unwrap();
+    assert_eq!(again.index().sign_ins, before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     let tracker = tracker::Tracker::start().await;
     let remote = remote_in(Net::new().await).await;
