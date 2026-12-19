@@ -1,5 +1,4 @@
-use super::{Actor, CLOSES_WITHIN};
-use crate::processes;
+use super::Actor;
 use tokio::time::Instant;
 
 impl Actor {
@@ -11,7 +10,7 @@ impl Actor {
             || !summary.wake_ups.is_empty();
         let has_more_coming =
             !self.handed.is_empty() || self.waiting.is_some() || self.unsaved.is_some();
-        self.agent.is_some() && !is_at_work && !has_more_coming
+        self.process.is_running() && !is_at_work && !has_more_coming
     }
 
     pub(super) fn when_to_rest(&mut self) -> Option<Instant> {
@@ -26,15 +25,15 @@ impl Actor {
 
     pub(super) async fn rest(&mut self) {
         self.rests_at = None;
-        let Some((agent, outputs)) = &self.agent else {
+        let Some(agent) = self.process.agent() else {
             return;
         };
-        if !outputs.is_empty() || !agent.can_rest() {
+        if self.process.has_said_more() || !agent.can_rest() {
             return;
         }
         self.close_agent().await;
         self.catch_up().await;
-        if self.agent.is_some() {
+        if self.process.is_running() {
             self.agent_was_cut_off(None);
         }
         tracing::info!("gen_ai.conversation.id" = %self.thread, "stopped an idle agent");
@@ -42,22 +41,11 @@ impl Actor {
 
     pub(super) fn agent_is_outdated(&self) -> bool {
         let has_more = !self.summary.background.is_empty() || !self.summary.wake_ups.is_empty();
-        let agent = self.agent.as_ref().filter(|_| !has_more);
-        agent.is_some_and(|(agent, outputs)| {
-            let is_old = self.has_new_tools || agent.is_outdated();
-            is_old && outputs.is_empty() && agent.can_make_way()
-        })
+        !has_more && self.process.is_outdated()
     }
 
     pub(super) async fn close_agent(&mut self) {
-        let Some((agent, _)) = &mut self.agent else {
-            return;
-        };
-        processes::remember_whose_is_what().await;
-        let closed = tokio::time::timeout(CLOSES_WITHIN, agent.close()).await;
-        if matches!(closed, Ok(Ok(()))) {
-            self.counted_at_its_start = None;
-        } else {
+        if !self.process.close().await {
             tracing::warn!("gen_ai.conversation.id" = %self.thread, "an agent didn't close");
         }
     }

@@ -364,6 +364,29 @@ test('a thread only has one Claude Code: the next one starts once the one before
   assert.deepEqual(said.slice(0, 4), ['1 started', '2 started', '1 closed', '3 started']);
 });
 
+test('a start that is stopped before Claude Code runs never runs it', async () => {
+  const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], {
+    env: { PATH: process.env.PATH },
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  const tell = (message) => sidecar.stdin.write(JSON.stringify(message) + '\n');
+  const start = (run) => tell({ id: run, method: 'start', params: { run, thread: 'one', claude_code, resume: 'stays', as_it_is: true } });
+  start(1);
+  const said = [];
+  for await (const line of createInterface({ input: sidecar.stdout })) {
+    const { id, method, params, error } = JSON.parse(line);
+    if (!method && !id) continue;
+    said.push(method ? `${params.run} ${method}` : `${id} ${error?.message ?? 'started'}`);
+    if (said.length === 1) {
+      start(2);
+      tell({ method: 'stop', params: { run: 2 } });
+    }
+    if (said.at(-1).startsWith('2 ')) start(3);
+    if (said.at(-1).startsWith('3 ')) sidecar.stdin.end();
+  }
+  assert.deepEqual(said, ['1 started', '1 closed', '2 that thread is not running', '3 started']);
+});
+
 test('what Claude Code goes on with by itself is told, also what it only kept on disk', async () => {
   const [a, b, c] = ['a', 'b', 'c'].map((id) => ({ id, prompt: id }));
   put('repo/.claude/scheduled_tasks.json', JSON.stringify({ tasks: [b, c] }));

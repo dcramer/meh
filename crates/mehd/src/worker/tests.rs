@@ -7,6 +7,7 @@ use super::{
         folder::{CLEANUP_LIMIT, SETUP_LIMIT},
         handing::{MOST_NOTED, NOBODY_ASKED},
         inbox::MOST_WAKES,
+        process::STARTS_WITHIN,
         starting_over::{MOST_DONE, MOST_SAID},
     },
     *,
@@ -28,10 +29,13 @@ use meh_proto::{
     extension::Notes,
     profile::Harness,
     skills::Skill,
-    thread::Mark,
+    thread::{Doing, Mark},
 };
 use meh_testing::passes;
-use std::{collections::BTreeMap, path::Path, process::Command as Process, time::Duration};
+use std::{
+    collections::BTreeMap, path::Path, process::Command as Process, sync::PoisonError,
+    time::Duration,
+};
 
 mod cleaning;
 mod histories;
@@ -39,6 +43,7 @@ mod holds;
 mod news;
 mod older;
 mod resting;
+mod starting;
 mod stories;
 
 fn waits_for_you() -> String {
@@ -68,6 +73,8 @@ struct Script {
     is_outdated: bool,
     closes_after: Option<Arc<tokio::sync::Notify>>,
     starts_after: Option<Arc<tokio::sync::Notify>>,
+    starting: usize,
+    dies_at_once: bool,
     is_slow: bool,
     has_no_plans: Vec<bool>,
     longest: Option<usize>,
@@ -124,6 +131,22 @@ struct Fake(Arc<Mutex<Script>>);
 struct FakeAgent {
     fake: Fake,
     session: String,
+}
+
+struct Starting(Fake);
+
+impl Starting {
+    fn new(fake: &Fake) -> Self {
+        fake.0.lock().unwrap().starting += 1;
+        Self(fake.clone())
+    }
+}
+
+impl Drop for Starting {
+    fn drop(&mut self) {
+        let script = self.0.0.lock();
+        script.unwrap_or_else(PoisonError::into_inner).starting -= 1;
+    }
 }
 
 impl std::ops::Deref for FakeAgent {
@@ -407,16 +430,18 @@ impl Launcher for Fake {
         {
             return Box::pin(async { Err(NotStarted::SessionGone) });
         }
-        if script.broken {
-            return Box::pin(async { Err("Codex isn't signed in here".to_owned().into()) });
-        }
-        if script.signed_out {
-            return Box::pin(async { Ok(NotSignedIn::running()) });
-        }
         let starts_after = script.starts_after.clone();
+        drop(script);
         Box::pin(async move {
+            let _starting = Starting::new(self);
             if let Some(starts_after) = starts_after {
                 starts_after.notified().await;
+            }
+            if self.0.lock().unwrap().broken {
+                return Err("Codex isn't signed in here".to_owned().into());
+            }
+            if self.0.lock().unwrap().signed_out {
+                return Ok(NotSignedIn::running());
             }
             let (say, outputs) = mpsc::unbounded_channel();
             let session = {
@@ -426,6 +451,9 @@ impl Launcher for Fake {
                 script.session = launch.resume.unwrap_or(new);
                 script.say = Some(say);
                 (script.just_read, script.unread) = (None, vec![]);
+                if std::mem::take(&mut script.dies_at_once) {
+                    script.say = None;
+                }
                 script.session.clone()
             };
             let fake = self.clone();

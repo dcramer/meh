@@ -59,7 +59,8 @@ impl Doubt {
 
 impl Actor {
     pub(super) fn is_in_doubt(&self) -> bool {
-        self.agent.is_none() && (!self.handed.is_empty() || self.next_local().just_heard.is_some())
+        self.process.is_gone()
+            && (!self.handed.is_empty() || self.next_local().just_heard.is_some())
     }
 
     pub(super) fn stops_what_is_in_doubt(&mut self) {
@@ -73,7 +74,7 @@ impl Actor {
     }
 
     pub(super) fn when_it_should_have_read_it(&mut self) -> Option<Instant> {
-        let is_idle = self.agent.is_some() && !self.summary.as_stored().running;
+        let is_idle = self.process.is_running() && !self.summary.as_stored().running;
         let is_unread = is_idle && self.unread().is_some();
         let from_now = || Instant::now() + SHOULD_HAVE_READ_IT_WITHIN;
         let at = self.should_have_read_it_at.unwrap_or_else(from_now);
@@ -306,7 +307,7 @@ impl Actor {
             return Change::default();
         }
         local.leave_session();
-        self.agent = None;
+        self.process.leave();
         let mut change = self.what_it_leaves(None);
         change.items.push(ItemChange::WithdrawAll(PAST));
         change

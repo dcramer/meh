@@ -15,7 +15,6 @@ use meh_proto::{
     words,
 };
 use std::{collections::BTreeSet, sync::atomic::Ordering, time::Duration};
-use tokio::sync::mpsc::UnboundedReceiver;
 
 pub(in crate::worker) const MOST_CUT_OFFS: usize = 3;
 const WITHIN_MS: u64 = 60 * 60 * 1000;
@@ -59,6 +58,8 @@ impl Actor {
             change.local = Some(local);
             self.happened(change);
             self.halt().await;
+        } else if self.process.is_starting() {
+            self.halt().await;
         }
     }
 
@@ -75,18 +76,16 @@ impl Actor {
     }
 
     pub(super) fn agent_is_gone(&self) -> bool {
-        let outputs = self.agent.as_ref().map(|(_, outputs)| outputs);
-        outputs.is_some_and(UnboundedReceiver::is_closed)
+        self.process.has_exited()
     }
 
     pub(super) fn agent_has_last_words(&self) -> bool {
-        let outputs = self.agent.as_ref().map(|(_, outputs)| outputs);
-        self.agent_is_gone() && outputs.is_some_and(|outputs| !outputs.is_empty())
+        self.agent_is_gone() && self.process.has_said_more()
     }
 
     fn forget_agent(&mut self, local: &mut Local) {
-        (self.agent, self.native) = (None, None);
-        if let Some(counted) = self.counted_at_its_start.take() {
+        self.native = None;
+        if let Some(counted) = self.process.leave() {
             local.counted = counted;
         }
     }

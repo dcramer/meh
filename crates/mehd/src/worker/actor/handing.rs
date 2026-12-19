@@ -135,11 +135,14 @@ impl Actor {
 
     pub(super) async fn hand_over(&mut self, between: bool) {
         let is_behind = self.unsaved.is_some() || self.out_of_room;
-        if self.is_quitting || is_behind || self.is_put_off() {
+        if self.is_quitting || is_behind || self.is_put_off() || self.process.is_starting() {
             return;
         }
         let is_running = self.summary.as_stored().running;
         if self.agent_is_gone() {
+            if self.process.fresh().is_some() {
+                return self.died_before_it_was_told(None);
+            }
             if is_running || self.agent_has_last_words() {
                 return;
             }
@@ -148,7 +151,7 @@ impl Actor {
         if self.is_in_doubt() || self.unread().is_some() {
             return;
         }
-        let can = self.agent.as_ref().map(|(agent, _)| agent.capabilities());
+        let can = self.process.can().filter(|_| self.process.is_in_use());
         let is_mid_turn = is_running && can.is_some();
         let may_steer = |can: Capabilities| {
             can.steer && (between || can.steers_at_once) && !self.local.is_stopping
@@ -210,6 +213,9 @@ impl Actor {
         if is_mid_turn {
             return self.steer(going).await;
         }
+        if self.process.is_gone() {
+            return self.start_agent(&going);
+        }
         let is_first = self.local.session.is_none() && going.are_messages;
         self.start_turn(going, !is_asked && !is_first).await;
     }
@@ -261,7 +267,7 @@ impl Actor {
             return;
         }
         let content = self.content_of(&going, 0);
-        let Some((agent, _)) = &self.agent else {
+        let Some(agent) = self.process.agent() else {
             return;
         };
         let sent = match &content {
@@ -302,27 +308,15 @@ impl Actor {
     async fn launch_and_send(&mut self, mut going: Going, is_counted: bool) {
         let before = self.next_local();
         let mut local = before.clone();
-        let was_running = self.agent.is_some();
-        if local.is_new_session && !was_running {
-            local.leave_session();
-        }
-        if !was_running {
-            match self.start_agent(&mut local).await {
-                Ok((agent, _)) if !agent.is_signed_in() => return self.start_unheard(),
-                Ok(running) => {
-                    self.agent = Some(running);
-                    self.counted_at_its_start = Some(local.counted.clone());
-                    self.has_new_tools = false;
-                }
-                Err(error) => {
-                    meh_telemetry::report!(
-                        error,
-                        "gen_ai.conversation.id" = %self.thread,
-                        "couldn't start an agent"
-                    );
-                    return self.couldnt_start(&error);
-                }
+        let fresh = self.process.fresh();
+        if let Some(fresh) = fresh {
+            if fresh.starts_over || local.is_new_session {
+                local.leave_session();
             }
+            if fresh.starts_over {
+                (local.starts_over, local.titled) = (true, true);
+            }
+            self.process.is_told_the_first(local.counted.clone());
         }
         let is_new = local.session.is_none();
         let so_far = is_new.then(|| self.so_far(&going)).transpose();
@@ -348,7 +342,7 @@ impl Actor {
                 Err(error) => break Err(NotSent::Refused(error.to_string())),
             };
             content.splice(0..0, so_far.as_deref().map(note));
-            let Some((agent, _)) = &mut self.agent else {
+            let Some(agent) = self.process.agent_mut() else {
                 return;
             };
             match agent.send(&handover, &content, &choice).await {
@@ -362,8 +356,8 @@ impl Actor {
             }
         };
         let Err(error) = sent else {
-            let names = self.agent.as_ref().map(|(agent, _)| agent.capabilities());
-            if !local.titled && !names.is_some_and(|can| can.names_threads) {
+            let can = self.process.can();
+            if !local.titled && !can.is_some_and(|can| can.names_threads) {
                 let thread = self.thread;
                 let _ = self.shared.updates.send(Update::NeedsTitle { thread });
             }
@@ -381,7 +375,7 @@ impl Actor {
             self.look_soon(false);
             return self.agent_was_cut_off(None);
         }
-        if error == NotSent::Stopped && was_running {
+        if error == NotSent::Stopped && fresh.is_none() {
             let mut change = wasnt_taken(&handover);
             change.local = Some(before);
             self.happened(change);
@@ -416,7 +410,7 @@ impl Actor {
         has_a_past: bool,
         handover: &str,
     ) -> bool {
-        let session = self.agent.as_ref().map(|(agent, _)| agent.session());
+        let session = self.process.agent().map(|agent| agent.session());
         let mut change = Change::default();
         let mut ids = going.ids();
         if local.session.is_none() {
@@ -442,11 +436,33 @@ impl Actor {
     }
 
     fn leave_the_new_one(&mut self) {
-        self.agent = None;
-        self.counted_at_its_start = None;
+        self.process.leave();
     }
 
-    fn couldnt_start(&mut self, error: &str) {
+    fn start_agent(&mut self, going: &Going) {
+        self.begin_trace(&self.content_of(going, 0).unwrap_or_default());
+        let mut anew = self.next_local();
+        anew.leave_session();
+        anew.titled = true;
+        let mut first = self.next_local();
+        if first.is_new_session {
+            first.leave_session();
+        }
+        let (first, anew) = (self.how_to_launch(&first), self.how_to_launch(&anew));
+        let launcher = self.shared.launcher.clone();
+        let _in_its_turn = self.traced.span().entered();
+        self.process.launch(launcher, first, anew);
+    }
+
+    pub(super) fn died_before_it_was_told(&mut self, error: Option<String>) {
+        self.process.leave();
+        if self.summary.as_stored().running || self.would_start() {
+            let error = error.unwrap_or_else(|| NotSent::Stopped.to_string());
+            self.couldnt_start(&error);
+        }
+    }
+
+    pub(super) fn couldnt_start(&mut self, error: &str) {
         let mut local = self.next_local();
         local.hold(WaitsForYou::Failed);
         self.happened(Change {

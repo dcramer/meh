@@ -118,6 +118,10 @@ impl Traced {
         self.turn = Some(turn);
     }
 
+    pub fn leave(&mut self) {
+        self.turn = None;
+    }
+
     pub fn told(&mut self, content: &[Block]) {
         if let Some(turn) = &mut self.turn {
             turn.told(content);

@@ -3,6 +3,7 @@ pub(super) mod cut_off;
 pub(super) mod folder;
 pub(super) mod handing;
 pub(super) mod inbox;
+pub(super) mod process;
 mod pull_requests;
 mod resting;
 pub(super) mod starting_over;
@@ -10,7 +11,7 @@ mod writing;
 
 use super::{Ask, Command, Result, Shared, Update, WorkerError, plans, slots::Slot};
 use crate::{
-    adapter::{Agent, Output},
+    adapter::Output,
     now_ms,
     panics::{Panics, panicked},
     processes,
@@ -28,9 +29,9 @@ use meh_proto::{
     content::Block,
     event::{Archived, CutOff, EventKind, Offer, Sender, StepStatus, TurnEnd},
     id::{DeviceId, MessageId, QuestionId, ThreadId},
-    tally::Tally,
     thread::{Summary, WaitsForYou},
 };
+use process::{Next, Process};
 use std::{
     future::Future,
     pin::Pin,
@@ -68,7 +69,7 @@ impl Shared {
             thread,
             summary,
             local,
-            agent: None,
+            process: Process::default(),
             native: None,
             setup: None,
             cleaning: None,
@@ -89,9 +90,7 @@ impl Shared {
             is_quitting: false,
             settling: vec![],
             rests_at: None,
-            has_new_tools: false,
             writes_at: None,
-            counted_at_its_start: None,
         })
     }
 
@@ -151,7 +150,7 @@ pub(super) struct Actor {
     thread: ThreadId,
     pub(super) summary: Summary,
     local: Local,
-    agent: Option<(Box<dyn Agent>, mpsc::UnboundedReceiver<Output>)>,
+    process: Process,
     native: Option<QuestionId>,
     outlived: bool,
     setup: Option<SettingUp>,
@@ -173,9 +172,7 @@ pub(super) struct Actor {
     is_quitting: bool,
     settling: Vec<oneshot::Sender<Result<()>>>,
     rests_at: Option<Instant>,
-    has_new_tools: bool,
     writes_at: Option<Instant>,
-    counted_at_its_start: Option<Tally>,
 }
 
 impl Actor {
@@ -220,10 +217,13 @@ impl Actor {
                     let result = self.command(command).await;
                     let _ = reply.send(result);
                 }
-                output = next_output(&mut self.agent), if !is_behind => {
-                    self.rests_at = None;
-                    self.output(output);
-                }
+                next = self.process.next(), if !is_behind => match next {
+                    Next::Started(start) => self.has_started(start),
+                    Next::Said(output) => {
+                        self.rests_at = None;
+                        self.output(output);
+                    }
+                },
                 () = comes(rests_at) => self.rest().await,
                 () = comes(should_have_read_it_at) => self.leave_what_reads_nothing(),
                 answer = its_answer(&mut self.asking) => self.answered(&answer),
@@ -271,21 +271,22 @@ impl Actor {
                 break;
             }
         }
+        self.leave_what_nothing_waits_for().await;
         self.shared.steps_done.fetch_add(1, Ordering::SeqCst);
     }
 
     fn has_more_to_do(&self) -> bool {
-        let has_output = self
-            .agent
-            .as_ref()
-            .is_some_and(|(_, outputs)| !outputs.is_empty() || outputs.is_closed());
+        let has_output = self.process.has_said_more() || self.process.has_exited();
         let may_start = self.waiting.is_some() && self.shared.slots.has_come_to(self.thread);
         let resumes_now = self.resume_in().is_some_and(|left| left.is_zero());
         let is_due = |at: Option<Instant>| at.is_some_and(|at| at <= Instant::now());
         let times = [self.rests_at, self.writes_at, self.should_have_read_it_at];
         let has_time_come = resumes_now || times.into_iter().any(is_due);
         let may_read = has_output && self.unsaved.is_none();
-        let runs_beside = self.setup.is_some() || self.cleaning.is_some() || self.asking.is_some();
+        let runs_beside = self.setup.is_some()
+            || self.cleaning.is_some()
+            || self.asking.is_some()
+            || self.process.is_starting();
         may_read || may_start || has_time_come || runs_beside
     }
 
@@ -351,7 +352,7 @@ impl Actor {
             Command::StopTask(id) => {
                 let found = self.summary.background.iter().find(|task| task.id == id);
                 let subject = found.map(|task| task.subject.clone());
-                let (Some(subject), Some((agent, _))) = (subject, self.agent.as_ref()) else {
+                let (Some(subject), Some(agent)) = (subject, self.process.agent()) else {
                     return Err(WorkerError::NotRunning);
                 };
                 agent.stop_task(&id).await.map_err(WorkerError::Agent)?;
@@ -379,7 +380,7 @@ impl Actor {
                     self.starts_anyway = true;
                 }
             }
-            Command::Renew => self.has_new_tools = self.agent.is_some(),
+            Command::Renew => self.process.gets_new_tools(),
             Command::SignedIn => {
                 if self.summary.sign_in.is_some() {
                     self.tries_again = true;
@@ -415,8 +416,8 @@ impl Actor {
             }
             Command::Record(kind) => self.log(kind)?,
             Command::Skills(reply) => {
-                let agent = self.agent.as_ref();
-                let _ = reply.send(agent.and_then(|(agent, _)| agent.skills()));
+                let agent = self.process.agent();
+                let _ = reply.send(agent.and_then(|agent| agent.skills()));
             }
             Command::Pin(pinned) if pinned != self.summary.pinned => {
                 self.log(EventKind::Pinned { pinned })?;
@@ -501,8 +502,10 @@ impl Actor {
         if has_no_turns_left && self.would_start_without_a_person(&local) {
             local.hold(WaitsForYou::OutOfTurns);
         }
-        let is_busy =
-            self.summary.as_stored().running || self.waiting.is_some() || !self.handed.is_empty();
+        let is_busy = self.summary.as_stored().running
+            || self.waiting.is_some()
+            || self.process.is_starting()
+            || !self.handed.is_empty();
         let is_behind_others = || self.waiting_items().iter().any(Item::is_message);
         let waits =
             is_busy || has_no_turns_left || local.waits_for_you.is_some() || is_behind_others();
@@ -538,11 +541,14 @@ impl Actor {
         if self.summary.question != Some(question) {
             return Err(WorkerError::NoQuestion);
         }
-        let is_native = self.native == Some(question) && !self.outlived && self.agent.is_some();
+        let is_native =
+            self.native == Some(question) && !self.outlived && self.process.is_running();
         let (asked, offer) = self.shared.asked(self.thread)?;
         let runs_elsewhere = offer.is_some() && answer == Offer::NEW_THREAD;
-        let is_busy =
-            self.summary.as_stored().running || self.is_put_off() || self.waiting.is_some();
+        let is_busy = self.summary.as_stored().running
+            || self.is_put_off()
+            || self.waiting.is_some()
+            || self.process.is_starting();
         let queued = !is_native && !runs_elsewhere && is_busy;
         let mut local = self.next_local();
         if !runs_elsewhere && !local.is_stopping {
@@ -585,11 +591,12 @@ impl Actor {
             });
         }
         self.commit(change)?;
-        let Some((agent, _)) = self.agent.as_ref().filter(|_| is_native) else {
+        let Some(agent) = self.process.agent().filter(|_| is_native) else {
             return Ok(());
         };
+        let answered = agent.answer(question, &answer);
         self.native = None;
-        if let Err(error) = agent.answer(question, &answer) {
+        if let Err(error) = answered {
             tracing::warn!(
                 "gen_ai.conversation.id" = %self.thread,
                 "exception.message" = %error,
@@ -641,12 +648,12 @@ impl Actor {
             }
             return Box::pin(self.interrupt(why)).await;
         }
-        if is_running && self.agent.is_some() {
+        if is_running && self.process.is_in_use() {
             let before = local.clone();
             local.is_stopping = true;
             local.hold(why);
             self.keep(local);
-            let Some((agent, _)) = &self.agent else {
+            let Some(agent) = self.process.agent() else {
                 return Err(WorkerError::NotRunning);
             };
             if let Err(error) = agent.interrupt().await {
@@ -655,7 +662,8 @@ impl Actor {
             }
             return Ok(());
         }
-        let is_about_to = is_running || self.summary.as_stored().due;
+        let is_starting = self.process.is_starting();
+        let is_about_to = is_running || is_starting || self.summary.as_stored().due;
         if !is_about_to && self.summary.background.is_empty() {
             return Err(WorkerError::NotRunning);
         }
@@ -664,7 +672,7 @@ impl Actor {
             self.catch_up().await;
             local = self.next_local();
         }
-        let is_about_to = self.summary.as_stored().due || self.is_running();
+        let is_about_to = is_starting || self.summary.as_stored().due || self.is_running();
         self.halt().await;
         let mut change = self.what_it_leaves(Some("Stopped this in the background"));
         if is_about_to {
@@ -679,9 +687,8 @@ impl Actor {
     }
 
     fn would_begin_what_it_hasnt_read(&self) -> bool {
-        let agent = self.agent.as_ref();
-        self.unread().is_some()
-            && agent.is_some_and(|(agent, _)| agent.may_begin_what_it_hasnt_read())
+        let agent = self.process.agent();
+        self.unread().is_some() && agent.is_some_and(|agent| agent.may_begin_what_it_hasnt_read())
     }
 
     async fn stop_before_it_reads_it(&mut self, why: WaitsForYou) {
@@ -723,20 +730,12 @@ impl Actor {
 
     async fn halt(&mut self) {
         let would_begin = self.would_begin_what_it_hasnt_read();
-        if self.agent.is_some() {
-            processes::remember_whose_is_what().await;
-        }
-        if let Some((agent, _)) = self.agent.take()
-            && self.summary.as_stored().running
-            && !would_begin
-        {
-            let _ = tokio::time::timeout(INTERRUPTS_WITHIN, agent.interrupt()).await;
-        }
-        self.counted_at_its_start = None;
+        let interrupts = self.summary.as_stored().running && !would_begin;
         self.setup = None;
         self.native = None;
-        (self.slot, self.waiting, self.starts_anyway) = (None, None, false);
-        processes::stop_soon(self.thread).await;
+        (self.waiting, self.starts_anyway) = (None, false);
+        self.process.end(self.thread, interrupts).await;
+        self.slot = None;
     }
 
     async fn delete(&mut self) -> Result<()> {
@@ -786,8 +785,7 @@ impl Actor {
 
     async fn catch_up(&mut self) {
         while self.unsaved.is_none()
-            && let Some((_, outputs)) = &mut self.agent
-            && let Ok(output) = outputs.try_recv()
+            && let Some(output) = self.process.already_said()
         {
             self.output(Some(output));
         }
@@ -813,7 +811,7 @@ impl Actor {
                 let mut local = self.next_local();
                 local.leave_session();
                 local.session = Some(session);
-                self.counted_at_its_start = Some(local.counted.clone());
+                self.process.counts_from(local.counted.clone());
                 self.keep(local);
             }
             Some(Output::HasNoPlans(has_none)) => {
@@ -837,6 +835,9 @@ impl Actor {
     }
 
     fn agent_died(&mut self, error: Option<String>) {
+        if self.process.fresh().is_some() {
+            return self.died_before_it_was_told(error);
+        }
         self.agent_was_cut_off(error);
         self.look_soon(false);
     }
@@ -898,7 +899,7 @@ impl Actor {
                 }
                 if self.summary.sign_in.is_some() {
                     change.and(self.what_it_leaves(None));
-                    self.agent = None;
+                    self.process.leave();
                 }
             }
             EventKind::Step(step) => {
@@ -989,15 +990,6 @@ pub(super) fn texts(content: &[Block]) -> impl Iterator<Item = String> {
         Block::Text { text } => Some(text.clone()),
         _ => None,
     })
-}
-
-async fn next_output(
-    agent: &mut Option<(Box<dyn Agent>, mpsc::UnboundedReceiver<Output>)>,
-) -> Option<Output> {
-    match agent {
-        Some((_, outputs)) => outputs.recv().await,
-        None => std::future::pending().await,
-    }
 }
 
 async fn turn_came(waiting: &mut Option<WaitingForSlot>) -> Slot {

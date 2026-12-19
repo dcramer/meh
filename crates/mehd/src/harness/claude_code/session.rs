@@ -172,6 +172,7 @@ impl Sidecar {
         let thread = launch.thread;
         let route = Route { thread, notes };
         self.routes.lock().unwrap().insert(run, route);
+        let mut given_up = StopsIfGivenUp(Some((self, run)));
         let session = launch.resume.clone().unwrap_or_else(new_uuid);
         let fresh = launch.resume.is_none().then_some(&session);
         let params = json!({
@@ -195,7 +196,9 @@ impl Sidecar {
             "servers": self.host.servers(thread),
             "skills": self.host.skills(thread).await,
         });
-        let started = match self.peer.request("start", params).await {
+        let started = self.peer.request("start", params).await;
+        given_up.0 = None;
+        let started = match started {
             Ok(started) => started,
             Err(error) => {
                 self.routes.lock().unwrap().remove(&run);
@@ -291,6 +294,19 @@ async fn looks_into(
         handovers: has.map(str::to_owned).collect(),
         would_show_the_rest: reply["would_show_the_rest"] == true,
     })
+}
+
+struct StopsIfGivenUp<'a>(Option<(&'a Sidecar, u64)>);
+
+impl Drop for StopsIfGivenUp<'_> {
+    fn drop(&mut self) {
+        if let Some((sidecar, run)) = self.0.take() {
+            let routes = sidecar.routes.lock();
+            let mut routes = routes.unwrap_or_else(PoisonError::into_inner);
+            routes.remove(&run);
+            let _ = sidecar.peer.notify("stop", json!({"run": run}));
+        }
+    }
 }
 
 struct EndsWithRouting(Routes);
@@ -973,6 +989,29 @@ mod tests {
         };
         let (started, ()) = tokio::join!(start, answers);
         started.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_start_nobody_waits_for_anymore_is_stopped() {
+        let (mut node, sidecar) = sidecar();
+        let asked = {
+            let mut start = Box::pin(starts(&mut node, &sidecar));
+            tokio::select! {
+                biased;
+                _ = &mut start => panic!("it was answered"),
+                () = tokio::task::yield_now() => {}
+            }
+            sidecar.runs.load(Ordering::Relaxed)
+        };
+        assert_eq!(asked, 1);
+        let mut heard = node.heard.next_line().await.unwrap().unwrap();
+        if heard.contains("\"start\"") {
+            heard = node.heard.next_line().await.unwrap().unwrap();
+        }
+        let stopped: Value = serde_json::from_str(&heard).unwrap();
+        assert_eq!(stopped["method"], "stop");
+        assert_eq!(stopped["params"]["run"], 0);
+        assert!(sidecar.routes.lock().unwrap().is_empty());
     }
 
     async fn started() -> (Claude, mpsc::UnboundedReceiver<Output>, Node, Sidecar) {

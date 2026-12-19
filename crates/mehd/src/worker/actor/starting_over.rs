@@ -1,8 +1,5 @@
 use super::{Actor, Result, handing::Going};
-use crate::{
-    adapter::{Launch, NotStarted, Running},
-    store::Local,
-};
+use crate::{adapter::Launch, store::Local};
 use meh_proto::{
     content::Block,
     event::{EventKind, PlanStatus, SETUP_STEP, Step, StepKind, StepStatus, TurnEnd},
@@ -155,21 +152,7 @@ fn doing(step: &Step) -> Option<String> {
 }
 
 impl Actor {
-    pub(super) async fn start_agent(
-        &mut self,
-        local: &mut Local,
-    ) -> std::result::Result<Running, String> {
-        let launcher = self.shared.launcher.clone();
-        let mut started = launcher.launch(self.how_to_launch(local)).await;
-        if matches!(started, Err(NotStarted::SessionGone)) && local.session.is_some() {
-            local.leave_session();
-            (local.starts_over, local.titled) = (true, true);
-            started = launcher.launch(self.how_to_launch(local)).await;
-        }
-        started.map_err(|error| error.to_string())
-    }
-
-    fn how_to_launch(&self, local: &Local) -> Launch {
+    pub(super) fn how_to_launch(&self, local: &Local) -> Launch {
         let title = self.summary.title.clone();
         Launch {
             thread: self.thread,

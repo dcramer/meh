@@ -5,10 +5,9 @@ use tokio::{sync::Notify, time::timeout};
 const AT_COMMIT: u64 = 30;
 const LENGTH: usize = 12;
 const STEPS: &str = "send, send, send, send, finish, finish, step, stop, refuse, recover, die, \
-                     crash, late send stop, finish vanish send, finish doubt send, quit, queue";
+                     crash, late send stop, finish vanish send, finish doubt send, quit, queue, \
+                     hang";
 const ENDING: [&str; 4] = ["recover", "finish", "send", "finish"];
-const STILL_OPEN: [(&str, &str, &str, &str); 1] =
-    [("#121", "hang", "hang send stop", "stop got no answer")];
 const AGAIN: &str = "cargo nextest run --locked -p mehd -E 'test(no_history_)'";
 const ONCE_NOTHING_ELSE_HAPPENS: Duration = Duration::from_secs(1);
 
@@ -246,17 +245,5 @@ async fn no_history_loses_repeats_or_reorders_a_message() {
             let steps = steps.join(" ");
             panic!("seed {seed}, {all}\n{why}\nThe shortest: HISTORIES=\"{steps}\" {AGAIN}");
         }
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn what_is_still_open_still_fails() {
-    for (issue, step, steps, why) in STILL_OPEN {
-        let steps: Vec<_> = steps.split(' ').collect();
-        let played = History::play(&steps).await;
-        assert!(
-            matches!(&played, Err(error) if error.starts_with(why)),
-            "{issue} is fixed, or fails in another way: {played:?}. Once it's fixed, move \"{step}\" from STILL_OPEN to STEPS"
-        );
     }
 }

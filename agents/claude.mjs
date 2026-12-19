@@ -12,6 +12,7 @@ const NOT_FOUND = -32002;
 const NOT_RUNNING = -32001;
 
 const runs = new Map();
+const aboutToStart = new Set();
 
 const write = process.stdout.write.bind(process.stdout);
 process.stdout.on('error', () => process.exit(0));
@@ -445,7 +446,9 @@ async function itsSkills(claude) {
 const methods = {
   async start(params) {
     const { run, thread } = params;
+    aboutToStart.add(run);
     await Promise.all([...runs.values()].filter((other) => other.thread === thread).map(stop));
+    if (!aboutToStart.delete(run)) throw notRunning();
     const session = open(params);
     session.thread = thread;
     session.choice = { model: params.model, effort: params.effort };
@@ -505,6 +508,7 @@ const methods = {
   },
 
   async stop({ run }) {
+    if (aboutToStart.delete(run)) return {};
     await stop(find(run));
     return {};
   },
