@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import test from 'node:test';
-import { andWhatUsesThem, changedBy, cratesHere } from './checks.mjs';
+import { andWhatUsesThem, changedBy, cratesHere, linksForAMac } from './checks.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const crates = cratesHere();
@@ -29,6 +29,14 @@ test('a crate has its folder\'s name, the shared lints, and is never published',
 
 test('words build nothing', () => {
   assert.deepEqual(tested('README.md', 'docs/design.md', 'web/site/src/content/docs/docs/pairing.mdx', 'scripts/look/look.mjs', 'ios/Meh/MehApp.swift'), []);
+});
+
+test('mehd is linked for a Mac when what that needs may have changed, or nobody says what did', () => {
+  for (const file of ['Cargo.lock', 'crates/meh-link/Cargo.toml', 'rust-toolchain.toml', 'scripts/mehd.sh', 'scripts/mac-frameworks/Security.tbd']) {
+    assert.ok(linksForAMac(['README.md', file]), file);
+  }
+  assert.ok(linksForAMac(undefined));
+  assert.ok(!linksForAMac(['crates/mehd/src/daemon.rs', 'scripts/look/look.mjs']));
 });
 
 test('the page is tested in a browser and in the app', () => {

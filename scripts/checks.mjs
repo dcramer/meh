@@ -25,6 +25,10 @@ const ALSO_READ_BY = [
   { files: /^ios\/Meh\/Column\.swift$/, crates: ['meh-client'] },
   { files: /^ios\/Meh\/Assets\.xcassets\/Icons\//, crates: ['meh-phone'] },
 ];
+const DECIDES_WHAT_A_MAC_LINKS =
+  /^(Cargo\.(toml|lock)|crates\/[^/]+\/Cargo\.toml|\.cargo\/.+|rust-toolchain\.toml|scripts\/((mehd|zig|symbols|built-in)\.sh|mac-frameworks\/.+))$/;
+
+export const linksForAMac = (changes) => !changes || changes.some((file) => DECIDES_WHAT_A_MAC_LINKS.test(file));
 
 export const cratesHere = () => readdirSync(resolve(root, 'crates'));
 
@@ -103,14 +107,16 @@ const quickChecks = () => [
   run('licenses', ['node', 'scripts/licenses/licenses.mjs', '--check']),
 ];
 
-const has = (program) => {
+const succeeds = (program, ...args) => {
   try {
-    execFileSync('sh', ['-c', 'command -v "$1"', 'sh', program], { stdio: 'ignore' });
+    execFileSync(program, args, { cwd: root, stdio: 'ignore' });
     return true;
   } catch {
     return false;
   }
 };
+
+const has = (program) => succeeds('sh', '-c', 'command -v "$1"', 'sh', program);
 
 const NEXTEST = ['cargo', 'nextest', 'run', '--locked', '--workspace', '--all-targets'];
 
@@ -122,9 +128,15 @@ async function buildTests() {
   await run('tests built', [...NEXTEST, '--no-run']);
 }
 
+async function linkForAMac() {
+  if (succeeds('scripts/zig.sh')) await run('mehd for a Mac', ['scripts/mehd.sh', 'target/linked', 'darwin-arm64']);
+  else console.log('skipped linking mehd for a Mac, which needs ./dev setup');
+}
+
 async function check(changes) {
   const { crates, browser } = changedBy(changes, cratesHere());
-  await together([...(crates.size ? [buildTests()] : []), ...quickChecks()]);
+  const mac = process.platform === 'linux' && linksForAMac(changes);
+  await together([...(crates.size ? [buildTests()] : []), ...(mac ? [linkForAMac()] : []), ...quickChecks()]);
   const tests = crates.size ? [run('Rust tests', [...NEXTEST, '-E', andWhatUsesThem(crates)])] : [];
   if (crates.has('meh-extensions') && has('google-chrome')) tests.push(run('the browser extension', ['node', '--test', 'crates/meh-extensions/examples/browser/server.test.mjs']));
   if (browser && has(process.env.CHROME || 'google-chrome')) tests.push(run('conversation in a browser', ['npm', '--prefix', 'web/conversation', 'run', 'test:browser']));

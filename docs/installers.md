@@ -48,8 +48,8 @@ the Linux app and its menu entry.
 - **An app you build yourself on Linux carries them all too.** [`mehd.sh`](../scripts/mehd.sh) builds them, with
   [Zig](https://ziglang.org) as the C compiler and linker. Linking for macOS only takes the names of the
   functions mehd uses from Apple's frameworks, and [`mac-frameworks`](../scripts/mac-frameworks) lists those.
-  If the linker says `undefined symbol`, add it to the framework it's from. An app built on a Mac only has a
-  mehd for that Mac's kind.
+  If the linker says `undefined symbol`, add it to the framework it's from. `./dev test` links one on Linux, and
+  `--staged` does when a dependency changes. An app built on a Mac only has a mehd for that Mac's kind.
 - **mehd for macOS is signed where it's built,** before the apps pack it. Signing changes the file, and an
   app's copy needs the checksum that's in `release.txt`.
 - **Speech to text is a program of its own,** `meh-speech`, in a `speech` folder beside the app, with the engine's
