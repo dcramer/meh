@@ -13,6 +13,13 @@ const SAYS_NO = 'mcp.notion.com';
 const SENTRY = 'mcp.sentry.dev';
 const IS_DOWN = 'mcp.neon.tech';
 const TAKES_A_TOKEN = 'api.githubcopilot.com';
+const NEVER_ENDS_A_SIGN_IN = 'mcp.supabase.com';
+const SIGNS_OUT_SOON = 'mcp.atlassian.com';
+const MAY = {
+  [SENTRY]: 'org:read project:write team:write event:write',
+  'mcp.linear.app': 'read write',
+  'mcp.cloudflare.com': ['account', 'workers', 'd1', 'kv', 'r2', 'dns', 'logs', 'queues', 'pages', 'ai'].flatMap((what) => [`${what}:read`, `${what}:write`]).join(' '),
+};
 
 export const FOUND = {
   linear: { type: 'http', url: 'https://mcp.linear.app/mcp', headers: { Authorization: 'Bearer pretend' } },
@@ -83,11 +90,17 @@ async function answer(request, response) {
       authorization_endpoint: `${here}/pretend/authorize`,
       token_endpoint: `${here}/token`,
       registration_endpoint: `${here}/register`,
+      ...(host !== NEVER_ENDS_A_SIGN_IN && { revocation_endpoint: `${here}/revoke` }),
       code_challenge_methods_supported: ['S256'],
     });
   }
   if (pathname === '/register') return say({ client_id: 'meh' }, 201);
-  if (pathname === '/token') return say({ access_token: 'pretend', refresh_token: 'pretend', expires_in: 3600, id_token: WHO });
+  if (pathname === '/revoke') return response.writeHead(200).end();
+  if (pathname === '/token') {
+    if (host === SIGNS_OUT_SOON && body.includes('grant_type=refresh_token')) return say({ error: 'invalid_grant' }, 400);
+    const expires_in = host === SIGNS_OUT_SOON ? 5 : 3600;
+    return say({ access_token: 'pretend', refresh_token: 'pretend', expires_in, scope: MAY[host], ...(host !== SENTRY && { id_token: WHO }) });
+  }
   if (pathname === '/pretend/authorize') return response.writeHead(302, { location: sendBack(host, searchParams) }).end();
   if (request.method !== 'POST') return say({}, 404);
   if (!isLetIn(host, request.headers.authorization)) return say({}, 401);

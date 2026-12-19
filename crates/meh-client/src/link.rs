@@ -1,4 +1,6 @@
-use crate::{copies::TURNS_AT_FIRST, notifications::PAGE, now_ms, usage::days_kept};
+use crate::{
+    connectors::Found, copies::TURNS_AT_FIRST, notifications::PAGE, now_ms, usage::days_kept,
+};
 use meh_link::{
     answer::Request,
     api::{
@@ -6,7 +8,7 @@ use meh_link::{
         CheckSkills, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
         FoundAccount, GitHubRepository, Index, Input, MoveGateway, Moved, NewAccount, NewCode,
         NewestAgent, News, OfferBuilds, Offered, Open, ProjectSource, PutAway, SetSecret, Sight,
-        SignInStarted, SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeSecrets,
+        SignInStarted, SignedOut, SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeSecrets,
         TerminalChunk, ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices,
         UpdateSkills, WantCode, WantSkills, WhichAgent, WorkerCommand, for_thread, for_worker,
         order, usage,
@@ -824,14 +826,15 @@ impl Link {
         self.post(path, SetSecret { name, value })
     }
 
-    pub fn import_secrets(
-        &self,
-        connector: ConnectorId,
-        worker: DeviceId,
-        found: String,
-    ) -> Asked<()> {
+    pub fn import_secrets(&self, connector: ConnectorId, found: Found) -> Asked<()> {
         let path = format!("/v1/connectors/{connector}/import");
-        self.post(path, TakeSecrets { worker, found })
+        let Found { worker, id, from } = found;
+        let take = TakeSecrets {
+            worker,
+            found: id,
+            from: Some(from),
+        };
+        self.post(path, take)
     }
 
     pub fn try_connector(
@@ -849,6 +852,10 @@ impl Link {
     pub fn finish_sign_in(&self, connector: ConnectorId, back: String) -> Asked<()> {
         let path = format!("/v1/connectors/{connector}/sign-in/finish");
         self.post(path, FinishSignIn { back })
+    }
+
+    pub fn sign_out_of_connector(&self, connector: ConnectorId) -> Asked<SignedOut> {
+        self.post(format!("/v1/connectors/{connector}/sign-out"), ())
     }
 
     pub fn begin_github(&self, redirect: String) -> Asked<SignInStarted> {

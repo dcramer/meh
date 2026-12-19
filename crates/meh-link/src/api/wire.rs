@@ -1,4 +1,4 @@
-use super::{Ask, ForThread, Order, Report, What, WorkerCommand};
+use super::{Ask, ForThread, News, Order, Report, TakeSecrets, What, WorkerCommand};
 use crate::answer::Failure;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -278,4 +278,18 @@ fn requests_ignore_a_newer_releases_extra_fields() {
         ask["later"] = json!(true);
         assert!(serde_json::from_value::<Ask>(ask.clone()).is_ok(), "{ask}");
     }
+}
+
+#[test]
+fn sign_ins_and_an_import_are_read_from_and_by_an_older_meh() {
+    let old = json!({"news": "sign_ins", "sign_ins": {T: {"who": "dana", "is_over": false}}});
+    let News::SignIns { sign_ins, keys } = serde_json::from_value(old).unwrap() else {
+        panic!("it's about sign-ins")
+    };
+    let its = sign_ins.values().next().unwrap();
+    assert!(keys.is_empty() && !its.can_sign_out);
+    assert_eq!((its.since_ms, its.scopes.len()), (None, 0));
+
+    let take: TakeSecrets = serde_json::from_value(json!({"worker": T, "found": "f"})).unwrap();
+    assert_eq!(take.from, None);
 }

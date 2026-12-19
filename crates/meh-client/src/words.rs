@@ -31,6 +31,16 @@ pub fn ago(ms: u64, now: u64) -> String {
     }
 }
 
+pub fn day(ms: u64, now: u64) -> String {
+    let (then, now) = (local(ms).date(), local(now).date());
+    match (now - then).get_days() {
+        0 => "today".into(),
+        1 => "yesterday".into(),
+        _ if then.year() == now.year() => then.strftime("%-d %B").to_string(),
+        _ => then.strftime("%-d %B %Y").to_string(),
+    }
+}
+
 pub fn count(n: u64, thing: &str) -> String {
     let ending = match thing {
         _ if n == 1 => "",

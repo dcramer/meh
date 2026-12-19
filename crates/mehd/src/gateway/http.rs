@@ -23,8 +23,9 @@ use meh_link::{
         CheckSkills, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
         GitHubRepository, Index, Linked, MoveGateway, Moved, NewestAgent, News, OLDEST_API,
         OfferBuilds, Offered, PairFinish, PairStart, Problem, Report, SetSecret, Settle, SignIn,
-        SignInStarted, SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets,
-        TurnPage, UpdateDevices, UpdateSkills, WantCode, WantSkills, WhichAgent, WorkerCommand,
+        SignInStarted, SignedOut, SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeIn,
+        TakeSecrets, TurnPage, UpdateDevices, UpdateSkills, WantCode, WantSkills, WhichAgent,
+        WorkerCommand,
         usage::{ThreadUsed, UsageKept},
     },
     client::{SYSTEM, USER_AGENT},
@@ -246,6 +247,10 @@ pub fn router(gateway: Gateway) -> Router {
         .route(
             "/v1/connectors/{connector}/sign-in/finish",
             post(finish_sign_in),
+        )
+        .route(
+            "/v1/connectors/{connector}/sign-out",
+            post(sign_out_of_connector),
         )
         .route("/v1/connectors/{connector}/look", post(look_at_connector))
         .route("/v1/gateway", post(move_gateway))
@@ -692,6 +697,15 @@ async fn finish_sign_in(
 ) -> Result<Json<()>> {
     let finished = gateway.finish_sign_in(device, connector, finish).await;
     finished.map(Json)
+}
+
+async fn sign_out_of_connector(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path(connector): Path<ConnectorId>,
+) -> Result<Json<SignedOut>> {
+    let ended = gateway.sign_out_of_connector(device, connector).await;
+    ended.map(Json)
 }
 
 async fn look_at_connector(

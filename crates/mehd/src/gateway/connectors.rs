@@ -1,20 +1,48 @@
+pub(super) mod keys;
+
 use super::{
     Core, Gateway, GatewayError, Result,
-    sign_in::{self, NOT_OPEN, Session},
+    sign_in::{self, Attempt, Ended, NOT_OPEN, Session},
 };
-use crate::secrets::{connector_secret, connector_secrets, connector_sign_in, is_sign_in};
+use crate::{
+    now_ms,
+    secrets::{connector_secret, connector_secrets, connector_sign_in, is_sign_in},
+};
 use meh_link::{
     api::{
-        ConnectorSignIn, FinishSignIn, Lent, News, SignInStarted, StartSignIn, TakeSecrets, order,
+        ConnectorKey, ConnectorSignIn, FinishSignIn, Lent, News, SignInStarted, SignedOut,
+        StartSignIn, TakeSecrets, order,
     },
     place,
     shared::McpServer,
 };
 use meh_proto::id::{ConnectorId, DeviceId};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use tokio::task::JoinHandle;
 
 const SET_UP: &str = "set up a connector";
+
+#[derive(Default)]
+pub(super) struct SigningIn {
+    open: HashMap<(DeviceId, ConnectorId), Attempt>,
+    sign_outs: HashMap<ConnectorId, u64>,
+}
+
+impl SigningIn {
+    fn sign_outs(&self, connector: ConnectorId) -> u64 {
+        self.sign_outs.get(&connector).copied().unwrap_or_default()
+    }
+
+    fn sign_out(&mut self, connector: ConnectorId) {
+        self.open.retain(|(_, its), _| *its != connector);
+        *self.sign_outs.entry(connector).or_default() += 1;
+    }
+}
+
+fn signed_out_meanwhile() -> GatewayError {
+    sign_in::Error::Refused("you signed out meanwhile. Start again".into()).into()
+}
 
 impl Core {
     pub fn connectors_for(&self, worker: DeviceId) -> impl Iterator<Item = String> {
@@ -54,7 +82,10 @@ impl Core {
                 let session = Session::read(&self.secrets.get(&connector_sign_in(*id))?)?;
                 let sign_in = ConnectorSignIn {
                     is_over: session.is_over(),
+                    since_ms: session.since_ms,
+                    scopes: session.scopes(),
                     who: session.who,
+                    can_sign_out: true,
                 };
                 Some((*id, sign_in))
             })
@@ -69,20 +100,23 @@ impl Core {
 
 impl Gateway {
     pub(super) fn show_sign_ins(&self, core: &mut Core) {
-        let sign_ins = core.signed_in();
-        if sign_ins != core.index.sign_ins {
+        let (sign_ins, keys) = (core.signed_in(), core.connector_keys());
+        if sign_ins != core.index.sign_ins || keys != core.index.keys {
             core.index.sign_ins.clone_from(&sign_ins);
-            self.tell(News::SignIns { sign_ins });
+            core.index.keys.clone_from(&keys);
+            self.tell(News::SignIns { sign_ins, keys });
         }
     }
 
-    pub(super) fn end_sign_in(&self, session: Session) {
+    pub(super) fn end_sign_in(&self, session: Session) -> JoinHandle<Option<Ended>> {
         let gateway = self.clone();
         tokio::spawn(async move {
-            if let Err(error) = gateway.0.sign_ins.revoke(&session).await {
+            let ended = gateway.0.sign_ins.revoke(&session).await;
+            let ended = ended.inspect_err(|error| {
                 tracing::warn!("exception.message" = %error, "couldn't end a connector's sign-in");
-            }
-        });
+            });
+            ended.ok()
+        })
     }
 
     pub fn set_connector_secret(
@@ -99,6 +133,14 @@ impl Gateway {
             core.new_secrets.remove(&own);
             core.secrets.set(&own, "")?;
         } else {
+            let since_ms = Some(now_ms());
+            core.new_keys.insert(
+                own.clone(),
+                ConnectorKey {
+                    since_ms,
+                    ..ConnectorKey::default()
+                },
+            );
             core.new_secrets.insert(own, value.to_owned());
         }
         let what = format!("set {name} for {}", core.connector_name(connector));
@@ -110,15 +152,25 @@ impl Gateway {
         &self,
         device: DeviceId,
         connector: ConnectorId,
-        TakeSecrets { worker, found }: TakeSecrets,
+        TakeSecrets {
+            worker,
+            found,
+            from,
+        }: TakeSecrets,
     ) -> Result<()> {
         self.changing()?.only_clients(device, SET_UP)?;
         let taken = self.order(worker, device, order::SecretsOfFound { found });
         let taken = taken.await?;
         let mut core = self.changing()?;
+        let key = ConnectorKey {
+            since_ms: Some(now_ms()),
+            from: from.map(|from| from.chars().take(keys::LONGEST_FROM).collect()),
+            on: Some(worker),
+        };
         for (name, value) in taken {
-            core.new_secrets
-                .insert(connector_secret(connector, &name), value);
+            let own = connector_secret(connector, &name);
+            core.new_keys.insert(own.clone(), key.clone());
+            core.new_secrets.insert(own, value);
         }
         let from = core.device_name(worker);
         self.audit(
@@ -136,20 +188,51 @@ impl Gateway {
         connector: ConnectorId,
         start: StartSignIn,
     ) -> Result<SignInStarted> {
-        let url = {
+        let (url, sign_outs) = {
             let mut core = self.changing()?;
             core.only_clients(device, SET_UP)?;
+            let sign_outs = core.signing_in.sign_outs(connector);
             let what = format!("started signing in to {}", core.connector_name(connector));
             self.audit(&mut core, device, &what, false);
             let found = core.index.state.connectors.get(&connector);
             match found.map(|connector| &connector.server) {
-                Some(McpServer::Http { url, .. }) => url.clone(),
+                Some(McpServer::Http { url, .. }) => (url.clone(), sign_outs),
                 _ => return Err(GatewayError::Worker("there's nothing to sign in to".into())),
             }
         };
         let (url, attempt) = self.0.sign_ins.begin(&url, start.redirect).await?;
-        self.core().signing_in.insert((device, connector), attempt);
+        let mut core = self.core();
+        if core.signing_in.sign_outs(connector) != sign_outs {
+            return Err(signed_out_meanwhile());
+        }
+        core.signing_in.open.insert((device, connector), attempt);
         Ok(SignInStarted { url })
+    }
+
+    pub async fn sign_out_of_connector(
+        &self,
+        device: DeviceId,
+        connector: ConnectorId,
+    ) -> Result<SignedOut> {
+        let ending = {
+            let mut core = self.changing()?;
+            core.only_clients(device, SET_UP)?;
+            let kept = core.secrets.get(&connector_sign_in(connector));
+            core.secrets.set(&connector_sign_in(connector), "")?;
+            core.signing_in.sign_out(connector);
+            let what = format!("signed out of {}", core.connector_name(connector));
+            self.audit(&mut core, device, &what, false);
+            self.tidy(&mut core);
+            let session = kept.and_then(|kept| Session::read(&kept));
+            session.map(|session| self.end_sign_in(session))
+        };
+        let ended = match ending {
+            Some(ending) => ending.await.ok().flatten(),
+            None => Some(Ended::There),
+        };
+        Ok(SignedOut {
+            may_still_be_let_in: ended != Some(Ended::There),
+        })
     }
 
     pub async fn finish_sign_in(
@@ -158,7 +241,11 @@ impl Gateway {
         connector: ConnectorId,
         finish: FinishSignIn,
     ) -> Result<()> {
-        let attempt = self.core().signing_in.remove(&(device, connector));
+        let (attempt, sign_outs) = {
+            let mut core = self.core();
+            let attempt = core.signing_in.open.remove(&(device, connector));
+            (attempt, core.signing_in.sign_outs(connector))
+        };
         let attempt = attempt.ok_or_else(|| sign_in::Error::Refused(NOT_OPEN.into()))?;
         let session = self.0.sign_ins.finish(attempt, &finish.back).await?;
         let _one = self.0.renewing.lock().await;
@@ -166,6 +253,10 @@ impl Gateway {
         if !core.index.state.connectors.contains_key(&connector) {
             self.end_sign_in(session);
             return Err(sign_in::Error::Refused("that connector was removed".into()).into());
+        }
+        if core.signing_in.sign_outs(connector) != sign_outs {
+            self.end_sign_in(session);
+            return Err(signed_out_meanwhile());
         }
         let before = core.secrets.get(&connector_sign_in(connector));
         core.secrets

@@ -1,0 +1,408 @@
+use crate::{servers, words};
+use meh_link::{
+    api::{ConnectorKey, ConnectorSignIn, FoundServer, Index},
+    shared::{Connector, McpServer},
+};
+use meh_proto::id::ConnectorId;
+use std::collections::BTreeSet;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Act {
+    SignIn,
+    SignInAgain,
+    SignOut,
+    AddKey,
+    SetKey(String),
+    ChangeKey(String),
+    PasteToken,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WayIn {
+    pub words: String,
+    pub about: String,
+    pub scopes: Vec<String>,
+    pub acts: Vec<Act>,
+    pub needs_you: bool,
+    pub in_a_list: Option<&'static str>,
+}
+
+impl WayIn {
+    fn says(words: impl Into<String>, acts: impl Into<Vec<Act>>) -> Self {
+        Self {
+            words: words.into(),
+            acts: acts.into(),
+            ..Self::default()
+        }
+    }
+
+    fn asks(words: impl Into<String>, act: Act) -> Self {
+        Self {
+            needs_you: true,
+            ..Self::says(words, [act])
+        }
+    }
+
+    pub fn signs_in(&self) -> bool {
+        let mut acts = self.acts.iter();
+        acts.any(|act| matches!(act, Act::SignIn | Act::SignInAgain | Act::SignOut))
+    }
+
+    pub fn takes_a_first_key(&self) -> bool {
+        let mut acts = self.acts.iter();
+        acts.any(|act| matches!(act, Act::AddKey | Act::PasteToken))
+    }
+
+    pub fn sets_a_key(&self) -> bool {
+        let mut acts = self.acts.iter();
+        acts.any(|act| matches!(act, Act::SetKey(_) | Act::ChangeKey(_)))
+    }
+}
+
+pub(super) struct Known {
+    pub wants_sign_in: Option<&'static str>,
+    pub is_refused: bool,
+    pub has_answered: bool,
+}
+
+pub(super) fn way_in(
+    index: &Index,
+    id: ConnectorId,
+    connector: &Connector,
+    known: &Known,
+    now: u64,
+) -> WayIn {
+    let server = &connector.server;
+    if let McpServer::Http { sign_in: true, .. } = server
+        && let Some(its) = index.sign_ins.get(&id)
+    {
+        return signed_in(its, known, now);
+    }
+    if !servers::secrets(server).is_empty() && known.wants_sign_in.is_none() {
+        return with_a_key(index, id, server, now);
+    }
+    match (known.wants_sign_in, server) {
+        (Some(why), _) if servers::takes_a_token(server) => WayIn::asks(why, Act::PasteToken),
+        (Some(why), _) => WayIn::asks(why, Act::SignIn),
+        (None, McpServer::Command { .. }) => WayIn::says("No key", [Act::AddKey]),
+        (None, McpServer::Http { .. }) => WayIn::says(
+            match known.has_answered {
+                true => "No sign-in needed",
+                false => "No sign-in",
+            },
+            [],
+        ),
+    }
+}
+
+fn signed_in(its: &ConnectorSignIn, known: &Known, now: u64) -> WayIn {
+    let who = its.who.as_deref().map(servers::readable);
+    if let Some(why) = known.wants_sign_in {
+        return WayIn {
+            about: who.unwrap_or_default(),
+            ..WayIn::asks(why, Act::SignInAgain)
+        };
+    }
+    let since = its.since_ms.map(|since| words::day(since, now));
+    let (words, about) = match (who, since) {
+        (Some(who), Some(since)) => (who, format!("Signed in {since}")),
+        (Some(who), None) => (who, "Signed in".to_owned()),
+        (None, Some(since)) => ("Signed in".to_owned(), format!("Since {since}")),
+        (None, None) => ("Signed in".to_owned(), String::new()),
+    };
+    let again = known.is_refused || !its.can_sign_out;
+    let acts = [
+        again.then_some(Act::SignInAgain),
+        its.can_sign_out.then_some(Act::SignOut),
+    ];
+    WayIn {
+        words,
+        about,
+        scopes: its.scopes.iter().map(|it| servers::quoted(it)).collect(),
+        acts: acts.into_iter().flatten().collect(),
+        in_a_list: Some("Signed in"),
+        ..WayIn::default()
+    }
+}
+
+fn with_a_key(index: &Index, id: ConnectorId, server: &McpServer, now: u64) -> WayIn {
+    let secrets = servers::secrets(server);
+    let held = index.keys.get(&id);
+    let lacks = |secret: &&String| held.is_some_and(|held| !held.contains_key(*secret));
+    let shown = |secret: &String| servers::quoted(place_of(server, secret));
+    if let Some(missing) = secrets.iter().find(lacks) {
+        return WayIn {
+            about: shown(missing),
+            ..WayIn::asks("No key yet", Act::SetKey(missing.clone()))
+        };
+    }
+    let names: Vec<_> = secrets.iter().map(shown).collect();
+    let keys = secrets.iter().filter_map(|secret| held?.get(secret));
+    let origins: BTreeSet<_> = keys.map(|key| origin(index, key, now)).collect();
+    let mut about = vec![words::all(&names)];
+    if let Some(origin) = origins.first().filter(|_| origins.len() == 1) {
+        about.extend(origin.clone());
+    }
+    let (words, acts) = match &secrets[..] {
+        [secret] => (
+            "Uses a key".to_owned(),
+            vec![Act::ChangeKey(secret.clone())],
+        ),
+        _ => (format!("Uses {} keys", secrets.len()), vec![]),
+    };
+    WayIn {
+        about: about.join(", "),
+        in_a_list: Some("Uses a key"),
+        ..WayIn::says(words, acts)
+    }
+}
+
+fn place_of<'a>(server: &'a McpServer, secret: &'a str) -> &'a str {
+    let McpServer::Http { secrets, .. } = server else {
+        return secret;
+    };
+    let mut headers = secrets.iter();
+    let header = headers.find(|(_, held)| *held == secret);
+    header.map_or(secret, |(header, _)| header)
+}
+
+fn origin(index: &Index, key: &ConnectorKey, now: u64) -> Option<String> {
+    let day = key.since_ms.map(|since| words::day(since, now));
+    let from = key.from.as_deref().map(FoundServer::program);
+    let on = key.on.and_then(|on| index.state.devices.get(&on));
+    let from = match (from, on) {
+        (Some(from), Some(on)) => format!("from {} on {}", servers::readable(from), on.name),
+        (Some(from), None) => format!("from {}", servers::readable(from)),
+        (None, Some(on)) => format!("from {}", on.name),
+        (None, None) => return day.map(|day| format!("since {day}")),
+    };
+    Some(match day {
+        Some(day) => format!("{from}, {day}"),
+        None => from,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_link::{
+        keys::DeviceKey,
+        pairing::{DeviceKind, Introduction},
+        shared::Op,
+    };
+    use meh_proto::{id::DeviceId, profile::Harness};
+    use std::sync::LazyLock;
+
+    const NOW: u64 = 1_797_300_000_000;
+    const DAY: u64 = 24 * 60 * 60 * 1000;
+    const FINE: Known = Known {
+        wants_sign_in: None,
+        is_refused: false,
+        has_answered: true,
+    };
+
+    fn remote(headers: &[&str], sign_in: bool) -> McpServer {
+        let secrets = headers.iter();
+        let secrets = secrets.map(|name| (name.to_string(), format!("Linear {name}")));
+        McpServer::Http {
+            url: "https://mcp.linear.app/mcp".into(),
+            secrets: secrets.collect(),
+            sign_in,
+        }
+    }
+
+    fn command(secrets: &[&str]) -> McpServer {
+        McpServer::Command {
+            command: "tickets".into(),
+            args: vec![],
+            secrets: secrets.iter().map(ToString::to_string).collect(),
+        }
+    }
+
+    static LINEAR: LazyLock<ConnectorId> = LazyLock::new(|| ConnectorId::made_at(1));
+    static FORGE: LazyLock<DeviceId> = LazyLock::new(|| DeviceId::made_at(1));
+
+    fn asked(index: &Index, server: McpServer, known: &Known) -> WayIn {
+        let connector = Connector {
+            name: "Linear".into(),
+            server,
+            group: None,
+        };
+        way_in(index, *LINEAR, &connector, known, NOW)
+    }
+
+    fn with_a_session(its: ConnectorSignIn) -> Index {
+        Index {
+            sign_ins: [(*LINEAR, its)].into(),
+            ..Index::default()
+        }
+    }
+
+    fn with_keys(keys: &[(&str, ConnectorKey)]) -> Index {
+        let keys = keys
+            .iter()
+            .map(|(name, key)| (name.to_string(), key.clone()));
+        let mut index = Index {
+            keys: [(*LINEAR, keys.collect())].into(),
+            ..Index::default()
+        };
+        let device = Introduction {
+            id: *FORGE,
+            key: DeviceKey::generate().public(),
+            name: "forge".into(),
+            kind: DeviceKind::Computer,
+        };
+        index.state.apply(Op::Device { device });
+        index
+    }
+
+    fn said(way: &WayIn) -> (&str, &str) {
+        (&way.words, &way.about)
+    }
+
+    #[test]
+    fn someone_signed_in_is_named_and_dated_only_if_thats_known() {
+        let since = NOW - 11 * DAY;
+        let session = |who: Option<&str>, since_ms| {
+            let its = ConnectorSignIn {
+                who: who.map(str::to_owned),
+                since_ms,
+                can_sign_out: true,
+                ..ConnectorSignIn::default()
+            };
+            asked(&with_a_session(its), remote(&[], true), &FINE)
+        };
+        let day = words::day(since, NOW);
+        let dana = session(Some("dana@acme.dev"), Some(since));
+        assert_eq!(said(&dana), ("dana@acme.dev", &*format!("Signed in {day}")));
+        assert_eq!(
+            said(&session(Some("dana@acme.dev"), None)),
+            ("dana@acme.dev", "Signed in")
+        );
+        let nobody = session(None, Some(since));
+        assert_eq!(said(&nobody), ("Signed in", &*format!("Since {day}")));
+        assert_eq!(said(&session(None, None)), ("Signed in", ""));
+        assert_eq!(nobody.acts, [Act::SignOut]);
+        assert_eq!(nobody.in_a_list, Some("Signed in"));
+    }
+
+    #[test]
+    fn a_gateway_that_cant_sign_out_isnt_asked_to() {
+        let its = serde_json::from_str(r#"{"who": null, "is_over": false}"#).unwrap();
+        let old = asked(&with_a_session(its), remote(&[], true), &FINE);
+        assert_eq!(said(&old), ("Signed in", ""));
+        assert_eq!(old.acts, [Act::SignInAgain]);
+    }
+
+    #[test]
+    fn one_that_no_longer_lets_you_in_can_be_signed_in_to_again() {
+        let its = ConnectorSignIn {
+            who: Some("dana@acme.dev".into()),
+            can_sign_out: true,
+            ..ConnectorSignIn::default()
+        };
+        let index = with_a_session(its);
+        let refused = Known {
+            is_refused: true,
+            ..FINE
+        };
+        let way = asked(&index, remote(&[], true), &refused);
+        assert_eq!(way.acts, [Act::SignInAgain, Act::SignOut]);
+        let over = Known {
+            wants_sign_in: Some("Its sign-in expired"),
+            ..FINE
+        };
+        let way = asked(&index, remote(&[], true), &over);
+        assert_eq!(said(&way), ("Its sign-in expired", "dana@acme.dev"));
+        assert_eq!((way.acts, way.in_a_list), (vec![Act::SignInAgain], None));
+    }
+
+    #[test]
+    fn a_key_says_where_its_from() {
+        let since_ms = Some(NOW - 11 * DAY);
+        let day = words::day(NOW - 11 * DAY, NOW);
+        let typed = ConnectorKey {
+            since_ms,
+            ..ConnectorKey::default()
+        };
+        let brought = ConnectorKey {
+            since_ms,
+            from: Some(FoundServer::settings_of(Harness::ClaudeCode)),
+            on: Some(*FORGE),
+        };
+        let gone = ConnectorKey {
+            on: Some(DeviceId::made_at(9)),
+            ..brought.clone()
+        };
+        let name = "Linear Authorization";
+        let say = |key: &ConnectorKey| {
+            let index = with_keys(&[(name, key.clone())]);
+            let way = asked(&index, remote(&["Authorization"], false), &FINE);
+            assert_eq!(way.words, "Uses a key");
+            assert_eq!(way.acts, [Act::ChangeKey(name.into())]);
+            way.about
+        };
+        assert_eq!(say(&typed), format!("Authorization, since {day}"));
+        assert_eq!(
+            say(&brought),
+            format!("Authorization, from Claude Code on forge, {day}")
+        );
+        assert_eq!(
+            say(&gone),
+            format!("Authorization, from Claude Code, {day}")
+        );
+        assert_eq!(say(&ConnectorKey::default()), "Authorization");
+    }
+
+    #[test]
+    fn several_keys_say_where_theyre_from_only_if_its_the_same_place() {
+        let from = |from: &str| ConnectorKey {
+            from: Some(from.into()),
+            ..ConnectorKey::default()
+        };
+        let say = |one, other| {
+            let index = with_keys(&[("KEY", one), ("SITE", other)]);
+            asked(&index, command(&["KEY", "SITE"]), &FINE)
+        };
+        let same = say(from("Codex's settings"), from("Codex's settings"));
+        assert_eq!(said(&same), ("Uses 2 keys", "KEY and SITE, from Codex"));
+        assert!(same.acts.is_empty(), "the menu has a line for each");
+        let mixed = say(from("Codex's settings"), ConnectorKey::default());
+        assert_eq!(mixed.about, "KEY and SITE");
+    }
+
+    #[test]
+    fn a_key_is_only_missing_if_the_gateway_says_so() {
+        let silent = asked(&Index::default(), command(&["KEY"]), &FINE);
+        assert_eq!(said(&silent), ("Uses a key", "KEY"));
+        let missing = asked(&with_keys(&[]), command(&["KEY"]), &FINE);
+        assert_eq!(said(&missing), ("No key yet", "KEY"));
+        assert_eq!(missing.acts, [Act::SetKey("KEY".into())]);
+        assert!(missing.needs_you && missing.in_a_list.is_none());
+    }
+
+    #[test]
+    fn one_without_a_sign_in_or_key_says_so_and_leaves_the_list_empty() {
+        let index = Index::default();
+        let unheard = Known {
+            has_answered: false,
+            ..FINE
+        };
+        let ways = [
+            asked(&index, remote(&[], false), &FINE),
+            asked(&index, remote(&[], false), &unheard),
+            asked(&index, command(&[]), &FINE),
+        ];
+        assert_eq!(
+            ways.each_ref().map(|way| &*way.words),
+            ["No sign-in needed", "No sign-in", "No key"]
+        );
+        assert!(ways.iter().all(|way| way.in_a_list.is_none()));
+        let refused = Known {
+            wants_sign_in: Some("Not signed in"),
+            ..FINE
+        };
+        let way = asked(&index, remote(&[], true), &refused);
+        assert_eq!((way.acts, way.in_a_list), (vec![Act::SignIn], None));
+    }
+}

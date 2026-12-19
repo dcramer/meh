@@ -167,6 +167,8 @@ pub struct Index {
     #[serde(default)]
     pub sign_ins: BTreeMap<ConnectorId, ConnectorSignIn>,
     #[serde(default)]
+    pub keys: ConnectorKeys,
+    #[serde(default)]
     pub apps: BTreeMap<DeviceId, AppInfo>,
     #[serde(default)]
     pub loads: BTreeMap<DeviceId, Load>,
@@ -559,6 +561,19 @@ pub struct NextAgent {
 pub struct ConnectorSignIn {
     pub who: Option<String>,
     pub is_over: bool,
+    pub since_ms: Option<u64>,
+    pub scopes: Vec<String>,
+    pub can_sign_out: bool,
+}
+
+pub type ConnectorKeys = BTreeMap<ConnectorId, BTreeMap<String, ConnectorKey>>;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectorKey {
+    pub since_ms: Option<u64>,
+    pub from: Option<String>,
+    pub on: Option<DeviceId>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -693,7 +708,7 @@ impl Index {
             News::Load { worker, load } => drop(self.loads.insert(worker, load)),
             News::App { app, info } => drop(self.apps.insert(app, info)),
             News::Quota { profile, readings } => drop(self.quotas.insert(profile, readings)),
-            News::SignIns { sign_ins } => self.sign_ins = sign_ins,
+            News::SignIns { sign_ins, keys } => (self.sign_ins, self.keys) = (sign_ins, keys),
             News::Icons { icons } => self.icons = icons,
             News::Pr { pr, card } => match card {
                 Some(card) => drop(self.prs.insert(pr, *card)),
@@ -757,6 +772,8 @@ pub enum News {
     },
     SignIns {
         sign_ins: BTreeMap<ConnectorId, ConnectorSignIn>,
+        #[serde(default)]
+        keys: ConnectorKeys,
     },
     Icons {
         icons: BTreeMap<String, Icon>,
@@ -923,6 +940,10 @@ impl FoundServer {
 
     pub fn settings_of(harness: Harness) -> String {
         format!("{}'s settings", harness.name())
+    }
+
+    pub fn program(from: &str) -> &str {
+        from.strip_suffix("'s settings").unwrap_or(from)
     }
 
     pub fn is_from_own_settings(&self) -> bool {
@@ -1170,6 +1191,8 @@ pub struct SetSecret {
 pub struct TakeSecrets {
     pub worker: DeviceId,
     pub found: String,
+    #[serde(default)]
+    pub from: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1185,6 +1208,12 @@ pub struct FinishSignIn {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct SignInStarted {
     pub url: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SignedOut {
+    pub may_still_be_let_in: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

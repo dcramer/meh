@@ -1,0 +1,210 @@
+use super::{
+    Net, Remote, change, finish_signing_in_to, remote_in, sign_in_to, start_signing_in_to,
+    tracker::Tracker, until,
+};
+use meh_link::{
+    api::{Index, News, SignedOut},
+    client::{Client, ClientError, Stream},
+    shared::{McpServer, Op},
+};
+use meh_proto::id::{ConnectorId, ThreadId};
+use serde_json::{Value, json};
+
+struct Bench {
+    remote: Remote,
+    tracker: Tracker,
+    id: ConnectorId,
+    news: Stream<News>,
+    index: Index,
+}
+
+impl Bench {
+    async fn new() -> Self {
+        let tracker = Tracker::start().await;
+        let remote = remote_in(Net::new().await).await;
+        let (news, index) = remote.ready().await;
+        let id = ConnectorId::made_at(1);
+        let server = McpServer::Http {
+            url: format!("{}/mcp", tracker.at),
+            secrets: Default::default(),
+            sign_in: true,
+        };
+        let name = "Tracker".to_owned();
+        change(&remote.app, [Op::Connector { id, name, server }]).await;
+        Self {
+            remote,
+            tracker,
+            id,
+            news,
+            index,
+        }
+    }
+
+    async fn signed_in() -> Self {
+        let mut bench = Self::new().await;
+        sign_in_to(&bench.remote.app, bench.id).await;
+        bench.until_signed_in(true).await;
+        bench
+    }
+
+    async fn until_signed_in(&mut self, is_in: bool) {
+        let id = self.id;
+        let is_so = |index: &Index| index.sign_ins.contains_key(&id) == is_in;
+        until(&mut self.news, &mut self.index, is_so).await;
+    }
+
+    async fn sign_out(&self) -> SignedOut {
+        sign_out(&self.remote.app, self.id).await.unwrap()
+    }
+
+    fn is_signed_in(&self) -> bool {
+        let index = self.remote.net.gateway.index();
+        index.sign_ins.contains_key(&self.id)
+    }
+
+    fn keeps_tokens(&self) -> bool {
+        let kept = self.remote.net.dir.join("atlas/secrets.json");
+        std::fs::read_to_string(kept).is_ok_and(|kept| kept.contains("refresh-"))
+    }
+
+    async fn until_a_thread_has_it(&self, thread: ThreadId, has_it: bool) {
+        let desk = &self.remote.desk;
+        let asks = async || desk.mcp_server(thread, "Tracker").is_ok();
+        meh_testing::until(asks, |has| *has == has_it).await;
+    }
+
+    async fn until_revoked(&self, token: &str) {
+        let revoked = async || self.tracker.seen.lock().unwrap().revoked.clone();
+        meh_testing::until(revoked, |all| all.iter().any(|its| its == token)).await;
+    }
+}
+
+async fn sign_out(app: &Client, id: ConnectorId) -> Result<SignedOut, ClientError> {
+    let path = format!("/v1/connectors/{id}/sign-out");
+    app.post(&path, &json!(null)).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn signing_out_keeps_the_connector_and_takes_its_token_from_every_thread() {
+    let mut bench = Bench::signed_in().await;
+    let its = &bench.index.sign_ins[&bench.id];
+    assert!(its.can_sign_out && its.since_ms.is_some());
+    let thread = bench.remote.start("One").await;
+    bench.until_a_thread_has_it(thread, true).await;
+
+    let refused = sign_out(&bench.remote.client, bench.id).await;
+    assert!(refused.is_err(), "a device that runs threads can't");
+    assert!(bench.is_signed_in());
+
+    assert!(!bench.sign_out().await.may_still_be_let_in);
+    bench.until_signed_in(false).await;
+    bench.until_a_thread_has_it(thread, false).await;
+    assert!(bench.index.state.connectors.contains_key(&bench.id));
+    assert!(!bench.keeps_tokens());
+    assert_eq!(bench.tracker.seen.lock().unwrap().revoked, ["refresh-1"]);
+    assert!(
+        !bench.sign_out().await.may_still_be_let_in,
+        "nothing's left"
+    );
+
+    sign_in_to(&bench.remote.app, bench.id).await;
+    bench.until_a_thread_has_it(thread, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn signing_out_works_and_says_so_when_the_service_cant_be_told() {
+    let mut bench = Bench::signed_in().await;
+    bench.tracker.seen.lock().unwrap().cant_revoke = true;
+    let held = bench.tracker.holds("/revoke");
+    let (app, id) = (bench.remote.app.clone(), bench.id);
+    let leaving = tokio::spawn(async move { sign_out(&app, id).await.unwrap() });
+    held.arrives().await;
+    bench.until_signed_in(false).await;
+    assert!(!bench.keeps_tokens(), "it doesn't wait for the service");
+    held.goes_on();
+    assert!(leaving.await.unwrap().may_still_be_let_in);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_that_was_under_way_doesnt_outlast_signing_out() {
+    let bench = Bench::new().await;
+    let (app, id) = (bench.remote.app.clone(), bench.id);
+
+    let held = bench.tracker.holds("/register");
+    let starts = tokio::spawn({
+        let app = app.clone();
+        async move { start_signing_in_to(&app, id).await }
+    });
+    held.arrives().await;
+    bench.sign_out().await;
+    held.goes_on();
+    let refused = starts.await.unwrap().unwrap_err().to_string();
+    assert!(refused.contains("signed out"), "{refused}");
+
+    let back = start_signing_in_to(&app, id).await.unwrap();
+    bench.sign_out().await;
+    let refused = finish_signing_in_to(&app, id, &back).await.unwrap_err();
+    assert!(refused.to_string().contains("isn't open any more"));
+
+    let back = start_signing_in_to(&app, id).await.unwrap();
+    let held = bench.tracker.holds("/token");
+    let finishes = tokio::spawn({
+        let app = app.clone();
+        async move { finish_signing_in_to(&app, id, &back).await }
+    });
+    held.arrives().await;
+    bench.sign_out().await;
+    held.goes_on();
+    let refused = finishes.await.unwrap().unwrap_err().to_string();
+    assert!(refused.contains("signed out"), "{refused}");
+    bench.until_revoked("refresh-1").await;
+    assert!(!bench.is_signed_in() && !bench.keeps_tokens());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_renewal_that_was_under_way_doesnt_outlast_signing_out() {
+    let bench = Bench::signed_in().await;
+    let held = bench.tracker.holds("/token");
+    let gateway = bench.remote.net.gateway.clone();
+    let renews = tokio::spawn(async move { gateway.renew_sign_ins().await });
+    held.arrives().await;
+    bench.sign_out().await;
+    held.goes_on();
+    renews.await.unwrap();
+    bench.until_revoked("refresh-2").await;
+    assert!(!bench.is_signed_in() && !bench.keeps_tokens());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_says_since_when_until_its_removed() {
+    let mut bench = Bench::new().await;
+    let id = bench.id;
+    let server = McpServer::Command {
+        command: "tickets".into(),
+        args: vec![],
+        secrets: vec!["KEY".into()],
+    };
+    let name = "Tickets".to_owned();
+    change(&bench.remote.app, [Op::Connector { id, name, server }]).await;
+    let has_a_key = |index: &Index, has: bool| {
+        let keys = index.keys.get(&id);
+        keys.is_some_and(|keys| keys.contains_key("KEY") == has)
+    };
+    until(&mut bench.news, &mut bench.index, |index| {
+        has_a_key(index, false)
+    })
+    .await;
+    let path = format!("/v1/connectors/{id}/secrets");
+    let app = &bench.remote.app;
+    for (value, has) in [("hush", true), ("", false)] {
+        let set = json!({"name": "KEY", "value": value});
+        app.post::<Value>(&path, &set).await.unwrap();
+        until(&mut bench.news, &mut bench.index, |index| {
+            has_a_key(index, has)
+        })
+        .await;
+        if let Some(key) = bench.index.keys[&id].get("KEY") {
+            assert!(key.since_ms.is_some() && key.from.is_none() && key.on.is_none());
+        }
+    }
+}

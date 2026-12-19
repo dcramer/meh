@@ -14,6 +14,8 @@ pub const NOT_OPEN: &str = "that sign-in isn't open any more. Start again";
 const MARGIN_MS: u64 = 20 * 60 * 1000;
 const LARGEST: usize = 256 * 1024;
 const STAYS_SIGNED_IN: &str = "offline_access";
+const LONGEST_SCOPE: usize = 4 * 1024;
+const MOST_SCOPES: usize = 100;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -35,6 +37,10 @@ fn refused(why: impl Into<String>) -> Error {
 pub struct Session {
     pub server: String,
     pub who: Option<String>,
+    #[serde(default)]
+    pub since_ms: Option<u64>,
+    #[serde(default)]
+    scope: Option<String>,
     client: ClientAt,
     tokens: Option<Tokens>,
 }
@@ -74,6 +80,12 @@ impl Session {
         self.access().is_none()
     }
 
+    pub fn scopes(&self) -> Vec<String> {
+        let scopes = self.scope.iter().flat_map(|scope| scope.split_whitespace());
+        let scopes = scopes.filter(|scope| *scope != STAYS_SIGNED_IN);
+        scopes.take(MOST_SCOPES).map(str::to_owned).collect()
+    }
+
     pub fn needs_renewing(&self) -> bool {
         let tokens = self.tokens.as_ref();
         tokens.is_some_and(|tokens| {
@@ -89,6 +101,12 @@ impl Session {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    There,
+    OnlyHere,
+}
+
 pub struct Attempt {
     server: String,
     issuer: String,
@@ -96,6 +114,7 @@ pub struct Attempt {
     state: String,
     verifier: String,
     redirect: String,
+    scope: Option<String>,
     client: ClientAt,
 }
 
@@ -159,6 +178,19 @@ struct Granted {
     refresh_token: Option<String>,
     expires_in: Option<u64>,
     id_token: Option<String>,
+    #[serde(default, deserialize_with = "if_well_typed")]
+    scope: Option<String>,
+}
+
+fn fits(scope: &impl AsRef<str>) -> bool {
+    scope.as_ref().len() <= LONGEST_SCOPE
+}
+
+impl Granted {
+    fn scope(&self) -> Option<String> {
+        let said = self.scope.clone();
+        said.filter(|scope| !scope.trim().is_empty())
+    }
 }
 
 pub struct SignIns {
@@ -227,6 +259,7 @@ impl SignIns {
             state: random(),
             verifier: random(),
             redirect,
+            scope: scope.clone(),
             client,
         };
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(&attempt.verifier));
@@ -284,6 +317,8 @@ impl SignIns {
             })?;
         Ok(Session {
             who: granted.id_token.as_deref().and_then(email),
+            since_ms: Some(now_ms()),
+            scope: granted.scope().or(attempt.scope).filter(fits),
             server: attempt.server,
             client: attempt.client,
             tokens: Some(tokens(granted, None)),
@@ -303,21 +338,30 @@ impl SignIns {
                 ],
             )
             .await?;
+        if let Some(scope) = granted.scope().filter(fits) {
+            session.scope = Some(scope);
+        }
         session.tokens = Some(tokens(granted, Some(old)));
         Ok(())
     }
 
-    pub async fn revoke(&self, session: &Session) -> Result<()> {
-        let (Some(tokens), Some(at)) = (&session.tokens, &session.client.revocation_endpoint)
-        else {
-            return Ok(());
+    pub async fn revoke(&self, session: &Session) -> Result<Ended> {
+        let Some(tokens) = &session.tokens else {
+            return Ok(Ended::There);
+        };
+        let Some(at) = &session.client.revocation_endpoint else {
+            return Ok(Ended::OnlyHere);
         };
         let (token, kind) = match &tokens.refresh {
             Some(refresh) => (refresh, "refresh_token"),
             None => (&tokens.access, "access_token"),
         };
         let fields = [("token", &**token), ("token_type_hint", kind)];
-        self.post(&session.client, at, &fields).await.map(drop)
+        let reply = self.post(&session.client, at, &fields).await?;
+        match reply.status() {
+            status if status.is_success() => Ok(Ended::There),
+            status => Err(refused(format!("it answered {status}"))),
+        }
     }
 
     async fn greet(&self, server: &Url) -> Result<Greeting> {
@@ -627,6 +671,8 @@ mod tests {
         registers: bool,
         also_says: Value,
         scope: String,
+        grants: Value,
+        revokes: StatusCode,
         metadata: String,
         issuer: String,
         heard: Arc<Mutex<Vec<String>>>,
@@ -693,12 +739,17 @@ mod tests {
         }
         let claims = URL_SAFE_NO_PAD.encode(json!({"email": "dana@acme.dev"}).to_string());
         let granted = if renews {
-            json!({"access_token": "access-2", "refresh_token": "refresh-2", "expires_in": 60})
+            json!({"access_token": "access-2", "refresh_token": "refresh-2", "expires_in": 60,
+                "scope": server.grants})
         } else {
             json!({"access_token": "access-1", "refresh_token": "refresh-1", "expires_in": 60,
-                "id_token": format!("x.{claims}.x")})
+                "id_token": format!("x.{claims}.x"), "scope": server.grants})
         };
         (StatusCode::OK, Json(granted))
+    }
+
+    async fn revoke(State(server): State<Server>) -> StatusCode {
+        server.revokes
     }
 
     async fn serve(change: impl FnOnce(&mut Server)) -> Server {
@@ -738,6 +789,8 @@ mod tests {
             registers: true,
             also_says: json!({}),
             scope: "read write".into(),
+            grants: Value::Null,
+            revokes: StatusCode::OK,
             metadata: format!("{at}/its-metadata"),
             issuer: format!("{at}/login"),
             heard: Arc::default(),
@@ -759,7 +812,7 @@ mod tests {
             .route("/.well-known/oauth-authorization-server/login", get(issuer))
             .route("/register", post(register))
             .route("/token", post(token))
-            .route("/revoke", post(|| async {}))
+            .route("/revoke", post(revoke))
             .layer(from_fn_with_state(server.clone(), hear))
             .with_state(server.clone());
         (server, router)
@@ -800,6 +853,75 @@ mod tests {
         assert!(matches!(over, Err(Error::Over)));
         again.end();
         assert!(again.is_over() && !again.needs_renewing());
+    }
+
+    async fn signed_in_to(server: &Server) -> Session {
+        let sign_ins = SignIns::default();
+        let address = format!("{}/mcp", server.at);
+        let (_, attempt) = sign_ins.begin(&address, REDIRECT.into()).await.unwrap();
+        let back = format!("{REDIRECT}?code=c0de&state={}", attempt.state);
+        sign_ins.finish(attempt, &back).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_session_keeps_what_was_granted_and_what_was_asked_if_that_isnt_said() {
+        let too_long = "read ".repeat(LONGEST_SCOPE);
+        for (asked, grants, kept) in [
+            ("read write", json!(null), vec!["read", "write"]),
+            ("read write", json!("read"), vec!["read"]),
+            ("read write", json!(["read"]), vec!["read", "write"]),
+            ("read offline_access", json!(""), vec!["read"]),
+            ("read", json!(too_long), vec![]),
+        ] {
+            let server = serve(|server| {
+                (server.scope, server.grants) = (asked.into(), grants);
+            });
+            assert_eq!(signed_in_to(&server.await).await.scopes(), kept, "{asked}");
+        }
+
+        let before = now_ms();
+        let mut session = signed_in_to(&serve(|_| {}).await).await;
+        let since = session.since_ms.unwrap();
+        assert!((before..=now_ms()).contains(&since));
+        let narrower = serve(|server| server.grants = json!("read")).await;
+        session.client.token_endpoint = format!("{}/token", narrower.at);
+        SignIns::default().renew(&mut session).await.unwrap();
+        assert_eq!(session.scopes(), ["read"]);
+        assert_eq!(session.since_ms, Some(since), "renewing isn't signing in");
+    }
+
+    #[tokio::test]
+    async fn a_session_from_an_older_mehd_has_no_date_and_gets_none() {
+        let session = signed_in_to(&serve(|_| {}).await).await;
+        let mut kept: Value = serde_json::from_str(&session.kept()).unwrap();
+        let fields = kept.as_object_mut().unwrap();
+        for new in ["since_ms", "scope"] {
+            fields.remove(new).unwrap();
+        }
+        let mut old = Session::read(&kept.to_string()).unwrap();
+        assert_eq!(old.access(), Some("access-1"));
+        SignIns::default().renew(&mut old).await.unwrap();
+        assert_eq!((old.since_ms, old.scopes()), (None, vec![]));
+    }
+
+    #[tokio::test]
+    async fn ending_a_session_says_if_the_service_did_too() {
+        let ends = async |also: Value| {
+            let server = serve(|server| server.also_says = also).await;
+            let session = signed_in_to(&server).await;
+            SignIns::default().revoke(&session).await.ok()
+        };
+        let here = serve(|_| {}).await;
+        let offers = json!({"revocation_endpoint": format!("{}/revoke", here.at)});
+        assert_eq!(ends(json!({})).await, Some(Ended::OnlyHere));
+        assert_eq!(ends(offers).await, Some(Ended::There));
+        let broken = serve(|server| server.revokes = StatusCode::BAD_GATEWAY).await;
+        let offers = json!({"revocation_endpoint": format!("{}/revoke", broken.at)});
+        assert_eq!(ends(offers).await, None);
+        let mut over = signed_in_to(&here).await;
+        over.end();
+        let ended = SignIns::default().revoke(&over).await.unwrap();
+        assert_eq!(ended, Ended::There, "there was nothing left to end");
     }
 
     #[test]

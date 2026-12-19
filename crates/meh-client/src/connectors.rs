@@ -1,5 +1,8 @@
+mod way_in;
+
 use crate::{
     limits::capital,
+    now_ms,
     servers::{self, LeadsTo},
     words,
 };
@@ -13,6 +16,8 @@ use meh_proto::{
     pr::github_repository,
 };
 use std::collections::{BTreeMap, BTreeSet};
+pub use way_in::{Act, WayIn};
+use way_in::{Known, way_in};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
@@ -23,7 +28,7 @@ pub struct Row {
     pub host: Option<String>,
     pub site: Option<String>,
     pub group: Option<String>,
-    pub signed_in: Option<String>,
+    pub way_in: WayIn,
     pub wants_sign_in: Option<&'static str>,
     pub was_never_signed_in: bool,
     pub takes_a_token: bool,
@@ -70,6 +75,11 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
     let calls: u64 = uses.iter().map(|(_, its)| its.calls_this_week).sum();
     let is_refused = uses.iter().any(|(_, its)| its.was_refused);
     let wants_sign_in = wants_sign_in(index, id, connector, is_refused);
+    let known = Known {
+        wants_sign_in,
+        is_refused,
+        has_answered: newest.is_some(),
+    };
     let problems = match wants_sign_in {
         Some(_) => vec![],
         None => problems(index, &uses),
@@ -88,14 +98,11 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
         host: servers::host_alone(&connector.server),
         site: servers::site_of(&connector.server),
         group: connector.group.clone(),
-        signed_in: index
-            .sign_ins
-            .get(&id)
-            .filter(|its| !its.is_over)
-            .and_then(|its| its.who.clone()),
+        way_in: way_in(index, id, connector, &known, now_ms()),
         wants_sign_in,
         was_never_signed_in: is_signed_in_to(&connector.server)
-            && !index.sign_ins.contains_key(&id),
+            && !index.sign_ins.contains_key(&id)
+            && newest.is_none(),
         takes_a_token: servers::takes_a_token(&connector.server),
         problems,
         tools: newest.map(|its| its.tools.clone()).unwrap_or_default(),
@@ -168,6 +175,7 @@ pub struct Offer {
 pub struct Found {
     pub worker: DeviceId,
     pub id: String,
+    pub from: String,
 }
 
 impl Offer {
@@ -237,7 +245,7 @@ impl Offer {
             (None, Some(device)) => format!("{} on {}", is.from, device.name),
             (None, None) => is.from.clone(),
         };
-        let by = is.from.strip_suffix("'s settings").unwrap_or(&is.from);
+        let by = FoundServer::program(&is.from);
         let from = match project.filter(|_| !is.is_from_own_settings()) {
             Some(project) => format!("the {} repository", servers::readable(&project.name)),
             None => by.to_owned(),
@@ -252,6 +260,7 @@ impl Offer {
             found: Some(Found {
                 worker,
                 id: is.id.clone(),
+                from: is.from.clone(),
             }),
             group: project.and_then(|project| project.group.clone()),
             repository: None,
@@ -529,22 +538,27 @@ mod tests {
         let who = Some("dana@acme.dev".to_owned());
         let sign_in = ConnectorSignIn {
             who,
-            is_over: false,
+            ..ConnectorSignIn::default()
         };
         index.sign_ins.insert(id, sign_in);
         on_a_computer(&mut index, id, uses(&["find", "make"], 20, None));
         on_a_computer(&mut index, id, uses(&["find"], 21, None));
         let row = &rows(&index)[0];
         assert_eq!(row.address, "https://mcp.linear.app/mcp");
-        assert_eq!(row.signed_in.as_deref(), Some("dana@acme.dev"));
+        assert_eq!(row.way_in.words, "dana@acme.dev");
         assert_eq!(row.tools, ["find", "make"]);
         assert_eq!(row.used, "Called 41 times this week");
         assert_eq!(row.wants_sign_in, None);
 
+        let signed_in = index.sign_ins.remove(&id).unwrap();
+        let row = &rows(&index)[0];
+        assert_eq!(row.way_in.words, "Not signed in");
+        assert!(!row.was_never_signed_in, "its tools were seen");
+        index.sign_ins.insert(id, signed_in);
         index.sign_ins.get_mut(&id).unwrap().is_over = true;
         let row = &rows(&index)[0];
         assert_eq!(row.wants_sign_in, Some("Its sign-in expired"));
-        assert_eq!(row.signed_in, None);
+        assert_eq!(row.way_in.words, "Its sign-in expired");
     }
 
     #[test]

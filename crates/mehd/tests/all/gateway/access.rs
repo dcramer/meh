@@ -54,6 +54,7 @@ async fn a_phone_cant_manage_the_gateway() {
         format!("/v1/connectors/{connector}/import"),
         format!("/v1/connectors/{connector}/sign-in"),
         format!("/v1/connectors/{connector}/sign-in/finish"),
+        format!("/v1/connectors/{connector}/sign-out"),
         format!("/v1/connectors/{connector}/look"),
         "/v1/gateway".to_owned(),
         "/v1/gateway/out".to_owned(),

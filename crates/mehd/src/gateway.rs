@@ -64,7 +64,7 @@ use kept::{Held, Kept};
 use links::Links;
 use meh_link::{
     answer::{Failure, FailureKind},
-    api::{Index, Moved, News, TerminalChunk},
+    api::{ConnectorKey, Index, Moved, News, TerminalChunk},
     keys::DeviceKey,
     pairing::{Attempt, DeviceKind, Introduction, PairError},
     release::Version,
@@ -72,7 +72,7 @@ use meh_link::{
     tls::GatewayCertificate,
 };
 use meh_proto::{
-    id::{ConnectorId, DeviceId, ProjectId, ThreadId},
+    id::{DeviceId, ProjectId, ThreadId},
     pr::{PrDetail, PrId},
     profile::Harness,
 };
@@ -210,9 +210,11 @@ struct Core {
     made_on: BTreeMap<ProjectId, DeviceId>,
     secrets: Secrets,
     new_secrets: BTreeMap<String, String>,
+    keys: BTreeMap<String, ConnectorKey>,
+    new_keys: BTreeMap<String, ConnectorKey>,
     chatgpts: HashMap<DeviceId, chatgpt::Attempt>,
     githubs: HashMap<DeviceId, github::Attempt>,
-    signing_in: HashMap<(DeviceId, ConnectorId), sign_in::Attempt>,
+    signing_in: connectors::SigningIn,
     moving: Moving,
     expecting: Option<Expecting>,
     is_proven: bool,
@@ -339,6 +341,7 @@ impl Gateway {
             workers,
             quotas: store.quotas()?,
             sign_ins: BTreeMap::new(),
+            keys: BTreeMap::new(),
             apps,
             loads: BTreeMap::new(),
             prs,
@@ -351,6 +354,7 @@ impl Gateway {
         };
         let newest_skills = store.kept("skills")?;
         let made_on = store.kept(new_projects::MADE_ON)?;
+        let keys = store.kept_or_dropped(connectors::keys::KIND)?;
         let skills = skills::InUse::open(&store)?;
         let packs =
             skills::Repositories::on(github.clone(), dir.join("skills/packs"), &newest_skills);
@@ -381,9 +385,11 @@ impl Gateway {
             made_on,
             secrets,
             new_secrets: BTreeMap::new(),
+            keys,
+            new_keys: BTreeMap::new(),
             chatgpts: HashMap::new(),
             githubs: HashMap::new(),
-            signing_in: HashMap::new(),
+            signing_in: connectors::SigningIn::default(),
             moving: Moving::No,
             expecting: None,
             is_proven: false,

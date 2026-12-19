@@ -48,6 +48,8 @@ pictures. Do it before saying a change to a screen is done.
 - With `--github`, `LOOK_REPOS=130` gives the pretend account that many more repositories, and `LOOK_GITHUB=down` makes
   its lists fail.
 - Agents are up to date. For one that isn't, start it with `MEH_PRETEND_NEWEST_AGENT=9.0.0`. **Update now** says why it can't.
+- With `--connectors`, each sign-in is another case: Sentry never says who you are, Cloudflare lets you do a lot,
+  Atlassian's sign-in expires within minutes, and Supabase can't end one when you sign out.
 - With `--connectors`, the services' websites have made-up icons: Supabase's takes 3 seconds, Atlassian, Neon and DeepWiki
   have none to show, and Context7's and Playwright's would vanish in light and in dark. `LOOK_ICONS=<folder>` uses your own
   pictures instead, named by host, such as `linear.app.png`. To see many connectors, add one and start with `--many 20`.

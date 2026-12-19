@@ -3,13 +3,14 @@ mod github;
 mod lines;
 mod offers;
 mod still;
+mod way_in;
 
 use crate::{
     emblem::{self, emblem},
     groups::Grouped,
     look::look,
     over::{Answer, Line, Wait, then},
-    rows::{Head, Row, failed, group, needs_you, panel},
+    rows::{Head, Row, failed, group, panel},
     settings::search::Search,
     setup::Setup,
     shell::{At, Shell},
@@ -53,18 +54,22 @@ pub struct State {
     trying: BTreeMap<ConnectorId, Task<()>>,
     signing_in: BTreeMap<ConnectorId, SigningIn>,
     refused: BTreeMap<ConnectorId, String>,
+    signing_out: BTreeSet<ConnectorId>,
+    may_still_be_let_in: BTreeSet<ConnectorId>,
     just_added: Vec<(ConnectorId, Added)>,
     arrived: BTreeSet<ConnectorId>,
     pointed: Option<Pointed>,
     still: Still,
     adds_to: Option<String>,
     open: bool,
+    shows_scopes: bool,
 }
 
 impl State {
     pub fn start_over(self) -> Self {
         Self {
             open: false,
+            shows_scopes: false,
             refused: BTreeMap::new(),
             just_added: vec![],
             arrived: BTreeSet::new(),
@@ -243,29 +248,17 @@ impl Shell {
                 emblem(icon, emblem::ON_ITS_OWN, cx)
             }
         };
-        let who = it
-            .signed_in
-            .map(|who| ui::quiet(format!("Signed in as {who}"), cx));
-        let about = div()
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(mono(it.address).text_color(look(cx).quiet))
-            .children(who);
+        let about = mono(it.address.clone()).text_color(look(cx).quiet);
+        let way_in = self.way_in_rows(&it, cx);
         let mut rows = vec![];
-        if let Some(why) = it.wants_sign_in {
-            let words = self.fields.connectors.how_far_it_is(id).unwrap_or(why);
-            let sign_in = (!it.takes_a_token).then(|| self.connector_sign_in(id, cx));
-            let row = Row::new(words).lead(needs_you(cx)).show_some(sign_in);
-            rows.push(row.render(cx));
-        }
+        let is_fine = problems.is_empty() && it.wants_sign_in.is_none();
         for problem in problems {
             let again = self.try_button("Try again", id, cx);
             rows.push(failed(problem, cx).control(again).render(cx));
         }
         rows.push(self.group_row(Grouped::Connector(id), cx));
         let is_open = self.fields.connectors.open;
-        if it.tools.is_empty() && (is_trying || rows.len() == 1) {
+        if it.tools.is_empty() && (is_trying || is_fine) {
             let row = Row::new("Tools");
             let row = if is_trying {
                 row.show(ui::busy("Checking", cx))
@@ -296,6 +289,7 @@ impl Shell {
                 .about(about)
                 .action(more)
                 .render(),
+            group(way_in),
             group(rows),
         ]
     }
@@ -401,9 +395,7 @@ impl Shell {
         let work = async move {
             told.await.unwrap_or(Err(ClientError::Lost))?;
             match key {
-                Key::Found(Found { worker, id: found }) => {
-                    link.import_secrets(id, worker, found).await
-                }
+                Key::Found(found) => link.import_secrets(id, found).await,
                 Key::Typed { secret, token } => link.set_connector_secret(id, secret, token).await,
                 Key::None => Ok(()),
             }
@@ -520,6 +512,7 @@ impl Shell {
             is_in_browser: false,
         };
         self.fields.connectors.signing_in.insert(id, started);
+        self.fields.connectors.may_still_be_let_in.remove(&id);
         cx.notify();
     }
 
@@ -538,27 +531,27 @@ impl Shell {
         lines.push(Line::new("Try it now", move |shell, window, cx| {
             shell.try_connector_after(id, std::future::ready(Ok(())), window, cx)
         }));
-        if matches!(&connector.server, McpServer::Http { secrets, .. } if secrets.is_empty()) {
-            let has_session = index.sign_ins.contains_key(&id);
-            let words = if has_session {
-                "Sign in again"
-            } else {
-                "Sign in"
-            };
-            lines.push(Line::new(words, move |shell, window, cx| {
+        let it = connectors::row(index, id, &connector);
+        let could_sign_in =
+            matches!(&connector.server, McpServer::Http { secrets, .. } if secrets.is_empty());
+        if could_sign_in && !it.takes_a_token && !it.way_in.signs_in() {
+            lines.push(Line::new("Sign in", move |shell, window, cx| {
                 shell.sign_in_to_connector(id, window, cx)
             }));
         }
-        for secret in servers::secrets(&connector.server) {
+        let secrets = servers::secrets(&connector.server);
+        let is_in_its_row = secrets.len() == 1 && it.way_in.sets_a_key();
+        for secret in secrets.into_iter().filter(|_| !is_in_its_row) {
             lines.push(Line::new(
                 format!("Set {}…", servers::quoted(&secret)),
                 move |shell, window, cx| shell.set_connector_secret(id, secret.clone(), window, cx),
             ));
         }
-        let (name, server) = (connector.name.clone(), connector.server.clone());
-        lines.push(Line::new("Add a key…", move |shell, window, cx| {
-            shell.add_connector_key(id, name.clone(), server.clone(), window, cx)
-        }));
+        if !it.way_in.takes_a_first_key() {
+            lines.push(Line::new("Add a key…", move |shell, window, cx| {
+                shell.add_connector_key(id, window, cx)
+            }));
+        }
         let (name, server) = (connector.name.clone(), connector.server.clone());
         lines.push(Line::new("Rename", move |shell, window, cx| {
             let server = server.clone();
@@ -595,14 +588,11 @@ impl Shell {
         self.show_menu(at, lines, window, cx);
     }
 
-    fn add_connector_key(
-        &mut self,
-        id: ConnectorId,
-        name: String,
-        server: McpServer,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn add_connector_key(&mut self, id: ConnectorId, window: &mut Window, cx: &mut Context<Self>) {
+        let connectors = &self.hub.read(cx).index.state.connectors;
+        let Some(Added { name, server, .. }) = connectors.get(&id).cloned() else {
+            return;
+        };
         let (title, usual) = match &server {
             McpServer::Command { .. } => (
                 "Which environment variable? Something like LINEAR_API_KEY.",

@@ -187,7 +187,8 @@ with the name on the left and the close icon last on the right. It never covers 
 A name that's too long ends in “…”, and its mark stays. The whole name is in the tooltip.
 
 A connector is two lines, 48 high, in every list: its icon, then its name with its host under it. How it's doing is on the
-right, beside the button that deals with it, and never takes the icon's place. One without an icon of its own gets a plug in a
+right, beside the button that deals with it, and never takes the icon's place. While it's fine, that says how it gets in, such
+as “Signed in”, and nothing for one that needs neither a sign-in nor a key. One without an icon of its own gets a plug in a
 quiet tile, as big and as round as an icon. [`emblem.rs`](crates/meh-app/src/emblem.rs) draws both.
 
 The host gets its room first. Without enough for the rest, the state's words go, then the group gets shorter, then **×** and

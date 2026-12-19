@@ -74,6 +74,7 @@ mod receipts;
 mod restarting;
 mod search;
 mod settling;
+mod signing_out;
 mod skills;
 mod usage;
 mod work;
@@ -2531,8 +2532,9 @@ async fn chatgpt_is_signed_in_to_once_for_every_computer() {
 mod tracker {
     use axum::{
         Json, Router,
-        extract::State,
+        extract::{Request, State},
         http::{HeaderMap, StatusCode},
+        middleware::{Next, from_fn_with_state},
         response::{IntoResponse, Response},
         routing::{get, post},
     };
@@ -2541,6 +2543,7 @@ mod tracker {
         collections::BTreeMap,
         sync::{Arc, Mutex},
     };
+    use tokio::sync::Notify;
 
     #[derive(Default)]
     pub struct Seen {
@@ -2548,7 +2551,25 @@ mod tracker {
         pub calls: Vec<String>,
         pub revoked: Vec<String>,
         pub refuses: bool,
+        pub cant_revoke: bool,
         issued: usize,
+        held: BTreeMap<&'static str, Held>,
+    }
+
+    #[derive(Clone, Default)]
+    pub struct Held {
+        arrived: Arc<Notify>,
+        may_go_on: Arc<Notify>,
+    }
+
+    impl Held {
+        pub async fn arrives(&self) {
+            self.arrived.notified().await;
+        }
+
+        pub fn goes_on(&self) {
+            self.may_go_on.notify_one();
+        }
     }
 
     #[derive(Clone)]
@@ -2570,10 +2591,26 @@ mod tracker {
                 .route("/register", post(register))
                 .route("/token", post(token))
                 .route("/revoke", post(revoke))
+                .layer(from_fn_with_state(tracker.clone(), hold))
                 .with_state(tracker.clone());
             tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
             tracker
         }
+
+        pub fn holds(&self, path: &'static str) -> Held {
+            let held = Held::default();
+            self.seen.lock().unwrap().held.insert(path, held.clone());
+            held
+        }
+    }
+
+    async fn hold(State(tracker): State<Tracker>, asked: Request, next: Next) -> Response {
+        let held = tracker.seen.lock().unwrap().held.remove(asked.uri().path());
+        if let Some(held) = held {
+            held.arrived.notify_one();
+            held.may_go_on.notified().await;
+        }
+        next.run(asked).await
     }
 
     async fn mcp(
@@ -2639,11 +2676,15 @@ mod tracker {
         )
     }
 
-    async fn revoke(State(tracker): State<Tracker>, body: String) {
+    async fn revoke(State(tracker): State<Tracker>, body: String) -> StatusCode {
         let fields = url::form_urlencoded::parse(body.as_bytes()).into_owned();
         let fields: BTreeMap<_, _> = fields.collect();
         let mut seen = tracker.seen.lock().unwrap();
+        if seen.cant_revoke {
+            return StatusCode::SERVICE_UNAVAILABLE;
+        }
         seen.revoked.push(fields["token"].clone());
+        StatusCode::OK
     }
 }
 
@@ -2887,16 +2928,29 @@ async fn agent_platform_is_a_sign_in_of_the_device_it_was_tried_on() {
 }
 
 pub async fn sign_in_to(app: &Client, id: ConnectorId) {
-    let path = |what: &str| format!("/v1/connectors/{id}/{what}");
+    let back = start_signing_in_to(app, id).await.unwrap();
+    finish_signing_in_to(app, id, &back).await.unwrap();
+}
+
+async fn start_signing_in_to(app: &Client, id: ConnectorId) -> Result<String, ClientError> {
+    let path = format!("/v1/connectors/{id}/sign-in");
     let start = json!({"redirect": "http://127.0.0.1:5000/auth/callback"});
-    let begun = app.post::<Value>(&path("sign-in"), &start).await.unwrap();
+    let begun = app.post::<Value>(&path, &start).await?;
     let url = url::Url::parse(begun["url"].as_str().unwrap()).unwrap();
     let state = url.query_pairs().find(|(name, _)| name == "state");
     let state = state.unwrap().1;
-    let back = format!("http://127.0.0.1:5000/auth/callback?code=c0de&state={state}");
-    let finish = json!({"back": back});
-    let finished = app.post::<()>(&path("sign-in/finish"), &finish).await;
-    finished.unwrap();
+    Ok(format!(
+        "http://127.0.0.1:5000/auth/callback?code=c0de&state={state}"
+    ))
+}
+
+async fn finish_signing_in_to(
+    app: &Client,
+    id: ConnectorId,
+    back: &str,
+) -> Result<(), ClientError> {
+    let path = format!("/v1/connectors/{id}/sign-in/finish");
+    app.post(&path, &json!({"back": back})).await
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3088,7 +3142,7 @@ async fn a_server_set_up_for_the_agents_is_imported_with_its_secrets() {
     assert!(!sent.contains("hush"), "an app never gets it");
 
     let id = ConnectorId::made_at(1);
-    let take = json!({"worker": remote.worker, "found": found.id});
+    let take = json!({"worker": remote.worker, "found": found.id, "from": found.from});
     let import = format!("/v1/connectors/{id}/import");
     app.post::<()>(&import, &take).await.unwrap();
     let kept = || {
@@ -3107,6 +3161,11 @@ async fn a_server_set_up_for_the_agents_is_imported_with_its_secrets() {
     })
     .await;
     assert!(kept());
+    until(&mut news, &mut index, |index| index.keys.contains_key(&id)).await;
+    let key = &index.keys[&id]["TOKEN"];
+    assert_eq!(key.from.as_deref(), Some(".mcp.json"));
+    assert_eq!(key.on, Some(remote.worker));
+    assert!(key.since_ms.is_some());
     let thread = remote.start("Hello").await;
     meh_testing::until(
         async || remote.desk.mcp_server(thread, "notes-in-a-test").map(drop),

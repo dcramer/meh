@@ -81,10 +81,12 @@ impl Gateway {
         let before = core.secrets.chatgpts();
         let sign_ins = core.secrets.sign_ins();
         let used = used(&core.index.state);
+        core.keep_new_keys(&used);
         core.new_secrets.retain(|name, _| !used.contains(name));
         if let Err(error) = core.secrets.forget_unused(&core.index.state) {
             meh_telemetry::report!(error, "couldn't forget the secrets nothing uses");
         }
+        core.forget_unused_keys();
         core.lend();
         for (name, kept) in before {
             if core.secrets.get(&name).is_none()
@@ -112,8 +114,64 @@ mod tests {
     use meh_link::{
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
-        shared::{McpServer, Op},
+        shared::{Connector, McpServer, Op},
     };
+    use meh_proto::id::ConnectorId;
+    use std::collections::BTreeMap;
+
+    type Connectors = BTreeMap<ConnectorId, Connector>;
+
+    #[test]
+    fn where_a_key_is_from_outlasts_a_restart_and_goes_with_the_key() {
+        let bench = Bench::new();
+        let gateway = &bench.gateway;
+        let (id, app) = (ConnectorId::made_at(1), DeviceId::made_at(2));
+        let device = Introduction {
+            id: app,
+            key: DeviceKey::generate().public(),
+            name: "laptop".into(),
+            kind: DeviceKind::App,
+        };
+        gateway.set(Op::Device { device }).unwrap();
+        let server = McpServer::Command {
+            command: "tickets".into(),
+            args: vec![],
+            secrets: vec!["KEY".into()],
+        };
+        let name = "Tickets".to_owned();
+        let connector = Connector {
+            name,
+            server,
+            group: None,
+        };
+        let connectors = |gateway: &Gateway, change: &dyn Fn(&mut Connectors)| {
+            change(&mut gateway.core().index.state.connectors);
+            gateway.settle(&mut gateway.core()).unwrap();
+        };
+        connectors(gateway, &|all| drop(all.insert(id, connector.clone())));
+        gateway.set_connector_secret(app, id, "KEY", "one").unwrap();
+        let since = |gateway: &Gateway| {
+            let keys = gateway.index().keys;
+            keys.get(&id).and_then(|keys| keys["KEY"].since_ms)
+        };
+        let first = since(gateway);
+        assert!(first.is_some());
+
+        let in_the_way = gateway.folder().join("secrets.new");
+        std::fs::create_dir(&in_the_way).unwrap();
+        gateway
+            .set_connector_secret(app, id, "KEY", "two")
+            .unwrap_err();
+        std::fs::remove_dir(&in_the_way).unwrap();
+        assert_eq!(since(gateway), first, "the old key is still the one");
+
+        let kept = bench.opened_again().core().keys.clone();
+        assert_eq!(kept.into_values().next().unwrap().since_ms, first);
+        connectors(gateway, &|all| drop(all.remove(&id)));
+        assert_eq!(since(gateway), None);
+        assert!(gateway.core().keys.is_empty());
+        assert!(bench.opened_again().core().keys.is_empty());
+    }
 
     #[test]
     fn a_secret_that_couldnt_be_kept_doesnt_turn_up_later() {

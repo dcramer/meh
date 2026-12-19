@@ -132,7 +132,10 @@ impl Shell {
         let mine = Mine::Connector(id);
         let standing = self.standing(&it, cx);
         let has_failed = problem.is_some();
-        let says = standing.as_ref().map(|(_, words)| words.clone());
+        let says = match &standing {
+            Some((_, words)) => Some(words.clone()),
+            None => it.way_in.in_a_list.map(SharedString::from),
+        };
         let described = described(it.leads_to.as_str(), says.clone(), it.group.as_deref());
         let entry = Entry {
             icon,
@@ -233,7 +236,7 @@ impl Shell {
 
     fn sign_in_act(&self, id: ConnectorId, cx: &mut Context<Self>) -> Act {
         let [whole, icon] = [false, true].map(|is_an_icon| {
-            let button = self.sign_in_button(id, is_an_icon, cx);
+            let button = self.sign_in_button(id, "Sign in", is_an_icon, cx);
             button.into_any_element()
         });
         Act {
@@ -245,20 +248,17 @@ impl Shell {
         }
     }
 
-    pub fn connector_sign_in(&self, id: ConnectorId, cx: &mut Context<Self>) -> Stateful<Div> {
-        self.sign_in_button(id, false, cx)
-    }
-
-    fn sign_in_button(
+    pub(super) fn sign_in_button(
         &self,
         id: ConnectorId,
+        words: &'static str,
         is_an_icon: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let is_signing_in = self.fields.connectors.is_signing_in(id);
         let (key, words, icon) = match is_signing_in {
             true => (stop(id), "Cancel", "x"),
-            false => (format!("sign-in-{id}").into(), "Sign in", "log-in"),
+            false => (format!("sign-in-{id}").into(), words, "log-in"),
         };
         let spot = is_signing_in.then(|| self.spots.record(key.clone().into()));
         let button = match is_an_icon {

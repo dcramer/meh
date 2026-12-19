@@ -23,7 +23,7 @@ use meh_link::{
 };
 use meh_proto::id::ConnectorId;
 
-fn together<E: IntoElement>(controls: impl IntoIterator<Item = E>) -> Div {
+pub(super) fn together<E: IntoElement>(controls: impl IntoIterator<Item = E>) -> Div {
     div().flex().items_center().gap(px(8.)).children(controls)
 }
 
@@ -47,7 +47,8 @@ impl Shell {
             Some((mark, words)) => (Some(mark), Some(words)),
             None => {
                 let who = github.who.clone().filter(|_| github.is_signed_in());
-                let words = who.or_else(|| it.state.map(str::to_owned));
+                let in_a_list = || it.tools.iter().find_map(|its| its.way_in.in_a_list);
+                let words = who.or_else(|| it.state.or_else(in_a_list).map(str::to_owned));
                 (None, words.map(SharedString::from))
             }
         };
@@ -187,7 +188,7 @@ impl Shell {
             && (it.wants_sign_in.is_some() || !self.fields.connectors.problems_of(it).is_empty())
     }
 
-    fn paste_github_token(
+    pub(super) fn paste_github_token(
         &mut self,
         instead_of: Option<ConnectorId>,
         window: &mut Window,
