@@ -161,9 +161,10 @@ The app has a few more greys, in [`look.rs`](crates/meh-app/src/look.rs).
 
 ## Layout
 
-In a conversation, everything you read starts on one edge, and so does what you type. What you don't read hangs outside
-it: a mark to the left, and a card's ground on both sides, as far as the composer's. What belongs to the line above it,
-such as a step or an item in a list, starts 22 further in.
+In a conversation, everything starts on one edge, and so does what you type. A line with a mark, such as a ring, an arrow
+or a list's bullet, has the mark on that edge and its words 22 further in, whether or not it's on a card. What belongs to
+the line above it, such as a step, starts 22 further in too. Only a card's ground hangs outside the edge, on both sides,
+as far as the composer's.
 
 What shows when you point at something has room kept for it, and never covers what's around it. A message's time and
 copy icon go under it, on its own edge, or on the line that says which thread it's from.

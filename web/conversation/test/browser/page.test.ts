@@ -183,6 +183,25 @@ test("cards, the queue and a question end where the composer does, beside a scro
   }
 });
 
+test("every mark is on the edge everything starts on, and its words are as far in", async () => {
+  const marks = { queue: [".plan", ".now-line", ".tray"], handedOut: [".subthreads"], heard: [".from"], waiting: [".waits"], background: [".background"], paused: [".log > .turn > .line"] };
+  for (const [scene, places] of Object.entries(marks)) {
+    for (const width of [1000, 360]) {
+      const { tab } = await host.open(scene, { width, height: 900 });
+      await tab.run(atRest);
+      for (const place of places) {
+        const from = await tab.run<number[][]>(`
+          const edge = document.querySelector("main").getBoundingClientRect().left;
+          return [...document.querySelectorAll(${JSON.stringify(`${place} .mark`)})].filter((mark) => mark.offsetWidth)
+            .map((mark) => [mark, mark.parentElement.querySelector(".mark ~ :not(.grip)")].map((one) => Math.round(one.getBoundingClientRect().left - edge)));`);
+        assert.ok(from.length, `${place} in ${scene} has a mark`);
+        for (const one of from) assert.deepEqual(one, [0, 22], `${place} in ${scene} at ${width}`);
+      }
+      await tab.close();
+    }
+  }
+});
+
 test("what arrives as the window changes size is shown", async () => {
   const { tab, scene } = await host.open("finished");
   const seq = scene.events.length + 1;

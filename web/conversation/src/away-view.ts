@@ -12,7 +12,7 @@ export class AwayView implements ItemView {
   constructor(item: ItemOf<"away">, context: ViewContext) {
     this.#context = context;
     this.#seq = item.seq;
-    this.el = el("div", { class: "entry line", key: item.key }, el("span"), this.#said);
+    this.el = el("div", { class: "entry line", key: item.key }, this.#said);
     this.#bring();
   }
 

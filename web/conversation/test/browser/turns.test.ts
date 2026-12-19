@@ -116,14 +116,14 @@ const TEXT_EDGE = `
   };
   const seen = (all) => [...document.querySelectorAll(all)].filter((node) => node.offsetParent);`;
 
-test("everything you read starts on one edge, and what's behind it sticks out as far as the composer", async () => {
+test("everything you read starts on one edge or behind a mark that does, and what's behind it sticks out as far as the composer", async () => {
   for (const [name, more] of [["finished", unfold], ["queue", ""], ["everything", ""], ["failure", `${unfold} document.querySelectorAll(".step-line").forEach((b) => b.click());`]] as const) {
     const { tab } = await host.open(name, { height: 5000 });
     await tab.run(`${more} ${frame}`);
     const found = await tab.run<{ texts: Record<string, number>; grounds: Record<string, number[]> }>(`${TEXT_EDGE}
       const texts = {}, grounds = {};
       for (const node of seen(".agent .md > p:not(:has(> code)), .act, .did > .step-line, .entry.line > :last-child, .agent .codebox, .card figcaption, .app figcaption, .made > :first-child")) {
-        if (node.textContent.trim()) texts[node.className + " " + node.textContent.trim().slice(0, 30)] = first(node);
+        if (node.textContent.trim()) texts[node.className + " " + node.textContent.trim().slice(0, 30)] = first(node) - (node.closest(".line:has(> .mark)") ? 22 : 0);
       }
       for (const node of seen(".agent .codebox, .card, .app, .plan, .did > .steps > li > .output > .code")) {
         const { left, right } = node.getBoundingClientRect();
@@ -234,11 +234,11 @@ test("a message from a thread names it and opens it, and an edit keeps who it's 
   assert.deepEqual((await calls(tab)).findLast((call) => call.call === "editMessage"), { token: "the-token", thread: "01JTHREADRELEASE0000000000", call: "editMessage", message: "t2", text: 'From the thread "Install on Linux", not the person:\n\nCheck it too?' });
 });
 
-test("a message from a thread lines up with the lines about threads, and a long one is cut short", async () => {
+test("a message from a thread lines up with the words that say which, and a long one is cut short", async () => {
   const { tab } = await host.open("heard", { width: 1000 });
   const left = (selector: string) => tab.run<number>(`return document.querySelector('${selector}').getBoundingClientRect().left`);
-  assert.equal(await left(".theirs .from > .mark + span"), await left(".agent .md"));
-  assert.equal(await left(".theirs .words"), (await left(".agent .md")) + 22);
+  assert.equal(await left(".theirs .from > .mark"), await left(".agent .md"));
+  assert.equal(await left(".theirs .words"), await left(".theirs .from > .mark + span"));
   const shape = () => tab.run<[number, boolean][]>("return [...document.querySelectorAll('.theirs')].map((message) => [message.querySelector('.words').clientHeight, !!message.querySelector('.what > .link')])");
   const [short, long, picture] = await shape();
   assert.deepEqual([short![1], long![1], picture![1]], [false, true, false]);
