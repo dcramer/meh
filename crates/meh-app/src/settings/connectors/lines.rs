@@ -188,6 +188,7 @@ impl Shell {
         Some(match (it.wants_sign_in, problem) {
             _ if let Some(words) = its.how_far_it_is(it.id) => (spinner(), words.into()),
             _ if its.is_busy_with(it.id) => (spinner(), "Checking".into()),
+            (Some(_), _) if !it.waits_for_you() => return None,
             (Some(why), _) => (needs_you(cx).into_any_element(), why.into()),
             (None, Some(problem)) => {
                 let mark = ui::icon("x").text_color(look(cx).failed);

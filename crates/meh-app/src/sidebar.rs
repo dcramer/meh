@@ -70,7 +70,7 @@ impl Shell {
             Page::Connectors => {
                 let mut connectors = connectors::rows(index).into_iter();
                 connectors::needs_github(index)
-                    || connectors.any(|connector| connector.wants_sign_in.is_some())
+                    || connectors.any(|connector| connector.waits_for_you())
             }
             Page::Devices => self.a_device_needs_you(cx),
             _ => false,

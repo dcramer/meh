@@ -1,4 +1,5 @@
 pub(super) mod keys;
+pub(super) mod signed_out;
 
 use super::{
     Core, Gateway, GatewayError, Result,
@@ -101,10 +102,17 @@ impl Core {
 impl Gateway {
     pub(super) fn show_sign_ins(&self, core: &mut Core) {
         let (sign_ins, keys) = (core.signed_in(), core.connector_keys());
-        if sign_ins != core.index.sign_ins || keys != core.index.keys {
-            core.index.sign_ins.clone_from(&sign_ins);
-            core.index.keys.clone_from(&keys);
-            self.tell(News::SignIns { sign_ins, keys });
+        let signed_out: BTreeSet<_> = core.signed_out.keys().copied().collect();
+        let index = &mut core.index;
+        if (&sign_ins, &keys, &signed_out) != (&index.sign_ins, &index.keys, &index.signed_out) {
+            index.sign_ins.clone_from(&sign_ins);
+            index.keys.clone_from(&keys);
+            index.signed_out.clone_from(&signed_out);
+            self.tell(News::SignIns {
+                sign_ins,
+                keys,
+                signed_out,
+            });
         }
     }
 
@@ -220,6 +228,7 @@ impl Gateway {
             let kept = core.secrets.get(&connector_sign_in(connector));
             core.secrets.set(&connector_sign_in(connector), "")?;
             core.signing_in.sign_out(connector);
+            core.remember_signing_out(connector);
             let what = format!("signed out of {}", core.connector_name(connector));
             self.audit(&mut core, device, &what, false);
             self.tidy(&mut core);
@@ -261,6 +270,7 @@ impl Gateway {
         let before = core.secrets.get(&connector_sign_in(connector));
         core.secrets
             .set(&connector_sign_in(connector), &session.kept())?;
+        core.forget_signing_out(connector);
         if let Some(before) = before.and_then(|kept| Session::read(&kept)) {
             self.end_sign_in(before);
         }

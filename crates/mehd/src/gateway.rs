@@ -72,7 +72,7 @@ use meh_link::{
     tls::GatewayCertificate,
 };
 use meh_proto::{
-    id::{DeviceId, ProjectId, ThreadId},
+    id::{ConnectorId, DeviceId, ProjectId, ThreadId},
     pr::{PrDetail, PrId},
     profile::Harness,
 };
@@ -81,7 +81,7 @@ use pairing::LetIn;
 use receipts::Receipts;
 pub(crate) use sign_in::random;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::{Arc, MutexGuard, OnceLock, Weak},
     time::Instant,
@@ -212,6 +212,7 @@ struct Core {
     new_secrets: BTreeMap<String, String>,
     keys: BTreeMap<String, ConnectorKey>,
     new_keys: BTreeMap<String, ConnectorKey>,
+    signed_out: BTreeMap<ConnectorId, u64>,
     chatgpts: HashMap<DeviceId, chatgpt::Attempt>,
     githubs: HashMap<DeviceId, github::Attempt>,
     signing_in: connectors::SigningIn,
@@ -342,6 +343,7 @@ impl Gateway {
             quotas: store.quotas()?,
             sign_ins: BTreeMap::new(),
             keys: BTreeMap::new(),
+            signed_out: BTreeSet::new(),
             apps,
             loads: BTreeMap::new(),
             prs,
@@ -355,6 +357,7 @@ impl Gateway {
         let newest_skills = store.kept("skills")?;
         let made_on = store.kept(new_projects::MADE_ON)?;
         let keys = store.kept_or_dropped(connectors::keys::KIND)?;
+        let signed_out = store.kept_or_dropped(connectors::signed_out::KIND)?;
         let skills = skills::InUse::open(&store)?;
         let packs =
             skills::Repositories::on(github.clone(), dir.join("skills/packs"), &newest_skills);
@@ -387,6 +390,7 @@ impl Gateway {
             new_secrets: BTreeMap::new(),
             keys,
             new_keys: BTreeMap::new(),
+            signed_out,
             chatgpts: HashMap::new(),
             githubs: HashMap::new(),
             signing_in: connectors::SigningIn::default(),

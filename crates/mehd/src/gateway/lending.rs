@@ -87,6 +87,7 @@ impl Gateway {
             meh_telemetry::report!(error, "couldn't forget the secrets nothing uses");
         }
         core.forget_unused_keys();
+        core.forget_unused_sign_outs();
         core.lend();
         for (name, kept) in before {
             if core.secrets.get(&name).is_none()

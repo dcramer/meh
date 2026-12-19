@@ -1,3 +1,4 @@
+use super::SIGNED_OUT;
 use crate::{servers, words};
 use meh_link::{
     api::{ConnectorKey, ConnectorSignIn, FoundServer, Index},
@@ -82,6 +83,10 @@ pub(super) fn way_in(
         return with_a_key(index, id, server, now);
     }
     match (known.wants_sign_in, server) {
+        (Some(SIGNED_OUT), _) => WayIn {
+            in_a_list: Some(SIGNED_OUT),
+            ..WayIn::says(SIGNED_OUT, [Act::SignIn])
+        },
         (Some(why), _) if servers::takes_a_token(server) => WayIn::asks(why, Act::PasteToken),
         (Some(why), _) => WayIn::asks(why, Act::SignIn),
         (None, McpServer::Command { .. }) => WayIn::says("No key", [Act::AddKey]),
@@ -284,6 +289,20 @@ mod tests {
         assert_eq!(said(&session(None, None)), ("Signed in", ""));
         assert_eq!(nobody.acts, [Act::SignOut]);
         assert_eq!(nobody.in_a_list, Some("Signed in"));
+    }
+
+    #[test]
+    fn someone_who_signed_out_isnt_asked_back() {
+        let known = Known {
+            wants_sign_in: Some(SIGNED_OUT),
+            ..FINE
+        };
+        let way = asked(&Index::default(), remote(&[], true), &known);
+        assert_eq!((said(&way), way.needs_you), (("Signed out", ""), false));
+        assert_eq!(
+            (way.acts, way.in_a_list),
+            (vec![Act::SignIn], Some("Signed out"))
+        );
     }
 
     #[test]

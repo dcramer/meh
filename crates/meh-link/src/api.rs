@@ -169,6 +169,8 @@ pub struct Index {
     #[serde(default)]
     pub keys: ConnectorKeys,
     #[serde(default)]
+    pub signed_out: BTreeSet<ConnectorId>,
+    #[serde(default)]
     pub apps: BTreeMap<DeviceId, AppInfo>,
     #[serde(default)]
     pub loads: BTreeMap<DeviceId, Load>,
@@ -708,7 +710,11 @@ impl Index {
             News::Load { worker, load } => drop(self.loads.insert(worker, load)),
             News::App { app, info } => drop(self.apps.insert(app, info)),
             News::Quota { profile, readings } => drop(self.quotas.insert(profile, readings)),
-            News::SignIns { sign_ins, keys } => (self.sign_ins, self.keys) = (sign_ins, keys),
+            News::SignIns {
+                sign_ins,
+                keys,
+                signed_out,
+            } => (self.sign_ins, self.keys, self.signed_out) = (sign_ins, keys, signed_out),
             News::Icons { icons } => self.icons = icons,
             News::Pr { pr, card } => match card {
                 Some(card) => drop(self.prs.insert(pr, *card)),
@@ -774,6 +780,8 @@ pub enum News {
         sign_ins: BTreeMap<ConnectorId, ConnectorSignIn>,
         #[serde(default)]
         keys: ConnectorKeys,
+        #[serde(default)]
+        signed_out: BTreeSet<ConnectorId>,
     },
     Icons {
         icons: BTreeMap<String, Icon>,

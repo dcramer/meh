@@ -283,11 +283,16 @@ fn requests_ignore_a_newer_releases_extra_fields() {
 #[test]
 fn sign_ins_and_an_import_are_read_from_and_by_an_older_meh() {
     let old = json!({"news": "sign_ins", "sign_ins": {T: {"who": "dana", "is_over": false}}});
-    let News::SignIns { sign_ins, keys } = serde_json::from_value(old).unwrap() else {
+    let News::SignIns {
+        sign_ins,
+        keys,
+        signed_out,
+    } = serde_json::from_value(old).unwrap()
+    else {
         panic!("it's about sign-ins")
     };
     let its = sign_ins.values().next().unwrap();
-    assert!(keys.is_empty() && !its.can_sign_out);
+    assert!(keys.is_empty() && signed_out.is_empty() && !its.can_sign_out);
     assert_eq!((its.since_ms, its.scopes.len()), (None, 0));
 
     let take: TakeSecrets = serde_json::from_value(json!({"worker": T, "found": "f"})).unwrap();

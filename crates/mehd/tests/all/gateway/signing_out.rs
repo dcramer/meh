@@ -98,6 +98,7 @@ async fn signing_out_keeps_the_connector_and_takes_its_token_from_every_thread()
 
     assert!(!bench.sign_out().await.may_still_be_let_in);
     bench.until_signed_in(false).await;
+    assert!(bench.index.signed_out.contains(&bench.id));
     bench.until_a_thread_has_it(thread, false).await;
     assert!(bench.index.state.connectors.contains_key(&bench.id));
     assert!(!bench.keeps_tokens());
@@ -109,6 +110,20 @@ async fn signing_out_keeps_the_connector_and_takes_its_token_from_every_thread()
 
     sign_in_to(&bench.remote.app, bench.id).await;
     bench.until_a_thread_has_it(thread, true).await;
+    bench.until_signed_in(true).await;
+    assert!(bench.index.signed_out.is_empty());
+    bench.sign_out().await;
+    change(&bench.remote.app, [Op::ConnectorGone { id: bench.id }]).await;
+    let gateway = &bench.remote.net.gateway;
+    meh_testing::until(async || gateway.index().signed_out, |all| all.is_empty()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn signing_out_is_remembered_over_a_restart() {
+    let bench = Bench::signed_in().await;
+    bench.sign_out().await;
+    let after = bench.remote.net.after_a_restart();
+    assert!(after.sign_ins.is_empty() && after.signed_out.contains(&bench.id));
 }
 
 #[tokio::test(flavor = "multi_thread")]

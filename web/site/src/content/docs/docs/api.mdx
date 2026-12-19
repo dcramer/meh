@@ -172,7 +172,7 @@ nothing for 40. After it:
 | `load` | `worker`, `load`: how busy a device is. `load` has `cores`, `cpu_percent` over the last minute, `average` (the load average over five), `most_turns`, and `memory` and `disk`, each with `left_bytes` and `all_bytes`. Forget it once the device goes offline |
 | `app` | `app`, `info`: a client connected or left. `info` has `online`, `seen_ms`, `release` and `system`, which is what it sent as `meh-system` when it asked for the news: `macos`, `linux` or `windows` |
 | `quota` | `profile`, `readings` |
-| `sign_ins` | `sign_ins`: how each connector's sign-in is doing: `who`, `is_over`, `since_ms`, the `scopes` it has, and `can_sign_out` if the gateway can end it. `keys`: for each connector that takes keys, the ones the gateway has, with `since_ms`, and what one was brought `from` and `on` which device |
+| `sign_ins` | `sign_ins`: how each connector's sign-in is doing: `who`, `is_over`, `since_ms`, the `scopes` it has, and `can_sign_out` if the gateway can end it. `keys`: for each connector that takes keys, the ones the gateway has, with `since_ms`, and what one was brought `from` and `on` which device. `signed_out`: the ones somebody signed out of, until they sign in again |
 | `skills` | `skills`: for each repository, the skills it has, the `commit` in use, which that are on have `changed` since, the `newest` commit, when it was last checked in `checked_ms`, even if that failed, and when the ones that are on last changed in `updated_ms` |
 | `skills_checked` | `checked_ms`: for each repository that was checked again, when |
 | `icons` | `icons`: every [icon](#icons) there is now. It replaces the ones you had |

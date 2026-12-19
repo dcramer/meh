@@ -37,7 +37,13 @@ pub struct Row {
     pub used: String,
 }
 
+const SIGNED_OUT: &str = "Signed out";
+
 impl Row {
+    pub fn waits_for_you(&self) -> bool {
+        self.wants_sign_in.is_some() && self.way_in.needs_you
+    }
+
     pub fn briefly(&self, problem: &str) -> String {
         let problem = problem.split_whitespace().collect::<Vec<_>>().join(" ");
         match &self.host {
@@ -57,7 +63,7 @@ pub fn needs_github(index: &Index) -> bool {
 pub fn rows(index: &Index) -> Vec<Row> {
     let connectors = index.state.connectors.iter();
     let mut rows: Vec<_> = connectors.map(|(id, it)| row(index, *id, it)).collect();
-    rows.sort_by_key(|row| (row.wants_sign_in.is_none(), row.name.to_lowercase()));
+    rows.sort_by_key(|row| (!row.waits_for_you(), row.name.to_lowercase()));
     rows
 }
 
@@ -102,6 +108,7 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
         wants_sign_in,
         was_never_signed_in: is_signed_in_to(&connector.server)
             && !index.sign_ins.contains_key(&id)
+            && !index.signed_out.contains(&id)
             && newest.is_none(),
         takes_a_token: servers::takes_a_token(&connector.server),
         problems,
@@ -122,6 +129,7 @@ fn wants_sign_in(
 ) -> Option<&'static str> {
     match &connector.server {
         McpServer::Http { sign_in: true, .. } => match index.sign_ins.get(&id) {
+            None if index.signed_out.contains(&id) => Some(SIGNED_OUT),
             None => Some("Not signed in"),
             Some(its) => its.is_over.then_some("Its sign-in expired"),
         },
@@ -554,6 +562,12 @@ mod tests {
         let row = &rows(&index)[0];
         assert_eq!(row.way_in.words, "Not signed in");
         assert!(!row.was_never_signed_in, "its tools were seen");
+        assert!(row.waits_for_you());
+        index.signed_out.insert(id);
+        let row = &rows(&index)[0];
+        assert_eq!(row.wants_sign_in, Some("Signed out"));
+        assert!(!row.waits_for_you());
+        index.signed_out.clear();
         index.sign_ins.insert(id, signed_in);
         index.sign_ins.get_mut(&id).unwrap().is_over = true;
         let row = &rows(&index)[0];
