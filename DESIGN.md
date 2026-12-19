@@ -198,8 +198,8 @@ corporate. It's stiff, or it explains the plumbing:
 | Its sign-in expired | Its sign-in ran out |
 | atlas is offline, and this conversation lives there. | atlas is offline, and its threads' conversations stay there. |
 
-**One joke at a time, where nobody's in a hurry:** a greeting, an empty screen, a tip, a release, a drawing. In the docs, at
-most in a description or a first line. What they see fifty times a day stays plain.
+**One joke at a time, where nobody's in a hurry:** an empty screen, a tip, a release, a drawing. In the docs, at most in a
+description or a first line. What they see fifty times a day stays plain, greetings included.
 
 **No jokes when something's wrong or at stake:** errors, questions from an agent, security, money, or deleting things.
 Those are still casual, just plain:
