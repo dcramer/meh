@@ -27,6 +27,9 @@ mehd
 All of it runs as your user, never as root. systemd starts mehd with the device. On a Mac it starts when
 you log in, so a Mac without a screen needs automatic login. Where there's neither, run `meh start` after each restart.
 
+On a Mac, what agents run gets as much of the computer as the apps you have open, just as in a terminal. If mehd was set
+up there before it could do that, update it, then log in again or run `meh restart`.
+
 If a bug crashes one thread, mehd starts that thread again. What mehd does in the background,
 such as checking pull requests, also starts again by itself. All of mehd only restarts if a crash leaves its
 data locked. Either way, [the turns that were running carry on](/docs/threads/#when-a-turn-is-cut-off).

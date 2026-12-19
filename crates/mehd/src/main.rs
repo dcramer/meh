@@ -101,6 +101,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     }
     let _ = home.forget_failure();
     tracing::info!("ready");
+    service::be_as_fast_as_apps_from_the_next_login(&own, &home);
     meh_telemetry::happened("start mehd").tell();
     let updates = update::can_replace(&own);
     enum Next {

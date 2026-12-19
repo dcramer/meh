@@ -14,6 +14,7 @@ use std::{
 pub const LABEL: &str = "tools.meh.mehd";
 const TO_LINGER: &str = "sudo loginctl enable-linger $USER";
 const SECONDS_TO_STOP: u64 = 20;
+const AS_FAST_AS_APPS: &str = "<key>ProcessType</key><string>Interactive</string>\n";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Started {
@@ -139,12 +140,51 @@ fn plist(program: &Path, home: &Home) -> String {
          <key>EnvironmentVariables</key><dict>\n\
          <key>MEH_HOME</key><string>{}</string>\n</dict>\n\
          <key>StandardErrorPath</key><string>{}</string>\n\
-         <key>RunAtLoad</key><true/>\n<key>KeepAlive</key><true/>\n\
+         {AS_FAST_AS_APPS}<key>RunAtLoad</key><true/>\n<key>KeepAlive</key><true/>\n\
          <key>ExitTimeOut</key><integer>{SECONDS_TO_STOP}</integer>\n</dict></plist>\n",
         path(program),
         path(&home.0),
         path(&log::file(home)),
     )
+}
+
+fn made_as_fast_as_apps(plist: &str, program: &Path, home: &Home) -> Option<String> {
+    let has = |path: &Path| {
+        let path = in_xml(&path.display().to_string());
+        plist.contains(&format!("<string>{path}</string>"))
+    };
+    let next = "<key>RunAtLoad</key>";
+    let is_its_own = has(program) && has(&home.0) && plist.contains(next);
+    if !is_its_own || plist.contains("<key>ProcessType</key>") {
+        return None;
+    }
+    Some(plist.replacen(next, &format!("{AS_FAST_AS_APPS}{next}"), 1))
+}
+
+fn make_as_fast_as_apps(file: &Path, program: &Path, home: &Home) -> io::Result<bool> {
+    let Ok(file) = file.canonicalize() else {
+        return Ok(false);
+    };
+    let Some(text) = made_as_fast_as_apps(&fs::read_to_string(&file)?, program, home) else {
+        return Ok(false);
+    };
+    let beside = file.with_extension("new");
+    let replaced = fs::write(&beside, text).and_then(|()| fs::rename(&beside, &file));
+    if replaced.is_err() {
+        let _ = fs::remove_file(&beside);
+    }
+    replaced.map(|()| true)
+}
+
+pub fn be_as_fast_as_apps_from_the_next_login(program: &Path, home: &Home) {
+    let Some(file) = file(Manager::Launchd).filter(|_| cfg!(target_os = "macos")) else {
+        return;
+    };
+    match make_as_fast_as_apps(&file, program, home) {
+        Ok(true) => tracing::info!("runs as fast as apps from the next login or meh restart"),
+        Ok(false) => {}
+        Err(error) => tracing::warn!(%error, "couldn't change its launchd file"),
+    }
 }
 
 pub fn was_given_by_an_older_setup(path: &str) -> bool {
@@ -467,6 +507,36 @@ mod tests {
             "{plist}"
         );
         assert!(!unit.contains("PATH=") && !plist.contains("PATH"));
+    }
+
+    #[test]
+    fn launchd_runs_mehd_as_fast_as_apps_also_where_it_was_set_up_before() {
+        let folder = std::env::temp_dir().join(format!("meh-plist-{:x}", rand::random::<u64>()));
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("tools.meh.mehd.plist");
+        let (program, home) = (Path::new("/opt/a&b/mehd"), Home("/home/sam/.meh".into()));
+        let new = plist(program, &home);
+        assert!(new.contains(AS_FAST_AS_APPS), "{new}");
+        let path = "<key>PATH</key><string>/old</string>\n<key>MEH_HOME</key>";
+        let new = new.replace("<key>MEH_HOME</key>", path);
+        let old = new.replace(AS_FAST_AS_APPS, "");
+        let after = |text: &str, program: &str, home: &str| {
+            fs::write(&file, text).unwrap();
+            let home = Home(home.into());
+            let changed = make_as_fast_as_apps(&file, Path::new(program), &home).unwrap();
+            assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+            (changed, fs::read_to_string(&file).unwrap())
+        };
+        let (own, its_home) = ("/opt/a&b/mehd", "/home/sam/.meh");
+        assert_eq!(after(&old, own, its_home), (true, new.clone()));
+        assert_eq!(after(&new, own, its_home), (false, new.clone()));
+        let chosen = new.replace("Interactive", "Background");
+        assert_eq!(after(&chosen, own, its_home), (false, chosen.clone()));
+        assert_eq!(after(&old, "/tmp/mehd", its_home), (false, old.clone()));
+        assert_eq!(after(&old, own, "/tmp/meh"), (false, old.clone()));
+        fs::remove_file(&file).unwrap();
+        assert!(!make_as_fast_as_apps(&file, program, &home).unwrap());
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
