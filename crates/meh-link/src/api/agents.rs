@@ -1,5 +1,9 @@
 use super::Index;
-use crate::{place, recent, shared::Where};
+use crate::{
+    place::{self, Why},
+    recent,
+    shared::Where,
+};
 use meh_proto::{
     event::ModelChoice,
     id::{DeviceId, ProfileId, ProjectId},
@@ -122,26 +126,35 @@ pub fn first_choice(offered: &[Offered], could_be: impl Fn(&Offered) -> bool) ->
         .or_else(|| offered.first())
 }
 
+fn whatever_the_agent_picks() -> ModelChoice {
+    ModelChoice {
+        model: EVERY_DEVICE_TAKES.to_owned(),
+        effort: None,
+    }
+}
+
 pub fn usual(index: &Index, project: ProjectId, profile: ProfileId, on: &Where) -> ModelChoice {
-    let offered = offered(index, project, profile, on);
     let last = recent::choice(index, project, profile);
-    let is_online = |id: &DeviceId| index.workers.get(id).is_some_and(|its| its.online);
-    let said_by = index.models.get(&profile).map(|its| &its.said_by);
-    let is_somewhere_online = |its: &Offered| {
-        let on = its.only_on.as_ref().or(said_by);
-        on.is_some_and(|on| on.iter().any(is_online))
+    let Some(models) = index.models.get(&profile) else {
+        return last.unwrap_or_else(whatever_the_agent_picks);
     };
-    let Some(first) = first_choice(&offered, is_somewhere_online) else {
-        return last.unwrap_or_else(|| ModelChoice {
-            model: EVERY_DEVICE_TAKES.to_owned(),
-            effort: None,
-        });
+    let is_there = |its: &Offered| {
+        let model = Some(&*its.model.id);
+        let picked = place::pick_or_wait_for_a_sign_in(index, project, profile, model, on);
+        !picked.is_err_and(|its| its.why == Why::NoModel)
     };
-    let again = last.and_then(|last| {
-        let same = offered.iter().find(|its| its.model.id == last.model)?;
-        Some((same, last.effort))
+    let again = last.as_ref().and_then(|last| {
+        let mut all = models.all.iter();
+        let same = all.find(|its| its.model.id == last.model)?;
+        is_there(same).then(|| (same.clone(), last.effort.clone()))
     });
-    let (its, effort) = again.unwrap_or((first, None));
+    let first = || {
+        let offered = offered(index, project, profile, on);
+        Some((first_choice(&offered, is_there)?.clone(), None))
+    };
+    let Some((its, effort)) = again.or_else(first) else {
+        return last.unwrap_or_else(whatever_the_agent_picks);
+    };
     let effort = effort.filter(|effort| its.model.efforts.contains(effort));
     ModelChoice {
         model: its.model.id.clone(),
@@ -231,6 +244,12 @@ mod tests {
         fn usual(&self) -> (String, Option<String>) {
             let usual = usual(&self.index, self.project, self.profile, &Where::Anywhere);
             (usual.model, usual.effort)
+        }
+
+        fn is_ready(&mut self, device: DeviceId) {
+            let info = self.index.workers.get_mut(&device).unwrap();
+            info.online = true;
+            info.profiles = [self.profile].into();
         }
 
         fn used(&mut self, model: &str, effort: &str) {
@@ -338,14 +357,43 @@ mod tests {
         assert_eq!(desk.usual(), choice("big", Some("high")));
         desk.has(&[a, b], vec![model("small", None), model("tiny", None)]);
         assert_eq!(desk.usual(), choice("small", Some("high")));
-        desk.has(&[a, b], vec![model("big", Some(a)), model("small", None)]);
-        assert_eq!(desk.usual(), choice("big", Some("high")), "both are off");
-        desk.index.workers.get_mut(&b).unwrap().online = true;
-        assert_eq!(desk.usual(), choice("small", Some("high")));
-        desk.used("big", "low");
-        assert_eq!(desk.usual(), choice("big", Some("low")), "you picked it");
         desk.used("gone", "low");
         desk.index.models.clear();
         assert_eq!(desk.usual(), choice("gone", Some("low")), "as before");
+    }
+
+    #[test]
+    fn the_usual_model_is_one_that_a_device_could_run_now() {
+        let mut desk = Desk::new();
+        let [a, b] = desk.both;
+        let usual = |desk: &Desk, on: &Where| {
+            super::usual(&desk.index, desk.project, desk.profile, on).model
+        };
+        let on = |id| Where::Computer { id };
+        desk.has(&[a, b], vec![model("big", Some(a)), model("small", None)]);
+        desk.used("big", "low");
+        assert_eq!(usual(&desk, &Where::Anywhere), "big", "both are off");
+        assert_eq!(usual(&desk, &on(b)), "big", "it's off, whatever the model");
+
+        desk.is_ready(b);
+        assert_eq!(usual(&desk, &Where::Anywhere), "small");
+        assert_eq!(usual(&desk, &on(b)), "small");
+        assert_eq!(usual(&desk, &on(a)), "big", "that one is off");
+
+        desk.is_ready(a);
+        assert_eq!(usual(&desk, &Where::Anywhere), "big");
+        assert_eq!(desk.usual().1.as_deref(), Some("low"));
+        desk.index.workers.get_mut(&a).unwrap().profiles.clear();
+        assert_eq!(
+            usual(&desk, &Where::Anywhere),
+            "small",
+            "it's on, but can't run the thread"
+        );
+
+        desk.used("gone", "low");
+        assert_eq!(usual(&desk, &Where::Anywhere), "small");
+        desk.has(&[a], vec![model("big", None)]);
+        desk.used("big", "low");
+        assert_eq!(usual(&desk, &on(b)), "big", "an older meh may have it");
     }
 }
