@@ -1,0 +1,56 @@
+use crate::gateway::{
+    components::{threads, usage},
+    shared::api::Routes,
+};
+
+pub fn routes() -> Routes {
+    Routes::default()
+        .and(threads::routes())
+        .and(usage::routes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, path::Path};
+
+    const WRITE: &str = "MEH_WRITE_TYPES";
+    const LIST: &str = "src/gateway/together/requests.txt";
+
+    #[test]
+    fn the_list_has_each_request_with_its_scope() {
+        let mut all = routes().all().to_vec();
+        all.sort_by_key(|it| (it.path, it.method.to_string()));
+        let lines = all.iter().map(|it| {
+            let (method, path, scope) = (it.method.as_str(), it.path, it.scope.name());
+            format!("{method:<6} {path:<32} {scope:<8} {}\n", it.name)
+        });
+        let list: String = lines.collect();
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(LIST);
+        if std::env::var_os(WRITE).is_some() {
+            fs::write(&file, &list).unwrap();
+        }
+        let kept = fs::read_to_string(&file).unwrap_or_default();
+        assert_eq!(kept, list, "{LIST} is older. {WRITE}=1 writes it");
+    }
+
+    #[test]
+    fn each_request_there_is_has_somebody_who_answers() {
+        let types = Path::new(env!("CARGO_MANIFEST_DIR")).join("../meh-link/src/api");
+        let mut said = vec![];
+        for file in fs::read_dir(types).unwrap() {
+            let path = file.unwrap().path();
+            if path.ends_with("endpoint.rs") {
+                continue;
+            }
+            let code = fs::read_to_string(path).unwrap();
+            let names = code.split("\nendpoint!(").skip(1);
+            said.extend(names.map(|it| it.split(':').next().unwrap().trim().to_owned()));
+        }
+        let mut answered: Vec<_> = routes().all().iter().map(|it| it.name.to_owned()).collect();
+        said.sort();
+        answered.sort();
+        assert!(!said.is_empty());
+        assert_eq!(answered, said);
+    }
+}

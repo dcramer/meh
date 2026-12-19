@@ -106,7 +106,8 @@ impl Gateway {
             }
             Ask::GitHubToken(token) => answer_now(token, |_| fine(())),
             Ask::TurnsUsed(used) => answer_now(used, |its| {
-                let had = self.0.usage.take(worker, &its.ledger, &its.turns);
+                let book = self.core().parts.usage.clone();
+                let had = book.take(worker, &its.ledger, &its.turns);
                 had.map_err(|error| Failure::from(GatewayError::from(error)))
             }),
             Ask::Measured(measured) => answer_now(measured, |its| {

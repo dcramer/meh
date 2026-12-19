@@ -235,7 +235,7 @@ impl Gateway {
     fn quota(&self, core: &mut Core, profile: ProfileId, readings: Vec<Reading>) {
         log_error(
             "couldn't keep a usage reading",
-            self.0.usage.read(profile, &readings),
+            core.parts.usage.read(profile, &readings),
         );
         let mut held = core.index.quotas.get(&profile).cloned().unwrap_or_default();
         for new in readings {

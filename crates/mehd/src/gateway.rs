@@ -19,6 +19,7 @@ mod concerns;
 mod connectors;
 mod following;
 mod for_agents;
+mod for_requests;
 mod git;
 pub mod github;
 mod handing;
@@ -47,7 +48,6 @@ mod store;
 mod suspending;
 mod together;
 mod tokens;
-mod usage;
 
 pub use builds::folder as builds_folder;
 pub use store::{Audited, StoreError};
@@ -170,7 +170,6 @@ struct Inner {
     certificate: GatewayCertificate,
     challenges: Challenges,
     core: Aside<Core>,
-    usage: usage::Book,
     worker: OnceLock<Worker>,
     updates: OnceLock<Updates>,
     arriving: tokio::sync::Mutex<BTreeMap<String, Arriving>>,
@@ -292,7 +291,7 @@ impl Gateway {
             icons,
         } = elsewhere;
         let store = Store::open(&dir.join("gateway.db"))?;
-        let usage = usage::Book::open(&dir.join("gateway.db"))?;
+        let book = components::usage::Book::open(&dir.join("gateway.db"))?;
         let shared = Shared::load(own, store.changes()?)?;
         let mut shared = shared.of_install(store.install()?);
         let certificate = GatewayCertificate::load_or_create(dir)?;
@@ -329,7 +328,7 @@ impl Gateway {
         let prs = cards.collect();
         let held_icons = store.kept_or_dropped(icons::KIND)?;
         let rows = notifications::Rows::open(&store)?;
-        let parts = together::start::load(&store.begin(Keep::Soon)?)?;
+        let parts = together::start::load(&store.begin(Keep::Soon)?, book)?;
         let index = Index {
             state: shared.state().clone(),
             newest: shared.newest(),
@@ -419,7 +418,6 @@ impl Gateway {
             certificate,
             challenges,
             core: Aside::new(core),
-            usage,
             worker: OnceLock::new(),
             updates: OnceLock::new(),
             arriving: tokio::sync::Mutex::default(),

@@ -34,6 +34,12 @@ impl Links {
     pub(super) fn get_mut(&mut self, worker: DeviceId) -> Option<&mut Link> {
         self.0.get_mut(&worker)
     }
+
+    fn forget_who_gave_up(&mut self, worker: DeviceId) {
+        if let Some(link) = self.0.get_mut(&worker) {
+            link.pending.retain(|_, reply| !reply.is_closed());
+        }
+    }
 }
 
 impl Deref for Links {
@@ -217,6 +223,18 @@ impl Gateway {
         device: impl Into<Option<DeviceId>>,
         what: impl Into<What>,
     ) -> Result<Value> {
+        let what = what.into();
+        self.relay_within(worker, device.into(), what, ORDER_LIMIT)
+            .await
+    }
+
+    pub(super) async fn relay_within(
+        &self,
+        worker: DeviceId,
+        device: impl Into<Option<DeviceId>>,
+        what: What,
+        within: Duration,
+    ) -> Result<Value> {
         let (wait, name) = {
             let mut core = self.core();
             (
@@ -224,10 +242,13 @@ impl Gateway {
                 core.device_name(worker),
             )
         };
-        match tokio::time::timeout(ORDER_LIMIT, wait).await {
+        match tokio::time::timeout(within, wait).await {
             Ok(Ok(answer)) => Ok(answer?),
             Ok(Err(_)) => Err(GatewayError::Offline(name)),
-            Err(_) => Err(GatewayError::TooSlow(name)),
+            Err(_) => {
+                self.core().links.forget_who_gave_up(worker);
+                Err(GatewayError::TooSlow(name))
+            }
         }
     }
 }

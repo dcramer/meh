@@ -137,6 +137,9 @@ test('what is redone changes things only in a save', () => {
       ['together/start.rs', 'fn a(core: &mut Core, news: News) { core.index.show(news) }'],
       ['together/start.rs', 'fn a(core: &mut Core) { core.store.put_quota() }'],
       ['together/start.rs', 'fn a(core: &mut Core, next: Shared) { core.shared = next }'],
+      [COMPONENT, 'fn a(gateway: &Gateway) { gateway.with(|core| core.index.threads.len()) }'],
+      [COMPONENT, 'fn a(gateway: &Gateway) { gateway.with(|it| it.index.threads.len()) }'],
+      [COMPONENT, 'fn a(gateway: &Gateway) { gateway.relay_within(worker, None, what, LIMIT) }'],
     ],
     ['gateway-changes-only-in-a-save'],
   );
@@ -149,6 +152,17 @@ test('what is redone changes things only in a save', () => {
     ],
     ['gateway-has-no-methods-from-its-parts'],
   );
+});
+
+test('a path of the API is written beside its request, not where it is asked or answered', () => {
+  each(
+    [
+      ['http.rs', 'fn a(client: &Client) { client.get("/v2/usage") }'],
+      ['http.rs', 'fn a() -> String { format!("/v2/threads/{thread}/title") }'],
+    ],
+    ['requests-are-types'],
+  );
+  each([['http.rs', 'fn a(client: &Client) { client.get("https://mcp.example.com/v2/mcp") }']], []);
 });
 
 test('a macro hides nothing', () => {
@@ -177,6 +191,8 @@ test('what goes down, and tests, are left alone', () => {
       ['components/agents/store/deep.rs', 'use super::super::Said;'],
       ['base/db/deep.rs', 'use super::super::Board;'],
       ['together/reports.rs', 'fn a(core: &mut Core) { core.save(Keep::Soon, |step| Ok(())); core.view().show(news) }'],
+      [COMPONENT, 'fn a(gateway: Gateway) { gateway.with(|core| core.view().index().threads.len()) }'],
+      ['shared/api/relay.rs', 'async fn a(gateway: Gateway) { gateway.ask_device(&caller, device, words, what, limit).await }'],
       ['lending.rs', 'use super::{Core, together::removal}; impl Core { fn a(&mut self) { self.index.index_mut() } }'],
     ],
     [],

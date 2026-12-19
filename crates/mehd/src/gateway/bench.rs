@@ -89,7 +89,11 @@ impl Bench {
 
     pub(super) fn everything(&self) -> Everything {
         let core = self.gateway.core();
-        let Components { agents, connectors } = &core.parts;
+        let Components {
+            agents,
+            connectors,
+            usage: _,
+        } = &core.parts;
         let database = Connection::open(self.database()).unwrap();
         let rows = |table: String| {
             let mut all = database.prepare(&format!("SELECT * FROM {table}")).unwrap();

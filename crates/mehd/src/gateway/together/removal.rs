@@ -14,6 +14,7 @@ pub fn forget(
     let Components {
         agents: _,
         connectors: _,
+        usage: _,
     } = step.parts();
     agents::forget(step, devices, profiles)?;
     connectors::forget(step, next)

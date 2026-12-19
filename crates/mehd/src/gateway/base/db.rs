@@ -1,7 +1,7 @@
 use crate::migrate::MigrateError;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use serde::{Serialize, de::DeserializeOwned};
-use std::str::FromStr;
+use std::{path::Path, str::FromStr, time::Duration};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -21,6 +21,14 @@ pub type Tx<'a> = Transaction<'a>;
 pub enum Keep {
     ForSure,
     Soon,
+}
+
+pub fn open(path: &Path, synchronous: &str) -> Stored<Connection> {
+    let db = Connection::open(path)?;
+    db.busy_timeout(Duration::from_secs(5))?;
+    db.pragma_update(None, "journal_mode", "WAL")?;
+    db.pragma_update(None, "synchronous", synchronous)?;
+    Ok(db)
 }
 
 pub fn begin(db: &Connection) -> Stored<Tx<'_>> {

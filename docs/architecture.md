@@ -148,6 +148,49 @@ With `While::ItsTheGateway` it's refused once the gateway moves, before the work
 `Keep::ForSure` is on disk when it returns. `Keep::Soon` may be lost with the power, which is fine for what a device says
 again. A `View` is for what's never saved: it reads and shows.
 
+### A request
+
+What a client asks under `/v2` is one type that both sides use. `/v1` goes once every request has one
+([#264](https://github.com/dcramer/meh/issues/264)). Until then an old route calls the same function.
+
+```rust
+// meh-link/src/api/threads.rs
+pub struct PinThread { pub thread: ThreadId, pub pinned: bool }
+endpoint!(PinThread: PUT "/v2/threads/{thread}/pinned" (thread), Operate => ());
+
+// any client
+client.ask(PinThread { thread, pinned }).await
+```
+
+`endpoint!` has the method, the path with the fields that are in it, [the scope](gateway-access.md#what-a-device-may-do)
+and the answer. The rest of the struct is in the query for a `GET`, and in the body for others. A request has at most
+16 KB, and answers 200, or 204 with nothing to say. For another limit, or 201 and 202, put `MOST` or `MEANS` in braces
+after it. A list in a query is one text with commas, with a type that reads it, such as `Periods`. What isn't allowed,
+such as periods out of order, is refused by the type.
+
+The gateway answers it in `requests.rs` in its component's folder, with one of these in `routes()`:
+
+| | For | To write |
+| --- | --- | --- |
+| **`on`** | What the gateway does or knows | `async fn get_usage(gateway: Gateway, caller: Caller, asked: GetUsage) -> Result<UsageKept>` |
+| **`relay`** | What it only passes on to a device | `Relay`: which device, the order, and words for the audit log. About a thread, `ThreadRelay`: the thread and the command |
+
+`on` does the rest, in `shared/api.rs`. It lets the device in before it reads anything, stays in the caller's trace, and
+finishes the work if the caller hangs up. If the device is removed or suspended meanwhile, it hears that and nothing else.
+What goes wrong is `application/problem+json` with our `code`. `relay` waits 2 minutes, or what `WAITS` says.
+
+Such a function gets at everything with `gateway.with(|core| …)`, and in there with `core.save` and `core.view`. It asks a
+device with `gateway.ask_device`, outside of `with`. A `Caller` is made only by letting a device in, so a function that
+takes one can't be called for nobody.
+
+`together/requests.txt` lists every request with its scope. Tests keep it, ask each one without its scope, and find one
+that nobody answers. `MEH_WRITE_TYPES=1 cargo test -p mehd --lib the_list_has` writes the list.
+
+A new component's `routes()` goes in `together/requests.rs`.
+
+`before_v2` in those braces is for a gateway that's older than `/v2`: `Client::ask` asks it that instead. A request that
+`/v1` never had doesn't need one, and then a client says that the gateway needs an update. All of it goes with `/v1`.
+
 ### Which models there are
 
 Each worker says which models its agents have, for each profile, after every `Hello` and when that changed. The gateway
@@ -219,11 +262,11 @@ Each step has one job, and knows nothing of the others.
 | **`Tally`** | `meh-proto/src/tally.rs` | What was used, in all and by model. An adapter puts one on each `TurnFinished` |
 | **Ledger** | `store/ledger.rs` | A numbered row for each finished turn, written with it. Rows outlive their thread. It gets a new ID whenever its database changes shape, so one that's put back after a failed update is told apart |
 | **Handing over** | `desk/usage.rs` | Asks the gateway which number of its ledger it has, and sends what came after. A new gateway, ledger or device ID gets everything |
-| **`Book`** | `gateway/usage.rs` | Has each turn once, by its thread and `seq`, so one that's sent again replaces what it was. It adds up over a connection of its own, so a long question doesn't hold up what comes in |
+| **`Book`** | `gateway/components/usage.rs` | Has each turn once, by its thread and `seq`, so one that's sent again replaces what it was. It adds up over a connection of its own, so a long question doesn't hold up what comes in |
 | **`Statistics`** | `meh-client/src/usage.rs` | What the gateway last said, on a `Shelf` |
 
 To count something new, add it to the ledger's row. To ask something new, ask the `Book`. Nobody else adds up: apps ask
-`GET /v1/usage`, and `GET /v1/threads/{thread}/usage` for the bottom of a thread's overview. Whether money shows is up to
+`GetUsage`, and `GetThreadUsage` for the bottom of a thread's overview. Whether money shows is up to
 `Account::pays_per_use`, and `billed` in `meh-client/src/usage.rs` is where apps ask that.
 
 ## How busy each device was

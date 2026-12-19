@@ -4,11 +4,10 @@ pub use super::base::{StoreError, db::id};
 use super::{
     base::{
         Keep, Tx,
-        db::{begin, json, parse},
+        db::{begin, json, open, parse},
     },
-    components::{agents, connectors},
+    components::{agents, connectors, usage},
     notifications::Row,
-    usage,
 };
 use crate::{
     aside::aside,
@@ -27,7 +26,7 @@ use meh_proto::{
 use meh_telemetry::Uuid;
 use rusqlite::{Connection, Params, Statement, params};
 use serde::{Serialize, de::DeserializeOwned};
-use std::{collections::BTreeMap, path::Path, str::FromStr, time::Duration};
+use std::{collections::BTreeMap, path::Path, str::FromStr};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
@@ -133,14 +132,6 @@ impl Database {
     fn prepare(&self, sql: &str) -> rusqlite::Result<Statement<'_>> {
         self.0.prepare(sql)
     }
-}
-
-pub(super) fn open(path: &Path, synchronous: &str) -> Result<Connection> {
-    let db = Connection::open(path)?;
-    db.busy_timeout(Duration::from_secs(5))?;
-    db.pragma_update(None, "journal_mode", "WAL")?;
-    db.pragma_update(None, "synchronous", synchronous)?;
-    Ok(db)
 }
 
 pub(super) fn put_changes(

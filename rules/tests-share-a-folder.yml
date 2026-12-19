@@ -11,7 +11,7 @@ ignores:
   - 'crates/mehd/src/{install,secrets,service,store,world,worktree}.rs'
   - 'crates/mehd/src/adapter/agents.rs'
   - 'crates/mehd/src/desk/{extensions,found_servers,trying}.rs'
-  - 'crates/mehd/src/gateway/{store,usage}.rs'
+  - 'crates/mehd/src/gateway/store.rs'
   - 'crates/mehd/src/harness/antigravity.rs'
   - 'crates/mehd/src/harness/antigravity/session.rs'
   - 'crates/mehd/src/mcp/tests.rs'

@@ -1,30 +1,28 @@
-use super::{Core, Gateway, GatewayError, Result, agents::leftover::sets_up};
+use super::{
+    Gateway, GatewayError, Result,
+    agents::leftover::sets_up,
+    shared::{
+        access::Caller,
+        api::{Relay, relayed, words_for},
+    },
+};
 use crate::{now_ms, secrets::key_name};
 use meh_link::{
     answer::{Failure, Request, read},
     api::{
         Commits, ForThread, Listed, StartThread, ThreadCommand, WorkerCommand, family, for_worker,
         order,
+        threads::{ChooseModel, PinThread, RenameThread},
     },
     place,
     shared::Where,
 };
 use meh_proto::{
-    event::{Archived, ModelChoice},
+    event::Archived,
     id::{DeviceId, MessageId, ThreadId},
     profile::Account,
 };
 use serde_json::Value;
-
-impl Core {
-    fn thread_takes(&self, thread: ThreadId, choice: &ModelChoice) -> Result<()> {
-        let listed = self.index.threads.get(&thread);
-        let listed = listed.ok_or(GatewayError::NoThread)?;
-        let profile = listed.summary.profile;
-        let takes = place::takes_model(&self.index, listed.worker, profile, &choice.model);
-        Ok(takes.map_err(Failure::from)?)
-    }
-}
 
 impl Gateway {
     pub async fn start(&self, device: DeviceId, start: StartThread) -> Result<ThreadId> {
@@ -82,15 +80,24 @@ impl Gateway {
         thread: ThreadId,
         command: ForThread,
     ) -> Result<Value> {
-        self.may_command(device, &command)?;
+        let caller = self.may_command(device, &command)?;
+        let command = match command {
+            ForThread::ThreadCommand(ThreadCommand::Choose { choice }) => {
+                return self.done(caller, ChooseModel { thread, choice }).await;
+            }
+            ForThread::ThreadCommand(ThreadCommand::Rename { title }) => {
+                return self.done(caller, RenameThread { thread, title }).await;
+            }
+            ForThread::ThreadCommand(ThreadCommand::Pin { pinned }) => {
+                return self.done(caller, PinThread { thread, pinned }).await;
+            }
+            command => command,
+        };
         let worker = self.worker_of(thread)?;
         self.core().note_click(worker, thread, &command, now_ms());
         match command {
             ForThread::ThreadCommand(ThreadCommand::Send { .. }) => {
                 self.core().only_up_to_date(worker)?;
-            }
-            ForThread::ThreadCommand(ThreadCommand::Choose { ref choice }) => {
-                self.core().thread_takes(thread, choice)?;
             }
             ForThread::ThreadCommand(ThreadCommand::Read { upto }) => {
                 self.read_thread(device, thread, upto).await?;
@@ -101,15 +108,11 @@ impl Gateway {
             }
             _ => {}
         }
-        if let Some(did) = command.describe() {
+        {
             let core = &mut self.core();
-            let title = core
-                .index
-                .threads
-                .get(&thread)
-                .map_or("", |listed| &listed.summary.title);
-            let what = format!("{did} thread {thread} \"{title}\"");
-            self.audit(core, device, &what, command.is_ongoing());
+            if let Some(words) = words_for(&core.index, thread, &command) {
+                self.audit(core, device, &words.did, words.goes_on);
+            }
         }
         let deleting = command == ThreadCommand::Delete.into();
         let below: Vec<_> = if deleting || command == ThreadCommand::Restore.into() {
@@ -138,6 +141,12 @@ impl Gateway {
             }
         }
         Ok(result)
+    }
+
+    async fn done(&self, caller: Caller, asked: impl Relay<Answer = ()>) -> Result<Value> {
+        relayed(self.clone(), caller, asked)
+            .await
+            .map(|()| Value::Null)
     }
 
     async fn tell_thread(

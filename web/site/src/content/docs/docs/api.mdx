@@ -75,6 +75,31 @@ part of this API.
 | `moving` | 503 | The gateway is moving to another device. Try again in a minute |
 | `too_slow` | 504 | The device took too long to answer. It may still do what you asked |
 
+## From `/v1` to `/v2`
+
+The API moves to `/v2`, a part at a time. Until all of it has, `/v1` stays as it is, and both work with the same token.
+These are there so far:
+
+| `/v2` | Has | Answers |
+| --- | --- | --- |
+| `PUT /v2/threads/{thread}/model` | `choice` | 204 |
+| `PUT /v2/threads/{thread}/title` | `title` | 204 |
+| `PUT /v2/threads/{thread}/pinned` | `pinned` | 204 |
+| `GET /v2/usage?since=…` | | [What was used](#usage) |
+| `GET /v2/threads/{thread}/usage` | | [What one thread used](#usage) |
+
+A gateway that doesn't have one yet says `unknown_request`. What's different from `/v1`:
+
+- **A request is a method and a path of its own.** What's in the path isn't in the body too. If it is, the path counts.
+- **A reply is 200, or 204 without a body** when there's nothing to say. 201 means that something was made, and 202 that
+  it was begun and goes on.
+- **An error is [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)**, with the type `application/problem+json`:
+  `{"type": "about:blank", "title": "Not Found", "status": 404, "detail": "no such thread", "code": "no_thread"}`. The
+  codes are those above, and `detail` is the sentence to show. `moved` is there too when another device is the gateway.
+- **A request has at most 16 KB,** and `too_large` says it had more.
+- **It's done even if you hang up** before the reply.
+- **A device gets 2 minutes** to do what it's asked about a thread. Then it's `too_slow`.
+
 ## Pairing
 
 A device needs a code once. A code has 6 characters, works for 10 minutes, once, and allows
@@ -393,7 +418,7 @@ Each word has to be there, or be the start of a longer one.
 
 ## Usage
 
-`GET /v1/usage?since=1797235200000,1797321600000` is [what was used](/docs/gateway/#what-you-used) in each period you
+`GET /v2/usage?since=1797235200000,1797321600000` is [what was used](/docs/gateway/#what-you-used) in each period you
 name. `since` has the start of each, in order and at most 400. A period lasts until the next one starts, and the last has
 no end. So for days or months in your own time zone, send when they start there.
 
@@ -406,13 +431,15 @@ no end. So for days or months in your own time zone, send when they start there.
 `usage` has `input`, `output`, `cache_read` and `cache_write` in tokens, which don't overlap, and `cost_micros` in
 millionths of a dollar if the agent said what it costs.
 
-`GET /v1/threads/{thread}/usage` is what one thread used:
+`GET /v2/threads/{thread}/usage` is what one thread used, also after it's deleted:
 
 | Field | |
 | --- | --- |
 | `turns` | Each of its own turns, oldest first |
 | `below` | Each thread below it that used something, with all it used |
 | `by_profile` | What it and those below it used, by profile |
+
+An older gateway has both under `/v1`.
 
 ## How busy a device was
 
@@ -468,7 +495,8 @@ commit them, send their `mark` as `commit`. If they changed since, you get a 409
 
 `POST /v1/codes` `{}` makes a pairing code, for clients only: `{"code", "expires_ms", "addresses"}`. With
 `{"code"}` it accepts the code a new device is showing. With `{"kind": "phone"}` the new code only lets a phone in, and
-the same goes for the other kinds.
+the same goes for the other kinds. A device that [there's a question about](/docs/pairing/#when-a-device-joins) can't do
+either.
 
 `GET /v1/audit?limit=200` is who did what, newest first: `[{"at_ms", "device", "what"}]`.
 

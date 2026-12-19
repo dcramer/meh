@@ -136,8 +136,8 @@ id: gateway-changes-only-in-a-save
 language: rust
 severity: error
 message: >-
-  What's redone changes things only in a save, with the Step or View it's given: "A save" in docs/architecture.md. The
-  rest of Core and Gateway is for what isn't redone yet.
+  What's redone changes things only in a save, with the Step or View it's given, and asks a device with ask_device: "A
+  save" and "A request" in docs/architecture.md. The rest of Core and Gateway is for what isn't redone yet.
 files:
   - 'crates/mehd/src/gateway/{base,shared,components,together}.rs'
   - 'crates/mehd/src/gateway/{base,shared,components,together}/**'
@@ -146,7 +146,16 @@ rule:
   any:
     - kind: field_expression
       has: { field: value, regex: '^(gateway|core)(\(\))?$' }
-      not: { regex: '^core\.(save|view)$' }
+      not: { regex: '^(core\.(save|view)|gateway\.(ask_device|clone|lets_in|who_has|why_its_out|with))$' }
+    - kind: closure_parameters
+      not: { regex: '^\|core\|$' }
+      inside:
+        kind: closure_expression
+        inside:
+          kind: arguments
+          inside:
+            kind: call_expression
+            has: { field: function, regex: '^gateway\.with$' }
     - kind: field_expression
       has: { field: field, regex: '^(index_mut|core)$' }
       inside: { kind: call_expression, field: function }

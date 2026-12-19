@@ -49,7 +49,9 @@ gateway, which asks the agent. It can't say whether a device is yours either, an
 your only app is in doubt. Someone with only a phone does the rest at the gateway, with `meh setup code` and `meh device`.
 
 A request is let in in this order: its token, whether this is still the gateway, whether the device is suspended, and the
-scope. `Access::admits` does the last three, before the body is read. For `/v1`, `gateway/access.rs` says which scope a
+scope. `Access::admits` does the last three, before the body is read. For `/v2`, each request says its scope beside its
+path in `meh-link/src/api`, and doesn't compile without. All of them are listed in
+[`requests.txt`](../crates/mehd/src/gateway/together/requests.txt). For `/v1`, `gateway/access.rs` says which scope a
 request needs, and then what's in it: changes to the shared settings by who signed them, and what's sent to a thread or a
 worker. A request that isn't listed there needs `admin`, so it's closed to phones and workers until somebody opens it, and
 a new thread command won't compile until somebody decides. `Core::save` asks again whether this is still the gateway. Only

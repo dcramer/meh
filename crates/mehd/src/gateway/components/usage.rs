@@ -1,9 +1,10 @@
-use super::{
-    Gateway, GatewayError, Result,
-    store::{self, StoreError},
+mod requests;
+
+use crate::{
+    aside::Aside,
+    gateway::base::db::{self, Stored as Kept},
 };
-use crate::aside::Aside;
-use meh_link::api::usage::{Below, ThreadUsed, TurnUsed, UsageKept, Used};
+use meh_link::api::usage::{TurnUsed, Used};
 use meh_proto::{
     event::Usage,
     id::{DeviceId, ProfileId, ThreadId},
@@ -14,14 +15,16 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
     str::FromStr,
+    sync::Arc,
 };
 
-const MOST_PERIODS: usize = 400;
+pub use requests::{get_thread_usage, get_usage, routes};
+
 const MOST_AT_ONCE: u64 = 1 << 50;
 const READINGS_APART_MS: u64 = 15 * 60 * 1000;
 const READINGS_KEPT_MS: u64 = 31 * 24 * 60 * 60 * 1000;
 
-pub(super) const TABLES: &str = "CREATE TABLE used_from (
+pub const TABLES: &str = "CREATE TABLE used_from (
          id INTEGER PRIMARY KEY,
          worker TEXT NOT NULL,
          ledger TEXT NOT NULL,
@@ -57,7 +60,7 @@ pub(super) const TABLES: &str = "CREATE TABLE used_from (
          PRIMARY KEY (profile, \"limit\", \"window\", as_of_ms)
      ) STRICT, WITHOUT ROWID;";
 
-pub(super) const EACH_TURN_ONCE: &str = "CREATE TABLE each_used (
+pub const EACH_TURN_ONCE: &str = "CREATE TABLE each_used (
          ended_ms INTEGER NOT NULL,
          thread TEXT NOT NULL,
          seq INTEGER NOT NULL,
@@ -97,18 +100,17 @@ macro_rules! below {
     };
 }
 
-pub(super) struct Book {
-    writes: Aside<Connection>,
-    reads: Aside<Connection>,
+#[derive(Clone)]
+pub struct Book {
+    writes: Arc<Aside<Connection>>,
+    reads: Arc<Aside<Connection>>,
 }
-
-type Kept<T> = std::result::Result<T, StoreError>;
 
 impl Book {
     pub fn open(path: &Path) -> Kept<Self> {
         Ok(Self {
-            writes: Aside::new(store::open(path, "NORMAL")?),
-            reads: Aside::new(store::open(path, "NORMAL")?),
+            writes: Arc::new(Aside::new(db::open(path, "NORMAL")?)),
+            reads: Arc::new(Aside::new(db::open(path, "NORMAL")?)),
         })
     }
 
@@ -347,45 +349,7 @@ fn count(row: &Row, at: usize) -> rusqlite::Result<u64> {
 }
 
 fn id<T: FromStr>(row: &Row, at: usize) -> Kept<T> {
-    store::id(&row.get::<_, String>(at)?)
-}
-
-impl Gateway {
-    pub fn used_by(&self, thread: ThreadId) -> Result<ThreadUsed> {
-        let book = &self.0.usage;
-        let (turns, below) = (book.turns(thread)?, book.below(thread)?);
-        let by_profile = book.by_profile(thread)?;
-        let threads = &self.core().index.threads;
-        let named = |(thread, usage)| Below {
-            thread,
-            title: threads
-                .get(&thread)
-                .map(|listed| listed.summary.title.clone()),
-            usage,
-        };
-        Ok(ThreadUsed {
-            turns,
-            below: below.into_iter().map(named).collect(),
-            by_profile,
-        })
-    }
-
-    pub fn usage(&self, starts: &[u64]) -> Result<UsageKept> {
-        let is_in_order = starts.is_sorted_by(|one, next| one < next);
-        let Some(first) = starts.first().filter(|_| is_in_order) else {
-            let why = "since needs the start of each period, in order";
-            return Err(GatewayError::Unreadable(why.into()));
-        };
-        if starts.len() > MOST_PERIODS {
-            return Err(GatewayError::TooLarge);
-        }
-        let book = &self.0.usage;
-        Ok(UsageKept {
-            used: book.used(starts)?,
-            devices: book.devices()?,
-            readings: book.readings(*first)?,
-        })
-    }
+    db::id(&row.get::<_, String>(at)?)
 }
 
 #[cfg(test)]
@@ -398,19 +362,17 @@ mod tests {
         id::{ProjectId, ThreadId},
         tally::Tally,
     };
-    use std::path::PathBuf;
+    use meh_testing::Folder;
 
     struct Bench {
-        folder: PathBuf,
+        _folder: Folder,
         book: Book,
         its: (ThreadId, ProjectId, ProfileId),
     }
 
     impl Bench {
         fn new() -> Self {
-            let name = format!("meh-usage-{:x}", rand::random::<u64>());
-            let folder = std::env::temp_dir().join(name);
-            std::fs::create_dir_all(&folder).unwrap();
+            let folder = Folder::new();
             let path = folder.join("gateway.db");
             drop(Store::open(&path).unwrap());
             let book = Book::open(&path).unwrap();
@@ -419,7 +381,11 @@ mod tests {
                 ProjectId::made_at(1),
                 ProfileId::made_at(1),
             );
-            Self { folder, book, its }
+            Self {
+                _folder: folder,
+                book,
+                its,
+            }
         }
 
         fn turn(&self, number: u64, ended_ms: u64, usage: impl Into<Tally>) -> TurnUsed {
@@ -444,12 +410,6 @@ mod tests {
         fn outputs(&self, starts: &[u64]) -> Vec<(u64, u64)> {
             let used = self.book.used(starts).unwrap().into_iter();
             used.map(|it| (it.since_ms, it.usage.output)).collect()
-        }
-    }
-
-    impl Drop for Bench {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.folder);
         }
     }
 

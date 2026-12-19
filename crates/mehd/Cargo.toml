@@ -48,6 +48,7 @@ flate2.workspace = true
 rcgen.workspace = true
 rusqlite = { workspace = true, features = ["hooks"] }
 tokio = { workspace = true, features = ["test-util"] }
+tower-service.workspace = true
 meh-telemetry = { workspace = true, features = ["test"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]

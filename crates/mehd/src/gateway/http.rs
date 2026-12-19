@@ -1,11 +1,22 @@
-use super::{Gateway, GatewayError, access::scopes_of, following::Asked, shared::access};
+pub use super::shared::api::Listed;
+use super::{
+    Gateway, GatewayError,
+    access::scopes_of,
+    components::usage::{get_thread_usage, get_usage},
+    following::Asked,
+    shared::{
+        access,
+        api::{Admitted, bearer, let_in, problem},
+    },
+    together,
+};
 use crate::{
     moving::{self, moving_out, stepping_in},
     passage::Errand,
     ports,
 };
 use axum::{
-    Extension, Router,
+    Router,
     body::Bytes as Body,
     extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, MatchedPath, Request, State},
     http::{HeaderMap, StatusCode, Uri, Version, header, request::Parts},
@@ -27,7 +38,7 @@ use meh_link::{
         TakeSecrets, TurnPage, UpdateDevices, UpdateSkills, WantCode, WantSkills, WhichAgent,
         WorkerCommand,
         tools::ConnectorTools,
-        usage::{ThreadUsed, UsageKept},
+        usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
     },
     client::{SYSTEM, USER_AGENT},
     listen::{Guest, Limits, Strangers, encrypt},
@@ -77,7 +88,7 @@ const STRANGERS: Limits = Limits {
 type Result<T> = std::result::Result<T, GatewayError>;
 
 impl GatewayError {
-    fn code(&self) -> ErrorCode {
+    pub(super) fn code(&self) -> ErrorCode {
         match self {
             Self::UnknownRequest => ErrorCode::UnknownRequest,
             Self::Unreadable(_) => ErrorCode::Unreadable,
@@ -130,52 +141,31 @@ impl IntoResponse for GatewayError {
     }
 }
 
-fn bearer(parts: &Parts) -> Option<&str> {
-    let header = parts.headers.get(header::AUTHORIZATION)?;
-    header.to_str().ok()?.strip_prefix("Bearer ")
-}
-
 #[derive(Clone)]
 struct Member {
     caller: access::Caller,
     session: watch::Receiver<()>,
 }
 
-async fn only_members(
-    State(gateway): State<Gateway>,
-    guest: Option<Extension<ConnectInfo<Guest>>>,
-    request: Request,
-    next: Next,
-) -> Response {
+async fn only_members(State(gateway): State<Gateway>, request: Request, next: Next) -> Response {
     let (mut parts, body) = request.into_parts();
-    let member = match let_in(&gateway, &parts, guest) {
-        Ok(member) => member,
+    let route = parts.extensions.get::<MatchedPath>();
+    let route = route.map_or("", MatchedPath::as_str);
+    let scopes = scopes_of(&parts.method, route);
+    let Admitted { caller, until_out } = match let_in(&gateway, &parts, scopes) {
+        Ok(admitted) => admitted,
         Err(error) => return error.into_response(),
     };
-    let (device, mut session) = (member.caller.device(), member.session.clone());
-    parts.extensions.insert(member);
+    let (device, mut session) = (caller.device(), until_out.clone());
+    parts.extensions.insert(Member {
+        caller,
+        session: until_out,
+    });
     tokio::select! {
         biased;
         _ = session.changed() => gateway.why_its_out(device).into_response(),
         response = next.run(Request::from_parts(parts, body)) => response,
     }
-}
-
-fn let_in(
-    gateway: &Gateway,
-    parts: &Parts,
-    guest: Option<Extension<ConnectInfo<Guest>>>,
-) -> Result<Member> {
-    let token = bearer(parts).ok_or(GatewayError::SignedOut)?;
-    let (device, session) = gateway.who_has(token)?;
-    let route = parts.extensions.get::<MatchedPath>();
-    let route = route.map_or("", MatchedPath::as_str);
-    if let Some(Extension(ConnectInfo(guest))) = guest {
-        guest.is_known_now();
-    }
-    let scopes = scopes_of(&parts.method, route);
-    let caller = gateway.lets_in(device, scopes)?;
-    Ok(Member { caller, session })
 }
 
 fn member(parts: &Parts) -> Result<&Member> {
@@ -189,6 +179,16 @@ impl FromRequestParts<Gateway> for Caller {
 
     async fn from_request_parts(parts: &mut Parts, _: &Gateway) -> Result<Self> {
         member(parts).map(|member| Self(member.caller.device()))
+    }
+}
+
+struct Admits(access::Caller);
+
+impl FromRequestParts<Gateway> for Admits {
+    type Rejection = GatewayError;
+
+    async fn from_request_parts(parts: &mut Parts, _: &Gateway) -> Result<Self> {
+        member(parts).map(|member| Self(member.caller.clone()))
     }
 }
 
@@ -286,6 +286,7 @@ pub fn router(gateway: Gateway) -> Router {
         .layer(DefaultBodyLimit::max(LARGE));
     open.merge(members)
         .merge(expected)
+        .merge(together::requests::routes().into_router())
         .fallback(nothing_here)
         .method_not_allowed_fallback(nothing_here)
         .layer(from_fn(traced))
@@ -331,10 +332,15 @@ async fn traced(request: Request, next: Next) -> Response {
     response
 }
 
-async fn nothing_here(uri: Uri) -> GatewayError {
+pub fn requests() -> Vec<Listed> {
+    together::requests::routes().all().to_vec()
+}
+
+async fn nothing_here(uri: Uri) -> Response {
     match api_version(uri.path()) {
-        Some(asked) if asked < OLDEST_API => GatewayError::TooOld,
-        _ => GatewayError::UnknownRequest,
+        Some(asked) if asked < OLDEST_API => GatewayError::TooOld.into_response(),
+        Some(2) => problem(&GatewayError::UnknownRequest),
+        _ => GatewayError::UnknownRequest.into_response(),
     }
 }
 
@@ -408,28 +414,21 @@ async fn audit(
     Ok(Json(gateway.audited(limit)?).into_response())
 }
 
-#[derive(Deserialize)]
-struct Periods {
-    since: String,
-}
-
 async fn usage(
     State(gateway): State<Gateway>,
-    _: Caller,
-    Query(Periods { since }): Query<Periods>,
+    Admits(caller): Admits,
+    Query(asked): Query<GetUsage>,
 ) -> Result<Json<UsageKept>> {
-    let starts = since.split(',').map(str::parse).collect();
-    let starts: std::result::Result<Vec<u64>, _> = starts;
-    let starts = starts.map_err(|error| GatewayError::Unreadable(error.to_string()))?;
-    gateway.usage(&starts).map(Json)
+    get_usage(gateway, caller, asked).await.map(Json)
 }
 
 async fn thread_used(
     State(gateway): State<Gateway>,
-    _: Caller,
+    Admits(caller): Admits,
     Path(thread): Path<ThreadId>,
 ) -> Result<Json<ThreadUsed>> {
-    gateway.used_by(thread).map(Json)
+    let asked = GetThreadUsage { thread };
+    get_thread_usage(gateway, caller, asked).await.map(Json)
 }
 
 #[derive(Deserialize)]

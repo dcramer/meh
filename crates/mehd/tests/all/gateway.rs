@@ -73,6 +73,7 @@ mod new_projects;
 mod news;
 mod notifications;
 mod receipts;
+mod requests;
 mod restarting;
 mod search;
 mod settling;

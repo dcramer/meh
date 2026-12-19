@@ -1,7 +1,7 @@
 use super::{
     Core, Result,
     base::{Board, Keep, Tx},
-    components::{agents, connectors},
+    components::{agents, connectors, usage},
 };
 use crate::aside::aside;
 use meh_link::{
@@ -12,6 +12,7 @@ use meh_link::{
 pub struct Components {
     pub(super) agents: agents::State,
     pub(super) connectors: connectors::State,
+    pub(super) usage: usage::Book,
 }
 
 pub trait Part: Sized + 'static {
@@ -36,6 +37,16 @@ impl Part for connectors::State {
 
     fn of_mut(all: &mut Components) -> &mut Self {
         &mut all.connectors
+    }
+}
+
+impl Part for usage::Book {
+    fn of(all: &Components) -> &Self {
+        &all.usage
+    }
+
+    fn of_mut(all: &mut Components) -> &mut Self {
+        &mut all.usage
     }
 }
 
@@ -86,6 +97,10 @@ pub struct View<'a> {
 }
 
 impl View<'_> {
+    pub fn index(&self) -> &Index {
+        self.board
+    }
+
     pub fn parts(&self) -> &Components {
         self.parts
     }

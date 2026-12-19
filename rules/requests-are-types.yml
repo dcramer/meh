@@ -1,0 +1,13 @@
+id: requests-are-types
+language: rust
+severity: error
+message: >-
+  A path of /v2 is written once, beside its request in meh-link/src/api, with endpoint!. Ask with Client::ask, and
+  answer with Routes: "A request" in docs/architecture.md.
+ignores:
+  - 'crates/meh-link/src/api/**'
+  - '**/tests.rs'
+  - '**/tests/**'
+rule:
+  kind: string_content
+  regex: '^/v2/'

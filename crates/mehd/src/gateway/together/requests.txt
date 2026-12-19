@@ -1,0 +1,5 @@
+PUT    /v2/threads/{thread}/model       operate  ChooseModel
+PUT    /v2/threads/{thread}/pinned      operate  PinThread
+PUT    /v2/threads/{thread}/title       operate  RenameThread
+GET    /v2/threads/{thread}/usage       read     GetThreadUsage
+GET    /v2/usage                        read     GetUsage

@@ -1,0 +1,202 @@
+mod relay;
+#[cfg(test)]
+mod tests;
+
+pub use relay::{Relay, ThreadRelay, Words, relayed, words_for};
+
+use crate::gateway::{Gateway, GatewayError, Result, shared::access::Caller};
+use axum::{
+    Router,
+    body::Bytes,
+    extract::{
+        ConnectInfo, DefaultBodyLimit, FromRequest, FromRequestParts, RawPathParams, Request, State,
+    },
+    http::{Method, StatusCode, header, request::Parts},
+    response::{IntoResponse, Response},
+    routing::{MethodFilter, on},
+};
+use meh_link::{
+    api::{
+        Endpoint, Scope,
+        endpoint::{self, Means},
+        error::{Detailed, PROBLEM},
+    },
+    listen::Guest,
+};
+use std::io;
+use tokio::sync::watch;
+use tracing::{Instrument, Span};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub method: Method,
+    pub path: &'static str,
+    pub scope: Scope,
+    pub name: &'static str,
+}
+
+#[derive(Default)]
+pub struct Routes {
+    router: Router<Gateway>,
+    all: Vec<Listed>,
+}
+
+impl Routes {
+    pub fn on<E, F, A>(mut self, does: F) -> Self
+    where
+        E: Endpoint,
+        F: Fn(Gateway, Caller, E) -> A + Clone + Send + Sync + 'static,
+        A: Future<Output = Result<E::Answer>> + Send + 'static,
+    {
+        const {
+            assert!(
+                E::SCOPE.is_for_a_device(),
+                "on is for a device that's let in"
+            )
+        };
+        let method = MethodFilter::try_from(E::METHOD).expect("it's one of the usual methods");
+        let answers = move |State(gateway): State<Gateway>, request: Request| {
+            let does = does.clone();
+            async move {
+                let answer = answered(gateway, request, does).await;
+                answer.unwrap_or_else(|error| problem(&error))
+            }
+        };
+        let route = on(method, answers).layer(DefaultBodyLimit::max(E::MOST));
+        self.router = self.router.route(E::PATH, route);
+        self.all.push(Listed {
+            method: E::METHOD,
+            path: E::PATH,
+            scope: E::SCOPE,
+            name: E::NAME,
+        });
+        self
+    }
+
+    pub fn relay<R: Relay>(self) -> Self {
+        self.on(relayed::<R>)
+    }
+
+    pub fn and(mut self, others: Self) -> Self {
+        self.router = self.router.merge(others.router);
+        self.all.extend(others.all);
+        self
+    }
+
+    pub fn all(&self) -> &[Listed] {
+        &self.all
+    }
+
+    pub fn into_router(self) -> Router<Gateway> {
+        self.router
+    }
+}
+
+pub struct Admitted {
+    pub caller: Caller,
+    pub until_out: watch::Receiver<()>,
+}
+
+pub fn bearer(parts: &Parts) -> Option<&str> {
+    let header = parts.headers.get(header::AUTHORIZATION)?;
+    header.to_str().ok()?.strip_prefix("Bearer ")
+}
+
+pub fn let_in(gateway: &Gateway, parts: &Parts, scopes: &[Scope]) -> Result<Admitted> {
+    let token = bearer(parts).ok_or(GatewayError::SignedOut)?;
+    let (device, until_out) = gateway.who_has(token)?;
+    if let Some(ConnectInfo(guest)) = parts.extensions.get::<ConnectInfo<Guest>>() {
+        guest.is_known_now();
+    }
+    let caller = gateway.lets_in(device, scopes)?;
+    Ok(Admitted { caller, until_out })
+}
+
+async fn answered<E, F, A>(gateway: Gateway, request: Request, does: F) -> Result<Response>
+where
+    E: Endpoint,
+    F: Fn(Gateway, Caller, E) -> A,
+    A: Future<Output = Result<E::Answer>> + Send + 'static,
+{
+    Span::current().record("rpc.method", E::NAME);
+    let (parts, body) = request.into_parts();
+    let Admitted {
+        caller,
+        mut until_out,
+    } = let_in(&gateway, &parts, &[E::SCOPE])?;
+    let device = caller.device();
+    let answer = async {
+        let asked = read(Request::from_parts(parts, body)).await?;
+        let work = does(gateway.clone(), caller, asked);
+        let work = tokio::spawn(work.in_current_span());
+        let answer = work.await.map_err(io::Error::other)??;
+        Ok(said::<E>(&answer))
+    };
+    let is_out = async {
+        let _ = until_out.changed().await;
+        gateway.why_its_out(device)
+    };
+    tokio::select! {
+        biased;
+        why = is_out => Err(why),
+        answer = answer => answer,
+    }
+}
+
+async fn read<E: Endpoint>(request: Request) -> Result<E> {
+    let (mut parts, body) = request.into_parts();
+    let unreadable = |why: String| GatewayError::Unreadable(why);
+    let in_path = RawPathParams::from_request_parts(&mut parts, &()).await;
+    let in_path = in_path.map_err(|error| unreadable(error.body_text()))?;
+    let in_path = in_path
+        .iter()
+        .map(|(name, text)| (name.to_owned(), text.to_owned()));
+    let (in_path, query): (Vec<_>, _) = (
+        in_path.collect(),
+        parts.uri.query().unwrap_or_default().to_owned(),
+    );
+    let body = Bytes::from_request(Request::from_parts(parts, body), &()).await;
+    let body = body.map_err(|error| match error.status() {
+        StatusCode::PAYLOAD_TOO_LARGE => GatewayError::TooLarge,
+        _ => unreadable(error.body_text()),
+    })?;
+    endpoint::read(&in_path, &query, &body).map_err(unreadable)
+}
+
+fn said<E: Endpoint>(answer: &E::Answer) -> Response {
+    let body = serde_json::to_vec(answer).expect("answers always serialize");
+    with_status(E::MEANS, body)
+}
+
+fn with_status(means: Means, body: Vec<u8>) -> Response {
+    let has_nothing_to_say = body == b"null";
+    let status = match means {
+        Means::Done if has_nothing_to_say => StatusCode::NO_CONTENT,
+        Means::Done => StatusCode::OK,
+        Means::Made => StatusCode::CREATED,
+        Means::Begun => StatusCode::ACCEPTED,
+    };
+    match has_nothing_to_say {
+        true => status.into_response(),
+        false => (status, [(header::CONTENT_TYPE, "application/json")], body).into_response(),
+    }
+}
+
+pub fn problem(error: &GatewayError) -> Response {
+    let (code, detail) = (error.code(), error.to_string());
+    let status = StatusCode::from_u16(code.status()).expect("each code has a real status");
+    let moved = match error {
+        GatewayError::Moved(to) => Some(&**to),
+        _ => None,
+    };
+    let body = Detailed {
+        r#type: "about:blank",
+        title: status.canonical_reason().unwrap_or_default(),
+        status: code.status(),
+        detail: &detail,
+        code,
+        moved,
+    };
+    let body = serde_json::to_vec(&body).expect("problems always serialize");
+    (status, [(header::CONTENT_TYPE, PROBLEM)], body).into_response()
+}
