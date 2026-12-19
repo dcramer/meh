@@ -1,18 +1,20 @@
 mod adding;
+mod answering;
 mod brought;
 mod keys;
 mod requests;
+mod saying;
 mod starting;
 mod store;
 
 pub use adding::add_project;
-pub use brought::{may_say_the_remote_of, take_in};
 pub use keys::set_by_name;
 pub use requests::routes;
+pub use saying::{Reported, asks_from_now_on, follow, heard};
 pub use starting::start_project;
 #[cfg(test)]
 pub use store::came_from;
-pub use store::{fit, forget_device, load, replace_device};
+pub use store::{fit, forget_devices, load, replace_device};
 
 use crate::gateway::{
     Gateway, GatewayError, Result, Step,
@@ -36,6 +38,8 @@ const ANSWERS_WITHIN: Duration = Duration::from_secs(60);
 pub struct State {
     made_on: BTreeMap<ProjectId, DeviceId>,
     brought_by: BTreeMap<ProjectId, DeviceId>,
+    said: BTreeMap<ProjectId, saying::By>,
+    an_app_asks: bool,
     just_added: BTreeMap<(DeviceId, String), adding::Just>,
 }
 
@@ -43,6 +47,13 @@ impl State {
     #[cfg(test)]
     pub(in crate::gateway) fn made_on(&self) -> &BTreeMap<ProjectId, DeviceId> {
         &self.made_on
+    }
+
+    #[cfg(test)]
+    pub(in crate::gateway) fn said_by(&self) -> Vec<(ProjectId, DeviceId)> {
+        let all = self.said.iter();
+        let all = all.flat_map(|(project, by)| by.keys().map(|device| (*project, *device)));
+        all.collect()
     }
 
     #[cfg(test)]

@@ -19,9 +19,9 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
     agents::forget(step, devices, profiles)?;
     github::forget_devices(step, devices);
     skills::forget_devices(step, devices);
+    projects::forget_devices(step, devices)?;
     for device in devices {
         connectors::forget_device(step, *device);
-        projects::forget_device(step, *device)?;
         measured::forget(step, *device)?;
         devices::forget(step, *device)?;
     }

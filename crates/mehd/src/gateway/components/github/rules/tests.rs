@@ -119,23 +119,6 @@ fn a_repository_thats_renamed_goes_by_both_names() {
 }
 
 #[test]
-fn a_repository_of_another_group_is_only_for_others() {
-    let mut office = Office::new();
-    office.is_in(Some("Work"));
-    office.has("https://github.com/acme/api", Some("Work"));
-    office.has("https://github.com/acme/before", Some("Home"));
-    let is_it = |remote: &str, now: fn(&str) -> String| {
-        is_only_for_others(&office.index.state, office.worker, remote, now)
-    };
-    assert!(is_it("git@github.com:Acme/Before.git", as_is));
-    assert!(is_it("git@github.com:acme/after", |name| name
-        .replace("before", "after")));
-    for not in ["https://github.com/acme/api", "https://github.com/acme/web"] {
-        assert!(!is_it(not, as_is), "{not}");
-    }
-}
-
-#[test]
 fn a_device_pushes_only_the_branches_of_its_threads() {
     let mut office = Office::new();
     let other = DeviceId::made_at(2);

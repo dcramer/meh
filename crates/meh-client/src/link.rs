@@ -326,7 +326,7 @@ impl Link {
         patience: &mut Patience,
         absence: &mut Absence,
     ) -> ClientError {
-        let connecting = self.client.follow(FollowNews {});
+        let connecting = self.client.follow(FollowNews::default());
         let mut stream = match absence.during(connecting).await {
             Ok(stream) => stream,
             Err(error) => return error,

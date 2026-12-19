@@ -1,6 +1,9 @@
 use super::{
     Core, Gateway, GatewayError, Keep, Result, ages, builds,
-    components::{github, projects},
+    components::{
+        github,
+        projects::{self, Reported},
+    },
     connectors::tools,
     following::Wake,
     restarting::hold_whats_held,
@@ -252,32 +255,19 @@ impl Gateway {
         mut info: WorkerInfo,
         brought: Brought,
     ) -> Result<()> {
-        let is_new = !step.index().workers.contains_key(&worker);
-        let devices = &step.settings().devices;
-        let has_no_group = devices.get(&worker).is_none_or(|its| its.group.is_none());
-        let brings_its_history = (is_new && has_no_group) || worker == self.0.own;
-        let brought_later = projects::take_in(step, worker, brings_its_history, brought.projects)?;
+        let reported = Reported {
+            device: worker,
+            is_new: !step.index().workers.contains_key(&worker),
+            known: brought.projects,
+            remotes: &info.projects.remotes,
+        };
+        let github = &self.0.github;
+        projects::heard(step, reported, &|name| github.now_called(name))?;
         reports::cleaned(step, &mut info);
         tools::nobody_looked_in_the_future(step, worker, &mut info);
         hold_whats_held(step, worker, &info)?;
         builds::heard(step, worker, &info)?;
         ages::is_current(step, worker, &info.update.release, step.now_ms())?;
-        for (id, remote) in &info.projects.remotes {
-            let project = step.settings().projects.get(id);
-            let has_none = project.is_some_and(|its| its.remote.is_none() && !its.is_for_chats);
-            if has_none
-                && !brought_later.contains(id)
-                && projects::may_say_the_remote_of(step, worker, *id)
-                && !self.is_only_for_others(step.settings(), worker, remote)
-            {
-                step.edit(|state| {
-                    if let Some(project) = state.projects.get_mut(id) {
-                        project.remote = Some(remote.clone());
-                    }
-                    Ok(())
-                })?;
-            }
-        }
         reports::brings_profiles(step, worker, brought.profiles, &brought.used)?;
         reports::worker_is(step, worker, info)
     }

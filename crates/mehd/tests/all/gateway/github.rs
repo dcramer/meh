@@ -18,6 +18,7 @@ use meh_link::api::{
     github::{
         FinishGitHubSignIn, GetPullRequest, GetRepositories, SignOutOfGitHub, StartGitHubSignIn,
     },
+    projects::ConfirmRepository,
 };
 use meh_proto::{
     known::Known,
@@ -1250,7 +1251,7 @@ async fn a_device_in_a_group_reaches_no_repository_by_naming_it() {
     let net = Net::with_github(&github.at).await;
     net.works();
     let app = net.join("laptop", DeviceKind::App).await;
-    let mut news = app.follow(FollowNews {}).await.unwrap();
+    let mut news = app.follow(FollowNews::default()).await.unwrap();
     sign_in(&github, &app, &mut news, &mut Index::default()).await;
     let by = ByHand::new(&net).await;
     let work = || Some("Work".to_owned());
@@ -1322,12 +1323,78 @@ async fn a_device_in_a_group_reaches_no_repository_by_naming_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_device_in_a_group_reaches_a_repository_once_you_say_its_the_one() {
+    let github = GitHub::start().await;
+    let net = Net::with_github(&github.at).await;
+    net.works();
+    let app = net.join("laptop", DeviceKind::App).await;
+    let asks = FollowNews {
+        confirms_repositories: true,
+    };
+    let mut news = app.follow(asks).await.unwrap();
+    sign_in(&github, &app, &mut news, &mut Index::default()).await;
+    let by = ByHand::new(&net).await;
+    let group = || Some("Work".to_owned());
+    let [brought, made, theirs, old] = [1, 2, 3, 4].map(ProjectId::made_at);
+    let (id, name) = (made, "made".to_owned());
+    let groups = [
+        Op::DeviceGroup {
+            id: by.worker,
+            group: group(),
+        },
+        Op::Project { id, name },
+        Op::ProjectGroup { id, group: group() },
+        Op::Project {
+            id: theirs,
+            name: "theirs".into(),
+        },
+        Op::ProjectRemote {
+            id: theirs,
+            remote: Some("git@github.com:acme/web.git".into()),
+        },
+    ];
+    change(&app, groups).await;
+    says(&by, brings(&[(brought, Some("acme/web"))]));
+    says(&by, names(made, "acme/api"));
+    for forms in ["acme/api", "ACME/Api", "acme/api/", "acme/api.git"] {
+        says(&by, names(made, forms));
+        assert!(!reaches(&by, "acme/api").await, "{forms}");
+    }
+    let remote = "https://github.com/acme/api".to_owned();
+    let yes = ConfirmRepository {
+        project: made,
+        remote,
+    };
+    assert!(app.ask(yes.clone()).await.is_err(), "it says another form");
+    says(&by, names(made, "acme/api"));
+    let itself = net.join("gpu-02", DeviceKind::Computer).await;
+    assert!(itself.ask(yes.clone()).await.is_err(), "no device can");
+    assert!(!reaches(&by, "acme/api").await);
+    app.ask(yes).await.unwrap();
+    assert!(reaches(&by, "acme/api").await);
+    assert!(!reaches(&by, "acme/web").await);
+    let (id, name) = (old, "old".to_owned());
+    let renamed = [
+        Op::Project { id, name },
+        Op::ProjectGroup { id, group: group() },
+    ];
+    change(&app, renamed).await;
+    says(&by, names(old, "acme/before"));
+    let old = ConfirmRepository {
+        project: old,
+        remote: "https://github.com/acme/before".into(),
+    };
+    let error = app.ask(old).await.unwrap_err().to_string();
+    assert!(error.contains("made has that repository"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_device_that_joins_brings_its_repositories_once() {
     let github = GitHub::start().await;
     let net = Net::with_github(&github.at).await;
     net.works();
     let app = net.join("laptop", DeviceKind::App).await;
-    let mut news = app.follow(FollowNews {}).await.unwrap();
+    let mut news = app.follow(FollowNews::default()).await.unwrap();
     sign_in(&github, &app, &mut news, &mut Index::default()).await;
     let by = ByHand::new(&net).await;
     let [first, later] = [1, 2].map(ProjectId::made_at);

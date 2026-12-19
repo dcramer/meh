@@ -51,7 +51,7 @@ Its agents ask through it, so its key can ask the same without them. `gateway/it
 - **It changes a pull request only right after a client clicked exactly that,** once.
 
 When it joins, it brings its history. A profile counts if it signs in by itself, never one whose key the gateway has. A
-project it brings later is listed without a repository until a client adds that.
+project it brings later is listed without a repository until a client confirms that.
 
 **Which computer it's on is a hint, not proof.** Somebody is asked, and `ReplaceDevice` needs a client beyond doubt, the same
 computer and the old one off.
@@ -80,5 +80,5 @@ something reports a fact, and neither asks nor suspends. What a device only lack
 - **An agent that uses its device's key** looks like the device: everything, if an app or script has its key there too.
 - **A worker still gets** all shared settings, the keys its projects use, and agents on other workers in the same projects.
   If the gateway runs one of those, that leads to every key.
-- **A worker says itself** which project its threads are in, and which repository belongs to one that was added without.
+- **A worker says itself** which project its threads are in, and until an app can ask you, which repository a project has.
 - **What a copied key did before it was noticed.** `meh audit` lists it.

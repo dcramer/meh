@@ -50,6 +50,8 @@ POST   /v2/projects                     admin    AddProject
 GET    /v2/projects/new                 operate  GetUnstarted
 POST   /v2/projects/new                 operate  StartProject
 DELETE /v2/projects/{project}           admin    RemoveProject
+PUT    /v2/projects/{project}/repository admin    ConfirmRepository
+POST   /v2/projects/{project}/repository/refuse admin    RefuseRepository
 DELETE /v2/projects/{project}/servers/{name} admin    RemoveProjectServer
 DELETE /v2/projects/{project}/servers/{server}/secrets/{name} admin    RemoveProjectKey
 PUT    /v2/projects/{project}/servers/{server}/secrets/{name} admin    SetProjectKey

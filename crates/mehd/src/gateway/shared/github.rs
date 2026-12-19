@@ -240,7 +240,9 @@ impl GitHub {
 
     pub fn now_called(&self, repository: &str) -> String {
         let renamed = self.0.renamed.lock().unwrap();
-        let now = renamed.get(repository).map(|called| called.now.clone());
+        let now = renamed
+            .get(&repository.to_ascii_lowercase())
+            .map(|called| called.now.clone());
         now.unwrap_or_else(|| repository.to_owned())
     }
 
@@ -249,7 +251,7 @@ impl GitHub {
         let unsure: Vec<_> = {
             let renamed = self.0.renamed.lock().unwrap();
             let is_sure = |name: &&String| {
-                let called = renamed.get(*name);
+                let called = renamed.get(&name.to_ascii_lowercase());
                 called.is_some_and(|called| called.as_of_ms > oldest)
             };
             repositories.iter().filter(|name| !is_sure(name)).collect()
@@ -280,7 +282,7 @@ impl GitHub {
             now: now.to_owned(),
             as_of_ms: now_ms(),
         };
-        renamed.insert(before.to_owned(), called);
+        renamed.insert(before.to_ascii_lowercase(), called);
     }
 
     fn app(&self) -> Result<&App> {

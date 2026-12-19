@@ -1,5 +1,6 @@
 use super::{
     adding::add_project,
+    answering::{confirm_repository, refuse_repository},
     keys::{remove_project_key, set_project_key},
     starting::start_project,
 };
@@ -13,6 +14,8 @@ pub fn routes() -> Routes {
         .on(start_project)
         .on(set_project_key)
         .on(remove_project_key)
+        .on(confirm_repository)
+        .on(refuse_repository)
         .on(set::<RemoveProject>)
         .on(set::<RemoveProjectServer>)
 }

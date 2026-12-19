@@ -43,5 +43,6 @@ pub fn show(view: &mut View) {
     connectors::show(view);
     extensions::follow(view);
     github::show(view);
+    projects::follow(view);
     skills::show(view);
 }

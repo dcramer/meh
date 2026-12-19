@@ -11,6 +11,7 @@ use meh_proto::{
     extension::{Kept, Notes},
     hlc::Stamp,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
+    pr::without_a_user,
     profile::{Account, Harness},
     skills::Picked,
 };
@@ -408,8 +409,7 @@ pub fn shares(project: &Option<String>, its: &Option<String>) -> bool {
 
 fn plain_remote(remote: &str) -> String {
     let remote = remote.trim().trim_end_matches('/').trim_end_matches(".git");
-    let remote = remote.split_once("://").map_or(remote, |(_, rest)| rest);
-    let remote = remote.split_once('@').map_or(remote, |(_, rest)| rest);
+    let remote = without_a_user(remote);
     remote.replacen(':', "/", 1).to_ascii_lowercase()
 }
 

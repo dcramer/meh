@@ -166,6 +166,8 @@ pub struct Index {
     pub questions: Vec<members::Question>,
     #[serde(default)]
     pub may_answer: BTreeSet<DeviceId>,
+    #[serde(default)]
+    pub repositories_to_confirm: Vec<projects::RepositoryToConfirm>,
 }
 
 pub type NewestAgents = BTreeMap<String, NewestAgent>;
@@ -441,6 +443,9 @@ impl Index {
                 Some(doing) => drop(self.work.insert(key, doing)),
                 None => drop(self.work.remove(&key)),
             },
+            News::RepositoriesToConfirm { repositories } => {
+                self.repositories_to_confirm = repositories;
+            }
             News::Handouts { handouts } => self.handouts = Some(handouts),
             News::NewestAgents { newest_agents } => self.newest_agents = newest_agents,
             News::Notified {
@@ -533,6 +538,9 @@ pub enum News {
     Work {
         key: work::Key,
         doing: Option<work::Doing>,
+    },
+    RepositoriesToConfirm {
+        repositories: Vec<projects::RepositoryToConfirm>,
     },
     Handouts {
         handouts: Handouts,

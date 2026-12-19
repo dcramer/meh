@@ -86,7 +86,7 @@ async fn send_directly(reach: &Reach, build: &Build, from: &Path) -> Result<()> 
 }
 
 async fn follow(reach: &Reach, id: DeviceId, sum: &str) -> Result<Option<DeviceId>> {
-    let mut news = reach.follow(FollowNews {}).await?;
+    let mut news = reach.follow(FollowNews::default()).await?;
     let (mut handout, mut info) = (None, WorkerInfo::default());
     loop {
         match news.next().await.map_err(|error| error.to_string())? {

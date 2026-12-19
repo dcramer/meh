@@ -64,6 +64,8 @@ fn remotes_match_however_they_are_written() {
     assert!(same.iter().all(|remote| same_remote(remote, same[0])));
     assert!(!same_remote(same[0], "git@github.com:acme/web.git"));
     assert!(!same_remote(same[0], "git@gitlab.com:acme/api.git"));
+    let elsewhere = "http://evil.example/x@github.com/acme/api";
+    assert!(!same_remote(same[0], elsewhere));
 }
 
 #[test]
@@ -72,6 +74,10 @@ fn repositories_share_an_owner_only_on_the_same_host() {
     assert!(same_owner(api, "https://github.com/Acme/web"));
     assert!(!same_owner(api, "https://github.com/dana/web"));
     assert!(!same_owner(api, "https://gitlab.com/acme/web"));
+    assert!(!same_owner(
+        api,
+        "http://evil.example/x@github.com/acme/web"
+    ));
     assert!(!same_owner("/srv/api", "/srv/web"));
     assert!(!same_owner("github.com/api", "github.com/web"));
 }

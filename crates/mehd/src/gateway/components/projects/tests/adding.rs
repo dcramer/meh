@@ -33,8 +33,10 @@ fn makes(what: &What) -> bool {
 
 impl Office {
     fn adds(&self, project: ProjectId, path: &str) -> Adding {
-        let (device, path) = (self.worker.id, path.to_owned());
-        let from = AddProjectFrom::Folder { device, path };
+        let from = AddProjectFrom::Folder {
+            device: self.worker.id,
+            path: path.to_owned(),
+        };
         let asked = AddProject { project, from };
         tokio::spawn(add_project(self.gateway().clone(), self.caller(), asked))
     }

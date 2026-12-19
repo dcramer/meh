@@ -13,7 +13,7 @@ fn an_app_with_two_connections_is_online_until_both_are_gone() {
             release: "0.41.0".into(),
             system: "linux".into(),
         };
-        OpenApp::new(gateway, app, software).unwrap()
+        OpenApp::new(gateway, app, software, &FollowNews::default()).unwrap()
     };
     let is_online = || gateway.index().apps[&app].online;
     let (first, again) = (opens(), opens());
@@ -31,7 +31,9 @@ fn only_a_client_thats_there_counts_as_open() {
     let gateway = &bench.gateway;
     let worker = Worker::joins(gateway, 2);
     for other in [worker.id, gateway.id(), DeviceId::made_at(8)] {
-        assert!(OpenApp::new(gateway, other, Software::default()).is_none());
+        assert!(
+            OpenApp::new(gateway, other, Software::default(), &FollowNews::default()).is_none()
+        );
     }
     assert!(gateway.index().apps.is_empty());
 }

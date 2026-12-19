@@ -33,16 +33,6 @@ pub(super) fn is_among(
     })
 }
 
-pub fn is_only_for_others(
-    settings: &State,
-    worker: DeviceId,
-    remote: &str,
-    now_called: impl Fn(&str) -> String,
-) -> bool {
-    let others = repositories_of(settings, |id| !is_for(settings, worker, id));
-    github_repository(remote).is_some_and(|name| is_among(&others, &[&name], now_called))
-}
-
 pub(super) fn repository_of(id: &PrId) -> String {
     format!("{}/{}", id.owner(), id.repository())
 }

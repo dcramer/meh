@@ -273,6 +273,7 @@ impl Gateway {
             connectors: BTreeMap::new(),
             work: BTreeMap::new(),
             questions: members::questions(settings.state()),
+            repositories_to_confirm: vec![],
             may_answer: members::may_answer(settings.state()),
         };
         let builds = Builds::open(dir, &store)?;

@@ -37,7 +37,7 @@ async fn a_secret_is_only_in_the_gateways_database() {
     let sentry = Sentry::start().await;
     let mut net = Net::new().await;
     let app = net.app.clone();
-    let mut news = app.follow(FollowNews {}).await.unwrap();
+    let mut news = app.follow(FollowNews::default()).await.unwrap();
     let diagnostics = Diagnostics {
         share: Some(true),
         dsn: Some(sentry.address.clone()),

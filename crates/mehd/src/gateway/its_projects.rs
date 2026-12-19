@@ -1,8 +1,5 @@
-use super::{Core, Gateway, GatewayError, Result, components::github, shared::access::is_for};
-use meh_link::{
-    api::{Ask, StartThread, ThreadCommand, ask},
-    shared::State,
-};
+use super::{Core, Gateway, GatewayError, Result, shared::access::is_for};
+use meh_link::api::{Ask, StartThread, ThreadCommand, ask};
 use meh_proto::id::{DeviceId, ProjectId, ThreadId};
 
 const NOT_FOR_IT: &str = "this device isn't for that project";
@@ -89,10 +86,5 @@ impl Gateway {
             | Ask::TurnsUsed(_)
             | Ask::Measured(_) => Ok(()),
         }
-    }
-
-    pub(super) fn is_only_for_others(&self, state: &State, worker: DeviceId, remote: &str) -> bool {
-        let now_called = |name: &str| self.0.github.now_called(name);
-        github::is_only_for_others(state, worker, remote, now_called)
     }
 }

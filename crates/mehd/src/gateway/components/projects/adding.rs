@@ -1,5 +1,7 @@
 use super::{
-    ANSWERS_WITHIN, State, asks, group_beside, group_of, is_a_worker, is_there, put, was_removed,
+    ANSWERS_WITHIN, State, asks, group_beside, group_of, is_a_worker, is_there, put,
+    saying::{is_a_question, is_asked_later},
+    was_removed,
 };
 use crate::{
     gateway::{
@@ -89,6 +91,22 @@ impl Folder {
         its.map(|its| its.project)
     }
 
+    fn put(&self, step: &mut Step) -> Result<()> {
+        let mut repository = self.seen.repository.clone();
+        let is_asked = is_a_question(step, self.device);
+        let asked = repository.remote.take_if(|_| is_asked);
+        let settings = step.settings();
+        let group = match &repository.remote {
+            Some(remote) => group_beside(settings, remote),
+            None => group_of(settings, self.device),
+        };
+        put(step, self.project, repository, group)?;
+        match asked {
+            Some(remote) => is_asked_later(step, self.project, self.device, remote),
+            None => Ok(()),
+        }
+    }
+
     fn add(&self, step: &mut Step, told: Option<ProjectId>) -> Result<Next> {
         let (id, repository) = (self.project, &self.seen.repository);
         let used_for = self.seen.used_for;
@@ -100,12 +118,7 @@ impl Folder {
             None if told != Some(id) => return Ok(Next::Tell(id)),
             None => {}
         }
-        let settings = step.settings();
-        let group = match &repository.remote {
-            Some(remote) => group_beside(settings, remote),
-            None => group_of(settings, self.device),
-        };
-        put(step, id, repository.clone(), group)?;
+        self.put(step)?;
         self.is_added(step);
         Ok(Next::Done(added(id, id)))
     }

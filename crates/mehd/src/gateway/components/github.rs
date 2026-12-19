@@ -34,7 +34,6 @@ pub use git::{carries, carry};
 pub use pulls::{catch_up, change, for_device, get, open, plan, thread_changed};
 pub use repositories::get_repositories;
 pub use requests::routes;
-pub use rules::is_only_for_others;
 pub use session::{finish, keep_unsaved, renew_now, sign_out, start};
 
 const SIGNED_OUT: Trouble = Trouble::SignedOut("GitHub");
