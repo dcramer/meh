@@ -130,14 +130,11 @@ pub mod tests {
     const FAIL: Step = Step::Code(|_| Err("out of luck".into()));
     const COMMIT: Step = Step::Sql("COMMIT");
 
-    struct Folder(PathBuf);
+    struct Folder(meh_testing::Folder);
 
     impl Folder {
         fn new() -> Self {
-            let name = format!("meh-migrate-{:x}", rand::random::<u64>());
-            let folder = std::env::temp_dir().join(name);
-            std::fs::create_dir_all(&folder).unwrap();
-            Self(folder)
+            Self(meh_testing::Folder::new())
         }
 
         fn db(&self) -> PathBuf {
@@ -153,12 +150,6 @@ pub mod tests {
 
         fn kept(&self) -> PathBuf {
             kept(&self.0, "lists.db")
-        }
-    }
-
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 

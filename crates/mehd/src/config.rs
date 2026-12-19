@@ -303,7 +303,7 @@ mod tests {
 
     #[test]
     fn one_gateway_at_a_time() {
-        let dir = std::env::temp_dir().join(format!("meh-config-{:x}", rand::random::<u64>()));
+        let dir = meh_testing::Folder::new();
         let home = Home(dir.clone());
         let mut config = Config::load(&home).unwrap();
         config.become_gateway(&home, vec![]).unwrap();
@@ -319,6 +319,5 @@ mod tests {
             .unwrap();
         let joined = runtime.block_on(config.join(&home, "atlas", None, |_| ()));
         assert!(matches!(joined, Err(JoinError::Taken(_))));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -829,7 +829,6 @@ pub fn copy(repo: &Path, tree: &Worktree, files: &[String]) -> std::io::Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::id::ThreadId;
     use std::fs;
 
     #[test]
@@ -914,12 +913,12 @@ mod tests {
     }
 
     pub(super) struct Repo {
-        pub(super) dir: PathBuf,
+        pub(super) dir: meh_testing::Folder,
     }
 
     impl Repo {
         pub(super) fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("meh-git-{}", ThreadId::made_at(1)));
+            let dir = meh_testing::Folder::new();
             fs::create_dir_all(dir.join("repo")).unwrap();
             fs::create_dir_all(dir.join("trees")).unwrap();
             let repo = Self { dir };
@@ -956,21 +955,21 @@ mod tests {
         }
     }
 
-    impl Drop for Repo {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.dir);
-        }
-    }
+    const IDENTITY: &str = "[user]
+name = Test
+email = test@example.com
+\
+                            [commit]
+gpgsign = false
+[tag]
+gpgsign = false
+";
 
     pub(super) fn give_identity(dir: &Path) {
-        for (key, value) in [
-            ("user.name", "Test"),
-            ("user.email", "test@example.com"),
-            ("commit.gpgsign", "false"),
-            ("tag.gpgsign", "false"),
-        ] {
-            git(dir, ["config", key, value]).unwrap();
-        }
+        let config = ["rev-parse", "--git-path", "config"];
+        let config = dir.join(git(dir, config).unwrap());
+        let has = fs::read_to_string(&config).unwrap();
+        fs::write(config, has + IDENTITY).unwrap();
     }
 
     pub(super) fn commit(dir: &Path, file: &str) {

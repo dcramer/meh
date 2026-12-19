@@ -84,7 +84,7 @@ impl Said {
 }
 
 pub struct Place {
-    pub folder: PathBuf,
+    pub folder: meh_testing::Folder,
     pub port: crate::Port,
     pub running: Option<Child>,
     pub person: Option<Client>,
@@ -92,7 +92,7 @@ pub struct Place {
 
 impl Place {
     pub fn new() -> Self {
-        let folder = std::env::temp_dir().join(format!("meh-cli-{:x}", rand::random::<u32>()));
+        let folder = meh_testing::Folder::new();
         let place = Self {
             folder,
             port: crate::Port::reserve(),
@@ -467,7 +467,6 @@ impl Drop for Place {
             let home = self.folder.join("home/.meh");
             crate::say_what_happened(&home, &self.folder.join("mehd.log"));
         }
-        let _ = std::fs::remove_dir_all(&self.folder);
     }
 }
 

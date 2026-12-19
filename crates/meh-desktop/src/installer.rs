@@ -200,26 +200,13 @@ async fn program(
 mod tests {
     use super::*;
     use meh_link::build::{Build, sum_of};
-    use std::{
-        path::PathBuf,
-        process::Output,
-        sync::atomic::{AtomicU32, Ordering},
-    };
+    use std::{path::PathBuf, process::Output};
 
-    struct Place(PathBuf);
-
-    impl Drop for Place {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    struct Place(meh_testing::Folder);
 
     impl Place {
         fn new() -> Self {
-            static NEXT: AtomicU32 = AtomicU32::new(0);
-            let next = NEXT.fetch_add(1, Ordering::Relaxed);
-            let name = format!("meh-installer-{}-{next}", std::process::id());
-            let place = Self(std::env::temp_dir().join(name));
+            let place = Self(meh_testing::Folder::new());
             std::fs::create_dir_all(place.0.join("there/.meh")).unwrap();
             place
         }

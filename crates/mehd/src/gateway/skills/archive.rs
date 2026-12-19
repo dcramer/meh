@@ -295,7 +295,6 @@ fn wanted(listing: &Listing, chosen: &BTreeMap<String, String>) -> Result<Places
 pub mod tests {
     use super::*;
     use flate2::{Compression, write::GzEncoder};
-    use std::path::PathBuf;
 
     pub enum Item<'a> {
         File(&'a str, &'a str),
@@ -329,19 +328,9 @@ pub mod tests {
         builder.into_inner().unwrap().finish().unwrap()
     }
 
-    struct Saved(PathBuf);
-
-    impl Drop for Saved {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-
     fn opened(items: &[Item<'_>]) -> Result<Opened, Unusable> {
-        let name = format!("meh-archive-{:x}", rand::random::<u64>());
-        let saved = Saved(std::env::temp_dir().join(name));
-        std::fs::write(&saved.0, archive(items)).unwrap();
-        open(&saved.0, "acme/skills")
+        let folder = meh_testing::Folder::new();
+        open(&folder.write("saved", archive(items)), "acme/skills")
     }
 
     fn files(opened: &Opened, skill: &str) -> Vec<String> {

@@ -87,13 +87,13 @@ mod tests {
     };
     use meh_link::shared::McpServer;
     use meh_proto::id::ConnectorId;
-    use std::{path::PathBuf, sync::Arc};
+    use std::sync::Arc;
 
     const PRETEND: &str = include_str!("../../tests/data/mcp.sh");
     const TOO_LONG: &str = "it took too long";
 
     struct Bench {
-        folder: PathBuf,
+        folder: meh_testing::Folder,
         desk: Desk,
         checks: Arc<Checks>,
         setup: Setup,
@@ -101,8 +101,7 @@ mod tests {
 
     impl Bench {
         fn with_a_server_that_never_lists_its_tools() -> Self {
-            let name = format!("meh-checks-{:x}", rand::random::<u64>());
-            let folder = std::env::temp_dir().join(name);
+            let folder = meh_testing::Folder::new();
             let desk = no_agents::desk(&folder);
             let heard = folder.join("heard").display().to_string();
             let args = ["-c", PRETEND, "sh", "unlisted", &heard];
@@ -173,12 +172,6 @@ mod tests {
                 .connectors()
                 .used(std::slice::from_ref(&self.setup.serving));
             all.into_values().next().unwrap_or_default()
-        }
-    }
-
-    impl Drop for Bench {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.folder);
         }
     }
 

@@ -136,28 +136,26 @@ impl Gateway {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     const DAY: u64 = 24 * 60 * 60 * 1000;
 
-    struct Bench(PathBuf, Store);
+    struct Bench {
+        _folder: meh_testing::Folder,
+        store: Store,
+    }
 
     impl Bench {
         fn new() -> Self {
-            let folder = std::env::temp_dir().join(format!("meh-ages-{}", rand::random::<u64>()));
-            std::fs::create_dir(&folder).unwrap();
+            let folder = meh_testing::Folder::new();
             let store = Store::open(&folder.join("gateway.db")).unwrap();
-            Self(folder, store)
+            Self {
+                _folder: folder,
+                store,
+            }
         }
 
         fn opens(&self, own: &str, day: u64) -> Ages {
-            Ages::open(&self.1, &own.parse().unwrap(), day * DAY).unwrap()
-        }
-    }
-
-    impl Drop for Bench {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            Ages::open(&self.store, &own.parse().unwrap(), day * DAY).unwrap()
         }
     }
 
@@ -183,7 +181,7 @@ mod tests {
         let bench = Bench::new();
         let open = |own, day| {
             bench.opens(own, day);
-            let kept = bench.1.kept::<Version, u64>(RAN).unwrap().into_keys();
+            let kept = bench.store.kept::<Version, u64>(RAN).unwrap().into_keys();
             kept.map(|it| it.to_string()).collect::<Vec<_>>()
         };
         open("1.0.0", 0);

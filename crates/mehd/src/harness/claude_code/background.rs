@@ -83,20 +83,11 @@ fn as_a_terminal_leaves_it(line: &str) -> &str {
 mod tests {
     use super::*;
 
-    struct Folder(PathBuf);
+    struct Folder(meh_testing::Folder);
 
     impl Folder {
         fn new() -> Self {
-            let name = format!("meh-background-{:x}", rand::random::<u64>());
-            let folder = std::env::temp_dir().join(name);
-            std::fs::create_dir(&folder).unwrap();
-            Self(folder)
-        }
-    }
-
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            Self(meh_testing::Folder::new())
         }
     }
 

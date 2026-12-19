@@ -74,8 +74,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_receipt_is_kept_for_its_own_key_and_one_holds_it_at_a_time() {
-        let folder = std::env::temp_dir().join(format!("meh-receipt-{}", rand::random::<u64>()));
-        std::fs::create_dir(&folder).unwrap();
+        let folder = meh_testing::Folder::new();
         let path = folder.join("device.key");
         let (key, new) = (DeviceKey::generate(), DeviceKey::generate());
         let receipts = Receipts::beside(&path, key.public()).await;
@@ -93,6 +92,5 @@ mod tests {
 
         std::fs::write(folder.join("device.receipt"), b"damaged").unwrap();
         assert_eq!(Receipts::beside(&path, key.public()).await.last(), "");
-        std::fs::remove_dir_all(folder).unwrap();
     }
 }

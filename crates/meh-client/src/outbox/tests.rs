@@ -24,16 +24,10 @@ const WRITTEN: u64 = 1_000_000;
 const MINUTE: u64 = 60 * 1000;
 
 struct Trial {
-    home: PathBuf,
+    home: meh_testing::Folder,
     outbox: Outbox,
     bench: Bench,
     here: DeviceId,
-}
-
-impl Drop for Trial {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.home);
-    }
 }
 
 fn device(n: u64) -> DeviceId {
@@ -69,8 +63,7 @@ fn event(seq: u64, kind: EventKind) -> Event {
 
 impl Trial {
     fn new() -> Self {
-        let name = format!("meh-outbox-{}", ThreadId::made_at(1));
-        let home = std::env::temp_dir().join(name);
+        let home = meh_testing::Folder::new();
         Self {
             outbox: Outbox::open(folder(&home)),
             home,

@@ -642,24 +642,14 @@ fn answer_from(asks: &str, prompt: String, hint: String) -> Option<String> {
 mod tests {
     use super::*;
     use meh_link::build::{Build, sum_of};
-    use std::{
-        os::unix::fs::PermissionsExt as _,
-        path::Path,
-        sync::atomic::{AtomicU32, Ordering},
-    };
+    use std::{os::unix::fs::PermissionsExt as _, path::Path};
     use tokio::sync::mpsc::unbounded_channel;
 
     fn id(n: u64) -> DeviceId {
         format!("{n:026}").parse().unwrap()
     }
 
-    struct Place(PathBuf);
-
-    impl Drop for Place {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    struct Place(meh_testing::Folder);
 
     const PRETEND_SSH: &str = r#"#!/bin/sh
 here=$(dirname "$0")
@@ -698,10 +688,7 @@ esac
 
     impl Place {
         fn new() -> Self {
-            static NEXT: AtomicU32 = AtomicU32::new(0);
-            let next = NEXT.fetch_add(1, Ordering::Relaxed);
-            let name = format!("meh-ssh-{}-{next}", std::process::id());
-            let place = Self(std::env::temp_dir().join(name));
+            let place = Self(meh_testing::Folder::new());
             std::fs::create_dir_all(place.0.join("there/.meh")).unwrap();
             place.program("ssh", PRETEND_SSH);
             place

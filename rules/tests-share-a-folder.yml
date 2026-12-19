@@ -1,0 +1,23 @@
+id: tests-share-a-folder
+language: rust
+severity: error
+message: >-
+  A test's own folder is a meh_testing::Folder. It has a name nobody else uses, and it's removed also when the test
+  fails. For something made of a folder, such as a Home, use Folder::new().holds(Home).
+ignores:
+  - 'crates/meh-client/{src/board,tests/outbox/atlas}.rs'
+  - 'crates/meh-phone/src/phone.rs'
+  - 'crates/meh-testing/src/folder.rs'
+  - 'crates/mehd/src/{install,secrets,service,store,world,worktree}.rs'
+  - 'crates/mehd/src/adapter/agents.rs'
+  - 'crates/mehd/src/desk/{extensions,found_servers,trying}.rs'
+  - 'crates/mehd/src/gateway/{store,usage}.rs'
+  - 'crates/mehd/src/harness/antigravity.rs'
+  - 'crates/mehd/src/harness/antigravity/session.rs'
+  - 'crates/mehd/src/mcp/tests.rs'
+  - 'crates/mehd/src/worker/tests.rs'
+  - 'crates/mehd/src/worker/tests/{older,stories}.rs'
+  - 'crates/mehd/src/worktree/first_commit.rs'
+  - 'crates/mehd/tests/all/{gateway,news}.rs'
+rule:
+  pattern: std::env::temp_dir().join($$$)

@@ -274,8 +274,7 @@ mod tests {
 
     #[tokio::test]
     async fn only_whats_picked_is_laid_out_and_only_until_its_long_unused() {
-        let name = format!("meh-skills-{:x}", rand::random::<u64>());
-        let home = Home(std::env::temp_dir().join(name));
+        let home = meh_testing::Folder::new().holds(Home);
         let skills = Skills::new(&home, Known::default());
         let wanted = Wanted {
             repository: "acme/agent.skills".to_owned(),
@@ -298,6 +297,5 @@ mod tests {
         std::fs::write(folder.join(USED), "1").unwrap();
         skills.forget_unused().await.unwrap();
         assert!(!folder.exists());
-        std::fs::remove_dir_all(home.0).unwrap();
     }
 }

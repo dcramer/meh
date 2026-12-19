@@ -204,8 +204,7 @@ mod tests {
 
     #[test]
     fn a_replaced_file_is_private_whatever_was_there_before() {
-        let dir = std::env::temp_dir().join(format!("meh-replace-{}", rand::random::<u64>()));
-        fs::create_dir(&dir).unwrap();
+        let dir = meh_testing::Folder::new();
         let path = dir.join("app.json");
         fs::write(&path, b"old").unwrap();
         fs::write(path.with_extension("new"), b"left by a crash").unwrap();
@@ -218,13 +217,11 @@ mod tests {
             let mode = fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn the_key_is_kept_and_private() {
-        let dir = std::env::temp_dir().join(format!("meh-key-{}", rand::random::<u64>()));
-        fs::create_dir(&dir).unwrap();
+        let dir = meh_testing::Folder::new();
         let path = dir.join("device.key");
         let first = DeviceKey::load_or_create(&path).unwrap().public();
         assert_eq!(DeviceKey::load_or_create(&path).unwrap().public(), first);
@@ -241,7 +238,6 @@ mod tests {
             DeviceKey::load_or_create(&path).is_err(),
             "never silently replaced"
         );
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

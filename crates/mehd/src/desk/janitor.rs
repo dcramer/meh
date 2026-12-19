@@ -340,7 +340,7 @@ mod tests {
 
     #[test]
     fn a_folder_counts_for_its_thread_and_a_file_linked_twice_counts_once() {
-        let folder = std::env::temp_dir().join(format!("meh-sizes-{:x}", rand::random::<u64>()));
+        let folder = meh_testing::Folder::new();
         let (tree, other) = (folder.join("meh/fix"), folder.join("meh/left-behind"));
         std::fs::create_dir_all(tree.join("target/deps")).unwrap();
         std::fs::create_dir_all(&other).unwrap();
@@ -352,7 +352,6 @@ mod tests {
         let thread = ThreadId::made_at(1);
         let owners = HashMap::from([(tree, thread)]);
         let (all, each) = sizes(vec![folder.clone()], &owners);
-        std::fs::remove_dir_all(&folder).unwrap();
         let about = |bytes: u64, wanted: u64| bytes.abs_diff(wanted) < 100_000;
         assert!(about(all, 2_000_000), "{all}");
         assert_eq!(each.len(), 1);

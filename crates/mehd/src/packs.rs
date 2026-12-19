@@ -107,8 +107,7 @@ mod tests {
 
     #[test]
     fn no_file_is_put_outside_its_skill() {
-        let name = format!("meh-packs-{:x}", rand::random::<u64>());
-        let dir = std::env::temp_dir().join(name);
+        let dir = meh_testing::Folder::new();
         let folder = dir.join("skills");
         for (skill, path) in [
             ("ship", "../../out"),
@@ -130,6 +129,5 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let mode = program.metadata().unwrap().permissions().mode();
         assert_eq!(mode & 0o111, 0o111);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

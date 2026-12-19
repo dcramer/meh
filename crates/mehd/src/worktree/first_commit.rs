@@ -199,14 +199,11 @@ mod tests {
     use crate::worktree::start_point;
     use std::fs;
 
-    struct Folder(PathBuf);
+    struct Folder(meh_testing::Folder);
 
     impl Folder {
         fn new() -> Self {
-            let name = format!("meh-first-{:x}", rand::random::<u64>());
-            let folder = std::env::temp_dir().join(name);
-            fs::create_dir(&folder).unwrap();
-            Self(folder)
+            Self(meh_testing::Folder::new())
         }
 
         fn has(&self, files: &[(&str, &str)]) {
@@ -224,12 +221,6 @@ mod tests {
         fn committed(&self) -> Vec<String> {
             let all = self.git("ls-tree -r --name-only HEAD");
             all.lines().map(str::to_owned).collect()
-        }
-    }
-
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
         }
     }
 

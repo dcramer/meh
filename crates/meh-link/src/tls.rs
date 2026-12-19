@@ -286,12 +286,13 @@ mod tests {
         const ALONE: &str = "MEH_TEST_HAS_ITS_OWN_ROOTS";
         let own = "tls::tests::the_system_is_never_left_to_check_a_certificate";
         if std::env::var_os(ALONE).is_none() {
-            let name = format!("meh-roots-{}.pem", rand::random::<u64>());
-            let roots = std::env::temp_dir().join(name);
+            let folder = meh_testing::Folder::new();
             let mut again = std::process::Command::new(std::env::current_exe().unwrap());
             again.args(["--exact", own]).env(ALONE, "yes");
-            let ended = again.env("SSL_CERT_FILE", &roots).output().unwrap();
-            fs::remove_file(roots).unwrap();
+            let ended = again
+                .env("SSL_CERT_FILE", folder.join("roots.pem"))
+                .output()
+                .unwrap();
             let said = String::from_utf8_lossy(&ended.stdout);
             assert!(
                 ended.status.success() && said.contains("1 passed"),
@@ -343,8 +344,7 @@ mod tests {
 
     #[test]
     fn the_certificate_is_kept_and_never_half_replaced() {
-        let dir = std::env::temp_dir().join(format!("meh-tls-{}", rand::random::<u64>()));
-        fs::create_dir(&dir).unwrap();
+        let dir = meh_testing::Folder::new();
         let first = GatewayCertificate::load_or_create(&dir)
             .unwrap()
             .fingerprint();
@@ -356,6 +356,5 @@ mod tests {
         );
         fs::remove_file(dir.join("gateway.key")).unwrap();
         assert!(GatewayCertificate::load_or_create(&dir).is_err());
-        fs::remove_dir_all(dir).unwrap();
     }
 }

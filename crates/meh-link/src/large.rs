@@ -104,7 +104,7 @@ async fn read_part(part: PathBuf, most: u64) -> io::Result<(digest::Context, u64
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_testing::on_a_disk_that_stalls;
+    use meh_testing::{Folder, Within, on_a_disk_that_stalls};
     use std::sync::{Arc, Mutex};
     use tokio::{
         io::{AsyncReadExt as _, AsyncWriteExt as _},
@@ -171,8 +171,8 @@ mod tests {
         }
     }
 
-    fn place() -> PathBuf {
-        std::env::temp_dir().join(format!("meh-large-{:x}", rand::random::<u64>()))
+    fn place() -> Within<PathBuf> {
+        Folder::new().holds(|folder| folder.join("large"))
     }
 
     async fn goes_on_after_hel(site: &Site, to: &Path) {

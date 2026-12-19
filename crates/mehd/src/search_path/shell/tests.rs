@@ -4,12 +4,11 @@ use std::{fs, os::unix::fs::PermissionsExt};
 const GIVEN: &str = "/usr/bin:/bin";
 const SAYS_ITS_PATH: &str = "#!/bin/sh\nprintf '%s[%s]%s\\n' \"$2\" \"$PATH\" \"$2\"\n";
 
-struct Person(PathBuf);
+struct Person(meh_testing::Within<PathBuf>);
 
 impl Person {
     fn new() -> Self {
-        let name = format!("meh shell-{:x}", rand::random::<u64>());
-        let person = Self(std::env::temp_dir().join(name));
+        let person = Self(meh_testing::Folder::new().holds(|folder| folder.join("a home")));
         person.writes("me hd", SAYS_ITS_PATH);
         person
     }
@@ -50,12 +49,6 @@ impl Person {
         let answer = self.asks(shell);
         assert_eq!(answer.problem, None);
         answer.path.split(':').map(str::to_owned).collect()
-    }
-}
-
-impl Drop for Person {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

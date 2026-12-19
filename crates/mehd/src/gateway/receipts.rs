@@ -153,10 +153,9 @@ impl Receipts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     struct Bench {
-        folder: PathBuf,
+        folder: meh_testing::Folder,
         store: Store,
         receipts: Receipts,
         device: DeviceId,
@@ -164,9 +163,7 @@ mod tests {
 
     impl Bench {
         fn new() -> Self {
-            let folder =
-                std::env::temp_dir().join(format!("meh-receipts-{}", rand::random::<u64>()));
-            std::fs::create_dir(&folder).unwrap();
+            let folder = meh_testing::Folder::new();
             let store = Store::open(&folder.join("gateway.db")).unwrap();
             Self {
                 receipts: Receipts::open(&store).unwrap(),
@@ -190,12 +187,6 @@ mod tests {
 
         fn odd(&mut self, shown: &str) -> (Odd, u32) {
             self.shows(Some(shown)).odd.unwrap()
-        }
-    }
-
-    impl Drop for Bench {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.folder);
         }
     }
 

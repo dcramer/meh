@@ -114,8 +114,7 @@ mod tests {
 
     #[test]
     fn only_that_sessions_files_go() {
-        let name = format!("meh-sessions-{}", crate::new_thread());
-        let folder = std::env::temp_dir().join(name);
+        let folder = meh_testing::Folder::new();
         for id in [OWN, OTHER] {
             for path in [
                 format!("projects/-home-dana-api/{id}.jsonl"),
@@ -137,15 +136,13 @@ mod tests {
         let left = left(&folder);
         assert_eq!(left.len(), 7, "{left:?}");
         assert!(left.iter().all(|path| !path.contains(OWN)), "{left:?}");
-        fs::remove_dir_all(folder).unwrap();
     }
 
     #[cfg(unix)]
     #[test]
     fn a_record_that_cant_be_read_isnt_gone() {
         use std::os::unix::fs::PermissionsExt;
-        let name = format!("meh-sessions-{}", crate::new_thread());
-        let root = std::env::temp_dir().join(name);
+        let root = meh_testing::Folder::new();
         for (harness, folder, file) in [
             (
                 Harness::ClaudeCode,
@@ -183,6 +180,5 @@ mod tests {
             assert!(why().is_some(), "its drive may only be away");
             fs::remove_file(&folder).unwrap();
         }
-        fs::remove_dir_all(root).unwrap();
     }
 }

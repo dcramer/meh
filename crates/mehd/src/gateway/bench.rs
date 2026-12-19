@@ -18,6 +18,7 @@ use std::{
 };
 
 pub(super) struct Bench {
+    _folder: meh_testing::Folder,
     pub(super) gateway: Gateway,
     clock: Clock,
 }
@@ -28,13 +29,15 @@ impl Bench {
     }
 
     pub(super) fn with_icons(icons: Web) -> Self {
-        let folder = format!("meh-unsaved-{:x}", rand::random::<u64>());
-        let folder = std::env::temp_dir().join(folder);
-        std::fs::create_dir_all(&folder).unwrap();
+        let folder = meh_testing::Folder::new();
         let own = DeviceId::made_at(1);
         let gateway = opened(&folder, own, DeviceKey::generate(), icons);
         let clock = Clock::new(own);
-        Self { gateway, clock }
+        Self {
+            _folder: folder,
+            gateway,
+            clock,
+        }
     }
 
     pub(super) fn opened_again(&self) -> Gateway {
@@ -84,12 +87,6 @@ fn opened(folder: &Path, own: DeviceId, key: DeviceKey, icons: Web) -> Gateway {
         ..Elsewhere::usual()
     };
     Gateway::open_with(folder, own, key, "atlas", elsewhere).unwrap()
-}
-
-impl Drop for Bench {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(self.gateway.folder());
-    }
 }
 
 pub(super) fn allow(database: &Connection) {

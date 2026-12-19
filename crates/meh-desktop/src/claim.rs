@@ -112,11 +112,9 @@ async fn answer(mut door: Door, asks: &mpsc::UnboundedSender<Opening>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::id::DeviceId;
 
-    fn folder(name: &str) -> Folder {
-        let name = format!("meh-{name}-{}", DeviceId::made_at(meh_client::now_ms()));
-        Folder(std::env::temp_dir().join(name))
+    fn folder() -> meh_testing::Within<Folder> {
+        meh_testing::Folder::new().holds(Folder)
     }
 
     fn first(folder: &Folder) -> Openings {
@@ -128,7 +126,7 @@ mod tests {
 
     #[tokio::test]
     async fn opening_it_again_brings_back_the_one_thats_open() {
-        let folder = folder("again");
+        let folder = folder();
         let mut openings = first(&folder);
         for _ in 0..2 {
             let again = folder.clone();
@@ -136,27 +134,22 @@ mod tests {
             openings.next().await.unwrap().answer();
             assert!(matches!(second.await.unwrap().unwrap(), Claim::AlreadyOpen));
         }
-        std::fs::remove_dir_all(folder.0).unwrap();
     }
 
     #[tokio::test]
     async fn one_that_quits_instead_of_answering_is_replaced() {
-        let folder = folder("quits");
+        let folder = folder();
         let mut openings = first(&folder);
         let next = folder.clone();
         let second = meh_telemetry::blocking(move || claim(&next));
         drop(openings.next().await.unwrap());
         drop(openings);
         assert!(matches!(second.await.unwrap().unwrap(), Claim::First(_)));
-        std::fs::remove_dir_all(folder.0).unwrap();
     }
 
     #[test]
     fn each_folder_has_its_own() {
-        let [one, other] = ["one", "other"].map(folder);
+        let (one, other) = (folder(), folder());
         let _both = [first(&one), first(&other)];
-        for folder in [one, other] {
-            std::fs::remove_dir_all(folder.0).unwrap();
-        }
     }
 }

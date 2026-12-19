@@ -223,6 +223,7 @@ mod tests {
     const CODEX: Harness = Harness::Codex;
 
     struct Bench {
+        _folder: meh_testing::Folder,
         gateway: Gateway,
         npm: Arc<Npm>,
     }
@@ -230,9 +231,7 @@ mod tests {
     impl Bench {
         async fn new() -> Self {
             let npm = Npm::start().await;
-            let folder = format!("meh-newest-{:x}", rand::random::<u64>());
-            let folder = std::env::temp_dir().join(folder);
-            std::fs::create_dir_all(&folder).unwrap();
+            let folder = meh_testing::Folder::new();
             let gateway = Gateway::open_with(
                 &folder,
                 DeviceId::made_at(1),
@@ -246,6 +245,7 @@ mod tests {
                 },
             );
             Self {
+                _folder: folder,
                 gateway: gateway.unwrap(),
                 npm,
             }
@@ -268,12 +268,6 @@ mod tests {
             let id = DeviceId::made_at(id);
             self.gateway.core().index.workers.insert(id, info);
             self.gateway.link(id).1
-        }
-    }
-
-    impl Drop for Bench {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(self.gateway.folder());
         }
     }
 

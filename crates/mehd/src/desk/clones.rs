@@ -135,15 +135,12 @@ pub fn folders(found: &[FoundRepository], user: &Path) -> Vec<CloneFolder> {
 mod tests {
     use super::*;
     use crate::git;
-    use meh_proto::id::ThreadId;
 
-    struct Folder(PathBuf);
+    struct Folder(meh_testing::Folder);
 
     impl Folder {
         fn new() -> Self {
-            let folder = std::env::temp_dir().join(format!("meh-clones-{}", ThreadId::made_at(1)));
-            std::fs::create_dir_all(&folder).unwrap();
-            Self(folder)
+            Self(meh_testing::Folder::new())
         }
 
         fn repository(&self, name: &str, remote: &str) -> PathBuf {
@@ -154,12 +151,6 @@ mod tests {
                 assert!(git.unwrap().success());
             }
             path
-        }
-    }
-
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 

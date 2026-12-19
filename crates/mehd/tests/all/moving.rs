@@ -28,7 +28,7 @@ use std::{
 use tokio::task::JoinHandle;
 
 struct Computer {
-    home: PathBuf,
+    home: meh_testing::Folder,
     port: crate::Port,
     running: Option<Child>,
     gives_up_soon: bool,
@@ -36,8 +36,7 @@ struct Computer {
 
 impl Computer {
     fn new(name: &str) -> Self {
-        let home = std::env::temp_dir().join(format!("meh-moving-{:x}", rand::random::<u32>()));
-        std::fs::create_dir_all(&home).unwrap();
+        let home = meh_testing::Folder::new();
         let mut config = Config::load(&Home(home.clone())).unwrap();
         config.name = name.into();
         config.save(&Home(home.clone())).unwrap();
@@ -176,7 +175,6 @@ impl Drop for Computer {
         if std::thread::panicking() {
             crate::say_what_happened(&self.home, &self.home.join("test.log"));
         }
-        let _ = std::fs::remove_dir_all(&self.home);
     }
 }
 
@@ -874,7 +872,7 @@ async fn sent_out(net: &mut Net, other: &mut Another) {
     };
     *going = Some(Box::new(paired.clone()));
     config.calls_off = vec![paired];
-    config.save(&Home(from.clone())).unwrap();
+    config.save(&Home(from.to_path_buf())).unwrap();
     let mut config = other.computer.config();
     config.taken = Some(Taken {
         from: net.atlas.device(),
@@ -882,7 +880,7 @@ async fn sent_out(net: &mut Net, other: &mut Another) {
         started: false,
         undo: false,
     });
-    config.save(&Home(to.clone())).unwrap();
+    config.save(&Home(to.to_path_buf())).unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

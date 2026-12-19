@@ -144,10 +144,8 @@ pub fn latest(home: &Home, most: u64) -> String {
 mod tests {
     use super::*;
 
-    fn home() -> Home {
-        let folder = std::env::temp_dir().join(format!("meh-log-{:x}", rand::random::<u64>()));
-        fs::create_dir_all(&folder).unwrap();
-        Home(folder)
+    fn home() -> meh_testing::Within<Home> {
+        meh_testing::Folder::new().holds(Home)
     }
 
     fn add(home: &Home, text: &str) {
@@ -167,7 +165,6 @@ mod tests {
         assert_eq!(latest(&home, 1000), "one\ntwo\nthree\n");
         assert_eq!(latest(&home, 10), "two\nthree\n");
         assert_eq!(latest(&home, 6), "three\n");
-        fs::remove_dir_all(home.0).unwrap();
     }
 
     #[test]
@@ -186,7 +183,6 @@ mod tests {
         assert_eq!(reader.more().unwrap(), b"");
         fs::write(file(&home), "5\n").unwrap();
         assert_eq!(reader.more().unwrap(), b"5\n");
-        fs::remove_dir_all(home.0).unwrap();
     }
 
     #[test]
@@ -197,6 +193,5 @@ mod tests {
         assert_eq!(latest(&home, 1000), "one\ntwo\nthree\nfour\n");
         cut(&file(&home), 7).unwrap();
         assert_eq!(latest(&home, 1000), "four\n");
-        fs::remove_dir_all(home.0).unwrap();
     }
 }

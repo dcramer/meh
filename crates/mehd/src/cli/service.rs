@@ -143,7 +143,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn one_that_runs_already_and_doesnt_answer_is_why_another_cant_start() {
-        let home = Home(std::env::temp_dir().join(format!("meh-cli-{:x}", rand::random::<u64>())));
+        let home = meh_testing::Folder::new().holds(Home);
         let claimed = home.claim().await.unwrap();
         let problem = wait_for(&home).await.unwrap_err();
         assert_eq!(
@@ -153,12 +153,11 @@ mod tests {
         drop(claimed);
         let problem = wait_for(&home).await.unwrap_err();
         assert_eq!(problem.text, "mehd didn't start");
-        std::fs::remove_dir_all(home.0).unwrap();
     }
 
     #[tokio::test]
     async fn setting_up_waits_until_mehd_listens() {
-        let dir = std::env::temp_dir().join(format!("meh-cli-{:x}", rand::random::<u64>()));
+        let dir = meh_testing::Folder::new();
         let door = door::Door::new(&dir.join("run"), "/opt/meh/meh".into());
         let asked = Arc::new(AtomicUsize::new(0));
         let owner: door::Owner = Arc::new(move |_, _| {
@@ -172,6 +171,5 @@ mod tests {
         let status = wait_for(&Home(dir.clone())).await.unwrap();
         assert_eq!(status["gateway"], json!(["127.0.0.1:7433"]));
         assert!(is_up(&json!({"gateway": null})));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

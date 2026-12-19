@@ -131,14 +131,14 @@ async fn run(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use meh_testing::{Folder, Within};
 
     async fn next(heard: &mut UnboundedReceiver<Heard>) -> Heard {
         meh_testing::soon(heard.recv()).await.unwrap()
     }
 
-    fn pretend(text: &str) -> PathBuf {
-        let folder = format!("meh-speech-{:x}/meh-speech", rand::random::<u64>());
-        let program = std::env::temp_dir().join(folder);
+    fn pretend(text: &str) -> Within<PathBuf> {
+        let program = Folder::new().holds(|folder| folder.join("meh-speech"));
         crate::pretend::program(&program, text);
         program
     }
@@ -149,7 +149,7 @@ mod tests {
             "#!/bin/sh\necho '{\"ready\":{\"runs_on\":\"'$1'\"}}'\nwhile read order; do echo '{\"text\":'$order'}'; done\n",
         );
         let runtime = tokio::runtime::Handle::current();
-        let (helper, mut heard) = Helper::start(&runtime, program, "model".into());
+        let (helper, mut heard) = Helper::start(&runtime, program.clone(), "model".into());
         helper.tell(Order::Start);
         helper.tell(Order::Stop);
         let runs_on = "model".to_owned();
@@ -163,7 +163,8 @@ mod tests {
     #[tokio::test]
     async fn a_crash_is_said_and_not_waited_for() {
         let runtime = tokio::runtime::Handle::current();
-        for program in [pretend("#!/bin/sh\nexit 3\n"), "/nowhere".into()] {
+        let stops = pretend("#!/bin/sh\nexit 3\n");
+        for program in [stops.clone(), "/nowhere".into()] {
             let (_helper, mut heard) = Helper::start(&runtime, program, "model".into());
             let failed = next(&mut heard).await;
             assert!(

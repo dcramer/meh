@@ -309,12 +309,11 @@ fn make_private(folder: &Path) -> io::Result<()> {
 pub(crate) mod tests {
     use super::*;
 
-    pub struct Folder(PathBuf);
+    pub struct Folder(meh_testing::Folder);
 
     impl Folder {
         pub fn new() -> Self {
-            let name = format!("meh-cache-{}", DeviceId::made_at(crate::now_ms()));
-            Self(std::env::temp_dir().join(name))
+            Self(meh_testing::Folder::new())
         }
 
         pub fn cache(&self) -> Cache {
@@ -322,22 +321,16 @@ pub(crate) mod tests {
         }
     }
 
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
     fn a_moment_later(cache: &Cache) {
         cache.flush();
-        let clock = std::env::temp_dir().join(format!("meh-clock-{:x}", rand::random::<u64>()));
+        let folder = meh_testing::Folder::new();
+        let clock = folder.join("clock");
         let now = || {
             fs::write(&clock, "tick").unwrap();
             clock.metadata().unwrap().modified().unwrap()
         };
         let before = now();
         while now() == before {}
-        fs::remove_file(&clock).unwrap();
     }
 
     fn names(shelf: &Shelf) -> Vec<String> {

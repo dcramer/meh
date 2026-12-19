@@ -1,6 +1,6 @@
 use super::{engine::Hears, *};
 use meh_testing::{soon, until};
-use std::{path::PathBuf, sync::mpsc::Receiver};
+use std::sync::mpsc::Receiver;
 
 const A_WHILE: Duration = Duration::from_secs(10);
 
@@ -55,14 +55,8 @@ struct Trial {
     speech: Speech,
     told: UnboundedReceiver<String>,
     seen: Seen,
-    home: PathBuf,
+    _home: meh_testing::Folder,
     models: Models,
-}
-
-impl Drop for Trial {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.home);
-    }
 }
 
 const USUAL: Limits = Limits {
@@ -71,7 +65,7 @@ const USUAL: Limits = Limits {
 };
 
 fn trial(has_model: bool, limits: Limits) -> Trial {
-    let home = std::env::temp_dir().join(format!("meh-speech-{:x}", rand::random::<u64>()));
+    let home = meh_testing::Folder::new();
     let models = Models::new(&home);
     let model = models.path(LISTENER);
     std::fs::create_dir_all(model.parent().unwrap()).unwrap();
@@ -96,7 +90,7 @@ fn trial(has_model: bool, limits: Limits) -> Trial {
         speech,
         told,
         seen,
-        home,
+        _home: home,
         models,
     }
 }

@@ -174,7 +174,8 @@ mod tests {
     fn a_part_is_read_from_the_file_where_its_needed() {
         let run = tokio::runtime::Runtime::new().unwrap();
         run.block_on(async {
-            let path = std::env::temp_dir().join(format!("meh-part-{:x}", rand::random::<u64>()));
+            let folder = meh_testing::Folder::new();
+            let path = folder.join("part");
             let bytes: Vec<u8> = (0..PART + 9).map(|at| (at % 251) as u8).collect();
             std::fs::write(&path, &bytes).unwrap();
             let mut file = File::open(&path).await.unwrap();
@@ -183,7 +184,6 @@ mod tests {
             assert_eq!(last.0, bytes[PART..]);
             let first = part(&mut file, 0, size, true).await.unwrap();
             assert_eq!(meh_link::build::unpack(&first.0).unwrap(), bytes[..PART]);
-            std::fs::remove_file(path).unwrap();
         });
     }
 }

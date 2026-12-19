@@ -486,7 +486,6 @@ pub fn folder_of(found: &FoundRepository) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_client::now_ms;
     use meh_link::shared::Profile;
     use meh_proto::{
         id::{ProfileId, ProjectId},
@@ -516,7 +515,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn this_computer_joins_at_the_first_address_that_answers() {
-        let folder = std::env::temp_dir().join(format!("meh-join-{}", DeviceId::made_at(now_ms())));
+        let folder = meh_testing::Folder::new();
         let mehd = folder.join("mehd");
         let does = r#"#!/bin/sh
 echo "$*" >> "${0%/*}/asked"
@@ -540,7 +539,6 @@ case $* in *far*) echo '{"error":{"exit":"unreachable","text":"it is far"}}' >&2
             format!(r#"{{"role":{{"role":"worker","paired":{{"gateway":"{gateway}"}}}}}}"#);
         assert!(was_removed_from(Some(config.into_bytes()), gateway));
         assert!(!was_removed_from(None, gateway));
-        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
@@ -776,7 +774,7 @@ case $* in *far*) echo '{"error":{"exit":"unreachable","text":"it is far"}}' >&2
 
     #[test]
     fn an_app_finds_what_it_carries_beside_it_or_in_a_macs_resources() {
-        let folder = std::env::temp_dir().join(format!("meh-beside-{}", std::process::id()));
+        let folder = meh_testing::Folder::new();
         let contents = folder.join("meh.app/Contents");
         for part in ["MacOS", "Resources"] {
             std::fs::create_dir_all(contents.join(part)).unwrap();
@@ -789,7 +787,6 @@ case $* in *far*) echo '{"error":{"exit":"unreachable","text":"it is far"}}' >&2
         assert_eq!(has("mehd-linux-x64").as_deref(), Some("other"));
         assert_eq!(has("mehd-linux-arm64"), None);
         assert_eq!(has(""), None);
-        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

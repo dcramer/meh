@@ -121,10 +121,8 @@ mod tests {
         format!("{said}signed {signature}\n")
     }
 
-    fn notices(keys: String) -> Notices {
-        let folder = std::env::temp_dir().join(format!("meh-notice-{:x}", rand::random::<u64>()));
-        std::fs::create_dir_all(&folder).unwrap();
-        Notices::checked_with(keys.leak(), &folder)
+    fn notices(keys: String) -> meh_testing::Within<Notices> {
+        meh_testing::Folder::new().holds(|folder| Notices::checked_with(keys.leak(), &folder))
     }
 
     #[test]
@@ -201,6 +199,5 @@ mod tests {
         assert_eq!(version(&says(30, "0.4.1")), "0.4.1", "0.4.2 was withdrawn");
         assert!(notices.take("meh notice 40\nversion 9.9.9\n").is_err());
         assert_eq!(notices.kept().unwrap().at, 30);
-        std::fs::remove_dir_all(notices.file.parent().unwrap()).unwrap();
     }
 }

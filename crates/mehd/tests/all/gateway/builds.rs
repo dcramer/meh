@@ -482,15 +482,14 @@ async fn a_failed_one_says_why_and_goes_again_when_asked() {
 }
 
 struct Restarts {
-    dir: PathBuf,
+    dir: meh_testing::Folder,
     own: DeviceId,
     key: DeviceKey,
 }
 
 impl Restarts {
     fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!("meh-builds-{}", ThreadId::made_at(1)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = meh_testing::Folder::new();
         let (own, key) = (DeviceId::made_at(1), DeviceKey::generate());
         Self { dir, own, key }
     }
@@ -501,12 +500,6 @@ impl Restarts {
         let gateway = gateway.unwrap();
         gateway.is_proven();
         gateway
-    }
-}
-
-impl Drop for Restarts {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

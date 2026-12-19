@@ -113,8 +113,7 @@ mod tests {
 
     #[test]
     fn only_all_of_it_in_order_is_kept() {
-        let folder = std::env::temp_dir().join(format!("meh-parts-{:x}", rand::random::<u64>()));
-        std::fs::create_dir_all(&folder).unwrap();
+        let folder = meh_testing::Folder::new();
         std::fs::write(folder.join("whole"), "a new mehd").unwrap();
         let sum = sum_of(&folder.join("whole")).unwrap();
 
@@ -135,6 +134,5 @@ mod tests {
         assert_eq!(left(), 2, "the damaged one is gone");
         clear(&folder);
         assert_eq!(left(), 1, "only the original is left");
-        std::fs::remove_dir_all(folder).unwrap();
     }
 }

@@ -191,9 +191,8 @@ mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
 
-    fn home() -> (PathBuf, Guard) {
-        let name = format!("meh-guarded-{:x}", rand::random::<u64>());
-        let home = std::env::temp_dir().join(name);
+    fn home() -> (meh_testing::Folder, Guard) {
+        let home = meh_testing::Folder::new();
         for folder in ["code/api", "Documents/api", "Library/Containers/other"] {
             std::fs::create_dir_all(home.join(folder)).unwrap();
         }
@@ -262,7 +261,6 @@ mod tests {
         assert_eq!(way("fine/api"), Way::Open(home.join("code/api")));
         assert_eq!(way("loop"), Way::Nowhere);
         assert_eq!(way("code/none"), Way::Nowhere);
-        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]
@@ -283,6 +281,5 @@ mod tests {
         }
         let all = guard.chosen(&home);
         assert_eq!(way("Documents", &all), Way::Guarded);
-        let _ = std::fs::remove_dir_all(home);
     }
 }

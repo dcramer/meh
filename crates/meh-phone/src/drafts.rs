@@ -165,19 +165,11 @@ mod tests {
     const NOW: u64 = 1_797_300_000_000;
     const MINUTE: u64 = 60_000;
 
-    struct Home(PathBuf, DeviceId);
-
-    impl Drop for Home {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    struct Home(meh_testing::Folder, DeviceId);
 
     impl Home {
         fn new() -> Self {
-            let name = format!("meh-drafts-{}", MessageId::made_at(NOW));
-            let home = std::env::temp_dir().join(name);
-            std::fs::create_dir_all(&home).unwrap();
+            let home = meh_testing::Folder::new();
             Self(home, DeviceId::made_at(1))
         }
 

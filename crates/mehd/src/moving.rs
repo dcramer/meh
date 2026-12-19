@@ -435,7 +435,6 @@ pub(crate) fn remove(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::id::ThreadId;
 
     fn paired(device: DeviceId, name: &str) -> Paired {
         Paired {
@@ -448,9 +447,8 @@ mod tests {
         }
     }
 
-    fn home() -> Home {
-        let folder = std::env::temp_dir().join(format!("meh-moving-{}", ThreadId::made_at(1)));
-        Home(folder)
+    fn home() -> meh_testing::Within<Home> {
+        meh_testing::Folder::new().holds(Home)
     }
 
     fn save(home: &Home, role: impl FnOnce(DeviceId) -> Role) -> Config {
@@ -487,7 +485,6 @@ mod tests {
         );
         assert_eq!(Config::load(&home).unwrap(), config);
         assert!(home.0.join("secrets.json").exists());
-        std::fs::remove_dir_all(&home.0).unwrap();
     }
 
     #[tokio::test(start_paused = true)]
@@ -504,6 +501,5 @@ mod tests {
         assert!(matches!(config.role, Role::Gateway { to: None, .. }));
         let devices_without_a_gateway = began.elapsed();
         assert!(devices_without_a_gateway < Duration::from_secs(30));
-        std::fs::remove_dir_all(&home.0).unwrap();
     }
 }

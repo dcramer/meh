@@ -363,15 +363,11 @@ fn swap_bundle(from: &Path, to: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
 
-    struct Scratch(PathBuf);
+    struct Scratch(meh_testing::Folder);
 
     impl Scratch {
-        fn new(name: &str) -> Self {
-            let folder =
-                std::env::temp_dir().join(format!("meh-updater-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&folder);
-            std::fs::create_dir_all(&folder).unwrap();
-            Self(folder)
+        fn new() -> Self {
+            Self(meh_testing::Folder::new())
         }
 
         fn program(&self, at: &str, says: &str) {
@@ -393,19 +389,13 @@ mod tests {
         }
     }
 
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     fn version(text: &str) -> Version {
         text.parse().unwrap()
     }
 
     #[test]
     fn a_folder_gets_the_new_files_and_keeps_yours() {
-        let scratch = Scratch::new("folder");
+        let scratch = Scratch::new();
         scratch.program("meh/meh-app", "meh 0.2.0");
         scratch.program("meh/mehd-linux-x64", "meh 0.2.0");
         scratch.program("meh/speech/meh-speech", "new");
@@ -431,7 +421,7 @@ mod tests {
 
     #[test]
     fn one_that_doesnt_run_here_is_never_swapped_in() {
-        let scratch = Scratch::new("broken");
+        let scratch = Scratch::new();
         scratch.program("meh/meh-app", "libwebkit is missing");
         scratch.program("here/meh-app", "meh 0.1.0");
         let place = Place::LinuxFolder(scratch.0.join("here"));
@@ -441,7 +431,7 @@ mod tests {
 
     #[test]
     fn a_bundle_is_swapped_whole() {
-        let scratch = Scratch::new("bundle");
+        let scratch = Scratch::new();
         scratch.program("meh.app/Contents/MacOS/meh-app", "meh 0.1.0");
         scratch.program(".meh-next.app/Contents/MacOS/meh-app", "meh 0.2.0");
         let (to, from) = (scratch.0.join("meh.app"), scratch.0.join(".meh-next.app"));
@@ -456,7 +446,7 @@ mod tests {
     #[test]
     #[cfg(not(windows))]
     fn who_updates_it_depends_on_where_it_is() {
-        let scratch = Scratch::new("place");
+        let scratch = Scratch::new();
         std::fs::create_dir_all(scratch.0.join("meh.app/Contents/MacOS")).unwrap();
         let in_folder = scratch.0.join("meh-app");
         let in_bundle = scratch.0.join("meh.app/Contents/MacOS/meh-app");

@@ -1,4 +1,3 @@
-use meh_proto::id::ThreadId;
 use std::{
     fmt::Display,
     fs,
@@ -8,11 +7,11 @@ use std::{
 
 const LOOK: &str = "---\nname: look\ndescription: Looks\n---\nLook.";
 
-pub struct Site(PathBuf);
+pub struct Site(meh_testing::Folder);
 
 impl Site {
     pub fn new() -> Self {
-        let at = std::env::temp_dir().join(format!("meh-bench-{}", ThreadId::made_at(1)));
+        let at = meh_testing::Folder::new();
         for folder in ["repo", "account", "trees"] {
             fs::create_dir_all(at.join(folder)).unwrap();
         }
@@ -41,12 +40,6 @@ impl Site {
             .current_dir(self.path("repo"))
             .status();
         assert!(made.unwrap().success());
-    }
-}
-
-impl Drop for Site {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

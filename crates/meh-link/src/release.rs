@@ -276,7 +276,8 @@ pub(crate) mod tests {
                 socket.write_all(reply).await.unwrap();
             }
         });
-        let to = std::env::temp_dir().join(format!("meh-download-{:x}", rand::random::<u64>()));
+        let folder = meh_testing::Folder::new();
+        let to = folder.join("download");
         let right = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
         download(&url, right, &to).await.unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), b"hello");
@@ -290,7 +291,8 @@ pub(crate) mod tests {
         on_a_disk_that_stalls(async |disk| {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("http://{}/file", listener.local_addr().unwrap());
-            let to = std::env::temp_dir().join(format!("meh-download-{:x}", rand::random::<u64>()));
+            let folder = meh_testing::Folder::new();
+            let to = folder.join("download");
             let breaks_off = async {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let _ = socket.read(&mut [0; 1024]).await;
@@ -306,7 +308,6 @@ pub(crate) mod tests {
                 "{broke:?}"
             );
             assert_eq!(std::fs::read(&to).unwrap(), b"hel");
-            std::fs::remove_file(to).unwrap();
         });
     }
 }

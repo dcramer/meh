@@ -23,7 +23,7 @@ use tokio::sync::watch;
 #[derive(Clone)]
 struct GitHub {
     at: String,
-    repositories: PathBuf,
+    repositories: Arc<meh_testing::Folder>,
     how: Arc<Mutex<How>>,
     holds_back_from: Arc<watch::Sender<Option<u32>>>,
 }
@@ -52,7 +52,7 @@ impl GitHub {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let github = Self {
             at: format!("http://{}", listener.local_addr().unwrap()),
-            repositories: std::env::temp_dir().join(format!("meh-there-{}", ThreadId::made_at(1))),
+            repositories: Arc::new(meh_testing::Folder::new()),
             how: Arc::default(),
             holds_back_from: Arc::default(),
         };
@@ -203,7 +203,7 @@ async fn serve_git(
     };
     let mut backend = mehd::git::command()
         .arg("http-backend")
-        .env("GIT_PROJECT_ROOT", &github.repositories)
+        .env("GIT_PROJECT_ROOT", &*github.repositories)
         .env("GIT_HTTP_EXPORT_ALL", "1")
         .env("REMOTE_USER", "dana")
         .env("REQUEST_METHOD", method.as_str())

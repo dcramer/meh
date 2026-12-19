@@ -643,11 +643,8 @@ mod tests {
         }
     }
 
-    fn new_home() -> Home {
-        let name = format!("meh-sent-{:x}", rand::random::<u64>());
-        let home = Home(std::env::temp_dir().join(name));
-        std::fs::create_dir_all(&home.0).unwrap();
-        home
+    fn new_home() -> meh_testing::Within<Home> {
+        meh_testing::Folder::new().holds(Home)
     }
 
     #[tokio::test]
@@ -688,7 +685,6 @@ mod tests {
         let waiting = std::fs::read(wanted.sent.unwrap().path()).unwrap();
         assert_eq!(waiting, bytes, "the good one is still there");
         assert_eq!(updates.version(), Some(version("99.0.0-dev.7")));
-        std::fs::remove_dir_all(home.0).unwrap();
     }
 
     #[tokio::test]
@@ -734,7 +730,6 @@ mod tests {
         assert!(path.exists(), "it's about to start");
         drop(wanted);
         assert!(!path.exists(), "nothing needs it");
-        std::fs::remove_dir_all(home.0).unwrap();
     }
 
     #[test]
@@ -750,7 +745,6 @@ mod tests {
         std::fs::write(&program, "new").unwrap();
         let said = updates.take_build(&home, sent(&program, "99.0.0"));
         assert!(said.unwrap_err().contains("signed"));
-        std::fs::remove_dir_all(home.0).unwrap();
     }
 
     struct Signer(EcdsaKeyPair);
@@ -831,13 +825,11 @@ mod tests {
         worker.take_notice(&ours.notice(8, "98.0.0")).unwrap();
         let said = worker.take_part(0, &bytes).await.unwrap_err();
         assert!(said.contains("withdrawn"), "{said}");
-        std::fs::remove_dir_all(home.0).unwrap();
     }
 
     #[test]
     fn a_program_is_replaced_whole() {
-        let folder = std::env::temp_dir().join(format!("meh-replace-{:x}", rand::random::<u64>()));
-        std::fs::create_dir_all(&folder).unwrap();
+        let folder = meh_testing::Folder::new();
         let (new, own) = (folder.join("mehd-9.9.9"), folder.join("mehd"));
         std::fs::write(&new, "new").unwrap();
         std::fs::write(&own, "old").unwrap();
@@ -845,7 +837,6 @@ mod tests {
         trial::replace(&new, &own).unwrap();
         assert_eq!(std::fs::read_to_string(&own).unwrap(), "new");
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
-        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
@@ -894,9 +885,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_new_version_has_to_reach_its_gateway_and_keep_running() {
-        let home =
-            Home(std::env::temp_dir().join(format!("meh-prove-{:x}", rand::random::<u64>())));
-        std::fs::create_dir_all(&home.0).unwrap();
+        let home = meh_testing::Folder::new().holds(Home);
         let own = home.0.join("mehd");
         std::fs::write(&own, "old").unwrap();
         trial::begin(&home, &own, Version::own(), None).unwrap();
@@ -926,6 +915,5 @@ mod tests {
         let no_trial = tokio::time::timeout(Duration::ZERO, updates.prove(None, &home));
         assert!(no_trial.await.is_err());
         assert!(*updates.proven.borrow(), "nothing is on trial");
-        std::fs::remove_dir_all(home.0).unwrap();
     }
 }

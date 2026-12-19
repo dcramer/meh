@@ -1,14 +1,11 @@
 use super::*;
 use std::{os::unix::fs::PermissionsExt, path::Path};
 
-struct Folder(PathBuf);
+struct Folder(meh_testing::Folder);
 
 impl Folder {
     fn new() -> Self {
-        let name = format!("meh-path-{:x}", rand::random::<u64>());
-        let folder = Self(std::env::temp_dir().join(name));
-        std::fs::create_dir_all(&folder.0).unwrap();
-        folder
+        Self(meh_testing::Folder::new())
     }
 
     fn says(&self, path: &str, problem: Option<&str>) {
@@ -42,12 +39,6 @@ impl Folder {
 
     fn times_asked(&self) -> usize {
         std::fs::read_to_string(self.0.join("asked")).map_or(0, |asked| asked.lines().count())
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

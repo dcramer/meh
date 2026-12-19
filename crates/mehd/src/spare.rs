@@ -89,11 +89,10 @@ fn write(path: &Path, size: u64) -> std::io::Result<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::id::ThreadId;
 
     #[test]
     fn what_doesnt_fit_is_known_before_its_written() {
-        let folder = std::env::temp_dir();
+        let folder = meh_testing::Folder::new();
         has_room(&folder, 0).unwrap();
         let error = has_room(&folder, u64::MAX).unwrap_err();
         assert_eq!(why_not_written(&error), "the disk is full");
@@ -102,8 +101,7 @@ mod tests {
 
     #[test]
     fn it_can_be_given_up_once_and_kept_again() {
-        let dir = std::env::temp_dir().join(format!("meh-spare-{}", ThreadId::made_at(1)));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = meh_testing::Folder::new();
         let spare = Spare::beside(&dir.join("threads.db"));
         assert!(!spare.give_up(), "there's none yet");
         spare.keep().unwrap();
@@ -115,6 +113,5 @@ mod tests {
         spare.keep().unwrap();
         let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
         assert_eq!(left.len(), 1, "{left:?}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

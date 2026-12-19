@@ -177,9 +177,8 @@ impl Folder {
 mod tests {
     use super::*;
 
-    fn folder() -> Folder {
-        let name = format!("meh-prefs-{}", DeviceId::made_at(meh_client::now_ms()));
-        Folder(std::env::temp_dir().join(name))
+    fn folder() -> meh_testing::Within<Folder> {
+        meh_testing::Folder::new().holds(Folder)
     }
 
     #[test]
@@ -196,7 +195,6 @@ mod tests {
             folder.key().unwrap().public(),
             folder.key().unwrap().public()
         );
-        std::fs::remove_dir_all(folder.0).unwrap();
     }
 
     #[test]
@@ -215,7 +213,6 @@ mod tests {
             let file = std::fs::metadata(folder.0.join("device.key")).unwrap();
             assert_eq!(file.permissions().mode() & 0o777, 0o600);
         }
-        std::fs::remove_dir_all(folder.0).unwrap();
     }
 
     #[test]
@@ -227,7 +224,6 @@ mod tests {
         let drafts = folder.load().unwrap().drafts;
         assert_eq!(drafts[NEW], "Fix it\n\nThen ship");
         assert_eq!((drafts.len(), drafts["7"].as_str()), (2, "A reply"));
-        std::fs::remove_dir_all(folder.0).unwrap();
     }
 
     #[test]
@@ -270,7 +266,6 @@ mod tests {
         std::fs::create_dir_all(&folder.0).unwrap();
         std::fs::write(folder.file(), r#"{"notify":{"finished":false}}"#).unwrap();
         assert!(!folder.load().unwrap().finishes_quietly);
-        std::fs::remove_dir_all(folder.0).unwrap();
     }
 
     #[test]
@@ -284,6 +279,5 @@ mod tests {
             folder.load().is_err(),
             "a damaged file is never quietly replaced"
         );
-        std::fs::remove_dir_all(folder.0).unwrap();
     }
 }

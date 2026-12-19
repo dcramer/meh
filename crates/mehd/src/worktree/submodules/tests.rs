@@ -104,8 +104,7 @@ impl Thread<'_> {
     }
 }
 
-fn goes(change: impl FnOnce(&Thread)) {
-    let project = Project::new();
+fn goes(project: &Project, change: impl FnOnce(&Thread)) {
     let thread = project.with_submodules("Goes");
     change(&thread);
     assert!(!thread.says_it_has_work());
@@ -113,8 +112,7 @@ fn goes(change: impl FnOnce(&Thread)) {
     assert!(thread.is_gone());
 }
 
-fn stays(change: impl FnOnce(&Thread)) {
-    let project = Project::new();
+fn stays(project: &Project, change: impl FnOnce(&Thread)) {
     let thread = project.with_submodules("Stays");
     change(&thread);
     let left = thread.unsaved().unwrap();
@@ -128,12 +126,14 @@ fn stays(change: impl FnOnce(&Thread)) {
 
 #[test]
 fn a_worktree_with_submodules_goes_like_any_other() {
-    goes(|_| {});
+    let project = Project::new();
+    goes(&project, |_| {});
 }
 
 #[test]
 fn what_a_submodule_pushed_isnt_lost() {
-    goes(|thread| {
+    let project = Project::new();
+    goes(&project, |thread| {
         let sub = thread.at("libs/sub");
         run(&sub, "switch --quiet -c work");
         commit(&sub, "work");
@@ -176,27 +176,29 @@ fn a_submodule_that_was_never_filled_isnt_in_the_way_and_a_file_put_there_is_kep
 
 #[test]
 fn a_changed_or_new_file_in_a_submodule_is_work() {
-    stays(|thread| thread.write("libs/sub/file"));
-    stays(|thread| thread.write("libs/sub/new"));
-    stays(|thread| thread.write("libs/sub/inner/new"));
+    let project = Project::new();
+    stays(&project, |thread| thread.write("libs/sub/file"));
+    stays(&project, |thread| thread.write("libs/sub/new"));
+    stays(&project, |thread| thread.write("libs/sub/inner/new"));
 }
 
 #[test]
 fn settings_that_hide_a_submodules_files_dont_hide_work() {
-    stays(|thread| {
+    let project = Project::new();
+    stays(&project, |thread| {
         let ignores = "config --file .gitmodules submodule.libs/sub.ignore all";
         run(&thread.tree.path, ignores);
         run(&thread.tree.path, "commit --quiet --all -m ignore");
         thread.write("libs/sub/new");
     });
-    stays(|thread| {
+    stays(&project, |thread| {
         run(
             &thread.at("libs/sub"),
             "config status.showUntrackedFiles no",
         );
         thread.write("libs/sub/new");
     });
-    stays(|thread| {
+    stays(&project, |thread| {
         run(&thread.at("libs/sub"), "config submodule.inner.ignore all");
         thread.write("libs/sub/inner/new");
     });
@@ -204,7 +206,8 @@ fn settings_that_hide_a_submodules_files_dont_hide_work() {
 
 #[test]
 fn a_stash_in_a_submodule_is_work() {
-    stays(|thread| {
+    let project = Project::new();
+    stays(&project, |thread| {
         thread.write("libs/sub/file");
         run(&thread.at("libs/sub"), "stash --quiet");
     });
@@ -212,21 +215,22 @@ fn a_stash_in_a_submodule_is_work() {
 
 #[test]
 fn commits_that_only_a_submodule_has_are_work() {
+    let project = Project::new();
     let on_no_branch = |thread: &Thread, at: &str| commit(&thread.at(at), "work");
-    stays(|thread| on_no_branch(thread, "libs/sub"));
-    stays(|thread| on_no_branch(thread, "libs/sub/inner"));
-    stays(|thread| {
+    stays(&project, |thread| on_no_branch(thread, "libs/sub"));
+    stays(&project, |thread| on_no_branch(thread, "libs/sub/inner"));
+    stays(&project, |thread| {
         on_no_branch(thread, "libs/sub");
         run(&thread.tree.path, "commit --quiet --all -m bump");
         run(&thread.tree.path, "push --quiet origin HEAD");
     });
-    stays(|thread| {
+    stays(&project, |thread| {
         let sub = thread.at("libs/sub");
         run(&sub, "switch --quiet -c work");
         commit(&sub, "work");
         run(&sub, "checkout --quiet --detach origin/main");
     });
-    stays(|thread| {
+    stays(&project, |thread| {
         on_no_branch(thread, "libs/sub");
         run(&thread.tree.path, "submodule --quiet update");
     });
@@ -234,14 +238,15 @@ fn commits_that_only_a_submodule_has_are_work() {
 
 #[test]
 fn commits_of_a_submodule_that_was_taken_out_are_work() {
-    stays(|thread| {
+    let project = Project::new();
+    stays(&project, |thread| {
         commit(&thread.at("libs/sub"), "work");
         run(
             &thread.tree.path,
             "submodule --quiet deinit --force libs/sub",
         );
     });
-    stays(|thread| {
+    stays(&project, |thread| {
         commit(&thread.at("libs/sub/inner"), "work");
         fs::remove_dir_all(thread.at("libs/sub")).unwrap();
         run(&thread.tree.path, "commit --quiet --all -m gone");
@@ -259,7 +264,8 @@ fn a_submodules_files_are_kept_without_its_repository() {
 
 #[test]
 fn what_an_unfinished_rebase_or_patch_put_aside_is_work() {
-    stays(|thread| {
+    let project = Project::new();
+    stays(&project, |thread| {
         let sub = thread.at("libs/sub");
         commit(&sub, "two");
         run(&sub, "push --quiet origin HEAD:main");
@@ -269,7 +275,7 @@ fn what_an_unfinished_rebase_or_patch_put_aside_is_work() {
         assert!(git(&sub, rebase).is_err());
         assert_eq!(git(&sub, ["status", "--porcelain"]).unwrap(), "");
     });
-    stays(|thread| {
+    stays(&project, |thread| {
         let sub = thread.at("libs/sub");
         fs::write(thread.project.repo.dir.join("patch"), PATCH).unwrap();
         let patch = thread.project.repo.dir.join("patch");
@@ -295,12 +301,13 @@ index 1111111..2222222 100644
 
 #[test]
 fn a_file_git_was_told_not_to_look_at_is_work_once_it_changed() {
+    let project = Project::new();
     for flag in ["--skip-worktree", "--assume-unchanged"] {
         let hide = |thread: &Thread| {
             run(&thread.at("libs/sub"), &format!("update-index {flag} file"));
         };
-        goes(hide);
-        stays(|thread| {
+        goes(&project, hide);
+        stays(&project, |thread| {
             hide(thread);
             thread.write("libs/sub/file");
         });
@@ -309,7 +316,8 @@ fn a_file_git_was_told_not_to_look_at_is_work_once_it_changed() {
 
 #[test]
 fn a_repository_kept_elsewhere_in_the_worktree_is_looked_at() {
-    stays(|thread| {
+    let project = Project::new();
+    stays(&project, |thread| {
         let (sub, path) = (thread.project.remote("sub"), &thread.tree.path);
         fs::write(path.join(".gitignore"), "kept\n").unwrap();
         run(
@@ -326,7 +334,8 @@ fn a_repository_kept_elsewhere_in_the_worktree_is_looked_at() {
 
 #[test]
 fn a_submodule_replaced_by_a_link_is_kept() {
-    stays(|thread| {
+    let project = Project::new();
+    stays(&project, |thread| {
         fs::remove_dir_all(thread.at("libs/sub")).unwrap();
         std::os::unix::fs::symlink("..", thread.at("libs/sub")).unwrap();
     });
@@ -349,16 +358,16 @@ fn what_you_pushed_is_work_again_once_its_gone_from_the_remote() {
         run(&thread.tree.path, "submodule --quiet update");
         assert!(!thread.says_it_has_work());
     };
-    stays(|thread| {
+    stays(&Project::new(), |thread| {
         push(thread);
         push_to_shared(thread, "theirs");
     });
-    stays(|thread| {
+    stays(&Project::new(), |thread| {
         push(thread);
         let force = "push --quiet --force origin HEAD:refs/heads/shared";
         run(&thread.at("libs/sub"), force);
     });
-    stays(|thread| {
+    stays(&Project::new(), |thread| {
         run(&thread.at("libs/sub"), "switch --quiet -c shared");
         push(thread);
         push_to_shared(thread, "theirs");
@@ -367,7 +376,8 @@ fn what_you_pushed_is_work_again_once_its_gone_from_the_remote() {
 
 #[test]
 fn a_submodule_with_worktrees_of_its_own_is_kept() {
-    stays(|thread| {
+    let project = Project::new();
+    stays(&project, |thread| {
         let elsewhere = thread.project.repo.dir.join("elsewhere");
         let add = format!("worktree add --quiet --detach {}", elsewhere.display());
         run(&thread.at("libs/sub"), &add);
@@ -377,7 +387,8 @@ fn a_submodule_with_worktrees_of_its_own_is_kept() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_submodule_with_an_odd_name_is_looked_at() {
-    stays(|thread| {
+    let project = Project::new();
+    stays(&project, |thread| {
         let sub = thread.project.remote("sub");
         let name = std::ffi::OsStr::from_bytes(b"caf\xe9");
         let path = &thread.tree.path;
@@ -392,6 +403,7 @@ fn a_submodule_with_an_odd_name_is_looked_at() {
 
 #[test]
 fn a_repository_added_as_it_is_counts_too() {
+    let project = Project::new();
     let add = |thread: &Thread| {
         let sub = thread.project.remote("sub");
         let path = &thread.tree.path;
@@ -400,8 +412,8 @@ fn a_repository_added_as_it_is_counts_too() {
         run(path, "add --all");
         run(path, "commit --quiet -m added");
     };
-    goes(add);
-    stays(|thread| {
+    goes(&project, add);
+    stays(&project, |thread| {
         add(thread);
         thread.write("added/file");
         run(&thread.at("added"), "stash --quiet");

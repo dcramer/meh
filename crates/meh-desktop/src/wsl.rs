@@ -343,7 +343,6 @@ echo "Joined atlas""#;
             answers: true,
         };
         assert_eq!(refused.reason(), Some(&whose));
-        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
@@ -373,9 +372,8 @@ echo "Joined atlas""#;
     }
 
     #[cfg(unix)]
-    fn new_home() -> std::path::PathBuf {
-        let name = format!("meh-wsl-{}", DeviceId::made_at(meh_client::now_ms()));
-        std::env::temp_dir().join(name)
+    fn new_home() -> meh_testing::Folder {
+        meh_testing::Folder::new()
     }
 
     #[cfg(unix)]
@@ -383,9 +381,8 @@ echo "Joined atlas""#;
         let folder = new_home();
         let program = folder.join("mehd");
         write_program(&program, mehd);
-        let output = run_in(&folder, "up", program.to_str().unwrap(), "K7Q4M2");
-        std::fs::remove_dir_all(folder).unwrap();
-        output
+
+        run_in(&folder, "up", program.to_str().unwrap(), "K7Q4M2")
     }
 
     #[cfg(unix)]
@@ -443,7 +440,6 @@ echo "Joined atlas""#;
         another.kill().unwrap();
         another.wait().unwrap();
         assert!(!is_running());
-        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]
@@ -459,7 +455,6 @@ echo "Joined atlas""#;
         write_program(&program, "echo 'it is stuck' >&2; exit 1");
         let output = run_in(&home, "again", program.to_str().unwrap(), "-");
         assert!(!output.status.success());
-        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
@@ -494,7 +489,6 @@ echo "Joined atlas""#;
         assert_eq!(wants("0.9.0-dev.99+698edcc"), "");
         assert!(wants("0.9.0-dev.100+698edcc").starts_with("mehd-linux-"));
         assert!(wants("0.9.0").starts_with("mehd-linux-"));
-        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]
@@ -541,7 +535,6 @@ echo "Joined atlas""#;
             said("switch"),
             "setup gateway --code K7Q4M2 --json --leave\n"
         );
-        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
@@ -597,7 +590,6 @@ echo "Joined atlas""#;
         assert!(!is_gateway());
         let left = complaint(&run("keep")).to_string();
         assert_eq!(left, "meh isn't set up in WSL any more");
-        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
@@ -608,7 +600,6 @@ echo "Joined atlas""#;
         write_program(&mehd, r#"echo "${MEH_HOME-none} ${MEH_APP_HOME-none}""#);
         let output = run_in(&home, "up", mehd.to_str().unwrap(), "K7Q4M2");
         assert_eq!(String::from_utf8_lossy(&output.stdout), "none none\n");
-        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

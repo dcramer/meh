@@ -224,7 +224,7 @@ mod tests {
 
     #[test]
     fn nothing_outside_the_folder_can_be_seen() {
-        let dir = std::env::temp_dir().join(format!("meh-folder-{}", rand::random::<u64>()));
+        let dir = meh_testing::Folder::new();
         fs::create_dir_all(dir.join("tree/.git")).unwrap();
         fs::create_dir_all(dir.join("away")).unwrap();
         for file in ["secret", "away/secret", "tree/.git/config"] {
@@ -269,12 +269,11 @@ mod tests {
                 assert!(why.starts_with("that's outside"), "{look:?}: {why}");
             }
         }
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn a_link_finds_its_file_and_line_however_it_is_written() {
-        let dir = std::env::temp_dir().join(format!("meh-folder-{}", rand::random::<u64>()));
+        let dir = meh_testing::Folder::new();
         fs::create_dir_all(dir.join("tree/src")).unwrap();
         for file in ["tree/src/a.rs", "tree/odd:41"] {
             fs::write(dir.join(file), "").unwrap();
@@ -317,7 +316,6 @@ mod tests {
         assert_eq!(found("gone.rs:4"), ("gone.rs".to_owned(), Some(4)));
         assert_eq!(found("src/a.rs:0"), ("src/a.rs:0".to_owned(), None));
         assert_eq!(found("./"), (String::new(), None));
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -342,7 +340,7 @@ mod tests {
 
     #[test]
     fn a_folder_lists_what_it_holds_and_a_file_has_nothing_to_list() {
-        let dir = std::env::temp_dir().join(format!("meh-folder-{}", rand::random::<u64>()));
+        let dir = meh_testing::Folder::new();
         fs::create_dir_all(dir.join("src/.git")).unwrap();
         fs::write(dir.join("a.bin"), [0xff, 0xfe]).unwrap();
         let tree = Worktree {
@@ -356,6 +354,5 @@ mod tests {
         assert_eq!(list("a.bin"), Ok(Value::Null));
         assert_eq!(answer(&tree, &read("a.bin")), Ok(json!({"not_text": true})));
         assert_eq!(answer(&tree, &read("gone")), Err("gone isn't there".into()));
-        fs::remove_dir_all(dir).unwrap();
     }
 }

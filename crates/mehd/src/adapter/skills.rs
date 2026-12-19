@@ -120,8 +120,7 @@ mod tests {
 
     #[test]
     fn a_folder_meh_laid_out_says_which_skills_it_has() {
-        let name = format!("meh-in-packs-{:x}", rand::random::<u64>());
-        let pack = std::env::temp_dir().join(name);
+        let pack = meh_testing::Folder::new();
         for skill in ["test", "ship"] {
             let folder = pack.join("skills").join(skill);
             std::fs::create_dir_all(&folder).unwrap();
@@ -139,6 +138,5 @@ mod tests {
         ];
         let packs = [pack.clone(), "/not/there".into()];
         assert_eq!(in_packs(&packs), expected);
-        std::fs::remove_dir_all(pack).unwrap();
     }
 }

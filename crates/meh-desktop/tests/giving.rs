@@ -14,7 +14,6 @@ use meh_proto::id::DeviceId;
 use mehd::gateway::{Gateway, http};
 use std::{
     collections::BTreeMap,
-    path::PathBuf,
     sync::{Arc, Mutex},
 };
 use tokio::{runtime::Handle, sync::mpsc::UnboundedReceiver};
@@ -22,11 +21,11 @@ use tokio::{runtime::Handle, sync::mpsc::UnboundedReceiver};
 const KIND: &str = "mehd-linux-x64";
 const SIZE: usize = 2 * PART + 7;
 
-struct Place(PathBuf);
+struct Place(meh_testing::Folder);
 
 impl Place {
     fn new() -> Self {
-        let folder = std::env::temp_dir().join(format!("meh-giving-{}", DeviceId::made_at(1)));
+        let folder = meh_testing::Folder::new();
         std::fs::create_dir_all(folder.join("gateway")).unwrap();
         Self(folder)
     }
@@ -43,12 +42,6 @@ impl Place {
             proof: None,
         };
         Carried { path, build }
-    }
-}
-
-impl Drop for Place {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

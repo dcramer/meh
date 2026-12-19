@@ -787,10 +787,8 @@ mod tests {
         assert_eq!(waits.last(), Some(60));
     }
 
-    fn gateway(named: &str) -> (Gateway, PathBuf) {
-        let folder = format!("meh-{named}-{:x}", rand::random::<u64>());
-        let folder = std::env::temp_dir().join(folder);
-        std::fs::create_dir_all(&folder).unwrap();
+    fn gateway() -> (Gateway, meh_testing::Folder) {
+        let folder = meh_testing::Folder::new();
         let (own, key) = (DeviceId::made_at(1), DeviceKey::generate());
         let gateway = Gateway::open(&folder, own, key, "atlas").unwrap();
         (gateway, folder)
@@ -798,7 +796,7 @@ mod tests {
 
     #[tokio::test]
     async fn what_is_being_downloaded_isnt_tidied_away() {
-        let (gateway, folder) = gateway("coming");
+        let (gateway, folder) = gateway();
         let packs = folder.join("skills/packs");
         std::fs::create_dir_all(&packs).unwrap();
         let coming = packs.join("coming-1");
@@ -809,12 +807,11 @@ mod tests {
         drop(downloading);
         gateway.forget_packs();
         assert!(!coming.exists());
-        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[tokio::test]
     async fn a_look_puts_off_the_next_one_unless_someone_wants_it_sooner() {
-        let (gateway, folder) = gateway("asking");
+        let (gateway, _folder) = gateway();
         let its = "acme/skills";
         let picked = shared::Skills::default();
         gateway.core().index.state.skills.insert(its.into(), picked);
@@ -843,7 +840,6 @@ mod tests {
             let next = look(Asker::Clock, trouble);
             assert_eq!(next, (0, Look::AT_ONCE), "asked for while it looked");
         }
-        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]

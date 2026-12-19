@@ -288,16 +288,14 @@ fn the_real_one_keeps_away_from_home_and_checks_certificates_itself() {
     const ALONE: &str = "MEH_TEST_HAS_NO_ROOTS";
     let own = "gateway::icons::web::tests::the_real_one_keeps_away_from_home_and_checks_certificates_itself";
     if std::env::var_os(ALONE).is_none() {
-        let name = format!("meh-no-roots-{}.pem", rand::random::<u64>());
-        let none = std::env::temp_dir().join(name);
-        std::fs::write(&none, "").unwrap();
+        let folder = meh_testing::Folder::new();
+        let none = folder.write("none.pem", "");
         let mut again = std::process::Command::new(std::env::current_exe().unwrap());
         again.args(["--exact", own]).env(ALONE, "yes");
         for name in PROXIES.iter().chain(&["MEH_PRETEND_ICONS", "SSL_CERT_DIR"]) {
             again.env_remove(name);
         }
         let ended = again.env("SSL_CERT_FILE", &none).output().unwrap();
-        std::fs::remove_file(none).unwrap();
         let said = String::from_utf8_lossy(&ended.stdout);
         assert!(
             ended.status.success() && said.contains("1 passed"),

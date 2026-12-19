@@ -51,8 +51,7 @@ mod tests {
 
     #[test]
     fn a_device_knows_its_install_before_it_finds_the_gateway() {
-        let home = std::env::temp_dir().join(format!("meh-saved-{:x}", rand::random::<u64>()));
-        std::fs::create_dir_all(&home).unwrap();
+        let home = meh_testing::Folder::new();
         std::fs::write(file(&home), r#"{"share":true,"dsn":null,"full":false}"#).unwrap();
         let before = load(&home);
         assert!(before.setting.is_on() && before.install.is_none());
@@ -71,6 +70,5 @@ mod tests {
         forget(&home).unwrap();
         let forgotten = load(&home);
         assert!(!forgotten.setting.is_on() && forgotten.install.is_none());
-        std::fs::remove_dir_all(home).unwrap();
     }
 }

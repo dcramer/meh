@@ -72,7 +72,7 @@ pub mod tests {
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn one_thats_still_being_written_is_asked_once_it_is() {
-        let folder = std::env::temp_dir().join(format!("meh-own-{:x}", rand::random::<u64>()));
+        let folder = meh_testing::Folder::new();
         pretend(&folder, "codex", "echo codex-cli 0.178.0");
         let program = folder.join("codex");
         let writing = std::fs::OpenOptions::new().append(true).open(&program);
@@ -81,6 +81,5 @@ pub mod tests {
         let written = async { drop(writing.unwrap()) };
         let (found, ()) = tokio::join!(biased; version(&program), written);
         assert_eq!(found.unwrap().to_string(), "0.178.0");
-        std::fs::remove_dir_all(folder).unwrap();
     }
 }

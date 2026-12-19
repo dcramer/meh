@@ -432,8 +432,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn a_slow_database_holds_up_nothing_else() {
-        let folder = std::env::temp_dir().join(format!("meh-slow-{:x}", rand::random::<u64>()));
-        std::fs::create_dir_all(&folder).unwrap();
+        let folder = meh_testing::Folder::new();
         let (own, key) = (DeviceId::made_at(1), DeviceKey::generate());
         let gateway = Gateway::open(&folder, own, key, "atlas").unwrap();
         let adds = |at| {
@@ -453,6 +452,5 @@ mod tests {
         };
         goes_on_while_locked(&folder.join("gateway.db"), vec![adds(1), adds(2)]).await;
         assert_eq!(gateway.index().state.profiles.len(), 2);
-        std::fs::remove_dir_all(folder).unwrap();
     }
 }

@@ -133,20 +133,21 @@ pub async fn starts(program: &Path, wanted: Version) -> Result<(), Broken> {
 mod tests {
     use super::*;
     use crate::update::UpdateError;
+    use meh_testing::{Folder, Within};
     use std::path::PathBuf;
 
-    fn program(holds: impl AsRef<[u8]>) -> PathBuf {
-        let name = format!("meh-starts-{:x}", rand::random::<u64>());
-        let program = std::env::temp_dir().join(name);
-        std::fs::write(&program, holds).unwrap();
-        program
+    fn program(holds: impl AsRef<[u8]>) -> Within<PathBuf> {
+        Folder::new().holds(|folder| {
+            let program = folder.join("mehd");
+            std::fs::write(&program, holds).unwrap();
+            program
+        })
     }
 
     async fn why_not(holds: impl AsRef<[u8]>) -> String {
         let program = program(holds);
         let wanted = "99.0.0-dev.7".parse().unwrap();
         let broken = starts(&program, wanted).await.unwrap_err();
-        std::fs::remove_file(program).unwrap();
         broken.to_string()
     }
 
@@ -229,6 +230,5 @@ mod tests {
         let closes = async { drop(open) };
         let (said, ()) = tokio::join!(biased; asks_its_version(&program), closes);
         assert_eq!(said.unwrap().stdout, b"mehd 99.0.0\n");
-        std::fs::remove_file(program).unwrap();
     }
 }

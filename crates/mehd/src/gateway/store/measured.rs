@@ -130,14 +130,11 @@ mod tests {
 
     const NOW: u64 = 1_797_300_000_000 / MOMENT_MS * MOMENT_MS;
 
-    struct Folder(PathBuf);
+    struct Folder(meh_testing::Folder);
 
     impl Folder {
         fn new() -> Self {
-            let name = format!("meh-measured-{:x}", rand::random::<u64>());
-            let folder = std::env::temp_dir().join(name);
-            std::fs::create_dir_all(&folder).unwrap();
-            Self(folder)
+            Self(meh_testing::Folder::new())
         }
 
         fn path(&self) -> PathBuf {
@@ -146,12 +143,6 @@ mod tests {
 
         fn store(&self) -> Store {
             Store::open(&self.path()).unwrap()
-        }
-    }
-
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 

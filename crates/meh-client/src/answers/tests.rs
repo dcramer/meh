@@ -7,20 +7,11 @@ use serde_json::json;
 const NOW: u64 = 1_797_300_000_000;
 const LATER: u64 = NOW + LOOKS_BEFORE_IT_GIVES_BACK_MS;
 
-struct Home(PathBuf);
-
-impl Drop for Home {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+struct Home(meh_testing::Folder);
 
 impl Home {
     fn new() -> Self {
-        let name = format!("meh-answers-{}", ThreadId::made_at(NOW));
-        let home = std::env::temp_dir().join(name);
-        fs::create_dir_all(&home).unwrap();
-        Self(home)
+        Self(meh_testing::Folder::new())
     }
 
     fn open(&self) -> Answers {

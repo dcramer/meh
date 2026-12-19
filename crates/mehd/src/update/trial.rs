@@ -332,11 +332,8 @@ pub mod tests {
         before(&Home(home.to_owned()), &Version::own().to_string()).join(name)
     }
 
-    fn home() -> Home {
-        let name = format!("meh-trial-{:x}", rand::random::<u64>());
-        let home = Home(std::env::temp_dir().join(name));
-        std::fs::create_dir_all(&home.0).unwrap();
-        home
+    fn home() -> meh_testing::Within<Home> {
+        meh_testing::Folder::new().holds(Home)
     }
 
     fn says(db: &Path) -> String {
@@ -358,7 +355,6 @@ pub mod tests {
         moving::forget(&home, false);
         assert!(!kept.join("gateway.db").exists());
         assert!(kept.join("threads.db").exists());
-        std::fs::remove_dir_all(home.0).unwrap();
     }
 
     #[test]
@@ -398,7 +394,6 @@ pub mod tests {
             "a newer one isn't held back"
         );
         assert_eq!(Trial::resume(&home), None);
-        std::fs::remove_dir_all(home.0).unwrap();
     }
 
     #[test]
@@ -419,7 +414,6 @@ pub mod tests {
         let failed = last.sent_one_that_went_back().unwrap();
         assert_eq!(failed.did.as_deref(), Some("crashed"));
         assert_eq!(failed.sum, "its sum");
-        std::fs::remove_dir_all(home.0).unwrap();
     }
 
     #[test]
@@ -467,7 +461,6 @@ pub mod tests {
             let left = left.flatten().map(|entry| entry.path()).find(is_a_file);
             assert_eq!(left, None, "{step}");
             assert!(!own.with_extension("new").is_file(), "{step}");
-            std::fs::remove_dir_all(home.0).unwrap();
         }
     }
 
@@ -496,7 +489,6 @@ pub mod tests {
                     ..full
                 });
                 assert_eq!(last.keeps_back(newer, sent), None, "a day later");
-                std::fs::remove_dir_all(home.0).unwrap();
             }
         }
     }
@@ -513,7 +505,6 @@ pub mod tests {
         tidy(&home);
         assert!(!cut_off.exists());
         assert!(kept.exists() && folder(&home).join("previous").exists());
-        std::fs::remove_dir_all(home.0).unwrap();
     }
 
     #[test]
@@ -528,7 +519,6 @@ pub mod tests {
         passed.was_stopped(&home);
         let next: Trial = load(&folder(&home).join("trial.json")).unwrap();
         assert_eq!((&*next.to, next.starts), ("99.0.0", 0));
-        std::fs::remove_dir_all(home.0).unwrap();
     }
 
     #[test]
@@ -542,7 +532,6 @@ pub mod tests {
             assert_eq!(trial.is_hopeless(), None);
             trial.was_stopped(&home);
         }
-        std::fs::remove_dir_all(home.0).unwrap();
     }
 
     #[test]
@@ -562,6 +551,5 @@ pub mod tests {
 
         begin(&home, &own, "99.0.0".parse().unwrap(), None).unwrap();
         assert_eq!(Trial::resume(&home), None);
-        std::fs::remove_dir_all(home.0).unwrap();
     }
 }

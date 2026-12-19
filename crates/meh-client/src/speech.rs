@@ -152,7 +152,7 @@ mod tests {
 
     #[test]
     fn only_the_one_you_use_stays_on_disk() {
-        let app = std::env::temp_dir().join(format!("meh-speech-{:x}", rand::random::<u64>()));
+        let app = meh_testing::Folder::new();
         let models = Models::new(&app);
         models.remove_unused(None).unwrap();
         let paths = Listener::ALL.map(|listener| models.path(listener));

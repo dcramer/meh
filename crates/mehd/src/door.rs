@@ -251,7 +251,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_key_speaks_for_its_own_thread_only() {
-        let dir = std::env::temp_dir().join(format!("meh-door-{:x}", rand::random::<u64>()));
+        let dir = meh_testing::Folder::new();
         let door = Door::new(&dir, "/opt/meh/meh".into());
         let owner: Owner = Arc::new(|method, _| Box::pin(async move { Ok(json!(method)) }));
         door.clone()
@@ -285,7 +285,6 @@ mod tests {
             .open(Arc::new(Which), owner)
             .await;
         assert!(second.is_err(), "two can't run at once");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
