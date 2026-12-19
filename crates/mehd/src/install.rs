@@ -812,6 +812,7 @@ pub(crate) mod tests {
     };
     use axum::{Json, Router, extract::State, routing::get};
     use base64::{Engine, engine::general_purpose::STANDARD};
+    use flate2::{Compression, write::GzEncoder};
     use serde_json::json;
 
     #[test]
@@ -905,15 +906,7 @@ pub(crate) mod tests {
                 "codex",
                 &format!("echo codex-cli {says}"),
             );
-            let made = std::process::Command::new("tar")
-                .args(["-czf", "it.tgz", "--mtime=2026-01-01", "package"])
-                .env("GZIP", "-n")
-                .current_dir(&folder)
-                .status();
-            assert!(made.unwrap().success());
-            let archive = std::fs::read(folder.join("it.tgz")).unwrap();
-            std::fs::remove_dir_all(folder).unwrap();
-            archive
+            packed(&folder)
         }
 
         async fn list(
@@ -979,13 +972,15 @@ pub(crate) mod tests {
     fn antigravity(version: &str) -> Vec<u8> {
         let folder = scratch("google");
         pretend(&folder, "antigravity", &format!("echo {version}"));
-        let made = std::process::Command::new("tar")
-            .args(["-czf", "it.tgz", "--mtime=2026-01-01", "antigravity"])
-            .env("GZIP", "-n")
-            .current_dir(&folder)
-            .status();
-        assert!(made.unwrap().success());
-        let archive = std::fs::read(folder.join("it.tgz")).unwrap();
+        packed(&folder)
+    }
+
+    fn packed(folder: &Path) -> Vec<u8> {
+        let packer = GzEncoder::new(vec![], Compression::fast());
+        let mut archive = tar::Builder::new(packer);
+        archive.mode(tar::HeaderMode::Deterministic);
+        archive.append_dir_all("", folder).unwrap();
+        let archive = archive.into_inner().unwrap().finish().unwrap();
         std::fs::remove_dir_all(folder).unwrap();
         archive
     }

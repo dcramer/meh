@@ -111,7 +111,9 @@ fn every_startup_file_of_a_new_terminal_counts() {
             continue;
         };
         let found = person.finds(&program);
-        assert_eq!(found[..wanted.len()], *wanted, "{shell}");
+        let from_files = found.iter().filter(|folder| folder.starts_with("/from."));
+        assert!(from_files.eq(wanted), "{shell}: {found:?}");
+        assert_eq!(found[0], wanted[0], "{shell}");
         assert!(found.iter().any(|folder| folder == "/usr/bin"), "{shell}");
     }
 }

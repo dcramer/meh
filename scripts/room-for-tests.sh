@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-all="/tmp/meh-tests-$(id -u)"
+all="$(cd /tmp && pwd -P)/meh-tests-$(id -u)"
 mkdir -p -m 700 "$all"
 [ -O "$all" ] || exit 1
 [ ! -L "$all" ] || exit 1

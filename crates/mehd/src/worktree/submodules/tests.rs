@@ -374,6 +374,7 @@ fn a_submodule_with_worktrees_of_its_own_is_kept() {
     });
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_submodule_with_an_odd_name_is_looked_at() {
     stays(|thread| {

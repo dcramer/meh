@@ -115,6 +115,7 @@ impl Place {
             CLAUDE_VERSION,
         );
         program("home/.claude/.credentials.json", "{}");
+        program("home/.claude.json", "{}");
         for name in ["meh", "mehd"] {
             let mehd = env!("CARGO_BIN_EXE_mehd");
             symlink(mehd, place.folder.join("bin").join(name)).unwrap();

@@ -963,7 +963,12 @@ mod tests {
     }
 
     pub(super) fn give_identity(dir: &Path) {
-        for (key, value) in [("user.name", "Test"), ("user.email", "test@example.com")] {
+        for (key, value) in [
+            ("user.name", "Test"),
+            ("user.email", "test@example.com"),
+            ("commit.gpgsign", "false"),
+            ("tag.gpgsign", "false"),
+        ] {
             git(dir, ["config", key, value]).unwrap();
         }
     }

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
 const SCRIPT = join(import.meta.dirname, 'room-for-tests.sh');
-const ALL = `/tmp/meh-tests-${process.getuid()}`;
+const ALL = `${realpathSync('/tmp')}/meh-tests-${process.getuid()}`;
 
 function roomOf(pid, minutesOld = 0) {
   const room = join(ALL, String(pid));
