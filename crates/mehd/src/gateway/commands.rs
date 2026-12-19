@@ -9,7 +9,7 @@ use super::{
         api::{Relay, relayed, words_for},
     },
 };
-use crate::now_ms;
+use crate::{log_error, now_ms};
 use meh_link::{
     answer::{Failure, Request, read},
     api::{
@@ -164,6 +164,12 @@ impl Gateway {
             let asked = self.pass_to_thread(worker, device, thread, command.clone());
             match asked.await {
                 Err(GatewayError::Offline(_)) if deleting => {}
+                Ok(done) if deleting => {
+                    let core = &mut self.core();
+                    let deleted = self.is_deleted_elsewhere_too(core, thread, worker);
+                    log_error("couldn't note where else a thread has to go", deleted);
+                    return Ok(done);
+                }
                 result => return result,
             }
             let mut core = self.core();
@@ -173,6 +179,7 @@ impl Gateway {
                 Some(_) => {
                     core.store.delete_later(thread, worker)?;
                     self.unlist(&mut core, thread);
+                    self.is_deleted_elsewhere_too(&mut core, thread, worker)?;
                     return Ok(Value::Null);
                 }
                 None => return Ok(Value::Null),

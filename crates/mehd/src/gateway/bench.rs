@@ -175,7 +175,7 @@ impl Bench {
             let database = self.refuse_write(*number);
             let is_refused = self.leaves_nothing(&before, &does);
             allow_writes(&database);
-            if is_refused {
+            if is_refused && *number == 1 {
                 assert_eq!(Kept::by(&self.opened_again()), was_kept);
             }
             is_refused

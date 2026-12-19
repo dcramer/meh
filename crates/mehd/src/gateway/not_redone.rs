@@ -2,17 +2,23 @@ use super::{
     Core, Gateway, Result, adding,
     agents::leftover::{self, Leftover},
     base::{db::keep, secrets},
-    builds, chatgpt, new_projects, receipts,
+    builds, chatgpt,
+    copies::Copies,
+    new_projects, receipts,
     restarting::show_if_held,
     save::{Replaced, Step},
     shared::{
-        devices::others_on_its_computer,
+        access::is_in,
+        devices::{REPLACED, others_on_its_computer},
         settings::{self, went},
     },
     sign_in, store,
     suspending::suspended,
 };
-use crate::secrets::{is_chatgpt, is_sign_in};
+use crate::{
+    log_error,
+    secrets::{is_chatgpt, is_sign_in},
+};
 use meh_link::{
     api::{Index, Listed, News},
     shared::State,
@@ -32,6 +38,7 @@ pub(super) struct NotRedone<'a> {
     pub(super) leftover: &'a Leftover,
     pub(super) made_on: &'a By,
     pub(super) brought_by: &'a By,
+    pub(super) copies: &'a Copies,
 }
 
 pub(super) fn fit(step: &mut Step) -> Result<()> {
@@ -85,10 +92,20 @@ fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {
         leftover: _,
         made_on,
         brought_by: _,
+        copies,
     } = step.not_redone();
-    let threads = threads_of(step.index(), device);
-    for (thread, _) in &threads {
-        store::forget_thread(step.tx(), *thread).map_err(store::StoreError::from)?;
+    let (mut moved, mut gone) = (vec![], vec![]);
+    for (thread, mut listed) in threads_of(step.index(), device) {
+        let settings = step.settings();
+        let copy = copies.of(thread).find(|its| is_in(settings, its.worker));
+        let Some(copy) = copy.cloned() else {
+            store::forget_thread(step.tx(), thread).map_err(store::StoreError::from)?;
+            gone.push(thread);
+            continue;
+        };
+        listed.worker = copy.worker;
+        store::put_thread(step.tx(), thread, &listed).map_err(store::StoreError::from)?;
+        moved.push((thread, listed, copy));
     }
     store::forget_deletions(step.tx(), device)?;
     keep(step.tx(), leftover::KIND, &device, None::<&()>)?;
@@ -100,8 +117,15 @@ fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {
         core.leftover.remove(&device);
         core.made_on.retain(|_, on| *on != device);
         core.placed.retain(|_, on| *on != device);
-        for (thread, _) in threads {
+        for thread in gone {
             gateway.unlist(core, thread);
+        }
+        for (thread, listed, copy) in moved {
+            let listed = Box::new(listed);
+            core.index.show(News::Thread { thread, listed });
+            core.copies.isnt_there(thread, copy.worker);
+            let listed = gateway.list(core, thread, copy);
+            log_error("couldn't save how a thread is elsewhere", listed);
         }
     });
     Ok(())
@@ -112,13 +136,16 @@ fn replace_device(step: &mut Step, Replaced { old, new }: Replaced) -> Result<()
         leftover,
         made_on,
         brought_by,
+        copies: _,
     } = step.not_redone();
+    let mut moved = vec![];
     for (thread, mut listed) in threads_of(step.index(), old) {
         listed.worker = new;
         show_if_held(step.index(), thread, &mut listed);
         store::put_thread(step.tx(), thread, &listed).map_err(store::StoreError::from)?;
         let listed = Box::new(listed);
         step.show(News::Thread { thread, listed });
+        moved.push(thread);
     }
     store::hand_over_deletions(step.tx(), old, new)?;
     for (kind, all) in [
@@ -134,8 +161,12 @@ fn replace_device(step: &mut Step, Replaced { old, new }: Replaced) -> Result<()
     if agents.as_ref() != leftover.get(&new) {
         keep(step.tx(), leftover::KIND, &new, agents.as_ref())?;
     }
+    keep(step.tx(), REPLACED, &old, Some(&new))?;
     is_out_for_good(step, old)?;
     step.after(move |_, core| {
+        for thread in moved {
+            core.copies.isnt_there(thread, new);
+        }
         core.leftover.remove(&old);
         core.leftover.extend(agents.map(|agents| (new, agents)));
         let made_on = core.made_on.values_mut();
@@ -158,6 +189,7 @@ fn is_out_for_good(step: &mut Step, device: DeviceId) -> Result<()> {
         index.apps.remove(&device);
         core.used.remove(&device);
         core.adding.remove(&device);
+        core.copies.went(device);
         core.builds.went(device);
         core.ages.went(device);
         core.chatgpts.remove(&device);

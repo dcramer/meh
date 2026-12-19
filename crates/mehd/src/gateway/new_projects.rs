@@ -28,8 +28,10 @@ impl Core {
             self.store.keep(MADE_ON, &id, None::<&DeviceId>)?;
             self.made_on.remove(&id);
         }
-        self.store.keep(MADE_ON, &project, Some(&worker))?;
-        self.made_on.insert(project, worker);
+        if self.settings.state().devices.contains_key(&worker) {
+            self.store.keep(MADE_ON, &project, Some(&worker))?;
+            self.made_on.insert(project, worker);
+        }
         Ok(())
     }
 }

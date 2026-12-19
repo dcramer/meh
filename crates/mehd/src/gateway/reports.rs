@@ -8,7 +8,7 @@ use meh_proto::{
     id::{DeviceId, ProfileId, ThreadId},
     quota::Reading,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 impl Core {
     fn deleted_on_its_computer(&self, worker: DeviceId) -> Result<BTreeSet<ThreadId>> {
@@ -19,9 +19,36 @@ impl Core {
         deleted.extend(self.store.deletions(worker)?);
         Ok(deleted)
     }
+
+    fn deletes(&mut self, on: DeviceId, thread: ThreadId) {
+        let command = ThreadCommand::Delete.into();
+        let _ = self.send(on, None, order::Thread { thread, command });
+    }
 }
 
 impl Gateway {
+    pub(super) fn is_deleted_elsewhere_too(
+        &self,
+        core: &mut Core,
+        thread: ThreadId,
+        worker: DeviceId,
+    ) -> Result<()> {
+        let have_it = core.copies.of(thread).map(|its| its.worker);
+        let listed = core.index.threads.get(&thread).map(|its| its.worker);
+        let have_it: BTreeSet<_> = have_it.chain(listed).filter(|on| *on != worker).collect();
+        let mut may_have_it = others_on_its_computer(&core.index, worker);
+        may_have_it.extend(&have_it);
+        core.store.delete_there(thread, &may_have_it)?;
+        if listed.is_some_and(|on| on != worker) {
+            self.forget(core, thread)?;
+        }
+        for on in have_it {
+            core.copies.isnt_there(thread, on);
+            core.deletes(on, thread);
+        }
+        Ok(())
+    }
+
     pub(super) fn take(&self, core: &mut Core, worker: DeviceId, report: Report) -> Result<()> {
         let owns = |core: &Core, thread: ThreadId| {
             core.index
@@ -45,35 +72,32 @@ impl Gateway {
                         listed.worker == worker && !threads.contains_key(id)
                     });
                 let gone: Vec<_> = gone.map(|(id, _)| *id).collect();
-                for thread in &gone {
-                    self.forget(core, *thread)?;
+                for thread in gone {
+                    self.is_gone_from(core, thread, worker)?;
                 }
-                if !gone.is_empty() {
-                    for beside in others_on_its_computer(&core.index, worker) {
-                        self.end_link(core, beside);
+                for thread in core.store.deletions(worker)? {
+                    if !threads.contains_key(&thread) {
+                        core.store.deleted(thread, worker)?;
                     }
                 }
                 let deleted = core.deleted_on_its_computer(worker)?;
+                let mut copies = BTreeMap::new();
                 for (thread, (project, summary)) in threads {
-                    if owns(core, thread) && !deleted.contains(&thread) {
-                        self.list(
-                            core,
-                            thread,
-                            Listed {
-                                worker,
-                                project,
-                                summary,
-                            },
-                        )?;
+                    let listed = Listed {
+                        worker,
+                        project,
+                        summary,
+                    };
+                    if !owns(core, thread) {
+                        copies.insert(thread, listed);
+                    } else if deleted.contains(&thread) {
+                        core.store.delete_there(thread, &[worker])?;
+                        core.deletes(worker, thread);
+                    } else {
+                        self.list(core, thread, listed)?;
                     }
                 }
-                for thread in core.store.deletions(worker)? {
-                    let what = order::Thread {
-                        thread,
-                        command: ThreadCommand::Delete.into(),
-                    };
-                    let _ = core.send(worker, None, what);
-                }
+                core.copies.are_only(worker, copies);
                 let watched = core.watches.keys().copied().filter(|id| {
                     core.index
                         .threads
@@ -112,24 +136,28 @@ impl Gateway {
                 thread,
                 project,
                 summary,
-            } if owns(core, thread) => {
+            } => {
+                let listed = Listed {
+                    worker,
+                    project,
+                    summary: *summary,
+                };
                 let is_new = !core.index.threads.contains_key(&thread);
-                if is_new && core.deleted_on_its_computer(worker)?.contains(&thread) {
-                    return Ok(());
+                if !owns(core, thread) {
+                    core.copies.is_there(thread, listed);
+                } else if is_new && core.deleted_on_its_computer(worker)?.contains(&thread) {
+                    core.store.delete_there(thread, &[worker])?;
+                    core.deletes(worker, thread);
+                } else {
+                    self.list(core, thread, listed)?;
                 }
-                self.list(
-                    core,
-                    thread,
-                    Listed {
-                        worker,
-                        project,
-                        summary: *summary,
-                    },
-                )?;
             }
-            Report::ThreadGone { thread } if owns(core, thread) => {
-                core.store.deleted(thread)?;
-                self.forget(core, thread)?;
+            Report::ThreadGone { thread } => {
+                core.store.deleted(thread, worker)?;
+                core.copies.isnt_there(thread, worker);
+                if owns(core, thread) {
+                    self.forget(core, thread)?;
+                }
             }
             Report::Event { thread, event } if owns(core, thread) => {
                 if let Some(watched) = core.watches.get(&thread) {
@@ -244,6 +272,15 @@ impl Gateway {
         for (worker, thread) in due.collect::<Vec<_>>() {
             let _ = core.send(worker, None, order::ArchiveWithParent { thread });
         }
+    }
+
+    fn is_gone_from(&self, core: &mut Core, thread: ThreadId, worker: DeviceId) -> Result<()> {
+        let elsewhere = |its: &&Listed| its.worker != worker;
+        let Some(its) = core.copies.of(thread).find(elsewhere).cloned() else {
+            return self.forget(core, thread);
+        };
+        core.copies.isnt_there(thread, its.worker);
+        self.list(core, thread, its)
     }
 
     fn forget(&self, core: &mut Core, thread: ThreadId) -> Result<()> {

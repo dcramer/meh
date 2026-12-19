@@ -6,7 +6,7 @@ use crate::gateway::{
     GatewayError, Result, Step,
     shared::{
         access::{Caller, not_itself},
-        devices::is_the_same_computer,
+        devices::{is_on, is_the_same_computer, took_the_place_of},
     },
 };
 use meh_link::{api::members::ReplaceDevice, shared::setting::CantSet};
@@ -41,12 +41,11 @@ pub fn replace(step: &mut Step, caller: &Caller, asked: &ReplaceDevice) -> Resul
     let is_there = |id| devices.contains_key(id);
     match (is_there(&device), is_there(&old)) {
         (true, true) => {}
-        (true, false) if step.is_gone(old) => return Ok(()),
+        (true, false) if took_the_place_of(step, device, old)? => return Ok(()),
         _ => return Err(CantSet::Gone("device").into()),
     }
     let name = |id| step.settings().device_name(id);
-    let is_on = step.index().workers.get(&old).is_some_and(|its| its.online);
-    if is_on || step.is_linked(old) {
+    if is_on(step.index(), old) || step.is_linked(old) {
         let why = format!("{} is online, so nothing can take its place", name(old));
         return Err(GatewayError::Worker(why.into()));
     }

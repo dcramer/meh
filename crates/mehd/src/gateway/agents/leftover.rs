@@ -1,4 +1,5 @@
 use super::{Core, Gateway};
+use crate::gateway::shared::devices::others_on_its_computer;
 use crate::harness::{AlsoTakes, one_that_takes};
 use meh_link::{
     api::{OwnSignIn, WorkerCommand, WorkerInfo, for_worker, order},
@@ -36,8 +37,11 @@ pub fn handed_over(
     from: DeviceId,
     to: DeviceId,
 ) -> Option<BTreeMap<Harness, Note>> {
-    let agents = all.get(&from).into_iter().chain(all.get(&to)).flatten();
-    let agents: BTreeMap<_, _> = agents.map(|(of, note)| (*of, *note)).collect();
+    let was_signed_out = true;
+    let its = all.get(&from).into_iter().flatten();
+    let its = its.map(|(of, _)| (*of, Note { was_signed_out }));
+    let own = all.get(&to).into_iter().flatten();
+    let agents: BTreeMap<_, _> = its.chain(own.map(|(of, note)| (*of, *note))).collect();
     (!agents.is_empty()).then_some(agents)
 }
 
@@ -144,6 +148,9 @@ impl Core {
 
     pub(in crate::gateway) fn is_set_up_again(&mut self, worker: DeviceId, of: Harness) {
         self.isnt_leftover(worker, of);
+        for beside in others_on_its_computer(&self.index, worker) {
+            self.isnt_leftover(beside, of);
+        }
         self.may_tell_again(worker, of);
     }
 
@@ -240,8 +247,11 @@ mod tests {
     use super::*;
     use crate::gateway::bench::Bench;
     use crate::gateway::changes::Op;
+    use crate::gateway::{Keep, save::While};
     use meh_link::{
-        api::{AgentFailure, AgentVersion, Hidden, Order, Report, order::What},
+        api::{
+            AgentFailure, AgentVersion, Hidden, Order, Report, members::ReplaceDevice, order::What,
+        },
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
     };
@@ -540,6 +550,48 @@ mod tests {
                 }
             }
             assert_eq!(is_off, !stays);
+        }
+    }
+
+    #[tokio::test]
+    async fn who_takes_a_devices_place_removes_its_agents_unless_someone_uses_them() {
+        let says = |own: OwnSignIn, machine: &str| WorkerInfo {
+            own_sign_ins: Some([(CODEX.name().to_owned(), own)].into()),
+            machine: Some(machine.into()),
+            ..has(&[])
+        };
+        let cases = [
+            (OwnSignIn::Nobody, false, true),
+            (OwnSignIn::WithoutAProfile, false, false),
+            (OwnSignIn::Unknown, false, false),
+            (OwnSignIn::Nobody, true, false),
+        ];
+        for (own, is_set_up, is_removed) in cases {
+            let bench = Bench::new();
+            let gateway = &bench.gateway;
+            let (old, new) = (join(gateway, 2), join(gateway, 3));
+            let profile = add(gateway, 1);
+            let mut info = has(&[profile]);
+            info.machine = Some("tower".into());
+            let its = Linked::new(gateway, old);
+            its.says(gateway, info);
+            its.leaves(gateway);
+            remove(gateway, profile);
+            assert!(gateway.core().leftover.contains_key(&old));
+            Linked::new(gateway, new).says(gateway, says(own, "tower"));
+            if is_set_up {
+                gateway.core().is_set_up_again(new, CODEX);
+            }
+            let replaces = ReplaceDevice { device: new, old };
+            let replaced = gateway
+                .core()
+                .save(While::ItsTheGateway, Keep::ForSure, |step| {
+                    step.replace(&replaces)
+                });
+            replaced.unwrap();
+            let mut its = Linked::new(gateway, new);
+            its.says(gateway, says(own, "tower"));
+            assert_eq!(its.told().len(), usize::from(is_removed), "{own:?}");
         }
     }
 

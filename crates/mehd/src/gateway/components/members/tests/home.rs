@@ -209,7 +209,7 @@ pub fn at_once<T>(asked: impl Future<Output = T>) -> T {
 pub fn with_all_there_is() -> Home {
     let home = Home::new();
     at_once(home.is_deleted(OURS[2]));
-    home.new.reports(home.gateway(), has("tower", &OURS[..2]));
+    home.new.reports(home.gateway(), has("tower", &OURS[..1]));
     let mut core = home.gateway().core();
     let there = [(Harness::Codex, Default::default())];
     core.leftover.insert(home.old.id, there.into());

@@ -16,6 +16,7 @@ mod commands;
 mod components;
 mod concerns;
 mod connectors;
+mod copies;
 mod following;
 mod for_agents;
 mod for_requests;
@@ -209,6 +210,7 @@ struct Core {
     adding: HashMap<DeviceId, Arc<tokio::sync::Mutex<()>>>,
     made_on: BTreeMap<ProjectId, DeviceId>,
     brought_by: BTreeMap<ProjectId, DeviceId>,
+    copies: copies::Copies,
     secrets: Secrets,
     new_keys: BTreeMap<String, ConnectorKey>,
     signed_out: BTreeMap<ConnectorId, u64>,
@@ -365,6 +367,7 @@ impl Gateway {
             adding: HashMap::new(),
             made_on,
             brought_by,
+            copies: copies::Copies::default(),
             secrets,
             new_keys: BTreeMap::new(),
             signed_out,

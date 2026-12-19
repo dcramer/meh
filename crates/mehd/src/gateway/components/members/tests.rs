@@ -1,3 +1,4 @@
+mod copies;
 mod home;
 mod removing;
 mod replacing;

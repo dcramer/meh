@@ -4,6 +4,7 @@ use super::{
 };
 use crate::gateway::{
     GatewayError,
+    base::secrets::SecretId,
     bench::{Worker, summary},
     shared::access::is_for,
     store::Store,
@@ -11,9 +12,12 @@ use crate::gateway::{
 use meh_link::{
     api::{News, Report, Scope, ThreadCommand, What, order},
     concern::Concern,
-    shared::{Project, State},
+    shared::{Profile, Project, State},
 };
-use meh_proto::id::{DeviceId, ProfileId, ProjectId, ThreadId};
+use meh_proto::{
+    id::{DeviceId, ProfileId, ProjectId, ThreadId},
+    profile::{Account, Harness},
+};
 use std::collections::BTreeSet;
 
 fn all(some: &[ThreadId]) -> BTreeSet<ThreadId> {
@@ -120,19 +124,19 @@ async fn an_old_one_that_joins_again_has_what_the_new_one_lacks() {
         let mut home = Home::whose_new_one_has(&OURS[..1]);
         home.replaces().unwrap();
         let gateway = home.gateway().clone();
-        let mut third = Worker::joins(&gateway, 4);
+        let third = Worker::joins(&gateway, 4);
         if says_first {
             third.reports(&gateway, has("tower", &OURS));
             assert_eq!(home.on(home.new.id), all(&OURS));
         }
         home.new_comes_back_with(&OURS[..1]);
-        if says_first {
-            assert!(!gateway.is_linked(third.id), "it says again what it has");
-            third.comes_back(&gateway);
+        if !says_first {
+            assert_eq!(home.on(home.new.id), all(&OURS[..1]));
+            third.reports(&gateway, has("tower", &OURS));
         }
-        third.reports(&gateway, has("tower", &OURS));
         assert_eq!(home.on(home.new.id), all(&OURS[..1]));
         assert_eq!(home.on(third.id), all(&OURS[1..]));
+        assert!(gateway.is_linked(third.id), "it's not cut off for that");
     }
 }
 
@@ -240,7 +244,7 @@ async fn a_stop_at_any_write_leaves_all_of_the_old_one_or_all_of_the_new_one() {
     let gateway = home.gateway();
     let old = home.old.id;
     let named_in = home.tables_that_name(old);
-    assert_eq!(named_in, ["gone".to_owned()].into());
+    assert_eq!(named_in, ["gone", "kept"].map(str::to_owned).into());
     let core = gateway.core();
     assert!(!core.leftover.contains_key(&old));
     assert_eq!(core.leftover[&home.new.id].len(), 1);
@@ -302,37 +306,63 @@ async fn only_someone_who_may_puts_a_device_in_the_place_of_one_on_that_computer
 async fn the_new_one_never_has_the_keys_of_another_group() {
     let mut home = Home::new();
     let gateway = home.gateway().clone();
-    let (office, private) = (ProjectId::made_at(11), ProjectId::made_at(12));
-    let named = home.bench.edits(|state| {
-        for (id, group) in [(office, "Office"), (private, "Home")] {
-            let project = Project {
-                group: Some(group.into()),
-                ..Project::default()
-            };
-            state.projects.insert(id, project);
-        }
-        let its = state.devices.get_mut(&home.new.id).unwrap();
-        its.group = Some("Lab".into());
-    });
-    named.unwrap();
+    let harness = Harness::Codex;
+    for (ends, group) in [("0ff1", "Office"), ("4f2a", "Home")] {
+        let key = format!("sk-good-{ends}");
+        let name = SecretId::Key {
+            harness,
+            ends: ends.into(),
+        };
+        home.bench.is_given(&name, &key).unwrap();
+        let account = Account::key(&key);
+        let profile = Profile {
+            name: group.into(),
+            harness,
+            account,
+            group: Some(group.into()),
+        };
+        let project = Project {
+            name: group.into(),
+            group: Some(group.into()),
+            ..Project::default()
+        };
+        let added = home.bench.edits(|state| {
+            state.profiles.insert(ProfileId::made_at(1), profile);
+            state.projects.insert(ProjectId::made_at(1), project);
+            let its = state.devices.get_mut(&home.new.id).unwrap();
+            its.group = Some("Lab".into());
+            let old = state.devices.get_mut(&home.old.id).unwrap();
+            old.no_threads = false;
+        });
+        added.unwrap();
+    }
     home.new.reports(&gateway, has("tower", &OURS));
     let new = home.new.id;
-    let sees = |state: &State| {
-        let is_for = |id| is_for(state, new, id);
-        (is_for(office), is_for(private))
+    let lent = || {
+        let core = gateway.core();
+        let lent = core.links.get(&new)?.lent.clone()?;
+        Some(lent.0.into_values().collect::<Vec<_>>())
     };
-    assert_eq!(sees(&gateway.index().state), (false, false));
+    assert_eq!(lent(), Some(vec![]));
+    let sees = |state: &State| {
+        let all = state.projects.iter();
+        let its = all.filter(|(id, it)| !it.is_for_chats && is_for(state, new, **id));
+        its.map(|(_, it)| it.name.clone()).collect::<Vec<_>>()
+    };
+    assert!(sees(&gateway.index().state).is_empty());
     let lends = |what: &What| matches!(what, What::Lend(_));
-    home.new.wasnt_asked(lends);
+    home.new.is_asked(lends).await;
     let (_, mut news) = gateway.news();
     home.replaces().unwrap();
     while let Ok((_, news)) = news.try_recv() {
         if let News::State { state, .. } = news {
-            assert_eq!(sees(&state), (true, false));
+            assert_eq!(sees(&state), ["Office"]);
         }
     }
-    assert_eq!(sees(&gateway.index().state), (true, false));
-    assert!(home.new.wasnt_asked(lends), "it has to connect again first");
+    assert!(!gateway.is_linked(new), "it has to connect again first");
+    assert!(home.new.wasnt_asked(lends));
+    home.new_comes_back_with(&OURS);
+    assert_eq!(lent(), Some(vec!["sk-good-0ff1".to_owned()]));
 }
 
 #[tokio::test]

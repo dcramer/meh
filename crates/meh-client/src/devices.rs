@@ -352,7 +352,9 @@ pub fn was_here_before(index: &Index, new: DeviceId) -> Option<DeviceId> {
     let is_it = |id: &&DeviceId| {
         let info = index.workers.get(*id);
         **id != new
-            && info.is_some_and(|info| !info.online && info.machine.as_ref() == Some(machine))
+            && info.is_some_and(|info| {
+                !info.online && !info.is_restarting && info.machine.as_ref() == Some(machine)
+            })
     };
     index.state.devices.keys().find(is_it).copied()
 }

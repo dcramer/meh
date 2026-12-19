@@ -506,7 +506,7 @@ Everything else that changes settings is a request of its own:
 | `POST /v2/devices/{device}/suspend` | | [Suspends](/docs/pairing/) another device |
 | `POST /v2/devices/{device}/resume` | `since_ms` | Lets it in again |
 | `POST /v2/devices/{device}/questions/{question}/settle` | `since_ms` | Answers a question about another device, such as `joined`: it's yours |
-| `DELETE /v2/devices/{device}` | | Removes a device, and all the gateway knows of it. Its threads leave the list |
+| `DELETE /v2/devices/{device}` | | Removes a device. Its threads leave the list, but for those that another device has too |
 | `POST /v2/devices/{device}/replace` | `old` | Puts it in the place of `old`, with its threads, name, group and tags, [if it was set up again](/docs/pairing/#replacing-a-device). `old` is removed |
 | `POST /v2/leave` | | Removes the device that asks. Any may, but the gateway itself and a suspended one |
 | `DELETE /v2/projects/{project}` | | Removes a project |

@@ -164,17 +164,23 @@ component says what both mean to it. `not_redone.rs` has the same two functions 
 
 | | Removed | Another takes its place |
 | --- | --- | --- |
-| **Threads,** and those to delete once it's back | Leave the list | Are the new one's |
-| **Notifications** | Go with their threads | Stay |
-| **Agents it still has to remove** | Forgotten | The new one has to: it's the same computer |
+| **Threads** | Leave the list. One that another device said it has too becomes that one's | Are the new one's |
+| **Threads it still has to delete** | Forgotten. Others that may have them have to delete them too | Are the new one's to delete |
+| **Notifications** | Go with the threads that leave | Stay |
+| **Agents it still has to remove** | Forgotten | The new one has to, unless someone uses them there: it's the same computer |
 | **Which projects were made on it** | Forgotten | They were made on the new one |
 | **Which projects it brought without a repository** | Stays, or any device could say the repository | The new one brought them |
 | **What it said and was asked:** its info, load, models, skills, receipt, how its updates went, sign-ins it began | Forgotten | Forgotten. The new one has its own |
+| **That it was replaced, and by which** | | Kept, so asking twice is answered the same, and asking for one that was only removed isn't |
 | **What was used** | Stays | Stays, and a turn that the new one reports again counts once |
 
-Both end the link of the other devices on that computer, so they say again what they have. That's how a thread gets back in
-the list when another device there has it too. After a replacement, a thread that the new one lacks goes only once it has
-said so: until then all of them stay, however long it's off.
+Both end the link of the other devices on that computer, so they say again what they have. After a replacement, a thread that
+the new one lacks goes only once it has said so: until then all of them stay, however long it's off.
+
+Two devices may have the same thread, such as after a disk was cloned. It's listed for one, and `gateway/copies.rs`
+remembers the other's. When the first turns out to lack it, it's the other's at once. A thread that's deleted goes from every
+device that has it or is on that computer: `deletions` has a row for each, which ends when that device has done it or says
+that it doesn't have the thread.
 
 With `While::ItsTheGateway` it's refused once the gateway moves, before the work runs. That's for all that people ask for.
 `While::ItMoves` is for what a device reports, which would be lost otherwise, and for what moving itself writes.

@@ -335,7 +335,7 @@ impl Core {
         Ok(answer)
     }
 
-    fn save_by<T>(
+    pub(super) fn save_by<T>(
         &mut self,
         by: Option<DeviceId>,
         during: While,
@@ -356,6 +356,7 @@ impl Core {
             leftover,
             made_on,
             brought_by,
+            copies,
             ..
         } = self;
         let now_ms = now_ms();
@@ -375,6 +376,7 @@ impl Core {
                     leftover,
                     made_on,
                     brought_by,
+                    copies,
                 },
                 replaced: None,
                 later: vec![],

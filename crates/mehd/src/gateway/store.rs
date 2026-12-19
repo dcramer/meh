@@ -32,7 +32,7 @@ use std::{cell::Cell, collections::BTreeMap, fs, path::Path, str::FromStr};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 15] = [
+const STEPS: [Step; 16] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -92,6 +92,16 @@ const STEPS: [Step; 15] = [
     Step::Code(from_changes::step),
     Step::Code(from_file::step),
     Step::Sql(skills::WITHOUT_MARKS),
+    Step::Sql(
+        "CREATE TABLE deletions_of_each (
+             thread TEXT NOT NULL,
+             worker TEXT NOT NULL,
+             PRIMARY KEY (thread, worker)
+         ) STRICT, WITHOUT ROWID;
+         INSERT INTO deletions_of_each SELECT thread, worker FROM deletions;
+         DROP TABLE deletions;
+         ALTER TABLE deletions_of_each RENAME TO deletions;",
+    ),
 ];
 const STRETCH_MS: i64 = 5 * 60 * 1000;
 const AUDIT_ROWS: i64 = 50_000;
@@ -162,6 +172,12 @@ pub(super) fn put_thread(
     Ok(())
 }
 
+fn has_to_delete(db: &Connection, thread: ThreadId, on: DeviceId) -> rusqlite::Result<()> {
+    let note = "INSERT OR IGNORE INTO deletions (thread, worker) VALUES (?1, ?2)";
+    db.execute(note, [thread.to_string(), on.to_string()])?;
+    Ok(())
+}
+
 pub(super) fn forget_deletions(db: &Connection, worker: DeviceId) -> Result<()> {
     let forget = "DELETE FROM deletions WHERE worker = ?1";
     db.execute(forget, [worker.to_string()])?;
@@ -169,7 +185,7 @@ pub(super) fn forget_deletions(db: &Connection, worker: DeviceId) -> Result<()> 
 }
 
 pub(super) fn hand_over_deletions(db: &Connection, from: DeviceId, to: DeviceId) -> Result<()> {
-    let hand_over = "UPDATE deletions SET worker = ?2 WHERE worker = ?1";
+    let hand_over = "UPDATE OR REPLACE deletions SET worker = ?2 WHERE worker = ?1";
     db.execute(hand_over, [from.to_string(), to.to_string()])?;
     Ok(())
 }
@@ -502,13 +518,18 @@ impl Store {
         .collect()
     }
 
-    pub fn delete_later(&self, thread: ThreadId, worker: DeviceId) -> Result<()> {
+    pub fn delete_later(&self, thread: ThreadId, on: DeviceId) -> Result<()> {
         self.durable.all_or_nothing(|db| {
-            db.execute(
-                "INSERT OR IGNORE INTO deletions (thread, worker) VALUES (?1, ?2)",
-                [thread.to_string(), worker.to_string()],
-            )?;
+            has_to_delete(db, thread, on)?;
             forget_thread(db, thread)
+        })?;
+        Ok(())
+    }
+
+    pub fn delete_there(&self, thread: ThreadId, on: &[DeviceId]) -> Result<()> {
+        self.durable.all_or_nothing(|db| {
+            let mut all = on.iter();
+            all.try_for_each(|on| has_to_delete(db, thread, *on))
         })?;
         Ok(())
     }
@@ -521,10 +542,10 @@ impl Store {
         rows.map(|row| id(&row?)).collect()
     }
 
-    pub fn deleted(&self, thread: ThreadId) -> Result<()> {
+    pub fn deleted(&self, thread: ThreadId, on: DeviceId) -> Result<()> {
         self.durable.execute(
-            "DELETE FROM deletions WHERE thread = ?1",
-            [thread.to_string()],
+            "DELETE FROM deletions WHERE thread = ?1 AND worker = ?2",
+            [thread.to_string(), on.to_string()],
         )?;
         Ok(())
     }
@@ -562,7 +583,7 @@ mod tests {
             [
                 "819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d", "8afb712b", "6ec1e2f3", "6ec1e2f3",
                 "5d7af68a", "dd5f20e6", "004d88f1", "2f509fd0", "44a1bc95", "6a96d9ef", "981e08df",
-                "981e08df"
+                "981e08df", "36ae1914"
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -586,6 +607,29 @@ mod tests {
         let row = params![ConnectorId::made_at(1).to_string(), "a", "b", "{}"];
         let add = "INSERT INTO connector_tools VALUES (?1, ?2, ?3, ?4)";
         store.durable.0.execute(add, row).unwrap();
+    }
+
+    #[test]
+    fn threads_an_older_gateway_still_had_to_delete_are_still_to_be_deleted() {
+        let folder = meh_testing::Folder::new();
+        let path = folder.join("gateway.db");
+        let mut old = open(&path, "FULL").unwrap();
+        migrate(&mut old, None, &STEPS[..15]).unwrap();
+        let (thread, one, other) = (
+            ThreadId::made_at(1),
+            DeviceId::made_at(1),
+            DeviceId::made_at(2),
+        );
+        let row = [thread.to_string(), one.to_string()];
+        old.execute("INSERT INTO deletions VALUES (?1, ?2)", row)
+            .unwrap();
+        drop(old);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.deletions(one).unwrap(), [thread]);
+        store.delete_there(thread, &[one, other]).unwrap();
+        store.deleted(thread, one).unwrap();
+        assert!(store.deletions(one).unwrap().is_empty());
+        assert_eq!(store.deletions(other).unwrap(), [thread]);
     }
 
     #[test]

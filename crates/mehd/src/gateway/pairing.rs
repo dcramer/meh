@@ -124,7 +124,8 @@ impl Gateway {
         let what = format!("paired the {} {}", kind_of(device.kind), device.name);
         let name = another.unwrap_or_else(|| device.name.clone());
         let is_asked_about = !is_from_here || core.has_somebody_to_tell();
-        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+        core.save_by(Some(id), While::ItsTheGateway, Keep::ForSure, |step| {
+            step.log(what);
             let now_ms = step.now_ms();
             step.edit(|state| {
                 if state.devices.contains_key(&id) {
@@ -143,7 +144,6 @@ impl Gateway {
         }
         core.offer = None;
         core.attempts.clear();
-        self.note(&core, id, &what, false);
         Ok(PairFinished {
             welcome,
             confirmation,
@@ -268,7 +268,8 @@ mod tests {
             its.map(|its| its.concerns.contains_key(&Concern::Joined))
         };
         let (_, mut news) = gateway.news();
-        assert_eq!(bench.refused_at_each_write(pair), 1);
+        assert_eq!(bench.refused_at_each_write(pair), 2);
+        assert_eq!(bench.audited(), ["paired the device gpu-01"]);
         while let Ok((_, news)) = news.try_recv() {
             if let News::State { state, .. } = news {
                 assert_ne!(is_asked_about(&state), Some(false));
