@@ -6,12 +6,13 @@ mod words;
 pub use queue::follow;
 pub use words::{MAY_BE_KNOWN, news_of};
 
-use super::{Result, Store, StoreError, news, read_local, read_summary};
+use super::{Result, Store, StoreError, news, pull_requests, read_local, read_summary};
 use meh_link::api::Finished;
 use meh_proto::{
     content::Block,
     event::{CutOff, EventKind, Offer, Sender},
     id::{MessageId, QuestionId, ThreadId},
+    pr::PrDetail,
     thread::Summary,
 };
 use rusqlite::{Connection, Row, TransactionBehavior, params};
@@ -161,6 +162,13 @@ pub enum ItemChange {
         is_doubtful: bool,
     },
     Refuse(String),
+    KnowPullRequest {
+        pr: Box<PrDetail>,
+        still_fails: bool,
+    },
+    FailureIsTold {
+        commit: String,
+    },
 }
 
 pub const GO_ON: &str = "go-on";
@@ -428,6 +436,12 @@ pub fn change(db: &Connection, thread: ThreadId, change: &ItemChange, lines: &[u
                  WHERE thread = ?1 AND id = ?2 AND state = 'handed'",
                 [&own, id],
             )?;
+        }
+        ItemChange::KnowPullRequest { pr, still_fails } => {
+            pull_requests::know(db, thread, pr, *still_fails)?;
+        }
+        ItemChange::FailureIsTold { commit } => {
+            pull_requests::failure_is_told(db, thread, commit)?;
         }
     }
     Ok(())

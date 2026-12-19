@@ -33,8 +33,12 @@ fn old_rows(
     if !inbox.is_empty() {
         db.execute(inbox, [t.to_string()]).unwrap();
     }
-    db.execute_batch("DROP INDEX one_thread_to_a_port; PRAGMA user_version = 11")
-        .unwrap();
+    db.execute_batch(
+        "DROP INDEX one_thread_to_a_port;
+         DROP TABLE pull_requests;
+         PRAGMA user_version = 11",
+    )
+    .unwrap();
     (path, t)
 }
 

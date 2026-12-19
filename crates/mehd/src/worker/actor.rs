@@ -3,6 +3,7 @@ pub(super) mod cut_off;
 pub(super) mod folder;
 pub(super) mod handing;
 pub(super) mod inbox;
+mod pull_requests;
 mod resting;
 pub(super) mod starting_over;
 mod writing;
@@ -343,6 +344,7 @@ impl Actor {
                 self.commit(named)?;
             }
             Command::Tell { events, item, news } => self.tell(events, item, &news)?,
+            Command::PullRequest(news) => self.hears_of_its_pull_request(*news)?,
             Command::Wait(wait) => self.wait_for(wait)?,
             Command::WaitsOver(over) => self.waits_are_over(over)?,
             Command::CancelWait(id) => self.cancel_wait(id)?,

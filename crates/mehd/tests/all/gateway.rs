@@ -3471,7 +3471,7 @@ async fn you_hear_of_requested_changes_unless_the_agent_waits_for_a_review() {
     let worker = remote.desk.worker();
     worker.wait(thread, wait.clone()).await.unwrap();
     hear("jo").await;
-    worker.cancel_wait(thread, wait.id).await.unwrap();
+    assert_eq!(worker.summary(thread).unwrap().waits, []);
     hear("sam").await;
     assert_eq!(alerted(&mut news).await, "sam asked for changes on #482.");
 }

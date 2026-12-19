@@ -1,6 +1,7 @@
 mod actor;
 pub mod offers;
 pub mod plans;
+pub mod pull_requests;
 mod slots;
 
 use crate::{
@@ -10,6 +11,7 @@ use crate::{
     store::{
         Local, Store, StoreError,
         inbox::{Body, Id, Letter, Letters, NewItem, Seen, Told},
+        pull_requests::ItsPullRequest,
     },
     worktree::{self, GitError},
 };
@@ -33,9 +35,11 @@ use meh_proto::{
         WaitId,
     },
     outline::Turn,
+    pr::PrDetail,
     quota::Reading,
     thread::{Summary, WaitsForYou},
 };
+use pull_requests::{is_known, untold_failure};
 use slots::{Room, Slots};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -200,6 +204,7 @@ enum Command {
         item: NewItem,
         news: String,
     },
+    PullRequest(Box<PrNews>),
     Wait(Wait),
     WaitsOver(Vec<Over>),
     CancelWait(WaitId),
@@ -239,12 +244,34 @@ enum Command {
     Settle,
 }
 
+enum PrNews {
+    Changed(PrDetail),
+    GaveUpOn(PrDetail),
+}
+
 pub struct Over {
     pub id: WaitId,
     pub end: WaitEnd,
     pub note: String,
     pub detail: String,
     pub covers: BTreeMap<ThreadId, Seen>,
+}
+
+impl Over {
+    pub fn happened(
+        wait: &Wait,
+        note: String,
+        detail: &str,
+        covers: BTreeMap<ThreadId, Seen>,
+    ) -> Self {
+        Self {
+            id: wait.id,
+            end: WaitEnd::Happened,
+            note,
+            detail: format!("You were waiting for {}.\n{detail}", wait.text),
+            covers,
+        }
+    }
 }
 
 type Ask = (Command, oneshot::Sender<Result<()>>);
@@ -760,22 +787,31 @@ impl Worker {
         self.ask(thread, Command::Suggest(title)).await
     }
 
-    pub async fn pull_request_changed(
-        &self,
-        thread: ThreadId,
-        events: Vec<EventKind>,
-        news: String,
-        fails: bool,
-    ) -> Result<()> {
-        let item = NewItem {
-            id: Id::OfItsLine("pr"),
-            body: Body::PullRequest {
-                news: news.clone(),
-                fails,
-            },
-            starts: fails,
-        };
-        self.ask(thread, Command::Tell { events, item, news }).await
+    pub fn pull_request(&self, thread: ThreadId) -> Result<Option<ItsPullRequest>> {
+        Ok(self.shared.store.with(|store| store.pull_request(thread))?)
+    }
+
+    pub fn knows_pull_request(&self, thread: ThreadId, pr: &PrDetail) -> Result<bool> {
+        let its = self.pull_request(thread)?;
+        let known = its.as_ref().map(|its| &its.known);
+        Ok(is_known(pr, known, &self.summary(thread)?))
+    }
+
+    pub async fn pull_request_changed(&self, thread: ThreadId, pr: PrDetail) -> Result<()> {
+        let news = Box::new(PrNews::Changed(pr));
+        self.ask(thread, Command::PullRequest(news)).await
+    }
+
+    pub fn untold_failure(&self, thread: ThreadId) -> Result<Option<PrDetail>> {
+        Ok(untold_failure(
+            self.pull_request(thread)?,
+            &self.summary(thread)?,
+        ))
+    }
+
+    pub async fn gave_up_on_checks(&self, thread: ThreadId, pr: PrDetail) -> Result<()> {
+        let news = Box::new(PrNews::GaveUpOn(pr));
+        self.ask(thread, Command::PullRequest(news)).await
     }
 
     pub fn put_news(&self, finished: Finished, work: Option<String>) -> Result<()> {

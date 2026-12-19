@@ -7,32 +7,16 @@ use crate::{
     worker::WorkerError,
     worktree::{self, Toward, Worktree},
 };
-use meh_link::{
-    answer::Failure,
-    api::{Report, Why, ask},
-};
+use meh_link::{answer::Failure, api::ask};
 use meh_proto::{
-    event::{Awaited, Checks, EventKind},
     id::ThreadId,
     known::Known,
     pr::{NewPr, PrChange, PrDetail, PrId, github_repository},
-    thread::{Doing, Summary},
+    thread::Summary,
 };
 use std::{path::Path, time::Duration};
 
 const RECENT: Duration = Duration::from_secs(60);
-
-fn key(thread: ThreadId) -> String {
-    format!("pr/{thread}")
-}
-
-fn told(thread: ThreadId) -> String {
-    format!("pr-failure-told/{thread}")
-}
-
-fn failing(pr: &PrDetail) -> bool {
-    pr.is_open() && pr.checks_state() == Checks::Failing
-}
 
 fn pr_of(summary: &Summary) -> Option<PrId> {
     PrId::of_url(&summary.pr.as_ref()?.url)
@@ -40,10 +24,8 @@ fn pr_of(summary: &Summary) -> Option<PrId> {
 
 impl Desk {
     pub fn known_pr(&self, thread: ThreadId) -> Option<PrDetail> {
-        self.worker()
-            .setting::<Option<PrDetail>>(&key(thread))
-            .ok()
-            .flatten()
+        let its = self.worker().pull_request(thread).ok().flatten();
+        its.map(|its| its.known)
     }
 
     pub fn is_on_github(&self, thread: ThreadId) -> bool {
@@ -163,138 +145,29 @@ impl Desk {
     }
 
     pub async fn heard(&self, thread: ThreadId, pr: &PrDetail) -> Result<(), WorkerError> {
-        let old = self.known_pr(thread);
-        let before = self.worker().summary(thread)?;
-        let is_logged = before.pr.as_ref() == Some(&pr.short());
-        if old.as_ref() == Some(pr) && is_logged {
+        let worker = self.worker();
+        if worker.knows_pull_request(thread, pr)? {
             return Ok(());
         }
-        self.worker().set_setting(&key(thread), pr)?;
-        if !failing(pr) {
-            self.worker().set_setting(&told(thread), &None::<String>)?;
-        }
-        let news = pr.news(old.as_ref());
-        let silently = (news.is_empty() && !is_logged).then(String::new);
-        let changed = news.iter().cloned().chain(silently).map(|note| {
-            let pr = pr.short();
-            EventKind::PrChanged { pr, note }
-        });
-        let changed: Vec<_> = changed.collect();
-        let (Some(old), false) = (old, news.is_empty()) else {
-            for changed in changed {
-                self.worker().record(thread, changed).await?;
-            }
-            return Ok(());
-        };
-        let news = news.join(" ");
-        let waits = before.waits;
-        let hears_reviews = waits.iter().any(|wait| wait.what == Awaited::Review);
-        let asks_you = pr.is_open()
-            && pr.asks_for_changes_since(&old)
-            && !hears_reviews
-            && before.archived.is_none();
-        let checks = pr.has_new_results_since(&old);
-        let is_awaited = waits.iter().any(|wait| match wait.what {
-            Awaited::Checks => checks,
-            Awaited::Review => !checks,
-            _ => false,
-        });
-        if is_awaited {
-            for changed in changed {
-                self.worker().record(thread, changed).await?;
-            }
-        } else {
-            let fails = failing(pr) && (checks || !failing(&old));
-            let worker = self.worker();
-            worker
-                .pull_request_changed(thread, changed, news.clone(), fails)
-                .await?;
-        }
-        if asks_you {
-            self.tell_you(thread, news).await?;
-        }
-        Ok(())
-    }
-
-    async fn tell_you(&self, thread: ThreadId, text: String) -> Result<(), WorkerError> {
-        self.worker().unread_because(thread, text.clone()).await?;
-        let why = Why::Failed;
-        self.report(Report::Alert { thread, why, text });
-        Ok(())
-    }
-
-    fn untold_failure(&self, thread: ThreadId) -> Result<Option<PrDetail>, WorkerError> {
-        let summary = self.worker().summary(thread)?;
-        if !has_given_up(&summary) {
-            return Ok(None);
-        }
-        let told: Option<String> = self.worker().setting(&told(thread))?;
-        let pr = self.known_pr(thread).filter(failing);
-        Ok(pr.filter(|pr| told.as_ref() != Some(&pr.head)))
+        worker.pull_request_changed(thread, pr.clone()).await
     }
 
     pub async fn tell_if_checks_still_fail(&self, thread: ThreadId) -> Result<(), WorkerError> {
-        let Some(pr) = self.untold_failure(thread)? else {
+        let worker = self.worker();
+        let Some(pr) = worker.untold_failure(thread)? else {
             return Ok(());
         };
         let looked = self.pr_at_most(thread, Duration::ZERO).await;
         log_error("couldn't check a pull request after a turn", looked);
-        let now = self.untold_failure(thread)?;
+        let now = worker.untold_failure(thread)?;
         let Some(pr) = now.filter(|now| !now.has_new_results_since(&pr)) else {
             return Ok(());
         };
-        let tree = self.worker().local(thread)?.worktree;
+        let tree = worker.local(thread)?.worktree;
         let is_on_its_way = worktree::pushed(&tree, &pr.branch).is_some_and(|sent| sent != pr.head);
         if is_on_its_way {
             return Ok(());
         }
-        self.worker().set_setting(&told(thread), &Some(&pr.head))?;
-        let failed = pr.failed_checks().join(", ");
-        let text = format!("Checks still fail on #{}: {failed}.", pr.number);
-        self.tell_you(thread, text).await
-    }
-}
-
-fn has_given_up(summary: &Summary) -> bool {
-    summary.now().doing == Doing::Over
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn given_up(change: serde_json::Value) -> bool {
-        let mut summary = json!({
-            "seq": 1, "title": "t", "profile": meh_proto::id::ProfileId::made_at(1),
-            "choice": {"model": "m", "effort": null}, "parent": null, "running": false,
-            "question": null, "waiting_since_ms": null, "paused_until_ms": null,
-            "auto_resume": false, "failed": false, "pr": null, "last_active_ms": 1,
-            "usage": meh_proto::event::Usage::default(),
-        });
-        let changes = change.as_object().unwrap().clone();
-        summary.as_object_mut().unwrap().extend(changes);
-        has_given_up(&serde_json::from_value(summary).unwrap())
-    }
-
-    #[test]
-    fn an_agent_has_given_up_on_checks_only_when_nothing_more_can_come() {
-        assert!(given_up(json!({})));
-        assert!(given_up(json!({"failed": true})));
-        let task = json!([{"id": "b", "subject": "Run the tests"}]);
-        let waits = json!([{"id": meh_proto::id::WaitId::made_at(1), "for": {"what": "checks"}, "text": "checks", "until_ms": 9}]);
-        for may_go_on in [
-            json!({"running": true}),
-            json!({"due": true}),
-            json!({"background": task}),
-            json!({"waits": waits}),
-            json!({"wake_ups": [{"id": "c", "at_ms": 9}]}),
-            json!({"sign_in": "Sign in"}),
-            json!({"paused_until_ms": 9}),
-            json!({"question": meh_proto::id::QuestionId::made_at(1)}),
-            json!({"archived": "by_hand"}),
-        ] {
-            assert!(!given_up(may_go_on.clone()), "{may_go_on}");
-        }
+        worker.gave_up_on_checks(thread, pr).await
     }
 }

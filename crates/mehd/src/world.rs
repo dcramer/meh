@@ -1,5 +1,6 @@
 mod crashes;
 mod news;
+mod pull_requests;
 mod starts;
 mod updates;
 

@@ -275,10 +275,10 @@ async fn a_thread_woken_in_line_is_about_to_start_for_other_devices_too() {
     let is_over = |its: &Summary| its.seq > 2 && !its.goes_on_by_itself();
     meh_testing::until(known, |its| its.as_ref().is_some_and(is_over)).await;
     assert!(worker.hold_turns());
-    worker
-        .pull_request_changed(thread, vec![], "The checks failed.".into(), true)
-        .await
-        .unwrap();
+    for state in [CheckState::Passed, CheckState::Failed] {
+        let pr = pull_request(state);
+        worker.pull_request_changed(thread, pr).await.unwrap();
+    }
     worker.settled().await;
     assert!(worker.summary(thread).unwrap().goes_on_by_itself());
     let goes_on = |its: &Option<Summary>| its.as_ref().unwrap().goes_on_by_itself();

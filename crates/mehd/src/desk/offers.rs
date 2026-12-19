@@ -10,6 +10,7 @@ use meh_proto::{
     extension::Notes,
     id::{DeviceId, QuestionId, SuggestionId, ThreadId},
 };
+use std::{fmt::Display, str::FromStr};
 
 impl Desk {
     pub(super) async fn answer_question(
@@ -53,6 +54,12 @@ impl Desk {
         let suggestion = suggestion.ok_or_else(|| {
             "that suggestion was already started, dismissed or withdrawn".to_owned()
         })?;
+        if act == SuggestionAct::Here {
+            let text = format!("{}\n\n{}", suggestion.title, suggestion.prompt);
+            let content = vec![Block::text(text)];
+            let sent = worker.send_once(thread, Some(the_same(id)?), content, Some(person));
+            sent.await.map_err(say)?;
+        }
         let end = match act {
             SuggestionAct::Start => {
                 let (new, title) = (the_same(id)?, &suggestion.title);
@@ -63,14 +70,7 @@ impl Desk {
             SuggestionAct::Here => SuggestionEnd::Here,
             SuggestionAct::Dismiss => SuggestionEnd::Dismissed,
         };
-        worker.end_suggestion(thread, id, end).await.map_err(say)?;
-        if act == SuggestionAct::Here {
-            let text = format!("{}\n\n{}", suggestion.title, suggestion.prompt);
-            let content = vec![Block::text(text)];
-            let sent = worker.send(thread, content, Some(person)).await;
-            sent.map_err(say)?;
-        }
-        Ok(())
+        worker.end_suggestion(thread, id, end).await.map_err(say)
     }
 
     async fn split_off(
@@ -98,6 +98,6 @@ impl Desk {
     }
 }
 
-fn the_same(id: impl ToString) -> Result<ThreadId, String> {
+fn the_same<Id: FromStr<Err: Display>>(id: impl ToString) -> Result<Id, String> {
     id.to_string().parse().map_err(say)
 }

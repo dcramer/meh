@@ -4,16 +4,18 @@ use crate::{
     store::inbox::Seen,
     tools::{find, state, work},
     words::say,
-    worker::{Over, Update, WorkerError},
+    worker::{
+        Over, Update, WorkerError,
+        pull_requests::{over_checks, over_review},
+    },
 };
 use meh_link::{
     answer::{Failure, FailureKind},
     api::Listed,
 };
 use meh_proto::{
-    event::{Awaited, Checks, EventKind, PrState, Wait, WaitEnd},
+    event::{Awaited, EventKind, Wait, WaitEnd},
     id::{ThreadId, WaitId},
-    pr::PrDetail,
     thread::{Mark, Summary, WaitsForYou},
 };
 use serde::Deserialize;
@@ -26,7 +28,6 @@ use tokio::sync::broadcast::{Receiver, error::RecvError};
 const USUAL_MINUTES: f64 = 60.0;
 const MOST_MINUTES: f64 = 24.0 * 60.0;
 const LOOK: Duration = Duration::from_secs(3);
-const NO_CHECKS_MS: u64 = 90_000;
 
 #[derive(Deserialize)]
 pub struct WaitFor {
@@ -64,10 +65,6 @@ impl Outcome {
 
 type Found = BTreeMap<ThreadId, Listed>;
 
-fn before(wait: WaitId) -> String {
-    format!("wait/{wait}")
-}
-
 fn settled(found: &Found, asked: &BTreeSet<ThreadId>) -> bool {
     let goes_on = |listed: &Listed| listed.summary.goes_on_by_itself();
     found.iter().any(|(thread, listed)| {
@@ -103,32 +100,8 @@ fn quoted(titles: &[&str]) -> String {
     }
 }
 
-fn over_checks(pr: &PrDetail, since_ms: u64, now_ms: u64) -> Option<String> {
-    let number = pr.number;
-    match pr.state {
-        PrState::Merged => return Some(format!("#{number} was merged.")),
-        PrState::Closed => return Some(format!("#{number} was closed without merging.")),
-        PrState::Draft | PrState::Open => {}
-    }
-    match pr.checks_state() {
-        Checks::Pending => None,
-        Checks::None if now_ms < since_ms + NO_CHECKS_MS => None,
-        Checks::None => Some(format!("#{number} has no checks.")),
-        Checks::Passing | Checks::Failing => {
-            let mut old = pr.clone();
-            old.checks.clear();
-            Some(pr.news(Some(&old)).join(" "))
-        }
-    }
-}
-
-fn over_review(pr: &PrDetail, before: &PrDetail) -> Option<String> {
-    let mut old = pr.clone();
-    old.state = before.state;
-    old.reviews.clone_from(&before.reviews);
-    old.comments.clone_from(&before.comments);
-    let news = pr.news(Some(&old));
-    (!news.is_empty()).then(|| news.join(" "))
+fn end_your_turn(text: &str) -> String {
+    format!("Waiting for {text}. End your turn now: what happens comes as your next message.")
 }
 
 impl Desk {
@@ -158,30 +131,31 @@ impl Desk {
                 (Awaited::Threads { threads: ids }, quoted(&titles))
             }
             What::Checks | What::Review => {
-                let pr = self.worker().summary(thread).map_err(say)?.pr;
-                let number = pr.ok_or("this thread has no pull request")?.number;
+                let before = self.worker().summary(thread).map_err(say)?;
+                let number = before.pr.ok_or("this thread has no pull request")?.number;
                 let pr = self.pr_at_most(thread, Duration::ZERO).await?;
                 let pr = pr.ok_or("this thread has no pull request")?.is;
-                if wait.what == What::Checks {
-                    if let Some(over) = over_checks(&pr, now, now) {
-                        return Ok(over);
-                    }
-                    (Awaited::Checks, format!("checks on #{number}"))
-                } else {
-                    let waits = self.worker().summary(thread).map_err(say)?.waits;
-                    let since = self.waited_since(&waits, &pr).unwrap_or(pr);
-                    let saved = self.worker().set_setting(&before(id), &since);
-                    saved.map_err(say)?;
-                    (Awaited::Review, format!("a review of #{number}"))
+                let (awaited, text) = match wait.what {
+                    What::Checks => (Awaited::Checks, format!("checks on #{number}")),
+                    _ => (Awaited::Review, format!("a review of #{number}")),
+                };
+                let waits = |waits: &[Wait]| waits.iter().any(|its| its.what == awaited);
+                let now_waits = self.worker().summary(thread).map_err(say)?.waits;
+                if waits(&before.waits) && !waits(&now_waits) {
+                    return Ok(end_your_turn(&text));
                 }
+                if wait.what == What::Checks
+                    && let Some(over) = over_checks(&pr, now, now)
+                {
+                    return Ok(over);
+                }
+                (awaited, text)
             }
             What::Time if minutes < 1.5 => (Awaited::Time, "a minute".to_owned()),
             What::Time => (Awaited::Time, format!("{} minutes", minutes.round())),
         };
         let until_ms = now + (minutes * 60_000.0) as u64;
-        let ends = format!(
-            "Waiting for {text}. End your turn now: what happens comes as your next message."
-        );
+        let ends = end_your_turn(&text);
         let wait = Wait {
             id,
             what,
@@ -190,13 +164,6 @@ impl Desk {
         };
         self.worker().wait(thread, wait).await.map_err(say)?;
         Ok(ends)
-    }
-
-    fn waited_since(&self, waits: &[Wait], pr: &PrDetail) -> Option<PrDetail> {
-        let mut reviews = waits.iter().filter(|wait| wait.what == Awaited::Review);
-        let old = before(reviews.next()?.id);
-        let old = self.worker().setting::<Option<PrDetail>>(&old);
-        old.ok()?.filter(|old| old.url == pr.url)
     }
 
     async fn look(&self, own: ThreadId, threads: &[ThreadId]) -> Result<Found, Failure> {
@@ -272,8 +239,8 @@ impl Desk {
                 over_checks(&pr, wait.id.created_ms(), now).map(Outcome::new)
             }
             Awaited::Review => {
-                let old = self.worker().setting::<Option<PrDetail>>(&before(wait.id));
-                over_review(&self.known_pr(thread)?, &old.ok()??).map(Outcome::new)
+                let its = self.worker().pull_request(thread).ok()??;
+                over_review(&its.known, &its.before_review?).map(Outcome::new)
             }
             Awaited::Time => {
                 let said = format!("{} passed.", capital(&wait.text));
@@ -291,20 +258,12 @@ impl Desk {
                 let now = now_ms();
                 let what = &wait.text;
                 if let Some(outcome) = self.outcome(thread, wait, now).await {
-                    let Outcome {
-                        note,
-                        detail,
-                        covers,
-                    } = outcome;
-                    let detail = format!("You were waiting for {what}.\n{detail}");
-                    let (id, end) = (wait.id, WaitEnd::Happened);
-                    over.push(Over {
-                        id,
-                        end,
-                        note,
-                        detail,
-                        covers,
-                    });
+                    over.push(Over::happened(
+                        wait,
+                        outcome.note,
+                        &outcome.detail,
+                        outcome.covers,
+                    ));
                     continue;
                 }
                 if now >= wait.until_ms {
@@ -400,7 +359,6 @@ mod tests {
     use meh_proto::{
         event::{Event, ModelChoice},
         id::{ProfileId, ProjectId},
-        pr::{Check, CheckState, MergeMethod, Mergeable, Review, Verdict},
     };
 
     #[tokio::test]
@@ -429,62 +387,5 @@ mod tests {
         });
         drop(updates);
         assert!(changed(&mut heard).await);
-    }
-
-    fn pr(checks: &[CheckState]) -> PrDetail {
-        let check = |(at, state): (usize, &CheckState)| Check {
-            name: format!("check {at}"),
-            state: *state,
-            url: None,
-        };
-        PrDetail {
-            node: String::new(),
-            number: 482,
-            url: String::new(),
-            title: String::new(),
-            branch: String::new(),
-            state: PrState::Open,
-            checks: checks.iter().enumerate().map(check).collect(),
-            reviews: vec![],
-            comments: vec![],
-            mergeable: Mergeable::Yes,
-            changes_requested: false,
-            size: None,
-            yours: true,
-            head: String::new(),
-            merges_by: MergeMethod::Merge,
-            from: "acme/api".into(),
-        }
-    }
-
-    #[test]
-    fn checks_are_over_when_they_say_so_or_never_come() {
-        use CheckState::{Failed, Passed, Running};
-        let over = |checks: &[CheckState], after| over_checks(&pr(checks), 0, after);
-        assert_eq!(over(&[Passed, Running], NO_CHECKS_MS), None);
-        assert_eq!(over(&[Passed, Passed], 1).unwrap(), "Both checks passed.");
-        assert_eq!(
-            over(&[Passed, Failed], 1).unwrap(),
-            "Checks failed: check 1."
-        );
-        assert_eq!(over(&[], 1), None, "GitHub may not know them yet");
-        assert_eq!(over(&[], NO_CHECKS_MS).unwrap(), "#482 has no checks.");
-        let mut merged = pr(&[Running]);
-        merged.state = PrState::Merged;
-        assert_eq!(over_checks(&merged, 0, 1).unwrap(), "#482 was merged.");
-    }
-
-    #[test]
-    fn only_a_review_or_comment_ends_a_wait_for_one() {
-        let before = pr(&[CheckState::Running]);
-        let mut now = pr(&[CheckState::Passed]);
-        assert_eq!(over_review(&now, &before), None);
-        now.reviews.push(Review {
-            id: "1".into(),
-            author: "maria".into(),
-            verdict: Verdict::Approved,
-            body: String::new(),
-        });
-        assert_eq!(over_review(&now, &before).unwrap(), "maria approved #482.");
     }
 }

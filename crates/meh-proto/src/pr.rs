@@ -260,6 +260,10 @@ impl PrDetail {
         }
     }
 
+    pub fn is_the_same_as(&self, other: &Self) -> bool {
+        self.url == other.url || (!self.node.is_empty() && self.node == other.node)
+    }
+
     pub fn is_open(&self) -> bool {
         matches!(self.state, PrState::Draft | PrState::Open)
     }
@@ -373,6 +377,19 @@ mod tests {
             merges_by: MergeMethod::Merge,
             from: "acme/api".into(),
         }
+    }
+
+    #[test]
+    fn a_pull_request_stays_the_same_when_its_repository_is_renamed() {
+        let at = |node: &str, repository: &str| PrDetail {
+            node: node.into(),
+            url: format!("https://github.com/acme/{repository}/pull/482"),
+            ..pr()
+        };
+        assert!(at("N1", "api").is_the_same_as(&at("N1", "backend")));
+        assert!(at("", "api").is_the_same_as(&at("N1", "api")));
+        assert!(!at("", "api").is_the_same_as(&at("", "backend")));
+        assert!(!at("N1", "api").is_the_same_as(&at("N2", "backend")));
     }
 
     #[test]
