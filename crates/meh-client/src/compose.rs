@@ -1,6 +1,9 @@
-use crate::words::Room;
+use crate::{
+    outbox::{To, Unsent},
+    words::Room,
+};
 use meh_link::{
-    api::{Index, Whose, WorkerInfo},
+    api::{Index, Whose, WorkerInfo, agents},
     place::{self, Presence, presence},
     recent,
     shared::{State, Where},
@@ -8,7 +11,7 @@ use meh_link::{
 use meh_proto::{
     event::ModelChoice,
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
-    profile::{Harness, Model},
+    profile::Harness,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,6 +35,7 @@ pub fn without(words: &str, typed: &str) -> String {
 pub struct Start {
     pub on: Option<Where>,
     pub profile: Option<ProfileId>,
+    pub model: Option<ModelChoice>,
     pub picked: Picked,
 }
 
@@ -73,8 +77,25 @@ impl Start {
         Self {
             on,
             profile,
+            model: None,
             picked: Picked::default(),
         }
+    }
+
+    pub fn again(unsent: &Unsent) -> Option<Self> {
+        let To::NewThread(start) = &unsent.to else {
+            return None;
+        };
+        let on = unsent.chosen.clone().unwrap_or_else(|| start.on.clone());
+        Some(Self {
+            on: Some(on),
+            profile: Some(start.profile),
+            model: Some(start.choice.clone()),
+            picked: Picked {
+                on: true,
+                profile: true,
+            },
+        })
     }
 
     pub fn pick_place(&mut self, on: Where) {
@@ -83,8 +104,28 @@ impl Start {
     }
 
     pub fn pick_profile(&mut self, profile: ProfileId) {
+        if self.profile != Some(profile) {
+            self.model = None;
+        }
         self.profile = Some(profile);
         self.picked.profile = true;
+    }
+
+    pub fn pick_model(&mut self, choice: ModelChoice) {
+        self.model = Some(choice);
+    }
+
+    pub fn offered(&self, index: &Index, project: ProjectId) -> Vec<agents::Offered> {
+        let on = self.on.as_ref().unwrap_or(&Where::Anywhere);
+        let of = |profile| agents::offered(index, project, profile, on);
+        self.profile.map_or(vec![], of)
+    }
+
+    pub fn choice(&self, index: &Index, project: ProjectId) -> Option<ModelChoice> {
+        let profile = self.profile?;
+        let on = self.on.as_ref().unwrap_or(&Where::Anywhere);
+        let usual = || agents::usual(index, project, profile, on);
+        Some(self.model.clone().unwrap_or_else(usual))
     }
 
     pub fn for_project(&self, index: &Index, project: ProjectId, last: Option<&Where>) -> Self {
@@ -99,6 +140,9 @@ impl Start {
             if may.any(|id| place::can_have(index, id, project).is_ok()) {
                 start.pick_place(on);
             }
+        }
+        if start.profile == self.profile {
+            start.model.clone_from(&self.model);
         }
         start
     }
@@ -118,6 +162,9 @@ impl Start {
         }
         self.on = self.on.take().or(usual.on);
         self.profile = self.profile.or(usual.profile);
+        if self.profile != before.profile {
+            self.model = None;
+        }
         *self != before
     }
 
@@ -146,8 +193,10 @@ impl Start {
         if let Where::Computer { id } = on {
             return Some(*id);
         }
-        let picked = self.profile.and_then(|profile| {
-            place::pick_or_wait_for_a_sign_in(index, project, profile, None, on).ok()
+        let choice = self.choice(index, project);
+        let picked = self.profile.zip(choice).and_then(|(profile, choice)| {
+            let model = Some(&*choice.model);
+            place::pick_or_wait_for_a_sign_in(index, project, profile, model, on).ok()
         });
         picked.or_else(|| place::sign_in_at(index, project, on))
     }
@@ -227,26 +276,6 @@ pub fn name(index: &Index, id: DeviceId) -> String {
         .devices
         .get(&id)
         .map_or_else(|| "A device".to_owned(), |device| device.name.clone())
-}
-
-pub fn choice(
-    index: &Index,
-    project: ProjectId,
-    profile: ProfileId,
-    models: &[Model],
-) -> ModelChoice {
-    let has = |id: &str| models.is_empty() || models.iter().any(|model| model.id == id);
-    let last = recent::choice(index, project, profile);
-    last.filter(|choice| has(&choice.model)).unwrap_or_else(|| {
-        let model = models
-            .iter()
-            .find(|model| model.is_default)
-            .or(models.first());
-        ModelChoice {
-            model: model.map_or_else(|| "default".into(), |model| model.id.clone()),
-            effort: model.and_then(|model| model.default_effort.clone()),
-        }
-    })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -457,7 +486,9 @@ pub fn notice(index: &Index, project: ProjectId, start: &Start) -> Option<String
     let info = worker.and_then(|worker| index.workers.get(&worker));
     let computer = worker.map(|worker| name(index, worker)).unwrap_or_default();
     if let Some(profile) = start.profile {
-        let refused = place::pick(index, project, profile, None, on).err();
+        let choice = start.choice(index, project);
+        let model = choice.as_ref().map(|choice| &*choice.model);
+        let refused = place::pick(index, project, profile, model, on).err();
         let about_its_agent = worker
             .filter(|id| place::runs(index, *id, project).is_ok())
             .filter(|id| place::can_have(index, *id, project).is_ok())
@@ -602,7 +633,10 @@ pub fn is_signed_in_at(index: &Index, project: ProjectId, profile: ProfileId, on
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sidebar::tests::Bench;
+    use crate::{
+        models::tests::{chosen, model},
+        sidebar::tests::Bench,
+    };
     use meh_link::{
         api::{AgentFailure, WorkerInfo},
         keys::DeviceKey,
@@ -1261,34 +1295,62 @@ mod tests {
     }
 
     #[test]
-    fn the_model_is_the_last_one_you_used_then_the_agents_own() {
+    fn a_picked_model_is_never_swapped_and_goes_with_its_profile() {
         let mut bench = Bench::new();
+        bench.index.workers.clear();
         bench.index.threads.clear();
-        let (project, id) = (bench.project, add_profile(&mut bench, 1, "a"));
-        let model = |id: &str, is_default| Model {
-            id: id.into(),
-            name: id.into(),
-            description: String::new(),
-            efforts: vec!["high".into()],
-            default_effort: Some("high".into()),
-            is_default,
-            is_older: false,
+        let [a, b] = [1, 2].map(|n| add_profile(&mut bench, n, &format!("p{n}")));
+        let info = WorkerInfo {
+            online: true,
+            projects: [bench.project].into(),
+            profiles: [a, b].into(),
+            ..WorkerInfo::default()
         };
-        let both = [model("a", false), model("b", true)];
-        let of = |bench: &Bench, models| choice(&bench.index, project, id, models);
-        assert_eq!(of(&bench, &both).model, "b");
-        assert_eq!(of(&bench, &[]).model, "default");
+        let [atlas, lab] =
+            ["atlas", "lab"].map(|name| add_computer(&mut bench, name, info.clone()));
+        let project = bench.project;
+        let at = |id| Where::Computer { id };
+        let mut start = Start {
+            on: Some(at(atlas)),
+            profile: Some(a),
+            ..Start::default()
+        };
+        let of = |start: &Start, bench: &Bench| start.choice(&bench.index, project).unwrap().model;
+        assert_eq!(of(&start, &bench), agents::EVERY_DEVICE_TAKES);
+        start.pick_model(chosen("early", None));
+        assert_eq!(of(&start, &bench), "early", "nobody says what there is");
 
-        let worker = bench.worker;
-        started(&mut bench, project, id, worker);
-        let last = ModelChoice {
-            model: "a".into(),
-            effort: None,
+        let mut usual = model("Opus");
+        usual.model.is_default = true;
+        let early = agents::Offered {
+            only_on: Some([lab].into()),
+            ..model("Early")
         };
-        let listed = bench.index.threads.values_mut().next().unwrap();
-        listed.summary.choice = last.clone();
-        assert_eq!(of(&bench, &both), last);
-        assert_eq!(of(&bench, &both[1..]).model, "b", "the agent dropped it");
+        let models = agents::ModelsOf {
+            said_by: [atlas, lab].into(),
+            all: vec![usual, early],
+        };
+        bench.index.models.insert(a, models);
+        let isnt_there = Some("Early isn't on atlas yet.");
+        let said = |start: &Start, bench: &Bench| notice(&bench.index, project, start);
+        assert_eq!(of(&start, &bench), "early");
+        assert_eq!(said(&start, &bench).as_deref(), isnt_there);
+        start.pick_place(at(lab));
+        assert_eq!(said(&start, &bench), None);
+        start.pick_place(Where::Anywhere);
+        assert_eq!(start.worker(&bench.index, project), Some(lab));
+        assert_eq!(said(&start, &bench), None);
+        bench.index.workers.get_mut(&lab).unwrap().online = false;
+        assert_eq!(said(&start, &bench).as_deref(), isnt_there);
+
+        assert_eq!(
+            of(&start.for_project(&bench.index, project, None), &bench),
+            "early"
+        );
+        start.pick_profile(a);
+        assert_eq!(start.model, Some(chosen("early", None)));
+        start.pick_profile(b);
+        assert_eq!(start.model, None);
     }
 
     #[test]

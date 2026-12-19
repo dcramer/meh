@@ -9,11 +9,16 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     compose::{self, Place},
-    harness, limits, models, usage,
+    harness, limits,
+    models::{Effort, Menu, NOT_LISTED_YET, Offer},
+    usage,
     words::{self, Room},
 };
-use meh_link::{api::ThreadCommand, shared::Where};
-use meh_proto::{event::ModelChoice, profile::Model};
+use meh_link::{
+    api::{ThreadCommand, agents},
+    shared::Where,
+};
+use meh_proto::event::ModelChoice;
 
 impl Shell {
     pub fn project_lines(&self, cx: &App) -> Vec<Line> {
@@ -75,10 +80,9 @@ impl Shell {
                 Some(why) => base.refused(why),
                 None => Line {
                     detail: place.about,
-                    then: Some(then(move |shell, window, cx| {
+                    then: Some(then(move |shell, _, cx| {
                         shell.composer.start.pick_place(on.clone());
-                        shell.composer.choice = None;
-                        shell.ask_for_models(window, cx);
+                        cx.notify();
                     })),
                     ..base
                 },
@@ -203,44 +207,42 @@ impl Shell {
         let (Some(profile), Some(choice)) = (self.profile(cx), self.choice(cx)) else {
             return vec![];
         };
-        let all = self.models_of(profile);
-        if all.is_empty() {
-            let words = "The agent hasn't listed its models yet.";
-            return vec![Line::note(words)];
-        }
-        let quotas = &self.hub.read(cx).index.quotas;
-        let readings = quotas.get(&profile).map_or(&[][..], |readings| readings);
+        let index = &self.hub.read(cx).index;
+        let offered = match self.at {
+            At::Thread(thread) => index.threads.get(&thread).map_or(vec![], |listed| {
+                agents::offered_on(index, listed.worker, profile)
+            }),
+            At::New(Some(project)) => self.composer.start.offered(index, project),
+            _ => vec![],
+        };
         let now = meh_client::now_ms();
-        let line = |model: &Model| {
-            let room = Room::of_model(model, readings, now);
-            let new = model.clone();
-            Line {
-                about: model.description.replace(" · ", ". "),
-                right: room.say(now),
-                off: room.is_out(),
-                on: model.id == choice.model,
-                ..Line::new(model.name.clone(), move |shell, _, cx| {
-                    shell.switch_model(&new, cx)
-                })
-            }
-        };
-        let (front, more) = models::up_front_and_more(all);
-        let numbered = |(at, model)| Line {
-            key: ('1'..='9').nth(at),
-            ..line(model)
-        };
-        let mut lines: Vec<_> = front.into_iter().enumerate().map(numbered).collect();
-        let chosen = all.iter().find(|model| model.id == choice.model);
-        if let Some(model) = chosen.filter(|model| !model.efforts.is_empty()) {
-            lines.push(Line::default());
-            lines.push(effort_line(model, choice.effort.as_ref()));
+        let menu = Menu::of(index, offered, profile, &choice, now);
+        if menu.is_empty() {
+            return vec![Line::note(NOT_LISTED_YET)];
         }
-        if !more.is_empty() {
+        let line = |offer: Offer| Line {
+            about: offer.model.description.replace(" · ", ". "),
+            right: offer.aside(now),
+            off: offer.room.is_out(),
+            on: offer.is_chosen,
+            ..Line::new(offer.model.name.clone(), move |shell, _, cx| {
+                shell.switch_model(&offer, cx)
+            })
+        };
+        let front = menu.front.into_iter().enumerate();
+        let numbered = front.map(|(at, offer)| Line {
+            key: ('1'..='9').nth(at),
+            ..line(offer)
+        });
+        let mut lines: Vec<_> = numbered.collect();
+        if !menu.efforts.is_empty() {
             lines.push(Line::default());
-            lines.push(Line::opens(
-                "More models",
-                more.into_iter().map(line).collect(),
-            ));
+            lines.push(effort_line(menu.efforts));
+        }
+        if !menu.more.is_empty() {
+            let more = menu.more.into_iter().map(line).collect();
+            lines.push(Line::default());
+            lines.push(Line::opens("More models", more));
         }
         lines
     }
@@ -284,14 +286,11 @@ impl Shell {
         Some(notes.into_any_element())
     }
 
-    fn switch_model(&mut self, new: &Model, cx: &mut Context<Self>) {
-        let was = self.choice(cx).and_then(|choice| choice.effort);
-        let effort = new.effort(was.as_deref());
-        if let Some(words) = effort_changed(new, was.as_deref(), effort.as_deref()) {
+    fn switch_model(&mut self, to: &Offer, cx: &mut Context<Self>) {
+        if let Some(words) = to.effort_changed() {
             self.cant(words, cx);
         }
-        let model = new.id.clone();
-        self.choose_model(ModelChoice { model, effort }, cx);
+        self.choose_model(to.choice.clone(), cx);
     }
 
     fn choose_model(&mut self, choice: ModelChoice, cx: &mut Context<Self>) {
@@ -301,123 +300,28 @@ impl Shell {
                     self.tell(thread, ThreadCommand::Choose { choice }, cx);
                 }
             }
-            At::New(_) => self.composer.choice = Some(choice),
+            At::New(_) => self.composer.start.pick_model(choice),
             _ => {}
         }
         cx.notify();
     }
 }
 
-fn effort_changed(model: &Model, was: Option<&str>, now: Option<&str>) -> Option<String> {
-    let was = was.filter(|was| Some(*was) != now && !model.efforts.is_empty())?;
-    let now = now.map_or_else(
-        || "its default".to_owned(),
-        |now| words::effort_name(now).to_lowercase(),
-    );
-    Some(format!(
-        "{} has no {} effort, so it's on {now}.",
-        model.name,
-        words::effort_name(was).to_lowercase(),
-    ))
-}
-
-fn effort_line(model: &Model, chosen: Option<&String>) -> Line {
-    let usual = model.default_effort.as_ref();
-    let now = chosen.or(usual);
-    let level = |name: String, effort: Option<&String>| {
-        let choice = ModelChoice {
-            model: model.id.clone(),
-            effort: effort.cloned(),
-        };
-        Line {
-            on: effort == now,
-            ..Line::new(name, move |shell, _, cx| {
-                shell.choose_model(choice.clone(), cx)
-            })
-        }
+fn effort_line(efforts: Vec<Effort>) -> Line {
+    let level = |effort: Effort| Line {
+        on: effort.is_chosen,
+        right: if effort.is_usual { "Default" } else { "" }.into(),
+        ..Line::new(effort.name, move |shell, _, cx| {
+            shell.choose_model(effort.choice.clone(), cx)
+        })
     };
-    let mut levels = vec![Line::note(
-        "Higher effort is more thorough, but it's slower and uses more.",
-    )];
-    if usual.is_none() {
-        levels.push(level("Default".into(), None));
-    }
-    levels.extend(model.efforts.iter().map(|effort| {
-        let is_usual = usual == Some(effort);
-        Line {
-            right: if is_usual { "Default" } else { "" }.into(),
-            ..level(words::effort_name(effort), Some(effort))
-        }
-    }));
+    let words = "Higher effort is more thorough, but it's slower and uses more.";
+    let levels = [Line::note(words)].into_iter();
     Line {
         on: false,
-        ..Line::opens("Effort", levels)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::prelude::v1::test;
-
-    fn model(usual: Option<&str>) -> Model {
-        Model {
-            id: "opus".into(),
-            name: "Opus".into(),
-            description: String::new(),
-            efforts: vec!["low".into(), "xhigh".into()],
-            default_effort: usual.map(str::to_owned),
-            is_default: true,
-            is_older: false,
-        }
-    }
-
-    fn levels(line: &Line) -> Vec<(&str, &str, bool)> {
-        let levels = line.inside.iter().filter(|line| line.then.is_some());
-        levels
-            .map(|line| (line.title.as_str(), line.right.as_str(), line.on))
-            .collect()
-    }
-
-    #[test]
-    fn effort_can_go_back_to_what_the_agent_usually_does() {
-        let line = effort_line(&model(None), None);
-        assert_eq!(line.right, "Default");
-        let all = [
-            ("Default", "", true),
-            ("Low", "", false),
-            ("Extra high", "", false),
-        ];
-        assert_eq!(levels(&line), all);
-        let line = effort_line(&model(None), Some(&"xhigh".into()));
-        assert_eq!(line.right, "Extra high");
-    }
-
-    #[test]
-    fn an_effort_the_new_model_lacks_is_never_dropped_quietly() {
-        let says = |model: &Model, was| {
-            let now = model.effort(Some(was));
-            effort_changed(model, Some(was), now.as_deref())
-        };
-        assert_eq!(says(&model(None), "xhigh"), None);
-        assert_eq!(
-            says(&model(None), "max").unwrap(),
-            "Opus has no max effort, so it's on its default."
-        );
-        assert_eq!(
-            says(&model(Some("low")), "max").unwrap(),
-            "Opus has no max effort, so it's on low."
-        );
-        let mut simple = model(None);
-        simple.efforts.clear();
-        assert_eq!(says(&simple, "max"), None, "there's nothing to be on");
-    }
-
-    #[test]
-    fn an_agent_that_says_its_default_has_it_marked() {
-        let line = effort_line(&model(Some("low")), None);
-        assert_eq!(line.right, "Low");
-        let all = [("Low", "Default", true), ("Extra high", "", false)];
-        assert_eq!(levels(&line), all);
+        ..Line::opens(
+            "Effort",
+            levels.chain(efforts.into_iter().map(level)).collect(),
+        )
     }
 }

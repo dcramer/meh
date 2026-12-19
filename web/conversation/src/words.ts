@@ -405,9 +405,20 @@ export function lastOutput(at: number | null, now: number): string {
   return now - at < 60_000 ? "Last output just now" : `Last output ${duration(now - at)} ago`;
 }
 
-export function modelChanged(choice: ModelChoice, names: Names): string {
-  const model = names.models[choice.model] ?? choice.model;
-  return `Switched to ${model}${choice.effort ? `, ${choice.effort} effort` : ""}.`;
+export function modelName(id: string, profile: string, names: Names): string {
+  const named = names.models[profile]?.[id];
+  if (named) return named;
+  if (!id || id === "default") return "Default model";
+  return /^\p{L}+$/u.test(id) ? id[0]!.toUpperCase() + id.slice(1) : id;
+}
+
+function effortName(effort: string): string {
+  return effort === "xhigh" ? "extra high" : effort.replaceAll("_", " ").toLowerCase();
+}
+
+export function modelChanged(choice: ModelChoice, profile: string, names: Names): string {
+  const effort = choice.effort ? `, ${effortName(choice.effort)} effort` : "";
+  return `Switched to ${modelName(choice.model, profile, names)}${effort}.`;
 }
 
 export function pullRequest(pr: PullRequest): string {

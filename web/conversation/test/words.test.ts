@@ -10,7 +10,7 @@ import { MINUTE, finished, log, said, started, step, turnsOf, words, you } from 
 const names: Names = {
   devices: { phone: "your phone" },
   profiles: { p: { agent: "Claude", name: "Work Claude" } },
-  models: { "claude-sonnet-5-5": "Sonnet" },
+  models: { p: { "claude-sonnet-5-5": "Sonnet" } },
 };
 const at = (hours: number, minutes: number) => new Date(2026, 2, 4, hours, minutes).getTime();
 const today = at(9, 0);
@@ -299,7 +299,11 @@ test("the line under the title says what the thread needs, then what it does", (
 });
 
 test("small sentences", () => {
-  assert.equal(modelChanged({ model: "claude-sonnet-5-5", effort: "medium" }, names), "Switched to Sonnet, medium effort.");
-  assert.equal(modelChanged({ model: "gpt-9" }, names), "Switched to gpt-9.");
+  const switched = (model: string, effort?: string, profile = "p") => modelChanged(effort ? { model, effort } : { model }, profile, names);
+  assert.equal(switched("claude-sonnet-5-5", "medium"), "Switched to Sonnet, medium effort.");
+  assert.equal(switched("claude-sonnet-5-5", "xhigh"), "Switched to Sonnet, extra high effort.");
+  assert.equal(switched("claude-sonnet-5-5", undefined, "home"), "Switched to claude-sonnet-5-5.");
+  assert.equal(switched("opus"), "Switched to Opus.");
+  assert.equal(switched("default"), "Switched to Default model.");
   assert.deepEqual([0, 48_900, 252_000, 3_900_000].map(spent), ["0s", "48s", "4m 12s", "1h 05m"]);
 });

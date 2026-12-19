@@ -1,10 +1,13 @@
-use crate::view;
+use crate::{models, view};
 use meh_client::{
     compose::{self, Start},
     now_ms,
 };
 use meh_link::{api::Index, place, shared::Where};
-use meh_proto::id::{DeviceId, ProfileId, ProjectId};
+use meh_proto::{
+    event::ModelChoice,
+    id::{DeviceId, ProfileId, ProjectId},
+};
 use serde_json::{Value, json};
 
 #[derive(Default)]
@@ -21,6 +24,12 @@ impl Starting {
         self.told = Value::Null;
     }
 
+    pub fn again(&mut self, project: ProjectId, start: Start) {
+        self.start = start;
+        self.project = Some(project);
+        self.told = Value::Null;
+    }
+
     pub fn run_on(&mut self, device: Option<DeviceId>) {
         let on = device.map_or(Where::Anywhere, |id| Where::Computer { id });
         self.start.pick_place(on);
@@ -28,6 +37,10 @@ impl Starting {
 
     pub fn run_as(&mut self, profile: ProfileId) {
         self.start.pick_profile(profile);
+    }
+
+    pub fn use_model(&mut self, choice: ModelChoice) {
+        self.start.pick_model(choice);
     }
 
     pub fn in_project(&self, index: &Index, project: ProjectId) -> Start {
@@ -87,11 +100,17 @@ impl Starting {
                 })
             })
             .collect();
+        let choice = self.start.choice(index, project);
+        let model = profile.zip(choice).map(|(profile, choice)| {
+            let offered = self.start.offered(index, project);
+            models::menu(index, offered, profile, &choice)
+        });
         json!({
             "heard": "start",
             "project": project,
             "places": places,
             "profiles": profiles,
+            "model": model,
             "notice": compose::notice(index, project, &self.start),
         })
     }
@@ -100,8 +119,12 @@ impl Starting {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_client::models::NOT_LISTED_YET;
     use meh_link::{
-        api::WorkerInfo,
+        api::{
+            WorkerInfo,
+            agents::{ModelsOf, Offered},
+        },
         keys::DeviceKey,
         pairing::DeviceKind,
         shared::{Device, Profile, Project},
@@ -196,6 +219,47 @@ mod tests {
         starting.run_on(None);
         let said = starting.news(&bench.index).expect("it changed");
         assert_eq!(chosen(&said), ["Anywhere"]);
+    }
+
+    #[test]
+    fn a_model_is_kept_while_you_start_and_says_which_device_has_it() {
+        let mut bench = bench();
+        let mut starting = Starting::default();
+        starting.go_to(&bench.index, bench.project);
+        let said = starting.news(&bench.index).expect("it's new");
+        assert_eq!(said["model"]["name"], "Default model");
+        assert_eq!(said["model"]["note"], NOT_LISTED_YET);
+
+        let model = |id: &str, name: &str, only_on: Option<DeviceId>| Offered {
+            model: serde_json::from_value(json!({
+                "id": id, "name": name, "description": "", "efforts": [],
+                "default_effort": null, "is_default": only_on.is_none(),
+            }))
+            .expect("a model"),
+            only_on: only_on.map(|id| [id].into()),
+        };
+        let models = ModelsOf {
+            said_by: [bench.laptop, bench.workstation].into(),
+            all: vec![
+                model("opus", "Opus", None),
+                model("early", "Early", Some(bench.workstation)),
+            ],
+        };
+        bench.index.models.insert(bench.profile, models);
+        starting.run_on(None);
+        let said = starting.news(&bench.index).expect("it changed");
+        assert_eq!(said["model"]["name"], "Opus");
+        let early = &said["model"]["front"][1];
+        assert_eq!(early["about"], WORKSTATION);
+
+        starting.use_model(serde_json::from_value(early["choice"].clone()).expect("a choice"));
+        starting.go_to(&bench.index, bench.project);
+        let said = starting.news(&bench.index).expect("it changed");
+        assert_eq!(said["model"]["name"], "Early");
+        starting.run_as(ProfileId::made_at(9));
+        starting.run_as(bench.profile);
+        let said = starting.news(&bench.index).expect("it changed");
+        assert_eq!(said["model"]["name"], "Opus", "it went with its profile");
     }
 
     #[test]

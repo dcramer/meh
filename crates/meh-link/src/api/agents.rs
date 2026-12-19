@@ -98,6 +98,20 @@ pub fn offered(index: &Index, project: ProjectId, profile: ProfileId, on: &Where
     there.collect()
 }
 
+pub fn offered_on(index: &Index, device: DeviceId, profile: ProfileId) -> Vec<Offered> {
+    let Some(models) = index.models.get(&profile) else {
+        return vec![];
+    };
+    let has_said = models.said_by.contains(&device);
+    let there = models.all.iter();
+    let there = there.filter(|its| !has_said || its.is_on(device));
+    let there = there.map(|its| Offered {
+        model: its.model.clone(),
+        only_on: None,
+    });
+    there.collect()
+}
+
 pub fn first_choice(offered: &[Offered], could_be: impl Fn(&Offered) -> bool) -> Option<&Offered> {
     let could_be = |its: &&Offered| could_be(its);
     let usual = || offered.iter().filter(|its| its.model.is_default);
@@ -291,12 +305,20 @@ mod tests {
         assert_eq!(desk.offered(&on(a)), [("big".to_owned(), None)]);
         let there = [("big".to_owned(), None), ("small".to_owned(), None)];
         assert_eq!(desk.offered(&on(b)), there);
+        let already_on = |desk: &Desk, device| {
+            let all = offered_on(&desk.index, device, desk.profile).into_iter();
+            all.map(|its| (its.model.id, its.only_on))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(already_on(&desk, a), [("big".to_owned(), None)]);
+        assert_eq!(already_on(&desk, b), there);
         desk.has(&[a], vec![model("big", None), model("small", None)]);
         assert_eq!(
             desk.offered(&on(b)),
             there,
             "what others have is a good guess"
         );
+        assert_eq!(already_on(&desk, b), there);
     }
 
     #[test]

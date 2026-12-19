@@ -156,15 +156,14 @@ async fn add_second_device(link: &Link, home: &Path) -> Result<()> {
 async fn start(link: &Link, project: ProjectId, title: &str, words: &str) -> Result<()> {
     let index = link.index().await?;
     let usual = compose::Start::usual(&index, project, None);
-    let profile = usual
-        .profile
-        .ok_or("no profile can start threads in calc")?;
+    let choice = usual.profile.zip(usual.choice(&index, project));
+    let (profile, choice) = choice.ok_or("no profile can start threads in calc")?;
     let start = StartThread {
         id: ThreadId::made_at(now_ms()),
         on: usual.on.unwrap_or(Where::Anywhere),
         project,
         profile,
-        choice: compose::choice(&index, project, profile, &[]),
+        choice,
         content: vec![Block::Text { text: words.into() }],
         parent: None,
         sender: None,

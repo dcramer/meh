@@ -158,7 +158,7 @@ export type ModelChoice = { model: string, effort?: string };
 export type Names = {
   devices: { [key in Id]: string };
   profiles: { [key in Id]: ProfileName };
-  models: { [key in string]: string };
+  models: { [key in Id]: { [key in string]: string } };
 };
 
 export type Need = "sign_in" | "answer";

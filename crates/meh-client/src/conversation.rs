@@ -59,7 +59,6 @@ pub struct Own {
 pub struct Around {
     pub theme: Theme,
     pub pace: f32,
-    pub models: BTreeMap<String, String>,
     pub workers_here: BTreeSet<DeviceId>,
 }
 
@@ -389,7 +388,7 @@ impl<V: View> Conversation<V> {
     pub fn set_up(&mut self, board: &Board, around: Around) {
         let own = board.link.as_ref().map(|link| link.paired().device);
         let own = own.map(|own| (own, self.own.this_device));
-        let names = Names::of(&board.index, own, around.models);
+        let names = Names::of(&board.index, own);
         let Around { theme, pace, .. } = around;
         self.workers_here = around.workers_here;
         let has_new_names = self.setup.as_ref().is_some_and(|was| was.names != names);

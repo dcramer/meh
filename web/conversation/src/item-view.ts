@@ -108,7 +108,7 @@ export class LineView implements ItemView {
         return [mark, ...said, ...(item.canAct && needsFix(item.pr) ? [" ", this.#fix(item.seq, agent)] : [])];
       }
       case "model":
-        return ["model", words.modelChanged(item.choice, names)];
+        return ["model", words.modelChanged(item.choice, profile, names)];
       case "note":
       case "quiet":
         return ["note", ...drawSaid(item.text, send)];

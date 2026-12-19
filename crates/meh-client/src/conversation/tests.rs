@@ -1,10 +1,15 @@
 use super::*;
 use crate::{
     board::{Happened, tests::board},
+    models::tests::model,
     sidebar::tests::Bench as Threads,
     tells::Platform,
 };
-use meh_link::{api::Hold, keys::DeviceKey};
+use meh_link::{
+    api::{Hold, agents::ModelsOf},
+    keys::DeviceKey,
+};
+use meh_proto::id::ProfileId;
 use meh_testing::Pretend as _;
 use serde_json::json;
 
@@ -53,7 +58,6 @@ fn around() -> Around {
     Around {
         theme: Theme::Dark,
         pace: 1.,
-        models: BTreeMap::new(),
         workers_here: BTreeSet::new(),
     }
 }
@@ -498,16 +502,23 @@ async fn a_page_hears_only_what_changed_around_it() {
     bench.is_in(Around { theme, ..around() });
     let light = json!({"tell": "theme", "theme": "light"});
     assert_eq!(bench.told_all(), [light]);
-    let models = BTreeMap::from([("opus".to_owned(), "Opus".to_owned())]);
-    bench.is_in(Around {
-        theme,
-        models,
-        ..around()
-    });
+    let of = ProfileId::made_at(1);
+    let models = ModelsOf {
+        all: vec![model("Opus")],
+        ..ModelsOf::default()
+    };
+    bench
+        .board
+        .index
+        .beneath(|index| index.models.insert(of, models));
+    bench.is_in(Around { theme, ..around() });
     let [names] = &bench.told_all()[..] else {
         panic!("it hears the names once");
     };
-    assert_eq!(names["names"]["models"], json!({"opus": "Opus"}));
+    assert_eq!(
+        names["names"]["models"],
+        json!({of.to_string(): {"opus": "Opus"}})
+    );
 }
 
 #[tokio::test]

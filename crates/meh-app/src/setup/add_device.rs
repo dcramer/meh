@@ -1296,7 +1296,6 @@ impl Shell {
         }
         if matches!(self.at, At::New(_)) {
             self.composer.start.on = Some(Where::Computer { id: worker });
-            self.ask_for_models(window, cx);
         }
     }
 }

@@ -215,6 +215,7 @@ pub struct List {
     pointer: Pixels,
     pointed: Option<(usize, Task<()>)>,
     thread: Option<ThreadId>,
+    models: Vec<Line>,
 }
 
 struct Inside {
@@ -299,6 +300,7 @@ impl Shell {
             None => self.list_focus.focus(window, cx),
         }
         self.put_over(kind, field);
+        self.follow_models(cx);
         let lines = self.lines(cx);
         let start = first_on(&lines);
         self.choose(start.or_else(|| next(&lines, None, 1)).unwrap_or(0));
@@ -317,6 +319,7 @@ impl Shell {
             pointer: px(0.),
             pointed: None,
             thread: None,
+            models: vec![],
         }));
     }
 
@@ -411,11 +414,23 @@ impl Shell {
         }
     }
 
-    pub fn is_picking_a_model(&self) -> bool {
-        matches!(&self.over, Some(Over::List(list)) if matches!(list.kind, Kind::Models))
+    pub fn follow_models(&mut self, cx: &App) {
+        let is_picking =
+            matches!(&self.over, Some(Over::List(list)) if matches!(list.kind, Kind::Models));
+        let after = match is_picking {
+            true => self.model_lines(cx),
+            false => return,
+        };
+        let Some(Over::List(list)) = &mut self.over else {
+            return;
+        };
+        let before = std::mem::replace(&mut list.models, after.clone());
+        if !are_same(&before, &after) {
+            self.follow_choice(&before, &after);
+        }
     }
 
-    pub fn follow_choice(&mut self, before: &[Line], after: &[Line]) {
+    fn follow_choice(&mut self, before: &[Line], after: &[Line]) {
         let Some(Over::List(list)) = &mut self.over else {
             return;
         };
@@ -1653,6 +1668,11 @@ fn first_on(lines: &[Line]) -> Option<usize> {
         .position(|line| line.on && line.can_be_chosen())
 }
 
+fn are_same(before: &[Line], after: &[Line]) -> bool {
+    let is_same = |(was, is): (&Line, &Line)| was.is_same(is) && are_same(&was.inside, &is.inside);
+    before.len() == after.len() && before.iter().zip(after).all(is_same)
+}
+
 fn moved_to(before: &[Line], after: &[Line], at: usize) -> Option<usize> {
     let was = before.get(at)?;
     after.iter().position(|line| line.is_same(was))
@@ -1699,6 +1719,9 @@ mod tests {
         assert_eq!(moved_to(&before, &after, 1), Some(2));
         assert_eq!(moved_to(&before, &after, 2), None);
         assert_eq!(moved_to(&before, &after, 3), None);
+        assert!(are_same(&before, &before) && !are_same(&before, &after));
+        let opens = |inside: &[Line]| [Line::opens("More models", inside.to_vec())];
+        assert!(!are_same(&opens(&before), &opens(&after)));
     }
 
     #[test]

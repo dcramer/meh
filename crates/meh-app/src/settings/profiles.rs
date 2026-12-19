@@ -239,7 +239,6 @@ impl Shell {
             (false, _) => {
                 self.go(At::New(project), window, cx);
                 self.composer.start.pick_profile(id);
-                self.composer.choice = None;
                 cx.notify();
             }
             (

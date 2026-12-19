@@ -1,5 +1,6 @@
 use crate::{
     drafts::{self, Drafts},
+    models::Models,
     naming::name_to_pair_with,
     skills,
     speech::Speech,
@@ -13,7 +14,7 @@ use meh_client::{
     attached::{self, File},
     blocks::{self, Clip},
     board::{Board, Changed, Happened, Notice, Problem},
-    compose,
+    compose::Start,
     conversation::{Around, Came, Conversation, Own, View, Waiting, Wants},
     copies::{Copies, Copy, Limits},
     fence::Fence,
@@ -40,7 +41,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    event::{Event, EventKind},
+    event::{Event, EventKind, ModelChoice},
     extension::Notes,
     id::{BlobId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
     words,
@@ -147,6 +148,9 @@ enum Ask {
     RunAs {
         profile: ProfileId,
     },
+    UseModel {
+        choice: ModelChoice,
+    },
     Start {
         project: ProjectId,
         text: String,
@@ -241,6 +245,7 @@ impl Phone {
             runtime: network.handle(),
             board,
             starting: Starting::default(),
+            models: Models::default(),
             usage: Statistics::default(),
             shows_usage: false,
             offers: Offers::default(),
@@ -345,7 +350,6 @@ fn around(theme: Theme) -> Around {
     Around {
         theme,
         pace: 1.,
-        models: BTreeMap::new(),
         workers_here: BTreeSet::new(),
     }
 }
@@ -358,6 +362,7 @@ struct Actor {
     runtime: Handle,
     board: Board,
     starting: Starting,
+    models: Models,
     usage: Statistics,
     shows_usage: bool,
     offers: Offers,
@@ -672,7 +677,9 @@ impl Actor {
             &showing,
             self.history.as_ref(),
         ));
-        if let Some(said) = self.starting.news(&self.board.index) {
+        let starting = self.starting.news(&self.board.index);
+        let models = self.models.news(&self.board.index);
+        for said in starting.into_iter().chain(models) {
             self.tell(said);
         }
         if self.shows_usage {
@@ -868,6 +875,7 @@ impl Actor {
                 self.board.starts_over();
                 self.usage.forget();
                 self.starting = Starting::default();
+                self.models = Models::default();
                 self.copies.forget();
                 self.connect(paired.clone());
                 self.reply(id, Ok(json!({"gateway": paired.gateway_name})));
@@ -895,6 +903,7 @@ impl Actor {
                 self.board.forgets();
                 self.usage.forget();
                 self.starting = Starting::default();
+                self.models = Models::default();
                 self.page.close();
                 self.copies.forget();
                 self.drafts = Drafts::default();
@@ -1081,6 +1090,11 @@ impl Actor {
             }
             Ask::RunAs { profile } => {
                 self.starting.run_as(profile);
+                self.dirty = true;
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::UseModel { choice } => {
+                self.starting.use_model(choice);
                 self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
@@ -1295,9 +1309,11 @@ impl Actor {
     }
 
     fn takes_back(&mut self, unsent: Unsent) {
-        let outbox::To::NewThread(start) = &unsent.to else {
+        let (outbox::To::NewThread(start), Some(again)) = (&unsent.to, Start::again(&unsent))
+        else {
             return;
         };
+        self.starting.again(start.project, again);
         let texts = unsent.content.iter().filter_map(|block| match block {
             Block::Text { text } => Some(&**text),
             _ => None,
@@ -1349,13 +1365,13 @@ impl Actor {
             return self.reply(id, Err("Say what it should do first".into()));
         }
         let index = &self.board.index;
-        let usual = self.starting.in_project(index, project);
-        let Some(profile) = usual.profile else {
+        let start = self.starting.in_project(index, project);
+        let Some((profile, choice)) = start.profile.zip(start.choice(index, project)) else {
             let why = "No profile can start threads in this project. Add one on your computer";
             return self.reply(id, Err(why.into()));
         };
-        let on = usual.on.unwrap_or(Where::Anywhere);
-        let worker = match place::pick(index, project, profile, None, &on) {
+        let on = start.on.unwrap_or(Where::Anywhere);
+        let worker = match place::pick(index, project, profile, Some(&choice.model), &on) {
             Ok(worker) => worker,
             Err(why) => return self.reply(id, Err(sentence(&why.words))),
         };
@@ -1368,7 +1384,7 @@ impl Actor {
             on,
             project,
             profile,
-            choice: compose::choice(index, project, profile, &[]),
+            choice,
             content,
             parent: None,
             sender: None,
@@ -1620,6 +1636,7 @@ mod tests {
             runtime: runtime.handle().clone(),
             board,
             starting: Starting::default(),
+            models: Models::default(),
             usage: Statistics::default(),
             shows_usage: false,
             offers: Offers::default(),
@@ -1827,6 +1844,70 @@ mod tests {
         let over = json!({"heard": "start_over", "project": project});
         assert!(bench.heard().contains(&over));
         assert!(!bench.actor.board.index.threads.contains_key(&thread));
+    }
+
+    #[test]
+    fn a_model_that_isnt_there_is_refused_and_nothing_you_typed_or_chose_is_lost() {
+        let mut bench = bench();
+        let project = bench.can_start();
+        let (own, lab) = (bench.gateway(), DeviceId::made_at(8));
+        let profiles = &bench.actor.board.index.state.profiles;
+        let of = *profiles.keys().next().expect("a profile");
+        let set_online = |bench: &mut Bench, online| {
+            bench.actor.board.index.beneath(|index| {
+                index.workers.get_mut(&lab).expect("lab").online = online;
+            });
+        };
+        let models = json!({"said_by": [own, lab], "all": [
+            {"id": "opus", "name": "Opus", "description": "", "efforts": [],
+             "default_effort": null, "is_default": true},
+            {"id": "early", "name": "Early", "description": "", "efforts": [],
+             "default_effort": null, "is_default": false, "only_on": [lab]},
+        ]});
+        bench.actor.board.index.beneath(|index| {
+            let (worker, device) = (
+                index.workers[&own].clone(),
+                index.state.devices[&own].clone(),
+            );
+            index.workers.insert(lab, worker);
+            index.state.devices.insert(lab, device);
+            let shared = index.state.projects.get_mut(&project).expect("api");
+            shared.remote = Some("git@x:y.git".into());
+            let models = serde_json::from_value(models).expect("models");
+            index.models.insert(of, models);
+        });
+        set_online(&mut bench, false);
+        bench.ask(json!({"ask": "compose", "project": project}));
+        bench.ask(json!({"ask": "run_on"}));
+        let early = json!({"model": "early"});
+        bench.ask(json!({"ask": "use_model", "choice": early}));
+        bench.ask(json!({"ask": "draft", "key": "new", "text": "Fix it"}));
+        bench.heard();
+        let start = json!({"ask": "start", "project": project, "text": "Fix it"});
+        bench.ask(start.clone());
+        assert_eq!(bench.heard()[0]["error"], "Early isn't on atlas yet.");
+        assert_eq!(bench.typed("new"), Some("Fix it"));
+
+        set_online(&mut bench, true);
+        bench.ask(start);
+        let heard = bench.heard();
+        let thread = heard.last().expect("a reply")["ok"].clone();
+        let thread: ThreadId = serde_json::from_value(thread).expect("a thread");
+        let choice = &bench.actor.board.index.threads[&thread].summary.choice;
+        assert_eq!(json!(choice), early);
+        bench.is_ready();
+        bench.ask(json!({"ask": "open", "thread": thread}));
+        let message = bench.actor.board.unsent(thread)[0].id;
+        bench.isnt_going(message);
+        let back = json!({"call": "takeBack", "message": message});
+        says(&mut bench, thread, back);
+        assert_eq!(bench.typed("new"), Some("Fix it"));
+        bench.ask(json!({"ask": "compose", "project": project}));
+        bench.heard();
+        bench.flush();
+        let heard = bench.heard();
+        let start = heard.iter().find(|said| said["heard"] == "start");
+        assert_eq!(start.expect("choices")["model"]["name"], "Early");
     }
 
     #[test]

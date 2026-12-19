@@ -22,7 +22,7 @@ const MINUTE = 60_000;
 export const names: Names = {
   devices: { [PHONE]: "your phone", [DESK]: "this computer" },
   profiles: { [PROFILE]: { agent: "Claude", name: "Work Claude" } },
-  models: { "claude-opus-5-5": "Opus", "claude-sonnet-5-5": "Sonnet" },
+  models: { [PROFILE]: { "claude-opus-5-5": "Opus", "claude-sonnet-5-5": "Sonnet" } },
 };
 
 export const CHART = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="260" viewBox="0 0 640 260"><rect width="640" height="260" fill="#fff"/><g fill="none" stroke="#dcdad5"><path d="M50 40h560M50 100h560M50 160h560"/></g><path d="M50 60 130 72 210 58 290 80 370 190 450 198 530 201 610 200" fill="none" stroke="#1b7a99" stroke-width="3"/><g font-family="sans-serif" font-size="13" fill="#5e5c57"><text x="50" y="24">Token refreshes per second</text><text x="50" y="240">before</text><text x="560" y="240">after</text></g></svg>`;

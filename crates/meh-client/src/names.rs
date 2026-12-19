@@ -15,15 +15,11 @@ pub struct ProfileName {
 pub struct Names {
     pub devices: BTreeMap<DeviceId, String>,
     pub profiles: BTreeMap<ProfileId, ProfileName>,
-    pub models: BTreeMap<String, String>,
+    pub models: BTreeMap<ProfileId, BTreeMap<String, String>>,
 }
 
 impl Names {
-    pub fn of(
-        index: &Index,
-        own: Option<(DeviceId, &str)>,
-        models: BTreeMap<String, String>,
-    ) -> Self {
+    pub fn of(index: &Index, own: Option<(DeviceId, &str)>) -> Self {
         let devices = index.state.devices.iter().map(|(id, device)| {
             let own = own.filter(|(own, _)| own == id).map(|(_, called)| called);
             (*id, own.unwrap_or(&device.name).to_owned())
@@ -35,10 +31,15 @@ impl Names {
             };
             (*id, name)
         });
+        let models = index.models.iter().map(|(id, its)| {
+            let its = its.all.iter().map(|its| &its.model);
+            let named = its.map(|model| (model.id.clone(), model.name.clone()));
+            (*id, named.collect())
+        });
         Self {
             devices: devices.collect(),
             profiles: profiles.collect(),
-            models,
+            models: models.collect(),
         }
     }
 }

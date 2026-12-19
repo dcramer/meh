@@ -401,6 +401,8 @@ const model = (value, displayName, description, supportedEffortLevels = every) =
   value, displayName, description, ...(supportedEffortLevels.length && { supportsEffort: true, supportedEffortLevels }),
 });
 const [complex, simple, tough] = ['For complex work and everyday tasks', 'Most efficient for simpler tasks', 'For your toughest challenges'];
+const lacks = join(homedir(), '.claude/lacks');
+const lacking = existsSync(lacks) ? readFileSync(lacks, 'utf8').split(',') : [];
 const models = [
   model('default', 'Opus 5.5', complex),
   model('fable', 'Fable 5.2', tough),
@@ -412,7 +414,7 @@ const models = [
   model('claude-opus-4-8', 'Opus 4.8', complex),
   model('claude-opus-4-7', 'Opus 4.7', complex, every.slice(0, 3)),
   model('claude-sonnet-4-6', 'Sonnet 4.6', simple, every.slice(0, 3)),
-];
+].filter(({ value }) => !lacking.includes(value) && !lacking.includes('all'));
 
 const methods = {
   start({ run, folder, title, env, skills, servers, session, resume }) {

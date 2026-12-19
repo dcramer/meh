@@ -149,8 +149,10 @@ again. A `View` is for what's never saved: it reads and shows.
 
 Each worker says which models its agents have, for each profile, after every `Hello` and when that changed. The gateway
 keeps it, so it's known while a device is off. `components/agents.rs` makes one list for each profile of what its devices
-said, and the newest agent decides. `api/agents.rs` in `meh-link` answers the rest for everyone: `offered`, `usual` and
-`has`. When `has` doesn't know, such as with an older worker, a thread may still go there.
+said, and the newest agent decides. `api/agents.rs` in `meh-link` answers the rest for everyone: `offered` for a new
+thread, `offered_on` for one that's on a device, `usual` and `has`. When `has` doesn't know, such as with an older worker,
+a thread may still go there. `Menu` in `meh-client/src/models.rs` makes the menu that both apps draw. With an older
+gateway they say that nothing is listed yet, and start with the last choice or the default.
 
 ## What's true of one agent
 

@@ -396,7 +396,7 @@ fn choose(
     if let Some(model) = model {
         let ready = left.clone();
         left.retain(|id| takes_model(index, *id, profile, model).is_ok());
-        if left.is_empty() {
+        if left.is_empty() && !ready.is_empty() {
             let place = match ready[..] {
                 [only] => name(only),
                 _ => format!("{} that's online", kind(on, "any")),

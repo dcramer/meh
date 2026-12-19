@@ -5,10 +5,7 @@ use meh_link::{
     keys::{DeviceKey, replace_private},
     shared::{Diagnostics, Where},
 };
-use meh_proto::{
-    id::{DeviceId, ProfileId, ProjectId, ThreadId},
-    profile::Model,
-};
+use meh_proto::id::{DeviceId, ProjectId, ThreadId};
 use meh_telemetry::Uuid;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -73,7 +70,6 @@ pub struct Prefs {
     pub diagnostics: Diagnostics,
     pub install: Option<Uuid>,
     pub no_updates: bool,
-    pub models: BTreeMap<ProfileId, Vec<Model>>,
     pub speech: Option<Listener>,
 }
 

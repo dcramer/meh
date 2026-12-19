@@ -48,9 +48,8 @@ use meh_link::api::{Index, ThreadCommand};
 use meh_proto::{
     content::Block,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
-    profile::Model,
 };
-use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 const SPACE_BELOW_TO_ABOVE: f32 = 1.4;
 const PAUSE: Duration = Duration::from_millis(200);
@@ -138,7 +137,6 @@ pub struct Shell {
     pub settling: Option<Settling>,
     pub fields: Fields,
     pub showing: Showing,
-    pub models: BTreeMap<ProfileId, Vec<Model>>,
     pub kept: prefs::Window,
     pub focus: FocusHandle,
     pub list_focus: FocusHandle,
@@ -346,7 +344,6 @@ impl Shell {
             }
         });
         let composer = Composer::new(window, cx);
-        let models = hub.read(cx).prefs.models.clone();
         let mut shell = Self {
             hub,
             page,
@@ -380,7 +377,6 @@ impl Shell {
                 folded_threads: kept.folded_threads.clone(),
                 ..Showing::default()
             },
-            models,
             kept,
             focus: cx.focus_handle(),
             list_focus: cx.focus_handle(),
@@ -579,7 +575,8 @@ impl Shell {
         self.learn_notifications(cx);
         self.settle(window, cx);
         self.show_leaving(window, cx);
-        self.complete_start(window, cx);
+        self.complete_start(cx);
+        self.follow_models(cx);
         self.tell_pages_whats_around(cx);
         self.see_if_it_started(window, cx);
         self.side_changed(window, cx);
@@ -620,7 +617,6 @@ impl Shell {
     pub fn tell_pages_whats_around(&self, cx: &mut Context<Self>) {
         let hub = self.hub.read(cx);
         let devices = hub.index.state.devices.keys().copied();
-        let models = self.models.values().flatten();
         let around = Around {
             theme: if look(cx).dark {
                 Theme::Dark
@@ -628,9 +624,6 @@ impl Shell {
                 Theme::Light
             },
             pace: pace(cx),
-            models: models
-                .map(|model| (model.id.clone(), model.name.clone()))
-                .collect(),
             workers_here: devices.filter(|device| hub.is_here(*device)).collect(),
         };
         for page in std::iter::once(&self.page).chain(self.side.blocks()) {

@@ -22,6 +22,7 @@ pictures. Do it before saying a change to a screen is done.
 ./dev look start --ready --found board,supabase  # what calc's own .mcp.json has. supabase only has that name
 ./dev look start --ssh forge     # and a device called forge, which SSH gets into
 ./dev look start --ready --reach anywhere   # its gateway is on Tailscale. Or itself, when nothing else can connect
+./dev look start --ready --github --ssh forge --signed-in forge   # Claude works on forge too, with a model this device lacks
 ./dev look start --asks          # a build that asks about diagnostics, on the first question
 ./dev look do click:Message "type:Fix it" key:enter "wait:Fix it in place" shot:asks
 ./dev look see                   # what can be clicked now
@@ -48,6 +49,7 @@ pictures. Do it before saying a change to a screen is done.
 - With `--github`, `LOOK_REPOS=130` gives the pretend account that many more repositories, and `LOOK_GITHUB=down` makes
   its lists fail.
 - Agents are up to date. For one that isn't, start it with `MEH_PRETEND_NEWEST_AGENT=9.0.0`. **Update now** says why it can't.
+- `LOOK_LACKS=fable,haiku` leaves out some of Claude's models on this device. `LOOK_LACKS=all` is an agent that hasn't listed any.
 - With `--connectors`, each sign-in is another case: Sentry never says who you are, Cloudflare lets you do a lot,
   Atlassian's sign-in expires within minutes, and Supabase can't end one when you sign out.
 - `tickets` is a command you can add as a connector. `tickets --broken` stops as it starts and prints why, with its

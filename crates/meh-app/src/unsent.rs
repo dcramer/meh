@@ -6,6 +6,7 @@ use gpui_kit::*;
 use meh_client::{
     answers::Answer,
     board::{Changed, Problem},
+    compose::Start,
     outbox::{To, Unsent},
 };
 use meh_proto::{
@@ -81,7 +82,7 @@ impl Shell {
     }
 
     fn change_start(&mut self, unsent: &Unsent, window: &mut Window, cx: &mut Context<Self>) {
-        let To::NewThread(start) = &unsent.to else {
+        let (To::NewThread(start), Some(again)) = (&unsent.to, Start::again(unsent)) else {
             return;
         };
         let (mut text, mut attached) = (vec![], vec![]);
@@ -92,9 +93,7 @@ impl Shell {
             }
         }
         self.leave_unstarted(unsent.thread(), start.project, window, cx);
-        self.composer.start.profile = Some(start.profile);
-        self.composer.start.on = Some(unsent.chosen.clone().unwrap_or_else(|| start.on.clone()));
-        self.composer.choice = Some(start.choice.clone());
+        self.composer.start = again;
         let at = At::New(Some(start.project));
         self.put_back(at, &text.join("\n\n"), attached, window, cx);
         self.keep_now(cx);

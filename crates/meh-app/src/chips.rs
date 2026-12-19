@@ -14,7 +14,7 @@ use meh_client::{
     limits, usage,
     words::{self, Room},
 };
-use meh_proto::{id::ProfileId, profile::Harness};
+use meh_proto::{event::ModelChoice, id::ProfileId, profile::Harness};
 
 const GAP: f32 = 4.;
 const METER: f32 = 22.;
@@ -118,12 +118,11 @@ impl Shell {
                 limits::chip(&room, meh_client::now_ms())
             });
         let choice = self.choice(cx).zip(self.profile(cx));
-        let said = |say: fn(&_, &_) -> String| {
-            choice
-                .as_ref()
-                .map(|(choice, profile)| say(choice, self.models_of(*profile)))
+        let of = |(choice, profile): &(ModelChoice, ProfileId)| {
+            let model = words::model(&hub.index, *profile, &choice.model);
+            (model, words::choice(&hub.index, *profile, choice))
         };
-        let model = said(words::choice);
+        let (short, model) = choice.as_ref().map(of).unzip();
         let project = match self.at {
             At::New(None) => {
                 let ask = Chip::new("project", Lead::Icon("folder"), "Choose a project".into());
@@ -140,7 +139,6 @@ impl Shell {
 
         if fit == Fit::One {
             let lead = profile.map_or(Lead::None, |(_, profile)| Lead::Agent(profile.harness));
-            let short = said(words::model_only);
             let words = short.unwrap_or_else(|| {
                 if self.is_getting_agents_ready(cx) {
                     GETTING_READY.into()
@@ -219,7 +217,7 @@ impl Shell {
             }
         }
         if let Some(full) = model {
-            let words = said(words::model_only).unwrap_or_default();
+            let words = short.unwrap_or_default();
             let mut chip = Chip::new("model", Lead::None, words).opens(Kind::Models);
             let effort = choice.and_then(|(choice, _)| choice.effort);
             chip.aside = effort
@@ -350,9 +348,6 @@ impl Shell {
     pub fn open_picker(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(kind, Kind::Profiles) {
             self.hub.update(cx, Hub::ask_usage);
-        }
-        if matches!(kind, Kind::Models) {
-            self.ask_for_new_models(window, cx);
         }
         self.show_list(kind, window, cx);
     }

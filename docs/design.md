@@ -511,10 +511,10 @@ that runs the thread; meh keeps the name, defaults and where it's allowed for ev
 All three agents list the models an account can use, the effort levels each takes, and switch
 models mid-session. meh's picker is a thin view over that.
 
-- **MS1** **The agent owns the list.** mehd asks each profile's agent for its models and caches
-  the answer per profile, refreshing when the picker opens if it's old. meh keeps no model list
-  of its own and uses the agent's names and descriptions. A listed model can still be refused
-  by the account; the agent's error is shown as is.
+- **MS1** **The agent owns the list.** Each worker asks its agents for the models of each profile
+  and reports them, and the gateway keeps one list per profile for every client. meh keeps no
+  model list of its own and uses the agent's names and descriptions. A listed model can still be
+  refused by the account; the agent's error is shown as is.
 - **MS2** **Two layers.** The profile sets the default model and effort. A thread can change
   them, and the choice sticks for that thread. No per-message switching.
 - **MS3** **Effort follows the model.** Only the levels the chosen model supports are offered.

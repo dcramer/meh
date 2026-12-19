@@ -19,6 +19,8 @@ const USAGE = `./dev look start            build meh and open it as someone new 
   --size 1280x860           the window's size
   --wsl Ubuntu,Debian       as on Windows, with these systems in WSL. The first is the default
   --ssh forge,office        devices you can reach with SSH. meh gets installed on them for real
+  --signed-in forge         which of those Claude Code is signed in on too. It has Fable 5.2 there,
+                            and this device doesn't yet
   --reach anywhere          who can connect to the gateway: itself, network or anywhere. network without this
   --github                  calc is on a pretend GitHub, which approves a sign-in after 8 seconds
   --connectors              the popular connectors answer. A sign-in is approved after 8 seconds, but
@@ -117,7 +119,7 @@ case "$1 $2" in
 esac
 `;
 
-function furnish({ agents, look, wsl, ssh, projects, found, connectors: hasConnectors, github: isOnGitHub, size: [width, height] }) {
+function furnish({ agents, look, wsl, ssh, signedIn, projects, found, connectors: hasConnectors, github: isOnGitHub, size: [width, height] }) {
   if (wsl) {
     put(join(base, 'wsl/running'), `${wsl[0]}\n`);
     put(join(base, 'bin/wsl.exe'), PRETEND_WSL(wsl), 0o755);
@@ -135,6 +137,9 @@ function furnish({ agents, look, wsl, ssh, projects, found, connectors: hasConne
   put(join(base, 'agents/antigravity/version'), '1.5.32');
   put(join(base, 'agents/claude.mjs'), `import ${JSON.stringify(join(here, 'claude.mjs'))};\n`);
   if (agents.includes('claude')) put(join(home, '.claude/.credentials.json'), '{}');
+  for (const name of signedIn) put(join(base, 'ssh', name, '.claude/.credentials.json'), '{}');
+  const lacks = process.env.LOOK_LACKS ?? (signedIn.length ? 'fable' : '');
+  if (lacks) put(join(home, '.claude/lacks'), lacks);
   if (agents.includes('codex')) put(join(home, '.codex/auth.json'), '{}');
   if (agents.includes('antigravity')) put(join(home, '.gemini/antigravity-cli/antigravity-oauth-token'), 'pretend');
   put(join(base, 'bin/xdg-open'), `#!/bin/sh\necho "$1" >> "${opened}"\ncase "$1" in http://127.0.0.1:*/login/oauth/authorize*) (sleep 8; curl -sL --noproxy '*' "$1") >/dev/null 2>&1 & ;;\nhttps://*/pretend/authorize*) (sleep 8; curl -sL "$1") >/dev/null 2>&1 & esac\n`, 0o755);
@@ -457,13 +462,14 @@ const add = (name) => ['click:Jump to anything', 'type:Add a project', 'key:ente
 const setup = ['click:Continue', 'click:This device', 'click:calc', 'wait:Message', 'gone:Getting your agents ready'];
 
 async function start([app, mehd, ...options]) {
-  const wanted = { agents: ['claude', 'codex'], look: 'dark', projects: [], ssh: [], size: [1280, 860] };
+  const wanted = { agents: ['claude', 'codex'], look: 'dark', projects: [], ssh: [], signedIn: [], size: [1280, 860] };
   let ready = false;
   for (let at = 0; at < options.length; at++) {
     const value = () => options[++at] ?? fail(`${options[at - 1]} needs a value`);
     if (options[at] === '--ready') ready = true;
     else if (options[at] === '--wsl') wanted.wsl = value().split(',');
     else if (options[at] === '--ssh') wanted.ssh = value().split(',');
+    else if (options[at] === '--signed-in') wanted.signedIn = value().split(',');
     else if (options[at] === '--projects') wanted.projects = value().split(',');
     else if (options[at] === '--many') wanted.many = value();
     else if (options[at] === '--reach') wanted.reach = value();
@@ -482,6 +488,7 @@ async function start([app, mehd, ...options]) {
   if (wanted.size.length !== 2 || !wanted.size.every((side) => side > 0)) fail('--size is like 1280x860');
   if (!wanted.projects.every((name) => /^[\w.-]+$/.test(name) && name !== 'calc')) fail('--projects is names of folders, with commas between them. calc is always there');
   if (!wanted.ssh.every((name) => /^[\w.@-]+$/.test(name))) fail('--ssh is names of devices, with commas between them');
+  if (!wanted.signedIn.every((name) => wanted.ssh.includes(name))) fail('--signed-in is some of the devices of --ssh');
   if (wanted.many && !/^[1-9]\d*$/.test(wanted.many)) fail('--many is a number');
   if (wanted.reach && !['itself', 'network', 'anywhere'].includes(wanted.reach)) fail('--reach is itself, network or anywhere');
   const canBeFound = [...Object.keys({ ...connectors.FOUND, ...connectors.IN_REPOSITORY }), 'kept', 'odd'];

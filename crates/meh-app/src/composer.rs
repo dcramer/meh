@@ -27,7 +27,7 @@ use meh_client::{
     words::{self, Room},
 };
 use meh_link::{
-    api::{StartThread, ThreadCommand, for_worker},
+    api::{StartThread, ThreadCommand},
     place,
     shared::Where,
 };
@@ -36,18 +36,11 @@ use meh_proto::{
     event::ModelChoice,
     extension::Notes,
     id::{DeviceId, ProfileId, ProjectId, QuestionId, ThreadId},
-    profile::Model,
 };
-use std::{
-    collections::BTreeMap,
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::{collections::BTreeMap, path::PathBuf};
 
 const LONG_PASTE: usize = 2_000;
 const MOST_ROWS: usize = 14;
-const MODELS_AGAIN_AFTER: Duration = Duration::from_secs(10);
-const MODELS_STAY_FRESH: Duration = Duration::from_secs(60);
 
 #[derive(Clone)]
 pub struct Attached {
@@ -61,8 +54,6 @@ pub struct Composer {
     placeholder: String,
     attached: Vec<Attached>,
     pub start: Start,
-    pub choice: Option<ModelChoice>,
-    asked: BTreeMap<(DeviceId, ProfileId), Instant>,
     put_away: BTreeMap<String, Vec<Attached>>,
     skills: skills::Skills,
 }
@@ -97,8 +88,6 @@ impl Composer {
             placeholder: String::new(),
             attached: vec![],
             start: Start::default(),
-            choice: None,
-            asked: BTreeMap::new(),
             put_away: BTreeMap::new(),
             skills: skills::Skills::default(),
         }
@@ -145,7 +134,6 @@ impl Shell {
 
     pub fn fill_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.composer.attached.clear();
-        self.composer.choice = None;
         let Some(key) = draft_key(self.at) else {
             return;
         };
@@ -162,7 +150,6 @@ impl Shell {
             field.set_auto_grow(fewest_rows, MOST_ROWS, cx);
             field.set_value(draft, window, cx);
         });
-        self.ask_for_models(window, cx);
     }
 
     fn remember_project(&self, project: ProjectId, cx: &mut Context<Self>) {
@@ -179,17 +166,12 @@ impl Shell {
     ) {
         let hub = self.hub.read(cx);
         let last = hub.prefs.last_place.get(&project);
-        let start = self.composer.start.for_project(&hub.index, project, last);
-        if start.profile != self.composer.start.profile {
-            self.composer.choice = None;
-        }
-        self.composer.start = start;
+        self.composer.start = self.composer.start.for_project(&hub.index, project, last);
         self.at = At::New(Some(project));
         self.remember_project(project, cx);
         self.side_opened(window, cx);
         self.tell_pages_whats_around(cx);
         self.focus_main(window, cx);
-        self.ask_for_models(window, cx);
         cx.notify();
     }
 
@@ -200,17 +182,13 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.composer.start.pick_profile(profile);
-        self.composer.choice = None;
         let state = &self.hub.read(cx).index.state;
         let its_chats = match self.at {
             At::New(Some(project)) if state.is_for_chats(project) => state.chats_of(profile),
             _ => None,
         };
-        match its_chats {
-            Some(chats) if self.at != At::New(Some(chats)) => {
-                self.change_project(chats, window, cx)
-            }
-            _ => self.ask_for_models(window, cx),
+        if let Some(chats) = its_chats.filter(|chats| self.at != At::New(Some(*chats))) {
+            self.change_project(chats, window, cx);
         }
     }
 
@@ -244,15 +222,13 @@ impl Shell {
         }
     }
 
-    pub fn complete_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn complete_start(&mut self, cx: &App) {
         let At::New(Some(project)) = self.at else {
             return;
         };
         let hub = self.hub.read(cx);
         let last = hub.prefs.last_place.get(&project);
-        if self.composer.start.complete(&hub.index, project, last) {
-            self.ask_for_models(window, cx);
-        }
+        self.composer.start.complete(&hub.index, project, last);
     }
 
     pub fn worker(&self, cx: &App) -> Option<DeviceId> {
@@ -294,107 +270,9 @@ impl Shell {
                 .threads
                 .get(&thread)
                 .map(|listed| listed.summary.choice.clone()),
-            At::New(Some(project)) => self.composer.choice.clone().or_else(|| {
-                let profile = self.composer.start.profile?;
-                Some(compose::choice(
-                    &hub.index,
-                    project,
-                    profile,
-                    self.models_of(profile),
-                ))
-            }),
+            At::New(Some(project)) => self.composer.start.choice(&hub.index, project),
             _ => None,
         }
-    }
-
-    pub fn models_of(&self, profile: ProfileId) -> &[Model] {
-        self.models.get(&profile).map_or(&[], Vec::as_slice)
-    }
-
-    pub fn know_models(&mut self, profile: ProfileId, models: Vec<Model>, cx: &mut Context<Self>) {
-        if self.models.get(&profile) == Some(&models) {
-            return;
-        }
-        let before = self.model_lines(cx);
-        self.models.insert(profile, models.clone());
-        if self.is_picking_a_model() {
-            let after = self.model_lines(cx);
-            self.follow_choice(&before, &after);
-        }
-        self.hub.update(cx, |hub, cx| {
-            let profiles = hub.index.state.profiles.clone();
-            hub.remember(cx, |prefs| {
-                prefs.models.insert(profile, models);
-                let known = |id: &ProfileId| *id == profile || profiles.contains_key(id);
-                prefs.models.retain(|id, _| known(id));
-            });
-            cx.notify();
-        });
-    }
-
-    pub fn ask_for_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((worker, profile)) = self.worker(cx).zip(self.profile(cx)) {
-            self.ask_for_models_of(profile, worker, window, cx);
-        }
-    }
-
-    pub fn ask_for_new_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(of) = self.worker(cx).zip(self.profile(cx)) {
-            let asked = self.composer.asked.get(&of);
-            if asked.is_some_and(|asked| asked.elapsed() >= MODELS_STAY_FRESH) {
-                self.composer.asked.remove(&of);
-            }
-            self.ask_for_models(window, cx);
-        }
-    }
-
-    pub fn ask_for_models_of(
-        &mut self,
-        profile: ProfileId,
-        worker: DeviceId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(link) = self.link(cx) else { return };
-        let hub = self.hub.read(cx);
-        let index = &hub.index;
-        let ready = hub.cut_off().is_none()
-            && index.workers.get(&worker).is_some_and(|info| info.online)
-            && compose::is_signed_in(index, worker, profile);
-        if !ready || self.composer.asked.contains_key(&(worker, profile)) {
-            return;
-        }
-        self.composer
-            .asked
-            .insert((worker, profile), Instant::now());
-        let asked = link.ask_worker(worker, for_worker::Models { profile });
-        self.ask_either(
-            asked,
-            window,
-            cx,
-            move |shell, models, _, cx| match models {
-                Ok(models) => {
-                    shell.know_models(profile, models, cx);
-                }
-                Err(_) => shell.ask_for_models_later(profile, worker, cx),
-            },
-        );
-    }
-
-    fn ask_for_models_later(
-        &mut self,
-        profile: ProfileId,
-        worker: DeviceId,
-        cx: &mut Context<Self>,
-    ) {
-        cx.spawn(async move |shell, cx| {
-            cx.background_executor().timer(MODELS_AGAIN_AFTER).await;
-            let _ = shell.update(cx, |shell, cx| {
-                shell.composer.asked.remove(&(worker, profile));
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -536,10 +414,11 @@ impl Shell {
             return self.cant("Choose a device to run this on.", cx);
         };
         let index = &self.hub.read(cx).index;
-        let worker = match place::pick(index, project, profile, None, &on) {
+        let model = Some(&*choice.model);
+        let worker = match place::pick(index, project, profile, model, &on) {
             Ok(worker) => worker,
             Err(why) => {
-                let waits = place::pick_or_wait_for_a_sign_in(index, project, profile, None, &on);
+                let waits = place::pick_or_wait_for_a_sign_in(index, project, profile, model, &on);
                 return match waits {
                     Ok(worker) => self.sign_in_on(worker, profile, window, cx),
                     Err(_) => self.cant(sentence(&why.words), cx),
@@ -583,7 +462,8 @@ impl Shell {
         };
         let on = Where::Computer { id: listed.worker };
         let (project, profile) = (listed.project, listed.summary.profile);
-        let worker = match place::pick(index, project, profile, None, &on) {
+        let model = Some(&*listed.summary.choice.model);
+        let worker = match place::pick(index, project, profile, model, &on) {
             Ok(worker) => worker,
             Err(why) => return self.cant(sentence(&why.words), cx),
         };
@@ -830,7 +710,6 @@ impl Shell {
 
     pub fn render_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
-        self.ask_for_models(window, cx);
         self.update_placeholder(window, cx);
         let running = self.running(cx);
         let empty = self.is_composer_empty(cx);

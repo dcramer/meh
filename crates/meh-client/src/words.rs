@@ -1,8 +1,12 @@
 use crate::harness;
-use meh_link::shared::Profile;
+use meh_link::{
+    api::{Index, agents::EVERY_DEVICE_TAKES},
+    shared::Profile,
+};
 pub use meh_proto::words::{all, clock, local, tokens, when};
 use meh_proto::{
     event::ModelChoice,
+    id::ProfileId,
     profile::{Account, Harness, Model},
     quota::Reading,
 };
@@ -135,26 +139,23 @@ fn plan_name(plan: &str) -> String {
     })
 }
 
-pub fn choice(choice: &ModelChoice, models: &[Model]) -> String {
-    let named = models.iter().find(|model| model.id == choice.model);
-    let name = match named {
-        Some(model) => model.name.clone(),
-        None if choice.model.is_empty() || choice.model == "default" => "Default model".into(),
-        None if choice.model.chars().all(char::is_alphabetic) => plan_name(&choice.model),
-        None => choice.model.clone(),
-    };
+pub fn model(index: &Index, profile: ProfileId, id: &str) -> String {
+    let models = index.models.get(&profile);
+    let its = models.and_then(|its| its.all.iter().find(|its| its.model.id == id));
+    match its {
+        Some(its) => its.model.name.clone(),
+        None if id.is_empty() || id == EVERY_DEVICE_TAKES => "Default model".into(),
+        None if id.chars().all(char::is_alphabetic) => plan_name(id),
+        None => id.to_owned(),
+    }
+}
+
+pub fn choice(index: &Index, profile: ProfileId, choice: &ModelChoice) -> String {
+    let name = model(index, profile, &choice.model);
     match &choice.effort {
         Some(effort) => format!("{name}, {} effort", effort_name(effort).to_lowercase()),
         None => name,
     }
-}
-
-pub fn model_only(of: &ModelChoice, models: &[Model]) -> String {
-    let bare = ModelChoice {
-        effort: None,
-        ..of.clone()
-    };
-    choice(&bare, models)
 }
 
 pub fn effort_name(effort: &str) -> String {
@@ -415,11 +416,13 @@ mod tests {
             model: "opus".into(),
             effort: Some("high".into()),
         };
-        assert_eq!(choice(&high, &[]), "Opus, high effort");
+        let (index, of) = (Index::default(), ProfileId::made_at(1));
+        assert_eq!(choice(&index, of, &high), "Opus, high effort");
         let exact = ModelChoice {
             model: "gpt-6-luna".into(),
             effort: None,
         };
-        assert_eq!(choice(&exact, &[]), "gpt-6-luna");
+        assert_eq!(choice(&index, of, &exact), "gpt-6-luna");
+        assert_eq!(model(&index, of, EVERY_DEVICE_TAKES), "Default model");
     }
 }

@@ -576,11 +576,7 @@ impl Shell {
             cx,
             move |shell, added, window, cx| match added {
                 Ok(ids) => {
-                    let id = ids.first().copied();
-                    if let Some(id) = id {
-                        shell.know_models(id, account.models, cx);
-                    }
-                    shell.use_profile(id, window, cx);
+                    shell.use_profile(ids.first().copied(), window, cx);
                     if is_first_chatgpt {
                         shell.say_chatgpt_pays(window, cx);
                     }
