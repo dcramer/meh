@@ -36,6 +36,15 @@ impl Desk {
         (held.moments, held.memory) = (moments, memory);
     }
 
+    pub fn memory_of(&self, thread: ThreadId) -> u64 {
+        let held = self.0.held.lock().unwrap();
+        held.memory.get(&thread).copied().unwrap_or(0)
+    }
+
+    pub fn has_stopped_all_of(&self, thread: ThreadId) {
+        self.0.held.lock().unwrap().memory.remove(&thread);
+    }
+
     pub(super) fn set_folders(&self, sizes: BTreeMap<ThreadId, u64>) {
         self.0.held.lock().unwrap().folders = sizes;
     }

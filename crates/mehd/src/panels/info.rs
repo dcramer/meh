@@ -30,6 +30,7 @@ impl Panel for Info {
             let mut toast = None;
             if action["do"] == "stop" {
                 crate::processes::stop_soon(thread).await;
+                desk.has_stopped_all_of(thread);
                 toast = Some("Stopped everything it was running".to_owned());
             }
             let summary = desk.worker().summary(thread).map_err(say)?;
@@ -69,8 +70,7 @@ impl Panel for Info {
             if !local.is_chat {
                 rows.insert(3, ("Branch".to_owned(), local.worktree.branch));
             }
-            let using = meh_telemetry::blocking(move || crate::processes::memory(thread));
-            let using = using.await.map_err(say)?;
+            let using = desk.memory_of(thread);
             if using > 0 {
                 rows.push(("Memory".to_owned(), format!("{} MB", using / 1_000_000)));
             }

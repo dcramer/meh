@@ -111,10 +111,6 @@ fn stop_as_time_passes(
     }
 }
 
-pub fn memory(thread: ThreadId) -> u64 {
-    memory_of_each().remove(&thread).unwrap_or(0)
-}
-
 pub fn memory_of_each() -> BTreeMap<ThreadId, u64> {
     let mut each = BTreeMap::new();
     for (pid, thread) in all(marked) {
@@ -218,6 +214,10 @@ fn all<T>(read: impl Fn(&str) -> Option<T>) -> Vec<(Pid, T)> {
 mod tests {
     use super::*;
     use meh_testing::until;
+
+    fn memory(thread: ThreadId) -> u64 {
+        memory_of_each().remove(&thread).unwrap_or(0)
+    }
 
     async fn has_two(thread: ThreadId) {
         until(async || find(of(&[thread])), |found| found.len() == 2).await;
