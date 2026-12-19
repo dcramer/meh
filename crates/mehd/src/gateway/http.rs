@@ -3,27 +3,16 @@ use super::{
     Gateway, GatewayError,
     access::scopes_of,
     changes::Signed,
-    components::members::{
-        finish_pairing, make_challenge, make_code, sign_in, start_pairing, type_code,
-    },
-    components::{
-        connectors::icons,
-        devices::get_load,
-        extensions, github, skills,
-        usage::{get_thread_usage, get_usage},
-    },
+    components::skills,
     following::Asked,
     shared::{
         access,
         api::{
-            Admitted, LARGEST_BODY, Listener, bearer, event as sent,
-            hears_the_answer_while_sending, kept_forever, let_in, listens, problem, stream,
+            Admitted, LARGEST_BODY, bearer, event as sent, hears_the_answer_while_sending,
+            kept_forever, let_in, problem, stream,
         },
     },
-    together::{
-        self,
-        news::{follow_news, get_index},
-    },
+    together,
 };
 use crate::{
     moving::{self, moving_out, stepping_in},
@@ -34,7 +23,7 @@ use axum::{
     Router,
     body::Bytes as Body,
     extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, MatchedPath, Request, State},
-    http::{HeaderMap, StatusCode, Uri, Version, request::Parts},
+    http::{StatusCode, Uri, Version, request::Parts},
     middleware::{Next, from_fn, from_fn_with_state},
     response::{IntoResponse, Response},
     routing::{any, get, post},
@@ -43,41 +32,25 @@ use meh_link::{
     answer::{Failure, FailureKind},
     api::{
         AddProfiles, AddProject, AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ChatGptStarted,
-        ConnectorUse, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
-        GitHubRepository, Hidden, Index, Linked, MoveGateway, Moved, NewestAgent, News, OLDEST_API,
-        OfferBuilds, Offered, Problem, Report, Scope, SetSecret, Settle, SignInStarted, SignedOut,
-        SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets, TurnPage,
-        UpdateDevices, WantSkills, WhichAgent, WorkerCommand,
-        devices::{FollowNews, GetIndex, GetLoad},
-        endpoint::File,
-        github::{
-            FinishGitHubSignIn, GetRepositories, GitHubSignInStarted, SignOutOfGitHub,
-            SignedOutOfGitHub, StartGitHubSignIn,
-        },
-        icons::{GetIcon, LookForIcons},
-        members::{
-            FinishPairing, MakeChallenge, MakeCode, PairingStarted, SignIn, StartPairing, TypeCode,
-        },
-        skills::{CheckSkills, UpdateSkills},
+        ConnectorUse, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread, Linked,
+        MoveGateway, Moved, NewestAgent, OLDEST_API, OfferBuilds, Offered, Problem, Report,
+        SetSecret, Settle, SignInStarted, SignedOut, StartChatGpt, StartSignIn, StartThread,
+        TakeIn, TakeSecrets, TurnPage, UpdateDevices, WhichAgent, WorkerCommand,
         tools::ConnectorTools,
-        usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
     },
     listen::{Guest, Limits, Strangers, encrypt},
-    load::LoadReport,
     notification::ForNotifications,
-    pairing::{DeviceKind, PairError},
+    pairing::PairError,
     search::{Results, Search},
     shared::{Refused, setting::CantSet},
 };
 use meh_proto::{
     event::Event,
     id::{BlobId, ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
-    known::Known,
     outline::Turn,
-    pr::{PrDetail, PrId},
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::BTreeMap,
     io,
@@ -90,6 +63,7 @@ use tokio_rustls::TlsAcceptor;
 use tracing::{Instrument, Span, field::Empty};
 
 mod extract;
+mod v1;
 
 use extract::{Json, Path, Query};
 
@@ -99,9 +73,6 @@ const STRANGERS: Limits = Limits {
     from_everywhere: 256,
     time: Duration::from_secs(30),
 };
-
-const STILL_ALLOWED: &str = "you're signed out here, but GitHub couldn't be told. To end meh's access, \
-                             revoke it on GitHub, under Settings, Applications";
 
 type Result<T> = std::result::Result<T, GatewayError>;
 
@@ -223,18 +194,9 @@ impl FromRequestParts<Gateway> for UntilRemoved {
 }
 
 pub fn router(gateway: Gateway) -> Router {
-    let open = Router::new()
-        .route("/v1/pair/start", post(pair_start))
-        .route("/v1/pair/finish", post(pair_finish))
-        .route("/v1/challenge", post(challenge))
-        .route("/v1/token", post(token))
-        .layer(DefaultBodyLimit::max(SMALL));
-    let members = Router::new()
-        .route("/v1/codes", post(new_code))
-        .route("/v1/index", get(index))
-        .route("/v1/news", get(news))
+    let open = v1::for_strangers().layer(DefaultBodyLimit::max(SMALL));
+    let members = v1::for_members()
         .route("/v1/changes", post(change))
-        .route("/v1/audit", get(audit))
         .route(
             "/v1/notifications",
             get(notifications).post(change_notifications),
@@ -245,13 +207,10 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/threads/{thread}/log", get(log))
         .route("/v1/threads/{thread}/events", get(events))
         .route("/v1/threads/{thread}/turns", get(turns))
-        .route("/v1/threads/{thread}/usage", get(thread_used))
         .route("/v1/threads/{thread}/turns/{at}", get(turn))
         .route("/v1/threads/{thread}/blobs/{blob}", get(blob))
         .route("/v1/search", get(search))
-        .route("/v1/usage", get(usage))
         .route("/v1/workers/{worker}", post(worker))
-        .route("/v1/workers/{worker}/load", get(load))
         .route("/v1/builds", post(offer_builds))
         .route("/v1/builds/{sum}", post(take_build_part))
         .route("/v1/updates", post(update_devices))
@@ -283,16 +242,6 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/gateway/settle", post(settle))
         .route("/v1/chatgpt", post(begin_chatgpt))
         .route("/v1/chatgpt/finish", post(finish_chatgpt))
-        .route("/v1/github", post(begin_github))
-        .route("/v1/github/finish", post(finish_github))
-        .route("/v1/github/leave", post(leave_github))
-        .route("/v1/repositories", get(repositories))
-        .route("/v1/skills", post(skills_there))
-        .route("/v1/skills/check", post(check_skills))
-        .route("/v1/skills/update", post(update_skills))
-        .route("/v1/icons", post(look_for_icons))
-        .route("/v1/icons/{sum}", get(icon))
-        .route("/v1/pulls/{owner}/{repository}/{number}", get(pull_request))
         .route("/v1/terminals/{terminal}", get(terminal))
         .route("/link/orders", get(orders))
         .route("/link/reports", post(reports))
@@ -369,56 +318,6 @@ fn api_version(path: &str) -> Option<u32> {
     path.strip_prefix("/v")?.split('/').next()?.parse().ok()
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct WantCode {
-    code: Option<Hidden>,
-    kind: Option<DeviceKind>,
-}
-
-async fn pair_start(
-    State(gateway): State<Gateway>,
-    Json(start): Json<StartPairing>,
-) -> Result<Response> {
-    let PairingStarted { pairing, message } = start_pairing(gateway, start).await?;
-    let started = json!({"attempt": pairing, "message": message});
-    Ok(Json(started).into_response())
-}
-
-async fn pair_finish(
-    State(gateway): State<Gateway>,
-    Json(finish): Json<FinishPairing>,
-) -> Result<Response> {
-    Ok(Json(finish_pairing(gateway, finish).await?).into_response())
-}
-
-async fn challenge(State(gateway): State<Gateway>) -> Result<Response> {
-    let made = make_challenge(gateway, MakeChallenge {}).await?;
-    Ok(Json(made).into_response())
-}
-
-async fn token(State(gateway): State<Gateway>, Json(says): Json<SignIn>) -> Result<Response> {
-    Ok(Json(sign_in(gateway, says).await?).into_response())
-}
-
-async fn new_code(
-    State(gateway): State<Gateway>,
-    Admits(caller): Admits,
-    Json(WantCode { code, kind }): Json<WantCode>,
-) -> Result<Response> {
-    let Some(code) = code else {
-        let made = make_code(gateway, caller, MakeCode { kind }).await?;
-        return Ok(Json(made).into_response());
-    };
-    type_code(gateway, caller, TypeCode { code }).await?;
-    Ok(Json(()).into_response())
-}
-
-async fn index(State(gateway): State<Gateway>, Admits(caller): Admits) -> Result<Json<Index>> {
-    let index = get_index(gateway.clone(), caller, GetIndex {}).await?;
-    Ok(Json(gateway.index_with_files(index)))
-}
-
 async fn change(
     State(gateway): State<Gateway>,
     Caller(device): Caller,
@@ -437,31 +336,6 @@ impl Limit {
     fn usual() -> u32 {
         200
     }
-}
-
-async fn audit(
-    State(gateway): State<Gateway>,
-    _: Caller,
-    Query(Limit { limit }): Query<Limit>,
-) -> Result<Response> {
-    Ok(Json(gateway.audited(limit)?).into_response())
-}
-
-async fn usage(
-    State(gateway): State<Gateway>,
-    Admits(caller): Admits,
-    Query(asked): Query<GetUsage>,
-) -> Result<Json<UsageKept>> {
-    get_usage(gateway, caller, asked).await.map(Json)
-}
-
-async fn thread_used(
-    State(gateway): State<Gateway>,
-    Admits(caller): Admits,
-    Path(thread): Path<ThreadId>,
-) -> Result<Json<ThreadUsed>> {
-    let asked = GetThreadUsage { thread };
-    get_thread_usage(gateway, caller, asked).await.map(Json)
 }
 
 #[derive(Deserialize)]
@@ -531,16 +405,6 @@ async fn worker(
     gateway.may_tell_worker(device, &command)?;
     gateway
         .command_worker(device, worker, command)
-        .await
-        .map(Json)
-}
-
-async fn load(
-    State(gateway): State<Gateway>,
-    Admits(caller): Admits,
-    Path(device): Path<DeviceId>,
-) -> Result<Json<LoadReport>> {
-    get_load(gateway, caller, GetLoad { device })
         .await
         .map(Json)
 }
@@ -780,31 +644,6 @@ async fn finish_chatgpt(
     gateway.finish_chatgpt(device, finish).await.map(Json)
 }
 
-async fn begin_github(
-    State(gateway): State<Gateway>,
-    Admits(caller): Admits,
-    Json(asked): Json<StartGitHubSignIn>,
-) -> Result<Json<GitHubSignInStarted>> {
-    github::start(gateway, caller, asked).await.map(Json)
-}
-
-async fn finish_github(
-    State(gateway): State<Gateway>,
-    Admits(caller): Admits,
-    Json(asked): Json<FinishGitHubSignIn>,
-) -> Result<Json<()>> {
-    github::finish(gateway, caller, asked).await.map(Json)
-}
-
-async fn leave_github(State(gateway): State<Gateway>, Admits(caller): Admits) -> Result<Json<()>> {
-    let SignedOutOfGitHub { may_still_be_live } =
-        github::sign_out(gateway, caller, SignOutOfGitHub {}).await?;
-    match may_still_be_live {
-        true => Err(GatewayError::Worker(STILL_ALLOWED.into())),
-        false => Ok(Json(())),
-    }
-}
-
 async fn carries(
     State(gateway): State<Gateway>,
     Caller(device): Caller,
@@ -831,33 +670,6 @@ async fn carry(
     gateway.carry(device, errand).await
 }
 
-async fn skills_there(
-    State(gateway): State<Gateway>,
-    Admits(caller): Admits,
-    Json(WantSkills { of, wait }): Json<WantSkills>,
-) -> Result<Json<SkillsThere>> {
-    skills::there(gateway, caller, of, wait).await.map(Json)
-}
-
-async fn check_skills(
-    State(gateway): State<Gateway>,
-    Admits(caller): Admits,
-    Json(asked): Json<CheckSkills>,
-) -> Result<Json<()>> {
-    for look in skills::check_now(&gateway, &caller, asked)? {
-        let _ = look.ends().await;
-    }
-    Ok(Json(()))
-}
-
-async fn update_skills(
-    State(gateway): State<Gateway>,
-    Admits(caller): Admits,
-    Json(update): Json<UpdateSkills>,
-) -> Result<Json<()>> {
-    skills::update(gateway, caller, update).await.map(Json)
-}
-
 async fn pack(
     State(gateway): State<Gateway>,
     Admits(caller): Admits,
@@ -867,70 +679,10 @@ async fn pack(
     Ok(Body::from(pack).into_response())
 }
 
-async fn repositories(
-    State(gateway): State<Gateway>,
-    Admits(caller): Admits,
-    Query(asked): Query<GetRepositories>,
-) -> Result<Json<Known<Vec<GitHubRepository>>>> {
-    let listed = github::get_repositories(gateway, caller, asked).await;
-    listed.map(Json)
-}
-
-#[derive(Deserialize)]
-struct AtMost {
-    #[serde(default = "a_minute")]
-    at_most: u64,
-}
-
-fn a_minute() -> u64 {
-    60
-}
-
-async fn pull_request(
-    State(gateway): State<Gateway>,
-    _: Caller,
-    Path((owner, repository, number)): Path<(String, String, u64)>,
-    Query(AtMost { at_most }): Query<AtMost>,
-) -> Result<Json<Known<PrDetail>>> {
-    let id = PrId::new(&format!("{owner}/{repository}"), number);
-    let id = id.map_err(|error| Failure::from(error.to_string()))?;
-    gateway
-        .pr(&id, Duration::from_secs(at_most))
-        .await
-        .map(Json)
-}
-
 #[derive(Deserialize)]
 struct After {
     #[serde(default)]
     after: u64,
-}
-
-impl Gateway {
-    fn index_with_files(&self, index: Index) -> Index {
-        let state = self.with(|core| extensions::with_files(&core.view(), index.state));
-        Index { state, ..index }
-    }
-
-    fn news_with_files(&self, news: News) -> News {
-        match news {
-            News::All { index } => News::All {
-                index: Box::new(self.index_with_files(*index)),
-            },
-            News::State {
-                state,
-                newest,
-                questions,
-                may_answer,
-            } => News::State {
-                state: Box::new(self.with(|core| extensions::with_files(&core.view(), *state))),
-                newest,
-                questions,
-                may_answer,
-            },
-            news => news,
-        }
-    }
 }
 
 #[derive(Deserialize)]
@@ -991,41 +743,6 @@ async fn blob(
 ) -> Result<Response> {
     let blob = gateway.blob(device, thread, blob).await?;
     Ok(kept_forever(&blob.mime, blob.bytes.0))
-}
-
-async fn look_for_icons(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-) -> Result<Json<()>> {
-    let caller = gateway.lets_in(device, &[Scope::Admin])?;
-    icons::look_for_icons(gateway, caller, LookForIcons {})
-        .await
-        .map(Json)
-}
-
-async fn icon(
-    State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Path(sum): Path<String>,
-) -> Result<Response> {
-    let caller = gateway.lets_in(device, &[Scope::Read])?;
-    let File { mime, bytes } = icons::get_icon(gateway, caller, GetIcon { sum }).await?;
-    Ok(kept_forever(&mime, bytes.0))
-}
-
-async fn news(
-    State(gateway): State<Gateway>,
-    Admits(caller): Admits,
-    UntilRemoved(session): UntilRemoved,
-    headers: HeaderMap,
-) -> Result<Response> {
-    let asked = (gateway, caller, FollowNews {});
-    let follows = |gateway: Gateway, caller, asked, listener: Listener<News>| {
-        let its = gateway.clone();
-        let listener = listener.after(move |news| its.news_with_files(news.clone()));
-        follow_news(gateway, caller, asked, listener)
-    };
-    listens(asked, session, &headers, follows).await
 }
 
 async fn events(
