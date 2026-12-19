@@ -5893,6 +5893,7 @@ dependencies = [
  "portable-pty",
  "rand 0.10.5",
  "rcgen",
+ "regex",
  "reqwest 0.13.5",
  "rusqlite",
  "rustix",

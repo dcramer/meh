@@ -2,12 +2,13 @@ use crate::{
     connectors::{Learned, Serving, Source},
     desk::Desk,
     log_error,
-    mcp::{self, Answer, Cause, Client, Hidden, Place, Refusal},
+    mcp::{self, Answer, Cause, Client, Hidden, Place, Refusal, Words},
     processes, rpc,
     screens::Listening,
     search_path,
     words::say,
 };
+use checks::Checks;
 use meh_link::{api::ConnectorUse, seen, shared::McpServer};
 use meh_proto::{
     content::{Block, Data},
@@ -24,11 +25,15 @@ use std::{
     },
     time::Duration,
 };
-use tokio::task::{AbortHandle, JoinSet};
+use tokio::{
+    task::{AbortHandle, JoinSet},
+    time::timeout,
+};
 use tracing::Instrument;
 
 mod agents_side;
 mod as_objects;
+mod checks;
 
 pub use crate::mcp::same_place_only;
 
@@ -49,6 +54,7 @@ impl Setup {
         &self,
         desk: &Desk,
         thread: ThreadId,
+        words: &Words,
     ) -> Result<(Place, Option<Listening>), String> {
         Ok(match &self.serving.server {
             McpServer::Command { command, args, .. } => {
@@ -62,7 +68,7 @@ impl Setup {
                     args: args.clone(),
                     folder: self.folder.clone(),
                     environment,
-                    hidden: self.hidden(),
+                    words: words.clone(),
                 };
                 let screen = match &self.serving.source {
                     Source::Extension { id, mark } => {
@@ -88,7 +94,7 @@ impl Setup {
     }
 
     fn hidden(&self) -> Hidden {
-        Hidden::new(self.secrets.values().chain(&self.token))
+        Hidden::new(self.secrets.values(), self.token.as_ref())
     }
 
     fn still_fits(&self, new: &Self) -> bool {
@@ -132,6 +138,7 @@ pub struct Proxy {
     locked_out: Mutex<HashSet<(ThreadId, String)>>,
     shown: Mutex<HashMap<(ThreadId, String), Arc<Shown>>>,
     looking: Mutex<Vec<(ThreadId, AbortHandle)>>,
+    checks: Checks,
 }
 
 #[derive(PartialEq)]
@@ -143,7 +150,7 @@ struct Shown {
 struct Server {
     serving: Serving,
     client: Client,
-    hidden: Mutex<Hidden>,
+    words: Words,
     pages: tokio::sync::Mutex<HashMap<String, Page>>,
     was_used: AtomicBool,
     _screen: Option<Listening>,
@@ -194,7 +201,7 @@ impl Proxy {
                 let error = format!("{name} didn't start: {error}");
                 let before = self.said.lock().unwrap().insert(told, error.clone());
                 if before.as_ref() != Some(&error) {
-                    let text = format!("{error}.");
+                    let text = format!("{}.", seen::on_one_line(&error));
                     let _ = desk.worker().record(thread, EventKind::note(text)).await;
                 }
                 Err(error)
@@ -219,7 +226,6 @@ impl Proxy {
             && was.still_fits(&setup)
             && !server.client.is_closed()
         {
-            *server.hidden.lock().unwrap() = setup.hidden();
             server.client.use_token(setup.token);
             return Ok(server.clone());
         }
@@ -229,7 +235,8 @@ impl Proxy {
                 before.client.end().await;
             }
         }
-        let server = Arc::new(Server::start(desk, thread, &setup).await?);
+        let words = Words::without(setup.hidden());
+        let server = Arc::new(Server::start(desk, thread, &setup, &words).await?);
         *slot = Some((setup, server.clone()));
         Ok(server)
     }
@@ -289,7 +296,7 @@ impl Proxy {
             let looked = carries_on_without_us.await;
             return looked.map_err(|_| "it was stopped".to_owned())?;
         };
-        let looked = tokio::time::timeout(LOOKING_AGAIN, carries_on_without_us).await;
+        let looked = timeout(LOOKING_AGAIN, carries_on_without_us).await;
         let looked = looked.ok().and_then(Result::ok).and_then(Result::ok);
         Ok(looked.unwrap_or(learned))
     }
@@ -316,8 +323,7 @@ impl Proxy {
     }
 
     pub async fn look(&self, desk: &Desk, setup: &Setup) -> Result<ConnectorUse, String> {
-        let server = Server::start(desk, crate::new_thread(), setup).await?;
-        Ok(server.learn(desk).await?.into())
+        self.checks.check(desk, setup).await
     }
 
     fn stop_looking(&self, is_over: impl Fn(ThreadId, &AbortHandle) -> bool) {
@@ -368,6 +374,7 @@ impl Proxy {
 
     pub async fn stop(&self) {
         self.stop_looking(|_, _| true);
+        self.checks.stop().await;
         let slots: Vec<_> = std::mem::take(&mut *self.slots.lock().unwrap())
             .into_values()
             .collect();
@@ -446,7 +453,7 @@ impl Proxy {
             return;
         };
         if self.locked_out.lock().unwrap().insert(key) {
-            let text = format!("{name}: {}.", refused.message);
+            let text = format!("{name}: {}.", seen::on_one_line(&refused.message));
             let _ = desk.worker().record(thread, EventKind::note(text)).await;
         }
     }
@@ -478,6 +485,7 @@ impl Proxy {
                 }
                 Ok(()) => {}
                 Err(error) => {
+                    let error = seen::on_one_line(&error);
                     let text = format!("Couldn't show {name}'s app: {error}");
                     let _ = desk.worker().record(thread, EventKind::note(text)).await;
                 }
@@ -562,7 +570,7 @@ async fn show(
     params: &Value,
     result: &Value,
 ) -> Result<(), String> {
-    let Page { html, domains } = server.page(uri).await?;
+    let Page { html, domains } = server.page(desk, uri).await?;
     let (uri, input, result) = (uri.to_owned(), params["arguments"].clone(), result.clone());
     let app = Block::App {
         server: name.to_owned(),
@@ -641,21 +649,26 @@ fn read_page(reply: &Value) -> Result<Page, String> {
 }
 
 impl Server {
-    async fn start(desk: &Desk, thread: ThreadId, setup: &Setup) -> Result<Self, Refusal> {
+    async fn start(
+        desk: &Desk,
+        thread: ThreadId,
+        setup: &Setup,
+        words: &Words,
+    ) -> Result<Self, Refusal> {
         let known = desk.connectors().era(&setup.serving);
-        let hidden = setup.hidden();
         let started = async {
-            let (place, screen) = setup.place(desk, thread).await?;
-            Ok((Client::connect(&place, known).await?, screen))
+            let place = setup.place(desk, thread, words).await;
+            let (place, screen) = place.map_err(|why| words.hidden().out_of(&why))?;
+            let client = Client::connect(&place, words.hidden().clone(), known).await?;
+            Ok((client, screen))
         };
         let started = started.await;
-        let (client, screen) =
-            started.map_err(|why| didnt_work(desk, &setup.serving, &hidden, why))?;
+        let (client, screen) = started.map_err(|why| didnt_work(desk, &setup.serving, why))?;
         desk.connectors().speaks(&setup.serving, client.era());
         Ok(Self {
             serving: setup.serving.clone(),
             client,
-            hidden: Mutex::new(hidden),
+            words: words.clone(),
             pages: Default::default(),
             was_used: AtomicBool::new(false),
             _screen: screen,
@@ -670,21 +683,23 @@ impl Server {
                 Cause::NotLetIn | Cause::NoProgram | Cause::Down => {
                     return answer.map_err(|why| self.didnt_work(desk, why));
                 }
-                Cause::Other => false,
+                Cause::Ended | Cause::Other => false,
             },
         };
         if it_works && desk.connectors().worked(&self.serving) {
             desk.tell_connectors();
         }
-        answer.map_err(|why| without_secrets(&self.hidden.lock().unwrap(), why))
+        answer
     }
 
     fn didnt_work(&self, desk: &Desk, why: Refusal) -> Refusal {
-        didnt_work(desk, &self.serving, &self.hidden.lock().unwrap(), why)
+        didnt_work(desk, &self.serving, why)
     }
 
     async fn learn(&self, desk: &Desk) -> Result<Learned, Refusal> {
-        let listed = self.client.list_tools().await;
+        let listed = timeout(checks::LONGEST, self.client.list_tools()).await;
+        let too_long = |_| Err(Refusal::took_too_long(self.words.so_far()));
+        let listed = listed.unwrap_or_else(too_long);
         let listed = listed.map_err(|why| self.didnt_work(desk, why))?;
         let hello = self.client.hello();
         let learned = desk.connectors().learn(&self.serving, hello, listed);
@@ -708,27 +723,23 @@ impl Server {
         })
     }
 
-    async fn page(&self, uri: &str) -> Result<Page, String> {
+    async fn page(&self, desk: &Desk, uri: &str) -> Result<Page, String> {
         let mut pages = self.pages.lock().await;
         if let Some(page) = pages.get(uri) {
             return Ok(page.clone());
         }
         let asked = json!({"uri": uri});
-        let page = read_page(&self.client.request("resources/read", asked).await?)?;
+        let answer = self.client.request("resources/read", asked).await;
+        let page = read_page(&self.heard(desk, answer)?)?;
         pages.insert(uri.to_owned(), page.clone());
         Ok(page)
     }
 }
 
-fn without_secrets(hidden: &Hidden, why: Refusal) -> Refusal {
-    Refusal {
-        message: hidden.out_of(&seen::line(&why.message)),
-        ..why
+fn didnt_work(desk: &Desk, serving: &Serving, why: Refusal) -> Refusal {
+    if why.cause == Cause::Ended {
+        return why;
     }
-}
-
-fn didnt_work(desk: &Desk, serving: &Serving, hidden: &Hidden, why: Refusal) -> Refusal {
-    let why = without_secrets(hidden, why);
     if desk.connectors().failed(serving, &why) {
         desk.tell_connectors();
     }

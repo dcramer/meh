@@ -33,14 +33,16 @@ impl Program {
                 heard,
             ],
             folder: folder.clone(),
-            hidden: Default::default(),
+            words: Default::default(),
             environment: Default::default(),
         });
         Self { folder, place }
     }
 
     async fn connect(&self, known: Option<Era>) -> Client {
-        Client::connect(&self.place, known).await.unwrap()
+        Client::connect(&self.place, Hidden::default(), known)
+            .await
+            .unwrap()
     }
 
     fn in_a_wrapper(speaks: &str) -> Self {
@@ -142,7 +144,7 @@ impl Site {
             token: None,
             settings: "Settings",
         });
-        Client::connect(&place, known).await
+        Client::connect(&place, Hidden::default(), known).await
     }
 
     fn methods(&self) -> Vec<String> {
@@ -446,7 +448,7 @@ async fn what_a_program_spoke_before_is_tried_first() {
 async fn a_server_from_the_future_is_an_error_that_says_so() {
     let expected = "it only speaks MCP 2030-01-01, which meh doesn't";
     let program = Program::that("later");
-    let refused = Client::connect(&program.place, None).await;
+    let refused = Client::connect(&program.place, Hidden::default(), None).await;
     assert_eq!(refused.err().unwrap().message, expected);
     let site = Site::that_speaks(Speaking::Later).await;
     assert_eq!(site.connect(None).await.err().unwrap().message, expected);

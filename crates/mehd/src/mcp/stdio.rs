@@ -1,6 +1,6 @@
 use super::{
-    Cause, LARGEST_ANSWER, Refusal, STOPPED, TOO_LARGE, Trouble, hidden::Hidden,
-    last_words::LastWords,
+    Cause, LARGEST_ANSWER, Refusal, STOPPED, TOO_LARGE, Trouble,
+    last_words::{LastWords, Words},
 };
 use crate::{
     process::Process,
@@ -13,7 +13,7 @@ use std::{
     process::Stdio,
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -25,7 +25,7 @@ pub struct Start {
     pub args: Vec<String>,
     pub folder: PathBuf,
     pub environment: Environment,
-    pub hidden: Hidden,
+    pub words: Words,
 }
 
 pub const LISTENING_AGAIN: Duration = Duration::from_secs(60);
@@ -35,6 +35,7 @@ pub struct Program {
     peer: Peer,
     listening: Arc<AtomicU64>,
     last_words: LastWords,
+    was_ended: AtomicBool,
     process: Process,
 }
 
@@ -76,7 +77,7 @@ impl Program {
         let pipes = child.stdout.take().zip(child.stdin.take());
         let (stdout, stdin) = pipes.ok_or("it has no pipes")?;
         let errors = child.stderr.take().ok_or("it has no pipes")?;
-        let last_words = LastWords::of(&start.name, start.hidden.clone(), errors);
+        let last_words = LastWords::of(&start.name, &start.words, errors);
         let (peer, mut incoming) = rpc::connect_within(LARGEST_ANSWER as u64, stdout, stdin, None);
         let answering = peer.clone();
         let changed = peer.news();
@@ -111,6 +112,7 @@ impl Program {
             peer,
             listening,
             last_words,
+            was_ended: AtomicBool::new(false),
             process: Process::new(child),
         })
     }
@@ -174,7 +176,10 @@ impl Program {
         });
     }
 
-    pub async fn stopped(&self) -> Refusal {
+    async fn stopped(&self) -> Refusal {
+        if self.was_ended.load(Ordering::Relaxed) {
+            return Refusal::because(Cause::Ended, "it was stopped".to_owned());
+        }
         Refusal {
             printed: self.last_words.once_it_stopped().await,
             ..Refusal::because(Cause::Down, STOPPED.to_owned())
@@ -182,6 +187,7 @@ impl Program {
     }
 
     pub async fn end(&self) {
+        self.was_ended.store(true, Ordering::Relaxed);
         self.process.end().await;
     }
 

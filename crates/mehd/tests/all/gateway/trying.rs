@@ -4,7 +4,10 @@ use meh_link::{
     client::{ClientError, Stream},
     shared::{McpServer, Op},
 };
-use meh_proto::id::{ConnectorId, DeviceId};
+use meh_proto::{
+    event::EventKind,
+    id::{ConnectorId, DeviceId},
+};
 use serde_json::{Value, json};
 
 const PRETEND: &str = include_str!("../../data/mcp.sh");
@@ -154,4 +157,77 @@ async fn a_threads_calls_say_whether_a_connector_works() {
     let refused = call().await.unwrap_err();
     assert_eq!(refused.message, "no such issue for Bearer •••");
     bench.until_it(worker, works).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_that_was_renewed_meanwhile_is_still_kept_from_an_agent() {
+    let tracker = Tracker::start().await;
+    let bench = Bench::with(McpServer::Http {
+        url: format!("{}/mcp", tracker.at),
+        secrets: Default::default(),
+        sign_in: true,
+    })
+    .await;
+    sign_in_to(&bench.remote.app, bench.id).await;
+    let desk = bench.remote.desk.clone();
+    let thread = bench.remote.start("One").await;
+    let token = async || desk.mcp_server(thread, "Notes").ok()?.token;
+    meh_testing::until(token, |it| it.as_deref() == Some("access-1")).await;
+    let call = || {
+        let desk = desk.clone();
+        let find = json!({"name": "find", "arguments": {}});
+        async move {
+            let proxy = desk.proxy();
+            let asked = proxy.agent(&desk, thread, "Notes", "tools/call", find);
+            asked.await
+        }
+    };
+    call().await.unwrap();
+    tracker.seen.lock().unwrap().repeats_the_token = true;
+    let held = tracker.holds("/mcp");
+    let late = tokio::spawn(call());
+    held.arrives().await;
+    bench.remote.net.gateway.renew_sign_ins().await;
+    meh_testing::until(token, |it| it.as_deref() == Some("access-2")).await;
+    let expected = "no such issue for Bearer •••";
+    assert_eq!(call().await.unwrap_err().message, expected);
+    held.goes_on();
+    assert_eq!(late.await.unwrap().unwrap_err().message, expected);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_server_refuses_keeps_its_lines_for_the_agent_and_never_holds_a_key() {
+    let bench = Bench::with(McpServer::Command {
+        command: "sh".into(),
+        args: ["-c", PRETEND, "sh", "blabs", "heard"]
+            .map(str::to_owned)
+            .into(),
+        secrets: vec!["NOTES_KEY".into()],
+    })
+    .await;
+    let secret = json!({"name": "NOTES_KEY", "value": KEY});
+    let path = format!("/v1/connectors/{}/secrets", bench.id);
+    bench.remote.app.post::<()>(&path, &secret).await.unwrap();
+    let desk = bench.remote.desk.clone();
+    let thread = bench.remote.start("One").await;
+    let is_lent = async || desk.mcp_server(thread, "Notes").is_ok();
+    meh_testing::until(is_lent, |is_lent| *is_lent).await;
+    let call = async |name: &str| {
+        let call = json!({"name": name, "arguments": {}});
+        let proxy = desk.proxy();
+        let asked = proxy.agent(&desk, thread, "Notes", "tools/call", call);
+        asked.await
+    };
+    let refused = call("find").await.unwrap_err();
+    let lines = ["Invalid arguments:", "  expected a string", "  bad key •••"];
+    assert_eq!(refused.message, lines.join("\n"));
+
+    call("chart").await.unwrap();
+    let events = desk.worker().after(thread, 0, 100).unwrap();
+    let notes = events.into_iter().filter_map(|event| match event.kind {
+        EventKind::Note { text, .. } => Some(text),
+        _ => None,
+    });
+    let said = "Couldn't show Notes's app: Invalid arguments: expected a string bad key •••";
+    assert_eq!(notes.collect::<Vec<_>>(), [said]);
 }

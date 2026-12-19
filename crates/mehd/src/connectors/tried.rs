@@ -47,6 +47,14 @@ impl AllTried {
         }
     }
 
+    pub fn listed_its_tools(&self, serving: &Serving) {
+        let worked = Tried {
+            worked_ms: Some(now_ms()),
+            failed: None,
+        };
+        self.change(serving, |tried| *tried = worked);
+    }
+
     pub fn worked(&self, serving: &Serving) -> bool {
         let now = now_ms();
         self.change(serving, |tried| {
@@ -60,7 +68,7 @@ impl AllTried {
     pub fn failed(&self, serving: &Serving, why: &Refusal) -> bool {
         let failed = Failed {
             at_ms: now_ms(),
-            problem: shortened(&seen::line(&why.message), LONGEST_PROBLEM),
+            problem: shortened(&seen::on_one_line(&why.message), LONGEST_PROBLEM),
             cause: why.cause,
             printed: why.printed.clone(),
         };

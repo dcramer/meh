@@ -1,4 +1,6 @@
-use super::{APPS, Cause, Link, PAGE, Place, Refusal, STOPPED, Trouble, mirrored};
+use super::{
+    APPS, Cause, Link, PAGE, Place, Refusal, STOPPED, TOO_LONG, Trouble, hidden::Hidden, mirrored,
+};
 use crate::rpc;
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
@@ -14,7 +16,6 @@ const PROBING: Duration = Duration::from_secs(5);
 pub const GREETING: Duration = Duration::from_secs(95);
 const ANSWERING: Duration = Duration::from_secs(10);
 const A_MOMENT: Duration = Duration::from_secs(1);
-const TOO_LONG: &str = "it took too long";
 const OF_THE_PROTOCOL: &str = "io.modelcontextprotocol/";
 pub const HEADERS_DIFFER: i64 = -32020;
 const NEEDS_MORE_OF_US: i64 = -32021;
@@ -382,8 +383,9 @@ impl Speaks {
 }
 
 impl Trouble {
-    pub fn for_whoever_asked(self) -> Refusal {
+    pub fn for_whoever_asked(self, hidden: &Hidden) -> Refusal {
         let mut refusal = self.refusal;
+        refusal.message = hidden.out_of(&refusal.message);
         if is_only_said_by_newer_servers(refusal.code) {
             refusal.code = rpc::INTERNAL;
         }

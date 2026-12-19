@@ -13,6 +13,10 @@ if [ "$speaks" = odd ]; then
   speaks=new
 fi
 
+if [ "$speaks" = blabs ]; then
+  tools=$tools',{"name":"chart","inputSchema":{"type":"object"},"_meta":{"ui":{"resourceUri":"ui://chart"}}}'
+fi
+
 echo "$$" >> "$heard.starts"
 
 case $speaks in
@@ -62,6 +66,10 @@ while IFS= read -r line; do
   case $speaks$broken-$era-$line in
     *'"notifications/'*) ;;
     silent-new-*'"server/discover"'*) ;;
+    unlisted-*'"tools/list"'*) echo 'reading every note' >&2 ;;
+    blabs-*'"name":"find"'* | blabs-*'"ui://chart"'*)
+      refuse '{"code":-32000,"message":"Invalid arguments:\n  expected a string\n  bad key '"$NOTES_KEY"'"}'
+      ;;
     exits-new-*) exit 1 ;;
     leaves-new-*)
       sleep 25 &

@@ -19,7 +19,7 @@ mod tests;
 pub use era::Era;
 pub use hidden::Hidden;
 pub use http::{Address, same_place_only};
-pub use last_words::shortened;
+pub use last_words::{Words, shortened};
 pub use stdio::Start;
 
 const APPS: &str = "io.modelcontextprotocol/ui";
@@ -27,6 +27,7 @@ pub const PAGE: &str = "text/html;profile=mcp-app";
 
 const LARGEST_ANSWER: usize = 32 * 1024 * 1024;
 const STOPPED: &str = "it stopped";
+const TOO_LONG: &str = "it took too long";
 const TOO_LARGE: &str = "it sent more than 32 MB at once, which meh doesn't take";
 
 pub type Answer = Result<Value, Refusal>;
@@ -38,6 +39,7 @@ pub enum Cause {
     NoProgram,
     Down,
     Answered,
+    Ended,
     #[default]
     Other,
 }
@@ -55,6 +57,13 @@ impl Refusal {
         Self {
             cause,
             ..message.into()
+        }
+    }
+
+    pub fn took_too_long(printed: String) -> Self {
+        Self {
+            printed,
+            ..Self::because(Cause::Down, TOO_LONG.to_owned())
         }
     }
 }
@@ -151,6 +160,7 @@ pub struct Listed {
 }
 
 pub struct Client {
+    hidden: Hidden,
     link: Link,
     speaks: Speaks,
     is_out_of_date: AtomicBool,
@@ -169,11 +179,17 @@ impl Drop for UnseenChange<'_> {
 }
 
 impl Client {
-    pub async fn connect(place: &Place, known: Option<Era>) -> Result<Self, Refusal> {
+    pub async fn connect(
+        place: &Place,
+        hidden: Hidden,
+        known: Option<Era>,
+    ) -> Result<Self, Refusal> {
         let greeted = era::greet(place, known).await;
-        let (link, Greeted { speaks, hello }) = greeted.map_err(Trouble::for_whoever_asked)?;
+        let (link, Greeted { speaks, hello }) =
+            greeted.map_err(|why| why.for_whoever_asked(&hidden))?;
         speaks.listen_for_new_tools(&link, &hello);
         Ok(Self {
+            hidden,
             link,
             speaks,
             is_out_of_date: AtomicBool::new(false),
@@ -197,7 +213,7 @@ impl Client {
             self.list_tools().await?;
             answer = self.ask(method, params).await;
         }
-        answer.map_err(Trouble::for_whoever_asked)
+        answer.map_err(|why| why.for_whoever_asked(&self.hidden))
     }
 
     async fn ask(&self, method: &str, params: Value) -> Result<Value, Trouble> {
@@ -255,7 +271,7 @@ impl Client {
                 json!({"cursor": cursor})
             };
             let reply = self.ask("tools/list", params).await;
-            let mut reply = reply.map_err(Trouble::for_whoever_asked)?;
+            let mut reply = reply.map_err(|why| why.for_whoever_asked(&self.hidden))?;
             let its = self.speaks.fresh_for_ms(&reply);
             fresh_for_ms = fresh_for_ms.into_iter().chain(its).min();
             if let Value::Array(more) = reply["tools"].take() {
@@ -310,6 +326,9 @@ impl Client {
     }
 
     pub fn use_token(&self, token: Option<String>) {
+        if let Some(token) = &token {
+            self.hidden.also(token);
+        }
         if let Link::Web(web) = &self.link {
             web.use_token(token);
         }

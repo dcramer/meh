@@ -20,7 +20,7 @@ pub const NO_METHOD: i64 = -32601;
 pub const INVALID_PARAMS: i64 = -32602;
 pub const NOT_FOUND: i64 = -32002;
 
-const LONGEST_LOGGED: u64 = 64 * 1024;
+pub const LONGEST_LOGGED: u64 = 64 * 1024;
 
 pub fn log_errors(name: &str, child: &mut Child) {
     let Some(stderr) = child.stderr.take() else {
@@ -34,7 +34,7 @@ pub fn log_error(name: &str, said: &str) {
     tracing::info!(target: meh_telemetry::OTHERS, "{name}: {said}");
 }
 
-pub async fn each_line_said(from: impl AsyncRead + Unpin, hear: impl Fn(String)) {
+async fn each_line_said(from: impl AsyncRead + Unpin, hear: impl Fn(String)) {
     let mut reader = BufReader::new(from);
     let mut line = vec![];
     while matches!(read_line(&mut reader, &mut line, LONGEST_LOGGED).await, Ok(n) if n > 0) {
@@ -43,6 +43,29 @@ pub async fn each_line_said(from: impl AsyncRead + Unpin, hear: impl Fn(String))
             hear(said);
         }
         line.clear();
+    }
+}
+
+pub enum Said {
+    Line(String),
+    StartOfALine(String),
+}
+
+pub async fn each_line_or_its_start(from: impl AsyncRead + Unpin, hear: impl Fn(Said)) {
+    let mut reader = BufReader::new(from);
+    let (mut part, mut is_the_rest) = (vec![], false);
+    while matches!(read_line(&mut reader, &mut part, LONGEST_LOGGED).await, Ok(n) if n > 0) {
+        let ends_here = part.ends_with(b"\n") || (part.len() as u64) < LONGEST_LOGGED;
+        if !is_the_rest {
+            let said = plain(&String::from_utf8_lossy(&part));
+            match ends_here {
+                true if said.is_empty() => {}
+                true => hear(Said::Line(said)),
+                false => hear(Said::StartOfALine(said)),
+            }
+        }
+        is_the_rest = !ends_here;
+        part.clear();
     }
 }
 

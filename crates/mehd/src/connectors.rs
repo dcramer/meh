@@ -127,7 +127,7 @@ impl Serving {
         }
     }
 
-    fn key(&self) -> String {
+    pub fn key(&self) -> String {
         let source = match &self.source {
             Source::Project(id) => format!("project/{id}/{}", self.name),
             Source::Connector(id) => format!("connector/{id}"),
@@ -245,7 +245,7 @@ impl Connectors {
     }
 
     pub fn learn(&self, serving: &Serving, hello: &Value, listed: Listed) -> Learned {
-        self.worked(serving);
+        self.tried.listed_its_tools(serving);
         let mut kept = self.kept.lock().unwrap();
         let learned = Learned {
             hello: hello.clone(),
@@ -325,33 +325,8 @@ const KEPT: &str = "connectors";
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        adapter::{Command, Inspected, Launch, Launcher, NotStarted, Reply, Running, SignIn},
-        mcp::Cause,
-        store::Store,
-    };
-    use meh_proto::{id::ProfileId, profile::Harness};
+    use crate::{mcp::Cause, no_agents::worker};
     use serde_json::json;
-    use std::{path::Path, sync::Arc};
-
-    struct NoAgents;
-
-    impl Launcher for NoAgents {
-        fn launch(&self, _: Launch) -> Reply<'_, Running, NotStarted> {
-            unreachable!()
-        }
-        fn set_profile(&self, _: ProfileId, _: Harness, _: SignIn) {}
-        fn inspect<'a>(&'a self, _: Harness, _: &'a SignIn) -> Reply<'a, Inspected> {
-            unreachable!()
-        }
-        fn sign_in(&self, _: Harness, _: Option<&Path>) -> Result<Command, String> {
-            unreachable!()
-        }
-    }
-
-    fn worker() -> Worker {
-        Worker::start(Store::in_memory().unwrap(), Arc::new(NoAgents)).unwrap()
-    }
 
     fn a_command() -> Serving {
         Serving {
@@ -415,6 +390,12 @@ mod tests {
         let connectors = Connectors::new(worker.clone());
         assert!(connectors.worked(&serving));
         assert!(!connectors.worked(&serving), "that's no news");
+        let before = again().worked_ms;
+        let listed_again = async || {
+            connectors.learn(&serving, &json!({}), listed());
+            again().worked_ms
+        };
+        meh_testing::until(listed_again, |at| *at > before).await;
         let worked = again();
         assert!(worked.worked_ms.is_some() && worked.failed_ms.is_none());
 

@@ -1,6 +1,5 @@
 use super::hidden::Hidden;
-use crate::rpc;
-use meh_link::seen;
+use crate::rpc::{self, Said};
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
@@ -13,29 +12,58 @@ const MOST_LINES: usize = 20;
 const LONGEST_LINE: usize = 400;
 const LAST_ONES_ARRIVE: Duration = Duration::from_secs(1);
 
+#[derive(Clone, Default)]
+pub struct Words {
+    hidden: Hidden,
+    lines: Arc<Mutex<VecDeque<String>>>,
+}
+
+impl Words {
+    pub fn without(hidden: Hidden) -> Self {
+        Self {
+            hidden,
+            lines: Arc::default(),
+        }
+    }
+
+    pub fn hidden(&self) -> &Hidden {
+        &self.hidden
+    }
+
+    fn hear(&self, name: &str, said: &Said) {
+        let line = match said {
+            Said::Line(line) => self.hidden.out_of(line),
+            Said::StartOfALine(start) => self.hidden.out_of_the_start_of(start),
+        };
+        rpc::log_error(name, &line);
+        let mut lines = self.lines.lock().unwrap();
+        lines.push_back(shortened(&line, LONGEST_LINE));
+        let mut size: usize = lines.iter().map(|line| line.len() + 1).sum();
+        while (size > MOST_KEPT || lines.len() > MOST_LINES)
+            && let Some(first) = lines.pop_front()
+        {
+            size -= first.len() + 1;
+        }
+    }
+
+    pub fn so_far(&self) -> String {
+        let lines = self.lines.lock().unwrap();
+        lines.iter().cloned().collect::<Vec<_>>().join("\n")
+    }
+}
+
 pub struct LastWords {
-    said: Arc<Mutex<VecDeque<String>>>,
+    words: Words,
     hearing: tokio::sync::Mutex<Option<JoinHandle<()>>>,
 }
 
 impl LastWords {
-    pub fn of(name: &str, hidden: Hidden, errors: impl AsyncRead + Unpin + Send + 'static) -> Self {
-        let said: Arc<Mutex<VecDeque<String>>> = Arc::default();
-        let (name, keep) = (name.to_owned(), said.clone());
-        let hearing = rpc::each_line_said(errors, move |line| {
-            let line = hidden.out_of(&seen::line(&line));
-            rpc::log_error(&name, &line);
-            let mut said = keep.lock().unwrap();
-            said.push_back(shortened(&line, LONGEST_LINE));
-            let mut size: usize = said.iter().map(|line| line.len() + 1).sum();
-            while (size > MOST_KEPT || said.len() > MOST_LINES)
-                && let Some(first) = said.pop_front()
-            {
-                size -= first.len() + 1;
-            }
-        });
+    pub fn of(name: &str, words: &Words, errors: impl AsyncRead + Unpin + Send + 'static) -> Self {
+        words.lines.lock().unwrap().clear();
+        let (name, hears) = (name.to_owned(), words.clone());
+        let hearing = rpc::each_line_or_its_start(errors, move |said| hears.hear(&name, &said));
         Self {
-            said,
+            words: words.clone(),
             hearing: tokio::sync::Mutex::new(Some(tokio::spawn(hearing))),
         }
     }
@@ -47,8 +75,7 @@ impl LastWords {
         {
             *hearing = None;
         }
-        let said = self.said.lock().unwrap();
-        said.iter().cloned().collect::<Vec<_>>().join("\n")
+        self.words.so_far()
     }
 }
 
@@ -65,11 +92,10 @@ mod tests {
     use super::*;
 
     async fn printed(secret: &str, text: String) -> String {
-        let hidden = Hidden::new(&[secret.to_owned()]);
+        let words = Words::without(Hidden::new(&[secret.to_owned()], None));
         let errors = std::io::Cursor::new(text.into_bytes());
-        LastWords::of("notes", hidden, errors)
-            .once_it_stopped()
-            .await
+        let last_words = LastWords::of("notes", &words, errors);
+        last_words.once_it_stopped().await
     }
 
     #[tokio::test]
@@ -101,5 +127,17 @@ mod tests {
             printed(secret, hidden_in_plain_sight.to_owned()).await,
             "•••"
         );
+    }
+
+    #[tokio::test]
+    async fn a_secret_across_the_end_of_an_endless_line_isnt_kept_in_parts() {
+        let secret = "ntn-a-long-secret-one";
+        let longest = usize::try_from(rpc::LONGEST_LOGGED).unwrap();
+        for before_the_end in 1..secret.len() {
+            let filler = "x".repeat(longest - before_the_end);
+            let said = printed(secret, format!("{filler}{secret} and more\nnext\n")).await;
+            assert!(said.ends_with("x…\nnext"), "{said}");
+            assert!(!said.contains("ntn") && !said.contains("one"));
+        }
     }
 }

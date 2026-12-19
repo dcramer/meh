@@ -71,6 +71,7 @@ impl Shell {
             }
         };
         let row = row.detail(it.says.clone()).state(it.when.clone(), cx);
+        let row = row.on_one_line();
         let row = row.render(cx);
         match it.printed.is_empty() {
             true => row,

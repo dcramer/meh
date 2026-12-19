@@ -31,6 +31,7 @@ pub struct Row {
     is_a_thing: bool,
     is_refused: bool,
     is_code: bool,
+    stays_on_one_line: bool,
     two_lines: Option<TwoLines>,
     arrives: Option<ElementId>,
     focus: Option<FocusHandle>,
@@ -112,6 +113,11 @@ impl Row {
         self
     }
 
+    pub fn on_one_line(mut self) -> Self {
+        self.stays_on_one_line = true;
+        self
+    }
+
     pub fn nested(mut self) -> Self {
         self.is_nested = true;
         self
@@ -150,7 +156,11 @@ impl Row {
         };
         let words = div()
             .flex_1()
-            .min_w(px(200.))
+            .min_w(if self.stays_on_one_line {
+                px(0.)
+            } else {
+                px(200.)
+            })
             .flex()
             .flex_col()
             .gap(px(1.))
@@ -210,7 +220,7 @@ impl Row {
             .flex_1()
             .min_w_0()
             .flex()
-            .flex_wrap()
+            .when(!self.stays_on_one_line, |parts| parts.flex_wrap())
             .items_center()
             .gap_x(px(16.))
             .gap_y(px(8.))

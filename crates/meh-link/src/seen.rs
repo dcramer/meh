@@ -21,6 +21,11 @@ pub fn lines(text: &str) -> String {
     lines.join("\n")
 }
 
+pub fn on_one_line(text: &str) -> String {
+    let text = lines(text);
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -30,6 +35,7 @@ mod tests {
         let said =
             "\u{7}Error:\u{202e} no\u{200b}pe\r\n\tat main\u{a0}(a.js:1) \n\nn\u{fe0f}o\u{2028}de";
         assert_eq!(lines(said), "Error: nope\n    at main (a.js:1)\n\nnode");
+        assert_eq!(on_one_line(said), "Error: nope at main (a.js:1) node");
         assert_eq!(line("één ツール ✓"), "één ツール ✓");
     }
 }
