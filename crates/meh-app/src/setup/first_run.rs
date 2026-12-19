@@ -3,7 +3,7 @@ use crate::{
     face::Face,
     hub::Status,
     logos,
-    look::{SLAB, look},
+    look::look,
     names::{self, Named as _},
     over::Line,
     setup::{
@@ -13,9 +13,10 @@ use crate::{
         reach::NAME_OR_LINK,
         stage::Stage,
     },
-    shell::{GAP, Shell},
+    shell::{GAP, Shell, logo},
     titlebar,
     ui::{self, Ring as _, Weight, busy, field, heading, sentence, text, trouble_line},
+    zoom,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Sizable as _, input::Input};
@@ -147,7 +148,6 @@ impl Shell {
         let is_roomy = size.height >= ROOM_TO_SPARE;
         let (look, sky) = (look(cx), face.read(cx).sky());
         let is_day = face.read(cx).is_day();
-        let is_ours = titlebar::is_ours(window);
         let edge = || div().flex_grow(1.).flex_shrink_0().min_h(px(28.));
         let questions = div()
             .id("setup")
@@ -160,23 +160,6 @@ impl Shell {
             .flex_col()
             .items_center()
             .px(px(40.))
-            .child(
-                div()
-                    .flex_none()
-                    .w_full()
-                    .pt(if cfg!(target_os = "macos") {
-                        px(44.)
-                    } else if is_ours {
-                        px(0.)
-                    } else {
-                        px(28.)
-                    })
-                    .font_family(SLAB)
-                    .font_weight(FontWeight::EXTRA_BOLD)
-                    .text_size(px(22.))
-                    .line_height(relative(1.))
-                    .child("meh"),
-            )
             .child(edge())
             .child(
                 div()
@@ -196,9 +179,13 @@ impl Shell {
             .h_full()
             .flex()
             .flex_col()
-            .when(is_ours, |side| {
-                side.child(div().flex_none().h(px(GAP + titlebar::HEADER)))
-            })
+            .child(
+                logo(cx)
+                    .flex_none()
+                    .h(px(GAP + titlebar::HEADER))
+                    .pt(px(GAP))
+                    .pl(zoom::room_for_lights(window, px(17.), cx)),
+            )
             .child(questions);
         div()
             .flex_1()

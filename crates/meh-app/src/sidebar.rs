@@ -6,7 +6,7 @@ use crate::{
     names::Named as _,
     over::{Line, then},
     rows::needs_you,
-    shell::{At, Shell, wordmark},
+    shell::{At, Shell, logo},
     titlebar,
     ui::{self, Lit as _, Ring as _, shortcut},
     updates::Standing,
@@ -262,15 +262,7 @@ impl Shell {
             .h(px(titlebar::HEADER))
             .pl(zoom::room_for_lights(window, px(17.), cx))
             .pr(px(10.))
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .items_center()
-                    .gap(px(7.))
-                    .child(ui::icon("meh-face").size(px(18.)).text_color(look(cx).text))
-                    .child(wordmark()),
-            )
+            .child(logo(cx).flex_1())
             .child(
                 ui::icon_button("jump", "search", jump, &self.holes, cx)
                     .occlude()

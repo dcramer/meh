@@ -1865,6 +1865,15 @@ pub fn wordmark() -> Div {
         .child("meh")
 }
 
+pub fn logo(cx: &App) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(7.))
+        .child(ui::icon("meh-face").size(px(18.)).text_color(look(cx).text))
+        .child(wordmark())
+}
+
 impl Shell {
     pub fn show_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.setup.is_none() {
