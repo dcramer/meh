@@ -43,8 +43,8 @@ the budget: a good fix makes something unnecessary.
   at a moment you name. Nothing on a timer, nothing nightly, no checks on GitHub.
 - **Say what it replaces, and when to delete it.** Such as: if it found nothing by the end of that work.
 - **Leave process alone unless asked:** who reviews what, merge queues, regular cleanups.
-- **`AGENTS.md` ends up shorter.** A line stays if it changes what an agent does, no check says it and no
-  file it points to does. `DESIGN.md` gets a clause in the sentence that's there, not a new section.
+- **`AGENTS.md` and the docs end up shorter.** A line stays if it changes what its reader does, no check says it and no
+  file it points to does.
 - **Outside the repo, ask first:** shell files, global settings, cache limits. After a yes, make it apply
   to agents only, and show that nothing else changed. Don't report anything to other projects.
 

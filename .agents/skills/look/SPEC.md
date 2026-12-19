@@ -21,7 +21,7 @@ Have an agent see a screen, in the states people meet it in, before saying it's 
 
 ## Runtime contract
 
-`SKILL.md` is all an agent reads. The program is `scripts/look/look.mjs`, run by
+`SKILL.md` is all an agent reads, and `pretend.md` when it needs a prompt from there. The program is `scripts/look/look.mjs`, run by
 `./dev look`; its own usage text is the reference for options and steps, so `SKILL.md`
 doesn't repeat it.
 

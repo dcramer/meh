@@ -51,20 +51,31 @@
 - Never change a database step that's on `main`. Add one to the end of `STEPS`, and test it with old data.
 - A file that's part of one other goes in its folder. What several share stays beside them.
 - meh makes the right choice for people. A setting has to earn its place.
-- A change to what `meh` does also changes its page in `web/site/src/content/docs/docs`. Only say what you saw in the code
-  or the real program. Working notes don't go in `docs/`.
+
+## Docs
+- **By default, touch none.** A test says what a change does, and the commit says why. Make a mistake hard to repeat in the
+  code, not in a doc.
+- **If your change makes a sentence false,** correct it or delete it. Leave out the rest of what you built.
+- **Add something only if you were asked to, or if a reader has to act** to not lose work, expose a key or break something,
+  and the program can't tell them in time. Say what to do. The commit then needs a line `Doc-reason:`.
+- **`web/site` explains meh to people:** how the parts fit together, and what happens to their work. It's no list of
+  features, edge cases, limits or timings, and doesn't repeat the screen.
+- **`docs/` tells agents** where things go, what's decided, and what the code can't enforce. Plans and research go in an
+  issue.
 
 ## Read before you change
 | What | File |
 | --- | --- |
-| The gateway's API, where code goes, what an app keeps, adding an agent | `docs/architecture.md` |
+| Where code goes, the gateway's parts, adding an agent | `docs/architecture.md` |
 | Who gets in, and what each may do | `docs/gateway-access.md` |
 | How anything looks or reads. The apps are one product | `DESIGN.md` |
 | Animation, toasts and what shows at once | `docs/motion.md` |
 | How an agent is run. We never touch its prompt or tools | `docs/terms.md` |
 | Installers and updates | `docs/installers.md` |
+| The conversation page | `web/conversation/README.md` |
 | The iPhone app | `docs/ios.md` |
 | Extensions | `docs/extensions.md` |
 | Traces and logs | `docs/telemetry.md` |
-| Builds, tests, other devices, releases | `README.md` |
+| Builds, tests, other devices | `README.md` |
+| Releases, and what a build has built in | `docs/releasing.md` |
 | Why meh is as it is, and what's next | `design.mdx` and `roadmap.mdx` in `web/site/src/content/docs/docs` |

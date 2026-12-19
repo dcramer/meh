@@ -1,0 +1,62 @@
+# What's pretend in ./dev look
+
+What you type decides what the pretend agents do. Rows with * need Claude.
+
+| Message has | You get |
+| --- | --- |
+| none of these | Claude asks a question, then edits a file. Codex and Antigravity only edit |
+| `quick` | One sentence |
+| `long` | Headings, lists, code and a table, enough to scroll |
+| `huge` * | Hundreds of steps and 60 pictures, for how fast it opens. |
+| `slow` | A thread that keeps running. What you say meanwhile is queued |
+| `meanwhile` * | A question, and work that goes on while you haven't answered. |
+| `wait` | A thread that waits 40 minutes for something. `wait short` takes 6 seconds, and then has nothing for you |
+| `rounds` * | A thread that goes on by itself until it has no turns left and waits for you, after 20 seconds. Then its subthread writes to it. |
+| `later` * | A thread that carries on by itself in 40 minutes, as Claude can plan with its own tools. `later short` takes 6 seconds. |
+| `background` * | A thread whose tests run on in the background for 10 minutes, and print something every second or so. `background short` takes 6 seconds, and then goes on. |
+| `reply` * | A reply, with the work behind it. |
+| `pull` * | A pull request, with checks that take 15 seconds. `pull draft` makes it a draft, and one of the checks fails with `pull red`. Needs `--github`, and to be signed in there. |
+| `split` * | Three subthreads: one that keeps running, one that finishes and one that asks. |
+| `elsewhere office` * | A subthread on the device called office. Nobody is signed in on one you add with `--ssh`, so it asks for that. Needs `--github`, so that calc can go there. |
+| `nest` * | Two subthreads: one that finishes after it starts the three of `split`, and one that keeps running. |
+| `pictures` * | Seven pictures in one turn. |
+| `links` * | Links to files: with a line, with a full path, and some that shouldn't open. |
+| `show` * | A table, a drawing and a page, for the side panel's tabs. |
+| `connector` * | A connector's app, which calls its tool and asks to open a link. Only with `./dev ios look`. |
+| `connector 40` * | 40 calls of the tickets connector's tools, and every sixth fails. Add it first, as **Add your own** with `tickets`. |
+| `wide` * | A page wider than a phone, with a button that makes it taller. |
+| `escape` * | A page that tries every way out of its frame and says which worked. `escape 8000 9000` sends to those TCP and UDP ports. |
+| `browser` * | A page open in the browser extension, with a form. Needs `--browser`, and `@playwright/mcp` in npm's cache. Add the extension first. |
+| `offer` * | A question if the task gets its own thread. |
+| `suggest` * | A plan, and a card with two suggested threads. |
+| `panel` * | The example extension that shows coverage, tried beside the thread, and what trying it said. `panel leftovers` tries another. `panel tools` brings a program with a tool for the agent, which asks first. |
+| `tools` * | Which MCP servers the agent was started with. `tools call` also calls the one of `panel tools`. |
+| `fail` | A turn that fails |
+| `low` * | An account with 9% of a limit left. |
+| `out` | One with nothing left, and a thread that waits for more. From Claude and Antigravity |
+
+With several signed in, any may be the one a new thread starts with. `--agents claude`
+decides it. `--agents antigravity` is there too, but only when you ask for it. In its sign-in, the
+code `wrong` is refused, and Agent Platform only knows the project `acme-1`.
+
+## Accounts, services and devices
+
+- With `--github`, `acme/skills`, `acme/runbooks` and `dana/dotfiles` can be added under Settings > Skills. The last has no
+  skills. One skill of the first changes once you sign in to GitHub. `acme/monorepo` is too big, and `acme/slow` takes
+  8 seconds to download.
+- `$` and `/` list the skills that are on, and two of the project's own, `changelog` and `pr-writer`. Claude opens the one
+  a message starts with, and Codex says which it uses. Both are in the work behind the answer.
+- With `--github`, `LOOK_REPOS=130` gives the pretend account that many more repositories, and `LOOK_GITHUB=down` makes
+  its lists fail.
+- Agents are up to date. For one that isn't, start it with `MEH_PRETEND_NEWEST_AGENT=9.0.0`. **Update now** says why it can't.
+- `LOOK_LACKS=fable,haiku` leaves out some of Claude's models on this device. `LOOK_LACKS=all` is an agent that hasn't listed any.
+- With `--connectors`, each sign-in is another case: Sentry never says who you are, Cloudflare lets you do a lot,
+  Atlassian's sign-in expires within minutes, and Supabase can't end one when you sign out.
+- `tickets` is a command you can add as a connector. `tickets --broken` stops as it starts and prints why, with its
+  `TICKETS_KEY`, and `tickets --broken forge` only does on the device called forge.
+  `tickets --many` has 86 tools, `tickets --lots` has 1,007, `tickets --none` has none, and `tickets --long` has very long and odd ones.
+- With `--connectors`, the services' websites have made-up icons: Supabase's takes 3 seconds, Atlassian, Neon and DeepWiki
+  have none to show, and Context7's and Playwright's would vanish in light and in dark. `LOOK_ICONS=<folder>` uses your own
+  pictures instead, named by host, such as `linear.app.png`. To see many connectors, add one and start with `--many 20`.
+- The device shows how busy this computer really is. For another load, start it with `MEH_PRETEND_LOAD` set to a
+  `Load` from `crates/meh-link/src/load.rs`, as JSON.
