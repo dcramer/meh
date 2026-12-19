@@ -173,7 +173,9 @@ impl Meh<'_> {
                 "startup_timeout_sec": 120,
             })
         };
-        let mut servers = Map::from_iter([("meh".to_owned(), one(vec!["mcp"]))]);
+        let mut mehs_own = one(vec!["mcp"]);
+        mehs_own["omit_tools_from"] = json!(["deferred"]);
+        let mut servers = Map::from_iter([("meh".to_owned(), mehs_own)]);
         servers.extend(
             self.servers
                 .iter()

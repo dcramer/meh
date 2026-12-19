@@ -1,5 +1,5 @@
 use meh_proto::id::ThreadId;
-use mehd::adapter::{Host, Work};
+use mehd::adapter::{Host, Refusal, Work};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -7,6 +7,7 @@ use std::{
 };
 
 pub const SKILL: &str = "acme-skills:ship";
+pub const IN_A_BIG_CONNECTOR: &str = "Lends out a book from the library";
 
 #[derive(Default)]
 pub struct Meh(
@@ -35,6 +36,31 @@ impl Host for Meh {
     fn tools(&self) -> Value {
         json!([{"name": "notify", "description": "Leave a note",
             "inputSchema": {"type": "object", "properties": {"message": {"type": "string"}}}}])
+    }
+    fn servers(&self, _: ThreadId) -> Vec<String> {
+        vec!["library".to_owned()]
+    }
+    fn ask_server(
+        &self,
+        _: ThreadId,
+        _: String,
+        method: String,
+        params: Value,
+    ) -> Work<Result<Value, Refusal>> {
+        let answer = match &*method {
+            "initialize" => json!({"protocolVersion": params["protocolVersion"],
+                "capabilities": {"tools": {}}, "serverInfo": {"name": "library", "version": "1"}}),
+            "tools/list" => {
+                let about = format!("{IN_A_BIG_CONNECTOR}. ").repeat(60);
+                let tool = |n: usize| {
+                    json!({"name": format!("lend_{n}"), "description": about,
+                        "inputSchema": {"type": "object", "properties": {}}})
+                };
+                json!({"tools": (0..80).map(tool).collect::<Vec<_>>()})
+            }
+            _ => return Box::pin(async { Err("no".into()) }),
+        };
+        Box::pin(async { Ok(answer) })
     }
     fn skills(&self, _: ThreadId) -> Work<Vec<PathBuf>> {
         let skills = self.1.lock().unwrap().clone();

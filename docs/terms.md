@@ -80,6 +80,26 @@ trying [run its program](extensions.md#a-program-youre-trying): the agent is sta
 Code and Antigravity only list its tools' names, so most of the cache should hold. Codex reads the conversation again once.
 Not measured.
 
+### Connectors' tools
+
+One connector can have 80 tools and more, whose definitions are longer than most conversations. So every agent in meh has to
+look tools up when it needs them, by itself. meh doesn't build that for one that can't, and doesn't add it.
+
+| | Looks tools up | Seen |
+| --- | --- | --- |
+| **Claude Code** | With its tool search. It starts with their names | Yes |
+| **Codex** | Inside its `exec`. It starts with the servers' names and the first 250 characters of what each says | Yes |
+| **Antigravity** | Starts with their names, [by its docs](https://antigravity.google/docs/mcp) | No |
+
+- **One exception:** GPT-5.5 on a ChatGPT plan gets every definition. It needs OpenAI's `tool_search`, which
+  [a plan doesn't take](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations).
+- **meh's own tools in Codex** are always in view, with
+  [`omit_tools_from`](https://learn.chatgpt.com/docs/config-file/config-reference). They're few, and Codex would
+  cut off most of what meh says about itself.
+
+The tests [above](#the-lists) give Claude Code and Codex a pretend connector with 80 tools, and fail if a request has
+their definitions. An agent that's new gets the same test before it's added.
+
 ### How agents learn about meh
 
 Codex and Antigravity start meh's MCP server as a program, `meh mcp`. Claude Code gets it

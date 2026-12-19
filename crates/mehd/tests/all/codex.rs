@@ -1,4 +1,4 @@
-use crate::host::{Meh, SKILL};
+use crate::host::{IN_A_BIG_CONNECTOR, Meh, SKILL};
 use axum::{
     Json, Router,
     extract::State,
@@ -35,6 +35,7 @@ use std::{
     time::Duration,
 };
 
+const GETS_EVERY_TOOL_ON_A_PLAN: &str = "gpt-5.5";
 const GO: &str = "Go $acme-skills:ship, then $look";
 
 #[derive(Clone, Default)]
@@ -362,6 +363,16 @@ async fn try_with(plan: bool) {
         assert!(
             asked[0].to_string().contains("Leave a note"),
             "{name} has meh's tools"
+        );
+        assert!(
+            asked[0].to_string().contains(&told()),
+            "{name} knows all of what meh says"
+        );
+        let has_every_tool = asked[0].to_string().contains(IN_A_BIG_CONNECTOR);
+        assert_eq!(
+            has_every_tool,
+            name == GETS_EVERY_TOOL_ON_A_PLAN,
+            "{name} looks up a connector's tools"
         );
         assert_allowed(&asked);
         worker.delete(thread).await.unwrap();

@@ -12,9 +12,9 @@ mod skills;
 pub mod terms;
 mod title;
 
+pub use crate::mcp::Refusal;
 use crate::{
     install,
-    mcp::Refusal,
     processes::{self, Environment},
     rpc::RpcError,
     tools::definitions::INSTRUCTIONS,
