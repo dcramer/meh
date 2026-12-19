@@ -125,16 +125,21 @@ impl Gateway {
         let name = another.unwrap_or_else(|| device.name.clone());
         let is_asked_about = !is_from_here || core.has_somebody_to_tell();
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            let now_ms = step.now_ms();
             step.edit(|state| {
                 if state.devices.contains_key(&id) {
                     return Err(Refused::Removed.into());
                 }
                 state.add_device(Introduction { name, ..device });
+                if let Some(its) = state.devices.get_mut(&id).filter(|_| is_asked_about) {
+                    its.concerns.insert(Concern::Joined, now_ms);
+                }
                 Ok(())
             })
         })?;
         if is_asked_about {
-            self.raise(&mut core, id, Concern::Joined)?;
+            let concern = Concern::Joined.name();
+            tracing::warn!(device = %id, concern, "a device needs a look");
         }
         core.offer = None;
         core.attempts.clear();
@@ -186,8 +191,8 @@ pub(super) fn another_name(state: &State, device: &Introduction) -> Option<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gateway::bench::{Bench, allow};
-    use meh_link::{keys::DeviceKey, pairing::Joining};
+    use crate::gateway::bench::{Bench, Laptop, allow};
+    use meh_link::{api::News, keys::DeviceKey, pairing::Joining};
 
     #[test]
     fn a_device_that_couldnt_be_saved_can_use_its_code_again() {
@@ -229,5 +234,46 @@ mod tests {
             pair().unwrap_err(),
             GatewayError::Pairing(PairError::Expired)
         ));
+    }
+
+    #[test]
+    fn a_device_is_never_there_without_the_question_about_it() {
+        let bench = Bench::new();
+        let gateway = &bench.gateway;
+        Laptop::joins(gateway);
+        let code = || "K7Q4M2".parse::<Code>().unwrap();
+        gateway.offer(code());
+        let device = Introduction {
+            id: DeviceId::made_at(2),
+            key: DeviceKey::generate().public(),
+            name: "gpu-01".into(),
+            kind: DeviceKind::Computer,
+        };
+        let pair = || {
+            let (joining, message) = Joining::start(&code());
+            let own_code = false;
+            let started = gateway.pair_start(&PairStart { message, own_code })?;
+            let seen = gateway.certificate().fingerprint();
+            let (_, confirmation) = joining.prove(&started.message, seen, &device)?;
+            let finished = gateway.pair_finish(&PairFinish {
+                attempt: started.attempt,
+                introduction: device.clone(),
+                confirmation,
+                machine: None,
+            });
+            finished.map(drop)
+        };
+        let is_asked_about = |state: &State| {
+            let its = state.devices.get(&device.id);
+            its.map(|its| its.concerns.contains_key(&Concern::Joined))
+        };
+        let (_, mut news) = gateway.news();
+        assert_eq!(bench.refused_at_each_write(pair), 1);
+        while let Ok((_, news)) = news.try_recv() {
+            if let News::State { state, .. } = news {
+                assert_ne!(is_asked_about(&state), Some(false));
+            }
+        }
+        assert_eq!(is_asked_about(&gateway.index().state), Some(true));
     }
 }
