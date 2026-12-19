@@ -21,11 +21,7 @@ use meh_desktop::{
     wsl,
 };
 use meh_link::{
-    api::{
-        NewCode, WorkerInfo,
-        members::RemoveDevice,
-        settings::{self, Change, Named},
-    },
+    api::{NewCode, WorkerInfo, members::ReplaceDevice},
     client,
     pairing::{Code, DeviceKind},
     shared::{Device, Where},
@@ -1224,8 +1220,12 @@ impl Shell {
         let hub = self.hub.read(cx);
         let name = hub.device_name(before);
         let its = hub.device_name(worker);
+        let replaces = ReplaceDevice {
+            device: worker,
+            old: before,
+        };
         let replace = ui::button("replace-device", "Replace it", Weight::Main, cx)
-            .on_click(cx.listener(move |shell, _, _, cx| shell.take_its_place(worker, before, cx)));
+            .on_click(cx.listener(move |shell, _, _, cx| shell.change(replaces, cx)));
         let keep = ui::button("keep-both", "Keep both", Weight::Plain, cx).on_click(cx.listener(
             |shell, _, _, cx| {
                 if let Some(setup) = &mut shell.setup {
@@ -1248,37 +1248,6 @@ impl Shell {
             group(rows.map(|row| row.render(cx))),
         ];
         (format!("Is this {name}?"), content)
-    }
-
-    fn take_its_place(&mut self, new: DeviceId, before: DeviceId, cx: &mut Context<Self>) {
-        let devices = &self.hub.read(cx).index.state.devices;
-        let Some(old) = devices.get(&before).cloned() else {
-            return;
-        };
-        self.change(RemoveDevice { device: before }, cx);
-        let name = Change::Name {
-            of: Named::Device(new),
-            name: old.name,
-        };
-        let group = Change::Group {
-            of: settings::Grouped::Device(new),
-            group: old.group,
-        };
-        let threads = Change::DeviceThreads {
-            device: new,
-            on: !old.no_threads,
-        };
-        let turns = Change::DeviceTurns {
-            device: new,
-            most: old.most_turns,
-        };
-        let tags = old.tags.into_iter().map(|tag| Change::DeviceTag {
-            device: new,
-            tag,
-            on: true,
-        });
-        self.change(vec![name, group, threads, turns], cx);
-        tags.for_each(|tag| self.change(tag, cx));
     }
 
     pub fn show_joined(&mut self, device: DeviceId, window: &mut Window, cx: &mut Context<Self>) {
