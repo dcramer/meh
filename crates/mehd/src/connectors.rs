@@ -45,7 +45,12 @@ pub struct Serving {
     pub server: McpServer,
 }
 
-pub fn serving(state: &State, project: ProjectId, tried: Option<Serving>) -> Vec<Serving> {
+pub fn serving(
+    state: &State,
+    project: ProjectId,
+    extensions: Vec<Serving>,
+    tried: Option<Serving>,
+) -> Vec<Serving> {
     let Some(its) = state.projects.get(&project) else {
         return vec![];
     };
@@ -61,7 +66,7 @@ pub fn serving(state: &State, project: ProjectId, tried: Option<Serving>) -> Vec
         let tried = tried.as_ref();
         tried.is_some_and(|tried| tried.source.is_a_version_of(&kept.source))
     };
-    let mut kept = extensions(state);
+    let mut kept = extensions;
     kept.retain(|kept| !is_tried(kept));
     let mut taken = BTreeSet::new();
     connectors
@@ -72,10 +77,9 @@ pub fn serving(state: &State, project: ProjectId, tried: Option<Serving>) -> Vec
         .collect()
 }
 
-pub fn extensions(state: &State) -> Vec<Serving> {
-    let on = state.extensions.iter();
-    let on = on.filter(|(id, _)| has_a_fine_name(id) && !state.extensions_off.contains(*id));
-    on.filter_map(|(id, kept)| Serving::extension(id, &kept.package()?).ok()?)
+pub fn extensions(in_use: &BTreeMap<String, Package>) -> Vec<Serving> {
+    let all = in_use.iter().filter(|(id, _)| has_a_fine_name(id));
+    all.filter_map(|(id, package)| Serving::extension(id, package).ok()?)
         .collect()
 }
 
@@ -91,7 +95,7 @@ impl Source {
 impl Serving {
     pub fn extension(id: &str, package: &Package) -> Result<Option<Self>, String> {
         let needs = asks_in(&package.manifest)?.needs;
-        if let Some(needs) = needs.filter(|needs| !needs.are_met_here()) {
+        if let Some(needs) = needs.filter(|needs| !needs.fits(std::env::consts::OS)) {
             return Err(format!("{}, and this device isn't one", needs.words()));
         }
         Ok(package.program()?.map(|program| Self {

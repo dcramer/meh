@@ -10,7 +10,7 @@ use super::{
         api::{Relay, relayed, words_for},
     },
 };
-use crate::{log_error, now_ms};
+use crate::{desk::extensions::wanted_by, log_error, now_ms};
 use meh_link::{
     answer::{Failure, Request, read},
     api::{
@@ -47,7 +47,11 @@ impl Gateway {
         from: Option<Commits>,
     ) -> Result<DeviceId> {
         let id = start.id;
-        let worker = {
+        let tag = match &start.on {
+            Where::Tag { tag } => Some(tag.clone()),
+            _ => None,
+        };
+        let (worker, extension) = {
             let mut core = self.core();
             let known = core.index.threads.get(&id).map(|listed| listed.worker);
             let worker = match known.or_else(|| core.placed.get(&id).copied()) {
@@ -62,12 +66,15 @@ impl Gateway {
                 .map_err(Failure::from)?,
             };
             core.placed.insert(id, worker);
-            worker
+            let settings = &core.index.state;
+            let extension = tag.and_then(|tag| wanted_by(&tag, settings));
+            (worker, extension)
         };
         start.on = Where::Computer { id: worker };
         let order = order::Start {
             start: Box::new(start),
             from,
+            extension,
         };
         let result = self.relay_once_its_back(worker, device, order).await;
         if let Err(GatewayError::Worker(_)) = &result {

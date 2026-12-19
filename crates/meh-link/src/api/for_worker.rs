@@ -50,6 +50,7 @@ requests! {
         } => bool;
         CouldHost {} => Moved;
         CanReach { addresses: Vec<String> } => bool;
+        CheckExtension { extension: String } => ();
         Terminal { terminal: String, action: TerminalAction } => Option<TerminalChunk>;
     }
 }
@@ -111,7 +112,8 @@ impl WorkerCommand {
             | Self::LookForUpdate(_)
             | Self::TakePart(_)
             | Self::CouldHost(_)
-            | Self::CanReach(_) => return None,
+            | Self::CanReach(_)
+            | Self::CheckExtension(_) => return None,
         })
     }
 

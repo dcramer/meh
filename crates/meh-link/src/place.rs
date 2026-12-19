@@ -3,12 +3,14 @@ use crate::{
     api::{
         ConnectorUse, Index, WorkerInfo,
         agents::{self, Has, has},
+        extensions::ExtensionThere,
     },
     load::Load,
     pairing::DeviceKind,
     shared::{Connector, Device, Project, State, Where, shares},
 };
 use meh_proto::{
+    extension::{Works, is_from_an_extension, name_of, ready_tag, tags_which},
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
     profile::{Account, Harness},
 };
@@ -76,12 +78,41 @@ pub fn tag(text: &str) -> Result<String, String> {
     Ok(tag)
 }
 
+pub fn checked<'a>(
+    index: &'a Index,
+    worker: &'a WorkerInfo,
+) -> impl Iterator<Item = (&'a String, &'a ExtensionThere)> {
+    let all = worker.extensions.checked.iter().flatten();
+    all.filter(|(id, its)| {
+        let kept = index.state.extensions.get(*id);
+        index.state.has_on(id) && kept.is_some_and(|it| it.installation == its.installation)
+    })
+}
+
+pub fn own_tags(index: &Index, id: DeviceId) -> BTreeSet<String> {
+    let Some(info) = index.workers.get(&id) else {
+        return BTreeSet::new();
+    };
+    let is_older = info.extensions.checked.is_none();
+    let own = info.tags.iter();
+    let own = own.filter(|tag| is_older || !is_from_an_extension(tag));
+    let ready = checked(index, info).filter(|(_, its)| its.works == Works::Ready);
+    let ready = ready.map(|(id, _)| ready_tag(id));
+    own.cloned().chain(ready).collect()
+}
+
+fn lacks(index: &Index, id: DeviceId) -> BTreeMap<String, String> {
+    let its = index.workers.get(&id).into_iter();
+    let its = its.flat_map(|info| checked(index, info));
+    its.filter_map(|(id, its)| match &its.works {
+        Works::Missing { what, .. } => Some((name_of(id).to_owned(), what.clone())),
+        _ => None,
+    })
+    .collect()
+}
+
 pub fn tags(index: &Index, id: DeviceId) -> BTreeSet<String> {
-    let own = index
-        .workers
-        .get(&id)
-        .map(|info| info.tags.clone())
-        .unwrap_or_default();
+    let own = own_tags(index, id);
     let yours = index
         .state
         .devices
@@ -233,6 +264,22 @@ pub fn matching(index: &Index, on: &Where) -> Vec<DeviceId> {
         .collect()
 }
 
+fn why_none_has(index: &Index, tag: &str) -> String {
+    let nothing = format!("No device is tagged {tag}");
+    let Some(extension) = tags_which(tag) else {
+        return nothing;
+    };
+    let why = index.workers.keys().filter_map(|id| {
+        let what = lacks(index, *id).remove(extension)?;
+        Some(format!("{} needs {what}", index.state.device_name(*id)))
+    });
+    let why: Vec<_> = why.collect();
+    match why.is_empty() {
+        true => nothing,
+        false => format!("{nothing}: {}", why.join(", ")),
+    }
+}
+
 fn kind(on: &Where, article: &str) -> String {
     match on {
         Where::Tag { tag } => format!("{article} {tag} device"),
@@ -245,7 +292,7 @@ pub fn may(index: &Index, project: ProjectId, on: &Where) -> Result<Vec<DeviceId
     if all.is_empty() {
         let why = why_none_takes_any(index, on);
         return Err(why.unwrap_or_else(|| match on {
-            Where::Tag { tag } => format!("No device is tagged {tag}"),
+            Where::Tag { tag } => why_none_has(index, tag),
             Where::Computer { .. } => "That device was removed".to_owned(),
             Where::Anywhere => "No device is connected".to_owned(),
         }));
@@ -507,6 +554,10 @@ pub struct Computer {
     pub running: usize,
     #[serde(default)]
     pub load: Option<Load>,
+    #[serde(default)]
+    pub is_updating: bool,
+    #[serde(default)]
+    pub lacks: BTreeMap<String, String>,
 }
 
 pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
@@ -533,6 +584,8 @@ pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
                 to_sign_in: to_sign_in.filter_map(|its| name(&its)).collect(),
                 running: index.threads.values().filter(running).count(),
                 load: index.loads.get(&id).cloned(),
+                is_updating: !info.online && info.update.is_restarting,
+                lacks: lacks(index, id),
             }
         })
         .collect();
@@ -621,6 +674,7 @@ mod tests {
         keys::DeviceKey,
         shared::{Connector, McpServer, Profile},
     };
+    use meh_proto::extension::{Kept, Package};
     use meh_proto::{
         event::{Event, EventKind, ModelChoice},
         id::ThreadId,
@@ -1230,6 +1284,42 @@ mod tests {
             assert!(tag(bad).is_err(), "{bad}");
         }
     }
+
+    #[test]
+    fn an_extensions_tag_comes_from_what_its_check_said() {
+        let mut bench = Bench::new();
+        let (mac, old) = (bench.computer("mac", &[]), bench.computer("old", &[]));
+        let id = "own:phone";
+        let kept = Kept::without_files(&Package::new("{}", ""));
+        bench.index.state.extensions.insert(id.to_owned(), kept);
+        let ready = "phone:ready".to_owned();
+        for device in [mac, old] {
+            bench.info(device).tags.insert(ready.clone());
+        }
+        let on = Where::Tag { tag: ready };
+        let says = |bench: &mut Bench, installation: Option<&str>, works| {
+            let there = ExtensionThere {
+                installation: installation.map(str::to_owned),
+                works,
+                ..ExtensionThere::default()
+            };
+            bench.info(mac).extensions.checked = Some([(id.to_owned(), there)].into());
+            matching(&bench.index, &on)
+        };
+        let (what, setup) = ("Xcode".to_owned(), None);
+        let missing = Works::Missing { what, setup };
+        assert_eq!(says(&mut bench, None, missing.clone()), [old]);
+        assert_eq!(says(&mut bench, None, Works::Ready), [mac, old]);
+        assert_eq!(says(&mut bench, Some("1-0"), Works::Ready), [old]);
+        bench.index.workers.remove(&old);
+        assert!(says(&mut bench, None, missing).is_empty());
+        let why = why_none_has(&bench.index, "phone:ready");
+        assert_eq!(why, "No device is tagged phone:ready: mac needs Xcode");
+        says(&mut bench, None, Works::Ready);
+        bench.index.state.extensions_off.insert(id.to_owned());
+        assert!(!tags(&bench.index, mac).contains("phone:ready"));
+    }
+
     #[test]
     fn devices_that_get_a_connector_say_what_its_tools_are() {
         let mut bench = Bench::new();

@@ -3,7 +3,10 @@ use meh_link::{
     api::{Button, Input, OnScreen, Open, Picture, Sight},
     pairing::Bytes,
 };
-use meh_proto::id::ThreadId;
+use meh_proto::{
+    extension::{Answer, Works},
+    id::ThreadId,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -58,6 +61,7 @@ enum FromProgram {
         screen: String,
         copied: String,
     },
+    Works(Answer),
 }
 
 #[derive(Clone, Deserialize)]
@@ -153,14 +157,15 @@ struct Known {
     at: HashMap<ThreadId, u64>,
 }
 
-#[derive(Default)]
 struct All {
     known: Mutex<Known>,
     news: watch::Sender<()>,
+    works: mpsc::UnboundedSender<(String, Works)>,
 }
 
 pub struct Screens {
     all: Arc<All>,
+    works: tokio::sync::Mutex<mpsc::UnboundedReceiver<(String, Works)>>,
     folder: PathBuf,
 }
 
@@ -263,8 +268,14 @@ impl Screens {
                 let _ = std::fs::remove_file(left.path());
             }
         }
+        let (works, says_if_it_works) = mpsc::unbounded_channel();
         Self {
-            all: Arc::default(),
+            all: Arc::new(All {
+                known: Mutex::default(),
+                news: watch::Sender::default(),
+                works,
+            }),
+            works: tokio::sync::Mutex::new(says_if_it_works),
             folder,
         }
     }
@@ -283,6 +294,13 @@ impl Screens {
             }
         });
         Ok(Listening { at, accepting })
+    }
+
+    pub async fn says_if_it_works(&self) -> (String, Works) {
+        match self.works.lock().await.recv().await {
+            Some(said) => said,
+            None => std::future::pending().await,
+        }
     }
 
     pub fn of(&self, thread: ThreadId, by: &str, id: &str) -> Option<Arc<Screen>> {
@@ -476,6 +494,13 @@ async fn read(
                 }
             }
             Ok(FromProgram::Open { open }) => all.opens(key, to, open),
+            Ok(FromProgram::Works(answer)) => match answer.works() {
+                Ok(works) => drop(all.works.send((key.1.clone(), works))),
+                Err(_) => {
+                    tracing::warn!("a screen sent something meh doesn't know");
+                    return;
+                }
+            },
             Err(error) => {
                 tracing::warn!("a screen sent something meh can't read: {error}");
                 return;

@@ -53,7 +53,7 @@ The code is one TypeScript file that can only import `"meh"`. There's nothing to
 | `screens` | A `name` and `icon`, for one whose program [opens panels](#a-live-screen) |
 | `scopes` | Its [scopes](#scopes). Leave it out if it needs none |
 | `needs` | `"mac"`, if it only works there. Its program then never starts on another system |
-| `tags` | Tags its program may [put on a device](#tags-on-devices), 8 at most, such as `["ready"]` |
+| `checks` | `true`, if its program depends on something that [a device can lack](#what-a-device-lacks) |
 | `opens` | `"file"` or `"change"`, if it should open when one is clicked elsewhere in the app. `at` is then `{ file: "src/a.ts" }` or `{ change: "src/a.ts" }`. A file also has the `line` of the link that was clicked, if there is one: `{ file: "src/a.ts", line: 41 }`. Files and Changes come first while they're on |
 
 ## main.ts
@@ -187,23 +187,27 @@ It gets these as environment variables:
 | `PLUGIN_DATA` | A folder for this thread, to keep things in. meh deletes it once the thread is archived |
 | `MEH_CACHE` | A folder that all threads on this device share, for what it downloads. meh deletes it once the extension is removed |
 | `MEH_SCREEN` | Where it can show [a live screen](#a-live-screen) |
-| `MEH_CHECK` | Set when meh only asks for [its tags](#tags-on-devices) |
+| `MEH_FOR` | `run`, or `check` when meh only asks [if it works there](#what-a-device-lacks) |
 | `MEH_CLEAN_UP` | Set when meh only wants it to [clean up](#cleaning-up) |
 
 `node`, `npm` and `npx` are always there. meh brings its own.
 
-### Tags on devices
+### What a device lacks
 
-A tag says that a device can do something, such as `ios-simulator:ready`. Agents see it in `device_list`, and can start a
-subthread on any device that has it. The extension's name goes in front by itself.
+For a server that depends on something, such as Xcode. With `"checks": true` in `plugin.json`, meh starts it on each device
+with `MEH_FOR` set to `check`. There's no thread then, so no `MEH_SCREEN`. It has a minute to print one of these as its last
+line, and to exit without an error:
 
-1. List them in `plugin.json`: `"tags": ["ready"]`. Any other is ignored.
-2. meh starts the server with `MEH_CHECK` set, once on each device: when it's added, turned on or replaced, and when the
-   worker starts. There's no thread then, so no `MEH_SCREEN`.
-3. Write the tags that fit in a file called `tags` in `MEH_CACHE`, one on each line, and exit within a minute.
+```json
+{"ready": true}
+{"missing": "an iOS runtime", "setup": "`xcodebuild -downloadPlatform iOS` gets it."}
+```
 
-Write that file again whenever the answer changes. meh reads it after each use of a tool. The tags are gone once the
-extension is turned off or removed.
+A device where it's ready gets a tag, such as `ios-simulator:ready`, and agents can start a subthread on any that has it.
+Where something is missing, agents don't get its tools, and Settings says "MacBook Air needs an iOS runtime". So `missing`
+has to fit after "needs". `setup` is for an agent that helps with it.
+
+If a server notices later that this changed, it sends the same line to `MEH_SCREEN`.
 
 ### Cleaning up
 

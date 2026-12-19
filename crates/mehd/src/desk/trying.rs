@@ -269,7 +269,14 @@ impl Desk {
         let agreed = Agreed::to(package)?;
         let project = self.worker().project(thread).map_err(say)?;
         let serving = agreed.serving.clone();
-        if !connectors::serving(&state, project, Some(serving.clone())).contains(&serving) {
+        if !connectors::serving(
+            &state,
+            project,
+            self.extensions(&state),
+            Some(serving.clone()),
+        )
+        .contains(&serving)
+        {
             let name = serving.name;
             return Err(format!("this project has another server called {name}"));
         }

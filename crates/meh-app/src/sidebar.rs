@@ -17,7 +17,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     asks::{self, About},
-    compose, connectors, folders,
+    compose, connectors, extensions, folders,
     sidebar::{self, Group, Page, Row, Section, State},
     words,
 };
@@ -25,7 +25,7 @@ use meh_link::{
     api::{ThreadCommand, UnsavedFolder},
     concern::Concern,
 };
-use meh_proto::id::ThreadId;
+use meh_proto::{extension::name_of, id::ThreadId};
 
 const BETWEEN: Pixels = px(1.);
 const ABOVE_PINS: Pixels = px(16.);
@@ -73,6 +73,7 @@ impl Shell {
                     || connectors.any(|connector| connector.waits_for_you())
             }
             Page::Devices => self.a_device_needs_you(cx),
+            Page::Extensions => !extensions::work_nowhere(index).is_empty(),
             _ => false,
         }
     }
@@ -139,6 +140,7 @@ impl Shell {
             )
             .child(div().flex_1())
             .children(self.render_asks(cx))
+            .children(self.render_what_extensions_need(cx))
             .children(self.render_trouble_line(cx))
             .child(div().h(px(8.)))
             .child(self.render_edge(Edge::Sidebar, cx))
@@ -214,6 +216,7 @@ impl Shell {
                 )
             }))
             .children(self.render_asks(cx))
+            .children(self.render_what_extensions_need(cx))
             .children(self.render_trouble_line(cx))
             .child(
                 div()
@@ -285,6 +288,23 @@ impl Shell {
             div().px(px(8.)).pt(px(6.)).child(line).into_any_element()
         });
         lines.collect()
+    }
+
+    fn render_what_extensions_need(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.shows_extensions() {
+            return None;
+        }
+        let name = |id: &str| {
+            let all = self.listed_extensions(cx).into_iter();
+            let its = all.into_iter().find(|it| it.id == id);
+            its.map_or_else(|| name_of(id).to_owned(), |it| it.name)
+        };
+        let words = extensions::alert(&self.hub.read(cx).index, name)?;
+        let line =
+            line("extensions-need", "puzzle", words, "", false, cx).on_click(cx.listener(
+                |shell, _, window, cx| shell.go(At::Settings(Page::Extensions), window, cx),
+            ));
+        Some(div().px(px(8.)).pt(px(6.)).child(line).into_any_element())
     }
 
     fn render_trouble_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

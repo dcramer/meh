@@ -66,6 +66,8 @@ requests! {
             start: Box<StartThread>,
             #[serde(default, skip_serializing_if = "Option::is_none")]
             from: Option<super::Commits>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            extension: Option<String>,
         } => ThreadId;
         Thread { thread: ThreadId, command: ForThread };
         Worker { command: WorkerCommand };

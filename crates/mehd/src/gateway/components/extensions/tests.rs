@@ -50,9 +50,9 @@ fn running(mut package: Package, command: &str) -> Package {
     package
 }
 
-fn tagging(mut package: Package) -> Package {
+fn checking(mut package: Package) -> Package {
     let mut manifest: Value = serde_json::from_str(&package.manifest).unwrap();
-    manifest["extensions"]["tools.meh"]["tags"] = json!(["ready"]);
+    manifest["extensions"]["tools.meh"]["checks"] = json!(true);
     package.manifest = manifest.to_string().into();
     package
 }
@@ -213,7 +213,6 @@ async fn an_offer_is_added_as_it_was_shown_and_only_once() {
         scopes: json!({"say": true}),
         runs: None,
         needs: None,
-        tags: vec![],
         mark: package.mark(),
         yours: Yours::Nothing,
     };
@@ -384,11 +383,9 @@ fn whats_newer_and_wants_more_is_judged_by_release_and_contents() {
     let ran = from(before, running(old.clone(), "toy"));
     assert_eq!(is(ran.clone(), &better), older(false));
     assert_eq!(is(ran, &running(better.clone(), "toy")), older(false));
-    let tags = tagging(running(better.clone(), "toy"));
+    let checks = checking(running(better.clone(), "toy"));
     let ran = from(before, running(old.clone(), "toy"));
-    assert_eq!(is(ran, &tags), older(true));
-    let tagged = from(before, tagging(running(old.clone(), "toy")));
-    assert_eq!(is(tagged, &tags), older(false));
+    assert_eq!(is(ran, &checks), older(false));
     assert_eq!(
         is(from("0.1.0-dev.8", old.clone()), &better),
         Yours::Current

@@ -7,22 +7,22 @@ use crate::{
     look::look,
     over::{Line, then},
     panel::{Listed, Permissions, Stands, Wants, in_words},
-    rows::{Head, Row, group, section},
+    rows::{Head, Row, group, needs_you, section},
     settings::Page,
     shell::{At, Shell},
     ui::{self, Weight},
     update_ring::{self, Along},
 };
 use gpui_kit::*;
-use meh_client::{devices::Shows, link::needs_a_newer_mehd};
-use meh_link::{
-    api::{
-        extensions::{OfferedExtension, Yours},
-        settings::Change,
-    },
-    place::tags,
+use meh_client::{devices::Shows, extensions, link::needs_a_newer_mehd};
+use meh_link::api::{
+    extensions::{CheckExtension, OfferedExtension, Yours},
+    settings::Change,
 };
-use meh_proto::extension::{Needs, is_own};
+use meh_proto::{
+    extension::{Needs, is_own},
+    id::DeviceId,
+};
 
 const NEEDS_A_NEWER_MEH: &str = "Update meh to use this";
 
@@ -33,9 +33,8 @@ impl Shell {
 
     fn lacks(&self, needs: Option<Needs>, cx: &App) -> Option<Div> {
         let needs = needs?;
-        let index = &self.hub.read(cx).index;
-        let mut devices = index.state.devices.keys();
-        let has_one = devices.any(|id| tags(index, *id).contains(needs.tag()));
+        let mut devices = self.hub.read(cx).index.workers.values();
+        let has_one = devices.any(|it| needs.fits(&it.system));
         (!has_one).then(|| ui::quiet(needs.words(), cx).flex_none())
     }
 
@@ -97,6 +96,7 @@ impl Shell {
         let row = row
             .lead(ui::icon(&it.icon).text_color(look(cx).quiet))
             .detail(it.about)
+            .below(self.on_its_devices(&it.id, cx))
             .show_some(self.lacks(it.needs, cx));
         let row = match is_own(&it.id) {
             true => row
@@ -105,6 +105,66 @@ impl Shell {
             false => row,
         };
         row.control(switch.on_click(flip)).render(cx)
+    }
+
+    fn on_its_devices(&self, id: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let all = extensions::on_devices(&self.hub.read(cx).index, id);
+        let lines = all.into_iter().enumerate();
+        let lines = lines.map(|(at, it)| {
+            let key = |what: &str| SharedString::from(format!("{what}-{id}-{at}"));
+            let mark = match it.is_checking {
+                true => ui::spinner(key("checking"), &look(cx)),
+                false => needs_you(cx).into_any_element(),
+            };
+            let again = (!it.to_check.is_empty()).then(|| {
+                let (label, id) = (format!("Check again: {}", it.says), id.to_owned());
+                let check = cx.listener(move |shell, _, _, cx| {
+                    shell.check_extension(&id, &it.to_check, cx);
+                });
+                let icon = ui::icon("refresh-cw").text_color(look(cx).quiet);
+                ui::icon_button_with(icon, key("check"), label, &self.holes, cx).on_click(check)
+            });
+            let mark = div()
+                .flex()
+                .flex_none()
+                .w(px(13.))
+                .justify_center()
+                .child(mark);
+            div()
+                .flex()
+                .items_center()
+                .min_h(px(26.))
+                .gap(px(6.))
+                .child(mark)
+                .child(ui::quiet(it.says, cx).min_w_0())
+                .children(again)
+                .into_any_element()
+        });
+        lines.collect()
+    }
+
+    fn check_extension(&mut self, id: &str, devices: &[DeviceId], cx: &mut Context<Self>) {
+        let Some(link) = self.link(cx) else {
+            return;
+        };
+        self.fields.extensions.trouble = None;
+        for device in devices.iter().copied() {
+            let extension = id.to_owned();
+            let asked = link.ask(CheckExtension { device, extension });
+            cx.spawn(async move |shell, cx| {
+                let Err(error) = asked.await else {
+                    return;
+                };
+                let _ = shell.update(cx, |shell, cx| {
+                    let hub = shell.hub.read(cx);
+                    let (name, why) = (hub.device_name(device), hub.why(&error));
+                    let words = format!("Couldn't check {name}: {why}");
+                    shell.fields.extensions.trouble = Some(words);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
     }
 
     fn render_offered_extension(

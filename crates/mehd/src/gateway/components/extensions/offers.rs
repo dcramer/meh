@@ -66,7 +66,6 @@ impl Offer {
             scopes: its["scopes"].clone(),
             runs: program.map(|program| program.words()),
             needs: text(&its["needs"]),
-            tags: asks_in(&self.package.manifest).map_or(vec![], |asks| asks.tags),
             mark: self.mark.clone(),
             yours,
         }
@@ -113,6 +112,5 @@ fn is_within(offered: &Package, had: &Package) -> bool {
     let (Ok(new), Ok(had)) = (asks_in(&offered.manifest), asks_in(&had.manifest)) else {
         return false;
     };
-    let checks_nothing_new = new.tags.is_empty() || !had.tags.is_empty();
-    runs_nothing_else && checks_nothing_new && new.scopes.is_within(&had.scopes)
+    runs_nothing_else && new.scopes.is_within(&had.scopes)
 }

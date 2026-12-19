@@ -41,7 +41,7 @@ pub struct Ours {
     #[serde(default)]
     pub needs: Option<Needs>,
     #[serde(default)]
-    pub tags: Vec<String>,
+    pub checks: bool,
 }
 
 impl Ours {

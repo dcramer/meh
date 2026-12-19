@@ -119,6 +119,18 @@ impl State {
         self.connectors.remove(&id);
     }
 
+    pub fn installation(&self, id: &str) -> Option<String> {
+        if let Some(kept) = self.extensions.get(id) {
+            return kept.installation.clone();
+        }
+        let gone = self.extensions_gone.get(id)?;
+        Some(format!("{}-{}", gone.ms, gone.count))
+    }
+
+    pub fn has_on(&self, id: &str) -> bool {
+        self.extensions.contains_key(id) && !self.extensions_off.contains(id)
+    }
+
     pub fn remove_extension(&mut self, id: &str, now_ms: u64) {
         let mut was_there = self.extensions.remove(id).is_some();
         for project in self.projects.values_mut() {

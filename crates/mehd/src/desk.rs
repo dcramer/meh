@@ -48,6 +48,7 @@ use crate::{
 };
 use accounts::Place;
 use clones::Spot;
+use extensions::Here;
 use found_servers::{Found, Places};
 use guarded::Guard;
 use known_folders::KnownFolders;
@@ -58,6 +59,7 @@ use meh_link::{
         Lent, Order, ProjectsThere, PutAway, Report, SeenFolder, Sight, StartThread,
         TerminalAction, TerminalChunk, ThreadCommand, UnsavedFolder, UpdateThere, What, Why,
         WorkerCommand, WorkerInfo,
+        extensions::ExtensionsThere,
         for_thread::{self, ForThread},
         order,
         tools::ConnectorTools,
@@ -125,7 +127,7 @@ struct Inner {
     refused: Mutex<Option<Refused>>,
     skills: skills::Skills,
     trials: Trials,
-    extensions_changed: Notify,
+    here: Here,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -235,9 +237,13 @@ impl Desk {
         }
         let clones_to = worker.setting::<Option<PathBuf>>(CLONES_TO)?;
         let clones_to = clones_to.unwrap_or_else(|| home.repositories());
+        let here = Here::load(&worker)?;
         let info = WorkerInfo {
             system: std::env::consts::OS.to_owned(),
             tags: tags::automatic(),
+            extensions: ExtensionsThere {
+                checked: Some(here.there()),
+            },
             machine: machine::id(&home),
             wsl: pc::here(),
             to_stay_on: service::to_stay_on(),
@@ -312,7 +318,7 @@ impl Desk {
             refused: Mutex::default(),
             skills,
             trials,
-            extensions_changed: Notify::new(),
+            here,
         };
         let desk = Self(Arc::new(inner));
         desk.show_branches();
@@ -963,7 +969,7 @@ impl Desk {
         let servers = self.all_servers();
         self.0.connectors.keep_only(&servers);
         self.0.proxy.end_replaced_extensions(self);
-        self.0.extensions_changed.notify_one();
+        self.0.here.changed.notify_one();
         self.tell_connectors();
         self.describe_what_was_saved();
         if missing.is_empty() {
@@ -1321,6 +1327,11 @@ impl Desk {
                 })
                 .await
             }
+            WorkerCommand::CheckExtension(check) => answer_now(check, |its| {
+                let desk = self.clone();
+                tokio::spawn(async move { desk.check_extension(&its.extension, true).await });
+                fine(())
+            }),
             WorkerCommand::Terminal(terminal) => {
                 answer_now(terminal, |its| self.terminal(&its.terminal, its.action))
             }
@@ -1378,7 +1389,7 @@ impl Desk {
 
     pub fn runs_extensions(&self) -> bool {
         let tried = self.0.trials.all_serving();
-        !tried.is_empty() || !connectors::extensions(&self.state()).is_empty()
+        !tried.is_empty() || !self.extensions(&self.state()).is_empty()
     }
 
     pub fn connectors(&self) -> &Connectors {
@@ -1389,7 +1400,9 @@ impl Desk {
         let Ok(project) = self.0.worker.project(thread) else {
             return vec![];
         };
-        connectors::serving(&self.state(), project, self.tried(thread))
+        let state = self.state();
+        let extensions = self.extensions(&state);
+        connectors::serving(&state, project, extensions, self.tried(thread))
     }
 
     pub fn serves_as(&self, thread: ThreadId, name: &str) -> Option<Serving> {
@@ -1412,9 +1425,10 @@ impl Desk {
         let connectors = held.state.connectors.iter();
         let connectors = connectors.map(|(id, connector)| Serving::connector(*id, connector));
         let here = held.info.projects.has.iter();
-        let servers = here.flat_map(|project| connectors::serving(&held.state, *project, None));
+        let servers =
+            here.flat_map(|project| connectors::serving(&held.state, *project, vec![], None));
         let own = servers.filter(|serving| matches!(serving.source, Source::Project(_)));
-        let extensions = connectors::extensions(&held.state);
+        let extensions = self.extensions(&held.state);
         let tried = self.0.trials.all_serving();
         connectors
             .chain(own)
@@ -1497,6 +1511,7 @@ impl Desk {
     pub fn mcp_servers(&self, thread: ThreadId) -> Vec<String> {
         self.servers(thread)
             .into_iter()
+            .filter(|serving| !self.lacks_something(serving))
             .map(|serving| serving.name)
             .collect()
     }
@@ -1692,7 +1707,13 @@ impl Session {
             What::Moved(moved) => answer_now(moved, |_| fine(())),
             What::Pr(pr) => answer(pr, async |its| desk.take_prs(&its.pr).await).await,
             What::Start(start) => {
-                pin!(answer(start, |its| desk.start(*its.start, its.from, device))).await
+                pin!(answer(start, async |its| {
+                    if let Some(extension) = &its.extension {
+                        desk.works_here(extension).await?;
+                    }
+                    desk.start(*its.start, its.from, device).await
+                }))
+                .await
             }
             What::Thread(order::Thread { thread, command }) => {
                 desk.asked_of_thread(thread, command, device).await

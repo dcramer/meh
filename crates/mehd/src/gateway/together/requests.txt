@@ -21,6 +21,7 @@ GET    /v2/devices/{device}/accounts    admin    GetAccounts
 POST   /v2/devices/{device}/agents/{harness} admin    InstallAgent
 PUT    /v2/devices/{device}/clone-folder admin    UseCloneFolder
 GET    /v2/devices/{device}/clone-folders admin    GetCloneFolders
+POST   /v2/devices/{device}/extensions/{extension}/check admin    CheckExtension
 GET    /v2/devices/{device}/load        admin    GetLoad
 POST   /v2/devices/{device}/questions/{question}/settle admin    SettleQuestion
 POST   /v2/devices/{device}/replace     admin    ReplaceDevice

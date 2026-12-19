@@ -17,7 +17,9 @@ const OWN: &str = "own:";
 const LONGEST_NAME: usize = 40;
 const LARGEST_NOTE: usize = 1024;
 const MOST_NOTES: usize = 16;
-const MOST_TAGS: usize = 8;
+const READY: &str = "ready";
+const LONGEST_LACK: usize = 80;
+const LONGEST_SETUP: usize = 2000;
 
 pub type Notes = BTreeMap<String, Value>;
 
@@ -119,13 +121,7 @@ pub enum Needs {
 
 impl Needs {
     pub fn named(name: &str) -> Option<Self> {
-        [Self::Mac].into_iter().find(|it| it.tag() == name)
-    }
-
-    pub fn tag(self) -> &'static str {
-        match self {
-            Self::Mac => "mac",
-        }
+        serde_json::from_value(Value::from(name)).ok()
     }
 
     pub fn words(self) -> &'static str {
@@ -134,9 +130,9 @@ impl Needs {
         }
     }
 
-    pub fn are_met_here(self) -> bool {
+    pub fn fits(self, system: &str) -> bool {
         match self {
-            Self::Mac => cfg!(target_os = "macos"),
+            Self::Mac => system == "macos",
         }
     }
 }
@@ -147,7 +143,58 @@ pub struct Asks {
     #[serde(alias = "may")]
     pub scopes: Scopes,
     pub needs: Option<Needs>,
-    pub tags: Vec<String>,
+    pub checks: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Works {
+    Ready,
+    Missing {
+        what: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        setup: Option<String>,
+    },
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Answer {
+    #[serde(default)]
+    ready: bool,
+    #[serde(default)]
+    missing: Option<String>,
+    #[serde(default)]
+    setup: Option<String>,
+}
+
+impl Works {
+    pub fn said(printed: &str) -> Result<Self, String> {
+        let last = printed.trim_end().lines().next_back().unwrap_or_default();
+        let answer: Answer =
+            serde_json::from_str(last).map_err(|_| "it didn't say if it works here".to_owned())?;
+        answer.works()
+    }
+}
+
+impl Answer {
+    pub fn works(self) -> Result<Works, String> {
+        let short =
+            |words: String, most: usize| words.trim().chars().take(most).collect::<String>();
+        match (
+            self.ready,
+            self.missing.map(|what| short(what, LONGEST_LACK)),
+        ) {
+            (true, None) => Ok(Works::Ready),
+            (false, Some(what)) if !what.is_empty() => Ok(Works::Missing {
+                what,
+                setup: self.setup.map(|how| short(how, LONGEST_SETUP)),
+            }),
+            _ => Err("it didn't say if it works here".to_owned()),
+        }
+    }
 }
 
 pub fn asks_in(manifest: &str) -> Result<Asks, String> {
@@ -162,19 +209,16 @@ pub fn asks_in(manifest: &str) -> Result<Asks, String> {
     }
     let it: Manifest = serde_json::from_str(manifest)
         .map_err(|error| format!("{MANIFEST} can't be read: {error}"))?;
-    let asks = it.extensions.meh;
-    if asks.tags.len() > MOST_TAGS {
-        return Err(format!("{MANIFEST}: it can have {MOST_TAGS} tags at most"));
-    }
-    if let Some(tag) = asks.tags.iter().find(|tag| !is_name(tag)) {
-        let why = "a tag can only have lowercase letters, digits and hyphens";
-        return Err(format!("{MANIFEST}: {tag:?} can't be a tag: {why}"));
-    }
-    Ok(asks)
+    Ok(it.extensions.meh)
 }
 
-pub fn device_tag(id: &str, tag: &str) -> String {
-    format!("{}:{tag}", name_of(id))
+pub fn ready_tag(id: &str) -> String {
+    format!("{}:{READY}", name_of(id))
+}
+
+pub fn tags_which(tag: &str) -> Option<&str> {
+    let (name, tag) = tag.split_once(':')?;
+    (tag == READY).then_some(name)
 }
 
 pub fn is_from_an_extension(tag: &str) -> bool {
@@ -276,6 +320,8 @@ pub struct Kept {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     code: Option<Arc<str>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     files: BTreeMap<String, Arc<str>>,
@@ -287,6 +333,7 @@ impl Kept {
             manifest: package.manifest.clone(),
             mark: package.mark(),
             release: package.release.clone(),
+            installation: None,
             code: None,
             files: BTreeMap::new(),
         }
@@ -506,22 +553,46 @@ mod tests {
         };
         assert_eq!(needs(json!({})), Ok(None));
         assert_eq!(needs(json!({"needs": "mac"})), Ok(Some(Needs::Mac)));
+        assert!(Needs::Mac.fits("macos") && !Needs::Mac.fits("linux"));
+        assert_eq!(
+            (Needs::named("mac"), Needs::named("toaster")),
+            (Some(Needs::Mac), None)
+        );
         assert!(needs(json!({"needs": "toaster"})).is_err());
     }
 
     #[test]
-    fn its_tags_are_under_its_own_name() {
-        let tags = |tags: Value| {
-            let its = json!({"tags": tags});
+    fn it_says_if_it_has_to_look_whether_it_works() {
+        let checks = |its: Value| {
             let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
-            asks_in(&manifest).map(|asks| asks.tags)
+            asks_in(&manifest).unwrap().checks
         };
-        assert_eq!(tags(json!(["ready"])).unwrap(), ["ready"]);
-        assert_eq!(device_tag("own:toy", "ready"), "toy:ready");
-        for bad in [json!(["mac:ready"]), json!([""]), json!(["Ready"])] {
-            assert!(tags(bad.clone()).is_err(), "{bad}");
+        assert!(checks(json!({"checks": true})));
+        assert!(!checks(json!({"tags": ["ready"]})), "one from before");
+        assert_eq!(ready_tag("own:toy"), "toy:ready");
+        assert_eq!(tags_which("toy:ready"), Some("toy"));
+        assert_eq!((tags_which("toy:other"), tags_which("gpu")), (None, None));
+    }
+
+    #[test]
+    fn a_check_answers_with_its_last_line() {
+        let ready = |said: &str| Works::said(said);
+        assert_eq!(ready("Looking\n{\"ready\": true}\n"), Ok(Works::Ready));
+        let lacks = json!({"missing": "an iOS runtime", "setup": "Open Xcode"});
+        let missing = Works::Missing {
+            what: "an iOS runtime".to_owned(),
+            setup: Some("Open Xcode".to_owned()),
+        };
+        assert_eq!(ready(&lacks.to_string()), Ok(missing));
+        for bad in [
+            "",
+            "ready",
+            "{}",
+            r#"{"ready": false}"#,
+            r#"{"missing": " "}"#,
+        ] {
+            assert!(ready(bad).is_err(), "{bad}");
         }
-        assert!(tags(json!(vec!["a"; 9])).is_err());
     }
 
     #[test]

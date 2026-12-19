@@ -10,7 +10,6 @@ use serde_json::Value;
 pub struct Wants {
     scopes: Scopes,
     runs: Option<String>,
-    checks: bool,
 }
 
 impl From<&Extension> for Wants {
@@ -18,7 +17,6 @@ impl From<&Extension> for Wants {
         Self {
             scopes: it.is.scopes.clone(),
             runs: it.program.as_ref().map(Program::words),
-            checks: !it.is.tags.is_empty(),
         }
     }
 }
@@ -29,21 +27,17 @@ impl Wants {
             Value::Null => Some(Scopes::default()),
             scopes => Scopes::deserialize(scopes).ok(),
         };
-        let (runs, checks) = (offer.runs.clone(), !offer.tags.is_empty());
+        let runs = offer.runs.clone();
         let knows_needs = |needs: &String| Needs::named(needs).is_some();
         let is_known = offer.api <= API && offer.needs.iter().all(knows_needs);
-        scopes.filter(|_| is_known).map(|scopes| Self {
-            scopes,
-            runs,
-            checks,
-        })
+        let scopes = scopes.filter(|_| is_known);
+        scopes.map(|scopes| Self { scopes, runs })
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Permission {
     Program(String),
-    Tags,
     ReadAll,
     ReadSome(Vec<String>),
     Changes,
@@ -51,13 +45,7 @@ enum Permission {
 }
 
 impl Permission {
-    fn all(
-        Wants {
-            scopes,
-            runs,
-            checks,
-        }: Wants,
-    ) -> Vec<Self> {
+    fn all(Wants { scopes, runs }: Wants) -> Vec<Self> {
         let Scopes { read, changes, say } = &scopes;
         let reads = match read {
             Reads::All(true) => Some(Self::ReadAll),
@@ -65,9 +53,7 @@ impl Permission {
             Reads::All(false) | Reads::Under(_) => None,
         };
         let mut all = Vec::new();
-        let checks = checks && runs.is_some();
         all.extend(runs.map(Self::Program));
-        all.extend(checks.then_some(Self::Tags));
         all.extend(reads);
         all.extend(changes.then_some(Self::Changes));
         all.extend(say.then_some(Self::Say));
@@ -77,7 +63,6 @@ impl Permission {
     fn icon(&self) -> &'static str {
         match self {
             Self::Program(_) => "square-terminal",
-            Self::Tags => "tag",
             Self::ReadAll | Self::ReadSome(_) => "file-text",
             Self::Changes => "diff",
             Self::Say => "message-square",
@@ -88,7 +73,6 @@ impl Permission {
         let only = |words: &str| (words.to_owned(), None);
         match self {
             Self::Program(_) => only("Run a program that gives your agents tools"),
-            Self::Tags => only("See information about your devices"),
             Self::ReadAll => only("Read any file in a thread's worktree"),
             Self::ReadSome(places) => (
                 "Read some files in a thread's worktree".to_owned(),
@@ -178,12 +162,7 @@ mod tests {
 
     fn all(scopes: &Scopes, runs: Option<String>) -> Vec<Permission> {
         let scopes = scopes.clone();
-        let checks = false;
-        Permission::all(Wants {
-            scopes,
-            runs,
-            checks,
-        })
+        Permission::all(Wants { scopes, runs })
     }
 
     fn said(scopes: &Scopes, runs: bool) -> Vec<String> {
@@ -215,7 +194,6 @@ mod tests {
         for it in super::Permission::all(Wants {
             scopes: all,
             runs: Some("node server.mjs".to_owned()),
-            checks: true,
         }) {
             let path = format!("icons/{}.svg", it.icon());
             assert!(matches!(Assets.load(&path), Ok(Some(_))), "{path}");
@@ -230,12 +208,8 @@ mod tests {
                 say,
                 ..Scopes::default()
             };
-            let (runs, checks) = (Some(runs.to_owned()), false);
-            Permission::all(Wants {
-                scopes,
-                runs,
-                checks,
-            })
+            let runs = Some(runs.to_owned());
+            Permission::all(Wants { scopes, runs })
         };
         let had = all(false, "node server.mjs");
         let new = |now| {

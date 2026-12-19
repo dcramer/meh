@@ -27,6 +27,7 @@ pub struct Row {
     detail: SharedString,
     lead: Option<AnyElement>,
     ends: Vec<AnyElement>,
+    below: Vec<AnyElement>,
     opens: Option<(ElementId, Open)>,
     is_nested: bool,
     is_a_thing: bool,
@@ -84,6 +85,11 @@ impl Row {
 
     pub fn show_some(mut self, it: Option<impl IntoElement>) -> Self {
         self.ends.extend(it.map(IntoElement::into_any_element));
+        self
+    }
+
+    pub fn below(mut self, lines: impl IntoIterator<Item = AnyElement>) -> Self {
+        self.below.extend(lines);
         self
     }
 
@@ -188,7 +194,8 @@ impl Row {
                         .children(mark)
                         .child(detail.min_w_0()),
                 )
-            });
+            })
+            .children(self.below);
         let lead = self.lead.map(|lead| {
             div()
                 .flex()

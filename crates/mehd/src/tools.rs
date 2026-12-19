@@ -30,7 +30,7 @@ use meh_link::{
 use meh_proto::{
     content::{Block, Data},
     event::{EventKind, ModelChoice, Sender},
-    extension::Notes,
+    extension::{Notes, tags_which},
     gist,
     id::{DeviceId, MessageId, ThreadId},
     thread::{Doing, HeldBy, Later, Mark, Need, PausedBy, Summary, WaitsForYou},
@@ -615,7 +615,16 @@ fn or_none(lines: Vec<String>) -> String {
 
 async fn devices(desk: &Desk, thread: ThreadId, tag: Option<&str>) -> Answer {
     let mut all = known_computers(desk, thread).await?;
-    all.retain(|computer| tag.is_none_or(|tag| computer.its.tags.contains(&tag.to_lowercase())));
+    let tag = tag.map(str::to_lowercase);
+    let extension = tag.as_deref().and_then(tags_which);
+    let has = |computer: &KnownComputer, tag: &String| computer.its.tags.contains(tag);
+    let lacks = |computer: &KnownComputer| {
+        extension.is_some_and(|extension| computer.its.lacks.contains_key(extension))
+    };
+    if let Some(tag) = &tag {
+        let has_any = all.iter().any(|computer| has(computer, tag));
+        all.retain(|computer| has(computer, tag) || !has_any && lacks(computer));
+    }
     let line = |KnownComputer { its, gone_ms }: &KnownComputer| {
         let own = if its.id == desk.own() {
             " (this one)"
@@ -628,6 +637,7 @@ async fn devices(desk: &Desk, thread: ThreadId, tag: Option<&str>) -> Answer {
                 Some(most @ 1..) => format!("online, {} of {most} turns running", its.running),
                 _ => format!("online, {} running", its.running),
             },
+            _ if its.is_updating => "updating, and back soon".to_owned(),
             Some(ms) => format!("offline since {}", words::when(*ms, now_ms())),
             None => "offline".to_owned(),
         };
@@ -643,7 +653,10 @@ async fn devices(desk: &Desk, thread: ThreadId, tag: Option<&str>) -> Answer {
         let load = its.load.as_ref().filter(|_| its.online);
         let load = load.map(|load| format!(" {}", said(load)));
         let (name, tags, load) = (&its.name, tags.join(", "), load.unwrap_or_default());
-        format!("{name}{own}: {state}.{load} Tags: {tags}. {profiles}")
+        let lacks = its.lacks.iter();
+        let lacks = lacks.map(|(name, what)| format!(" {name} needs {what} there."));
+        let lacks: String = lacks.collect();
+        format!("{name}{own}: {state}.{load} Tags: {tags}.{lacks} {profiles}")
     };
     Ok(or_none(all.iter().map(line).collect()))
 }

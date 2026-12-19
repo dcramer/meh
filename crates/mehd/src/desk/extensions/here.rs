@@ -1,0 +1,292 @@
+use super::super::Desk;
+use crate::{
+    connectors::{self, Serving, Source},
+    log_error,
+    worker::{Worker, WorkerError},
+};
+use meh_link::{
+    api::extensions::{Check, ExtensionThere},
+    shared::State,
+};
+use meh_proto::extension::{Asks, Package, Works, asks_in, name_of, tags_which};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Mutex,
+};
+use tokio::sync::Notify;
+
+const HERE: &str = "extensions-here";
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Record {
+    installation: Option<String>,
+    package: Package,
+    works: Works,
+}
+
+type Records = BTreeMap<String, Record>;
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Wanted {
+    id: String,
+    installation: Option<String>,
+    mark: String,
+}
+
+pub struct Here {
+    records: Mutex<Records>,
+    checks: Mutex<BTreeMap<String, (Option<String>, Check)>>,
+    checked: Mutex<BTreeSet<Wanted>>,
+    one_at_a_time: tokio::sync::Mutex<()>,
+    pub changed: Notify,
+}
+
+fn asks(package: &Package) -> Option<Asks> {
+    let asks = asks_in(&package.manifest).ok()?;
+    let fits = |needs: meh_proto::extension::Needs| needs.fits(std::env::consts::OS);
+    asks.needs.is_none_or(fits).then_some(asks)
+}
+
+fn kept(state: &State, id: &str) -> Option<(Package, Asks)> {
+    let kept = state.extensions.get(id).filter(|_| state.has_on(id))?;
+    let package = kept.package()?;
+    let asks = asks(&package)?;
+    Some((package, asks))
+}
+
+pub fn folder_of(state: &State, id: &str) -> String {
+    let name = name_of(id);
+    match state.installation(id) {
+        Some(installation) => format!("{name}.{installation}"),
+        None => name.to_owned(),
+    }
+}
+
+pub fn name_in(folder: &str) -> &str {
+    folder.split('.').next().unwrap_or(folder)
+}
+
+impl Here {
+    pub fn load(worker: &Worker) -> Result<Self, WorkerError> {
+        Ok(Self {
+            records: Mutex::new(worker.setting(HERE)?),
+            checks: Mutex::default(),
+            checked: Mutex::default(),
+            one_at_a_time: tokio::sync::Mutex::default(),
+            changed: Notify::new(),
+        })
+    }
+
+    fn record(&self, state: &State, id: &str) -> Option<Record> {
+        let records = self.records.lock().unwrap();
+        let its = |it: &&Record| it.installation == state.installation(id);
+        records.get(id).filter(its).cloned()
+    }
+
+    pub fn in_use(&self, state: &State) -> BTreeMap<String, Package> {
+        let on = state.extensions.keys().filter_map(|id| {
+            let (newest, asks) = kept(state, id)?;
+            let package = match asks.checks {
+                true => self.record(state, id)?.package,
+                false => newest,
+            };
+            Some((id.clone(), package))
+        });
+        on.collect()
+    }
+
+    pub fn is_missing_something(&self, id: &str) -> bool {
+        let records = self.records.lock().unwrap();
+        let its = records.get(id);
+        its.is_some_and(|it| matches!(it.works, Works::Missing { .. }))
+    }
+
+    pub fn there(&self) -> BTreeMap<String, ExtensionThere> {
+        let checks = self.checks.lock().unwrap();
+        let records = self.records.lock().unwrap();
+        let ids: BTreeSet<_> = records.keys().chain(checks.keys()).collect();
+        let there = ids.into_iter().map(|id| {
+            let (record, tried) = (records.get(id), checks.get(id));
+            let checked = tried.map(|(installation, _)| installation);
+            let there = ExtensionThere {
+                installation: record
+                    .map(|it| &it.installation)
+                    .or(checked)
+                    .cloned()
+                    .flatten(),
+                works: record.map(|it| it.works.clone()).unwrap_or_default(),
+                check: tried.map(|(_, check)| check.clone()).unwrap_or_default(),
+            };
+            (id.clone(), there)
+        });
+        there.collect()
+    }
+}
+
+impl Desk {
+    pub fn extensions(&self, state: &State) -> Vec<Serving> {
+        connectors::extensions(&self.0.here.in_use(state))
+    }
+
+    pub(in crate::desk) fn lacks_something(&self, serving: &Serving) -> bool {
+        match &serving.source {
+            Source::Extension { id, .. } => self.0.here.is_missing_something(id),
+            _ => false,
+        }
+    }
+
+    pub async fn follow_extensions(self) {
+        loop {
+            tokio::select! {
+                () = self.0.here.changed.notified() => self.check_new_extensions().await,
+                (id, works) = self.0.screens.says_if_it_works() => self.hear_if_it_works(&id, works),
+            }
+        }
+    }
+
+    async fn check_new_extensions(&self) {
+        let Some(state) = self.heard_state() else {
+            return;
+        };
+        let gone = self.forget_those_gone(&state);
+        log_error("couldn't forget extensions that are gone", gone);
+        for wanted in self.unchecked(&state) {
+            self.check_extension(&wanted.id, false).await;
+        }
+    }
+
+    fn unchecked(&self, state: &State) -> Vec<Wanted> {
+        let wanted = state.extensions.keys().filter_map(|id| {
+            let (package, asks) = kept(state, id)?;
+            asks.checks.then(|| Wanted {
+                id: id.clone(),
+                installation: state.installation(id),
+                mark: package.mark(),
+            })
+        });
+        let wanted: BTreeSet<_> = wanted.collect();
+        let mut checked = self.0.here.checked.lock().unwrap();
+        checked.retain(|it| wanted.contains(it));
+        wanted.difference(&checked).cloned().collect()
+    }
+
+    fn forget_those_gone(&self, state: &State) -> Result<(), WorkerError> {
+        let stays = |id: &str, installation: &Option<String>| {
+            state.extensions.contains_key(id) && *installation == state.installation(id)
+        };
+        self.change_records(|records| {
+            records.retain(|id, it| stays(id, &it.installation));
+        })?;
+        let mut checks = self.0.here.checks.lock().unwrap();
+        checks.retain(|id, (installation, _)| state.has_on(id) && stays(id, installation));
+        drop(checks);
+        self.tell_extensions();
+        Ok(())
+    }
+
+    fn change_records(&self, change: impl FnOnce(&mut Records)) -> Result<(), WorkerError> {
+        let mut records = self.0.here.records.lock().unwrap();
+        let mut new = records.clone();
+        change(&mut new);
+        if new == *records {
+            return Ok(());
+        }
+        self.worker().set_setting(HERE, &new)?;
+        *records = new;
+        Ok(())
+    }
+
+    fn tell_extensions(&self) {
+        let there = self.0.here.there();
+        self.set_info(|info| info.extensions.checked = Some(there));
+    }
+
+    fn is_checked(&self, id: &str, check: Check) {
+        let check = (self.state().installation(id), check);
+        let mut checks = self.0.here.checks.lock().unwrap();
+        checks.insert(id.to_owned(), check);
+        drop(checks);
+        self.tell_extensions();
+    }
+
+    pub async fn check_extension(&self, id: &str, again: bool) {
+        let _only_one = self.0.here.one_at_a_time.lock().await;
+        let state = self.state();
+        let Some((package, Asks { checks: true, .. })) = kept(&state, id) else {
+            return;
+        };
+        let wanted = Wanted {
+            id: id.to_owned(),
+            installation: state.installation(id),
+            mark: package.mark(),
+        };
+        let is_new = self.0.here.checked.lock().unwrap().insert(wanted.clone());
+        if !is_new && !again {
+            return;
+        }
+        self.is_checked(id, Check::Running);
+        let checked = self.run_check(&wanted.id, &wanted.mark, &package).await;
+        let checked = match checked {
+            Ok(works) => self.now_works(&wanted, package, works),
+            Err(why) => Err(why),
+        };
+        let check = match checked {
+            Ok(()) => Check::Over,
+            Err(why) => {
+                tracing::warn!(id, why, "couldn't check an extension here");
+                Check::Failed { why }
+            }
+        };
+        self.is_checked(id, check);
+        self.proxy().end_replaced_extensions(self);
+        self.tell_connectors();
+    }
+
+    fn now_works(&self, wanted: &Wanted, package: Package, works: Works) -> Result<(), String> {
+        let state = self.state();
+        if !state.has_on(&wanted.id) || state.installation(&wanted.id) != wanted.installation {
+            return Ok(());
+        }
+        let record = Record {
+            installation: wanted.installation.clone(),
+            package,
+            works,
+        };
+        let id = wanted.id.clone();
+        let kept = self.change_records(|records| drop(records.insert(id, record)));
+        kept.map_err(|why| why.to_string())
+    }
+
+    fn hear_if_it_works(&self, id: &str, works: Works) {
+        let state = self.state();
+        if !state.has_on(id) || self.0.here.record(&state, id).is_none() {
+            return;
+        }
+        let changed = self.change_records(|records| {
+            if let Some(record) = records.get_mut(id) {
+                record.works = works;
+            }
+        });
+        log_error("couldn't keep if an extension works here", changed);
+        self.is_checked(id, Check::Over);
+    }
+
+    pub(in crate::desk) async fn works_here(&self, id: &str) -> Result<(), String> {
+        self.check_extension(id, true).await;
+        let state = self.state();
+        let name = name_of(id);
+        let record = self.0.here.record(&state, id).filter(|_| state.has_on(id));
+        match record.map(|it| it.works) {
+            Some(Works::Ready) => Ok(()),
+            Some(Works::Missing { what, .. }) => Err(format!("{name} needs {what} there")),
+            _ => Err(format!("{name} doesn't work there")),
+        }
+    }
+}
+
+pub fn wanted_by(tag: &str, state: &State) -> Option<String> {
+    let name = tags_which(tag)?;
+    let mut ids = state.extensions.keys();
+    ids.find(|id| name_of(id) == name).cloned()
+}

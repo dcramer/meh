@@ -2,23 +2,45 @@ use super::{State, keeping::add, offers::yours};
 use crate::gateway::{
     Gateway, Keep, Result,
     base::db::json,
-    shared::{access::Caller, api::Routes},
+    shared::{
+        access::Caller,
+        api::{DeviceRelay, Routes},
+    },
 };
 use meh_link::{
     api::{
         endpoint::File,
-        extensions::{AddExtension, GetExtensionPackage, GetOfferedExtensions, OfferedExtensions},
+        extensions::{
+            AddExtension, CheckExtension, GetExtensionPackage, GetOfferedExtensions,
+            OfferedExtensions,
+        },
+        for_worker,
     },
     pairing::Bytes,
     release::Version,
     shared::setting::CantSet,
 };
+use meh_proto::id::DeviceId;
 
 pub fn routes() -> Routes {
     Routes::default()
         .on(get_offers)
         .on(add_extension)
         .file(get_package)
+        .relay::<CheckExtension, _>()
+}
+
+impl DeviceRelay for CheckExtension {
+    type Command = for_worker::CheckExtension;
+
+    fn device(&self) -> DeviceId {
+        self.device
+    }
+
+    fn command(&self) -> Self::Command {
+        let extension = self.extension.clone();
+        for_worker::CheckExtension { extension }
+    }
 }
 
 pub async fn get_offers(

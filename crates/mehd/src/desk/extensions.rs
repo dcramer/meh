@@ -1,17 +1,19 @@
+mod here;
+
+pub use here::{Here, wanted_by};
+
 use super::Desk;
 use crate::{
     connectors, log_error,
     mcp::{self, Start},
+    process::Process,
     processes::{self, Environment},
     search_path,
     words::say,
     worker::WorkerError,
 };
 use meh_proto::{
-    extension::{
-        Package, Program, SERVERS, asks_in, device_tag, in_root, is_from_an_extension, is_name,
-        is_own, name_of,
-    },
+    extension::{Package, Program, SERVERS, Works, in_root, is_name, is_own, name_of},
     hlc::Stamp,
     id::ThreadId,
 };
@@ -19,17 +21,19 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    process::Stdio,
+    sync::{Mutex, PoisonError},
     time::Duration,
 };
-use tokio::time::timeout;
+use tokio::{io::AsyncReadExt, process::Command, time::timeout};
 
+pub const FOR: &str = "MEH_FOR";
 const CODE: &str = "code";
 const DATA: &str = "data";
 const CACHE: &str = "cache";
 const CLEAN_UP: &str = "clean-up";
-const TAGS: &str = "tags";
 const IS_DONE_WITHIN: Duration = Duration::from_secs(60);
+const MOST_SAID: u64 = 64 * 1024;
 const GONE: &str = "extensions-gone";
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
@@ -51,12 +55,11 @@ impl Ready {
         unpacking.await.map_err(say)?.map_err(say)
     }
 
-    async fn run_for(&self, what: &str, name: &str, more: Environment) -> Result<(), String> {
+    async fn starts(&self, name: &str, more: Environment) -> Result<Start, String> {
         let servers = fs::read_to_string(self.root.join(SERVERS)).map_err(say)?;
         let program = Program::read(&servers)?;
         let mut environment = more;
         environment.extend(search_path::now().await);
-        environment.insert(what.to_owned(), "1".to_owned());
         let mut start = Start {
             name: name.to_owned(),
             command: program.command,
@@ -66,6 +69,44 @@ impl Ready {
             run: mcp::Run::default(),
         };
         self.fill(&mut start);
+        Ok(start)
+    }
+
+    async fn check(&self, name: &str) -> Result<Works, String> {
+        let why = [(FOR.to_owned(), "check".to_owned())];
+        let start = self.starts(name, why.into()).await?;
+        let mut child = Command::new(&start.command)
+            .args(&start.args)
+            .current_dir(&start.folder)
+            .envs(&start.environment)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|error| format!("{} couldn't start: {error}", start.command))?;
+        processes::started(child.id(), &start.environment);
+        let printed = child.stdout.take().ok_or("it has no pipes")?;
+        let mut said = vec![];
+        let asked = timeout(IS_DONE_WITHIN, async {
+            let mut printed = printed.take(MOST_SAID);
+            let (read, ended) = tokio::join!(printed.read_to_end(&mut said), child.wait());
+            read.and(ended)
+        });
+        let ended = asked.await;
+        Process::new(child).end().await;
+        let ended = ended.map_err(|_| "it took over a minute".to_owned())?;
+        match ended.map_err(say)?.success() {
+            true => Works::said(&String::from_utf8_lossy(&said)),
+            false => Err("it stopped with an error".to_owned()),
+        }
+    }
+
+    async fn clean_up(&self, name: &str, more: Environment) -> Result<(), String> {
+        let mut more = more;
+        more.insert("MEH_CLEAN_UP".to_owned(), "1".to_owned());
+        let start = self.starts(name, more).await?;
         let running = mcp::Program::start(&start).map_err(|why| why.message)?;
         let is_done = timeout(IS_DONE_WITHIN, running.exits()).await.is_ok();
         running.end().await;
@@ -100,16 +141,16 @@ impl Ready {
 
 impl Desk {
     pub async fn get_ready(&self, thread: ThreadId, id: &str, mark: &str) -> Result<Ready, String> {
-        let kept = self.state().extensions.remove(id);
-        let kept = kept.and_then(|kept| kept.package());
+        let state = self.state();
+        let kept = self.0.here.in_use(&state).remove(id);
         let kept = kept.filter(|package| package.mark() == mark);
         let package = kept.or_else(|| self.0.trials.package(thread, mark));
         let package = package.ok_or("that extension was replaced")?;
         let node = self.0.catalog.node().await?;
-        let (all, name) = (self.home().extensions(), name_of(id));
-        let root = all.join(CODE).join(name).join(mark);
-        let data = all.join(DATA).join(thread.to_string()).join(name);
-        let cache = all.join(CACHE).join(name);
+        let (all, folder) = (self.home().extensions(), here::folder_of(&state, id));
+        let root = all.join(CODE).join(name_of(id)).join(mark);
+        let data = all.join(DATA).join(thread.to_string()).join(&folder);
+        let cache = all.join(CACHE).join(folder);
         let ready = Ready {
             root,
             data,
@@ -143,15 +184,23 @@ impl Desk {
             _ => None,
         });
         let kept = state.extensions.keys().map(String::as_str);
-        let kept: BTreeSet<_> = kept.chain(ids).map(|id| name_of(id).to_owned()).collect();
-        let code = connectors::extensions(&state).into_iter().chain(tried);
+        let kept: BTreeSet<_> = kept
+            .chain(ids)
+            .map(|id| here::folder_of(&state, id))
+            .collect();
+        let newest = state.extensions.iter();
+        let newest = newest.filter_map(|(id, kept)| {
+            let mark = kept.package()?.mark();
+            Some((name_of(id).to_owned(), mark))
+        });
+        let code = self.extensions(&state).into_iter().chain(tried);
         let code = code.filter_map(|serving| match serving.source {
             connectors::Source::Extension { id, mark } => {
                 Some((name_of(&id).to_owned(), mark.to_string()))
             }
             _ => None,
         });
-        let code: BTreeSet<_> = code.collect();
+        let code: BTreeSet<_> = code.chain(newest).collect();
         let threads = self.worker().all()?.into_iter();
         let threads = threads.filter(|(_, (_, summary))| summary.archived_at_ms.is_none());
         let threads: BTreeSet<_> = threads.map(|(thread, _)| thread.to_string()).collect();
@@ -178,89 +227,32 @@ impl Desk {
         Ok(tidying.await??)
     }
 
-    async fn clean_up(&self, thread: &str, name: &str) -> Result<(), String> {
-        let all = self.home().extensions();
+    async fn clean_up(&self, thread: &str, folder: &str) -> Result<(), String> {
+        let (all, name) = (self.home().extensions(), here::name_in(folder));
         let code = within(&all.join(CODE).join(name)).map_err(say)?;
         let mut code = code.into_iter().map(|(_, root)| root);
         let root = code.find(|root| root.join(SERVERS).is_file());
         let ready = Ready {
             root: root.ok_or("its files are gone")?,
-            data: all.join(DATA).join(thread).join(name),
-            cache: all.join(CACHE).join(name),
+            data: all.join(DATA).join(thread).join(folder),
+            cache: all.join(CACHE).join(folder),
             node: self.0.catalog.node().await?,
         };
         let marked = processes::environment(thread.parse().map_err(say)?, None);
-        ready.run_for("MEH_CLEAN_UP", name, marked).await
+        ready.clean_up(name, marked).await
     }
 
-    pub async fn follow_extensions(self) {
-        let mut checked = BTreeSet::new();
-        loop {
-            let changed = self.0.extensions_changed.notified();
-            let wants = self.with_tags();
-            checked.retain(|it| wants.keys().any(|wanted| wanted == it));
-            for ((id, mark), package) in wants {
-                if checked.insert((id.clone(), mark.clone())) {
-                    let done = self.check(&id, &mark, package).await;
-                    log_error("couldn't check an extension here", done);
-                }
-            }
-            log_error("couldn't read an extension's tags", self.tell_tags().await);
-            changed.await;
-        }
-    }
-
-    fn with_tags(&self) -> BTreeMap<(Arc<str>, Arc<str>), Package> {
-        let mut state = self.state();
-        let on = connectors::extensions(&state).into_iter();
-        let on = on.filter_map(|serving| match serving.source {
-            connectors::Source::Extension { id, mark } => {
-                let package = state.extensions.remove(&*id)?.package()?;
-                let has_some = !asks_in(&package.manifest).ok()?.tags.is_empty();
-                has_some.then_some(((id, mark), package))
-            }
-            _ => None,
-        });
-        on.collect()
-    }
-
-    async fn check(&self, id: &str, mark: &str, package: Package) -> Result<(), String> {
+    async fn run_check(&self, id: &str, mark: &str, package: &Package) -> Result<Works, String> {
         let (all, name) = (self.home().extensions(), name_of(id));
-        let cache = all.join(CACHE).join(name);
+        let cache = all.join(CACHE).join(here::folder_of(&self.state(), id));
         let ready = Ready {
             root: all.join(CODE).join(name).join(mark),
             data: cache.clone(),
             cache,
             node: self.0.catalog.node().await?,
         };
-        ready.unpack(package).await?;
-        ready.run_for("MEH_CHECK", name, Environment::new()).await
-    }
-
-    pub async fn tell_tags(&self) -> Result<(), String> {
-        let all = self.with_tags().into_iter();
-        let all = all.map(|((id, _), package)| (id, package));
-        let cache = self.home().extensions().join(CACHE);
-        let reading = meh_telemetry::blocking(move || {
-            let mut tags = BTreeSet::new();
-            for (id, package) in all {
-                let listed = asks_in(&package.manifest)?.tags;
-                let said = match fs::read_to_string(cache.join(name_of(&id)).join(TAGS)) {
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
-                    said => said.map_err(say)?,
-                };
-                let said = said.lines().map(str::trim);
-                let its = said.filter(|tag| listed.iter().any(|listed| listed == tag));
-                tags.extend(its.map(|tag| device_tag(&id, tag)));
-            }
-            Ok::<_, String>(tags)
-        });
-        let tags = reading.await.map_err(say)??;
-        self.set_info(|info| {
-            info.tags.retain(|tag| !is_from_an_extension(tag));
-            info.tags.extend(tags);
-        });
-        Ok(())
+        ready.unpack(package.clone()).await?;
+        ready.check(name).await
     }
 }
 

@@ -7,6 +7,7 @@
     "tools.meh": {
       "api": 1,
       "needs": "mac",
+      "checks": true,
       "tags": ["ready"],
       "screens": { "name": "iOS Simulator", "icon": "smartphone" }
     }

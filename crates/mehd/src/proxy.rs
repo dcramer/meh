@@ -1,6 +1,7 @@
 use crate::{
     connectors::{Learned, Serving, Source},
     desk::Desk,
+    desk::extensions::FOR,
     log_error,
     mcp::{self, Answer, Cause, Client, Hidden, Place, Refusal, Run, Words},
     processes, rpc,
@@ -78,7 +79,9 @@ impl Setup {
                         let screen = desk.screens().listen(thread, id).map_err(say)?;
                         ready.fill(&mut start);
                         let at = screen.at.display().to_string();
-                        start.environment.insert(SCREEN.to_owned(), at);
+                        let its = [(SCREEN, at), (FOR, "run".to_owned())];
+                        let its = its.map(|(name, value)| (name.to_owned(), value));
+                        start.environment.extend(its);
                         Some(screen)
                     }
                     _ => None,
@@ -498,9 +501,6 @@ impl Proxy {
         let result = self
             .request(desk, thread, name, "tools/call", params.clone())
             .await;
-        if let Source::Extension { .. } = &server.serving.source {
-            log_error("couldn't read an extension's tags", desk.tell_tags().await);
-        }
         let mut result = as_objects::result(result?, &tool);
         let page = page_of(&tool).filter(|_| result["isError"] != true);
         if let Some(uri) = page {

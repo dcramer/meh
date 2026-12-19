@@ -36,7 +36,7 @@ const IDB = {
   sha256: "0c6712efea15926e163160bce2295c02a01dd26b2e488089536e2f18028c4c3a",
 };
 
-const { PLUGIN_DATA: data, MEH_CACHE: cache, MEH_SCREEN, MEH_CHECK, MEH_CLEAN_UP } = process.env;
+const { PLUGIN_DATA: data, MEH_CACHE: cache, MEH_SCREEN, MEH_FOR, MEH_CHECK, MEH_CLEAN_UP } = process.env;
 const known = join(data, "phones.json");
 const idb = join(cache, `idb-${IDB.version}`);
 const companion = join(idb, "idb_companion");
@@ -62,25 +62,36 @@ const putsUp = async (text) => {
   await once(its, "exit");
 };
 
+const lacks = (missing, words, setup) => Object.assign(new Error(words), { lack: { missing, setup } });
+const NO_XCODE = "Xcode is in the App Store, and only the person can install it. Afterwards `sudo xcode-select -s /Applications/Xcode.app` chooses it.";
+const NOT_AGREED = "The person has to agree to Xcode's license, by opening Xcode once or with `sudo xcodebuild -license`.";
+const NO_IOS = "`xcodebuild -downloadPlatform iOS` gets it, over 8 GB. Ask the person first.";
+
 const systems = async () => {
-  try {
-    await run("xcode-select", ["-p"]);
-  } catch {
-    throw new Error("This Mac has no Xcode. It's in the App Store, and only the person can install it.");
-  }
+  if (process.platform === "darwin" && process.arch !== "arm64") throw lacks("a Mac with Apple silicon", "This needs a Mac with Apple silicon.");
+  const chosen = await run("xcode-select", ["-p"]).catch(() => undefined);
+  if (!chosen || chosen.stdout.includes("CommandLineTools")) throw lacks("Xcode", `This Mac has no Xcode. ${NO_XCODE}`, NO_XCODE);
   let runtimes;
   try {
     ({ runtimes } = await list("runtimes"));
   } catch (error) {
+    if (/license/i.test(error.message)) throw lacks("Xcode's license agreed to", NOT_AGREED, NOT_AGREED);
     throw new Error(`Xcode's simulators don't work on this Mac: ${error.message}`);
   }
   const ios = runtimes.filter((it) => it.isAvailable && it.platform === "iOS");
-  if (!ios.length) {
-    throw new Error("Xcode has no iOS to simulate. `xcodebuild -downloadPlatform iOS` gets it, over 8 GB. Ask the person first.");
-  }
+  if (!ios.length) throw lacks("an iOS runtime", `Xcode has no iOS to simulate. ${NO_IOS}`, NO_IOS);
   const byAge = (one, other) => one.version.localeCompare(other.version, undefined, { numeric: true });
   return ios.sort(byAge).reverse();
 };
+
+if (MEH_FOR === "check") {
+  const works = await systems().then(
+    () => ({ ready: true }),
+    (error) => error.lack ?? Promise.reject(error),
+  );
+  console.log(JSON.stringify(works));
+  process.exit();
+}
 
 if (MEH_CHECK) {
   const isReady = await systems().then(
@@ -202,6 +213,7 @@ let shown = "[]";
 const screen = connect(MEH_SCREEN);
 const show = (its) => screen.write(`${JSON.stringify(its)}\n`);
 screen.on("error", () => {});
+const showsIfItWorks = (works) => MEH_FOR && show(works);
 const choices = (all) => Object.entries(all).map(([id, name]) => ({ id, name }));
 const PRESSES = [
   { id: "home", name: "Home", icon: "house" },
@@ -250,6 +262,7 @@ const lift = async () => {
   await hid.answer;
 };
 const put = (at) => {
+  phone.isLocked = false;
   finger = { hid: asks(phone.link, "hid"), at };
   finger.hid.send(touch(at, DOWN));
 };
@@ -261,6 +274,7 @@ const move = (at) => {
 
 const does = async (...events) => {
   await lift();
+  phone.isLocked = false;
   const hid = asks(phone.link, "hid");
   events.forEach(hid.send);
   hid.end();
@@ -269,7 +283,12 @@ const does = async (...events) => {
 const pressed = (which) => [button(BUTTONS[which], DOWN), button(BUTTONS[which], UP)];
 const HOME = pressed("home");
 const press = async (which) => {
-  if (which !== "rotate") return does(...pressed(which));
+  const locks = which === "lock" && !phone.isLocked;
+  if (which !== "rotate") {
+    await does(...pressed(which));
+    phone.isLocked = locks;
+    return;
+  }
   phone.isTurned = !phone.isTurned;
   return does(turn(phone.isTurned ? SIDEWAYS : UPRIGHT));
 };
@@ -536,8 +555,19 @@ const settles = async (before, startsWithin = STARTS_WITHIN_MS) => {
 
 const LEGACY = whole(3, 0);
 const WITH_WEB_PAGES = whole(8, 3);
+const NOT_YET = /no frontmost application/i;
+const readsOnceItCan = async (...how) => {
+  for (const by = Date.now() + DRAWS_WITHIN_MS; ; await pause(STILL_FOR_MS)) {
+    try {
+      return await ask("accessibility_info", LEGACY, ...how);
+    } catch (error) {
+      if (!NOT_YET.test(error.message)) throw error;
+      if (Date.now() > by) throw new Error("No app is on the phone's screen yet. Call this again, or ask for a picture.");
+    }
+  }
+};
 const reads = async (...how) => {
-  const { 1: json } = fieldsOf(await ask("accessibility_info", LEGACY, ...how));
+  const { 1: json } = fieldsOf(await readsOnceItCan(...how));
   return JSON.parse(json?.toString() || "[]").map((it) => ({ ...it, traits: it.traits ?? [] }));
 };
 const KINDS = { Toggle: "CheckBox", Header: "Heading", TextEntry: "TextField" };
@@ -555,6 +585,19 @@ const inPages = (all) =>
       const kind = KINDS[known] ?? (it.type.startsWith("Web") ? "Group" : it.type);
       return { ...it, type: kind, AXValue: known === "Header" ? "" : it.AXValue, enabled: !it.traits.includes("NotEnabled") };
     });
+
+const CONTROLS = new Set(["Button", "CheckBox", "Link", "SearchField", "TextField"]);
+const areaOf = ({ left, right, top, low }) => (right - left) * (low - top);
+const covers = (one, other) =>
+  one.isControl &&
+  other.isControl &&
+  one.label &&
+  one.label !== other.label &&
+  areaOf(one) < areaOf(other) &&
+  other.x > one.left &&
+  other.x < one.right &&
+  other.y > one.top &&
+  other.y < one.low;
 
 const elements = async () => {
   const [all, more] = await Promise.all([reads(), reads(WITH_WEB_PAGES).catch(() => [])]);
@@ -578,6 +621,7 @@ const elements = async () => {
         isOff: enabled === false,
         isTyping: isTypedIn({ traits }) && !(isInApp && traits.includes("WebContent")),
         isInMenu: traits.includes("MenuItem"),
+        isControl: CONTROLS.has(type),
         x: Math.round(isWideSwitch ? right - SWITCH_FROM_RIGHT : (left + right) / 2),
         y: Math.round((top + low) / 2),
         left,
@@ -586,14 +630,17 @@ const elements = async () => {
         low,
       };
     })
-    .filter(({ left, right, top, low }) => left < right && top < low);
+    .filter(({ left, right, top, low }) => left < right && top < low)
+    .map((it, _, all) => ({ ...it, under: all.find((other) => covers(other, it))?.label }));
 };
 
 const short = (its) => JSON.stringify(its.length > MOST_LETTERS ? `${its.slice(0, MOST_LETTERS)}…` : its);
-const inWords = ({ label, value, kind, isOff, isTyping, x, y }) =>
-  `${kind} ${short(label)}${value && value !== label ? ` = ${short(value)}` : ""} at ${x},${y}${isOff ? ", off" : ""}${isTyping ? ", has the keyboard" : ""}`;
+const inWords = ({ label, value, kind, isOff, isTyping, under, x, y }) =>
+  `${kind} ${short(label)}${value && value !== label ? ` = ${short(value)}` : ""} at ${x},${y}${isOff ? ", off" : ""}${isTyping ? ", has the keyboard" : ""}${under ? `, under ${short(under)}` : ""}`;
 
+const LOCKED = "The phone is locked. Press home to wake it, then home again to unlock it.";
 const describes = async () => {
+  if (phone.isLocked) return LOCKED;
   const all = await elements();
   if (!all.length) return "Nothing on the screen says what it is. Ask for a picture.";
   const more = all.length - MOST_LINES;
@@ -614,6 +661,21 @@ const opens = async (does) => {
   return describes();
 };
 
+const frontOf = (all) => all.find(({ type }) => type === "Application")?.AXLabel;
+const opensAddress = async (url) => {
+  const before = frontOf(await reads().catch(() => []));
+  const isThere = async () => {
+    const front = frontOf(await reads());
+    const isAnApp = front && front !== before && front !== "Safari";
+    return isAnApp || (await reads(WITH_WEB_PAGES).catch(() => [])).some(({ traits }) => traits.includes("WebContent"));
+  };
+  await opens(() => simctl("openurl", phone.id, url));
+  if (!/^https?:/i.test(url)) return describes();
+  for (const by = Date.now() + DRAWS_WITHIN_MS; Date.now() < by && !(await isThere()); await pause(STILL_FOR_MS));
+  await settles();
+  return describes();
+};
+
 const finds = async (label) => {
   const all = await elements();
   const wanted = label.toLowerCase();
@@ -621,14 +683,17 @@ const finds = async (label) => {
   const exact = named.filter(({ name }) => name === wanted);
   const found = exact.length ? exact : named.filter(({ name }) => name.includes(wanted));
   const places = new Set(found.map(({ x, y }) => `${x},${y}`));
-  if (places.size === 1) return found[0];
+  if (places.size === 1) {
+    const [{ under, name }] = found;
+    if (under) throw new Error(`${short(name)} is under ${short(under)}, which would get the tap. Swipe it into the open first, or tap a place where it shows.`);
+    return found[0];
+  }
   if (!found.length) throw new Error(`Nothing is called ${JSON.stringify(label)}. There is:\n${all.slice(0, MOST_LINES).map(inWords).join("\n")}`);
   throw new Error(`${found.length} fit ${JSON.stringify(label)}. Tap one by its place:\n${found.map(inWords).join("\n")}`);
 };
 
 const fetchesIdb = async () => {
   if (existsSync(companion)) return;
-  if (process.arch !== "arm64") throw new Error("This needs a Mac with Apple silicon.");
   const url = `https://github.com/facebook/idb/releases/download/v${IDB.version}/idb-companion.macos-arm64.tar.gz`;
   const answer = await fetch(url).catch(() => undefined);
   if (!answer?.ok) throw new Error(`idb, which taps and types on the phone, couldn't be downloaded from ${url}`);
@@ -702,8 +767,12 @@ const firstLine = async (its, name) => {
 };
 
 const starts = async (wanted) => {
-  const all = await systems();
-  writeFileSync(join(cache, "tags"), "ready\n");
+  const all = await systems().catch((error) => {
+    if (error.lack) showsIfItWorks(error.lack);
+    throw error;
+  });
+  showsIfItWorks({ ready: true });
+  if (!MEH_FOR) writeFileSync(join(cache, "tags"), "ready\n");
   const { system, type } = picks(all, wanted);
   if (phone?.name === type.name) return;
   await closes();
@@ -807,7 +876,7 @@ const tools = {
     }),
     does: async ({ app, url }) => {
       if (!app === !url) throw new Error("Give an app or a url.");
-      if (url) return opens(() => simctl("openurl", phone.id, url));
+      if (url) return opensAddress(url);
       const folder = resolve(app);
       await simctl("install", phone.id, folder);
       const asked = run("plutil", ["-extract", "CFBundleIdentifier", "raw", join(folder, "Info.plist")]);
@@ -871,7 +940,9 @@ const tools = {
   press: {
     ...its("Press a button of the phone, or turn it on its side and back. Says what's on the screen after", { button: { enum: [...Object.keys(BUTTONS), "rotate"] } }, ["button"]),
     does: async ({ button: which }) => {
+      const wasLocked = phone.isLocked;
       const now = await acts(() => inTurn(() => press(which)));
+      if (wasLocked && !phone.isLocked) return `That only woke the phone. Press home to unlock it. It goes back to the app that was open.\n${now}`;
       return which === "rotate" ? `Its screen is ${phone.width} by ${phone.height} points now.\n${now}` : now;
     },
   },

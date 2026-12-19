@@ -1,18 +1,19 @@
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
-const { MEH_CACHE, MEH_CHECK, MEH_CLEAN_UP, PLUGIN_DATA } = process.env;
+const { MEH_CACHE, MEH_CLEAN_UP, MEH_FOR, PLUGIN_DATA } = process.env;
 if (MEH_CLEAN_UP) {
   appendFileSync(join(MEH_CACHE, "../../cleaned"), `${PLUGIN_DATA}\n`);
   process.exit();
 }
 
-const tags = (all) => writeFileSync(join(MEH_CACHE, "tags"), all.join("\n"));
-if (MEH_CHECK) {
-  tags(["ready", "mac", "../own"]);
-  process.exit();
+if (MEH_FOR === "check") {
+  const answer = join(MEH_CACHE, "../../answer");
+  const words = existsSync(answer) ? readFileSync(answer, "utf8") : '{"ready":true}';
+  console.log(`Looking\n${words}`);
+  process.exit(words === "broken" ? 1 : 0);
 }
 
 appendFileSync(join(process.env.PLUGIN_DATA, "started"), `${process.pid}\n`);
@@ -42,8 +43,8 @@ const tools = {
     return process.env.PLUGIN_DATA;
   },
   heard: async ({ what }) => JSON.stringify(await has(what)),
-  untag: () => {
-    tags([]);
+  works: (answer) => {
+    send(answer);
     return "";
   },
   who: () => String(process.pid),

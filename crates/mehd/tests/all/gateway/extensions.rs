@@ -1,10 +1,14 @@
 use super::*;
-use meh_link::api::{
-    Button, Input, Open, Sight,
-    devices::{FollowNews, GetIndex},
+use meh_link::{
+    api::{
+        Button, Input, Open, Sight,
+        devices::{FollowNews, GetIndex},
+        extensions::{Check, ExtensionThere},
+    },
+    place,
 };
 use meh_proto::{
-    extension::{CODE, InFolder, MANIFEST, Package, SERVERS},
+    extension::{CODE, InFolder, MANIFEST, Package, SERVERS, Works},
     folder::Seen,
 };
 
@@ -403,47 +407,117 @@ async fn one_that_needs_a_mac_only_brings_its_tools_there() {
     remote.serves(thread, is_mac).await;
 }
 
+fn checking(code: &str) -> Package {
+    let its = json!({"name": "toy", "extensions": {"tools.meh": {"checks": true}}});
+    Package {
+        manifest: its.to_string().into(),
+        ..package(code)
+    }
+}
+
+impl Remote {
+    fn there(&self) -> ExtensionThere {
+        let index = self.net.gateway.index();
+        let there = index.workers[&self.worker].extensions.checked.clone();
+        there
+            .and_then(|mut all| all.remove(TOY))
+            .unwrap_or_default()
+    }
+
+    async fn is_tagged(&self, is: bool) {
+        let tagged = async || {
+            let index = self.net.gateway.index();
+            place::tags(&index, self.worker).contains("toy:ready")
+        };
+        meh_testing::until(tagged, |tagged| *tagged == is).await;
+    }
+
+    async fn checks_again(&self, works: Works, is_over: bool) {
+        let path = format!("/v2/devices/{}/extensions/{TOY}/check", self.worker);
+        let _: Value = self.app.post(&path, &json!({})).await.unwrap();
+        let is = |there: &ExtensionThere| match &there.check {
+            Check::Over => is_over && there.works == works,
+            Check::Failed { .. } => !is_over && there.works == works,
+            _ => false,
+        };
+        meh_testing::until(async || self.there(), is).await;
+    }
+
+    fn answers(&self, words: &str) {
+        let all = self.desk.home().extensions();
+        std::fs::write(all.join("answer"), words).unwrap();
+    }
+}
+
+fn lacks(what: &str) -> Works {
+    let (what, setup) = (what.to_owned(), None);
+    Works::Missing { what, setup }
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn one_can_tag_a_device_for_as_long_as_it_is_on() {
+async fn a_device_is_tagged_for_as_long_as_what_one_needs_is_there() {
     let remote = remote().await;
     remote.ready().await;
     tokio::spawn(remote.desk.clone().follow_extensions());
-    let its = json!({"name": "toy", "extensions": {"tools.meh": {"tags": ["ready"]}}});
-    let toy = Package {
-        manifest: its.to_string().into(),
-        ..package(include_str!("toy.mjs"))
-    };
-    let from_it = async || {
-        let tags = remote.net.gateway.index().workers[&remote.worker]
-            .tags
-            .clone();
-        let its = tags.into_iter().filter(|tag| tag.contains(':'));
-        its.collect::<Vec<_>>()
-    };
-    let is = |tags: &Vec<String>| *tags == ["toy:ready"];
-    change(&remote.app, [kept(Some(toy))]).await;
-    meh_testing::until(from_it, is).await;
+    let code = include_str!("toy.mjs");
+    change(&remote.app, [kept(Some(checking(code)))]).await;
+    remote.is_tagged(true).await;
     let thread = remote.start("One").await;
+    remote.serves(thread, true).await;
     let tools = Tools::new();
     tools.connect(remote.desk.clone());
     let about = json!({"tag": "toy:ready"});
-    let listed = soon(tools.run(thread, "device_list", about)).await.unwrap();
-    assert!(listed.contains("toy:ready"), "{listed}");
+    let list = async || soon(tools.run(thread, "device_list", about.clone())).await;
+    assert!(list().await.unwrap().contains("toy:ready"));
 
-    change(&remote.app, [turned(false)]).await;
-    meh_testing::until(from_it, Vec::is_empty).await;
-    change(&remote.app, [turned(true)]).await;
-    meh_testing::until(from_it, is).await;
+    remote.answers("broken");
+    remote.checks_again(Works::Ready, false).await;
+    remote.is_tagged(true).await;
+
+    remote.answers(r#"{"missing": "a wheel"}"#);
+    remote.checks_again(lacks("a wheel"), true).await;
+    remote.is_tagged(false).await;
+    remote.serves(thread, false).await;
+    let listed = match list().await {
+        Ok(listed) => listed,
+        Err(why) => format!("{why:?}"),
+    };
+    assert!(listed.contains("needs a wheel"), "{listed}");
+
+    remote.answers(r#"{"ready": true}"#);
+    remote.checks_again(Works::Ready, true).await;
+    remote.is_tagged(true).await;
     remote.serves(thread, true).await;
-    remote.calls(thread, "untag", Value::Null).await.unwrap();
-    meh_testing::until(from_it, Vec::is_empty).await;
+    let gone = json!({"missing": "a wheel"});
+    remote.calls(thread, "works", gone).await.unwrap();
+    remote.is_tagged(false).await;
 
     change(&remote.app, [turned(false)]).await;
-    remote.has_heard_all().await;
+    remote.is_tagged(false).await;
     change(&remote.app, [turned(true)]).await;
-    meh_testing::until(from_it, is).await;
+    remote.is_tagged(true).await;
+
+    remote.answers(r#"{"missing": "a wheel"}"#);
+    let asked = json!({"prompt": "Try it", "on": "toy:ready"});
+    let refused = soon(tools.run(thread, "thread_start", asked)).await;
+    let refused = format!("{:?}", refused.unwrap_err());
+    assert!(refused.contains("toy needs a wheel there"), "{refused}");
+    remote.is_tagged(false).await;
+
+    let first = remote.there().installation;
     change(&remote.app, [kept(None)]).await;
-    meh_testing::until(from_it, Vec::is_empty).await;
+    let is_gone = |there: &ExtensionThere| *there == ExtensionThere::default();
+    meh_testing::until(async || remote.there(), is_gone).await;
+    remote.answers(r#"{"ready": true}"#);
+    change(&remote.app, [kept(Some(checking(code)))]).await;
+    remote.is_tagged(true).await;
+    let again = remote.there().installation;
+    assert_eq!((first, again.is_some()), (None, true));
+    remote.serves(thread, true).await;
+    let show = json!({"jpeg": "one", "title": "To-dos"});
+    let data = remote.calls(thread, "show", show).await.unwrap();
+    let its = format!("toy.{}", again.unwrap());
+    assert!(data.ends_with(&its), "{data}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

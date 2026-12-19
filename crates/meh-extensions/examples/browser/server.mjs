@@ -266,6 +266,12 @@ const found = () => {
   return NAMES.flatMap((name) => folders.map((folder) => join(folder, name))).find(existsSync);
 };
 
+const LACK = { missing: "Chrome", setup: "Edge, Brave and Chromium work too. Ask the person before you install one." };
+if (process.env.MEH_FOR === "check") {
+  console.log(JSON.stringify(found() ? { ready: true } : LACK));
+  process.exit();
+}
+
 const freePort = () =>
   new Promise((done, failed) => {
     const server = createServer().once("error", failed);
@@ -281,6 +287,7 @@ const at = `http://127.0.0.1:${port}`;
 const screen = connect(process.env.MEH_SCREEN);
 const show = (message) => screen.write(`${JSON.stringify(message)}\n`);
 screen.on("error", () => {});
+const showsIfItWorks = (works) => process.env.MEH_FOR && show(works);
 
 let chrome;
 const pages = new Map();
@@ -444,7 +451,8 @@ const next = (link, page) => {
 
 const start = async () => {
   const program = found();
-  if (!program) throw new Error("This device has no Chrome, Edge, Brave or Chromium. Install one, then try again.");
+  showsIfItWorks(program ? { ready: true } : LACK);
+  if (!program) throw new Error(`This device has no ${LACK.missing}. ${LACK.setup}`);
   const profile = join(data, "profile");
   mkdirSync(profile, { recursive: true });
   const its = spawn(

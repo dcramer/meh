@@ -3,6 +3,7 @@ use super::{
     agents::AgentsThere,
     connectors::ConnectorsThere,
     endpoint::{BeforeV2, Live, endpoint},
+    extensions::ExtensionsThere,
     projects::ProjectsThere,
     threads::ThreadsThere,
     updates::UpdateThere,
@@ -112,6 +113,8 @@ pub struct WorkerInfo {
     pub agents: AgentsThere,
     #[serde(flatten)]
     pub connectors: ConnectorsThere,
+    #[serde(flatten)]
+    pub extensions: ExtensionsThere,
     #[serde(flatten)]
     pub projects: ProjectsThere,
     #[serde(flatten)]

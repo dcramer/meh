@@ -29,6 +29,8 @@ const pretendXcrun = async (_, what, ...args) => {
   notes({ [what]: args });
   const all = devicesIn(FOLDER);
   if (what === "list" && args.includes("runtimes")) {
+    if (existsSync(join(FOLDER, "not-agreed"))) throw new Error("You have not agreed to the Xcode license agreements.");
+    if (existsSync(join(FOLDER, "broken"))) throw new Error("CoreSimulatorService connection became invalid.");
     const its = { platform: "iOS", isAvailable: true, supportedDeviceTypes: TYPES };
     const none = existsSync(join(FOLDER, "no-ios"));
     return { runtimes: none ? [] : [{ ...its, version: "18.6", identifier: "old" }, { ...its, version: "27.3", identifier: "new" }] };
@@ -40,6 +42,7 @@ const pretendXcrun = async (_, what, ...args) => {
   }
   if (what === "delete") changes(FOLDER, args[0]);
   if (what === "shutdown") changes(FOLDER, args[0], "Shutdown");
+  if (what === "openurl" && args[1].startsWith("https:")) writeFileSync(join(FOLDER, "page-at"), `${Date.now() + 5000}`);
   if (what === "launch") writeFileSync(join(FOLDER, "draws-at"), `${Date.now() + 600}`);
   if (what === "pbcopy") {
     let text = "";
@@ -118,6 +121,7 @@ const PAGE = [
   { type: "WebAccessibilityObjectWrapper", AXLabel: "Find", traits: ["TextEntry", "IsEditing", "WebContent"], frame: { x: 0, y: 650, width: 402, height: 20 } },
   { type: "Link", AXLabel: "Below", traits: ["Link", "WebContent"], frame: { x: 0, y: 1600, width: 100, height: 20 } },
 ];
+const COVERED = { type: "Button", AXLabel: "Screen Time", enabled: true, frame: { x: 0, y: 200, width: 402, height: 40 } };
 const ELEMENTS = [
   { type: "Application", AXLabel: "Toy", frame: { x: 0, y: 0, width: 402, height: 874 } },
   ...KEYBOARD,
@@ -150,12 +154,14 @@ const pretendIdb = (...args) => {
     if (event === "wait 0.8") held += 1;
     if (event === "down 100,270") held = 0;
   };
-  const isHome = () => Date.now() > homeAt;
+  const isHome = () => Date.now() > homeAt && !existsSync(join(FOLDER, "page-at"));
+  const isBefore = (name) => existsSync(join(FOLDER, name)) && Date.now() < Number(readFileSync(join(FOLDER, name), "utf8"));
   const seen = (asked) => {
-    const drawsAt = join(FOLDER, "draws-at");
-    if (existsSync(drawsAt) && Date.now() < Number(readFileSync(drawsAt, "utf8"))) return [];
-    if (asked[8] === 3) return isHome() ? [] : PAGE;
+    if (isBefore("draws-at")) return [];
+    if (asked[8] === 3) return isHome() || isBefore("page-at") ? [] : PAGE;
     if (isHome()) return HOME_SCREEN;
+    if (existsSync(join(FOLDER, "page-at"))) return [{ ...ELEMENTS[0], AXLabel: "Safari" }, ...ELEMENTS.slice(1)];
+    if (existsSync(join(FOLDER, "covered"))) return [...ELEMENTS, COVERED, { ...COVERED, AXLabel: "Search", type: "TextField", frame: { x: 16, y: 200, width: 370, height: 40 } }];
     return held && held % 2 === 0 && !existsSync(join(FOLDER, "no-menu")) ? [...ELEMENTS, PASTE] : ELEMENTS;
   };
   const answers = {
@@ -169,10 +175,10 @@ const pretendIdb = (...args) => {
     const framed = (its) => Buffer.concat([Buffer.from([0, 0, 0, its.length >> 8, its.length & 255]), its]);
     const says = (its) => stream.write(framed(its));
     let waiting = Buffer.alloc(0);
-    let isRefused = false;
+    let refused;
     let asked = {};
     stream.respond({ ":status": 200, "content-type": "application/grpc" }, { waitForTrailers: true });
-    stream.on("wantTrailers", () => stream.sendTrailers(isRefused ? { "grpc-status": "3", "grpc-message": "no%20key" } : { "grpc-status": "0" }));
+    stream.on("wantTrailers", () => stream.sendTrailers(refused ?? { "grpc-status": "0" }));
     stream.on("data", (more) => {
       waiting = Buffer.concat([waiting, more]);
       while (waiting.length >= 5 && waiting.length >= 5 + waiting.readUInt32BE(1)) {
@@ -181,7 +187,7 @@ const pretendIdb = (...args) => {
         if (method === "accessibility_info") asked = decode(its);
         if (method === "hid") {
           const event = eventOf(its);
-          isRefused ||= event.includes("🎉");
+          if (event.includes("🎉")) refused = { "grpc-status": "3", "grpc-message": "no%20key" };
           notes({ hid: event });
           happens(event);
         }
@@ -193,8 +199,11 @@ const pretendIdb = (...args) => {
       }
     });
     stream.on("end", () => {
+      if (method === "accessibility_info" && isBefore("app-at")) {
+        refused = { "grpc-status": "13", "grpc-message": "The%20service%20named%20no%20frontmost%20application" };
+      }
       const answer = answers[method]?.(asked);
-      if (answer && !isRefused) says(answer);
+      if (answer && !refused) says(answer);
       stream.end();
     });
   });
@@ -207,7 +216,10 @@ const programs = {
     const answer = await pretendXcrun(...args);
     process.stdout.write(typeof answer === "string" ? answer : JSON.stringify(answer));
   },
-  "xcode-select": () => process.exit(existsSync(join(FOLDER, "no-xcode")) ? 1 : 0),
+  "xcode-select": () => {
+    if (existsSync(join(FOLDER, "no-xcode"))) process.exit(1);
+    console.log(existsSync(join(FOLDER, "only-tools")) ? "/Library/Developer/CommandLineTools" : "/Applications/Xcode.app/Contents/Developer");
+  },
   plutil: () => console.log("com.example.toy"),
   idb_companion: pretendIdb,
 };
@@ -312,6 +324,23 @@ const tests = () => {
     }
   });
 
+  test("a check says what this Mac lacks", () => {
+    const checks = (lack) => {
+      if (lack) writeFileSync(join(folder, lack), "");
+      const { status, stdout } = alone("MEH_FOR", { MEH_FOR: "check", PLUGIN_DATA: cache });
+      if (lack) rmSync(join(folder, lack));
+      return status === 0 ? JSON.parse(stdout) : status;
+    };
+    assert.deepEqual(checks(), { ready: true });
+    assert.equal(checks("no-xcode").missing, "Xcode");
+    assert.equal(checks("only-tools").missing, "Xcode");
+    assert.equal(checks("not-agreed").missing, "Xcode's license agreed to");
+    const { missing, setup } = checks("no-ios");
+    assert.equal(missing, "an iOS runtime");
+    assert.match(setup, /downloadPlatform iOS/);
+    assert.equal(checks("broken"), 1);
+  });
+
   test("listing its tools starts nothing", async () => {
     const before = log().length;
     const { tools } = await ask("tools/list", {});
@@ -362,6 +391,29 @@ const tests = () => {
     await swiped("swipe 200,600 200,200");
   });
 
+  test("what's under something else can't be tapped by name", async () => {
+    writeFileSync(join(folder, "covered"), "");
+    assert.match(await works("look"), /Button "Screen Time" at 201,220, under "Search"\n/);
+    const { text, isError } = await call("tap", { name: "Screen Time" });
+    assert.ok(isError);
+    assert.match(text, /"screen time" is under "Search"/i);
+    rmSync(join(folder, "covered"));
+  });
+
+  test("a phone that has no app on its screen yet is waited for", async () => {
+    writeFileSync(join(folder, "app-at"), `${Date.now() + 1500}`);
+    assert.match(await works("look"), /Log in/);
+    rmSync(join(folder, "app-at"));
+  });
+
+  test("a locked phone says so, and how to get back in", async () => {
+    assert.match(await works("press", { button: "lock" }), /^The phone is locked/);
+    assert.match(await works("look"), /^The phone is locked/);
+    assert.match(await works("press", { button: "home" }), /^That only woke the phone/);
+    assert.doesNotMatch(await works("look"), /locked/);
+    await works("tap", { x: 200, y: 600 });
+  });
+
   test("it types, and pastes what no keyboard has", async () => {
     const typed = await sees(() => works("type", { text: "héllo", key: "Enter" }));
     await typed("text héllo", "down key 40", "up key 40");
@@ -395,6 +447,8 @@ const tests = () => {
       ["ID-0", "toy://1"],
     ]);
     assert.match((await call("run")).text, /Give an app or a url/);
+    assert.match(await works("run", { url: "https://example.com" }), /Heading "News"/);
+    rmSync(join(folder, "page-at"));
   });
 
   test("pictures are only sent while somebody watches, and only new ones", async () => {
