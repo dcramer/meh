@@ -2,7 +2,7 @@ use crate::{look::look, ui};
 use gpui_kit::*;
 use meh_extensions::{API, Extension};
 use meh_link::api::extensions::OfferedExtension;
-use meh_proto::extension::{May, Program, Reads};
+use meh_proto::extension::{May, Needs, Program, Reads};
 use serde::Deserialize as _;
 use serde_json::Value;
 
@@ -10,6 +10,7 @@ use serde_json::Value;
 pub struct Wants {
     may: May,
     runs: Option<String>,
+    checks: bool,
 }
 
 impl From<&Extension> for Wants {
@@ -17,6 +18,7 @@ impl From<&Extension> for Wants {
         Self {
             may: it.is.may.clone(),
             runs: it.program.as_ref().map(Program::words),
+            checks: !it.is.tags.is_empty(),
         }
     }
 }
@@ -27,15 +29,18 @@ impl Wants {
             Value::Null => Some(May::default()),
             may => May::deserialize(may).ok(),
         };
-        let runs = offer.runs.clone();
-        may.filter(|_| offer.api <= API)
-            .map(|may| Self { may, runs })
+        let (runs, checks) = (offer.runs.clone(), !offer.tags.is_empty());
+        let knows_needs = |needs: &String| Needs::named(needs).is_some();
+        let is_known = offer.api <= API && offer.needs.iter().all(knows_needs);
+        may.filter(|_| is_known)
+            .map(|may| Self { may, runs, checks })
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Permission {
     Program(String),
+    Tags,
     ReadAll,
     ReadSome(Vec<String>),
     Changes,
@@ -43,7 +48,7 @@ enum Permission {
 }
 
 impl Permission {
-    fn all(Wants { may, runs }: Wants) -> Vec<Self> {
+    fn all(Wants { may, runs, checks }: Wants) -> Vec<Self> {
         let May { read, changes, say } = &may;
         let reads = match read {
             Reads::All(true) => Some(Self::ReadAll),
@@ -51,7 +56,9 @@ impl Permission {
             Reads::All(false) | Reads::Under(_) => None,
         };
         let mut all = Vec::new();
+        let checks = checks && runs.is_some();
         all.extend(runs.map(Self::Program));
+        all.extend(checks.then_some(Self::Tags));
         all.extend(reads);
         all.extend(changes.then_some(Self::Changes));
         all.extend(say.then_some(Self::Say));
@@ -61,6 +68,7 @@ impl Permission {
     fn icon(&self) -> &'static str {
         match self {
             Self::Program(_) => "square-terminal",
+            Self::Tags => "tag",
             Self::ReadAll | Self::ReadSome(_) => "file-text",
             Self::Changes => "diff",
             Self::Say => "message-square",
@@ -71,6 +79,7 @@ impl Permission {
         let only = |words: &str| (words.to_owned(), None);
         match self {
             Self::Program(_) => only("Run a program that gives your agents tools"),
+            Self::Tags => only("Check which of your devices it works on"),
             Self::ReadAll => only("Read any file in a thread's worktree"),
             Self::ReadSome(places) => (
                 "Read some files in a thread's worktree".to_owned(),
@@ -160,7 +169,8 @@ mod tests {
 
     fn all(may: &May, runs: Option<String>) -> Vec<Permission> {
         let may = may.clone();
-        Permission::all(Wants { may, runs })
+        let checks = false;
+        Permission::all(Wants { may, runs, checks })
     }
 
     fn said(may: &May, runs: bool) -> Vec<String> {
@@ -192,6 +202,7 @@ mod tests {
         for it in super::Permission::all(Wants {
             may: all,
             runs: Some("node server.mjs".to_owned()),
+            checks: true,
         }) {
             let path = format!("icons/{}.svg", it.icon());
             assert!(matches!(Assets.load(&path), Ok(Some(_))), "{path}");
@@ -206,8 +217,8 @@ mod tests {
                 say,
                 ..May::default()
             };
-            let runs = Some(runs.to_owned());
-            Permission::all(Wants { may, runs })
+            let (runs, checks) = (Some(runs.to_owned()), false);
+            Permission::all(Wants { may, runs, checks })
         };
         let had = all(false, "node server.mjs");
         let new = |now| {

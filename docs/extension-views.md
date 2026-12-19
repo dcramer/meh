@@ -1,0 +1,498 @@
+# Views
+
+What an extension shows you, and what it may do. [extensions.md](extensions.md) is the design of the whole. A view is TypeScript that
+runs in the app, inside WebAssembly, and gives meh something to draw. It can reach only what the app hands it.
+
+Most of this is built, and what isn't says so.
+
+## What's built
+
+| | Where |
+| --- | --- |
+| **The engine:** QuickJS in `engine.wasm`, the wall around it, and the `meh` module | `crates/meh-extensions`. `meh.d.ts` is the whole API. `scripts/engine.sh` builds `engine.wasm` again after a change to `engine/` |
+| **Changes and Files,** in TypeScript | `crates/meh-extensions/extensions`. mehd no longer has them |
+| **Looking into a thread's folder,** and hearing when what was seen is different | `Look` and `Watched` in `meh-proto`, answered by `mehd/src/desk/folder.rs` |
+| **Drawing them,** beside mehd's own panels | `meh-app/src/panel/extensions.rs` |
+| **On and off,** shared by every device | `Change::TurnExtension`, and Settings > Extensions |
+| **Trying one in a thread:** the `extension_try` tool, `EventKind::Trying`, and what the app says back | `mehd/src/desk/trying.rs`, `meh-app/src/panel/trial.rs`. A new one starts as `crates/meh-extensions/starter` |
+| **Keeping one,** for every app | `AddExtension`, answered by `mehd/src/gateway/components/extensions/`: 64 KB at most, and never from an agent. [Where its files are](architecture.md#which-extensions-you-have-and-could-add). An app gets them once, with `Copies::package` |
+| **Tools for agents:** a server that an extension brings, in `mcp.json` | `Program` in `meh-proto/src/extension/program.rs` reads the command. `connectors::extensions` adds it to a thread's servers, and `mehd/src/desk/extensions.rs` unpacks its files and clears them away. `mehd/src/desk/trying.rs` does it for one you're trying, after `ThreadCommand::LetRun` |
+| **A live screen,** from the server to the panel | `mehd/src/screens.rs` listens to the server, and apps ask with `ForThread::SeeScreens`, `SeeScreen` and `UseScreen`. `meh-app/src/screen.rs` draws it |
+| **A choice for a project,** after a click | `Change::ProjectChoice` |
+| **Starting a thread and keeping a note on one,** after a click | `StartThread.notes`, `ThreadCommand::Note` and `EventKind::Noted` |
+| **Markdown, and rows you can search** | `View::Markdown` and `find` on `View::Rows` |
+| **Four examples:** Coverage, Leftovers, Browser and iOS Simulator | `crates/meh-extensions/examples`, each a package of its own, tested in the engine. meh offers the last two in Settings > Extensions: `offered` in `src/lib.rs`. [What they taught us](#the-examples) |
+| **`View` that survives a kind it doesn't know** | It says "Update meh to see this." |
+
+App and mehd both have to be new enough. An older app finds no Changes or Files on a newer mehd, and a newer app says that
+an older device needs an update first.
+
+## The options
+
+### Where it runs
+
+| | For | Against |
+| --- | --- | --- |
+| **In the desktop app** (this) | It can add to anything the app draws. The app knows every thread already, and a click is answered at once | Only while an app is open, and in each one that is. A file comes over the link |
+| **In mehd, on the thread's worker,** as in our first design | Next to the files, once, with every app closed | It can add a panel and nothing else, since the rest of the app isn't there |
+| **On the gateway** | Once, for every thread, always | It has no screen and no files. Extensions for it may come one day, and aren't part of this |
+
+### What runs it
+
+| | Wall | Start | Memory each | Adds to the app | To write one |
+| --- | --- | --- | --- | --- | --- |
+| **TypeScript in WebAssembly** (this) | Yes | 0.2 ms | 0.6 MB | 7.5 MB | A `.ts` file |
+| **Rust to WebAssembly,** as in Zed and our first design | Yes | Not measured | Not measured | 11 to 14 MB more than the runtime alone, since it needs a compiler | A Rust toolchain, and a build before each try |
+| **TypeScript right in the app,** in QuickJS | Only QuickJS itself, which is C. A bug in it is a bug in the app, next to your keys | 0.1 ms | 0.2 MB | 4.5 MB | A `.ts` file |
+| **A Node process,** as in Pi, Raycast and Orca's workers | None. It's your user | 10 ms | 41 MB | Node, which the app doesn't have | A `.ts` file and all of npm |
+
+Both of what we wanted from WebAssembly, fast and safe, survive having JavaScript inside it. What we give up is speed in
+heavy work: QuickJS interprets, so an extension shouldn't parse 50 MB. If one has to, a compiler is the later step, and
+it's the same wall.
+
+One `engine.wasm` holds QuickJS. It's compiled once, when meh is built, so the app loads it ready and has no compiler in
+it. An extension is only text.
+
+### How it draws
+
+| | For | Against |
+| --- | --- | --- |
+| **`View`, drawn by the app** (this) | Looks like meh, works by keyboard, and can't pretend to be a page | Only what `View` has |
+| **HTML in a locked frame** (later, for what `View` can't do) | Anything. The frame exists | A browser view each, looks foreign, and waits for the Mac fix |
+| **Its own drawing code** | The most freedom | It would need the app's own drawing library, and break when that changes. No |
+
+Raycast draws natively from a tree for the same reason. Orca offers both.
+
+### What's in the box
+
+**Agent Plugins 1.1,** published by Amazon, Cursor, Google, Microsoft, OpenAI and Vercel. It has fixed places for skills,
+MCP servers and hooks, and each client gets a folder under a domain it owns. It says nothing about installing, permissions
+or a sandbox, so those are ours.
+
+meh reads `plugin.json`, `tools.meh/` and [`mcp.json`](extension-programs.md#tools-for-agents). Skills and hooks stay
+with the agents. What using the format gets us is that one repository can hold an extension for meh and a plugin for
+Cursor or Codex, and room to read more of it later.
+
+### Where they come from
+
+| | For | Against |
+| --- | --- | --- |
+| **A Git address, or a thread that wrote one** (this) | Nothing to run or review. A private repository works like any other | Nobody has read it. People hear of one the way they hear of any repository |
+| **A list we review** | Somebody has read it | That's a job, for every version of every one. We won't |
+| **A service with accounts** | One place to look | Uploads, moderation and stolen accounts. Open VSX was hit through [what looked like a publisher's stolen access](https://socket.dev/blog/glassworm-loader-hits-open-vsx-via-suspected-developer-account-compromise) |
+
+## How it works
+
+### The folder
+
+```
+coverage/
+├── plugin.json
+└── tools.meh/
+    └── main.ts
+```
+
+```json
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "coverage",
+  "description": "What this thread's tests cover",
+  "extensions": {
+    "tools.meh": {
+      "api": 1,
+      "panel": { "name": "Coverage", "icon": "gauge" },
+      "commands": { "test": { "name": "Test what isn't covered", "in": ["search", "thread"] } },
+      "may": { "read": ["coverage/**"], "say": true }
+    }
+  }
+}
+```
+
+```ts
+import { extension, ui, type Thread } from "meh";
+
+export default extension({
+  panel: async (thread) =>
+    ui.rows((await files(thread)).map((file) => ({ title: file.path, mono: true, detail: `${file.percent}%` }))),
+  commands: {
+    test: async (thread) => {
+      const bare = (await files(thread)).filter((file) => file.percent < 50).map((file) => file.path);
+      await thread.send(`Write tests for ${bare.join(", ")}.`);
+    },
+  },
+});
+
+const files = async (thread: Thread) => JSON.parse(await thread.read("coverage/summary.json")).files;
+```
+
+An extension from Git is named after its repository, `acme/coverage`, so nobody can use a name that isn't theirs. One
+that was kept from a thread is `own:coverage`, so it never takes the place of one of ours.
+
+### What it can add
+
+| | Where | When |
+| --- | --- | --- |
+| **A panel** and its line on the overview | The panel | Here |
+| **A command** | Search, a thread's menu, or both | Next |
+| **Text in the composer,** for you to read and send | The composer, from a command | Next |
+| **Settings** of its own | Its page in settings | Next |
+| **A mark on a thread** | Its row in the sidebar: one icon, with a tip. No text and no count | With the first that needs it |
+| **A shortcut** | You choose it, on its page. It can't bring one | With the first that needs it |
+| **A page** in HTML | The locked frame | After [#11](https://github.com/dcramer/meh/issues/11) |
+
+Themes and editors aren't here. Nobody has asked, and each is a promise to keep.
+
+### Hooks
+
+**A hook goes in when something real needs it, and not before.** So these come from the panels we have. mehd's own are
+redrawn 2 seconds after the thread's log grows, which is a guess, and sometimes a wrong one.
+
+| Hook | Who needs it | |
+| --- | --- | --- |
+| **Files changed,** or the folder went away | Changes, Files, and any coverage panel | Here |
+| **Open this** | Files for a file somebody clicked, Changes for a change | Here |
+| **The thread changed:** its name or its pull request | Changes, which offers to open one | Here |
+| **Tokens changed,** also a subthread's | Usage, if it moves | The app hears it |
+| **What runs in the background changed** | Terminal, for its line on the overview | The app hears it |
+| **The dev server started or stopped,** or an agent showed a page | Dev server | mehd tries the port each time it's asked. Nothing says so when it opens |
+
+**None needs a handler.** An extension hears about what it read: one that called `thread.changes()` is drawn again when
+the files change. Nobody has to list events, or forget one.
+
+mehd looks again at what was read, every second, or less often when looking takes long: it rests 20 times as long as it
+looked, and longer the more it watches. It compares, and says so when something is different. So an edit from a terminal
+or an editor shows too, and nothing has to watch a whole folder. Only the thread that's open is looked at.
+
+**A closed panel asks for nothing,** and asks again when it's opened. "2 files" beside the button that opens it is counted
+when you open the thread and each time its agent stops working, not all the while. So it can be behind during a turn, or
+after an edit of your own. Only one you're trying is still looked at, since the agent waits for that.
+
+"Open this" is a line in the manifest, `"opens": "file"`. The panel is then drawn with `{ file: "src/a.ts" }`.
+A link in a message can also have a line, start with `./`, or be a full path, also one from Windows. The app asks the
+worker where it leads, as `Look::Find`, since only that knows the folder. So an extension always gets a path from the
+folder, and the `line` by itself. With a `mehd` that doesn't know the question, it gets the link as it was written.
+
+If two extensions open files, you choose which one does. With only ours there's nothing to choose.
+
+**All of them only watch.** They're told afterwards, nothing waits for them, and none can send, start, stop or archive.
+What changes something takes a click. So nothing starts twice when two apps are open, and hooks can't set each other off.
+
+Left out, since we know of no use:
+
+| | Instead |
+| --- | --- |
+| A thread started, finished, failed or needs you | meh marks it and notifies already. If somebody wants that in Slack, this is the likeliest next one |
+| Stepping in before a message is sent | Nothing |
+| Refusing a tool call, changing its result, or keeping an agent going, as the agents' own hooks can | It would have to hold on every device and with every app closed. If it ever comes, it's for the gateway |
+
+People's own hooks still run: Claude Code reads its user, project and local settings in meh too, for the sign-in it also
+has outside meh.
+
+### The examples
+
+Each uses only what's here, and is something we'd want beside a thread.
+
+| | Shows | Uses |
+| --- | --- | --- |
+| **Coverage** | How much of what the thread changed is tested, from `lcov.info` or `coverage-summary.json`. It asks the agent to test the rest | `read`, `changes`, `say` |
+| **Leftovers** | To-dos, debugging, skipped tests and conflicts in lines the thread added. It asks the agent to clean them up | `changes`, `say` |
+
+The first two were run on 40 commits of this repository and on a real report, which made-up data hadn't prepared them for:
+
+- **One look for each changed file** is a lot when 300 changed. So everything that's watched shares one limit now: mehd
+  spends at most a twentieth of its time looking, however much is watched.
+- **At most 256 looks at once.** Leftovers stops at 200 files and says so.
+- **"Not measured" isn't "covered".** An extension has to say which it is, and ours didn't at first.
+
+### Scopes
+
+**A scope is one thing an extension may do,** such as reading files. An extension lists what it wants in `may`.
+Agreeing to that is what installs it, and it gets nothing else.
+
+```json
+"may": ["see", "say"]
+```
+
+| Scope | People read | It gets | Who checks |
+| --- | --- | --- | --- |
+| `see` | See your threads and code | The project's threads: names, state, progress, what they wait for, tokens and pull requests. The files in a thread's worktree and what changed, never through a link that leaves it | The app |
+| `say` | Send messages and start threads | A message, and a new thread, right after the click | The app |
+
+**Two, since that's how many decisions there are.** [What you agree to](extensions.md#what-you-agree-to) has the third, which is a
+program, and why there aren't more.
+
+**Built so far are finer ones:** `changes`, `read` with a list of places, and `say`. The list of threads isn't there.
+
+**What it knows about the thread needs no scope.** A panel is told the thread's title, project, repository, branch, pull
+request and what it kept there, and uses them however it likes.
+
+**meh writes the words,** from this list, so an author can't make one sound milder. A scope that this meh doesn't know
+stops the extension from loading, so nobody agrees to half of what it wants.
+
+**All or nothing.** A switch for each scope would mostly make panels that half work.
+
+#### What no scope gives
+
+There's nothing to ask for, so nobody can be talked into it:
+
+- **Sending a message, or starting a thread, without a click.**
+- **The network, a sign-in or a key.** [Other services](#other-services) says why.
+- **What was said in a thread,** another extension's notes, or a program.
+
+#### Some go together badly
+
+| With | It could | So |
+| --- | --- | --- |
+| `see`, and a link | Put your code in the address of a page that you open | A link shows its whole address, and asks. Links in `ui.link` and `ui.markdown` open at once today, so this comes before `see` |
+
+**The app checks each call** against what was agreed to. It may see all of a thread's folder anyway, for you, so mehd asking again would
+keep nothing out.
+
+#### Other services
+
+**An extension can't use the network, or anything you signed in to.** For a day one could read GitHub: the panel named an address, the
+gateway checked which extension asked and added your sign-in, and the panel got only the answer. It worked, and showed a project's
+issues. It's gone again, since one demo isn't worth a permission for GitHub that everybody has to understand.
+
+**If it comes back, two things we learned hold:** the gateway asks and an extension never gets the sign-in, and it's the service's usual
+API, not MCP. A connector's tools are made for a model. They change without notice, some are slow, and what they return is meant to be
+read, not drawn. Agents keep their connectors, and an extension can [bring them tools](extension-programs.md#tools-for-agents).
+
+#### When it's agreed to
+
+| | What happens |
+| --- | --- |
+| **You keep or add one** | You see its scopes, and agree to all of them |
+| **You're trying one in a thread** | `see` works, since the agent that wrote it had those files anyway. One with a program [asks before that runs](extension-programs.md#a-program-youre-trying) |
+| **An update wants more** | It waits, and you see only what's new |
+| **An update wants nothing more,** but has `say` | It waits too |
+| **An update of one that only looks at the thread** | It installs itself |
+| **An update of one from meh** | It installs itself unless it wants more, since it's from whoever made the gateway that brings it |
+
+**Settings > Extensions** has the same words under each, with its switch and **Remove**.
+
+#### Does it fit?
+
+| | `may` | |
+| --- | --- | --- |
+| **Changes** | `see`, `say` | Ships with meh, so **Open a pull request** still sends with one click |
+| **Files** | `see` | |
+| **Coverage** | `see`, `say` | |
+| **Leftovers** | `see`, `say` | |
+| **[A map of threads](extensions.md#a-page-for-a-project)** | `see`, `say` | On a page of its own |
+| **Docker, a Git graph** | | No. They start programs |
+
+#### Notes
+
+**A note** is JSON of at most 1 KB, one for each extension on a thread, 16 at most. It's in the thread's log and its
+summary, so every app has it without asking. An extension sees only its own, and needs no scope for it.
+
+**Removing the extension removes its notes, and its choices for projects.** Replacing it, updating it or turning it off
+keeps both. Each goes where it's decided:
+
+- **The gateway** forgets the choices as it takes the removal, in `meh-link/src/shared.rs`. It keeps when that was, in
+  `State.extensions_gone`, also once the extension is added again.
+- **A worker** forgets the notes on its own threads, archived ones too, for each removal it hasn't dealt with:
+  `forget_notes_of_removed` in `mehd/src/desk/extensions.rs`. It hears of all of them each time it reaches the gateway, so
+  one that was off catches up, and an extension that came back meanwhile starts clean.
+
+#### What's here today
+
+`may` with `read`, `changes` and `say`. The warning for a link isn't here yet.
+
+### What WebAssembly doesn't hold back
+
+An extension's code can't open a file, start a program or reach the network. But these go around it:
+
+| | Why | So |
+| --- | --- | --- |
+| **A server it brings** | It's a program, and [runs as you](extension-programs.md#tools-for-agents) | You see the command and agree to it, for each version |
+| **`say`** | An agent does what it reads, as your user, and has no [sandbox](../web/site/src/content/docs/docs/sandbox.mdx) yet | It takes a click. A new version waits for a yes |
+| **What strangers write** | Anybody can open an issue on a public repository, and an agent would follow it | It goes to an agent only after a click, and only what was shown: [see below](#what-strangers-write) |
+| **A panel that lies** | It can write "Signed out. Paste your key" | A panel always has the extension's name on it, and only settings take keys |
+
+### What strangers write
+
+A file can hold what a stranger wrote, and an agent does what it reads. Markdown hides things: a comment, the title of a link, a
+character that isn't drawn. You'd find nothing wrong, and send the agent something else. So:
+
+- **`visible()` takes out what isn't shown,** and `ui.markdown` draws only that. An extension should send the same words, from the
+  button that was drawn with them.
+- **Where a link goes is still in it.** You see its words, and the agent also gets the address.
+- **Pictures are never loaded.** They become links, so drawing one tells nobody that you did.
+
+Nothing makes an extension do that. One that means harm can show one thing and send another, also after a click.
+
+### Would ours work as extensions?
+
+| | | What it needs |
+| --- | --- | --- |
+| **Usage** | It could | `see`. It stays part of meh, since what a thread costs is meh's to say |
+| **Files** | It is one | `see` |
+| **Changes** | It is one | `see`, and `say` to ask for a pull request. Comments on a line would need more from `View` |
+| **Pull request** | Only with GitHub | [Which it doesn't have](#other-services). It stays part of meh |
+| **Terminal** | Only the panel around it | `View::Terminal`. The shell is mehd's and the screen is the app's, both native |
+| **Dev server** | Only the panel around it | `View::Page`. The browser is the app's, and the way to another device is the gateway's |
+| **Speech to text** | No | A microphone, and [an engine in C++](../web/site/src/content/docs/docs/speech.mdx) |
+
+So meh has the heavy parts, such as a terminal, a browser and a diff, and an extension puts them together.
+
+**Speech doesn't fit in two ways.** The model takes over a gigabyte in memory, and an extension gets 32 MB. The engine is
+native code that wants every core, and QuickJS would never catch up. It stays part of the app. It can still have a line in
+Extensions, with a switch, so that nobody gets half a gigabyte they didn't ask for. **Being on the list and running in
+WebAssembly are two things:** what's ours can be native, and what isn't can't.
+
+### What it can't do
+
+- **Change how an agent runs.** No say in a tool call, and no skills. Tools come from MCP servers: yours under
+  Connectors, and [one it brings](extension-programs.md#tools-for-agents).
+- **Do something by itself.** It draws, and it does what you click.
+- **Work with every app closed.** No timers either. That comes with
+  [schedules](../web/site/src/content/docs/docs/roadmap.mdx), if at all.
+- **Show on the iPhone, yet.** It shares the desktop's Rust, so the same file could run there. [A map](extensions.md#a-page-for-a-project)
+  needs it most, and somebody has to read what Apple allows first.
+- **Look like nothing else in meh.** Until there are pages in HTML, it has only our parts.
+- **Start a program.** So no tests, formatter or `git`. It can ask an agent to.
+- **Use what needs Node.** Packages that are only JavaScript work, once they're copied in. What opens files, sockets or
+  native code doesn't.
+- **Work hard.** A call that needs about 100 ms of computing is stopped.
+
+### Running
+
+- **One instance for each extension,** used again for the next call, and another when that one is still waiting for a
+  thread. So a slow device holds up only its own panel. It starts when asked, and the app never freezes for it.
+- **It can't count on remembering anything,** since the next call may get a new one. `thread.keep` and `thread.kept` hold
+  [a small note](#notes) about the thread.
+- **Limits:** 32 MB, a billion steps and 1,024 questions for each call, one message for each click, and 4 MB for what it says. Steps
+  are counted and not time, so a busy computer stops nothing that a quiet one wouldn't. A billion took 103 ms here. Waiting for a
+  file doesn't count, and an answer gives no new steps.
+- **When it fails,** its panel says so, with **Try again**, and a command says so in a toast.
+- **It's traced** like the rest: which extension, how long and what failed, never what it read.
+
+### Drawing
+
+**`View` gets** a table, a switch and a choice, with the first that needs them. Colour stays meh's: a part can be
+good, failed or quiet, and never `#ff0000`.
+
+### Hot reload
+
+There are two, and they're the same machinery: put the new text in a new instance, and use it if it loads.
+
+- **An update** needs no restart. The next click or panel gets the new one.
+- **Writing one** happens in a thread. The agent calls `extension_try` with a folder. The first call makes a panel that
+  works and says how to change it. The app that has the thread open runs it beside that conversation, also when the agent
+  is on another computer. It looks at the files every second, like at anything else an extension read.
+
+**The app runs it once before showing it.** One that doesn't load, or throws, leaves the last good one up, with the error
+and its line above it. So does one whose data file broke.
+
+**The agent hears the same.** The app says what it drew or what went wrong, and everything it read. `extension_try` waits
+up to 10 seconds for an answer in which all of that is still so, and fails with the error if there is one. An agent can't
+see the panel, and this way it doesn't have to ask how it looks. When no app has the thread open it says that, and the
+agent carries on.
+
+A tried extension sees that thread only. [What it gets without asking](#when-its-agreed-to) is what the agent that wrote it
+had anyway. **Keep it** says what it may do, puts it in the shared settings, and then every app
+has it. A kept one meets threads without the file it was made for, so the tool tells agents to expect that. If it brings a
+program, `extension_try` also says whether the person [agreed to it](extension-programs.md#a-program-youre-trying).
+
+### Installing, and in settings
+
+[The design](extensions.md#how-it-gets-there) has how one gets to you. What a view adds to that:
+
+- **Every dialog lists the same permissions,** one to a row, with an icon: **Add**, **Keep it**, an update that wants more, and
+  **Permissions…** in the menu of one you have. `Permission` in `meh-app/src/panel/permissions.rs` is the whole list. What comes from
+  its author, such as a path, is in small letters below meh's words.
+- **One from meh shows no command** and doesn't ask for trust. It's from whoever made the app, which runs as you already. Each says
+  which release it's from, so a gateway that's older never puts its own back. `yours` in
+  `mehd/src/gateway/components/extensions/offers.rs` decides.
+- **From Git,** not built: a branch, a tag or a folder in the repository can follow the address. The gateway gets that commit, with its
+  own GitHub sign-in if it needs one. It runs nothing from it, and refuses links that leave the folder. Your own repositories follow the
+  same rules as anybody's: being allowed to push somewhere doesn't mean that you wrote what's there.
+- **Turning one off** also turns off what opens it. A change clicked in a conversation then says that Changes is off.
+- **Connectors stay a page.** They're for agents.
+
+## Next
+
+| | It's done when |
+| --- | --- |
+| **Commands,** text in the composer, and an extension's own settings | Search has a command that an extension brought |
+| **[A page for a project](extensions.md#a-page-for-a-project):** the list of threads, and `ui.graph`. [People make boards](#what-people-build-for-bb) too, which need the same page | A map of a project's threads |
+| **When something needs it:** marks, shortcuts, another hook, and HTML pages after #11 | |
+
+## Try first
+
+- **With a real agent.** Only the pretend one in `./dev look` has written an extension so far.
+- **On a Mac.** The app is signed with the hardened runtime and no entitlements, and macOS may then refuse to run compiled
+  WebAssembly. So Macs use Pulley, Wasmtime's interpreter. That took 33 ms for a view that takes 0.8 ms compiled. All the
+  engine's tests pass with it on Linux. The app itself hasn't been seen on a Mac since it could start there.
+- **On Windows and on ARM.** The Windows app compiles. Neither has been run.
+- **Git on the gateway.** It may not have `git` itself. Skills get a repository from GitHub as an archive, and that's enough to start with.
+
+## What was measured
+
+On x86-64 Linux, with Wasmtime 51, QuickJS through rquickjs 0.15 and oxc 0.163, in optimized builds, before
+any of it was built. The view had 200 rows, from 200 files as JSON.
+
+| | Compiled | Pulley | QuickJS without WebAssembly |
+| --- | --- | --- | --- |
+| **Start one** | 0.2 ms | 5 ms | 0.1 ms, with its code |
+| **Draw** | 0.8 ms | 33 ms | 0.4 ms |
+| **Replace one, and draw** | 1 to 2 ms | 37 ms | |
+| **Memory each,** with 20 of them | 0.6 MB | 0.6 MB | 0.2 MB |
+
+| Adds to the app | |
+| --- | --- |
+| Wasmtime, without its compiler | 1.0 MB |
+| The engine, compiled | 3.4 MB, 1.4 MB when zipped |
+| oxc, to take the types out | 3.2 MB. It takes about 0.1 ms for a small file |
+
+Built, it's more: the app went from 70.9 to 84.0 MB, or from 27.1 to 32.1 MB zipped. swc takes the types out instead of
+oxc, since it leaves every line where it was.
+
+An endless loop was stopped after the 100 ms it was given. One that kept taking memory stopped at 32 MB. The others kept
+working after both. `fetch`, `require` and `process` don't exist in there.
+
+## What others do
+
+| | Code | Draws | Lesson |
+| --- | --- | --- | --- |
+| [**Orca**](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-authoring.md) | A sandboxed page, or a Node worker with full access | Its own parts, or HTML | The closest to this. TypeScript without a build, and reload that keeps the last good one. Its workers run on the desktop too, but without a wall |
+| [**bb**](https://github.com/get-bb/bb) | TypeScript in its server and its page, with full trust | React, in set places. A plugin can also replace the sidebar or the composer | The most like meh, and the most people writing for it. See below |
+| [**Claude Code's mods**](https://code.claude.com/docs/en/plugins/mods/overview) | TypeScript inside Claude Code, as your user | Its own parts: panes, bands and rows | The same idea for one agent: hooks, commands and panes in one file, and Claude writes them for you. No wall, and no other agent or device |
+| [**Zed**](https://zed.dev/docs/extensions/developing-extensions) | Rust in WebAssembly | Nothing yet | The wall works. No panels after years |
+| [**Raycast**](https://www.raycast.com/blog/how-raycast-api-extensions-work) | Node, no sandbox | Native, from a tree | People can't tell an extension from the app. They review every one instead of a wall. We have the wall instead |
+| [**Pi**](https://pi.dev/docs/latest/extensions) | In its own process, as your user | Its terminal | One file and a reload is why people write them |
+| **VS Code** | Node, as your user | HTML and set places | [Extensions that turned bad in an update](https://socket.dev/blog/glassworm-sleeper-extensions-activated-on-open-vsx). It's why an update can't do more than was agreed to |
+
+### What people build for bb
+
+bb is an agent IDE whose own parts are plugins too: 54 of them, from its providers to its thread list. Its
+[community list](https://github.com/MGrin/awesome-bb-plugins) had 262 more on 17 December 2026. That's the best answer
+there is to what people would want from ours.
+
+| They made | How many | With ours |
+| --- | --- | --- |
+| **Something in or on the composer:** next steps, presets, a better prompt | 35 or so | Text in the composer is next. Changing the composer isn't planned |
+| **A window on another service:** Linear, Jira, GitHub, Sentry, Jenkins | 28 | [Not now](#other-services). Theirs mostly have you paste a key into each plugin, and the plugin reads it |
+| **Another agent** | 24 | No. That's an adapter, in mehd |
+| **A panel beside a thread:** Git history, reviews, training curves | 21 or so | Here |
+| **Something when a thread finishes:** a sound, a recap, the next message | 14 or so | No. meh notifies already, and the rest acts without a click |
+| **A new sidebar list** | 12 | No. It should be right for everyone |
+| **What an account has left,** and what was spent | 10 or so | No. meh has it |
+| **A board** of threads or issues | 11 | Not yet. [A page for a project](extensions.md#a-page-for-a-project) is designed for it |
+
+Most rows count words in descriptions, so they're rough, and one plugin can be in two.
+
+**Few of them are used much.** Of the 47 on npm, the most downloaded had 1,731 in a month, and the 20th had 113. Those
+near the top show what an account has left, warn before an expired cache, keep a goal, and list the threads that need you.
+Most of that is part of meh already.
+
+**What to take from it:**
+
+- **Other services are what most people made that ours can't do.** [They wait](#other-services).
+- **The list of threads comes first, for maps and boards.** They watch, and a click opens or starts a thread.
+- **No hook for "a thread finished".** What people do with it is ring, which meh does, or act without a click.
+- **One way to do each thing.** bb took out its sidebar API in 0.46, brought it back in 0.47, and has two ways to write a
+  plugin now. Each place we open is hard to close, so few, and each with a use.
+- **The wall stays.** bb's guide calls plugins "full-trust code". Any of the 262 can do what you can.

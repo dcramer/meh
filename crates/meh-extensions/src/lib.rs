@@ -4,7 +4,7 @@ mod wall;
 
 use meh_proto::{
     event::PullRequest,
-    extension::{self, CODE, May, Notes, Package, Program},
+    extension::{self, CODE, May, Needs, Notes, Package, Program},
     folder::Look,
     id::ThreadId,
     ui::View,
@@ -37,6 +37,10 @@ pub struct Ours {
     pub opens: Option<String>,
     #[serde(default)]
     pub may: May,
+    #[serde(default)]
+    pub needs: Option<Needs>,
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 impl Ours {
@@ -197,6 +201,7 @@ impl Extension {
         if it.extensions.meh.api > API {
             return Err("it's made for a newer meh".to_owned());
         }
+        extension::asks_in(&package.manifest)?;
         Ok(Self {
             id: it.name,
             about: it.description,

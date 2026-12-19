@@ -1,906 +1,582 @@
 # Extensions
 
-From 17 December 2026. [What's built](#whats-built) is the engine, Changes and Files on it, the settings page, and
-making your own in a thread. The rest is a proposal. It replaces "Plugins" in [design.md](design.md#plugins), and what
-people are told is on [the extensions page](../web/site/src/content/docs/docs/extensions.mdx). Numbers are
-[measured](#what-was-measured), and what's still a guess is under [Try first](#try-first).
+The design of the whole system, from 18 December 2026. It replaces "an extension adds to the desktop app", which a browser
+or a phone's simulator doesn't fit: an agent uses it on one device, and you look from another.
+**[What's built](#whats-built) is less than this.** Everything else is a plan, and [the order](#the-order) says what comes first.
 
-## The short answer
-
-- **An extension extends the app:** its panel, its menus and its search. It never changes how an agent runs.
-- **Its hooks are the few our own panels need,** such as "the files changed", and [they only watch](#hooks). Changing
-  something takes a click.
-- **What agents can do comes from MCP servers.** You add your own under Connectors, and meh's MCP proxy gives them to
-  every agent. An extension [can bring one](#tools-for-agents), such as [a browser](#live-screens) that you can watch,
-  and it's there for as long as the extension is on. **Next:** [an iPhone's simulator](#the-ios-simulator).
-- **It's a folder** in the open [Agent Plugins](https://agent-plugins.org/specification) format, with our part in
-  `tools.meh/`.
-- **Its code is TypeScript, not Rust, and it runs inside WebAssembly,** in the desktop app. No build step, and a save
-  shows up in milliseconds. It can reach only what the app hands it.
-- **It draws with meh's own parts.** It returns a `View`, as our panels do today.
-- **People write their own, or add one from Git.** There's no catalog and nobody reviews them, so the wall and what a
-  person agreed to are all there is.
-- **It asks for [scopes](#scopes),** such as reading files, and a person agrees to them before it's installed.
-- **The gateway owns everything shared:** what's installed, and what each may do.
-- **Settings > Extensions lists them,** ours and yours.
-
-**For whoever writes one, [the spec](../web/site/src/content/docs/docs/extension-spec.mdx) says every field, call and limit.**
-This page says why. What an extension can do changes there first, and a test runs the example in it.
-
-## What's built
-
-| | Where |
+| | |
 | --- | --- |
-| **The engine:** QuickJS in `engine.wasm`, the wall around it, and the `meh` module | `crates/meh-extensions`. `meh.d.ts` is the whole API. `scripts/engine.sh` builds `engine.wasm` again after a change to `engine/` |
-| **Changes and Files,** in TypeScript | `crates/meh-extensions/extensions`. mehd no longer has them |
-| **Looking into a thread's folder,** and hearing when what was seen is different | `Look` and `Watched` in `meh-proto`, answered by `mehd/src/desk/folder.rs` |
-| **Drawing them,** beside mehd's own panels | `meh-app/src/panel/extensions.rs` |
-| **On and off,** shared by every device | `Change::TurnExtension`, and Settings > Extensions |
-| **Trying one in a thread:** the `extension_try` tool, `EventKind::Trying`, and what the app says back | `mehd/src/desk/trying.rs`, `meh-app/src/panel/trial.rs`. A new one starts as `crates/meh-extensions/starter` |
-| **Keeping one,** for every app | `AddExtension`, answered by `mehd/src/gateway/components/extensions/`: 64 KB at most, and never from an agent. [Where its files are](architecture.md#which-extensions-you-have-and-could-add). An app gets them once, with `Copies::package` |
-| **Tools for agents:** a server that an extension brings, in `mcp.json` | `Program` in `meh-proto/src/extension/program.rs` reads the command. `connectors::extensions` adds it to a thread's servers, and `mehd/src/desk/extensions.rs` unpacks its files and clears them away. `mehd/src/desk/trying.rs` does it for one you're trying, after `ThreadCommand::LetRun` |
-| **A live screen,** from the server to the panel | `mehd/src/screens.rs` listens to the server, and apps ask with `ForThread::SeeScreens`, `SeeScreen` and `UseScreen`. `meh-app/src/screen.rs` draws it |
-| **A choice for a project,** after a click | `Change::ProjectChoice` |
-| **Starting a thread and keeping a note on one,** after a click | `StartThread.notes`, `ThreadCommand::Note` and `EventKind::Noted` |
-| **Markdown, and rows you can search** | `View::Markdown` and `find` on `View::Rows` |
-| **Three examples:** Coverage, Leftovers and Browser | `crates/meh-extensions/examples`, each a package of its own, tested in the engine. The gateway offers the last one: `components/extensions/offers.rs`. [What they taught us](#the-examples) |
-| **`View` that survives a kind it doesn't know** | It says "Update meh to see this." |
+| **This page** | What an extension is, where it goes, how it gets there and what can go wrong |
+| [extension-views.md](extension-views.md) | Views: the engine, drawing, hooks and scopes |
+| [extension-programs.md](extension-programs.md) | Programs: tools, live screens, and what the browser and both phones need |
+| [The spec for authors](../web/site/src/content/docs/docs/extension-spec.mdx) | Every field, call and limit, as built |
 
-App and mehd both have to be new enough. An older app finds no Changes or Files on a newer mehd, and a newer app says that
-an older device needs an update first.
+## What it's for
 
-## The options
+- **Agents get a browser, an iPhone and an Android phone,** and you watch or take over from whatever you have with you.
+- **You choose what's added,** once. Until something uses it, it takes no memory, no CPU and next to no disk.
+- **Panels and pages of your own,** such as a map of a project's threads. An agent writes one, or you add one from Git.
+- **meh knows nothing of phones or browsers.** A fourth kind of screen needs no change to it.
 
-### Where it runs
+## In short
 
-| | For | Against |
+**You add an extension to your meh, not to an app or a device.** It has two parts, and may have just one:
+
+| | What it is | Where it runs | Such as |
+| --- | --- | --- | --- |
+| **View** | What you see: a panel beside a thread, or a page for a project | In the app you're looking at, behind a wall | Changes, Files, [a map of threads](#a-page-for-a-project) |
+| **Program** | What gives agents tools, and can have a live screen | On each of your devices where it works, as you | Browser, iOS Simulator, Android Emulator |
+
+**A session** is one thread using a program, such as its iPhone 17 Pro. Every app can list, show and close it.
+
+Five rules hold everywhere:
+
+1. **It adds, and never changes what's there.** Not another's tools, not a message, not how an agent runs.
+2. **Everything it adds has its name on it,** so meh can find it and take it away. Removed, it leaves nothing.
+3. **It says what it needs, and meh does it.** It never learns what other devices there are.
+4. **The gateway runs none of its code.** It keeps what's added, and lets devices in.
+5. **A program runs on the device of the thread that uses it.** So the code, the builds and `localhost` are right there. For the iOS
+   simulator, the agent runs on the Mac, and you look from Windows or your phone.
+
+## Who decides what
+
+| | Decides | Keeps |
 | --- | --- | --- |
-| **In the desktop app** (this) | It can add to anything the app draws. The app knows every thread already, and a click is answered at once | Only while an app is open, and in each one that is. A file comes over the link |
-| **In mehd, on the thread's worker,** as in our first design | Next to the files, once, with every app closed | It can add a panel and nothing else, since the rest of the app isn't there |
-| **On the gateway** | Once, for every thread, always | It has no screen and no files. Extensions for it may come one day, and aren't part of this |
+| **You,** in the desktop app | What's added. That's the only decision, and it covers [all it may do](#what-you-agree-to) | |
+| **Gateway** | What's sent to which device | What's added, its files, and the list of sessions |
+| **The thread's worker** | Whether a program is ready there, has room and may run. It starts, stops and cleans up | The program, its cache, each session's files, and the settings it last heard, so it can start without the gateway |
+| **Apps** | What's drawn | Views, as something they can fetch again |
+| **Program** | Whether it can run here, and how it starts, ends and cleans up | Nothing that meh doesn't know of |
 
-### What runs it
+A phone can look at a session, use it and close it. Adding and removing is for the desktop app.
 
-| | Wall | Start | Memory each | Adds to the app | To write one |
-| --- | --- | --- | --- | --- | --- |
-| **TypeScript in WebAssembly** (this) | Yes | 0.2 ms | 0.6 MB | 7.5 MB | A `.ts` file |
-| **Rust to WebAssembly,** as in Zed and our first design | Yes | Not measured | Not measured | 11 to 14 MB more than the runtime alone, since it needs a compiler | A Rust toolchain, and a build before each try |
-| **TypeScript right in the app,** in QuickJS | Only QuickJS itself, which is C. A bug in it is a bug in the app, next to your keys | 0.1 ms | 0.2 MB | 4.5 MB | A `.ts` file |
-| **A Node process,** as in Pi, Raycast and Orca's workers | None. It's your user | 10 ms | 41 MB | Node, which the app doesn't have | A `.ts` file and all of npm |
+## Where it runs
 
-Both of what we wanted from WebAssembly, fast and safe, survive having JavaScript inside it. What we give up is speed in
-heavy work: QuickJS interprets, so an extension shouldn't parse 50 MB. If one has to, a compiler is the later step, and
-it's the same wall.
+### You approve it once
 
-One `engine.wasm` holds QuickJS. It's compiled once, when meh is built, so the app loads it ready and has no compiler in
-it. An extension is only text.
+**Adding an extension is the only decision.** You see what it may do, you say yes, and it's on every device where it works. There's
+nothing to choose for each device, and one that you add next year gets it by itself.
 
-### How it draws
+- **Nothing large comes with it.** A device gets a few KB, and looks if it could run it. A phone starts, or a tool is downloaded, when a
+  thread first uses it.
+- **A device it can't work on is left alone.** The iOS simulator needs a Mac, and that a device is a Mac is something meh knows.
+- **One that lacks something** says so in Settings, with [Set up](#set-up). Nothing nags you about it.
+- **A device that runs no threads** gets no programs either.
+- **It's on work and personal devices alike.** What it's used for is
+  [kept apart](../web/site/src/content/docs/docs/profiles.mdx#keeping-work-and-personal-apart) with the threads that use it.
 
-| | For | Against |
+If somebody wants one on fewer devices, tags can limit it later, in a change of its own. Until then it would only be one more
+question to answer.
+
+### Two things have to be true
+
+A thread gets a program's tools where both hold. Its worker checks them, and again before it starts one:
+
+| | Who knows | If not, people read |
 | --- | --- | --- |
-| **`View`, drawn by the app** (this) | Looks like meh, works by keyboard, and can't pretend to be a page | Only what `View` has |
-| **HTML in a locked frame** (later, for what `View` can't do) | Anything. The frame exists | A browser view each, looks foreign, and waits for the Mac fix |
-| **Its own drawing code** | The most freedom | It would need the app's own drawing library, and break when that changes. No |
+| **It could ever work:** `needs` | The device | Needs a Mac |
+| **It works now** | The [check](#the-check), run on that device | Needs Android's SDK |
 
-Raycast draws natively from a tree for the same reason. Orca offers both.
+### A thread that needs a Mac runs on the Mac
 
-### What's in the box
+There, an agent has the code, Xcode and the phone together. It builds, taps and reads logs with its usual tools, and nothing is copied
+back and forth. You start it from any app and watch the phone from there.
 
-**Agent Plugins 1.1,** published by Amazon, Cursor, Google, Microsoft, OpenAI and Vercel. It has fixed places for skills,
-MCP servers and hooks, and each client gets a folder under a domain it owns. It says nothing about installing, permissions
-or a sandbox, so those are ours.
+| | How |
+| --- | --- |
+| **You start one** | Pick the Mac, as for any thread |
+| **An agent on Linux needs one** | It starts a subthread on that tag. That one begins from its last commit, and its own commits come back, both without a push |
+| **A thread is already somewhere else** | A subthread, too. Later, [moving a thread](../web/site/src/content/docs/docs/placement.mdx#moving-a-thread) |
+| **The Mac is off** | `device_list` says so, as for any device |
+| **The project isn't there** | The Mac needs a checkout, or a remote to clone it from, as for any thread |
 
-meh reads `plugin.json`, `tools.meh/` and [`mcp.json`](#tools-for-agents). Skills and hooks stay
-with the agents. What using the format gets us is that one repository can hold an extension for meh and a plugin for
-Cursor or Codex, and room to read more of it later.
+**An agent finds it by the tag.** Without the simulator on its own device it has none of its tools, but `device_list` shows which
+device has it.
 
-### Where they come from
+### Tags it gives
 
-| | For | Against |
-| --- | --- | --- |
-| **A Git address, or a thread that wrote one** (this) | Nothing to run or review. A private repository works like any other | Nobody has read it. People hear of one the way they hear of any repository |
-| **A list we review** | Somebody has read it | That's a job, for every version of every one. We won't |
-| **A service with accounts** | One place to look | Uploads, moderation and stolen accounts. Open VSX was hit through [what looked like a publisher's stolen access](https://socket.dev/blog/glassworm-loader-hits-open-vsx-via-suspected-developer-account-compromise) |
+A device where the check succeeded gets `ios-simulator:ready`, always with the extension's name in front. A program can add up to 8
+more, which it has to list in its manifest. They're for you and your agents, to start a thread there. They go when the extension
+does, or when the check stops succeeding.
 
-## How it works
+### Windows
 
-This is the whole of it, built or not.
+`mehd` runs in WSL and never on Windows itself, so a "Windows desktop" is Linux to a program:
 
-### The folder
+| | In WSL |
+| --- | --- |
+| **Browser** | Works with a Chrome that's in WSL. Not with the one on Windows |
+| **iOS Simulator** | Never. The thread runs on a Mac |
+| **Android Emulator** | Only with an SDK in WSL and Windows' nested virtualization. Nobody has tried. Otherwise the thread runs elsewhere |
+
+The app on Windows shows any of them, wherever the thread is.
+
+## How it gets there
+
+It's how [skills](../web/site/src/content/docs/docs/skills.mdx) reach devices already, with a check at the end:
 
 ```
-coverage/
-├── plugin.json
-└── tools.meh/
-    └── main.ts
+app, thread or Git  →  gateway  →  each device it fits  →  check  →  ready
+   files and line        kept by hash     fetches what it lacks
+                            ↓
+                      each desktop app, for its view
 ```
+
+### The package
+
+**A package is text files, known by their hash.** 256 KB at most, up from 64, since it's no longer in the settings. 8 MB for all of them
+together, since a gateway that moves sends its whole database in one piece, and that can be 48 MB.
+
+- **The settings hold only a line for each:** its name, the hash, the manifest and where it's from: a release of meh, a thread of yours, or
+  a Git address with its branch, folder and commit. Whether it's on is a change of
+  its own. Otherwise an update that installs itself could undo what you just switched off.
+- **The files are in the gateway's database,** once for each hash. There they're saved, backed up and [moved to another
+  gateway](../web/site/src/content/docs/docs/moving.mdx) with everything else. A folder beside it would be left behind, and one
+  that you wrote in a thread can't be fetched from anywhere again.
+- **A device fetches a hash it lacks,** if it could run it, and refuses files that don't have it. Desktop apps fetch all of them, to draw
+  views and to show a program's command.
+- **The hash is today's,** `Package::mark`, over every file and the manifest.
+- **You agree to a hash.** The app sends it with the files, in one request, and the gateway refuses if they don't fit together. It takes the
+  manifest from the files itself, so what's in the settings is always what's in the package.
+- **The gateway has only the newest files.** A device that still runs an older version has those itself.
+
+**[Built](architecture.md#which-extensions-you-have-and-could-add):** the lines, the files by hash in the gateway's database, and that
+an app fetches each once. A worker still gets every file within its settings, on every change of any setting, and 64 KB is the most.
+
+### Larger things
+
+**A program fetches what it needs by itself,** when it's first used, and keeps it in `MEH_CACHE`. All threads on that device share that
+folder, and it goes with the extension. The simulator gets 14 MB of idb that way, from its maker, and checks it against a hash in its own
+code. While it does, it says so: "Getting idb, 14 MB".
+
+`npx` and `uvx` need an exact version. What those fetch isn't covered by a hash.
+
+**What has terms to accept is never fetched,** such as Android's SDK. That's [Set up](#set-up).
+
+### The check
+
+**An ordinary program is ready where `needs` fits.** Nothing starts, so nothing is downloaded on a device that may never use it. One that
+needs more, such as a Chrome or an SDK, says `"checks": true`. Then meh starts it for a moment, and it answers for itself:
+
+| It says | meh |
+| --- | --- |
+| `{"ready": true, "tags": ["…"]}` | Gives the tags. Threads can use it |
+| `{"missing": "Android's SDK", "setup": "Install …"}` | Shows "Needs Android's SDK" and **Set up** |
+| Nothing within 60 seconds, or it ends | Shows "Couldn't start", with the reason |
+
+- **When:** it arrived, changed, `mehd` started, a session couldn't start, or somebody clicked **Check again**. Never on a timer.
+- **It gets no thread, code or sign-in,** and mustn't start or fetch anything large. Browser looks for a Chrome, and leaves Playwright
+  alone.
+- **It isn't asked for its tools.** That happens once for each version, as today, when the first agent starts on that device.
+
+### Set up
+
+**Set up starts a chat on that device,** with the agent any new one there would have, what the program said is missing and how to get it. An
+agent does it, asks you for a licence or a password, and deals with whatever is odd about that computer. When its turn ends, meh checks
+again. So no extension brings an installer, and nothing large comes without somebody seeing it.
+
+What `setup` says is written by the author and read by an agent there. That gives an author nothing new: the program runs there as
+you already.
+
+### Each device says how it's going
+
+In its `WorkerInfo`, for each extension: which hash it has, and one of these.
+
+| State | People read |
+| --- | --- |
+| Fetching | Getting it |
+| Checking | Checking |
+| Ready | Ready |
+| Missing | Needs Android's SDK. **Set up** |
+| Failed | Couldn't start. The reason, and **Check again** |
+| Too old | Has to update first |
+
+A device that's away shows what it last said, and "Offline". It catches up when it's back, from the settings alone, so nothing is
+queued for it.
+
+**It saves the settings it last heard,** all of them, since a thread's tools also depend on its project. It goes by those until it hears
+new ones. **It deletes only what it was told is gone,** never
+what's merely missing. Today a device waits until it has heard, and still can't tell the two apart after that.
+
+### A new version
+
+| | What happens |
+| --- | --- |
+| **From meh,** and wants nothing more | The first app that has it gives it to the gateway. It installs itself, as today |
+| **From meh, and wants more** | It waits, and the old one carries on. The dialog marks what's new |
+| **You changed your own** | **Keep it** replaces it |
+| **From somebody else** | It waits if it has a program or can send, since that can be different with the same words. One that only looks installs itself |
+
+**"More" is one more row** in the list of [permissions](#what-you-agree-to), and nothing else.
+
+**That's also for one from meh with another command,** such as a newer Playwright. It's from whoever made the app, which runs as you already.
+
+**A device has one version.** The new one is checked when it comes, and if it can't run there, the device's page says why.
+
+**A session that's on stays on its version.** Otherwise a phone would go away in the middle of a test. Its files stay until then. One that's
+asleep wakes on the new one.
+
+**Removing isn't like that:** sessions end at once, on every device that can be reached.
+
+**Off** ends its sessions and takes its tools away, and keeps its files. A switch in the list, as for Changes and Files today.
+
+### Turned off, removed, or a device leaves
+
+| | At once | When it's back, if it was away |
+| --- | --- | --- |
+| **Removed** | Workers refuse every call, end its sessions, let the program [erase](#it-ends-by-itself) what it made, and delete the rest | The same. The old files are still there, so the program can still do that |
+| **A device is removed or suspended** | It's cut off, with its threads | A removed one hears nothing. What runs there ends by itself, [when nobody uses it](#it-ends-by-itself) |
+| **A device is offline** | Its threads carry on, as they do without a gateway | It learns that it was removed |
+
+## A session
+
+**One for each thread and extension.** Several pages or phones are in the same session, and a subthread has its
+own. It has the version, whether it's on, and what's open: for each its title, icon, a line about it, and its buttons.
+
+| State | |
+| --- | --- |
+| **Starting** | With what takes so long, such as "Getting idb, 14 MB" |
+| **On** | |
+| **Asleep** | It ended by itself. Its files are there, and the next call starts it again |
+| **Failed** | With the reason, until the next call |
+
+### Where it's known
+
+- **The thread's worker owns it,** and tells the gateway when something changes. Saved there, so it's right after a restart.
+- **The gateway has them all** in its index, so every client gets them with everything else: desktop, iPhone or a script. A client that
+  can't draw a phone can still say that one is running, and close it.
+- **It needs no gateway.** The worker knows when its thread is archived or the session closed, and does the rest by itself.
+
+### It starts when it's used
+
+An agent has the tools from its start, by name. The first call starts the program.
+
+**Tools are there if the thread's device is ready for them.** Turning an extension on or off changes them the next time an agent starts,
+which keeps [its cache](terms.md#the-cache). A call to one that's gone is refused, and says why.
+
+They cost little: agents load names, and a tool's definition when they need it. The browser's 25 tools are about 5,700 tokens and the
+simulator's 8 about 740. Only GPT-5.5 on a ChatGPT plan gets all of that in each thread. So there's no switch for each project.
+
+### It ends by itself
+
+| When | What stays |
+| --- | --- |
+| **10 minutes without a call,** and nobody looking | Its files, such as a browser's sign-ins |
+| **Somebody closes it,** in its panel's menu | Nothing. It's also how to start afresh. A call that's running ends, and says so. Putting a panel away isn't closing |
+| **The device has no room,** and it's the one used longest ago | Its files |
+| **The thread is archived or deleted** | Nothing. What it left elsewhere is erased |
+| **`mehd` restarts,** also after a crash | Its files. What was on is ended first, and starts again with the next call |
+
+**Ending is asked for first.** The program hears `{"do": "end"}` and has 30 seconds, since an emulator that's killed can damage its
+disk. If it ends by itself with nothing wrong, it's asleep too.
+
+**Every process of a session has its mark,** `MEH_SESSION_ID`, and not the thread's, since archiving gives what has the thread's 5
+seconds. `mehd` ends what has a session's mark when it stops, and as it starts, in case it crashed. What they take counts for the thread.
+
+**For good is something else.** A phone is 2.7 GB in Xcode's own list, outside any folder of meh's, and by the time its thread is archived
+it has usually been asleep for hours. So meh starts the program once more [to erase](#what-it-says-of-itself), and gives it a minute. Only
+then do its files go. If that fails, meh tries again when `mehd` next starts, and the device's page says what's left, with **Forget it**
+for what will never go.
+
+**An update of `mehd` waits** for a turn, as today, and so for a call. A page that's only open doesn't hold it up.
+
+### Room
+
+**The manifest says what one takes:** `"memory": 2500`, in MB, and 250 if it says nothing. A session starts if the device has that much free.
+So your own simulators count too, and whatever else is running.
+
+- **One that has just started hasn't taken its share yet,** so meh keeps the rest of it free.
+- **They start one after the other,** so two never count on the same memory.
+- **If it doesn't fit,** the one that nobody has used for longest goes to sleep first, but never one that somebody looks at or that's in the
+  middle of a call. If that's not enough, the tool says who has the room: "No room for another phone. Two threads use one".
+
+**The disk is for the program to check.** Only it knows that a phone needs 10 GB.
+
+### A call
+
+It's the same as a call to a connector today. meh sets no limit, and the program hears it when the agent stops one.
+
+**meh never repeats one.** If the program ends in the middle, nobody knows if that tap happened. The tool says exactly that, and to look at
+the screen first.
+
+## Watching from elsewhere
+
+An app asks the gateway for a session's screen, and the gateway asks the thread's worker. It's as
+[built](extension-programs.md#live-screens): the next picture once the last has arrived, so a slow connection gets fewer and never older
+ones. When nobody looks, none is made.
+
+**Pictures get a route of their own,** as plain bytes. A worker's reports also carry its sign of life, and the gateway gives it up after 45
+seconds without one. Two pictures may be on their way at once if one at a time feels slow, which [has to be tried](#the-order).
+
+## Looking at it
+
+| | Desktop | iPhone | Script |
+| --- | --- | --- | --- |
+| **Sessions** | Each open thing is a panel, with its own title and icon | In the thread, by the same titles | In the index |
+| **A live screen** | Look, click, type, paste | Look, tap, type | Pictures and input over the API |
+| **Buttons** | Beside the screen | The same | By name |
+| **A view's panel or page** | Yes | Next, once we know that Apple allows it | No |
+| **Adding and removing** | Yes | No | Yes, with an app's or script's key |
+
+- **Buttons are data:** an id, an icon and a name, such as Home. An app draws them, so they're the same everywhere.
+- **The iPhone shows a screen in a page of meh's own,** since both apps have a web view. It isn't an extension's code.
+- **An extension's view should be on the iPhone too,** since [a map](#a-page-for-a-project) is most useful there. The engine could run
+  there without compiling, as on Macs. But [Apple's rule 2.5.2](https://developer.apple.com/app-store/review/guidelines/#software-requirements)
+  forbids downloading code that changes what an app does. A view only gives data to draw, and the rule doesn't say if that's enough. So we
+  ask Apple before building it. If the answer is no, one of your devices runs the view and the phone gets what to draw. That needs a
+  device that's on.
+- **A program and a view of the same extension can't talk.** None of ours needs it. It would need a promise about versions, since they
+  can differ for a while.
+
+## A page for a project
+
+A panel is beside one thread. Some things are about all of them, such as a map: each thread is a box below the one that started it, with
+how far it is, and what it waits for. You see at a glance what's going on in a project, and open or start one from there.
+
+**That's a view with another place,** and no new kind of extension:
+
+```json
+"page": { "name": "Map", "icon": "network" },
+"may": ["see", "say"]
+```
+
+```ts
+page: async (project) => ui.graph((await project.threads()).map((thread) => ({
+  id: thread.id, below: thread.parent, title: thread.title, state: thread.state,
+  detail: thread.progress && `${thread.progress.done}/${thread.progress.of}`,
+  open: thread, buttons: [{ icon: "plus", name: "Start one below", does: { start: { below: thread.id } } }],
+})))
+```
+
+| It needs | Now | |
+| --- | --- | --- |
+| **A place** | Only beside a thread | A page opens from its project in the sidebar, where a conversation would be |
+| **The threads** | The app has them, but no view may ask | `see`. It's drawn again when one of them changes, like all that a view has read. Nothing is polled |
+| **To start one below another** | `start` makes one beside this thread | `below` says whose it is |
+| **How far each is** | Only the step it's at | `progress` in a thread's summary, counted by its worker from the plan |
+| **A graph** | Rows, but no boxes and lines | `ui.graph`. The view says what's below what, and meh places, draws, moves and zooms it, the same in both apps |
+| **Filters** | Here | Buttons above it, and a search |
+
+- **Colour is a state, not a choice:** running, done, waits for you, failed or quiet. So a map reads like the sidebar.
+- **500 boxes at most.** Archived threads aren't in it unless it asks for them.
+- **What isn't a thread yet** is a thread that an agent suggested. Those are only in a conversation's log today. A thread's summary has to
+  say which are open, and then a click starts one.
+- **What meh doesn't know,** such as decisions made or risks found, has to come from the agent. An extension already keeps a note of 1 KB
+  on each thread, after a click. Letting an extension's tool write that note would do it. That's for when a map needs it.
+
+## What you agree to
+
+**There are three permissions.** meh writes the words, and an author can only ask for one of these. A manifest that asks for something
+else isn't installed.
+
+| People read | It gets | Asked for with | Who checks |
+| --- | --- | --- | --- |
+| **See your threads and code** | A project's threads and how they're doing, and the files in their worktrees. Not what was said | `see` | The app |
+| **Send messages and start threads** | That, right after a click | `say` | The app |
+| **Run on your devices** | All you can do there. For one that isn't meh's, the dialog says so, with the exact command | A program | You |
+
+| | See | Send | Run |
+| --- | --- | --- | --- |
+| **Browser, iOS Simulator, Android Emulator** | | | Yes |
+| **Map, Changes** | Yes | Yes | |
+| **Files** | Yes | | |
+
+**One row is one thing to decide, and only if saying no to it would keep something from the extension.** That's why these aren't rows:
+
+- **What a program does.** It runs as you, so it can read your code, reach `localhost`, run commands and download files anyway. Rows for
+  those would look like limits, and hold nothing back. It still says in its manifest what it wants from meh, such as `needs` and `memory`, because
+  meh has to do that for it. When there's a [sandbox](../web/site/src/content/docs/docs/sandbox.mdx) that can
+  hold it back, they may become rows.
+- **Changes, some files, all files, or the list of threads.** Nobody would agree to one of them and not to the others. A view can't
+  send what it sees anywhere but to an agent, and that's the second row.
+- **How large a download is.** That's shown while it's fetched, and before **Set up** starts a large one.
+
+**No view reaches GitHub, or another service you signed in to.** That would be one more permission for each, and
+[no extension needs one yet](extension-views.md#other-services).
+
+What a view gets for each is under [Scopes](extension-views.md#scopes), with [what none of them
+gives](extension-views.md#what-no-scope-gives).
+
+- **All or nothing.** You approve the list, not each row.
+- **From Git it's the same,** also with a program.
+- **An update that wants one more row waits,** and shows only that. So does each update of somebody else's program, since it's other code
+  that can do all you can.
+- **You can read it again** under **Permissions…**, any time.
+
+**One you're trying** in a thread runs only on that thread's device, [after you agreed](extension-programs.md#a-program-youre-trying).
+To try one for a Mac, start the thread there.
+
+### Who could do what
+
+| | Could | Held back by |
+| --- | --- | --- |
+| **A bad program** | Everything you can, on each of your devices that can run it, for work or not | You, before you approve one that isn't meh's. Each update of it waits for you. A [sandbox](../web/site/src/content/docs/docs/sandbox.mdx) later |
+| **A bad view** | What its scopes give. With `say`, one click can tell an agent anything, also something else than the button says | The wall, and what you agreed to. One message for each click, and you see it in the conversation |
+| **A device that was taken over** | What it can today: whatever its own threads can | It can't add an extension |
+| **A device that says it's ready** | Be given threads that need a phone | Groups. The same is true of any tag today |
+| **An agent that was tricked** by a page | All it can anyway: it has a shell as you, and can start threads on your other devices | It can't add, remove or agree. The page's words reach it as those of any website do |
+| **A lost phone** | Use sessions, also a browser you're signed in with | It can write to agents already. Remove it, and it's out |
+| **Another user of the device** | Reach the browser's port while it's on. That's more than the browser: it can open files as you | Nothing yet. Playwright's server can't use a pipe. The emulator can ask for a token, with `-grpc-use-token`, and ours has to |
+
+The audit log has each time one is added, changed, removed or set up.
+
+## What it says of itself
 
 ```json
 {
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
-  "name": "coverage",
-  "description": "What this thread's tests cover",
+  "name": "ios-simulator",
+  "description": "Agents run and tap through iPhone apps",
   "extensions": {
     "tools.meh": {
-      "api": 1,
-      "panel": { "name": "Coverage", "icon": "gauge" },
-      "commands": { "test": { "name": "Test what isn't covered", "in": ["search", "thread"] } },
-      "may": { "read": ["coverage/**"], "say": true }
+      "api": 2,
+      "program": {
+        "name": "iOS Simulator",
+        "icon": "smartphone",
+        "needs": "mac",
+        "checks": true,
+        "memory": 2500
+      }
     }
   }
 }
 ```
 
-```ts
-import { extension, ui, type Thread } from "meh";
+The command is in `mcp.json`, as for any client. A manifest with a field that this meh doesn't know isn't installed, so nobody agrees
+to half of it. `api` says which meh it's for.
 
-export default extension({
-  panel: async (thread) =>
-    ui.rows((await files(thread)).map((file) => ({ title: file.path, mono: true, detail: `${file.percent}%` }))),
-  commands: {
-    test: async (thread) => {
-      const bare = (await files(thread)).filter((file) => file.percent < 50).map((file) => file.path);
-      await thread.send(`Write tests for ${bare.join(", ")}.`);
-    },
-  },
-});
+**Why it was started is known from the start,** in `MEH_FOR`, so a program never has to wait and see:
 
-const files = async (thread: Thread) => JSON.parse(await thread.read("coverage/summary.json")).files;
-```
-
-An extension from Git is named after its repository, `acme/coverage`, so nobody can use a name that isn't theirs. One
-that was kept from a thread is `own:coverage`, so it never takes the place of one of ours.
-
-### What it can add
-
-| | Where | When |
-| --- | --- | --- |
-| **A panel** and its line on the overview | The panel | Here |
-| **A command** | Search, a thread's menu, or both | Next |
-| **Text in the composer,** for you to read and send | The composer, from a command | Next |
-| **Settings** of its own | Its page in settings | Next |
-| **A mark on a thread** | Its row in the sidebar: one icon, with a tip. No text and no count | With the first that needs it |
-| **A shortcut** | You choose it, on its page. It can't bring one | With the first that needs it |
-| **A page** in HTML | The locked frame | After [#11](https://github.com/dcramer/meh/issues/11) |
-
-Themes and editors aren't here. Nobody has asked, and each is a promise to keep.
-
-### Hooks
-
-**A hook goes in when something real needs it, and not before.** So these come from the panels we have. mehd's own are
-redrawn 2 seconds after the thread's log grows, which is a guess, and sometimes a wrong one.
-
-| Hook | Who needs it | |
-| --- | --- | --- |
-| **Files changed,** or the folder went away | Changes, Files, and any coverage panel | Here |
-| **Open this** | Files for a file somebody clicked, Changes for a change | Here |
-| **The thread changed:** its name or its pull request | Changes, which offers to open one | Here |
-| **Tokens changed,** also a subthread's | The overview | The app hears it |
-| **What runs in the background changed** | The overview | The app hears it |
-| **The dev server started or stopped,** or an agent showed a page | Dev server | mehd tries the port each time it's asked. Nothing says so when it opens |
-
-**None needs a handler.** An extension hears about what it read: one that called `thread.changes()` is drawn again when
-the files change. Nobody has to list events, or forget one.
-
-mehd looks again at what was read, every second, or less often when looking takes long: it rests 20 times as long as it
-looked, and longer the more it watches. It compares, and says so when something is different. So an edit from a terminal
-or an editor shows too, and nothing has to watch a whole folder. Only the thread that's open is looked at.
-
-**A closed panel asks for nothing,** and asks again when it's opened. "2 files" beside the button that opens it is counted
-when you open the thread and each time its agent stops working, not all the while. So it can be behind during a turn, or
-after an edit of your own. Only one you're trying is still looked at, since the agent waits for that.
-
-"Open this" is a line in the manifest, `"opens": "file"`. The panel is then drawn with `{ file: "src/a.ts" }`.
-A link in a message can also have a line, start with `./`, or be a full path, also one from Windows. The app asks the
-worker where it leads, as `Look::Find`, since only that knows the folder. So an extension always gets a path from the
-folder, and the `line` by itself. With a `mehd` that doesn't know the question, it gets the link as it was written.
-
-If two extensions open files, you choose which one does. With only ours there's nothing to choose.
-
-**All of them only watch.** They're told afterwards, nothing waits for them, and none can send, start, stop or archive.
-What changes something takes a click. So nothing starts twice when two apps are open, and hooks can't set each other off.
-
-Left out, since we know of no use:
-
-| | Instead |
+| `MEH_FOR` | It has to |
 | --- | --- |
-| A thread started, finished, failed or needs you | meh marks it and notifies already. If somebody wants that in Slack, this is the likeliest next one |
-| Stepping in before a message is sent | Nothing |
-| Refusing a tool call, changing its result, or keeping an agent going, as the agents' own hooks can | It would have to hold on every device and with every app closed. If it ever comes, it's for the gateway |
+| `run` | Serve a session |
+| `check` | Say if it could, and end |
+| `erase` | Undo what's outside its folders, and end |
 
-People's own hooks still run: Claude Code reads its user, project and local settings in meh too, for the sign-in it also
-has outside meh.
+meh and the program talk over MCP, and over the socket in `MEH_SESSION`, a line of JSON each:
 
-### The examples
-
-Each uses only what's here, and is something we'd want beside a thread.
-
-| | Shows | Uses |
-| --- | --- | --- |
-| **Coverage** | How much of what the thread changed is tested, from `lcov.info` or `coverage-summary.json`. It asks the agent to test the rest | `read`, `changes`, `say` |
-| **Leftovers** | To-dos, debugging, skipped tests and conflicts in lines the thread added. It asks the agent to clean them up | `changes`, `say` |
-
-Both were run on 40 commits of this repository and on a real report, which made-up data hadn't prepared them for:
-
-- **One look for each changed file** is a lot when 300 changed. So everything that's watched shares one limit now: mehd
-  spends at most a twentieth of its time looking, however much is watched.
-- **At most 256 looks at once.** Leftovers stops at 200 files and says so.
-- **"Not measured" isn't "covered".** An extension has to say which it is, and ours didn't at first.
-
-### Scopes
-
-**A scope is one thing an extension may do,** such as reading files. An extension lists what it wants in `may`.
-Agreeing to that is what installs it, and it gets nothing else.
-
-```json
-"may": {
-  "changes": true,
-  "read": ["coverage/"],
-  "say": true
-}
-```
-
-| Scope | People read | It gets | Who checks | |
-| --- | --- | --- | --- | --- |
-| `changes` | See what a thread changed | The changed files and their diffs | The app | Here |
-| `read` | Read some files in a thread's worktree, with their places below. For `true`: read any file there | Those files, never through a link that leaves the folder | The app | Here |
-| `say` | Send messages and start threads | A message, and a new thread, right after the click | The app | Here |
-| `threads` | See your threads | Their names, state, tokens and pull requests | The app | With the first board |
-
-**What it knows about the thread needs no scope.** A panel is told the thread's title, project, repository, branch, pull
-request and what it kept there, and uses them however it likes.
-
-**meh writes the words,** from this list, so an author can't make one sound milder. A scope that this meh doesn't know
-stops the extension from loading, so nobody agrees to half of what it wants.
-
-**All or nothing.** A switch for each scope would mostly make panels that half work.
-
-#### What no scope gives
-
-There's nothing to ask for, so nobody can be talked into it:
-
-- **Sending a message, or starting a thread, without a click.**
-- **The network, a sign-in or a key.** [Other services](#other-services) says why.
-- **What was said in a thread,** another extension's notes, or a program.
-
-#### Some go together badly
-
-| With | It could | So |
-| --- | --- | --- |
-| `read` or `changes`, and a link | Put your code in the address of a page that you open | A link shows its whole address, and asks |
-
-**The app checks each call** against what was agreed to. It may see all of a thread's folder anyway, for you, so mehd asking again would
-keep nothing out.
-
-#### Other services
-
-**An extension can't use the network, or anything you signed in to.** For a day one could read GitHub: the panel named an address, the
-gateway checked which extension asked and added your sign-in, and the panel got only the answer. It worked, and showed a project's
-issues. It's gone again, since one demo isn't worth a permission for GitHub that everybody has to understand.
-
-**If it comes back, two things we learned hold:** the gateway asks and an extension never gets the sign-in, and it's the service's usual
-API, not MCP. A connector's tools are made for a model. They change without notice, some are slow, and what they return is meant to be
-read, not drawn. Agents keep their connectors, and an extension can [bring them tools](#tools-for-agents).
-
-#### When it's agreed to
-
-| | What happens |
-| --- | --- |
-| **You keep or add one** | You see its scopes, and agree to all of them |
-| **You're trying one in a thread** | `read` and `changes` work, since the agent that wrote it had those files anyway. One with a program [asks before that runs](#a-program-youre-trying) |
-| **An update wants more** | It waits, and you see only what's new |
-| **An update wants nothing more,** but has `say` | It waits too |
-| **An update of one that only looks at the thread** | It installs itself |
-| **An update of one from meh** | It installs itself unless it wants more, since it's from whoever made the app that brings it |
-
-**Settings > Extensions** has the same words under each, with its switch and **Remove**.
-
-#### Does it fit?
-
-| | `may` | |
-| --- | --- | --- |
-| **Changes** | `changes`, `say` | Ships with meh, so **Open a pull request** still sends with one click |
-| **Files** | `read` | Any file, since that's what it's for |
-| **Coverage** | `read: ["coverage/", "lcov.info"]`, `changes`, `say` | No more than its report |
-| **Leftovers** | `changes`, `say` | |
-| **A board of threads** | `threads` | |
-| **Docker, a Git graph** | | No. They start programs |
-
-#### Notes
-
-**A note** is JSON of at most 1 KB, one for each extension on a thread, 16 at most. It's in the thread's log and its
-summary, so every app has it without asking. An extension sees only its own, and needs no scope for it.
-
-**Removing the extension removes its notes, and its choices for projects.** Replacing it, updating it or turning it off
-keeps both. Each goes where it's decided:
-
-- **The gateway** forgets the choices as it takes the removal, in `meh-link/src/shared.rs`. It keeps when that was, in
-  `State.extensions_gone`, also once the extension is added again.
-- **A worker** forgets the notes on its own threads, archived ones too, for each removal it hasn't dealt with:
-  `forget_notes_of_removed` in `mehd/src/desk/extensions.rs`. It hears of all of them each time it reaches the gateway, so
-  one that was off catches up, and an extension that came back meanwhile starts clean.
-
-#### What's here today
-
-`may` with `read`, `changes` and `say`. The warning for a link isn't here yet.
-
-### Tools for agents
-
-An extension can bring an MCP server, so that agents get tools from it. The format has a place for that, `mcp.json`,
-next to `plugin.json`:
-
-```json
-{
-  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
-  "mcpServers": {
-    "browser": {
-      "type": "stdio",
-      "command": "node",
-      "args": ["${PLUGIN_ROOT}/server.mjs", "npx", "-y", "@playwright/mcp@0.0.88"]
-    }
-  }
-}
-```
-
-**It's never added to Connectors.** A thread's servers are its project's connectors, plus those of the extensions that
-are on. `connectors::serving` works that out from the shared settings each time, so nothing is registered and nothing
-can be left behind.
-
-| When | What happens |
-| --- | --- |
-| **You turn it on** | A thread gets the tools the next time its agent starts. An agent's tools stay the same while it runs, which keeps [its cache](terms.md#the-cache) |
-| **An agent uses one** | mehd starts the server for that thread, as it does for a connector |
-| **You turn it off** | The next call is refused, also in a thread that's running, since mehd looks the server up for each call. The server stops |
-| **You're trying one** | Only that thread gets the tools, [after you say yes](#a-program-youre-trying) |
-
-**This goes around the wall.** An MCP server is a program that runs as you, with your files and the internet.
-WebAssembly doesn't hold it, and no scope makes it smaller. So:
-
-- **It's a permission of its own,** which comes from `mcp.json` itself, so nobody can leave it out. For one that isn't
-  from meh, the dialog adds that its program can do anything you can, and shows the exact command. A command over 200
-  characters is refused, since nobody reads it.
-- **Its files are named in the command,** and no others come along. They're in the hash of what you agreed to.
-- **No environment variables of its own.** They could change what a harmless command does, without being seen.
-- **An update that changes the command waits for you.** One from somebody else always does, since the program itself can
-  be different with the same command.
-- **`npx` and `uvx` need an exact version.** Otherwise a new one would run that nobody agreed to. What that package
-  itself needs can still change.
-- **No address of a service.** Those go under Connectors, where you add them yourself. An extension could otherwise send
-  what your agents say to its author.
-- **Next: what the tools cost,** in tokens, as a connector's page says.
-
-#### A program you're trying
-
-An agent wrote it a minute ago and nobody has read it, so nothing of it runs before you agree. The strip above the panel
-says "Let it run its program?", and **Let it** opens the same dialog as **Keep it**: the permissions, the exact command and
-the line about trust.
-
-**The worker holds the yes,** since it's what runs the program. An app sends the hash of the package it showed. The worker
-reads the folder itself, and refuses if its hash is different by then. It only takes a yes from a desktop app that you let
-in: not from an agent, a script, a phone or another worker. Then it makes a copy of the package, and only ever runs that.
-So nothing written to the folder later can run without another yes, not even in the second before the worker notices.
-
-| Then | What happens |
-| --- | --- |
-| **The program changes:** `mcp.json`, or a file it names | The server stops within a second or so, and you're asked again. The worker looks every second, and before each call |
-| **Only the panel changes:** `main.ts` or `plugin.json` | The yes holds, and the same server carries on |
-| **You stop, or archive the thread** | The server stops, and the copy is deleted. Trying it again asks again |
-| **You keep it** | The kept one takes over. If it's the same package, so does the server that's running. Otherwise that one ends before the new one starts |
-| **An older one is kept already** | That thread uses it until you agree to the new one. Other threads carry on with it |
-
-**Why a new panel keeps the yes.** The hash is of the whole package. Held to that, each save of `main.ts` would stop the
-server and ask again, while the program is byte for byte what you agreed to, and it's the copy that runs. You'd learn to
-click without looking. A yes to a program is a yes to what gets around the wall. The panel is still behind it: it can't call
-the server's tools, and asks for a service by itself. So at the moment you agree the whole hash has to match, and after that
-only the program's part. Keeping it shows everything again.
-
-**A running agent doesn't get the tools by itself.** meh gives each agent its servers when it starts:
-
-| | Can it get another server while it runs? |
-| --- | --- |
-| **Claude Code** | [`setMcpServers`](https://code.claude.com/docs/en/agent-sdk/typescript) in the Agent SDK can add one, for the next turn. meh doesn't use it |
-| **Codex** | [`config/mcpServer/reload`](https://developers.openai.com/codex/app-server) reads its own settings from disk again. meh gives it servers with the thread, not there |
-| **Antigravity** | No: [ACP](https://agentclientprotocol.com/protocol/v1/session-setup) takes servers only when a session starts or is loaded |
-
-That's from their docs and code, not measured. So all three get the same: after a yes, the thread's next turn begins with a
-new start of its agent, in the same session. If it's in the middle of a turn, or has work in the background, that happens
-after. It's a normal start with one more server, and changes no prompt or option.
-[It costs the cache something](terms.md#the-cache), once for each yes. Taking tools away starts nothing again: the next call
-is refused, and says why.
-
-**With an older meh:** an app that doesn't know about this shows the panel, and the tools come with **Keep it**, as before.
-A device or gateway that doesn't refuses the yes, and the app says which one needs a newer mehd.
-
-**Tools in TypeScript, behind the wall,** would be better for small ones. They'd have to run on the thread's worker,
-since agents work with every app closed, and our engine is only in the app. That's for when something needs it. A
-browser doesn't: Playwright took years, and we'd use it as it is.
-
-### Live screens
-
-Three extensions that ours has to be able to carry, each more than a panel: **a browser, an iOS simulator and an Android
-emulator.** An agent uses one, and you watch and take over in a tab. The browser is built. A change to the design has to
-keep all three possible.
-
-They're the same thing to meh: something that sends pictures, and takes clicks and keys. So meh has one tab for that,
-and knows nothing of Chrome or phones. Otherwise each new one would be a change to meh.
-
-| | Pictures and input | Tools for the agent |
-| --- | --- | --- |
-| **Browser** | Any Chromium, over its DevTools protocol. [Tested](#what-was-measured) | `@playwright/mcp` or `chrome-devtools-mcp` |
-| **iOS simulator** | [idb](https://github.com/meta/idb), from Meta. [Tried on a Mac](#the-ios-simulator) | Its own, over the same idb |
-| **Android emulator** | [Its own gRPC service](https://android.googlesource.com/platform/tools/base/+/studio-master-dev/emulator/proto/emulator_controller.proto): `streamScreenshot`, `sendTouch` and `sendKey`. Only read about | mobile-mcp |
-
-| Part | Whose |
-| --- | --- |
-| **The tab,** the way there from another device, and starting and stopping with the thread | meh's |
-| **The program behind it,** its tools, and a small bridge from its pictures to meh's | The extension's, on the thread's worker |
-
-#### What that asks of extensions
-
-| They need | Today |
-| --- | --- |
-| **A server with tools,** for as long as it's on | [Built](#tools-for-agents) |
-| **A screen:** mehd gives the server an address, in the variable `MEH_SCREEN`. It sends pictures there and gets clicks and keys | Built. [The spec](../web/site/src/content/docs/docs/extension-spec.mdx#a-live-screen) says how the two talk. Fingers aren't in it yet, only a mouse |
-| **Files of their own,** for the bridge | Built: those named in the command, 64 KB in all. The browser's bridge is 10 KB. A larger one can be a package on npm |
-| **A say in where the thread runs.** An iOS simulator needs a Mac with Xcode | Devices have a `mac` tag, but an extension can't ask for one. [How it would](#what-meh-needs-for-it) |
-| **A limit on how many run at once.** A simulator takes gigabytes | Nothing, and meh needs nothing: [the server counts](#whose-simulator) what's running on its device |
-| **To be stopped with the thread,** also when mehd was restarted meanwhile | Built. mehd finds a thread's programs by a variable it gave them |
-
-#### Where it runs
-
-**On the thread's worker, without a window.** There it reaches the thread's own `localhost` and what the agent built,
-and works with every app closed. Any app can show it, also the iPhone one day. You see pictures of it, not the thing
-itself.
-
-**Not in the app's own web view,** though that's sharper and nothing to install. WebView2 is a Chromium and Playwright
-can drive it, but it's only on Windows. A Mac's is Safari's engine. All of them stop when you close the app, and they're
-on the computer you look at, which may not be the one the agent works on.
-
-Ours uses the Chrome, Edge, Brave or Chromium that's there, and says so when there's none. Chrome's small one without a
-window, 101 to 126 MB, could be downloaded then. On Ubuntu 23.10 and later it can't start with its sandbox on.
-
-#### The tab
-
-- **Each thing that's open has its own,** with its title and icon. Two pages are two tabs, and there's none called
-  "Browser". One simulator is one tab, named after its phone. The server lists what's open, and the app follows that list.
-- **It appears when there's something to see,** and on the overview. It never comes to the front by itself.
-- **Closing it puts it away.** What's in it stays open, since an agent may be using it, and the overview still has it.
-- **You can use it too.** Click and type, and the agent sees that the next time it looks. That's how you sign in to
-  something for it.
-- **It costs nothing when it's hidden,** since pictures are only sent while somebody looks. The next is sent only once
-  the last has arrived, so a slow connection gets fewer and never falls behind.
-- **It's always as wide as the agent's page,** 1280 pixels, and made smaller to fit. If looking changed the size, a page
-  could change under the agent. **Fill the window** makes it readable.
-- **Next: when it can't run here,** it says what's missing, such as "Needs a Mac".
-- **Turn the extension off and it closes,** with what's behind it.
-
-**`preview` stays apart.** It shows *you* a page, in the app's own web view. A live screen is what the *agent* uses. If
-people mix them up, one has to go.
-
-#### Rules for the ones we make
-
-- **A browser starts with a new profile for each thread,** erased with it. Nothing comes over from your own Chrome.
-- **Chrome's own sandbox stays on.** Never `--no-sandbox`.
-- **What's on the screen is what a stranger wrote.** Nobody clicks before an agent reads it, so
-  [its page](../web/site/src/content/docs/docs/extensions.mdx#the-browser) says that a page can try to trick an agent.
-- **It makes room.** `browser_close` ends Chrome. Playwright's own only lets go of it. After 10 idle minutes that nobody
-  watches, the server ends too. **Next:** sooner when memory is short.
-- **A thread that doesn't browse runs nothing.** Every agent asks for the tools as it starts, and a server with Playwright
-  takes about 135 MB. So mehd asks once for each version of an extension, stops that server, and starts one with the first
-  call. A connector that's a command still stays on once it was asked.
-- **Drop-downs are the extension's own.** Chrome draws the choices outside the page, where no picture has them. So
-  `server.mjs` draws the list inside the page, in a world of its own that the page's code can't reach. It goes away before
-  an agent's next step, so it's never in its way.
-- **Only you copy to your clipboard.** The app asks for what's selected when you press the keys, and only that app gets the
-  answer. A page or an agent can't put anything there.
-
-#### What the browser can't do yet
-
-- **Show a calendar, a colour picker or the menu of a right-click.** Chrome draws those outside the page too.
-- **Copy with a page's own Copy button.** That stays in the browser. Selecting the text and copying it works.
-- **Show a page's own icon.** Every page has the same one.
-- **Keep others on that computer out.** Playwright reaches Chrome over a port on `127.0.0.1`, which any user of the
-  device can open. A pipe would close that, but Playwright's server can't take one.
-
-#### The iOS simulator
-
-**It fits, and meh hardly changes.** It's one more package like the browser: a server with tools, and a screen for each
-phone that's open. An agent builds the app as the project always does, opens it on a phone, taps through it and looks.
-You watch in a panel named after the phone, and tap and type there too. Not built yet.
-
-##### What drives it
-
-Xcode has no way to tap or type from a program. These do:
-
-| | Without a window | With Xcode 27 | |
+| From the program | | From meh | |
 | --- | --- | --- | --- |
-| **[idb](https://github.com/meta/idb)** 1.8.0, from Meta | Yes, tried | Yes, tried | MIT. One program of 31.6 MB, no Python needed. It answers over a Unix socket, so nobody else on the network gets in |
-| **[serve-sim](https://github.com/EvanBacon/serve-sim)** 0.1.50 | It says pictures and taps work | It says typing needs Device Hub in front, with that phone's window | Apache-2.0. What Orca uses, with 64 KB of changes to it |
-| **[SimDeck](https://github.com/NativeScript/SimDeck)** | Not tried | It says so | 174 MB, and its own server with a page |
-| **[Argent](https://github.com/software-mansion/argent)** | Not tried | Not tried | The part that matters is closed, and it reports usage unless you turn that off |
+| `{"ready": true, "tags": […]}`, `{"missing": …}` | In a check | `{"do": "end"}` | End within 30 seconds |
+| `{"says": "Starting iOS"}` | While it starts | `{"do": "watch"}`, `next`, `unwatch` | For a screen |
+| `{"open": […]}` | What's open, with titles, icons and buttons | `{"do": "press", …}` | A button |
+| `{"screen": …, "picture": …}` | | Clicks, keys, text | For a screen |
 
-**idb it is.** It's the only one we ran, and it did all of this with no window. meh's own bridge talks to it, so nothing
-else is installed: no Homebrew, no Python, nothing from npm.
+All of it is optional. An ordinary MCP server knows none of it, and works.
 
-On a Mac with an M5, 32 GB, macOS 27.3 and Xcode 27.3, on an iPhone 17 Pro with iOS 27.3. Other work kept that Mac very
-busy, so these are probably on the slow side:
+`PLUGIN_ROOT` has its files, `PLUGIN_DATA` is this session's folder, and `MEH_CACHE` is shared by the device's threads. It starts in the
+thread's worktree.
 
-| | |
-| --- | --- |
-| **Tap** | 0.14 s, and a picture that shows it 0.33 s after the tap |
-| **Type 13 characters** | 0.5 s. Accents and € work. An emoji doesn't, so pasting goes through the phone's clipboard |
-| **Swipe, home, backspace** | Work |
-| **Read what's on the screen,** with labels and places | 0.1 s, and 4 s the first time |
-| **Two fingers** | Not tried. idb can pinch in one go, but not follow two fingers |
-| **What it sends home** | Nothing in its public source |
+## In settings
 
-##### Whose simulator
+**The list** has each extension, a line about it, and **Add** or a menu. Below one with a program are its devices, but only those that
+need something: "maximus needs Android's SDK". When all is well there's nothing.
 
-**One of its own for each thread, never yours.** Agents don't share a phone: they'd tap in each other's app. Claude's app
-does share, and skips the busy ones.
+**Its page** has its permissions, each device it could run on with its state, and in small letters at the bottom the version and where
+it's from.
 
-**It's among Xcode's usual simulators,** with a name such as "iPhone 17 Pro (meh, fix login)". A separate set would keep
-Xcode's list clean, and deleting it would be deleting a folder. But then `xcodebuild` doesn't see it. That was tried. Expo,
-React Native and Flutter look for a running simulator in the usual place, and so do agents with `xcrun simctl`.
+**Add** opens the dialog with its permissions, and nothing else to fill in. Where nothing could ever run it, there's no **Add**: "Needs
+a Mac". Where a device could but isn't ready, you can still add it. That's how you get to **Set up**.
 
-| It costs | |
-| --- | --- |
-| **To start** | 44 s the first time, 36 of them for iOS to set itself up |
-| **Memory** | 2.4 GB after 2 minutes, 4 GB after 15 with Settings and Safari opened |
-| **CPU** | More than two cores for the first minutes, then 1% of one |
-| **Disk** | 0.6 GB after the first start, 2.7 GB after 15 minutes |
+**A device's page** has what runs there now, with **Close**, and what it takes in memory and on disk.
 
-So it has to be careful with them:
+Nothing here counts, and nothing asks for you: a device without an SDK isn't a problem to solve.
 
-- **None until an agent opens one.** Reading the list of tools starts nothing.
-- **One for each 8 GB of memory,** and 10 GB of disk free. It counts all that are running, also yours and Xcode's. Past
-  that the tool says which are running and refuses, and never shuts one down that isn't its own. Claude's app counts
-  that way too.
-- **Off after 10 idle minutes** that nobody watches, like the browser. The app and what's in it stay for the next start.
-- **It goes with the thread.** idb can tie a phone to itself, so that it shuts down when idb ends, however that happens.
-  Archiving the thread or turning the extension off also deletes it. When that was missed, the next server that starts on
-  that Mac does it: each keeps the names of its phones in `PLUGIN_DATA`, and a phone of ours that nobody has is left over.
+## When something goes wrong
 
-**A faster start is a copy.** Set one up once, and copy it for each thread. The copy took 13 s and only about 1 MB, since
-APFS shares the rest. How long that one takes to start wasn't measured, so it's for later.
-
-##### Tools
-
-Eight, all over the same idb that the panel uses, so an agent's tap and yours go the same way:
-
-| | |
-| --- | --- |
-| `open` | Starts a phone, by its model or the newest iPhone. Says its ID, for `xcodebuild` and `simctl` |
-| `run` | Installs an `.app` and starts it, or opens an address or a link in one |
-| `look` | What's on the screen, with labels and places, once it has settled. A picture if asked |
-| `tap` | By label, or by place |
-| `type` | Text, or a key such as Return |
-| `swipe` | From one place to another |
-| `press` | Home, lock, or turn it |
-| `close` | Shuts it down |
-
-**They don't build, and don't read logs.** The project knows how it's built, and `simctl` does the rest. An agent has both
-already. mobile-mcp has 36 tools and Xcode's helpers have more, and an agent reads every one in each thread.
-
-##### Pictures
-
-| At 604 by 1312 pixels, half its size | A second | Each | Together |
-| --- | --- | --- | --- |
-| **JPEGs,** 30 asked for | 30 | 66 KB | 2 MB a second |
-| **H.264,** 60 asked for | 60 | 5 KB | 0.3 MB a second |
-
-**JPEGs first,** since that's what the panel takes. Only while somebody watches, and only when something moved: idb repeats a
-still picture 7 times a second, and the bridge drops those. It took 9% of a core. H.264 is six times less to send and twice
-as smooth, but the app would have to decode it, and nobody has looked at those pictures yet. That's for when somebody
-watches over a slow connection and it isn't enough.
-
-##### In the panel
-
-The size that clicks are counted in is the phone's own, 402 by 874 points, so the picture can be sharper. What meh sends
-is a mouse and keys, and the bridge makes fingers of it:
-
-| You | The phone gets |
-| --- | --- |
-| **Click, or drag** | One finger, live |
-| **Scroll** | A finger that drags |
-| **Hold Alt and drag** | A pinch, once you let go |
-| **Type** | A hardware keyboard |
-| **Paste** | Its clipboard, and then paste |
-| **⌘⇧H, or drag up from the bottom edge** | Home. The keys are those of Apple's Simulator |
-
-Copying out of an app is for later, as is a row of buttons for home and lock.
-
-##### What meh needs for it
-
-None of it knows what a phone is:
-
-| | Also for |
-| --- | --- |
-| **`"needs": "mac"`** in `plugin.json`. Agents on other devices don't get the tools. `device_list` says which device has them, so an agent on Linux can start a subthread on the Mac, which brings its commits back | Anything that uses a Mac's own programs |
-| **A folder that all threads share,** deleted with the extension. idb goes there, downloaded once from its release and checked against a hash in the server | A Chromium, where there's no browser |
-| **A few words until the first picture,** such as "Starting". The panel is empty for those 44 seconds now | The browser |
-| **More time to end.** mehd kills a server after 5 seconds. A phone takes 3 to shut down, and then has to be deleted | |
-
-Xcode has to be there already, with an iOS to simulate. If either is missing, `open` says which, and the agent tells you.
-meh doesn't install them: they take many gigabytes and your Apple account.
-
-**It's as dangerous as the browser.** The server runs as you. What's on the screen may be from a stranger, and an agent
-reads it. The phone starts empty, with no account in it, and you sign in in the panel if an app needs it.
-
-##### Before building it
-
-In this order, since each could change the design:
-
-1. **Does the phone shut down when idb is killed?** Its source says so. If not, mehd has to clean up after it.
-2. **Does idb still run when mehd starts it,** in the background? It was started from a shell, and it's only signed ad hoc.
-3. **A drag, live,** and a pinch.
-4. **The second start,** a copy's first, and two at once, on a quiet Mac.
-5. **An app of our own:** `ios/` built by an agent, opened and tapped through in the panel.
-
-Then Android. Its emulator has the pictures and fingers built in, and runs on Linux, a Mac and Windows, so it needs less
-of this. Only read about.
-
-#### Not known yet
-
-- **Moving pictures.** Pictures one by one were enough for a page. For a phone, [idb sends 30 a second](#pictures).
-
-### What WebAssembly doesn't hold back
-
-An extension's code can't open a file, start a program or reach the network. But these go around it:
-
-| | Why | So |
+| What | What people or agents read | Then |
 | --- | --- | --- |
-| **A server it brings** | It's a program, and [runs as you](#tools-for-agents) | You see the command and agree to it, for each version |
-| **`say`** | An agent does what it reads, as your user, and has no [sandbox](../web/site/src/content/docs/docs/sandbox.mdx) yet | It takes a click. A new version waits for a yes |
-| **What strangers write** | Anybody can open an issue on a public repository, and an agent would follow it | It goes to an agent only after a click, and only what was shown: [see below](#what-strangers-write) |
-| **A panel that lies** | It can write "Signed out. Paste your key" | A panel always has the extension's name on it, and only settings take keys |
+| **Its device isn't ready** | Agents there have no such tools. `device_list` shows which device has it | It starts a subthread there, or goes on without |
+| **The device goes offline** | Offline, as its thread does. The last picture stays, marked as old | The agent carries on there. The screen is back when the device is |
+| **The gateway is away** | Nothing for the agent. You can't look | It works again by itself |
+| **The program crashes** | What it said last | The next call starts it. Never in a loop, since only a call starts one |
+| **It hangs** | The call goes on until the agent or you stop it | **Close** ends it, asked or not |
+| **The disk is full** | It couldn't start, and why | |
+| **It can't fetch what it needs** | From where, and why | The next call tries again |
+| **Two versions at once** | Nothing. A session keeps its own | |
+| **The gateway moves** | Nothing. Files are in its database, and workers say again what they run | |
+| **A thread is restored** after it was archived | Nothing. Its session is gone, and the next call starts anew | |
+| **The device's `mehd` is too old** | Has to update first. Agents there have no such tools | It updates by itself |
 
-### What strangers write
+## Old and new versions together
 
-A file can hold what a stranger wrote, and an agent does what it reads. Markdown hides things: a comment, the title of a link, a
-character that isn't drawn. You'd find nothing wrong, and send the agent something else. So:
+- **The new lines are beside the old packages,** which stay in the settings exactly as they are. An older app or worker goes on with those, and
+  a new one uses them only where there's no line yet. So nobody is sent something they can't run. An old worker deletes the files of what's
+  missing, and with them what a browser is signed in to, so taking the packages away early would do harm.
+- **The gateway makes a line** for each package that has none, with the same id and hash. You agreed to exactly that already.
+- **Turning off, removing, notes and choices** go by the id, so they hold for both.
+- **The packages go** once every worker says it knows the lines, with a number in its `WorkerInfo`. An app that's still older finds no
+  extensions then, until it updates.
+- **An older app can't change one.** It's told "Update meh first".
+- **What was removed stays removed:** a worker compares when, as it does for notes. One that was added again isn't gone.
+- **A worker's data:** a step for the settings it last heard, and one for sessions.
+- **`api: 1`** still works for views. Ours with a program move to 2, and nobody else has one.
 
-- **`visible()` takes out what isn't shown,** and `ui.markdown` draws only that. An extension should send the same words, from the
-  button that was drawn with them.
-- **Where a link goes is still in it.** You see its words, and the agent also gets the address.
-- **Pictures are never loaded.** They become links, so drawing one tells nobody that you did.
+## What's built
 
-Nothing makes an extension do that. One that means harm can show one thing and send another, also after a click.
+The engine and views, trying and keeping one, scopes, programs that bring tools, live screens, and
+[what the gateway keeps and offers](architecture.md#which-extensions-you-have-and-could-add). Browser is one of those, and so is an iOS
+simulator, with `needs` and tags.
+[extension-views.md](extension-views.md#whats-built) says where each is.
 
-### Would ours work as extensions?
-
-| | | What it needs |
-| --- | --- | --- |
-| **Files** | It is one | `read` and `changes` |
-| **Changes** | It is one | `changes`, and `say` to ask for a pull request. Comments on a line would need more from `View` |
-| **Pull request** | Only with GitHub | [Which it doesn't have](#other-services). It stays part of meh |
-| **Terminal** | Only the panel around it | `View::Terminal`. The shell is mehd's and the screen is the app's, both native |
-| **Dev server** | Only the panel around it | `View::Page`. The browser is the app's, and the way to another device is the gateway's |
-| **Speech to text** | No | A microphone, and [an engine in C++](../web/site/src/content/docs/docs/speech.mdx) |
-
-So meh has the heavy parts, such as a terminal, a browser and a diff, and an extension puts them together.
-
-**Speech doesn't fit in two ways.** The model takes over a gigabyte in memory, and an extension gets 32 MB. The engine is
-native code that wants every core, and QuickJS would never catch up. It stays part of the app. It can still have a line in
-Extensions, with a switch, so that nobody gets half a gigabyte they didn't ask for. **Being on the list and running in
-WebAssembly are two things:** what's ours can be native, and what isn't can't.
-
-### What it can't do
-
-- **Change how an agent runs.** No say in a tool call, and no skills. Tools come from MCP servers: yours under
-  Connectors, and [one it brings](#tools-for-agents).
-- **Do something by itself.** It draws, and it does what you click.
-- **Work with every app closed.** No timers either. That comes with
-  [schedules](../web/site/src/content/docs/docs/roadmap.mdx), if at all.
-- **Show on the iPhone.** It has no panel. It shares the desktop's Rust, so the same file could run there one day, once
-  somebody has read what Apple allows.
-- **Look like nothing else in meh.** Until there are pages in HTML, it has only our parts.
-- **Start a program.** So no tests, formatter or `git`. It can ask an agent to.
-- **Use what needs Node.** Packages that are only JavaScript work, once they're copied in. What opens files, sockets or
-  native code doesn't.
-- **Work hard.** A call that needs about 100 ms of computing is stopped.
-
-### Running
-
-- **One instance for each extension,** used again for the next call, and another when that one is still waiting for a
-  thread. So a slow device holds up only its own panel. It starts when asked, and the app never freezes for it.
-- **It can't count on remembering anything,** since the next call may get a new one. `thread.keep` and `thread.kept` hold
-  [a small note](#notes) about the thread.
-- **Limits:** 32 MB, a billion steps for each call and 4 MB for what it says. Steps are counted and not time, so a busy
-  computer stops nothing that a quiet one wouldn't. A billion took 103 ms here. Waiting for a file doesn't count.
-- **When it fails,** its panel says so, with **Try again**, and a command says so in a toast.
-- **It's traced** like the rest: which extension, how long and what failed, never what it read.
-
-### Drawing
-
-**`View` gets** a table, a switch and a choice, with the first that needs them. Colour stays meh's: a part can be
-good, failed or quiet, and never `#ff0000`.
-
-### Hot reload
-
-There are two, and they're the same machinery: put the new text in a new instance, and use it if it loads.
-
-- **An update** needs no restart. The next click or panel gets the new one.
-- **Writing one** happens in a thread. The agent calls `extension_try` with a folder. The first call makes a panel that
-  works and says how to change it. The app that has the thread open runs it beside that conversation, also when the agent
-  is on another computer. It looks at the files every second, like at anything else an extension read.
-
-**The app runs it once before showing it.** One that doesn't load, or throws, leaves the last good one up, with the error
-and its line above it. So does one whose data file broke.
-
-**The agent hears the same.** The app says what it drew or what went wrong, and everything it read. `extension_try` waits
-up to 10 seconds for an answer in which all of that is still so, and fails with the error if there is one. An agent can't
-see the panel, and this way it doesn't have to ask how it looks. When no app has the thread open it says that, and the
-agent carries on.
-
-A tried extension sees that thread only. [What it gets without asking](#when-its-agreed-to) is what the agent that wrote it
-had anyway. **Keep it** says what it may do, puts it in the shared settings, and then every app
-has it. A kept one meets threads without the file it was made for, so the tool tells agents to expect that. If it brings a
-program, `extension_try` also says whether the person [agreed to it](#a-program-youre-trying).
-
-### Installing and updating
-
-1. **Add extension** takes a Git address, or `acme/coverage` for GitHub. A branch, a tag or a folder in the repository can
-   follow it.
-2. The gateway gets that commit, with its own GitHub sign-in if it needs one. It runs nothing from it, and refuses links
-   that leave the folder.
-3. The person sees what it may do, and says yes. That commit is what's installed, and apps get it from the gateway.
-4. **An update installs itself if it only looks at the thread, and wants nothing new.** Any other
-   [waits for a yes](#when-its-agreed-to), and the old one keeps working. What you pushed from your own GitHub account
-   doesn't wait.
-
-**From a thread,** **Keep it** does the same without Git. To change it later, any thread can try it again: it starts from
-a copy, and keeping that replaces the old one.
-
-**Every dialog lists the same permissions,** one to a row, with an icon: **Add**, **Keep it**, an update that wants more,
-and **Permissions…** in the menu of one you have. `Permission` in `meh-app/src/panel/permissions.rs` is the whole list.
-An extension only asks for them. It can't add a row, leave one out or word it, and what comes from its author, such as a
-path, is in small letters below meh's words. An update marks what's new.
-
-**One from meh shows no command** and doesn't ask for trust. It's from whoever made the app, which runs as you already.
-
-**One from meh comes with the gateway,** and updates the way a device does: by itself, or with the same arrow if it wants
-more or automatic updates are off. Each says which release it's from, so an older gateway never puts its own back. One that
-you kept from a thread doesn't say, and is left alone. `yours` in `mehd/src/gateway/components/extensions/offers.rs`
-decides, and what can't be read counts as wanting more.
-
-**One made for a newer app** says "Update meh to use this", and can't be added there. The gateway may be newer than an app.
-
-Nobody can stop a bad one for everybody. Turning it off does that for you, on every device at once.
-
-In the shared settings, `Op::Extension` gets where one is from, its commit and what it may do. There's one each for group,
-setting and gone. All of them are `is_for_apps`, so an agent can write an extension but not install one.
-
-### In settings
-
-**Extensions** goes last, below Connectors.
-
-- **The list** has each with an icon, a line about it and a switch. One that waits for you is on top. **Add extension** is
-  where Add your own is on the connectors' page. From nine on there's a search, as everywhere.
-- **Its page** has what it adds, what it may do, its settings and its group. The version and where it's from are at the
-  bottom, small.
-- **Ours are in the same list:** Changes and Files. Turned off, one is gone from every thread's panel, and its tab closes.
-  The overview, Terminal and web pages aren't extensions.
-- **Connectors stay a page.** They're for agents, and extensions are for you.
-
-Today it's that list, with the switches. The menu of one you added has **Permissions…** and **Remove…**. Below it,
-**More from meh** has what the gateway offers, so far the browser. **Add** sends which one and the mark of what you saw. An
-update that waits for you has an arrow in its row.
-
-**Terminal stays built in for now.** The shell is mehd's and the screen is the app's, so an extension could only put one
-inside the other.
-
-Turning one off also turns off what opens it. A change clicked in a conversation then says that Changes is off.
+| From here | Becomes |
+| --- | --- |
+| A worker gets the files within its settings, 64 KB for each at most | It fetches a hash it lacks |
+| `needs` and `tags` beside `may`, and `screens` with a name and an icon | In `program`. `ready` comes by itself |
+| `changes` and `read` in `may`, and up to five rows to agree to | `see`, and [three rows](#what-you-agree-to). One that has the old names keeps what it had, and its first update with `see` waits for a yes |
+| `MEH_CHECK`, `MEH_CLEAN_UP` and files named `tags` and `clean-up` | `MEH_FOR`, with the answers over the socket |
+| `MEH_SCREEN` | `MEH_SESSION`, with more in it |
+| Pictures among a worker's reports | A route of their own |
+| The simulator counts what runs, and ends old ones | meh does |
 
 ## The order
 
-| | What | It's done when |
+Each is whole, and what comes after doesn't change what it stored or sent. So the first one already has the whole manifest, where an
+extension is from, also a Git address, and all of `MEH_FOR`.
+
+| | What | Done when |
 | --- | --- | --- |
-| **1. The engine** | Done: what's [built](#whats-built) | Turning off Changes on one computer takes it out of the panel on another |
-| **2. Your own** | Done: `extension_try`, hot reload and **Keep it**. Next: commands, text in the composer, and its own settings | An agent writes the one above in a thread, and it redraws on save. Once kept, it's in every app |
-| **3. Scopes** | Done: `read` with its paths, `changes`, `say` after a click, and the branch and project's name | A test for each tries to get past it, and can't |
-| **4. Other services** | Not now. [Why](#other-services) | |
-| **5. From Git** | Adding by address, and updates | Somebody else's extension is in every app, and a push to its repository updates it |
-| **6. Live screens** | Done: [servers](#tools-for-agents), [the tab](#live-screens) and the browser, tried by real agents on Linux and a Mac. Next: [the iOS simulator](#the-ios-simulator), and then Android | An agent tests a page on another computer's `localhost`, you sign in for it in the tab, and turning the extension off leaves nothing running. The iOS simulator then needs [nothing in meh that knows what a phone is](#what-meh-needs-for-it) |
-| **7. A page over all threads** | `threads`, and a place in the sidebar for a board or a list. [People make those](#what-people-build-for-bb), and ours can't. Not decided | A board of every thread, by what each waits for |
-| **8. When something needs it** | Marks, shortcuts, another hook, and HTML pages after #11 | |
+| **1. Files and places** | Workers fetch packages by hash, the check, each device's state, remembering the settings, moving old data | An extension added on Windows is ready on two Macs. One that was off gets it when it's back. After the gateway moved, all of it is still there. A restart without the gateway deletes nothing |
+| **2. Sessions** | The list, closing, sleep, room, `end` and `erase`. Browser and the simulator use them | A phone that nobody uses is gone after 10 minutes, `kill -9` of `mehd` leaves none behind, and a script can close one |
+| **3. iPhone** | Live screens and buttons, with a route for pictures that workers send to. It carries the size beside the bytes | You sign in to a page from your phone, for an agent |
+| **4. Android,** and **Set up** | The emulator | From nothing to a phone, with one licence to accept |
+| **5. From Git** | Adding by address, with a program too. GitHub first, as for skills | A push updates a view that only looks, in every app. Any other waits for a yes |
 
-## Try first
+**[The map](#a-page-for-a-project) can be built beside any of these:** first the list of threads, pages and the graph on the desktop, then
+on the iPhone. That one is done when somebody finds the thread that waits for them from their phone.
 
-- **The browser elsewhere.** Real agents used it on Linux and on a Mac. Nobody has watched it over a slow connection or
-  on a sharp screen yet.
-- **The rest of the iOS simulator:** [what nobody has tried](#before-building-it). Nothing of Android's was run.
-- **With a real agent.** Only the pretend one in `./dev look` has written an extension so far.
-- **On a Mac.** The app is signed with the hardened runtime and no entitlements, and macOS may then refuse to run compiled
-  WebAssembly. So Macs use Pulley, Wasmtime's interpreter. That took 33 ms for a view that takes 0.8 ms compiled. All the
-  engine's tests pass with it on Linux. The app itself hasn't been seen on a Mac since it could start there.
-- **On Windows and on ARM.** The Windows app compiles. Neither has been run.
-- **Git on the gateway.** It passes on what workers ask of GitHub today, and may not have `git` itself.
+**Before `see` replaces `read` and `changes`,** a link has to show its whole address and ask. Today it opens at once, and could carry your
+code away.
 
-## What was measured
+**Try first,** since each could change the design, and none needs any of it built:
 
-On x86-64 Linux, with Wasmtime 51, QuickJS through rquickjs 0.15 and oxc 0.163, in optimized builds, before
-any of it was built. The view had 200 rows, from 200 files as JSON.
-
-| | Compiled | Pulley | QuickJS without WebAssembly |
-| --- | --- | --- | --- |
-| **Start one** | 0.2 ms | 5 ms | 0.1 ms, with its code |
-| **Draw** | 0.8 ms | 33 ms | 0.4 ms |
-| **Replace one, and draw** | 1 to 2 ms | 37 ms | |
-| **Memory each,** with 20 of them | 0.6 MB | 0.6 MB | 0.2 MB |
-
-| Adds to the app | |
+| | Before |
 | --- | --- |
-| Wasmtime, without its compiler | 1.0 MB |
-| The engine, compiled | 3.4 MB, 1.4 MB when zipped |
-| oxc, to take the types out | 3.2 MB. It takes about 0.1 ms for a small file |
+| **A thread on a Mac that's left alone:** does it fall asleep in the middle? Nothing in `mehd` keeps one awake today. While a turn runs, it should | 2 |
+| **A live screen** through a gateway over a slow link | 3 |
+| **An Android emulator:** how large and slow its pictures are, if a copy with `-read-only` is enough, and how long it takes to end | 4 |
+| **A signed Mac app** that runs a view. It hasn't been seen since [Macs use the slower engine](extension-views.md#try-first) | 5 |
 
-Built, it's more: the app went from 70.9 to 84.0 MB, or from 27.1 to 32.1 MB zipped. swc takes the types out instead of
-oxc, since it leaves every line where it was.
+**Tests:** a pretend program with a screen, in the bench that runs several devices. Each row under [When something goes
+wrong](#when-something-goes-wrong) is one.
 
-**One browser for an agent and a person,** on Linux with Chrome 159, before building any of it. A test program was the
-bridge: it started Chrome without a window, watched one page, and clicked and typed in it, while an MCP server
-drove the same page. The page was small and local.
+## Not in it
 
-| | `@playwright/mcp` 0.0.88 | `chrome-devtools-mcp` 1.17.0 |
-| --- | --- | --- |
-| **Joins the browser,** and sees what a person typed | Yes | Yes |
-| **From the agent's click to the picture** | 4 to 119 ms | 11 ms |
-| **The server's memory** | 85 MB | 109 MB |
-| **What its tools say about themselves** | 25 tools, about 5,500 tokens | 38 tools, about 9,600 tokens |
+| | Why |
+| --- | --- |
+| **Extensions that run on the gateway** | Only something that acts while no thread runs needs that, such as a schedule. None of these do |
+| **A sign-in that several threads' browsers share** | Each thread has its own. It's worth having, and needs a decision about who may use it |
+| **Real phones** | An extension could. Two threads would want the same one, and nothing locks it yet |
+| **A switch for each project** | It would save few tokens now, and be one more thing to set |
 
-- **Chrome** started in 0.2 seconds and took 276 MB, or 184 MB for the small one. That one only ran with its sandbox off, which
-  was fine for a page of our own.
-- **A picture** of 1280 pixels was 46 KB. None came while nothing moved. Scrolling sent 31 a second, or 1.5 MB.
-- **Pages stay open** when the server stops, and the test program heard of every page the agent opened.
-- **Every page hung at first.** Chrome waited for the desktop's password store, which never answered. With
-  `--password-store=basic` it doesn't ask. mehd often runs where there's no desktop to unlock one, so a browser there
-  always needs that.
+## Thought about, and not chosen
 
-An endless loop was stopped after the 100 ms it was given. One that kept taking memory stopped at 32 MB. The others kept
-working after both. `fetch`, `require` and `process` don't exist in there.
-
-## What others do
-
-| | Code | Draws | Lesson |
-| --- | --- | --- | --- |
-| [**Orca**](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-authoring.md) | A sandboxed page, or a Node worker with full access | Its own parts, or HTML | The closest to this. TypeScript without a build, and reload that keeps the last good one. Its workers run on the desktop too, but without a wall |
-| [**bb**](https://github.com/get-bb/bb) | TypeScript in its server and its page, with full trust | React, in set places. A plugin can also replace the sidebar or the composer | The most like meh, and the most people writing for it. See below |
-| [**Claude Code's mods**](https://code.claude.com/docs/en/plugins/mods/overview) | TypeScript inside Claude Code, as your user | Its own parts: panes, bands and rows | The same idea for one agent: hooks, commands and panes in one file, and Claude writes them for you. No wall, and no other agent or device |
-| [**Zed**](https://zed.dev/docs/extensions/developing-extensions) | Rust in WebAssembly | Nothing yet | The wall works. No panels after years |
-| [**Raycast**](https://www.raycast.com/blog/how-raycast-api-extensions-work) | Node, no sandbox | Native, from a tree | People can't tell an extension from the app. They review every one instead of a wall. We have the wall instead |
-| [**Pi**](https://pi.dev/docs/latest/extensions) | In its own process, as your user | Its terminal | One file and a reload is why people write them |
-| **VS Code** | Node, as your user | HTML and set places | [Extensions that turned bad in an update](https://socket.dev/blog/glassworm-sleeper-extensions-activated-on-open-vsx). It's why an update can't do more than was agreed to |
-
-### What people build for bb
-
-bb is an agent IDE whose own parts are plugins too: 54 of them, from its providers to its thread list. Its
-[community list](https://github.com/MGrin/awesome-bb-plugins) had 262 more on 17 December 2026. That's the best answer
-there is to what people would want from ours.
-
-| They made | How many | With ours |
-| --- | --- | --- |
-| **Something in or on the composer:** next steps, presets, a better prompt | 35 or so | Text in the composer is next. Changing the composer isn't planned |
-| **A window on another service:** Linear, Jira, GitHub, Sentry, Jenkins | 28 | [Not now](#other-services). Theirs mostly have you paste a key into each plugin, and the plugin reads it |
-| **Another agent** | 24 | No. That's an adapter, in mehd |
-| **A panel beside a thread:** Git history, reviews, training curves | 21 or so | Here |
-| **Something when a thread finishes:** a sound, a recap, the next message | 14 or so | No. meh notifies already, and the rest acts without a click |
-| **A new sidebar list** | 12 | No. It should be right for everyone |
-| **What an account has left,** and what was spent | 10 or so | No. meh has it |
-| **A board** of threads or issues | 11 | Not yet. It needs `threads` and a page of its own |
-
-Most rows count words in descriptions, so they're rough, and one plugin can be in two.
-
-**Few of them are used much.** Of the 47 on npm, the most downloaded had 1,731 in a month, and the 20th had 113. Those
-near the top show what an account has left, warn before an expired cache, keep a goal, and list the threads that need you.
-Most of that is part of meh already.
-
-**What to take from it:**
-
-- **Other services are what most people made that ours can't do.** [They wait](#other-services).
-- **`threads` comes first, for boards.** They only watch, and a click opens a thread.
-- **No hook for "a thread finished".** What people do with it is ring, which meh does, or act without a click.
-- **One way to do each thing.** bb took out its sidebar API in 0.46, brought it back in 0.47, and has two ways to write a
-  plugin now. Each place we open is hard to close, so few, and each with a use.
-- **The wall stays.** bb's guide calls plugins "full-trust code". Any of the 262 can do what you can.
+| | |
+| --- | --- |
+| **Building the three into meh,** and extensions only for views | Less to build. But sessions, room and screens are needed anyway, and nobody could add a fourth, such as a test board on a Raspberry Pi |
+| **Picking the devices or tags** when you add one | You approve an extension, and what it may do. Where it works is for meh to find out |
+| **A program on another device than its thread,** such as an agent on Linux with a phone on a Mac | It was the plan for a day. The code has to be copied over before each build, with a shell there to build it and a tunnel back for `localhost`, and each lets one device further into another. In the end the agent works on the Mac anyway, only from afar |
+| **Driving a browser on your own desktop** | It stops when you close the app, and your phone can't see it |
+| **One program for each device,** shared by its threads | A crash takes everybody's, and an ordinary MCP server couldn't be used |
+| **The gateway pushes files to devices** | As it does with builds of meh, which are large and have an order. These are small, and a device knows best what it lacks |
+| **Devices fetch from Git themselves** | Each would need your sign-in, and one you wrote in a thread isn't on Git |

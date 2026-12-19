@@ -154,6 +154,7 @@ async function check(changes) {
   const chosen = harnesses ? ['--run-ignored', 'all', '-E', `(${which}) - test(${COSTS_OR_MEASURES})`] : ['-E', which];
   const tests = crates.size ? [run('Rust tests', [...NEXTEST, ...chosen])] : [];
   if (crates.has('meh-extensions') && has('google-chrome')) tests.push(run('the browser extension', ['node', '--test', 'crates/meh-extensions/examples/browser/server.test.mjs']));
+  if (crates.has('meh-extensions')) tests.push(run('the iOS simulator extension', ['node', '--test', 'crates/meh-extensions/examples/ios-simulator/server.test.mjs']));
   if (browser && has(CHROME)) tests.push(run('conversation in a browser', ['npm', '--prefix', 'web/conversation', 'run', 'test:browser']));
   else if (browser) console.log('skipped the browser tests, which need Chrome. CHROME can say where it is');
   await together(tests);

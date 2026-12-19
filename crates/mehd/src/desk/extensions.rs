@@ -1,13 +1,17 @@
 use super::Desk;
 use crate::{
-    connectors,
-    mcp::Start,
-    screens::{Listening, SCREEN},
+    connectors, log_error,
+    mcp::{self, Start},
+    processes::{self, Environment},
+    search_path,
     words::say,
     worker::WorkerError,
 };
 use meh_proto::{
-    extension::{Package, in_root, is_name, is_own, name_of},
+    extension::{
+        Package, Program, SERVERS, asks_in, device_tag, in_root, is_from_an_extension, is_name,
+        is_own, name_of,
+    },
     hlc::Stamp,
     id::ThreadId,
 };
@@ -15,22 +19,63 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
 };
+use tokio::time::timeout;
 
 const CODE: &str = "code";
 const DATA: &str = "data";
+const CACHE: &str = "cache";
+const CLEAN_UP: &str = "clean-up";
+const TAGS: &str = "tags";
+const IS_DONE_WITHIN: Duration = Duration::from_secs(60);
 const GONE: &str = "extensions-gone";
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 pub struct Ready {
     pub root: PathBuf,
     pub data: PathBuf,
+    pub cache: PathBuf,
     pub node: PathBuf,
 }
 
 impl Ready {
-    pub fn fill(&self, start: &mut Start, screen: &Listening) {
+    async fn unpack(&self, package: Package) -> Result<(), String> {
+        let root = self.root.clone();
+        let folders = [self.data.clone(), self.cache.clone()];
+        let unpacking = meh_telemetry::blocking(move || {
+            folders.iter().try_for_each(fs::create_dir_all)?;
+            unpack(&package, &root)
+        });
+        unpacking.await.map_err(say)?.map_err(say)
+    }
+
+    async fn run_for(&self, what: &str, name: &str, more: Environment) -> Result<(), String> {
+        let servers = fs::read_to_string(self.root.join(SERVERS)).map_err(say)?;
+        let program = Program::read(&servers)?;
+        let mut environment = more;
+        environment.extend(search_path::now().await);
+        environment.insert(what.to_owned(), "1".to_owned());
+        let mut start = Start {
+            name: name.to_owned(),
+            command: program.command,
+            args: program.args,
+            folder: self.data.clone(),
+            environment,
+            run: mcp::Run::default(),
+        };
+        self.fill(&mut start);
+        let running = mcp::Program::start(&start).map_err(|why| why.message)?;
+        let is_done = timeout(IS_DONE_WITHIN, running.exits()).await.is_ok();
+        running.end().await;
+        match is_done {
+            true => Ok(()),
+            false => Err(format!("{name} took over a minute")),
+        }
+    }
+
+    pub fn fill(&self, start: &mut Start) {
         let root = self.root.to_string_lossy();
         start.command = in_root(&start.command, &root);
         start
@@ -40,7 +85,7 @@ impl Ready {
         let its: [(&str, &Path); 3] = [
             ("PLUGIN_ROOT", &self.root),
             ("PLUGIN_DATA", &self.data),
-            (SCREEN, &screen.at),
+            ("MEH_CACHE", &self.cache),
         ];
         let its = its.map(|(name, value)| (name.to_owned(), value.display().to_string()));
         start.environment.extend(its);
@@ -64,13 +109,14 @@ impl Desk {
         let (all, name) = (self.home().extensions(), name_of(id));
         let root = all.join(CODE).join(name).join(mark);
         let data = all.join(DATA).join(thread.to_string()).join(name);
-        let ready = Ready { root, data, node };
-        let (root, data) = (ready.root.clone(), ready.data.clone());
-        let unpacking = meh_telemetry::blocking(move || {
-            fs::create_dir_all(data)?;
-            unpack(&package, &root)
-        });
-        unpacking.await.map_err(say)?.map_err(say)?;
+        let cache = all.join(CACHE).join(name);
+        let ready = Ready {
+            root,
+            data,
+            cache,
+            node,
+        };
+        ready.unpack(package).await?;
         Ok(ready)
     }
 
@@ -86,7 +132,7 @@ impl Desk {
         self.worker().set_setting(GONE, &gone)
     }
 
-    pub(super) async fn tidy_extensions(&self) -> Result<(), WorkerError> {
+    pub async fn tidy_extensions(&self) -> Result<(), WorkerError> {
         self.forget_trials_that_are_over()?;
         let Some(state) = self.heard_state() else {
             return Ok(());
@@ -110,15 +156,111 @@ impl Desk {
         let threads = threads.filter(|(_, (_, summary))| summary.archived_at_ms.is_none());
         let threads: BTreeSet<_> = threads.map(|(thread, _)| thread.to_string()).collect();
         let all = self.home().extensions();
+        let stays = |thread: &str, name: &str| threads.contains(thread) && kept.contains(name);
+        for (thread, name) in to_clean_up(&all.join(DATA), stays)? {
+            let cleaned = self.clean_up(&thread, &name).await;
+            log_error("couldn't let an extension clean up", cleaned);
+        }
         let tidying = meh_telemetry::blocking(move || {
             keep_only(&all.join(CODE), |name, mark| {
                 code.contains(&(name.to_owned(), mark.to_owned()))
             })?;
             keep_only(&all.join(DATA), |thread, name| {
                 threads.contains(thread) && kept.contains(name)
-            })
+            })?;
+            for (name, path) in within(&all.join(CACHE))? {
+                if !kept.contains(&name) {
+                    fs::remove_dir_all(path)?;
+                }
+            }
+            io::Result::Ok(())
         });
         Ok(tidying.await??)
+    }
+
+    async fn clean_up(&self, thread: &str, name: &str) -> Result<(), String> {
+        let all = self.home().extensions();
+        let code = within(&all.join(CODE).join(name)).map_err(say)?;
+        let mut code = code.into_iter().map(|(_, root)| root);
+        let root = code.find(|root| root.join(SERVERS).is_file());
+        let ready = Ready {
+            root: root.ok_or("its files are gone")?,
+            data: all.join(DATA).join(thread).join(name),
+            cache: all.join(CACHE).join(name),
+            node: self.0.launcher.node().await?,
+        };
+        let marked = processes::environment(thread.parse().map_err(say)?, None);
+        ready.run_for("MEH_CLEAN_UP", name, marked).await
+    }
+
+    pub async fn follow_extensions(self) {
+        let mut checked = BTreeSet::new();
+        loop {
+            let changed = self.0.extensions_changed.notified();
+            let wants = self.with_tags();
+            checked.retain(|it| wants.keys().any(|wanted| wanted == it));
+            for ((id, mark), package) in wants {
+                if checked.insert((id.clone(), mark.clone())) {
+                    let done = self.check(&id, &mark, package).await;
+                    log_error("couldn't check an extension here", done);
+                }
+            }
+            log_error("couldn't read an extension's tags", self.tell_tags().await);
+            changed.await;
+        }
+    }
+
+    fn with_tags(&self) -> BTreeMap<(Arc<str>, Arc<str>), Package> {
+        let mut state = self.state();
+        let on = connectors::extensions(&state).into_iter();
+        let on = on.filter_map(|serving| match serving.source {
+            connectors::Source::Extension { id, mark } => {
+                let package = state.extensions.remove(&*id)?.package()?;
+                let has_some = !asks_in(&package.manifest).ok()?.tags.is_empty();
+                has_some.then_some(((id, mark), package))
+            }
+            _ => None,
+        });
+        on.collect()
+    }
+
+    async fn check(&self, id: &str, mark: &str, package: Package) -> Result<(), String> {
+        let (all, name) = (self.home().extensions(), name_of(id));
+        let cache = all.join(CACHE).join(name);
+        let ready = Ready {
+            root: all.join(CODE).join(name).join(mark),
+            data: cache.clone(),
+            cache,
+            node: self.0.launcher.node().await?,
+        };
+        ready.unpack(package).await?;
+        ready.run_for("MEH_CHECK", name, Environment::new()).await
+    }
+
+    pub async fn tell_tags(&self) -> Result<(), String> {
+        let all = self.with_tags().into_iter();
+        let all = all.map(|((id, _), package)| (id, package));
+        let cache = self.home().extensions().join(CACHE);
+        let reading = meh_telemetry::blocking(move || {
+            let mut tags = BTreeSet::new();
+            for (id, package) in all {
+                let listed = asks_in(&package.manifest)?.tags;
+                let said = match fs::read_to_string(cache.join(name_of(&id)).join(TAGS)) {
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+                    said => said.map_err(say)?,
+                };
+                let said = said.lines().map(str::trim);
+                let its = said.filter(|tag| listed.iter().any(|listed| listed == tag));
+                tags.extend(its.map(|tag| device_tag(&id, tag)));
+            }
+            Ok::<_, String>(tags)
+        });
+        let tags = reading.await.map_err(say)??;
+        self.set_info(|info| {
+            info.tags.retain(|tag| !is_from_an_extension(tag));
+            info.tags.extend(tags);
+        });
+        Ok(())
     }
 }
 
@@ -134,6 +276,10 @@ fn unpack(package: &Package, root: &Path) -> io::Result<()> {
     let program = package.program().map_err(io::Error::other)?;
     let partial = root.with_extension("partial");
     let _ = fs::remove_dir_all(&partial);
+    if let Some(servers) = package.files.get(SERVERS) {
+        fs::create_dir_all(&partial)?;
+        fs::write(partial.join(SERVERS), &**servers)?;
+    }
     for file in program.iter().flat_map(|program| program.files()) {
         let to = partial.join(file);
         fs::create_dir_all(to.parent().unwrap_or(&partial))?;
@@ -146,20 +292,36 @@ fn unpack(package: &Package, root: &Path) -> io::Result<()> {
     }
 }
 
+fn within(folder: &Path) -> io::Result<Vec<(String, PathBuf)>> {
+    match fs::read_dir(folder) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(vec![]),
+        entries => entries?
+            .map(|entry| {
+                let entry = entry?;
+                let name = entry.file_name().to_string_lossy().into_owned();
+                Ok((name, entry.path()))
+            })
+            .collect(),
+    }
+}
+
+fn to_clean_up(
+    folder: &Path,
+    stays: impl Fn(&str, &str) -> bool,
+) -> io::Result<Vec<(String, String)>> {
+    let mut all = vec![];
+    for (thread, folder) in within(folder)? {
+        for (name, data) in within(&folder)? {
+            if !stays(&thread, &name) && data.join(CLEAN_UP).exists() {
+                all.push((thread.clone(), name));
+            }
+        }
+    }
+    Ok(all)
+}
+
 fn keep_only(folder: &Path, stays: impl Fn(&str, &str) -> bool) -> io::Result<()> {
     let _only_one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
-    let within = |folder: &Path| -> io::Result<Vec<(String, PathBuf)>> {
-        match fs::read_dir(folder) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(vec![]),
-            entries => entries?
-                .map(|entry| {
-                    let entry = entry?;
-                    let name = entry.file_name().to_string_lossy().into_owned();
-                    Ok((name, entry.path()))
-                })
-                .collect(),
-        }
-    };
     for (outer, folder) in within(folder)? {
         let (stay, go): (Vec<_>, Vec<_>) = within(&folder)?
             .into_iter()
@@ -197,6 +359,7 @@ mod tests {
         unpack(&package, &root).unwrap();
         unpack(&package, &root).unwrap();
         assert_eq!(fs::read_to_string(root.join("a/server.mjs")).unwrap(), "1");
+        assert!(root.join(SERVERS).is_file());
         assert!(!all.join("elsewhere").exists());
         assert_eq!(fs::read_dir(all.join("toy")).unwrap().count(), 1);
     }

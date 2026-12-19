@@ -52,6 +52,8 @@ The code is one TypeScript file that can only import `"meh"`. There's nothing to
 | `panel.icon` | A name from [Lucide](https://lucide.dev/icons/) |
 | `screens` | A `name` and `icon`, for one whose program [opens panels](#a-live-screen) |
 | `may` | Its [scopes](#scopes). Leave it out if it needs none |
+| `needs` | `"mac"`, if it only works there. Its program then never starts on another system |
+| `tags` | Tags its program may [put on a device](#tags-on-devices), 8 at most, such as `["ready"]` |
 | `opens` | `"file"` or `"change"`, if it should open when one is clicked elsewhere in the app. `at` is then `{ file: "src/a.ts" }` or `{ change: "src/a.ts" }`. A file also has the `line` of the link that was clicked, if there is one: `{ file: "src/a.ts", line: 41 }`. Files and Changes come first while they're on |
 
 ## main.ts
@@ -183,9 +185,31 @@ It gets these as environment variables:
 | --- | --- |
 | `PLUGIN_ROOT` | The folder with its files. Don't write there |
 | `PLUGIN_DATA` | A folder for this thread, to keep things in. meh deletes it once the thread is archived |
+| `MEH_CACHE` | A folder that all threads on this device share, for what it downloads. meh deletes it once the extension is removed |
 | `MEH_SCREEN` | Where it can show [a live screen](#a-live-screen) |
+| `MEH_CHECK` | Set when meh only asks for [its tags](#tags-on-devices) |
+| `MEH_CLEAN_UP` | Set when meh only wants it to [clean up](#cleaning-up) |
 
 `node`, `npm` and `npx` are always there. meh brings its own.
+
+### Tags on devices
+
+A tag says that a device can do something, such as `ios-simulator:ready`. Agents see it in `device_list`, and can start a
+subthread on any device that has it. The extension's name goes in front by itself.
+
+1. List them in `plugin.json`: `"tags": ["ready"]`. Any other is ignored.
+2. meh starts the server with `MEH_CHECK` set, once on each device: when it's added, turned on or replaced, and when the
+   worker starts. There's no thread then, so no `MEH_SCREEN`.
+3. Write the tags that fit in a file called `tags` in `MEH_CACHE`, one on each line, and exit within a minute.
+
+Write that file again whenever the answer changes. meh reads it after each use of a tool. The tags are gone once the
+extension is turned off or removed.
+
+### Cleaning up
+
+meh deletes `PLUGIN_DATA`, and ends every program the server started. For anything else it leaves on the device, put an empty
+file called `clean-up` in `PLUGIN_DATA`. Before that folder goes, meh starts the server once more with `MEH_CLEAN_UP` set. It
+has a minute, and then has to exit.
 
 **A server isn't held back like `main.ts` is.** It runs as the person who installs it, and can do anything they can. They
 see that and the exact command before they agree.

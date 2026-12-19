@@ -154,10 +154,10 @@ async fn a_server_only_runs_for_a_thread_that_uses_it() {
         let listed = proxy.agent(&remote.desk, thread, "toy", "tools/list", json!({}));
         listed.await.unwrap()["tools"].as_array().unwrap().len()
     };
-    assert_eq!(tools(asks).await, 5);
+    assert_eq!(tools(asks).await, 6);
     let show = json!({"jpeg": "one", "title": "a"});
     let data = remote.calls(uses, "show", show).await.unwrap();
-    assert_eq!(tools(uses).await, 5);
+    assert_eq!(tools(uses).await, 6);
     let started = |thread: ThreadId| {
         let its = data.replace(&uses.to_string(), &thread.to_string());
         let all = std::fs::read_to_string(std::path::Path::new(&its).join("started"));
@@ -169,7 +169,7 @@ async fn a_server_only_runs_for_a_thread_that_uses_it() {
     assert!(!is_running(&asked[0]) && is_running(&started(uses)[0]));
 
     let later = remote.start("Three").await;
-    assert_eq!(tools(later).await, 5);
+    assert_eq!(tools(later).await, 6);
     assert!(started(later).is_empty());
 }
 
@@ -359,6 +359,102 @@ async fn what_an_extension_kept_goes_when_its_removed_and_only_then() {
     assert_eq!(remote.chosen(), Some(json!("acme/web")));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_needs_a_mac_only_brings_its_tools_there() {
+    let remote = remote().await;
+    remote.ready().await;
+    let needs = json!({"name": "toy", "extensions": {"tools.meh": {"needs": "mac"}}});
+    let toy = Package {
+        manifest: needs.to_string().into(),
+        ..package(include_str!("toy.mjs"))
+    };
+    change(&remote.app, [kept(Some(toy))]).await;
+    remote.has_heard_all().await;
+    let thread = remote.start("One").await;
+    let is_mac = cfg!(target_os = "macos");
+    remote.serves(thread, is_mac).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_can_tag_a_device_for_as_long_as_it_is_on() {
+    let remote = remote().await;
+    remote.ready().await;
+    tokio::spawn(remote.desk.clone().follow_extensions());
+    let its = json!({"name": "toy", "extensions": {"tools.meh": {"tags": ["ready"]}}});
+    let toy = Package {
+        manifest: its.to_string().into(),
+        ..package(include_str!("toy.mjs"))
+    };
+    let from_it = async || {
+        let tags = remote.net.gateway.index().workers[&remote.worker]
+            .tags
+            .clone();
+        let its = tags.into_iter().filter(|tag| tag.contains(':'));
+        its.collect::<Vec<_>>()
+    };
+    let is = |tags: &Vec<String>| *tags == ["toy:ready"];
+    change(&remote.app, [kept(Some(toy))]).await;
+    meh_testing::until(from_it, is).await;
+    let thread = remote.start("One").await;
+    let tools = Tools::new();
+    tools.connect(remote.desk.clone());
+    let about = json!({"tag": "toy:ready"});
+    let listed = soon(tools.run(thread, "device_list", about)).await.unwrap();
+    assert!(listed.contains("toy:ready"), "{listed}");
+
+    change(&remote.app, [turned(false)]).await;
+    meh_testing::until(from_it, Vec::is_empty).await;
+    change(&remote.app, [turned(true)]).await;
+    meh_testing::until(from_it, is).await;
+    remote.serves(thread, true).await;
+    remote.calls(thread, "untag", Value::Null).await.unwrap();
+    meh_testing::until(from_it, Vec::is_empty).await;
+
+    change(&remote.app, [turned(false)]).await;
+    remote.has_heard_all().await;
+    change(&remote.app, [turned(true)]).await;
+    meh_testing::until(from_it, is).await;
+    change(&remote.app, [kept(None)]).await;
+    meh_testing::until(from_it, Vec::is_empty).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_asks_to_cleans_up_once_its_data_goes() {
+    let remote = remote().await;
+    remote.ready().await;
+    change(&remote.app, [kept(Some(package(include_str!("toy.mjs"))))]).await;
+    let mut data = vec![];
+    for title in ["Archived", "Removed", "Never asks"] {
+        let thread = remote.start(title).await;
+        remote.serves(thread, true).await;
+        let show = json!({"jpeg": "one", "title": "a"});
+        let its = remote.calls(thread, "show", show).await.unwrap();
+        data.push((thread, PathBuf::from(its)));
+    }
+    let [(archived, first), (_, second), (_, third)] = data.try_into().unwrap();
+    let all = first.ancestors().nth(3).unwrap().to_owned();
+    let cleaned = || std::fs::read_to_string(all.join("cleaned")).unwrap_or_default();
+    std::fs::write(first.join("clean-up"), "").unwrap();
+    std::fs::write(second.join("clean-up"), "").unwrap();
+    remote.desk.tidy_extensions().await.unwrap();
+    assert_eq!(cleaned(), "");
+
+    let archive = json!({"do": "archive"});
+    let path = format!("/v1/threads/{archived}");
+    remote.app.post::<Value>(&path, &archive).await.unwrap();
+    remote.desk.tidy_extensions().await.unwrap();
+    assert_eq!(cleaned(), format!("{}\n", first.display()));
+    assert!(!first.exists() && second.exists() && all.join("cache/toy").is_dir());
+
+    change(&remote.app, [kept(None)]).await;
+    remote.has_heard_all().await;
+    remote.desk.tidy_extensions().await.unwrap();
+    let both = format!("{}\n{}\n", first.display(), second.display());
+    assert_eq!(cleaned(), both);
+    assert!(!second.exists() && !third.exists());
+    assert!(!all.join("cache/toy").exists());
+}
+
 struct Trial {
     remote: Remote,
     thread: ThreadId,
@@ -437,7 +533,7 @@ impl Trial {
         let listing = desk
             .proxy()
             .agent(desk, self.thread, "toy", "tools/list", json!({}));
-        assert_eq!(listing.await.unwrap()["tools"].as_array().unwrap().len(), 5);
+        assert_eq!(listing.await.unwrap()["tools"].as_array().unwrap().len(), 6);
     }
 
     async fn stops(&self, pid: &str) {

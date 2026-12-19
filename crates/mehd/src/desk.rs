@@ -124,6 +124,7 @@ struct Inner {
     refused: Mutex<Option<Refused>>,
     skills: skills::Skills,
     trials: Trials,
+    extensions_changed: Notify,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -308,6 +309,7 @@ impl Desk {
             refused: Mutex::default(),
             skills,
             trials,
+            extensions_changed: Notify::new(),
         };
         let desk = Self(Arc::new(inner));
         desk.show_branches();
@@ -954,6 +956,7 @@ impl Desk {
         let servers = self.all_servers();
         self.0.connectors.keep_only(&servers);
         self.0.proxy.end_replaced_extensions(self);
+        self.0.extensions_changed.notify_one();
         self.tell_connectors();
         self.describe_what_was_saved();
         if missing.is_empty() {

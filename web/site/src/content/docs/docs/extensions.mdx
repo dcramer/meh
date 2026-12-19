@@ -13,11 +13,15 @@ import Status from "../../../drawings/Status.astro";
 Two of the [panels](/docs/desktop/#the-panel) beside a conversation are extensions: **Changes** and **Files**. Turn one off
 in **Settings > Extensions** and it's gone from every thread, on all your computers.
 
-**More from meh** is below them. So far that's one: **Browser**, [a browser for your agents](#the-browser). You can watch it,
-use it, and sign in for them. **Add** lists its permissions first.
+**More from meh** is below them, with two you can add:
 
-It comes with mehd on your [gateway](/docs/gateway/) and [updates by itself](/docs/updates/), also with the app closed. One
-that wants to do more than you agreed to waits, with an arrow beside it. If you had an agent change one, it's yours, and stays as it is.
+- **Browser:** [a browser for your agents](#the-browser). You can watch it, use it, and sign in for them.
+- **iOS Simulator:** [an iPhone or iPad for your agents](#the-ios-simulator) to try apps on. It needs a Mac with Xcode.
+
+**Add** lists its permissions first.
+
+They come with mehd on your [gateway](/docs/gateway/) and [update by themselves](/docs/updates/), also with the app closed.
+One that wants to do more than you agreed to waits, with an arrow beside it. If you had an agent change one, it's yours, and stays as it is.
 
 ## The browser
 
@@ -42,6 +46,26 @@ something for the agent.
 
 A page's calendar, its colour picker and the menu of a right-click don't show yet, so type a date instead. The browser is
 only in the desktop app, not on your phone.
+
+## The iOS simulator
+
+Agents can run your app on a simulated iPhone or iPad with it, tap, type, swipe, and see what's on the screen. The phone
+gets a panel beside the conversation, and you can use it there too: click to tap, drag to swipe.
+
+- **It needs a Mac with Xcode,** and an iOS to simulate. If one is missing, the agent says which. The Mac doesn't have to be
+  the one you're at.
+- **A thread anywhere can use that Mac.** It's tagged `ios-simulator:ready`, so an agent on Linux can start a subthread there.
+- **Each thread has a phone of its own.** It never uses one of yours, and Xcode lists it with the thread's name. It's deleted
+  once the thread is archived.
+- **The first start takes most of a minute,** and a later one about 10 seconds.
+- **It makes room.** A phone takes gigabytes of memory, so there's at most one for each 8 GB, yours counted too. It's off
+  when the agent is done with it, or after 10 minutes without use, unless you're looking at it.
+- **Hold Alt and drag to zoom.** ⌘⇧H, or a drag up from the bottom, goes home.
+- **It downloads [idb](https://github.com/meta/idb),** a tool from Meta that taps and types, the first time it's used.
+- **It's a program that runs as you,** outside [the sandbox](#how-one-works) that panels have. What the phone shows can try to
+  trick your agent, as a web page can.
+
+The phone doesn't turn on its side yet.
 
 ## Making one
 
@@ -92,6 +116,6 @@ before you agree. For a service's tools, add a [connector](/docs/mcp/).
 | --- | --- |
 | **Add one from Git** | Yours or somebody else's, by its address. You see what it may do before you say yes |
 | **Commands** | In search and in a thread's menu |
-| **Phone simulators** | iOS and Android, watched and used like the browser |
+| **Android Emulator** | Watched and used like the iOS simulator |
 
 There won't be a store, and we won't review what other people write.

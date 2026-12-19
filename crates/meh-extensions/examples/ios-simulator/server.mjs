@@ -1,0 +1,901 @@
+import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { statfs } from "node:fs/promises";
+import { connect as connectHttp } from "node:http2";
+import { connect } from "node:net";
+import { homedir, tmpdir, totalmem } from "node:os";
+import { basename, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { promisify } from "node:util";
+
+const IDLE_MS = 10 * 60 * 1000;
+const ANSWERS_WITHIN_MS = 50_000;
+const SETTLES_WITHIN_MS = 2_500;
+const STARTS_WITHIN_MS = 700;
+const OPENS_WITHIN_MS = 3_000;
+const STILL_FOR_MS = 300;
+const DRAWS_WITHIN_MS = 10_000;
+const MENU_WITHIN_MS = 1_000;
+const HOLDS_FOR_S = 0.8;
+const COPIES_WITHIN_MS = 200;
+const FINGER_RESTS_AFTER_MS = 120;
+const MEMORY_FOR_EACH = 8 * 1024 ** 3;
+const DISK_TO_LEAVE = 10 * 1000 ** 3;
+const MOST_LINES = 150;
+const MOST_LETTERS = 200;
+const EDGE = 24;
+const WIDEST_SWITCH = 100;
+const SWITCH_FROM_RIGHT = 32;
+const END_OF_FIELD = 12;
+const FINGER = 44;
+const REFUSED = 3;
+const IDB = {
+  version: "1.8.0",
+  sha256: "0c6712efea15926e163160bce2295c02a01dd26b2e488089536e2f18028c4c3a",
+};
+
+const { PLUGIN_DATA: data, MEH_CACHE: cache, MEH_SCREEN, MEH_CHECK, MEH_CLEAN_UP } = process.env;
+const known = join(data, "phones.json");
+const idb = join(cache, `idb-${IDB.version}`);
+const companion = join(idb, "idb_companion");
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+const quietly = (asked) => asked?.catch(() => {});
+
+const run = promisify(execFile);
+const said = ({ stderr, message }) => stderr?.trim() || message;
+const env = { ...process.env, LC_ALL: "en_US.UTF-8" };
+const simctl = async (...args) => {
+  const asked = run("xcrun", ["simctl", ...args], { env, maxBuffer: 32 * 1024 * 1024 });
+  try {
+    return (await asked).stdout;
+  } catch (error) {
+    throw new Error(said(error));
+  }
+};
+const list = async (...what) => JSON.parse(await simctl("list", "-j", ...what));
+
+const putsUp = async (text) => {
+  const its = spawn("xcrun", ["simctl", "pbcopy", phone.id], { env, stdio: ["pipe", "ignore", "ignore"] });
+  its.stdin.end(text);
+  await once(its, "exit");
+};
+
+const systems = async () => {
+  try {
+    await run("xcode-select", ["-p"]);
+  } catch {
+    throw new Error("This Mac has no Xcode. It's in the App Store, and only the person can install it.");
+  }
+  let runtimes;
+  try {
+    ({ runtimes } = await list("runtimes"));
+  } catch (error) {
+    throw new Error(`Xcode's simulators don't work on this Mac: ${error.message}`);
+  }
+  const ios = runtimes.filter((it) => it.isAvailable && it.platform === "iOS");
+  if (!ios.length) {
+    throw new Error("Xcode has no iOS to simulate. `xcodebuild -downloadPlatform iOS` gets it, over 8 GB. Ask the person first.");
+  }
+  const byAge = (one, other) => one.version.localeCompare(other.version, undefined, { numeric: true });
+  return ios.sort(byAge).reverse();
+};
+
+if (MEH_CHECK) {
+  const isReady = await systems().then(
+    () => true,
+    () => false,
+  );
+  writeFileSync(join(cache, "tags"), isReady ? "ready\n" : "");
+  process.exit();
+}
+
+const phones = () => (existsSync(known) ? JSON.parse(readFileSync(known, "utf8")) : {});
+
+if (MEH_CLEAN_UP) {
+  for (const id of Object.values(phones()).filter(Boolean)) {
+    await quietly(simctl("shutdown", id));
+    await simctl("delete", id).catch(({ message }) => console.error(message));
+    rmSync(join(homedir(), "Library/Logs/CoreSimulator", id), { recursive: true, force: true });
+  }
+  process.exit();
+}
+
+const varint = (value) => {
+  const bytes = [];
+  let rest = BigInt(value);
+  for (; rest > 127n; rest >>= 7n) bytes.push(Number(rest & 127n) | 128);
+  return Buffer.from([...bytes, Number(rest)]);
+};
+const bytes = (field, its) => Buffer.concat([varint((field << 3) | 2), varint(its.length), its]);
+const message = (field, ...parts) => bytes(field, Buffer.concat(parts));
+const text = (field, its) => bytes(field, Buffer.from(its));
+const whole = (field, its) => Buffer.concat([varint(field << 3), varint(its)]);
+const double = (field, its) => {
+  const eight = Buffer.alloc(8);
+  eight.writeDoubleLE(its);
+  return Buffer.concat([varint((field << 3) | 1), eight]);
+};
+const point = (field, { x, y }) => message(field, double(1, x), double(2, y));
+
+const fieldsOf = (from) => {
+  const all = {};
+  let at = 0;
+  const number = () => {
+    let value = 0n;
+    for (let shift = 0n; ; shift += 7n) {
+      const byte = from[at++];
+      value |= BigInt(byte & 127) << shift;
+      if (byte < 128) return Number(value);
+    }
+  };
+  while (at < from.length) {
+    const key = number();
+    const kind = key & 7;
+    let value;
+    if (kind === 0) value = number();
+    else if (kind === 1) value = from.readDoubleLE((at += 8) - 8);
+    else if (kind === 2) {
+      const length = number();
+      value = from.subarray(at, (at += length));
+    } else if (kind === 5) value = from.readFloatLE((at += 4) - 4);
+    else throw new Error("idb said something odd");
+    all[key >> 3] = value;
+  }
+  return all;
+};
+
+const framed = (its) => {
+  const head = Buffer.alloc(5);
+  head.writeUInt32BE(its.length, 1);
+  return Buffer.concat([head, its]);
+};
+
+const asks = (link, method, hears = () => {}) => {
+  const stream = link.request({
+    ":method": "POST",
+    ":path": `/idb.CompanionService/${method}`,
+    "content-type": "application/grpc",
+    te: "trailers",
+  });
+  let waiting = Buffer.alloc(0);
+  let last = Buffer.alloc(0);
+  let status;
+  const reads = (headers) => {
+    if (headers["grpc-status"] === undefined) return;
+    status = { code: Number(headers["grpc-status"]), why: decodeURIComponent(headers["grpc-message"] ?? "") };
+  };
+  stream.on("response", reads).on("trailers", reads);
+  stream.on("data", (more) => {
+    waiting = Buffer.concat([waiting, more]);
+    while (waiting.length >= 5 && waiting.length >= 5 + waiting.readUInt32BE(1)) {
+      const end = 5 + waiting.readUInt32BE(1);
+      last = waiting.subarray(5, end);
+      waiting = waiting.subarray(end);
+      hears(last);
+    }
+  });
+  const answer = new Promise((done, failed) => {
+    stream.once("error", failed);
+    stream.once("close", () => {
+      if (status?.code === 0) done(last);
+      else failed(Object.assign(new Error(status?.why || "idb stopped answering"), { code: status?.code }));
+    });
+  });
+  quietly(answer);
+  return { answer, send: (its) => stream.write(framed(its)), end: () => stream.end(), stop: () => stream.close() };
+};
+
+const ask = (method, ...parts) => {
+  const asked = asks(phone.link, method);
+  asked.send(Buffer.concat(parts));
+  asked.end();
+  return asked.answer;
+};
+
+let phone;
+let calls = 0;
+let lastUsed = Date.now();
+let shown = "[]";
+
+const screen = connect(MEH_SCREEN);
+const show = (its) => screen.write(`${JSON.stringify(its)}\n`);
+screen.on("error", () => {});
+const tell = () => {
+  const open = phone ? [{ id: phone.id, title: phone.name, about: phone.system }] : [];
+  const now = JSON.stringify(open);
+  if (now === shown) return;
+  shown = now;
+  show({ open });
+};
+
+let line = Promise.resolve();
+const inTurn = (does) => {
+  const done = line.then(does);
+  line = quietly(done);
+  return done;
+};
+
+const DOWN = whole(2, 0);
+const UP = whole(2, 1);
+const touch = (at, which) => message(1, message(1, message(1, point(1, at))), which);
+const key = (code, which) => message(1, message(1, message(3, whole(1, code))), which);
+const button = (code, which) => message(1, message(1, message(2, whole(1, code))), which);
+const BUTTONS = { home: 1, lock: 2 };
+
+let finger;
+const lift = async () => {
+  if (!finger) return;
+  const { hid, at } = finger;
+  finger = undefined;
+  hid.send(touch(at, UP));
+  hid.end();
+  await hid.answer;
+};
+const put = (at) => {
+  finger = { hid: asks(phone.link, "hid"), at };
+  finger.hid.send(touch(at, DOWN));
+};
+const move = (at) => {
+  if (!finger) return;
+  finger.at = at;
+  finger.hid.send(touch(at, DOWN));
+};
+
+const does = async (...events) => {
+  await lift();
+  const hid = asks(phone.link, "hid");
+  events.forEach(hid.send);
+  hid.end();
+  await hid.answer;
+};
+const pressed = (which) => [button(BUTTONS[which], DOWN), button(BUTTONS[which], UP)];
+const HOME = pressed("home");
+const press = (which) => does(...pressed(which));
+
+const CODES = {
+  Enter: 40,
+  Escape: 41,
+  Backspace: 42,
+  Tab: 43,
+  " ": 44,
+  Home: 74,
+  PageUp: 75,
+  Delete: 76,
+  End: 77,
+  PageDown: 78,
+  ArrowRight: 79,
+  ArrowLeft: 80,
+  ArrowDown: 81,
+  ArrowUp: 82,
+};
+const HELD = { ctrl: 224, shift: 225, alt: 226, meta: 227 };
+const codeOf = (name) => {
+  if (CODES[name]) return CODES[name];
+  if (/^[a-z]$/i.test(name)) return name.toLowerCase().charCodeAt(0) - 93;
+  if (/^[0-9]$/.test(name)) return name === "0" ? 39 : Number(name) + 29;
+  return undefined;
+};
+const chord = (name, held = []) => {
+  const all = [...held.map((one) => HELD[one]), codeOf(name)];
+  return [...all.map((code) => key(code, DOWN)), ...all.reverse().map((code) => key(code, UP))];
+};
+const holds = (at, seconds) => [touch(at, DOWN), message(3, double(1, seconds)), touch(at, UP)];
+
+const endOfField = async () => {
+  const all = await elements();
+  const field = all.find(({ isTyping }) => isTyping);
+  if (!field) return phone.touched;
+  const isInside = ({ kind, x, y }) => kind === "Button" && x > field.x && x < field.right && y > field.top && y < field.low;
+  const beside = all.filter(isInside).map(({ x }) => x - FINGER);
+  return { x: Math.max(field.left, Math.min(field.right - END_OF_FIELD, ...beside)), y: Math.max(field.y, field.low - END_OF_FIELD) };
+};
+const findsPaste = async () => {
+  for (const by = Date.now() + MENU_WITHIN_MS; Date.now() < by; await pause(100)) {
+    const its = (await elements()).find(({ label, isInMenu }) => isInMenu && label === "Paste");
+    if (its) return its;
+  }
+  return undefined;
+};
+const pastes = async (its) => {
+  await putsUp(its);
+  const at = await endOfField();
+  for (let holding = 0; at && holding < 3; holding += 1) {
+    await does(...holds(at, HOLDS_FOR_S));
+    const paste = await findsPaste();
+    if (paste) return does(touch(paste, DOWN), touch(paste, UP));
+  }
+  throw new Error("The phone's keyboard can't type all of that, and it offered no Paste there. Nothing was typed. Tap a field first, or leave out emoji and the like.");
+};
+const types = async (its) => {
+  try {
+    await does(message(9, text(1, its)));
+  } catch (error) {
+    if (error.code !== REFUSED) throw error;
+    await pastes(its);
+  }
+};
+
+let typing;
+const typesSoon = (its) => {
+  if (typing) {
+    typing.push(its);
+    return;
+  }
+  const all = [its];
+  typing = all;
+  const done = inTurn(async () => {
+    if (typing === all) typing = undefined;
+    const joined = all.reduce((parts, part) => {
+      const last = parts.at(-1);
+      return typeof last === typeof part ? [...parts.slice(0, -1), last.concat(part)] : [...parts, part];
+    }, []);
+    for (const part of joined) await (typeof part === "string" ? types(part) : does(...part));
+  });
+  quietly(done);
+};
+
+const pinch = (from, to) => {
+  const center = { x: phone.width / 2, y: phone.height / 2 };
+  const far = ({ x, y }) => Math.max(20, Math.hypot(x - center.x, y - center.y));
+  const scale = Math.min(5, Math.max(0.2, far(to) / far(from)));
+  return does(message(4, point(1, center), double(2, scale), double(3, 0.4), double(4, Math.min(far(from), 150))));
+};
+
+const inside = ({ x, y }) => ({
+  x: Math.min(phone.width * 0.9, Math.max(phone.width * 0.1, x)),
+  y: Math.min(phone.height * 0.85, Math.max(phone.height * 0.15, y)),
+});
+
+let gesture;
+let resting;
+const uses = {
+  mouse: async ({ is, x, y, button: which, held }) => {
+    const at = { x, y };
+    if (is === "down") {
+      if (which !== "left") return;
+      await lift();
+      phone.touched = at;
+      if (held.alt) gesture = { from: at, ends: pinch };
+      else if (y > phone.height - EDGE) gesture = { from: at, ends: goesHome };
+      else put(at);
+    } else if (is === "moved") {
+      move(at);
+    } else if (gesture) {
+      const { from, ends } = gesture;
+      gesture = undefined;
+      await ends(from, at);
+    } else {
+      if (finger) finger.at = at;
+      await lift();
+    }
+  },
+  wheel: async ({ x, y, dx, dy }) => {
+    clearTimeout(resting);
+    if (!finger?.isWheel) {
+      await lift();
+      put(inside({ x, y }));
+      finger.isWheel = true;
+    }
+    const to = { x: finger.at.x - dx, y: finger.at.y - dy };
+    const at = inside(to);
+    move(at);
+    if (at.x !== to.x || at.y !== to.y) return lift();
+    resting = setTimeout(() => inTurn(lift), FINGER_RESTS_AFTER_MS);
+  },
+  text: ({ text: its }) => (/[\n\t]/.test(its) ? pastes(its) : types(its)),
+  copy: async ({ cut }) => {
+    let copied = "";
+    try {
+      await putsUp("");
+      await does(...chord(cut ? "x" : "c", ["meta"]));
+      await pause(COPIES_WITHIN_MS);
+      copied = await simctl("pbpaste", phone.id);
+    } finally {
+      show({ screen: phone.id, copied });
+    }
+  },
+};
+const keyed = ({ key: name, text: its, held }) => {
+  const more = ["shift", "alt"].filter((one) => held[one]);
+  if (held.ctrl || held.meta) {
+    if (held.shift && name.toLowerCase() === "h") return HOME;
+    return codeOf(name) && chord(name, ["meta", ...more]);
+  }
+  return CODES[name] ? chord(name, more) : its;
+};
+const goesHome = async (from, to) => {
+  if (from.y - to.y > EDGE) return press("home");
+  await does(touch(from, DOWN), touch(from, UP));
+};
+
+const turns = (isWide) => {
+  if (isWide === phone.width > phone.height) return;
+  [phone.width, phone.height] = [phone.height, phone.width];
+};
+const SIZE_OF_JPEG = Buffer.from([0xff, 0xc0]);
+const sends = () => {
+  const { picture, sent } = phone;
+  if (!phone.wantsNext || !picture || (sent && picture.equals(sent))) return;
+  const size = picture.indexOf(SIZE_OF_JPEG);
+  if (size > 0) turns(picture.readUInt16BE(size + 7) > picture.readUInt16BE(size + 5));
+  const { width, height } = phone;
+  phone.sent = picture;
+  phone.wantsNext = false;
+  show({ screen: phone.id, picture: picture.toString("base64"), width, height });
+};
+
+const END_OF_JPEG = Buffer.from([0xff, 0xd9]);
+const START_OF_JPEG = Buffer.from([0xff, 0xd8, 0xff]);
+const watches = (its) => {
+  let waiting = Buffer.alloc(0);
+  its.wantsNext = true;
+  its.sent = undefined;
+  const hears = (told) => {
+    const { 2: payload } = fieldsOf(told);
+    const { 2: more } = payload ? fieldsOf(payload) : {};
+    if (!more) return;
+    waiting = Buffer.concat([waiting, more]);
+    for (;;) {
+      const start = waiting.indexOf(START_OF_JPEG);
+      const end = start < 0 ? -1 : waiting.indexOf(END_OF_JPEG, start);
+      if (end < 0) break;
+      its.picture = waiting.subarray(start, end + 2);
+      waiting = waiting.subarray(end + 2);
+    }
+    if (phone === its) sends();
+  };
+  const stream = asks(its.link, "video_stream", hears);
+  its.stream = stream;
+  stream.send(message(1, whole(2, 30), whole(3, 2), double(4, 0.7), double(5, 0.5)));
+  const again = async () => {
+    if (its.stream !== stream) return;
+    its.stream = undefined;
+    await pause(1000);
+    if (phone === its && its.isWatched && !its.stream) watches(its);
+  };
+  stream.answer.then(again, again);
+};
+const looksAway = (its) => {
+  const stream = its.stream;
+  its.stream = undefined;
+  if (!stream) return;
+  stream.send(message(2));
+  stream.end();
+};
+
+createInterface({ input: screen }).on("line", (told) => {
+  const { do: what, screen: which, ...about } = JSON.parse(told);
+  lastUsed = Date.now();
+  if (!phone || phone.id !== which) {
+    if (what === "copy") show({ screen: which, copied: "" });
+    return;
+  }
+  if (what === "watch" || what === "unwatch") {
+    phone.isWatched = what === "watch";
+    if (!phone.isReady) return;
+    if (phone.isWatched && !phone.stream) watches(phone);
+    else if (!phone.isWatched) looksAway(phone);
+  } else if (what === "next") {
+    phone.wantsNext = true;
+    sends();
+  } else if (phone.isReady && what === "key") {
+    const its = keyed(about);
+    if (its) typesSoon(its);
+  } else if (phone.isReady && uses[what]) {
+    typing = undefined;
+    quietly(inTurn(() => phone && uses[what](about)));
+  }
+});
+
+const takesPicture = async (its) => {
+  const answer = fieldsOf(await ask("screenshot", whole(1, 1), double(2, its.quality), double(4, its.scale)));
+  const { 1: width, 2: height } = answer[4] ? fieldsOf(answer[4]) : {};
+  if (phone.isReady && width) turns(width > height);
+  return { jpeg: answer[1], width, height, scale: answer[5] };
+};
+
+const glimpses = async () => (await takesPicture({ quality: 0.5, scale: 0.2 })).jpeg;
+const settles = async (before, startsWithin = STARTS_WITHIN_MS) => {
+  const from = Date.now();
+  let last = before ?? (await glimpses());
+  let since = from;
+  let hasBegun = !before;
+  while (Date.now() - from < startsWithin + SETTLES_WITHIN_MS) {
+    const now = await glimpses();
+    if (!last.equals(now)) {
+      hasBegun = true;
+      last = now;
+      since = Date.now();
+    } else if (Date.now() - since > (hasBegun ? STILL_FOR_MS : startsWithin)) return;
+  }
+};
+
+const LEGACY = whole(3, 0);
+const WITH_WEB_PAGES = whole(8, 3);
+const reads = async (...how) => {
+  const { 1: json } = fieldsOf(await ask("accessibility_info", LEGACY, ...how));
+  return JSON.parse(json?.toString() || "[]").map((it) => ({ ...it, traits: it.traits ?? [] }));
+};
+const KINDS = { Toggle: "CheckBox", Header: "Heading", TextEntry: "TextField" };
+const isNamed = ({ AXLabel, AXValue }) => AXLabel || AXValue;
+const inPages = (all) =>
+  all
+    .filter((it) => isNamed(it) && it.traits.includes("WebContent"))
+    .filter(({ AXLabel, traits, frame }, at, page) => {
+      const before = page[at - 1];
+      const repeats = before && traits.includes("StaticText") && [before.AXLabel, before.AXValue].includes(AXLabel);
+      return !repeats || frame.y > before.frame.y + before.frame.height || frame.x > before.frame.x + before.frame.width;
+    })
+    .map((it) => {
+      const known = it.traits.find((trait) => KINDS[trait]);
+      const kind = KINDS[known] ?? (it.type.startsWith("Web") ? "Group" : it.type);
+      return { ...it, type: kind, AXValue: known === "Header" ? "" : it.AXValue, enabled: !it.traits.includes("NotEnabled") };
+    });
+
+const elements = async () => {
+  const [all, more] = await Promise.all([reads(), reads(WITH_WEB_PAGES).catch(() => [])]);
+  const isKey = ({ traits }) => traits.includes("KeyboardKey") || traits.includes("AutoCorrectCandidate");
+  const bottom = Math.min(phone.height, ...all.filter(isKey).map(({ frame }) => frame.y));
+  const isTypedIn = ({ traits }) => traits.includes("IsEditing");
+  const isInApp = all.some(isTypedIn);
+  const isThere = (it) => isNamed(it) && it.type !== "Application" && !isKey(it);
+  return [...all, ...inPages(more)]
+    .filter(isThere)
+    .map(({ AXLabel, AXValue, type, enabled, traits, frame }) => {
+      const left = Math.max(0, frame.x);
+      const right = Math.min(phone.width, frame.x + frame.width);
+      const top = Math.max(0, frame.y);
+      const low = Math.min(bottom, frame.y + frame.height);
+      const isWideSwitch = traits.includes("Toggle") && !traits.includes("WebContent") && right - left > WIDEST_SWITCH;
+      return {
+        label: AXLabel ?? "",
+        value: AXValue ?? "",
+        kind: type ?? "",
+        isOff: enabled === false,
+        isTyping: isTypedIn({ traits }) && !(isInApp && traits.includes("WebContent")),
+        isInMenu: traits.includes("MenuItem"),
+        x: Math.round(isWideSwitch ? right - SWITCH_FROM_RIGHT : (left + right) / 2),
+        y: Math.round((top + low) / 2),
+        left,
+        right,
+        top,
+        low,
+      };
+    })
+    .filter(({ left, right, top, low }) => left < right && top < low);
+};
+
+const short = (its) => JSON.stringify(its.length > MOST_LETTERS ? `${its.slice(0, MOST_LETTERS)}…` : its);
+const inWords = ({ label, value, kind, isOff, isTyping, x, y }) =>
+  `${kind} ${short(label)}${value && value !== label ? ` = ${short(value)}` : ""} at ${x},${y}${isOff ? ", off" : ""}${isTyping ? ", has the keyboard" : ""}`;
+
+const describes = async () => {
+  const all = await elements();
+  if (!all.length) return "Nothing on the screen says what it is. Ask for a picture.";
+  const more = all.length - MOST_LINES;
+  return [...all.slice(0, MOST_LINES).map(inWords), ...(more > 0 ? [`And ${more} more.`] : [])].join("\n");
+};
+const acts = async (does) => {
+  const before = await glimpses();
+  await does();
+  await settles(before);
+  return describes();
+};
+const opens = async (does) => {
+  const before = await glimpses();
+  await does();
+  const by = Date.now() + DRAWS_WITHIN_MS;
+  await settles(before, OPENS_WITHIN_MS);
+  while (!(await elements()).length && Date.now() < by) await settles();
+  return describes();
+};
+
+const finds = async (label) => {
+  const all = await elements();
+  const wanted = label.toLowerCase();
+  const named = all.map((it) => ({ ...it, name: (it.label || it.value).toLowerCase() }));
+  const exact = named.filter(({ name }) => name === wanted);
+  const found = exact.length ? exact : named.filter(({ name }) => name.includes(wanted));
+  const places = new Set(found.map(({ x, y }) => `${x},${y}`));
+  if (places.size === 1) return found[0];
+  if (!found.length) throw new Error(`Nothing is called ${JSON.stringify(label)}. There is:\n${all.slice(0, MOST_LINES).map(inWords).join("\n")}`);
+  throw new Error(`${found.length} fit ${JSON.stringify(label)}. Tap one by its place:\n${found.map(inWords).join("\n")}`);
+};
+
+const fetchesIdb = async () => {
+  if (existsSync(companion)) return;
+  if (process.arch !== "arm64") throw new Error("This needs a Mac with Apple silicon.");
+  const url = `https://github.com/facebook/idb/releases/download/v${IDB.version}/idb-companion.macos-arm64.tar.gz`;
+  const answer = await fetch(url).catch(() => undefined);
+  if (!answer?.ok) throw new Error(`idb, which taps and types on the phone, couldn't be downloaded from ${url}`);
+  const its = Buffer.from(await answer.arrayBuffer());
+  if (createHash("sha256").update(its).digest("hex") !== IDB.sha256) throw new Error("The idb that was downloaded isn't the one this was made for.");
+  const partial = mkdtempSync(join(cache, "partial-"));
+  try {
+    writeFileSync(join(partial, "idb.tar.gz"), its);
+    mkdirSync(join(partial, "idb"));
+    await run("tar", ["-xzf", join(partial, "idb.tar.gz"), "-C", join(partial, "idb")]);
+    if (!existsSync(companion)) renameSync(join(partial, "idb"), idb);
+  } finally {
+    rmSync(partial, { recursive: true, force: true });
+  }
+};
+
+const areOn = async () => {
+  const { devices } = await list("devices", "booted");
+  return Object.values(devices).flat().filter(({ state }) => state !== "Shutdown");
+};
+const turnsOffLeftovers = async () => {
+  const own = Object.values(phones());
+  for (const { udid } of await areOn()) if (own.includes(udid)) await quietly(simctl("shutdown", udid));
+};
+const hasRoom = async () => {
+  await turnsOffLeftovers();
+  const on = await areOn();
+  const most = Math.max(1, Math.floor(totalmem() / MEMORY_FOR_EACH));
+  if (on.length >= most) {
+    const names = on.map(({ name }) => name).join(", ");
+    throw new Error(`${on.length} simulators are on, and this Mac has memory for ${most}: ${names}. Wait until one is closed. Never close one that isn't yours.`);
+  }
+  const { bavail, bsize } = await statfs(homedir());
+  if (bavail * bsize < DISK_TO_LEAVE) throw new Error("This Mac has less than 10 GB of disk left, and a phone takes 3.");
+};
+
+const picks = (all, wanted) => {
+  const [{ supportedDeviceTypes: types }] = all;
+  if (wanted) {
+    const system = all.find((it) => it.supportedDeviceTypes.some(({ name }) => name.toLowerCase() === wanted.toLowerCase()));
+    const type = system?.supportedDeviceTypes.find(({ name }) => name.toLowerCase() === wanted.toLowerCase());
+    if (type) return { system, type };
+    throw new Error(`There's no ${wanted}. There is: ${types.map(({ name }) => name).join(", ")}`);
+  }
+  const newest = (name) => Number(/^iPhone (\d+) Pro$/.exec(name)?.[1] ?? 0);
+  const type = types.reduce((best, it) => (newest(it.name) > newest(best.name) ? it : best));
+  return { system: all[0], type };
+};
+
+const makes = async ({ system, type }) => {
+  const all = phones();
+  const kept = all[`${type.name}, ${system.version}`];
+  const { devices } = await list("devices");
+  if (kept && Object.values(devices).flat().some(({ udid }) => udid === kept)) return kept;
+  writeFileSync(join(data, "clean-up"), "");
+  const thread = basename(process.cwd()).slice(0, 40);
+  const id = (await simctl("create", `${type.name} (meh, ${thread})`, type.identifier, system.identifier)).trim();
+  writeFileSync(known, JSON.stringify({ ...all, [`${type.name}, ${system.version}`]: id }));
+  return id;
+};
+
+const firstLine = async (its, name) => {
+  let told = "";
+  its.stderr.on("data", (more) => (told = `${told}${more}`.slice(-2000)));
+  const lines = createInterface({ input: its.stdout });
+  const over = once(its, "exit").then(() => {
+    throw new Error(`${name} didn't start. ${told.trim().split("\n").slice(-3).join("\n")}`);
+  });
+  quietly(over);
+  await Promise.race([once(lines, "line"), over]);
+};
+
+const starts = async (wanted) => {
+  const all = await systems();
+  writeFileSync(join(cache, "tags"), "ready\n");
+  const { system, type } = picks(all, wanted);
+  if (phone?.name === type.name) return;
+  await closes();
+  await Promise.all([fetchesIdb(), hasRoom()]);
+  const id = await makes({ system, type });
+  const its = { id, name: type.name, system: `iOS ${system.version}`, wantsNext: true };
+  phone = its;
+  tell();
+  const stdio = ["ignore", "pipe", "pipe"];
+  its.boots = spawn(companion, ["--boot", id, "--headless", "1"], { stdio });
+  its.isOff = new Promise((done) => its.boots.once("exit", done).once("error", done)).then(() => gone(its));
+  try {
+    await firstLine(its.boots, "The phone");
+    its.folder = mkdtempSync(join(tmpdir(), "meh-ios-"));
+    const at = join(its.folder, "idb");
+    its.serves = spawn(companion, ["--udid", id, "--grpc-domain-sock", at], { stdio });
+    its.serves.once("exit", () => gone(its)).once("error", () => gone(its));
+    await firstLine(its.serves, "idb");
+    its.link = connectHttp("http://localhost", { createConnection: () => connect(at) });
+    its.link.on("error", () => gone(its));
+    const { width, height, scale } = await takesPicture({ quality: 0.5, scale: 0.2 });
+    if (!width || !scale) throw new Error("idb doesn't know how large the screen is");
+    its.width = Math.round(width / scale);
+    its.height = Math.round(height / scale);
+    its.scale = scale;
+  } catch (error) {
+    gone(its);
+    throw error;
+  }
+  its.isReady = true;
+  if (its.isWatched) watches(its);
+};
+
+const gone = (its) => {
+  its.link?.destroy();
+  its.serves?.kill();
+  its.boots.kill();
+  if (its.folder) rmSync(its.folder, { recursive: true, force: true });
+  if (phone !== its) return;
+  phone = undefined;
+  finger = undefined;
+  gesture = undefined;
+  tell();
+};
+
+const closes = async () => {
+  const its = phone;
+  if (!its) return false;
+  gone(its);
+  await its.isOff;
+  return true;
+};
+
+let starting;
+const isReady = async () => {
+  if (!starting) {
+    if (phone) return;
+    throw new Error("No phone is open. Use open first.");
+  }
+  const isSlow = Symbol("slow");
+  const which = await Promise.race([starting, pause(ANSWERS_WITHIN_MS).then(() => isSlow)]);
+  if (which === isSlow) throw new Error("It's still starting, which takes about a minute the first time. Call this again.");
+};
+
+const place = (at) => {
+  if (at.x < 0 || at.y < 0 || at.x >= phone.width || at.y >= phone.height) {
+    throw new Error(`The screen is ${phone.width} by ${phone.height}, and ${at.x},${at.y} isn't on it.`);
+  }
+  return at;
+};
+
+const number = { type: "number" };
+const its = (description, properties, required = []) => ({
+  description,
+  inputSchema: { type: "object", properties, required, additionalProperties: false },
+});
+const tools = {
+  open: {
+    ...its(
+      "Start a simulated iPhone or iPad of your own, which the person can watch and use too. Call this first. It has the ID for xcodebuild and `xcrun simctl`. Takes up to a minute",
+      { model: { type: "string", description: "Such as iPhone 17 Pro or iPad Air 11-inch (M3). Defaults to the newest iPhone Pro" } },
+    ),
+    does: async ({ model }) => {
+      starting ??= starts(model).finally(() => (starting = undefined));
+      await isReady();
+      const { name, system, id, width, height } = phone;
+      return `${name} with ${system} is on. Its screen is ${width} by ${height} points, and places are counted in those.\nIts ID is ${id}. Build for it with xcodebuild -destination 'id=${id}', then use run.`;
+    },
+  },
+  run: {
+    ...its("Install an app that was built for the simulator and start it, or open an address or a link into an app", {
+      app: { type: "string", description: "Path of the .app folder" },
+      url: { type: "string", description: "Such as https://example.com or myapp://item/1" },
+    }),
+    does: async ({ app, url }) => {
+      if (!app === !url) throw new Error("Give an app or a url.");
+      if (url) return opens(() => simctl("openurl", phone.id, url));
+      const folder = resolve(app);
+      await simctl("install", phone.id, folder);
+      const asked = run("plutil", ["-extract", "CFBundleIdentifier", "raw", join(folder, "Info.plist")]);
+      const { stdout } = await asked.catch((error) => Promise.reject(new Error(said(error))));
+      return opens(() => simctl("launch", "--terminate-running-process", phone.id, stdout.trim()));
+    },
+  },
+  look: {
+    ...its("What's on the phone's screen now: each thing's name, value and place", {
+      picture: { type: "boolean", description: "A picture instead, for how it looks" },
+    }),
+    does: async ({ picture }) => {
+      await settles();
+      if (!picture) return describes();
+      const { jpeg } = await takesPicture({ quality: 0.8, scale: 1 / phone.scale });
+      return { type: "image", data: jpeg.toString("base64"), mimeType: "image/jpeg" };
+    },
+  },
+  tap: {
+    ...its("Tap something by its name or place. Says what's on the screen after", {
+      name: { type: "string", description: "As look has it" },
+      x: number,
+      y: number,
+      times: { type: "integer", minimum: 1, maximum: 3, description: "2 for a double tap" },
+      seconds: { type: "number", minimum: 0, maximum: 10, description: "To hold it that long" },
+    }),
+    does: async ({ name, x, y, times = 1, seconds = 0 }) => {
+      const at = name === undefined ? place({ x, y }) : place(await finds(name));
+      if (typeof at.x !== "number" || typeof at.y !== "number") throw new Error("Give a name, or x and y.");
+      phone.touched = at;
+      const once = seconds ? holds(at, seconds) : [touch(at, DOWN), touch(at, UP)];
+      const one = [...once, message(3, double(1, 0.05))];
+      return acts(() => inTurn(() => does(...Array(times).fill(one).flat())));
+    },
+  },
+  type: {
+    ...its("Type into what has the keyboard, or press a key. Tap a field first. Says what's on the screen after", {
+      text: { type: "string" },
+      key: { enum: Object.keys(CODES).filter((name) => name !== " ") },
+    }),
+    does: async ({ text: words, key: name }) => {
+      if (!words && !name) throw new Error("Give text or a key.");
+      return acts(async () => {
+        if (words) await inTurn(() => types(words));
+        if (name) await inTurn(() => does(...chord(name)));
+      });
+    },
+  },
+  swipe: {
+    ...its(
+      "Move one finger from one place to another. To see further down a page, go up with it. Says what's on the screen after",
+      { from_x: number, from_y: number, to_x: number, to_y: number, seconds: { type: "number", minimum: 0.05, maximum: 5 } },
+      ["from_x", "from_y", "to_x", "to_y"],
+    ),
+    does: async ({ from_x, from_y, to_x, to_y, seconds = 0.3 }) => {
+      const from = place({ x: from_x, y: from_y });
+      const to = place({ x: to_x, y: to_y });
+      return acts(() => inTurn(() => does(message(2, point(1, from), point(2, to), double(5, 5), double(6, seconds)))));
+    },
+  },
+  press: {
+    ...its("Press a button of the phone. Says what's on the screen after", { button: { enum: Object.keys(BUTTONS) } }, ["button"]),
+    does: ({ button: which }) => acts(() => inTurn(() => press(which))),
+  },
+  close: {
+    ...its("Turn the phone off once you're done, since it takes gigabytes of memory. What's on it stays", {}),
+    does: async () => {
+      await quietly(starting);
+      return (await closes()) ? "It's off." : "No phone was open.";
+    },
+  },
+};
+
+const needsOne = (name) => name !== "open" && name !== "close";
+const methods = {
+  initialize: ({ protocolVersion }) => ({
+    protocolVersion,
+    capabilities: { tools: {} },
+    serverInfo: { name: "ios-simulator", version: "1.0.0" },
+  }),
+  ping: () => ({}),
+  "tools/list": () => ({
+    tools: Object.entries(tools).map(([name, { description, inputSchema }]) => ({ name, description, inputSchema })),
+  }),
+  "tools/call": async ({ name, arguments: about = {} }) => {
+    calls += 1;
+    try {
+      if (!Object.hasOwn(tools, name)) throw new Error(`There's no tool called ${name}.`);
+      if (needsOne(name)) await isReady();
+      const answer = await tools[name].does(about);
+      return { content: [typeof answer === "string" ? { type: "text", text: answer } : answer] };
+    } catch (error) {
+      return { content: [{ type: "text", text: error.message }], isError: true };
+    } finally {
+      calls -= 1;
+      lastUsed = Date.now();
+    }
+  },
+};
+
+const end = () => {
+  if (phone) gone(phone);
+  process.exit();
+};
+for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) process.once(signal, end);
+
+createInterface({ input: process.stdin })
+  .on("line", async (told) => {
+    const { id, method, params = {} } = JSON.parse(told);
+    if (id === undefined) return;
+    const answer = methods[method]
+      ? { result: await methods[method](params) }
+      : { error: { code: -32601, message: `There's no ${method}` } };
+    process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, ...answer })}\n`);
+  })
+  .on("close", end);
+
+setInterval(() => {
+  if (!phone?.isWatched && !calls && !starting && Date.now() - lastUsed > IDLE_MS) end();
+}, 30_000);

@@ -17,6 +17,7 @@ const OWN: &str = "own:";
 const LONGEST_NAME: usize = 40;
 const LARGEST_NOTE: usize = 1024;
 const MOST_NOTES: usize = 16;
+const MOST_TAGS: usize = 8;
 
 pub type Notes = BTreeMap<String, Value>;
 
@@ -110,16 +111,49 @@ impl May {
     }
 }
 
-pub fn may_in(manifest: &str) -> Result<May, String> {
-    #[derive(Deserialize)]
-    struct Meh {
-        #[serde(default)]
-        may: May,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Needs {
+    Mac,
+}
+
+impl Needs {
+    pub fn named(name: &str) -> Option<Self> {
+        [Self::Mac].into_iter().find(|it| it.tag() == name)
     }
+
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::Mac => "mac",
+        }
+    }
+
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Mac => "Needs a Mac",
+        }
+    }
+
+    pub fn are_met_here(self) -> bool {
+        match self {
+            Self::Mac => cfg!(target_os = "macos"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Asks {
+    pub may: May,
+    pub needs: Option<Needs>,
+    pub tags: Vec<String>,
+}
+
+pub fn asks_in(manifest: &str) -> Result<Asks, String> {
     #[derive(Deserialize)]
     struct Clients {
         #[serde(rename = "tools.meh")]
-        meh: Meh,
+        meh: Asks,
     }
     #[derive(Deserialize)]
     struct Manifest {
@@ -127,7 +161,27 @@ pub fn may_in(manifest: &str) -> Result<May, String> {
     }
     let it: Manifest = serde_json::from_str(manifest)
         .map_err(|error| format!("{MANIFEST} can't be read: {error}"))?;
-    Ok(it.extensions.meh.may)
+    let asks = it.extensions.meh;
+    if asks.tags.len() > MOST_TAGS {
+        return Err(format!("{MANIFEST}: it can have {MOST_TAGS} tags at most"));
+    }
+    if let Some(tag) = asks.tags.iter().find(|tag| !is_name(tag)) {
+        let why = "a tag can only have lowercase letters, digits and hyphens";
+        return Err(format!("{MANIFEST}: {tag:?} can't be a tag: {why}"));
+    }
+    Ok(asks)
+}
+
+pub fn device_tag(id: &str, tag: &str) -> String {
+    format!("{}:{tag}", name_of(id))
+}
+
+pub fn is_from_an_extension(tag: &str) -> bool {
+    tag.contains(':')
+}
+
+pub fn may_in(manifest: &str) -> Result<May, String> {
+    Ok(asks_in(manifest)?.may)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -438,6 +492,32 @@ mod tests {
         let from_older: Kept = serde_json::from_value(from_older).unwrap();
         assert_eq!(from_older.package(), Some(package));
         assert!(from_older.mark.is_empty());
+    }
+
+    #[test]
+    fn it_says_which_computer_it_needs() {
+        let needs = |its: Value| {
+            let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
+            asks_in(&manifest).map(|asks| asks.needs)
+        };
+        assert_eq!(needs(json!({})), Ok(None));
+        assert_eq!(needs(json!({"needs": "mac"})), Ok(Some(Needs::Mac)));
+        assert!(needs(json!({"needs": "toaster"})).is_err());
+    }
+
+    #[test]
+    fn its_tags_are_under_its_own_name() {
+        let tags = |tags: Value| {
+            let its = json!({"tags": tags});
+            let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
+            asks_in(&manifest).map(|asks| asks.tags)
+        };
+        assert_eq!(tags(json!(["ready"])).unwrap(), ["ready"]);
+        assert_eq!(device_tag("own:toy", "ready"), "toy:ready");
+        for bad in [json!(["mac:ready"]), json!([""]), json!(["Ready"])] {
+            assert!(tags(bad.clone()).is_err(), "{bad}");
+        }
+        assert!(tags(json!(vec!["a"; 9])).is_err());
     }
 
     #[test]

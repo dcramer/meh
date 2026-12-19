@@ -496,7 +496,8 @@ These look like the gateway's job, and aren't:
   do the rest.
 - **Opening the browser to sign in,** and catching the way back. The gateway or the worker keeps the sign-in, never the app.
 - **Updating itself,** and bringing the `mehd` that came with it.
-- **Running extensions.** They add to the app, so they run in it. [extensions.md](extensions.md#where-it-runs) says why.
+- **Running an extension's view.** It adds to the app, so it runs in it. [extension-views.md](extension-views.md#where-it-runs) says why.
+  Its program runs on workers, and [extensions.md](extensions.md#who-decides-what) says who decides what about that.
 - **Speech to text,** so what you say stays on the device. Which models there are, where they come from and how words go into
   a draft is in `meh-client/src/speech.rs`. `meh-speech` listens: a program beside the desktop app, a library in the iPhone
   app.

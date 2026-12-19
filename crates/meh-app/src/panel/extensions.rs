@@ -4,7 +4,7 @@ use meh_client::link::Link;
 pub use meh_extensions::Thread as Known;
 use meh_extensions::{API, Ask, Call, Extension, GitHub, Say, ours};
 use meh_proto::{
-    extension::{Kept, Package, is_own, name_of},
+    extension::{Kept, Needs, Package, is_own, name_of},
     folder::{Found, Look, Place, Watched},
     id::ThreadId,
     pr::github_repository,
@@ -249,6 +249,7 @@ pub struct Listed {
     pub name: String,
     pub icon: String,
     pub about: String,
+    pub needs: Option<Needs>,
     pub stands: Stands,
 }
 
@@ -259,6 +260,7 @@ impl Listed {
             name: it.is.shown_as().name.clone(),
             icon: it.is.shown_as().icon.clone(),
             about: it.about.clone(),
+            needs: it.is.needs,
             stands: Stands::Works,
         }
     }
@@ -279,6 +281,7 @@ impl Listed {
                 .as_str()
                 .unwrap_or_default()
                 .to_owned(),
+            needs: its["needs"].as_str().and_then(Needs::named),
             stands: match is_broken {
                 _ if kept.mark.is_empty() => Stands::NeedsANewerGateway,
                 _ if is_newer => Stands::NeedsANewerMeh,

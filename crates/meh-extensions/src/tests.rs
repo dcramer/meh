@@ -792,5 +792,13 @@ fn every_example_and_so_all_that_the_gateway_offers_can_be_kept() {
     });
     let mut kept: Vec<_> = kept.collect();
     kept.sort();
-    assert_eq!(kept, ["own:browser", "own:coverage", "own:leftovers"]);
+    assert_eq!(
+        kept,
+        [
+            "own:browser",
+            "own:coverage",
+            "own:ios-simulator",
+            "own:leftovers"
+        ]
+    );
 }

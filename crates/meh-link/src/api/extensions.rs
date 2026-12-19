@@ -33,6 +33,8 @@ pub struct OfferedExtension {
     pub api: u32,
     pub may: Value,
     pub runs: Option<String>,
+    pub needs: Option<String>,
+    pub tags: Vec<String>,
     pub mark: String,
     pub yours: Yours,
 }

@@ -123,7 +123,7 @@ impl Program {
         })
     }
 
-    pub async fn request(&self, method: &str, params: Value) -> Result<Value, Trouble> {
+    pub(super) async fn request(&self, method: &str, params: Value) -> Result<Value, Trouble> {
         let asked = self.ask(method, params).await;
         if let Err(RpcError::Closed | RpcError::Unanswered) = asked {
             return Err(self.stopped().await.into());
@@ -197,7 +197,7 @@ impl Program {
         self.process.end().await;
     }
 
-    pub async fn end_after(&self, why: Trouble) -> Trouble {
+    pub(super) async fn end_after(&self, why: Trouble) -> Trouble {
         self.end().await;
         let mut why = why;
         why.refusal.printed = self.last_words.once_it_stopped().await;

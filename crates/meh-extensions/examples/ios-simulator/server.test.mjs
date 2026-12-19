@@ -1,0 +1,524 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer as createHttp } from "node:http2";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { after, before, test } from "node:test";
+
+const PATIENCE_MS = 20_000;
+const FOLDER = process.env.PRETEND_FOLDER;
+const TYPES = ["iPhone 16 Pro", "iPhone 17", "iPhone 17 Pro", "iPad Pro"].map((name) => ({ name, identifier: name.replaceAll(" ", "-") }));
+
+const devicesIn = (folder) => JSON.parse(readFileSync(join(folder, "devices"), "utf8"));
+const changes = (folder, id, state) => {
+  const all = devicesIn(folder).filter(({ udid }) => udid !== id);
+  const its = devicesIn(folder).find(({ udid }) => udid === id);
+  writeFileSync(join(folder, "devices"), JSON.stringify(state ? [...all, { ...its, state }] : all));
+};
+const notes = (what) => appendFileSync(join(FOLDER, "log"), `${JSON.stringify(what)}\n`);
+
+const pretendXcrun = async (_, what, ...args) => {
+  notes({ [what]: args });
+  const all = devicesIn(FOLDER);
+  if (what === "list" && args.includes("runtimes")) {
+    const its = { platform: "iOS", isAvailable: true, supportedDeviceTypes: TYPES };
+    const none = existsSync(join(FOLDER, "no-ios"));
+    return { runtimes: none ? [] : [{ ...its, version: "18.6", identifier: "old" }, { ...its, version: "27.3", identifier: "new" }] };
+  }
+  if (what === "list") return { devices: { new: args.includes("booted") ? all.filter(({ state }) => state === "Booted") : all } };
+  if (what === "create") {
+    writeFileSync(join(FOLDER, "devices"), JSON.stringify([...all, { name: args[0], udid: `ID-${all.length}`, state: "Shutdown" }]));
+    return `ID-${all.length}`;
+  }
+  if (what === "delete") changes(FOLDER, args[0]);
+  if (what === "shutdown") changes(FOLDER, args[0], "Shutdown");
+  if (what === "launch") writeFileSync(join(FOLDER, "draws-at"), `${Date.now() + 600}`);
+  if (what === "pbcopy") {
+    let text = "";
+    process.stdin.setEncoding(process.env.LC_ALL?.endsWith("UTF-8") ? "utf8" : "latin1");
+    for await (const more of process.stdin) text += more;
+    if (text) notes({ copied: text });
+  }
+  return what === "pbpaste" ? "selected" : "";
+};
+
+const decode = (from) => {
+  const all = [];
+  let at = 0;
+  const number = () => {
+    let value = 0;
+    for (let by = 1; ; by *= 128) {
+      const byte = from[at++];
+      value += (byte & 127) * by;
+      if (byte < 128) return value;
+    }
+  };
+  while (at < from.length) {
+    const key = number();
+    const kind = key & 7;
+    if (kind === 0) all.push([key >> 3, number()]);
+    else if (kind === 1) all.push([key >> 3, from.readDoubleLE((at += 8) - 8)]);
+    else {
+      const length = number();
+      all.push([key >> 3, from.subarray(at, (at += length))]);
+    }
+  }
+  return Object.fromEntries(all);
+};
+const place = (from) => Object.values(decode(from)).map(Math.round).join();
+const eventOf = (from) => {
+  const { 1: press, 2: swipe, 3: delay, 4: pinch, 9: text } = decode(from);
+  if (press) {
+    const { 1: action, 2: direction = 0 } = decode(press);
+    const { 1: touch, 2: button, 3: key } = decode(action);
+    const which = touch ? place(decode(touch)[1]) : button ? `button ${decode(button)[1]}` : `key ${decode(key)[1]}`;
+    return `${direction ? "up" : "down"} ${which}`;
+  }
+  if (swipe) return `swipe ${place(decode(swipe)[1])} ${place(decode(swipe)[2])}`;
+  if (delay) return `wait ${decode(delay)[1]}`;
+  if (pinch) return `pinch ${place(decode(pinch)[1])} ${decode(pinch)[2]}`;
+  return `text ${decode(text)[1]}`;
+};
+
+const varint = (value) => (value < 128 ? [value] : [(value & 127) | 128, ...varint(value >> 7)]);
+const bytes = (field, its) => Buffer.concat([Buffer.from([(field << 3) | 2, ...varint(its.length)]), its]);
+const size = (width, height) => Buffer.from([8, ...varint(width), 16, ...varint(height)]);
+const double = (field, value) => {
+  const its = Buffer.alloc(9);
+  its[0] = (field << 3) | 1;
+  its.writeDoubleLE(value, 1);
+  return its;
+};
+const WIDE = Buffer.from("ffc0001108025c0520", "hex");
+const isWide = () => existsSync(join(FOLDER, "wide"));
+const jpeg = (text) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from(text), Buffer.from([0xff, 0xd9])]);
+const HOME_SCREEN = [{ type: "Button", AXLabel: "Safari", enabled: true, frame: { x: 100, y: 780, width: 60, height: 60 } }];
+const PASTE = { type: "StaticText", AXLabel: "Paste", enabled: true, traits: ["MenuItem"], frame: { x: 60, y: 250, width: 80, height: 40 } };
+const KEYBOARD = [
+  { type: "Button", AXLabel: "The", traits: ["AutoCorrectCandidate"], frame: { x: 0, y: 700, width: 134, height: 44 } },
+  { type: "Button", AXLabel: "q", traits: ["KeyboardKey"], frame: { x: 0, y: 750, width: 40, height: 54 } },
+];
+const LONG = "word ".repeat(100);
+const PAGE = [
+  { type: "UIView", AXLabel: "Not of a page", traits: ["Scrollable"], frame: { x: 0, y: 0, width: 402, height: 874 } },
+  { type: "WebAccessibilityObjectWrapper", AXLabel: "News", AXValue: "1", traits: ["Header", "WebContent"], frame: { x: 0, y: 560, width: 402, height: 40 } },
+  { type: "WKAccessibilityWebPageObject", traits: ["WebContent"], frame: { x: 0, y: 560, width: 402, height: 40 } },
+  { type: "StaticText", AXLabel: "News", traits: ["StaticText", "Header", "WebContent"], frame: { x: 0, y: 562, width: 100, height: 36 } },
+  { type: "StaticText", AXLabel: LONG, enabled: null, traits: ["StaticText", "WebContent"], frame: { x: 0, y: 600, width: 402, height: 1000 } },
+  { type: "WebAccessibilityObjectWrapper", AXLabel: "Find", traits: ["TextEntry", "IsEditing", "WebContent"], frame: { x: 0, y: 650, width: 402, height: 20 } },
+  { type: "Link", AXLabel: "Below", traits: ["Link", "WebContent"], frame: { x: 0, y: 1600, width: 100, height: 20 } },
+];
+const ELEMENTS = [
+  { type: "Application", AXLabel: "Toy", frame: { x: 0, y: 0, width: 402, height: 874 } },
+  ...KEYBOARD,
+  { type: "TextField", AXValue: "Email", enabled: true, traits: ["TextEntry"], frame: { x: 0, y: 100, width: 402, height: 40 } },
+  { type: "CheckBox", AXLabel: "Wifi", AXValue: "0", enabled: true, traits: ["Toggle"], frame: { x: 16, y: 150, width: 370, height: 40 } },
+  { type: "Button", AXLabel: "Log in", enabled: true, frame: { x: 100, y: 200, width: 100, height: 40 } },
+  { type: "TextField", AXLabel: "Name", AXValue: "Ada", enabled: true, traits: ["TextEntry", "IsEditing"], frame: { x: 100, y: 300, width: 200, height: 40 } },
+  { type: "Button", AXLabel: "Clear text", enabled: true, frame: { x: 275, y: 310, width: 20, height: 20 } },
+  { type: "Button", AXLabel: "Remove", enabled: false, frame: { x: 0, y: 400, width: 100, height: 40 } },
+  { type: "Button", AXLabel: "Remove", enabled: true, frame: { x: 0, y: 500, width: 100, height: 40 } },
+];
+
+const pretendIdb = (...args) => {
+  const [what, id] = args;
+  if (what === "--boot") {
+    changes(FOLDER, id, "Booted");
+    process.once("SIGTERM", () => {
+      changes(FOLDER, id, "Shutdown");
+      process.exit();
+    });
+    setInterval(() => {}, 1000);
+    console.log("{}");
+    return;
+  }
+  let homeAt = Infinity;
+  let held = 0;
+  const happens = (event) => {
+    if (event === "down button 1") homeAt = Date.now() + 400;
+    else if (/^down \d+,/.test(event)) homeAt = Infinity;
+    if (event === "wait 0.8") held += 1;
+    if (event === "down 100,270") held = 0;
+  };
+  const isHome = () => Date.now() > homeAt;
+  const seen = (asked) => {
+    const drawsAt = join(FOLDER, "draws-at");
+    if (existsSync(drawsAt) && Date.now() < Number(readFileSync(drawsAt, "utf8"))) return [];
+    if (asked[8] === 3) return isHome() ? [] : PAGE;
+    if (isHome()) return HOME_SCREEN;
+    return held && held % 2 === 0 && !existsSync(join(FOLDER, "no-menu")) ? [...ELEMENTS, PASTE] : ELEMENTS;
+  };
+  const answers = {
+    screenshot: () => Buffer.concat([bytes(1, jpeg(isHome() ? "home" : "still")), bytes(4, isWide() ? size(2622, 1206) : size(1206, 2622)), double(5, 3)]),
+    accessibility_info: (asked) => bytes(1, Buffer.from(JSON.stringify(seen(asked)))),
+    hid: () => Buffer.alloc(0),
+  };
+  const server = createHttp();
+  server.on("stream", (stream, headers) => {
+    const method = headers[":path"].split("/").pop();
+    const framed = (its) => Buffer.concat([Buffer.from([0, 0, 0, its.length >> 8, its.length & 255]), its]);
+    const says = (its) => stream.write(framed(its));
+    let waiting = Buffer.alloc(0);
+    let isRefused = false;
+    let asked = {};
+    stream.respond({ ":status": 200, "content-type": "application/grpc" }, { waitForTrailers: true });
+    stream.on("wantTrailers", () => stream.sendTrailers(isRefused ? { "grpc-status": "3", "grpc-message": "no%20key" } : { "grpc-status": "0" }));
+    stream.on("data", (more) => {
+      waiting = Buffer.concat([waiting, more]);
+      while (waiting.length >= 5 && waiting.length >= 5 + waiting.readUInt32BE(1)) {
+        const its = waiting.subarray(5, 5 + waiting.readUInt32BE(1));
+        waiting = waiting.subarray(5 + its.length);
+        if (method === "accessibility_info") asked = decode(its);
+        if (method === "hid") {
+          const event = eventOf(its);
+          isRefused ||= event.includes("🎉");
+          notes({ hid: event });
+          happens(event);
+        }
+        if (method === "video_stream" && decode(its)[1]) {
+          notes({ video: "on" });
+          const [one, two] = isWide() ? [jpeg(WIDE), jpeg(WIDE)] : [jpeg("one"), jpeg("two")];
+          for (const part of [one, one, two.subarray(0, 4), two.subarray(4)]) says(bytes(2, bytes(2, part)));
+        } else if (method === "video_stream") notes({ video: "off" });
+      }
+    });
+    stream.on("end", () => {
+      const answer = answers[method]?.(asked);
+      if (answer && !isRefused) says(answer);
+      stream.end();
+    });
+  });
+  const [, , , at] = args;
+  server.listen(at, () => console.log("{}"));
+};
+
+const programs = {
+  xcrun: async (...args) => {
+    const answer = await pretendXcrun(...args);
+    process.stdout.write(typeof answer === "string" ? answer : JSON.stringify(answer));
+  },
+  "xcode-select": () => process.exit(existsSync(join(FOLDER, "no-xcode")) ? 1 : 0),
+  plutil: () => console.log("com.example.toy"),
+  idb_companion: pretendIdb,
+};
+
+const tests = () => {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "meh-ios-test-")));
+  const cache = join(folder, "cache");
+  const thread = join(folder, "fix-login");
+  const said = [];
+  const answers = new Map();
+  const env = {
+    ...process.env,
+    NODE_TEST_CONTEXT: "",
+    PRETEND_FOLDER: folder,
+    HOME: folder,
+    LC_ALL: "C",
+    PATH: `${join(folder, "bin")}:${process.env.PATH}`,
+    PLUGIN_DATA: join(folder, "data"),
+    MEH_CACHE: cache,
+    MEH_SCREEN: join(folder, "screen"),
+  };
+  const server = join(import.meta.dirname, "server.mjs");
+  let screen;
+  let running;
+  let last = 0;
+
+  before(async () => {
+    for (const its of ["bin", "data", "cache/idb-1.8.0", "fix-login"]) mkdirSync(join(folder, its), { recursive: true });
+    for (const name of Object.keys(programs)) {
+      const at = join(folder, name === "idb_companion" ? "cache/idb-1.8.0" : "bin", name);
+      writeFileSync(at, `#!/bin/sh\nexec "${process.execPath}" "${import.meta.filename}" ${name} "$@"\n`);
+      chmodSync(at, 0o755);
+    }
+    writeFileSync(join(folder, "devices"), "[]");
+    const listening = createServer();
+    await new Promise((done) => listening.listen(env.MEH_SCREEN, done));
+    const connected = new Promise((done) => listening.once("connection", done));
+    running = spawn(process.execPath, [server], { env, cwd: thread, stdio: ["pipe", "pipe", "inherit"] });
+    createInterface({ input: running.stdout }).on("line", (line) => {
+      const { id, result } = JSON.parse(line);
+      answers.get(id)(result);
+    });
+    screen = await connected;
+    listening.close();
+    createInterface({ input: screen }).on("line", (line) => said.push(JSON.parse(line)));
+  });
+
+  after(async () => {
+    if (running.exitCode === null) {
+      const isOver = new Promise((done) => running.once("exit", done));
+      running.stdin.end();
+      await isOver;
+    }
+    rmSync(folder, { recursive: true, force: true, maxRetries: 10 });
+  });
+
+  const ask = (method, params) => {
+    last += 1;
+    const answered = new Promise((done) => answers.set(last, done));
+    running.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: last, method, params })}\n`);
+    return answered;
+  };
+  const call = async (name, about = {}) => {
+    const { content, isError = false } = await ask("tools/call", { name, arguments: about });
+    return { text: content[0].text, content: content[0], isError };
+  };
+  const works = async (name, about) => {
+    const { text, isError } = await call(name, about);
+    assert.equal(isError, false, text);
+    return text;
+  };
+  const tell = (what) => screen.write(`${JSON.stringify({ screen: "ID-0", ...what })}\n`);
+  const log = () => (existsSync(join(folder, "log")) ? readFileSync(join(folder, "log"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : []);
+  const until = async (is) => {
+    const by = Date.now() + PATIENCE_MS;
+    for (;;) {
+      const its = is();
+      if (its) return its;
+      assert.ok(Date.now() < by, `${is}\n${JSON.stringify(log().slice(-10))}`);
+      await new Promise((done) => setTimeout(done, 5));
+    }
+  };
+  const events = () => log().flatMap(({ hid }) => hid ?? []);
+  const sees = async (does) => {
+    const already = events().length;
+    await does();
+    return (...wanted) => until(() => events().slice(already).join("; ") === wanted.join("; "));
+  };
+  const states = () => devicesIn(folder).map(({ name, state }) => `${name}: ${state}`);
+  const alone = (what, more = {}) => spawnSync(process.execPath, [server], { env: { ...env, [what]: "1", ...more }, cwd: folder, encoding: "utf8" });
+
+  test("it only says a Mac is ready with Xcode and an iOS", () => {
+    const tags = () => {
+      assert.equal(alone("MEH_CHECK", { PLUGIN_DATA: cache }).status, 0);
+      return readFileSync(join(cache, "tags"), "utf8").trim();
+    };
+    assert.equal(tags(), "ready");
+    for (const lacks of ["no-xcode", "no-ios"]) {
+      writeFileSync(join(folder, lacks), "");
+      assert.equal(tags(), "", lacks);
+      rmSync(join(folder, lacks));
+    }
+  });
+
+  test("listing its tools starts nothing", async () => {
+    const before = log().length;
+    const { tools } = await ask("tools/list", {});
+    assert.deepEqual(tools.map(({ name }) => name), ["open", "run", "look", "tap", "type", "swipe", "press", "close"]);
+    assert.equal(log().length, before);
+    assert.match((await call("look")).text, /Use open first/);
+  });
+
+  test("it opens the newest iPhone, named after the thread", async () => {
+    const text = await works("open");
+    assert.match(text, /^iPhone 17 Pro with iOS 27.3 is on. Its screen is 402 by 874 points.*\nIts ID is ID-0/s);
+    assert.deepEqual(states(), ["iPhone 17 Pro (meh, fix-login): Booted"]);
+    assert.deepEqual(said, [{ open: [{ id: "ID-0", title: "iPhone 17 Pro", about: "iOS 27.3" }] }]);
+    assert.ok(existsSync(join(folder, "data/clean-up")));
+    await works("open");
+    assert.equal(states().length, 1);
+  });
+
+  test("an agent finds things by name, and hears what else there is", async () => {
+    assert.equal(
+      await works("look"),
+      [
+        'TextField "" = "Email" at 201,120',
+        'CheckBox "Wifi" = "0" at 354,170',
+        'Button "Log in" at 150,220',
+        'TextField "Name" = "Ada" at 200,320, has the keyboard',
+        'Button "Clear text" at 285,320',
+        'Button "Remove" at 50,420, off',
+        'Button "Remove" at 50,520',
+        'Heading "News" at 201,580',
+        `StaticText "${LONG.slice(0, 200)}…" at 201,650`,
+        'TextField "Find" at 201,660',
+      ].join("\n"),
+    );
+    const { content } = await call("look", { picture: true });
+    assert.deepEqual([content.type, content.mimeType], ["image", "image/jpeg"]);
+    const tapped = await sees(() => works("tap", { name: "log in" }));
+    await tapped("down 150,220", "up 150,220", "wait 0.05");
+    const field = await sees(() => works("tap", { name: "email" }));
+    await field("down 201,120", "up 201,120", "wait 0.05");
+    assert.match((await call("tap", { name: "Remove" })).text, /2 fit "Remove".*50,420.*50,520/s);
+    assert.match((await call("tap", { name: "Sign up" })).text, /Nothing is called "Sign up".*Log in/s);
+    assert.match((await call("tap", { x: 500, y: 1 })).text, /402 by 874/);
+    assert.match((await call("tap")).text, /Give a name/);
+    const swiped = await sees(() => works("swipe", { from_x: 200, from_y: 600, to_x: 200, to_y: 200 }));
+    await swiped("swipe 200,600 200,200");
+  });
+
+  test("it types, and pastes what no keyboard has", async () => {
+    const typed = await sees(() => works("type", { text: "héllo", key: "Enter" }));
+    await typed("text héllo", "down key 40", "up key 40");
+    const pasted = await sees(() => works("type", { text: "🎉" }));
+    const hold = ["down 241,328", "wait 0.8", "up 241,328"];
+    await pasted("text 🎉", ...hold, ...hold, "down 100,270", "up 100,270");
+    assert.deepEqual(log().findLast(({ copied }) => copied), { copied: "🎉" });
+    writeFileSync(join(folder, "no-menu"), "");
+    const { text, isError } = await call("type", { text: "🎉" });
+    assert.ok(isError);
+    assert.match(text, /no Paste.*Nothing was typed/);
+    rmSync(join(folder, "no-menu"));
+  });
+
+  test("it waits for the screen to change before it says what's on it", async () => {
+    assert.equal(await works("press", { button: "home" }), 'Button "Safari" at 130,810');
+    assert.deepEqual(events().slice(-2), ["down button 1", "up button 1"]);
+  });
+
+  test("it runs an app and opens a link", async () => {
+    assert.match(await works("run", { app: "build/Toy.app" }), /"/);
+    await works("run", { url: "toy://1" });
+    const ran = log().flatMap(({ install, launch, openurl }) => [install, launch, openurl]).filter(Boolean);
+    assert.deepEqual(ran, [
+      ["ID-0", join(thread, "build/Toy.app")],
+      ["--terminate-running-process", "ID-0", "com.example.toy"],
+      ["ID-0", "toy://1"],
+    ]);
+    assert.match((await call("run")).text, /Give an app or a url/);
+  });
+
+  test("pictures are only sent while somebody watches, and only new ones", async () => {
+    const pictures = () => said.filter(({ picture }) => picture).map(({ picture }) => Buffer.from(picture, "base64").subarray(3, -2).toString());
+    assert.deepEqual(pictures(), []);
+    tell({ do: "watch" });
+    await until(() => pictures().length === 1);
+    tell({ do: "next" });
+    await until(() => pictures().length === 2);
+    assert.deepEqual(pictures(), ["one", "two"]);
+    assert.deepEqual(said.findLast(({ picture }) => picture).width, 402);
+    tell({ do: "next" });
+    tell({ do: "unwatch" });
+    await until(() => log().some(({ video }) => video === "off"));
+    assert.equal(pictures().length, 2);
+  });
+
+  test("places follow a screen that turns", async () => {
+    writeFileSync(join(folder, "wide"), "");
+    tell({ do: "watch" });
+    await until(() => said.findLast(({ picture }) => picture).width === 874);
+    tell({ do: "unwatch" });
+    await works("tap", { x: 800, y: 100 });
+    rmSync(join(folder, "wide"));
+    await works("look");
+    assert.match((await call("tap", { x: 800, y: 100 })).text, /402 by 874/);
+  });
+
+  const mouse = (is, x, y, held = {}) => tell({ do: "mouse", is, x, y, button: "left", clicks: 1, held });
+
+  test("a mouse is a finger, live", async () => {
+    const down = await sees(() => mouse("down", 10, 20));
+    await down("down 10,20");
+    mouse("moved", 30, 40);
+    await down("down 10,20", "down 30,40");
+    mouse("up", 31, 41);
+    await down("down 10,20", "down 30,40", "up 31,41");
+    const over = await sees(() => mouse("moved", 1, 1));
+    mouse("down", 5, 5);
+    mouse("up", 5, 5);
+    await over("down 5,5", "up 5,5");
+  });
+
+  test("an agent's tap lifts a finger that somebody holds", async () => {
+    const both = await sees(async () => {
+      mouse("down", 10, 20);
+      await until(() => events().at(-1) === "down 10,20");
+      await works("tap", { x: 1, y: 2 });
+    });
+    await both("down 10,20", "up 10,20", "down 1,2", "up 1,2", "wait 0.05");
+    mouse("up", 10, 20);
+  });
+
+  test("the wheel, Alt and the bottom edge are what a hand does", async () => {
+    const wheel = await sees(() => tell({ do: "wheel", x: 200, y: 400, dx: 0, dy: 50, held: {} }));
+    await wheel("down 200,400", "down 200,350", "up 200,350");
+    const pinched = await sees(() => mouse("down", 201, 537, { alt: true }));
+    mouse("moved", 201, 600);
+    mouse("up", 201, 637);
+    await pinched("pinch 201,437 2");
+    const home = await sees(() => mouse("down", 200, 870));
+    mouse("up", 200, 700);
+    await home("down button 1", "up button 1");
+    const tapped = await sees(() => mouse("down", 200, 870));
+    mouse("up", 200, 869);
+    await tapped("down 200,870", "up 200,870");
+  });
+
+  test("keys, paste and copy work as on a computer", async () => {
+    const key = (name, more = {}) => tell({ do: "key", key: name, held: {}, ...more });
+    const already = events().length;
+    for (const letter of "abcdef") key(letter, { text: letter });
+    key("Backspace");
+    key("Backspace");
+    key("a", { held: { ctrl: true } });
+    key("h", { held: { meta: true, shift: true } });
+    await until(() => events().at(-1) === "up button 1");
+    const typed = events().slice(already);
+    const words = typed.filter((event) => event.startsWith("text "));
+    assert.equal(words.map((event) => event.slice(5)).join(""), "abcdef");
+    assert.ok(words.length < 6, words.join());
+    const backspace = ["down key 42", "up key 42"];
+    const all = ["down key 227", "down key 4", "up key 4", "up key 227"];
+    assert.deepEqual(typed.slice(words.length), [...backspace, ...backspace, ...all, "down button 1", "up button 1"]);
+    const clicked = await sees(() => mouse("down", 10, 20));
+    mouse("up", 10, 20);
+    await clicked("down 10,20", "up 10,20");
+    const pasted = await sees(() => tell({ do: "text", text: "words" }));
+    await pasted("text words");
+    const lines = await sees(() => tell({ do: "text", text: "two\nlines" }));
+    await lines("down 241,328", "wait 0.8", "up 241,328", "down 100,270", "up 100,270");
+    tell({ do: "copy", cut: false });
+    await until(() => said.some(({ copied }) => copied === "selected"));
+  });
+
+  test("it never goes past what the Mac has room for", async () => {
+    await works("close");
+    assert.deepEqual(states(), ["iPhone 17 Pro (meh, fix-login): Shutdown"]);
+    assert.deepEqual(said.at(-1), { open: [] });
+    const others = Array.from({ length: 200 }, (_, at) => ({ name: `Yours ${at}`, udid: `Y-${at}`, state: "Booted" }));
+    const own = devicesIn(folder);
+    writeFileSync(join(folder, "devices"), JSON.stringify([...own, ...others]));
+    const { text, isError } = await call("open");
+    assert.ok(isError);
+    assert.match(text, /200 simulators are on.*Yours 0/s);
+    writeFileSync(join(folder, "devices"), JSON.stringify(own));
+    assert.match((await call("open", { model: "iPhone 3" })).text, /no iPhone 3. There is: iPhone 16 Pro/);
+  });
+
+  test("a phone that a crash left on doesn't count, and is turned off first", async () => {
+    changes(folder, "ID-0", "Booted");
+    await works("open");
+    assert.ok(log().some(({ shutdown }) => shutdown?.[0] === "ID-0"));
+    await works("close");
+  });
+
+  test("the same phone comes back, and another model is one more", async () => {
+    await works("open", { model: "iphone 17 pro" });
+    assert.equal(states().length, 1);
+    await works("open", { model: "iPad Pro" });
+    assert.deepEqual(states(), ["iPhone 17 Pro (meh, fix-login): Shutdown", "iPad Pro (meh, fix-login): Booted"]);
+  });
+
+  test("its phones are off once it ends, and gone once the thread is", async () => {
+    const isOver = new Promise((done) => running.once("exit", done));
+    running.kill();
+    await isOver;
+    await until(() => states().every((state) => state.endsWith("Shutdown")));
+    const logs = join(folder, "Library/Logs/CoreSimulator");
+    for (const id of ["ID-0", "yours"]) mkdirSync(join(logs, id), { recursive: true });
+    const { status, stderr } = alone("MEH_CLEAN_UP");
+    assert.equal(status, 0, stderr);
+    assert.deepEqual([existsSync(join(logs, "ID-0")), existsSync(join(logs, "yours"))], [false, true]);
+    assert.deepEqual(states(), []);
+  });
+};
+
+const [as, ...args] = process.argv.slice(2);
+if (as) await programs[as](...args);
+else tests();

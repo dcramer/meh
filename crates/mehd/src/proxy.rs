@@ -4,7 +4,7 @@ use crate::{
     log_error,
     mcp::{self, Answer, Cause, Client, Hidden, Place, Refusal, Run, Words},
     processes, rpc,
-    screens::Listening,
+    screens::{Listening, SCREEN},
     search_path,
     words::say,
 };
@@ -76,7 +76,9 @@ impl Setup {
                     Source::Extension { id, mark } => {
                         let ready = desk.get_ready(thread, id, mark).await?;
                         let screen = desk.screens().listen(thread, id).map_err(say)?;
-                        ready.fill(&mut start, &screen);
+                        ready.fill(&mut start);
+                        let at = screen.at.display().to_string();
+                        start.environment.insert(SCREEN.to_owned(), at);
                         Some(screen)
                     }
                     _ => None,
@@ -495,8 +497,11 @@ impl Proxy {
         })?;
         let result = self
             .request(desk, thread, name, "tools/call", params.clone())
-            .await?;
-        let mut result = as_objects::result(result, &tool);
+            .await;
+        if let Source::Extension { .. } = &server.serving.source {
+            log_error("couldn't read an extension's tags", desk.tell_tags().await);
+        }
+        let mut result = as_objects::result(result?, &tool);
         let page = page_of(&tool).filter(|_| result["isError"] != true);
         if let Some(uri) = page {
             match show(desk, thread, name, &server, uri, &params, &result).await {

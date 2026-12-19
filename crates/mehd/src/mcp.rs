@@ -20,7 +20,7 @@ pub use era::Era;
 pub use hidden::Hidden;
 pub use http::{Address, same_place_only};
 pub use last_words::{Words, shortened};
-pub use stdio::{Run, Start};
+pub use stdio::{Program, Run, Start};
 
 const APPS: &str = "io.modelcontextprotocol/ui";
 pub const PAGE: &str = "text/html;profile=mcp-app";

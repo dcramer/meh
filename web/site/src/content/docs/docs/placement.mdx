@@ -33,6 +33,9 @@ If all that's missing is a sign-in, a thread that an agent starts waits there un
 A tag is one word for what a device is. meh adds `linux` or `mac`, `x86-64` or `arm64`, `windows` for WSL, and
 `gpu` for one from NVIDIA or AMD. Add your own on the device's page, such as `fast`.
 
+An [extension](/docs/extension-spec/#tags-on-devices) can add its own where it works, such as `ios-simulator:ready`. Its name
+is always in front, and the tag goes when the extension does.
+
 ## A device that runs no threads
 
 Turn off **Run threads** on its page. No thread starts there, and the ones it has take no messages. They can still

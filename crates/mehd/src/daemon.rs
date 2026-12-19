@@ -282,6 +282,10 @@ impl Daemon {
             its.clone().follow_trials()
         });
         let its = desk.clone();
+        keep("checking what extensions can do here", move || {
+            its.clone().follow_extensions()
+        });
+        let its = desk.clone();
         keep("measuring how busy this device is", move || {
             load::measure(its.clone())
         });

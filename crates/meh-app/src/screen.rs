@@ -1,4 +1,4 @@
-use crate::{look::look, names::Named as _};
+use crate::{look::look, names::Named as _, ui};
 use gpui_kit::*;
 use meh_client::link::Link;
 use meh_link::api::{self, Held, Input, MouseIs, Picture, Sight};
@@ -6,6 +6,7 @@ use meh_proto::id::ThreadId;
 use std::{sync::Arc, time::Duration};
 
 const TRIES_AGAIN_AFTER: Duration = Duration::from_secs(1);
+const SAYS_IT_STARTS_AFTER: Duration = Duration::from_millis(500);
 const LINE: Pixels = px(20.);
 const MOST_WAITING: usize = 200;
 
@@ -29,6 +30,8 @@ pub struct Screen {
     pressed: Option<MouseButton>,
     focus: FocusHandle,
     following: Option<Task<()>>,
+    is_slow: bool,
+    _slow: Task<()>,
 }
 
 impl Focusable for Screen {
@@ -173,6 +176,14 @@ impl Screen {
             pressed: None,
             focus: cx.focus_handle(),
             following: None,
+            is_slow: false,
+            _slow: cx.spawn(async move |screen, cx| {
+                cx.background_executor().timer(SAYS_IT_STARTS_AFTER).await;
+                let _ = screen.update(cx, |screen, cx| {
+                    screen.is_slow = true;
+                    cx.notify();
+                });
+            }),
         }
     }
 
@@ -356,6 +367,15 @@ impl Render for Screen {
         let shown = self.shown.as_ref();
         let shown = shown.map(|shown| (shown.image.clone(), shown.size));
         let is_focused = self.focus.is_focused(window);
+        let starting = (self.is_slow && shown.is_none()).then(|| {
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(ui::busy("Starting", cx))
+        });
         let screen = cx.entity();
         let paint = move |bounds: Bounds<Pixels>, _: (), window: &mut Window, cx: &mut App| {
             let Some((image, its)) = shown else { return };
@@ -401,7 +421,9 @@ impl Render for Screen {
                 .on_mouse_up(which, cx.listener(up))
                 .on_mouse_up_out(which, cx.listener(up))
         });
-        area.child(canvas(|_, _, _| (), paint).size_full())
+        area.relative()
+            .child(canvas(|_, _, _| (), paint).size_full())
+            .children(starting)
     }
 }
 

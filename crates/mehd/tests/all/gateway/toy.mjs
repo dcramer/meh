@@ -1,7 +1,19 @@
-import { appendFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+
+const { MEH_CACHE, MEH_CHECK, MEH_CLEAN_UP, PLUGIN_DATA } = process.env;
+if (MEH_CLEAN_UP) {
+  appendFileSync(join(MEH_CACHE, "../../cleaned"), `${PLUGIN_DATA}\n`);
+  process.exit();
+}
+
+const tags = (all) => writeFileSync(join(MEH_CACHE, "tags"), all.join("\n"));
+if (MEH_CHECK) {
+  tags(["ready", "mac", "../own"]);
+  process.exit();
+}
 
 appendFileSync(join(process.env.PLUGIN_DATA, "started"), `${process.pid}\n`);
 
@@ -30,6 +42,10 @@ const tools = {
     return process.env.PLUGIN_DATA;
   },
   heard: async ({ what }) => JSON.stringify(await has(what)),
+  untag: () => {
+    tags([]);
+    return "";
+  },
   who: () => String(process.pid),
   hide: ({ id = "a" }) => {
     open.delete(id);

@@ -4,7 +4,7 @@ use meh_link::{
     release::Version,
     shared,
 };
-use meh_proto::extension::{CODE, Package, may_in, own_id};
+use meh_proto::extension::{CODE, Package, asks_in, own_id};
 use serde_json::Value;
 
 macro_rules! offered {
@@ -65,6 +65,8 @@ impl Offer {
                 .unwrap_or_default(),
             may: its["may"].clone(),
             runs: program.map(|program| program.words()),
+            needs: text(&its["needs"]),
+            tags: asks_in(&self.package.manifest).map_or(vec![], |asks| asks.tags),
             mark: self.mark.clone(),
             yours,
         }
@@ -72,7 +74,11 @@ impl Offer {
 }
 
 pub(super) fn all() -> Vec<Offer> {
-    let all = offered!["browser"["mcp.json", "server.mjs"]].into_iter();
+    let all = offered![
+        "browser" ["mcp.json", "server.mjs"],
+        "ios-simulator" ["mcp.json", "server.mjs"],
+    ];
+    let all = all.into_iter();
     all.map(|package| Offer::of(package).expect("a test reads what's offered"))
         .collect()
 }
@@ -104,6 +110,9 @@ fn is_within(offered: &Package, had: &Package) -> bool {
         (Ok(new), Ok(had)) => new == had,
         _ => false,
     };
-    let (new, had) = (may_in(&offered.manifest), may_in(&had.manifest));
-    runs_nothing_else && new.is_ok_and(|new| had.is_ok_and(|had| new.is_within(&had)))
+    let (Ok(new), Ok(had)) = (asks_in(&offered.manifest), asks_in(&had.manifest)) else {
+        return false;
+    };
+    let checks_nothing_new = new.tags.is_empty() || !had.tags.is_empty();
+    runs_nothing_else && checks_nothing_new && new.may.is_within(&had.may)
 }

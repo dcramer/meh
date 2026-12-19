@@ -89,7 +89,7 @@ the way.
 - **Names of threads:** [below](#what-names-a-thread). A request of its own, which doesn't touch the thread's cache.
 
 Changing a thread's model halfway starts the cache again. That's the person's choice. So is letting an extension they're
-trying [run its program](extensions.md#a-program-youre-trying): the agent is started again with one more MCP server. Claude
+trying [run its program](extension-programs.md#a-program-youre-trying): the agent is started again with one more MCP server. Claude
 Code and Antigravity only list its tools' names, so most of the cache should hold. Codex reads the conversation again once.
 Not measured.
 

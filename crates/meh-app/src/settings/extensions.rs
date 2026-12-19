@@ -15,17 +15,28 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{devices::Shows, link::needs_a_newer_mehd};
-use meh_link::api::{
-    extensions::{OfferedExtension, Yours},
-    settings::Change,
+use meh_link::{
+    api::{
+        extensions::{OfferedExtension, Yours},
+        settings::Change,
+    },
+    place::tags,
 };
-use meh_proto::extension::is_own;
+use meh_proto::extension::{Needs, is_own};
 
 const NEEDS_A_NEWER_MEH: &str = "Update meh to use this";
 
 impl Shell {
     pub fn shows_extensions(&self) -> bool {
         self.at == At::Settings(Page::Extensions)
+    }
+
+    fn lacks(&self, needs: Option<Needs>, cx: &App) -> Option<Div> {
+        let needs = needs?;
+        let index = &self.hub.read(cx).index;
+        let mut devices = index.state.devices.keys();
+        let has_one = devices.any(|id| tags(index, *id).contains(needs.tag()));
+        (!has_one).then(|| ui::quiet(needs.words(), cx).flex_none())
     }
 
     pub fn render_extensions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -85,7 +96,8 @@ impl Shell {
         let switch = ui::switch(SharedString::from(&it.id), it.name.clone(), on, cx);
         let row = row
             .lead(ui::icon(&it.icon).text_color(look(cx).quiet))
-            .detail(it.about);
+            .detail(it.about)
+            .show_some(self.lacks(it.needs, cx));
         let row = match is_own(&it.id) {
             true => row
                 .show_some(self.extension_sign(&it.id, cx))
@@ -109,6 +121,9 @@ impl Shell {
         let Some(wants) = Wants::of_an_offer(&offer) else {
             return row.detail(NEEDS_A_NEWER_MEH).render(cx);
         };
+        if let Some(lacks) = self.lacks(offer.needs.as_deref().and_then(Needs::named), cx) {
+            return row.show(lacks).render(cx);
+        }
         let id = SharedString::from(format!("add-{}", offer.extension));
         let add = ui::button(id, "Add", Weight::Plain, cx).on_click(cx.listener(
             move |shell, _, window, cx| {

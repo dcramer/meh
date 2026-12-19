@@ -61,8 +61,7 @@ impl Agreed {
             let most = Package::LARGEST / 1024;
             return Err(format!("it can be {most} KB at most"));
         }
-        package.program()?.ok_or("it has no program to run")?;
-        let serving = Serving::extension(&own_id(&package.name()?), &package);
+        let serving = Serving::extension(&own_id(&package.name()?), &package)?;
         let serving = serving.ok_or("it has no program to run")?;
         Ok(Self {
             mark: package.mark(),

@@ -16,7 +16,7 @@ use meh_link::{
     shared::{Connector, McpServer, State},
 };
 use meh_proto::{
-    extension::Package,
+    extension::{Package, asks_in},
     id::{ConnectorId, ProjectId},
 };
 use serde::{Deserialize, Serialize};
@@ -75,7 +75,7 @@ pub fn serving(state: &State, project: ProjectId, tried: Option<Serving>) -> Vec
 pub fn extensions(state: &State) -> Vec<Serving> {
     let on = state.extensions.iter();
     let on = on.filter(|(id, _)| has_a_fine_name(id) && !state.extensions_off.contains(*id));
-    on.filter_map(|(id, kept)| Serving::extension(id, &kept.package()?))
+    on.filter_map(|(id, kept)| Serving::extension(id, &kept.package()?).ok()?)
         .collect()
 }
 
@@ -89,9 +89,12 @@ impl Source {
 }
 
 impl Serving {
-    pub fn extension(id: &str, package: &Package) -> Option<Self> {
-        let program = package.program().ok()??;
-        Some(Self {
+    pub fn extension(id: &str, package: &Package) -> Result<Option<Self>, String> {
+        let needs = asks_in(&package.manifest)?.needs;
+        if let Some(needs) = needs.filter(|needs| !needs.are_met_here()) {
+            return Err(format!("{}, and this device isn't one", needs.words()));
+        }
+        Ok(package.program()?.map(|program| Self {
             name: plain_name(&program.name),
             source: Source::Extension {
                 id: id.into(),
@@ -102,7 +105,7 @@ impl Serving {
                 args: program.args,
                 secrets: vec![],
             },
-        })
+        }))
     }
 
     pub fn connector(id: ConnectorId, connector: &Connector) -> Self {
