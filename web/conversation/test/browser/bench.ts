@@ -70,10 +70,14 @@ function print(name: string, { opens, frames, elements, browser }: Measured) {
   console.log(`\n  ${elements} elements after 200 turns and one of 200 steps`);
 }
 
-export function over({ opens, frames, elements }: Measured, times = 1): string[] {
+type Judged = { open: (one: Measured["opens"][number]) => number; frame: (one: Measured["frames"][number]) => number };
+const AT_WORST: Judged = { open: ({ first }) => first.script, frame: ({ script }) => script.nearly };
+export const USUALLY: Judged = { open: ({ again }) => again.script, frame: ({ script }) => script.middle };
+
+export function over({ opens, frames, elements }: Measured, times = 1, judged = AT_WORST): string[] {
   return [
-    ...opens.filter((one) => one.first.script > BUDGETS.open * times).map((one) => `Opening ${one.what} took ${ms(one.first.script)} ms.`),
-    ...frames.filter((one) => one.script.nearly > BUDGETS.frame * times).map((one) => `${one.what} took ${ms(one.script.nearly)} ms.`),
+    ...opens.filter((one) => judged.open(one) > BUDGETS.open * times).map((one) => `Opening ${one.what} took ${ms(judged.open(one))} ms.`),
+    ...frames.filter((one) => judged.frame(one) > BUDGETS.frame * times).map((one) => `${one.what} took ${ms(judged.frame(one))} ms.`),
     ...[...opens.map((one) => one.elements), elements].filter((n) => n > BUDGETS.elements * times).map((n) => `There were ${n} elements.`),
   ];
 }
