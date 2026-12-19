@@ -164,8 +164,7 @@ Each step has one job, and knows nothing of the others.
 
 To count something new, add it to the ledger's row. To ask something new, ask the `Book`. Nobody else adds up: apps ask
 `GET /v1/usage`, and `GET /v1/threads/{thread}/usage` for the bottom of a thread's overview. Whether money shows is up to
-`Account::pays_per_use`, and `billed` in `meh-client/src/usage.rs` is where apps ask that. Only a thread's details also
-say what it would cost at API prices, and that it isn't billed.
+`Account::pays_per_use`, and `billed` in `meh-client/src/usage.rs` is where apps ask that.
 
 ## How busy each device was
 

@@ -120,7 +120,7 @@ impl Shell {
             let ends = [first.as_str(), "Latest"];
             render_bars("Tokens per turn", &values, ends, say, &self.holes, cx)
         });
-        let cost = used.and_then(|used| used.cost.clone());
+        let billed = used.and_then(|used| used.billed.clone());
         let below = used.filter(|used| !used.below.is_empty()).map(|used| {
             let rows = used.below.iter().enumerate();
             let rows: Vec<_> = rows.map(|(at, it)| render_below(at, it, cx)).collect();
@@ -144,7 +144,7 @@ impl Shell {
                     .pt(px(4.))
                     .pb(px(12.))
                     .children(turns)
-                    .children(cost.map(|cost| ui::quiet(cost, cx)))
+                    .children(billed.map(|billed| ui::quiet(billed, cx)))
                     .children(below)
                     .children(facts),
             )

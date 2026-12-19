@@ -104,15 +104,24 @@ pub struct Used {
     pub heaviest: Vec<Heavy>,
 }
 
+fn is_billed(index: &Index, id: ProfileId) -> bool {
+    let profile = index.state.profiles.get(&id);
+    profile.is_some_and(|profile| profile.account.pays_per_use())
+}
+
+fn dollars<'a>(used: impl IntoIterator<Item = &'a Usage>) -> Option<String> {
+    let costs = used.into_iter().filter_map(|used| used.cost_micros);
+    let micros: u64 = costs.sum();
+    (micros > 0).then(|| words::dollars(micros))
+}
+
 fn billed<'a>(
     index: &Index,
     id: ProfileId,
     used: impl IntoIterator<Item = &'a usage::Used>,
 ) -> Option<String> {
-    let profile = index.state.profiles.get(&id)?;
-    let costs = used.into_iter().filter_map(|used| used.usage.cost_micros);
-    let micros: u64 = costs.sum();
-    (profile.account.pays_per_use() && micros > 0).then(|| words::dollars(micros))
+    let used = used.into_iter().map(|used| &used.usage);
+    is_billed(index, id).then(|| dollars(used))?
 }
 
 pub fn spent(index: &Index, kept: &[usage::Used], id: ProfileId, now: u64) -> Option<String> {
@@ -184,7 +193,7 @@ pub fn used(index: &Index, kept: &[usage::Used], id: ProfileId, most: u64, now: 
 pub struct OfThread {
     pub tokens: u64,
     pub about: String,
-    pub cost: Option<String>,
+    pub billed: Option<String>,
     pub turns: Vec<u64>,
     pub below: Vec<OneBelow>,
 }
@@ -236,31 +245,15 @@ pub fn of_thread(index: &Index, kept: &usage::ThreadUsed) -> Option<OfThread> {
                 words::count(count, "subthread")
             ),
         },
-        cost: costs(index, &kept.by_profile),
+        billed: billed_in_all(index, &kept.by_profile),
         turns,
         below: named.into_iter().chain(rest).collect(),
     })
 }
 
-fn costs(index: &Index, by_profile: &BTreeMap<ProfileId, Usage>) -> Option<String> {
-    let (mut billed, mut not_billed) = (0, 0);
-    for (id, used) in by_profile {
-        let Some(profile) = index.state.profiles.get(id) else {
-            continue;
-        };
-        let to = match profile.account.pays_per_use() {
-            true => &mut billed,
-            false => &mut not_billed,
-        };
-        *to += used.cost_micros.unwrap_or(0);
-    }
-    let billed = (billed > 0).then(|| format!("{} billed", words::dollars(billed)));
-    let not_billed = (not_billed > 0)
-        .then(|| format!("{} at API prices, not billed", words::dollars(not_billed)));
-    match (billed, not_billed) {
-        (Some(billed), Some(not_billed)) => Some(format!("{billed}. {not_billed}")),
-        (billed, not_billed) => billed.or(not_billed),
-    }
+fn billed_in_all(index: &Index, by_profile: &BTreeMap<ProfileId, Usage>) -> Option<String> {
+    let its = by_profile.iter().filter(|(id, _)| is_billed(index, **id));
+    dollars(its.map(|(_, usage)| usage)).map(|dollars| format!("{dollars} billed"))
 }
 
 pub fn uncounted(index: &Index, kept: &UsageKept, id: ProfileId) -> Vec<DeviceId> {
@@ -392,7 +385,7 @@ mod tests {
     }
 
     #[test]
-    fn a_threads_cost_says_what_is_billed_and_what_isnt() {
+    fn a_threads_money_shows_only_where_its_billed() {
         let key = Account::ApiKey {
             organization: None,
             ends: "7Q2f".into(),
@@ -410,13 +403,12 @@ mod tests {
         bench.index.state.profiles.insert(other, shared);
         let says = |all: &[(ProfileId, u64)]| {
             let all = all.iter().map(|(id, input)| (*id, tokens(*input)));
-            costs(&bench.index, &all.collect())
+            billed_in_all(&bench.index, &all.collect())
         };
         assert_eq!(says(&[(id, 150)]).as_deref(), Some("$1.50 billed"));
-        let not_billed = Some("$2.00 at API prices, not billed");
-        assert_eq!(says(&[(other, 200)]).as_deref(), not_billed);
-        let both = Some("$1.50 billed. $2.00 at API prices, not billed");
-        assert_eq!(says(&[(id, 150), (other, 200)]).as_deref(), both);
+        assert_eq!(says(&[(other, 200)]), None);
+        let both = says(&[(id, 150), (other, 200)]);
+        assert_eq!(both.as_deref(), Some("$1.50 billed"));
         assert_eq!(says(&[(ProfileId::made_at(3), 9)]), None, "nobody knows");
     }
 

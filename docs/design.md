@@ -609,8 +609,8 @@ each profile's page. Other plugins can read the same numbers with a usage permis
 - **US1** **Per thread:** tokens in, out and from cache, per turn and per subthread, and the
   share of the profile's limit window, estimated from the limit readings before and after each
   turn.
-- **US2** **Money only where it's real.** API-key profiles show cost. Subscription profiles
-  show the agent's cost figure as "at API prices", marked as not billed, in the thread's own tab.
+- **US2** **Money only where it's real.** API-key profiles show what was billed.
+  Subscription profiles show tokens, and no money.
 - **US3** **On each profile's page:** what's left of its limits, its last 14 days, and its
   heaviest threads.
 - **US4** **Say where a number comes from:** "reported by Codex" or "estimated". Never a guess
