@@ -143,6 +143,18 @@ export default extension({
 }
 
 #[tokio::test]
+async fn drawing_opens_no_page_and_no_terminal() {
+    let page = "{ view: \"page\", url: \"https://example.com/?code\" }";
+    let terminal = "{ view: \"terminal\", terminal: \"1\" }";
+    let inside = format!("{{ view: \"column\", children: [{page}] }}");
+    for view in [page, terminal, &inside] {
+        let it = toy(&format!("return {view} as never;"));
+        let why = draw(&it).await.unwrap_err();
+        assert!(why.starts_with("an extension can't open a page"), "{why}");
+    }
+}
+
+#[tokio::test]
 async fn an_endless_loop_is_stopped_and_it_works_again() {
     let it = toy("draws += 1; if (!at) for (;;); return ui.text(`${draws}`);");
     let start = Instant::now();

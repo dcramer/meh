@@ -274,7 +274,11 @@ impl Extension {
                 up: Value::Null,
             });
         }
-        self.run(thread, call, host).await
+        let drawn: Drawn = self.run(thread, call, host).await?;
+        if drawn.view.is_only_for_meh() {
+            return Err("an extension can't open a page or a terminal".to_owned());
+        }
+        Ok(drawn)
     }
 
     async fn run<T: DeserializeOwned, F>(

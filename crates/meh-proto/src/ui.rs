@@ -118,6 +118,14 @@ pub enum Does {
 }
 
 impl View {
+    pub fn is_only_for_meh(&self) -> bool {
+        match self {
+            Self::Page { .. } | Self::Terminal { .. } => true,
+            Self::Column { children } => children.iter().any(Self::is_only_for_meh),
+            _ => false,
+        }
+    }
+
     pub fn rows(rows: Vec<Row>) -> Self {
         Self::Rows { rows, find: None }
     }
