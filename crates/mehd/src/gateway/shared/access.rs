@@ -5,9 +5,9 @@ use crate::gateway::{GatewayError, Result};
 use meh_link::{
     api::{Moved, Scope},
     pairing::DeviceKind,
-    shared::State,
+    shared::{State, shares},
 };
-use meh_proto::id::DeviceId;
+use meh_proto::id::{DeviceId, ProjectId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Role {
@@ -150,5 +150,15 @@ pub fn not_suspended(settings: &State, device: DeviceId) -> Result<()> {
     match its.is_some_and(|its| its.suspended.is_some()) {
         true => Err(GatewayError::Suspended),
         false => Ok(()),
+    }
+}
+
+pub fn is_for(settings: &State, device: DeviceId, project: ProjectId) -> bool {
+    let Some(device) = settings.devices.get(&device) else {
+        return false;
+    };
+    match settings.projects.get(&project) {
+        Some(project) => shares(&project.group, &device.group),
+        None => device.group.is_none(),
     }
 }

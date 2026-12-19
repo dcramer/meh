@@ -172,8 +172,8 @@ impl Daemon {
                 keep("looking for newer agents", move || {
                     checking.clone().watch_agents()
                 });
-                let learning = gateway.clone();
-                keep("watching skills", move || learning.clone().watch_skills());
+                let working = gateway.clone();
+                keep("working in the background", move || working.clone().works());
                 keep("sending notifications", move || {
                     noticing.clone().watch_notifications()
                 });

@@ -72,8 +72,6 @@ impl Gateway {
                 self.remove_leftover(core, worker);
             }
             self.0.builds_changed.notify_one();
-            self.settle_skills(core);
-            self.0.skills_wanted.notify_one();
             self.0.agents_wanted.notify_one();
         }
         core.keep_new_keys();

@@ -91,7 +91,7 @@ async fn hand_everything(
     new: &mut Moved,
     ticket: String,
 ) -> Result<(), GatewayError> {
-    let _renewing = gateway.renewing().await;
+    let _still = gateway.stands_still().await;
     gateway.note_move(app, &new.name);
     let (name, database) = gateway.all_it_keeps_for(new)?;
     new.name = name;

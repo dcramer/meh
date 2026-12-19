@@ -8,9 +8,11 @@ pub mod for_worker;
 pub mod order;
 pub mod scope;
 pub mod screen;
+pub mod skills;
 pub mod threads;
 pub mod tools;
 pub mod usage;
+pub mod work;
 
 pub use ask::Ask;
 pub use endpoint::Endpoint;
@@ -202,6 +204,8 @@ pub struct Index {
     pub models: agents::Models,
     #[serde(default)]
     pub connector_tools: BTreeMap<ConnectorId, String>,
+    #[serde(default)]
+    pub work: work::Work,
 }
 
 pub type NewestAgents = BTreeMap<String, NewestAgent>;
@@ -237,18 +241,6 @@ pub struct KnownSkills {
 pub struct KnownSkill {
     pub name: String,
     pub about: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct CheckSkills {
-    pub repository: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UpdateSkills {
-    pub repository: String,
-    pub to: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -767,6 +759,10 @@ impl Index {
                     }
                 }
             }
+            News::Work { key, doing } => match doing {
+                Some(doing) => drop(self.work.insert(key, doing)),
+                None => drop(self.work.remove(&key)),
+            },
             News::Handouts { handouts } => self.handouts = Some(handouts),
             News::NewestAgents { newest_agents } => self.newest_agents = newest_agents,
             News::Notified {
@@ -847,6 +843,10 @@ pub enum News {
     },
     SkillsChecked {
         checked_ms: BTreeMap<String, u64>,
+    },
+    Work {
+        key: work::Key,
+        doing: Option<work::Doing>,
     },
     Handouts {
         handouts: Handouts,

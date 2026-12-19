@@ -1,3 +1,4 @@
+pub use super::shared::trouble::{Result, Trouble};
 use crate::now_ms;
 use meh_proto::known::Known;
 use serde::{Deserialize, Serialize};
@@ -8,19 +9,6 @@ use std::{
 };
 use tokio::sync::OwnedMutexGuard;
 
-#[derive(Clone, Debug, PartialEq, thiserror::Error)]
-pub enum Trouble {
-    #[error("{0} isn't signed in. Sign in under Settings > Connectors")]
-    SignedOut(&'static str),
-    #[error("couldn't reach {0}")]
-    Unreachable(&'static str),
-    #[error("{0} is rate limiting meh, so this may be out of date")]
-    Limited(&'static str),
-    #[error("{0}")]
-    Refused(String),
-}
-
-pub type Result<T> = std::result::Result<T, Trouble>;
 type Each<S, T> = BTreeMap<<S as Source>::Key, Result<T>>;
 
 pub trait Source: Send + Sync + 'static {

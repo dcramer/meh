@@ -88,6 +88,10 @@ These are there so far:
 | `GET /v2/usage?since=…` | | [What was used](#usage) |
 | `GET /v2/threads/{thread}/usage` | | [What one thread used](#usage) |
 | `GET /v2/connectors/{connector}/calls?most=…` | | [What agents did with a connector](#a-connectors-calls) |
+| `GET /v2/threads/{thread}/skills?wait=…` | | [The skills a thread has](#which-skills-there-are) |
+| `GET /v2/projects/{project}/skills?profile=…&on=…&wait=…` | | [Those a new thread would have](#which-skills-there-are) |
+| `POST /v2/skills/check` | `repository` | 202. It looks for changes in that one, or in all without it. [How it goes](#what-the-gateway-is-doing) comes as news |
+| `POST /v2/skills/update` | `repository`, `to` | 204. It uses the newest [skills](/docs/skills/) of a repository that isn't yours. `to` is the commit in `newest`, so you never take one you haven't seen |
 
 A gateway that doesn't have one yet says `unknown_request`. What's different from `/v1`:
 
@@ -202,8 +206,9 @@ nothing for 40. After it:
 | `quota` | `profile`, `readings` |
 | `models` | `profile`, `models`: the [models](#which-models-there-are) it has now. Without `models`, forget them |
 | `sign_ins` | `sign_ins`: how each connector's sign-in is doing: `who`, `is_over`, `since_ms`, the `scopes` it has, and `can_sign_out` if the gateway can end it. `keys`: for each connector that takes keys, the ones the gateway has, with `since_ms`, and what one was brought `from` and `on` which device. `signed_out`: the ones somebody signed out of, until they sign in again. `may_still_be_let_in`: the ones with access that the service hasn't confirmed it ended |
-| `skills` | `skills`: for each repository, the skills it has, the `commit` in use, which that are on have `changed` since, the `newest` commit, when it was last checked in `checked_ms`, even if that failed, and when the ones that are on last changed in `updated_ms` |
-| `skills_checked` | `checked_ms`: for each repository that was checked again, when |
+| `skills` | `skills`: for each repository, the skills it has, the `commit` in use, which that are on have `changed` since, the `newest` commit, and when the ones that are on last changed in `updated_ms`. `checked_ms` and `trouble` are what `work` says, and go with `/v1` |
+| `skills_checked` | `checked_ms`: for each repository that was checked again, when. It goes with `/v1` too |
+| `work` | `key`, `doing`: [what the gateway is doing](#what-the-gateway-is-doing) in the background. Without `doing`, forget it |
 | `icons` | `icons`: every [icon](#icons) there is now. It replaces the ones you had |
 | `connector_tools` | `connector`, and the `sum` of [what its tools do](#a-connectors-tools). Without a `sum`, the gateway no longer knows |
 | `pr` | `pr`, `card`: a pull request changed. `pr` is like `acme/api#482`, in lower case. `card` has `number`, `url`, `title`, `state`, `size` and `trouble`, which says why it may be old. Without a `card`, forget it |
@@ -514,18 +519,33 @@ answers.
 
 ### Which skills there are
 
-`POST /v1/skills` says which [skills](/docs/skills/) can be named in a message:
+`GET /v2/threads/{thread}/skills` says which [skills](/docs/skills/) can be named in a message to a thread, and
+`GET /v2/projects/{project}/skills` which a new thread would have:
 
-| Field | |
+| In the query | |
 | --- | --- |
-| `whose` | `thread`, with the `thread`. Or `new`, with the `project`, `profile` and `on` a new thread would have |
+| `profile` | For a new thread: its profile |
+| `on` | For a new thread: `anywhere`, `device:` with a device's ID, or `tag:` with a tag |
 | `wait` | `true` answers once the agent has said. Without it, you get what the gateway knows now |
 
 The answer is `{"skills": [{"name", "about"}], "is_all", "is_looking"}`. The gateway asks the agent on that device, and keeps
 what it said for a minute. Until then, or if it can't say, `skills` has only the ones picked in meh and `is_all` is
 `false`. Write skills by their full name then, since the agent may have another that's called the same. It's also `false` with `on`
 `anywhere` or a tag, because the thread may still start on another device. With `is_looking`, ask
-again with `wait` for the rest.
+again with `wait` for the rest. `POST /v1/skills` answers the same for a `whose` of `thread` or `new`, until `/v1` goes.
+
+### What the gateway is doing
+
+`work` in the index has what the gateway does in the background, by its key. `skills/acme/skills` is looking at that
+repository. Skip a key you don't know.
+
+| Field | |
+| --- | --- |
+| `since_ms` | Since when it's under way. Without it, it isn't |
+| `is_asked` | Somebody asked for it, so show that it's under way |
+| `last_ms` | When it last ended, even if it failed |
+| `trouble` | What went wrong the last time, as a sentence to show |
+| `again_ms` | When it's tried again, if that's sooner or later than usual because it failed |
 
 ### Updating mehd
 

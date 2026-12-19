@@ -6,10 +6,10 @@ pub use super::base::{StoreError, db::id};
 use super::{
     base::{
         Keep, Tx,
-        db::{begin, copy, empty_log, json, open, parse},
+        db::{begin, copy, empty_log, json, keep, kept, open, parse},
         secrets::Secrets,
     },
-    components::{agents, connectors, usage},
+    components::{agents, connectors, skills, usage},
     notifications::Row,
     shared::settings::{Settings, StagedSettings, went},
 };
@@ -35,7 +35,7 @@ use std::{cell::Cell, collections::BTreeMap, fs, path::Path, str::FromStr};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 14] = [
+const STEPS: [Step; 15] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -94,6 +94,7 @@ const STEPS: [Step; 14] = [
     Step::Sql(connectors::TOOLS),
     Step::Code(from_changes::step),
     Step::Code(from_file::step),
+    Step::Sql(skills::WITHOUT_MARKS),
 ];
 const STRETCH_MS: i64 = 5 * 60 * 1000;
 const AUDIT_ROWS: i64 = 50_000;
@@ -196,23 +197,6 @@ pub(super) fn audit(
         let newest = db.last_insert_rowid();
         db.execute("DELETE FROM audit WHERE id <= ?1", [newest - AUDIT_ROWS])?;
     }
-    Ok(())
-}
-
-pub(super) fn keep(
-    db: &Connection,
-    kind: &str,
-    id: &impl ToString,
-    held: Option<&impl Serialize>,
-) -> Result<()> {
-    let id = id.to_string();
-    match held {
-        Some(held) => db.execute(
-            "INSERT OR REPLACE INTO kept (kind, id, held) VALUES (?1, ?2, ?3)",
-            params![kind, id, json(held)],
-        ),
-        None => db.execute("DELETE FROM kept WHERE kind = ?1 AND id = ?2", [kind, &id]),
-    }?;
     Ok(())
 }
 
@@ -475,7 +459,7 @@ impl Store {
         &self,
         kind: &str,
     ) -> Result<BTreeMap<K, V>> {
-        self.pairs_where("SELECT id, held FROM kept WHERE kind = ?1", [kind])
+        kept(&self.fast.0, kind)
     }
 
     pub fn kept_or_dropped<K: FromStr + Ord, V: DeserializeOwned>(
@@ -594,7 +578,8 @@ mod tests {
             crate::migrate::tests::shapes(&STEPS),
             [
                 "819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d", "8afb712b", "6ec1e2f3", "6ec1e2f3",
-                "5d7af68a", "dd5f20e6", "004d88f1", "2f509fd0", "44a1bc95", "6a96d9ef", "981e08df"
+                "5d7af68a", "dd5f20e6", "004d88f1", "2f509fd0", "44a1bc95", "6a96d9ef", "981e08df",
+                "981e08df"
             ],
             "add a step instead of changing one, and its shape here"
         );

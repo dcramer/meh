@@ -85,8 +85,11 @@ and never add one.
 
 ## What other services say
 
-Only the gateway asks another service, once for everyone. Write a `Source` and hold it in a `Kept`, as `gateway/github.rs`
-and `gateway/prs.rs` do. Workers ask with an `Ask`, and clients hear `News`.
+Only the gateway asks another service, once for everyone. It looks in the background, with [a job](#a-job), and keeps what
+it found in its component, as `components/skills` does. Pull requests, icons and newest agents still have a `Source` in a
+`Kept` and a loop, until they're redone. Workers ask with an `Ask`, and clients hear `News`.
+
+`shared/github.rs` is how anything asks GitHub: `view.github()` has the session and knows how much GitHub still allows.
 
 ## Where a rule goes
 
@@ -123,7 +126,7 @@ uses only itself and what's below it:
 | **`together/`** | What several components do in a fixed order: starting, taking a device's reports, removing something |
 | **`components/`** | One file or folder for each thing the gateway keeps, with its state, rules and tables. It never uses another one |
 | **`shared/`** | What several components need. It's made once something goes there |
-| **`base/`** | The database, and the `Board`: the `Index` and its news |
+| **`base/`** | The database, the `Board` with the `Index` and its news, and background work |
 
 What isn't redone is still beside them. It may call into `together/`, and nothing in the folders uses it.
 `rules/gateway-calls-go-down.yml` checks all of this.
@@ -156,6 +159,43 @@ With `While::ItsTheGateway` it's refused once the gateway moves, before the work
 
 `Keep::ForSure` is on disk when it returns. `Keep::Soon` may be lost with the power, which is fine for what a device says
 again. A `View` is for what's never saved: it reads and shows.
+
+### A job
+
+What the gateway does without being asked is a job, and `base/work.rs` runs them all. To add one:
+
+1. Add its `Kind` in `meh-link/src/api/work.rs`, and how many of it may run at once to `most` in `base/work.rs`.
+2. Write what it does. It asks without holding anything, then saves. The save looks whether it's still wanted.
+3. Want it, wherever `together/start.rs` and `together/follow.rs` lead, and end those that are gone with `keep_only`.
+   Wanting it again only changes how often it runs.
+
+```rust
+let job = Job { key: Key::new(Kind::Skills, repository), every, last_ms, limit, is_shown: true };
+view.work(|work| work.want(job, look));
+
+async fn look(gateway: Gateway, repository: String) -> Did {
+    let newest = ask_github(&gateway, &repository).await?;
+    gateway.with(|core| core.save(While::ItsTheGateway, Keep::Soon, |step| newest_is(step, repository, newest)))?;
+    Ok(Next::Usual)
+}
+```
+
+| On `Work` | |
+| --- | --- |
+| **`again`** | Runs it now, or once more after a run that's under way. For when something changed |
+| **`now`** | The same for a person who waits. It goes first, and joins a run that's under way. Wait for `ends()` outside of `with` |
+| **`keep_only`, `stop`** | Ends those that nothing needs any more, also in the middle. So a job removes what it began when it's dropped, such as half a download |
+| **`once`** | Asks something that isn't a job. Whoever asks the same meanwhile gets the same answer. The component keeps it |
+| **`hold_still`** | None begins until it's dropped. For a move |
+
+A job has one run at a time. One that fails waits a minute, then twice as long each time, up to an hour. `Next` or
+`Failed.next` says so when the job knows better. `every` is for while an app is open and while none is, and either may be
+never. There's one timer, for the next that's due and at most a minute, since a computer may sleep. Without a job nothing
+wakes. `is_shown` puts it in
+`Index.work`: whether it's running, if somebody asked for it, when it last did, and what went wrong. After a restart each one is wanted again, with
+when it last ran from what was saved.
+
+A component doesn't spawn or sleep: `rules/gateway-work-in-one-place.yml` checks that.
 
 ### Settings and secrets
 
@@ -201,7 +241,7 @@ finishes the work if the caller hangs up. If the device is removed or suspended 
 Only a `Member` request is still answered then, since it may be what made the device leave.
 What goes wrong is `application/problem+json` with our `code`. `relay` waits 2 minutes, or what `WAITS` says.
 
-Such a function gets at everything with `gateway.with(|core| …)`, and in there with `core.save` and `core.view`. It asks a
+Such a function gets at everything with `gateway.with(|core| …)`, and in there with `core.save`, `core.act` and `core.view`. It asks a
 device with `gateway.ask_device`, outside of `with`. Only `Access` makes a `Caller`, for a device that has the
 scope, so a function that takes one can't be called for nobody.
 

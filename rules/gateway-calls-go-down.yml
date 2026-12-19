@@ -146,7 +146,7 @@ rule:
   any:
     - kind: field_expression
       has: { field: value, regex: '^(gateway|core)(\(\))?(\.clone\(\))*$' }
-      not: { regex: '^(core\.(save|view)|gateway(\.clone\(\))*\.(ask_device|clone|lets_in|who_has|why_its_out|with))$' }
+      not: { regex: '^(core\.(save|act|view)|gateway(\.clone\(\))*\.(ask_device|clone|lets_in|who_has|why_its_out|with))$' }
     - kind: call_expression
       all:
         - has: { field: function, regex: '^gateway(\.clone\(\))*\.(with|ask_device|lets_in|who_has|why_its_out)$' }

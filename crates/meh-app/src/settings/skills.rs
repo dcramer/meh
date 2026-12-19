@@ -31,6 +31,7 @@ impl Shell {
             .on_click(cx.listener(|shell, _, window, cx| shell.add_skills(window, cx)));
         let mut all = skills::repositories(&self.hub.read(cx).index);
         let checked = skills::last_checked(&all, now_ms());
+        let is_checking = all.iter().any(|it| it.is_checking);
         let is_empty = all.is_empty();
         let search = self.search_page(Page::Skills, all.len(), window, cx);
         all.retain(|it| search.finds(&it.name, &[it.group.as_deref()]));
@@ -52,7 +53,7 @@ impl Shell {
         if !is_empty {
             let row = Row::new("Check for updates")
                 .detail(checked.unwrap_or_default())
-                .control(self.check_skills_button(None, cx));
+                .control(self.check_skills_button(None, is_checking, cx));
             content.push(section("Updates", [row.render(cx)]));
         }
         content
@@ -126,7 +127,10 @@ impl Shell {
         let row = row.detail(standing.about);
         let row = match &it.waits {
             Some(waits) => Self::update_buttons(row, it, waits, cx),
-            None => row.control(self.check_skills_button(Some(it.repository.clone()), cx)),
+            None => {
+                let repository = Some(it.repository.clone());
+                row.control(self.check_skills_button(repository, it.is_checking, cx))
+            }
         };
         Some(row.render(cx))
     }
@@ -151,9 +155,10 @@ impl Shell {
     fn check_skills_button(
         &self,
         repository: Option<String>,
+        is_checking: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let is_checking = self.fields.checking_skills.contains(&repository);
+        let is_checking = is_checking || self.fields.checking_skills.contains(&repository);
         ui::button("check-skills", "Check now", Weight::Plain, cx)
             .when(is_checking, |button| button.opacity(0.5))
             .children(names::off(is_checking))

@@ -1,6 +1,6 @@
 use super::{
     super::{
-        Store,
+        STEPS, Store,
         from_changes::{
             self,
             tests::{OLD, loaded},
@@ -195,7 +195,8 @@ fn each_stop() -> Vec<(&'static str, House)> {
     from_changes::step(&tx).unwrap();
     stop("between the steps");
     step(&tx).unwrap();
-    tx.pragma_update(None, "user_version", 14).unwrap();
+    tx.pragma_update(None, "user_version", STEPS.len() as i64)
+        .unwrap();
     stop("before the steps are kept");
     tx.commit().unwrap();
     stop("once the steps are kept");

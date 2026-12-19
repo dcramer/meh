@@ -1,14 +1,15 @@
 use super::{
     Core, Gateway, Result, StoreError,
     base::{
-        Board, Keep, Tx,
+        Board, Keep, Tx, Work,
         secrets::{self, StagedSecrets},
     },
-    components::{agents, connectors, usage},
+    components::{agents, connectors, skills, usage},
     links::Links,
     not_redone::{self, Went},
     shared::{
-        access::Caller,
+        access::{Access, Caller},
+        github::GitHub,
         settings::{self, Id, StagedSettings},
     },
     store,
@@ -25,6 +26,7 @@ use std::collections::BTreeMap;
 pub struct Components {
     pub(super) agents: agents::State,
     pub(super) connectors: connectors::State,
+    pub(super) skills: skills::State,
     pub(super) usage: usage::Book,
 }
 
@@ -50,6 +52,16 @@ impl Part for connectors::State {
 
     fn of_mut(all: &mut Components) -> &mut Self {
         &mut all.connectors
+    }
+}
+
+impl Part for skills::State {
+    fn of(all: &Components) -> &Self {
+        &all.skills
+    }
+
+    fn of_mut(all: &mut Components) -> &mut Self {
+        &mut all.skills
     }
 }
 
@@ -84,6 +96,10 @@ pub struct Step<'a> {
 impl<'a> Step<'a> {
     pub fn index(&self) -> &'a Index {
         self.index
+    }
+
+    pub fn now_ms(&self) -> u64 {
+        self.now_ms
     }
 
     pub fn settings(&self) -> &shared::State {
@@ -188,6 +204,9 @@ pub struct View<'a> {
     board: &'a mut Board,
     parts: &'a mut Components,
     links: &'a mut Links,
+    work: &'a mut Work<Gateway>,
+    github: &'a GitHub,
+    access: &'a Access,
 }
 
 impl View<'_> {
@@ -201,6 +220,28 @@ impl View<'_> {
 
     pub fn mine<P: Part>(&self) -> &P {
         P::of(self.parts)
+    }
+
+    pub fn mine_mut<P: Part>(&mut self) -> &mut P {
+        P::of_mut(self.parts)
+    }
+
+    pub fn github(&self) -> &GitHub {
+        self.github
+    }
+
+    pub fn is_the_gateway(&self) -> bool {
+        self.access.is_the_gateway().is_ok()
+    }
+
+    pub fn work<T>(&mut self, change: impl FnOnce(&mut Work<Gateway>) -> T) -> T {
+        let answer = change(self.work);
+        for (key, doing) in self.work.news() {
+            if self.board.work.get(&key) != doing.as_ref() {
+                self.board.show(News::Work { key, doing });
+            }
+        }
+        answer
     }
 
     pub fn show(&mut self, news: News) {
@@ -346,6 +387,9 @@ impl Core {
             board: &mut self.index,
             parts: &mut self.parts,
             links: &mut self.links,
+            work: &mut self.work,
+            github: &self.github,
+            access: &self.access,
         }
     }
 }

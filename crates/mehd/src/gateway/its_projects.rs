@@ -1,8 +1,8 @@
-use super::{Core, Gateway, GatewayError, Result, kept::Trouble};
-use meh_link::{
-    api::{Ask, StartThread, ThreadCommand, ask},
-    shared::shares,
+use super::{
+    Core, Gateway, GatewayError, Result,
+    shared::{access::is_for, trouble::Trouble},
 };
+use meh_link::api::{Ask, StartThread, ThreadCommand, ask};
 use meh_proto::{
     id::{DeviceId, ProjectId, ThreadId},
     pr::{NewPr, PrDetail, PrId, github_repository},
@@ -22,15 +22,7 @@ fn only_if(is_allowed: bool, why: &str) -> Result<()> {
 
 impl Core {
     pub(super) fn is_for(&self, worker: DeviceId, project: ProjectId) -> bool {
-        let state = &self.index.state;
-        let Some(device) = state.devices.get(&worker) else {
-            return false;
-        };
-        let project = state.projects.get(&project);
-        match project {
-            Some(project) => shares(&project.group, &device.group),
-            None => device.group.is_none(),
-        }
+        is_for(&self.index.state, worker, project)
     }
 
     fn repositories_of(&self, is_one: impl Fn(ProjectId) -> bool) -> Vec<String> {

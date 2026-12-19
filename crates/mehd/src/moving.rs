@@ -300,7 +300,7 @@ pub async fn hand_over(
     reach::everybody_reaches(&gateway, device, &own, &new).await?;
     hold_still(&gateway, &own, &name)?;
     let result = async {
-        let _renewing = gateway.renewing().await;
+        let _still = gateway.stands_still().await;
         gateway.note_move(device, &name);
         let database = gateway.all_it_keeps()?;
         let home = Home(gateway.folder().to_owned());

@@ -1,4 +1,4 @@
-use super::{Core, Gateway};
+use super::{Core, Gateway, together::devices};
 use crate::now_ms;
 use meh_link::{
     api::{AppInfo, News},
@@ -31,6 +31,7 @@ impl Gateway {
             return None;
         }
         *core.open_apps.entry(app).or_default() += 1;
+        devices::apps_are_open(&mut core.view(), true);
         let info = AppInfo {
             online: true,
             seen_ms: now_ms(),
@@ -54,6 +55,8 @@ impl Gateway {
             return;
         }
         core.open_apps.remove(&app);
+        let is_one_open = !core.open_apps.is_empty();
+        devices::apps_are_open(&mut core.view(), is_one_open);
         if let Some(info) = core.index.apps.get(&app) {
             let info = AppInfo {
                 online: false,

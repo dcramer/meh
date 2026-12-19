@@ -1,8 +1,10 @@
 use super::{
     Core, Gateway, Result,
+    components::skills,
     shared::{access::Caller, api::Words},
+    together::work,
 };
-use meh_link::api::What;
+use meh_link::api::{Scope, What};
 use meh_proto::id::DeviceId;
 use serde_json::Value;
 use std::time::Duration;
@@ -25,5 +27,14 @@ impl Gateway {
         }
         self.relay_within(device, caller.device(), what, within)
             .await
+    }
+
+    pub async fn works(self) {
+        work::works(self).await;
+    }
+
+    pub async fn own_skills(&self, sum: &str) -> Result<Vec<u8>> {
+        let itself = self.lets_in(self.0.own, &[Scope::Work])?;
+        skills::pack_for(self.clone(), itself, sum.to_owned()).await
     }
 }

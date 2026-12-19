@@ -126,6 +126,27 @@ test('a path cannot lead out of a folder unseen', () => {
   );
 });
 
+test('a component starts nothing by itself', () => {
+  each(
+    [
+      [COMPONENT, 'fn a() { tokio::spawn(look()); }'],
+      [COMPONENT, 'use tokio::spawn; fn a() { spawn(look()); }'],
+      [DEEPER, 'async fn a() { loop { tokio::time::sleep(EVERY).await; } }'],
+      [DEEPER, 'fn a() { let every = tokio::time::interval(EVERY); }'],
+    ],
+    ['gateway-work-in-one-place'],
+  );
+  each(
+    [
+      [COMPONENT, 'fn a(view: &mut View) { view.work(|work| work.want(job, look)); }'],
+      [COMPONENT, 'fn a(asking: &mut JoinSet<()>) { asking.spawn(ask()); }'],
+      [COMPONENT, 'mod tests { fn a() { tokio::spawn(look()); } }'],
+      ['together/work.rs', 'fn a() { tokio::spawn(run()); }'],
+    ],
+    [],
+  );
+});
+
 test('what is redone changes things only in a save', () => {
   each(
     [

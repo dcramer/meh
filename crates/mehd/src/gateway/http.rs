@@ -2,7 +2,10 @@ pub use super::shared::api::Listed;
 use super::{
     Gateway, GatewayError,
     access::scopes_of,
-    components::usage::{get_thread_usage, get_usage},
+    components::{
+        skills,
+        usage::{get_thread_usage, get_usage},
+    },
     following::Asked,
     shared::{
         access,
@@ -31,12 +34,12 @@ use meh_link::{
     answer::{Failure, FailureKind},
     api::{
         AddProfiles, AddProject, AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ChatGptStarted,
-        CheckSkills, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
-        GitHubRepository, Index, Linked, MoveGateway, Moved, NewestAgent, News, OLDEST_API,
-        OfferBuilds, Offered, PairFinish, PairStart, Problem, Report, SetSecret, Settle, SignIn,
-        SignInStarted, SignedOut, SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeIn,
-        TakeSecrets, TurnPage, UpdateDevices, UpdateSkills, WantCode, WantSkills, WhichAgent,
-        WorkerCommand,
+        ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread, GitHubRepository,
+        Index, Linked, MoveGateway, Moved, NewestAgent, News, OLDEST_API, OfferBuilds, Offered,
+        PairFinish, PairStart, Problem, Report, SetSecret, Settle, SignIn, SignInStarted,
+        SignedOut, SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets,
+        TurnPage, UpdateDevices, WantCode, WantSkills, WhichAgent, WorkerCommand,
+        skills::{CheckSkills, UpdateSkills},
         tools::ConnectorTools,
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
     },
@@ -276,7 +279,7 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/terminals/{terminal}", get(terminal))
         .route("/link/orders", get(orders))
         .route("/link/reports", post(reports))
-        .route("/link/skills/{sum}", get(skills))
+        .route("/link/skills/{sum}", get(pack))
         .route("/link/git/{owner}/{repository}", get(carries))
         .route("/link/git/{owner}/{repository}/{*rest}", any(carry))
         .layer(DefaultBodyLimit::max(LARGE))
@@ -638,7 +641,7 @@ async fn take_in(
     Json(take): Json<TakeIn>,
 ) -> Result<Json<()>> {
     let renews = gateway.clone();
-    let _renewing = renews.renewing().await;
+    let _still = renews.stands_still().await;
     let taking = meh_telemetry::blocking(move || moving_out::take_in(&gateway, &take));
     taking.await.map_err(io::Error::other)?.map(Json)
 }
@@ -793,37 +796,37 @@ async fn carry(
 
 async fn skills_there(
     State(gateway): State<Gateway>,
-    Json(want): Json<WantSkills>,
+    Admits(caller): Admits,
+    Json(WantSkills { of, wait }): Json<WantSkills>,
 ) -> Result<Json<SkillsThere>> {
-    gateway.skills_there(want).await.map(Json)
+    skills::there(gateway, caller, of, wait).await.map(Json)
 }
 
 async fn check_skills(
     State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Json(CheckSkills { repository }): Json<CheckSkills>,
+    Admits(caller): Admits,
+    Json(asked): Json<CheckSkills>,
 ) -> Result<Json<()>> {
-    let checking = async move { gateway.check_skills(device, repository).await };
-    let checked = tokio::spawn(checking.in_current_span()).await;
-    checked.map_err(io::Error::other)?.map(Json)
+    for look in skills::check_now(&gateway, &caller, asked)? {
+        let _ = look.ends().await;
+    }
+    Ok(Json(()))
 }
 
 async fn update_skills(
     State(gateway): State<Gateway>,
-    Caller(device): Caller,
+    Admits(caller): Admits,
     Json(update): Json<UpdateSkills>,
 ) -> Result<Json<()>> {
-    gateway.update_skills(device, &update).map(Json)
+    skills::update(gateway, caller, update).await.map(Json)
 }
 
-async fn skills(
+async fn pack(
     State(gateway): State<Gateway>,
-    Caller(device): Caller,
+    Admits(caller): Admits,
     Path(sum): Path<String>,
 ) -> Result<Response> {
-    let fetching = async move { gateway.skills(device, &sum).await };
-    let pack = tokio::spawn(fetching.in_current_span()).await;
-    let pack = pack.map_err(io::Error::other)??;
+    let pack = skills::pack_for(gateway, caller, sum).await?;
     Ok(Body::from(pack).into_response())
 }
 

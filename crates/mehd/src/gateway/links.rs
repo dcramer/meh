@@ -1,4 +1,4 @@
-use super::{Core, Gateway, GatewayError, Result, following::Wake};
+use super::{Core, Gateway, GatewayError, Result, following::Wake, together::devices};
 use crate::now_ms;
 use meh_link::{
     answer::{Answer, Request, read},
@@ -8,7 +8,7 @@ use meh_link::{
 use meh_proto::{id::DeviceId, profile::Harness};
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap},
     ops::Deref,
     time::{Duration, Instant},
 };
@@ -23,7 +23,6 @@ pub(super) struct Link {
     pub(super) pending: HashMap<u64, oneshot::Sender<Answer>>,
     heard: Instant,
     pub(super) lent: Option<Lent>,
-    pub(super) packs: Option<BTreeMap<String, String>>,
     pub(super) removes: Option<BTreeSet<Harness>>,
 }
 
@@ -113,13 +112,12 @@ impl Gateway {
             pending: HashMap::new(),
             heard: Instant::now(),
             lent: None,
-            packs: None,
             removes: None,
         };
         core.links.all.insert(worker, link);
         let state = Box::new(core.index.state.clone());
         let _ = core.send(worker, None, order::State { state });
-        core.send_skills(worker);
+        devices::connected(&mut core.view(), worker);
         core.pass_on(worker);
         core.tell_newest_agents(worker);
         if core.offers_release {

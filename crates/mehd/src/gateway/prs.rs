@@ -5,6 +5,7 @@ use super::{
     kept::{Held, Kept, Trouble},
     lending::BY_YOU,
     sign_in::NOT_OPEN,
+    together::devices,
 };
 use crate::now_ms;
 use meh_link::api::{
@@ -281,12 +282,11 @@ impl Gateway {
 
     fn use_github(&self, core: &mut Core, session: Option<&Session>) {
         self.0.github.use_token(session.and_then(Session::access));
-        core.skills.look_again();
-        self.0.skills_wanted.notify_one();
         let account = self.0.github.account(session);
         let who = account.who.iter().cloned().collect();
         self.0.repositories.keep_only(&who);
         self.show_github(core, account);
+        devices::github_changed(&mut core.view());
     }
 
     #[doc(hidden)]
@@ -313,7 +313,12 @@ impl Gateway {
         let session = kept.and_then(|kept| Session::read(kept.reveal()));
         if !self.0.github.can_sign_in() {
             let account = self.0.github.account(session.as_ref());
-            return self.show_github(&mut self.core(), account);
+            let core = &mut self.core();
+            if core.index.github != account {
+                self.show_github(core, account);
+                devices::github_changed(&mut core.view());
+            }
+            return;
         }
         let was_refused = self.0.github.token().is_none();
         let Some(mut session) = session.filter(|its| its.needs_renewing(was_refused)) else {
@@ -339,12 +344,6 @@ impl Gateway {
 
     pub fn github_token(&self) -> Result<Option<meh_link::api::Hidden>> {
         Ok(self.0.github.token())
-    }
-}
-
-impl From<Trouble> for GatewayError {
-    fn from(trouble: Trouble) -> Self {
-        Self::Worker(trouble.to_string().into())
     }
 }
 

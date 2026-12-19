@@ -23,11 +23,12 @@ A skill can make an agent run commands as you, so who can change one matters:
 
 | A repository | Its skills |
 | --- | --- |
-| **You can push to** | Follow its default branch by themselves, within minutes |
+| **You can push to** | Follow its default branch by themselves |
 | **Of anyone else** | Stay as they are when one that's on changes, until you click **Update**, even if you switch it off. **See changes** shows them on GitHub first |
 
 A repository's page says when its skills last changed for your agents, and when your gateway last checked. **Check now** doesn't
-wait for the next time. Under **Settings > Skills** it checks all of them.
+wait for the next time. Under **Settings > Skills** it checks all of them. By itself, your gateway checks every 5 minutes
+while an app is open, and once an hour while none is.
 
 Your gateway only knows what you can push to once you sign in to GitHub. Until then every repository counts as someone
 else's, and it looks once an hour.
@@ -45,7 +46,8 @@ top counts. A plugin's hooks and MCP servers stay out, and nothing runs when you
 
 The gateway fetches them, and a device gets those that its projects use. A device that lost its gateway keeps using the ones it has.
 
-A repository can be up to 200 MB to download. Its skills together can be up to 32 MB, in 10,000 files.
+A repository can be up to 200 MB to download. Its skills together can be up to 32 MB, in 10,000 files. If it's too big, or
+has no skills, your gateway downloads it again once it changes, or when you click **Check now**.
 
 ## Asking for one by name
 

@@ -36,6 +36,7 @@ pub struct Repository {
     pub picked: Picked,
     pub skills: Vec<Skill>,
     pub waits: Option<Waits>,
+    pub is_checking: bool,
     pub trouble: Option<String>,
     pub checked_ms: Option<u64>,
     pub updated_ms: Option<u64>,
@@ -159,12 +160,9 @@ pub fn last_checked(all: &[Repository], now: u64) -> Option<String> {
     Some(format!("Checked {}", ago(checked, now)))
 }
 
-fn at(ms: u64) -> Option<u64> {
-    (ms > 0).then_some(ms)
-}
-
 fn read(index: &Index, repository: &str, its: &shared::Skills) -> Repository {
     let known = index.skills.get(repository).cloned().unwrap_or_default();
+    let look = index.look_at_skills_of(repository);
     let name = match known.name.is_empty() {
         true => repository.to_owned(),
         false => known.name,
@@ -191,16 +189,20 @@ fn read(index: &Index, repository: &str, its: &shared::Skills) -> Repository {
         picked: its.picked.clone(),
         skills: skills.collect(),
         waits,
-        trouble: known.trouble,
-        checked_ms: at(known.checked_ms),
-        updated_ms: at(known.updated_ms),
+        is_checking: look.since_ms.is_some() && look.is_asked,
+        trouble: look.trouble,
+        checked_ms: look.last_ms,
+        updated_ms: Some(known.updated_ms).filter(|at| *at > 0),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::api::{KnownSkill, KnownSkills};
+    use meh_link::api::{
+        KnownSkill, KnownSkills,
+        work::{Doing, Key, Kind},
+    };
 
     fn index(picked: Picked, known: Option<KnownSkills>) -> Index {
         let mut index = Index::default();
@@ -307,5 +309,27 @@ mod tests {
             ..KnownSkills::default()
         };
         assert!(!one(&index(Picked::default(), Some(failed))).is_reading());
+    }
+
+    #[test]
+    fn how_a_check_goes_comes_from_what_the_gateway_works_on() {
+        let mut index = index(Picked::All, Some(known()));
+        assert!(!one(&index).is_checking);
+        let mut doing = Doing {
+            since_ms: Some(9),
+            is_asked: true,
+            last_ms: Some(5),
+            trouble: Some("it's too big a repository".into()),
+            again_ms: None,
+        };
+        let key = Key::new(Kind::Skills, "acme/skills");
+        index.work.insert(key.clone(), doing.clone());
+        let its = one(&index);
+        assert!(its.is_checking);
+        assert_eq!(its.checked_ms, Some(5));
+        assert_eq!(its.trouble.as_deref(), Some("it's too big a repository"));
+        doing.is_asked = false;
+        index.work.insert(key, doing);
+        assert!(!one(&index).is_checking, "by itself it does so unseen");
     }
 }

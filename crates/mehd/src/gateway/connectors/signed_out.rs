@@ -1,8 +1,10 @@
 use super::super::{
     Core, Keep, Result,
-    base::secrets::{Given, SecretId},
+    base::{
+        db,
+        secrets::{Given, SecretId},
+    },
     shared::access::Caller,
-    store,
 };
 use crate::{now_ms, secrets::signs_in};
 use meh_proto::id::ConnectorId;
@@ -45,7 +47,7 @@ impl Core {
                 Some(session) => step.secrets().set(&id, session, Some(Given::ByYou))?,
                 None => step.secrets().remove(&id),
             }
-            store::keep(step.tx(), KIND, &connector, out_since.as_ref())?;
+            db::keep(step.tx(), KIND, &connector, out_since.as_ref())?;
             step.log(what);
             Ok(())
         });

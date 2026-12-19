@@ -44,7 +44,6 @@ mod save;
 mod search;
 mod shared;
 mod sign_in;
-mod skills;
 mod store;
 mod suspending;
 mod together;
@@ -58,7 +57,7 @@ use crate::{
 };
 use ages::Ages;
 use base::{
-    Board, Keep,
+    Board, Keep, Work,
     board::Heard,
     secrets::{SecretId, Secrets},
 };
@@ -86,8 +85,8 @@ use moving::Expecting;
 use pairing::LetIn;
 use receipts::Receipts;
 use save::{Components, Dates, Step, View, While};
+pub(crate) use shared::signing_in::random;
 use shared::{access::Access, settings::Settings};
-pub(crate) use sign_in::random;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
@@ -179,13 +178,7 @@ struct Inner {
     github: github::GitHub,
     prs: prs::Prs,
     repositories: repositories::Repositories,
-    skills: skills::Skills,
     newest_agents: agents::Newest,
-    packs: skills::Repositories,
-    fetching_skills: tokio::sync::RwLock<()>,
-    fetching_again: tokio::sync::Mutex<()>,
-    listed_skills: skills::Lists,
-    skills_wanted: Notify,
     agents_wanted: Notify,
     icons: icons::Icons,
     sign_ins: sign_in::SignIns,
@@ -200,6 +193,8 @@ struct Core {
     store: Store,
     index: Board,
     parts: Components,
+    work: Work<Gateway>,
+    github: github::GitHub,
     offer: Option<LetIn>,
     attempts: HashMap<String, Attempt>,
     used_challenges: Used,
@@ -213,7 +208,6 @@ struct Core {
     terminals: HashMap<String, broadcast::Sender<TerminalChunk>>,
     used: HashMap<DeviceId, u64>,
     rows: notifications::Rows,
-    skills: skills::InUse,
     placed: HashMap<ThreadId, DeviceId>,
     clicks: clicks::Clicks,
     adding: HashMap<DeviceId, Arc<tokio::sync::Mutex<()>>>,
@@ -327,7 +321,7 @@ impl Gateway {
         let prs = cards.collect();
         let held_icons = store.kept_or_dropped(icons::KIND)?;
         let rows = notifications::Rows::open(&store)?;
-        let parts = together::start::load(&store.begin(Keep::Soon)?, book)?;
+        let parts = together::start::load(&store.begin(Keep::Soon)?, book, dir)?;
         let newest = settings.state().extensions_gone.values().max().copied();
         let index = Index {
             state: settings.state().clone(),
@@ -350,16 +344,13 @@ impl Gateway {
             icons: BTreeMap::new(),
             models: BTreeMap::new(),
             connector_tools: BTreeMap::new(),
+            work: BTreeMap::new(),
         };
-        let newest_skills = store.kept("skills")?;
         let made_on = store.kept(new_projects::MADE_ON)?;
         let brought_by = store.kept(adding::BROUGHT_BY)?;
         let keys = store.kept_or_dropped(connectors::keys::KIND)?;
         let signed_out = store.kept_or_dropped(connectors::signed_out::KIND)?;
         let still_open = store.kept_or_dropped(connectors::still_open::KIND)?;
-        let skills = skills::InUse::open(&store)?;
-        let packs =
-            skills::Repositories::on(github.clone(), dir.join("skills/packs"), &newest_skills);
         let leftover = store.kept_or_dropped(agents::leftover::KIND)?;
         let builds = Builds::open(dir, &store)?;
         let receipts = Receipts::open(&store)?;
@@ -372,6 +363,8 @@ impl Gateway {
             store,
             index: Board::new(index),
             parts,
+            work: Work::default(),
+            github: github.clone(),
             offer: None,
             clicks: clicks::Clicks::default(),
             attempts: HashMap::new(),
@@ -386,7 +379,6 @@ impl Gateway {
             terminals: HashMap::new(),
             used: HashMap::new(),
             rows,
-            skills,
             placed: HashMap::new(),
             adding: HashMap::new(),
             made_on,
@@ -437,20 +429,7 @@ impl Gateway {
                 }
             }),
             repositories: repositories::OfAccount::on(github.clone()),
-            skills: Kept::new(packs.clone(), newest_skills, {
-                let gateway = gateway.clone();
-                move |repository: &String, held: Option<&Held<skills::Version>>| {
-                    if let Some(gateway) = gateway.upgrade() {
-                        Gateway(gateway).skills_changed(repository, held);
-                    }
-                }
-            }),
-            packs,
             newest_agents: agents::Makers::at(agents),
-            fetching_skills: Default::default(),
-            fetching_again: Default::default(),
-            listed_skills: skills::Lists::default(),
-            skills_wanted: Notify::new(),
             agents_wanted: Notify::new(),
             icons: icons::Icons::new(icons, held_icons, gateway),
             github,
@@ -469,7 +448,6 @@ impl Gateway {
                 })?;
         }
         together::start::show(&mut gateway.core().view());
-        gateway.settle_skills(&mut gateway.core());
         gateway.show_sign_ins(&mut gateway.core());
         gateway.show_icons(&mut gateway.core());
         Ok(gateway)
@@ -480,8 +458,6 @@ impl Gateway {
             || self.0.prs.is_broken()
             || self.0.github.is_broken()
             || self.0.repositories.is_broken()
-            || self.0.skills.is_broken()
-            || self.0.listed_skills.is_broken()
             || self.0.newest_agents.is_broken()
             || self.0.icons.is_broken()
     }

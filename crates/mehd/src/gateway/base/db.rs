@@ -1,7 +1,7 @@
 use crate::{migrate::MigrateError, private};
-use rusqlite::{Connection, Transaction, TransactionBehavior};
+use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use serde::{Serialize, de::DeserializeOwned};
-use std::{path::Path, str::FromStr, time::Duration};
+use std::{collections::BTreeMap, path::Path, str::FromStr, time::Duration};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -72,4 +72,34 @@ pub fn parse<T: DeserializeOwned>(text: &str) -> Stored<T> {
 
 pub fn json(value: &impl Serialize) -> String {
     serde_json::to_string(value).expect("these types always serialize")
+}
+
+pub fn kept<K: FromStr + Ord, V: DeserializeOwned>(
+    db: &Connection,
+    kind: &str,
+) -> Stored<BTreeMap<K, V>> {
+    let mut query = db.prepare("SELECT id, held FROM kept WHERE kind = ?1")?;
+    let rows = query.query_map([kind], |row| <(String, String)>::try_from(row))?;
+    rows.map(|row| {
+        let (key, held) = row?;
+        Ok((id(&key)?, parse(&held)?))
+    })
+    .collect()
+}
+
+pub fn keep(
+    db: &Connection,
+    kind: &str,
+    id: &impl ToString,
+    held: Option<&impl Serialize>,
+) -> Stored<()> {
+    let id = id.to_string();
+    match held {
+        Some(held) => db.execute(
+            "INSERT OR REPLACE INTO kept (kind, id, held) VALUES (?1, ?2, ?3)",
+            params![kind, id, json(held)],
+        ),
+        None => db.execute("DELETE FROM kept WHERE kind = ?1 AND id = ?2", [kind, &id]),
+    }?;
+    Ok(())
 }

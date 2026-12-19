@@ -1,10 +1,10 @@
 use super::{
     Components, Elsewhere, Gateway, Keep,
     base::secrets::{SecretId, Secrets},
-    components::{agents, connectors},
+    components::{agents, connectors, skills},
     icons::Web,
     save::While,
-    shared::settings::Settings,
+    shared::{github::Places, settings::Settings},
     store::Store,
 };
 use meh_link::{
@@ -32,6 +32,7 @@ pub(super) struct Bench {
     _folder: meh_testing::Folder,
     pub(super) gateway: Gateway,
     clock: Clock,
+    github: Places,
 }
 
 impl Bench {
@@ -40,20 +41,46 @@ impl Bench {
     }
 
     pub(super) fn with_icons(icons: Web) -> Self {
+        Self::in_a(Elsewhere {
+            icons,
+            ..Elsewhere::usual()
+        })
+    }
+
+    pub(super) fn with_github(at: &str) -> Self {
+        Self::in_a(Elsewhere {
+            github: Places {
+                site: at.to_owned(),
+                api: at.to_owned(),
+                app: None,
+            },
+            icons: Web::nowhere(),
+            ..Elsewhere::usual()
+        })
+    }
+
+    fn in_a(world: Elsewhere) -> Self {
         let folder = meh_testing::Folder::new();
         let own = DeviceId::made_at(1);
-        let gateway = opened(&folder, own, DeviceKey::generate(), icons);
+        let github = world.github.clone();
+        let gateway = opened(&folder, own, DeviceKey::generate(), world);
         let clock = Clock::new(own);
         Self {
             _folder: folder,
             gateway,
             clock,
+            github,
         }
     }
 
     pub(super) fn opened_again(&self) -> Gateway {
         let (own, key) = (self.gateway.id(), self.gateway.key().clone());
-        opened(self.gateway.folder(), own, key, Web::nowhere())
+        let world = Elsewhere {
+            github: self.github.clone(),
+            icons: Web::nowhere(),
+            ..Elsewhere::usual()
+        };
+        opened(self.gateway.folder(), own, key, world)
     }
 
     pub(super) fn sign(&mut self, op: Op, at_ms: u64) -> Signed {
@@ -98,6 +125,7 @@ impl Bench {
         let Components {
             agents,
             connectors,
+            skills,
             usage: _,
         } = &core.parts;
         let database = Connection::open(self.database()).unwrap();
@@ -116,6 +144,7 @@ impl Bench {
             secrets: core.secrets.clone(),
             agents: agents.clone(),
             connectors: connectors.clone(),
+            skills: skills.clone(),
             saved: tables(&database).into_iter().map(rows).collect(),
         }
     }
@@ -169,6 +198,7 @@ pub(super) struct Everything {
     secrets: Secrets,
     agents: agents::State,
     connectors: connectors::State,
+    skills: skills::State,
     saved: BTreeMap<String, Vec<Vec<Value>>>,
 }
 
@@ -180,12 +210,8 @@ fn tables(database: &Connection) -> Vec<String> {
     all.map(Result::unwrap).collect()
 }
 
-fn opened(folder: &Path, own: DeviceId, key: DeviceKey, icons: Web) -> Gateway {
-    let elsewhere = Elsewhere {
-        icons,
-        ..Elsewhere::usual()
-    };
-    Gateway::open_with(folder, own, key, "atlas", elsewhere).unwrap()
+fn opened(folder: &Path, own: DeviceId, key: DeviceKey, world: Elsewhere) -> Gateway {
+    Gateway::open_with(folder, own, key, "atlas", world).unwrap()
 }
 
 pub(super) struct Laptop {

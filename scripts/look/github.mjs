@@ -96,7 +96,7 @@ export async function serve() {
     if (pathname === '/login/oauth/authorize') return response.writeHead(302, { location: sendBack(searchParams) }).end();
     if (pathname === '/graphql' && process.env.LOOK_GITHUB === 'down') return response.writeHead(502).end();
     if (pathname.startsWith('/repos/') && !pathname.startsWith(`/repos/${repository}/`)) {
-      const said = skills.answer(pathname, Boolean(request.headers.authorization));
+      const said = await skills.answer(pathname, Boolean(request.headers.authorization));
       return response.writeHead(said === undefined ? 404 : 200).end(said);
     }
     let body = '';

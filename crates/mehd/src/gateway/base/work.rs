@@ -1,0 +1,514 @@
+#[cfg(test)]
+mod tests;
+
+use crate::gateway::GatewayError;
+use meh_link::{
+    answer::Failure,
+    api::work::{Doing, Key, Kind},
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    pin::Pin,
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{
+    sync::{Notify, watch},
+    task::AbortHandle,
+};
+
+const MOST_AT_ONCE: usize = 8;
+const AFTER_A_FAILURE: Duration = Duration::from_secs(60);
+const AT_MOST_AFTER_FAILURES: Duration = Duration::from_secs(60 * 60);
+const LONGEST_REST: Duration = Duration::from_secs(60);
+const STOPPED: &str = "the gateway stopped looking at that";
+
+fn most(of: Kind) -> Option<usize> {
+    match of {
+        Kind::Skills => Some(4),
+        Kind::SkillPacks | Kind::Unknown => Some(2),
+        Kind::AgentSkills => None,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Every {
+    pub open: Option<Duration>,
+    pub closed: Option<Duration>,
+}
+
+impl Every {
+    pub const ONLY_WHEN_ASKED: Self = Self {
+        open: None,
+        closed: None,
+    };
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Job {
+    pub key: Key,
+    pub every: Every,
+    pub last_ms: Option<u64>,
+    pub limit: Duration,
+    pub is_shown: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next {
+    Usual,
+    At(u64),
+    Never,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failed {
+    pub why: Failure,
+    pub next: Option<Next>,
+}
+
+impl From<Failure> for Failed {
+    fn from(why: Failure) -> Self {
+        Self { why, next: None }
+    }
+}
+
+impl From<GatewayError> for Failed {
+    fn from(error: GatewayError) -> Self {
+        Failure::from(error).into()
+    }
+}
+
+pub type Did = Result<Next, Failed>;
+
+pub enum End {
+    Did(Did),
+    Stopped,
+}
+
+type Outcome = Result<(), Failure>;
+type Ends = watch::Sender<Option<Outcome>>;
+type Running = Pin<Box<dyn Future<Output = Did> + Send>>;
+type Does<G> = Arc<dyn Fn(G, String) -> Running + Send + Sync>;
+
+pub struct Begun {
+    pub key: Key,
+    pub limit: Duration,
+    pub runs: Running,
+}
+
+struct Run {
+    since_ms: u64,
+    is_by_hand: bool,
+    is_asked: bool,
+    is_a_job: bool,
+    ends: Ends,
+    stops: Option<AbortHandle>,
+}
+
+struct Asked {
+    since_ms: u64,
+    ends: Ends,
+}
+
+struct Wanted<G> {
+    every: Every,
+    limit: Duration,
+    is_shown: bool,
+    does: Does<G>,
+}
+
+struct Slot<G> {
+    wanted: Option<Wanted<G>>,
+    once: Option<(Duration, Running)>,
+    last_ms: Option<u64>,
+    at_ms: Option<u64>,
+    failures: u32,
+    trouble: Option<String>,
+    is_due: bool,
+    asked: Option<Asked>,
+    run: Option<Run>,
+}
+
+impl<G> Default for Slot<G> {
+    fn default() -> Self {
+        Self {
+            wanted: None,
+            once: None,
+            last_ms: None,
+            at_ms: None,
+            failures: 0,
+            trouble: None,
+            is_due: false,
+            asked: None,
+            run: None,
+        }
+    }
+}
+
+impl<G> Slot<G> {
+    fn due_ms(&self, is_open: bool, now_ms: u64) -> Option<u64> {
+        let wanted = self.wanted.as_ref()?;
+        if self.is_due {
+            return Some(0);
+        }
+        let last = self.last_ms.filter(|last| *last <= now_ms);
+        if let (Some(at), Some(_)) = (self.at_ms, last) {
+            return Some(at);
+        }
+        let Every { open, closed } = wanted.every;
+        let every = if is_open { open } else { closed }?;
+        Some(last.map_or(0, |last| last + ms(every)))
+    }
+
+    fn doing(&self) -> Option<Doing> {
+        self.wanted.as_ref().filter(|wanted| wanted.is_shown)?;
+        let run = self.run.as_ref().map(|run| run.since_ms);
+        let asked = self.asked.as_ref().map(|asked| asked.since_ms);
+        Some(Doing {
+            since_ms: run.or(asked),
+            is_asked: self.asked.is_some() || self.run.as_ref().is_some_and(|run| run.is_asked),
+            last_ms: self.last_ms,
+            trouble: self.trouble.clone(),
+            again_ms: self.at_ms.filter(|_| self.trouble.is_some()),
+        })
+    }
+
+    fn is_empty(&self) -> bool {
+        self.wanted.is_none() && self.once.is_none() && self.run.is_none()
+    }
+
+    fn rest_after(&mut self, did: Did, is_by_hand: bool, now_ms: u64) {
+        self.last_ms = Some(now_ms);
+        let (next, why) = match did {
+            Ok(next) => (Some(next), None),
+            Err(Failed { why, next }) => (next, Some(why.words)),
+        };
+        self.trouble = why;
+        match next {
+            Some(next) => {
+                self.failures = 0;
+                self.at_ms = match next {
+                    Next::At(at) => Some(at),
+                    Next::Usual | Next::Never => None,
+                };
+            }
+            None if is_by_hand && self.at_ms.is_some() => {}
+            None => {
+                let wait = AFTER_A_FAILURE.saturating_mul(2_u32.saturating_pow(self.failures));
+                self.failures += 1;
+                self.at_ms = Some(now_ms + ms(wait.min(AT_MOST_AFTER_FAILURES)));
+            }
+        }
+    }
+}
+
+fn ms(time: Duration) -> u64 {
+    time.as_millis() as u64
+}
+
+pub struct Asking(watch::Receiver<Option<Outcome>>);
+
+impl Asking {
+    pub async fn ends(mut self) -> Outcome {
+        let ended = self.0.wait_for(Option::is_some).await;
+        let ended = ended.ok().and_then(|ended| ended.clone());
+        ended.unwrap_or_else(|| Err(STOPPED.into()))
+    }
+}
+
+pub struct Still {
+    holds: Option<Arc<()>>,
+    waits_for: Vec<Asking>,
+    wakes: Arc<Notify>,
+}
+
+impl Still {
+    pub async fn stands(mut self) -> Self {
+        for running in std::mem::take(&mut self.waits_for) {
+            let _ = running.ends().await;
+        }
+        self
+    }
+}
+
+impl Drop for Still {
+    fn drop(&mut self) {
+        drop(self.holds.take());
+        self.wakes.notify_one();
+    }
+}
+
+pub struct Work<G> {
+    slots: BTreeMap<Key, Slot<G>>,
+    is_open: bool,
+    held: Arc<()>,
+    wakes: Arc<Notify>,
+    changed: BTreeSet<Key>,
+}
+
+impl<G> Default for Work<G> {
+    fn default() -> Self {
+        Self {
+            slots: BTreeMap::new(),
+            is_open: false,
+            held: Arc::default(),
+            wakes: Arc::default(),
+            changed: BTreeSet::new(),
+        }
+    }
+}
+
+impl<G: Clone + 'static> Work<G> {
+    pub fn want<F>(&mut self, job: Job, does: impl Fn(G, String) -> F + Send + Sync + 'static)
+    where
+        F: Future<Output = Did> + Send + 'static,
+    {
+        let Job {
+            key,
+            every,
+            last_ms,
+            limit,
+            is_shown,
+        } = job;
+        let slot = self.slots.entry(key.clone()).or_default();
+        if let Some(wanted) = &mut slot.wanted {
+            wanted.every = every;
+        } else {
+            let does: Does<G> = Arc::new(move |on, which| Box::pin(does(on, which)));
+            let wanted = Wanted {
+                every,
+                limit,
+                is_shown,
+                does,
+            };
+            *slot = Slot {
+                wanted: Some(wanted),
+                last_ms,
+                is_due: slot.run.is_some(),
+                run: slot.run.take(),
+                ..Slot::default()
+            };
+        }
+        self.news_of(key);
+    }
+
+    pub fn again(&mut self, key: &Key) {
+        if let Some(slot) = self.slots.get_mut(key).filter(|it| it.wanted.is_some()) {
+            slot.is_due = true;
+            (slot.at_ms, slot.failures) = (None, 0);
+            self.news_of(key.clone());
+        }
+    }
+
+    pub fn stop(&mut self, key: &Key) {
+        let Some(slot) = self.slots.get_mut(key) else {
+            return;
+        };
+        (slot.wanted, slot.once, slot.asked) = (None, None, None);
+        if let Some(stops) = slot.run.as_ref().and_then(|run| run.stops.as_ref()) {
+            stops.abort();
+        }
+        if slot.is_empty() {
+            self.slots.remove(key);
+        }
+        self.news_of(key.clone());
+    }
+
+    pub fn keep_only(&mut self, of: Kind, keys: &BTreeSet<Key>) {
+        let its = self.slots.iter().filter(|(key, _)| key.of == of);
+        let gone = its.filter(|(key, slot)| slot.wanted.is_some() && !keys.contains(key));
+        for key in gone.map(|(key, _)| key.clone()).collect::<Vec<_>>() {
+            self.stop(&key);
+        }
+    }
+
+    pub fn joins(&self, key: &Key) -> Option<Asking> {
+        let slot = self.slots.get(key)?;
+        let run = slot.run.as_ref().map(|run| &run.ends);
+        let ends = run.or(slot.asked.as_ref().map(|asked| &asked.ends))?;
+        Some(Asking(ends.subscribe()))
+    }
+
+    #[must_use = "it goes on by itself, and ends() waits for it"]
+    pub fn now(&mut self, key: &Key, now_ms: u64) -> Asking {
+        if let Some(asking) = self.joins(key) {
+            if let Some(run) = self.slots.get_mut(key).and_then(|slot| slot.run.as_mut()) {
+                run.is_asked = true;
+                self.news_of(key.clone());
+            }
+            return asking;
+        }
+        let (ends, asking) = watch::channel(None);
+        if let Some(slot) = self.slots.get_mut(key) {
+            slot.asked = Some(Asked {
+                since_ms: now_ms,
+                ends,
+            });
+            self.news_of(key.clone());
+        }
+        Asking(asking)
+    }
+
+    #[must_use = "it goes on by itself, and ends() waits for it"]
+    pub fn once<E: Into<Failed>>(
+        &mut self,
+        key: Key,
+        limit: Duration,
+        ask: impl Future<Output = Result<(), E>> + Send + 'static,
+        now_ms: u64,
+    ) -> Asking {
+        if let Some(asking) = self.joins(&key) {
+            return asking;
+        }
+        let slot = self.slots.entry(key.clone()).or_default();
+        let ask = async { ask.await.map(|()| Next::Never).map_err(Into::into) };
+        slot.once = Some((limit, Box::pin(ask)));
+        self.now(&key, now_ms)
+    }
+
+    pub fn apps_are_open(&mut self, are: bool) {
+        self.is_open = are;
+        self.wakes.notify_one();
+    }
+
+    pub fn hold_still(&mut self, but_finish: &[Kind]) -> Still {
+        let mut waits_for = vec![];
+        for (key, slot) in &self.slots {
+            let Some(run) = &slot.run else { continue };
+            match &run.stops {
+                Some(stops) if !but_finish.contains(&key.of) => stops.abort(),
+                _ => waits_for.push(Asking(run.ends.subscribe())),
+            }
+        }
+        Still {
+            holds: Some(self.held.clone()),
+            waits_for,
+            wakes: self.wakes.clone(),
+        }
+    }
+
+    pub fn wakes(&self) -> Arc<Notify> {
+        self.wakes.clone()
+    }
+
+    pub fn begin(&mut self, on: &G, now_ms: u64) -> Vec<Begun> {
+        if Arc::strong_count(&self.held) > 1 {
+            return vec![];
+        }
+        let mut running: BTreeMap<Kind, usize> = BTreeMap::new();
+        let mut due = vec![];
+        for (key, slot) in &self.slots {
+            if slot.run.is_some() {
+                *running.entry(key.of).or_default() += 1;
+                continue;
+            }
+            let at = slot.due_ms(self.is_open, now_ms);
+            let at = at.filter(|at| *at <= now_ms);
+            if slot.asked.is_some() || at.is_some() {
+                due.push((slot.asked.is_none(), at, key.clone()));
+            }
+        }
+        due.sort();
+        let mut begun = vec![];
+        for (_, at, key) in due {
+            let slot = self.slots.get_mut(&key).expect("it's due");
+            let is_by_hand = slot.asked.is_some() && slot.wanted.is_some();
+            if let Some(most) = most(key.of) {
+                let most = if is_by_hand { MOST_AT_ONCE } else { most };
+                let taken = |of: &Kind| running.get(of).copied().unwrap_or_default();
+                let all: usize = running
+                    .keys()
+                    .filter(|of| self::most(**of).is_some())
+                    .map(taken)
+                    .sum();
+                if taken(&key.of) >= most || all >= MOST_AT_ONCE {
+                    continue;
+                }
+            }
+            let (limit, runs) = match (slot.once.take(), &slot.wanted) {
+                (Some(once), _) => once,
+                (None, Some(wanted)) => {
+                    let runs = (wanted.does)(on.clone(), key.which.clone());
+                    (wanted.limit, runs)
+                }
+                (None, None) => continue,
+            };
+            *running.entry(key.of).or_default() += 1;
+            slot.begins(now_ms, at.is_some());
+            self.changed.insert(key.clone());
+            begun.push(Begun { key, limit, runs });
+        }
+        begun
+    }
+
+    pub fn began(&mut self, key: &Key, stops: AbortHandle) {
+        let run = self.slots.get_mut(key).and_then(|slot| slot.run.as_mut());
+        if let Some(run) = run {
+            run.stops = Some(stops);
+        }
+    }
+
+    pub fn ended(&mut self, key: &Key, end: End, now_ms: u64) {
+        let Some(slot) = self.slots.get_mut(key) else {
+            return;
+        };
+        let Some(run) = slot.run.take() else { return };
+        let outcome = match &end {
+            End::Did(Ok(_)) => Ok(()),
+            End::Did(Err(failed)) => Err(failed.why.clone()),
+            End::Stopped => Err(STOPPED.into()),
+        };
+        match end {
+            _ if slot.wanted.is_none() || !run.is_a_job => {}
+            End::Stopped => slot.is_due = true,
+            End::Did(did) => {
+                let is_over = did == Ok(Next::Never) && !slot.is_due && slot.asked.is_none();
+                slot.rest_after(did, run.is_by_hand, now_ms);
+                if is_over {
+                    slot.wanted = None;
+                }
+            }
+        }
+        run.ends.send_replace(Some(outcome));
+        if slot.is_empty() {
+            self.slots.remove(key);
+        }
+        self.news_of(key.clone());
+    }
+
+    pub fn rests(&self, now_ms: u64) -> Option<Duration> {
+        let idle = self.slots.values().filter(|slot| slot.run.is_none());
+        let due = idle.filter_map(|slot| slot.due_ms(self.is_open, now_ms));
+        let next = due.filter(|at| *at > now_ms).min()?;
+        Some(Duration::from_millis(next - now_ms).min(LONGEST_REST))
+    }
+
+    pub fn news(&mut self) -> Vec<(Key, Option<Doing>)> {
+        let changed = std::mem::take(&mut self.changed);
+        let doing = |key: Key| {
+            let doing = self.slots.get(&key).and_then(Slot::doing);
+            (key, doing)
+        };
+        changed.into_iter().map(doing).collect()
+    }
+
+    fn news_of(&mut self, key: Key) {
+        self.changed.insert(key);
+        self.wakes.notify_one();
+    }
+}
+
+impl<G> Slot<G> {
+    fn begins(&mut self, now_ms: u64, is_due: bool) {
+        self.is_due = false;
+        let asked = self.asked.take();
+        self.run = Some(Run {
+            since_ms: asked.as_ref().map_or(now_ms, |asked| asked.since_ms),
+            is_by_hand: asked.is_some() && !is_due,
+            is_asked: asked.is_some(),
+            is_a_job: self.wanted.is_some(),
+            ends: asked.map_or_else(|| watch::Sender::new(None), |asked| asked.ends),
+            stops: None,
+        });
+    }
+}

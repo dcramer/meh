@@ -1,3 +1,4 @@
+use super::shared::signing_in::{comes_back_to_this_device, random};
 use crate::{now_ms, proxy::same_place_only};
 use base64::{
     Engine,
@@ -570,10 +571,6 @@ fn form(fields: &[(&str, &str)]) -> String {
     all.extend_pairs(fields).finish()
 }
 
-pub fn random() -> String {
-    URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
-}
-
 fn unreachable(at: &Url) -> Error {
     Error::Unreachable(at.host_str().unwrap_or("it").to_owned())
 }
@@ -615,12 +612,6 @@ fn safe_for(server: &Url, url: &str) -> Result<Url> {
         ));
     }
     Ok(url)
-}
-
-pub fn comes_back_to_this_device(redirect: &str) -> bool {
-    let port = redirect.strip_prefix("http://127.0.0.1:");
-    let port = port.and_then(|rest| rest.strip_suffix("/auth/callback"));
-    port.is_some_and(|port| port.parse::<u16>().is_ok_and(|port| port > 0))
 }
 
 fn well_known(at: &Url, name: &str) -> Vec<Url> {

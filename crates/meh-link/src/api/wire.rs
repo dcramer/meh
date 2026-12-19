@@ -349,6 +349,20 @@ fn a_connectors_tools_are_sent_as_other_releases_read_them() {
 }
 
 #[test]
+fn what_the_gateway_works_on_is_sent_as_other_releases_read_it() {
+    let doing =
+        json!({"since_ms": 1, "is_asked": true, "last_ms": 2, "trouble": "no", "again_ms": 3});
+    same::<News>(&json!({"news": "work", "key": "skills/acme/skills", "doing": doing}));
+    same::<News>(&json!({"news": "work", "key": "skills/acme/skills", "doing": null}));
+    let mut index = serde_json::to_value(Index::default()).unwrap();
+    index["work"] = json!({"from/the/future": doing, "skills/acme/skills": doing});
+    same::<Index>(&index);
+    index.as_object_mut().unwrap().remove("work").unwrap();
+    let older: Index = serde_json::from_value(index).unwrap();
+    assert!(older.work.is_empty());
+}
+
+#[test]
 fn a_connectors_calls_are_sent_as_other_releases_read_them() {
     let call = json!({"worker": T, "thread": T, "tool": "find", "at_ms": 1, "took_ms": 2});
     let mut failed = call.clone();

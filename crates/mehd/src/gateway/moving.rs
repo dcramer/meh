@@ -1,5 +1,6 @@
 use super::{
     Core, Gateway, GatewayError, Result,
+    base::work::Still,
     pairing::another_name,
     secret,
     shared::{access::Moving, settings::StagedSettings},
@@ -181,11 +182,14 @@ impl Gateway {
     }
 
     pub fn carry_on(&self) {
-        self.core().access.moves(Moving::No);
+        let mut core = self.core();
+        core.access.moves(Moving::No);
+        core.view().work(|work| work.wakes().notify_one());
     }
 
-    pub async fn renewing(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.0.renewing.lock().await
+    pub async fn stands_still(&self) -> (tokio::sync::MutexGuard<'_, ()>, Still) {
+        let still = self.core().view().work(|work| work.hold_still(&[]));
+        (self.0.renewing.lock().await, still.stands().await)
     }
 
     pub fn note_move(&self, device: DeviceId, name: &str) {

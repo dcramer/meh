@@ -3,13 +3,13 @@ use meh_link::{
     answer::Request,
     api::{
         AddProfiles, AddProject, AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ChatGptStarted,
-        CheckSkills, Endpoint, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
+        Endpoint, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
         FoundAccount, GitHubRepository, Index, Input, MoveGateway, Moved, NewAccount, NewCode,
         NewestAgent, News, OfferBuilds, Offered, Open, ProjectSource, PutAway, SetSecret, Sight,
         SignInStarted, SignedOut, SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeSecrets,
-        TerminalChunk, ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices,
-        UpdateSkills, WantCode, WantSkills, WhichAgent, WorkerCommand, for_thread, for_worker,
-        order,
+        TerminalChunk, ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, WantCode,
+        WantSkills, WhichAgent, Whose, WorkerCommand, for_thread, for_worker, order,
+        skills::{CheckSkills, GetProjectSkills, GetThreadSkills, On, UpdateSkills},
         threads::{ChooseModel, PinThread, RenameThread},
         tools::{self, ConnectorTools},
     },
@@ -886,15 +886,28 @@ impl Link {
     }
 
     pub fn skills_there(&self, want: WantSkills) -> Asked<SkillsThere> {
-        self.post_or_name_it("/v1/skills", want)
+        let WantSkills { of, wait } = want;
+        match of {
+            Whose::Thread { thread } => self.ask(GetThreadSkills { thread, wait }),
+            Whose::New {
+                project,
+                profile,
+                on,
+            } => self.ask(GetProjectSkills {
+                project,
+                profile,
+                on: On(on),
+                wait,
+            }),
+        }
     }
 
     pub fn check_skills(&self, repository: Option<String>) -> Asked<()> {
-        self.post_or_name_it("/v1/skills/check", CheckSkills { repository })
+        self.ask(CheckSkills { repository })
     }
 
     pub fn update_skills(&self, repository: String, to: String) -> Asked<()> {
-        self.post("/v1/skills/update".into(), UpdateSkills { repository, to })
+        self.ask(UpdateSkills { repository, to })
     }
 
     pub fn leave_github(&self) -> Asked<()> {
