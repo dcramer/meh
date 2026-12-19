@@ -199,6 +199,7 @@ the plug.
 A list stays as simple as what's in it. Up to eight things are a plain list. With more, it starts with a search, and a
 menu shows at most five: the one that's chosen, then what was used last. What adds another stays in sight below. `is_many`
 in [`find.rs`](crates/meh-client/src/find.rs) says when, for every menu, for the pages in settings and for the sidebar.
+Models are different: eight at most are in the menu, and all the others are under **More models**, so none is hidden.
 
 ## Elevation & Depth
 

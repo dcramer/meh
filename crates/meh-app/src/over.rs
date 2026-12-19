@@ -1592,9 +1592,10 @@ impl Kind {
             Self::Projects => "projects",
             Self::Computers => "devices",
             Self::Profiles => "profiles",
-            Self::Models => "models",
             Self::Menu { of, .. } => (*of)?,
-            Self::Keys | Self::Choices | Self::Listeners | Self::Skills => return None,
+            Self::Models | Self::Keys | Self::Choices | Self::Listeners | Self::Skills => {
+                return None;
+            }
         };
         is_long(lines).then(|| format!("Search {what}"))
     }
@@ -1712,6 +1713,7 @@ mod tests {
         let words = Some("Search devices".to_owned());
         assert_eq!(Kind::Computers.search(&devices(9)), words);
         assert_eq!(Kind::Keys.search(&devices(9)), None);
+        assert_eq!(Kind::Models.search(&devices(9)), None, "it'd hide some");
 
         let mut lines = vec![named("atlas"), Line::opens("With a tag", devices(9))];
         assert!(is_long(&lines), "what a line opens is searched too");

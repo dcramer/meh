@@ -1,6 +1,7 @@
 use meh_proto::profile::Model;
 
 const SHORT: usize = 6;
+const MOST_UP_FRONT: usize = 8;
 
 pub fn newest_and_older(models: &[Model]) -> (Vec<&Model>, Vec<&Model>) {
     if models.len() <= SHORT {
@@ -11,10 +12,12 @@ pub fn newest_and_older(models: &[Model]) -> (Vec<&Model>, Vec<&Model>) {
         let same = named.iter().filter(|(other, _)| other == line);
         same.map(|(_, other)| other).all(|other| other <= version)
     };
-    let (newest, older): (Vec<_>, Vec<_>) = models
-        .iter()
-        .zip(&named)
-        .partition(|(_, named)| is_newest(named));
+    let mut room = MOST_UP_FRONT;
+    let (newest, older): (Vec<_>, Vec<_>) = models.iter().zip(&named).partition(|(_, named)| {
+        let fits = room > 0 && is_newest(named);
+        room -= usize::from(fits);
+        fits
+    });
     let only = |all: Vec<(_, _)>| all.into_iter().map(|(model, _)| model).collect();
     (only(newest), only(older))
 }
@@ -75,6 +78,15 @@ mod tests {
         ];
         assert_eq!(newest, front);
         assert_eq!(older, ["Opus 5", "Fable 5", "Opus 4.8"]);
+    }
+
+    #[test]
+    fn what_doesnt_fit_up_front_is_with_the_older_ones() {
+        let names: Vec<_> = ('a'..='k').map(|name| name.to_string()).collect();
+        let names: Vec<_> = names.iter().map(String::as_str).collect();
+        let (newest, older) = split(&names);
+        assert_eq!(newest, names[..8]);
+        assert_eq!(older, names[8..]);
     }
 
     #[test]
