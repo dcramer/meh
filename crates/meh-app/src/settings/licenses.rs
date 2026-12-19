@@ -9,7 +9,7 @@ use crate::{
 };
 use gpui_kit::{
     component::{
-        input::{Input, InputEvent, InputState},
+        input::{InputEvent, InputState},
         scroll::ScrollableElement as _,
     },
     *,
@@ -247,8 +247,8 @@ impl LicenseList {
 impl Render for LicenseList {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = look(cx);
-        let search = Input::new(&self.search)
-            .cleanable(true)
+        let search = ui::input(&self.search)
+            .cleanable()
             .aria_label("Search packages");
         let rows = list(
             self.drawn_rows.clone(),

@@ -9,10 +9,7 @@ use crate::{
     shell::{At, Shell},
     ui::{self, Weight, mono, sentence, text, trouble_line},
 };
-use gpui_kit::{
-    component::input::{Input, InputState},
-    *,
-};
+use gpui_kit::{component::input::InputState, *};
 use meh_desktop::{
     setup::{self, Joining},
     ssh::{self, Doing, Goal, Kind, News, Question, Reached, SshError},
@@ -433,7 +430,7 @@ impl Shell {
                     .was_wrong
                     .then(|| trouble_line("That wasn't right. Try again.", cx));
                 let label = question.label();
-                let input = Input::new(&reaching.answer).aria_label(label.clone());
+                let input = ui::input(&reaching.answer).aria_label(label.clone());
                 let more = ui::button("answer", "Continue", Weight::Main, cx)
                     .on_click(cx.listener(|shell, _, _, cx| shell.answer_ssh_typed(cx)));
                 let column = div()

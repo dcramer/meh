@@ -160,6 +160,7 @@ struct Field: View {
     let words: String
     @Binding var text: String
     let prompt: String
+    @FocusState private var isTypedIn: Bool
     @Environment(\.look) private var look
 
     var body: some View {
@@ -174,7 +175,8 @@ struct Field: View {
                 .autocorrectionDisabled()
                 .padding(.horizontal, 12)
                 .frame(height: Size.row)
-                .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.control))
+                .background(isTypedIn && look.isDark ? look.raise3 : look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+                .focused($isTypedIn)
                 .named(words)
         }
     }

@@ -49,7 +49,7 @@ const DARK: Look = Look {
     raise: hex(0x28292e),
     raise_2: hex(0x35373d),
     raise_3: hex(0x3e4046),
-    pop: hex(0x2d2f34),
+    pop: hex(0x26272b),
     bar: hex(0x5b5d64),
     branch: hex(0x50535a),
     line: hex(0x3a3d43),
@@ -255,6 +255,8 @@ mod tests {
             assert!(contrast(look.panel, look.ink) >= 1.1);
             assert!(contrast(look.raise, look.ink) >= 1.15);
             assert!(contrast(look.raise_2, look.ink) >= 1.3);
+            assert!(contrast(look.raise_2, look.panel) >= 1.15);
+            assert!(contrast(look.raise_2, look.pop) >= 1.25);
             assert!(contrast(look.thread, look.quiet) >= 1.6);
         }
     }

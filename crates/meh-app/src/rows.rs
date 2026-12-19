@@ -6,7 +6,6 @@ use crate::{
     shell::Shell,
     ui::{self, Ring as _, done, heading},
 };
-use gpui_kit::component::input::Input;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -518,16 +517,14 @@ impl Shell {
         &self,
         row: Row,
         key: Option<&str>,
-        input: Input,
+        input: ui::Field,
         is_code: bool,
         window: &Window,
         cx: &App,
     ) -> Row {
         let name = row.name.clone();
-        let input = input
-            .aria_label(name.clone())
-            .text_size(px(13.))
-            .when(is_code, |input| input.font_family(crate::look::MONO));
+        let input = input.aria_label(name.clone());
+        let input = if is_code { input.code() } else { input };
         let note = key
             .and_then(|key| self.fields.standing(key, window, cx))
             .map(|standing| {

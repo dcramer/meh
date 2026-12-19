@@ -40,7 +40,7 @@ struct Look: Sendable {
         raise: Color(hex: 0x28292e),
         raise2: Color(hex: 0x35373d),
         raise3: Color(hex: 0x3e4046),
-        pop: Color(hex: 0x2d2f34),
+        pop: Color(hex: 0x26272b),
         bar: Color(hex: 0x5b5d64),
         branch: Color(hex: 0x50535a),
         line: Color(hex: 0x3a3d43),

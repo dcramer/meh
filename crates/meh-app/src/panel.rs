@@ -37,7 +37,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     component::{
-        input::{Input, InputEvent, InputState},
+        input::{InputEvent, InputState},
         text::{TextView, TextViewStyle},
     },
     *,
@@ -1375,7 +1375,7 @@ impl Shell {
                     .flex()
                     .flex_col()
                     .children(field.zip(find.clone()).map(|(field, name)| {
-                        let input = Input::new(&field).cleanable(true).aria_label(name.clone());
+                        let input = ui::input(&field).cleanable().aria_label(name.clone());
                         div().pb(px(8.)).child(names::field(name, input))
                     }))
                     .children(found)
@@ -1411,7 +1411,7 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(div().flex_1().child(Input::new(&field)))
+                    .child(div().flex_1().child(ui::input(&field)))
                     .child(
                         ui::button(
                             SharedString::from(format!("send-{key}")),

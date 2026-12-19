@@ -1,6 +1,6 @@
-use crate::{fence, look::look, page::origin, panel::Region, shell::Shell, ui, web::Web};
+use crate::{fence, page::origin, panel::Region, shell::Shell, ui, web::Web};
 use gpui_kit::{
-    component::input::{Input, InputEvent, InputState},
+    component::input::{InputEvent, InputState},
     *,
 };
 use meh_client::{
@@ -102,7 +102,6 @@ impl Preview {
         holes: &ui::Holes,
         cx: &mut Context<Shell>,
     ) -> AnyElement {
-        let look = look(cx);
         let at = Key::Page(url.to_owned());
         let does = |id, icon, name, act: fn(&Self)| {
             let at = at.clone();
@@ -134,18 +133,9 @@ impl Preview {
             .child(back)
             .child(reload)
             .child(
-                div()
+                crate::names::field("Address", ui::input(&self.field).aria_label("Address"))
                     .flex_1()
-                    .min_w_0()
-                    .rounded(px(6.))
-                    .bg(look.raise)
-                    .px(px(8.))
-                    .child(
-                        Input::new(&self.field)
-                            .appearance(false)
-                            .aria_label("Address"),
-                    )
-                    .children(crate::names::spot("Address")),
+                    .min_w_0(),
             )
             .children(out);
         let bounds = self.bounds.clone();

@@ -21,7 +21,7 @@ use crate::{
 };
 use devices::Measure;
 use gpui_kit::{
-    component::input::{Input, InputEvent, InputState},
+    component::input::{InputEvent, InputState},
     *,
 };
 use meh_client::sidebar::Page;
@@ -121,7 +121,7 @@ impl Shell {
         save: impl Fn(&mut Self, String, &mut Context<Self>) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Input {
+    ) -> ui::Field {
         if let Some(held) = self.fields.held.get_mut(key) {
             if held.last_shared != value {
                 held.last_shared = value.to_owned();
@@ -133,7 +133,7 @@ impl Shell {
                         .update(cx, |field, cx| field.set_value(value, window, cx));
                 }
             }
-            return Input::new(&held.field);
+            return ui::input(&held.field);
         }
         let value = value.to_owned();
         let field = cx.new(|cx| {
@@ -162,7 +162,7 @@ impl Shell {
             }
         })
         .detach();
-        let input = Input::new(&field);
+        let input = ui::input(&field);
         self.fields.held.insert(
             key.to_owned(),
             Held {

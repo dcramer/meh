@@ -1090,12 +1090,10 @@ impl Shell {
                     .child(limits)
             }))
             .when_some(list.field.as_ref(), |popup, field| {
-                popup.child(
-                    div()
-                        .px(px(5.))
-                        .py(px(3.))
-                        .child(Input::new(field).appearance(boxed)),
-                )
+                popup.child(div().px(px(5.)).py(px(3.)).child(match boxed {
+                    true => ui::input(field).into_any_element(),
+                    false => Input::new(field).appearance(false).into_any_element(),
+                }))
             })
             .child(rows)
             .when(nothing_found, |popup| {
@@ -1459,7 +1457,7 @@ impl Shell {
                 },
             )
             .when_some(dialog.field.as_ref(), |popup, field| {
-                let input = Input::new(field).disabled(dialog.waits);
+                let input = ui::input(field).disabled(dialog.waits);
                 popup.child(names::field(dialog.title.clone(), input).py(px(4.)))
             })
             .children(dialog.also.as_ref().map(|also| {

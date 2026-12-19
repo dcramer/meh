@@ -17,7 +17,7 @@ colors:
     rail: "#0c0d0e"
     raise: "#28292e"
     raise-2: "#35373d"
-    pop: "#2d2f34"
+    pop: "#26272b"
     line: "#3a3d43"
     text: "#f1efeb"
     quiet: "#adaba6"
@@ -209,6 +209,9 @@ What you said has a lighter ground than what the agent made, so you find it when
 No shadows, and no borders to set a box apart: give it a ground that differs enough to see. The sidebar is darkest, then the
 page, the agent's cards and the composer, and what you said. Only a popup also gets a `line` around it. A toast is `text` with `ink` on
 it, like the main button: dark by day, pale by night. What happened is on top, and why is quieter below.
+
+A field is `raise-2` and never gets an outline. By night it's a step lighter while you type in it. By day that step would be darker
+and look switched off, so the cursor says it. `ui::input` draws them all, so don't use the component's own. The composer is the one with its own look.
 
 What you point at is always fainter than what's chosen, so two rows never look chosen. `lit` in
 [`ui.rs`](crates/meh-app/src/ui.rs) does it. In a menu, the pointer moves the choice instead. Choosing something never

@@ -7,11 +7,7 @@ use crate::{
     shell::{At, Shell},
     ui::{self, Weight, busy, done, failed, field, sentence, text, working},
 };
-use gpui_kit::{
-    component::{input::Input, scroll::ScrollableElement as _},
-    prelude::FluentBuilder as _,
-    *,
-};
+use gpui_kit::{component::scroll::ScrollableElement as _, prelude::FluentBuilder as _, *};
 use meh_client::{
     devices,
     reach::{self, Reach},
@@ -714,7 +710,7 @@ impl Shell {
         let Some(setup) = &self.setup else {
             return div().into_any_element();
         };
-        let input = Input::new(&setup.field).aria_label(label);
+        let input = ui::input(&setup.field).aria_label(label);
         let line = div()
             .flex()
             .items_center()
@@ -930,7 +926,7 @@ impl Shell {
             return vec![];
         };
         let gateway = self.hub.read(cx).gateway_name();
-        let input = Input::new(&setup.field).aria_label("Code it shows");
+        let input = ui::input(&setup.field).aria_label("Code it shows");
         let code = div()
             .w(px(104.))
             .child(names::field("Code it shows", input));
@@ -994,7 +990,7 @@ impl Shell {
             return vec![];
         };
         let typed = setup.field.read(cx).value().trim().to_lowercase();
-        let find = Input::new(&setup.field).aria_label("Find a system");
+        let find = ui::input(&setup.field).aria_label("Find a system");
         let to_add = self.systems_to_add(cx);
         let there = new.systems.iter().flatten().filter(|system| {
             let is_it = |(what, ..): &(Pick, bool, bool)| *what == Pick::Wsl(system.name.clone());

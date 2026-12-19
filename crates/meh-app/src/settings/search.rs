@@ -1,6 +1,6 @@
 use crate::{names, shell::Shell, ui};
 use gpui_kit::{
-    component::input::{Input, InputEvent, InputState},
+    component::input::{InputEvent, InputState},
     *,
 };
 use meh_client::{
@@ -69,7 +69,7 @@ impl Shell {
             .detach();
             field
         });
-        let input = Input::new(field).cleanable(true).aria_label(words.clone());
+        let input = ui::input(field).cleanable().aria_label(words.clone());
         Search {
             typed: field.read(cx).value().trim().to_owned(),
             field: Some(names::field(words, input).into_any_element()),

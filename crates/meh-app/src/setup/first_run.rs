@@ -19,7 +19,6 @@ use crate::{
     zoom,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Sizable as _, input::Input};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{find::is_many, words};
@@ -577,7 +576,7 @@ impl Shell {
         content.push(
             names::field(
                 box_name,
-                Input::new(&setup.field).large().aria_label(box_name),
+                ui::input(&setup.field).large().aria_label(box_name),
             )
             .into_any_element(),
         );

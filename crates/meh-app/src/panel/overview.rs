@@ -7,7 +7,7 @@ use crate::{
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    component::input::{Input, InputEvent, InputState},
+    component::input::{InputEvent, InputState},
     *,
 };
 use meh_client::{
@@ -140,18 +140,14 @@ impl Shell {
             .flex()
             .flex_col()
             .child(
-                div().flex_none().px(px(16.)).pb(px(12.)).child(
-                    div()
-                        .rounded(px(6.))
-                        .bg(look.raise)
-                        .px(px(8.))
-                        .child(
-                            Input::new(&field)
-                                .appearance(false)
-                                .aria_label("Open a port or a URL"),
-                        )
-                        .children(crate::names::spot("Open a port or a URL")),
-                ),
+                div()
+                    .flex_none()
+                    .px(px(16.))
+                    .pb(px(12.))
+                    .child(crate::names::field(
+                        "Open a port or a URL",
+                        ui::input(&field).aria_label("Open a port or a URL"),
+                    )),
             )
             .child(
                 div()
