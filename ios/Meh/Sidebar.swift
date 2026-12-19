@@ -178,7 +178,7 @@ struct Sidebar: View {
         .padding(.leading, 7)
         .padding(.trailing, 4)
         .frame(height: 40)
-        .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.control))
+        .background(look.isDark ? look.raise : look.ink, in: RoundedRectangle(cornerRadius: Rounded.control))
         .padding(.horizontal, 8)
         .padding(.bottom, 6)
         .onAppear {

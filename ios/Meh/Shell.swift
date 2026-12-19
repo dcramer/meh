@@ -104,12 +104,9 @@ struct Shell: View {
                     .background(look.rail.ignoresSafeArea())
                     .simultaneousGesture(drag(width: layout.sidebarWidth))
                     .transition(.move(edge: .leading))
-                ZStack {
-                    look.ink
-                    Rectangle().fill(look.line).frame(width: 1)
-                }
-                .frame(width: layout.gap)
-                .ignoresSafeArea()
+                look.ink
+                    .frame(width: layout.gap)
+                    .ignoresSafeArea()
             }
             ZStack(alignment: .leading) {
                 main { slide(out: !sidebarOut) }

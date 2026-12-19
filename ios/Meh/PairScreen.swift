@@ -82,7 +82,7 @@ struct PairScreen: View {
                     look.deep.opacity(0.7)
                     Text("Pairing")
                         .font(.sans(Size.body, .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(look.text)
                 }
             }
             .aspectRatio(1, contentMode: .fit)
@@ -175,7 +175,6 @@ struct Field: View {
                 .padding(.horizontal, 12)
                 .frame(height: Size.row)
                 .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.control))
-                .overlay(RoundedRectangle(cornerRadius: Rounded.control).stroke(look.line))
                 .named(words)
         }
     }
@@ -204,7 +203,6 @@ struct MainButton: View {
 struct PlainButton: View {
     let words: String
     var name: String?
-    var tint: Color?
     let action: () -> Void
     @Environment(\.look) private var look
 
@@ -212,7 +210,7 @@ struct PlainButton: View {
         Button(action: action) {
             Text(words)
                 .font(.control)
-                .foregroundStyle(tint ?? look.text)
+                .foregroundStyle(look.text)
                 .padding(.horizontal, 14)
                 .frame(minHeight: Size.row)
                 .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))

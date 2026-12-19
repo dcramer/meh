@@ -80,7 +80,7 @@ struct SettingsScreen: View {
                                     .font(.control)
                                     .foregroundStyle(look.quiet)
                                     .fixedSize(horizontal: false, vertical: true)
-                                PlainButton(words: "Unpair this \(Platform.device)", tint: look.failed) { unpairing = true }
+                                PlainButton(words: "Unpair this \(Platform.device)") { unpairing = true }
                                     .confirmationDialog(
                                         "Unpair this \(Platform.device)? It forgets \(gateway.gatewayName ?? "your gateway"), and the gateway forgets it.",
                                         isPresented: $unpairing,

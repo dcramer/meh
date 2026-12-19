@@ -160,7 +160,7 @@ private struct SkillRow: View {
                     .layoutPriority(2)
                 Text(choice.about)
                     .font(.note)
-                    .foregroundStyle(look.faint)
+                    .foregroundStyle(isChosen ? look.quiet : look.faint)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(choice.from)
                     .font(.note)
