@@ -1,10 +1,15 @@
+mod challenges;
 #[cfg(test)]
 mod tests;
 
-use crate::gateway::{GatewayError, Result};
+pub use challenges::Challenges;
+
+use crate::gateway::{GatewayError, Result, shared::signing_in::random};
+use challenges::Used;
 use meh_link::{
-    api::{Moved, Scope},
-    pairing::DeviceKind,
+    api::{Hidden, Moved, Scope, members::SignIn, proof_of_key},
+    keys::{PublicKey, Purpose},
+    pairing::{Bytes, DeviceKind, Fingerprint},
     shared::{State, shares},
 };
 use meh_proto::id::{DeviceId, ProjectId};
@@ -58,6 +63,14 @@ impl Caller {
     }
 }
 
+#[derive(Clone)]
+pub struct Identity {
+    pub gateway: DeviceId,
+    pub key: PublicKey,
+    pub name: String,
+    pub certificate: Fingerprint,
+}
+
 pub enum Moving {
     No,
     Taking,
@@ -67,22 +80,56 @@ pub enum Moving {
 }
 
 pub struct Access {
-    own: DeviceId,
-    name: String,
+    is: Identity,
     moving: Moving,
+    challenges: Challenges,
+    used_challenges: Used,
     tokens: HashMap<String, (DeviceId, Instant)>,
     sessions: HashMap<DeviceId, watch::Sender<()>>,
 }
 
 impl Access {
-    pub fn new(own: DeviceId, name: String) -> Self {
+    pub fn new(is: Identity, challenges: Challenges) -> Self {
         Self {
-            own,
-            name,
+            is,
             moving: Moving::No,
+            challenges,
+            used_challenges: Used::default(),
             tokens: HashMap::new(),
             sessions: HashMap::new(),
         }
+    }
+
+    pub fn identity(&self) -> &Identity {
+        &self.is
+    }
+
+    pub fn challenge(&self) -> Bytes {
+        Bytes(self.challenges.make())
+    }
+
+    pub fn is_who_it_says(&mut self, settings: &State, says: &SignIn) -> Result<()> {
+        if !self.challenges.is_open(&says.challenge.0) {
+            return Err(GatewayError::SignedOut);
+        }
+        let key = match (settings.devices.get(&says.device), &self.moving) {
+            (Some(device), _) => device.key,
+            (None, Moving::Taking) => return Err(GatewayError::Moving(self.is.name.clone())),
+            (None, _) => return Err(GatewayError::NotPaired),
+        };
+        let proof = proof_of_key(self.is.gateway, &says.challenge);
+        key.verify(Purpose::SignIn, &proof, &says.signature.0)
+            .map_err(|_| GatewayError::NotPaired)?;
+        not_suspended(settings, says.device)?;
+        match self.used_challenges.is_new(&says.challenge.0) {
+            true => Ok(()),
+            false => Err(GatewayError::SignedOut),
+        }
+    }
+
+    pub fn gives_a_token(&mut self, device: DeviceId) -> (Hidden, Duration) {
+        let token = random();
+        (Hidden(token.clone()), self.gives(device, token))
     }
 
     pub fn gives(&mut self, device: DeviceId, token: String) -> Duration {
@@ -108,7 +155,7 @@ impl Access {
     }
 
     pub fn own(&self) -> DeviceId {
-        self.own
+        self.is.gateway
     }
 
     pub fn moving(&self) -> &Moving {
@@ -122,7 +169,7 @@ impl Access {
     pub fn is_the_gateway(&self) -> Result<()> {
         match &self.moving {
             Moving::No => Ok(()),
-            Moving::Taking | Moving::From(_) => Err(GatewayError::Moving(self.name.clone())),
+            Moving::Taking | Moving::From(_) => Err(GatewayError::Moving(self.is.name.clone())),
             Moving::To(name) => Err(GatewayError::Moving(name.clone())),
             Moving::Done(to) => Err(GatewayError::Moved(to.clone())),
         }
@@ -150,7 +197,7 @@ impl Access {
         let its = settings.devices.get(&device);
         let kind = its.ok_or(GatewayError::NotPaired)?.kind;
         Ok(match kind {
-            _ if device == self.own => Role::Gateway,
+            _ if device == self.is.gateway => Role::Gateway,
             DeviceKind::App => Role::App,
             DeviceKind::Script => Role::Script,
             DeviceKind::Phone => Role::Phone,
@@ -161,7 +208,7 @@ impl Access {
     pub fn beyond_doubt(&self, settings: &State, device: DeviceId) -> Result<()> {
         let its = settings.devices.get(&device);
         let is_trusted = its.is_some_and(|its| its.concerns.is_empty());
-        if device == self.own || is_trusted {
+        if device == self.is.gateway || is_trusted {
             return Ok(());
         }
         let why = "there's a question about this device itself. Answer it on another one of yours, or connect this one again with a code from your gateway";
@@ -169,7 +216,7 @@ impl Access {
     }
 
     pub fn not_the_gateway(&self, device: DeviceId) -> Result<()> {
-        if device != self.own {
+        if device != self.is.gateway {
             return Ok(());
         }
         let why = "that's your gateway. Make another device the gateway first";

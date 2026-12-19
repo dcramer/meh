@@ -1,7 +1,7 @@
 use super::*;
 use meh_link::{
     api::{
-        TurnPage, UnsavedFolder, WantCode,
+        TurnPage, UnsavedFolder,
         members::{Leave, RemoveDevice, ResumeDevice, SuspendDevice},
         settings::{self, ChangeSettings},
         tools,
@@ -14,11 +14,8 @@ use meh_proto::skills::Picked;
 const ONLY_THREADS: &str = "a phone can only use threads and start new projects";
 
 async fn phone_code(by: &Client) -> NewCode {
-    let want = WantCode {
-        code: None,
-        kind: Some(DeviceKind::Phone),
-    };
-    by.post("/v1/codes", &want).await.unwrap()
+    let kind = Some(DeviceKind::Phone);
+    by.ask(MakeCode { kind }).await.unwrap()
 }
 
 pub(super) async fn phone(net: &Net, by: &Client) -> Client {
@@ -209,7 +206,7 @@ async fn a_code_for_a_phone_lets_nothing_else_in() {
     let net = Net::new().await;
     let laptop = net.join("laptop", DeviceKind::App).await;
     let made = phone_code(&laptop).await;
-    let code = made.code.parse().unwrap();
+    let code = made.code.0.parse().unwrap();
     let before = net.gateway.index().state.devices;
     for kind in [DeviceKind::App, DeviceKind::Script, DeviceKind::Computer] {
         let introduction = Introduction {

@@ -3,6 +3,9 @@ use super::{
     Gateway, GatewayError,
     access::scopes_of,
     changes::Signed,
+    components::members::{
+        finish_pairing, make_challenge, make_code, sign_in, start_pairing, type_code,
+    },
     components::{
         connectors::icons,
         extensions, github, skills,
@@ -12,8 +15,8 @@ use super::{
     shared::{
         access,
         api::{
-            Admitted, Listener, bearer, event as sent, kept_forever, let_in, listens, problem,
-            stream,
+            Admitted, LARGEST_BODY, Listener, bearer, event as sent,
+            hears_the_answer_while_sending, kept_forever, let_in, listens, problem, stream,
         },
     },
     together::{
@@ -40,11 +43,10 @@ use meh_link::{
     api::{
         AddProfiles, AddProject, AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ChatGptStarted,
         ConnectorUse, ErrorCode, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
-        GitHubRepository, Index, Linked, MoveGateway, Moved, NewestAgent, News, OLDEST_API,
-        OfferBuilds, Offered, PairFinish, PairStart, Problem, Report, Scope, SetSecret, Settle,
-        SignIn, SignInStarted, SignedOut, SkillsThere, StartChatGpt, StartSignIn, StartThread,
-        TakeIn, TakeSecrets, TurnPage, UpdateDevices, WantCode, WantSkills, WhichAgent,
-        WorkerCommand,
+        GitHubRepository, Hidden, Index, Linked, MoveGateway, Moved, NewestAgent, News, OLDEST_API,
+        OfferBuilds, Offered, Problem, Report, Scope, SetSecret, Settle, SignInStarted, SignedOut,
+        SkillsThere, StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets, TurnPage,
+        UpdateDevices, WantSkills, WhichAgent, WorkerCommand,
         devices::{FollowNews, GetIndex},
         endpoint::File,
         github::{
@@ -52,6 +54,9 @@ use meh_link::{
             SignedOutOfGitHub, StartGitHubSignIn,
         },
         icons::{GetIcon, LookForIcons},
+        members::{
+            FinishPairing, MakeChallenge, MakeCode, PairingStarted, SignIn, StartPairing, TypeCode,
+        },
         skills::{CheckSkills, UpdateSkills},
         tools::ConnectorTools,
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
@@ -59,7 +64,7 @@ use meh_link::{
     listen::{Guest, Limits, Strangers, encrypt},
     load::LoadReport,
     notification::ForNotifications,
-    pairing::PairError,
+    pairing::{DeviceKind, PairError},
     search::{Results, Search},
     shared::{Refused, setting::CantSet},
 };
@@ -71,7 +76,7 @@ use meh_proto::{
     pr::{PrDetail, PrId},
 };
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     io,
@@ -88,7 +93,6 @@ mod extract;
 use extract::{Json, Path, Query};
 
 const SMALL: usize = 16 * 1024;
-const LARGE: usize = 64 * 1024 * 1024;
 const STRANGERS: Limits = Limits {
     from_one_address: 64,
     from_everywhere: 256,
@@ -222,7 +226,7 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/pair/start", post(pair_start))
         .route("/v1/pair/finish", post(pair_finish))
         .route("/v1/challenge", post(challenge))
-        .route("/v1/token", post(sign_in))
+        .route("/v1/token", post(token))
         .layer(DefaultBodyLimit::max(SMALL));
     let members = Router::new()
         .route("/v1/codes", post(new_code))
@@ -294,16 +298,17 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/link/skills/{sum}", get(pack))
         .route("/link/git/{owner}/{repository}", get(carries))
         .route("/link/git/{owner}/{repository}/{*rest}", any(carry))
-        .layer(DefaultBodyLimit::max(LARGE))
+        .layer(DefaultBodyLimit::max(LARGEST_BODY))
         .route_layer(from_fn_with_state(gateway.clone(), only_members));
     let expected = Router::new()
         .route("/v1/gateway/take", post(take_in))
-        .layer(DefaultBodyLimit::max(LARGE));
+        .layer(DefaultBodyLimit::max(LARGEST_BODY));
     open.merge(members)
         .merge(expected)
         .merge(together::requests::routes().into_router())
         .fallback(nothing_here)
         .method_not_allowed_fallback(nothing_here)
+        .layer(from_fn(hears_the_answer_while_sending))
         .layer(from_fn(traced))
         .with_state(gateway)
 }
@@ -363,37 +368,48 @@ fn api_version(path: &str) -> Option<u32> {
     path.strip_prefix("/v")?.split('/').next()?.parse().ok()
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct WantCode {
+    code: Option<Hidden>,
+    kind: Option<DeviceKind>,
+}
+
 async fn pair_start(
     State(gateway): State<Gateway>,
-    Json(start): Json<PairStart>,
+    Json(start): Json<StartPairing>,
 ) -> Result<Response> {
-    Ok(Json(gateway.pair_start(&start)?).into_response())
+    let PairingStarted { pairing, message } = start_pairing(gateway, start).await?;
+    let started = json!({"attempt": pairing, "message": message});
+    Ok(Json(started).into_response())
 }
 
 async fn pair_finish(
     State(gateway): State<Gateway>,
-    Json(finish): Json<PairFinish>,
+    Json(finish): Json<FinishPairing>,
 ) -> Result<Response> {
-    Ok(Json(gateway.pair_finish(&finish)?).into_response())
+    Ok(Json(finish_pairing(gateway, finish).await?).into_response())
 }
 
-async fn challenge(State(gateway): State<Gateway>) -> Response {
-    Json(gateway.challenge()).into_response()
+async fn challenge(State(gateway): State<Gateway>) -> Result<Response> {
+    let made = make_challenge(gateway, MakeChallenge {}).await?;
+    Ok(Json(made).into_response())
 }
 
-async fn sign_in(State(gateway): State<Gateway>, Json(sign_in): Json<SignIn>) -> Result<Response> {
-    Ok(Json(gateway.sign_in(&sign_in)?).into_response())
+async fn token(State(gateway): State<Gateway>, Json(says): Json<SignIn>) -> Result<Response> {
+    Ok(Json(sign_in(gateway, says).await?).into_response())
 }
 
 async fn new_code(
     State(gateway): State<Gateway>,
-    Caller(device): Caller,
-    Json(want): Json<WantCode>,
+    Admits(caller): Admits,
+    Json(WantCode { code, kind }): Json<WantCode>,
 ) -> Result<Response> {
-    let Some(code) = want.code else {
-        return Ok(Json(gateway.new_code_for(device, want.kind)?).into_response());
+    let Some(code) = code else {
+        let made = make_code(gateway, caller, MakeCode { kind }).await?;
+        return Ok(Json(made).into_response());
     };
-    gateway.accept_code(device, code.parse()?)?;
+    type_code(gateway, caller, TypeCode { code }).await?;
     Ok(Json(()).into_response())
 }
 
@@ -898,9 +914,16 @@ impl Gateway {
             News::All { index } => News::All {
                 index: Box::new(self.index_with_files(*index)),
             },
-            News::State { state, newest } => News::State {
+            News::State {
+                state,
+                newest,
+                questions,
+                may_answer,
+            } => News::State {
                 state: Box::new(self.with(|core| extensions::with_files(&core.view(), *state))),
                 newest,
+                questions,
+                may_answer,
             },
             news => news,
         }

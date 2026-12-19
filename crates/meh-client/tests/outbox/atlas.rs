@@ -267,7 +267,7 @@ impl Atlas {
                 name: "desktop".into(),
                 kind: DeviceKind::App,
             };
-            let code = gateway.new_code().code.parse().unwrap();
+            let code = gateway.new_code().code.0.parse().unwrap();
             let paired = client::pair(&direct, &code, false, introduction).await;
             let app = Client::new(paired.unwrap().0, key).unwrap();
             let named = Op::Project {
@@ -398,7 +398,7 @@ impl Atlas {
             name: "laptop".into(),
             kind: DeviceKind::App,
         };
-        let code = self.gateway.new_code().code.parse().unwrap();
+        let code = self.gateway.new_code().code.0.parse().unwrap();
         let pairing = client::pair(&self.address, &code, false, introduction);
         let (paired, _) = self.time.block_on(pairing).unwrap();
         self.link_to(paired, key)

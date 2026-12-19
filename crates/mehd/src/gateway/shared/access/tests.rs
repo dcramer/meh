@@ -42,7 +42,13 @@ impl Settings {
 fn a_gateway() -> (Settings, Access) {
     let mut settings = Settings(State::default());
     let own = settings.joins(DeviceKind::Computer);
-    (settings, Access::new(own, "desk".into()))
+    let is = Identity {
+        gateway: own,
+        key: settings.device(own).key,
+        name: "desk".into(),
+        certificate: [7; 32],
+    };
+    (settings, Access::new(is, Challenges::new().unwrap()))
 }
 
 fn has(access: &Access, settings: &State, device: DeviceId) -> Vec<&'static str> {
@@ -63,7 +69,10 @@ fn what_each_kind_of_device_may() {
         (script, &["read", "operate", "admin", "member"]),
         (phone, &["read", "operate", "member"]),
         (worker, &["work", "member"]),
-        (access.own, &["read", "operate", "admin", "work", "member"]),
+        (
+            access.own(),
+            &["read", "operate", "admin", "work", "member"],
+        ),
     ] {
         assert_eq!(has(&access, &settings.0, device), scopes);
     }
@@ -126,16 +135,16 @@ fn one_in_doubt_and_the_gateway_itself_are_told_so() {
     let app = settings.joins(DeviceKind::App);
     access.beyond_doubt(&settings.0, app).unwrap();
     access.not_the_gateway(app).unwrap();
-    not_itself(access.own, app).unwrap();
+    not_itself(access.own(), app).unwrap();
 
     settings.device(app).concerns = [(Concern::Joined, 1)].into();
     let doubted = why(access.beyond_doubt(&settings.0, app));
     assert!(doubted.contains("this device itself"));
     let gone = DeviceId::made_at(1);
     assert!(access.beyond_doubt(&settings.0, gone).is_err());
-    settings.device(access.own).concerns = [(Concern::Joined, 1)].into();
-    let own = access.beyond_doubt(&settings.0, access.own);
+    settings.device(access.own()).concerns = [(Concern::Joined, 1)].into();
+    let own = access.beyond_doubt(&settings.0, access.own());
     own.expect("whoever is at the gateway is you");
-    assert!(why(access.not_the_gateway(access.own)).contains("your gateway"));
+    assert!(why(access.not_the_gateway(access.own())).contains("your gateway"));
     assert!(why(not_itself(app, app)).contains("itself"));
 }

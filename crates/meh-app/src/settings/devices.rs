@@ -121,7 +121,7 @@ impl Shell {
         let row = Row::new(hub.ask_line(about, &[id]))
             .icon(logos::device(hub, id), cx)
             .detail(detail);
-        let answers = asks::answers(&ask, hub.device).into_iter();
+        let answers = ask.answers.iter().copied();
         let answers: Vec<_> = answers
             .filter_map(|answer| {
                 if answer == Answer::Update {
@@ -983,7 +983,8 @@ impl Shell {
         let Some(device) = hub.index.state.devices.get(&id) else {
             return;
         };
-        let is_only_one = !asks::has_another_client(&hub.index, id) && !hub.hosted_here;
+        let has_another = hub.index.may_answer.iter().any(|app| *app != id);
+        let is_only_one = !has_another && !hub.hosted_here;
         let needs_a_code = format!(
             "This app forgets your threads and has to be set up again. The threads carry on. It's your only app, so you'll need a link from {}. Run this there:",
             hub.gateway_name()

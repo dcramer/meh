@@ -97,7 +97,7 @@ async fn main() -> Result<()> {
     wait_for_questions(&link, 2).await?;
     add_second_device(&link, Path::new(&second)).await?;
     let code = link.new_code().await?;
-    println!("{}", client::invitation(&code.addresses, &code.code));
+    println!("{}", client::invitation(&code.addresses, &code.code.0));
     Ok(())
 }
 
@@ -140,7 +140,7 @@ async fn add_skills(link: &Link) -> Result<()> {
 
 async fn add_second_device(link: &Link, home: &Path) -> Result<()> {
     let code = link.new_code().await?;
-    let invitation = client::invitation(&code.addresses, &code.code);
+    let invitation = client::invitation(&code.addresses, &code.code.0);
     let (addresses, code) = client::read_invitation(&invitation).ok_or("that isn't a link")?;
     let address = addresses.first().ok_or("the code has no address")?;
     let code: Code = code.ok_or("the link has no code")?;

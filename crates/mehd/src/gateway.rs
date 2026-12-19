@@ -6,13 +6,11 @@ mod base;
 #[cfg(test)]
 mod bench;
 mod builds;
-mod challenges;
 pub mod changes;
 mod chatgpt;
 mod chatgpt_accounts;
 mod commands;
 mod components;
-mod concerns;
 mod connectors;
 mod copies;
 mod following;
@@ -30,21 +28,17 @@ mod moving;
 mod new_projects;
 mod not_redone;
 mod notifications;
-mod pairing;
-mod receipts;
 mod reports;
 mod restarting;
 mod save;
 mod search;
 mod shared;
 mod store;
-mod suspending;
 mod together;
-mod tokens;
 
 pub use builds::folder as builds_folder;
 pub use components::connectors::icons;
-pub use store::{Audited, StoreError, empty_secrets, has_secrets};
+pub use store::{StoreError, empty_secrets, has_secrets};
 
 use crate::{
     arriving::Arriving, aside::Aside, install::Sources, now_ms, update::Updates, worker::Worker,
@@ -52,14 +46,17 @@ use crate::{
 use ages::Ages;
 use base::{Board, Keep, Work, secrets::Secrets};
 use builds::Builds;
-use challenges::{Challenges, Used};
+use components::members;
 use following::Watched;
 use links::Links;
 use meh_link::{
     answer::{Failure, FailureKind},
-    api::{ConnectorKey, GitHub as Account, Index, Moved, TerminalChunk},
+    api::{
+        ConnectorKey, GitHub as Account, Index, Moved, TerminalChunk,
+        members::{Did, NewCode},
+    },
     keys::DeviceKey,
-    pairing::{Attempt, DeviceKind, PairError},
+    pairing::{Code, DeviceKind, PairError},
     release::Version,
     shared::{Device, Refused, setting::CantSet},
     tls::GatewayCertificate,
@@ -69,12 +66,10 @@ use meh_proto::{
     profile::Harness,
 };
 use moving::Expecting;
-use pairing::LetIn;
-use receipts::Receipts;
 use save::{Components, Step, View, While};
 pub(crate) use shared::signing_in::random;
 use shared::{
-    access::Access,
+    access::{Access, Challenges, Identity},
     devices::{self, Devices},
     settings::Settings,
 };
@@ -159,7 +154,6 @@ struct Inner {
     folder: PathBuf,
     name: String,
     certificate: GatewayCertificate,
-    challenges: Challenges,
     core: Aside<Core>,
     worker: OnceLock<Worker>,
     updates: OnceLock<Updates>,
@@ -181,10 +175,6 @@ struct Core {
     parts: Components,
     work: Work<Gateway>,
     github: github::GitHub,
-    offer: Option<LetIn>,
-    attempts: HashMap<String, Attempt>,
-    used_challenges: Used,
-    receipts: Receipts,
     ages: Ages,
     links: Links,
     devices: Devices,
@@ -209,11 +199,6 @@ struct Core {
     notice: Option<String>,
     most_agents: BTreeMap<Harness, Version>,
     leftover: agents::leftover::Leftover,
-}
-
-fn secret() -> String {
-    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-    URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
 }
 
 pub struct Elsewhere {
@@ -303,13 +288,20 @@ impl Gateway {
             connector_tools: BTreeMap::new(),
             connectors: BTreeMap::new(),
             work: BTreeMap::new(),
+            questions: members::questions(settings.state()),
+            may_answer: members::may_answer(settings.state()),
         };
         let made_on = store.kept(new_projects::MADE_ON)?;
         let brought_by = store.kept(adding::BROUGHT_BY)?;
         let leftover = store.kept_or_dropped(agents::leftover::KIND)?;
         let builds = Builds::open(dir, &store)?;
-        let receipts = Receipts::open(&store)?;
         let ages = Ages::open(&store, &Version::own(), now_ms())?;
+        let identity = Identity {
+            gateway: own,
+            key: key.public(),
+            name: name.to_owned(),
+            certificate: certificate.fingerprint(),
+        };
         let core = Core {
             within: Weak::new(),
             settings,
@@ -319,10 +311,6 @@ impl Gateway {
             parts,
             work: Work::default(),
             github: github.clone(),
-            offer: None,
-            attempts: HashMap::new(),
-            used_challenges: Used::default(),
-            receipts,
             ages,
             links: Links::default(),
             devices: Devices::default(),
@@ -339,7 +327,7 @@ impl Gateway {
             new_keys: BTreeMap::new(),
             asking_for_tools: connectors::tools::Asking::default(),
             chatgpts: HashMap::new(),
-            access: Access::new(own, name.to_owned()),
+            access: Access::new(identity, Challenges::new()?),
             expecting: None,
             is_proven: false,
             offers_release: false,
@@ -348,7 +336,6 @@ impl Gateway {
             most_agents: BTreeMap::new(),
             leftover,
         };
-        let challenges = Challenges::new()?;
         let name = name.to_owned();
         let inner = Arc::new_cyclic(|gateway: &Weak<Inner>| Inner {
             own,
@@ -356,7 +343,6 @@ impl Gateway {
             folder: dir.to_owned(),
             name,
             certificate,
-            challenges,
             core: Aside::new(Core {
                 within: gateway.clone(),
                 ..core
@@ -406,6 +392,10 @@ impl Gateway {
         &self.0.key
     }
 
+    pub fn name(&self) -> &str {
+        &self.0.name
+    }
+
     pub fn folder(&self) -> &Path {
         &self.0.folder
     }
@@ -433,8 +423,25 @@ impl Gateway {
         }
     }
 
-    pub fn audited(&self, limit: u32) -> Result<Vec<Audited>> {
-        Ok(self.core().store.audited(limit)?)
+    pub fn offer(&self, code: Code) {
+        self.with(|core| members::pairing::offers(&mut core.view(), code, now_ms()));
+    }
+
+    pub fn new_code(&self) -> NewCode {
+        self.with(|core| members::pairing::make(&mut core.view(), None, None, now_ms()))
+    }
+
+    pub fn odd_sign_ins(&self, device: DeviceId) -> u32 {
+        self.core().parts.members.odd_sign_ins(device)
+    }
+
+    pub fn is_known_to_nobody(&self) -> bool {
+        let own = self.id();
+        self.core().index.state.devices.keys().all(|id| *id == own)
+    }
+
+    pub fn audited(&self, limit: u32) -> Result<Vec<Did>> {
+        Ok(self.core().store.log(limit, None)?.items)
     }
 
     fn worker_of(&self, thread: ThreadId) -> Result<DeviceId> {

@@ -143,6 +143,7 @@ impl Bench {
             connectors,
             extensions,
             github,
+            members,
             skills,
             usage: _,
         } = &core.parts;
@@ -164,6 +165,7 @@ impl Bench {
             connectors: connectors.clone(),
             extensions: extensions.clone(),
             github: github.clone(),
+            members: members.holds(),
             skills: skills.clone(),
             leftover: core.leftover.clone(),
             made_on: core.made_on.clone(),
@@ -255,6 +257,7 @@ pub(super) struct Everything {
     connectors: connectors::State,
     extensions: extensions::State,
     github: github::State,
+    members: (bool, BTreeMap<DeviceId, String>),
     skills: skills::State,
     leftover: Leftover,
     made_on: BTreeMap<ProjectId, DeviceId>,
@@ -275,6 +278,7 @@ struct Kept {
     leftover: Leftover,
     made_on: BTreeMap<ProjectId, DeviceId>,
     brought_by: BTreeMap<ProjectId, DeviceId>,
+    receipts: BTreeMap<DeviceId, String>,
 }
 
 impl Kept {
@@ -292,6 +296,7 @@ impl Kept {
             leftover: core.leftover.clone(),
             made_on: core.made_on.clone(),
             brought_by: core.brought_by.clone(),
+            receipts: core.parts.members.holds().1,
         }
     }
 }

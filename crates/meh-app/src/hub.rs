@@ -713,7 +713,7 @@ impl Hub {
     }
 
     pub fn asks(&self) -> Vec<Ask> {
-        asks::open(&self.board.index, self.device)
+        asks::all(&self.board.index, self.device)
     }
 
     pub fn ask_line(&self, about: About, devices: &[DeviceId]) -> String {
@@ -761,7 +761,6 @@ impl Hub {
             if self.announced.iter().any(|its| its.tag() == it.tag()) {
                 continue;
             }
-            self.announced.push(it);
             if !is_seen {
                 cx.show_system_notification(SystemNotification {
                     tag: it.tag().into(),
@@ -770,6 +769,7 @@ impl Hub {
                     actions: vec![],
                 });
             }
+            self.announced.push(it);
         }
     }
 

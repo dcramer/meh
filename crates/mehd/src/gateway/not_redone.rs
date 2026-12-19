@@ -7,7 +7,7 @@ use super::{
     chatgpt,
     connectors::tools::Asking,
     copies::Copies,
-    new_projects, receipts,
+    new_projects,
     restarting::show_if_held,
     save::{Replaced, Step},
     shared::{
@@ -16,7 +16,6 @@ use super::{
         settings::{self, went},
     },
     store,
-    suspending::suspended,
 };
 use crate::{log_error, secrets::is_chatgpt};
 use meh_link::api::{Index, Listed, News};
@@ -45,7 +44,6 @@ pub(super) fn fit(step: &mut Step) -> Result<()> {
     let (before, now) = (&step.index().state, step.settings());
     let devices = went(&before.devices, &now.devices);
     let profiles = went(&before.profiles, &now.profiles);
-    let (were_out, are_out) = (suspended(before), suspended(now));
     for profile in profiles {
         store::forget_profile(step.tx(), profile)?;
     }
@@ -57,22 +55,6 @@ pub(super) fn fit(step: &mut Step) -> Result<()> {
             }
         }
     }
-    let is_there = |id: &&DeviceId| !devices.contains(id);
-    for device in were_out.difference(&are_out).filter(is_there) {
-        forget_receipt(step, *device)?;
-    }
-    if !devices.is_empty() || are_out.difference(&were_out).next().is_some() {
-        step.after(|_, core| {
-            core.offer = None;
-            core.attempts.clear();
-        });
-    }
-    Ok(())
-}
-
-fn forget_receipt(step: &mut Step, device: DeviceId) -> Result<()> {
-    receipts::forget(step.tx(), device)?;
-    step.after(move |_, core| core.receipts.went(device));
     Ok(())
 }
 
@@ -177,7 +159,6 @@ fn replace_device(step: &mut Step, Replaced { old, new }: Replaced) -> Result<()
 fn is_out_for_good(step: &mut Step, device: DeviceId) -> Result<()> {
     store::forget_measured(step.tx(), device)?;
     builds::forget_handed(step.tx(), device)?;
-    forget_receipt(step, device)?;
     let beside = others_on_its_computer(step.index(), device);
     step.after(move |gateway, core| {
         core.used.remove(&device);

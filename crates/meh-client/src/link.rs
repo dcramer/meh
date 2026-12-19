@@ -4,10 +4,10 @@ use meh_link::{
     api::{
         AddProfiles, AddProject, AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ChatGptStarted,
         Endpoint, ErrorCode, Expect, Expected, FinishChatGpt, ForThread, FoundAccount,
-        GitHubRepository, Hidden, Index, Input, MoveGateway, Moved, NewAccount, NewCode,
-        NewestAgent, News, OfferBuilds, Offered, Open, ProjectSource, PutAway, SetSecret, Sight,
-        SkillsThere, StartChatGpt, StartThread, TerminalChunk, ThreadCommand, ThreadNews, TurnPage,
-        UnsavedFolder, UpdateDevices, WantCode, WantSkills, WhichAgent, Whose, WorkerCommand,
+        GitHubRepository, Hidden, Index, Input, MoveGateway, Moved, NewAccount, NewestAgent, News,
+        OfferBuilds, Offered, Open, ProjectSource, PutAway, SetSecret, Sight, SkillsThere,
+        StartChatGpt, StartThread, TerminalChunk, ThreadCommand, ThreadNews, TurnPage,
+        UnsavedFolder, UpdateDevices, WantSkills, WhichAgent, Whose, WorkerCommand,
         devices::{FollowNews, GetIndex},
         extensions::GetExtensionPackage,
         for_thread, for_worker,
@@ -16,7 +16,7 @@ use meh_link::{
             SignedOutOfGitHub, StartGitHubSignIn,
         },
         icons::GetIcon,
-        members::Leave,
+        members::{Leave, MakeCode, NewCode, TypeCode},
         order,
         skills::{CheckSkills, GetProjectSkills, GetThreadSkills, On, UpdateSkills},
         threads::{ChooseModel, PinThread, RenameThread},
@@ -616,17 +616,17 @@ impl Link {
     }
 
     pub fn new_code(&self) -> Asked<NewCode> {
-        self.post("/v1/codes".into(), WantCode::default())
+        self.ask(MakeCode::default())
     }
 
     pub fn new_code_for(&self, kind: DeviceKind) -> Asked<NewCode> {
         let kind = Some(kind);
-        self.post("/v1/codes".into(), WantCode { code: None, kind })
+        self.ask(MakeCode { kind })
     }
 
     pub fn accept_code(&self, code: String) -> Asked<()> {
-        let code = Some(code);
-        self.post("/v1/codes".into(), WantCode { code, kind: None })
+        let code = Hidden(code);
+        self.ask(TypeCode { code })
     }
 
     pub fn start_thread(&self, start: StartThread) -> Asked<ThreadId> {

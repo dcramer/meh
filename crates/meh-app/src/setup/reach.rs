@@ -171,7 +171,7 @@ impl Shell {
                         let goal = Goal::Join {
                             to: Joining {
                                 gateway,
-                                code: new.code,
+                                code: new.code.0,
                                 addresses: new.addresses,
                             },
                             online: online(shell.hub.read(cx)).into_iter().collect(),

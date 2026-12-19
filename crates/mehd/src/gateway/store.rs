@@ -7,6 +7,7 @@ use super::{
     base::{
         Keep, Tx,
         db::{begin, copy, empty_log, json, keep, kept, kept_or_dropped, open, parse},
+        log,
         secrets::{self, Secrets},
     },
     components::{agents, connectors, extensions, skills, usage},
@@ -20,7 +21,7 @@ use crate::{
     moving, now_ms, private,
     update::trial,
 };
-use meh_link::api::Listed;
+use meh_link::api::{Listed, members::Log};
 use meh_proto::{
     id::{DeviceId, ProfileId, ThreadId},
     quota::Reading,
@@ -105,16 +106,7 @@ const STEPS: [Step; 18] = [
     Step::Sql(secrets::ENDING),
     Step::Code(extensions::packages_of_their_own),
 ];
-const STRETCH_MS: i64 = 5 * 60 * 1000;
 const HOLD_SECRETS: [&str; 2] = ["secrets", "ending"];
-const AUDIT_ROWS: i64 = 50_000;
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Audited {
-    pub at_ms: u64,
-    pub device: String,
-    pub what: String,
-}
 
 pub struct Store {
     durable: Database,
@@ -187,31 +179,6 @@ pub(super) fn forget_deletions(db: &Connection, worker: DeviceId) -> Result<()> 
 pub(super) fn hand_over_deletions(db: &Connection, from: DeviceId, to: DeviceId) -> Result<()> {
     let hand_over = "UPDATE OR REPLACE deletions SET worker = ?2 WHERE worker = ?1";
     db.execute(hand_over, [from.to_string(), to.to_string()])?;
-    Ok(())
-}
-
-pub(super) fn audit(
-    db: &Connection,
-    at_ms: u64,
-    device: DeviceId,
-    what: &str,
-    ongoing: bool,
-) -> Result<()> {
-    let added = db.execute(
-        "INSERT INTO audit (at_ms, device, what) SELECT ?1, ?2, ?3 WHERE NOT EXISTS (
-            SELECT 1 FROM (SELECT * FROM audit ORDER BY id DESC LIMIT 1)
-            WHERE device = ?2 AND what = ?3 AND at_ms > ?1 - ?4)",
-        params![
-            at_ms as i64,
-            device.to_string(),
-            what,
-            if ongoing { STRETCH_MS } else { 0 }
-        ],
-    )?;
-    if added > 0 {
-        let newest = db.last_insert_rowid();
-        db.execute("DELETE FROM audit WHERE id <= ?1", [newest - AUDIT_ROWS])?;
-    }
     Ok(())
 }
 
@@ -517,22 +484,18 @@ impl Store {
         Ok(())
     }
 
-    pub fn audit(&self, at_ms: u64, device: DeviceId, what: &str, ongoing: bool) -> Result<()> {
-        aside(|| audit(&self.fast.0, at_ms, device, what, ongoing))
+    pub fn audit(&self, at_ms: u64, device: DeviceId, what: &str, goes_on: bool) -> Result<()> {
+        let line = log::Line {
+            at_ms,
+            device,
+            what,
+            goes_on,
+        };
+        aside(|| log::add(&self.fast.0, line))
     }
 
-    pub fn audited(&self, limit: u32) -> Result<Vec<Audited>> {
-        let sql = "SELECT at_ms, device, what FROM audit ORDER BY id DESC LIMIT ?1";
-        let mut query = self.fast.prepare(sql)?;
-        let rows = query.query_map([limit], |row| {
-            let at_ms = row.get::<_, i64>(0)? as u64;
-            Ok(Audited {
-                at_ms,
-                device: row.get(1)?,
-                what: row.get(2)?,
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    pub fn log(&self, most: u32, after: Option<u64>) -> Result<Log> {
+        aside(|| log::read(&self.fast.0, most, after))
     }
 }
 
@@ -570,7 +533,7 @@ mod tests {
             .unwrap();
         drop(old);
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.audited(10).unwrap()[0].what, "paired");
+        assert_eq!(store.log(10, None).unwrap().items[0].what, "paired");
         let (device, profile) = (DeviceId::made_at(1), ProfileId::made_at(1));
         let row = params![device.to_string(), profile.to_string(), "1.0.0", 7, "[]"];
         let add = "INSERT INTO models VALUES (?1, ?2, ?3, ?4, ?5)";
@@ -727,7 +690,7 @@ mod tests {
         let install = store.install().unwrap();
         assert_eq!(install.get_version_num(), 4);
         assert_eq!(Store::open(&path).unwrap().install().unwrap(), install);
-        assert_eq!(store.audited(10).unwrap()[0].what, "paired");
+        assert_eq!(store.log(10, None).unwrap().items[0].what, "paired");
         assert_eq!(store.quotas().unwrap()[&profile], [reading]);
         forget_profile(&store.durable.0, profile).unwrap();
         assert!(store.quotas().unwrap().is_empty());
@@ -795,8 +758,9 @@ mod tests {
         }
         store.audit(9 * minute, device, "typed", true).unwrap();
         let lines: Vec<_> = store
-            .audited(10)
+            .log(10, None)
             .unwrap()
+            .items
             .into_iter()
             .rev()
             .map(|it| (it.at_ms / minute, it.what))

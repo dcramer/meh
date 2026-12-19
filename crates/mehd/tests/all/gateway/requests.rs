@@ -13,6 +13,7 @@ use meh_link::{
         threads::{ChooseModel, PinThread, RenameThread},
         usage::{GetThreadUsage, GetUsage, Periods, UsageKept},
     },
+    concern::Concern,
     listen::{Guest, encrypt},
 };
 use tokio_rustls::TlsAcceptor;
@@ -42,6 +43,13 @@ async fn each_request_is_refused_without_its_scope_whatever_is_in_it() {
     let net = Net::new().await;
     for kind in KINDS {
         let member = net.join("one", kind).await;
+        let device = member.paired().device;
+        let is_yours = Op::DeviceConcern {
+            id: device,
+            concern: Concern::Joined,
+            since_ms: None,
+        };
+        net.gateway.set(is_yours).unwrap();
         for it in http::requests() {
             let segments = it.path.split('/').map(|part| match part.starts_with('{') {
                 true => "odd",
@@ -89,19 +97,31 @@ async fn keeps_usage_from_phones(request: Request, next: Next) -> Response {
 }
 
 pub(super) async fn as_if_older(net: &Net, app: &Client) -> Client {
-    let router = http::router(net.gateway.clone()).layer(from_fn(doesnt_know_v2));
-    served_by(net, app, router).await
+    served_by(net, app, older(net)).await
+}
+
+pub(super) async fn older_at(net: &Net) -> String {
+    listens(net, older(net)).await
+}
+
+fn older(net: &Net) -> Router {
+    http::router(net.gateway.clone()).layer(from_fn(doesnt_know_v2))
 }
 
 async fn served_by(net: &Net, app: &Client, router: Router) -> Client {
+    let mut paired = app.paired().clone();
+    paired.addresses = vec![listens(net, router).await];
+    Client::new(paired, app.key().clone()).unwrap()
+}
+
+async fn listens(net: &Net, router: Router) -> String {
     let tls = net.gateway.certificate().server_config().unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let older = encrypt(listener, TlsAcceptor::from(Arc::new(tls)), None).unwrap();
-    let mut paired = app.paired().clone();
-    paired.addresses = vec![older.address.to_string()];
+    let address = older.address.to_string();
     let router = router.into_make_service_with_connect_info::<Guest>();
     tokio::spawn(async move { axum::serve(older, router).await });
-    Client::new(paired, app.key().clone()).unwrap()
+    address
 }
 
 async fn asks_for_all_five(remote: &Remote, app: &Client, title: &str) {

@@ -1,7 +1,6 @@
 use super::*;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header::CONTENT_TYPE};
 use meh_link::{
-    api::WantCode,
     concern::{Concern, Suspended},
     shared::Device,
 };
@@ -241,7 +240,7 @@ async fn a_device_is_new_until_one_you_had_says_its_yours() {
 async fn a_thief_isnt_trusted_once_your_only_app_is_gone() {
     let net = Net::new().await;
     let laptop = net.join("laptop", DeviceKind::App).await;
-    let code = laptop.post("/v1/codes", &WantCode::default()).await;
+    let code = laptop.ask(MakeCode::default()).await;
     let thief = net.join_with(code.unwrap(), "thief", DeviceKind::App).await;
     assert!(net.is_new(&thief));
     let id = laptop.paired().device;
@@ -262,18 +261,19 @@ async fn a_device_in_doubt_lets_nobody_in_or_out_but_can_leave() {
     let laptop = net.join("laptop", DeviceKind::App).await;
     let worker = net.join("gpu-01", DeviceKind::Computer).await;
     let new = net.join("desktop", DeviceKind::App).await;
-    let typed = WantCode {
-        code: Some(meh_link::pairing::Code::generate().reveal().to_owned()),
-        kind: Some(DeviceKind::App),
-    };
+    let code = meh_link::pairing::Code::generate().reveal().to_owned();
+    let typed = json!({"code": code, "kind": "app"});
+    let code = Hidden(code);
     let codes = async |by: &Client| {
         [
-            by.post::<Value>("/v1/codes", &WantCode::default()).await,
-            by.post("/v1/codes", &typed).await,
+            by.ask(MakeCode::default()).await.map(drop),
+            by.ask(TypeCode { code: code.clone() }).await,
+            by.post::<Value>("/v1/codes", &json!({})).await.map(drop),
+            by.post::<Value>("/v1/codes", &typed).await.map(drop),
         ]
     };
     for refused in codes(&new).await {
-        assert!(refusal(refused).contains("this device itself"));
+        assert!(refusal(refused.map(|()| Value::Null)).contains("this device itself"));
     }
     let removes = |id| Op::DeviceGone { id };
     for asked in [
@@ -410,11 +410,8 @@ async fn a_suspended_app_isnt_somebody_to_tell() {
 async fn a_code_doesnt_count_while_theres_a_question_about_who_made_it() {
     let net = Net::new().await;
     let laptop = net.join("laptop", DeviceKind::App).await;
-    let made: NewCode = laptop
-        .post("/v1/codes", &WantCode::default())
-        .await
-        .unwrap();
-    let code = made.code.parse().unwrap();
+    let made = laptop.ask(MakeCode::default()).await.unwrap();
+    let code = made.code.0.parse().unwrap();
     net.gateway.set(asks(&laptop, Concern::CopiedKey)).unwrap();
     let key = DeviceKey::generate();
     let introduction = || Introduction {

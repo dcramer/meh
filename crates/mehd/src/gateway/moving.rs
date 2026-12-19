@@ -2,9 +2,9 @@ use super::{
     Core, Gateway, GatewayError, Keep, Result,
     base::work::Still,
     components::{connectors, github},
-    pairing::another_name,
+    random,
     save::While,
-    secret,
+    shared::devices::another_name,
     shared::{access::Moving, settings::StagedSettings},
     store,
 };
@@ -97,7 +97,7 @@ impl Gateway {
             })
         });
         let to = to.ok_or_else(|| GatewayError::Worker("it hasn't started yet".into()))?;
-        let ticket = secret();
+        let ticket = random();
         core.expecting = Some(Expecting {
             from,
             ticket: ticket.clone(),

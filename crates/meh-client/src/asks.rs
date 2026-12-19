@@ -1,10 +1,9 @@
 use crate::words;
 use meh_link::{
-    api::Index,
+    api::{Index, members},
     concern::{Concern, Suspended},
     pairing::DeviceKind,
     place,
-    shared::Device,
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
@@ -27,11 +26,12 @@ impl About {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ask {
     pub device: DeviceId,
     pub about: About,
     pub since_ms: Option<u64>,
+    pub answers: Vec<Answer>,
 }
 
 impl Ask {
@@ -106,36 +106,41 @@ fn words_for_a_concern(concern: Concern) -> Words {
     }
 }
 
-pub fn open(index: &Index, own: DeviceId) -> Vec<Ask> {
-    let of = |(id, device): (&DeviceId, &Device)| {
-        let (id, is_out) = (*id, device.suspended.is_some());
-        let its = device.concerns.clone().into_iter().filter(move |_| !is_out);
-        its.map(move |(concern, since_ms)| Ask {
-            device: id,
-            about: About::Concern(concern),
-            since_ms: Some(since_ms),
-        })
+fn answers(question: &members::Question) -> Vec<Answer> {
+    let its = question.answers.iter().filter_map(|answer| match answer {
+        members::Answer::Update => Some(Answer::Update),
+        members::Answer::Remove => Some(Answer::Remove),
+        members::Answer::Suspend => Some(Answer::Suspend),
+        members::Answer::Settle => Some(Answer::Settle(question.about)),
+        members::Answer::Unknown => None,
+    });
+    its.collect()
+}
+
+pub fn all(index: &Index, own: DeviceId) -> Vec<Ask> {
+    let questions = index.questions.iter();
+    let ask = |question: &members::Question| Ask {
+        device: question.device,
+        about: About::Concern(question.about),
+        since_ms: Some(question.since_ms),
+        answers: match question.device == own {
+            true => vec![Answer::Remove],
+            false => answers(question),
+        },
     };
-    let mut all: Vec<_> = index.state.devices.iter().flat_map(of).collect();
+    let mut all: Vec<_> = questions.map(ask).collect();
     if all.iter().any(|it| it.device == own) {
         all.retain(|it| it.device == own && !it.is_about_joining());
         return all;
     }
-    all.sort_by_key(|it| it.since_ms);
     let sign_ins = place::sign_ins_wanted(index).into_iter();
     all.extend(sign_ins.map(|(device, profile)| Ask {
         device,
         about: About::SignIn(profile),
         since_ms: None,
+        answers: vec![Answer::RunNoThreads, Answer::SignIn(profile)],
     }));
     all
-}
-
-pub fn has_another_client(index: &Index, own: DeviceId) -> bool {
-    let mut others = index.state.devices.iter().filter(|(id, _)| **id != own);
-    others.any(|(_, device)| {
-        device.kind == DeviceKind::App && device.concerns.is_empty() && device.suspended.is_none()
-    })
 }
 
 pub fn grouped(asks: Vec<Ask>) -> Vec<Vec<Ask>> {
@@ -197,20 +202,6 @@ pub fn detail(index: &Index, ask: &Ask, now: u64) -> String {
     }
 }
 
-pub fn answers(ask: &Ask, own: DeviceId) -> Vec<Answer> {
-    let concern = match ask.about {
-        About::SignIn(profile) => return vec![Answer::RunNoThreads, Answer::SignIn(profile)],
-        About::Concern(_) if ask.device == own => return vec![Answer::Remove],
-        About::Concern(concern) => concern,
-    };
-    match concern {
-        Concern::Outdated => vec![Answer::Update],
-        Concern::Joined => vec![Answer::Remove, Answer::Settle(concern)],
-        Concern::CopiedKey => vec![Answer::Settle(concern), Answer::Suspend],
-        Concern::Unknown => vec![Answer::Suspend],
-    }
-}
-
 pub fn label(answer: Answer, about: About) -> &'static str {
     match answer {
         Answer::Update => "Update",
@@ -237,71 +228,52 @@ mod tests {
     use meh_link::{
         api::{AgentsThere, WorkerInfo},
         keys::DeviceKey,
-        shared::Profile,
+        shared::{Device, Profile},
     };
     use meh_proto::profile::Harness;
 
-    const EVERY: [Concern; 4] = [
-        Concern::Joined,
-        Concern::CopiedKey,
-        Concern::Outdated,
-        Concern::Unknown,
-    ];
-
-    fn index(kinds: &[(u64, DeviceKind)]) -> Index {
-        let mut index = Index::default();
-        for (at, kind) in kinds {
-            let device = Device {
-                name: format!("device-{at}"),
-                kind: *kind,
-                key: DeviceKey::generate().public(),
-                gateway: None,
-                tags: Default::default(),
-                group: None,
-                no_threads: false,
-                most_turns: None,
-                concerns: BTreeMap::new(),
-                suspended: None,
-            };
-            let devices = &mut index.state.devices;
-            devices.insert(DeviceId::made_at(*at), device);
+    fn question(device: DeviceId, about: Concern, since_ms: u64) -> members::Question {
+        members::Question {
+            device,
+            about,
+            since_ms,
+            answers: vec![members::Answer::Unknown, members::Answer::Settle],
         }
-        index
     }
 
     #[test]
-    fn questions_come_in_order_and_an_app_in_doubt_only_sees_its_own() {
-        let mut index = index(&[
-            (1, DeviceKind::App),
-            (2, DeviceKind::Script),
-            (3, DeviceKind::Computer),
-        ]);
-        let ids: Vec<_> = index.state.devices.keys().copied().collect();
-        let [own, script, worker] = ids[..] else {
-            panic!("there are three");
+    fn an_app_in_doubt_only_sees_its_own_and_can_only_go() {
+        let mut index = Index::default();
+        let [own, script, worker] = [1, 2, 3].map(DeviceId::made_at);
+        let mut raised = |id, about, since_ms| {
+            index.questions.push(question(id, about, since_ms));
+            let all = all(&index, own).into_iter();
+            all.map(|it| (it.device, it.answers)).collect::<Vec<_>>()
         };
-        let mut raised = |id, concern, since_ms| {
-            let device = index.state.devices.get_mut(&id).unwrap();
-            device.concerns.insert(concern, since_ms);
-            let open = open(&index, own).into_iter();
-            open.map(|it| (it.device, it.about)).collect::<Vec<_>>()
-        };
-        let joined = (script, About::Concern(Concern::Joined));
-        let copied = (worker, About::Concern(Concern::CopiedKey));
-        assert_eq!(raised(script, Concern::Joined, 9), [joined]);
-        assert_eq!(raised(worker, Concern::CopiedKey, 5), [copied, joined]);
+        let settle = |id, about| (id, vec![Answer::Settle(about)]);
+        let copied = settle(worker, Concern::CopiedKey);
+        assert_eq!(
+            raised(worker, Concern::CopiedKey, 5),
+            std::slice::from_ref(&copied),
+            "what this app doesn't know it can't offer"
+        );
+        let joined = settle(script, Concern::Joined);
+        assert_eq!(raised(script, Concern::Joined, 9), [copied, joined]);
         assert_eq!(raised(own, Concern::Joined, 7), []);
-        let itself = (own, About::Concern(Concern::CopiedKey));
+        let itself = (own, vec![Answer::Remove]);
         assert_eq!(raised(own, Concern::CopiedKey, 8), [itself]);
     }
 
     #[test]
     fn a_device_that_could_run_nothing_asks_you_to_sign_in_or_to_leave_it() {
-        let mut index = index(&[(1, DeviceKind::App), (2, DeviceKind::Computer)]);
-        let ids: Vec<_> = index.state.devices.keys().copied().collect();
-        let [own, worker] = ids[..] else {
-            panic!("there are two");
-        };
+        let mut index = Index::default();
+        let [own, worker] = [1, 2].map(DeviceId::made_at);
+        let mut device = Device::new(
+            "gpu-01".into(),
+            DeviceKind::Computer,
+            DeviceKey::generate().public(),
+        );
+        index.state.devices.insert(worker, device.clone());
         let claude = ProfileId::made_at(3);
         let account = Account::Subscription {
             email: Some("dana@acme.dev".into()),
@@ -323,55 +295,22 @@ mod tests {
             ..WorkerInfo::default()
         };
         index.workers.insert(worker, info);
-        let asks = open(&index, own);
-        let [ask] = asks[..] else {
+        let asks = all(&index, own);
+        let [ask] = &asks[..] else {
             panic!("{asks:?}");
         };
         assert_eq!((ask.device, ask.about), (worker, About::SignIn(claude)));
-        assert_eq!(
-            detail(&index, &ask, 1),
-            "Sign in to Claude as dana@acme.dev"
-        );
+        assert_eq!(detail(&index, ask, 1), "Sign in to Claude as dana@acme.dev");
         let both = [Answer::RunNoThreads, Answer::SignIn(claude)];
-        assert_eq!(answers(&ask, own), both);
+        assert_eq!(ask.answers, both);
 
-        let device = index.state.devices.get_mut(&worker).unwrap();
-        device.concerns.insert(Concern::Joined, 5);
-        let groups = grouped(open(&index, own));
+        index.questions.push(question(worker, Concern::Joined, 5));
+        let groups = grouped(all(&index, own));
         let names: Vec<_> = groups.iter().map(|its| its[0].about.name()).collect();
         assert_eq!(names, ["joined", "sign_in"]);
-        index.state.devices.get_mut(&worker).unwrap().no_threads = true;
-        assert_eq!(open(&index, own).len(), 1, "it's settled");
-    }
-
-    #[test]
-    fn a_suspended_device_has_no_questions_left() {
-        let mut index = index(&[(1, DeviceKind::Script)]);
-        let device = index.state.devices.values_mut().next().unwrap();
-        device.concerns.insert(Concern::CopiedKey, 1);
-        assert_eq!(open(&index, DeviceId::made_at(9)).len(), 1);
-        let device = index.state.devices.values_mut().next().unwrap();
-        device.suspended = Some(Suspended {
-            since_ms: 2,
-            why: None,
-        });
-        assert_eq!(open(&index, DeviceId::made_at(9)), []);
-    }
-
-    #[test]
-    fn another_client_is_one_that_could_let_this_one_back_in() {
-        let mut index = index(&[
-            (1, DeviceKind::App),
-            (2, DeviceKind::Computer),
-            (3, DeviceKind::Script),
-            (4, DeviceKind::Phone),
-            (5, DeviceKind::App),
-        ]);
-        let ids: Vec<_> = index.state.devices.keys().copied().collect();
-        assert!(has_another_client(&index, ids[0]));
-        let app = index.state.devices.get_mut(&ids[4]).unwrap();
-        app.concerns.insert(Concern::Joined, 1);
-        assert!(!has_another_client(&index, ids[0]));
+        device.no_threads = true;
+        index.state.devices.insert(worker, device);
+        assert_eq!(all(&index, own).len(), 1, "it's settled");
     }
 
     #[test]
@@ -406,20 +345,5 @@ mod tests {
         let sign_in = About::SignIn(ProfileId::made_at(1));
         assert_eq!(line(sign_in, &one), "gpu-01 isn't signed in");
         assert_eq!(line(sign_in, &two), "2 devices aren't signed in");
-    }
-
-    #[test]
-    fn no_app_offers_an_answer_the_gateway_would_refuse_or_ignore() {
-        let (own, other) = (DeviceId::made_at(1), DeviceId::made_at(2));
-        let about = |device, concern| Ask {
-            device,
-            about: About::Concern(concern),
-            since_ms: Some(1),
-        };
-        for concern in EVERY {
-            assert_eq!(answers(&about(own, concern), own), [Answer::Remove]);
-            let settles = answers(&about(other, concern), own).contains(&Answer::Settle(concern));
-            assert_eq!(settles, words_for_a_concern(concern).settle.is_some());
-        }
     }
 }

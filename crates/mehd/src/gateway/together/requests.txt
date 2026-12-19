@@ -1,3 +1,6 @@
+POST   /v2/challenges                   anyone   MakeChallenge
+POST   /v2/codes                        admin    MakeCode
+POST   /v2/codes/typed                  admin    TypeCode
 POST   /v2/connectors                   admin    AddConnector
 GET    /v2/connectors/offers            admin    GetOffers
 DELETE /v2/connectors/{connector}       admin    RemoveConnector
@@ -26,7 +29,10 @@ POST   /v2/icons/look                   admin    LookForIcons
 GET    /v2/icons/{sum}                  read     GetIcon
 GET    /v2/index                        member   GetIndex
 POST   /v2/leave                        member   Leave
+GET    /v2/log                          admin    GetLog
 GET    /v2/news                         read     FollowNews
+POST   /v2/pairings                     anyone   StartPairing
+POST   /v2/pairings/{pairing}/finish    anyone   FinishPairing
 DELETE /v2/profiles/{profile}           admin    RemoveProfile
 DELETE /v2/projects/{project}           admin    RemoveProject
 DELETE /v2/projects/{project}/servers/{name} admin    RemoveProjectServer
@@ -41,4 +47,5 @@ PUT    /v2/threads/{thread}/pinned      operate  PinThread
 GET    /v2/threads/{thread}/skills      read     GetThreadSkills
 PUT    /v2/threads/{thread}/title       operate  RenameThread
 GET    /v2/threads/{thread}/usage       read     GetThreadUsage
+POST   /v2/tokens                       anyone   SignIn
 GET    /v2/usage                        read     GetUsage

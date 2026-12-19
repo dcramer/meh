@@ -1163,7 +1163,7 @@ impl Actor {
                 let asked = link.new_code();
                 self.asking(id, async move {
                     let code = asked.await?;
-                    let invitation = client::invitation(&code.addresses, &code.code);
+                    let invitation = client::invitation(&code.addresses, &code.code.0);
                     Ok(json!({"code": code.code, "expires_ms": code.expires_ms, "link": invitation}))
                 });
             }
@@ -2162,6 +2162,8 @@ mod tests {
             Told::News(News::State {
                 state: Box::new(state),
                 newest: None,
+                questions: vec![],
+                may_answer: Default::default(),
             })
         };
         for share in [true, false] {

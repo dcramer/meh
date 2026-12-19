@@ -1,7 +1,11 @@
+mod codes;
 mod copies;
 mod home;
+mod pairing;
+mod questions;
 mod removing;
 mod replacing;
+mod signing_in;
 
 use super::requests::{leave, remove_device, resume_device, settle_question, suspend_device};
 use crate::gateway::{

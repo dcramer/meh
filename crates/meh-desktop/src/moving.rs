@@ -73,7 +73,7 @@ async fn step_in(old: &Link, new: &Link) -> Result<DeviceId, Stuck> {
     let ask = BecomeWorker {
         of: new.paired().gateway,
         addresses,
-        code: code.code,
+        code: code.code.0,
     };
     let joined = old.work_for(ask).await;
     let joined = joined.map_err(|error| didnt_move(error, old.paired()))?;

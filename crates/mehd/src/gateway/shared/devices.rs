@@ -4,7 +4,12 @@ use crate::gateway::{
     Result, Step,
     base::{Tx, db::kept},
 };
-use meh_link::api::{AppInfo, Index, News, WorkerInfo};
+use meh_link::{
+    api::{AppInfo, Index, News, WorkerInfo},
+    concern::Concern,
+    pairing::Introduction,
+    shared::State,
+};
 use meh_proto::id::DeviceId;
 use std::collections::{BTreeMap, HashMap};
 use tokio::sync::watch;
@@ -68,10 +73,12 @@ pub fn load(tx: &Tx, now_ms: u64) -> Result<Known> {
 }
 
 pub fn worker_is(step: &mut Step, worker: DeviceId, info: WorkerInfo) -> Result<()> {
+    let info = WorkerInfo { was: None, ..info };
     if step.settings().devices.contains_key(&worker) {
         store::put_worker(step.tx(), worker, &info)?;
     }
-    let info = Box::new(info);
+    let was = was_before(step.index(), worker, &info);
+    let info = Box::new(WorkerInfo { was, ..info });
     step.show(News::Worker { worker, info });
     Ok(())
 }
@@ -82,6 +89,22 @@ pub fn app_is(step: &mut Step, app: DeviceId, info: AppInfo) -> Result<()> {
     }
     step.show(News::App { app, info });
     Ok(())
+}
+
+pub fn raise(step: &mut Step, device: DeviceId, concern: Concern) -> Result<bool> {
+    let its = step.settings().devices.get(&device);
+    if its.is_none_or(|its| its.concerns.contains_key(&concern)) {
+        return Ok(false);
+    }
+    let now_ms = step.now_ms();
+    step.edit(|state| {
+        if let Some(its) = state.devices.get_mut(&device) {
+            its.concerns.insert(concern, now_ms);
+        }
+        Ok(())
+    })?;
+    tracing::warn!(%device, concern = concern.name(), "a device needs a look");
+    Ok(true)
 }
 
 pub fn forget(step: &Step, device: DeviceId) -> Result<()> {
@@ -101,6 +124,28 @@ pub fn is_on(index: &Index, worker: DeviceId) -> bool {
 pub fn is_the_same_computer(index: &Index, one: DeviceId, other: DeviceId) -> bool {
     let machine = |id| index.workers.get(&id)?.machine.as_ref();
     machine(one).is_some_and(|its| machine(other) == Some(its))
+}
+
+pub fn was_before(index: &Index, new: DeviceId, info: &WorkerInfo) -> Option<DeviceId> {
+    let machine = info.machine.as_ref().filter(|_| info.online)?;
+    let is_it = |id: &&DeviceId| {
+        let info = index.workers.get(*id);
+        let same = info.is_some_and(|its| its.machine.as_ref() == Some(machine));
+        **id != new && same && !is_on(index, **id)
+    };
+    index.state.devices.keys().find(is_it).copied()
+}
+
+pub fn another_name(state: &State, device: &Introduction) -> Option<String> {
+    let taken = |name: &str| {
+        let mut others = state.devices.iter();
+        others
+            .any(|(id, other)| *id != device.id && other.kind == device.kind && other.name == name)
+    };
+    let mut names = (2..).map(|n| format!("{} {n}", device.name));
+    taken(&device.name)
+        .then(|| names.find(|name| !taken(name)))
+        .flatten()
 }
 
 pub fn others_on_its_computer(index: &Index, worker: DeviceId) -> Vec<DeviceId> {

@@ -1,7 +1,10 @@
-use super::endpoint::endpoint;
+use super::{
+    Hidden,
+    endpoint::{BeforeV2, endpoint},
+};
 use crate::{
     concern::Concern,
-    pairing::DeviceKind,
+    pairing::{Bytes, DeviceKind, Introduction, Welcome},
     shared::{
         Device, State,
         setting::{CantSet, Setting, there},
@@ -9,6 +12,193 @@ use crate::{
 };
 use meh_proto::id::DeviceId;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartPairing {
+    pub message: Bytes,
+    #[serde(default)]
+    pub own_code: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairingStarted {
+    #[serde(alias = "attempt")]
+    pub pairing: String,
+    pub message: Bytes,
+}
+
+endpoint!(StartPairing: POST "/v2/pairings" (), Anyone => PairingStarted {
+    fn before_v2(&self) -> Option<BeforeV2> {
+        Some(BeforeV2::sent_to("/v1/pair/start", json!(self)))
+    }
+});
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FinishPairing {
+    #[serde(alias = "attempt")]
+    pub pairing: String,
+    pub introduction: Introduction,
+    pub confirmation: Bytes,
+    #[serde(default)]
+    pub machine: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairingFinished {
+    pub welcome: Welcome,
+    pub confirmation: Bytes,
+}
+
+endpoint!(FinishPairing: POST "/v2/pairings/{pairing}/finish" (pairing), Anyone => PairingFinished {
+    fn before_v2(&self) -> Option<BeforeV2> {
+        let Self { pairing, introduction, confirmation, machine } = self;
+        let body = json!({
+            "attempt": pairing,
+            "introduction": introduction,
+            "confirmation": confirmation,
+            "machine": machine,
+        });
+        Some(BeforeV2::sent_to("/v1/pair/finish", body))
+    }
+});
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MakeChallenge {}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Challenge {
+    pub challenge: Bytes,
+}
+
+endpoint!(MakeChallenge: POST "/v2/challenges" (), Anyone => Challenge {
+    fn before_v2(&self) -> Option<BeforeV2> {
+        Some(BeforeV2::sent_to("/v1/challenge", json!(null)))
+    }
+});
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SignIn {
+    pub device: DeviceId,
+    pub challenge: Bytes,
+    pub signature: Bytes,
+    #[serde(default)]
+    pub receipt: Option<Hidden>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Token {
+    pub token: Hidden,
+    pub expires_in_ms: u64,
+    #[serde(default)]
+    pub receipt: Option<Hidden>,
+}
+
+endpoint!(SignIn: POST "/v2/tokens" (), Anyone => Token {
+    fn before_v2(&self) -> Option<BeforeV2> {
+        Some(BeforeV2::sent_to("/v1/token", json!(self)))
+    }
+});
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MakeCode {
+    #[serde(default)]
+    pub kind: Option<DeviceKind>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NewCode {
+    pub code: Hidden,
+    pub expires_ms: u64,
+    pub addresses: Vec<String>,
+}
+
+endpoint!(MakeCode: POST "/v2/codes" (), Admin => NewCode {
+    fn before_v2(&self) -> Option<BeforeV2> {
+        Some(BeforeV2::sent_to("/v1/codes", json!(self)))
+    }
+});
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TypeCode {
+    pub code: Hidden,
+}
+
+endpoint!(TypeCode: POST "/v2/codes/typed" (), Admin => () {
+    fn before_v2(&self) -> Option<BeforeV2> {
+        Some(BeforeV2::sent_to("/v1/codes", json!(self)))
+    }
+});
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetLog {
+    #[serde(default)]
+    pub limit: Option<u32>,
+    #[serde(default)]
+    pub after: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Did {
+    pub at_ms: u64,
+    pub device: String,
+    pub what: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "EitherLog")]
+pub struct Log {
+    pub items: Vec<Did>,
+    pub next: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum EitherLog {
+    Page {
+        items: Vec<Did>,
+        #[serde(default)]
+        next: Option<u64>,
+    },
+    BeforeV2(Vec<Did>),
+}
+
+impl From<EitherLog> for Log {
+    fn from(either: EitherLog) -> Self {
+        match either {
+            EitherLog::Page { items, next } => Self { items, next },
+            EitherLog::BeforeV2(items) => Self { items, next: None },
+        }
+    }
+}
+
+endpoint!(GetLog: GET "/v2/log" (), Admin => Log {
+    fn before_v2(&self) -> Option<BeforeV2> {
+        let limit = self.limit.map(|limit| format!("?limit={limit}"));
+        let limit = limit.unwrap_or_default();
+        Some(BeforeV2::read_at(&format!("/v1/audit{limit}")))
+    }
+});
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Answer {
+    Update,
+    Remove,
+    Suspend,
+    Settle,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    pub device: DeviceId,
+    pub about: Concern,
+    pub since_ms: u64,
+    #[serde(default)]
+    pub answers: Vec<Answer>,
+}
 
 fn is_another(since_ms: u64, seen_ms: Option<u64>) -> bool {
     seen_ms.is_some_and(|seen_ms| seen_ms != since_ms)

@@ -2,9 +2,11 @@ mod live;
 mod relay;
 #[cfg(test)]
 mod tests;
+mod unread;
 
 pub use live::{Goes, Listener, Software, event, listens, stream};
 pub use relay::{Relay, ThreadRelay, Words, relayed, words_for};
+pub use unread::hears_the_answer_while_sending;
 
 use crate::gateway::{Gateway, GatewayError, Result, shared::access::Caller};
 use axum::{
@@ -28,6 +30,8 @@ use meh_link::{
 use std::{any::TypeId, io};
 use tokio::{sync::watch, task::JoinHandle};
 use tracing::{Instrument, Span};
+
+pub const LARGEST_BODY: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
@@ -55,6 +59,45 @@ pub struct Routes {
 }
 
 impl Routes {
+    pub fn open<E, F, A>(mut self, does: F) -> Self
+    where
+        E: Endpoint,
+        F: Fn(Gateway, E) -> A + Clone + Send + Sync + 'static,
+        A: Future<Output = Result<E::Answer>> + Send + 'static,
+    {
+        const {
+            assert!(
+                matches!(E::SCOPE, Scope::Anyone),
+                "open is for who isn't let in yet"
+            )
+        };
+        let answers = move |State(gateway): State<Gateway>, request: Request| {
+            let does = does.clone();
+            async move {
+                Span::current().record("rpc.method", E::NAME);
+                let answer = async { does(gateway, read(request).await?).await };
+                answer
+                    .await
+                    .map_or_else(|error| problem(&error), |answer| said::<E>(&answer))
+            }
+        };
+        self.adds_at::<E, _, _>(answers);
+        self
+    }
+
+    fn adds_at<E, F, A>(&mut self, answers: F)
+    where
+        E: Endpoint,
+        F: Fn(State<Gateway>, Request) -> A + Clone + Send + Sync + 'static,
+        A: Future<Output = Response> + Send + 'static,
+    {
+        let method = MethodFilter::try_from(E::METHOD).expect("it's one of the usual methods");
+        let route = on(method, answers).layer(DefaultBodyLimit::max(E::MOST));
+        let router = std::mem::take(&mut self.router);
+        self.router = router.route(E::PATH, route);
+        self.all.push(Listed::of::<E>());
+    }
+
     pub fn on<E, F, A>(self, does: F) -> Self
     where
         E: Endpoint,
@@ -76,7 +119,6 @@ impl Routes {
                 "on is for a device that's let in"
             )
         };
-        let method = MethodFilter::try_from(E::METHOD).expect("it's one of the usual methods");
         let answers = move |State(gateway): State<Gateway>, request: Request| {
             let does = does.clone();
             async move {
@@ -84,9 +126,7 @@ impl Routes {
                 answer.map_or_else(|error| problem(&error), says)
             }
         };
-        let route = on(method, answers).layer(DefaultBodyLimit::max(E::MOST));
-        self.router = self.router.route(E::PATH, route);
-        self.all.push(Listed::of::<E>());
+        self.adds_at::<E, _, _>(answers);
         self
     }
 

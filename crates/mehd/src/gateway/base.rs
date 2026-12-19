@@ -1,5 +1,6 @@
 pub mod board;
 pub mod db;
+pub mod log;
 pub mod secrets;
 pub mod work;
 

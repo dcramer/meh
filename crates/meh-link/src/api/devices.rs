@@ -7,7 +7,11 @@ use super::{
     threads::ThreadsThere,
     updates::UpdateThere,
 };
-use meh_proto::{id::ThreadId, profile::Harness, thread::HeldBy};
+use meh_proto::{
+    id::{DeviceId, ThreadId},
+    profile::Harness,
+    thread::HeldBy,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -40,6 +44,8 @@ pub struct WorkerInfo {
     pub wsl: Option<InWsl>,
     pub to_stay_on: Option<String>,
     pub problems: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub was: Option<DeviceId>,
     #[serde(flatten)]
     pub agents: AgentsThere,
     #[serde(flatten)]

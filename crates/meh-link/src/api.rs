@@ -49,7 +49,7 @@ use crate::{
     keys::PublicKey,
     load::Load,
     notification::{Notification, Notifications},
-    pairing::{Bytes, DeviceKind, Introduction, Welcome},
+    pairing::Bytes,
     shared::{McpServer, Profile, State, Where},
 };
 use meh_proto::{
@@ -70,70 +70,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const DEFAULT_PORT: u16 = 7433;
 pub const OLDEST_API: u32 = 1;
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct PairStart {
-    pub message: Bytes,
-    #[serde(default)]
-    pub own_code: bool,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct PairStarted {
-    pub attempt: String,
-    pub message: Bytes,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct PairFinish {
-    pub attempt: String,
-    pub introduction: Introduction,
-    pub confirmation: Bytes,
-    #[serde(default)]
-    pub machine: Option<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct PairFinished {
-    pub welcome: Welcome,
-    pub confirmation: Bytes,
-}
-
-#[derive(Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct WantCode {
-    pub code: Option<String>,
-    pub kind: Option<DeviceKind>,
-}
-
-#[derive(Serialize, Deserialize)]
-pub struct NewCode {
-    pub code: String,
-    pub expires_ms: u64,
-    pub addresses: Vec<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct Challenge {
-    pub challenge: Bytes,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct SignIn {
-    pub device: DeviceId,
-    pub challenge: Bytes,
-    pub signature: Bytes,
-    #[serde(default)]
-    pub receipt: Option<String>,
-}
-
-#[derive(Serialize, Deserialize)]
-pub struct Token {
-    pub token: String,
-    pub expires_in_ms: u64,
-    #[serde(default)]
-    pub receipt: Option<String>,
-}
 
 pub fn proof_of_key(gateway: DeviceId, challenge: &Bytes) -> Vec<u8> {
     [gateway.to_string().as_bytes(), b"\0", &challenge.0].concat()
@@ -226,6 +162,10 @@ pub struct Index {
     pub connectors: BTreeMap<ConnectorId, connectors::ConnectorState>,
     #[serde(default)]
     pub work: work::Work,
+    #[serde(default)]
+    pub questions: Vec<members::Question>,
+    #[serde(default)]
+    pub may_answer: BTreeSet<DeviceId>,
 }
 
 pub type NewestAgents = BTreeMap<String, NewestAgent>;
@@ -436,7 +376,14 @@ impl Index {
     pub fn apply(&mut self, news: News) {
         match news {
             News::All { index: all } => *self = *all,
-            News::State { state, newest } => {
+            News::State {
+                state,
+                newest,
+                questions,
+                may_answer,
+            } => {
+                self.questions = questions;
+                self.may_answer = may_answer;
                 self.state = *state;
                 let devices = &self.state.devices;
                 self.workers.retain(|id, _| devices.contains_key(id));
@@ -517,6 +464,10 @@ pub enum News {
     State {
         state: Box<State>,
         newest: Option<Stamp>,
+        #[serde(default)]
+        questions: Vec<members::Question>,
+        #[serde(default)]
+        may_answer: BTreeSet<DeviceId>,
     },
     Thread {
         thread: ThreadId,

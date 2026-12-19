@@ -1,6 +1,7 @@
 use super::{
     Core, Gateway, GatewayError, Keep,
     save::{Step, While},
+    shared::devices::raise,
     store::{Store, StoreError},
 };
 use meh_link::{
@@ -100,6 +101,12 @@ impl Core {
         !is_busy_with_it && (had_time || !by_itself)
     }
 
+    fn is_outdated_by_now(&mut self, worker: DeviceId) -> Result<(), GatewayError> {
+        self.save(While::ItMoves, Keep::ForSure, |step| {
+            raise(step, worker, Concern::Outdated).map(drop)
+        })
+    }
+
     fn is_current_by_now(&mut self, worker: DeviceId, now: u64) -> Result<(), GatewayError> {
         let Some(info) = self.index.workers.get(&worker) else {
             return Ok(());
@@ -120,7 +127,7 @@ impl Gateway {
             let device = core.settings.state().devices.get(&worker);
             let is_outdated = device.is_some_and(|device| device.is_outdated());
             let done = match core.turns_outdated(worker, now) {
-                true => self.raise(&mut core, worker, Concern::Outdated),
+                true => core.is_outdated_by_now(worker),
                 false if is_outdated => core.is_current_by_now(worker, now),
                 false => Ok(()),
             };

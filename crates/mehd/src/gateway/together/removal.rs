@@ -11,6 +11,7 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
         connectors: _,
         extensions: _,
         github: _,
+        members: _,
         skills: _,
         usage: _,
     } = step.parts();
@@ -30,6 +31,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
         connectors: _,
         extensions: _,
         github: _,
+        members: _,
         skills: _,
         usage: _,
     } = step.parts();

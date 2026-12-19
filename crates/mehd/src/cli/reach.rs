@@ -227,16 +227,16 @@ impl Reach {
         answer.map_err(|error| problem(error, self.way.gateway_is_here))
     }
 
-    pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
-        self.told(self.client.get(path).await)
-    }
-
     pub async fn post<T: DeserializeOwned>(
         &self,
         path: &str,
         body: &impl serde::Serialize,
     ) -> Result<T> {
         self.told(self.client.post(path, body).await)
+    }
+
+    pub async fn ask<E: Endpoint>(&self, asked: E) -> Result<E::Answer> {
+        self.told(self.client.ask(asked).await)
     }
 
     pub async fn follow<E, T>(&self, asked: E) -> Result<Stream<T>>

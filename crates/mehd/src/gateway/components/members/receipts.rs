@@ -1,6 +1,10 @@
-use super::{
-    base::{Tx, db::keep},
-    store::{Store, StoreError},
+use super::State;
+use crate::gateway::{
+    Result, Step,
+    base::{
+        Tx,
+        db::{keep, kept},
+    },
 };
 use aws_lc_rs::hmac;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -18,8 +22,8 @@ pub struct Receipts {
     held: BTreeMap<DeviceId, Held>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-struct Held {
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Held {
     number: u64,
     given: String,
     shown: Option<String>,
@@ -46,44 +50,53 @@ impl Odd {
     }
 }
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Default)]
 pub struct Checked {
-    pub receipt: Option<String>,
+    held: Option<Held>,
     pub odd: Option<(Odd, u32)>,
     pub is_copied: bool,
 }
 
+impl Checked {
+    pub fn receipt(&self) -> Option<String> {
+        Some(self.held.as_ref()?.given.clone())
+    }
+
+    pub fn keep(self, step: &mut Step, device: DeviceId) -> Result<()> {
+        if let Some(held) = self.held {
+            keep(step.tx(), KIND, &device, Some(&held))?;
+            step.change(move |its: &mut State| its.receipts.keep(device, held));
+        }
+        Ok(())
+    }
+}
+
 impl Receipts {
-    pub fn open(store: &Store) -> Result<Self, StoreError> {
-        let mut keys = store.kept::<String, String>(KEY_KIND)?;
+    pub fn load(tx: &Tx) -> Result<Self> {
+        let mut keys = kept::<String, String>(tx, KEY_KIND)?;
         let key = match keys.remove(OWN) {
             Some(key) => key,
             None => {
                 let key = URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
-                store.keep(KEY_KIND, &OWN, Some(&key))?;
+                keep(tx, KEY_KIND, &OWN, Some(&key))?;
                 key
             }
         };
         Ok(Self {
             key: hmac::Key::new(hmac::HMAC_SHA256, key.as_bytes()),
-            held: store.kept(KIND)?,
+            held: kept(tx, KIND)?,
         })
     }
 
-    pub fn check(
-        &mut self,
-        store: &Store,
-        device: DeviceId,
-        shown: Option<&str>,
-    ) -> Result<Checked, StoreError> {
+    pub fn check(&self, device: DeviceId, shown: Option<&str>) -> Checked {
         let before = self.held.get(&device);
         let was_shown_one = before.is_some_and(|held| held.shown.is_some());
         let Some(shown) = shown else {
             let in_a_row = self.odd_in_a_row(device);
-            return Ok(Checked {
+            return Checked {
                 odd: was_shown_one.then_some((Odd::TooOldToSay, in_a_row)),
                 ..Checked::default()
-            });
+            };
         };
         let mut held = before.cloned().unwrap_or_default();
         let odd = match before {
@@ -101,21 +114,26 @@ impl Receipts {
             Some(_) => held.odd_in_a_row + 1,
             None => 0,
         };
-        let checked = Checked {
-            receipt: Some(held.given.clone()),
+        Checked {
             odd: odd.map(|odd| (odd, held.odd_in_a_row)),
             is_copied: held.odd_in_a_row == TWICE_ISNT_CHANCE,
-        };
-        self.put(store, device, held)?;
-        Ok(checked)
+            held: Some(held),
+        }
     }
 
     pub fn odd_in_a_row(&self, device: DeviceId) -> u32 {
         self.held.get(&device).map_or(0, |held| held.odd_in_a_row)
     }
 
-    pub fn went(&mut self, device: DeviceId) {
-        self.held.remove(&device);
+    #[cfg(test)]
+    pub fn held(&self) -> BTreeMap<DeviceId, String> {
+        let all = self.held.iter();
+        all.map(|(device, held)| (*device, crate::gateway::base::db::json(held)))
+            .collect()
+    }
+
+    fn keep(&mut self, device: DeviceId, held: Held) {
+        self.held.insert(device, held);
     }
 
     fn odd(&self, device: DeviceId, before: &Held, shown: &str) -> Option<Odd> {
@@ -127,12 +145,6 @@ impl Receipts {
             Some(number) if number > before.number => None,
             Some(_) => Some(Odd::Replaced),
         }
-    }
-
-    fn put(&mut self, store: &Store, device: DeviceId, held: Held) -> Result<(), StoreError> {
-        store.keep(KIND, &device, Some(&held))?;
-        self.held.insert(device, held);
-        Ok(())
     }
 
     fn made(&self, device: DeviceId, number: u64) -> String {
@@ -150,14 +162,16 @@ impl Receipts {
     }
 }
 
-pub fn forget(tx: &Tx, device: DeviceId) -> Result<(), StoreError> {
-    keep(tx, KIND, &device, None::<&Held>)
+pub fn forget(step: &mut Step, device: DeviceId) -> Result<()> {
+    keep(step.tx(), KIND, &device, None::<&Held>)?;
+    step.change(move |its: &mut State| drop(its.receipts.held.remove(&device)));
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gateway::Keep;
+    use crate::gateway::{Keep, store::Store};
 
     struct Bench {
         folder: meh_testing::Folder,
@@ -166,12 +180,19 @@ mod tests {
         device: DeviceId,
     }
 
+    fn opened(store: &Store) -> Receipts {
+        let tx = store.begin(Keep::ForSure).unwrap();
+        let receipts = Receipts::load(&tx).unwrap();
+        tx.commit().unwrap();
+        receipts
+    }
+
     impl Bench {
         fn new() -> Self {
             let folder = meh_testing::Folder::new();
             let store = Store::open(&folder.join("gateway.db")).unwrap();
             Self {
-                receipts: Receipts::open(&store).unwrap(),
+                receipts: opened(&store),
                 store,
                 folder,
                 device: DeviceId::made_at(1),
@@ -179,15 +200,18 @@ mod tests {
         }
 
         fn shows(&mut self, shown: Option<&str>) -> Checked {
-            self.receipts
-                .check(&self.store, self.device, shown)
-                .unwrap()
+            let checked = self.receipts.check(self.device, shown);
+            if let Some(held) = checked.held.clone() {
+                self.store.keep(KIND, &self.device, Some(&held)).unwrap();
+                self.receipts.keep(self.device, held);
+            }
+            checked
         }
 
         fn right(&mut self, shown: &str) -> String {
             let checked = self.shows(Some(shown));
             assert_eq!(checked.odd, None, "{shown}");
-            checked.receipt.unwrap()
+            checked.receipt().unwrap()
         }
 
         fn odd(&mut self, shown: &str) -> (Odd, u32) {
@@ -206,7 +230,7 @@ mod tests {
             }
             has = bench.right(&has);
         }
-        bench.receipts = Receipts::open(&bench.store).unwrap();
+        bench.receipts = opened(&bench.store);
         bench.right(&has);
     }
 
@@ -227,7 +251,8 @@ mod tests {
     #[test]
     fn a_thief_who_leaves_the_receipt_out_is_noticed() {
         let mut bench = Bench::new();
-        assert_eq!(bench.shows(None), Checked::default(), "an older meh");
+        let checked = bench.shows(None);
+        assert!(checked.odd.is_none() && checked.receipt().is_none());
         let first = bench.right("");
         let has = bench.right(&first);
         assert_eq!(bench.shows(None).odd, Some((Odd::TooOldToSay, 0)));
@@ -244,7 +269,7 @@ mod tests {
         bench.right(&has);
         let checked = bench.shows(Some(&first));
         assert_eq!(checked.odd, Some((Odd::Replaced, 1)), "from a backup");
-        let next = bench.right(&checked.receipt.unwrap());
+        let next = bench.right(&checked.receipt().unwrap());
         bench.right(&next);
         assert_eq!(bench.odd("made.up"), (Odd::NotOurs, 1));
     }
@@ -260,7 +285,7 @@ mod tests {
         let path = bench.folder.join("restored.db");
         std::fs::write(&path, backup).unwrap();
         bench.store = Store::open(&path).unwrap();
-        bench.receipts = Receipts::open(&bench.store).unwrap();
+        bench.receipts = opened(&bench.store);
         let next = bench.right(&has);
         bench.right(&next);
         assert_eq!(bench.odd(&first).0, Odd::Replaced);
@@ -270,16 +295,5 @@ mod tests {
             None,
             "it's one device's"
         );
-    }
-
-    #[test]
-    fn a_removed_device_leaves_nothing() {
-        let mut bench = Bench::new();
-        bench.right("");
-        let tx = bench.store.begin(Keep::ForSure).unwrap();
-        forget(&tx, bench.device).unwrap();
-        tx.commit().unwrap();
-        let again = Receipts::open(&bench.store).unwrap();
-        assert!(again.held.is_empty());
     }
 }

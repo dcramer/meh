@@ -1,9 +1,14 @@
+pub mod pairing;
+mod questions;
+mod receipts;
 mod requests;
+mod signing_in;
 #[cfg(test)]
 mod tests;
 
 use crate::gateway::{
     GatewayError, Result, Step,
+    base::Tx,
     shared::{
         access::{Caller, not_itself},
         devices::{is_on, is_the_same_computer, took_the_place_of},
@@ -12,7 +17,53 @@ use crate::gateway::{
 use meh_link::{api::members::ReplaceDevice, shared::setting::CantSet};
 use meh_proto::id::DeviceId;
 
-pub use requests::routes;
+pub use questions::{may_answer, questions};
+pub use requests::{finish_pairing, make_code, routes, start_pairing, type_code};
+pub use signing_in::{make_challenge, sign_in};
+
+pub struct State {
+    codes: pairing::Codes,
+    receipts: receipts::Receipts,
+}
+
+impl State {
+    pub fn odd_sign_ins(&self, device: DeviceId) -> u32 {
+        self.receipts.odd_in_a_row(device)
+    }
+}
+
+#[cfg(test)]
+impl State {
+    pub fn holds(&self) -> (bool, std::collections::BTreeMap<DeviceId, String>) {
+        (self.codes.is_open(), self.receipts.held())
+    }
+}
+
+pub fn load(tx: &Tx) -> Result<State> {
+    Ok(State {
+        codes: pairing::Codes::default(),
+        receipts: receipts::Receipts::load(tx)?,
+    })
+}
+
+pub fn fit(step: &mut Step) -> Result<()> {
+    let (before, now) = (&step.index().state.devices, &step.settings().devices);
+    let is_suspended = |id| now.get(id).map(|device| device.suspended.is_some());
+    let changed = before.iter().map(|(id, device)| {
+        let (was, is) = (device.suspended.is_some(), is_suspended(id));
+        let starts_afresh = is.is_none() || (was && is == Some(false));
+        let is_out = is.is_none() || (!was && is == Some(true));
+        (*id, starts_afresh, is_out)
+    });
+    let changed: Vec<_> = changed.collect();
+    for (device, ..) in changed.iter().filter(|(_, afresh, _)| *afresh) {
+        receipts::forget(step, *device)?;
+    }
+    if changed.iter().any(|(.., is_out)| *is_out) {
+        step.change(|its: &mut State| its.codes.close());
+    }
+    Ok(())
+}
 
 pub fn may_suspend(step: &Step, caller: &Caller, device: DeviceId) -> Result<()> {
     step.access().not_the_gateway(device)?;

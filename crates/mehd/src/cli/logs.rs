@@ -1,10 +1,13 @@
-use super::{out::Out, reach};
+use super::{
+    out::Out,
+    reach::{self, Reach},
+};
 use crate::{
     config, log,
     problem::{Problem, Result},
     words,
 };
-use serde::Deserialize;
+use meh_link::api::members::{Did, GetLog};
 use serde_json::json;
 use std::time::Duration;
 
@@ -52,15 +55,22 @@ fn print(line: &str, out: Out) {
     out.line(&json!({"line": line}));
 }
 
-pub async fn audit(limit: u32, out: Out) -> Result<()> {
-    #[derive(Deserialize)]
-    struct Audited {
-        at_ms: u64,
-        device: String,
-        what: String,
+async fn done_there(reach: &Reach, most: u32) -> Result<Vec<Did>> {
+    let (mut all, mut after) = (vec![], None);
+    loop {
+        let limit = Some(most.saturating_sub(all.len() as u32));
+        let page = reach.ask(GetLog { limit, after }).await?;
+        all.extend(page.items);
+        after = page.next;
+        if after.is_none() || all.len() >= most as usize {
+            return Ok(all);
+        }
     }
+}
+
+pub async fn audit(limit: u32, out: Out) -> Result<()> {
     let reach = reach::connect().await?;
-    let all: Vec<Audited> = reach.get(&format!("/v1/audit?limit={limit}")).await?;
+    let all = done_there(&reach, limit).await?;
     let devices = &reach.index.state.devices;
     let name = |id: &str| {
         let device = id.parse().ok().and_then(|id| devices.get(&id));

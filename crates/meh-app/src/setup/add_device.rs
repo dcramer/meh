@@ -21,7 +21,10 @@ use meh_desktop::{
     wsl,
 };
 use meh_link::{
-    api::{NewCode, WorkerInfo, members::ReplaceDevice},
+    api::{
+        WorkerInfo,
+        members::{NewCode, ReplaceDevice},
+    },
     client,
     pairing::{Code, DeviceKind},
     shared::{Device, Where},
@@ -418,7 +421,7 @@ impl Shell {
                 let to = match code {
                     Ok(code) => Joining {
                         gateway,
-                        code: code.code,
+                        code: code.code.0,
                         addresses: code.addresses,
                     },
                     Err(error) => return shell.added(at, Err(error), window, cx),
@@ -837,7 +840,7 @@ impl Shell {
             return vec![no_code, self.foot(None, vec![back], cx)];
         }
         let Some(code) = &new.code else { return vec![] };
-        let link = client::phone_invitation(&self.ways_in(code, cx), &code.code);
+        let link = client::phone_invitation(&self.ways_in(code, cx), &code.code.0);
         let words = "Point the phone's camera at this, or open meh on it. meh takes it from there.";
         let copied = link.clone();
         let copy = self
@@ -866,7 +869,7 @@ impl Shell {
             return vec![no_code, self.foot(None, vec![back], cx)];
         }
         let Some(code) = &new.code else { return vec![] };
-        let link = client::invitation(&self.ways_in(code, cx), &code.code);
+        let link = client::invitation(&self.ways_in(code, cx), &code.code.0);
         let words = "Open meh there, choose Another device and paste this link.";
         let mut content = vec![
             text(words, cx).into_any_element(),
@@ -890,7 +893,7 @@ impl Shell {
             return vec![line.into_any_element()];
         }
         let ways = self.ways_in(code, cx);
-        let join = |installer: &Installer| installer.join_command(&ways, &code.code);
+        let join = |installer: &Installer| installer.join_command(&ways, &code.code.0);
         let command = self.install_command(join, cx);
         if !self.has_an_installer() {
             return vec![command];
@@ -1178,7 +1181,8 @@ impl Shell {
     ) -> (String, Vec<AnyElement>) {
         let hub = self.hub.read(cx);
         let name = hub.device_name(worker);
-        if let Some(before) = devices::was_here_before(&hub.index, worker)
+        let was = hub.index.workers.get(&worker).and_then(|info| info.was);
+        if let Some(before) = was
             && self.setup.as_ref().is_some_and(|setup| !setup.is_a_copy)
         {
             return self.render_again(worker, before, cx);

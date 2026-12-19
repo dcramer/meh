@@ -1,7 +1,11 @@
-use super::{Core, Gateway, Result, shared::access::Caller};
+use super::{
+    Core, Gateway, GatewayError, Result,
+    shared::access::{Caller, not_suspended},
+};
 use axum::http::Method;
 use meh_link::api::{ForThread, ProjectSource, Scope, ThreadCommand, for_worker::WorkerCommand};
 use meh_proto::id::DeviceId;
+use tokio::sync::watch;
 
 pub fn scopes_of(method: &Method, route: &str) -> &'static [Scope] {
     match (method.as_str(), route) {
@@ -82,16 +86,20 @@ impl Core {
     pub(super) fn may(&self, device: DeviceId, scope: Scope) -> Result<Caller> {
         self.access.may(self.settings.state(), device, &[scope])
     }
-
-    pub(super) fn beyond_doubt(&self, device: DeviceId) -> Result<()> {
-        self.access.beyond_doubt(self.settings.state(), device)
-    }
 }
 
 impl Gateway {
+    pub(super) fn who_has(&self, token: &str) -> Result<(DeviceId, watch::Receiver<()>)> {
+        self.with(|core| core.access.who_has(token))
+    }
+
     pub(super) fn lets_in(&self, device: DeviceId, scopes: &[Scope]) -> Result<Caller> {
-        let core = self.core();
-        core.access.admits(core.settings.state(), device, scopes)
+        self.with(|core| core.access.admits(core.settings.state(), device, scopes))
+    }
+
+    pub(super) fn why_its_out(&self, device: DeviceId) -> GatewayError {
+        let suspended = self.with(|core| not_suspended(core.settings.state(), device));
+        suspended.err().unwrap_or(GatewayError::NotPaired)
     }
 
     pub(super) fn may_command(&self, device: DeviceId, command: &ForThread) -> Result<Caller> {

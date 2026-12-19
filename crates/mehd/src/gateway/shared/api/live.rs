@@ -1,4 +1,4 @@
-use super::{Admitted, Listed, Routes, let_in, problem};
+use super::{Admitted, Routes, let_in, problem};
 use crate::gateway::{Gateway, Result, shared::access::Caller};
 use axum::{
     extract::{Request, State},
@@ -7,7 +7,6 @@ use axum::{
         IntoResponse, Response,
         sse::{Event, KeepAlive, Sse},
     },
-    routing::get,
 };
 use meh_link::{
     api::{Endpoint, endpoint::Live},
@@ -148,8 +147,7 @@ impl Routes {
             }
         };
         assert_eq!(E::METHOD, axum::http::Method::GET, "what's live is read");
-        self.router = self.router.route(E::PATH, get(answers));
-        self.all.push(Listed::of::<E>());
+        self.adds_at::<E, _, _>(answers);
         self
     }
 }

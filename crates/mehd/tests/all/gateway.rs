@@ -2,12 +2,12 @@ use crate::kept::{files_with, keeps};
 use meh_link::{
     answer::FailureKind,
     api::{
-        AgentVersion, ErrorCode, FoundAccount, FoundServer, Hidden, Index, Moved, NewCode, News,
-        PutAway, StartThread, ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, Why,
-        WorkerCommand, WorkerInfo, connectors,
+        AgentVersion, ErrorCode, FoundAccount, FoundServer, Hidden, Index, Moved, News, PutAway,
+        StartThread, ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, Why, WorkerCommand,
+        WorkerInfo, connectors,
         devices::{FollowNews, GetIndex},
         for_worker,
-        members::ReplaceDevice,
+        members::{MakeCode, NewCode, ReplaceDevice, TypeCode},
     },
     client::{self, Client, ClientError, Paired, Stream},
     keys::DeviceKey,
@@ -72,6 +72,7 @@ mod extensions;
 mod github;
 mod guarded;
 mod icons;
+mod letting_in;
 mod load;
 mod models;
 mod new_projects;
@@ -474,7 +475,7 @@ impl Net {
     }
 
     async fn join_with(&self, code: NewCode, name: &str, kind: DeviceKind) -> Client {
-        let code = code.code.parse().unwrap();
+        let code = code.code.0.parse().unwrap();
         let key = DeviceKey::generate();
         let introduction = Introduction {
             id: DeviceId::made_at(1),
@@ -1309,7 +1310,7 @@ async fn a_thread_is_only_open_while_an_app_shows_it() {
 async fn a_gateway_that_moves_is_found_again() {
     let net = Net::new().await;
     let key = DeviceKey::generate();
-    let code = net.gateway.new_code().code.parse().unwrap();
+    let code = net.gateway.new_code().code.0.parse().unwrap();
     let introduction = Introduction {
         id: DeviceId::made_at(1),
         key: key.public(),
@@ -1420,7 +1421,7 @@ async fn a_removed_computer_can_join_again() {
     let home = Home(net.dir.join("again"));
     let mut config = Config::load(&home).unwrap();
     let mut join = async || {
-        let code = net.gateway.new_code().code.parse().unwrap();
+        let code = net.gateway.new_code().code.0.parse().unwrap();
         config.role = Role::Undecided;
         config
             .join(&home, &net.address, Some(&code), |_| {})
@@ -1597,7 +1598,7 @@ async fn a_request_from_a_newer_app_isnt_taken_for_a_missing_thread() {
 #[tokio::test(flavor = "multi_thread")]
 async fn strangers_get_nothing() {
     let net = Net::new().await;
-    let NewCode { code, .. } = net.gateway.new_code();
+    let Hidden(code) = net.gateway.new_code().code;
     let key = DeviceKey::generate();
     let introduction = |name: &str| Introduction {
         id: DeviceId::made_at(1),
@@ -2709,7 +2710,7 @@ async fn a_second_install_on_the_same_device_is_turned_away() {
     })
     .await;
 
-    let code = remote.net.gateway.new_code().code.parse().unwrap();
+    let code = remote.net.gateway.new_code().code.0.parse().unwrap();
     let join = async |machine: Option<String>, kind| {
         let introduction = Introduction {
             id: DeviceId::made_at(1),
@@ -2749,7 +2750,7 @@ async fn a_device_thats_set_up_again_gets_in_once_the_old_one_is_gone() {
     })
     .await;
 
-    let code = remote.net.gateway.new_code().code.parse().unwrap();
+    let code = remote.net.gateway.new_code().code.0.parse().unwrap();
     let introduction = Introduction {
         id: DeviceId::made_at(1),
         key: DeviceKey::generate().public(),
@@ -3522,7 +3523,7 @@ async fn a_worker_cant_add_a_device() {
 async fn a_removed_device_cant_use_a_code_it_asked_for() {
     let net = Net::new().await;
     let app = net.join("laptop", DeviceKind::App).await;
-    let code: Value = app.post("/v1/codes", &json!({})).await.unwrap();
+    let made = app.ask(MakeCode::default()).await.unwrap();
     net.gateway
         .set(Op::DeviceGone {
             id: app.paired().device,
@@ -3534,7 +3535,7 @@ async fn a_removed_device_cant_use_a_code_it_asked_for() {
         name: "laptop".into(),
         kind: DeviceKind::App,
     };
-    let code = code["code"].as_str().unwrap().parse().unwrap();
+    let code = made.code.0.parse().unwrap();
     let again = client::pair(&net.address, &code, false, introduction).await;
     assert!(again.is_err());
     assert_eq!(net.gateway.index().state.devices.len(), 1);

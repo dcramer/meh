@@ -255,7 +255,7 @@ mod tests {
         let here = ["127.0.0.1:0".parse().unwrap()];
         let listening = http::serve(gateway.clone(), &here).await.unwrap();
         let address = listening[0].to_string();
-        let code = gateway.new_code().code.parse().unwrap();
+        let code = gateway.new_code().code.0.parse().unwrap();
         let key = DeviceKey::generate();
         let introduction = Introduction {
             id: DeviceId::made_at(2),

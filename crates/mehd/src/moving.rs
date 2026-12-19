@@ -518,7 +518,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_gateway_that_stopped_halfway_is_still_the_gateway() {
+    async fn a_gateway_that_stopped_halfway_still_works() {
         let home = home();
         save(&home, |device| Role::Gateway {
             listen: vec![],

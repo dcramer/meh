@@ -13,8 +13,9 @@ use meh_client::{
 };
 use meh_link::{
     api::{
-        AskedUpdate, Challenge, ErrorCode, Index, News, OfferBuilds, Offered, Problem, Token,
-        UpdateDevices, settings::Change,
+        AskedUpdate, ErrorCode, Hidden, Index, News, OfferBuilds, Offered, Problem, UpdateDevices,
+        members::{Challenge, Token},
+        settings::Change,
     },
     client::{Client, ClientError, Paired},
     keys::DeviceKey,
@@ -157,14 +158,14 @@ impl Gateway {
         };
         let token = || async {
             Json(Token {
-                token: "in".into(),
+                token: Hidden("in".into()),
                 expires_in_ms: 600_000,
                 receipt: None,
             })
         };
         let app = Router::new()
-            .route("/v1/challenge", post(challenge))
-            .route("/v1/token", post(token))
+            .route("/v2/challenges", post(challenge))
+            .route("/v2/tokens", post(token))
             .route("/v2/news", get(news))
             .route("/work", post(work).get(work))
             .route("/v1/builds", post(wants_nothing))

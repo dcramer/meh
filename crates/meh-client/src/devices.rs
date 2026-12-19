@@ -351,18 +351,6 @@ pub fn without_its_pc(name: &str, pc: &str) -> String {
     short.unwrap_or(name).to_owned()
 }
 
-pub fn was_here_before(index: &Index, new: DeviceId) -> Option<DeviceId> {
-    let machine = index.workers.get(&new)?.machine.as_ref()?;
-    let is_it = |id: &&DeviceId| {
-        let info = index.workers.get(*id);
-        **id != new
-            && info.is_some_and(|info| {
-                !info.online && !info.update.is_restarting && info.machine.as_ref() == Some(machine)
-            })
-    };
-    index.state.devices.keys().find(is_it).copied()
-}
-
 pub fn system_on(index: &Index, device: DeviceId, pc: &str) -> Option<String> {
     let wsl = index.workers.get(&device)?.wsl.as_ref()?;
     let is_it = wsl.pc.eq_ignore_ascii_case(pc);
@@ -702,21 +690,6 @@ pub(crate) mod tests {
         assert_eq!(shared, Some(load(40, 3)), "one PC, and its fullest disk");
         assert_eq!(without_its_pc("Ubuntu on desk", "desk"), "Ubuntu");
         assert_eq!(without_its_pc("work", "desk"), "work");
-    }
-
-    #[test]
-    fn a_computer_thats_set_up_again_is_recognised_only_while_the_old_one_is_gone() {
-        let mut bench = Bench::new();
-        let (old, new) = (bench.first, bench.second);
-        assert_eq!(was_here_before(&bench.index, new), None);
-        let machine = Some("one".to_owned());
-        bench.at(old).machine = machine.clone();
-        bench.at(new).machine = machine;
-        assert_eq!(was_here_before(&bench.index, new), None, "both are online");
-        bench.at(old).online = false;
-        assert_eq!(was_here_before(&bench.index, new), Some(old));
-        bench.index.state.devices.remove(&old);
-        assert_eq!(was_here_before(&bench.index, new), None, "it was removed");
     }
 
     pub struct Bench {

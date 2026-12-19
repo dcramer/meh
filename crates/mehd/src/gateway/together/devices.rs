@@ -1,3 +1,4 @@
+use super::follow;
 use crate::{
     gateway::{
         Components, Core, Keep, Result, Step, View, While,
@@ -22,6 +23,7 @@ pub fn connected(view: &mut View, worker: DeviceId) {
         connectors: _,
         extensions: _,
         github: _,
+        members: _,
         skills: _,
         usage: _,
     } = view.parts();
@@ -31,7 +33,9 @@ pub fn connected(view: &mut View, worker: DeviceId) {
 fn also_if_unsaved(core: &mut Core, news: News, save: impl FnOnce(&mut Step) -> Result<()>) {
     if let Err(error) = core.save(While::ItMoves, Keep::Soon, save) {
         meh_telemetry::report!(error, "couldn't save whether a device is there");
-        core.view().show(news);
+        let mut view = core.view();
+        view.show(news);
+        follow::who_they_were(&mut view);
     }
 }
 
@@ -67,6 +71,7 @@ pub fn disconnected(core: &mut Core, worker: DeviceId) {
         connectors: _,
         extensions: _,
         github: _,
+        members: _,
         skills: _,
         usage: _,
     } = view.parts();

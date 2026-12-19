@@ -1,9 +1,9 @@
 use crate::gateway::{
     Components, View,
     components::{connectors, extensions, github, skills},
-    shared::access::is_in,
+    shared::{access::is_in, devices::was_before},
 };
-use meh_link::api::order;
+use meh_link::api::{News, WorkerInfo, order};
 use meh_proto::id::DeviceId;
 
 pub fn who_is_out(view: &mut View) -> Vec<DeviceId> {
@@ -27,12 +27,29 @@ pub fn settings(view: &mut View) {
     skills::follow(view);
 }
 
+pub fn who_they_were(view: &mut View) {
+    let index = view.index();
+    let workers = index.workers.iter();
+    let changed = workers.filter_map(|(worker, info)| {
+        let was = was_before(index, *worker, info);
+        let info = Box::new(WorkerInfo {
+            was,
+            ..info.clone()
+        });
+        (info.was != index.workers[worker].was).then_some((*worker, info))
+    });
+    for (worker, info) in changed.collect::<Vec<_>>() {
+        view.show(News::Worker { worker, info });
+    }
+}
+
 pub fn follow(view: &mut View) {
     let Components {
         agents: _,
         connectors: _,
         extensions: _,
         github: _,
+        members: _,
         skills: _,
         usage: _,
     } = view.parts();

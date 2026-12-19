@@ -1,6 +1,9 @@
 use crate::settings::Wanted;
 use meh_link::{
-    api::{Index, Listed, SuggestionAct, ThreadCommand, UnsavedFolder, family, read_with},
+    api::{
+        Index, Listed, SuggestionAct, ThreadCommand, UnsavedFolder, family, members::Question,
+        read_with,
+    },
     notification::{ForNotifications, Notifications},
     shared::State,
 };
@@ -52,8 +55,14 @@ struct Real {
     threads: BTreeMap<ThreadId, Option<Listed>>,
     stale: BTreeMap<DeviceId, BTreeSet<ThreadId>>,
     unsaved: BTreeMap<DeviceId, Vec<UnsavedFolder>>,
-    state: Option<State>,
+    settings: Option<Settings>,
     notifications: Option<Notifications>,
+}
+
+struct Settings {
+    state: State,
+    questions: Vec<Question>,
+    may_answer: BTreeSet<DeviceId>,
 }
 
 impl Deref for Shown {
@@ -127,8 +136,10 @@ impl Real {
                 info.threads.unsaved = unsaved;
             }
         }
-        if let Some(state) = self.state.take() {
-            index.state = state;
+        if let Some(settings) = self.settings.take() {
+            index.state = settings.state;
+            index.questions = settings.questions;
+            index.may_answer = settings.may_answer;
         }
         if let Some(notifications) = self.notifications.take() {
             index.notifications = notifications;
@@ -158,8 +169,21 @@ impl Real {
         if wanted.show(&mut state, at_ms).is_err() || state == index.state {
             return false;
         }
-        let before = std::mem::replace(&mut index.state, state);
-        self.state.get_or_insert(before);
+        self.settings.get_or_insert_with(|| Settings {
+            state: index.state.clone(),
+            questions: index.questions.clone(),
+            may_answer: index.may_answer.clone(),
+        });
+        let is_in = |device: &DeviceId| {
+            let its = state.devices.get(device);
+            its.filter(|its| its.suspended.is_none())
+        };
+        index.questions.retain(|question| {
+            let its = is_in(&question.device);
+            its.is_some_and(|its| its.concerns.contains_key(&question.about))
+        });
+        index.may_answer.retain(|app| is_in(app).is_some());
+        index.state = state;
         true
     }
 
@@ -462,8 +486,12 @@ impl Change {
 mod tests {
     use super::*;
     use crate::sidebar::tests::Bench;
-    use meh_link::api::settings::{self, Named};
+    use meh_link::api::{
+        members::{RemoveDevice, SettleQuestion, SuspendDevice},
+        settings::{self, Named},
+    };
     use meh_link::notification::{Happened, Notification};
+    use meh_link::{concern::Concern, keys::DeviceKey, pairing::DeviceKind, shared::Device};
     use meh_proto::event::ModelChoice;
     use meh_testing::Pretend as _;
 
@@ -505,6 +533,51 @@ mod tests {
 
     fn pin(pinned: bool) -> ThreadCommand {
         ThreadCommand::Pin { pinned }
+    }
+
+    #[test]
+    fn a_question_goes_as_soon_as_its_answered() {
+        let device = DeviceId::made_at(1);
+        let about = Concern::Joined;
+        let asked_ms = 3;
+        let answers: [Wanted; 3] = [
+            SettleQuestion {
+                device,
+                question: about,
+                since_ms: Some(asked_ms),
+            }
+            .into(),
+            SuspendDevice { device }.into(),
+            RemoveDevice { device }.into(),
+        ];
+        for answer in answers {
+            let mut bench = Bench::new();
+            let its = bench.index.state.devices.entry(device);
+            let key = DeviceKey::generate().public();
+            let its = its.or_insert(Device::new("forge".into(), DeviceKind::App, key));
+            its.concerns.insert(about, asked_ms);
+            let question = Question {
+                device,
+                about,
+                since_ms: asked_ms,
+                answers: vec![],
+            };
+            bench.index.questions = vec![question.clone()];
+            bench.index.may_answer = [device].into();
+            let mut app = App::new(bench);
+            let still_lets_it_in = matches!(answer, Wanted::SettleQuestion(_));
+            let sent = app.shown.add(Change::Settings(answer), NOW).unwrap();
+            assert_eq!(app.shown.questions, []);
+            assert_eq!(!app.shown.may_answer.is_empty(), still_lets_it_in);
+            app.shown.beneath(|index| {
+                index.state.profiles.clear();
+                index.questions = vec![question.clone()];
+            });
+            assert_eq!(app.shown.questions, [], "other news doesn't bring it back");
+            assert!(app.shown.forget(sent));
+            assert_eq!(app.shown.questions, [question], "it was refused");
+            assert_eq!(app.shown.may_answer, [device].into());
+        }
     }
 
     #[test]

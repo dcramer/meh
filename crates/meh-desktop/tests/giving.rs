@@ -106,7 +106,7 @@ async fn an_app_gives_what_the_gateway_wants_and_can_go() {
     let (its_link, orders) = gateway.link(own);
     assert!(gateway.report(own, its_link, vec![hello]).unwrap());
 
-    let code = gateway.new_code().code.parse().unwrap();
+    let code = gateway.new_code().code.0.parse().unwrap();
     let key = DeviceKey::generate();
     let introduction = Introduction {
         id: DeviceId::made_at(2),

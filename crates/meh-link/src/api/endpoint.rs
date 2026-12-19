@@ -42,6 +42,13 @@ impl BeforeV2 {
             body: None,
         }
     }
+
+    pub fn sent_to(path: &str, body: Value) -> Self {
+        Self {
+            path: path.to_owned(),
+            body: Some(body),
+        }
+    }
 }
 
 pub trait Endpoint: Serialize + DeserializeOwned + Send + Sync + 'static + sealed::Sealed {

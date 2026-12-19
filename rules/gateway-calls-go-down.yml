@@ -146,7 +146,7 @@ rule:
   any:
     - kind: field_expression
       has: { field: value, regex: '^(gateway|core)(\(\))?(\.clone\(\))*$' }
-      not: { regex: '^(core\.(save|act|note|view)|gateway(\.clone\(\))*\.(ask_device|clone|lets_in|who_has|why_its_out|with))$' }
+      not: { regex: '^(core\.(save|save_by|act|note|view)|gateway(\.clone\(\))*\.(ask_device|clone|lets_in|who_has|why_its_out|with))$' }
     - kind: call_expression
       all:
         - has: { field: function, regex: '^gateway(\.clone\(\))*\.(with|ask_device|lets_in|who_has|why_its_out)$' }
@@ -179,12 +179,12 @@ id: gateway-asks-whether-it-still-is
 language: rust
 severity: error
 message: >-
-  Once the gateway moves, only what devices report and what moving writes is saved. What people ask for is saved with
-  While::ItsTheGateway: "A save" in docs/architecture.md.
+  Once the gateway moves, only what devices report, what they show to sign in and what moving writes is saved. What
+  people ask for is saved with While::ItsTheGateway: "A save" in docs/architecture.md.
 files:
   - 'crates/mehd/src/gateway/{base,shared,components}.rs'
   - 'crates/mehd/src/gateway/{base,shared,components}/**'
-ignores: ['**/tests.rs', '**/tests/**']
+ignores: ['**/tests.rs', '**/tests/**', 'crates/mehd/src/gateway/components/members/signing_in.rs']
 rule:
   kind: identifier
   regex: '^ItMoves$'

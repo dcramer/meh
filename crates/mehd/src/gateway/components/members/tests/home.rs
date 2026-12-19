@@ -1,6 +1,6 @@
-use super::super::requests::replace_device;
+use super::super::{State, requests::replace_device};
 use crate::gateway::{
-    Core, Gateway, Result,
+    Gateway, Keep, Result, While,
     agents::leftover,
     bench::{Bench, Laptop, Worker, summary},
     shared::access::Caller,
@@ -232,10 +232,12 @@ pub fn with_all_there_is() -> Home {
     core.store
         .keep("handed", &home.old.id, Some(&handed))
         .unwrap();
-    let Core {
-        receipts, store, ..
-    } = &mut *core;
-    receipts.check(store, home.old.id, Some("")).unwrap();
+    let device = home.old.id;
+    let checked = core.view().mine::<State>().receipts.check(device, Some(""));
+    core.save(While::ItMoves, Keep::Soon, |step| {
+        checked.keep(step, device)
+    })
+    .unwrap();
     drop(core);
     home
 }

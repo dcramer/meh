@@ -71,10 +71,10 @@ a device is for good, so an ID that was removed can never come back.
 1. Start SPAKE2 (Ed25519 group, side A), as in the Rust crate [`spake2`](https://docs.rs/spake2). That isn't the one
    from RFC 9382. The password is the code in capitals, and the
    identities are `meh device` and `meh gateway`. Send
-   `POST /v1/pair/start` `{"message"}` and get `{"attempt", "message"}`. If the code is one your device made up and
+   `POST /v2/pairings` `{"message"}` and get `{"pairing", "message"}`. If the code is one your device made up and
    shows, add `"own_code": true`, and ask again until somebody has typed it in.
 2. Finish SPAKE2 with the reply's message. That gives the shared key.
-3. Send `POST /v1/pair/finish` `{"attempt", "introduction", "confirmation"}`, where
+3. Send `POST /v2/pairings/{pairing}/finish` `{"introduction", "confirmation"}`, where
    `introduction` is `{"id", "key", "name", "kind"}`. `kind` is `app`, `phone`, `computer` or `script`.
 4. Get `{"welcome", "confirmation"}`, where `welcome` is `{"gateway", "key", "name", "you_are"}`. Check
    the confirmation before you believe any of it.
@@ -105,8 +105,8 @@ where `key` is your public key.
 
 ## Signing in
 
-`POST /v1/challenge` gives `{"challenge"}`, good for a minute. Sign these bytes with your device's key: `meh sign-in v1`, a zero
-byte, the gateway's ID, a zero byte, the challenge. Send `POST /v1/token` `{"device", "challenge", "signature", "receipt"}` and get
+`POST /v2/challenges` gives `{"challenge"}`, good for a minute. Sign these bytes with your device's key: `meh sign-in v1`, a zero
+byte, the gateway's ID, a zero byte, the challenge. Send `POST /v2/tokens` `{"device", "challenge", "signature", "receipt"}` and get
 `{"token", "expires_in_ms", "receipt"}`.
 
 Send the token as `Authorization: Bearer …` with everything below. It lasts 10 minutes.

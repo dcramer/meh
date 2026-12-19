@@ -1,8 +1,12 @@
 use crate::{
     api::{
-        Challenge, DEFAULT_PORT, Endpoint, ErrorCode, ForThread, Moved, PairFinish, PairFinished,
-        PairStart, PairStarted, Problem, Scope, SignIn, TakeIn, Token, WorkerCommand,
+        DEFAULT_PORT, Endpoint, ErrorCode, ForThread, Hidden, Moved, Problem, Scope, TakeIn,
+        WorkerCommand,
         endpoint::{self, BeforeV2, File, Live, Written},
+        members::{
+            Challenge, FinishPairing, MakeChallenge, PairingFinished, PairingStarted, SignIn,
+            StartPairing, Token,
+        },
         proof_of_key,
     },
     keys::{DeviceKey, PublicKey, Purpose},
@@ -375,18 +379,48 @@ fn template(path: &str) -> String {
     out
 }
 
-async fn post<T: DeserializeOwned>(
+async fn ask_as_a_stranger<E: Endpoint>(
     http: &reqwest::Client,
     address: &str,
-    path: &str,
-    body: &impl Serialize,
-) -> Result<T> {
-    let body = serde_json::to_vec(body).expect("requests always serialize");
-    let request = http.post(format!("https://{address}{path}"));
-    let request = request
-        .header("content-type", "application/json")
-        .body(body);
-    read(send(request, &Asks::new(Method::POST, path), address).await?).await
+    asked: &E,
+) -> Result<E::Answer> {
+    let Written { path, body } = written(asked)?;
+    let asks = Asks {
+        method: E::METHOD,
+        path: &path,
+        route: E::PATH.to_owned(),
+        does: Some(E::NAME),
+    };
+    let post = async |asks: &Asks<'_>, body| {
+        let request = http.request(
+            asks.method.clone(),
+            format!("https://{address}{}", asks.path),
+        );
+        let request = request
+            .header("content-type", "application/json")
+            .body(body);
+        read(send(request, asks, address).await?).await
+    };
+    let answer = post(&asks, body.unwrap_or_default()).await;
+    let Err(ClientError::Refused {
+        code: ErrorCode::UnknownRequest,
+        ..
+    }) = answer
+    else {
+        return answer;
+    };
+    let Some(BeforeV2 { path, body }) = asked.before_v2() else {
+        return answer;
+    };
+    let body = serde_json::to_vec(&body).expect("requests always serialize");
+    post(&Asks::new(Method::POST, &path), body).await
+}
+
+fn written<E: Endpoint>(asked: &E) -> Result<Written> {
+    endpoint::write(asked).map_err(|message| {
+        let code = ErrorCode::Unreadable;
+        ClientError::Refused { code, message }
+    })
 }
 
 pub fn read_address(text: &str) -> String {
@@ -481,23 +515,18 @@ pub async fn pair_machine(
     let (tls, seen) = tls::noting().map_err(|e| ClientError::Tls(e.to_string()))?;
     let http = http(tls)?;
     let (joining, message) = Joining::start(code);
-    let started: PairStarted = post(
-        &http,
-        address,
-        "/v1/pair/start",
-        &PairStart { message, own_code },
-    )
-    .await?;
+    let start = StartPairing { message, own_code };
+    let started: PairingStarted = ask_as_a_stranger(&http, address, &start).await?;
     let seen: Fingerprint = *seen.get().ok_or(ClientError::Lost)?;
     let (proving, confirmation) = joining.prove(&started.message, seen, &introduction)?;
     let device = introduction.id;
-    let finish = PairFinish {
-        attempt: started.attempt,
+    let finish = FinishPairing {
+        pairing: started.pairing,
         introduction,
         confirmation,
         machine,
     };
-    let finished: PairFinished = post(&http, address, "/v1/pair/finish", &finish).await?;
+    let finished: PairingFinished = ask_as_a_stranger(&http, address, &finish).await?;
     proving.check(&finished.welcome, &finished.confirmation)?;
     let welcome = finished.welcome;
     let paired = Paired {
@@ -608,10 +637,7 @@ impl Client {
     }
 
     async fn asks<E: Endpoint>(&self, asked: &E) -> Result<(Answer, Arc<Way>)> {
-        let Written { path, body } = endpoint::write(asked).map_err(|message| {
-            let code = ErrorCode::Unreadable;
-            ClientError::Refused { code, message }
-        })?;
+        let Written { path, body } = written(asked)?;
         if body.as_ref().is_some_and(|body| body.len() > E::MOST) {
             return Err(ClientError::Refused {
                 code: ErrorCode::TooLarge,
@@ -831,8 +857,9 @@ impl Client {
             Ok(token) => token?,
         };
         let life = Duration::from_millis(token.expires_in_ms).mul_f32(0.8);
-        *held = Some((token.token.clone(), Instant::now() + life));
-        Ok(token.token)
+        let Hidden(token) = token.token;
+        *held = Some((token.clone(), Instant::now() + life));
+        Ok(token)
     }
 
     async fn sign_in(&self, way: &Way) -> Result<Token> {
@@ -842,17 +869,18 @@ impl Client {
             Some(file) => Some(Receipts::beside(file, key.public()).await),
             None => None,
         };
-        let Challenge { challenge } = post(http, address, "/v1/challenge", &()).await?;
+        let made = ask_as_a_stranger(http, address, &MakeChallenge {}).await?;
+        let Challenge { challenge } = made;
         let proof = proof_of_key(self.0.paired.gateway, &challenge);
         let signature = Bytes(key.sign(Purpose::SignIn, &proof));
         let sign_in = SignIn {
             device: self.0.paired.device,
             challenge,
             signature,
-            receipt: receipts.as_ref().map(Receipts::last),
+            receipt: receipts.as_ref().map(|its| Hidden(its.last())),
         };
-        let mut token: Token = post(http, address, "/v1/token", &sign_in).await?;
-        if let (Some(receipts), Some(new)) = (receipts, token.receipt.take()) {
+        let mut token: Token = ask_as_a_stranger(http, address, &sign_in).await?;
+        if let (Some(receipts), Some(Hidden(new))) = (receipts, token.receipt.take()) {
             receipts.keep(new);
         }
         Ok(token)

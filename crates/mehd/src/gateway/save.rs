@@ -3,10 +3,11 @@ use super::{
     base::{
         Board, Keep, Tx, Work,
         board::Heard,
+        log,
         secrets::{self, Secrets, StagedSecrets},
     },
     changes,
-    components::{agents, connectors, extensions, github, skills, usage},
+    components::{agents, connectors, extensions, github, members, skills, usage},
     links::Links,
     not_redone::{self, After, NotRedone, Went},
     shared::{
@@ -15,15 +16,20 @@ use super::{
         github::GitHub,
         settings::{self, Id, StagedSettings},
     },
-    store,
+    store::Store,
     together::{fit, follow},
 };
 use crate::{aside::aside, now_ms};
 use meh_link::{
-    api::{Index, News, Scope, What, members::ReplaceDevice},
+    api::{
+        Hidden, Index, News, Scope, What,
+        members::{Log, ReplaceDevice, SignIn},
+    },
+    pairing::Bytes,
     shared::{self, setting::Setting},
 };
 use meh_proto::{hlc::Stamp, id::DeviceId};
+use std::time::Duration;
 use tokio::sync::broadcast::Receiver;
 
 pub struct Components {
@@ -31,6 +37,7 @@ pub struct Components {
     pub(super) connectors: connectors::State,
     pub(super) extensions: extensions::State,
     pub(super) github: github::State,
+    pub(super) members: members::State,
     pub(super) skills: skills::State,
     pub(super) usage: usage::Book,
 }
@@ -80,6 +87,16 @@ impl Part for github::State {
     }
 }
 
+impl Part for members::State {
+    fn of(all: &Components) -> &Self {
+        &all.members
+    }
+
+    fn of_mut(all: &mut Components) -> &mut Self {
+        &mut all.members
+    }
+}
+
 impl Part for skills::State {
     fn of(all: &Components) -> &Self {
         &all.skills
@@ -123,6 +140,7 @@ pub struct Step<'a> {
     after: Vec<After>,
     news: Vec<News>,
     lines: Vec<String>,
+    is_told_anyway: bool,
     newest: Option<Stamp>,
 }
 
@@ -230,6 +248,11 @@ impl<'a> Step<'a> {
         self.lines.push(what);
     }
 
+    pub fn log_anyway(&mut self, what: String) {
+        self.is_told_anyway = true;
+        self.log(what);
+    }
+
     fn settle(&mut self) -> Result<bool> {
         self.settings.settle(self.now_ms);
         let differs = self.settings.differs() || self.secrets.differs();
@@ -243,12 +266,18 @@ impl<'a> Step<'a> {
 
     fn keep(mut self, by: Option<DeviceId>, before: u64) -> Result<Kept> {
         let differs = self.settle()?;
-        let is_change = differs || self.tx.total_changes() > before;
+        let is_change = differs || self.tx.total_changes() > before || self.is_told_anyway;
         let settings = self.settings.write(&self.tx, self.now_ms)?;
         let secrets = self.secrets.write(&self.tx)?;
-        if let Some(by) = by {
-            for line in self.lines.iter().filter(|_| is_change) {
-                store::audit(&self.tx, self.now_ms, by, line, false)?;
+        if let Some(by) = by.filter(|_| is_change) {
+            for what in &self.lines {
+                let line = log::Line {
+                    at_ms: self.now_ms,
+                    device: by,
+                    what,
+                    goes_on: false,
+                };
+                log::add(&self.tx, line)?;
             }
         }
         self.tx.commit().map_err(StoreError::from)?;
@@ -275,6 +304,7 @@ struct Kept {
 }
 
 pub struct View<'a> {
+    store: &'a Store,
     board: &'a mut Board,
     parts: &'a mut Components,
     links: &'a mut Links,
@@ -324,6 +354,26 @@ impl View<'_> {
 
     pub fn still_works(&self) -> Result<()> {
         self.access.is_the_gateway()
+    }
+
+    pub fn beyond_doubt(&self, device: DeviceId) -> Result<()> {
+        self.access.beyond_doubt(&self.board.state, device)
+    }
+
+    pub fn challenge(&self) -> Bytes {
+        self.access.challenge()
+    }
+
+    pub fn is_who_it_says(&mut self, says: &SignIn) -> Result<()> {
+        self.access.is_who_it_says(&self.board.state, says)
+    }
+
+    pub fn log(&self, most: u32, after: Option<u64>) -> Result<Log> {
+        Ok(self.store.log(most, after)?)
+    }
+
+    pub fn gives_a_token(&mut self, device: DeviceId) -> (Hidden, Duration) {
+        self.access.gives_a_token(device)
     }
 
     pub fn ends_for_who_is_out(&mut self) {
@@ -459,6 +509,7 @@ impl Core {
                 after: vec![],
                 news: vec![],
                 lines: vec![],
+                is_told_anyway: false,
                 newest: None,
             };
             let answer = work(&mut step)?;
@@ -500,6 +551,7 @@ impl Core {
             }
             after.into_iter().for_each(|does| does(&gateway, self));
         }
+        let is_a_device = news.iter().any(|news| matches!(news, News::Worker { .. }));
         news.into_iter().for_each(|news| self.index.show(news));
         let are_shown = went.as_ref().is_some_and(Went::are_new_settings);
         if let Some(went) = went {
@@ -508,12 +560,20 @@ impl Core {
         if newest != known && !are_shown {
             self.show_settings();
         }
+        if is_a_device || are_shown {
+            follow::who_they_were(&mut self.view());
+        }
     }
 
     pub(super) fn show_settings(&mut self) {
         let state = Box::new(self.index.state.clone());
         let newest = self.index.newest;
-        self.index.show(News::State { state, newest });
+        self.index.show(News::State {
+            questions: members::questions(&state),
+            may_answer: members::may_answer(&state),
+            state,
+            newest,
+        });
     }
 
     fn follow(&mut self, went: Went) {
@@ -535,6 +595,7 @@ impl Core {
 
     pub fn view(&mut self) -> View<'_> {
         View {
+            store: &self.store,
             board: &mut self.index,
             parts: &mut self.parts,
             links: &mut self.links,
