@@ -18,6 +18,7 @@ use meh_proto::{
 use meh_telemetry::Uuid;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use url::{Host, Url};
 
 const LONG_ENOUGH_TO_DIFFER: usize = 16;
 
@@ -245,6 +246,23 @@ impl McpServer {
         let mut sum = sum_of(&leads_to.unwrap_or_default());
         sum.truncate(LONG_ENOUGH_TO_DIFFER);
         sum
+    }
+
+    pub fn is_on_the_device(&self) -> bool {
+        let Self::Http { url, .. } = self else {
+            return true;
+        };
+        let host = Url::parse(url).ok().and_then(|url| {
+            Some(match url.host()? {
+                Host::Domain(name) => {
+                    let name = name.trim_end_matches('.');
+                    name == "localhost" || name.ends_with(".localhost")
+                }
+                Host::Ipv4(ip) => ip.is_loopback(),
+                Host::Ipv6(ip) => ip.to_canonical().is_loopback(),
+            })
+        });
+        host.unwrap_or_default()
     }
 }
 

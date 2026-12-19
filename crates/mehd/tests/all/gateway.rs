@@ -34,7 +34,7 @@ use meh_testing::soon;
 use mehd::{
     adapter::{Catalog, Inspected, Launch, Looks, NotStarted, Prepared, Reply},
     config::{Config, Role},
-    desk::Desk,
+    desk::{At, Desk},
     gateway::{
         Elsewhere, Gateway,
         changes::{Op, Signed},
@@ -86,6 +86,7 @@ mod receipts;
 mod requests;
 mod restarting;
 mod search;
+mod serving;
 mod settling;
 mod signing_out;
 mod skills;
@@ -2234,12 +2235,17 @@ async fn a_key_typed_once_works_on_every_computer() {
     assert!(kept("hush"));
     let thread = remote.start("Hello").await;
     meh_testing::until(
-        async || remote.desk.mcp_server(thread, "docs").map(drop),
+        async || {
+            remote
+                .desk
+                .mcp_server(thread, &At::called("docs"))
+                .map(drop)
+        },
         Result::is_ok,
     )
     .await
     .unwrap();
-    let setup = remote.desk.mcp_server(thread, "docs").unwrap();
+    let setup = remote.desk.mcp_server(thread, &At::called("docs")).unwrap();
     assert_eq!(setup.secrets["TOKEN"], "hush");
 
     for computer in ["gpu-01", "own"] {
@@ -3190,23 +3196,31 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
 
     let threads = [remote.start("One").await, remote.start("Two").await];
     meh_testing::until(
-        async || desk.mcp_server(threads[0], "Tracker").map(drop),
+        async || {
+            desk.mcp_server(threads[0], &At::called("Tracker"))
+                .map(drop)
+        },
         Result::is_ok,
     )
     .await
     .unwrap();
     let ask = async |thread, method: &str| {
-        let params = json!({"name": "find", "arguments": {}});
-        let asked = desk.proxy().agent(desk, thread, "Tracker", method, params);
+        let params = json!({"name": "tracker_find", "arguments": {}});
+        let asked = desk
+            .proxy()
+            .agent(desk, thread, "connectors", method, params);
         asked.await.unwrap()
     };
     let greeted = || tracker.seen.lock().unwrap().greeted;
     for thread in threads {
         assert_eq!(
             ask(thread, "initialize").await["serverInfo"]["name"],
-            "tracker"
+            "connectors"
         );
-        assert_eq!(ask(thread, "tools/list").await["tools"][0]["name"], "find");
+        assert_eq!(
+            ask(thread, "tools/list").await["tools"][0]["name"],
+            "tracker_find"
+        );
     }
     assert_eq!(greeted(), 1, "only looking at it needed a connection");
     for thread in threads {
@@ -3215,7 +3229,11 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     assert_eq!(greeted(), 2, "both threads use one connection");
 
     gateway.renew_sign_ins().await;
-    let token = async || desk.mcp_server(threads[0], "Tracker").unwrap().token;
+    let token = async || {
+        desk.mcp_server(threads[0], &At::called("Tracker"))
+            .unwrap()
+            .token
+    };
     meh_testing::until(token, |token| token.as_deref() == Some("access-2")).await;
     ask(threads[0], "tools/call").await;
     let calls = tracker.seen.lock().unwrap().calls.clone();
@@ -3234,10 +3252,10 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     tracker.seen.lock().unwrap().refuses = true;
     let refused = "it says you aren't allowed in. Sign in again in Settings, under Connectors";
     for _ in 0..2 {
-        let params = json!({"name": "find", "arguments": {}});
+        let params = json!({"name": "tracker_find", "arguments": {}});
         let asked = desk
             .proxy()
-            .agent(desk, threads[0], "Tracker", "tools/call", params);
+            .agent(desk, threads[0], "connectors", "tools/call", params);
         assert_eq!(asked.await.unwrap_err().message, refused);
     }
     let events = desk.worker().after(threads[0], 0, 100).unwrap();
@@ -3291,7 +3309,10 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     let group = Some("Work".to_owned());
     change(app, [Op::ConnectorGroup { id, group }]).await;
     meh_testing::until(
-        async || desk.mcp_server(threads[0], "Tracker").map(drop),
+        async || {
+            desk.mcp_server(threads[0], &At::called("Tracker"))
+                .map(drop)
+        },
         Result::is_err,
     )
     .await
@@ -3353,12 +3374,20 @@ async fn a_server_set_up_for_the_agents_is_imported_with_its_secrets() {
     assert!(key.since_ms.is_some());
     let thread = remote.start("Hello").await;
     meh_testing::until(
-        async || remote.desk.mcp_server(thread, "notes-in-a-test").map(drop),
+        async || {
+            remote
+                .desk
+                .mcp_server(thread, &At::called("notes-in-a-test"))
+                .map(drop)
+        },
         Result::is_ok,
     )
     .await
     .unwrap();
-    let setup = remote.desk.mcp_server(thread, "notes-in-a-test").unwrap();
+    let setup = remote
+        .desk
+        .mcp_server(thread, &At::called("notes-in-a-test"))
+        .unwrap();
     assert_eq!(setup.secrets["TOKEN"], "imported-hush");
 
     let take = json!({"worker": remote.worker, "found": "no such one"});

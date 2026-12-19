@@ -1,6 +1,4 @@
 use crate::{
-    connectors::{Serving, Source},
-    desk::Desk,
     mcp::{Answer, Hidden},
     now_ms,
 };
@@ -8,50 +6,37 @@ use meh_link::{
     api::calls::{Call, LONGEST_ERROR, LONGEST_TOOL},
     seen,
 };
-use meh_proto::id::{ConnectorId, ThreadId};
+use meh_proto::id::ThreadId;
 use serde_json::Value;
 use std::time::Instant;
 
-pub(super) const LOOK_IN_SETTINGS: &str = ". What it printed is in Settings, under Connectors";
+pub const LOOK_IN_SETTINGS: &str = ". What it printed is in Settings, under Connectors";
 const STOPPED: &str = "It was stopped before it answered";
 
-pub(super) struct Calling<'a> {
-    desk: &'a Desk,
-    connector: ConnectorId,
-    serving: Serving,
+pub struct Calling<Keeps: Fn(&Call)> {
     thread: ThreadId,
     tool: String,
-    pub(super) its_server_hides: Option<Hidden>,
+    pub hidden: Hidden,
     at_ms: u64,
     began: Instant,
     has_ended: bool,
+    keeps: Keeps,
 }
 
-impl<'a> Calling<'a> {
-    pub(super) fn begins(
-        desk: &'a Desk,
-        thread: ThreadId,
-        name: &str,
-        params: &Value,
-    ) -> Option<Self> {
-        let serving = desk.serves_as(thread, name)?;
-        let Source::Connector(connector) = serving.source else {
-            return None;
-        };
-        Some(Self {
-            desk,
-            connector,
-            serving,
+impl<Keeps: Fn(&Call)> Calling<Keeps> {
+    pub fn begins(thread: ThreadId, params: &Value, hidden: Hidden, keeps: Keeps) -> Self {
+        Self {
             thread,
             tool: params["name"].as_str().unwrap_or_default().to_owned(),
-            its_server_hides: None,
+            hidden,
             at_ms: now_ms(),
             began: Instant::now(),
             has_ended: false,
-        })
+            keeps,
+        }
     }
 
-    pub(super) fn ends(mut self, answer: &Answer) {
+    pub fn ends(mut self, answer: &Answer) {
         self.has_ended = true;
         self.keep(match answer {
             Ok(result) if result["isError"] == true => Some(what_it_says(result)),
@@ -65,25 +50,21 @@ impl<'a> Calling<'a> {
     }
 
     fn keep(&self, error: Option<String>) {
-        let its_own = || self.desk.hidden_for(&self.serving);
-        let hidden = self.its_server_hides.clone().unwrap_or_else(its_own);
         let clean = |text: &str, most| {
-            let start = hidden.out_of_at_most(text, most);
+            let start = self.hidden.out_of_at_most(text, most);
             seen::on_one_line(&start.text)
         };
-        let call = Call {
+        (self.keeps)(&Call {
             thread: self.thread,
             tool: clean(&self.tool, LONGEST_TOOL),
             at_ms: self.at_ms,
             took_ms: self.began.elapsed().as_millis() as u64,
             error: error.map(|error| clean(&error, LONGEST_ERROR)),
-        };
-        self.desk.connectors().called(self.connector, &call);
-        self.desk.tell_connectors();
+        });
     }
 }
 
-impl Drop for Calling<'_> {
+impl<Keeps: Fn(&Call)> Drop for Calling<Keeps> {
     fn drop(&mut self) {
         if !self.has_ended {
             self.keep(Some(STOPPED.to_owned()));

@@ -1,6 +1,6 @@
 use super::{
     bench::{Bench, ends},
-    host::{IN_A_BIG_CONNECTOR, Meh, SKILL},
+    host::{IN_A_BIG_CONNECTOR, ITS_LAST_TOOL, Meh, SKILL, what_the_connectors_say},
     network::{Asked, Certificate, PretendAnthropic, is_for_a_name, without_the_internet},
     site::{Site, write},
 };
@@ -286,7 +286,8 @@ fn claude_code_keeps_its_own_prompt_and_tools() {
             let messages = asked.request["messages"].to_string();
             assert!(messages.contains(first), "{messages}");
             assert!(messages.contains(SKILL), "{messages}");
-            assert!(messages.contains("lend_7"), "{messages}");
+            assert!(messages.contains(ITS_LAST_TOOL), "{messages}");
+            assert!(messages.contains(&what_the_connectors_say()), "{messages}");
             assert!(!asked.request.to_string().contains(IN_A_BIG_CONNECTOR));
         }
         for asked in &heard {

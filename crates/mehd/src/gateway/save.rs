@@ -431,6 +431,11 @@ impl View<'_> {
         self.board.show(news);
     }
 
+    pub fn asks_for_tools(&self, worker: DeviceId) -> bool {
+        let link = self.links.get(&worker);
+        link.is_some_and(|link| link.asks_for_tools)
+    }
+
     pub fn linked(&self) -> Vec<DeviceId> {
         self.links.keys().copied().collect()
     }

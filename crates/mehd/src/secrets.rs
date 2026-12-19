@@ -99,6 +99,14 @@ pub fn project_secrets(id: ProjectId, project: &Project) -> impl Iterator<Item =
     all.map(move |(_, secret)| secret_name(id, &secret))
 }
 
+pub fn secrets_there(id: ProjectId, project: &Project) -> impl Iterator<Item = String> {
+    let servers = project.servers.values();
+    let there = servers.filter(|server| server.is_on_the_device());
+    there
+        .flat_map(server_secrets)
+        .map(move |(_, secret)| secret_name(id, &secret))
+}
+
 pub fn connector_secret(id: ConnectorId, name: &str) -> String {
     format!("connector/{id}/{name}")
 }

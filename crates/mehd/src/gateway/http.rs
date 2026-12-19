@@ -3,7 +3,7 @@ use super::{
     Gateway, GatewayError,
     access::scopes_of,
     changes::Signed,
-    components::skills,
+    components::{connectors, skills},
     following::Asked,
     shared::{
         access,
@@ -35,7 +35,7 @@ use meh_link::{
         Expected, FinishSignIn, ForThread, Linked, MoveGateway, Moved, NewestAgent, OLDEST_API,
         OfferBuilds, Offered, Problem, Report, SetSecret, Settle, SignInStarted, SignedOut,
         StartSignIn, StartThread, TakeIn, TakeSecrets, TurnPage, UpdateDevices, WhichAgent,
-        WorkerCommand, tools::ConnectorTools,
+        WorkerCommand, mcp, tools::ConnectorTools,
     },
     listen::{Guest, Limits, Strangers, encrypt},
     notification::ForNotifications,
@@ -246,6 +246,7 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/link/orders", get(orders))
         .route("/link/reports", post(reports))
         .route("/link/skills/{sum}", get(pack))
+        .route(mcp::PATH, post(connector))
         .route("/link/git/{owner}/{repository}", get(carries))
         .route("/link/git/{owner}/{repository}/{*rest}", any(carry))
         .layer(DefaultBodyLimit::max(LARGEST_BODY))
@@ -785,9 +786,10 @@ async fn orders(
     State(gateway): State<Gateway>,
     Caller(worker): Caller,
     UntilRemoved(mut session): UntilRemoved,
+    Query(as_one_that): Query<mcp::Links>,
 ) -> Response {
     let (out, received) = mpsc::channel(64);
-    let (link, mut orders) = gateway.link(worker);
+    let (link, mut orders) = gateway.links_as(worker, as_one_that);
     tokio::spawn(async move {
         let follow = async {
             if out.send(sent(&Linked { link })).await.is_err() {
@@ -811,6 +813,19 @@ async fn orders(
         gateway.unlink(worker, link);
     });
     stream(received)
+}
+
+async fn connector(
+    State(gateway): State<Gateway>,
+    Caller(worker): Caller,
+    UntilRemoved(until_out): UntilRemoved,
+    Query(asked): Query<mcp::AskConnector>,
+    Json(message): Json<Value>,
+) -> Response {
+    if message["id"].is_null() {
+        return StatusCode::ACCEPTED.into_response();
+    }
+    connectors::serve(gateway, worker, until_out, asked, message)
 }
 
 async fn reports(

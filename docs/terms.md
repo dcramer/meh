@@ -36,6 +36,9 @@ which fails there.
 What meh says of itself is in its MCP server's `instructions`. Codex counts on the first 512 characters, and Antigravity puts
 them in a file, so what matters most is in the tools' descriptions too.
 
+What connectors say of themselves goes together in the `instructions` of `connectors`, with their names first. Codex lists only
+about 250 characters of it, and gives the rest with each tool it looks up. Claude Code cuts it at 4,096.
+
 ## Skills
 
 Each agent gets them the way its maker documents: Claude Code as a plugin with nothing but skills, Codex with

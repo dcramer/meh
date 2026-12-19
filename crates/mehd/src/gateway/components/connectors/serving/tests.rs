@@ -1,0 +1,463 @@
+use super::*;
+use crate::gateway::{
+    base::secrets::SecretId,
+    bench::{Bench, Laptop, Worker, connector, project, summary},
+    changes::Op,
+};
+use axum::{
+    Json, Router,
+    body::Body,
+    http::{HeaderMap, StatusCode, header::CONTENT_TYPE},
+    response::IntoResponse,
+    routing::post,
+};
+use meh_link::api::{Report, WorkerInfo, connectors::GetConnector};
+use meh_proto::id::ProfileId;
+use std::{
+    pin::Pin,
+    task::{Context, Poll},
+};
+use tokio::{net::TcpListener, task::JoinHandle};
+
+const KEY: &str = "ntn-secret-4f2a";
+const HOUR_MS: u64 = 60 * 60 * 1000;
+
+struct Leaves;
+
+impl futures_core::Stream for Leaves {
+    type Item = std::io::Result<Vec<u8>>;
+
+    fn poll_next(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        Poll::Ready(Some(Err(std::io::Error::other("it left"))))
+    }
+}
+
+#[derive(Default)]
+struct Seen {
+    calls: Vec<(String, String)>,
+    given_up: usize,
+    renewals: usize,
+    turns_away: bool,
+}
+
+#[derive(Clone)]
+struct Service {
+    port: u16,
+    seen: Arc<Mutex<Seen>>,
+}
+
+impl Service {
+    async fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let service = Self {
+            port: listener.local_addr().unwrap().port(),
+            seen: Arc::default(),
+        };
+        let (answers, renews) = (service.clone(), service.clone());
+        let router = Router::new()
+            .route(
+                "/mcp",
+                post(async move |headers: HeaderMap, Json(asked): Json<Value>| {
+                    answers.answers(&headers, &asked).await
+                }),
+            )
+            .route("/token", post(async move || renews.renews()));
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        service
+    }
+
+    fn at(&self) -> String {
+        format!("http://0.0.0.0:{}/mcp", self.port)
+    }
+
+    async fn answers(&self, headers: &HeaderMap, asked: &Value) -> Response {
+        let key = headers.get("authorization").and_then(|it| it.to_str().ok());
+        let key = key.unwrap_or_default().to_owned();
+        let method = asked["method"].as_str().unwrap();
+        let tool = asked["params"]["name"].as_str().unwrap_or_default();
+        {
+            let mut seen = self.seen.lock().unwrap();
+            if seen.turns_away {
+                return StatusCode::UNAUTHORIZED.into_response();
+            }
+            match method {
+                "tools/call" => seen.calls.push((tool.to_owned(), key.clone())),
+                "notifications/cancelled" => seen.given_up += 1,
+                _ => {}
+            }
+        }
+        let tools = ["find", "slow", "leaves"];
+        let tools = tools.map(|name| json!({"name": name, "inputSchema": {"type": "object"}}));
+        let result = match (method, tool) {
+            ("initialize", _) => json!({"protocolVersion": "2025-06-18",
+                "capabilities": {"tools": {}, "resources": {}}, "instructions": "Look first.",
+                "serverInfo": {"name": "tracker", "version": "1"}}),
+            ("tools/list", _) => json!({"tools": tools}),
+            ("tools/call", "slow") => std::future::pending().await,
+            ("tools/call", "leaves") => {
+                let kind = [(CONTENT_TYPE, "application/json")];
+                return (kind, Body::from_stream(Leaves)).into_response();
+            }
+            ("tools/call", _) => json!({"content": [{"type": "text", "text": "found"}]}),
+            ("resources/read", _) => json!({"contents": [{"uri": "a://b", "text": "read"}]}),
+            _ => return StatusCode::ACCEPTED.into_response(),
+        };
+        Json(json!({"jsonrpc": "2.0", "id": asked["id"], "result": result})).into_response()
+    }
+
+    fn renews(&self) -> Json<Value> {
+        let mut seen = self.seen.lock().unwrap();
+        seen.renewals += 1;
+        Json(
+            json!({"access_token": "access-new", "refresh_token": "refresh-new",
+            "expires_in": 3600}),
+        )
+    }
+
+    fn called(&self) -> Vec<String> {
+        let seen = self.seen.lock().unwrap();
+        seen.calls.iter().map(|(tool, _)| tool.clone()).collect()
+    }
+}
+
+struct Office {
+    bench: Bench,
+    laptop: Laptop,
+    workers: [Worker; 2],
+    service: Service,
+    thread: ThreadId,
+    elsewhere: ThreadId,
+}
+
+impl Office {
+    async fn with(sign_in: bool) -> Self {
+        let bench = Bench::new();
+        let gateway = &bench.gateway;
+        let mut laptop = Laptop::joins(gateway);
+        let workers = [2, 3].map(|at| Worker::joins(gateway, at));
+        let service = Service::start().await;
+        let [api, private] = [1, 2].map(ProjectId::made_at);
+        laptop.changes(gateway, project(api, "api"));
+        laptop.changes(gateway, project(private, "private"));
+        let secrets = [("Authorization".to_owned(), "KEY".to_owned())];
+        let server = McpServer::Http {
+            url: service.at(),
+            secrets: secrets.into_iter().filter(|_| !sign_in).collect(),
+            sign_in,
+        };
+        let (id, name) = (connector(), "Tracker".to_owned());
+        laptop.changes(gateway, Op::Connector { id, name, server });
+        let work = || Some("Work".to_owned());
+        let (id, group) = (connector(), work());
+        laptop.changes(gateway, Op::ConnectorGroup { id, group });
+        let (id, group) = (api, work());
+        laptop.changes(gateway, Op::ProjectGroup { id, group });
+        drop(tokio::spawn(gateway.clone().works()));
+        let [thread, elsewhere] = [1, 2].map(ThreadId::made_at);
+        for (thread, project) in [(thread, api), (elsewhere, private)] {
+            let summary = summary(ProfileId::made_at(1)).into();
+            let report = Report::Thread {
+                thread,
+                project,
+                summary,
+            };
+            workers[0].reports(gateway, report);
+        }
+        let office = Self {
+            bench,
+            laptop,
+            workers,
+            service,
+            thread,
+            elsewhere,
+        };
+        if !sign_in {
+            let name = "KEY".to_owned();
+            let connector = connector();
+            let id = SecretId::Connector { connector, name };
+            office.bench.is_given(&id, KEY).unwrap();
+        }
+        office
+    }
+
+    async fn new() -> Self {
+        Self::with(false).await
+    }
+
+    fn holds_a_session(&self, ends_ms: u64, refresh: Option<&str>) {
+        let at = format!("http://127.0.0.1:{}", self.service.port);
+        let session = json!({
+            "server": self.service.at(), "who": null,
+            "client": {"id": "meh", "secret": null, "sends_secret_in_body": true,
+                "token_endpoint": format!("{at}/token"), "revocation_endpoint": null},
+            "tokens": {"access": "access-old", "refresh": refresh, "ends_ms": ends_ms},
+        });
+        let connector = connector();
+        let id = SecretId::SignIn { connector };
+        let mut core = self.bench.gateway.core();
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            Ok(step.secrets().set(&id, session.to_string(), None)?)
+        })
+        .unwrap();
+    }
+
+    fn leads(&self) -> String {
+        let settings = self.bench.gateway.index().state;
+        of(&settings, connector()).unwrap().leads()
+    }
+
+    async fn asks(&self, by: usize, thread: ThreadId, method: &str, params: Value) -> Answer {
+        let worker = self.workers[by].id;
+        let connector = self.leads();
+        let asked = AskConnector { thread, connector };
+        ask(&self.bench.gateway, worker, asked, method, params).await
+    }
+
+    async fn calls(&self, tool: &str) -> Answer {
+        let call = json!({"name": tool, "arguments": {}});
+        self.asks(0, self.thread, "tools/call", call).await
+    }
+
+    fn told(&self) -> ConnectorUse {
+        let core = self.bench.gateway.core();
+        let index = &core.index;
+        let serving = of(&index.state, connector()).unwrap();
+        let services = &core.parts.connectors.services;
+        services.use_of(connector(), &serving)
+    }
+
+    fn kept(&self) -> Vec<Call> {
+        self.bench.gateway.with(|core| {
+            let read = |db: &rusqlite::Connection| Ok(connector_calls::of(db, connector(), 9)?);
+            core.view().read(read).unwrap()
+        })
+    }
+
+    fn calls_in_the_background(&self, tool: &str) -> JoinHandle<Answer> {
+        let (gateway, worker) = (self.bench.gateway.clone(), self.workers[0].id);
+        let (thread, connector) = (self.thread, self.leads());
+        let asked = AskConnector { thread, connector };
+        let params = json!({"name": tool, "arguments": {}});
+        tokio::spawn(async move { ask(&gateway, worker, asked, "tools/call", params).await })
+    }
+
+    async fn until_called(&self, tool: &str) {
+        let called = async || self.service.called();
+        meh_testing::until(called, |all| all.iter().any(|it| it == tool)).await;
+    }
+}
+
+pub fn one_that_turns_you_away(serving: &Serving) -> Services {
+    let refused = Refusal {
+        cause: mcp::Cause::NotLetIn,
+        ..Refusal::from("it says no")
+    };
+    let mut its = Known::default();
+    its.tried.failed(9, &refused);
+    Services {
+        known: [(serving.key(), its)].into(),
+        ..Services::default()
+    }
+}
+
+fn why(answer: Answer) -> String {
+    answer.unwrap_err().message
+}
+
+#[tokio::test]
+async fn the_gateway_calls_a_service_with_its_key_and_keeps_how_it_went() {
+    let office = Office::new().await;
+    let hello = office.asks(0, office.thread, "initialize", json!({})).await;
+    assert_eq!(hello.unwrap()["instructions"], "Look first.");
+    let listed = office.asks(0, office.thread, "tools/list", json!({})).await;
+    assert_eq!(listed.unwrap()["tools"][0]["name"], "find");
+    let found = office.calls("find").await.unwrap();
+    assert_eq!(found["content"][0]["text"], "found");
+    let read = json!({"uri": "a://b"});
+    let read = office.asks(0, office.thread, "resources/read", read).await;
+    assert_eq!(read.unwrap()["contents"][0]["text"], "read");
+    let called = office.service.seen.lock().unwrap().calls.clone();
+    assert_eq!(called, [("find".to_owned(), KEY.to_owned())]);
+
+    let kept = office.kept();
+    assert_eq!((&*kept[0].tool, kept[0].thread), ("find", office.thread));
+    let told = office.told();
+    assert_eq!(told.tools, ["find", "slow", "leaves"]);
+    assert_eq!((told.calls_this_week, told.problem), (1, None));
+    let shown = office.bench.gateway.index().connectors[&connector()].clone();
+    assert!(shown.has_answered && shown.called_ms.is_some());
+
+    let again = office.bench.opened_again();
+    let services = again.core().parts.connectors.services.clone();
+    let before = &office.bench.gateway.core().parts.connectors.services;
+    assert_eq!(services, *before, "a restart forgets none of it");
+}
+
+#[tokio::test]
+async fn only_a_thread_there_whose_project_has_it_gets_to_a_service() {
+    let office = Office::new().await;
+    let find = || json!({"name": "find", "arguments": {}});
+    for (method, params) in [("tools/list", json!({})), ("tools/call", find())] {
+        let another_device = office.asks(1, office.thread, method, params.clone()).await;
+        let refused = why(another_device);
+        assert_eq!(refused, "this device doesn't run that thread", "{method}");
+        let another_project = office.asks(0, office.elsewhere, method, params).await;
+        assert_eq!(why(another_project), NOT_THERE, "{method}");
+    }
+    let refused = office.asks(0, office.thread, "logging/setLevel", json!({}));
+    assert_eq!(refused.await.unwrap_err().code, rpc::NO_METHOD);
+    assert!(office.service.called().is_empty() && office.kept().is_empty());
+}
+
+#[tokio::test]
+async fn a_call_never_goes_to_another_connector_with_the_same_name() {
+    let mut office = Office::new().await;
+    office.calls("find").await.unwrap();
+    let began_with = office.leads();
+    let asks = async |office: &Office| {
+        let (thread, connector) = (office.thread, began_with.clone());
+        let asked = AskConnector { thread, connector };
+        let (gateway, worker) = (&office.bench.gateway, office.workers[0].id);
+        let find = json!({"name": "find", "arguments": {}});
+        why(ask(gateway, worker, asked, "tools/call", find).await)
+    };
+    let add = |id: ConnectorId, at: String| Op::Connector {
+        id,
+        name: "Tracker".to_owned(),
+        server: McpServer::Http {
+            url: at,
+            secrets: BTreeMap::new(),
+            sign_in: false,
+        },
+    };
+    let gateway = office.bench.gateway.clone();
+    let moved = add(connector(), format!("{}?moved", office.service.at()));
+    office.laptop.changes(&gateway, moved);
+    assert_eq!(asks(&office).await, NOT_THERE, "it leads elsewhere");
+    let gone = Op::ConnectorGone { id: connector() };
+    office.laptop.changes(&gateway, gone);
+    assert_eq!(asks(&office).await, NOT_THERE);
+    assert!(office.kept().is_empty());
+    let another = add(ConnectorId::made_at(9), office.service.at());
+    office.laptop.changes(&gateway, another);
+    assert_eq!(asks(&office).await, NOT_THERE, "another took its name");
+    assert_eq!(office.service.called(), ["find"]);
+}
+
+#[tokio::test]
+async fn an_expired_token_is_renewed_first_and_one_that_cant_be_asks_for_a_sign_in() {
+    let office = Office::with(true).await;
+    office.holds_a_session(now_ms() - 1, Some("refresh-old"));
+    office.calls("find").await.unwrap();
+    let paid = {
+        let seen = office.service.seen.lock().unwrap();
+        assert_eq!(seen.renewals, 1);
+        seen.calls[0].1.clone()
+    };
+    assert_eq!(paid, "Bearer access-new");
+
+    office.holds_a_session(now_ms() - 1, None);
+    let refused = why(office.calls("find").await);
+    assert_eq!(refused, "sign in to Tracker in Settings, under Connectors");
+    office.holds_a_session(now_ms() + HOUR_MS, None);
+    office.service.seen.lock().unwrap().turns_away = true;
+    let refused = why(office.calls("find").await);
+    assert!(refused.contains("you aren't allowed in"), "{refused}");
+    assert!(office.told().was_refused);
+}
+
+#[tokio::test]
+async fn a_call_whose_answer_is_lost_isnt_made_again_and_may_have_happened() {
+    let office = Office::new().await;
+    let lost = why(office.calls("leaves").await);
+    assert!(lost.contains("It may have happened anyway"), "{lost}");
+    assert_eq!(office.service.called(), ["leaves"]);
+    assert!(office.kept()[0].error.is_some());
+}
+
+#[tokio::test]
+async fn a_call_nobody_waits_for_ends_at_the_service() {
+    let office = Office::new().await;
+    let call = office.calls_in_the_background("slow");
+    office.until_called("slow").await;
+    call.abort();
+    let given_up = async || office.service.seen.lock().unwrap().given_up;
+    meh_testing::until(given_up, |times| *times == 1).await;
+    let kept = office.kept();
+    let why = kept[0].error.as_deref();
+    assert_eq!(why, Some("It was stopped before it answered"));
+}
+
+#[tokio::test]
+async fn a_service_that_holds_every_call_it_may_have_doesnt_hold_up_another() {
+    let mut office = Office::new().await;
+    let calls: Vec<_> = (0..CALLS_AT_ONCE)
+        .map(|_| office.calls_in_the_background("slow"))
+        .collect();
+    let called = async || office.service.called().len();
+    meh_testing::until(called, |times| *times == CALLS_AT_ONCE).await;
+    let waits = office.calls_in_the_background("find");
+    office
+        .asks(0, office.thread, "tools/list", json!({}))
+        .await
+        .unwrap();
+
+    let another = ConnectorId::made_at(9);
+    let add = Op::Connector {
+        id: another,
+        name: "Other".to_owned(),
+        server: McpServer::Http {
+            url: format!("{}?another", office.service.at()),
+            secrets: BTreeMap::new(),
+            sign_in: false,
+        },
+    };
+    office.laptop.changes(&office.bench.gateway.clone(), add);
+    let settings = office.bench.gateway.index().state;
+    let connector = of(&settings, another).unwrap().leads();
+    let asked = AskConnector {
+        thread: office.thread,
+        connector,
+    };
+    let find = json!({"name": "find", "arguments": {}});
+    let (gateway, worker) = (&office.bench.gateway, office.workers[0].id);
+    let found = ask(gateway, worker, asked, "tools/call", find);
+    meh_testing::soon(found).await.unwrap();
+    assert!(!waits.is_finished());
+    calls.into_iter().for_each(|call| call.abort());
+    meh_testing::soon(waits).await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn devices_no_longer_say_how_a_service_does_nor_what_it_was_asked() {
+    let office = Office::new().await;
+    let listed = office.asks(0, office.thread, "tools/list", json!({})).await;
+    listed.unwrap();
+    office.calls("find").await.unwrap();
+    let its = ConnectorUse {
+        problem: Some("it says no".into()),
+        ..ConnectorUse::default()
+    };
+    let mut info = WorkerInfo::default();
+    info.connectors.used.insert(connector(), its);
+    let gateway = &office.bench.gateway;
+    office.workers[0].reports(gateway, Report::Info { info });
+    let index = gateway.index();
+    let said = &index.workers[&office.workers[0].id].connectors.used;
+    assert!(said.is_empty());
+    assert_eq!(index.connectors[&connector()].trouble, []);
+    let caller = || gateway.lets_in(gateway.id(), &[meh_link::api::Scope::Admin]);
+    let connector = connector();
+    let asked = GetConnector { connector };
+    let page = super::super::requests::get_connector(gateway.clone(), caller().unwrap(), asked);
+    let page = page.await.unwrap();
+    assert!(page.devices.is_empty());
+    assert_eq!((page.calls_this_week, page.tools.len()), (1, 3));
+    let most = 5;
+    let asked = meh_link::api::calls::GetConnectorCalls { connector, most };
+    let calls = super::super::requests::get_connector_calls;
+    let calls = calls(gateway.clone(), caller().unwrap(), asked).await;
+    let calls = calls.unwrap();
+    assert_eq!(calls.calls[0].worker, office.workers[0].id);
+    assert!(calls.silent.is_empty());
+}

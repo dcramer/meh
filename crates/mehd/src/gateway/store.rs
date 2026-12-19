@@ -32,7 +32,7 @@ use std::{cell::Cell, collections::BTreeMap, fs, path::Path, str::FromStr};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 20] = [
+const STEPS: [Step; 21] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -106,6 +106,7 @@ const STEPS: [Step; 20] = [
     Step::Code(extensions::packages_of_their_own),
     Step::Sql("DELETE FROM notifications WHERE json_extract(row, '$.is.what.why') = 'empty';"),
     Step::Code(agents::a_key_of_its_own_for_each_profile),
+    Step::Sql(connectors::SERVICES),
 ];
 const HOLD_SECRETS: [&str; 2] = ["secrets", "ending"];
 
@@ -492,9 +493,9 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{gateway::shared, migrate::MigrateError};
+    use crate::{gateway::shared, migrate::MigrateError, store::connector_calls};
     use meh_link::{
-        api::WorkerInfo,
+        api::{WorkerInfo, calls::Call},
         notification::{Happened, Notification},
         release::Version,
     };
@@ -514,7 +515,7 @@ mod tests {
             [
                 "819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d", "8afb712b", "6ec1e2f3", "6ec1e2f3",
                 "5d7af68a", "dd5f20e6", "004d88f1", "2f509fd0", "44a1bc95", "6a96d9ef", "981e08df",
-                "981e08df", "36ae1914", "e94281ae", "bcfebf7e", "bcfebf7e", "bcfebf7e"
+                "981e08df", "36ae1914", "e94281ae", "bcfebf7e", "bcfebf7e", "bcfebf7e", "2be21c49"
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -630,6 +631,32 @@ mod tests {
         store.deleted(thread, one).unwrap();
         assert!(store.deletions(one).unwrap().is_empty());
         assert_eq!(store.deletions(other).unwrap(), [thread]);
+    }
+
+    #[test]
+    fn a_gateway_from_before_it_called_services_keeps_a_threads_calls_until_it_goes() {
+        let folder = meh_testing::Folder::new();
+        let path = folder.join("gateway.db");
+        let mut old = open(&path, "FULL").unwrap();
+        migrate(&mut old, None, &STEPS[..20]).unwrap();
+        let (thread, connector) = (ThreadId::made_at(1), ConnectorId::made_at(1));
+        let add = "INSERT INTO threads VALUES (?1, '{}')";
+        old.execute(add, [thread.to_string()]).unwrap();
+        drop(old);
+        let store = Store::open(&path).unwrap();
+        let db = &store.durable.0;
+        let call = Call {
+            thread,
+            tool: "find".into(),
+            at_ms: 5,
+            took_ms: 1,
+            error: None,
+        };
+        connector_calls::put(db, connector, &call).unwrap();
+        let kept = || connector_calls::of(db, connector, 9).unwrap();
+        assert_eq!(kept(), [call]);
+        forget_thread(db, thread).unwrap();
+        assert_eq!(kept(), []);
     }
 
     #[test]

@@ -12,6 +12,7 @@ use serde_json::Value;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
+const ORDERS: &str = "/link/orders?asks_for_tools=true";
 const HEARTBEAT: Duration = Duration::from_secs(15);
 const SLOWEST_RETRY: Duration = Duration::from_secs(30);
 const REMOVED_RETRY: Duration = Duration::from_secs(10 * 60);
@@ -126,7 +127,7 @@ async fn link(
     found: &(impl Fn(Vec<String>) + Sync),
     linked: &mut bool,
 ) -> Result<(), ClientError> {
-    let mut stream = client.stream::<Value>("/link/orders").await?;
+    let mut stream = client.stream::<Value>(ORDERS).await?;
     let unreadable = |error: serde_json::Error| ClientError::Unreadable(error.to_string());
     let Linked { link } = serde_json::from_value(stream.next().await?).map_err(unreadable)?;
     *linked = true;

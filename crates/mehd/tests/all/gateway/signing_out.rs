@@ -11,7 +11,7 @@ use meh_link::{
     shared::McpServer,
 };
 use meh_proto::id::{ConnectorId, ThreadId};
-use mehd::gateway::changes::Op;
+use mehd::{desk::At, gateway::changes::Op};
 use serde_json::{Value, json};
 
 struct Bench {
@@ -92,7 +92,7 @@ impl Bench {
 
     async fn until_a_thread_has_it(&self, thread: ThreadId, has_it: bool) {
         let desk = &self.remote.desk;
-        let asks = async || desk.mcp_server(thread, "Tracker").is_ok();
+        let asks = async || desk.mcp_server(thread, &At::called("Tracker")).is_ok();
         meh_testing::until(asks, |has| *has == has_it).await;
     }
 

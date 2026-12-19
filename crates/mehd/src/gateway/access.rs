@@ -3,13 +3,13 @@ use super::{
     shared::access::{Caller, not_suspended},
 };
 use axum::http::Method;
-use meh_link::api::{ForThread, Scope, ThreadCommand, for_worker::WorkerCommand};
+use meh_link::api::{ForThread, Scope, ThreadCommand, for_worker::WorkerCommand, mcp};
 use meh_proto::id::DeviceId;
 use tokio::sync::watch;
 
 pub fn scopes_of(method: &Method, route: &str) -> &'static [Scope] {
     match (method.as_str(), route) {
-        (_, route) if route.starts_with("/link/") => &[Scope::Work],
+        (_, route) if route.starts_with("/link/") || route == mcp::PATH => &[Scope::Work],
         ("GET", "/v1/index") | ("POST", "/v1/changes") => &[Scope::Member],
         ("POST", "/v1/updates" | "/v1/gateway/settle") => &[Scope::Admin, Scope::Work],
         (

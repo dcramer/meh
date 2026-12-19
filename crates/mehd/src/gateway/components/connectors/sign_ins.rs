@@ -39,7 +39,7 @@ use std::{
 use tokio::time::timeout;
 use unsaved::Unsaved;
 
-pub use renewing::renew_now;
+pub use renewing::{renew_if_over, renew_now};
 pub use service::Error;
 pub use unsaved::keep_unsaved;
 pub(super) use {ending::want as end, renewing::want as renew};

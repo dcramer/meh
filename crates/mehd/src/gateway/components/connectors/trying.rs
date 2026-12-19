@@ -1,5 +1,5 @@
 use super::{
-    sign_ins,
+    serving, sign_ins,
     state::{couldnt_try, is_tried, isnt_tried, was_tried},
     was_removed,
 };
@@ -20,7 +20,6 @@ use meh_link::{
         work::{Key, Kind},
     },
     place,
-    shared::{McpServer, shares},
 };
 use meh_proto::id::{ConnectorId, DeviceId};
 use std::time::Duration;
@@ -39,8 +38,8 @@ fn whose(which: &str) -> Option<(ConnectorId, DeviceId)> {
     Some((connector.parse().ok()?, by.parse().ok()?))
 }
 
-fn wanted(view: &mut View, caller: &Caller, connector: ConnectorId) -> Key {
-    let key = key(connector, caller.device());
+fn wanted(view: &mut View, by: DeviceId, connector: ConnectorId) -> Key {
+    let key = key(connector, by);
     let job = Job {
         key: key.clone(),
         every: Every::ONLY_WHEN_ASKED,
@@ -53,13 +52,35 @@ fn wanted(view: &mut View, caller: &Caller, connector: ConnectorId) -> Key {
 }
 
 pub(super) fn again(view: &mut View, caller: &Caller, connector: ConnectorId) {
-    let key = wanted(view, caller, connector);
+    let by = caller.device();
+    if serving::of(&view.index().state, connector).is_some() {
+        return looks_soon(view, by, connector);
+    }
+    let key = wanted(view, by, connector);
     view.work(|work| work.again(&key));
-    let _ = begins(view, connector, caller.device());
+    let _ = begins(view, connector, by);
+}
+
+fn looks_soon(view: &mut View, by: DeviceId, connector: ConnectorId) {
+    let key = wanted(view, by, connector);
+    view.work(|work| work.again(&key));
+    let own = view.own();
+    is_tried(view, connector, by, &[own]);
+}
+
+pub(super) fn looks_later(view: &mut View, connector: ConnectorId) {
+    let own = view.own();
+    looks_soon(view, own, connector);
+}
+
+pub(super) fn whats_unknown(view: &mut View) {
+    for connector in serving::unknown(view) {
+        looks_later(view, connector);
+    }
 }
 
 pub(super) fn now(view: &mut View, caller: &Caller, connector: ConnectorId) -> Asking {
-    let key = wanted(view, caller, connector);
+    let key = wanted(view, caller.device(), connector);
     view.work(|work| work.now(&key, now_ms()))
 }
 
@@ -74,14 +95,9 @@ fn who_can(view: &View, connector: ConnectorId, needs_a_secret: bool) -> Vec<Dev
     let Some(its) = state.connectors.get(&connector) else {
         return vec![];
     };
-    let is_an_address = matches!(its.server, McpServer::Http { .. });
     let could_get_it = |id: &&DeviceId| {
         let device = state.devices.get(*id);
-        device.is_some_and(|device| {
-            let only_connects = is_an_address && **id == view.own();
-            place::could_get_connector(device, its)
-                || (only_connects && shares(&its.group, &device.group))
-        })
+        device.is_some_and(|device| place::could_get_connector(device, its))
     };
     let mut others = online.iter().filter(could_get_it);
     let own = others.clone().find(|id| **id == view.own());
@@ -123,6 +139,24 @@ async fn tries(gateway: Gateway, which: String) -> Did {
 
 async fn look(gateway: &Gateway, connector: ConnectorId, by: DeviceId) -> Result<()> {
     let caller = gateway.lets_in(by, &[Scope::Admin])?;
+    let is_a_service = gateway.with(|core| {
+        let mut view = core.view();
+        let its = serving::of(&view.index().state, connector);
+        let own = view.own();
+        its.map(|_| is_tried(&mut view, connector, by, &[own]))
+    });
+    let looked = match is_a_service {
+        Some(()) => serving::look_again(gateway, connector).await,
+        None => look_on_devices(gateway, &caller, connector).await,
+    };
+    if let Err(why) = &looked {
+        gateway.with(|core| couldnt_try(&mut core.view(), connector, &why.to_string()));
+    }
+    looked
+}
+
+async fn look_on_devices(gateway: &Gateway, caller: &Caller, connector: ConnectorId) -> Result<()> {
+    let by = caller.device();
     let (workers, lent) = gateway.with(|core| begins(&mut core.view(), connector, by))?;
     let mut looking = JoinSet::new();
     for worker in workers {
@@ -139,11 +173,7 @@ async fn look(gateway: &Gateway, connector: ConnectorId, by: DeviceId) -> Result
     let looked = looking.join_all().await;
     let nobody = GatewayError::Worker("no device that could use it is online".into());
     let looked = looked.into_iter().reduce(|first, other| first.or(other));
-    let looked = looked.unwrap_or(Err(nobody));
-    if let Err(why) = &looked {
-        gateway.with(|core| couldnt_try(&mut core.view(), connector, &why.to_string()));
-    }
-    looked
+    looked.unwrap_or(Err(nobody))
 }
 
 pub async fn try_connector(

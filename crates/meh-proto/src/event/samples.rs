@@ -48,6 +48,7 @@ pub fn every_block() -> Vec<Block> {
         },
         Block::App {
             server: text(),
+            leads: Some(text()),
             uri: text(),
             html: Data::Text(text()),
             domains: vec![text()],

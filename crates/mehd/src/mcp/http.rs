@@ -1,28 +1,64 @@
-use super::{Cause, LARGEST_ANSWER, NO_REASON, Refusal, TOO_LARGE, Trouble, values};
+use super::{Answer, Cause, LARGEST_ANSWER, NO_REASON, Refusal, TOO_LARGE, Trouble, values};
 use crate::rpc;
 use reqwest::{
     RequestBuilder, Response,
     header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue},
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 const NOT_LET_IN: &str = "it says you aren't allowed in";
 const SESSION: &str = "Mcp-Session-Id";
+const NO_ROOM: &str = "it sent more at once than meh takes from one connector";
+const GATEWAY_LOST: &str = "the connection to your gateway was lost";
 const STOPPING: Duration = Duration::from_secs(10);
+
+#[derive(Clone)]
+pub struct Room(Arc<Semaphore>);
+
+impl Room {
+    pub fn of(bytes: usize) -> Self {
+        Self(Arc::new(Semaphore::new(bytes)))
+    }
+}
+
+#[derive(Default)]
+struct Taken {
+    room: Option<Room>,
+    held: Option<OwnedSemaphorePermit>,
+}
+
+impl Taken {
+    fn takes(&mut self, bytes: usize) -> Result<(), Refusal> {
+        let Some(Room(room)) = &self.room else {
+            return Ok(());
+        };
+        let bytes = u32::try_from(bytes).unwrap_or(u32::MAX);
+        let more = room.clone().try_acquire_many_owned(bytes);
+        let more = more.map_err(|_| Refusal::from(NO_ROOM))?;
+        match &mut self.held {
+            Some(held) => held.merge(more),
+            None => self.held = Some(more),
+        }
+        Ok(())
+    }
+}
 
 pub struct Address {
     pub url: String,
     pub secrets: BTreeMap<String, String>,
     pub token: Option<String>,
     pub settings: &'static str,
+    pub room: Option<Room>,
 }
 
 pub struct Web {
@@ -33,6 +69,7 @@ pub struct Web {
     session: Mutex<Option<HeaderValue>>,
     next: AtomicU64,
     lost: AtomicBool,
+    room: Option<Room>,
 }
 
 struct Waiting {
@@ -86,6 +123,7 @@ impl Web {
             session: Mutex::default(),
             next: AtomicU64::new(1),
             lost: AtomicBool::new(false),
+            room: address.room.clone(),
         })
     }
 
@@ -189,22 +227,28 @@ impl Web {
         if method == "initialize" {
             *self.session.lock().unwrap() = response.headers().get(SESSION).cloned();
         }
-        read_answer(response, id).await
+        read_answer(response, id, self.room.clone()).await
     }
 }
 
-async fn read_answer(mut response: Response, id: u64) -> Result<Value, Trouble> {
+async fn read_answer(
+    mut response: Response,
+    id: u64,
+    room: Option<Room>,
+) -> Result<Value, Trouble> {
+    let mut taken = Taken { room, held: None };
     let streams = response
         .headers()
         .get(CONTENT_TYPE)
         .is_some_and(|kind| kind.as_bytes().starts_with(b"text/event-stream"));
     if !streams {
-        let reply = serde_json::from_slice(&whole(response).await?)
+        let reply = serde_json::from_slice(&whole(response, &mut taken).await?)
             .map_err(|_| down("it answered with something that isn't JSON"))?;
         return answer(reply, id).unwrap_or_else(|| Err("it answered something else".into()));
     }
     let mut events = Events::default();
     while let Some(chunk) = response.chunk().await.map_err(lost)? {
+        taken.takes(chunk.len())?;
         for data in events.read(&chunk)? {
             values::count(data.as_bytes())?;
             if let Some(answer) = serde_json::from_str(&data)
@@ -218,6 +262,27 @@ async fn read_answer(mut response: Response, id: u64) -> Result<Value, Trouble> 
     Err(Trouble::no_answer(down("it hung up before it answered")))
 }
 
+pub async fn answer_of_the_gateway(response: Response, id: u64, is_a_call: bool) -> Answer {
+    let answer = read_answer(response, id, None).await;
+    answer.map_err(
+        |why| match (why.is_from_the_server, why.may_have_happened) {
+            (true, _) => Refusal {
+                cause: Cause::deserialize(&why.data["cause"]).unwrap_or_default(),
+                ..why.refusal
+            },
+            (false, true) => gateway_lost(is_a_call),
+            (false, false) => Refusal::from(why.refusal.message),
+        },
+    )
+}
+
+pub fn gateway_lost(is_a_call: bool) -> Refusal {
+    match is_a_call {
+        true => Refusal::no_answer(GATEWAY_LOST),
+        false => GATEWAY_LOST.into(),
+    }
+}
+
 fn down(why: impl Into<String>) -> Refusal {
     Refusal::because(Cause::Down, why.into())
 }
@@ -226,12 +291,13 @@ fn lost(error: reqwest::Error) -> Trouble {
     Trouble::no_answer(down(format!("lost the connection: {error}")))
 }
 
-async fn whole(mut response: Response) -> Result<Vec<u8>, Trouble> {
+async fn whole(mut response: Response, taken: &mut Taken) -> Result<Vec<u8>, Trouble> {
     let mut all = vec![];
     while let Some(chunk) = response.chunk().await.map_err(lost)? {
         if all.len() + chunk.len() > LARGEST_ANSWER {
             return Err(TOO_LARGE.into());
         }
+        taken.takes(chunk.len())?;
         all.extend_from_slice(&chunk);
     }
     values::count(&all)?;
@@ -239,7 +305,7 @@ async fn whole(mut response: Response) -> Result<Vec<u8>, Trouble> {
 }
 
 async fn turned_away(status: u16, response: Response) -> Trouble {
-    let said = match whole(response).await {
+    let said = match whole(response, &mut Taken::default()).await {
         Err(why) if why.refusal.cause != Cause::Down => return why,
         said => said.unwrap_or_default(),
     };
@@ -375,6 +441,7 @@ mod tests {
         let router = Router::new().route("/", post(says));
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let web = Web::new(&Address {
+            room: None,
             url,
             secrets: BTreeMap::new(),
             token: None,

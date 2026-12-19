@@ -1,5 +1,5 @@
 use super::{Core, components::agents};
-use crate::secrets::{account_name, is_chatgpt, key_of, profile_key, project_secrets};
+use crate::secrets::{account_name, is_chatgpt, key_of, profile_key, secrets_there};
 use meh_link::{
     api::{Lent, order},
     place,
@@ -40,7 +40,7 @@ impl Core {
         let servers = projects
             .filter(|(id, _)| place::runs(index, worker, **id).is_ok())
             .filter(|(id, _)| place::can_have(index, worker, **id).is_ok())
-            .flat_map(|(id, project)| project_secrets(*id, project));
+            .flat_map(|(id, project)| secrets_there(*id, project));
         let held = |name: String| {
             let kept = match is_chatgpt(&name) {
                 true => agents::token_to_lend(&self.parts.agents, &self.secrets, &name),

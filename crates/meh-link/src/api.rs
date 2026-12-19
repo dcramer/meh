@@ -10,6 +10,7 @@ pub mod for_thread;
 pub mod for_worker;
 pub mod github;
 pub mod icons;
+pub mod mcp;
 pub mod members;
 pub mod order;
 pub mod profiles;

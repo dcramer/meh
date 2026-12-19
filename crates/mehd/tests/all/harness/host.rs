@@ -11,6 +11,23 @@ use std::{
 
 pub const SKILL: &str = "acme-skills:ship";
 pub const IN_A_BIG_CONNECTOR: &str = "Lends out a book from the library";
+pub const ITS_LAST_TOOL: &str = "library_lend_000000000000000000000000000079";
+
+const MOST_THAT_CLAUDE_CODE_PASSES_ON: usize = 4096;
+const MOST_THAT_CODEX_LISTS: usize = 247;
+
+pub fn what_the_connectors_say() -> String {
+    let words = (0..).map(|n| format!("w{n:04} "));
+    let mut text: String = words
+        .take(MOST_THAT_CLAUDE_CODE_PASSES_ON / 6 + 1)
+        .collect();
+    text.truncate(MOST_THAT_CLAUDE_CODE_PASSES_ON);
+    text
+}
+
+pub fn what_codex_lists_of_it() -> String {
+    what_the_connectors_say()[..MOST_THAT_CODEX_LISTS].to_owned()
+}
 
 #[derive(Default)]
 pub struct Meh(
@@ -41,7 +58,7 @@ impl SessionSetup for Meh {
             "inputSchema": {"type": "object", "properties": {"message": {"type": "string"}}}}])
     }
     fn servers(&self, _: ThreadId) -> Vec<String> {
-        vec!["library".to_owned()]
+        vec!["connectors".to_owned()]
     }
     fn skills(&self, _: ThreadId) -> Work<Vec<PathBuf>> {
         let skills = self.1.lock().unwrap().clone();
@@ -59,11 +76,12 @@ impl HostCall for Meh {
     ) -> Work<Result<Value, Refusal>> {
         let answer = match &*method {
             "initialize" => json!({"protocolVersion": params["protocolVersion"],
-                "capabilities": {"tools": {}}, "serverInfo": {"name": "library", "version": "1"}}),
+                "instructions": what_the_connectors_say(),
+                "capabilities": {"tools": {}}, "serverInfo": {"name": "connectors", "version": "1"}}),
             "tools/list" => {
                 let about = format!("{IN_A_BIG_CONNECTOR}. ").repeat(60);
                 let tool = |n: usize| {
-                    json!({"name": format!("lend_{n}"), "description": about,
+                    json!({"name": format!("library_lend_{n:0>30}"), "description": about,
                         "inputSchema": {"type": "object", "properties": {}}})
                 };
                 json!({"tools": (0..80).map(tool).collect::<Vec<_>>()})

@@ -19,9 +19,11 @@ mod trying;
 mod usage;
 mod waits;
 
+pub use crate::proxy::At;
+
 use crate::{
     adapter::Catalog,
-    connectors::{self, Connectors, Serving, Source},
+    connectors::{self, Connectors, Secrets, Serving, Source},
     doctor,
     harness::on_device,
     home::Home,
@@ -32,12 +34,10 @@ use crate::{
     passage::Way,
     pc,
     processes::Environment,
-    proxy::{self, Proxy},
+    proxy::{self, CONNECTORS, Proxy},
     runner::{Cloud, Runtime},
     screens::Screens,
-    search_path,
-    secrets::{connector_secret, connector_sign_in, secret_name, server_secrets},
-    service,
+    search_path, service,
     store::StoreError,
     terminal::Terminals,
     tools,
@@ -194,29 +194,8 @@ impl Held {
     }
 }
 
-type Secrets = (BTreeMap<String, String>, Option<String>);
-
 fn secrets_for(serving: &Serving, lent: &Lent) -> Result<Secrets, String> {
-    let (name, settings) = (&serving.name, serving.settings());
-    let mut secrets = BTreeMap::new();
-    for (to, secret) in server_secrets(&serving.server) {
-        let kept = match serving.source {
-            Source::Project(id) => secret_name(id, &secret),
-            Source::Connector(id) => connector_secret(id, &secret),
-            Source::Extension { .. } => continue,
-        };
-        let value = lent.0.get(&kept).cloned();
-        let missing = || format!("{secret} isn't set. Set it in {settings}");
-        secrets.insert(to, value.ok_or_else(missing)?);
-    }
-    let token = match serving.source {
-        Source::Connector(id) if serving.signs_in() => {
-            let token = lent.0.get(&connector_sign_in(id)).cloned();
-            Some(token.ok_or_else(|| format!("sign in to {name} in Settings, under Connectors"))?)
-        }
-        _ => None,
-    };
-    Ok((secrets, token))
+    serving.secrets(|name| lent.0.get(name).cloned())
 }
 
 impl Desk {
@@ -1014,7 +993,7 @@ impl Desk {
             "couldn't say where threads went",
             self.show_moved(&moved.unwrap_or_default()),
         );
-        let servers = self.all_servers();
+        let servers = self.all_on_this_device();
         self.0.connectors.keep_only(&servers);
         self.0.proxy.end_replaced_extensions(self);
         self.0.here.changed.notify_one();
@@ -1463,7 +1442,7 @@ impl Desk {
         &self.0.connectors
     }
 
-    fn servers(&self, thread: ThreadId) -> Vec<Serving> {
+    pub fn servers(&self, thread: ThreadId) -> Vec<Serving> {
         let Ok(project) = self.0.worker.project(thread) else {
             return vec![];
         };
@@ -1472,9 +1451,9 @@ impl Desk {
         connectors::serving(&state, project, extensions, self.tried(thread))
     }
 
-    pub fn serves_as(&self, thread: ThreadId, name: &str) -> Option<Serving> {
+    pub fn serves_as(&self, thread: ThreadId, at: &At) -> Option<Serving> {
         let mut servers = self.servers(thread).into_iter();
-        servers.find(|serving| serving.name == name)
+        servers.find(|serving| at.is(serving))
     }
 
     pub fn hidden_for(&self, serving: &Serving) -> Hidden {
@@ -1487,7 +1466,7 @@ impl Desk {
         self.servers(thread).contains(serving)
     }
 
-    fn all_servers(&self) -> Vec<Serving> {
+    fn all_on_this_device(&self) -> Vec<Serving> {
         let held = self.0.held.lock().unwrap();
         let connectors = held.state.connectors.iter();
         let connectors = connectors.map(|(id, connector)| Serving::connector(*id, connector));
@@ -1499,18 +1478,19 @@ impl Desk {
         let tried = self.0.trials.all_serving();
         connectors
             .chain(own)
+            .filter(|serving| !serving.is_a_service())
             .chain(extensions)
             .chain(tried)
             .collect()
     }
 
     pub fn tell_connectors(&self) {
-        let used = self.0.connectors.used(&self.all_servers());
+        let used = self.0.connectors.used(&self.all_on_this_device());
         self.set_info(|info| info.connectors.used = used);
     }
 
     fn describe_what_was_saved(&self) {
-        let mut all = self.all_servers();
+        let mut all = self.all_on_this_device();
         all.retain(|serving| self.connectors().has_saved_what_to_describe(serving));
         if all.is_empty() {
             return;
@@ -1576,23 +1556,33 @@ impl Desk {
     }
 
     pub fn mcp_servers(&self, thread: ThreadId) -> Vec<String> {
-        self.servers(thread)
+        let all = self
+            .servers(thread)
             .into_iter()
             .filter(|serving| !self.lacks_something(serving))
-            .map(|serving| serving.name)
-            .collect()
+            .map(|its| match its.source {
+                Source::Extension { .. } => its.name,
+                Source::Connector(_) | Source::Project(_) => CONNECTORS.to_owned(),
+            });
+        let mut seen = BTreeSet::new();
+        all.filter(|name| seen.insert(name.clone())).collect()
     }
 
-    pub fn mcp_server(&self, thread: ThreadId, name: &str) -> Result<proxy::Setup, String> {
-        let mut servers = self.servers(thread).into_iter();
-        let found = servers.find(|serving| serving.name == name);
-        let serving = found.ok_or_else(|| match self.0.trials.serves_as(thread, name) {
-            true => "its program changed, so somebody has to agree to it again beside this \
+    pub fn mcp_server(&self, thread: ThreadId, at: &At) -> Result<proxy::Setup, String> {
+        let name = &at.name;
+        let serving = self.serves_as(thread, at).ok_or_else(|| match &at.leads {
+            Some(_) => "it was removed or changed since this agent started".to_owned(),
+            None if self.0.trials.serves_as(thread, name) => {
+                "its program changed, so somebody has to agree to it again beside this \
                      thread"
-                .to_owned(),
-            false => format!("this project has no server called {name}"),
+                    .to_owned()
+            }
+            None => format!("this project has no server called {name}"),
         })?;
-        let (secrets, token) = secrets_for(&serving, &self.0.lent.lock().unwrap())?;
+        let (secrets, token) = match serving.is_a_service() {
+            true => Secrets::default(),
+            false => secrets_for(&serving, &self.0.lent.lock().unwrap())?,
+        };
         let local = self.0.worker.local(thread).map_err(say)?;
         Ok(proxy::Setup {
             serving,
@@ -1900,7 +1890,7 @@ fn may_note(notes: &Notes, by: &str, note: &Value) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{mcp::Listed, no_agents};
+    use crate::{mcp::Listed, no_agents, secrets::connector_secret};
     use meh_link::shared::{Connector, McpServer};
     use meh_proto::{
         content::Block,

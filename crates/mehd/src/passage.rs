@@ -1,5 +1,6 @@
 use crate::{
     gateway::{Gateway, random},
+    mcp::{Answer, answer_of_the_gateway, gateway_lost},
     worktree::Remote,
 };
 use axum::{
@@ -15,7 +16,11 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use meh_link::client::Client;
+use meh_link::{
+    api::{ErrorCode, mcp::AskConnector},
+    client::{Client, ClientError},
+};
+use serde_json::{Value, json};
 use std::io;
 use tokio::{net::TcpListener, task::AbortHandle};
 
@@ -30,6 +35,7 @@ const THERE: [HeaderName; 5] = [
 const BACK: [HeaderName; 2] = [CONTENT_ENCODING, CONTENT_TYPE];
 const KEY: &str = "MEH_PASSAGE_KEY";
 const USER: &str = "meh";
+const ONLY: u64 = 1;
 
 pub struct Errand {
     pub method: Method,
@@ -117,6 +123,30 @@ impl Way {
                 sent.map(|(_, pack)| pack)
                     .map_err(|error| error.to_string())
             }
+        }
+    }
+
+    pub async fn connector(&self, asked: AskConnector, method: &str, params: Value) -> Answer {
+        let is_a_call = method == "tools/call";
+        let client = match self {
+            Self::Here(gateway) => {
+                return gateway
+                    .ask_connector(gateway.id(), asked, method, params)
+                    .await;
+            }
+            Self::There(client) => client,
+        };
+        let message = json!({"jsonrpc": "2.0", "id": ONLY, "method": method, "params": params});
+        let path = asked.path();
+        let sent = client.message(&path, message.to_string().into_bytes());
+        match sent.await {
+            Ok(response) => answer_of_the_gateway(response, ONLY, is_a_call).await,
+            Err(ClientError::Lost) => Err(gateway_lost(is_a_call)),
+            Err(ClientError::Refused {
+                code: ErrorCode::UnknownRequest,
+                ..
+            }) => Err("your gateway has to update first".into()),
+            Err(error) => Err(error.to_string().into()),
         }
     }
 

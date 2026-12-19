@@ -12,7 +12,7 @@ use meh_proto::{
     event::EventKind,
     id::{ConnectorId, DeviceId},
 };
-use mehd::gateway::changes::Op;
+use mehd::{desk::At, gateway::changes::Op};
 use serde_json::{Value, json};
 
 const PRETEND: &str = include_str!("../../data/mcp.sh");
@@ -155,13 +155,13 @@ async fn a_threads_calls_say_whether_a_connector_works() {
     let worker = bench.remote.worker;
     let desk = bench.remote.desk.clone();
     let thread = bench.remote.start("One").await;
-    let is_lent = async || desk.mcp_server(thread, "Notes").is_ok();
+    let is_lent = async || desk.mcp_server(thread, &At::called("Notes")).is_ok();
     meh_testing::until(is_lent, |is_lent| *is_lent).await;
     let call = async || {
-        let find = json!({"name": "find", "arguments": {}});
+        let find = json!({"name": "notes_find", "arguments": {}});
         let proxy = desk.proxy();
         proxy
-            .agent(&desk, thread, "Notes", "tools/call", find)
+            .agent(&desk, thread, "connectors", "tools/call", find)
             .await
     };
     call().await.unwrap();
@@ -192,14 +192,14 @@ async fn a_token_that_was_renewed_meanwhile_is_still_kept_from_an_agent() {
     sign_in_to(&bench.remote.app, bench.id).await;
     let desk = bench.remote.desk.clone();
     let thread = bench.remote.start("One").await;
-    let token = async || desk.mcp_server(thread, "Notes").ok()?.token;
+    let token = async || desk.mcp_server(thread, &At::called("Notes")).ok()?.token;
     meh_testing::until(token, |it| it.as_deref() == Some("access-1")).await;
     let call = || {
         let desk = desk.clone();
-        let find = json!({"name": "find", "arguments": {}});
+        let find = json!({"name": "notes_find", "arguments": {}});
         async move {
             let proxy = desk.proxy();
-            let asked = proxy.agent(&desk, thread, "Notes", "tools/call", find);
+            let asked = proxy.agent(&desk, thread, "connectors", "tools/call", find);
             asked.await
         }
     };
@@ -231,12 +231,12 @@ async fn what_a_server_refuses_keeps_its_lines_for_the_agent_and_never_holds_a_k
     bench.remote.app.post::<()>(&path, &secret).await.unwrap();
     let desk = bench.remote.desk.clone();
     let thread = bench.remote.start("One").await;
-    let is_lent = async || desk.mcp_server(thread, "Notes").is_ok();
+    let is_lent = async || desk.mcp_server(thread, &At::called("Notes")).is_ok();
     meh_testing::until(is_lent, |is_lent| *is_lent).await;
     let call = async |name: &str| {
-        let call = json!({"name": name, "arguments": {}});
+        let call = json!({"name": format!("notes_{name}"), "arguments": {}});
         let proxy = desk.proxy();
-        let asked = proxy.agent(&desk, thread, "Notes", "tools/call", call);
+        let asked = proxy.agent(&desk, thread, "connectors", "tools/call", call);
         asked.await
     };
     let refused = call("find").await.unwrap_err();

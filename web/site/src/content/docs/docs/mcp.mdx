@@ -10,8 +10,10 @@ import Plate from "../../../drawings/Plate.astro";
 An issue tracker, a browser, a database: add it in **Settings > Connectors**, and agents get its tools in every thread, on every
 device.
 
-The agent asks the worker for a tool, and the worker passes that on with the key. So meh never tells an agent the key. Some tools
-come with an **app**: a small page in the conversation, such as a chart you can click.
+Your gateway calls the services and keeps their keys, so agents and workers never get one. A command runs on the thread's
+device, and gets its key there.
+
+Some tools come with an **app**: a small page in the conversation, such as a chart you can click.
 
 ## Adding one
 
@@ -30,7 +32,9 @@ For anything else, choose **Add your own**:
 | | You enter | It runs |
 | --- | --- | --- |
 | **A command** | `npx -y linear-mcp` | Once per thread, on the thread's device |
-| **An address** | `https://mcp.example.com` | Somewhere else |
+| **An address** | `https://mcp.example.com` | Somewhere else. Your gateway has to reach it |
+
+An address on the device itself, such as `http://localhost:3000`, is called there.
 
 With [groups](/docs/profiles/#keeping-work-and-personal-apart), you choose which projects get it.
 
@@ -46,10 +50,10 @@ find one.
 | **How it gets in** | Who's signed in, or which key it uses and where that came from |
 | **Tools** | What each says it does. **Destructive** means that it can overwrite or delete. That's the server's word, and meh can't check it |
 | **Calls** | The last times an agent used it, from which thread, and what failed |
-| **Devices** | Whether it works on each, and why not. **Check again** asks them all |
+| **Devices** | Only for a command: where it doesn't work, and why not |
 
-**Sign out** keeps the connector, takes the token back from your devices and asks the service to end its access. If the service
-doesn't confirm that, the page says that access may still be live. Remove it there then.
+**Sign out** keeps the connector and asks the service to end its access. If the service doesn't confirm that, the page says that
+access may still be live. Remove it there then.
 
 ## GitHub
 

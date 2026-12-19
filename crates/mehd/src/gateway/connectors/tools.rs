@@ -63,8 +63,9 @@ pub(in crate::gateway) fn nobody_looked_in_the_future(
 
 impl Core {
     fn new_tools(&self) -> Vec<New> {
-        let connectors = self.index.state.connectors.keys();
-        let new = connectors.filter_map(|connector| self.new_tools_of(*connector));
+        let connectors = self.index.state.connectors.iter();
+        let there = connectors.filter(|(_, its)| its.server.is_on_the_device());
+        let new = there.filter_map(|(connector, _)| self.new_tools_of(*connector));
         new.collect()
     }
 

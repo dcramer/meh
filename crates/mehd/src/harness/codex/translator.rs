@@ -1,6 +1,7 @@
 use super::session;
 use crate::{
     adapter::{Output, retrying},
+    harness::shown,
     runner::Capabilities,
 };
 use meh_proto::{
@@ -345,7 +346,7 @@ impl Translator {
                 result.extend(item["error"]["message"].as_str().map(Block::text));
                 (
                     StepKind::Other,
-                    format!("{}.{}", server_name(item), name("tool")),
+                    shown(server_name(item), name("tool")),
                     vec![],
                     result,
                 )

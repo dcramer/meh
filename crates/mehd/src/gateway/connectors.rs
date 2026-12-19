@@ -7,20 +7,22 @@ use super::{
     components::{agents, connectors},
     shared::access::Caller,
 };
-use crate::{now_ms, secrets::connector_secrets};
+use crate::{mcp::Answer, now_ms, secrets::connector_secrets};
 use meh_link::{
     api::{
         ConnectorKey, ConnectorUse, FinishSignIn, Hidden, Scope, SignInStarted, SignedOut,
-        StartSignIn, TakeSecrets, connectors as api, order,
+        StartSignIn, TakeSecrets, connectors as api, mcp::AskConnector, order,
     },
     place,
 };
 use meh_proto::id::{ConnectorId, DeviceId};
+use serde_json::Value;
 
 impl Core {
     pub fn connectors_for(&self, worker: DeviceId) -> impl Iterator<Item = String> {
         let connectors = self.index.state.connectors.iter();
         connectors
+            .filter(|(_, connector)| connector.server.is_on_the_device())
             .filter(move |(id, _)| place::gets_connector(&self.index, worker, **id))
             .flat_map(|(id, connector)| connector_secrets(*id, connector))
     }
@@ -177,12 +179,17 @@ impl Gateway {
             return Err(GatewayError::Worker("that connector was removed".into()));
         }
         connectors::try_now(self, &caller, connector).await?;
-        let index = self.index();
-        let looked = place::looked_at_the_tools(&index, connector, |_| true);
-        Ok(looked
-            .first()
-            .map(|(_, its)| (*its).clone())
-            .unwrap_or_default())
+        Ok(self.with(|core| connectors::how_it_did(&core.view(), connector)))
+    }
+
+    pub async fn ask_connector(
+        &self,
+        worker: DeviceId,
+        asked: AskConnector,
+        method: &str,
+        params: Value,
+    ) -> Answer {
+        connectors::ask(self, worker, asked, method, params).await
     }
 
     pub async fn renew_sign_ins(&self) {

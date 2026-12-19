@@ -7,7 +7,7 @@ use super::{
 use crate::now_ms;
 use meh_link::{
     answer::{Answer, Request, read},
-    api::{Lent, Order, Report, ThreadNews, What, order},
+    api::{Lent, Order, Report, ThreadNews, What, mcp, order},
     release::Version,
 };
 use meh_proto::id::DeviceId;
@@ -28,6 +28,7 @@ pub(super) const ORDER_LIMIT: Duration = Duration::from_secs(15 * 60);
 
 pub(super) struct Link {
     pub(super) id: u64,
+    pub(super) asks_for_tools: bool,
     orders: mpsc::UnboundedSender<Order>,
     pub(super) pending: HashMap<u64, oneshot::Sender<Answer>>,
     heard: Instant,
@@ -111,6 +112,15 @@ impl Core {
 
 impl Gateway {
     pub fn link(&self, worker: DeviceId) -> (u64, mpsc::UnboundedReceiver<Order>) {
+        let asks_for_tools = true;
+        self.links_as(worker, mcp::Links { asks_for_tools })
+    }
+
+    pub fn links_as(
+        &self,
+        worker: DeviceId,
+        mcp::Links { asks_for_tools }: mcp::Links,
+    ) -> (u64, mpsc::UnboundedReceiver<Order>) {
         let mut core = self.core();
         let id = core.links.next();
         let (orders, received) = mpsc::unbounded_channel();
@@ -119,14 +129,14 @@ impl Gateway {
         }
         let link = Link {
             id,
+            asks_for_tools,
             orders,
             pending: HashMap::new(),
             heard: Instant::now(),
             lent: None,
         };
         core.links.all.insert(worker, link);
-        let state = follow::for_workers(&core.view());
-        let _ = core.send(worker, None, state);
+        follow::tell_settings(&mut core.view(), vec![worker]);
         devices::connected(&mut core.view(), worker);
         core.pass_on(worker);
         core.tell_newest_agents(worker);

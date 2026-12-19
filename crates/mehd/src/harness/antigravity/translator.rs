@@ -1,3 +1,4 @@
+use crate::harness::shown;
 use crate::rpc::RpcError;
 use crate::{adapter::Output, runner::Capabilities};
 use meh_proto::{
@@ -230,7 +231,7 @@ impl Translator {
         let (kind, subject) = match (kind, server) {
             (_, Some(server)) => {
                 let tool = input(&["ToolName"]).unwrap_or(title);
-                (StepKind::Other, format!("{server}.{tool}"))
+                (StepKind::Other, shown(server, tool))
             }
             ("execute", _) => {
                 let command = input(&["CommandLine", "command"]);

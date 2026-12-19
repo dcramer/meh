@@ -303,6 +303,7 @@ mod tests {
             },
             Block::App {
                 server: "board".into(),
+                leads: None,
                 uri: "ui://board/a".into(),
                 html: html(),
                 domains: vec!["https://api.acme.dev".into()],
@@ -391,6 +392,7 @@ mod tests {
         assert_eq!(name(&resource("file:///%ff")), "%ff");
         let app = Block::App {
             server: "board".into(),
+            leads: None,
             uri: "ui://board/task-list.html".into(),
             html: Data::Text(String::new()),
             domains: vec![],

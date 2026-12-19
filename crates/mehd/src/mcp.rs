@@ -19,12 +19,21 @@ mod values;
 
 pub use era::Era;
 pub use hidden::Hidden;
-pub use http::{Address, same_place_only};
+pub use http::{Address, Room, answer_of_the_gateway, gateway_lost, same_place_only};
 pub use last_words::{Words, shortened};
 pub use stdio::{Program, Run, Start};
 
 const APPS: &str = "io.modelcontextprotocol/ui";
 pub const PAGE: &str = "text/html;profile=mcp-app";
+
+const PASSED_ON: [&str; 6] = [
+    "resources/list",
+    "resources/templates/list",
+    "resources/read",
+    "prompts/list",
+    "prompts/get",
+    "completion/complete",
+];
 
 const LARGEST_ANSWER: usize = 32 * 1024 * 1024;
 const STOPPED: &str = "it stopped";
@@ -48,6 +57,16 @@ pub enum Cause {
     Other,
 }
 
+impl Cause {
+    pub fn says_it_works(self) -> Option<bool> {
+        match self {
+            Self::Answered => Some(true),
+            Self::NotLetIn | Self::NoProgram | Self::Down => Some(false),
+            Self::Ended | Self::Other => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Refusal {
     pub code: i64,
@@ -62,6 +81,14 @@ impl Refusal {
             cause,
             ..message.into()
         }
+    }
+
+    pub fn no_answer(message: &str) -> Self {
+        format!("{message}. {MAY_HAVE_HAPPENED}").into()
+    }
+
+    pub fn to_send(&self) -> Value {
+        json!({"code": self.code, "message": self.message, "data": {"cause": self.cause}})
     }
 
     pub fn took_too_long(printed: String) -> Self {
@@ -122,6 +149,10 @@ impl<T: Into<Refusal>> From<T> for Trouble {
             may_have_happened: false,
         }
     }
+}
+
+pub fn is_passed_on(method: &str) -> bool {
+    PASSED_ON.contains(&method)
 }
 
 pub fn check(params: &Value) -> Result<(), Refusal> {

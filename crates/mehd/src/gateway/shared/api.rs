@@ -4,7 +4,7 @@ mod relay;
 mod tests;
 mod unread;
 
-pub use live::{Goes, Listener, Software, event, listens, stream};
+pub use live::{Goes, Listener, Software, event, listens, once, stream};
 pub use relay::{DeviceRelay, Relay, ThreadRelay, Words, asks, relayed, words_for};
 pub use unread::hears_the_answer_while_sending;
 

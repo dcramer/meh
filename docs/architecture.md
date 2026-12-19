@@ -77,7 +77,17 @@ never spawns or sleeps.
 
 When the gateway moves, jobs are held before changes are, or a sign-in that was just renewed is lost.
 
-Only the gateway asks another service, once for everyone. GitHub is asked through `view.github()`.
+Only the gateway asks another service, once for everyone. GitHub is asked through `view.github()`, and an MCP server at an
+address through `components/connectors/serving.rs`.
+
+### Connectors
+
+An agent has them as one MCP server, `connectors`. The device puts it together in `mehd/src/proxy`: services from the
+gateway's `/mcp`, and what `McpServer::is_on_the_device` says it runs or calls itself, a command or `localhost`.
+
+- **A service's key never goes to a device,** and a device never calls a service.
+- **What an agent began with is known by `Serving::leads`,** never by a name. Somebody else's connector can get that name.
+- **An answer that was lost isn't asked for again,** since the call may have done something.
 
 ### A request
 

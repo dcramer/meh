@@ -3,6 +3,7 @@ use super::{
     icons::{get_icon, look_for_icons},
     keys::{remove_connector_key, set_connector_key},
     offers::get_offers,
+    serving,
     sign_ins::{finish, sign_out, start},
     state::Known,
     trying::try_connector,
@@ -15,6 +16,7 @@ use crate::{
     },
     mcp::shortened,
     now_ms,
+    store::connector_calls,
 };
 use meh_link::{
     answer::read,
@@ -60,8 +62,9 @@ pub async fn get_connector(
 ) -> Result<ConnectorPage> {
     let id = asked.connector;
     gateway.with(|core| {
-        let view = core.view();
+        let mut view = core.view();
         is_there(&view, id)?;
+        serving::counts_again(&mut view)?;
         Ok(Known::of(view.index(), view.mine()).page(id))
     })
 }
@@ -81,6 +84,24 @@ fn who_called(view: &View, connector: ConnectorId) -> Result<Vec<DeviceId>> {
         its.is_some_and(|its| its.called_ms.is_some())
     });
     Ok(called.map(|(worker, _)| *worker).collect())
+}
+
+fn of_a_service(
+    view: &View,
+    connector: ConnectorId,
+    most: usize,
+) -> Option<Result<ConnectorCalls>> {
+    serving::of(&view.index().state, connector)?;
+    let kept = view.read(|db| Ok(connector_calls::of(db, connector, most)?));
+    let now = now_ms();
+    let told = |call: Call| {
+        let worker = view.index().threads.get(&call.thread)?.worker;
+        cleaned(view, worker, call, now)
+    };
+    Some(kept.map(|calls| ConnectorCalls {
+        calls: calls.into_iter().filter_map(told).collect(),
+        silent: vec![],
+    }))
 }
 
 fn cleaned(view: &View, worker: DeviceId, call: Call, now: u64) -> Option<OnADevice> {
@@ -103,6 +124,9 @@ pub async fn get_connector_calls(
 ) -> Result<ConnectorCalls> {
     let GetConnectorCalls { connector, most } = asked;
     let most = most.min(MOST);
+    if let Some(calls) = gateway.with(|core| of_a_service(&core.view(), connector, most)) {
+        return calls;
+    }
     let workers = gateway.with(|core| who_called(&core.view(), connector))?;
     let mut asking = JoinSet::new();
     for worker in workers {

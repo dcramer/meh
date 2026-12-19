@@ -11,6 +11,7 @@ use crate::{
     door::Door,
     install::npm::Package,
     processes::Environment,
+    proxy::CONNECTORS,
     runner::{Capabilities, HostCall, NotSent, SignInSpec, StartSession},
 };
 use meh_link::release::Version;
@@ -34,6 +35,13 @@ use tokio::sync::mpsc;
 pub enum AlsoTakes {
     ChatGptPlan,
     CloudProject,
+}
+
+fn shown(server: &str, tool: &str) -> String {
+    match server {
+        CONNECTORS => tool.to_owned(),
+        _ => format!("{server}.{tool}"),
+    }
 }
 
 pub fn one_that_takes(what: AlsoTakes) -> Harness {

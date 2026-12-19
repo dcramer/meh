@@ -18,7 +18,7 @@ pub const LONGEST_PROBLEM: usize = 500;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-struct Tried {
+pub struct Tried {
     worked_ms: Option<u64>,
     failed: Option<Failed>,
 }
@@ -31,6 +31,42 @@ struct Failed {
     cause: Cause,
     #[serde(default)]
     printed: String,
+}
+
+impl Tried {
+    pub fn listed(now: u64) -> Self {
+        Self {
+            worked_ms: Some(now),
+            failed: None,
+        }
+    }
+
+    pub fn worked(&mut self, now: u64) {
+        let last = self.worked_ms.filter(|_| self.failed.is_none());
+        if last.is_none_or(|last| now.saturating_sub(last) >= STILL_NEWS_AFTER_MS) {
+            *self = Self::listed(now);
+        }
+    }
+
+    pub fn failed(&mut self, now: u64, why: &Refusal) {
+        self.failed = Some(Failed {
+            at_ms: now,
+            problem: shortened(&seen::on_one_line(&why.message), LONGEST_PROBLEM),
+            cause: why.cause,
+            printed: why.printed.clone(),
+        });
+    }
+
+    pub fn tell(&self, used: &mut ConnectorUse) {
+        used.worked_ms = self.worked_ms;
+        if let Some(failed) = &self.failed {
+            used.failed_ms = Some(failed.at_ms);
+            used.problem = Some(failed.problem.clone());
+            used.was_refused = failed.cause == Cause::NotLetIn;
+            used.lacks_its_program = failed.cause == Cause::NoProgram;
+            used.printed.clone_from(&failed.printed);
+        }
+    }
 }
 
 pub struct AllTried {
@@ -48,31 +84,15 @@ impl AllTried {
     }
 
     pub fn listed_its_tools(&self, serving: &Serving) {
-        let worked = Tried {
-            worked_ms: Some(now_ms()),
-            failed: None,
-        };
-        self.change(serving, |tried| *tried = worked);
+        self.change(serving, |tried| *tried = Tried::listed(now_ms()));
     }
 
     pub fn worked(&self, serving: &Serving) -> bool {
-        let now = now_ms();
-        self.change(serving, |tried| {
-            let last = tried.worked_ms.filter(|_| tried.failed.is_none());
-            if last.is_none_or(|last| now.saturating_sub(last) >= STILL_NEWS_AFTER_MS) {
-                (tried.worked_ms, tried.failed) = (Some(now), None);
-            }
-        })
+        self.change(serving, |tried| tried.worked(now_ms()))
     }
 
     pub fn failed(&self, serving: &Serving, why: &Refusal) -> bool {
-        let failed = Failed {
-            at_ms: now_ms(),
-            problem: shortened(&seen::on_one_line(&why.message), LONGEST_PROBLEM),
-            cause: why.cause,
-            printed: why.printed.clone(),
-        };
-        self.change(serving, |tried| tried.failed = Some(failed))
+        self.change(serving, |tried| tried.failed(now_ms(), why))
     }
 
     fn change(&self, serving: &Serving, change: impl FnOnce(&mut Tried)) -> bool {
@@ -101,16 +121,8 @@ impl AllTried {
 
     pub fn tell(&self, serving: &Serving, used: &mut ConnectorUse) {
         let kept = self.kept.lock().unwrap();
-        let Some(tried) = kept.get(&serving.key()) else {
-            return;
-        };
-        used.worked_ms = tried.worked_ms;
-        if let Some(failed) = &tried.failed {
-            used.failed_ms = Some(failed.at_ms);
-            used.problem = Some(failed.problem.clone());
-            used.was_refused = failed.cause == Cause::NotLetIn;
-            used.lacks_its_program = failed.cause == Cause::NoProgram;
-            used.printed.clone_from(&failed.printed);
+        if let Some(tried) = kept.get(&serving.key()) {
+            tried.tell(used);
         }
     }
 

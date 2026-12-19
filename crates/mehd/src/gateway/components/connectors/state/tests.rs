@@ -38,7 +38,12 @@ fn shown(index: &Index, server: McpServer) -> ConnectorState {
     };
     let mut index = index.clone();
     index.state.connectors.insert(connector(), its.clone());
-    let state = State::default();
+    let mut state = State::default();
+    let mut workers = index.workers.values();
+    let turns_away = workers.any(|info| info.connectors.used[&connector()].was_refused);
+    if let Some(service) = serving::of(&index.state, connector()).filter(|_| turns_away) {
+        state.services = serving::tests::one_that_turns_you_away(&service);
+    }
     Known::of(&index, &state).shown(connector(), &its)
 }
 

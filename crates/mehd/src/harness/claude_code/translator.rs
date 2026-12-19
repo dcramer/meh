@@ -1,6 +1,7 @@
 use super::background::Job;
 use crate::{
     adapter::{Output, retrying},
+    harness::shown,
     runner::Capabilities,
 };
 use meh_proto::{
@@ -577,7 +578,11 @@ impl Translator {
             _ => {
                 let name = name.strip_prefix("mcp__").unwrap_or(name);
                 let name = name.strip_prefix("claude_ai_").unwrap_or(name);
-                (StepKind::Other, name.replacen("__", ".", 1))
+                let subject = match name.split_once("__") {
+                    Some((server, tool)) => shown(server, tool),
+                    None => name.to_owned(),
+                };
+                (StepKind::Other, subject)
             }
         };
         Some(Step {

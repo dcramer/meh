@@ -13,16 +13,20 @@ pub fn who_is_out(view: &mut View) -> Vec<DeviceId> {
     linked
 }
 
-pub fn for_workers(view: &View) -> order::State {
-    let state = Box::new(extensions::with_files(view, view.index().state.clone()));
-    order::State { state }
+pub fn tell_settings(view: &mut View, workers: Vec<DeviceId>) {
+    let state = extensions::with_files(view, view.index().state.clone());
+    for worker in workers {
+        let mut state = Box::new(state.clone());
+        if !view.asks_for_tools(worker) {
+            connectors::without_services(&mut state);
+        }
+        view.send(worker, order::State { state });
+    }
 }
 
 pub fn settings(view: &mut View) {
-    let state = for_workers(view);
-    for worker in view.linked() {
-        view.send(worker, state.clone());
-    }
+    let linked = view.linked();
+    tell_settings(view, linked);
     view.devices().have_changed();
     skills::follow(view);
 }

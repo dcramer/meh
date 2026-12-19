@@ -90,6 +90,28 @@ pub fn stream(events: mpsc::Receiver<Event>) -> Response {
         .into_response()
 }
 
+struct Once<T>(Option<Pin<Box<T>>>);
+
+impl<T: Future<Output = String>> futures_core::Stream for Once<T> {
+    type Item = std::result::Result<Event, Infallible>;
+
+    fn poll_next(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let Some(work) = &mut self.0 else {
+            return Poll::Ready(None);
+        };
+        work.as_mut().poll(context).map(|answer| {
+            self.0 = None;
+            Some(Ok(Event::default().data(answer)))
+        })
+    }
+}
+
+pub fn once(work: impl Future<Output = String> + Send + 'static) -> Response {
+    Sse::new(Once(Some(Box::pin(work))))
+        .keep_alive(KeepAlive::new().interval(SIGN_OF_LIFE))
+        .into_response()
+}
+
 pub async fn listens<E, T, A>(
     (gateway, caller, asked): (Gateway, Caller, E),
     mut until_out: watch::Receiver<()>,

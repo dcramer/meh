@@ -59,6 +59,7 @@ pub struct ConnectorState {
     pub has_answered: bool,
     pub is_being_tried: bool,
     pub page: String,
+    pub called_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

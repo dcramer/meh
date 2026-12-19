@@ -1,0 +1,388 @@
+use super::{Net, Remote, change, remote_in, until};
+use axum::{Json, Router, http::HeaderMap, routing::post};
+use meh_link::{
+    api::{
+        Index, News,
+        connectors::{GetConnector, TryConnector},
+        mcp::AskConnector,
+    },
+    client::{Client, Stream},
+    pairing::DeviceKind,
+    shared::McpServer,
+};
+use meh_proto::{
+    event::EventKind,
+    id::{ConnectorId, ThreadId},
+};
+use mehd::{desk::Desk, gateway::changes::Op};
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+
+const PRETEND: &str = include_str!("../../data/mcp.sh");
+const KEY: &str = "ntn-secret-4f2a";
+const CONNECTORS: &str = "connectors";
+
+#[derive(Clone, Default)]
+struct Service {
+    port: u16,
+    heard: Arc<Mutex<Vec<Value>>>,
+}
+
+impl Service {
+    async fn start() -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let service = Self {
+            port: listener.local_addr().unwrap().port(),
+            ..Self::default()
+        };
+        let its = service.clone();
+        let answers = async move |headers: HeaderMap, Json(asked): Json<Value>| {
+            assert_eq!(headers["authorization"], KEY);
+            Json(its.answers(asked).await)
+        };
+        let router = Router::new().route("/mcp", post(answers));
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        service
+    }
+
+    async fn answers(&self, asked: Value) -> Value {
+        self.heard.lock().unwrap().push(asked.clone());
+        let draws = json!({"ui": {"resourceUri": "ui://chart"}});
+        let tool = |name: &str| json!({"name": name, "inputSchema": {"type": "object"}});
+        let mut chart = tool("chart");
+        chart["_meta"] = draws;
+        let address = |uri: &str| json!({"uri": uri, "name": "one"});
+        let result = match asked["method"].as_str().unwrap() {
+            "initialize" => json!({"protocolVersion": "2025-06-18",
+                "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
+                "instructions": "Ask for a board.",
+                "serverInfo": {"name": "tracker", "version": "1"}}),
+            "tools/list" => json!({"tools": [tool("find"), chart, tool("slow")]}),
+            "tools/call" if asked["params"]["name"] == "slow" => std::future::pending().await,
+            "tools/call" => json!({"content": [{"type": "text", "text": "through the gateway"},
+                {"type": "resource_link", "uri": "a://b", "name": "one"}]}),
+            "resources/list" => json!({"resources": [address("a://b")]}),
+            "resources/read" if asked["params"]["uri"] == "ui://chart" => {
+                json!({"contents": [{"uri": "ui://chart",
+                "mimeType": "text/html;profile=mcp-app", "text": "<p>A chart</p>"}]})
+            }
+            "resources/read" => {
+                json!({"contents": [{"uri": asked["params"]["uri"], "text": "its"}]})
+            }
+            "prompts/list" => json!({"prompts": [{"name": "plan"}]}),
+            "prompts/get" => json!({"messages": [{"role": "user",
+                "content": {"type": "text", "text": asked["params"]["name"]}}]}),
+            _ => json!({}),
+        };
+        json!({"jsonrpc": "2.0", "id": asked["id"], "result": result})
+    }
+
+    fn server(&self) -> McpServer {
+        let secrets = [("Authorization".to_owned(), "KEY".to_owned())];
+        McpServer::Http {
+            url: format!("http://0.0.0.0:{}/mcp", self.port),
+            secrets: secrets.into(),
+            sign_in: false,
+        }
+    }
+
+    fn times(&self, method: &str) -> usize {
+        let heard = self.heard.lock().unwrap();
+        heard.iter().filter(|it| it["method"] == method).count()
+    }
+}
+
+struct Bench {
+    remote: Remote,
+    service: Service,
+    tracker: ConnectorId,
+    news: Stream<News>,
+    index: Index,
+}
+
+impl Bench {
+    async fn new() -> Self {
+        let remote = remote_in(Net::new().await).await;
+        remote.net.works();
+        let (news, index) = remote.ready().await;
+        let service = Service::start().await;
+        let [tracker, notes] = [1, 2].map(ConnectorId::made_at);
+        let add = |id, name: &str, server| Op::Connector {
+            id,
+            name: name.to_owned(),
+            server,
+        };
+        let command = McpServer::Command {
+            command: "sh".into(),
+            args: ["-c", PRETEND, "sh", "old", "heard"]
+                .map(str::to_owned)
+                .into(),
+            secrets: vec![],
+        };
+        let both = [
+            add(tracker, "Tracker", service.server()),
+            add(notes, "Notes", command),
+        ];
+        change(&remote.app, both).await;
+        let secret = json!({"name": "KEY", "value": KEY});
+        let path = format!("/v1/connectors/{tracker}/secrets");
+        remote.app.post::<()>(&path, &secret).await.unwrap();
+        Self {
+            remote,
+            service,
+            tracker,
+            news,
+            index,
+        }
+    }
+
+    async fn ask(&self, thread: ThreadId, method: &str, params: Value) -> Result<Value, String> {
+        asks(&self.remote.desk, thread, method, params).await
+    }
+
+    async fn tools(&self, thread: ThreadId) -> Vec<String> {
+        let listed = self.ask(thread, "tools/list", json!({})).await.unwrap();
+        let tools = listed["tools"].as_array().unwrap().iter();
+        let names = tools.map(|tool| tool["name"].as_str().unwrap().to_owned());
+        names.collect()
+    }
+
+    fn notes_in(&self, thread: ThreadId) -> Vec<String> {
+        let events = self.remote.desk.worker().after(thread, 0, 100).unwrap();
+        let notes = events.into_iter().filter_map(|event| match event.kind {
+            EventKind::Note { text, .. } => Some(text),
+            _ => None,
+        });
+        notes.collect()
+    }
+}
+
+async fn asks(desk: &Desk, thread: ThreadId, method: &str, params: Value) -> Result<Value, String> {
+    let asked = desk.proxy().agent(desk, thread, CONNECTORS, method, params);
+    asked.await.map_err(|why| why.message)
+}
+
+fn call(name: &str) -> Value {
+    json!({"name": name, "arguments": {}})
+}
+
+fn text(answer: &Value) -> &str {
+    answer["content"][0]["text"].as_str().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_has_the_gateways_services_and_the_devices_commands_as_one_server() {
+    let mut bench = Bench::new().await;
+    let thread = bench.remote.start("One").await;
+    assert_eq!(bench.remote.desk.mcp_servers(thread), [CONNECTORS]);
+    let hello = bench.ask(thread, "initialize", json!({})).await.unwrap();
+    let said = "tracker_, notes_: each tool's name starts with its connector's.\n\n\
+                # Tracker\nAsk for a board.\n\n# Notes\nLook first.";
+    assert_eq!(hello["instructions"], said);
+    let names = [
+        "tracker_find",
+        "tracker_chart",
+        "tracker_slow",
+        "notes_find",
+        "notes_ask",
+        "notes_slow",
+        "notes_grow",
+    ];
+    assert_eq!(bench.tools(thread).await, names);
+
+    let found = bench.ask(thread, "tools/call", call("tracker_find")).await;
+    let found = found.unwrap();
+    assert_eq!(text(&found), "through the gateway");
+    assert_eq!(found["content"][1]["uri"], "tracker+a://b");
+    let read = json!({"uri": "tracker+a://b"});
+    let read = bench.ask(thread, "resources/read", read).await.unwrap();
+    assert_eq!(read["contents"][0]["uri"], "tracker+a://b");
+    let listed = bench.ask(thread, "resources/list", json!({})).await;
+    assert_eq!(
+        listed.unwrap()["resources"][0]["uri"],
+        "tracker+a://b",
+        "one that can't list any holds up nothing"
+    );
+    let prompts = bench.ask(thread, "prompts/list", json!({})).await.unwrap();
+    assert_eq!(prompts["prompts"][0]["name"], "tracker_plan");
+    let plan = json!({"name": "tracker_plan"});
+    let plan = bench.ask(thread, "prompts/get", plan).await.unwrap();
+    assert_eq!(plan["messages"][0]["content"]["text"], "plan");
+    let here = bench.ask(thread, "tools/call", call("notes_find")).await;
+    assert_eq!(text(&here.unwrap()), "found, the old way");
+
+    let id = bench.tracker;
+    let is_counted = |index: &Index| {
+        index
+            .connectors
+            .get(&id)
+            .is_some_and(|it| it.called_ms.is_some())
+    };
+    until(&mut bench.news, &mut bench.index, is_counted).await;
+    let page = bench.remote.app.ask(GetConnector { connector: id }).await;
+    let page = page.unwrap();
+    assert_eq!((page.calls_this_week, page.devices.len()), (1, 0));
+    assert_eq!(page.tools, ["find", "chart", "slow"]);
+    let written = std::process::Command::new("grep")
+        .args(["-rla", KEY])
+        .arg(bench.remote.net.dir.join("gpu-01"))
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&written.stdout), "");
+    assert!(
+        bench
+            .remote
+            .desk
+            .mcp_server(thread, &mehd::desk::At::called("Tracker"))
+            .unwrap()
+            .secrets
+            .is_empty()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_a_service_shows_goes_on_asking_that_service() {
+    let bench = Bench::new().await;
+    let thread = bench.remote.start("One").await;
+    let shown = bench.ask(thread, "tools/call", call("tracker_chart")).await;
+    shown.unwrap();
+    let desk = &bench.remote.desk;
+    let events = desk.worker().after(thread, 0, 100).unwrap();
+    let mut shown = events.iter();
+    let shown = shown.find(|event| matches!(event.kind, EventKind::Shown { .. }));
+    let at = (shown.expect("it's shown").seq, 0);
+    let asks = desk
+        .proxy()
+        .app(desk, thread, at, "tools/call", call("find"), None);
+    assert_eq!(text(&asks.await.unwrap()), "through the gateway");
+    let gone = Op::ConnectorGone { id: bench.tracker };
+    change(&bench.remote.app, [gone]).await;
+    let refused = async || {
+        let asks = desk
+            .proxy()
+            .app(desk, thread, at, "tools/call", call("find"), None);
+        asks.await.is_err()
+    };
+    meh_testing::until(refused, |is_refused| *is_refused).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_keeps_the_connectors_it_began_with_and_one_thats_removed_fails() {
+    let mut bench = Bench::new().await;
+    let thread = bench.remote.start("One").await;
+    let before = bench.tools(thread).await;
+    let gone = Op::ConnectorGone { id: bench.tracker };
+    let another = Op::Connector {
+        id: ConnectorId::made_at(9),
+        name: "Tracker".into(),
+        server: bench.service.server(),
+    };
+    change(&bench.remote.app, [gone, another]).await;
+    let has_heard = async || bench.remote.desk.state().connectors.len();
+    let id = bench.tracker;
+    until(&mut bench.news, &mut bench.index, |index| {
+        !index.state.connectors.contains_key(&id)
+    })
+    .await;
+    meh_testing::until(has_heard, |all| *all == 2).await;
+    let called = bench.service.times("tools/call");
+    for _ in 0..2 {
+        let refused = bench.ask(thread, "tools/call", call("tracker_find")).await;
+        let refused = refused.unwrap_err();
+        assert!(refused.contains("it was removed or changed"), "{refused}");
+    }
+    assert_eq!(bench.service.times("tools/call"), called);
+    assert_eq!(bench.tools(thread).await, before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_only_has_what_its_project_has() {
+    let bench = Bench::new().await;
+    let thread = bench.remote.start("One").await;
+    let work = || Some("Work".to_owned());
+    let (id, group) = (bench.tracker, work());
+    change(&bench.remote.app, [Op::ConnectorGroup { id, group }]).await;
+    let desk = &bench.remote.desk;
+    let names = async || {
+        let all = desk.servers(thread).into_iter().map(|its| its.name);
+        all.collect::<Vec<_>>()
+    };
+    meh_testing::until(names, |all| *all == ["Notes"]).await;
+    let names = bench.tools(thread).await;
+    assert!(names.iter().all(|it| it.starts_with("notes_")), "{names:?}");
+    assert!(bench.notes_in(thread).is_empty());
+    let refused = bench.ask(thread, "tools/call", call("tracker_find")).await;
+    assert_eq!(refused.unwrap_err(), "there's no tool called tracker_find");
+    assert_eq!(bench.service.times("tools/call"), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_a_call_ends_it_at_the_service() {
+    let bench = Bench::new().await;
+    let thread = bench.remote.start("One").await;
+    bench.tools(thread).await;
+    let desk = bench.remote.desk.clone();
+    let slow =
+        tokio::spawn(async move { asks(&desk, thread, "tools/call", call("tracker_slow")).await });
+    let times = |method: &'static str| {
+        let service = bench.service.clone();
+        async move || service.times(method)
+    };
+    meh_testing::until(times("tools/call"), |times| *times == 1).await;
+    slow.abort();
+    let given_up = times("notifications/cancelled");
+    meh_testing::until(given_up, |times| *times == 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_service_is_tried_by_the_gateway_and_a_command_on_each_device() {
+    let mut bench = Bench::new().await;
+    let connector = bench.tracker;
+    let its = bench.remote.app.ask(TryConnector { connector }).await;
+    let its = its.unwrap();
+    assert!(its.has_answered && its.trouble.is_empty() && !its.is_being_tried);
+    let described = |index: &Index| index.connector_tools.contains_key(&connector);
+    until(&mut bench.news, &mut bench.index, described).await;
+    let on_devices = bench.index.workers.values();
+    let mut on_devices = on_devices.map(|info| &info.connectors.used);
+    assert!(on_devices.all(|used| !used.contains_key(&connector)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_has_to_update_misses_the_services_and_another_only_asks_for_its_own_threads()
+{
+    let bench = Bench::new().await;
+    let thread = bench.remote.start("One").await;
+    let old = bench.remote.net.join("old-01", DeviceKind::Computer).await;
+    let given = async |path: &str| {
+        let mut orders = old.stream::<Value>(path).await.unwrap();
+        loop {
+            let order = orders.next().await.unwrap();
+            if order["what"] == "state" {
+                return order["state"]["connectors"].clone();
+            }
+        }
+    };
+    let names = |connectors: Value| {
+        let all = connectors.as_object().unwrap().values().cloned();
+        all.map(|its| its["name"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(given("/link/orders").await), ["Notes"]);
+    let updated = "/link/orders?asks_for_tools=true";
+    assert_eq!(names(given(updated).await), ["Tracker", "Notes"]);
+
+    let its = bench.remote.desk.servers(thread);
+    let connector = its[0].leads();
+    let path = AskConnector { thread, connector }.path();
+    let asked = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+    let asked = serde_json::to_vec(&asked).unwrap();
+    let answers = async |device: &Client| {
+        let answered = device.message(&path, asked.clone()).await.unwrap();
+        answered.text().await.unwrap()
+    };
+    let refused = answers(&old).await;
+    assert!(refused.contains("\"error\""), "{refused}");
+    let its_own = answers(&bench.remote.client).await;
+    assert!(its_own.contains("\"find\""), "{its_own}");
+}

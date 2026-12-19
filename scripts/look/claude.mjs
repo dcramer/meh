@@ -73,7 +73,7 @@ const tells = new Set();
 let made = 0;
 let turns = 0;
 
-const connector = (run, name, tool, args) =>
+const server = (run, name, tool, args) =>
   new Promise((resolve, reject) => {
     const { MEH_SOCKET, MEH_KEY } = doors.get(run);
     const params = { name, method: 'tools/call', params: { name: tool, arguments: args } };
@@ -336,14 +336,14 @@ async function turn(run, words, handover) {
     }
     if (what === 'browser') {
       if (/\bshut\b/.test(words)) {
-        await connector(run, 'browser', 'browser_tabs', { action: 'close', index: 0 });
+        await server(run, 'browser', 'browser_tabs', { action: 'close', index: 0 });
         await say('I closed the first page.');
         return end();
       }
-      await connector(run, 'browser', 'browser_navigate', { url: `${await site()}sign-in` });
+      await server(run, 'browser', 'browser_navigate', { url: `${await site()}sign-in` });
       if (/\btwo\b/.test(words)) {
-        await connector(run, 'browser', 'browser_tabs', { action: 'new' });
-        await connector(run, 'browser', 'browser_navigate', { url: await site() });
+        await server(run, 'browser', 'browser_tabs', { action: 'new' });
+        await server(run, 'browser', 'browser_navigate', { url: await site() });
       }
       await say('The page is open. Sign in there, and I will carry on.');
       return end();
@@ -351,19 +351,21 @@ async function turn(run, words, handover) {
     if (what === 'tools') {
       const names = given.get(run);
       const started = `I started with ${names.length ? names.join(', ') : 'no servers but meh'}.`;
-      const called = /\bcall\b/.test(words) && (await connector(run, 'covered', 'covered', {}));
+      const called = /\bcall\b/.test(words) && (await server(run, 'covered', 'covered', {}));
       await say(called ? `${started}\n\n\`\`\`\n${called}\n\`\`\`` : started);
       return end();
     }
     if (what === 'connector') {
       const times = Number(words.match(/\d+/)?.[0] ?? 0);
-      if (!times) await connector(run, 'tickets', 'show_ticket', { number: '12' });
+      const of = words.match(/\bof (\w+)/)?.[1] ?? 'tickets';
+      const calls = (name, args) => server(run, 'connectors', `${of}_${name}`, args);
+      if (!times) await calls('show_ticket', { number: '12' });
       for (let at = 1; at <= times; at++) {
-        if (at % 6 === 2) await connector(run, 'tickets', 'close_ticket', { number: `${at}`, reason: 'No' });
-        else if (at % 6 === 5) await connector(run, 'tickets', 'make_ticket', { title: 'Safari', body: 'It fails' });
-        else await connector(run, 'tickets', 'find_tickets', { text: 'Safari' });
+        if (at % 6 === 2) await calls('close_ticket', { number: `${at}`, reason: 'No' });
+        else if (at % 6 === 5) await calls('make_ticket', { title: 'Safari', body: 'It fails' });
+        else await calls('find_tickets', { text: 'Safari' });
       }
-      if (times) await say(`I called tickets ${times} times.`);
+      if (times) await say(`I called ${of} ${times} times.`);
       return end();
     }
     if (what === 'escape') {

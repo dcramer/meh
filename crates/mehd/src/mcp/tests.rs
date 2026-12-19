@@ -134,6 +134,7 @@ impl Site {
 
     async fn connect(&self, known: Option<Era>) -> Result<Client, Refusal> {
         let place = Place::Web(Address {
+            room: None,
             url: self.url.clone(),
             secrets: [("X-Key".to_owned(), "hush".to_owned())].into(),
             token: None,

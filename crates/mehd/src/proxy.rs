@@ -1,22 +1,29 @@
 use crate::{
-    connectors::{Learned, Serving, Source},
+    connectors::{
+        Learned, Serving, Source,
+        calling::{Calling, LOOK_IN_SETTINGS},
+    },
     desk::Desk,
     desk::extensions::FOR,
     log_error,
-    mcp::{self, Answer, Cause, Client, Hidden, Place, Refusal, Run, Words},
+    mcp::{self, Answer, Cause, Client, Hidden, Listed, Place, Refusal, Run, Words},
     processes, rpc,
     screens::{Listening, SCREEN},
     search_path,
     words::say,
 };
-use calls::{Calling, LOOK_IN_SETTINGS};
 use checks::Checks;
-use meh_link::{api::ConnectorUse, seen, shared::McpServer};
+use meh_link::{
+    api::{ConnectorUse, calls::Call},
+    seen,
+    shared::McpServer,
+};
 use meh_proto::{
     content::{Block, Data},
     event::EventKind,
     id::{DeviceId, ThreadId},
 };
+use reach::Reach;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -35,13 +42,51 @@ use tracing::Instrument;
 
 mod agents_side;
 mod as_objects;
-mod calls;
 mod checks;
+mod instructions;
+mod names;
+mod reach;
+mod together;
 
 pub use crate::mcp::same_place_only;
+pub use together::CONNECTORS;
 
 const LOOKING_AGAIN: Duration = Duration::from_secs(5);
 const LARGEST_PAGE: usize = 8 * 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct At {
+    pub name: String,
+    pub leads: Option<String>,
+}
+
+impl At {
+    pub fn called(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            leads: None,
+        }
+    }
+
+    pub fn of(serving: &Serving) -> Self {
+        let is_one_of_several = !matches!(serving.source, Source::Extension { .. });
+        Self {
+            name: serving.name.clone(),
+            leads: is_one_of_several.then(|| serving.leads()),
+        }
+    }
+
+    pub fn is(&self, serving: &Serving) -> bool {
+        match &self.leads {
+            Some(leads) => serving.leads() == *leads,
+            None => serving.name == self.name,
+        }
+    }
+
+    fn leads(&self) -> &str {
+        self.leads.as_deref().unwrap_or(&self.name)
+    }
+}
 
 #[derive(Clone)]
 pub struct Setup {
@@ -94,6 +139,7 @@ impl Setup {
                     secrets: self.secrets.clone(),
                     token: self.token.clone(),
                     settings: self.serving.settings(),
+                    room: None,
                 };
                 (Place::Web(address), None)
             }
@@ -148,6 +194,7 @@ pub struct Proxy {
     said: Mutex<HashMap<(ThreadId, String), String>>,
     locked_out: Mutex<HashSet<(ThreadId, String)>>,
     shown: Mutex<HashMap<(ThreadId, String), Arc<Shown>>>,
+    together: Mutex<HashMap<ThreadId, together::Started>>,
     looking: Mutex<Vec<(ThreadId, AbortHandle)>>,
     checks: Checks,
 }
@@ -160,7 +207,7 @@ struct Shown {
 
 struct Server {
     serving: Serving,
-    client: Client,
+    reach: Reach,
     words: Words,
     pages: tokio::sync::Mutex<HashMap<String, Page>>,
     was_used: AtomicBool,
@@ -182,42 +229,47 @@ pub fn plain_name(name: &str) -> String {
         }
     };
     let name: String = name.chars().map(plain).collect();
-    if name == "meh" {
-        "meh-server".into()
-    } else {
-        name
+    match &*name {
+        "meh" | CONNECTORS => format!("{name}-server"),
+        _ => name,
     }
 }
 
 impl Proxy {
-    async fn server(
+    async fn server(&self, desk: &Desk, thread: ThreadId, at: &At) -> Result<Arc<Server>, Refusal> {
+        let looked = desk.look_at_what_is_tried(thread).await;
+        log_error("couldn't look at what's being tried", looked);
+        let started = match desk.mcp_server(thread, at) {
+            Ok(setup) => self.start(desk, thread, setup).await,
+            Err(error) => Err(error.into()),
+        };
+        match started {
+            Ok(server) => {
+                let told = (thread, at.name.clone());
+                self.said.lock().unwrap().remove(&told);
+                Ok(server)
+            }
+            Err(why) => Err(self.didnt_start(desk, thread, &at.name, &why).await),
+        }
+    }
+
+    async fn didnt_start(
         &self,
         desk: &Desk,
         thread: ThreadId,
         name: &str,
-    ) -> Result<Arc<Server>, String> {
-        let looked = desk.look_at_what_is_tried(thread).await;
-        log_error("couldn't look at what's being tried", looked);
-        let started = match desk.mcp_server(thread, name) {
-            Ok(setup) => self.start(desk, thread, setup).await.map_err(String::from),
-            Err(error) => Err(error),
-        };
+        why: &Refusal,
+    ) -> Refusal {
+        let start = format!("{name} didn't start: ");
+        let why = why.message.strip_prefix(&start).unwrap_or(&why.message);
+        let error = format!("{start}{why}");
         let told = (thread, name.to_owned());
-        match started {
-            Ok(server) => {
-                self.said.lock().unwrap().remove(&told);
-                Ok(server)
-            }
-            Err(error) => {
-                let error = format!("{name} didn't start: {error}");
-                let before = self.said.lock().unwrap().insert(told, error.clone());
-                if before.as_ref() != Some(&error) {
-                    let text = format!("{}.", seen::on_one_line(&error));
-                    let _ = desk.worker().record(thread, EventKind::note(text)).await;
-                }
-                Err(error)
-            }
+        let before = self.said.lock().unwrap().insert(told, error.clone());
+        if before.as_ref() != Some(&error) {
+            let text = format!("{}.", seen::on_one_line(&error));
+            let _ = desk.worker().record(thread, EventKind::note(text)).await;
         }
+        error.into()
     }
 
     async fn start(
@@ -235,15 +287,15 @@ impl Proxy {
         }
         if let Some((was, server)) = slot.as_ref()
             && was.still_fits(&setup)
-            && !server.client.is_closed()
+            && !server.reach.is_closed()
         {
-            server.client.use_token(setup.token);
+            server.reach.use_token(setup.token);
             return Ok(server.clone());
         }
         if let Some((_, before)) = slot.take() {
             let is_unused = Arc::strong_count(&before) == 1;
-            if is_unused || is_an_extension || before.client.is_closed() {
-                before.client.end().await;
+            if is_unused || is_an_extension || before.reach.is_closed() {
+                before.reach.end().await;
             }
         }
         let run = setup.run();
@@ -257,26 +309,26 @@ impl Proxy {
         let slot = self.slots.lock().unwrap().get(&key)?.clone();
         let slot = slot.try_lock().ok()?;
         let (was, server) = slot.as_ref()?;
-        (was.still_fits(setup) && !server.client.is_closed()).then(|| server.clone())
+        (was.still_fits(setup) && !server.reach.is_closed()).then(|| server.clone())
     }
 
-    fn known(&self, desk: &Desk, thread: ThreadId, name: &str) -> Option<(Learned, bool)> {
-        let setup = desk.mcp_server(thread, name).ok()?;
+    fn known(&self, desk: &Desk, thread: ThreadId, at: &At) -> Option<(Learned, bool)> {
+        let setup = desk.mcp_server(thread, at).ok()?;
         let learned = desk.connectors().learned(&setup.serving)?;
         let changed = self
             .running(&setup, thread)
-            .is_some_and(|server| server.client.tools_changed());
+            .is_some_and(|server| server.reach.tools_changed());
         let never_changes = matches!(setup.serving.source, Source::Extension { .. });
         let is_old = learned.is_old() || desk.connectors().has_to_describe(&setup.serving);
         let is_current = !changed && (never_changes || !is_old);
         Some((learned, is_current))
     }
 
-    async fn look_up(desk: Desk, thread: ThreadId, name: String) -> Result<Learned, String> {
-        let server = desk.proxy().server(&desk, thread, &name).await?;
-        let learned = server.learn(&desk).await;
+    async fn look_up(desk: Desk, thread: ThreadId, at: At) -> Result<Learned, Refusal> {
+        let server = desk.proxy().server(&desk, thread, &at).await?;
+        let learned = server.learn(&desk, thread).await;
         desk.proxy().end_if_unused(thread, server).await;
-        Ok(learned?)
+        learned
     }
 
     async fn end_if_unused(&self, thread: ThreadId, server: Arc<Server>) {
@@ -290,35 +342,35 @@ impl Proxy {
         let was_used = server.was_used.load(Ordering::Relaxed);
         if slot.as_ref().is_some_and(is_it) && only_ours_and_its && !was_used {
             *slot = None;
-            server.client.end().await;
+            server.reach.end().await;
         }
     }
 
-    async fn learned(&self, desk: &Desk, thread: ThreadId, name: &str) -> Result<Learned, String> {
-        let known = self.known(desk, thread, name);
+    async fn learned(&self, desk: &Desk, thread: ThreadId, at: &At) -> Result<Learned, Refusal> {
+        let known = self.known(desk, thread, at);
         if let Some((learned, true)) = known {
             return Ok(learned);
         }
-        let looking = Self::look_up(desk.clone(), thread, name.to_owned());
+        let looking = Self::look_up(desk.clone(), thread, at.clone());
         let carries_on_without_us = tokio::spawn(looking.in_current_span());
         self.stop_looking(|_, looking| looking.is_finished());
         let handle = carries_on_without_us.abort_handle();
         self.looking.lock().unwrap().push((thread, handle));
         let Some((learned, _)) = known else {
             let looked = carries_on_without_us.await;
-            return looked.map_err(|_| "it was stopped".to_owned())?;
+            return looked.map_err(|_| Refusal::from("it was stopped"))?;
         };
         let looked = timeout(LOOKING_AGAIN, carries_on_without_us).await;
         let looked = looked.ok().and_then(Result::ok).and_then(Result::ok);
         Ok(looked.unwrap_or(learned))
     }
 
-    async fn shown(&self, desk: &Desk, thread: ThreadId, name: &str) -> Result<Arc<Shown>, String> {
-        let key = (thread, name.to_owned());
+    async fn shown(&self, desk: &Desk, thread: ThreadId, at: &At) -> Result<Arc<Shown>, Refusal> {
+        let key = (thread, at.name.clone());
         if let Some(shown) = self.shown.lock().unwrap().get(&key) {
             return Ok(shown.clone());
         }
-        let Learned { hello, tools, .. } = self.learned(desk, thread, name).await?;
+        let Learned { hello, tools, .. } = self.learned(desk, thread, at).await?;
         let tools = tools.iter().map(as_objects::tool).collect();
         let new = Shown { hello, tools };
         let mut shown = self.shown.lock().unwrap();
@@ -328,6 +380,7 @@ impl Proxy {
     }
 
     pub fn agent_starts(&self, thread: ThreadId) {
+        self.together.lock().unwrap().remove(&thread);
         self.shown
             .lock()
             .unwrap()
@@ -378,7 +431,7 @@ impl Proxy {
                 let still_serves =
                     |(setup, _): &mut (Setup, _)| desk.serves(thread, &setup.serving);
                 if let Some((_, server)) = slot.take_if(|held| !still_serves(held)) {
-                    server.client.end().await;
+                    server.reach.end().await;
                 }
             });
         }
@@ -395,7 +448,7 @@ impl Proxy {
             if let Ok(mut slot) = slot.try_lock_owned()
                 && let Some((_, server)) = slot.take()
             {
-                ending.spawn(async move { server.client.end().await });
+                ending.spawn(async move { server.reach.end().await });
             }
         }
         ending.join_all().await;
@@ -405,19 +458,20 @@ impl Proxy {
         &self,
         desk: &Desk,
         thread: ThreadId,
-        name: &str,
+        at: &At,
         method: &str,
         params: Value,
     ) -> Answer {
         let params = agents_side::without_its_protocol(params);
-        let server = self.server(desk, thread, name).await?;
+        let server = self.server(desk, thread, at).await?;
         server.was_used.store(true, Ordering::Relaxed);
-        let first = server.client.request(method, params.clone()).await;
-        if first.is_ok() || !server.client.should_greet_again() {
+        let asked = server.reach.request(thread, at, method, params.clone());
+        let first = asked.await;
+        if first.is_ok() || !server.reach.should_greet_again() {
             return server.heard(desk, first);
         }
-        let server = self.server(desk, thread, name).await?;
-        let second = server.client.request(method, params).await;
+        let server = self.server(desk, thread, at).await?;
+        let second = server.reach.request(thread, at, method, params).await;
         server.heard(desk, second)
     }
 
@@ -430,30 +484,31 @@ impl Proxy {
         params: Value,
     ) -> Answer {
         mcp::check(&params)?;
+        if name == CONNECTORS {
+            return self.connectors(desk, thread, method, params).await;
+        }
+        let at = &At::called(name);
+        let serving = desk.serves_as(thread, at);
+        if serving.is_some_and(|its| At::of(&its).leads.is_some()) {
+            return Err(format!("{name} is one of the {CONNECTORS}").into());
+        }
         match method {
             "initialize" => {
-                let shown = self.shown(desk, thread, name).await?;
+                let shown = self.shown(desk, thread, at).await?;
                 Ok(agents_side::greeting(&params, &shown.hello, name))
             }
             "ping" => Ok(json!({})),
             "tools/list" => {
-                let shown = self.shown(desk, thread, name).await?;
+                let shown = self.shown(desk, thread, at).await?;
                 let tools = shown.tools.iter().filter(|tool| is_for(tool, "model"));
                 let tools: Vec<_> = tools.collect();
                 Ok(json!({"tools": tools}))
             }
-            "tools/call" => {
-                let answer = self.call_tool(desk, thread, name, params).await;
-                self.tell_if_locked_out(desk, thread, name, &answer).await;
-                answer
+            "tools/call" => self.call_tool(desk, thread, at, params, None).await,
+            method if mcp::is_passed_on(method) => {
+                self.request(desk, thread, at, method, params).await
             }
-            method if agents_side::is_passed_on(method) => {
-                self.request(desk, thread, name, method, params).await
-            }
-            _ => Err(Refusal {
-                code: rpc::NO_METHOD,
-                ..Refusal::from(format!("meh doesn't support {method}"))
-            }),
+            _ => Err(unsupported(method)),
         }
     }
 
@@ -470,14 +525,33 @@ impl Proxy {
         }
     }
 
-    async fn call_tool(&self, desk: &Desk, thread: ThreadId, name: &str, params: Value) -> Answer {
-        let mut calling = Calling::begins(desk, thread, name, &params);
+    async fn call_tool(
+        &self,
+        desk: &Desk,
+        thread: ThreadId,
+        at: &At,
+        params: Value,
+        tool: Option<&Value>,
+    ) -> Answer {
+        let serving = desk.serves_as(thread, at);
+        let serving = serving.filter(|its| !its.is_a_service());
+        let connector = serving.and_then(|its| Some((its.connector_id()?, its)));
+        let mut calling = connector.map(|(id, serving)| {
+            let keeps = move |call: &Call| {
+                desk.connectors().called(id, call);
+                desk.tell_connectors();
+            };
+            Calling::begins(thread, &params, desk.hidden_for(&serving), keeps)
+        });
+        let hides = calling.as_mut().map(|its| &mut its.hidden);
         let answer = self
-            .calls_tool(desk, thread, name, params, calling.as_mut())
+            .calls_tool(desk, thread, at, params, (tool, hides))
             .await;
         if let Some(calling) = calling {
             calling.ends(&answer);
         }
+        self.tell_if_locked_out(desk, thread, &at.name, &answer)
+            .await;
         answer
     }
 
@@ -485,26 +559,25 @@ impl Proxy {
         &self,
         desk: &Desk,
         thread: ThreadId,
-        name: &str,
+        at: &At,
         params: Value,
-        calling: Option<&mut Calling<'_>>,
+        (tool, hides): (Option<&Value>, Option<&mut Hidden>),
     ) -> Answer {
-        let server = self.server(desk, thread, name).await?;
-        if let Some(calling) = calling {
-            calling.its_server_hides = Some(server.words.hidden().clone());
+        let server = self.server(desk, thread, at).await?;
+        if let Some(hides) = hides {
+            *hides = server.words.hidden().clone();
         }
-        let tool = server.tool(desk, &params, "model").await;
-        let tool = tool.map_err(|refusal| Refusal {
-            code: rpc::INTERNAL,
-            ..refusal
-        })?;
+        let tool = match tool {
+            Some(tool) => tool.clone(),
+            None => server.tool(desk, thread, &params, "model").await?,
+        };
         let result = self
-            .request(desk, thread, name, "tools/call", params.clone())
+            .request(desk, thread, at, "tools/call", params.clone())
             .await;
         let mut result = as_objects::result(result?, &tool);
         let page = page_of(&tool).filter(|_| result["isError"] != true);
         if let Some(uri) = page {
-            match show(desk, thread, name, &server, uri, &params, &result).await {
+            match show(desk, thread, at, &server, uri, &params, &result).await {
                 Ok(())
                     if result["content"]
                         .as_array()
@@ -517,7 +590,7 @@ impl Proxy {
                 Ok(()) => {}
                 Err(error) => {
                     let error = seen::on_one_line(&error);
-                    let text = format!("Couldn't show {name}'s app: {error}");
+                    let text = format!("Couldn't show {}'s app: {error}", at.name);
                     let _ = desk.worker().record(thread, EventKind::note(text)).await;
                 }
             }
@@ -547,20 +620,26 @@ impl Proxy {
                 EventKind::Shown { content, .. } => content.into_iter().nth(index),
                 _ => None,
             });
-        let Some(Block::App { server: name, .. }) = block else {
+        let Some(Block::App {
+            server: name,
+            leads,
+            ..
+        }) = block
+        else {
             return Err("there's no app there".to_owned());
         };
+        let at = &At { name, leads };
         if worker.summary(thread).map_err(say)?.archived.is_some() {
             return Err("this thread is archived. Restore it to use its apps".to_owned());
         }
         match method {
             "tools/call" => {
-                let server = self.server(desk, thread, &name).await?;
-                let tool = server.tool(desk, &params, "app").await?;
-                let result = self.request(desk, thread, &name, method, params).await?;
+                let server = self.server(desk, thread, at).await?;
+                let tool = server.tool(desk, thread, &params, "app").await?;
+                let result = self.request(desk, thread, at, method, params).await?;
                 Ok(as_objects::result(result, &tool))
             }
-            "resources/read" => Ok(self.request(desk, thread, &name, method, params).await?),
+            "resources/read" => Ok(self.request(desk, thread, at, method, params).await?),
             "ui/message" => {
                 let text = texts(&params["content"]);
                 if text.is_empty() {
@@ -580,9 +659,9 @@ impl Proxy {
                 {
                     text = format!("{text}\n{value}").trim().to_owned();
                 }
-                let from = format!("{name}/{seq}/{index}");
+                let from = format!("{}/{seq}/{index}", at.name);
                 worker
-                    .set_context(thread, from, name, text)
+                    .set_context(thread, from, at.name.clone(), text)
                     .await
                     .map_err(say)?;
                 Ok(json!({}))
@@ -595,16 +674,17 @@ impl Proxy {
 async fn show(
     desk: &Desk,
     thread: ThreadId,
-    name: &str,
+    at: &At,
     server: &Server,
     uri: &str,
     params: &Value,
     result: &Value,
 ) -> Result<(), String> {
-    let Page { html, domains } = server.page(desk, uri).await?;
+    let Page { html, domains } = server.page(desk, thread, at, uri).await?;
     let (uri, input, result) = (uri.to_owned(), params["arguments"].clone(), result.clone());
     let app = Block::App {
-        server: name.to_owned(),
+        server: at.name.clone(),
+        leads: at.leads.clone(),
         uri,
         html: Data::Text(html),
         domains,
@@ -613,12 +693,19 @@ async fn show(
     };
     let shown = EventKind::Shown {
         content: vec![app],
-        by: name.to_owned(),
+        by: at.name.clone(),
     };
     desk.worker()
         .record(thread, shown)
         .await
         .map_err(|error| error.to_string())
+}
+
+fn unsupported(method: &str) -> Refusal {
+    Refusal {
+        code: rpc::NO_METHOD,
+        ..format!("meh doesn't support {method}").into()
+    }
 }
 
 fn texts(content: &Value) -> String {
@@ -686,6 +773,12 @@ impl Server {
         setup: &Setup,
         run: &Run,
     ) -> Result<Self, Refusal> {
+        if setup.serving.is_a_service() {
+            let way = desk
+                .way()
+                .ok_or("this device isn't connected to your gateway")?;
+            return Ok(Self::at(setup, Reach::Gateways(way), run, None));
+        }
         let known = desk.connectors().era(&setup.serving);
         let started = async {
             let hidden = run.words.hidden();
@@ -697,29 +790,32 @@ impl Server {
         let started = started.await;
         let (client, screen) = started.map_err(|why| didnt_work(desk, &setup.serving, why))?;
         desk.connectors().speaks(&setup.serving, client.era());
-        Ok(Self {
+        Ok(Self::at(setup, Reach::Ours(Box::new(client)), run, screen))
+    }
+
+    fn at(setup: &Setup, reach: Reach, run: &Run, screen: Option<Listening>) -> Self {
+        Self {
             serving: setup.serving.clone(),
-            client,
+            reach,
             words: run.words.clone(),
             pages: Default::default(),
             was_used: AtomicBool::new(false),
             _screen: screen,
-        })
+        }
     }
 
     fn heard(&self, desk: &Desk, answer: Answer) -> Answer {
-        let it_works = match &answer {
-            Ok(_) => true,
-            Err(why) => match why.cause {
-                Cause::Answered => true,
-                Cause::NotLetIn | Cause::NoProgram | Cause::Down => {
-                    return answer.map_err(|why| self.didnt_work(desk, why));
-                }
-                Cause::Ended | Cause::Other => false,
-            },
+        if self.serving.is_a_service() {
+            return answer;
+        }
+        let works = match &answer {
+            Ok(_) => Some(true),
+            Err(why) => why.cause.says_it_works(),
         };
-        if it_works && desk.connectors().worked(&self.serving) {
-            desk.tell_connectors();
+        match works {
+            Some(true) if desk.connectors().worked(&self.serving) => desk.tell_connectors(),
+            Some(false) => return answer.map_err(|why| self.didnt_work(desk, why)),
+            _ => {}
         }
         answer
     }
@@ -728,12 +824,24 @@ impl Server {
         didnt_work(desk, &self.serving, why)
     }
 
-    async fn learn(&self, desk: &Desk) -> Result<Learned, Refusal> {
-        let listed = timeout(checks::LONGEST, self.client.list_tools()).await;
+    async fn learn(&self, desk: &Desk, thread: ThreadId) -> Result<Learned, Refusal> {
+        let client = match &self.reach {
+            Reach::Ours(client) => client,
+            Reach::Gateways(way) => {
+                let (hello, tools) = reach::learn(way, thread, &At::of(&self.serving)).await?;
+                let fresh_for_ms = None;
+                let listed = Listed {
+                    tools,
+                    fresh_for_ms,
+                };
+                return Ok(Learned::new(&self.serving, &hello, listed));
+            }
+        };
+        let listed = timeout(checks::LONGEST, client.list_tools()).await;
         let too_long = |_| Err(Refusal::took_too_long(self.words.so_far()));
         let listed = listed.unwrap_or_else(too_long);
         let listed = listed.map_err(|why| self.didnt_work(desk, why))?;
-        let hello = self.client.hello();
+        let hello = client.hello();
         let learned = desk
             .connectors()
             .learn(&self.serving, hello, listed, self.words.hidden());
@@ -741,15 +849,21 @@ impl Server {
         Ok(learned)
     }
 
-    async fn tool(&self, desk: &Desk, params: &Value, whom: &str) -> Result<Value, Refusal> {
+    async fn tool(
+        &self,
+        desk: &Desk,
+        thread: ThreadId,
+        params: &Value,
+        whom: &str,
+    ) -> Result<Value, Refusal> {
         let named = |tools: Vec<Value>| {
             let mut tools = tools.into_iter();
             tools.find(|tool| tool["name"] == params["name"])
         };
-        let known = self.client.known_tools().and_then(named);
+        let known = self.reach.known_tools().and_then(named);
         let found = match known {
             Some(tool) => Some(tool),
-            None => named(self.learn(desk).await?.tools),
+            None => named(self.learn(desk, thread).await?.tools),
         };
         found.filter(|tool| is_for(tool, whom)).ok_or_else(|| {
             let name = params["name"].as_str().unwrap_or("that");
@@ -757,13 +871,20 @@ impl Server {
         })
     }
 
-    async fn page(&self, desk: &Desk, uri: &str) -> Result<Page, String> {
+    async fn page(
+        &self,
+        desk: &Desk,
+        thread: ThreadId,
+        at: &At,
+        uri: &str,
+    ) -> Result<Page, String> {
         let mut pages = self.pages.lock().await;
         if let Some(page) = pages.get(uri) {
             return Ok(page.clone());
         }
         let asked = json!({"uri": uri});
-        let answer = self.client.request("resources/read", asked).await;
+        let asked = self.reach.request(thread, at, "resources/read", asked);
+        let answer = asked.await;
         let page = read_page(&self.heard(desk, answer)?)?;
         pages.insert(uri.to_owned(), page.clone());
         Ok(page)

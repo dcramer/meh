@@ -1,19 +1,7 @@
 use serde_json::{Map, Value, json};
 
 const AGENTS_MAY_SPEAK: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const PASSED_ON: [&str; 6] = [
-    "resources/list",
-    "resources/templates/list",
-    "resources/read",
-    "prompts/list",
-    "prompts/get",
-    "completion/complete",
-];
 const OF_THE_PROTOCOL: &str = "io.modelcontextprotocol/";
-
-pub fn is_passed_on(method: &str) -> bool {
-    PASSED_ON.contains(&method)
-}
 
 pub fn greeting(asked: &Value, hello: &Value, name: &str) -> Value {
     let wanted = asked["protocolVersion"].as_str();

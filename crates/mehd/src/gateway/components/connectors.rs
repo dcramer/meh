@@ -3,8 +3,10 @@ pub mod icons;
 mod keys;
 mod known;
 mod offers;
+mod older;
 mod requests;
 mod servers;
+mod serving;
 mod sign_ins;
 mod state;
 mod store;
@@ -18,13 +20,15 @@ use meh_proto::id::{ConnectorId, DeviceId};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in crate::gateway) use keys::KEY;
+pub use older::without_services;
 pub use requests::routes;
 pub use servers::as_sent;
+pub use serving::{ask, serve};
 pub use sign_ins::{
     Error as SignInError, finish, keep_unsaved, renew_now, sign_out, start, to_lend,
 };
-pub use state::{cleaned, show_each};
-pub use store::TOOLS;
+pub use state::{cleaned, how_it_did, show_each};
+pub use store::{SERVICES, TOOLS};
 pub use trying::try_now;
 
 const MOST_BYTES: usize = 2 * 1024 * 1024;
@@ -38,6 +42,7 @@ pub struct State {
     pub(in crate::gateway) keys: keys::Keys,
     sign_ins: sign_ins::SignIns,
     icons: icons::Icons,
+    services: serving::Services,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -57,6 +62,7 @@ pub fn load(tx: &Tx, web: icons::Web) -> Result<State> {
         keys: keys::load(tx)?,
         sign_ins: sign_ins::SignIns::load(tx)?,
         icons: icons::Icons::load(tx, web)?,
+        services: serving::Services::load(tx)?,
         ..State::default()
     })
 }
@@ -69,6 +75,7 @@ pub fn show(view: &mut View) {
         view.show(News::ConnectorTools { connector, sum });
     }
     follow(view);
+    trying::whats_unknown(view);
 }
 
 pub fn follow(view: &mut View) {
@@ -129,6 +136,7 @@ pub fn forget(step: &mut Step) -> Result<()> {
         step.show(News::ConnectorTools { connector, sum });
         step.change(move |state: &mut State| drop(state.tools.remove(&connector)));
     }
+    serving::forget(step)?;
     keys::forget(step)?;
     sign_ins::forget(step)?;
     icons::forget(step)

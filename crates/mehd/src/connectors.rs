@@ -1,5 +1,6 @@
+pub mod calling;
 pub mod described;
-mod tried;
+pub mod tried;
 
 use crate::{
     desk::extensions::has_a_fine_name,
@@ -7,6 +8,7 @@ use crate::{
     mcp::{Era, Hidden, Listed, Refusal},
     now_ms,
     proxy::plain_name,
+    secrets::{connector_secret, connector_sign_in, secret_name, server_secrets},
     store::connector_calls::Called,
     worker::Worker,
 };
@@ -45,6 +47,8 @@ pub struct Serving {
     pub server: McpServer,
 }
 
+pub type Secrets = (BTreeMap<String, String>, Option<String>);
+
 pub fn serving(
     state: &State,
     project: ProjectId,
@@ -57,11 +61,8 @@ pub fn serving(
     let connectors = its.connectors.iter();
     let connectors =
         connectors.filter_map(|id| Some(Serving::connector(*id, state.connectors.get(id)?)));
-    let own = its.servers.iter().map(|(name, server)| Serving {
-        name: plain_name(name),
-        source: Source::Project(project),
-        server: server.clone(),
-    });
+    let own = its.servers.iter();
+    let own = own.map(|(name, server)| Serving::own(project, name, server));
     let is_tried = |kept: &Serving| {
         let tried = tried.as_ref();
         tried.is_some_and(|tried| tried.source.is_a_version_of(&kept.source))
@@ -120,6 +121,14 @@ impl Serving {
         }
     }
 
+    pub fn own(project: ProjectId, name: &str, server: &McpServer) -> Self {
+        Self {
+            name: plain_name(name),
+            source: Source::Project(project),
+            server: server.clone(),
+        }
+    }
+
     pub fn is_remote(&self) -> bool {
         matches!(self.server, McpServer::Http { .. })
     }
@@ -136,12 +145,54 @@ impl Serving {
         }
     }
 
-    pub fn key(&self) -> String {
-        let source = match &self.source {
+    pub fn connector_id(&self) -> Option<ConnectorId> {
+        match self.source {
+            Source::Connector(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn is_a_service(&self) -> bool {
+        !self.server.is_on_the_device()
+    }
+
+    pub fn secrets(&self, held: impl Fn(&str) -> Option<String>) -> Result<Secrets, String> {
+        let (name, settings) = (&self.name, self.settings());
+        let mut secrets = BTreeMap::new();
+        for (to, secret) in server_secrets(&self.server) {
+            let kept = match self.source {
+                Source::Project(id) => secret_name(id, &secret),
+                Source::Connector(id) => connector_secret(id, &secret),
+                Source::Extension { .. } => continue,
+            };
+            let missing = || format!("{secret} isn't set. Set it in {settings}");
+            secrets.insert(to, held(&kept).ok_or_else(missing)?);
+        }
+        let token = match self.source {
+            Source::Connector(id) if self.signs_in() => {
+                let token = held(&connector_sign_in(id));
+                let missing = || format!("sign in to {name} in Settings, under Connectors");
+                Some(token.ok_or_else(missing)?)
+            }
+            _ => None,
+        };
+        Ok((secrets, token))
+    }
+
+    fn whose(&self) -> String {
+        match &self.source {
             Source::Project(id) => format!("project/{id}/{}", self.name),
             Source::Connector(id) => format!("connector/{id}"),
             Source::Extension { id, mark } => format!("extension/{id}/{mark}"),
-        };
+        }
+    }
+
+    pub fn leads(&self) -> String {
+        format!("{}/{}", self.whose(), self.server.mark())
+    }
+
+    pub fn key(&self) -> String {
+        let source = self.whose();
         let server = serde_json::to_vec(&self.server).unwrap_or_default();
         let hash = Sha256::digest(server);
         let hash: String = hash[..8].iter().map(|byte| format!("{byte:02x}")).collect();
@@ -160,13 +211,43 @@ pub struct Learned {
     tokens: OnceLock<u64>,
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
-struct Spoke {
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Spoke {
     era: Era,
     asked_ms: u64,
 }
 
+impl Spoke {
+    pub fn now(era: Era) -> Self {
+        Self {
+            era,
+            asked_ms: now_ms(),
+        }
+    }
+
+    pub fn still(&self) -> Option<Era> {
+        (now_ms().saturating_sub(self.asked_ms) < DAY_MS).then_some(self.era)
+    }
+}
+
 impl Learned {
+    pub fn new(serving: &Serving, hello: &Value, listed: Listed) -> Self {
+        Self {
+            hello: hello.clone(),
+            tools: listed.tools,
+            looked_ms: now_ms(),
+            fresh_for_ms: listed.fresh_for_ms.filter(|_| serving.is_remote()),
+            tokens: OnceLock::new(),
+        }
+    }
+
+    pub fn tell(&self, serving: &Serving, used: &mut ConnectorUse) {
+        used.tools = self.names();
+        used.tokens = self.tokens();
+        used.looked_ms = self.looked_ms;
+        used.server = serving.server.mark();
+    }
+
     pub fn is_old(&self) -> bool {
         self.age_ms() >= self.fresh_for_ms.unwrap_or(DAY_MS).min(DAY_MS)
     }
@@ -271,8 +352,7 @@ impl Connectors {
 
     pub fn era(&self, serving: &Serving) -> Option<Era> {
         let kept = self.kept.lock().unwrap();
-        let spoke = kept.spoke.get(&serving.key())?;
-        (now_ms().saturating_sub(spoke.asked_ms) < DAY_MS).then_some(spoke.era)
+        kept.spoke.get(&serving.key())?.still()
     }
 
     pub fn speaks(&self, serving: &Serving, era: Era) {
@@ -280,8 +360,7 @@ impl Connectors {
             return;
         }
         let mut kept = self.kept.lock().unwrap();
-        let asked_ms = now_ms();
-        kept.spoke.insert(serving.key(), Spoke { era, asked_ms });
+        kept.spoke.insert(serving.key(), Spoke::now(era));
         self.save(&kept);
     }
 
@@ -296,13 +375,7 @@ impl Connectors {
         let is_a_connector = matches!(serving.source, Source::Connector(_));
         let described = is_a_connector.then(|| Described::new(&listed.tools, hidden));
         let mut kept = self.kept.lock().unwrap();
-        let learned = Learned {
-            hello: hello.clone(),
-            tools: listed.tools,
-            looked_ms: now_ms(),
-            fresh_for_ms: listed.fresh_for_ms.filter(|_| serving.is_remote()),
-            tokens: OnceLock::new(),
-        };
+        let learned = Learned::new(serving, hello, listed);
         kept.learned.insert(serving.key(), learned.clone());
         if let Some(described) = described {
             kept.described.insert(serving.key(), described);
@@ -376,10 +449,7 @@ impl Connectors {
             ..ConnectorUse::default()
         };
         if let Some(learned) = kept.learned.get(&serving.key()) {
-            used.tools = learned.names();
-            used.tokens = learned.tokens();
-            used.looked_ms = learned.looked_ms;
-            used.server = serving.server.mark();
+            learned.tell(serving, &mut used);
         }
         if let Some(described) = kept.described.get(&serving.key()) {
             used.tools = described.names();

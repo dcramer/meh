@@ -156,6 +156,24 @@ async fn renews(
     Ok(save(gateway, connector, Some(renewed))?)
 }
 
+pub async fn renew_if_over(gateway: &Gateway, connector: ConnectorId) {
+    let asking = gateway.with(|core| {
+        let mut view = core.view();
+        let (_, session) = held(view.secrets(), connector)?;
+        if !session.is_over() || !session.needs_renewing() {
+            return None;
+        }
+        let key = key(connector);
+        Some(view.work(|work| {
+            work.want(job(connector), looks_after);
+            work.now(&key, now_ms())
+        }))
+    });
+    if let Some(asked) = asking {
+        let _ = asked.ends().await;
+    }
+}
+
 pub async fn renew_now(gateway: &Gateway) {
     let asking: Vec<_> = gateway.with(|core| {
         let mut view = core.view();

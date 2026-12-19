@@ -30,7 +30,7 @@ Each request needs one scope. `Role::scopes` in `gateway/shared/access.rs` is th
 | **`read`** | Threads, the index, what was used |
 | **`operate`** | Starting and answering threads, and a new project. Nothing that loses work for good |
 | **`admin`** | Everything else: devices, keys, settings, files, screens |
-| **`work`** | Running threads, over `/link/` |
+| **`work`** | Running threads, over `/link/`, and calling their connectors, over `/mcp` |
 | **`app`** | Choosing the gateway, and letting an extension's program run. Only for somebody who sees the desktop app |
 | **`member`** | Leaving, updating itself, and the index. A worker sees only its own threads there |
 
@@ -48,6 +48,8 @@ Its agents ask through it, so its key can ask the same without them. `gateway/it
 - **Only projects its group allows.** For the rest, there's no such thread. Without a group that's every project.
 - **It starts threads below its own,** and writes to others only as one of its own.
 - **It fetches and pushes only its projects' repositories,** and only branches that start with `meh/`.
+- **It calls a connector only for a thread of its own,** if the project has it. `components/connectors/serving.rs` checks each
+  request, and the gateway keeps the key.
 - **It changes a pull request only right after a client clicked exactly that,** once.
 
 When it joins, it brings its history. A profile counts if it signs in by itself, never one whose key the gateway has. A
@@ -78,7 +80,7 @@ something reports a fact, and neither asks nor suspends. What a device only lack
 
 - **Somebody on the gateway's computer** can read every key.
 - **An agent that uses its device's key** looks like the device: everything, if an app or script has its key there too.
-- **A worker still gets** all shared settings, the keys its projects use, and agents on other workers in the same projects.
-  If the gateway runs one of those, that leads to every key.
+- **A worker still gets** all shared settings, the keys of the profiles and commands its projects use, and agents on other
+  workers in the same projects. If the gateway runs one of those, that leads to every key.
 - **A worker says itself** which project its threads are in, and until an app can ask you, which repository a project has.
 - **What a copied key did before it was noticed.** `meh audit` lists it.

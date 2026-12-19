@@ -1,4 +1,4 @@
-use super::{State, known::GITHUB_TOKENS, servers};
+use super::{State, known::GITHUB_TOKENS, servers, serving};
 use crate::{gateway::View, mcp::shortened};
 use meh_link::{
     api::{
@@ -18,6 +18,7 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
 };
 
+const NOT_LET_IN: &str = "it says you aren't allowed in";
 const MOST_TOOLS: usize = 1000;
 const LONGEST_NAME: usize = 800;
 const LONGEST_PROBLEM: usize = 2000;
@@ -28,36 +29,62 @@ const LONGEST_MAILBOX: usize = 64;
 const LONGEST_DOMAIN: usize = 100;
 
 pub fn cleaned(info: &mut WorkerInfo, settings: &Settings) {
-    let is_there = |id: &ConnectorId| settings.connectors.contains_key(id);
-    info.connectors.used.retain(|id, _| is_there(id));
-    let cut = |text: &str, most| shortened(&seen::on_one_line(text), most);
-    for its in info.connectors.used.values_mut() {
-        its.tools.truncate(MOST_TOOLS);
-        for name in &mut its.tools {
-            *name = cut(name, LONGEST_NAME);
+    let runs_there = |id: &ConnectorId| {
+        let its = settings.connectors.get(id);
+        its.is_some_and(|its| its.server.is_on_the_device())
+    };
+    info.connectors.used.retain(|id, _| runs_there(id));
+    info.connectors.used.values_mut().for_each(clean);
+}
+
+pub fn how_it_did(view: &View, id: ConnectorId) -> ConnectorUse {
+    let index = view.index();
+    let looked = match Known::of(index, view.mine()).services.remove(&id) {
+        Some(its) => Some(its),
+        None => {
+            let looked = place::looked_at_the_tools(index, id, |_| true);
+            looked.first().map(|(_, its)| (*its).clone())
         }
-        its.problem = its.problem.as_deref().map(|it| cut(it, LONGEST_PROBLEM));
-        let printed = seen::lines(&its.printed);
-        its.printed = shortened(printed.trim_matches('\n'), LONGEST_PRINTED);
-        its.described = cut(&its.described, LONGEST_SUM);
-        its.server = cut(&its.server, LONGEST_SUM);
+    };
+    looked.unwrap_or_default()
+}
+
+fn clean(its: &mut ConnectorUse) {
+    let cut = |text: &str, most| shortened(&seen::on_one_line(text), most);
+    its.tools.truncate(MOST_TOOLS);
+    for name in &mut its.tools {
+        *name = cut(name, LONGEST_NAME);
     }
+    its.problem = its.problem.as_deref().map(|it| cut(it, LONGEST_PROBLEM));
+    let printed = seen::lines(&its.printed);
+    its.printed = shortened(printed.trim_matches('\n'), LONGEST_PRINTED);
+    its.described = cut(&its.described, LONGEST_SUM);
+    its.server = cut(&its.server, LONGEST_SUM);
 }
 
 pub(super) struct Known<'a> {
     index: &'a Index,
     state: &'a State,
     get: BTreeMap<DeviceId, BTreeSet<ConnectorId>>,
+    services: BTreeMap<ConnectorId, ConnectorUse>,
 }
 
 impl<'a> Known<'a> {
     pub(super) fn of(index: &'a Index, state: &'a State) -> Self {
         let workers = index.workers.keys();
         let get = workers.map(|id| (*id, place::connectors_of(index, *id)));
+        let services = index.state.connectors.keys().filter_map(|id| {
+            let serving = serving::of(&index.state, *id)?;
+            let mut its = state.services.use_of(*id, &serving);
+            its.described = index.connector_tools.get(id).cloned().unwrap_or_default();
+            clean(&mut its);
+            Some((*id, its))
+        });
         Self {
             index,
             state,
             get: get.collect(),
+            services: services.collect(),
         }
     }
 
@@ -65,12 +92,20 @@ impl<'a> Known<'a> {
         self.get.get(&worker).is_some_and(|its| its.contains(&id))
     }
 
-    fn uses(&self, id: ConnectorId) -> impl Iterator<Item = (DeviceId, &'a ConnectorUse)> {
+    fn uses(&self, id: ConnectorId) -> Vec<(Option<DeviceId>, &ConnectorUse)> {
+        if let Some(its) = self.services.get(&id) {
+            return vec![(None, its)];
+        }
         let workers = self.index.workers.iter();
-        workers.filter_map(move |(worker, info)| Some((*worker, info.connectors.used.get(&id)?)))
+        let used = workers
+            .filter_map(|(worker, info)| Some((Some(*worker), info.connectors.used.get(&id)?)));
+        used.collect()
     }
 
-    fn newest(&self, id: ConnectorId) -> Option<&'a ConnectorUse> {
+    fn newest(&self, id: ConnectorId) -> Option<&ConnectorUse> {
+        if let Some(its) = self.services.get(&id) {
+            return (its.looked_ms > 0).then_some(its);
+        }
         let gets_it = |worker| self.gets(worker, id);
         let looked = place::looked_at_the_tools(self.index, id, gets_it);
         looked.first().map(|(_, its)| *its)
@@ -91,7 +126,11 @@ impl<'a> Known<'a> {
             tools: newest.map(|its| its.tools.clone()).unwrap_or_default(),
             described: newest.map(|its| its.described.clone()).unwrap_or_default(),
             scopes: scopes.map(|it| shortened(it, LONGEST_NAME)).collect(),
-            calls_this_week: self.uses(id).map(|(_, its)| its.calls_this_week).sum(),
+            calls_this_week: self
+                .uses(id)
+                .iter()
+                .map(|(_, its)| its.calls_this_week)
+                .sum(),
         };
         let mut hasher = DefaultHasher::new();
         page.hash(&mut hasher);
@@ -102,6 +141,9 @@ impl<'a> Known<'a> {
     }
 
     fn devices(&self, id: ConnectorId) -> Vec<OnADevice> {
+        if self.services.contains_key(&id) {
+            return vec![];
+        }
         let workers = self.index.workers.iter();
         let mut online = workers.clone().filter(|(_, info)| info.online);
         let another_stands_in = !online.any(|(worker, _)| self.gets(*worker, id));
@@ -121,7 +163,7 @@ impl<'a> Known<'a> {
 
     pub(super) fn shown(&self, id: ConnectorId, connector: &Connector) -> ConnectorState {
         let server = &connector.server;
-        let was_refused = self.uses(id).any(|(_, its)| its.was_refused);
+        let was_refused = self.uses(id).iter().any(|(_, its)| its.was_refused);
         let way_in = self.way_in(id, server, was_refused);
         let waits = matches!(
             way_in,
@@ -141,6 +183,7 @@ impl<'a> Known<'a> {
             has_answered: self.newest(id).is_some(),
             is_being_tried: tried.any(|(its, _)| *its == id),
             page: self.page(id).page,
+            called_ms: self.services.get(&id).and_then(|its| its.called_ms),
             way_in,
         }
     }
@@ -148,10 +191,12 @@ impl<'a> Known<'a> {
     fn trouble(&self, id: ConnectorId) -> Vec<Trouble> {
         let mut all: BTreeMap<&str, Trouble> = BTreeMap::new();
         for (worker, its) in self.uses(id) {
-            if let Some(problem) = &its.problem {
+            let problem = its.problem.as_deref();
+            let problem = problem.map(|why| if its.was_refused { NOT_LET_IN } else { why });
+            if let Some(problem) = problem {
                 let one = all.entry(problem).or_default();
                 one.names_a_program |= its.lacks_its_program;
-                one.on.push(worker);
+                one.on.extend(worker);
             }
         }
         if let Some(why) = self.state.couldnt_try.get(&id).filter(|_| all.is_empty()) {

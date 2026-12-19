@@ -41,12 +41,16 @@ impl Desk {
         remote.and_then(github_repository).is_some()
     }
 
+    pub fn way(&self) -> Option<Way> {
+        self.0.way.lock().unwrap().clone()
+    }
+
     pub fn reach_through(&self, way: Way) {
         *self.0.way.lock().unwrap() = Some(way);
     }
 
     pub(super) async fn passage(&self, folder: &Path, toward: Toward) -> Option<Passage> {
-        let way = self.0.way.lock().unwrap().clone()?;
+        let way = self.way()?;
         let folder = folder.to_owned();
         let find = move || worktree::on_github(&folder, &toward);
         let remote = meh_telemetry::blocking(find).await.ok().flatten()?;

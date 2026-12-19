@@ -746,6 +746,12 @@ impl Client {
         Ok(answer.response)
     }
 
+    pub async fn message(&self, path: &str, body: Vec<u8>) -> Result<Response> {
+        let asks = Asks::new(Method::POST, path);
+        let (answer, _) = self.request(&asks, Some(body)).await?;
+        Ok(check(answer).await?.response)
+    }
+
     pub async fn stream<T: DeserializeOwned>(&self, path: &str) -> Result<Stream<T>> {
         self.streams(self.request(&Asks::new(Method::GET, path), None).await?)
             .await

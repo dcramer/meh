@@ -110,6 +110,8 @@ pub enum Block {
     },
     App {
         server: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        leads: Option<String>,
         uri: String,
         html: Data,
         #[serde(default)]
