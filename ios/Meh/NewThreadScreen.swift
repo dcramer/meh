@@ -31,7 +31,7 @@ struct NewThreadScreen: View {
                                 .foregroundStyle(look.text)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityAddTraits(.isHeader)
-                            if let notice = choices?.notice {
+                            if let notice = choices?.notice, notice != trouble {
                                 Text(notice)
                                     .font(.control)
                                     .foregroundStyle(look.quiet)
@@ -111,7 +111,10 @@ struct NewThreadScreen: View {
     private var projects: some View {
         Menu {
             ForEach(gateway.projects) { one in
-                Button(one.name) { project = one.id }
+                Button(one.name) {
+                    trouble = nil
+                    project = one.id
+                }
             }
         } label: {
             Choice(icon: "folder", words: chosen?.name ?? "Choose a project")
@@ -130,7 +133,7 @@ struct NewThreadScreen: View {
             Menu {
                 ForEach(places) { place in
                     Pick(name: place.name, about: place.about, isOn: place.chosen) {
-                        gateway.tell(["ask": "run_on", "device": place.device ?? NSNull()])
+                        pick(["ask": "run_on", "device": place.device ?? NSNull()])
                     }
                     .disabled(place.refused)
                 }
@@ -153,7 +156,7 @@ struct NewThreadScreen: View {
             Menu {
                 ForEach(profiles) { profile in
                     Pick(name: profile.name, about: profile.about, isOn: profile.chosen) {
-                        gateway.tell(["ask": "run_as", "profile": profile.id])
+                        pick(["ask": "run_as", "profile": profile.id])
                     }
                     .disabled(profile.refused)
                 }
@@ -172,7 +175,7 @@ struct NewThreadScreen: View {
     private var model: some View {
         if let models = choices?.model {
             Menu {
-                ModelPicks(models: models) { gateway.tell(["ask": "use_model", "choice": $0.said]) }
+                ModelPicks(models: models) { pick(["ask": "use_model", "choice": $0.said]) }
             } label: {
                 Choice(icon: nil, words: models.name, aside: models.effort)
             }
@@ -182,6 +185,11 @@ struct NewThreadScreen: View {
             .accessibilityLabel("Model \(models.said)")
             .named("Model")
         }
+    }
+
+    private func pick(_ ask: [String: Any]) {
+        trouble = nil
+        gateway.tell(ask)
     }
 
     private var choices: StartChoices? {
