@@ -258,9 +258,10 @@ pub async fn finish(gateway: Gateway, caller: Caller, asked: FinishSignIn) -> Re
         back: meh_link::api::Hidden(back),
     } = asked;
     let by = (connector, caller.device());
+    let mark = mark_of(&back);
     let key = Key::new(
         Kind::FinishedSignIns,
-        format!("{connector}/{}", caller.device()),
+        format!("{connector}/{}/{mark}", caller.device()),
     );
     let finishing = gateway.with(|core| {
         let mut view = core.view();
@@ -271,7 +272,7 @@ pub async fn finish(gateway: Gateway, caller: Caller, asked: FinishSignIn) -> Re
         let mine = &mut view.mine_mut::<State>().sign_ins;
         mine.finished.retain(|_, its| its.until_ms > now);
         let finished = mine.finished.get(&by);
-        if finished.is_some_and(|its| its.back == mark_of(&back)) {
+        if finished.is_some_and(|its| its.back == mark) {
             return Ok(None);
         }
         let begun = mine.begun.remove(&by).filter(|its| its.until_ms > now);

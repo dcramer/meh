@@ -279,6 +279,23 @@ async fn finishing_twice_says_that_it_worked_and_uses_the_code_once() {
 }
 
 #[tokio::test]
+async fn a_second_sign_in_isnt_answered_with_the_first() {
+    let office = Office::new().await;
+    let _works = office.works();
+    let service = &office.service;
+    service.may_answer.forget_permits(usize::MAX);
+    let codes = async || service.seen.lock().unwrap().codes;
+    let first = office.finishes(&office.starts().await);
+    meh_testing::until(codes, |codes| *codes == 1).await;
+    let second = office.finishes(&office.starts().await);
+    meh_testing::until(codes, |codes| *codes == 2).await;
+    service.may_answer.add_permits(1000);
+    for finished in [first, second] {
+        meh_testing::soon(finished).await.unwrap().unwrap();
+    }
+}
+
+#[tokio::test]
 async fn signing_in_takes_the_place_of_the_key_it_had_or_changes_nothing() {
     let office = Office::with(Some("authorization")).await;
     let _works = office.works();
