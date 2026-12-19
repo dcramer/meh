@@ -1,5 +1,8 @@
 use crate::{
-    gateway::has_secrets, home::Home, log_error, moving, now_ms, private, spare::has_room,
+    gateway::has_secrets,
+    home::Home,
+    log_error, moving, now_ms, private,
+    spare::{has_room, why_not_written},
 };
 pub use meh_link::release::STAYS_UP;
 use meh_link::{api::NewVersion, release::Version};
@@ -8,6 +11,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::BTreeSet,
     fs, io,
+    os::unix::fs::MetadataExt as _,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -19,6 +23,8 @@ const SECRETS: &str = "secrets.json";
 const THREADS: &str = "threads.db";
 const PARTIAL: &str = "partial";
 const TO_FORGET: &str = "forget-the-gateway";
+const GOES_BACK: &str = "-goes-back";
+const TRIAL: &str = "trial.json";
 const DOWNLOADED: &str = "mehd-";
 const REST: Duration = Duration::from_secs(24 * 60 * 60);
 const BACKUP: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -104,11 +110,10 @@ impl LastFailure {
         Self { file, failed }
     }
 
-    pub fn note(&mut self, failed: Failed) {
-        if let Err(error) = save(&self.file, &failed) {
-            meh_telemetry::report!(error, "couldn't save why an update failed");
-        }
+    pub fn note(&mut self, failed: Failed) -> bool {
+        let saved = save(&self.file, &failed);
         self.failed = Some(failed);
+        log_error("couldn't save why an update failed", saved).is_some()
     }
 
     fn recent(&self) -> Option<&Failed> {
@@ -174,7 +179,7 @@ pub fn put_in_place(
     }
     let placed = begin(home, own, to, sent).and_then(|()| replace(program, own));
     if placed.is_err() {
-        for file in ["trial.json", "previous"] {
+        for file in [TRIAL, "previous"] {
             let _ = fs::remove_file(folder(home).join(file));
         }
     }
@@ -199,7 +204,7 @@ pub fn begin(home: &Home, own: &Path, to: Version, sent: Option<&str>) -> io::Re
         sum: sent.unwrap_or_default().to_owned(),
         goes_back: None,
     };
-    save(&folder.join("trial.json"), &trial)
+    save(&folder.join(TRIAL), &trial)
 }
 
 fn set_aside(home: &Home, version: Version) -> io::Result<()> {
@@ -214,13 +219,13 @@ fn set_aside(home: &Home, version: Version) -> io::Result<()> {
 }
 
 fn end(home: &Home) -> io::Result<()> {
-    let trial = folder(home).join("trial.json");
+    let trial = folder(home).join(TRIAL);
     private::remove(&trial)?;
     private::bring_folder_to_disk(&trial)
 }
 
 pub fn is_on(home: &Home) -> bool {
-    let trial: Option<Trial> = load(&folder(home).join("trial.json"));
+    let trial: Option<Trial> = load(&folder(home).join(TRIAL));
     trial.is_some_and(|trial| trial.to == Version::own().to_string())
 }
 
@@ -233,13 +238,23 @@ fn before(home: &Home, version: &str) -> PathBuf {
     folder(home).join(format!("before-{version}"))
 }
 
+fn going_back(home: &Home, version: &str) -> PathBuf {
+    before(home, &format!("{version}{GOES_BACK}"))
+}
+
 impl Trial {
     pub fn resume(home: &Home) -> Option<Self> {
-        let file = folder(home).join("trial.json");
+        let file = folder(home).join(TRIAL);
         let mut trial: Self = load(&file)?;
         if trial.to != Version::own().to_string() {
             let _ = fs::remove_file(file);
             return None;
+        }
+        home.spare().make_room();
+        if going_back(home, &trial.to).exists() {
+            let stopped = || "stopped while it went back".to_owned();
+            trial.goes_back.get_or_insert_with(stopped);
+            return Some(trial);
         }
         trial.starts += 1;
         let _ = save(&file, &trial);
@@ -252,7 +267,7 @@ impl Trial {
     }
 
     pub fn was_stopped(&self, home: &Home) {
-        let file = folder(home).join("trial.json");
+        let file = folder(home).join(TRIAL);
         let is_still_on = load::<Self>(&file).is_some_and(|trial| trial == *self);
         if is_still_on {
             let starts = self.starts.saturating_sub(1);
@@ -286,22 +301,67 @@ impl Trial {
             sum: self.sum.clone(),
             never_ran: false,
         };
-        LastFailure::of(home).note(failed);
-        let going_back = Self {
+        let mut last = LastFailure::of(home);
+        let is_noted = last.note(failed.clone());
+        let decided = Self {
             goes_back: Some(did.to_owned()),
             ..self.clone()
         };
-        let _ = save(&folder.join("trial.json"), &going_back);
+        if !going_back(home, &self.to).exists() {
+            let _ = save(&folder.join(TRIAL), &decided);
+        }
         forget_half_made(home);
+        let program = put_beside(&folder.join("previous"), own)?;
         restore(home, &self.to)?;
-        replace(&folder.join("previous"), own)?;
+        fs::rename(&program, own)?;
+        private::bring_folder_to_disk(own)?;
+        private::remove(&program)?;
         forget_gateway(home);
-        end(home)
+        if !is_noted {
+            last.note(failed);
+        }
+        end(home)?;
+        finish_going_back(home)
     }
 }
 
 pub fn replace(new: &Path, own: &Path) -> io::Result<()> {
     whole(own, |beside| fs::copy(new, beside).map(drop))
+}
+
+fn put_beside(program: &Path, own: &Path) -> io::Result<PathBuf> {
+    let beside = own.with_extension("new");
+    private::remove(&beside)?;
+    if fs::hard_link(program, &beside).is_err() {
+        whole(&beside, |half| fs::copy(program, half).map(drop))?;
+    }
+    Ok(beside)
+}
+
+fn put(file: &Path, own: &Path) -> io::Result<()> {
+    match fs::rename(file, own) {
+        Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
+            replace(file, own)?;
+            private::remove(file)
+        }
+        moved => moved.and_then(|()| private::bring_folder_to_disk(own)),
+    }
+}
+
+fn fits_beside<'a>(own: &Path, files: impl IntoIterator<Item = &'a PathBuf>) -> io::Result<()> {
+    let there = own.parent().unwrap_or(own);
+    let disk = there.metadata()?.dev();
+    let mut from_another_disk = 0;
+    for file in files {
+        let about = file.metadata()?;
+        if about.dev() != disk {
+            from_another_disk += about.len();
+        }
+    }
+    match from_another_disk {
+        0 => Ok(()),
+        size => has_room(there, size),
+    }
 }
 
 pub fn put_secrets_aside(home: &Path) -> io::Result<()> {
@@ -335,8 +395,17 @@ pub fn back_up(db: &Connection, path: &Path) -> rusqlite::Result<()> {
     let goes_back_to = |name: &Path| is_on && folder.join(name).is_file();
     if !goes_back_to(Path::new(name)) {
         let partial = updates.join(name).with_extension(PARTIAL);
+        private::remove(&partial).map_err(cannot)?;
+        has_room(&updates, size_of(db)?).map_err(|error| {
+            let why = why_not_written(&error);
+            let what = format!("{} couldn't be copied: {why}", name.to_string_lossy());
+            cannot(io::Error::new(error.kind(), what))
+        })?;
         private::make_empty(&partial).map_err(cannot)?;
-        db.execute("VACUUM INTO ?1", [partial.to_string_lossy()])?;
+        if let Err(error) = db.execute("VACUUM INTO ?1", [partial.to_string_lossy()]) {
+            moving::remove(&partial);
+            return Err(error);
+        }
         let dated = date_after_the_others(&its, &partial, Path::new(name));
         log_error("couldn't date a copy of a database", dated);
         put_whole(&partial, &folder.join(name)).map_err(cannot)?;
@@ -346,6 +415,12 @@ pub fn back_up(db: &Connection, path: &Path) -> rusqlite::Result<()> {
     }
     tracing::info!("kept {} as it was", name.to_string_lossy());
     Ok(())
+}
+
+fn size_of(db: &Connection) -> rusqlite::Result<u64> {
+    let about = |what| db.pragma_query_value(None, what, |row| row.get::<_, i64>(0));
+    let pages = about("page_count")? - about("freelist_count")?;
+    Ok((pages * about("page_size")?).cast_unsigned())
 }
 
 fn date_after_the_others(home: &Home, copy: &Path, name: &Path) -> io::Result<()> {
@@ -381,41 +456,79 @@ fn put_whole(partial: &Path, whole: &Path) -> io::Result<()> {
 }
 
 fn restore(home: &Home, version: &str) -> io::Result<()> {
-    let mut kept = match fs::read_dir(before(home, version)) {
-        Ok(kept) => kept.collect::<io::Result<Vec<_>>>()?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    kept.sort_by_key(|store| store.file_name() != SECRETS);
-    let both = |store: &fs::DirEntry| {
-        let own = home.0.join(store.file_name());
-        (own.with_extension("new"), own)
-    };
-    let copy = |store: &fs::DirEntry| {
-        let (new, _) = both(store);
-        private::make_empty(&new)?;
-        fs::write(&new, fs::read(store.path())?)?;
-        private::bring_to_disk(&new)
-    };
-    if let Err(error) = kept.iter().try_for_each(copy) {
-        for store in &kept {
-            let _ = private::remove(&both(store).0);
-        }
-        return Err(error);
+    let kept = before(home, version);
+    if kept.try_exists()? {
+        fits_beside(&home.0.join(THREADS), &files_in(&kept)?)?;
+        let its = kept.join(TRIAL);
+        private::remove(&its)?;
+        let named = fs::hard_link(folder(home).join(TRIAL), &its);
+        log_error("couldn't note which update goes back", named);
+        let going = going_back(home, version);
+        fs::rename(&kept, &going)?;
+        private::bring_folder_to_disk(&going)?;
     }
-    for store in &kept {
-        let (new, own) = both(store);
-        private::beside(&own).try_for_each(|file| private::remove(&file))?;
-        fs::rename(new, &own)?;
-        private::bring_folder_to_disk(&own)?;
+    finish_going_back(home)
+}
+
+fn files_in(folder: &Path) -> io::Result<Vec<PathBuf>> {
+    let files = fs::read_dir(folder)?.map(|entry| Ok(entry?.path()));
+    files.collect()
+}
+
+pub fn finish_going_back(home: &Home) -> io::Result<()> {
+    let trial: Option<Trial> = load(&folder(home).join(TRIAL));
+    for kept in all_before(home)? {
+        let name = kept.file_name().unwrap_or_default().to_string_lossy();
+        let Some(version) = name.strip_suffix(GOES_BACK) else {
+            continue;
+        };
+        let is_its_own = trial.as_ref().is_some_and(|trial| {
+            let began: Option<Trial> = load(&kept.join(TRIAL));
+            before(home, &trial.to) == folder(home).join(version)
+                && began.is_none_or(|began| began == *trial)
+        });
+        if !is_its_own {
+            leave_going_back(home, &kept, version)?;
+            continue;
+        }
+        let mut files = files_in(&kept)?;
+        files.retain(|file| !file.ends_with(TRIAL));
+        files.sort_by_key(|file| !file.ends_with(SECRETS));
+        for file in files {
+            let own = home.0.join(file.file_name().unwrap_or_default());
+            private::beside(&own).try_for_each(|file| private::remove(&file))?;
+            private::bring_folder_to_disk(&own)?;
+            put(&file, &own)?;
+        }
     }
     Ok(())
 }
 
+fn leave_going_back(home: &Home, kept: &Path, name: &str) -> io::Result<()> {
+    let aside = folder(home).join(format!("{name}-{}", now_ms()));
+    fs::rename(kept, &aside)?;
+    private::bring_folder_to_disk(&aside)?;
+    private::remove(&aside.join(TRIAL))?;
+    if fs::remove_dir(&aside).is_err() {
+        tracing::warn!(to = %aside.display(), "another mehd ran since it went back, so what was left of that was put aside");
+    }
+    Ok(())
+}
+
+fn all_before(home: &Home) -> io::Result<Vec<PathBuf>> {
+    let mut all = match files_in(&folder(home)) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => vec![],
+        all => all?,
+    };
+    all.retain(|it| {
+        let name = it.file_name().unwrap_or_default();
+        name.to_string_lossy().starts_with("before-")
+    });
+    Ok(all)
+}
+
 fn each_before(home: &Home) -> impl Iterator<Item = PathBuf> {
-    let kept = fs::read_dir(folder(home)).into_iter().flatten().flatten();
-    let kept = kept.filter(|it| it.file_name().to_string_lossy().starts_with("before-"));
-    kept.map(|it| it.path())
+    all_before(home).into_iter().flatten()
 }
 
 pub fn forget_gateway(home: &Home) {
@@ -459,6 +572,7 @@ pub fn forget_half_made(home: &Home) {
     for name in [GATEWAY, SECRETS, THREADS] {
         moving::remove(&folder(home).join(name).with_extension(PARTIAL));
     }
+    moving::remove(&home.0.join(THREADS).with_extension("new"));
 }
 
 pub fn tidy(home: &Home) {
@@ -469,6 +583,7 @@ pub fn tidy(home: &Home) {
             let _ = fs::remove_file(entry.path());
         }
     }
+    forget_half_made(home);
     forget_old(home);
 }
 
@@ -662,7 +777,7 @@ pub mod tests {
                 fs::create_dir_all(folder(home).join("previous")).unwrap();
             }),
             ("the trial", |home, _| {
-                fs::create_dir_all(folder(home).join("trial.json")).unwrap();
+                fs::create_dir_all(folder(home).join(TRIAL)).unwrap();
             }),
             ("reading the new one", |_, program| {
                 fs::remove_file(program).unwrap();
@@ -798,7 +913,7 @@ pub mod tests {
             keeps(&home, "0.2.0", name, 2 * DAY);
         }
         on_trial(&home);
-        fs::remove_file(folder(&home).join("trial.json")).unwrap();
+        fs::remove_file(folder(&home).join(TRIAL)).unwrap();
         fs::remove_file(before(&home, "0.1.0").join(SECRETS)).unwrap();
         tidy(&home);
         let newest = ["gateway.db", "secrets.json", "threads.db"];
@@ -855,6 +970,39 @@ pub mod tests {
     }
 
     #[test]
+    fn a_copy_that_doesnt_fit_isnt_begun_and_leaves_nothing() {
+        let home = home();
+        let (store, db) = database(&home, "old");
+        fs::create_dir_all(folder(&home)).unwrap();
+        let partial = folder(&home).join(THREADS).with_extension(PARTIAL);
+        fs::write(&partial, "half of").unwrap();
+        db.execute_batch("BEGIN").unwrap();
+        back_up(&db, &store).unwrap_err();
+        assert!(!partial.exists(), "it can't be copied within a transaction");
+        db.execute_batch("ROLLBACK").unwrap();
+        let has = size_of(&db).unwrap();
+        db.execute_batch("INSERT INTO notes VALUES (zeroblob(100000))")
+            .unwrap();
+        assert!(size_of(&db).unwrap() >= has + 90_000);
+        db.execute_batch("DELETE FROM notes WHERE length(said) > 10")
+            .unwrap();
+        assert_eq!(size_of(&db).unwrap(), has, "what's free isn't copied");
+    }
+
+    #[test]
+    fn half_a_copy_of_threads_is_gone_after_a_start() {
+        let home = home();
+        fs::create_dir_all(folder(&home)).unwrap();
+        let of_an_update = folder(&home).join(THREADS).with_extension(PARTIAL);
+        let of_going_back = home.0.join("threads.new");
+        for half in [&of_an_update, &of_going_back] {
+            fs::write(half, "half of").unwrap();
+        }
+        tidy(&home);
+        assert!(!of_an_update.exists() && !of_going_back.exists());
+    }
+
+    #[test]
     fn going_back_from_a_second_update_needs_only_its_own_copies() {
         for changes_it in [true, false] {
             let home = home();
@@ -877,11 +1025,7 @@ pub mod tests {
             assert_eq!(says(&store), "of the first");
             assert_eq!(fs::read_to_string(&own).unwrap(), "the old one");
             tidy(&home);
-            let newest = match changes_it {
-                true => format!("before-{}/threads.db", Version::own()),
-                false => "before-0.1.0/threads.db".to_owned(),
-            };
-            assert_eq!(all_kept(&home), [newest]);
+            assert_eq!(all_kept(&home), ["before-0.1.0/threads.db"]);
         }
     }
 
@@ -977,8 +1121,63 @@ pub mod tests {
         passed.pass(&home);
         begin(&home, &own, "99.0.0".parse().unwrap(), None).unwrap();
         passed.was_stopped(&home);
-        let next: Trial = load(&folder(&home).join("trial.json")).unwrap();
+        let next: Trial = load(&folder(&home).join(TRIAL)).unwrap();
         assert_eq!((&*next.to, next.starts), ("99.0.0", 0));
+    }
+
+    #[test]
+    fn what_was_left_of_going_back_never_replaces_what_another_mehd_did_since() {
+        for updates_again in [false, true] {
+            let home = home();
+            let (store, db) = database(&home, "old");
+            let (own, trial) = on_trial(&home);
+            back_up(&db, &store).unwrap();
+            let decided = Trial {
+                goes_back: Some("crashed".into()),
+                ..trial
+            };
+            let file = folder(&home).join(TRIAL);
+            save(&file, &decided).unwrap();
+            let kept = before(&home, &decided.to);
+            fs::hard_link(&file, kept.join(TRIAL)).unwrap();
+            fs::rename(&kept, going_back(&home, &decided.to)).unwrap();
+            db.execute_batch("UPDATE notes SET said = 'since then'")
+                .unwrap();
+            drop(db);
+
+            fs::remove_file(&file).unwrap();
+            if updates_again {
+                begin(&home, &own, Version::own(), None).unwrap();
+            }
+            finish_going_back(&home).unwrap();
+            assert_eq!(says(&store), "since then");
+            let resumed = Trial::resume(&home);
+            assert_eq!(resumed.is_some(), updates_again);
+            assert_eq!(resumed.and_then(|trial| trial.is_hopeless()), None);
+            let left: Vec<_> = each_before(&home).collect();
+            assert_eq!(left.len(), 1);
+            assert_eq!(says(&left[0].join(THREADS)), "old");
+            assert!(!left[0].join(TRIAL).exists());
+        }
+    }
+
+    #[test]
+    fn going_back_can_be_done_again_until_its_trial_is_over() {
+        let home = home();
+        let (store, db) = database(&home, "old");
+        let (own, trial) = on_trial(&home);
+        back_up(&db, &store).unwrap();
+        db.execute_batch("UPDATE notes SET said = 'new'").unwrap();
+        drop(db);
+        let file = folder(&home).join(TRIAL);
+        trial.give_up(&home, &own, "crashed").unwrap();
+        save(&file, &trial).unwrap();
+        trial.give_up(&home, &own, "crashed").unwrap();
+        assert_eq!(fs::read_to_string(&own).unwrap(), "the old one");
+        assert!(!own.with_extension("new").exists());
+        assert_eq!(says(&store), "old");
+        assert_eq!(Trial::resume(&home), None);
+        assert_eq!(each_before(&home).count(), 0);
     }
 
     #[test]

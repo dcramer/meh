@@ -3,6 +3,7 @@ use meh_proto::event::{Event, EventKind, TurnEnd};
 use serde_json::{Value, json};
 use std::{
     io::Write,
+    os::unix::fs::PermissionsExt,
     process::{Command, Stdio},
 };
 
@@ -115,4 +116,55 @@ async fn a_turn_carries_on_after_mehd_was_killed_and_what_it_left_is_gone() {
     };
     let events = place.events(login).await;
     assert!(!events.iter().any(has_failed), "{events:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_on_trial_that_cant_start_lets_go_of_its_databases_and_goes_back() {
+    let mut place = Place::with_a_gateway().await.with_a_project().await;
+    place.stop();
+    let home = place.folder.join("home/.meh");
+    let mehd = place.folder.join("bin/mehd");
+    let program = std::fs::read(&mehd).unwrap();
+    std::fs::remove_file(&mehd).unwrap();
+    std::fs::write(&mehd, program).unwrap();
+    let runs = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(&mehd, runs.clone()).unwrap();
+
+    let said = place.command("mehd --version", &[]).output().unwrap();
+    let said = String::from_utf8(said.stdout).unwrap();
+    let version = said.trim().strip_prefix("mehd ").unwrap();
+    let version = version.split('+').next().unwrap();
+    let kept = home.join(format!("updates/before-{version}"));
+    std::fs::create_dir_all(&kept).unwrap();
+    for name in ["threads.db", "gateway.db"] {
+        std::fs::write(kept.join(name), format!("{name} as it was")).unwrap();
+    }
+    let trial = json!({"from": "0.0.1", "to": version, "starts": 0, "agents": []});
+    std::fs::write(home.join("updates/trial.json"), trial.to_string()).unwrap();
+    let previous = home.join("updates/previous");
+    let says_so = "#!/bin/sh\necho \"$$ $MEH_GOES_BACK\" > \"$MEH_HOME/ran\"\n";
+    std::fs::write(&previous, says_so).unwrap();
+    std::fs::set_permissions(&previous, runs).unwrap();
+
+    let port = ("127.0.0.1", place.port.number);
+    let _takes_its_port = std::net::TcpListener::bind(port).unwrap();
+    place.start();
+    let pid = place.running.as_ref().unwrap().id();
+    let has_ended = async || place.running.as_mut().unwrap().try_wait().unwrap();
+    let ended = meh_testing::until(has_ended, Option::is_some).await;
+    assert!(ended.unwrap().success());
+    let ran = std::fs::read_to_string(home.join("ran")).unwrap();
+    assert_eq!(ran, format!("{pid} \n"), "and nothing told the old one");
+    for name in ["threads.db", "gateway.db"] {
+        let now = std::fs::read_to_string(home.join(name)).unwrap();
+        assert_eq!(now, format!("{name} as it was"));
+        for more in ["-wal", "-shm"] {
+            assert!(!home.join(format!("{name}{more}")).exists());
+        }
+    }
+    assert!(!kept.exists() && !home.join("updates/trial.json").exists());
+    let failed = std::fs::read_to_string(home.join("updates/failed.json")).unwrap();
+    assert!(failed.contains("already uses port"), "{failed}");
+    let log = std::fs::read_to_string(place.folder.join("mehd.log")).unwrap();
+    assert_eq!(log.matches("the new version doesn't work").count(), 1);
 }

@@ -32,6 +32,8 @@ use trial::{Failed, LastFailure, Trial};
 const QUIET: Duration = Duration::from_secs(5);
 const PATIENCE: Duration = Duration::from_secs(24 * 60 * 60);
 
+const GOES_BACK: &str = "MEH_GOES_BACK";
+
 pub const CANT_REPLACE: &str = "this meh can't replace its own file, so update it there";
 
 #[derive(Debug, thiserror::Error)]
@@ -564,10 +566,28 @@ pub fn go_back(trial: &Trial, home: &Home, own: &Path, did: &str) -> io::Error {
 }
 
 pub fn start_over(own: &Path) -> io::Error {
+    start_over_with(own, None)
+}
+
+pub fn start_over_to_go_back(own: &Path, did: &str) -> io::Error {
+    start_over_with(own, Some(did))
+}
+
+fn start_over_with(own: &Path, goes_back: Option<&str>) -> io::Error {
     let mut command = std::process::Command::new(own);
+    match goes_back {
+        Some(did) => command.env(GOES_BACK, format!("{}:{did}", std::process::id())),
+        None => command.env_remove(GOES_BACK),
+    };
     ports::not_handed_on(&mut command);
     ports::stop_listening();
     command.exec()
+}
+
+pub fn was_told_to_go_back() -> Option<String> {
+    let said = std::env::var(GOES_BACK).ok()?;
+    let (to, did) = said.split_once(':')?;
+    (to.parse() == Ok(std::process::id())).then(|| did.to_owned())
 }
 
 pub fn can_replace(own: &Path) -> bool {

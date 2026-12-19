@@ -97,6 +97,7 @@ impl House {
     }
 
     fn goes_back(&self) -> io::Result<()> {
+        trial::finish_going_back(&self.home)?;
         let trial = Trial::resume(&self.home).unwrap();
         trial.give_up(&self.home, &self.file("mehd"), "crashed")
     }
@@ -372,31 +373,72 @@ fn going_back_after_a_while_takes_back_what_was_changed_since() {
 fn stopping_while_it_goes_back_only_delays_that() {
     let house = House::old();
     drop(Store::open(&house.database()).unwrap());
-    let in_the_way = house.file("gateway.new");
     let kept = house.file(&format!("updates/before-{}", Version::own()));
+    let previous = house.file("updates/previous");
 
-    fs::create_dir(&in_the_way).unwrap();
+    let aside = house.file("aside");
+    fs::rename(&previous, &aside).unwrap();
     house.goes_back().unwrap_err();
-    fs::remove_dir(&in_the_way).unwrap();
+    fs::rename(&aside, &previous).unwrap();
     assert!(!house.file(FILE).exists(), "all of it or nothing");
     let resumed = Trial::resume(&house.home).unwrap();
     assert_eq!(resumed.is_hopeless().as_deref(), Some("crashed"));
     let not_begun = house.as_a_stop_leaves_it();
     not_begun.all_is_there(&secrets(), "it still has it all");
 
-    fs::copy(kept.join(FILE), house.file(FILE)).unwrap();
+    let open = Store::open(&house.database()).unwrap();
+    let change = "UPDATE secrets SET value = 'newer'";
+    open.durable.0.execute_batch(change).unwrap();
+    let going = house.file(&format!("updates/before-{}-goes-back", Version::own()));
+    fs::copy(house.file("updates/trial.json"), kept.join("trial.json")).unwrap();
+    fs::rename(&kept, &going).unwrap();
+    let decided = house.as_a_stop_leaves_it();
+    fs::rename(going.join(FILE), house.file(FILE)).unwrap();
     let only_secrets = house.as_a_stop_leaves_it();
-    only_secrets.all_is_there(&secrets(), "the file is there again");
-    fs::copy(kept.join("gateway.db"), house.database()).unwrap();
+    fs::remove_file(house.file("gateway.db-wal")).unwrap();
+    let without_its_log = house.as_a_stop_leaves_it();
+    fs::rename(going.join("gateway.db"), house.database()).unwrap();
     let before_the_program = house.as_a_stop_leaves_it();
     for (at, house) in [
         ("before it began", not_begun),
+        ("once it's decided", decided),
         ("with only the secrets", only_secrets),
+        ("with half of the database gone", without_its_log),
         ("before the program", before_the_program),
     ] {
+        let has_begun = at != "before it began";
+        if has_begun {
+            for _ in 0..2 {
+                trial::finish_going_back(&house.home).unwrap();
+                let trial = Trial::resume(&house.home).unwrap();
+                assert_eq!(trial.is_hopeless().as_deref(), Some("crashed"), "{at}");
+            }
+        }
         house.goes_back().unwrap();
         house.the_old_one_reads_it(&secrets(), at);
+        let left = fs::read_dir(house.file("updates")).unwrap().flatten();
+        let mut left = left.map(|entry| entry.file_name());
+        let is_kept = |name: &std::ffi::OsString| name.to_string_lossy().starts_with("before-");
+        assert!(!left.any(|name| is_kept(&name)), "{at}");
     }
+}
+
+#[test]
+fn another_version_put_there_while_it_goes_back_finds_databases_that_belong_together() {
+    let house = House::old();
+    drop(Store::open(&house.database()).unwrap());
+    let kept = house.file(&format!("updates/before-{}", Version::own()));
+    let going = house.file("updates/before-0.0.1-goes-back");
+    fs::rename(&kept, &going).unwrap();
+    fs::rename(going.join(FILE), house.file(FILE)).unwrap();
+    let file = house.file("updates/trial.json");
+    let mut trial: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    trial["to"] = "0.0.1".into();
+    fs::write(&file, trial.to_string()).unwrap();
+    trial::finish_going_back(&house.home).unwrap();
+    assert_eq!(Trial::resume(&house.home), None);
+    assert!(house.file(FILE).exists());
+    house.all_is_there(&secrets(), "opened by another version");
 }
 
 #[test]
@@ -440,6 +482,7 @@ fn with_a_full_disk() {
     if does == OPENS {
         Store::open(&home.0.join("gateway.db")).map(drop).unwrap();
     } else {
+        trial::finish_going_back(&home).unwrap();
         let trial = Trial::resume(&home).unwrap();
         trial
             .give_up(&home, &home.0.join("mehd"), "crashed")
@@ -463,22 +506,13 @@ fn a_full_disk_costs_nothing_whenever_it_fills_up() {
         house.goes_back().unwrap();
         house.the_old_one_reads_it(&secrets, &at);
     }
-    let mut went_back = vec![];
-    for blocks in sizes() {
+    let refused = opened.iter().take_while(|fits| !**fits).count();
+    assert!((5..14).contains(&refused), "{opened:?}");
+    assert!(opened[refused..].iter().all(|fits| *fits), "{opened:?}");
+    for blocks in [0, 1] {
         let house = House::with(&secrets);
         drop(Store::open(&house.database()).unwrap());
-        let fits = with_little_room(&house, blocks, GOES_BACK);
-        went_back.push(fits);
-        let at = format!("went back with {blocks}, which fits: {fits}");
-        if !fits {
-            house.as_a_stop_leaves_it().all_is_there(&secrets, &at);
-            house.goes_back().unwrap();
-        }
-        house.the_old_one_reads_it(&secrets, &at);
-    }
-    for all in [opened, went_back] {
-        let refused = all.iter().take_while(|fits| !**fits).count();
-        assert!((5..14).contains(&refused), "{all:?}");
-        assert!(all[refused..].iter().all(|fits| *fits), "{all:?}");
+        assert!(with_little_room(&house, blocks, GOES_BACK), "{blocks}");
+        house.the_old_one_reads_it(&secrets, "went back without any room");
     }
 }

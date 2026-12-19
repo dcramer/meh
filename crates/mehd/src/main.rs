@@ -7,7 +7,10 @@ use mehd::{
     log::Log,
     moving::{self, moving_out},
     ports, search_path, service,
-    update::{self, trial::Trial},
+    update::{
+        self,
+        trial::{self, Trial},
+    },
 };
 use std::{process::ExitCode, time::Duration};
 use tokio::signal::unix::{SignalKind, signal};
@@ -51,6 +54,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     ports::take_what_was_handed_on()?;
     let home = config::home();
     let _only_one = home.claim().await?;
+    trial::finish_going_back(&home)?;
     let trial = Trial::resume(&home);
     let started = Config::load(&home);
     let log = Log::of(&home);
@@ -60,7 +64,12 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let trial = trial.as_ref()?;
         Some(update::go_back(trial, &home, &own, did))
     };
-    if let Some(did) = trial.as_ref().and_then(Trial::is_hopeless)
+    let close_and_go_back = |did: &str| {
+        let _is_on_trial = trial.as_ref()?;
+        Some(update::start_over_to_go_back(&own, did))
+    };
+    let told = update::was_told_to_go_back();
+    if let Some(did) = told.or_else(|| trial.as_ref().and_then(Trial::is_hopeless))
         && let Some(error) = go_back(&did)
     {
         return Err(error.into());
@@ -85,7 +94,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let daemon = match started {
         Ok(daemon) => daemon,
         Err(error) => {
-            if let Some(error) = go_back(&format!("couldn't start: {error}")) {
+            if let Some(error) = close_and_go_back(&format!("couldn't start: {error}")) {
                 return Err(error.into());
             }
             meh_telemetry::report!(error, "couldn't start");
@@ -159,7 +168,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 () = tokio::time::sleep(BEFORE_STARTING_AGAIN) => Err(update::start_over(&own).into()),
             }
         }
-        Next::GoBack(did) => match go_back(&did) {
+        Next::GoBack(did) => match close_and_go_back(&did) {
             Some(error) => Err(error.into()),
             None => Ok(()),
         },
