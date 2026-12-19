@@ -157,6 +157,51 @@ async fn an_endless_loop_is_stopped_and_it_works_again() {
 }
 
 #[tokio::test]
+async fn an_endless_loop_that_waits_is_stopped_too() {
+    let it = toy("for (;;) await thread.changes().catch(() => {});");
+    assert_eq!(
+        draw(&it).await,
+        Err("It asked for too much, so meh stopped it.".into())
+    );
+}
+
+#[tokio::test]
+async fn an_answer_gives_it_no_more_time() {
+    let it = toy(
+        "for (let all = 0; all < 40; all += 1) { await thread.changes().catch(() => {}); for (let one = 0; one < 1e6; one += 1); }\nreturn ui.text(\"Done\");",
+    );
+    assert_eq!(
+        draw(&it).await,
+        Err("It took too long, so meh stopped it.".into())
+    );
+}
+
+#[tokio::test]
+async fn one_click_sends_one_message() {
+    let code = "import { extension, ui } from \"meh\";
+export default extension({
+  panel: async () => ui.text(\"sent\"),
+  actions: { greet: async (thread) => { for (;;) await thread.send(\"Hi\"); } },
+});";
+    let it = made(&json!({"say": true}), code);
+    let sent = RefCell::new(0);
+    let host = |_: Ask| {
+        *sent.borrow_mut() += 1;
+        async { Ok(Value::Null) }
+    };
+    let call = Call::Act {
+        does: "greet".into(),
+        about: Value::Null,
+        at: json!({}),
+    };
+    let why = it.panel(&thread(), &call, host).await.unwrap_err();
+    assert!(why.starts_with("a click can send one message"), "{why}");
+    assert_eq!(*sent.borrow(), 1);
+    assert!(it.panel(&thread(), &call, host).await.is_err());
+    assert_eq!(*sent.borrow(), 2);
+}
+
+#[tokio::test]
 async fn it_cant_take_all_memory() {
     let it = toy("const all = []; for (;;) all.push(new Uint8Array(1 << 20));");
     assert!(draw(&it).await.is_err());

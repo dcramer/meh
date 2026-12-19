@@ -18,6 +18,8 @@ use std::{
 use wall::{Now, Wall};
 
 pub const API: u32 = 1;
+const MOST_ASKED: usize = 1024;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Panel {
     pub name: String,
@@ -88,6 +90,10 @@ pub enum Say {
 }
 
 impl Ask {
+    fn reaches_an_agent(&self) -> bool {
+        matches!(self, Self::Say(Say::Send { .. } | Say::Start { .. }))
+    }
+
     fn is_allowed(&self, may: &May) -> bool {
         match self {
             Self::Look(look) => may.looks(look),
@@ -165,6 +171,12 @@ struct Its<'a> {
     thread: &'a Thread,
     kept: Option<&'a Value>,
     chosen: Option<&'a Value>,
+}
+
+#[derive(Default)]
+struct SoFar {
+    asked: usize,
+    has_told_an_agent: bool,
 }
 
 pub struct Extension {
@@ -286,6 +298,7 @@ impl Extension {
         };
         let asked = Asked { call, thread };
         let mut now = wall.call(&asked)?;
+        let mut so_far = SoFar::default();
         loop {
             let asks = match now {
                 Now::Said(words) => {
@@ -305,7 +318,11 @@ impl Extension {
             let mut more = vec![];
             let mut ended = None;
             for ask in asks {
-                let answer = self.answer(call, &ask.words, &host).await;
+                so_far.asked += 1;
+                if so_far.asked > MOST_ASKED {
+                    return Err("It asked for too much, so meh stopped it.".to_owned());
+                }
+                let answer = self.answer(call, &ask.words, &mut so_far, &host).await;
                 match wall.answer(ask.id, answer)? {
                     Now::Asks(asks) => more.extend(asks),
                     done => ended = Some(done),
@@ -319,6 +336,7 @@ impl Extension {
         &self,
         call: &Call,
         words: &str,
+        so_far: &mut SoFar,
         host: &impl Fn(Ask) -> F,
     ) -> Result<Value, String>
     where
@@ -334,6 +352,9 @@ impl Extension {
         let is_clicked = matches!(call, Call::Act { .. });
         if matches!(ask, Ask::Say(_)) && !is_clicked {
             return Err("only a click can do that".to_owned());
+        }
+        if ask.reaches_an_agent() && std::mem::replace(&mut so_far.has_told_an_agent, true) {
+            return Err("a click can send one message, or start one thread".to_owned());
         }
         host(ask).await
     }

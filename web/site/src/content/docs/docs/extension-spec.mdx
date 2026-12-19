@@ -277,9 +277,10 @@ was shown:
 
 | | |
 | --- | --- |
-| **Computing** | A billion steps for each call, about a tenth of a second. Waiting doesn't count |
+| **Computing** | A billion steps for each call, about a tenth of a second. Waiting doesn't count, but an answer gives no new steps |
 | **Memory** | 32 MB |
-| **What it returns or asks at once** | 4 MB, and 256 questions |
+| **What it returns or asks at once** | 4 MB, and 256 questions. 1,024 questions for each call |
+| **A click** | One message, or one new thread |
 | **Notes** | 1 KB for each extension on a thread, and 16 extensions |
 
 `main.ts` has no network, files, timers, programs, Node or npm. What it can reach is on this page.

@@ -89,6 +89,9 @@ impl Wall {
     }
 
     pub fn call(&mut self, call: &impl Serialize) -> Result<Now, String> {
+        self.store
+            .set_fuel(MOST_WORK)
+            .map_err(|error| error.to_string())?;
         let words = serde_json::to_string(call).map_err(|error| error.to_string())?;
         let words = self.put(&words)?;
         let call = self.call.clone();
@@ -130,9 +133,6 @@ impl Wall {
         &mut self,
         run: impl FnOnce(&mut Store<Inside>) -> Result<T, Trouble>,
     ) -> Result<T, String> {
-        self.store
-            .set_fuel(MOST_WORK)
-            .map_err(|error| error.to_string())?;
         run(&mut self.store).map_err(|error| match error.downcast_ref() {
             Some(wasmtime::Trap::OutOfFuel) => "It took too long, so meh stopped it.".to_owned(),
             Some(_) => "It broke, so meh stopped it. It may have run out of memory.".to_owned(),
